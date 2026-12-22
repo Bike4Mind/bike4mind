@@ -14,6 +14,7 @@ import {
   instructsMerge,
 } from './statedConsent';
 
+const TYPED_AT = '2026-12-22T00:00:00.000Z';
 const MERGE_12: ConsentTarget = { code: 'pr-merge', number: '12' };
 const PUSH_MAIN: ConsentTarget = { code: 'force-push', remote: 'origin', branch: 'main' };
 
@@ -29,7 +30,7 @@ const coverOf = (overrides: Partial<FloorCoverInput>): ReturnType<typeof floorCo
     parts: [overrides.command ?? 'gh pr merge 12 --squash'],
     irreversible: false,
     savedRules: null,
-    turn: { messageId: 'm1', text: 'Merge #12 please.' },
+    turn: { messageId: 'm1', at: TYPED_AT, text: 'Merge #12 please.' },
     place: PLACE,
     spent: new Set(),
     ...overrides,
@@ -92,7 +93,7 @@ describe('consentTargets', () => {
   });
 });
 
-const PLACE: ChatPlace = { repo: 'acme/app', trackedPr: '12' };
+const PLACE: ChatPlace = { repo: 'acme/app', trackedPr: '12', ghPicksOrigin: true };
 
 describe('instructsMerge: a plain go-ahead in the user text, for that PR', () => {
   it('runs on a clear instruction naming the PR', () => {
@@ -159,8 +160,8 @@ describe('floorCover', () => {
   });
 
   it('asks when the turn names another target or is vague', () => {
-    expect(coverOf({ turn: { messageId: 'm1', text: 'merge #13' } })).toBeNull();
-    expect(coverOf({ turn: { messageId: 'm1', text: 'wrap this up' } })).toBeNull();
+    expect(coverOf({ turn: { messageId: 'm1', at: TYPED_AT, text: 'merge #13' } })).toBeNull();
+    expect(coverOf({ turn: { messageId: 'm1', at: TYPED_AT, text: 'wrap this up' } })).toBeNull();
   });
 
   it('never covers a force-push by instruction: that needs a saved rule or the card', () => {
@@ -168,20 +169,23 @@ describe('floorCover', () => {
       coverOf({
         floor: floorAsk('force-push'),
         command: 'git push --force origin main',
-        turn: { messageId: 'm1', text: 'force-push main' },
+        turn: { messageId: 'm1', at: TYPED_AT, text: 'force-push main' },
       })
     ).toBeNull();
   });
 
   it('asks unless the merge runs in the chat repository', () => {
-    expect(coverOf({ place: { repo: null, trackedPr: null } })).toBeNull();
+    expect(coverOf({ place: { repo: null, trackedPr: null, ghPicksOrigin: false } })).toBeNull();
     expect(coverOf({ command: 'gh pr merge 12 --repo acme/other' })).toBeNull();
     expect(coverOf({ command: 'gh pr merge 12 --repo acme/app' })).toMatchObject({ by: 'instructed' });
   });
 
   it('runs one merge per call: a call merging two PRs asks', () => {
     expect(
-      coverOf({ command: 'gh pr merge 12 && gh pr merge 13', turn: { messageId: 'm1', text: 'merge #12' } })
+      coverOf({
+        command: 'gh pr merge 12 && gh pr merge 13',
+        turn: { messageId: 'm1', at: TYPED_AT, text: 'merge #12' },
+      })
     ).toBeNull();
   });
 
@@ -281,7 +285,7 @@ describe('decideCall: a covered floor ask', () => {
       looping: false,
       gate,
       sessionId: 's',
-      turn: { messageId: 'm1', text: 'merge #12' },
+      turn: { messageId: 'm1', at: TYPED_AT, text: 'merge #12' },
       place: PLACE,
       ...overrides,
     });
@@ -300,8 +304,8 @@ describe('decideCall: a covered floor ask', () => {
 
   it('asks with no typed turn, a vague one, or another target', () => {
     expect(run({ turn: null }).decision.verdict).toBe('ask');
-    expect(run({ turn: { messageId: 'm1', text: 'finish up' } }).decision.verdict).toBe('ask');
-    expect(run({ turn: { messageId: 'm1', text: 'merge #13' } }).decision.verdict).toBe('ask');
+    expect(run({ turn: { messageId: 'm1', at: TYPED_AT, text: 'finish up' } }).decision.verdict).toBe('ask');
+    expect(run({ turn: { messageId: 'm1', at: TYPED_AT, text: 'merge #13' } }).decision.verdict).toBe('ask');
   });
 
   it('asks again once the instruction ran that target', () => {
@@ -346,7 +350,10 @@ describe('decideCall: a covered floor ask', () => {
   });
 
   it('keeps refused commands refused', () => {
-    const decided = run({ command: 'sudo gh pr merge 12', turn: { messageId: 'm1', text: 'sudo merge #12' } });
+    const decided = run({
+      command: 'sudo gh pr merge 12',
+      turn: { messageId: 'm1', at: TYPED_AT, text: 'sudo merge #12' },
+    });
     expect(decided.decision.verdict).toBe('deny');
     expect(decided.floorCover).toBeNull();
   });
@@ -484,5 +491,39 @@ describe('review round: binding and sentence shape', () => {
     ]) {
       expect(instructsMerge(text, '12', PLACE), text).toBe(true);
     }
+  });
+
+  it('cannot bind a merge part with words bash expands later: braces, globs, ~', () => {
+    for (const command of [
+      'gh pr merge 12 --body {x,--admin}',
+      'gh pr merge 12 --body {x,-R,other/app}',
+      "gh pr merge 12 --body '{x,--admin}'",
+      'gh pr merge 12 --subject x*',
+      'gh pr merge 12 --body ~',
+      'gh pr merge 12 --body [a]',
+      'gh pr merge 12 --body x?',
+    ]) {
+      expect(consentTargets(command), command).toBeNull();
+      expect(coverOf({ command }), command).toBeNull();
+      expect(coverOf({ command, turn: null, savedRules: ['Bash(gh pr merge:*)'] }), command).toBeNull();
+    }
+  });
+
+  it('covers an instruction only where gh, given no repo, picks the origin checked', () => {
+    expect(coverOf({ place: { ...PLACE, ghPicksOrigin: false } })).toBeNull();
+    expect(
+      coverOf({ command: 'gh pr merge 12 --repo acme/app', place: { ...PLACE, ghPicksOrigin: false } })
+    ).toMatchObject({ by: 'instructed' });
+  });
+
+  it('covers deleting the branch only when the message asks for it; a saved rule still does', () => {
+    const command = 'gh pr merge 12 --squash -d';
+    expect(coverOf({ command })).toBeNull();
+    expect(
+      coverOf({ command, turn: { messageId: 'm1', at: TYPED_AT, text: 'merge #12 and delete the branch' } })
+    ).toMatchObject({
+      by: 'instructed',
+    });
+    expect(coverOf({ command, turn: null, savedRules: ['Bash(gh pr merge:*)'] })).toMatchObject({ by: 'saved-rule' });
   });
 });

@@ -27,7 +27,8 @@ export type ConsentTarget = (
 };
 
 /** The latest turn's typed text, from `currentTurnTypedText` (typedUserText.ts). */
-export type TypedTurn = { messageId: string; text: string };
+/** `at` is when the message was accepted (ISO); what the call acts on must not have changed since. */
+export type TypedTurn = { messageId: string; text: string; at: string };
 
 /** What decideCall is told about a floor call: whether it runs, and on whose say-so. */
 export type FloorCover = (
@@ -154,6 +155,8 @@ export function consentTargets(command: string): ConsentTarget[] | null {
       continue;
     }
     if (!mayRaiseFloor(words)) continue;
+    // Bash expands braces, globs and `~` after this read, quoted or not they may add flags or change the target.
+    if (/[{}*?[\]~]/.test(part)) return null;
     // The program must be the part's first word: `GH_REPO=x gh ...` and `env gh ...` change what it acts on.
     const target = moved || raw[0] !== words[0] ? null : (prMergeTarget(words) ?? forcePushTarget(words));
     if (!target) return null;
@@ -214,6 +217,8 @@ export type ChatPlace = {
   repo: string | null;
   /** The number of the chat's own tracked pull request in that repository; null when there is none. */
   trackedPr: string | null;
+  /** Whether `gh`, given no `--repo` or PR link, acts on that same origin repository. */
+  ghPicksOrigin: boolean;
 };
 
 /**
@@ -341,6 +346,9 @@ export function floorCover(input: FloorCoverInput): FloorCover | null {
 const commandParts = (command: string): number =>
   unreadShellParts(command).filter(part => part.trim().length > 0).length;
 
+const deletesBranch = (words: readonly string[] | undefined): boolean =>
+  (words ?? []).some(word => word === '-d' || word === '--delete-branch');
+
 /** An instruction covers one PR merge in the chat's repository; a force-push needs a saved rule or the card. */
 function instructedCover(
   input: FloorCoverInput,
@@ -354,6 +362,10 @@ function instructedCover(
   }
   const [target] = targets;
   if (target.code !== 'pr-merge' || (target.repo !== undefined && target.repo !== place.repo)) return null;
+  // With no repo named, gh picks one from the folder's remotes: it must be the origin checked here.
+  if (target.repo === undefined && !place.ghPicksOrigin) return null;
+  // Deleting the branch is a remote delete of its own; only a message that asks for it covers it.
+  if (deletesBranch(target.words) && !/\bdelete (?:the|its) branch\b/i.test(turn.text)) return null;
   const key = targetKey({ code: 'pr-merge', number: target.number, repo: place.repo });
   if (input.spent.has(key)) return null;
   if (!instructsMerge(turn.text, target.number, place)) return null;

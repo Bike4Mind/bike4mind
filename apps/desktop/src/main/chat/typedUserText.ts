@@ -31,12 +31,12 @@ export async function userTypedText(store: SessionReader, sessionId: string): Pr
 export async function currentTurnTypedText(
   store: SessionReader,
   sessionId: string
-): Promise<{ messageId: string; text: string } | null> {
+): Promise<{ messageId: string; text: string; at: string } | null> {
   const session = await store.get(sessionId);
   if (!session || isAgentSession(session)) return null;
   const latest = session.messages.findLast(message => message.role === 'user');
   if (!latest || !isTypedHere(latest)) return null;
-  return { messageId: latest.id, text: withoutMentions(latest.typedText ?? '') };
+  return { messageId: latest.id, text: withoutMentions(latest.typedText ?? ''), at: latest.createdAt };
 }
 
 async function rootChat(store: SessionReader, from: ChatSession): Promise<ChatSession | null> {

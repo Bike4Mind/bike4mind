@@ -443,6 +443,7 @@ import { type CallDecision, decideCall, isOutsideSandboxShell, isShellOutboundWr
 import type { ChatPlace, TypedTurn } from './permissions/statedConsent';
 import { gitOriginUrl } from '../fleet/repository';
 import { githubRepoOf } from './tools/sandboxHosts';
+import { repositoryConfigChangedSince, writesOwnRepository } from './tools/ownRepository';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -856,7 +857,9 @@ export interface ChatServiceDeps {
   /** Each conversation's PR binding. Absent in tests that do not exercise it; set_session_pull_request is then not declared. */
   pullRequests?: Pick<PrMonitor, 'bindForAgent' | 'dismiss'>;
   /** A conversation's PR binding, read without refreshing it; for the note a parent gets when its child is archived. */
-  pullRequestOf?(sessionId: string): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role' | 'dismissed'> | null>;
+  pullRequestOf?(
+    sessionId: string
+  ): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role' | 'dismissed' | 'boundAt'> | null>;
   /** Other apps' windows, for screen_capture. Absent in tests that do not exercise it; the tool is then not declared. */
   screen?: ScreenCapturer;
   /**
@@ -9804,7 +9807,7 @@ export class ChatService {
 
   private async pullRequestOfChild(
     sessionId: string
-  ): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role' | 'dismissed'> | null> {
+  ): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role' | 'dismissed' | 'boundAt'> | null> {
     try {
       return (await this.deps.pullRequestOf?.(sessionId)) ?? null;
     } catch (error) {
@@ -10314,32 +10317,36 @@ export class ChatService {
   }
 
   /**
-   * Hold a tool at the approval gate, if it declares one.
-   *
-   * Returns a SETTLED call when the tool must not run - the user declined it, or redirected the
-   * work into this conversation - and otherwise the input it should run with, which is the call's
-   * own plus whatever option the user picked. A refusal is reported to the model as a failed
-   * tool_result rather than as an aborted turn, so it can say what it wanted to do instead of the
-   * conversation stopping dead.
-   */
-  /**
    * The chat's github.com repository and the pull request the app tracks for it, which an instruction to merge
    * must name (permissions/statedConsent.ts). No repository when the call runs in another folder than the chat's.
    */
-  private async chatPlace(sessionId: string, call: ChatToolCall, context: ToolContext): Promise<ChatPlace> {
-    const none: ChatPlace = { repo: null, trackedPr: null };
+  private async chatPlace(
+    sessionId: string,
+    call: ChatToolCall,
+    context: ToolContext,
+    turn: TypedTurn
+  ): Promise<ChatPlace> {
+    const none: ChatPlace = { repo: null, trackedPr: null, ghPicksOrigin: false };
     const folder = context.workingDirectory;
     const cwd = call.input.cwd;
     if (!folder || (typeof cwd === 'string' && cwd.length > 0 && cwd !== folder)) return none;
+    const typedAt = Date.parse(turn.at);
+    // Remotes or gh's default set after the message was typed could point the merge somewhere else.
+    if (!Number.isFinite(typedAt) || (await repositoryConfigChangedSince(folder, typedAt).catch(() => true))) {
+      return none;
+    }
     const origin = await gitOriginUrl(folder).catch(() => null);
     const repo = origin ? githubRepoOf(origin) : null;
     if (!repo) return none;
+    const ghPicksOrigin = await writesOwnRepository({ kind: 'github', cwd: folder }).catch(() => false);
     const binding = await this.pullRequestOfChild(sessionId);
+    // "Merge it" means the PR tracked when the user typed it; one bound since then was not what they saw.
+    const boundBefore = binding !== null && Date.parse(binding.boundAt) <= typedAt;
     const tracked =
-      binding && !binding.dismissed && binding.role !== 'reviewer'
+      binding && boundBefore && !binding.dismissed && binding.role !== 'reviewer'
         ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/i.exec(binding.url)
         : null;
-    return { repo, trackedPr: tracked && tracked[1].toLowerCase() === repo ? tracked[2] : null };
+    return { repo, trackedPr: tracked && tracked[1].toLowerCase() === repo ? tracked[2] : null, ghPicksOrigin };
   }
 
   /** Marks targets the user's latest typed message ran without a card, so the same instruction runs each once. */
@@ -10350,6 +10357,15 @@ export class ChatService {
     this.spentInstructions.set(sessionId, { messageId: by.messageId, targets: spent });
   }
 
+  /**
+   * Hold a tool at the approval gate, if it declares one.
+   *
+   * Returns a SETTLED call when the tool must not run - the user declined it, or redirected the
+   * work into this conversation - and otherwise the input it should run with, which is the call's
+   * own plus whatever option the user picked. A refusal is reported to the model as a failed
+   * tool_result rather than as an aborted turn, so it can say what it wanted to do instead of the
+   * conversation stopping dead.
+   */
   private async awaitApproval(
     tool: ToolDefinition,
     call: ChatToolCall,
@@ -10428,7 +10444,7 @@ export class ChatService {
     const runnable = (gatedPrompt?.choice?.options ?? []).filter(option => !option.redirect);
     // Read only for a floor ask in a mode that can waive it, once the mode is known.
     let turn: TypedTurn | null = null;
-    let place: ChatPlace = { repo: null, trackedPr: null };
+    let place: ChatPlace = { repo: null, trackedPr: null, ghPicksOrigin: false };
     const spentTargets = (): ReadonlySet<string> => {
       const spent = this.spentInstructions.get(sessionId);
       return spent && turn && spent.messageId === turn.messageId ? spent.targets : new Set();
@@ -10490,7 +10506,7 @@ export class ChatService {
     if (gatedPrompt) await gate.ready(sessionId);
     if (unmoded.floor.kind === 'ask' && (mode === 'auto' || mode === 'full')) {
       turn = await currentTurnTypedText(this.deps.store, sessionId).catch(() => null);
-      if (turn) place = await this.chatPlace(sessionId, call, context);
+      if (turn) place = await this.chatPlace(sessionId, call, context, turn);
     }
     // The mode is read once per call and kept for a recheck, so a card is reconsidered on what changed
     // while it waited (rules, chat answers), not on a mode switch.

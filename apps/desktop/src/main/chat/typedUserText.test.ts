@@ -83,7 +83,11 @@ describe('userTypedText', () => {
 describe('currentTurnTypedText', () => {
   it('returns what the user typed to open the running turn', async () => {
     const chat = session('root', [composer('merge #11'), message('assistant', 'done'), composer('merge #12')]);
-    expect(await currentTurnTypedText(storeOf(chat), 'root')).toEqual({ messageId: 'merge #12', text: 'merge #12' });
+    expect(await currentTurnTypedText(storeOf(chat), 'root')).toMatchObject({
+      messageId: 'merge #12',
+      text: 'merge #12',
+      at: expect.any(String),
+    });
   });
 
   it('returns null when the turn was opened by anything but the user typing here', async () => {
@@ -102,7 +106,11 @@ describe('currentTurnTypedText', () => {
 
   it('never reads an earlier turn or assistant text', async () => {
     const chat = session('root', [composer('merge #12'), message('assistant', 'merge #12')]);
-    expect(await currentTurnTypedText(storeOf(chat), 'root')).toEqual({ messageId: 'merge #12', text: 'merge #12' });
+    expect(await currentTurnTypedText(storeOf(chat), 'root')).toMatchObject({
+      messageId: 'merge #12',
+      text: 'merge #12',
+      at: expect.any(String),
+    });
     const automatic = { kind: 'background-exit', processIds: [], summary: 's' } as unknown as ChatMessage['automatic'];
     const later = session('root', [
       composer('merge #12'),

@@ -54,6 +54,7 @@ describe('ChatService stated consent', () => {
   let logged: ApprovalLogEntry[];
   let runShell: MockInstance<typeof bashExecute.run>;
   let trackedPr: string | null;
+  let trackedBoundAt: string;
 
   beforeEach(async () => {
     root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-consent-')));
@@ -61,6 +62,7 @@ describe('ChatService stated consent', () => {
     execFileSync('git', ['init', '-q', root]);
     execFileSync('git', ['-C', root, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
     trackedPr = null;
+    trackedBoundAt = new Date(0).toISOString();
     rules = new PermissionRuleSet([]);
     logged = [];
     events = [];
@@ -94,7 +96,7 @@ describe('ChatService stated consent', () => {
       getEnvironmentUrl: () => 'http://localhost:3000',
       emit: event => events.push(event),
       shellSandbox: async () => false,
-      pullRequestOf: async () => (trackedPr ? { url: trackedPr, role: 'author' } : null),
+      pullRequestOf: async () => (trackedPr ? { url: trackedPr, role: 'author', boundAt: trackedBoundAt } : null),
     });
   });
 
@@ -241,6 +243,51 @@ describe('ChatService stated consent', () => {
 
   it('asks for "merge it" when the chat has no tracked pull request', async () => {
     await ask('auto', 'merge it');
+    await expectCard('c1');
+    expect(runShell).not.toHaveBeenCalled();
+  });
+
+  it('asks for "merge it" when the tracked pull request was bound after the message', async () => {
+    trackedPr = PULL_URL;
+    const sessionId = await open('auto');
+    await service.send(sessionId, 'merge it', [], { typedText: 'merge it' });
+    const stream = await awaitStream(0);
+    // Mid-turn, the tracked PR becomes #99 (set_session_pull_request needs no card).
+    trackedPr = 'https://github.com/acme/app/pull/99';
+    trackedBoundAt = new Date(Date.now() + 1000).toISOString();
+    useShell(stream, { c1: 'gh pr merge 99 --squash' });
+    await expectCard('c1');
+    expect(runShell).not.toHaveBeenCalled();
+  });
+
+  it('asks when gh would pick another remote than origin', async () => {
+    execFileSync('git', ['-C', root, 'remote', 'add', 'upstream', 'https://github.com/acme/upstream.git']);
+    await ask('auto', INSTRUCTED);
+    await expectCard('c1');
+    expect(runShell).not.toHaveBeenCalled();
+  });
+
+  it('runs with an upstream remote when gh repo set-default chose origin', async () => {
+    execFileSync('git', ['-C', root, 'remote', 'add', 'upstream', 'https://github.com/acme/upstream.git']);
+    execFileSync('git', ['-C', root, 'config', 'remote.origin.gh-resolved', 'base']);
+    await ask('auto', INSTRUCTED);
+    await awaitCall('c1', 'done');
+    expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+  });
+
+  it('asks when the repository config changed after the message', async () => {
+    const sessionId = await open('auto');
+    await service.send(sessionId, INSTRUCTED, [], { typedText: INSTRUCTED });
+    const stream = await awaitStream(0);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    execFileSync('git', ['-C', root, 'remote', 'set-url', 'origin', 'https://github.com/acme/app.git']);
+    useShell(stream, { c1: MERGE });
+    await expectCard('c1');
+    expect(runShell).not.toHaveBeenCalled();
+  });
+
+  it('asks for a merge that deletes the branch unless the message asks for that too', async () => {
+    await ask('auto', INSTRUCTED, { c1: 'gh pr merge 12 --squash --delete-branch' });
     await expectCard('c1');
     expect(runShell).not.toHaveBeenCalled();
   });

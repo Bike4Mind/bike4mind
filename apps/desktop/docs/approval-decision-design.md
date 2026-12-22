@@ -196,7 +196,10 @@ first decider with an answer wins.
      sentence, before or after it, is a closer from a fixed list ("thanks", "cheers", "lgtm", ...) as
      written; a single line break does not end a sentence
      (step `instructed`). The merge must be the whole call (an assignment alone counts as a part), run in the chat's folder and its github.com
-     repository. Each PR runs once per message. Relay, automatic, loop,
+     repository, where `gh` given no `--repo` picks `origin` (`writesOwnRepository`), with no change
+     to the repository's git config and no PR bound for the chat after the message was typed
+     (`ChatService.chatPlace`); `--delete-branch` only when the message asks to delete the branch.
+     Each PR runs once per message. Relay, automatic, loop,
      skill and seed turns, earlier turns and sub-agents carry no instruction. A force-push is never
      covered by an instruction.
    The repeat-call guard still asks first, a deny or ask rule on any part still wins, and every other

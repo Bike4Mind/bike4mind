@@ -126,7 +126,7 @@ export function decideCall(call: CallToDecide): CallDecision {
     irreversible: prompt?.irreversible === true,
     savedRules: blockedByRule ? null : appAllowRules.map(rule => rule.text),
     turn: mode === 'auto' || mode === 'full' ? (call.turn ?? null) : null,
-    place: call.place ?? { repo: null, trackedPr: null },
+    place: call.place ?? { repo: null, trackedPr: null, ghPicksOrigin: false },
     spent: call.spentTargets ?? new Set(),
   });
   // A rule covers the always-ask part of a floor call only; its other parts take their own rules, as they would alone.
