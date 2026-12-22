@@ -1138,6 +1138,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     if (useSessionLayout.getState().previewFile?.id === fileId) {
       useSessionLayout.setState({ previewFile: refreshedFile });
     }
+    // SessionsContext rebuilds a notebook's files from the cached file list, which still holds the dead link.
+    queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
     setFileRefreshKey(prev => prev + 1);
   };
 

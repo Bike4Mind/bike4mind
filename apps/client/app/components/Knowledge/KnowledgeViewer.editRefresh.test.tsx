@@ -193,4 +193,19 @@ describe('KnowledgeViewer after an AI edit that moves the file', () => {
     await click('edit-apply-now-btn');
     expect(screen.getByTestId('docx-url').textContent).toBe(NEW_URL);
   });
+
+  it.each([
+    ['applied from the preview', ['edit-preview-btn', 'diff-preview-apply-btn']],
+    ['applied immediately', ['edit-apply-now-btn']],
+  ])('marks the cached file list stale after an edit %s', async (_, buttons) => {
+    const listKey = fabFileKeys.ownList({ search: '', filters: {}, sort: 'asc', sortField: 'createdAt' });
+    h.sessionId.current = null;
+    await openIn(() => {
+      seedWorkBench('', [docx(OLD_URL)]);
+      client.setQueryData(listKey, { pages: [{ data: [docx(OLD_URL)] }], pageParams: [1] });
+    });
+    for (const button of buttons) await click(button);
+    expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(screen.getByTestId('docx-url').textContent).toBe(NEW_URL);
+  });
 });
