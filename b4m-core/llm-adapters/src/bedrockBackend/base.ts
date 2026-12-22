@@ -211,6 +211,7 @@ function isRetryableBedrockError(error: unknown): boolean {
 }
 
 export abstract class BaseBedrockBackend implements ICompletionBackend {
+  readonly supportsSingleAttempt = true;
   private _options: BedrockOptions;
   protected _bedrockRuntime: BedrockRuntimeClient;
   private _usEast1Models: string[] = [];
@@ -334,7 +335,7 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
     callback: (text: (string | null | undefined)[], completionInfo?: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
-    const retrySignal = getAbortAwareRetrySignal(options, true);
+    const retrySignal = getAbortAwareRetrySignal(options, this.supportsSingleAttempt);
     this.currentModel = model;
     // Update client region if needed for this specific model
     if (!retrySignal) this.updateClientForModel(model);

@@ -398,6 +398,10 @@ export class OpenAIBackend implements ICompletionBackend {
     return this.credential.kind === 'federated';
   }
 
+  get supportsSingleAttempt(): boolean {
+    return !this.usesFederatedCredentials;
+  }
+
   /**
    * Fix the credential for the next request and return the client that matches it. Runs
    * before anything is sent; see ResolvedProviderCredential for why a later failure never
@@ -1339,7 +1343,7 @@ export class OpenAIBackend implements ICompletionBackend {
     callback: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
-    const retrySignal = getAbortAwareRetrySignal(options, true);
+    const retrySignal = getAbortAwareRetrySignal(options, this.supportsSingleAttempt);
     if (retrySignal && this.usesFederatedCredentials) {
       throw new Error('Abort-aware completion retries do not support federated credentials');
     }
@@ -1393,7 +1397,7 @@ export class OpenAIBackend implements ICompletionBackend {
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
     const priorToolFailure = toolsUsed.some(t => t.success === false);
-    const retrySignal = getAbortAwareRetrySignal(options, true);
+    const retrySignal = getAbortAwareRetrySignal(options, this.supportsSingleAttempt);
     this.currentModel = model;
     options = {
       temperature: 0.9,

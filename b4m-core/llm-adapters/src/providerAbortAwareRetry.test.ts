@@ -183,6 +183,7 @@ describe('completion SDKs with injected fake fetch', () => {
       { backend: new OpenAIBackend(OPENAI_FEDERATED_KEY, logger()), model: ChatModels.GPT4o },
       { backend: new AnthropicBackend(ANTHROPIC_FEDERATED_KEY, logger()), model: ChatModels.CLAUDE_4_5_HAIKU },
     ]) {
+      expect(backend.supportsSingleAttempt).toBe(false);
       await expect(backend.complete(model, messages, opts(signal), callback)).rejects.toThrow(/federated credentials/);
     }
     expect(fetch).not.toHaveBeenCalled();
@@ -475,6 +476,7 @@ describe('opt-in dispatch boundaries', () => {
     const fetch = vi.fn();
     const requestSettings = vi.fn();
     const backend = new OllamaBackend('http://mock.invalid', logger(), { fetch, requestSettings });
+    expect(backend.supportsSingleAttempt).toBe(false);
     await expect(backend.complete('local-test', messages, opts(new AbortController().signal), vi.fn())).rejects.toThrow(
       /custom Ollama request settings/
     );
@@ -576,7 +578,10 @@ describe('opt-in dispatch boundaries', () => {
 describe('single-attempt accounting transport', () => {
   const direct = sdkBackends.filter(({ name }) => name === 'OpenAI' || name === 'Anthropic');
 
-  it.each(direct)('$name never hides a throttled or failed transport retry', async ({ make, model }) => {
+  it.each([
+    ...sdkBackends,
+    { name: 'Gemini', make: () => new GeminiBackend('test', logger()), model: ChatModels.GEMINI_3_8_FLASH },
+  ])('$name never hides a throttled or failed transport retry', async ({ make, model }) => {
     vi.useFakeTimers();
     for (const failure of ['throttle', 'transport'] as const) {
       const fetch = vi.fn(async () => {
@@ -584,8 +589,10 @@ describe('single-attempt accounting transport', () => {
         return rateLimited();
       });
       vi.stubGlobal('fetch', fetch);
+      const backend = make();
+      expect(backend.supportsSingleAttempt).toBe(true);
       await expect(
-        make().complete(
+        backend.complete(
           model,
           messages,
           { ...opts(new AbortController().signal), retryMode: 'single-attempt' },
@@ -595,6 +602,27 @@ describe('single-attempt accounting transport', () => {
       await vi.advanceTimersByTimeAsync(120_000);
       expect(fetch).toHaveBeenCalledOnce();
     }
+  });
+
+  it.each(['throttle', 'transport'] as const)('Ollama makes one inference request after %s failure', async failure => {
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/api/show')) return json({ capabilities: ['completion'] });
+      if (failure === 'transport') throw new TypeError('fetch failed');
+      return rateLimited();
+    });
+    const backend = new OllamaBackend('http://mock.invalid', logger(), { fetch });
+    expect(backend.supportsSingleAttempt).toBe(true);
+
+    await expect(
+      backend.complete(
+        'local-test',
+        messages,
+        { ...opts(new AbortController().signal), retryMode: 'single-attempt' },
+        vi.fn()
+      )
+    ).rejects.toThrow();
+
+    expect(fetch.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/api/show', '/api/chat']);
   });
 
   it.each(direct)(
