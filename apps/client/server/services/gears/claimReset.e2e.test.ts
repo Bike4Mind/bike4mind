@@ -137,9 +137,9 @@ const seedReadyRecipient = async (currentCredits = 0) => {
   return user;
 };
 
-const seedPromotion = () =>
+const seedPromotion = (key = PROMO) =>
   GearPromotion.create({
-    key: PROMO,
+    key,
     title: 'Winter voice bonus',
     campaignRef: { channel: 'email', id: JOB_ID },
     trigger: { kind: 'action', action: 'b4m.voice.call_completed', params: { minConnectedSeconds: 30 } },
@@ -511,6 +511,13 @@ describe('listGearClaims', () => {
     expect(await list(other.id)).toEqual([]);
   });
 
+  it('lists a bonus whose key is also a gear key apart from that gear', async () => {
+    await seedPromotion(GEAR.key);
+    const user = await seedReadyRecipient();
+    await claim(user.id, { kind: 'promotion', key: GEAR.key });
+    expect((await list(user.id)).map(c => c.kind).sort()).toEqual(['gear', 'promotion']);
+  });
+
   it('names a bonus without a title by its key', async () => {
     await seedPromotion();
     await GearPromotion.updateOne({ key: PROMO }, { $unset: { title: '' } });
@@ -545,6 +552,19 @@ describe('listGearClaims', () => {
     await releaseQueue();
 
     expect(await list(user.id)).toEqual([expect.objectContaining({ status: 'paid', claimedAt: heldAt.toISOString() })]);
+  });
+
+  it('shows what a queued claim credited when the credit cap let only part of it land', async () => {
+    await setDailyPool('0');
+    const user = await seedReadyRecipient();
+    await claim(user.id, GEAR);
+    await setDailyPool('1000000000');
+    await setBalance(user.id, USER_CREDIT_BALANCE_CAP - 100);
+    await releaseQueue();
+    expect(await list(user.id)).toEqual([expect.objectContaining({ status: 'paid', credits: 100 })]);
+
+    await reset(user.id, GEAR);
+    expect(await list(user.id)).toEqual([expect.objectContaining({ status: 'reset', credits: 100 })]);
   });
 
   it('keeps one row per item: reset, then paid once it is claimed again, then the latest reset', async () => {
