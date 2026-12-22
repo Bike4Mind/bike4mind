@@ -158,6 +158,13 @@ fun ChatRoute(
         model.startedSession.take(requested = sessionId, created = state.sessionId)?.let(started)
     }
 
+    // Above the voice branch, so a return from voice with no new rows keeps the transcript where it was.
+    val list = rememberLazyListState()
+    val rows = state.turns.size + state.failedSends.size
+    LaunchedEffect(rows) {
+        if (rows > 0) list.animateScrollToItem(rows - 1)
+    }
+
     // Counts openings, so each gets a fresh conversation (VoiceConversationRoute's view model key).
     var voiceOpenings by rememberSaveable { mutableIntStateOf(0) }
     var voiceOpen by rememberSaveable { mutableStateOf(false) }
@@ -248,6 +255,7 @@ fun ChatRoute(
         modifier = modifier,
         showBack = showBack,
         composerFocus = composer,
+        listState = list,
     )
     offeredScan?.let { (picked, text) ->
         AlertDialog(
@@ -283,6 +291,7 @@ fun ChatRoute(
 /**
  * The transcript, its failed sends and the composer. [newChat] titles a chat that has no session yet;
  * [attachMenu] is the composer's attach control, a slot because it registers activity-result launchers.
+ * [listState] comes from ChatRoute, which also scrolls it to each new row.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -313,11 +322,6 @@ fun ChatScreen(
     composerFocus: FocusRequester = remember { FocusRequester() },
     listState: LazyListState = rememberLazyListState(),
 ) {
-    val rows = state.turns.size + state.failedSends.size
-    LaunchedEffect(rows) {
-        if (rows > 0) listState.animateScrollToItem(rows - 1)
-    }
-
     Scaffold(
         modifier = modifier,
         topBar = {
