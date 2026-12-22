@@ -5919,7 +5919,7 @@ export interface components {
       message_file_ids?: string[];
       /** @description Workbench files to put in context for this turn. */
       fab_file_ids?: string[];
-      /** @description Project to run the turn in: its instructions and files are put in context, as for a turn sent from the project in the web app. The caller must be able to read the project, and an API key must hold `projects:read`. */
+      /** @description Project to run the turn in: its instructions and files are put in context, as for a turn sent from the project in the web app. When omitted, a signed-in turn without `prompt_mode` uses the project that holds the notebook if exactly one readable project does; an API key must name it. The caller must be able to read the project, and an API key must hold `projects:read`. */
       project_id?: string;
       /** @description Earlier turns of the session to send as context. Defaults to 10. 14 is reserved and rejected with 422. */
       history_count?: number;
