@@ -444,4 +444,26 @@ describe('review round: binding and sentence shape', () => {
       expect(instructsMerge(text, '12', PLACE), text).toBe(true);
     }
   });
+
+  it('reads a closer as written: another script, emoji, digit or question mark after it asks', () => {
+    for (const text of [
+      'merge #12. Thanks \u3084\u3081\u3066',
+      'merge #12. Please \u043d\u0435 \u043d\u0430\u0434\u043e.',
+      'merge #12. Do it \u274C',
+      'merge #12. Do it \u{1F645}',
+      'merge #12. Do it?',
+      'merge #12. Go ahead?',
+      'merge #12. Please, 13.',
+    ]) {
+      expect(instructsMerge(text, '12', PLACE), text).toBe(false);
+    }
+    for (const text of [
+      'merge #12. Thank you \u{1F64F}',
+      'merge #12. Thanks!',
+      'merge #12. LGTM!!!',
+      'merge #12. Please. Do it. Ship it.',
+    ]) {
+      expect(instructsMerge(text, '12', PLACE), text).toBe(true);
+    }
+  });
 });

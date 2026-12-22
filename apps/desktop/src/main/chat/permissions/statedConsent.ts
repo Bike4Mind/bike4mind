@@ -240,18 +240,23 @@ export function instructsMerge(text: string, number: string, place: ChatPlace): 
   );
 }
 
-/** What may follow the merge sentence: a closer from this list, with punctuation and emoji ignored. */
-const CLOSER = /^(?:thanks|thank you|cheers|please|great|perfect|lgtm|looks good|go ahead|do it|ship it)$/;
+/**
+ * What may follow the merge sentence: a closer from this list as written, with only whitespace and `.` `!` `,`
+ * around it and one optional emoji from a short list. Any other character (`?`, a digit, another script or emoji)
+ * means it is not a closer.
+ */
+const CLOSER = new RegExp(
+  [
+    '^[\\s.!,]*',
+    '(?:thanks|thank\\s+you|cheers|please|great|perfect|lgtm|looks\\s+good|go\\s+ahead|do\\s+it|ship\\s+it)',
+    '[\\s.!,]*',
+    '(?:(?:\\u{1F64F}|\\u{1F44D}|\\u{1F642}|\\u{1F60A}|\\u{1F389})\\u{FE0F}?[\\s.!,]*)?$',
+  ].join(''),
+  'iu'
+);
 
 /** Anything else after a go-ahead (a retraction, a condition, more work first) may change it, so the card stays. */
-const isCloser = (sentence: string): boolean =>
-  CLOSER.test(
-    sentence
-      .toLowerCase()
-      .replace(/[^a-z\s]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-  );
+const isCloser = (sentence: string): boolean => CLOSER.test(sentence);
 
 /** A short hedge with no target of its own ("No.", "Stop.", "Wait.") reads as said of the merge after it. */
 function holdsBack(sentence: string): boolean {
