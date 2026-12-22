@@ -229,6 +229,11 @@ import {
   signInStart,
 } from './bootstrap/startupTrustGates.js';
 import { dispatch as dispatchCommand } from './commands/registry.js';
+import {
+  handleSandboxDisableCommand,
+  handleSandboxEnableCommand,
+  handleSandboxModeCommand,
+} from './commands/sandboxModeCommands.js';
 import { handleSandboxNetworkCommand } from './commands/sandboxNetworkCommand.js';
 import { handleSandboxTrustDomainCommand } from './commands/sandboxTrustDomainCommand.js';
 import { SESSION_RELEASE_TIMEOUT_MS, restartAfterSignIn } from './session/restartAfterSignIn.js';
@@ -3776,69 +3781,38 @@ function CliApp() {
       }
 
       case 'sandbox:enable': {
-        if (!state.sandboxOrchestrator) {
-          console.log('Sandbox not initialized');
-          break;
-        }
-        if (!state.sandboxOrchestrator.isAvailable()) {
-          console.log('Sandbox runtime not available on this platform');
-          break;
-        }
-        state.sandboxOrchestrator.setMode('auto-allow');
-        state.permissionManager?.setSandboxState('auto-allow', state.sandboxOrchestrator.isActive());
-        // Start the network proxy through the single lifecycle owner so it fails
-        // closed (no runtime network-on without a running proxy) if enabled.
-        const sandboxCfg = state.sandboxOrchestrator.getConfig();
-        if (sandboxCfg.network.enabled) {
-          const on = await state.sandboxOrchestrator.setNetworkEnabled(true);
-          const pm = state.sandboxOrchestrator.getProxyManager();
-          if (on && pm?.isRunning()) {
-            console.log(`🌐 Network proxy started on port ${pm.getPort()}`);
-          } else {
-            console.log('⚠️  Network filtering requested but the proxy failed to start; egress disabled');
-          }
-        }
-        // Persist ONLY the sandbox field. Spreading the merged effective config
-        // would launder repo-sourced preferences/tools/defaultModel into global.
-        await state.configStore.saveSandboxConfig(state.sandboxOrchestrator.getConfig());
-        console.log('Sandbox enabled (auto-allow mode)');
+        console.log(
+          await handleSandboxEnableCommand({
+            orchestrator: state.sandboxOrchestrator,
+            configStore: state.configStore,
+            permissionManager: state.permissionManager,
+          })
+        );
         break;
       }
 
       case 'sandbox:disable': {
-        if (!state.sandboxOrchestrator) {
-          console.log('Sandbox not initialized');
-          break;
-        }
-        // Route through the single lifecycle owner so the persisted state stays
-        // honest: this clears config.network.enabled and tears the proxy down,
-        // rather than leaving network.enabled: true on disk for a later boot to load.
-        await state.sandboxOrchestrator.setNetworkEnabled(false);
-        state.sandboxOrchestrator.setMode('disabled');
-        state.permissionManager?.setSandboxState('disabled', false);
-        await state.configStore.saveSandboxConfig(state.sandboxOrchestrator.getConfig());
-        console.log('Sandbox disabled');
+        console.log(
+          await handleSandboxDisableCommand({
+            orchestrator: state.sandboxOrchestrator,
+            configStore: state.configStore,
+            permissionManager: state.permissionManager,
+          })
+        );
         break;
       }
 
       case 'sandbox:mode': {
-        if (!state.sandboxOrchestrator) {
-          console.log('Sandbox not initialized');
-          break;
-        }
-        const modeArg = args[0];
-        if (modeArg !== 'auto-allow' && modeArg !== 'permissions') {
-          console.log('Usage: /sandbox:mode <auto-allow|permissions>');
-          break;
-        }
-        if (!state.sandboxOrchestrator.isAvailable()) {
-          console.log('Sandbox runtime not available on this platform');
-          break;
-        }
-        state.sandboxOrchestrator.setMode(modeArg);
-        state.permissionManager?.setSandboxState(modeArg, state.sandboxOrchestrator.isActive());
-        await state.configStore.saveSandboxConfig(state.sandboxOrchestrator.getConfig());
-        console.log(`Sandbox mode set to: ${modeArg}`);
+        console.log(
+          await handleSandboxModeCommand(
+            {
+              orchestrator: state.sandboxOrchestrator,
+              configStore: state.configStore,
+              permissionManager: state.permissionManager,
+            },
+            args[0]
+          )
+        );
         break;
       }
 
