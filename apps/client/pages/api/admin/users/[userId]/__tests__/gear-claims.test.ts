@@ -171,6 +171,14 @@ describe('POST /api/admin/users/[userId]/gear-claims/reset', () => {
     expect(h.reset.mock.calls[0][0].actorId).toBe('admin-2');
   });
 
+  it.each([
+    { kind: 'gear', key: 'image' },
+    { kind: 'promotion', key: 'voice' },
+  ])('resets the named item only: $kind $key', async item => {
+    expect(await call(resetRoute, { body: { ...item, reason: REASON } })).toMatchObject({ status: 200 });
+    expect(h.reset.mock.calls[0][0].item).toEqual(item);
+  });
+
   it('resets under the stored lower-case id when the path carries another case', async () => {
     await call(resetRoute, { body: BODY, userId: USER_ID.toUpperCase() });
     expect(h.reset.mock.calls[0][0].userId).toBe(USER_ID);

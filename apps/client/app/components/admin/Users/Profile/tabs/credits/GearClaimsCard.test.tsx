@@ -160,6 +160,16 @@ describe('GearClaimsCard', () => {
     await waitFor(() => expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith('Claim reset.'));
   });
 
+  it('reports the credits taken back when a claim listed as queued had been paid by then', async () => {
+    mocks.post.mockResolvedValue({ data: { outcome: 'reset', was: 'paid', creditsTakenBack: 200, balance: 3200 } });
+    renderCard();
+    await openDialog('promotion-launch');
+    submit();
+    await waitFor(() =>
+      expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith('Claim reset. 200 credits taken back.')
+    );
+  });
+
   it('needs a reason of 5 characters', async () => {
     renderCard();
     await openDialog('gear-voice');
