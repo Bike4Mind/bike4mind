@@ -10557,16 +10557,15 @@ export class ChatService {
     const fullAccessStops = codedFullAccessStops.map(([, reason]) => reason);
     const unshownStops = [...floorReasons, ...fullAccessStops].filter(reason => !asked.prompt.detail.includes(reason));
     const fullAccessExplanation = fullAccessStops.join(' ');
+    // A tool's reasons can include context that does not itself stop Full access. Name the
+    // every-mode floor separately instead of attributing that floor to every tool check.
+    const loggedFullAccessExplanation =
+      prompt.askInFull && !prompt.irreversible && prompt.reasons?.length
+        ? `This tool asks in every mode. Tool checks: ${fullAccessExplanation}`
+        : fullAccessExplanation;
     // The tool's own effect asked at the mode step (a run outside the sandbox, a signed-in site), or it cannot be undone.
     const toolStopped =
       prompt.irreversible === true || decision.parts.some(part => part.verdict === 'ask' && part.step === 'mode');
-    // A tool's reasons can include context that does not itself stop Full access. Name the
-    // every-mode floor separately instead of attributing that floor to every tool check, and only
-    // when the mode itself asked: an ask rule draws this card for calls Full access would run.
-    const loggedFullAccessExplanation =
-      toolStopped && prompt.askInFull && !prompt.irreversible && prompt.reasons?.length
-        ? `This tool asks in every mode. Tool checks: ${fullAccessExplanation}`
-        : fullAccessExplanation;
     let approvalDetail = asked.prompt.detail;
     const visibleToolReasons = (asked.prompt.reasons ?? []).filter((reason, index) => {
       const code = asked.prompt.reasonCodes?.[index];
@@ -10588,7 +10587,10 @@ export class ChatService {
         ...askedReasons,
         ...(floorHeld ? [`${FLOOR_ASK_PREFIX} ${floorReasons.join(' ')}`] : []),
         ...(modeStop ? [modeStop] : []),
-        ...(fullAccessStops.length > 0 ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`] : []),
+        // An ask rule also draws a card for a call Full access would run; the tool's reasons did not cause that one.
+        ...(toolStopped && fullAccessStops.length > 0
+          ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`]
+          : []),
       ].join(' ') || undefined;
     const approvalReasons = [...visibleToolReasons, ...askedReasons];
     let requestedAt: string | undefined;
