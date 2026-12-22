@@ -1128,6 +1128,8 @@ export interface ChatMessage {
    * `isTurnBudgetStop` covers mean the agent loop's own budget ran out mid-task.
    */
   stopReason?: string;
+  /** The model that hit the context limit, even when the request produced no round. Null for a CLI engine. */
+  contextLimitModel?: string | null;
   /** Set instead of a reply when the turn failed; the message is kept so the thread shows why. */
   error?: string;
   /**
@@ -2150,6 +2152,8 @@ type ChatStreamEventBody =
       /** The model the reply ran on, which can differ from the session's selected model; see ChatMessage.model. */
       model?: string;
       stopReason?: string;
+      /** See ChatMessage.contextLimitModel. */
+      contextLimitModel?: string | null;
       usage?: ChatUsage;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;
       toolCalls?: ChatToolCall[];

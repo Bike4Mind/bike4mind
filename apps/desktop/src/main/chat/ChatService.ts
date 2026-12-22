@@ -6489,6 +6489,7 @@ export class ChatService {
             ? { cachedAt: lastTiming.firstTokenAt ?? lastTiming.endedAt, ttl: cacheTtl, model: session.model }
             : undefined;
         const stats = replyStats();
+        const contextLimitModel = stopReason === 'context_limit' ? session.model : undefined;
 
         const message: ChatMessage = {
           id: replyId,
@@ -6497,6 +6498,7 @@ export class ChatService {
           createdAt: new Date().toISOString(),
           model: resume ? resume.model : session.model,
           stopReason,
+          ...(contextLimitModel !== undefined ? { contextLimitModel } : {}),
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
           ...(keepRounds ? { rounds } : {}),
           ...(keepRounds ? {} : plainRequestOf(rounds)),
@@ -6518,6 +6520,7 @@ export class ChatService {
           content: finalContent,
           model: message.model,
           stopReason,
+          ...(contextLimitModel !== undefined ? { contextLimitModel } : {}),
           usage,
           ...(contextSnapshot ? { contextSnapshot } : {}),
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
@@ -7208,6 +7211,7 @@ export class ChatService {
       content: message.content,
       model: message.model,
       stopReason: message.stopReason,
+      contextLimitModel: message.contextLimitModel,
       error: message.error,
       toolCalls: message.toolCalls,
       rounds: message.rounds,
