@@ -6,6 +6,7 @@ import { EmbedAllowlistEditor } from './EmbedAllowlistEditor';
 import { DiscoverableToggle } from './DiscoverableToggle';
 import { ExploreListingToggle } from './ExploreListingToggle';
 import { useUser } from '@client/app/contexts/UserContext';
+import { useExploreEnabled } from '@client/app/hooks/useExploreEnabled';
 import { getPublishedManageState, type PublishAccessGateRead } from '@client/app/utils/publishApi';
 
 export interface ManageSharingPanelProps {
@@ -33,6 +34,7 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
   const [listedInExplore, setListedInExplore] = useState(false);
   const [ownerId, setOwnerId] = useState<string | null>(null);
   const currentUserId = useUser(s => s.currentUser?.id);
+  const { available: exploreAvailable } = useExploreEnabled();
 
   useEffect(() => {
     let active = true;
@@ -92,7 +94,7 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
         isOpenPublic={isOpenPublic}
         testIdPrefix="manage-discoverable"
       />
-      <Divider />
+      {exploreAvailable && <Divider />}
       <ExploreListingToggle
         publicId={publicId}
         listed={listedInExplore}

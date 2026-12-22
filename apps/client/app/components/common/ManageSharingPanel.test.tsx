@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
@@ -93,6 +93,20 @@ describe('ManageSharingPanel', () => {
     it('stays visible but disabled on a private page', async () => {
       await renderPanel({ ...openPublic, visibility: 'private' }, 'private');
       expect(exploreToggle().disabled).toBe(true);
+    });
+
+    it('drops its divider along with the switch when Explore is not available', async () => {
+      await renderPanel({ ...openPublic, visibility: 'private' }, 'private');
+      const withExplore = screen.getAllByRole('separator').length;
+      cleanup();
+      exploreFlag.available = false;
+      try {
+        await renderPanel({ ...openPublic, visibility: 'private' }, 'private');
+        expect(screen.queryByTestId('manage-explore-listing-toggle')).toBeNull();
+        expect(screen.getAllByRole('separator')).toHaveLength(withExplore - 1);
+      } finally {
+        exploreFlag.available = true;
+      }
     });
   });
 
