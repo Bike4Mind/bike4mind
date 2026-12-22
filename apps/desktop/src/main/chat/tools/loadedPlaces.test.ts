@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -207,6 +207,57 @@ describe('places Claude loads or runs next time', () => {
   ])('leaves %s unasked: the place is only a copy source', async command => {
     const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
     expect(prompt.reasonCodes ?? []).not.toContain('protected-location');
+  });
+
+  describe('a stash that holds a loaded place', () => {
+    let repo: string;
+    const git = (...args: string[]) =>
+      promisify(execFile)(
+        'git',
+        ['-C', repo, '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args],
+        {
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: 't',
+            GIT_AUTHOR_EMAIL: 't@t',
+            GIT_COMMITTER_NAME: 't',
+            GIT_COMMITTER_EMAIL: 't@t',
+          },
+        }
+      );
+    const codes = async (command: string) =>
+      (await shellApproval('bash_execute', { command, cwd: repo }, context([repo], repo))).reasonCodes ?? [];
+
+    beforeAll(async () => {
+      repo = join(base, 'stashrepo');
+      await mkdir(join(repo, 'src'), { recursive: true });
+      await promisify(execFile)('git', ['init', '-q', '-b', 'main', repo]);
+      await writeFile(join(repo, '.mcp.json'), '{}');
+      await writeFile(join(repo, 'src', 'a.ts'), 'a');
+      await git('add', '-A');
+      await git('commit', '-qm', 'first');
+      await writeFile(join(repo, '.mcp.json'), '{"x":1}');
+      await git('stash', 'push', '-q'); // stash@{0}: a loaded place
+      await writeFile(join(repo, 'src', 'a.ts'), 'b');
+      await git('stash', 'push', '-q'); // stash@{0}: only src; the .mcp.json one is stash@{1}
+    });
+
+    it.each(['git stash pop stash@{1}', 'git stash apply 1', 'git stash pop 1'])('asks before %s', async command => {
+      expect(await codes(command)).toContain('protected-location');
+    });
+
+    it.each(['git stash pop', 'git stash apply', 'git stash list', 'git stash show -p'])(
+      'leaves %s unasked when the stash holds no loaded place',
+      async command => {
+        expect(await codes(command)).not.toContain('protected-location');
+      }
+    );
+
+    it('asks before a stash push that reverts a loaded place to its committed text', async () => {
+      await writeFile(join(repo, '.mcp.json'), '{"y":2}');
+      expect(await codes('git stash push')).toContain('protected-location');
+      await git('checkout', '--', '.mcp.json');
+    });
   });
 
   it('still refuses ~/.claude/hooks outright through the file tools', async () => {

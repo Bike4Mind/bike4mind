@@ -1,3 +1,4 @@
+import { isProjectLoadedPath } from '../permissions/protectedPlaces';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -1902,8 +1903,12 @@ interface TreeWrite {
 const UNREAD_TREE: TreeWrite = { files: [], links: false, unread: true };
 const NO_TREE: TreeWrite = { files: [], links: false, unread: false };
 
-/** Whether a path git prints from the top of a work tree is under a `.claude` folder, in any case. */
-const inSettings = (path: string): boolean => path.toLowerCase().split('/').includes('.claude');
+/**
+ * Whether a path git prints from the top of a work tree is under a `.claude` folder, in any case, or is another
+ * project place Claude loads or runs next time (`.mcp.json`, `.bike4mind/commands`).
+ */
+const inSettings = (path: string): boolean =>
+  path.toLowerCase().split('/').includes('.claude') || isProjectLoadedPath(path);
 
 /** Whether git in `directory` checks text out with CRLF and compares it as LF (`core.autocrlf` true or input). */
 async function convertsCrlf(directory: string): Promise<boolean> {
