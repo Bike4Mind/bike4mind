@@ -559,7 +559,10 @@ function reachesProtected(
   );
 }
 
-const COPY_PROGRAM = /^(?:\w+=\S*\s+)*(?:cp|rsync)\b/;
+const COPY_PROGRAM = /^(?:\w+=\S*\s+)*(?:(?:command|builtin)\s+)?(?:\S*\/)?(?:cp|rsync)(?:\s|$)/;
+/** An option of rsync that deletes or changes what it copies from; cp has none, so its sources are only read. */
+const SOURCE_CHANGING_OPTION = /(?:^|\s)--(?:remove-\S*|delete-\S*|move\S*)(?=\s|=|$)/;
+const isCopyOfSources = (words: string): boolean => COPY_PROGRAM.test(words) && !SOURCE_CHANGING_OPTION.test(words);
 const GIT_STAGING = /^git\s+(?:-C\s+\S+\s+)?add\b/;
 
 /**
@@ -572,7 +575,7 @@ function writesLoadedPlace(scan: ShellScan): boolean {
   if (scan.writtenTrees.some(path => isProjectLoadedPath(path))) return true;
   if (scan.readOnly) return false;
   const acting = scan.commands.filter(entry => !entry.readOnly);
-  if (acting.length > 0 && acting.every(entry => GIT_STAGING.test(entry.words) || COPY_PROGRAM.test(entry.words))) {
+  if (acting.length > 0 && acting.every(entry => GIT_STAGING.test(entry.words) || isCopyOfSources(entry.words))) {
     return false;
   }
   return [...(scan.writtenPlaces ?? []), ...(scan.paths ?? [])].some(path => isProjectLoadedPath(path));

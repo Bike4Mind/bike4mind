@@ -181,6 +181,8 @@ describe('places Claude loads or runs next time', () => {
     'chmod +x .claude/hooks/h.sh',
     'rm .claude/commands/c.md',
     'rm .mcp.json',
+    'rsync --remove-source-files .mcp.json stage-m.json',
+    'rsync -a --remove-source-files .claude/skills/ stage-out/',
     'truncate -s 0 .mcp.json',
     'git rm .mcp.json',
   ])('asks about %s, as it does for the project settings', async command => {
@@ -195,13 +197,17 @@ describe('places Claude loads or runs next time', () => {
     expect(prompt.reasonCodes ?? []).toContain('settings-write-unfollowable');
   });
 
-  it.each(['cp .mcp.json copy.json', 'cp .mcp.json src/a.txt', 'cp -r .claude/skills/s /tmp/out'])(
-    'leaves %s unasked: the place is only a copy source',
-    async command => {
-      const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
-      expect(prompt.reasonCodes ?? []).not.toContain('protected-location');
-    }
-  );
+  it.each([
+    'cp .mcp.json copy.json',
+    '/bin/cp .mcp.json keep.json',
+    'command cp .mcp.json keep.json',
+    'rsync -a .mcp.json keep.json',
+    'cp .mcp.json src/a.txt',
+    'cp -r .claude/skills/s /tmp/out',
+  ])('leaves %s unasked: the place is only a copy source', async command => {
+    const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
+    expect(prompt.reasonCodes ?? []).not.toContain('protected-location');
+  });
 
   it('still refuses ~/.claude/hooks outright through the file tools', async () => {
     await expect(resolveWritablePath(join(home, '.claude/hooks/h.sh'), context([home], home))).rejects.toThrow(
@@ -228,9 +234,12 @@ describe('places Claude loads or runs next time', () => {
     it.each([
       ['full', () => buildProfile([], [project])],
       ['protected-locations', () => buildProtectedOnlyProfile([])],
-    ])('the %s profile denies every place', (_name, build) => {
+    ])('the %s profile denies every place and the creation of its dot folders', (_name, build) => {
       const lines = build().split('\n');
       for (const expected of rules) expect(lines).toContain(expected);
+      for (const operation of ['file-write-create', 'file-write-unlink']) {
+        expect(lines).toContain(`(deny ${operation} (regex #"/${caselessRegexLiteral('.bike4mind')}$"))`);
+      }
     });
   });
 
