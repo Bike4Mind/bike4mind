@@ -480,6 +480,7 @@ describe('dataSubscribeRequest WS handler - quest field scoping', () => {
     expect(scopedFields).not.toHaveProperty('promptMeta.functionCalls.error');
     // The callback belongs to whichever API key armed it, possibly a collaborator's.
     expect(scopedFields).toEqual(serverOnlyQuestExclusions);
+    expect(noopLogger.warn).not.toHaveBeenCalled();
   });
 
   it('still excludes returnValue/error when the caller only has a share on the requested session', async () => {
@@ -547,6 +548,18 @@ describe('dataSubscribeRequest WS handler - quest field scoping', () => {
       requestedSessionId: 'sess-1',
       error,
     });
+    expect(mockUpsertSubscriber).not.toHaveBeenCalled();
+  });
+
+  it('does not report a failed access filter to the client', async () => {
+    const error = new Error('filter failed');
+    vi.mocked(accessibleBy).mockImplementationOnce(() => {
+      throw error;
+    });
+
+    await expect(func(questEvent() as any, {} as any, noopLogger as any)).rejects.toBe(error);
+
+    expect(sendToConnection).not.toHaveBeenCalled();
     expect(mockUpsertSubscriber).not.toHaveBeenCalled();
   });
 });

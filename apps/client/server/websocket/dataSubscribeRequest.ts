@@ -60,8 +60,7 @@ function extractRawSubscriptionId(rawBody: unknown): string | undefined {
 
 /**
  * Notifies the client that its `subscribe_query` frame was refused, its session lookup failed, or
- * its initial fetch was aborted - the three failure modes on this path that are not auth failures,
- * so they can fire for a caller whose frame is otherwise well-formed. None of them
+ * its initial fetch was aborted. None of these
  * throws an UnauthorizedError/JsonWebTokenError/ForbiddenError, so withWebSocketContext's status
  * code never reaches the client as a frame; without this, the caller sees silence and the surface
  * just never updates. Deliberately not used for auth failures - those keep their existing behavior.
@@ -164,7 +163,7 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
   let isOwnQuestSession = false;
   if (collectionName === Quest.collection.collectionName) {
     const requestedSessionId = typeof query.sessionId === 'string' ? query.sessionId : undefined;
-    // Built outside the try: an access failure must not be reported through notifySubscribeError.
+    // Built outside the try: only a failed lookup is reported to the client, not a failed access filter.
     const sessionFilter = accessibleBy(userAbility).ofType(SessionModel);
     let foundSessions;
     try {
