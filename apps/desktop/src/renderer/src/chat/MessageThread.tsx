@@ -27,6 +27,7 @@ import {
   lastBoundaryIndex,
   RUN_BUDGET_STOP,
   SERVER_CREDENTIALS_STOP,
+  sentWhileWorking,
   SESSION_EXPIRED_STOP,
   type ChatMessage,
   type ChatToolCall,
@@ -52,7 +53,7 @@ import { OPTIMISTIC_ID_PREFIX } from './arrivedMessage';
 import { failureAnchor, type AutoCompaction } from './autoCompaction';
 import { TurnStatus } from './TurnStatus';
 import { AttachmentRow } from './Attachments';
-import { ChevronIcon } from './icons';
+import { ChevronIcon, ClockIcon } from './icons';
 import { contentColumnSx, scrollingColumnHostSx } from './layout';
 import { ReplyMarkdown } from './markdown/ReplyMarkdown';
 import { FindBar } from './FindBar';
@@ -66,6 +67,7 @@ import { MentionedText, SessionLink } from './SessionLink';
 import { ChildReportCard } from './ChildReportCard';
 import { childCardLayout, type ChildCardsLive } from './childCardLayout';
 import { ChildSessionCards } from './ChildSessionCards';
+import { ChangeContextSizeLink } from './localContextLink';
 import { callsIn, roundsOf } from './replyRounds';
 import { skillChipColor, skillSourceLabel } from './skillMenu';
 import { useShowDollarCosts } from './costDisplay';
@@ -115,10 +117,12 @@ function StopReasonRow({
   reason,
   onContinue,
   sessionId,
+  modelId,
 }: {
   reason?: string;
   onContinue?: () => void;
   sessionId?: string | null;
+  modelId?: string;
 }) {
   // Continue alone would be refused again: only a raise resumes the run. Offered on the last turn only.
   if (reason === RUN_BUDGET_STOP) {
@@ -149,9 +153,20 @@ function StopReasonRow({
   // way, and a button that cannot work is worse than no button. Says what to do instead.
   if (reason === 'context_limit') {
     return (
-      <Chip size="sm" color="warning" variant="soft" sx={{ mt: 1 }} data-testid="chat-context-limit-chip">
-        Stopped - this conversation filled the model's context. Start a new one to carry on.
-      </Chip>
+      <Stack
+        direction="row"
+        spacing={1}
+        alignItems="center"
+        sx={{ mt: 1 }}
+        flexWrap="wrap"
+        useFlexGap
+        data-testid="chat-context-limit-row"
+      >
+        <Chip size="sm" color="warning" variant="soft" data-testid="chat-context-limit-chip">
+          Stopped - this conversation filled the model's context. Start a new one to carry on.
+        </Chip>
+        <ChangeContextSizeLink modelId={modelId} />
+      </Stack>
     );
   }
   if (reason === SESSION_EXPIRED_STOP) {
@@ -362,7 +377,7 @@ const UserTurn = memo(function UserTurn({
     );
   }
 
-  return (
+  const bubble = (
     <Stack direction="row" justifyContent="flex-end" alignItems="flex-end" spacing={0.5} sx={revealCopyButtonSx}>
       {editable && <EditMessageButton disabled={editDisabled} onClick={() => setEditing(true)} />}
       {copyText && <CopyMessageButton text={copyText} testId="chat-message-user-copy-btn" />}
@@ -449,6 +464,23 @@ const UserTurn = memo(function UserTurn({
           ))
         )}
       </Sheet>
+    </Stack>
+  );
+
+  // Below the bubble, not in it: how the message was delivered, not what the user wrote.
+  if (!sentWhileWorking(message)) return bubble;
+  return (
+    <Stack spacing={0.25}>
+      {bubble}
+      <Typography
+        level="body-xs"
+        textColor="text.tertiary"
+        startDecorator={<ClockIcon size={12} />}
+        sx={{ alignSelf: 'flex-end' }}
+        data-testid="chat-message-user-midturn"
+      >
+        Sent while working
+      </Typography>
     </Stack>
   );
 });
@@ -566,6 +598,7 @@ const AssistantTurn = memo(function AssistantTurn({
   regenerateWarns = false,
   onExportReply,
   sessionId,
+  allowHostsIn,
   status,
   live = false,
   skipRounds = 0,
@@ -580,6 +613,11 @@ const AssistantTurn = memo(function AssistantTurn({
   onExportReply?: (messageId: string) => void;
   /** The open conversation, for the controls a stopped turn offers; absent with none open. */
   sessionId?: string | null;
+  /**
+   * The open conversation, on every stored reply: a row's "Allow <host> for this project" names it. Absent on the
+   * reply still streaming, which main has not stored yet, so it could not find the call.
+   */
+  allowHostsIn?: string;
   onRespond: RespondToApproval;
   /** Absent with no conversation open; the running-command control is then not drawn. */
   onMove?: MoveCallToBackground;
@@ -667,6 +705,7 @@ const AssistantTurn = memo(function AssistantTurn({
               onRespond={onRespond}
               {...(onMove ? { onMove } : {})}
               {...(sessionId ? { sessionId } : {})}
+              {...(allowHostsIn ? { allowHostsIn } : {})}
             />
           </Box>
         );
@@ -689,7 +728,15 @@ const AssistantTurn = memo(function AssistantTurn({
         </Alert>
       )}
 
-      <StopReasonRow reason={message.stopReason} onContinue={onContinue} sessionId={sessionId} />
+      {/* message.model is the model the reply started on; a reply continued on another model
+          names its stopping model on its last stored round. A request that overflowed before
+          producing anything stores no round, so that case still falls back to an earlier model. */}
+      <StopReasonRow
+        reason={message.stopReason}
+        onContinue={onContinue}
+        sessionId={sessionId}
+        modelId={message.rounds?.at(-1)?.model ?? message.model}
+      />
 
       {/* Last, under the reply it describes, which is where the eye already is while a turn
           runs. It lived in the composer before and read as a property of the input box rather
@@ -1410,6 +1457,7 @@ export function MessageThread({
             : {})}
           {...(regenerable?.id === message.id && onRegenerate ? { onRegenerate, regenerateWarns } : {})}
           {...(onExportReply ? { onExportReply } : {})}
+          {...(sessionId && !(index === messages.length - 1 && streaming) ? { allowHostsIn: sessionId } : {})}
           {...(index === messages.length - 1 && streaming ? { status, live: true } : {})}
           {...(skipRounds > 0 ? { skipRounds } : {})}
           {...(statsRail ? { rail: true } : {})}

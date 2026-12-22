@@ -249,7 +249,7 @@ export interface paths {
     put?: never;
     /**
      * Add a turn to a session
-     * @description Adds a user message to a session (called a "notebook" in the product UI), or to a new one when `new_session` is true, and runs the assistant reply through the same pipeline as the web app, so the turn appears in the session and every other client watching it sees it live. A successful request is answered with an SSE stream (`text/event-stream`): a `meta` event carrying `requestId`, a `turn` event with the new `quest_id` and `session_id`, then `delta` events (`{ quest_id, slot, text }`) that each APPEND `text` to reply slot `slot`, and `replace` events (`{ quest_id, slot, text }`) that REPLACE a slot whole when the server reset or rewrote it (a retry, a rapid-reply handoff). Thinking models stream their reasoning in an earlier slot than the answer. One `settled` event (`{ quest_id, status, failed, credits_used, error_code }`) follows the last slot event, then `data: [DONE]`. `status` is `done` or `stopped`; when `failed` is true the slots hold an explanation rather than an answer, and `error_code` names the cause when it is a known one.
+     * @description Adds a user message to a session (called a "notebook" in the product UI), or to a new one when `new_session` is true, and runs the assistant reply through the same pipeline as the web app, so the turn appears in the session and every other client watching it sees it live. A successful request is answered with an SSE stream (`text/event-stream`): a `meta` event carrying `requestId`, a `turn` event with the new `quest_id` and `session_id`. The `turn` event also includes `refusal: { message?, error_code? }` when the quest already failed before dispatch. Then `delta` events (`{ quest_id, slot, text }`) each APPEND `text` to reply slot `slot`, and `replace` events (`{ quest_id, slot, text }`) that REPLACE a slot whole when the server reset or rewrote it (a retry, a rapid-reply handoff). Thinking models stream their reasoning in an earlier slot than the answer. One `settled` event (`{ quest_id, status, failed, credits_used, error_code }`) follows the last slot event, then `data: [DONE]`. `status` is `done` or `stopped`; when `failed` is true the slots hold an explanation rather than an answer, and `error_code` names the cause when it is a known one.
      *
      *     DISCONNECTS. Closing the stream detaches from the turn; it does not stop it. The turn runs to the end and is saved to the session, and an API key's concurrent-request slot stays held until the turn finishes. Stop a turn with `POST /api/sessions/{id}/chat/stop-reply`.
      *
@@ -5729,6 +5729,18 @@ export interface components {
           type: 'turn';
           quest_id: string;
           session_id: string;
+          refusal?: {
+            message?: string;
+            /** @enum {string} */
+            error_code?:
+              | 'insufficient_credits'
+              | 'spend_cap_exceeded'
+              | 'spend_frozen'
+              | 'free_quest_limit_reached'
+              | 'run_budget_exhausted'
+              | 'admin_ai_budget_exhausted'
+              | 'content_blocked';
+          };
         }
       | {
           /** @enum {string} */
@@ -26917,7 +26929,10 @@ export interface operations {
   };
   getClientConfig: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description List models for a JWT turn billed to personal credits. API keys retain their own payer. */
+        billing_scope?: 'personal';
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -26976,6 +26991,29 @@ export interface operations {
           'X-Request-ID'?: string;
           /** @description The methods this path serves. GET implies HEAD. */
           Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
           [name: string]: unknown;
         };
         content: {

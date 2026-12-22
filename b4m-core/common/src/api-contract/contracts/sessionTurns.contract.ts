@@ -35,7 +35,8 @@ export const createSessionTurnContract = defineEndpoint({
     'assistant reply through the same pipeline as the web app, so the turn appears in the session and ' +
     'every other client watching it sees it live. A successful request is answered with an SSE stream ' +
     '(`text/event-stream`): a `meta` event carrying `requestId`, a `turn` event with the new `quest_id` ' +
-    'and `session_id`, then `delta` events (`{ quest_id, slot, text }`) that each APPEND `text` to reply ' +
+    'and `session_id`. The `turn` event also includes `refusal: { message?, error_code? }` when the quest ' +
+    'already failed before dispatch. Then `delta` events (`{ quest_id, slot, text }`) each APPEND `text` to reply ' +
     'slot `slot`, and `replace` events (`{ quest_id, slot, text }`) that REPLACE a slot whole when the ' +
     'server reset or rewrote it (a retry, a rapid-reply handoff). Thinking models stream their reasoning ' +
     'in an earlier slot than the answer. One `settled` event (`{ quest_id, status, failed, credits_used, ' +

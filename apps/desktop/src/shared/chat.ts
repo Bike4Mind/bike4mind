@@ -324,6 +324,13 @@ export interface ChatToolCall {
    * approval gate and absent on one that never needed approval. Absent on older sessions too.
    */
   approval?: ChatToolApproval;
+  /**
+   * Hosts the sandbox proxy refused during this call on an HTTPS tunnel for not being on the list
+   * (`SandboxNetworkReport.unlistedHosts`), in ASCII (punycode for an internationalized name), set
+   * only by the main process from the proxy's own log. The row offers "Allow <host> for this project"
+   * for each, and main adds a host only if it is listed here (main/chat/refusedHostAction.ts).
+   */
+  refusedHosts?: string[];
 }
 
 /** Why a call settled without anyone deciding it: the card was closed out from under it. */
@@ -2851,4 +2858,16 @@ export function isResumableStop(reason?: string): boolean {
     reason === RUN_BUDGET_STOP ||
     reason === HOST_STOPPED_STOP
   );
+}
+
+/**
+ * Rides in `notes` with a message typed while the turn ran, so the model answers it without
+ * dropping the task. Written by ChatService.takeArrivals; the thread reads it to caption the bubble.
+ */
+export const MID_TURN_NOTE =
+  'The user sent this while you were still working. Answer or act on it now, then carry on with the task unless it changes what they want.';
+
+/** A message the user typed that reached a turn already running, rather than starting one. */
+export function sentWhileWorking(message: Pick<ChatMessage, 'system' | 'notes'>): boolean {
+  return !message.system && (message.notes ?? []).includes(MID_TURN_NOTE);
 }

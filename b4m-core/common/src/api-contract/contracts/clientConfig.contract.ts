@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { defineEndpoint } from '../defineEndpoint';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 // Specific files, not the barrel (`../../schemas`) - see the note in tools.contract.ts.
@@ -32,6 +33,12 @@ export const getClientConfigContract = defineEndpoint({
   tags: ['Account'],
   auth: 'apiKeyOrJwt',
   scopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT, ApiKeyScope.AI_GENERATE],
+  queryParams: z.object({
+    billing_scope: z
+      .literal('personal')
+      .optional()
+      .describe('List models for a JWT turn billed to personal credits. API keys retain their own payer.'),
+  }),
   emitsRateLimitHeaders: true,
   responses: {
     200: {

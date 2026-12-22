@@ -90,6 +90,7 @@ function geminiOutputTokens(usage: GenerateContentResponse['usageMetadata']): nu
 }
 
 export class GeminiBackend implements ICompletionBackend {
+  readonly supportsSingleAttempt = true;
   // Built on the first request, so importing llm-adapters does not load @google/genai.
   private _api?: GoogleGenAI;
   private readonly apiKey: string;
@@ -106,6 +107,7 @@ export class GeminiBackend implements ICompletionBackend {
   private async api(): Promise<GoogleGenAI> {
     if (!this._api) {
       const { GoogleGenAI } = await import('@google/genai');
+      // The SDK calls fetch once when no client retryOptions are set. Leave retries to this adapter.
       this._api ??= new GoogleGenAI({ apiKey: this.apiKey });
     }
     return this._api;
@@ -749,7 +751,7 @@ export class GeminiBackend implements ICompletionBackend {
     callback: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
-    const retrySignal = getAbortAwareRetrySignal(options);
+    const retrySignal = getAbortAwareRetrySignal(options, this.supportsSingleAttempt);
     this.currentModel = modelName;
     // A catalog-only id (one model discovery promoted) is absent from the literal list,
     // so fall back to the record getLlmByModel handed over.
@@ -1281,7 +1283,10 @@ export class GeminiBackend implements ICompletionBackend {
                 );
               },
               retrySignal,
-              { isRetryable: error => isTransportError(error) && !isHeadersTimeoutError(error) }
+              {
+                isRetryable: error => isTransportError(error) && !isHeadersTimeoutError(error),
+                ...(options.retryMode === 'single-attempt' ? { maxAttempts: 1 } : {}),
+              }
             )
           : await withAbortListener(options.abortSignal, abortListener, () =>
               retryTransportErrors(() => api.models.generateContent(request), {

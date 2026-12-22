@@ -90,8 +90,8 @@ machine's sessions). The wire types, the method table (`HostMethods`) and the no
   still decode; regenerate before shipping a removed, renamed or retyped field.
 - **Filter.** `openapi-generator-config.yaml` lists the operations the app uses. The full spec generates
   ~140k lines; add an operation to the `filter.operations` list when a screen needs it.
-  `sendChatMessage` is excluded: its request schema has both `max_tokens` and `maxTokens`, which collide and do not compile,
-  so chat uses the hand-written `ChatSendWire`.
+  Sending a chat message is not generated: it goes through `POST /api/v1/sessions` and `POST /api/v1/turns`, an SSE route the
+  generated client would buffer whole, so chat uses the hand-written `ChatSendWire` and `TurnSender`.
 
 Regenerate:
 

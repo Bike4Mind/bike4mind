@@ -176,11 +176,17 @@ const SessionTurnMetaEventSchema = z.object({
   requestId: z.string(),
 });
 
-/** Sent once the turn's quest exists, so the caller can map it to the session's message list. */
+/** Sent once the quest exists, with its refusal if it already failed before dispatch. */
 const SessionTurnStartedEventSchema = z.object({
   type: z.literal('turn'),
   quest_id: z.string(),
   session_id: z.string(),
+  refusal: z
+    .object({
+      message: z.string().optional(),
+      error_code: z.enum(QUEST_OUTCOME_ERROR_CODES).optional(),
+    })
+    .optional(),
 });
 
 /**

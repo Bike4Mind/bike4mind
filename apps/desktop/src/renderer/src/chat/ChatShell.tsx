@@ -2501,6 +2501,7 @@ export function ChatShell({
                           onCancel={conversation.cancelQueued}
                           onSendNow={conversation.sendQueuedNow}
                           canSendNow={turnOpen}
+                          showHint
                         />
                       )
                     }

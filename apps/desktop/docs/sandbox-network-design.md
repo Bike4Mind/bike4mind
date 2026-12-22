@@ -154,7 +154,7 @@ Defaults, shipped in code and shown read-only in Settings:
 
 Additions:
 
-- **User list:** Settings > Approvals > "Sandbox network". Hosts added here apply to every project.
+- **User list:** Settings > Permissions > "Sandbox network". Hosts added here apply to every project.
 - **Project list:** kept in the app's data folder, keyed by project path. It is never read from a
   file in the repo, because the sandboxed command could write that file.
 - **Storage is a protected location:** both lists live in the app's data folder (the Electron
@@ -166,6 +166,8 @@ Additions:
   - The action runs in the main process only, never as a model tool call.
   - It shows the exact host in ASCII, and in punycode for an internationalized name.
   - It offers only the host the proxy refused, never a value taken from other model output.
+  - The action shows under the tool row, even when the call then ran again outside and succeeded
+    (4.9). Allowing the host keeps the next run of that call inside the sandbox.
 
 **Decision (v1):** a host not on the list gets `403` with a one-line body naming the host. The
 call is logged, and the sandboxed command fails. The model may retry with `unsandboxed: true`.
@@ -325,8 +327,9 @@ can use. It is never set for a call that has an unread sub-command.
   `networkHosts: [{ host, allowed }]` once the call ends (in a second line, see 4.9). Reason codes
   stay append-only.
 - **The tool result** of a call that hit a refusal names the refused hosts, so the model does not
-  have to guess from an error message. Until step 6 a refused call falls back (4.9), so the model
-  sees only the result of the run outside, and the refused hosts are in the log only.
+  have to guess from an error message. A refused call falls back (4.9), so the model sees only the
+  result of the run outside. Since step 6 the call's row also lists each host refused on an HTTPS
+  tunnel for not being on the list, with an "Allow <host> for this project" action (4.3).
 
 ### 4.9 Fallback to the run outside (step 4)
 
@@ -468,7 +471,7 @@ programs or environments (`~/.cargo/bin`, `GOBIN`, pipx and poetry environments)
 
 **Hosts.** No change to the default list (4.3). npm-family installs use `registry.npmjs.org`
 and `registry.yarnpkg.com`; git and tarball dependencies use the GitHub hosts already listed.
-Private registries come from the user or project list (Settings > Approvals > "Sandbox network").
+Private registries come from the user or project list (Settings > Permissions > "Sandbox network").
 Hosts that postinstall scripts download from (`nodejs.org` for node-gyp headers, browser and
 binary CDNs) are not added: they are refused and the call falls back, and the log names them, so
 Canary data decides whether any is worth a default.
@@ -734,7 +737,7 @@ Each step is its own PR. Steps 1 to 3 change nothing a user sees.
    - defaults, the user list and the per-project list in the data folder;
    - a write denial for that folder in the protected-locations profile;
    - git-remote host discovery;
-   - Settings > Approvals > "Sandbox network", with read-only defaults and editable additions;
+   - Settings > Permissions > "Sandbox network", with read-only defaults and editable additions;
    - all behind a preference that is off on stable and on in prerelease builds.
 3. **Routing split:** `networkReason` returns proxyable or not proxyable, applied in the order of
    4.6, with tests over the existing routing cases. With the preference off, both still route

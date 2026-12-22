@@ -59,6 +59,7 @@ const xaiOutputTokens = (
 ): number => (usage?.completion_tokens || 0) + (usage?.completion_tokens_details?.reasoning_tokens || 0);
 
 export class XAIBackend implements ICompletionBackend {
+  readonly supportsSingleAttempt = true;
   private _baseUrl = 'https://api.x.ai/v1';
   private _api: OpenAI;
   private logger: Logger;
@@ -195,7 +196,7 @@ export class XAIBackend implements ICompletionBackend {
     callback: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
-    const retrySignal = getAbortAwareRetrySignal(options);
+    const retrySignal = getAbortAwareRetrySignal(options, this.supportsSingleAttempt);
     this.currentModel = model;
     options = {
       temperature: 0.9,
@@ -324,7 +325,11 @@ export class XAIBackend implements ICompletionBackend {
         ...(retrySignal ? { maxRetries: 0 } : {}),
         headers,
       });
-    const response = retrySignal ? await retryAbortAware(create, retrySignal) : await create();
+    const response = retrySignal
+      ? await retryAbortAware(create, retrySignal, {
+          ...(options.retryMode === 'single-attempt' ? { maxAttempts: 1 } : {}),
+        })
+      : await create();
     let inputTokens = 0;
     let outputTokens = 0;
 

@@ -18,6 +18,9 @@ const db = vi.hoisted(() => ({
   findUser: vi.fn(),
   findQuest: vi.fn(),
   updateUser: vi.fn().mockResolvedValue(undefined),
+  cacheRepository: {
+    tryIncrementWithinLimitFixedWindow: vi.fn(async () => ({ success: true, expiresAt: new Date() })),
+  },
 }));
 vi.mock('@bike4mind/database', () => ({
   connectDB: vi.fn(),
@@ -30,10 +33,9 @@ vi.mock('@bike4mind/database', () => ({
   spendFreezeRepository: {},
   usageEventRepository: {},
   userRepository: { update: db.updateUser },
-  cacheRepository: {
-    tryIncrementWithinLimitFixedWindow: vi.fn(async () => ({ success: true, expiresAt: new Date() })),
-  },
+  cacheRepository: db.cacheRepository,
 }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: db.cacheRepository }));
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { update: db.updateUser } }));
 vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({ spendFreezeRepository: {} }));
 vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({ usageEventRepository: {} }));
@@ -330,15 +332,27 @@ describe('POST /api/v1/turns', () => {
   });
 
   it('settles from the stored quest when invoke refused the turn without dispatching it', async () => {
-    invoke.fn.mockResolvedValue({ id: QUEST_ID });
-    db.findQuest.mockResolvedValue({ status: 'done', reply: 'No credits', errorCode: 'insufficient_credits' });
+    invoke.fn.mockResolvedValue({ id: QUEST_ID, status: 'done', type: 'error', reply: 'No credits' });
+    db.findQuest.mockResolvedValue({
+      status: 'done',
+      type: 'error',
+      reply: 'No credits',
+      errorCode: 'insufficient_credits',
+    });
 
     const res = await post(VALID_BODY);
     const events = parseEvents(await res.text())
       .slice(0, -1)
-      .map(event => JSON.parse(event));
+      .map(event => SessionTurnStreamEventSchema.parse(JSON.parse(event)));
 
     expect(processQuest).not.toHaveBeenCalled();
+    expect(db.findQuest).toHaveBeenCalledTimes(1);
+    expect(events[1]).toEqual({
+      type: 'turn',
+      quest_id: QUEST_ID,
+      session_id: SESSION_ID,
+      refusal: { message: 'No credits', error_code: 'insufficient_credits' },
+    });
     expect(events.at(-1)).toEqual({
       type: 'settled',
       quest_id: QUEST_ID,
@@ -346,6 +360,21 @@ describe('POST /api/v1/turns', () => {
       failed: true,
       error_code: 'insufficient_credits',
     });
+  });
+
+  it('reports an unclassified refusal in the first turn event', async () => {
+    invoke.fn.mockResolvedValue({ id: QUEST_ID, status: 'done', type: 'error', reply: 'Model not available' });
+    db.findQuest.mockResolvedValue({ status: 'done', type: 'error', reply: 'Model not available' });
+
+    const res = await post(VALID_BODY);
+    const events = parseEvents(await res.text());
+    expect(SessionTurnStreamEventSchema.parse(JSON.parse(events[1]!))).toEqual({
+      type: 'turn',
+      quest_id: QUEST_ID,
+      session_id: SESSION_ID,
+      refusal: { message: 'Model not available' },
+    });
+    expect(processQuest).not.toHaveBeenCalled();
   });
 
   it.each([
