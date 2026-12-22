@@ -24,9 +24,10 @@ const consentControlsSchema = z.array(consentControlSchema);
 export const CONSENT_CONTROLS = String.raw`(() => {
   ${PAGE_HELPERS}
   var ATTR = 'data-b4m-ref';
-  var NAMED = /cookie|consent|gdpr/i;
+  var NAMED = /cookie|consent|gdpr|didomi|qc-cmp|iubenda/i;
   var DIALOG = '[role=dialog],[role=alertdialog],[aria-modal=true],dialog';
   var HINT = '[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i],[id*=gdpr i],[class*=gdpr i],' +
+    '[id*=didomi i],[class*=didomi i],[id*=qc-cmp i],[class*=qc-cmp i],[id*=iubenda i],[class*=iubenda i],' +
     '[aria-label*=cookie i],[aria-label*=consent i],[role=dialog],[role=alertdialog],[aria-modal=true],dialog';
   var CONTROLS = 'button,[role=button],a,input[type=button],input[type=submit]';
   function overlay(el) {
@@ -79,7 +80,6 @@ const NECESSARY_ONLY =
   /\bonly\s+(the\s+)?(strictly\s+)?(necessary|essential|required)\b|\b(necessary|essential|required)\s+(cookies\s+)?only\b|^(use|allow|accept)\s+(only\s+)?(strictly\s+)?(necessary|essential|required)(\s+cookies)?$/i;
 const MANAGE = /\b(manage|preferences|settings|customi[sz]e|options|choices)\b/i;
 const DISMISS = /^(close|dismiss|x|\u00d7|\u2715|close (banner|dialog|notice))$/i;
-const ACCEPT = /\b(accept|agree|allow|consent|ok|okay|got\s+it|understood)\b/i;
 // "consent" is left out: it is a noun in settings labels such as "Manage consent".
 const ACCEPTS_ITSELF = /\b(accept|agree|allow|ok|okay|got\s+it|understood)\b/i;
 
@@ -95,10 +95,10 @@ const savesChoices = (c: ConsentControl) =>
 
 /**
  * The control that clears a consent banner while consenting to as little as possible: a decline
- * choice, else a plain close, else the banner's settings (where a decline often hides), else
- * accept only when the banner offers no way to decline and is not a settings panel. In a settings
- * panel Bob opened himself that offers no decline, it saves the choices as they stand (optional
- * cookies stay off); it never accepts there.
+ * choice, else a plain close, else the banner's settings (where a decline often hides). In a
+ * settings panel Bob opened himself that offers no decline, it saves the choices as they stand
+ * (optional cookies stay off). It never accepts: a box wrongly taken for a cookie banner must not
+ * be able to agree to anything for the user.
  */
 export function chooseConsentControl(
   controls: readonly ConsentControl[],
@@ -108,10 +108,7 @@ export function chooseConsentControl(
   const fallback = () => {
     if (openedSettings) return controls.some(declines) ? undefined : controls.find(savesChoices);
     if (controls.some(savesChoices)) return undefined;
-    return (
-      allowed.find(c => opensSettings(c.label)) ??
-      (controls.some(declines) ? undefined : allowed.find(c => ACCEPT.test(c.label)))
-    );
+    return allowed.find(c => opensSettings(c.label));
   };
   return (
     allowed.find(c => REJECT.test(c.label)) ??

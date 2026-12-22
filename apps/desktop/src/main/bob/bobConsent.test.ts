@@ -70,7 +70,7 @@ describe('CONSENT_CONTROLS', () => {
 
   it('declines a named cookie banner that also links to the terms', async () => {
     inPage(
-      `document.body.innerHTML = '<div role="dialog" class="qc-cmp2-container consent"><p>We use cookies. See our Terms of Service.</p><button>Accept all</button><button>Reject all</button></div>'`
+      `document.body.innerHTML = '<div role="dialog" class="qc-cmp2-container"><p>We use cookies. See our Terms of Service.</p><button>Accept all</button><button>Reject all</button></div>'`
     );
     const page = {
       evaluate: async (expression: string) => inPage<unknown>(expression),
@@ -78,6 +78,39 @@ describe('CONSENT_CONTROLS', () => {
     };
 
     expect(await dismissConsent(page, { rounds: 1, pauseMs: 0 }, new AbortController().signal)).toEqual(['Reject all']);
+  });
+
+  it.each([
+    ['Didomi', '<div role="dialog" id="didomi-notice"><p>We and our partners</p><button>Reject all</button></div>'],
+    ['iubenda', '<div id="iubenda-cs-banner" style="position: fixed"><p>Notice</p><button>Reject all</button></div>'],
+  ])('lists a %s banner by its product name', (_name, html) => {
+    inPage(`document.body.innerHTML = '${html}'`);
+
+    expect(inPage<ConsentControl[]>(CONSENT_CONTROLS).map(c => c.label)).toEqual(['Reject all']);
+  });
+
+  it.each([
+    [
+      'an OAuth consent prompt',
+      '<div role="dialog" id="oauth-consent"><p>Example app wants to read your profile.</p><button>Allow</button><button>Not now</button></div>',
+    ],
+    [
+      'an AI call recording consent',
+      '<div role="dialog" class="ai-consent-modal"><p>Let the assistant record this call?</p><button>I agree</button><button>Later</button></div>',
+    ],
+    [
+      'a marketing consent block',
+      '<div class="marketing-consent" style="position: fixed"><p>Hear from us</p><button>Allow emails</button></div>',
+    ],
+  ])('never accepts in %s, though it is named for consent', async (_name, html) => {
+    inPage(`document.body.innerHTML = '${html}'`);
+    const page = {
+      evaluate: async (expression: string) => inPage<unknown>(expression),
+      click: vi.fn(async (ref: string) => ref),
+    };
+
+    expect(await dismissConsent(page, { rounds: 3, pauseMs: 0 }, new AbortController().signal)).toEqual([]);
+    expect(page.click).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -148,7 +181,6 @@ describe('chooseConsentControl', () => {
     [['Accept', 'Use necessary cookies only'], 'Use necessary cookies only'],
     [['I agree', 'Decline'], 'Decline'],
     [['Accept', 'Close'], 'Close'],
-    [['Got it'], 'Got it'],
     [['Accept essential and analytics cookies', 'Reject all'], 'Reject all'],
     [['Accept essential and analytics cookies', 'Use necessary cookies only'], 'Use necessary cookies only'],
     [['Accept all', 'Manage preferences'], 'Manage preferences'],
@@ -158,6 +190,11 @@ describe('chooseConsentControl', () => {
     [['Accept all', 'Cookie consent settings'], 'Cookie consent settings'],
   ])('from %j picks %s', (labels, expected) => {
     expect(chooseConsentControl(labels.map(label => control(label)))?.label).toBe(expected);
+  });
+
+  it('never accepts, even when the banner offers nothing else', () => {
+    expect(chooseConsentControl([control('Got it')])).toBeUndefined();
+    expect(chooseConsentControl([control('OK'), control('Accept all')])).toBeUndefined();
   });
 
   it('never accepts when a decline exists but cannot be clicked safely', () => {
