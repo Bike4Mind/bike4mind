@@ -306,6 +306,8 @@ describe('ChatService running a script written in the same session', () => {
       ['timeout 60 bash setup.sh', 'ls\n'],
       ['nice bash setup.sh', 'ls\n'],
       ['command bash setup.sh', 'ls\n'],
+      ['echo "see ~/notes"; bash setup.sh', 'ls\n'],
+      ['ls ~; bash setup.sh', 'ls\n'],
       ['./setup.sh', '#!/bin/bash\nset -euo pipefail\nls -la\ngrep -rn TODO . || true\n'],
       ['sh ./setup.sh', 'printf "%s\\n" "$PWD"\ncat README.md\n'],
     ])('runs %s unasked when the scan reads it clean', async (command, content) => {
@@ -423,6 +425,10 @@ describe('ChatService running a script written in the same session', () => {
         'could not read',
       ],
       ['writes to ~+', 'setup.sh', 'bash setup.sh', 'echo ls >> ~+/setup.sh\nls\n', 'could not read'],
+      ['runs after >& to ~+', 'setup.sh', 'echo ls >& ~+/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after >&~+', 'setup.sh', 'echo ls >&~+/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after 2>& to ~+', 'setup.sh', 'echo ls 2>& ~+/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after &>> to ~+', 'setup.sh', 'echo ls &>> ~+/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
       [
         'runs after a write through a symlink',
         'setup.sh',
