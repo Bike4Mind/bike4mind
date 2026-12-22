@@ -1,6 +1,6 @@
 import { useImperativeHandle, type Ref } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
@@ -47,8 +47,14 @@ const m = vi.hoisted(() => ({
   })),
   staffCount: { data: undefined as { eligibleCount: number } | undefined, isError: false },
   loggedInCount: { data: undefined as { eligibleCount: number } | undefined, isError: false },
-  // The template list and detail queries, overridable to hold or fail one of them.
-  listSender: undefined as { from: string; source: string } | undefined,
+  // One stable object, as react-query returns: a new array per render would refetch the preview every time.
+  templates: {
+    data: [
+      { id: 't1', name: 'Template one', category: 'marketing', isActive: true, resolvedSender: undefined as unknown },
+      { id: 't2', name: 'Template two', category: 'marketing', isActive: true },
+    ],
+  },
+  // Overridable to hold or fail the template detail query.
   templateDetail: 'loaded' as 'loaded' | 'loading' | 'error',
 }));
 
@@ -56,14 +62,7 @@ const mutation = (mutateAsync: (...args: unknown[]) => unknown) => ({ mutateAsyn
 
 vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useEmailJob: () => ({ data: m.job, isLoading: false }),
-  useEmailTemplates: () => ({
-    data: {
-      data: [
-        { id: 't1', name: 'Template one', category: 'marketing', isActive: true, resolvedSender: m.listSender },
-        { id: 't2', name: 'Template two', category: 'marketing', isActive: true },
-      ],
-    },
-  }),
+  useEmailTemplates: () => ({ data: m.templates }),
   useEmailTemplate: (id: string) => ({
     isLoading: Boolean(id) && m.templateDetail === 'loading',
     data:
@@ -164,6 +163,15 @@ const emailCells = (scope: HTMLElement = document.body) => within(scope).queryAl
 // The preview panel's recipient Select keeps its options mounted, so skip them.
 const outsideDialogs = () => emailCells().filter(el => !el.closest('[role="dialog"], [role="option"]'));
 
+const audienceCard = (type: string) => screen.getByTestId(`email-job-audience-${type}`);
+const audienceRadio = (type: string) => within(audienceCard(type)).getByRole('radio');
+const audienceCount = (type: string) => screen.getByTestId(`email-job-audience-${type}-count`);
+const pickAudience = (type: string) => fireEvent.click(audienceRadio(type));
+const pickTemplate = async (name: RegExp) => {
+  fireEvent.click(screen.getByTestId('email-job-template-select'));
+  fireEvent.click(await screen.findByRole('option', { name }));
+};
+
 const clickNext = (dialog: HTMLElement) =>
   fireEvent.click(within(dialog).getByRole('button', { name: /^next( page)?$/i }));
 const closeDialog = (dialog: HTMLElement) =>
@@ -178,7 +186,7 @@ describe('EmailJobDetail', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     m.job = draftJob();
-    m.listSender = undefined;
+    m.templates.data[0].resolvedSender = undefined;
     m.templateDetail = 'loaded';
     m.preview.mockResolvedValue(previewResult());
     reward.save.mockResolvedValue(true);
@@ -206,7 +214,7 @@ describe('EmailJobDetail', () => {
 
   it("shows the list's sender at once while the template detail loads, then the detail's", async () => {
     m.templateDetail = 'loading';
-    m.listSender = { from: 'list@example.org', source: 'template' };
+    m.templates.data[0].resolvedSender = { from: 'list@example.org', source: 'template' };
     const { unmount } = renderDetail('job1');
     expect(screen.getByTestId('email-job-sender-from').textContent).toBe('list@example.org');
     expect(screen.queryByTestId('email-job-sender-skeleton')).toBeNull();
@@ -807,7 +815,7 @@ describe('EmailJobDetail', () => {
 
     it('previews the active users segment when it is picked', async () => {
       renderDetail('job1');
-      fireEvent.click(screen.getByTestId('email-job-audience-logged_in_users'));
+      pickAudience('logged_in_users');
 
       await waitFor(() =>
         expect(m.preview).toHaveBeenLastCalledWith({
@@ -879,7 +887,7 @@ describe('EmailJobDetail', () => {
 
     it('previews the internal staff segment when it is picked', async () => {
       renderDetail('job1');
-      fireEvent.click(screen.getByTestId('email-job-audience-internal_staff'));
+      pickAudience('internal_staff');
 
       await waitFor(() =>
         expect(m.preview).toHaveBeenLastCalledWith({
@@ -910,6 +918,180 @@ describe('EmailJobDetail', () => {
       );
     });
 
+    describe('audience cards', () => {
+      const deferredPreviews = () => {
+        const calls: { resolve: (value: PreviewResult) => void; reject: (error: Error) => void }[] = [];
+        m.preview.mockImplementation(
+          () => new Promise<PreviewResult>((resolve, reject) => void calls.push({ resolve, reject }))
+        );
+        return calls;
+      };
+      const settle = (run: () => void) =>
+        act(async () => {
+          run();
+        });
+      const skeleton = () => screen.queryByTestId('email-job-audience-count-skeleton');
+      const sendButton = () => screen.getByTestId('email-job-send-btn');
+      const emailsInput = () => screen.getByPlaceholderText(/john@example\.com/);
+
+      it('selects through the radio alone, with no second handler on the card', () => {
+        renderDetail('job1');
+        fireEvent.click(audienceCard('both'));
+        expect(audienceRadio('both')).not.toBeChecked();
+        expect(audienceRadio('all_users')).toBeChecked();
+
+        pickAudience('both');
+        expect(audienceRadio('both')).toBeChecked();
+        expect(audienceRadio('all_users')).not.toBeChecked();
+      });
+
+      it('takes Specific Emails while the picked template is still loading', async () => {
+        m.job = undefined;
+        m.templateDetail = 'loading';
+        renderDetail();
+        await pickTemplate(/Template one/);
+        pickAudience('specific_emails');
+
+        expect(audienceRadio('specific_emails')).toBeChecked();
+        expect(emailsInput()).toBeInTheDocument();
+        expect(audienceCount('specific_emails')).toHaveTextContent('0 recipients');
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('no eligible recipients');
+      });
+
+      it('shows no count before a template is picked', () => {
+        m.job = undefined;
+        renderDetail();
+        pickAudience('all_users');
+        expect(audienceCount('all_users')).toBeEmptyDOMElement();
+      });
+
+      it.each([
+        [0, '0 recipients'],
+        [1, '1 recipient'],
+        [12480, '12,480 recipients'],
+      ])('shows a count of %i on the selected card only and names the radio with it', async (count, text) => {
+        m.preview.mockResolvedValue(previewResult({ eligibleCount: count, recipients: [] }));
+        renderDetail('job1');
+
+        await waitFor(() => expect(audienceCount('all_users').textContent).toBe(text));
+        expect(audienceRadio('all_users')).toHaveAccessibleName(`All Users, ${text}`);
+        expect(audienceRadio('all_users')).toHaveAccessibleDescription('All registered users with email addresses');
+        expect(audienceCount('both')).toBeEmptyDOMElement();
+        expect(audienceRadio('both')).toHaveAccessibleName('All users and waitlist');
+      });
+
+      it('moves a segment count out of the label and into the slot when the card is selected', async () => {
+        renderDetail('job1');
+        expect(audienceRadio('internal_staff')).toHaveAccessibleName('Internal staff (4)');
+
+        previewOf(4);
+        pickAudience('internal_staff');
+        await waitFor(() => expect(audienceCount('internal_staff')).toHaveTextContent('4 recipients'));
+        expect(audienceCard('internal_staff')).not.toHaveTextContent('(4)');
+        expect(audienceCard('logged_in_users')).toHaveTextContent('Active users (812)');
+      });
+
+      it("never shows or sends the previous audience's count while a new one loads", async () => {
+        const calls = deferredPreviews();
+        renderDetail('job1');
+        await settle(() => calls[0].resolve(previewResult()));
+        expect(audienceCount('all_users')).toHaveTextContent('30 recipients');
+        expect(sendButton()).not.toBeDisabled();
+
+        pickAudience('both');
+        expect(skeleton()).toBeInTheDocument();
+        expect(audienceCount('both')).not.toHaveTextContent('30');
+        expect(screen.queryByText('Will send to 30 recipients')).toBeNull();
+        expect(sendButton()).toBeDisabled();
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Counting the audience.');
+      });
+
+      it.each(['resolves', 'rejects'])('ignores an earlier audience that %s last', async outcome => {
+        const calls = deferredPreviews();
+        m.job = undefined;
+        renderDetail();
+        fireEvent.change(screen.getByPlaceholderText('Weekly Newsletter - Dec 2024'), { target: { value: 'News' } });
+        await pickTemplate(/Template one/);
+        pickAudience('all_users');
+        pickAudience('both');
+        expect(calls).toHaveLength(2);
+
+        await settle(() => calls[1].resolve(previewResult({ eligibleCount: 7 })));
+        await settle(() =>
+          outcome === 'resolves' ? calls[0].resolve(previewResult()) : calls[0].reject(new Error('Too slow'))
+        );
+
+        expect(audienceCount('both')).toHaveTextContent('7 recipients');
+        expect(sendButton()).not.toBeDisabled();
+        fireEvent.click(sendButton());
+        expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent('emails 7 recipients');
+      });
+
+      it('says when the count failed and counts again on request', async () => {
+        const calls = deferredPreviews();
+        renderDetail('job1');
+        await settle(() => calls[0].reject(new Error('Network Error')));
+        expect(audienceCount('all_users')).toHaveTextContent('Count unavailable');
+        expect(audienceRadio('all_users')).toHaveAccessibleName('All Users');
+
+        fireEvent.click(screen.getByTestId('email-job-audience-count-retry-btn'));
+        expect(skeleton()).toBeInTheDocument();
+        await settle(() => calls[1].resolve(previewResult()));
+        expect(audienceCount('all_users')).toHaveTextContent('30 recipients');
+      });
+
+      it('keeps the count on a locked audience and disables its radios', async () => {
+        m.job = { ...draftJob(), status: EmailJobStatus.SCHEDULED };
+        renderDetail('job1');
+        await waitFor(() => expect(audienceCount('all_users')).toHaveTextContent('30 recipients'));
+        for (const radio of within(screen.getByTestId('email-job-audience-picker')).getAllByRole('radio')) {
+          expect(radio).toBeDisabled();
+        }
+      });
+
+      describe('with typed addresses', () => {
+        const settleDebounce = () => act(() => vi.advanceTimersByTimeAsync(500));
+        const type = (value: string) => fireEvent.change(emailsInput(), { target: { value } });
+
+        beforeEach(() => {
+          vi.useFakeTimers();
+          m.job = { ...draftJob(), recipientFilter: { specificEmails: ['a@example.com'] } };
+        });
+        afterEach(() => {
+          vi.useRealTimers();
+        });
+
+        it('drops the count as soon as the addresses change, before the next count is requested', async () => {
+          previewOf(1);
+          renderDetail('job1');
+          await settleDebounce();
+          expect(audienceCount('specific_emails')).toHaveTextContent('1 recipient');
+          const requests = m.preview.mock.calls.length;
+
+          type('a@example.com\nb@example.com');
+          expect(m.preview).toHaveBeenCalledTimes(requests);
+          expect(skeleton()).toBeInTheDocument();
+          expect(sendButton()).toBeDisabled();
+
+          previewOf(2);
+          await settleDebounce();
+          expect(audienceCount('specific_emails')).toHaveTextContent('2 recipients');
+        });
+
+        it('ignores a count that arrives after the addresses were cleared', async () => {
+          const calls = deferredPreviews();
+          renderDetail('job1');
+          await settleDebounce();
+          type('');
+          await settleDebounce();
+          await settle(() => calls.forEach(call => call.resolve(previewResult())));
+
+          expect(audienceCount('specific_emails')).toHaveTextContent('0 recipients');
+          expect(screen.queryByText('Eligible')).toBeNull();
+        });
+      });
+    });
+
     describe('on a new, unsaved campaign', () => {
       const fillNewCampaign = async (segment: 'internal_staff' | 'logged_in_users') => {
         m.job = undefined;
@@ -925,7 +1107,7 @@ describe('EmailJobDetail', () => {
         });
         fireEvent.click(screen.getAllByRole('combobox').find(el => el.textContent?.includes('Select a template'))!);
         fireEvent.click(await screen.findByRole('option', { name: /Template one/ }));
-        fireEvent.click(screen.getByTestId(`email-job-audience-${segment}`));
+        pickAudience(segment);
         await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
         expect(screen.getByTestId('email-job-send-btn')).toHaveTextContent('(Save & Send)');
         return { onBack };
