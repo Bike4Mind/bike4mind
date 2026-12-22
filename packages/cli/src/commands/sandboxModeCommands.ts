@@ -23,9 +23,9 @@ export async function handleSandboxEnableCommand(deps: SandboxNetworkDeps): Prom
     const on = await orchestrator.setNetworkEnabled(true);
     const pm = orchestrator.getProxyManager();
     if (on && pm?.isRunning()) {
-      lines.push(`🌐 Network proxy started on port ${pm.getPort()}`);
+      lines.push(`\u{1F310} Network proxy started on port ${pm.getPort()}`);
     } else {
-      lines.push('⚠️  Network filtering requested but the proxy failed to start; egress disabled');
+      lines.push('\u26A0\uFE0F  Network filtering requested but the proxy failed to start; egress disabled');
       change.networkEnabled = false;
     }
   }

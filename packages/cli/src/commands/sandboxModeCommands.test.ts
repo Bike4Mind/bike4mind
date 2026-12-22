@@ -63,7 +63,7 @@ describe('sandbox mode commands', () => {
   it('enable starts the proxy but does not save network on', async () => {
     const { deps, orchestrator, save } = makeDeps({ networkEnabled: true });
     expect(await handleSandboxEnableCommand(deps)).toBe(
-      '🌐 Network proxy started on port 8888\nSandbox enabled (auto-allow mode)'
+      '\u{1F310} Network proxy started on port 8888\nSandbox enabled (auto-allow mode)'
     );
     expect(orchestrator.setNetworkEnabled).toHaveBeenCalledWith(true);
     expect(save.mock.calls).toEqual([[{ mode: 'auto-allow' }]]);
@@ -72,7 +72,7 @@ describe('sandbox mode commands', () => {
   it('enable saves network off when the proxy fails to start', async () => {
     const { deps, save } = makeDeps({ networkEnabled: true, proxyStarts: false });
     expect(await handleSandboxEnableCommand(deps)).toBe(
-      '⚠️  Network filtering requested but the proxy failed to start; egress disabled\nSandbox enabled (auto-allow mode)'
+      '\u26A0\uFE0F  Network filtering requested but the proxy failed to start; egress disabled\nSandbox enabled (auto-allow mode)'
     );
     expect(save.mock.calls).toEqual([[{ mode: 'auto-allow', networkEnabled: false }]]);
   });
@@ -87,13 +87,15 @@ describe('sandbox mode commands', () => {
   });
 
   it('mode saves the chosen mode and rejects any other argument', async () => {
-    const { deps, orchestrator, save } = makeDeps();
+    const { deps, orchestrator, save, setSandboxState } = makeDeps();
     for (const arg of [undefined, 'disabled', 'nope']) {
       expect(await handleSandboxModeCommand(deps, arg)).toBe('Usage: /sandbox:mode <auto-allow|permissions>');
     }
     expect(save).not.toHaveBeenCalled();
+    expect(setSandboxState).not.toHaveBeenCalled();
     expect(await handleSandboxModeCommand(deps, 'permissions')).toBe('Sandbox mode set to: permissions');
     expect(orchestrator.setMode).toHaveBeenCalledWith('permissions');
+    expect(setSandboxState).toHaveBeenCalledWith('permissions', true);
     expect(save.mock.calls).toEqual([[{ mode: 'permissions' }]]);
   });
 });
