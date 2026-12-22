@@ -64,7 +64,7 @@ function HeaderRow() {
   return (
     <tr>
       <th>Name</th>
-      <th style={{ width: 150 }}>Status</th>
+      <th style={{ width: '9.375rem' }}>Status</th>
       <Box component="th" sx={{ width: 90, ...hideOnMobile }}>
         Type
       </Box>
