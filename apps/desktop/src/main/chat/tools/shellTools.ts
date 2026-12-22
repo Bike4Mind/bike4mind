@@ -613,7 +613,11 @@ async function sessionBodyReasons(
         checks(unread);
         continue;
       }
-      // A script that runs more session code is not followed further.
+      // As for a typed call, what the contents write count as written in this session before the lookup, so a
+      // script that writes a file and runs it is seen running session code. That is not followed further.
+      const plain = gitWritesArePlain(scan.commands, scan);
+      for (const written of scan.writes) await recordSessionWrite(context, written, { plain });
+      for (const tree of scan.writtenTrees) await recordSessionTreeWrite(context, tree);
       const nested = await sessionScriptRun(body, directory, context.sessionId, scan.writes).catch(() => undefined);
       if (nested !== null) checks(unread);
       if (scan.commands.some(entry => entry.deletes)) {

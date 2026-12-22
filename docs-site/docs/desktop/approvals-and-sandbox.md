@@ -39,7 +39,7 @@ When a call needs your approval, a card shows what the agent wants to do.
   - **Allow in this project** saves the rule for every session in this project. It appears only on calls that can be saved that way.
   - **Always allow** saves the rule shown on the card to **Settings > Permissions** for use in any session.
 - For a site you are signed in to, **Always allow** reads **Always allow this site** and saves a `BrowserSite(domain:<host>)` rule for that one site.
-- **Always allow** on a card for a run outside the sandbox saves `OutsideSandbox` across chats and projects. It also covers code a chat set up that such a run loads, such as scripts, configuration files a tool reads, and Git hooks. Remove it in **Settings > Permissions > Desktop rules** to restore sandbox approval prompts.
+- **Always allow** on a card for a run outside the sandbox saves `OutsideSandbox` across chats and projects. It also covers shell scripts and Git hooks a chat wrote that such a run starts, when Desktop can read their contents and finds nothing in them that needs your approval. Other code a chat wrote, such as a script another interpreter runs, a configuration file a tool reads, or a script Desktop cannot read, still asks each time. Remove it in **Settings > Permissions > Desktop rules** to restore sandbox approval prompts.
 - When an approval card shows an outbound shell write, **Always allow** can save `OutboundWrite` for outbound shell writes to any host or service, in every chat and project. **Approve for me** already allows routine outbound shell writes. Manage the saved rule in **Settings > Permissions > Desktop rules**.
 - Other effects in a command still follow the chat's approval mode and may require approval.
 - An irreversible action can only be allowed once.

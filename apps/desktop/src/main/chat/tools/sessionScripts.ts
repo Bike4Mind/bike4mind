@@ -1,4 +1,5 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, posix, relative, resolve } from 'node:path';
 import type { Node } from 'web-tree-sitter';
 import { parseWslPath, wslLocation } from '../../wsl/wslPath';
@@ -598,13 +599,14 @@ export async function sessionScriptRun(
   const hookWrites = new Set<string>();
   const configWrites = new Map<string, number>();
   const own = new Set(await Promise.all(ownWrites.map(path => physicalFrom(startDirectory, path))));
-  await scanScripts(command, startDirectory, sessionId, found, hooks, own, hookWrites, configWrites);
+  const notes = { gitTreeWrite: false, cdUncertain: false };
+  await scanScripts(command, startDirectory, sessionId, found, hooks, own, hookWrites, configWrites, notes);
   if (found.size === 0 && hooks.size === 0 && configWrites.size === 0) return null;
   const stateChanged = await callChangesShellState(command);
   const all = [...found.entries()];
   const runs = all.filter(([, run]) => !run.hook).map(([, run]) => run);
   const files: SessionScriptBody[] = [];
-  let unlisted = configWrites.size > 0;
+  let unlisted = configWrites.size > 0 || notes.gitTreeWrite || notes.cdUncertain;
   // A file the call itself rewrites before running it would be read here as it was before the call.
   const rewritten = (path: string): boolean => [...own].some(written => isWithin(written, path));
   for (const [path, run] of all) {
@@ -951,6 +953,49 @@ async function callChangesShellState(command: string): Promise<boolean> {
   }
 }
 
+/**
+ * git subcommands that leave work-tree files as they are. Any other (`checkout <ref> -- <file>`, `stash pop`,
+ * `reset --hard`, an alias) may rewrite a session script after its contents were read, and the scan does not
+ * report those as writes.
+ */
+const GIT_KEEPS_WORK_TREE: ReadonlySet<string> = new Set(
+  (
+    'status log diff show rev-parse rev-list branch ls-files ls-tree ls-remote grep blame describe commit push ' +
+    'fetch tag shortlog reflog remote cat-file for-each-ref show-ref name-rev merge-base count-objects help version'
+  ).split(' ')
+);
+
+/** The subcommand git's `args` run, past its global options; null when there is none. */
+function gitSubcommand(args: readonly string[]): string | null {
+  let at = 0;
+  while ((args[at] ?? '').startsWith('-')) {
+    at += /^(-C|-c|--git-dir|--work-tree|--namespace)$/.test(args[at] ?? '') ? 2 : 1;
+  }
+  return args[at] ?? null;
+}
+
+/**
+ * Whether a `cd` leaves the folder the rest of the call runs in certain: the first command of the string, joined to
+ * the rest by `&&`, given one literal folder that exists. bash goes on past a failed `cd` joined by `;`, keeps a
+ * subshell's `cd` to the subshell, and moves to `$OLDPWD` on `cd -`, none of which the scan's folder tracking models.
+ */
+async function directoryCertain(node: Node, program: string, args: readonly string[], cwd: string): Promise<boolean> {
+  if (program !== 'cd' || args.length !== 1 || /^-|[$`~*?[{]/.test(args[0])) return false;
+  let at: Node = node;
+  for (let parent = at.parent; parent?.type === 'list'; parent = at.parent) {
+    if (parent.child(0)?.id !== at.id || parent.child(1)?.type !== '&&') return false;
+    at = parent;
+  }
+  if (at.parent?.type !== 'program' || at.parent.namedChild(0)?.id !== at.id || at.id === node.id) return false;
+  const folder = resolveOperand(cwd, unquote(args[0]));
+  // A folder bash cannot enter fails the `cd` as surely as a missing one.
+  if ((await stat(folder).catch(() => null))?.isDirectory() !== true) return false;
+  return access(folder, constants.X_OK).then(
+    () => true,
+    () => false
+  );
+}
+
 /** Adds what `command` runs to `found`, `hooks` and `hookWrites`; a nested `sh -c` string adds to the same maps. */
 async function scanScripts(
   command: string,
@@ -961,6 +1006,11 @@ async function scanScripts(
   ownWrites: ReadonlySet<string>,
   hookWrites: Set<string>,
   configWrites: Map<string, number>,
+  /**
+   * `gitTreeWrite`: git in the call may rewrite work-tree files, which the scan does not report as writes.
+   * `cdUncertain`: the call changes directory in a way the scan cannot be sure of (`directoryCertain`).
+   */
+  notes: { gitTreeWrite: boolean; cdUncertain: boolean },
   /** Set when an enclosing call already changes what a shell it starts inherits (`changesShellState`). */
   inherited = false
 ): Promise<void> {
@@ -1275,6 +1325,7 @@ async function scanScripts(
   /** What git, `command` as bash passes it from git on, run from `directory`, reads that the session may have written. */
   const visitGit = async (command: readonly string[], directory: string): Promise<void> => {
     const args = command.slice(1);
+    if (!GIT_KEEPS_WORK_TREE.has(gitSubcommand(args) ?? '')) notes.gitTreeWrite = true;
     const named = directoryOptionValues(['git', ...args]).map(value => resolveOperand(directory, value));
     const folders = [directory, ...named];
     await gitHooks(folders);
@@ -1286,7 +1337,18 @@ async function scanScripts(
     const bisect = args.indexOf('bisect');
     if (bisect !== -1 && args[bisect + 1] === 'run') runCommands.push(args.slice(bisect + 2).join(' '));
     for (const runCommand of runCommands) {
-      await scanScripts(runCommand, directory, sessionId, found, hooks, ownWrites, hookWrites, configWrites, inherits);
+      await scanScripts(
+        runCommand,
+        directory,
+        sessionId,
+        found,
+        hooks,
+        ownWrites,
+        hookWrites,
+        configWrites,
+        notes,
+        inherits
+      );
     }
     const assigned = (variable: string): (string | null)[] => gitAssigned.get(variable) ?? [];
     // git reads config and hooks from its git dir, runs an editor, pager or askpass the environment names, and
@@ -1317,7 +1379,18 @@ async function scanScripts(
     const tokens = words(node).map(unquote);
     const split = splitString(words(node));
     if (split)
-      await scanScripts(split.command, cwd, sessionId, found, hooks, ownWrites, hookWrites, configWrites, inherits);
+      await scanScripts(
+        split.command,
+        cwd,
+        sessionId,
+        found,
+        hooks,
+        ownWrites,
+        hookWrites,
+        configWrites,
+        notes,
+        inherits
+      );
     const { start, wrapped, launched, launchers } = skipWrappers(tokens);
     // A wrapper that sets the environment (`env BASH_ENV=f`, `env -S`) changes the shell a program starts in.
     commandFresh = !inherits && !tokens.slice(0, start).some(word => word.includes('=') || programName(word) === 'env');
@@ -1331,10 +1404,21 @@ async function scanScripts(
     const [executable, ...args] = tokens.slice(start);
     if (executable === undefined) return;
     const program = basename(executable);
+    // Reached through `builtin`/`command` or a wrapper, a folder change is not followed at all.
+    const changesFolder = (name: string | undefined): boolean => name === 'cd' || name === 'pushd' || name === 'popd';
+    if (
+      program === 'popd' ||
+      (wrapped && changesFolder(program)) ||
+      (program !== builtinRun(tokens.slice(start))?.name && changesFolder(builtinRun(tokens.slice(start))?.name))
+    ) {
+      notes.cdUncertain = true;
+    }
     if (!wrapped && (program === 'cd' || program === 'pushd')) {
       const spelled = expandHome(unquote(args.find(arg => !arg.startsWith('-')) ?? ''), home).replace(PWD_PREFIX, '.');
       const [target, ...others] = spelled.includes('$') ? expandBound(spelled, bindings) : [spelled];
-      if (target && others.length === 0) cwd = resolveOperand(cwd, target);
+      if (!(await directoryCertain(node, program, args, cwd))) notes.cdUncertain = true;
+      // `cd -` goes to $OLDPWD; the folder is kept so the files the call runs are still found (and asked about).
+      if (target && target !== '-' && others.length === 0) cwd = resolveOperand(cwd, target);
       return;
     }
     const name = programName(executable);
@@ -1397,7 +1481,18 @@ async function scanScripts(
       }
     }
     if (inlineScript !== undefined)
-      await scanScripts(inlineScript, cwd, sessionId, found, hooks, ownWrites, hookWrites, configWrites, inherits);
+      await scanScripts(
+        inlineScript,
+        cwd,
+        sessionId,
+        found,
+        hooks,
+        ownWrites,
+        hookWrites,
+        configWrites,
+        notes,
+        inherits
+      );
     const project = PROJECT_FILES.get(runner);
     if (project) {
       const named = [...directoryOptionValues(tokens.slice(start)), ...cwdOptionValues(args)];

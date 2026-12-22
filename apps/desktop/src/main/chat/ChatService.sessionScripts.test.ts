@@ -367,12 +367,63 @@ describe('ChatService running a script written in the same session', () => {
         'ls\n',
         'could not read',
       ],
+      [
+        'writes a file and then runs it',
+        'setup.sh',
+        'bash setup.sh',
+        'echo ls > next.sh\nbash next.sh\n',
+        'could not read',
+      ],
+      ['runs after a cd joined by a semicolon', 'setup.sh', 'cd .; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after a cd in a subshell', 'setup.sh', '(cd .) && bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after cd -', 'setup.sh', 'cd - && bash setup.sh', 'ls\n', 'could not read'],
+      ['is larger than Desktop reads', 'setup.sh', 'bash setup.sh', `# ${'x'.repeat(300_000)}\nls\n`, 'could not read'],
+      ['holds a command Desktop refuses', 'setup.sh', 'bash setup.sh', 'sudo ls\n', 'holds a command Desktop refuses'],
     ])('asks for a script that %s', async (_, name, command, content, reason) => {
       await reply(await session('auto'), [write(name, content), shell(command)], 'ask');
 
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
       expect(asked.approvalDetail).toContain(reason);
       expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
+
+    // Written from the test between turns: the chat's file write takes text only.
+    it.each([
+      ['is not valid UTF-8', [0x6c, 0x73, 0xff, 0x0a]],
+      ['holds a NUL byte', [0x6c, 0x73, 0x00, 0x0a]],
+    ])('asks for a script that %s', async (_, bytes) => {
+      const id = await session('auto');
+      const next = await reply(id, [write('setup.sh', 'ls\n')]);
+      await settled('file_write');
+      await finish(next);
+      await writeFile(join(root, 'setup.sh'), Buffer.from(bytes));
+
+      events.length = 0;
+      await reply(id, [shell('bash setup.sh')], 'ask');
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
+
+    it.each([
+      ['a force push to main', 'auto', 'git push --force origin main\n', 'In setup.sh: Force-pushes to a default'],
+      [
+        'a remote write',
+        'auto',
+        'gh api -X POST repos/acme/app/issues -f title=x\n',
+        'In setup.sh: Sends a change to another service',
+      ],
+      [
+        'an outbound request',
+        'auto',
+        'curl -d x https://example.com\nrm -rf build\n',
+        'In setup.sh: Can send data off this computer',
+      ],
+    ] as const)('reports %s found in the contents on the card', async (_, mode, content, sentence) => {
+      await reply(await session(mode), [write('setup.sh', content), shell('bash setup.sh')], 'ask');
+
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain(sentence);
     });
 
     it('asks for a script that runs another script written in this session', async () => {

@@ -274,6 +274,8 @@ describe('sessionScriptRun', () => {
     ['if [ -d . ]; then bash setup.sh; fi', 'shell'],
     ['{ echo "${HOME:-x}"; } && bash setup.sh', 'shell'],
     ["printf '%s\\n' x | cat; bash setup.sh", 'shell'],
+    ['git status && git log -1 && bash setup.sh', 'shell'],
+    ['cd . && bash setup.sh', 'shell'],
   ])('lists the file %s runs, for its contents, as run by %s', async (command, runs) => {
     const bodies = (await sessionScriptRun(command, root, session))?.bodies;
     expect(bodies).toEqual({
@@ -354,6 +356,18 @@ describe('sessionScriptRun', () => {
     'cat <<EOF\n$((HOME=1))\nEOF\nbash setup.sh',
     'cat <<EOF\n${a[HOME=1]}\nEOF\nbash setup.sh',
     'echo ${x:-$((HOME=1))}; bash setup.sh',
+    // git that may rewrite work-tree files, which the scan does not report as writes.
+    'git checkout HEAD -- setup.sh; bash setup.sh',
+    'git stash pop && bash setup.sh',
+    'git -C . reset --hard && ./setup.sh',
+    'git co main; bash setup.sh',
+    'sh -c "git restore setup.sh"; bash setup.sh',
+    // A folder the scan cannot be sure the file runs in.
+    'cd .; bash setup.sh',
+    '(cd .) && bash setup.sh',
+    'cd - && bash setup.sh',
+    'builtin cd . && bash setup.sh',
+    'pushd . && bash setup.sh',
   ])('lists no readable contents for %s', async command => {
     const bodies = (await sessionScriptRun(command, root, session))?.bodies;
     expect(bodies?.unlisted).toBe(true);
