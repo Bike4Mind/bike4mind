@@ -571,7 +571,7 @@ describe('ShadowDetectionsTab', () => {
     expect(within(strip).getByText('2 human, 1 automation')).toBeTruthy();
     const note = screen.getByTestId('shadow-detection-precision-note').textContent;
     expect(note).toContain(
-      'its latest AI advisory says abuse, or says legitimate automation when an account in it has spent credits.'
+      'Automation grades a stale signup burst as insufficient evidence unless the signup that triggered it was suspended, reinstated or flagged by another detector, or the latest AI advisory says abuse, or says legitimate automation when that signup has spent credits.'
     );
     expect(note).not.toContain('corroborated');
   });
@@ -2596,7 +2596,7 @@ describe('ShadowDetectionsTab bulk selection and automation verdicts', () => {
     verdicts: [
       {
         verdict: 'insufficient_evidence',
-        reason: 'No suspension, reinstatement, other detector or abuse assessment within 7 days',
+        reason: 'No suspension, reinstatement or other detector within 7 days, and no abuse in the latest assessment',
         reviewerId: 'automation',
         reviewedAt: '2026-11-08T09:00:00.000Z',
         source: 'automation',

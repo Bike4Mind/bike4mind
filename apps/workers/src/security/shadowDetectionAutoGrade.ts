@@ -79,7 +79,7 @@ export type StaleDetectionGradeReport = {
 };
 
 export const autoGradeReason = (afterDays: number) =>
-  `No suspension, reinstatement, other detector or abuse assessment within ${afterDays} days`;
+  `No suspension, reinstatement or other detector within ${afterDays} days, and no abuse in the latest assessment`;
 
 type SkipReason = Exclude<keyof StaleDetectionGradeReport['skipped'], 'changedMeanwhile'>;
 
