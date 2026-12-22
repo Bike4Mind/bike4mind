@@ -338,6 +338,7 @@ import { fitToolImage, MAX_TOOL_IMAGE_INPUT_BYTES, sniffImageType } from './tool
 import { withLateDenialNotes } from './tools/sandboxDenialRecord';
 import type { VideoJobScheduler } from './media/VideoJobScheduler';
 import type { MessageQueue } from './MessageQueue';
+import { ArrivalBell } from './ArrivalBell';
 import { resolveDefaultModel, type ModelCatalog } from './ModelCatalog';
 import type { ClientRequestRouter } from '../../host/server/ClientRequestRouter';
 import { PhaseTimer } from './PhaseTimer';
@@ -957,6 +958,8 @@ export interface ChatServiceDeps {
    * has one sequence. The service creates its own when absent.
    */
   eventLog?: SessionEventLog;
+  /** Rung when the user queues a message a running turn will take; one is made when absent. */
+  arrivalBell?: ArrivalBell;
   loopChanged?(sessionId: string, state: LoopState | null): void;
   /**
    * A session's stored summary changed outside any reply, such as its title or worktree binding.
@@ -1328,6 +1331,10 @@ export class ChatService {
    * See sendQueuedNow.
    */
   private readonly promoted = new Map<string, ChatQueuedMessage>();
+  /** Rung by a typed message the running turn can take mid-turn; see takeArrivals and bash_output. */
+  private readonly arrivalBell: ArrivalBell;
+  /** The model each running turn is on, which a mid-session model switch does not change. */
+  private readonly turnModels = new Map<string, string>();
   private readonly doomLoop = new DoomLoopTracker();
   private readonly webSearches = new WebSearchLimiter();
 
@@ -1482,6 +1489,7 @@ export class ChatService {
   constructor(private readonly deps: ChatServiceDeps) {
     this.turnMarkers = new TurnMarkers(deps.store, deps.logger);
     this.eventLog = deps.eventLog ?? new SessionEventLog();
+    this.arrivalBell = deps.arrivalBell ?? new ArrivalBell();
     this.wake = deps.background
       ? new BackgroundWake(
           deps.background,
@@ -4162,6 +4170,8 @@ export class ChatService {
       );
     });
     this.promoted.delete(sessionId);
+    this.arrivalBell.forget(sessionId);
+    this.turnModels.delete(sessionId);
     this.wake?.forget(sessionId);
     // A deleted session is neither a child that can still report nor a parent that can still be
     // told. Dropping the watch here is also what gives its concurrency slot back, so deleting a
@@ -4380,11 +4390,12 @@ export class ChatService {
       if (pending + attachments.length > MAX_ATTACHMENTS_PER_TURN) {
         return { ok: false, error: `Only ${MAX_ATTACHMENTS_PER_TURN} attachments fit in one message.` };
       }
-      return {
-        ok: true,
-        queued: true,
-        message: this.deps.queue.enqueue(sessionId, prompt, attachments, turnOptions.notes, options.typedText),
-      };
+      const queued = this.deps.queue.enqueue(sessionId, prompt, attachments, turnOptions.notes, options.typedText);
+      // Against the merged entry, with takeArrivals' own test, so the bell never rings for a
+      // message the turn would then leave in the queue.
+      const turnModel = this.turnModels.get(sessionId) ?? existing.model;
+      if (!this.promoted.has(sessionId) && this.takesMidTurn(queued, turnModel)) this.arrivalBell.ring(sessionId);
+      return { ok: true, queued: true, message: queued };
     }
 
     // Claimed with no await since the isBusy check above, so a second turn arriving during the
@@ -5926,6 +5937,16 @@ export class ChatService {
     isLoopTurn = false
   ): Promise<TurnOutcome> {
     const sessionId = session.id;
+    // A ring left over from before this turn answers nothing in it, but a typed entry still queued
+    // that this turn will take (typed while it was being accepted, or behind an automatic entry
+    // that went first) rings again. A relay is taken mid-turn too, but never cuts a wait short.
+    this.turnModels.set(sessionId, session.model);
+    this.arrivalBell.rearm(sessionId);
+    if (
+      !this.promoted.has(sessionId) &&
+      (this.deps.queue?.list(sessionId) ?? []).some(entry => !entry.relay && this.takesMidTurn(entry, session.model))
+    )
+      this.arrivalBell.ring(sessionId);
     // A new id from each mid-turn message on: see takeArrivals and the round loop below.
     let replyId = firstReplyId;
     const limits = { ...TURN_LIMITS, ...this.deps.turnLimits };
@@ -6967,7 +6988,10 @@ export class ChatService {
             segmentSettled = true;
             for (const arrival of arrivals) {
               const updated = await this.deps.store.appendMessage(sessionId, arrival.message);
-              if (updated) session = updated;
+              if (updated) {
+                session = updated;
+                this.turnModels.set(sessionId, session.model);
+              }
               unaccepted.shift();
               if (arrival.queuedId) this.deps.queue?.sent(sessionId, arrival.queuedId, arrival.message);
               else this.emit({ type: 'message', sessionId, message: arrival.message });
@@ -7244,6 +7268,15 @@ export class ChatService {
     void this.strandRelay(sessionId, stranded).catch(() => undefined);
   }
 
+  /** Whether a running turn takes this queued entry between rounds. Shared with the arrival bell. */
+  private takesMidTurn(entry: ChatQueuedMessage, model: string): boolean {
+    return (
+      !entry.automatic &&
+      !(this.deps.skills && !entry.relay && parseSkillInvocation(entry.text.trim())) &&
+      !this.refuseUnreadableImages(model, entry.attachments ?? [])
+    );
+  }
+
   /**
    * What reached a running turn since its last request, taken for the next one: whatever the
    * user typed ahead, messages relayed from other sessions, and any background-exit notice. Two
@@ -7263,14 +7296,12 @@ export class ChatService {
   private async takeArrivals(sessionId: string, model: string): Promise<MidTurnArrival[]> {
     const queue = this.deps.queue;
     const queued = queue?.list(sessionId) ?? [];
+    // Every call, even one that takes nothing, and before the take with no await between: a ring
+    // already answered by this take must not cut the next round's wait short.
+    this.arrivalBell.rearm(sessionId);
     // "Send now" already has it in hand and is about to interrupt this turn.
     if (this.promoted.has(sessionId)) return [];
-    const eligible = queued.filter(
-      entry =>
-        !entry.automatic &&
-        !(this.deps.skills && !entry.relay && parseSkillInvocation(entry.text.trim())) &&
-        !this.refuseUnreadableImages(model, entry.attachments ?? [])
-    );
+    const eligible = queued.filter(entry => this.takesMidTurn(entry, model));
     if (eligible.length === 0 && !this.wake?.has(sessionId)) return [];
 
     // Taken before any await, so a cancel or a "send now" racing this finds nothing to act on.
@@ -7762,6 +7793,7 @@ export class ChatService {
           background: this.deps.background,
           foreground: this.deps.foreground,
           ...(scope.clock ? { pauseTurnClock: scope.clock.pause } : {}),
+          messageArrived: this.arrivalBell.signal(sessionId),
           ...(media ? { media } : {}),
           ...(scope.production ? { production: scope.production } : {}),
           ...(host ? { host } : {}),
