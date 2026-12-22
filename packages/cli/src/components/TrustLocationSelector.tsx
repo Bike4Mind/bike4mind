@@ -4,13 +4,13 @@ import SelectInput from 'ink-select-input';
 
 interface TrustLocationSelectorProps {
   inProject: boolean;
-  onSelect: (location: 'local' | 'project' | 'global') => void;
+  onSelect: (location: 'local' | 'global') => void;
   onCancel: () => void;
 }
 
 type TrustLocationItem = {
   label: string;
-  value: 'local' | 'project' | 'global';
+  value: 'local' | 'global';
 };
 
 export function TrustLocationSelector({ inProject, onSelect, onCancel }: TrustLocationSelectorProps) {
@@ -20,11 +20,6 @@ export function TrustLocationSelector({ inProject, onSelect, onCancel }: TrustLo
     items.push({
       label: 'Project settings (local) - Saved in .bike4mind/local.json (not committed)',
       value: 'local',
-    });
-
-    items.push({
-      label: 'Project settings (team-wide) - Checked in at .bike4mind/config.json',
-      value: 'project',
     });
   }
 

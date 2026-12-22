@@ -39,7 +39,7 @@ import {
   buildGlobalConfigPatch,
   PENDING_ASSISTANT_CONTENT,
 } from './storage';
-import type { Session, Message, CliConfig, ProjectConfig, ProjectLocalConfig, SessionHandoff } from './storage';
+import type { Session, Message, CliConfig, ProjectLocalConfig, SessionHandoff } from './storage';
 import { CheckpointStore } from './storage/CheckpointStore.js';
 import { ImageStore } from './storage/ImageStore.js';
 import { CustomCommandStore } from './storage/CustomCommandStore.js';
@@ -272,7 +272,7 @@ interface PermissionPromptState {
 
 interface TrustLocationSelectorState {
   toolName: string;
-  resolve: (location: 'local' | 'project' | 'global' | null) => void;
+  resolve: (location: 'local' | 'global' | null) => void;
 }
 
 interface RewindSelectorState {
@@ -2878,7 +2878,7 @@ function CliApp() {
         state.permissionManager.untrustTool(toolToTrust);
 
         // Show interactive location selector
-        const handleLocationSelect = async (location: 'local' | 'project' | 'global' | null) => {
+        const handleLocationSelect = async (location: 'local' | 'global' | null) => {
           setState(prev => ({ ...prev, trustLocationSelector: null }));
 
           if (!location) {
@@ -2921,42 +2921,6 @@ function CliApp() {
                 console.log(`   Saved in: ${projectDir}/.bike4mind/local.json`);
               } catch (error) {
                 console.error(`❌ Failed to save project-local config:`, error);
-              }
-              break;
-            }
-
-            case 'project': {
-              if (!projectDir) {
-                console.log('❌ No project found. Use "global" to save to ~/.bike4mind/config.json');
-                return;
-              }
-              // Worse than local: this writes committable TEAM config into a repo
-              // the user declined to trust, and it would not apply this session
-              // either. Refuse until the folder is trusted.
-              if (!state.configStore.isProjectTrusted()) {
-                console.log('❌ This folder is not trusted, so a team-project trust would not take effect.');
-                console.log(`   Run /trust folder first, or choose "global" to trust '${toolToTrust}' everywhere.`);
-                return;
-              }
-
-              try {
-                // Load existing project config or create new
-                const existingProject = (await state.configStore.loadRawProjectConfig()) || {};
-                const updatedProject: ProjectConfig = {
-                  ...existingProject,
-                  tools: {
-                    ...existingProject.tools,
-                    enabled: [...new Set([...(existingProject.tools?.enabled || []), toolToTrust])],
-                  },
-                };
-
-                await state.configStore.saveProjectConfig(updatedProject);
-                state.permissionManager?.trustTool(toolToTrust);
-                console.log(`✅ Tool '${toolToTrust}' trusted for entire team`);
-                console.log(`   Saved in: ${projectDir}/.bike4mind/config.json`);
-                console.log('   ⚠️  Remember to commit this file to share with your team!');
-              } catch (error) {
-                console.error(`❌ Failed to save project config:`, error);
               }
               break;
             }
