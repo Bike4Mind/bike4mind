@@ -233,8 +233,8 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
   }
 
   const driveKey = (app: LaunchedApp): string => `app_drive\x00${app.id}`;
-  const approvalKey = (app: LaunchedApp, ref: string, request: string): string =>
-    `app_approval\x00${app.id}\x00${ref}\x00${request}`;
+  const approvalKey = (app: LaunchedApp, ref: string, label: string, request: string): string =>
+    `app_approval\x00${app.id}\x00${JSON.stringify([ref, label, request])}`;
 
   /**
    * `observes` marks a call that only reads the app (snapshot, screenshot, scroll); clicking, typing
@@ -250,16 +250,11 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
   }
 
   /** Asked in every mode and never remembered: the click answers the driven app's own permission prompt. */
-  function approvalPrompt(app: LaunchedApp, ref: string, label: string, request: string): ApprovalPrompt {
+  function approvalPrompt(app: LaunchedApp, { ref, label, request }: Answer, appAction: string): ApprovalPrompt {
     return {
-      detail: [
-        `Approve inside the app it launched? The agent wants to click "${label}" on this request:`,
-        '',
-        request,
-        '',
-        'That app asked a person to decide this. Allow only if you would click it yourself.',
-      ].join('\n'),
-      key: approvalKey(app, ref, request),
+      appAction,
+      detail: [appAction, request].join('\n\n'),
+      key: approvalKey(app, ref, label, request),
       irreversible: true,
       askInFull: true,
       effects: ['irreversible'],
@@ -283,7 +278,14 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
       const key = ref === null ? requireKey(input) : null;
       if (key !== null && found.secret && typesText(key)) throw new Error(SECRET_REFUSAL);
       const answer = answerOf(found, ref, key);
-      if (answer) return approvalPrompt(app, answer.ref, answer.label, answer.request);
+      if (answer) {
+        const target = JSON.stringify(answer.label);
+        return approvalPrompt(
+          app,
+          answer,
+          key ? `Press ${key} on ${target} in the app?` : `Click ${target} in the app?`
+        );
+      }
       return drivePrompt(app, action);
     });
   }
@@ -301,7 +303,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
   ): void {
     if (!found.exists) return;
     const answer = answerOf(found, ref, key);
-    if (!answer || context.approvedKey === approvalKey(app, answer.ref, answer.request)) return;
+    if (!answer || context.approvedKey === approvalKey(app, answer.ref, answer.label, answer.request)) return;
     throw new Error(UNAPPROVED_ANSWER);
   }
 
@@ -551,7 +553,8 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         if (found.secret) throw new Error(SECRET_REFUSAL);
         // Typing alone answers nothing; `submit` presses Enter in the field, as app_press would.
         const answer = input.submit === true ? answerOf(found, ref, 'Enter') : null;
-        if (answer) return approvalPrompt(app, answer.ref, answer.label, answer.request);
+        if (answer)
+          return approvalPrompt(app, answer, `Type and submit with ${JSON.stringify(answer.label)} in the app?`);
         return drivePrompt(app, 'Type');
       });
     },

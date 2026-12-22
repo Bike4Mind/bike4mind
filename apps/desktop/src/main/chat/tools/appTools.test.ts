@@ -280,8 +280,14 @@ describe('app tools', () => {
     app.refs.set('4', plain('Allow once', { approval: { request } }));
     const prompt = await ask('app_click', { app: 'bg1', ref: '4' });
     expect(prompt).toMatchObject({ irreversible: true, askInFull: true });
+    expect(prompt.appAction).toBe('Click "Allow once" in the app?');
     expect(prompt.detail).toContain(request);
 
+    app.refs.set('4', plain('Allow always', { approval: { request } }));
+    await expect(call('app_click', { app: 'bg1', ref: '4' }, { approvedKey: prompt.key })).rejects.toThrow(
+      /not approve/
+    );
+    app.refs.set('4', plain('Allow once', { approval: { request } }));
     await expect(call('app_click', { app: 'bg1', ref: '4' }, { approvedKey: 'app_drive\x00bg1' })).rejects.toThrow(
       /not approve/
     );

@@ -407,7 +407,9 @@ function ApprovalPrompt({
   const approvalRequest = `${call.name}: ${approvalText}`.slice(0, 600);
   const generation = isGeneration(call.name);
   const allowInChatByDefault = defaultsToChatApproval(call);
-  const onceLabel = irreversible
+  const appAction = call.approvalAppAction;
+  const deletion = irreversible && !appAction;
+  const onceLabel = deletion
     ? deleteManyQuestion(call)
       ? 'Delete them'
       : 'Delete it'
@@ -420,7 +422,7 @@ function ApprovalPrompt({
   return (
     <Sheet
       variant="soft"
-      color={irreversible ? 'danger' : 'primary'}
+      color={deletion ? 'danger' : 'primary'}
       sx={{ borderRadius: 'sm', px: 1.5, py: 1.25, my: 0.5 }}
       data-testid="chat-tool-approval"
       data-irreversible={irreversible ? 'true' : undefined}
@@ -433,7 +435,8 @@ function ApprovalPrompt({
           ? diffs.length > 1
             ? `Apply this patch to ${diffs.length} files?`
             : APPROVAL_QUESTION[diff.operation]
-          : (deleteManyQuestion(call) ??
+          : (appAction ??
+            deleteManyQuestion(call) ??
             own(HOST_QUESTION, call.name) ??
             own(READ_QUESTION, call.name) ??
             (isGeneration(call.name)
@@ -454,7 +457,7 @@ function ApprovalPrompt({
         </Typography>
       )}
 
-      {call.approvalWhy && <ApprovalWhyLine why={call.approvalWhy} />}
+      {!appAction && call.approvalWhy && <ApprovalWhyLine why={call.approvalWhy} />}
 
       {diff ? (
         <Stack spacing={0.75} sx={{ mt: 0.75 }}>
@@ -477,7 +480,9 @@ function ApprovalPrompt({
                 sx={{ whiteSpace: 'pre-wrap', wordBreak: 'normal', overflowWrap: 'anywhere' }}
                 data-testid="chat-tool-approval-detail"
               >
-                {approvalText}
+                {appAction && approvalText.startsWith(appAction)
+                  ? approvalText.slice(appAction.length).trim()
+                  : approvalText}
               </Typography>
             </ClippedBlock>
           </Box>
@@ -505,7 +510,7 @@ function ApprovalPrompt({
       ) : (
         <>
           <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
-            <ButtonGroup size="sm" variant="solid" color={irreversible ? 'danger' : 'primary'}>
+            <ButtonGroup size="sm" variant="solid" color={deletion ? 'danger' : 'primary'}>
               <Button
                 onClick={() => onRespond(approvalId, { decision: allowInChatByDefault ? 'always' : 'once' })}
                 data-testid={allowInChatByDefault ? 'chat-tool-approve-always' : 'chat-tool-approve-once'}
@@ -589,15 +594,17 @@ function ApprovalPrompt({
               onClick={() => onRespond(approvalId, { decision: 'deny' })}
               data-testid="chat-tool-deny"
             >
-              {irreversible
-                ? deleteManyQuestion(call)
-                  ? 'Keep them'
-                  : 'Keep it'
-                : diff
-                  ? "Don't change it"
-                  : generation
-                    ? "Don't generate"
-                    : "Don't run"}
+              {appAction
+                ? 'Deny'
+                : irreversible
+                  ? deleteManyQuestion(call)
+                    ? 'Keep them'
+                    : 'Keep it'
+                  : diff
+                    ? "Don't change it"
+                    : generation
+                      ? "Don't generate"
+                      : "Don't run"}
             </Button>
           </Stack>
           {(!noAlways || canAlwaysAllow) && <AlwaysScopeLine call={call} noChatAllowance={noAlways} />}

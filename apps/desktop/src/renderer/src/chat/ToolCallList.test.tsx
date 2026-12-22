@@ -279,6 +279,23 @@ describe('ToolCallList', () => {
     expect(html).not.toContain('data-testid="chat-tool-approval-options-btn"');
   });
 
+  it('shows the app target outside the clipped request without deletion wording', () => {
+    const action = 'Click "Generate locally" in the app?';
+    const html = markup([
+      awaiting({
+        name: 'app_click',
+        approvalAppAction: action,
+        approvalIrreversible: true,
+        approvalDetail: `${action}\n\nSettings`,
+        approvalWhy: { by: 'floor', reason: 'It cannot be undone, so it is asked every time.' },
+      }),
+    ]);
+    expect(html).toContain('Generate locally');
+    expect(html).toContain('Allow once');
+    expect(html).toContain('Deny');
+    expect(html).not.toMatch(/Delete it|Keep it|Run this command|cannot be undone|chat-tool-approve-always/);
+  });
+
   it('asks once for a whole batch of deletes, naming how many', () => {
     const html = markup([
       awaiting({ name: 'session_delete', input: { session_ids: ['a', 'b', 'c'] }, approvalIrreversible: true }),
