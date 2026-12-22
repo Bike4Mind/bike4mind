@@ -182,6 +182,9 @@ describe('places Claude loads or runs next time', () => {
     'rm .claude/commands/c.md',
     'rm .mcp.json',
     'rsync --remove-source-files .mcp.json stage-m.json',
+    'rsync -a .mcp.json keep.json',
+    `rsync -a '--remove-source-files' .claude/skills/ stage-out/`,
+    'cp .mcp.json keep.json; rm .mcp.json',
     'rsync -a --remove-source-files .claude/skills/ stage-out/',
     'truncate -s 0 .mcp.json',
     'git rm .mcp.json',
@@ -201,7 +204,6 @@ describe('places Claude loads or runs next time', () => {
     'cp .mcp.json copy.json',
     '/bin/cp .mcp.json keep.json',
     'command cp .mcp.json keep.json',
-    'rsync -a .mcp.json keep.json',
     'cp .mcp.json src/a.txt',
     'cp -r .claude/skills/s /tmp/out',
   ])('leaves %s unasked: the place is only a copy source', async command => {

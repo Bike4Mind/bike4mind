@@ -559,26 +559,38 @@ function reachesProtected(
   );
 }
 
-const COPY_PROGRAM = /^(?:\w+=\S*\s+)*(?:(?:command|builtin)\s+)?(?:\S*\/)?(?:cp|rsync)(?:\s|$)/;
-/** An option of rsync that deletes or changes what it copies from; cp has none, so its sources are only read. */
-const SOURCE_CHANGING_OPTION = /(?:^|\s)--(?:remove-\S*|delete-\S*|move\S*)(?=\s|=|$)/;
-const isCopyOfSources = (words: string): boolean => COPY_PROGRAM.test(words) && !SOURCE_CHANGING_OPTION.test(words);
-const GIT_STAGING = /^git\s+(?:-C\s+\S+\s+)?add\b/;
+/** `cp` has no option that changes its sources, so a place it names as a source is only read; rsync has some. */
+const COPY_PROGRAM = /^(?:\w+=\S*\s+)*(?:(?:command|builtin)\s+)?(?:\S*\/)?cp(?:\s|$)/;
+/** Programs that only read what they name; where they write, a redirect, `scan.writes` lists the destination. */
+const READ_PROGRAM =
+  /^(?:\w+=\S*\s+)*(?:(?:command|builtin)\s+)?(?:\S*\/)?(?:cat|head|tail|wc|grep|rg|jq|diff|ls|stat|file|sort|uniq|less)(?:\s|$)/;
+/**
+ * A git command's effect on the work tree is read from git itself (shellWrites.ts), so naming a place in `git add` or
+ * `git commit` changes nothing; `rm`, `mv` and `clean` act on the paths they name.
+ */
+const GIT_BY_TREE = /^(?:\w+=\S*\s+)*git\s+(?:-C\s+\S+\s+)?(?!rm\b|mv\b|clean\b|clone\b)[a-z]/;
 
 /**
- * Whether a command that is not read-only names a project place Claude loads or runs next time, or writes one: any
- * path such a command names counts, as for the project settings. Left out: a place that only stages (`git add`) and
- * the source of a copy, whose destination is in `scan.writes`.
+ * Whether a command that is not read-only names a project place Claude loads or runs next time, or writes one. A
+ * place named only by commands that cannot change it (a git command, whose tree changes are read from git itself,
+ * a copy source, a reader) does not count, so committing an edited skill or `.mcp.json` stays quiet.
  */
 function writesLoadedPlace(scan: ShellScan): boolean {
   if (realWrites(scan.writes).some(path => isProjectLoadedPath(path))) return true;
   if (scan.writtenTrees.some(path => isProjectLoadedPath(path))) return true;
   if (scan.readOnly) return false;
+  const places = [...(scan.writtenPlaces ?? []), ...(scan.paths ?? [])].filter(path => isProjectLoadedPath(path));
+  if (places.length === 0) return false;
   const acting = scan.commands.filter(entry => !entry.readOnly);
-  if (acting.length > 0 && acting.every(entry => GIT_STAGING.test(entry.words) || isCopyOfSources(entry.words))) {
-    return false;
-  }
-  return [...(scan.writtenPlaces ?? []), ...(scan.paths ?? [])].some(path => isProjectLoadedPath(path));
+  const inert = acting.filter(
+    entry => GIT_BY_TREE.test(entry.words) || COPY_PROGRAM.test(entry.words) || READ_PROGRAM.test(entry.words)
+  );
+  const active = acting.filter(entry => !inert.includes(entry));
+  if (active.length === 0) return false;
+  // A place only the inert commands name by their own words is explained by them; any other place is the active ones'.
+  const names = (entries: readonly { words: string }[], place: string): boolean =>
+    entries.some(entry => entry.words.includes(basename(place)));
+  return places.some(place => names(active, place) || !names(inert, place));
 }
 
 /** Whether the scan could not read some part of the command, so what it names is not all it can reach. */
