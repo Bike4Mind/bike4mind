@@ -863,6 +863,28 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     });
   }
 
+  async findOpenAgentVoiceHoldsByUserId(userId: string, startedAfter: Date) {
+    // Deleting the notebook does not end its call, so a hold counts whatever its session's state.
+    const sessions = await this.sessionModel
+      .find(
+        {
+          userId,
+          voiceSessionStartedAt: { $gt: startedAfter },
+          voiceReservedCredits: { $gt: 0 },
+          voiceBilledCredits: { $exists: false },
+        },
+        { voiceSessionStartedAt: 1, voiceConnectedAt: 1, voiceLastActivityAt: 1, voiceConnectBy: 1 }
+      )
+      .setOptions({ includeDeleted: true, [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true })
+      .lean();
+    return sessions.map(s => ({
+      voiceSessionStartedAt: s.voiceSessionStartedAt as Date,
+      voiceConnectedAt: s.voiceConnectedAt ?? null,
+      voiceLastActivityAt: s.voiceLastActivityAt ?? null,
+      voiceConnectBy: s.voiceConnectBy ?? null,
+    }));
+  }
+
   async findStaleVoiceHolds(startedBefore: Date, realtimeStartedBefore: Date, limit: number) {
     // Served by the partial voiceSessionStartedAt_1_openVoiceHold index; keep the top-level
     // `voiceReservedCredits: { $gt: 0 }`, which is what lets the planner use it.

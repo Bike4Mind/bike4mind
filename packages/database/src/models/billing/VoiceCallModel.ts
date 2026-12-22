@@ -84,6 +84,18 @@ export class VoiceCallRepository extends BaseRepository<IVoiceCallDocument> {
     });
     return found !== null;
   }
+
+  /**
+   * Seconds the user was connected to `provider` since `since`, over finished calls only. A call that
+   * started earlier counts from `since`; one that ended by then counts nothing.
+   */
+  async sumConnectedSecondsSince(userId: string, provider: VoiceCallProvider, since: Date): Promise<number> {
+    const [row] = await this.model.aggregate<{ ms: number }>([
+      { $match: { userId, provider, endedAt: { $gte: since } } },
+      { $group: { _id: null, ms: { $sum: { $subtract: ['$endedAt', { $max: ['$connectedAt', since] }] } } } },
+    ]);
+    return (row?.ms ?? 0) / 1000;
+  }
 }
 
 export const voiceCallRepository = new VoiceCallRepository(VoiceCall);
