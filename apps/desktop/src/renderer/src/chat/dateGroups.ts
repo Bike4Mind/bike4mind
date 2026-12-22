@@ -4,6 +4,27 @@ function startOfDay(date: Date): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 }
 
+const monthFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * The month heading of `date`'s local day. Building a formatter is slow, so each is kept. It is
+ * pinned to UTC and handed the local day as a UTC one, since a kept formatter would otherwise
+ * hold on to the time zone it was built in.
+ */
+function monthLabel(date: Date, withYear: boolean, locale?: string): string {
+  const key = `${locale ?? ''}|${withYear}`;
+  let formatter = monthFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat(locale, {
+      month: 'long',
+      year: withYear ? 'numeric' : undefined,
+      timeZone: 'UTC',
+    });
+    monthFormatters.set(key, formatter);
+  }
+  return formatter.format(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+}
+
 /**
  * The heading a dated row sits under, as in the chat list: Today, Yesterday, Previous 7 Days,
  * Previous 30 Days, then the month (`November`, or `December 2025` outside the current year).
@@ -18,8 +39,7 @@ export function dateGroupOf(iso: string, now: Date = new Date(), locale?: string
   if (daysAgo === 1) return 'Yesterday';
   if (daysAgo <= 7) return 'Previous 7 Days';
   if (daysAgo <= 30) return 'Previous 30 Days';
-  if (date.getFullYear() === now.getFullYear()) return date.toLocaleDateString(locale, { month: 'long' });
-  return date.toLocaleDateString(locale, { month: 'long', year: 'numeric' });
+  return monthLabel(date, date.getFullYear() !== now.getFullYear(), locale);
 }
 
 /** Consecutive rows under one heading; the input order is kept. */

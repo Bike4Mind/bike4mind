@@ -2,6 +2,7 @@ import type { ChatProject, ChatSessionMode, ChatSessionSummary } from '@shared/c
 import { claudeWorktreeOf } from '@shared/claudeImport';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { summaryHostId } from '../host/sessionDirectory';
+import { dateGroupOf } from './dateGroups';
 import {
   EMPTY_SIDEBAR_SECTIONS,
   sectionOf,
@@ -22,6 +23,13 @@ export interface ProjectGroup {
   sessions: ChatSessionSummary[];
 }
 
+/** One Today / Yesterday / ... header in the Chat sidebar and the rows under it. */
+export interface DateGroup {
+  /** The header, which is also the group's identity: no two groups share one. */
+  label: string;
+  sessions: ChatSessionSummary[];
+}
+
 export interface CustomGroup {
   section: SidebarSection;
   sessions: ChatSessionSummary[];
@@ -38,6 +46,11 @@ export interface SidebarSections {
   projects: ProjectGroup[];
   /** Chat sessions, which have no project and sit outside the groups. */
   loose: ChatSessionSummary[];
+  /**
+   * Chat only: the same sessions as `loose`, under Today / Yesterday / ... headers, which is how
+   * the Chat sidebar draws them. Undefined in the other modes, which draw `loose` as one list.
+   */
+  dated?: DateGroup[];
   /**
    * Archived conversations, in one collapsed section at the bottom regardless of project.
    *
@@ -81,7 +94,9 @@ export function groupSessions(
   importedInline = false,
   nested = false,
   /** Lower first, ahead of activity within every group; omitted, the order is activity alone. */
-  attentionRank?: (session: ChatSessionSummary) => number
+  attentionRank?: (session: ChatSessionSummary) => number,
+  /** Where the date groups are measured from; see dateGroups.ts. */
+  now: Date = new Date()
 ): SidebarSections {
   const inMode = sessions.filter(session => session.mode === mode);
   // Archiving outranks pinning: a pinned session that is then archived has been put away, and
@@ -137,7 +152,36 @@ export function groupSessions(
     else byProject.set(key, { hostId, directory, key, name, sessions: [session] });
   }
 
-  return { pinned, custom, projects: [...byProject.values()], loose, archived, imported, children };
+  // A parent dates by its newest descendant, so a tree never splits across two date groups.
+  const dated = mode === 'chat' ? groupByDay(loose, session => groupActivity(children, session), now) : undefined;
+  return { pinned, custom, projects: [...byProject.values()], loose, dated, archived, imported, children };
+}
+
+/**
+ * `sessions` under their date headers, newest header first. Order inside a group is the input's,
+ * so a rank applied before (PR attention) sorts within a group and never moves a row across.
+ * English month names whatever the system locale, to match the fixed English headers around them.
+ */
+function groupByDay(
+  sessions: readonly ChatSessionSummary[],
+  activityOf: (session: ChatSessionSummary) => string,
+  now: Date
+): DateGroup[] {
+  const byLabel = new Map<string, DateGroup & { newest: string }>();
+  for (const session of sessions) {
+    const activity = activityOf(session);
+    const label = dateGroupOf(activity, now, 'en-US');
+    const group = byLabel.get(label);
+    if (!group) byLabel.set(label, { label, sessions: [session], newest: activity });
+    else {
+      group.sessions.push(session);
+      if (activity > group.newest) group.newest = activity;
+    }
+  }
+  // The groups cover disjoint date ranges, so their newest members order them.
+  return [...byLabel.values()]
+    .sort((a, b) => b.newest.localeCompare(a.newest))
+    .map(({ label, sessions: rows }) => ({ label, sessions: rows }));
 }
 
 /**
@@ -330,7 +374,7 @@ export function orderedSessions(
     ...sections.pinned,
     ...sections.custom.flatMap(group => group.sessions),
     ...sections.projects.flatMap(group => group.sessions),
-    ...sections.loose,
+    ...(sections.dated ? sections.dated.flatMap(group => group.sessions) : sections.loose),
     ...(includeImported ? sections.imported : []),
   ].flatMap(withChildren);
 }
