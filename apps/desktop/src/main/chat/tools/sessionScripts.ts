@@ -280,6 +280,9 @@ const TEST_RUNNERS = new Set(['npm', 'pnpm', 'yarn', 'vitest', 'jest', 'pytest',
 const JS_CONFIG = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'];
 const PACKAGE_FILES = ['package.json'];
 const PYTEST_FILES = ['conftest.py', 'pytest.ini', 'pyproject.toml', 'setup.cfg'];
+/** An operand a program an expansion names may run: a file with a script's extension, or any with an execute bit. */
+const RUNNABLE_FILE = /\.(sh|bash|zsh|ksh|command|py|rb|pl|php|lua|js|mjs|cjs|ts|ps1)$/i;
+
 /** Programs that run code their config file in the working directory defines. */
 const PROJECT_FILES = new Map<string, readonly string[]>([
   ['npm', PACKAGE_FILES],
@@ -376,6 +379,9 @@ function skipWrappers(tokens: readonly string[]): {
       launchers.push(start);
       start += launcher;
       while (start < tokens.length && /^(-|\d|[A-Za-z_][A-Za-z0-9_]*=)/.test(tokens[start])) start++;
+    } else if (tokens[start] === 'builtin') {
+      wrapped = true;
+      start++;
     } else if (start < tokens.length && isWrapper(tokens[start])) {
       wrapped = true;
       start = pastWrapper(tokens, start);
@@ -497,6 +503,24 @@ function inlineCodeAt(name: string, args: readonly string[]): number {
   for (let at = 0; at < args.length && args[at].startsWith('-'); at++) if (flag.test(args[at])) return at;
   return -1;
 }
+
+/**
+ * Where a shell is given its code inline (`-c`), else -1. Only the options before the script operand count: in
+ * `bash x.sh -c k0` the `-c` is an argument of the script.
+ */
+function shellInlineAt(args: readonly string[]): number {
+  for (let at = 0; at < args.length; at++) {
+    const arg = args[at] as string;
+    if (!/^[-+]/.test(arg) || arg === '--') return -1;
+    if (/^[-+][a-z]*c[a-z]*$/.test(arg)) return at;
+    // These options take the next word as their value.
+    if (/^[-+][A-Za-z]*[oO]$/.test(arg) || /^--(rcfile|init-file)$/.test(arg)) at++;
+  }
+  return -1;
+}
+
+/** A word as bash hands it to the program; the text without its quotes when an expansion makes that unknowable. */
+const spelled = (word: string): string => (/[$`]/.test(word) ? unquote(word) : wordValue(word));
 
 /** At most this many spellings of one word, as variables with several values multiply. */
 const MAX_EXPANSIONS = 32;
@@ -750,7 +774,9 @@ async function scanScripts(
         const own = written.get(physical);
         const inTree = await treeGeneration(physical);
         const generation = own === undefined ? inTree : Math.max(own, inTree ?? own);
+        const alias = generation === undefined ? await linkedGeneration(physical) : undefined;
         if (generation !== undefined) found.set(physical, { name: text, generation });
+        else if (alias !== undefined) found.set(physical, { name: text, generation: alias });
         else if (overflowed && (await stat(physical).catch(() => null))?.isFile()) {
           found.set(physical, { name: text, generation: '*' });
         }
@@ -783,6 +809,22 @@ async function scanScripts(
       }
     }
     return false;
+  };
+
+  /** Files the session wrote that have another name, by device and inode, so a hard link to one is that file. */
+  let linked: Promise<Map<string, number>> | undefined;
+  const linkedGeneration = async (physical: string): Promise<number | undefined> => {
+    const info = await stat(physical).catch(() => null);
+    if (!info?.isFile() || info.nlink < 2) return undefined;
+    linked ??= (async () => {
+      const identities = new Map<string, number>();
+      for (const [file, generation] of written) {
+        const own = await stat(file).catch(() => null);
+        if (own?.isFile() && own.nlink > 1) identities.set(`${own.dev}:${own.ino}`, generation);
+      }
+      return identities;
+    })();
+    return (await linked).get(`${info.dev}:${info.ino}`);
   };
 
   // Rewritten folders may hold any program.
@@ -986,8 +1028,9 @@ async function scanScripts(
     }
   };
 
+  let wordsMayRun = false;
   const visitCommand = async (node: Node, piped: boolean): Promise<void> => {
-    const tokens = words(node).map(unquote);
+    const tokens = words(node).map(spelled);
     const split = splitString(words(node));
     if (split) await scanScripts(split.command, cwd, sessionId, found, hooks, ownWrites, hookWrites, configWrites);
     const { start, wrapped, launched, launchers } = skipWrappers(tokens);
@@ -1008,14 +1051,52 @@ async function scanScripts(
       return;
     }
     const name = programName(executable);
+    // A program an expansion names (`$b x.sh`, `$(echo bash) x.sh`) may be an interpreter: one the call binds to a
+    // literal is read as it is, and for the rest an operand that looks runnable counts.
+    const unknownProgram = /[$`]/.test(executable);
+    const interpreted =
+      INTERPRETER.test(name) ||
+      (unknownProgram && expandBound(executable, bindings).some(value => INTERPRETER.test(programName(value))));
     if (name === 'git') await visitGit(words(node).map(wordValue).slice(start), from);
     if (name === 'gh' && ghRunsLocalGit(args)) await gitHooks([from]);
     if (name === 'find') {
-      for (const run of findActions(words(node).slice(start + 1)).runs) {
+      const expression = words(node).slice(start + 1);
+      const firstTest = expression.findIndex(word => /^[-(!]/.test(word));
+      const roots = firstTest === -1 ? expression : expression.slice(0, firstTest);
+      for (const run of findActions(expression).runs) {
         const command = run.map(wordValue);
         const at = skipWrappers(command).start;
-        if (programName(command[at] ?? '') === 'git') await visitGit(command.slice(at), from);
+        const runName = programName(command[at] ?? '');
+        if (runName === 'git') await visitGit(command.slice(at), from);
+        // What it runs may name a file itself, and an interpreter or a `{}` program runs whatever find reaches.
+        await scanScripts(run.join(' '), from, sessionId, found, hooks, ownWrites, hookWrites, configWrites);
+        if (INTERPRETER.test(runName) || /[{$`]/.test(command[at] ?? '')) {
+          for (const root of roots.length > 0 ? roots : ['.']) await considerFolder(unquote(root), from);
+        }
       }
+    }
+    // `eval` runs its words as a script; one an expansion fills in can be any file's contents, and an alias can turn
+    // any later word into an interpreter. Every word of such a call is then read as a file it may run.
+    if (name === 'eval') {
+      const raw = words(node).slice(start + 1);
+      if (raw.some(word => /[$`]/.test(word))) wordsMayRun = true;
+      else
+        await scanScripts(
+          raw.map(wordValue).join(' '),
+          from,
+          sessionId,
+          found,
+          hooks,
+          ownWrites,
+          hookWrites,
+          configWrites
+        );
+    }
+    if (name === 'alias' && args.some(arg => arg.includes('='))) wordsMayRun = true;
+    // `hash -p FILE NAME` makes NAME run FILE.
+    if (name === 'hash') {
+      const given = args.indexOf('-p');
+      if (given !== -1 && args[given + 1] !== undefined) await consider(args[given + 1] as string, from);
     }
     if (executable.includes('/') || launched || /^["']?\$/.test(executable))
       await consider(executable, from, false, new Set(), true);
@@ -1028,18 +1109,18 @@ async function scanScripts(
       }
     }
     // A test runner's operands are test files, which edit-and-rerun loops change all the time.
-    const runs = !TEST_RUNNERS.has(runner) && (wrapped || piped || INTERPRETER.test(name));
+    const runs = !TEST_RUNNERS.has(runner) && (wrapped || piped || interpreted);
     // A launcher's own tool (`npx prettier src.ts`) only reads its operands; an interpreter runs them.
     const operands = wrapped ? tokens : args;
     // A `-c` string is also scanned as a script below; the files this call writes, which it names as targets, are not runs.
-    const inline = SHELLS.test(name) ? args.findIndex(arg => /^[-+][a-z]*c[a-z]*$/.test(arg)) : -1;
+    const inline = SHELLS.test(name) ? shellInlineAt(args) : -1;
     const inlineScript = inline === -1 ? undefined : args[inline + 1];
     // Given inline code, an interpreter reads its other operands as data; the code itself is checked as before.
     const code = inline !== -1 ? inline : inlineCodeAt(name, args);
     const body = code === -1 ? undefined : args[code].includes('=') ? args[code] : args[code + 1];
     if (runs) {
       // An interpreter's script is its first operand.
-      const script = INTERPRETER.test(name) && code === -1 ? args.find(arg => !arg.startsWith('-')) : undefined;
+      const script = interpreted && code === -1 ? args.find(arg => !arg.startsWith('-')) : undefined;
       if (script !== undefined) await consider(script, from, false, new Set(), true);
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
       for (const word of code === -1 ? operands : body === undefined ? [] : [body]) {
@@ -1048,6 +1129,14 @@ async function scanScripts(
         for (const path of pathsIn(word)) await consider(path, from, false, skip);
       }
       for (const target of inputRedirects(node)) await consider(target, cwd);
+    }
+    if (unknownProgram && !interpreted) {
+      for (const word of args) {
+        for (const path of pathsIn(word)) {
+          const mode = (await stat(resolve(from, path)).catch(() => null))?.mode ?? 0;
+          if (RUNNABLE_FILE.test(path) || (mode & 0o111) !== 0) await consider(path, from);
+        }
+      }
     }
     if (runs || PROJECT_FILES.has(name)) {
       for (const child of node.namedChildren) {
@@ -1075,7 +1164,7 @@ async function scanScripts(
       }
     }
     // `$(./x.sh)` and `<(cat x.sh)` run inside the command; a process substitution handed to an interpreter is its script.
-    const interprets = wrapped || INTERPRETER.test(name);
+    const interprets = wrapped || interpreted;
     for (const substitution of node.descendantsOfType(['command_substitution', 'process_substitution'])) {
       for (const child of substitution?.namedChildren ?? []) {
         if (child) await visit(child, piped || (interprets && substitution?.type === 'process_substitution'));
@@ -1100,6 +1189,14 @@ async function scanScripts(
     // A variable pointed into a folder or file this session wrote hands what it holds to every program after it.
     for (const variable of REDIRECTING) {
       for (const value of gitAssigned.get(variable) ?? []) {
+        // Set by `read`, a loop or arithmetic: bash decides the value as it runs, so it may name any folder. Not read
+        // through expandHome, which would turn `$HOME` into the real home.
+        if (value === null) {
+          if (variable !== 'PATH' || (await wroteProgram())) {
+            found.set(`$${variable}`, { name: `$${variable}`, generation: newestWrite() });
+          }
+          continue;
+        }
         const entries =
           variable !== 'PATH' || value === null
             ? [value ?? `$${variable}`]
@@ -1107,7 +1204,21 @@ async function scanScripts(
         for (const entry of entries) await considerFolder(entry || '.', startDirectory, variable === 'PATH');
       }
     }
+    // A trace prompt runs the commands in it for every traced line, so one an expansion fills in or that holds a
+    // substitution is read as a script of its own.
+    for (const { name, value } of scriptVariables(tree.rootNode).set) {
+      if (name !== 'PS4' || (typeof value === 'string' && !/[$`]/.test(value))) continue;
+      if (typeof value === 'string') {
+        await scanScripts(value, startDirectory, sessionId, found, hooks, ownWrites, hookWrites, configWrites);
+      }
+      found.set('$PS4', { name: '$PS4', generation: newestWrite() });
+    }
     await visit(tree.rootNode, false);
+    if (wordsMayRun) {
+      for (const word of tree.rootNode.descendantsOfType(['word', 'string', 'raw_string', 'concatenation'])) {
+        for (const path of pathsIn(word?.text ?? '')) await consider(path, cwd);
+      }
+    }
   } finally {
     tree.delete();
   }
