@@ -752,14 +752,14 @@ export const IPC_CHANNELS = {
   attentionNotify: 'attention:notify',
   handoffOpenServerSessions: 'handoff:open-server-sessions',
   /** Bike4Mind projects for the Chat sidebar; see main/chat/ProjectCatalog.ts. */
-  webProjectsGetState: 'web-projects:get-state',
-  webProjectsRefresh: 'web-projects:refresh',
-  webProjectsCreate: 'web-projects:create',
-  webProjectsAdd: 'web-projects:add',
-  webProjectsRemove: 'web-projects:remove',
-  webProjectsOpenOnWeb: 'web-projects:open-on-web',
+  webProjectsGetState: 'webprojects:get-state',
+  webProjectsRefresh: 'webprojects:refresh',
+  webProjectsCreate: 'webprojects:create',
+  webProjectsAdd: 'webprojects:add',
+  webProjectsRemove: 'webprojects:remove',
+  webProjectsOpenOnWeb: 'webprojects:open-on-web',
   /** main -> renderer push: the whole WebProjectsState. */
-  webProjectsChanged: 'web-projects:changed',
+  webProjectsChanged: 'webprojects:changed',
   attentionClaim: 'attention:claim',
   attentionSetBadge: 'attention:set-badge',
   /** main -> renderer push: the user clicked a notice. */
