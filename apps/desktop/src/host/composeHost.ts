@@ -40,6 +40,7 @@ export type AppCollaborators = Pick<
   | 'bob'
   | 'videoJobs'
   | 'directModes'
+  | 'productionMedia'
   | 'sidebarSections'
   | 'mcp'
   | 'local'

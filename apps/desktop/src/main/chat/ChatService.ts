@@ -275,6 +275,7 @@ import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { localProductionContext } from './productions/localGeneration/localContext';
+import type { ProductionMediaStore } from './productions/ProductionMediaStore';
 import { usableLocalModes } from './productions/localGeneration/registry';
 import { localDirectSteps } from '@shared/directSteps';
 import { normalizeProductionId } from './SessionStore';
@@ -843,6 +844,8 @@ export interface ChatServiceDeps {
   videoJobs?: VideoJobScheduler;
   /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
   directModes?: Pick<DirectModeStore, 'read'> & Partial<Pick<DirectModeStore, 'readVoice'>>;
+  /** Where local Direct steps keep their results. Absent in tests, which then cannot keep local media. */
+  productionMedia?: Pick<ProductionMediaStore, 'keep' | 'locate'>;
   /**
    * The user's MCP servers. Absent in tests and in a build without them, which then declares no
    * MCP tools at all - the same "an undeclared tool is a cleaner no" rule the local tools follow.
@@ -6075,7 +6078,15 @@ export class ChatService {
               compositionId: productionId,
               client: new ProductionsClient(api),
               ...(localSteps.length > 0
-                ? { local: localProductionContext(api, directModes, undefined, directVoice) }
+                ? {
+                    local: localProductionContext(
+                      api,
+                      directModes,
+                      undefined,
+                      directVoice,
+                      this.deps.productionMedia ? { store: this.deps.productionMedia, productionId } : undefined
+                    ),
+                  }
                 : {}),
             }
           : undefined;

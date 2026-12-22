@@ -4,7 +4,7 @@ import Button from '@mui/joy/Button';
 import CircularProgress from '@mui/joy/CircularProgress';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import { studioTimelineFileIds, type StudioTimeline } from '@bike4mind/common';
+import type { StudioTimeline } from '@bike4mind/common';
 import type { ChatToolCall } from '@shared/chat';
 import type { ProductionsEditingApi } from '@shared/productions';
 import { ClapperIcon } from '../../icons';
@@ -14,7 +14,12 @@ import { openProduction, PRODUCTION_ASSEMBLE_TOOL_NAME } from './productionNavig
 import { PlaybackTransport } from './ProductionWorkspace';
 import TimelinePreview from './TimelinePreview';
 import { usePlaybackClock } from './usePlaybackClock';
-import { useProductionAssets, useProductionEditorState, useTimelineFiles } from './useProductionEditing';
+import {
+  timelineMediaFileIds,
+  useProductionAssets,
+  useProductionEditorState,
+  useTimelineFiles,
+} from './useProductionEditing';
 
 const PRODUCTION_ID = /^[a-f0-9]{24}$/i;
 
@@ -28,9 +33,9 @@ export function assembledProductionId(call: Pick<ChatToolCall, 'name' | 'status'
   return typeof id === 'string' && PRODUCTION_ID.test(id) ? id.toLowerCase() : null;
 }
 
-function CutPlayer({ api, timeline, syncs }: { api: CutApi; timeline: StudioTimeline; syncs: number }) {
-  const fileIds = useMemo(() => studioTimelineFileIds(timeline), [timeline]);
-  const assets = useProductionAssets(api, fileIds, syncs);
+function CutPlayer({ api, id, timeline, syncs }: { api: CutApi; id: string; timeline: StudioTimeline; syncs: number }) {
+  const fileIds = useMemo(() => timelineMediaFileIds(timeline), [timeline]);
+  const assets = useProductionAssets(api, fileIds, syncs, id);
   const { files, reportDuration } = useTimelineFiles(timeline, assets);
   const clock = usePlaybackClock(timeline.durationMs);
   const [outputId, setOutputId] = useState(timeline.outputs[0]?.id);
@@ -91,7 +96,7 @@ function CutBody({ api, id }: { api: CutApi; id: string }) {
   if (!editor.state) return <CircularProgress size="sm" />;
   return (
     <Stack spacing={1.25}>
-      <CutPlayer key={editor.version} api={api} timeline={editor.state.timeline} syncs={editor.syncs} />
+      <CutPlayer key={editor.version} api={api} id={id} timeline={editor.state.timeline} syncs={editor.syncs} />
       <Stack direction="row" spacing={1} justifyContent="flex-end">
         <Button
           size="sm"

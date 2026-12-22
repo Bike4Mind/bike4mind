@@ -6,6 +6,7 @@
 import {
   PRODUCTION_ACTION_SFX_MAX,
   PRODUCTION_ACTION_TAKES,
+  isStudioLocalFileId,
   type ProductionAction,
   type ProductionActionResponse,
   type StudioCompositionContent,
@@ -56,6 +57,9 @@ export function toolCallFor(action: ProductionAction, composition: Composition):
       };
     }
     if (!shot.chosenFileId) throw new ProductionActionRefusal('Choose a take for this shot before animating it.');
+    if (isStudioLocalFileId(shot.chosenFileId)) {
+      throw new ProductionActionRefusal('This take is only on the computer that made it; animate it there.');
+    }
     return {
       tool: 'production_generate_shot',
       args: {

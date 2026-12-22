@@ -110,6 +110,7 @@ export type HostCollaborators = Pick<
   | 'bob'
   | 'videoJobs'
   | 'directModes'
+  | 'productionMedia'
   | 'sidebarSections'
   | 'mcp'
   | 'history'

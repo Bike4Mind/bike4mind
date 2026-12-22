@@ -123,6 +123,19 @@ function TakeView({ asset, testId }: { asset: ProductionAsset | undefined; testI
       </Box>
     );
   }
+  if (asset?.localOnly) {
+    return (
+      <Box
+        sx={{ ...frame, flexDirection: 'column', gap: 0.5, p: 1, textAlign: 'center' }}
+        data-testid={`${testId}-local-missing`}
+      >
+        <VideoIcon />
+        <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
+          Only on the computer that made it
+        </Typography>
+      </Box>
+    );
+  }
   return (
     <Box sx={frame} data-testid={`${testId}-placeholder`}>
       <VideoIcon />
@@ -465,13 +478,17 @@ export function ShotsBoard({
       ) : (
         shots.map((shot, index) => {
           const fileId = shotTimelineFileId(shot);
+          const shown = fileId ? assets.get(fileId) : undefined;
+          // A clip that is not on this computer falls back to the shot's key frame when that one is.
+          const keyFrame = shot.chosenFileId ? assets.get(shot.chosenFileId) : undefined;
+          const asset = shown?.localOnly && !shown.url && keyFrame?.url ? keyFrame : shown;
           return (
             <ShotRow
               key={shot.id}
               shot={shot}
               index={index}
               count={shots.length}
-              asset={fileId ? assets.get(fileId) : undefined}
+              asset={asset}
               disabled={disabled}
               actionsBlocked={actionsBlocked}
               running={actions.running}

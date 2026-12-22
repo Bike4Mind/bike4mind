@@ -3,6 +3,7 @@ import { INSTALLED_APP_PRIVILEGED_SCHEME } from './apps/appProtocol';
 import { ARTIFACT_PRIVILEGED_SCHEME } from './chat/artifacts/sandboxProtocol';
 import { MEDIA_PRIVILEGED_SCHEME } from './chat/media/protocol';
 import { MODEL_PRIVILEGED_SCHEME } from './chat/model3d/engineProtocol';
+import { PRODUCTION_MEDIA_PRIVILEGED_SCHEME } from './chat/productions/productionMediaProtocol';
 import { SKIN_PRIVILEGED_SCHEME } from './mods/skinProtocol';
 
 export const PRIVILEGED_SCHEMES: readonly CustomScheme[] = [
@@ -11,6 +12,7 @@ export const PRIVILEGED_SCHEMES: readonly CustomScheme[] = [
   MODEL_PRIVILEGED_SCHEME,
   SKIN_PRIVILEGED_SCHEME,
   INSTALLED_APP_PRIVILEGED_SCHEME,
+  PRODUCTION_MEDIA_PRIVILEGED_SCHEME,
 ];
 
 /**

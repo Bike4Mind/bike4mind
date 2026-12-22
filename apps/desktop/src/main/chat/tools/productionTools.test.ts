@@ -39,6 +39,11 @@ function fakeLocal(modes: DirectStepModes, fail: (request: LocalGenerationReques
     makeWorkDir: vi.fn(async () => '/tmp/work'),
     removeWorkDir: vi.fn(async () => undefined),
     upload: vi.fn(async () => (++uploads).toString(16).padStart(24, '0')),
+    keep: vi.fn(async ({ mimeType }) => {
+      const extension = mimeType === 'image/png' ? 'png' : mimeType === 'video/mp4' ? 'mp4' : 'wav';
+      return `local_${(++uploads).toString(16).padStart(32, '0')}.${extension}`;
+    }),
+    locate: vi.fn(async (fileId: string) => `/data/production-media/${fileId}`),
     download: vi.fn(async (fileId: string) => `/tmp/work/input-${fileId}`),
   };
   return { local, requests };
@@ -384,9 +389,12 @@ describe('production tools', () => {
       expect(requests.map(request => request.step)).toEqual(['images', 'clips']);
       expect(requests[1]).toMatchObject({
         shotId: 'shot-1',
-        inputPath: expect.stringContaining('input-'),
+        // The take was kept locally, so the clip reads it from the store rather than downloading it.
+        inputPath: expect.stringContaining('production-media'),
         durationSeconds: 4,
       });
+      expect(local.download).not.toHaveBeenCalled();
+      expect(local.upload).not.toHaveBeenCalled();
       expect(requests[0]?.signal).toBe(context.signal);
       expect(local.removeWorkDir).toHaveBeenCalledTimes(2);
       const made = current().shots[0]!;
@@ -526,15 +534,15 @@ describe('production tools', () => {
       ['take', { images: 'local' }, productionGenerateShotTool, { compositionId: ID, animate: false }],
       ['voiceover', { voiceover: 'local' }, productionAddAudioTool, { compositionId: ID }],
     ] as const)(
-      'leaves the production untouched when Stop lands while the %s upload is pending',
+      'leaves the production untouched when Stop lands while the %s is being kept',
       async (_label, modes, tool, input) => {
         const controller = new AbortController();
         const { client, context, local } = withLocal(composition({ shots: [shot({ voiceLine: 'Go' })] }), modes);
         let finishUpload: (id: string) => void = () => undefined;
-        vi.mocked(local.upload).mockImplementationOnce(() => new Promise<string>(resolve => (finishUpload = resolve)));
+        vi.mocked(local.keep).mockImplementationOnce(() => new Promise<string>(resolve => (finishUpload = resolve)));
         const stopped = { ...context, signal: controller.signal } as ToolContext;
         const run = tool.run(input, stopped);
-        await vi.waitFor(() => expect(local.upload).toHaveBeenCalled());
+        await vi.waitFor(() => expect(local.keep).toHaveBeenCalled());
         controller.abort();
         finishUpload(TAKE);
         await expect(run).rejects.toThrow();

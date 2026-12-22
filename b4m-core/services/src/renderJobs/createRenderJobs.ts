@@ -4,6 +4,7 @@ import {
   STUDIO_RENDER_MAX_OUTPUTS_PER_EXPORT,
   STUDIO_RENDER_JOB_DEADLINE_MS,
   StudioTimelineSchema,
+  isStudioLocalFileId,
   studioFileMediaKind,
   studioRenderBareMimeType,
   studioRenderBilledSeconds,
@@ -57,6 +58,21 @@ const enabledTracksOnly = (timeline: StudioTimeline): StudioTimeline => ({
     ),
 });
 
+/** Drops every clip that plays a file kept only on a desktop; the worker could never read one. */
+const withoutLocalMedia = (timeline: StudioTimeline): StudioTimeline => ({
+  ...timeline,
+  tracks: timeline.tracks.map(track =>
+    track.kind === 'captions'
+      ? track
+      : ({ ...track, clips: track.clips.filter(clip => !isStudioLocalFileId(clip.fileId)) } as typeof track)
+  ),
+});
+
+const hasLocalMedia = (timeline: StudioTimeline): boolean =>
+  timeline.tracks.some(
+    track => track.kind !== 'captions' && track.clips.some(clip => isStudioLocalFileId(clip.fileId))
+  );
+
 /** The first image clip whose type the worker cannot decode, so it is refused at submit rather than after queueing. */
 const findUndecodableImageClipId = (
   timeline: StudioTimeline,
@@ -93,7 +109,14 @@ const loadRenderableTimeline = async (
   if (!composition) return refuse(404, 'composition_not_found', 'Production not found');
   const parsed = StudioTimelineSchema.safeParse(composition.timeline);
   if (!parsed.success) return refuse(422, 'invalid_timeline', 'The timeline is not valid; fix it in the editor first');
-  const timeline = parsed.data;
+  if (hasLocalMedia(enabledTracksOnly(parsed.data)) && !input.skipLocalMedia) {
+    return refuse(
+      422,
+      'local_media',
+      'Some clips are only on the computer that made them; export from that computer, or leave those clips out'
+    );
+  }
+  const timeline = input.skipLocalMedia ? withoutLocalMedia(parsed.data) : parsed.data;
   if (!timelineHasContent(timeline)) return refuse(422, 'empty_timeline', 'The timeline has nothing to render');
 
   const rendered = enabledTracksOnly(timeline);

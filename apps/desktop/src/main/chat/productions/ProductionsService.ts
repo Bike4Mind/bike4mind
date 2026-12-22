@@ -1,6 +1,9 @@
 import {
   MAX_VIDEO_OUTPUT_BYTES,
   defaultStudioTimeline,
+  isStudioLocalFileId,
+  studioCompositionLocalFileIds,
+  studioLocalFileMedia,
   type StudioCompositionResponse,
   type StudioCompositionSummaryResponse,
   type StudioRenderJob,
@@ -12,6 +15,7 @@ import type {
   ProductionLibraryImagesRequest,
   ProductionCreate,
   ProductionDetail,
+  ProductionAssetRef,
   ProductionFileRef,
   ProductionMedia,
   ProductionRef,
@@ -38,6 +42,7 @@ import type { ProductionActionResponse } from '@bike4mind/common';
 import type { MediaApiClient } from '../media/MediaApiClient';
 import { isSupportedMediaType, parseMediaUrl, type MediaStore } from '../media/MediaStore';
 import { ProductionsError, type ProductionsClient } from './ProductionsClient';
+import type { ProductionMediaStore } from './ProductionMediaStore';
 import { ReorderError, reorderTrackClips } from './reorderClips';
 
 /** The MediaStore bucket finished renders download into. Cleared at start and on an account change. */
@@ -86,6 +91,8 @@ export interface ProductionsDeps {
   /** The bearer-bound clients and the account scope they belong to, or null when signed out. */
   connection(): { scope: string; productions: ProductionsClient; files: MediaApiClient } | null;
   media: Pick<MediaStore, 'saveStream' | 'clearReusableBucket' | 'locate'>;
+  /** Media the local Direct steps kept on this computer. Absent in tests that do not use it. */
+  productionMedia?: Pick<ProductionMediaStore, 'locate' | 'url' | 'removeProduction' | 'prune' | 'copy'>;
   /** Shows a local file in the file manager. */
   reveal?: (path: string) => void;
 }
@@ -99,6 +106,8 @@ export function toSummary(composition: StudioCompositionSummaryResponse): Produc
   };
 }
 
+const LOCAL_LANE_LABELS = { video: 'Video clip', voice: 'Voiceover', sfx: 'Sound effect', music: 'Music' } as const;
+
 export function toDetail(composition: StudioCompositionResponse): ProductionDetail {
   const shotTitleByFile = new Map<string, string>();
   for (const shot of composition.shots) {
@@ -108,8 +117,15 @@ export function toDetail(composition: StudioCompositionResponse): ProductionDeta
   }
   const { timeline } = composition;
   let otherClipCount = 0;
+  const localOnlyClips: string[] = [];
   const videoTracks: ProductionDetail['videoTracks'] = [];
   for (const track of timeline.tracks) {
+    if (track.kind !== 'captions' && track.enabled) {
+      for (const clip of track.clips) {
+        if (!isStudioLocalFileId(clip.fileId)) continue;
+        localOnlyClips.push(shotTitleByFile.get(clip.fileId) ?? LOCAL_LANE_LABELS[track.kind]);
+      }
+    }
     if (track.kind !== 'video') {
       otherClipCount += track.clips.length;
       continue;
@@ -138,6 +154,7 @@ export function toDetail(composition: StudioCompositionResponse): ProductionDeta
     outputs: timeline.outputs.map(({ id, aspectRatio, width, height }) => ({ id, aspectRatio, width, height })),
     videoTracks,
     otherClipCount,
+    localOnlyClips,
     brief: composition.brief,
     brandKit: composition.brandKit,
   };
@@ -228,6 +245,7 @@ export class ProductionsService {
     return settle(async () => {
       await this.connect().productions.remove(ref.id);
       this.posters.delete(ref.id);
+      await this.deps.productionMedia?.removeProduction(ref.id).catch(() => undefined);
       return { id: ref.id };
     });
   }
@@ -273,7 +291,7 @@ export class ProductionsService {
 
   render(request: ProductionRenderRequest): Promise<ProductionsResult<ProductionRenderJob[]>> {
     return settle(async () =>
-      (await this.connect().productions.render(request.id, request.outputIds)).map(toRenderJob)
+      (await this.connect().productions.render(request.id, request.outputIds, request.skipLocalMedia)).map(toRenderJob)
     );
   }
 
@@ -371,6 +389,7 @@ export class ProductionsService {
         'Saving the timeline'
       );
       this.posters.delete(request.id);
+      this.pruneLocal(saved);
       return toEditorState(saved);
     });
   }
@@ -379,6 +398,7 @@ export class ProductionsService {
     return settle(async () => {
       const saved = await this.connect().productions.update(request.id, { shots: request.shots }, 'Saving the shots');
       this.posters.delete(request.id);
+      this.pruneLocal(saved);
       return toEditorState(saved);
     });
   }
@@ -399,12 +419,27 @@ export class ProductionsService {
     this.posters.delete(id);
   }
 
+  /** Drops the kept local files a saved production no longer names (a removed take or clip). Off the hot path. */
+  private pruneLocal(saved: StudioCompositionResponse): void {
+    void this.deps.productionMedia?.prune(saved.id, studioCompositionLocalFileIds(saved)).catch(() => undefined);
+  }
+
   variation(request: ProductionVariation): Promise<ProductionsResult<ProductionDetail>> {
-    return settle(async () => toDetail(await this.connect().productions.createFromBody(request.body)));
+    return settle(async () => {
+      const created = await this.connect().productions.createFromBody(request.body);
+      // The copy names the source's local files, so it gets its own copies of them.
+      if (request.fromId && this.deps.productionMedia) {
+        await this.deps.productionMedia
+          .copy(request.fromId, created.id, studioCompositionLocalFileIds(created))
+          .catch(() => undefined);
+      }
+      return toDetail(created);
+    });
   }
 
   /** Read once per file per app run; a failure is not cached, so asking again retries it. */
-  asset(ref: ProductionFileRef): Promise<ProductionsResult<ProductionAsset>> {
+  asset(ref: ProductionAssetRef): Promise<ProductionsResult<ProductionAsset>> {
+    if (isStudioLocalFileId(ref.fileId)) return settle(() => this.localAsset(ref));
     return settle(async () => {
       const { files } = this.connect();
       const cached = this.assets.get(ref.fileId);
@@ -417,6 +452,22 @@ export class ProductionsService {
       this.assets.set(ref.fileId, load);
       return load;
     });
+  }
+
+  /** Not cached: a stat per ask, so a file that comes back (or goes) shows as it is. */
+  private async localAsset(ref: ProductionAssetRef): Promise<ProductionAsset> {
+    const media = studioLocalFileMedia(ref.fileId);
+    if (!media) throw new ProductionsError('failed', 'Not a local file.');
+    const store = this.deps.productionMedia;
+    const found = store && ref.productionId ? await store.locate(ref.productionId, ref.fileId) : null;
+    return {
+      id: ref.fileId,
+      fileName: ref.fileId,
+      mimeType: media.mimeType,
+      mediaKind: media.kind,
+      url: found && store && ref.productionId ? store.url(ref.productionId, ref.fileId) : null,
+      localOnly: true,
+    };
   }
 
   private async loadImage(fileId: string, files: MediaApiClient): Promise<ProductionMedia | null> {

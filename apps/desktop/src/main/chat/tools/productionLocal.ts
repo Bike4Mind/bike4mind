@@ -1,4 +1,9 @@
-import { STUDIO_COMPOSITION_LIMITS, type StudioAudioClip, type StudioShot } from '@bike4mind/common';
+import {
+  STUDIO_COMPOSITION_LIMITS,
+  isStudioLocalFileId,
+  type StudioAudioClip,
+  type StudioShot,
+} from '@bike4mind/common';
 import { runsLocally } from '@shared/directSteps';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
 import type { LocalGenerationRequest, LocalStepKey } from '../productions/localGeneration/LocalGenerator';
@@ -12,9 +17,10 @@ import {
 import type { ProductionComposition, ProductionToolContext } from './productionTools';
 
 /**
- * Direct steps run on this computer (localGeneration/LocalGenerator.ts). Each result is uploaded to the user's Files
- * and written onto the shot or the timeline the way the server's production actions write theirs, so
- * production_assemble and the editor read it the same. The audio levels and fades mirror the server's
+ * Direct steps run on this computer (localGeneration/LocalGenerator.ts). Each result is kept in the production's
+ * local media folder (ProductionMediaStore), never uploaded, and its local file id is written onto the shot or the
+ * timeline the way the server's production actions write theirs, so production_assemble and the editor read it the
+ * same. The audio levels and fades mirror the server's
  * production/layout.ts; keep them in sync.
  */
 
@@ -58,7 +64,20 @@ const shotSeconds = (shot: StudioShot): number => (shot.durationMs ?? DEFAULT_SH
 
 type Ask = Omit<LocalGenerationRequest, 'productionId' | 'aspectRatio' | 'workDir' | 'signal'>;
 
-/** One generation in a work dir of its own, removed afterwards; returns the uploaded file and its measured length. */
+/** A key frame for the clip generator: a kept local take is read in place, a Library take is downloaded. */
+async function inputFor(
+  local: LocalProductionContext,
+  fileId: string,
+  workDir: string,
+  signal: AbortSignal
+): Promise<string> {
+  if (!isStudioLocalFileId(fileId)) return local.download(fileId, workDir, signal);
+  const path = await local.locate(fileId);
+  if (!path) throw new Error('the key frame is only on the computer that made it.');
+  return path;
+}
+
+/** One generation in a work dir of its own, removed afterwards; returns the kept file and its measured length. */
 async function make(
   production: LocalProduction,
   composition: ProductionComposition,
@@ -75,7 +94,7 @@ async function make(
   }
   const workDir = await local.makeWorkDir();
   try {
-    const inputPath = inputFileId ? await local.download(inputFileId, workDir, signal) : undefined;
+    const inputPath = inputFileId ? await inputFor(local, inputFileId, workDir, signal) : undefined;
     const result = await generator.generate({
       ...ask,
       ...(inputPath ? { inputPath } : {}),
@@ -85,7 +104,7 @@ async function make(
       signal,
     });
     signal.throwIfAborted();
-    const fileId = await local.upload(result);
+    const fileId = await local.keep(result);
     signal.throwIfAborted();
     return {
       fileId,

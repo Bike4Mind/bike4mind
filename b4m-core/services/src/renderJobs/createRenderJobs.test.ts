@@ -28,6 +28,7 @@ import { holdCredits, releaseCreditHold } from '../creditService/creditHold';
 
 const FILE_A = 'a'.repeat(24);
 const FILE_B = 'b'.repeat(24);
+const LOCAL_CLIP = `local_${'d'.repeat(32)}.mp4`;
 const COMPOSITION_ID = 'c'.repeat(24);
 
 const PRICING: StudioRenderPricing = { usdPerOutputSecond: { '16:9': 0.01, '9:16': 0.02, '1:1': 0.03, '4:5': 0.04 } };
@@ -412,6 +413,65 @@ describe('createRenderJobs', () => {
     expect(await run(deps)).toMatchObject({ ok: false, status: 422, code: 'input_file_not_found' });
     expect(deps.findReadableFiles).toHaveBeenCalledWith([FILE_A, FILE_B], 'u1');
     expect(holdCredits).not.toHaveBeenCalled();
+  });
+
+  describe('local media', () => {
+    const withLocalClip = () =>
+      compositionWith(
+        timelineInput({
+          tracks: [
+            {
+              id: 'video-1',
+              kind: 'video',
+              clips: [
+                { id: 'v1', fileId: FILE_A, startMs: 0, durationMs: 5000 },
+                { id: 'v2', fileId: LOCAL_CLIP, startMs: 5000, durationMs: 5000 },
+              ],
+            },
+          ],
+        })
+      );
+
+    it('refuses a timeline with a clip kept only on a desktop as local_media, before any lookup', async () => {
+      const { deps } = setup({ findComposition: vi.fn(async () => withLocalClip()) });
+      const result = await run(deps);
+      expect(result).toMatchObject({ ok: false, status: 422, code: 'local_media' });
+      expect(result.ok ? '' : result.message).toMatch(/only on the computer that made them/);
+      expect(deps.findReadableFiles).not.toHaveBeenCalled();
+      expect(holdCredits).not.toHaveBeenCalled();
+    });
+
+    it('renders without the local clips when asked to skip them', async () => {
+      const { deps } = setup({
+        findComposition: vi.fn(async () => withLocalClip()),
+        findReadableFiles: vi.fn(async () => new Map([[FILE_A, 'video/mp4']])),
+      });
+      const result = await createRenderJobs(
+        { user, getEntitlements: paid, compositionId: COMPOSITION_ID, outputIds: ['out-wide'], skipLocalMedia: true },
+        deps
+      );
+      if (!result.ok) throw new Error(`refused: ${result.code}`);
+      expect(deps.findReadableFiles).toHaveBeenCalledWith([FILE_A], 'u1');
+      const timeline = result.jobs[0].payload.request.timeline;
+      const ids = timeline.tracks.flatMap(track => track.clips.map(clip => clip.id));
+      expect(ids).toEqual(['v1']);
+    });
+
+    it('refuses as empty_timeline when skipping leaves nothing to render', async () => {
+      const onlyLocal = compositionWith(
+        timelineInput({
+          tracks: [
+            { id: 'video-1', kind: 'video', clips: [{ id: 'v1', fileId: LOCAL_CLIP, startMs: 0, durationMs: 5000 }] },
+          ],
+        })
+      );
+      const { deps } = setup({ findComposition: vi.fn(async () => onlyLocal) });
+      const result = await createRenderJobs(
+        { user, getEntitlements: paid, compositionId: COMPOSITION_ID, outputIds: ['out-wide'], skipLocalMedia: true },
+        deps
+      );
+      expect(result).toMatchObject({ ok: false, code: 'empty_timeline' });
+    });
   });
 
   it.each([

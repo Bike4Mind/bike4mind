@@ -121,6 +121,7 @@ describe('registerChat composes the local host', () => {
       'modelSettings',
       'models',
       'permissions',
+      'productionMedia',
       'pullRequests',
       'shareableUnderProtected',
       'sidebarSections',

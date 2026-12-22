@@ -4,6 +4,7 @@ import {
   StudioFileIdSchema,
   VIDEO_MODEL_CATALOG,
   directorStepOn,
+  isStudioLocalFileId,
   productImageReferenceFileIds,
   productReferenceFileIds,
   shotCharacters,
@@ -251,6 +252,10 @@ const shotClipPrompt = (shot: StudioShot) =>
 const shotClipDuration = (shot: StudioShot) => (model: VideoModelId) =>
   videoDurationFor(VIDEO_MODEL_CATALOG[model], shot.durationMs ?? DEFAULT_SHOT_DURATION_MS);
 
+// A take kept only on the desktop that made it cannot be read by server video generation.
+const cloudStill = (shot: StudioShot): boolean => !!shot.chosenFileId && !isStudioLocalFileId(shot.chosenFileId);
+const LOCAL_STILL = 'clip not started: the chosen take is only on the computer that made it; animate it there.';
+
 /** The clip this run already started for a shot, which stays reachable when video model access has since changed. */
 const startedClipFor = (context: Context, config: ProductionToolConfig, shot: StudioShot, aspectRatio: string) =>
   findStartedShotClip(context, config, {
@@ -269,7 +274,7 @@ async function canAnimate(
 ): Promise<boolean> {
   if (config.video && pickVideoModel(config.video.usableModels)) return true;
   const aspectRatio = primaryAspectRatio(composition);
-  for (const shot of shots.filter(candidate => candidate.chosenFileId)) {
+  for (const shot of shots.filter(candidate => cloudStill(candidate))) {
     if (await startedClipFor(context, config, shot, aspectRatio)) return true;
   }
   return false;
@@ -289,6 +294,10 @@ async function makeClips(
   const aspectRatio = primaryAspectRatio(composition);
   const started = new Map<string, string>();
   for (const shot of shots.filter(candidate => candidate.chosenFileId && (reanimate || !candidate.clipFileId))) {
+    if (!cloudStill(shot)) {
+      reports.set(shot.id, { ...reports.get(shot.id), id: shot.id, problem: LOCAL_STILL });
+      continue;
+    }
     const durationFor = shotClipDuration(shot);
     const startedClip = await startedClipFor(context, config, shot, aspectRatio);
     const submitted: Submitted | undefined = startedClip
