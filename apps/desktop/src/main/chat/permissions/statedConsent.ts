@@ -134,6 +134,9 @@ function mayRaiseFloor(words: readonly string[]): boolean {
   );
 }
 
+/** The separators unreadShellParts (shellText.ts) splits on; must stay in sync with it. */
+const SHELL_SEPARATORS = /&&|\|\||\$\(|[;&|\n`()]/;
+
 /**
  * Whether bash may turn a floor part's text into other words after this read: braces, globs or a leading `~`
  * outside quotes, which can add flags or change the target. A backslash or an unterminated quote counts too,
@@ -152,13 +155,17 @@ function expandsLater(part: string): boolean {
     }
     const end = part.indexOf(char, index + 1);
     if (end < 0) return true;
+    // A whole word of `""` or `''` passes an empty argument this file's word reader drops.
+    const alone = (at: number) => at < 0 || at >= part.length || /[ \t]/.test(part[at]);
+    if (end === index + 1 && alone(index - 1) && alone(end + 1)) return true;
     // A placeholder keeps the quoted span part of its word, so `"x"[1]2` still reads as one globbed word.
     unquoted += 'q';
     index = end;
   }
   // Outside quotes only printable ASCII and tab: bash splits words on neither a non-breaking space nor a CR.
   if (/[^\t\x20-\x7e]/.test(unquoted)) return true;
-  return /[{}*?[\]]/.test(unquoted) || /(^|[\s=:])~/.test(unquoted);
+  // A `#` that starts a word starts a comment, so what follows never reaches the program.
+  return /[{}*?[\]]/.test(unquoted) || /(^|[\s=:])~/.test(unquoted) || /(^|\s)#/.test(unquoted);
 }
 
 /** Programs that move the command elsewhere: a `cd` leaves the chat's folder, so a merge after it names another repo. */
@@ -172,7 +179,11 @@ const MOVES: ReadonlySet<string> = new Set(['cd', 'pushd', 'popd']);
 export function consentTargets(command: string): ConsentTarget[] | null {
   const targets: ConsentTarget[] = [];
   let moved = false;
-  for (const part of unreadShellParts(command)) {
+  for (const piece of command.replace(/\\\r?\n/g, ' ').split(SHELL_SEPARATORS)) {
+    // unreadShellParts trims every kind of whitespace; bash drops only space, tab and newline around a word.
+    const [part] = unreadShellParts(piece);
+    if (part === undefined) continue;
+    const asRun = piece.replace(/^[ \t\n]+|[ \t\n]+$/g, '');
     const raw = shellWords(part);
     const { words } = commandWords(raw);
     if (words.length === 0) continue;
@@ -182,7 +193,7 @@ export function consentTargets(command: string): ConsentTarget[] | null {
       continue;
     }
     if (!mayRaiseFloor(words)) continue;
-    if (expandsLater(part)) return null;
+    if (expandsLater(asRun)) return null;
     // The program must be the part's first word: `GH_REPO=x gh ...` and `env gh ...` change what it acts on.
     const target = moved || raw[0] !== words[0] ? null : (prMergeTarget(words) ?? forcePushTarget(words));
     if (!target) return null;

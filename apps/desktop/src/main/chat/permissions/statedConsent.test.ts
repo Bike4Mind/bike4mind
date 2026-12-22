@@ -556,6 +556,40 @@ describe('review round: binding and sentence shape', () => {
     expect(coverOf({ command: 'gh pr merge 12\t--squash' })).toMatchObject({ by: 'instructed' });
   });
 
+  it('cannot bind a trailing odd character, a whole empty quoted word, or a word-starting #', () => {
+    for (const command of [
+      'gh pr merge 12\u00a0',
+      'gh pr merge -t a 12\u00a0',
+      'gh pr merge 12\r',
+      'gh pr merge 12\f',
+      'gh pr merge 12\v',
+      'gh pr merge 12 ""',
+      "gh pr merge '' 12",
+      'gh pr merge 12 --body ""',
+      'gh pr merge -t # 12',
+    ]) {
+      expect(consentTargets(command), JSON.stringify(command)).toBeNull();
+      expect(coverOf({ command }), JSON.stringify(command)).toBeNull();
+      expect(coverOf({ command, turn: null, savedRules: ['Bash(gh pr merge:*)'] }), JSON.stringify(command)).toBeNull();
+    }
+    for (const command of [
+      'gh pr merge 12',
+      'gh pr merge 12 --squash ',
+      'gh pr merge 12 --squash\n',
+      'gh pr merge 12 --subject "a # b"',
+      'gh pr merge 12 --subject "x\u00a0"',
+      'gh pr merge 12 --subject 12#x',
+    ]) {
+      expect(coverOf({ command }), JSON.stringify(command)).toMatchObject({ by: 'instructed' });
+      expect(
+        coverOf({ command, turn: null, savedRules: ['Bash(gh pr merge:*)'] }),
+        JSON.stringify(command)
+      ).toMatchObject({
+        by: 'saved-rule',
+      });
+    }
+  });
+
   it('covers an instruction only where gh, given no repo, picks the origin checked', () => {
     expect(coverOf({ place: { ...PLACE, ghPicksOrigin: false } })).toBeNull();
     expect(
