@@ -4,6 +4,7 @@
  * Extracted from the index.tsx command switch so what each one saves is unit-testable.
  * Each returns the text to print; the caller only console.logs it.
  */
+import type { SandboxConfigChange } from '../sandbox/types.js';
 import type { SandboxNetworkDeps } from './sandboxNetworkCommand.js';
 
 export async function handleSandboxEnableCommand(deps: SandboxNetworkDeps): Promise<string> {
@@ -15,6 +16,7 @@ export async function handleSandboxEnableCommand(deps: SandboxNetworkDeps): Prom
   permissionManager?.setSandboxState('auto-allow', orchestrator.isActive());
 
   const lines: string[] = [];
+  const change: SandboxConfigChange = { mode: 'auto-allow' };
   // Start the network proxy through the single lifecycle owner so it fails
   // closed (no runtime network-on without a running proxy) if enabled.
   if (orchestrator.getConfig().network.enabled) {
@@ -24,9 +26,11 @@ export async function handleSandboxEnableCommand(deps: SandboxNetworkDeps): Prom
       lines.push(`🌐 Network proxy started on port ${pm.getPort()}`);
     } else {
       lines.push('⚠️  Network filtering requested but the proxy failed to start; egress disabled');
+      change.networkEnabled = false;
     }
   }
-  await configStore.saveSandboxConfig(orchestrator.getConfig());
+  // Network on is never saved here: the session value may come from the repo, not the user.
+  await configStore.saveSandboxConfig(change);
   lines.push('Sandbox enabled (auto-allow mode)');
   return lines.join('\n');
 }
@@ -40,7 +44,7 @@ export async function handleSandboxDisableCommand(deps: SandboxNetworkDeps): Pro
   await orchestrator.setNetworkEnabled(false);
   orchestrator.setMode('disabled');
   permissionManager?.setSandboxState('disabled', false);
-  await configStore.saveSandboxConfig(orchestrator.getConfig());
+  await configStore.saveSandboxConfig({ mode: 'disabled', networkEnabled: false });
   return 'Sandbox disabled';
 }
 
@@ -52,6 +56,6 @@ export async function handleSandboxModeCommand(deps: SandboxNetworkDeps, arg: st
 
   orchestrator.setMode(arg);
   permissionManager?.setSandboxState(arg, orchestrator.isActive());
-  await configStore.saveSandboxConfig(orchestrator.getConfig());
+  await configStore.saveSandboxConfig({ mode: arg });
   return `Sandbox mode set to: ${arg}`;
 }
