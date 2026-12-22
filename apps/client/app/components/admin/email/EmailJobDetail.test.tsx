@@ -5,7 +5,10 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { toast } from 'sonner';
 import EmailJobDetail from './EmailJobDetail';
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 type Recipient = { id: string; email: string; name?: string; type: 'user' };
 type PreviewResult = {
@@ -1269,6 +1272,78 @@ describe('EmailJobDetail', () => {
     expect(wide.order).toBe('0');
     expect(wide['flex-basis']).toMatch(/^0(px|%)?$/);
     expect(getComputedStyle(screen.getByTestId('email-job-detail-actions')).flexShrink).toBe('0');
+  });
+
+  describe('copy link', () => {
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const setClipboard = (value: unknown) =>
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value });
+    const copyButton = () => screen.getByTestId('email-job-detail-copy-link-btn');
+
+    afterEach(() => {
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    });
+
+    it('sits just before Save on a saved campaign', () => {
+      renderDetail('job1');
+
+      expect(copyButton()).toHaveAccessibleName('Copy campaign link');
+      expect(Array.from(screen.getByTestId('email-job-detail-actions').children)).toEqual([
+        copyButton(),
+        screen.getByTestId('email-job-detail-save-btn'),
+      ]);
+    });
+
+    it('is absent in create mode', () => {
+      m.job = undefined;
+      renderDetail();
+
+      expect(screen.getByTestId('email-job-detail-save-btn')).toBeInTheDocument();
+      expect(screen.queryByTestId('email-job-detail-copy-link-btn')).toBeNull();
+    });
+
+    it('stays while a campaign is sending and Save is hidden', () => {
+      m.job = draftJob(EmailJobOverallStatus.SENDING);
+      renderDetail('job1');
+
+      expect(screen.queryByTestId('email-job-detail-save-btn')).toBeNull();
+      expect(copyButton()).toBeEnabled();
+    });
+
+    it('copies the saved campaign link with unsaved edits', async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      setClipboard({ writeText });
+      renderDetail('job1');
+      fireEvent.change(screen.getByDisplayValue('Draft job'), { target: { value: 'Renamed' } });
+
+      expect(copyButton()).toBeEnabled();
+      fireEvent.click(copyButton());
+
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Campaign link copied'));
+      expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/admin?tab=email-marketing&emailCampaign=job1`);
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a rejected write', { writeText: () => Promise.reject(new Error('denied')) }],
+      ['no clipboard', undefined],
+    ])('shows the error toast on %s', async (_, clipboard) => {
+      setClipboard(clipboard);
+      renderDetail('job1');
+
+      fireEvent.click(copyButton());
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not copy the link'));
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('shows only the icon below sm', () => {
+      renderDetail('job1');
+
+      expect(declared('email-job-detail-copy-link-label', '0px').display).toBe('none');
+      expect(declared('email-job-detail-copy-link-label', '600px').display).toBe('inline');
+    });
   });
 
   it('lets the preview header wrap so the recipient select cannot force a sideways scroll', () => {
