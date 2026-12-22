@@ -26,6 +26,7 @@ import {
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
 import { mayManagePublication, ownerLivePublicationsFilter, type ControlledPublication } from './publicationControl';
 import { consumePublishAction } from './publishRateLimit';
+import { isExploreOpenTo } from './exploreAccess';
 import { enforceExposureCeiling, opensComments, pageAudience } from './exposureCeiling';
 import type { PublishedPageRecord } from './listPublishedPages';
 
@@ -50,7 +51,8 @@ export type ManagePublishedPageErrorCode =
   | 'embed_origin_self'
   | 'embed_origin_limit'
   | 'embed_requires_open_public'
-  | 'page_changed';
+  | 'page_changed'
+  | 'feature_disabled';
 
 const MANAGE_ERROR_CODES: ReadonlySet<string> = new Set<ManagePublishedPageErrorCode>([
   'authentication_required',
@@ -64,6 +66,7 @@ const MANAGE_ERROR_CODES: ReadonlySet<string> = new Set<ManagePublishedPageError
   'embed_origin_limit',
   'embed_requires_open_public',
   'page_changed',
+  'feature_disabled',
 ]);
 
 /** True for an error thrown by this module; other errors (policy, trust gate) pass through untouched. */
@@ -204,6 +207,10 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   const turnsOnExplore = !!input.patch.listedInExplore && !artifact.listedInExplore;
   if (turnsOnExplore && (artifact.ownerId !== String(user.id) || credential)) {
     fail(ForbiddenError, 'forbidden', 'Only the signed-in page owner can show it in Explore');
+  }
+  // Unlisting stays open while Explore is switched off, so an owner can still take a page out.
+  if (turnsOnExplore && !(await isExploreOpenTo(user))) {
+    fail(ForbiddenError, 'feature_disabled', 'Explore is turned off on this server');
   }
   // Hashed first, so a patch frozen for confirmation never stores the passphrase itself.
   const gatePatch = input.patch.accessGate;

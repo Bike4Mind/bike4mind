@@ -368,6 +368,7 @@ export const SettingKeySchema = z.enum([
   'EnableLattice',
   'EnableLatticeDefault',
   'EnableDataLakes',
+  'EnableExplore',
   'EnableSpaces',
   'SpaceCreationRequiresPaidStanding',
   'SpaceMaxMembers',
@@ -2820,6 +2821,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableBmPiJira', order: 32 },
       { key: 'EnableDeepResearch', order: 40 },
       { key: 'EnableDeepResearchDefault', order: 41 },
+      { key: 'EnableExplore', order: 45 },
       { key: 'EnableLattice', order: 50 },
       { key: 'EnableLatticeDefault', order: 51 },
       { key: 'EnableMementos', order: 60 },
@@ -3467,6 +3469,16 @@ export const settingsMap = {
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 88,
+  }),
+  EnableExplore: makeBooleanSetting({
+    key: 'EnableExplore',
+    name: 'Enable Explore',
+    defaultValue: false,
+    description:
+      'Shows Explore, the gallery of public pages their owners chose to list, and the "Show in Explore" switch when publishing. Off by default. Turning it off hides Explore without changing any page\'s listing.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 45,
   }),
   EnableDataLakeSlackAdd: makeBooleanSetting({
     key: 'EnableDataLakeSlackAdd',
