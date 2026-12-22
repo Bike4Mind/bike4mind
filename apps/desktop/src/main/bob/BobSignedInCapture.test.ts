@@ -6,7 +6,6 @@ vi.mock('../chat/browser/BrowserManager', () => ({ ElectronPage: class {} }));
 vi.mock('../chat/browser/hardenedSession', () => ({ hardenSession: (s: unknown) => s }));
 
 import type { ScrollTarget } from '../chat/browser/pageScripts';
-import { CONSENT_CONTROLS, type ConsentControl } from './bobConsent';
 import { CONTENT_SAMPLE } from './bobContentWait';
 import {
   BobSignedInCapture,
@@ -30,17 +29,13 @@ interface FakeSite {
   loadError?: boolean;
   /** Never finishes loading. */
   hang?: boolean;
-  /** A consent banner over the page: its controls, and the text shown while it is up. */
-  banner?: { controls: ConsentControl[]; text: string };
   navLinks?: string[];
   /** How many page-downs before the end; lazy text appears once the page has been scrolled. */
   scrollPages?: number;
   lazyText?: string;
-  /** Where clicking a control navigates to. */
-  clickLandsOn?: string;
   /** Where a script redirects to while Bob waits for content. */
   movesTo?: string;
-  /** The address the page gives itself once scrolled, as endless-scroll pages do. */
+  /** The address the page gives itself once scrolled. */
   scrollLandsOn?: string;
 }
 
@@ -48,15 +43,15 @@ const SESSION_COOKIE = 'fixture-session-value';
 
 class FakePage implements BobCapturePage {
   url = '';
+  navigationGeneration = 0;
   private chain: string[] = [];
   readonly loads: string[] = [];
   readonly evaluated: string[] = [];
   stops = 0;
   closed = 0;
   shots = 0;
-  readonly clicks: string[] = [];
+  readonly click = vi.fn();
   readonly scrolls: ScrollTarget[] = [];
-  private bannerUp = true;
   private scrolled = 0;
 
   constructor(private readonly sites: Record<string, FakeSite>) {}
@@ -73,7 +68,7 @@ class FakePage implements BobCapturePage {
     if (site.hang) return new Promise(() => undefined);
     this.url = site.landsOn ?? url;
     this.chain = [url, ...(site.hops ?? []), this.url];
-    this.bannerUp = true;
+    this.navigationGeneration += 1;
     this.scrolled = 0;
     return { url: this.url };
   }
@@ -86,18 +81,8 @@ class FakePage implements BobCapturePage {
   settle = async () => undefined;
   async snapshot() {
     const site = this.site();
-    if (site.banner && this.bannerUp) return { text: site.banner.text, truncated: false };
     const lazy = site.lazyText && this.scrolled > 0 ? `\n${site.lazyText}` : '';
     return { text: (site.text ?? `# Page ${this.url}`) + lazy, truncated: false };
-  }
-  async click(ref: string) {
-    const site = this.site();
-    const control = site.banner?.controls.find(c => c.ref === ref);
-    if (!control) throw new Error(`No element with ref ${ref}`);
-    this.clicks.push(control.label);
-    if (site.clickLandsOn) this.url = site.clickLandsOn;
-    else this.bannerUp = false;
-    return control.label;
   }
   async scroll(target: ScrollTarget) {
     this.scrolls.push(target);
@@ -114,8 +99,7 @@ class FakePage implements BobCapturePage {
       if (site.movesTo) this.url = site.movesTo;
       return { textChars: 100, elements: 10 };
     }
-    if (expression === CONSENT_CONTROLS) return site.banner && this.bannerUp ? site.banner.controls : [];
-    this.evaluated.push(expression);
+    if (expression.includes('document.documentElement')) this.evaluated.push(expression);
     return {
       html: site.html ?? `<html><body>${this.url}</body></html>`,
       links: site.links ?? [],
@@ -147,25 +131,12 @@ const FAST_PACING = {
   settle: FAST,
   resettle: FAST,
   scroll: { maxSteps: 3, pauseMs: 0 },
-  consent: { rounds: 2, pauseMs: 0 },
 };
 
 function capture(sites: Record<string, FakeSite>, limits = {}) {
   const page = new FakePage(sites);
   return { page, service: new BobSignedInCapture(() => page, limits, FAST_PACING) };
 }
-
-const control = (ref: string, label: string, extra: Partial<ConsentControl> = {}): ConsentControl => ({
-  ref,
-  label,
-  submits: false,
-  link: false,
-  ...extra,
-});
-const BANNER = {
-  text: '<dialog>\nCookies\nWe use cookies.\n[1] button "Accept"\n[2] button "Decline"',
-  controls: [control('1', 'Accept'), control('2', 'Decline')],
-};
 
 describe('BobSignedInCapture', () => {
   it('returns text, HTML, both screenshots and the redirect chain of each page', async () => {
@@ -203,47 +174,38 @@ describe('BobSignedInCapture', () => {
     expect(page.closed).toBe(1);
   });
 
-  it('declines a consent banner and captures the page behind it', async () => {
-    const { page, service } = capture({ [LANDING]: { banner: BANNER, text: '# Dashboard\nYour projects' } });
+  it('leaves consent and settings controls untouched', async () => {
+    const { page, service } = capture({
+      [LANDING]: { text: 'Cookie settings\n[1] button "Reject all"\n[2] button "Save choices"' },
+    });
 
     const result = await service.capture(LANDING);
 
     if (!result.ok) throw new Error(result.error);
-    expect(page.clicks).toEqual(['Decline']);
-    expect(result.bundle.pages[0].markdown).toBe('# Dashboard\nYour projects');
+    expect(page.click).not.toHaveBeenCalled();
+    expect(result.bundle.pages[0].markdown).toContain('Cookie settings');
   });
 
-  it('discards a page that a banner click navigated away from', async () => {
-    const { page, service } = capture({
-      [LANDING]: { banner: BANNER, clickLandsOn: 'https://app.example.com/privacy' },
-    });
-
-    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
-    expect(page.shots).toBe(0);
-  });
-
-  it('stops clicking and scrolling once a click has left the site', async () => {
+  it('stops scrolling once the page has left the site', async () => {
     const other = 'https://other.example.org/';
     const { page, service } = capture({
-      [LANDING]: { banner: { text: 'Cookies', controls: [control('1', 'Manage')] }, clickLandsOn: other },
-      [other]: { banner: { text: 'Cookies', controls: [control('1', 'Reject all')] }, scrollPages: 3 },
+      [LANDING]: { scrollPages: 2, scrollLandsOn: other },
+      [other]: { scrollPages: 3 },
     });
 
     expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
-    expect(page.clicks).toEqual(['Manage']);
-    expect(page.scrolls).toEqual([]);
+    expect(page.scrolls).toEqual([{ direction: 'down', pages: 1 }]);
     expect(page.shots).toBe(0);
   });
 
-  it('neither clicks nor scrolls after a redirect to another site during the first wait', async () => {
+  it('does not scroll after a redirect to another site during the first wait', async () => {
     const other = 'https://other.example.org/';
     const { page, service } = capture({
       [LANDING]: { movesTo: other },
-      [other]: { banner: BANNER, scrollPages: 3 },
+      [other]: { scrollPages: 3 },
     });
 
     expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
-    expect(page.clicks).toEqual([]);
     expect(page.scrolls).toEqual([]);
   });
 
@@ -263,39 +225,28 @@ describe('BobSignedInCapture', () => {
     expect(result.bundle.pages[0].url).toBe(dashboard);
   });
 
-  it('keeps a page whose banner link only added a hash', async () => {
+  it.each(['?page=2', '#section'])('stops scrolling when the address changes to %s', async suffix => {
     const { page, service } = capture({
-      [LANDING]: { banner: { text: 'Cookies', controls: [control('1', 'Manage')] }, clickLandsOn: `${LANDING}#` },
+      [LANDING]: { scrollPages: 2, scrollLandsOn: `${LANDING}${suffix}` },
     });
 
-    const result = await service.capture(LANDING);
-
-    if (!result.ok) throw new Error(result.error);
-    expect(page.clicks).toEqual(['Manage']);
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
+    expect(page.scrolls).toEqual([{ direction: 'down', pages: 1 }]);
+    expect(page.shots).toBe(0);
   });
 
-  it('keeps scrolling a page that adds a query to its own address as it scrolls', async () => {
-    const { page, service } = capture({ [LANDING]: { scrollPages: 2, scrollLandsOn: `${LANDING}?page=2` } });
+  it('discards a screenshot when the document is replaced at the same URL', async () => {
+    const { page, service } = capture({});
+    const screenshot = page.screenshot.bind(page);
+    const phone = vi.spyOn(page, 'screenshotAt');
+    page.screenshot = async () => {
+      const bytes = await screenshot();
+      page.navigationGeneration += 1;
+      return bytes;
+    };
 
-    const result = await service.capture(LANDING);
-
-    if (!result.ok) throw new Error(result.error);
-    expect(page.scrolls.filter(s => 'direction' in s && s.direction === 'down')).toHaveLength(3);
-    expect(result.bundle.pages[0].url).toBe(`${LANDING}?page=2`);
-  });
-
-  it('keeps a page whose banner click only added a query', async () => {
-    const { page, service } = capture({
-      [LANDING]: {
-        banner: { text: 'Cookies', controls: [control('1', 'Manage')] },
-        clickLandsOn: `${LANDING}?consent=1`,
-      },
-    });
-
-    const result = await service.capture(LANDING);
-
-    if (!result.ok) throw new Error(result.error);
-    expect(page.clicks).toEqual(['Manage']);
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
+    expect(phone).not.toHaveBeenCalled();
   });
 
   it('scrolls so lazy-loaded content is in the capture', async () => {
@@ -419,7 +370,7 @@ describe('BobSignedInCapture', () => {
     const evaluate = page.evaluate.bind(page);
     page.evaluate = async expression => {
       const probe = await evaluate(expression);
-      if (expression !== CONTENT_SAMPLE && expression !== CONSENT_CONTROLS) page.url = `${LANDING}login`;
+      if (expression.includes('document.documentElement')) page.url = `${LANDING}login`;
       return probe;
     };
 
@@ -428,9 +379,10 @@ describe('BobSignedInCapture', () => {
   });
 
   it('gives the not-signed-in result for a landing page that is mostly a password form', async () => {
-    const { service } = capture({ [LANDING]: { passwordFields: 1, textChars: 200 } });
+    const { page, service } = capture({ [LANDING]: { passwordFields: 1, textChars: 200 } });
 
     expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
+    expect(page.scrolls).toEqual([]);
   });
 
   it('stops every load and closes its page when cancelled mid-capture', async () => {
@@ -498,7 +450,7 @@ describe('BobSignedInCapture', () => {
     expect(readCookie).not.toHaveBeenCalled();
   });
 
-  it('leaves the refs Bob stamped on banner controls out of the captured HTML', async () => {
+  it('leaves browser element refs out of the captured HTML', async () => {
     const { page, service } = capture({});
     const document = {
       documentElement: { outerHTML: '<html><body><button data-b4m-ref="12">Reject all</button></body></html>' },

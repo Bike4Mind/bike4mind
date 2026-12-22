@@ -50,4 +50,12 @@ describe('waitForContent', () => {
       waitForContent(sample, { minMs: 0, quietMs: 0, capMs: 5_000, pollMs: 50 }, controller.signal)
     ).rejects.toThrow('stopped');
   });
+
+  it('reaches the cap while a sample is still pending', async () => {
+    const sample = () => new Promise<ContentSample>(() => undefined);
+
+    await expect(waitForContent(sample, { minMs: 0, quietMs: 0, capMs: 20, pollMs: 2 }, signal())).resolves.toBe(
+      'capped'
+    );
+  });
 });

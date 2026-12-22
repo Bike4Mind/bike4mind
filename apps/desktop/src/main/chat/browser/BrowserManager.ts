@@ -420,6 +420,10 @@ export class ElectronPage implements BrowserPage {
     return this.webContents.isDestroyed() ? '' : this.webContents.getURL();
   }
 
+  get navigationGeneration(): number {
+    return this.frameGeneration;
+  }
+
   frameUrls(): string[] {
     if (this.webContents.isDestroyed()) return [];
     return this.webContents.mainFrame.framesInSubtree.map(frame => frame.url);
@@ -559,8 +563,8 @@ export class ElectronPage implements BrowserPage {
     return parsed;
   }
 
-  async scroll(target: ScrollTarget): Promise<string> {
-    const outcome = await this.script<ElementOutcome>(pageCall(SCROLL_PAGE, target), 'Scrolling');
+  async scroll(target: ScrollTarget, expectedUrl?: string): Promise<string> {
+    const outcome = await this.script<ElementOutcome>(pageCall(SCROLL_PAGE, target, expectedUrl ?? null), 'Scrolling');
     if (!outcome.ok) throw new Error(outcome.error);
     return outcome.description;
   }

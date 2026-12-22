@@ -5,7 +5,6 @@ import { ElectronPage } from '../chat/browser/BrowserManager';
 import { hardenSession } from '../chat/browser/hardenedSession';
 import type { ScrollTarget } from '../chat/browser/pageScripts';
 import { attempt, untilStopped } from './bobAbort';
-import { dismissConsent } from './bobConsent';
 import { CONTENT_SAMPLE, contentSampleSchema, waitForContent, type ContentWait } from './bobContentWait';
 import { BOB_COOKIE_PARTITION } from './BobCookies';
 import { selectLinks } from './bobLinks';
@@ -29,17 +28,15 @@ export type BobCaptureLimits = { [K in keyof typeof BOB_CAPTURE_LIMITS]: number 
 export interface BobCapturePacing {
   /** The first wait for real content after a load. */
   settle: ContentWait;
-  /** The wait after dismissing a banner or scrolling. */
+  /** The wait after scrolling. */
   resettle: ContentWait;
   scroll: ScrollBounds;
-  consent: { rounds: number; pauseMs: number };
 }
 
 export const BOB_CAPTURE_PACING: BobCapturePacing = {
   settle: { minMs: 5_000, quietMs: 2_000, capMs: 25_000, pollMs: 250 },
   resettle: { minMs: 0, quietMs: 2_000, capMs: 10_000, pollMs: 250 },
   scroll: { maxSteps: 8, pauseMs: 400 },
-  consent: { rounds: 3, pauseMs: 500 },
 };
 
 /** One page as the server's capture upload format holds it. Built field by field: nothing else rides along. */
@@ -74,13 +71,13 @@ export interface BobCapturePage {
   navigate(url: string): Promise<unknown>;
   hops(): string[];
   currentUrl(): string;
+  readonly navigationGeneration: number;
   httpStatus(): number | undefined;
   hasCookieEcho(url: string, fields: readonly string[]): Promise<boolean>;
   settle(timeoutMs: number): Promise<void>;
   snapshot(maxChars: number): Promise<Pick<BrowserSnapshot, 'text' | 'truncated'>>;
   evaluate(expression: string): Promise<unknown>;
-  click(ref: string): Promise<string>;
-  scroll(target: ScrollTarget): Promise<string>;
+  scroll(target: ScrollTarget, expectedUrl: string): Promise<string>;
   screenshot(): Promise<Buffer>;
   screenshotAt(viewport: { width: number; height: number }): Promise<Buffer>;
   stop(): void;
@@ -107,31 +104,47 @@ const SIGN_IN_PATH =
 const SIGN_OUT_PATH = /(^|\/)(log-?out|log_out|sign-?out|sign_out|logoff|sessions?\/(destroy|delete))(\/|\.|$)/i;
 const NOT_A_PAGE = /\.(pdf|zip|gz|dmg|exe|png|jpe?g|gif|webp|svg|mp4|mp3|csv|xlsx?|docx?)$/i;
 
-const probeSchema = z.object({
+const signInFormSchema = z.object({
+  passwordFields: z.number().int().nonnegative(),
+  textChars: z.number().int().nonnegative(),
+});
+const probeSchema = signInFormSchema.extend({
   html: z.string(),
   links: z.array(z.string()),
   navLinks: z.array(z.string()),
-  passwordFields: z.number(),
-  textChars: z.number(),
 });
 type Probe = z.infer<typeof probeSchema>;
 
-const probeScript = (htmlChars: number) =>
-  `(() => ({
-    html: document.documentElement.outerHTML.replace(/ data-b4m-ref="\\d+"/g, '').slice(0, ${htmlChars + 1}),
-    links: Array.from(document.querySelectorAll('a[href]'), a => a.href).slice(0, ${MAX_LINKS}),
-    navLinks: Array.from(document.querySelectorAll('nav a[href],header a[href],[role=navigation] a[href]'), a => a.href).slice(0, ${MAX_LINKS}),
+const signInFormFields = `
     passwordFields: Array.from(document.querySelectorAll('input[type=password]')).filter(el => el.getClientRects().length > 0).length,
-    textChars: (document.body ? document.body.innerText : '').trim().length
-  }))()`;
+    textChars: (document.body ? document.body.innerText : '').trim().length`;
 
-interface Read {
+function looksLikeSignInForm({ passwordFields, textChars }: z.infer<typeof signInFormSchema>): boolean {
+  return passwordFields > 0 && textChars < SIGN_IN_FORM_TEXT_CHARS;
+}
+
+const probeScript = (htmlChars: number) =>
+  `(() => {
+    const anchors = Array.from(document.querySelectorAll('a[href]')).slice(0, ${MAX_LINKS});
+    return {
+      html: document.documentElement.outerHTML.replace(/ data-b4m-ref="\\d+"/g, '').slice(0, ${htmlChars + 1}),
+      links: anchors.map(anchor => anchor.href),
+      navLinks: anchors.filter(anchor => anchor.closest('nav,header,[role=navigation]')).map(anchor => anchor.href),
+      ${signInFormFields}
+    };
+  })()`;
+
+type PageIdentity = {
   url: string;
+  navigationGeneration: number;
+};
+
+type Read = PageIdentity & {
   hops: string[];
   probe: Probe;
   markdown: string;
   snapshotTruncated: boolean;
-}
+};
 
 const bareHost = (u: URL) => u.hostname.replace(/^www\./, '');
 /** The server's own-site rule: the host or its bare/www twin, on the same port. */
@@ -156,8 +169,13 @@ export function landingUrlOf(raw: string, urlChars: number = BOB_CAPTURE_LIMITS.
 }
 
 const withoutHash = (url: URL) => url.href.replace(/#.*$/, '');
-const samePage = (a: string, b: string) => a.replace(/[?#].*$/, '') === b.replace(/[?#].*$/, '');
 const LEFT_PAGE = 'The page changed during capture.';
+
+function verifyPage(page: BobCapturePage, identity: PageIdentity): void {
+  if (page.navigationGeneration !== identity.navigationGeneration || page.currentUrl() !== identity.url) {
+    throw new Error(LEFT_PAGE);
+  }
+}
 
 function captureUrl(raw: string, landing: URL): URL | undefined {
   const url = parse(raw);
@@ -347,7 +365,8 @@ export class BobSignedInCapture {
     const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
     const page = this.openPage();
     const onStop = () => page.stop();
-    stop.addEventListener('abort', onStop, { once: true });
+    if (stop.aborted) onStop();
+    else stop.addEventListener('abort', onStop, { once: true });
     const bundle: BobCaptureBundle = { landingUrl: landing.href, capturedAt: new Date().toISOString(), pages: [] };
     const screenshots: BobCaptureScreenshots[] = [];
     try {
@@ -355,7 +374,7 @@ export class BobSignedInCapture {
       if (!firstRead.ok) return firstRead;
       const first = firstRead.read;
       const firstPage = this.fits(bundle, first, landing);
-      const firstShots = firstPage && (await this.shots(page, first.url, stop));
+      const firstShots = firstPage && (await this.shots(page, first, stop));
       if (!firstPage || !firstShots) return failed('The landing page is larger than Bob can read.');
       bundle.pages.push(firstPage);
       screenshots.push(firstShots);
@@ -364,7 +383,7 @@ export class BobSignedInCapture {
       const attempts = selectLinks(
         first.probe.navLinks,
         first.probe.links,
-        links => crawlLinks(links, landing, visited),
+        links => crawlLinks(links, landing, visited).filter(link => link.length <= limits.urlChars),
         (limits.pages - 1) * 2
       );
       for (const link of attempts) {
@@ -378,7 +397,7 @@ export class BobSignedInCapture {
           visited.add(landed);
           const candidate = this.fits(bundle, next, landing);
           if (!candidate) break;
-          const shots = await this.shots(page, next.url, stop);
+          const shots = await this.shots(page, next, stop);
           if (!shots) continue;
           bundle.pages.push(candidate);
           screenshots.push(shots);
@@ -408,25 +427,33 @@ export class BobSignedInCapture {
     stop: AbortSignal
   ): Promise<{ ok: true; read: Read } | BobCaptureFailure> {
     try {
-      await untilStopped(page.navigate(url), stop);
+      await untilStopped(() => page.navigate(url), stop);
     } catch (error) {
       if (stop.aborted) throw error;
       return failed('The site could not be loaded.');
     }
-    await untilStopped(page.settle(SETTLE_MS), stop);
+    await untilStopped(() => page.settle(SETTLE_MS), stop);
     const loaded = this.landed(page, landing);
     if (!loaded.ok) return loaded;
     await waitForContent(this.sampler(page, stop), this.pacing.settle, stop);
     // Client-side redirects (to a sign-in page, or on to a dashboard) often land during that wait.
     const settled = this.landed(page, landing);
     if (!settled.ok) return settled;
-    const currentUrl = await this.drive(page, settled.url, stop);
-    if (currentUrl === undefined) return failed(LEFT_PAGE);
-    const probe = probeSchema.parse(await untilStopped(page.evaluate(probeScript(this.limits.htmlChars)), stop));
-    if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
-    if (probe.passwordFields > 0 && probe.textChars < SIGN_IN_FORM_TEXT_CHARS) return SIGN_IN_REQUIRED;
-    const snapshot = await untilStopped(page.snapshot(SNAPSHOT_CHARS), stop);
-    if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
+    const identity = { url: settled.url, navigationGeneration: page.navigationGeneration };
+    const currentUrl = identity.url;
+    const signInForm = signInFormSchema.parse(
+      await untilStopped(() => page.evaluate(`(() => ({${signInFormFields}}))()`), stop)
+    );
+    verifyPage(page, identity);
+    if (looksLikeSignInForm(signInForm)) return SIGN_IN_REQUIRED;
+
+    await this.scrollPage(page, identity, stop);
+    verifyPage(page, identity);
+    const probe = probeSchema.parse(await untilStopped(() => page.evaluate(probeScript(this.limits.htmlChars)), stop));
+    verifyPage(page, identity);
+    if (looksLikeSignInForm(probe)) return SIGN_IN_REQUIRED;
+    const snapshot = await untilStopped(() => page.snapshot(SNAPSHOT_CHARS), stop);
+    verifyPage(page, identity);
     const hops = page.hops();
     const markdown = snapshotMarkdown(snapshot.text, currentUrl);
     const existingFields = bundle.pages.flatMap(captured => [
@@ -449,15 +476,15 @@ export class BobSignedInCapture {
     ];
     let hasEcho: boolean;
     try {
-      hasEcho = await untilStopped(page.hasCookieEcho(currentUrl, fields), stop);
+      hasEcho = await untilStopped(() => page.hasCookieEcho(currentUrl, fields), stop);
     } catch (error) {
       if (stop.aborted) throw error;
       throw new CapturePrivacyError('The page could not be checked for session data.');
     }
     // Treat a match as unsafe for the entire capture, including screenshots.
     if (hasEcho) throw new CapturePrivacyError('The page contains session data and cannot be captured.');
-    if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
-    return { ok: true, read: { url: currentUrl, hops, probe, markdown, snapshotTruncated: snapshot.truncated } };
+    verifyPage(page, identity);
+    return { ok: true, read: { ...identity, hops, probe, markdown, snapshotTruncated: snapshot.truncated } };
   }
 
   /** The page's address once it has loaded, or why it cannot be read signed in. */
@@ -467,6 +494,7 @@ export class BobSignedInCapture {
     if (status === undefined || status <= 0) return failed('The site could not be loaded.');
     const current = captureUrl(url, landing);
     if (!current || status === 401 || SIGN_IN_PATH.test(current.pathname)) return SIGN_IN_REQUIRED;
+    if (url.length > this.limits.urlChars) return failed(NOT_READABLE);
     if (status >= 400) return failed(`The site returned HTTP ${status}.`);
     return { ok: true, url };
   }
@@ -478,25 +506,26 @@ export class BobSignedInCapture {
     };
   }
 
-  /**
-   * Clears consent banners and scrolls as a visitor would, refusing every action once the page has
-   * left `here` (a query or hash change, as endless scroll and banners make, is not leaving).
-   * Returns the address it ended on, or undefined if it left.
-   */
-  private async drive(page: BobCapturePage, here: string, stop: AbortSignal): Promise<string | undefined> {
-    const onPage = () => samePage(page.currentUrl(), here);
-    const guard = <T>(act: () => Promise<T>) => (onPage() ? act() : Promise.reject(new Error(LEFT_PAGE)));
-    const guarded = {
-      evaluate: (expression: string) => guard(() => page.evaluate(expression)),
-      click: (ref: string) => guard(() => page.click(ref)),
-      scroll: (target: ScrollTarget) => guard(() => page.scroll(target)),
+  private async scrollPage(page: BobCapturePage, identity: PageIdentity, stop: AbortSignal): Promise<void> {
+    const guardedPage = {
+      scroll: async (target: ScrollTarget) => {
+        verifyPage(page, identity);
+        return page.scroll(target, identity.url);
+      },
     };
-    const dismissed = await dismissConsent(guarded, this.pacing.consent, stop);
-    const scrolled = await scrollThrough(guarded, this.pacing.scroll, stop);
-    if (!onPage()) return undefined;
-    if (dismissed.length > 0 || scrolled > 0)
-      await waitForContent(this.sampler(page, stop), this.pacing.resettle, stop);
-    return onPage() ? page.currentUrl() : undefined;
+    const scrolled = await scrollThrough(guardedPage, this.pacing.scroll, stop);
+    verifyPage(page, identity);
+    if (scrolled > 0) {
+      const sample = this.sampler(page, stop);
+      await waitForContent(
+        () => {
+          verifyPage(page, identity);
+          return sample();
+        },
+        this.pacing.resettle,
+        stop
+      );
+    }
   }
 
   /** The page, or undefined when its address is too long or it would take the bundle over its size. */
@@ -508,14 +537,14 @@ export class BobSignedInCapture {
 
   private async shots(
     page: BobCapturePage,
-    url: string,
+    identity: PageIdentity,
     stop: AbortSignal
   ): Promise<BobCaptureScreenshots | undefined> {
-    if (page.currentUrl() !== url) throw new Error('The page changed during capture.');
-    const desktop = await untilStopped(page.screenshot(), stop);
-    if (page.currentUrl() !== url) throw new Error('The page changed during capture.');
-    const phone = await untilStopped(page.screenshotAt(PHONE_VIEWPORT), stop);
-    if (page.currentUrl() !== url) throw new Error('The page changed during capture.');
+    verifyPage(page, identity);
+    const desktop = await untilStopped(() => page.screenshot(), stop);
+    verifyPage(page, identity);
+    const phone = await untilStopped(() => page.screenshotAt(PHONE_VIEWPORT), stop);
+    verifyPage(page, identity);
     const max = this.limits.screenshotBytes;
     return desktop.length <= max && phone.length <= max ? { desktop, phone } : undefined;
   }

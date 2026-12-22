@@ -24,7 +24,7 @@ export type ScrollTarget =
   { ref: string } | { text: string } | { direction: 'up' | 'down' | 'top' | 'bottom'; pixels?: number; pages?: number };
 
 /** Declarations shared by the scripts below, spliced into each one's body. */
-export const PAGE_HELPERS = String.raw`
+const PAGE_HELPERS = String.raw`
   var isJsdom = navigator.userAgent.indexOf('jsdom') !== -1;
   function clean(value) { return (value || '').replace(/\s+/g, ' ').trim(); }
   function visible(el) {
@@ -333,7 +333,10 @@ export const FILL_REF = String.raw`function (ref, text) {
  * scrolls a panel rather than the document still scrolls. 'instant' because a page's own
  * `scroll-behavior: smooth` would otherwise still be animating when the snapshot is read.
  */
-export const SCROLL_PAGE = String.raw`function (target) {
+export const SCROLL_PAGE = String.raw`function (target, expectedUrl) {
+  if (expectedUrl != null && location.href !== expectedUrl) {
+    return { ok: false, error: 'The page changed before it could be scrolled.' };
+  }
   ${PAGE_HELPERS}
   var AGAIN = '; take a browser_snapshot for current refs.';
 

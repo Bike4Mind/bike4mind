@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { attempt, sleep, untilStopped } from './bobAbort';
 
 const stopped = new Error('stopped');
@@ -7,16 +7,25 @@ describe('untilStopped', () => {
   it('settles with the work and leaves no listener behind', async () => {
     const controller = new AbortController();
 
-    expect(await untilStopped(Promise.resolve(1), controller.signal)).toBe(1);
+    expect(await untilStopped(async () => 1, controller.signal)).toBe(1);
     controller.abort(stopped);
   });
 
   it('rejects with the reason as soon as the signal aborts', async () => {
     const controller = new AbortController();
-    const pending = untilStopped(new Promise(() => undefined), controller.signal);
+    const pending = untilStopped(() => new Promise(() => undefined), controller.signal);
     controller.abort(stopped);
 
     await expect(pending).rejects.toBe(stopped);
+  });
+
+  it('does not start work on a stopped capture', async () => {
+    const controller = new AbortController();
+    controller.abort(stopped);
+    const work = vi.fn(async () => undefined);
+
+    await expect(untilStopped(work, controller.signal)).rejects.toBe(stopped);
+    expect(work).not.toHaveBeenCalled();
   });
 });
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { sleep } from './bobAbort';
+import { sleep, untilStopped } from './bobAbort';
 
 export interface ContentWait {
   minMs: number;
@@ -26,20 +26,28 @@ export async function waitForContent(
   wait: ContentWait,
   signal: AbortSignal
 ): Promise<'settled' | 'capped'> {
-  const start = Date.now();
+  const start = performance.now();
+  const cap = AbortSignal.timeout(wait.capMs);
+  const stop = AbortSignal.any([signal, cap]);
   let last: ContentSample | undefined;
   let stableSince = start;
-  for (;;) {
-    const current = await sample();
-    const now = Date.now();
-    if (!current || !last || current.textChars !== last.textChars || current.elements !== last.elements) {
-      last = current;
-      stableSince = now;
+  try {
+    for (;;) {
+      const current = await untilStopped(sample, stop);
+      const now = performance.now();
+      if (now - start >= wait.capMs) return 'capped';
+      if (!current || !last || current.textChars !== last.textChars || current.elements !== last.elements) {
+        last = current;
+        stableSince = now;
+      }
+      if (current && current.textChars > 0 && now - start >= wait.minMs && now - stableSince >= wait.quietMs) {
+        return 'settled';
+      }
+      await sleep(wait.pollMs, stop);
     }
-    if (current && current.textChars > 0 && now - start >= wait.minMs && now - stableSince >= wait.quietMs) {
-      return 'settled';
-    }
-    if (now - start >= wait.capMs) return 'capped';
-    await sleep(wait.pollMs, signal);
+  } catch (error) {
+    signal.throwIfAborted();
+    if (cap.aborted) return 'capped';
+    throw error;
   }
 }
