@@ -5,6 +5,7 @@ import {
   HOSTED_MCP_DENIED_TOOL_NAMES,
   MEDIA_GENERATION_TOOL_NAMES,
   NOTEBOOK_NOT_OWNED_ERROR_CODE,
+  NotFoundError,
   type ISessionOrigin,
 } from '@bike4mind/common';
 import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
@@ -15,6 +16,7 @@ import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLake
 import { holdsApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import { createSession } from '@bike4mind/services/sessionService';
+import { assertProjectsReadScope } from '@server/projects/projectScopes';
 import type { SessionTurnCaller } from './sessionTurnCore';
 
 /**
@@ -36,6 +38,20 @@ export async function assertMcpKeyOwnsNotebook(caller: Pick<SessionTurnCaller, '
       errorCode: NOTEBOOK_NOT_OWNED_ERROR_CODE,
     });
   }
+}
+
+/**
+ * Admits a project for a turn before any of its instructions or files are read into context: an API key
+ * needs projects:read, as on the projects API, and the caller must be able to read the project. A
+ * missing, deleted or unreadable project is one 404, so the answer does not reveal which ids exist.
+ */
+export async function assertTurnProjectReadable(
+  caller: Pick<SessionTurnCaller, 'user' | 'apiKeyInfo' | 'logger'>,
+  projectId: string
+): Promise<void> {
+  assertProjectsReadScope(caller);
+  const project = await projectRepository.shareable.findAccessibleById(caller.user, projectId);
+  if (!project || project.deletedAt) throw new NotFoundError('Project not found');
 }
 
 /**

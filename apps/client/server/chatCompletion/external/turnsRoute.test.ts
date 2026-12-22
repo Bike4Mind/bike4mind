@@ -48,6 +48,8 @@ const assertKeyMonthlySpendWithinCap = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/services/billing/keyMonthlySpendCap', () => ({ assertKeyMonthlySpendWithinCap }));
 const sessions = vi.hoisted(() => ({ findById: vi.fn(), delete: vi.fn() }));
 vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: sessions }));
+const projects = vi.hoisted(() => ({ shareable: { findAccessibleById: vi.fn() } }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: projects }));
 const createSession = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/services/sessionService', () => ({ createSession }));
 
@@ -787,6 +789,97 @@ describe('POST /api/v1/turns', () => {
     const res = await fetch(`${baseUrl}/api/v1/turns`, { method: 'GET' });
     expect(res.status).toBe(405);
     expect(res.headers.get('allow')).toBe('POST');
+  });
+
+  describe('project_id', () => {
+    const PROJECT_ID = 'e'.repeat(24);
+
+    it('admits a project the caller can read and runs the turn in it', async () => {
+      projects.shareable.findAccessibleById.mockResolvedValue({ id: PROJECT_ID });
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({ ...VALID_BODY, project_id: PROJECT_ID });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      expect(projects.shareable.findAccessibleById).toHaveBeenCalledWith(USER, PROJECT_ID);
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body).toMatchObject({ projectId: PROJECT_ID });
+    });
+
+    it('lets project_id win over a composer projectId, so the checked project is the one used', async () => {
+      projects.shareable.findAccessibleById.mockResolvedValue({ id: PROJECT_ID });
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({ ...VALID_BODY, project_id: PROJECT_ID, composer: { projectId: 'f'.repeat(24) } });
+      await res.text();
+
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body).toMatchObject({ projectId: PROJECT_ID });
+    });
+
+    it.each([
+      ['the caller cannot read', null],
+      ['was deleted', { id: PROJECT_ID, deletedAt: new Date() }],
+    ])('answers a project %s with a JSON 404 before any turn or notebook', async (_case, project) => {
+      projects.shareable.findAccessibleById.mockResolvedValue(project);
+
+      const res = await post({ new_session: true, message: 'hi', model: 'claude-opus-4-8', project_id: PROJECT_ID });
+
+      expect(res.status).toBe(404);
+      expect(res.headers.get('content-type')).toContain('application/json');
+      expect(await res.json()).toMatchObject({ error: expect.any(String) });
+      expect(createSession).not.toHaveBeenCalled();
+      expect(getOrCreateSession).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('answers a project id that does not exist with the same 404', async () => {
+      // findAccessibleById returns null for a malformed id without a query, as for an unknown one.
+      projects.shareable.findAccessibleById.mockResolvedValue(null);
+
+      const res = await post({ ...VALID_BODY, project_id: 'not-a-project' });
+
+      expect(res.status).toBe(404);
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('refuses a project from an API key without projects:read with a JSON 403 before any lookup', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      const res = await post({ ...VALID_BODY, project_id: PROJECT_ID });
+
+      expect(res.status).toBe(403);
+      expect(projects.shareable.findAccessibleById).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('admits a project from an API key holding projects:read', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT, ApiKeyScope.READ_PROJECTS]));
+      projects.shareable.findAccessibleById.mockResolvedValue({ id: PROJECT_ID });
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({ ...VALID_BODY, project_id: PROJECT_ID });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body).toMatchObject({ projectId: PROJECT_ID });
+    });
+
+    it('sends no project and looks none up for a turn without project_id', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post(VALID_BODY);
+      await res.text();
+
+      expect(res.status).toBe(200);
+      expect(projects.shareable.findAccessibleById).not.toHaveBeenCalled();
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body).not.toHaveProperty('projectId');
+    });
   });
 
   describe('session selection', () => {

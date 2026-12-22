@@ -82,6 +82,13 @@ export const SessionTurnRequestSchema = z.object({
     .optional(),
   message_file_ids: FileIdListSchema.optional().describe('Files attached to this message.'),
   fab_file_ids: FileIdListSchema.optional().describe('Workbench files to put in context for this turn.'),
+  project_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'Project to run the turn in: its instructions and files are put in context, as for a turn sent from the project in the web app. The caller must be able to read the project, and an API key must hold `projects:read`.'
+    ),
   // The web send path uses this value as its "unlimited history" slider mark, which the core turns
   // into no window at all. Refused here so a count on the public contract only ever means a count.
   history_count: z

@@ -49,10 +49,11 @@ export const createSessionTurnContract = defineEndpoint({
     'ERRORS. Everything checked before the turn starts fails with a JSON error body and a real HTTP ' +
     'status, before any stream opens: a bad credential `401`; a key holding neither `ai:chat` nor ' +
     '`ai:generate` `403` (with ' +
-    '`required_scopes`); a suspended account, paused spending or an organization the caller cannot bill ' +
+    '`required_scopes`), or a `project_id` sent with a key that lacks `projects:read`; a suspended account, paused spending or an organization the caller cannot bill ' +
     '`403` with an `errorCode`; a `model` that does not exist, is disabled or cannot run a chat ' +
-    'completion `400`; a `session_id` that does not exist or that the caller cannot write to `404` (the ' +
-    'two are indistinguishable on purpose); a body that fails schema validation, or that sends both or ' +
+    'completion `400`; a `session_id` that does not exist or that the caller cannot write to, or a ' +
+    '`project_id` that does not exist or that the caller cannot read, `404` (each pair is indistinguishable ' +
+    'on purpose); a body that fails schema validation, or that sends both or ' +
     'neither of `session_id` and `new_session`, `422`; an API key at its monthly spend cap `422` with ' +
     '`errorCode: "spend_cap_exceeded"`; too many requests, ' +
     'or the free-tier daily allowance used up, `429` with `Retry-After`. Once the turn exists the stream ' +
@@ -85,7 +86,7 @@ export const createSessionTurnContract = defineEndpoint({
     },
     403: {
       description:
-        'The API key holds neither `ai:chat` nor `ai:generate`, the account is suspended (`errorCode: "account_suspended"`), ' +
+        'The API key holds neither `ai:chat` nor `ai:generate`, or sent a `project_id` without `projects:read`, the account is suspended (`errorCode: "account_suspended"`), ' +
         'AI access is turned off for the account, the organization policy does not allow the model for an ' +
         'API key (`errorCode: "org_model_not_allowed"`; a signed-in caller gets the refusal as a failed ' +
         'turn in the stream), or the caller named an `organization_id` it cannot ' +
@@ -94,7 +95,9 @@ export const createSessionTurnContract = defineEndpoint({
       schema: ModelPolicyForbiddenErrorSchema,
     },
     404: {
-      description: 'No session with that id exists, or the caller cannot write to it.',
+      description:
+        'No session with that id exists or the caller cannot write to it, or no project with the `project_id` ' +
+        'exists or the caller cannot read it.',
       schema: ApiErrorSchema,
     },
     413: { description: 'Request body over 25 MB.', schema: ApiErrorSchema },
