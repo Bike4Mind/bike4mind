@@ -572,7 +572,8 @@ async function sessionBodyText(path: string): Promise<string | null> {
  * Code whose contents cannot be read as one bash script (another interpreter, a folder, a git setting, a binary), a
  * script that runs further session code, and one that deletes recursively give `session-code-unchecked`, which no
  * saved rule covers (decideCall.ts `isOutsideSandboxShell`). Floor items and effects found in the contents are
- * reported under their own codes, as for the typed command.
+ * reported under their own codes, as for the typed command. Contents are read at decision time: a background command
+ * still running from an earlier call can rewrite a file after this read.
  */
 async function sessionBodyReasons(
   script: SessionScriptRun | null,
