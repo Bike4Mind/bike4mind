@@ -66,6 +66,7 @@ import { MentionedText, SessionLink } from './SessionLink';
 import { ChildReportCard } from './ChildReportCard';
 import { childCardLayout, type ChildCardsLive } from './childCardLayout';
 import { ChildSessionCards } from './ChildSessionCards';
+import { ChangeContextSizeLink } from './localContextLink';
 import { callsIn, roundsOf } from './replyRounds';
 import { skillChipColor, skillSourceLabel } from './skillMenu';
 import { useShowDollarCosts } from './costDisplay';
@@ -115,10 +116,12 @@ function StopReasonRow({
   reason,
   onContinue,
   sessionId,
+  modelId,
 }: {
   reason?: string;
   onContinue?: () => void;
   sessionId?: string | null;
+  modelId?: string;
 }) {
   // Continue alone would be refused again: only a raise resumes the run. Offered on the last turn only.
   if (reason === RUN_BUDGET_STOP) {
@@ -149,9 +152,20 @@ function StopReasonRow({
   // way, and a button that cannot work is worse than no button. Says what to do instead.
   if (reason === 'context_limit') {
     return (
-      <Chip size="sm" color="warning" variant="soft" sx={{ mt: 1 }} data-testid="chat-context-limit-chip">
-        Stopped - this conversation filled the model's context. Start a new one to carry on.
-      </Chip>
+      <Stack
+        direction="row"
+        spacing={1}
+        alignItems="center"
+        sx={{ mt: 1 }}
+        flexWrap="wrap"
+        useFlexGap
+        data-testid="chat-context-limit-row"
+      >
+        <Chip size="sm" color="warning" variant="soft" data-testid="chat-context-limit-chip">
+          Stopped - this conversation filled the model's context. Start a new one to carry on.
+        </Chip>
+        <ChangeContextSizeLink modelId={modelId} />
+      </Stack>
     );
   }
   if (reason === SESSION_EXPIRED_STOP) {
@@ -696,7 +710,15 @@ const AssistantTurn = memo(function AssistantTurn({
         </Alert>
       )}
 
-      <StopReasonRow reason={message.stopReason} onContinue={onContinue} sessionId={sessionId} />
+      {/* message.model is the model the reply started on; a reply continued on another model
+          names its stopping model on its last stored round. A request that overflowed before
+          producing anything stores no round, so that case still falls back to an earlier model. */}
+      <StopReasonRow
+        reason={message.stopReason}
+        onContinue={onContinue}
+        sessionId={sessionId}
+        modelId={message.rounds?.at(-1)?.model ?? message.model}
+      />
 
       {/* Last, under the reply it describes, which is where the eye already is while a turn
           runs. It lived in the composer before and read as a property of the input box rather

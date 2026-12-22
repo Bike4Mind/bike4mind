@@ -14,6 +14,9 @@ import { findShortcut } from './useThreadFind';
 import type { AutoCompaction } from './autoCompaction';
 import { desktopTheme } from '../theme';
 
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
+
 // A settled mermaid fence starts drawing on mount; the draw itself is MermaidFence's to test.
 const drawMermaid = vi.hoisted(() => vi.fn((): Promise<unknown> => new Promise(() => {})));
 vi.mock('./mermaidDiagram', async importOriginal => ({
@@ -1296,5 +1299,80 @@ describe('a mermaid fence in a reply', () => {
 
     render(false);
     expect(one('chat-markdown-mermaid-drawing')).not.toBeNull();
+  });
+});
+
+describe('Context limit on a local Ollama model', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    (window as unknown as { b4m: unknown }).b4m = { chat: { getModelSettings: vi.fn().mockResolvedValue(null) } };
+    navigate.mockReset();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const at = '2026-01-01T00:00:00.000Z';
+  const prompt: ChatMessage = { id: 'p', role: 'user', content: 'long paste', createdAt: at };
+  const full = (model?: string, rounds?: ChatMessage['rounds']): ChatMessage => ({
+    id: 'a',
+    role: 'assistant',
+    content: '',
+    createdAt: at,
+    stopReason: 'context_limit',
+    model,
+    rounds,
+  });
+
+  const render = async (model?: string, rounds?: ChatMessage['rounds']) => {
+    act(() =>
+      root.render(
+        <CssVarsProvider>
+          <MessageThread
+            messages={[prompt, full(model, rounds)]}
+            sessionId="s1"
+            streaming={false}
+            onRespond={() => undefined}
+            onContinue={() => undefined}
+          />
+        </CssVarsProvider>
+      )
+    );
+    await act(async () => {});
+  };
+
+  const row = () => container.querySelector<HTMLElement>('[data-testid="chat-context-limit-row"]');
+  const link = () => row()?.querySelector<HTMLElement>('[data-testid="context-size-link"]') ?? null;
+
+  it("links the stop row to the context size setting for the reply's model", async () => {
+    await render('local:ollama:qwen3:8b');
+    act(() => link()?.click());
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'models', setting: 'local-context' } });
+  });
+
+  it('follows the model a continued reply stopped on, not the one it started on', async () => {
+    const round = (model: string) => ({ text: '', toolCallIds: [], model });
+    await render('claude-opus-5-5', [round('claude-opus-5-5'), round('local:ollama:qwen3:8b')]);
+    expect(link()).not.toBeNull();
+
+    await render('local:ollama:qwen3:8b', [round('local:ollama:qwen3:8b'), round('claude-opus-5-5')]);
+    expect(row()).not.toBeNull();
+    expect(link()).toBeNull();
+  });
+
+  it('offers no link for a saved server, a hosted model or an older reply without a model', async () => {
+    for (const model of ['local:srv-abc:qwen3:8b', 'claude-opus-5-5', undefined]) {
+      await render(model);
+      expect(row()).not.toBeNull();
+      expect(link()).toBeNull();
+    }
   });
 });

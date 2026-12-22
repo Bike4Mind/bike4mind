@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatPromptCacheStamp } from '@shared/chat';
 import type { LoadedModelState } from '@shared/models';
+import type { ModelSettings } from '@shared/modelSettings';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { ContextRing } from './ContextRing';
@@ -20,6 +21,9 @@ import {
   type CacheStatus,
 } from './contextStatus';
 import { REFRESH_AFTER_FAILURE_MS } from './useLoadedModelState';
+
+const navigate = vi.fn();
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,6 +51,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let visibility: DocumentVisibilityState = 'visible';
 const getLoadedState = vi.fn<(modelId: string) => Promise<LoadedModelState>>();
+const getModelSettings = vi.fn<(modelId: string) => Promise<ModelSettings | null>>();
 
 type Props = Parameters<typeof ContextRing>[0];
 const BASE: Props = {
@@ -121,8 +126,12 @@ beforeEach(() => {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
   getLoadedState.mockReset();
   getLoadedState.mockResolvedValue({ kind: 'loaded', expiresAt: NOW + 250_000 });
-  (window as unknown as { b4m: { models: { getLoadedState: typeof getLoadedState } } }).b4m = {
+  getModelSettings.mockReset();
+  getModelSettings.mockResolvedValue(null);
+  navigate.mockReset();
+  (window as unknown as { b4m: unknown }).b4m = {
     models: { getLoadedState },
+    chat: { getModelSettings },
   };
 });
 
@@ -223,6 +232,79 @@ describe('ContextRing', () => {
     hover();
     expect(getLoadedState).toHaveBeenCalledTimes(1);
     expect(tooltip()).toBe('34k / 262k context (13%)');
+  });
+
+  it("offers to change the context size for this computer's Ollama models only", async () => {
+    render({ modelId: LOCAL, promptCache: undefined });
+    hover();
+    await settle();
+    expect(getModelSettings).toHaveBeenCalledWith(LOCAL);
+    act(() => query('context-size-link')?.click());
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'models', setting: 'local-context' } });
+    expect(tooltip()).toMatch(/^34k \/ 262k context \(13%\)\nModel loaded, unloads in [^\n]+$/);
+
+    for (const modelId of ['local:srv-vllm:qwen', CLOUD]) {
+      act(() => root?.unmount());
+      host?.remove();
+      render({ modelId, promptCache: undefined });
+      hover();
+      await settle();
+      expect(query('context-size-link')).toBeNull();
+    }
+    expect(getModelSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the tooltip open while the pointer moves from the ring onto its link', async () => {
+    render({ modelId: LOCAL, promptCache: undefined });
+    hover();
+    await settle();
+    act(() => {
+      query('composer-context')?.dispatchEvent(
+        new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })
+      );
+    });
+    act(() => vi.advanceTimersByTime(150));
+    expect(query('context-size-link'), 'closed while crossing').not.toBeNull();
+    act(() => {
+      query('context-size-link')?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(query('context-size-link'), 'closed under the pointer').not.toBeNull();
+    act(() => query('context-size-link')?.click());
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'models', setting: 'local-context' } });
+
+    act(() => {
+      query('context-size-link')?.dispatchEvent(
+        new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })
+      );
+    });
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(query('context-size-link')).toBeNull();
+  });
+
+  it('closes on Escape while the pointer rests on the tooltip', async () => {
+    render({ modelId: LOCAL, promptCache: undefined });
+    hover();
+    await settle();
+    act(() => {
+      query('context-size-link')?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(query('context-size-link')).toBeNull();
+  });
+
+  it("points at the model's own context size instead when the Models screen sets one", async () => {
+    getModelSettings.mockResolvedValue({ context: { mode: 'fixed', tokens: 8192 } });
+    render({ modelId: LOCAL, promptCache: undefined });
+    hover();
+    await settle();
+    expect(query('context-size-link')).toBeNull();
+    expect(query('context-size-model-note')?.textContent).toBe(
+      'This model has its own context size, set on the Models screen'
+    );
   });
 
   it('never polls for a cloud model', () => {

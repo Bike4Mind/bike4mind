@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import Box from '@mui/joy/Box';
 import CircularProgress from '@mui/joy/CircularProgress';
+import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
 import { isLocalModel, type ChatPromptCacheStamp } from '@shared/chat';
 import {
@@ -16,6 +17,7 @@ import { promptCacheExpiresAt } from './modelSwitchCost';
 import { describeUsage, type ComposerUsage } from './statusLine';
 import { useShowDollarCosts } from './costDisplay';
 import { useLoadedModelState } from './useLoadedModelState';
+import { ChangeContextSizeLink } from './localContextLink';
 
 /** Re-renders once a second while `active`, so a countdown in an open tooltip stays live. */
 function useSecondTick(active: boolean): void {
@@ -47,7 +49,8 @@ function useRerenderAt(at: number | null): void {
  * The composer's context ring: how full the conversation's context is, and in the tooltip what is
  * known about its cache. Cloud models count down the last reply's prompt-cache stamp; local
  * Ollama models report whether the model is loaded. Nothing is said about the cache mid-turn.
- * A cold cache after an earlier reply also puts an amber dot in the ring's center.
+ * A cold cache after an earlier reply also puts an amber dot in the ring's center. For this
+ * computer's Ollama models the tooltip also says where to change the context size.
  *
  * It is the row's one standing indicator, so the tooltip also carries the credit balance. The
  * composer's own credits ring only appears once the allowance runs low (see Composer).
@@ -73,7 +76,10 @@ export function ContextRing({
 }) {
   const local = !!modelId && isLocalModel(modelId);
   const loaded = useLoadedModelState(local ? modelId : null, !streaming);
-  const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  // `open` is controlled, so the title tracks the pointer too and the link stays up while it is hovered.
+  const [overTip, setOverTip] = useState(false);
+  const open = hovered || overTip;
   const showDollars = useShowDollarCosts();
   useSecondTick(open);
 
@@ -94,16 +100,29 @@ export function ContextRing({
 
   return (
     <Tooltip
-      title={<span data-testid="composer-context-tooltip">{title}</span>}
+      title={
+        <Stack gap={0.5} onMouseEnter={() => setOverTip(true)} onMouseLeave={() => setOverTip(false)}>
+          <span data-testid="composer-context-tooltip">{title}</span>
+          <ChangeContextSizeLink modelId={modelId} />
+        </Stack>
+      }
+      open={open}
       placement="top"
       variant="soft"
       size="sm"
+      // Time for the pointer to cross from the ring into the tooltip and reach its link.
+      leaveDelay={300}
       onOpen={() => {
-        setOpen(true);
+        setHovered(true);
         loaded.refresh();
       }}
-      onClose={() => setOpen(false)}
-      sx={{ whiteSpace: 'pre-line', maxWidth: 360 }}
+      onClose={event => {
+        setHovered(false);
+        // Escape still dismisses it with the pointer resting on the tooltip.
+        if ('key' in event && event.key === 'Escape') setOverTip(false);
+      }}
+      // The popper root otherwise ignores the pointer, and the link needs it.
+      sx={{ whiteSpace: 'pre-line', maxWidth: 360, pointerEvents: 'auto' }}
     >
       <Box tabIndex={0} sx={{ display: 'inline-flex', position: 'relative' }} data-testid="composer-context">
         <CircularProgress
