@@ -133,7 +133,7 @@ describe('QueuedMessageList hint', () => {
   it('says when a typed message goes in', () => {
     mount({ showHint: true });
 
-    expect(hints().map(hint => hint.textContent)).toEqual(['Goes in at the next step, or when the reply ends']);
+    expect(hints().map(hint => hint.textContent)).toEqual(['goes in at the next step, or when the reply ends']);
   });
 
   it('is off unless the host asks for it, as the child-agent drawer does not', () => {
@@ -151,6 +151,30 @@ describe('QueuedMessageList hint', () => {
       false,
       true,
     ]);
+  });
+});
+
+describe('QueuedMessageList draft bubble', () => {
+  const rows = () => [...(host?.querySelectorAll('[data-testid="thread-queued-message"]') ?? [])];
+  const labels = () => rows().map(row => row.querySelector('[data-testid="thread-queued-label"]')?.textContent);
+
+  it("draws only the user's own message as a draft bubble", () => {
+    mount({ messages: [relayed, typed] });
+
+    expect(rows().map(row => row.getAttribute('data-draft'))).toEqual([null, 'true']);
+  });
+
+  it('labels a typed row "Queued" and a relay by its sender, never the other way round', () => {
+    mount({ messages: [relayed, typed] });
+
+    expect(labels()).toEqual(['From Sender', 'Queued']);
+  });
+
+  it('keeps the label apart from the message text', () => {
+    mount();
+
+    const label = rows()[0]?.querySelector('[data-testid="thread-queued-label"]');
+    expect(label?.textContent).not.toContain('typed ahead');
   });
 });
 
