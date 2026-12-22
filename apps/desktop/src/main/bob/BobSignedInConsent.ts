@@ -28,7 +28,9 @@ export function bobSignedInUrl(raw: string): URL | null {
   const trimmed = raw.trim();
   try {
     const url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
-    return url.hostname.includes('.') ? url : null;
+    // Must stay in step with landingUrlOf (BobSignedInCapture.ts), so nothing is consented that the capture refuses.
+    if (url.port || url.username || url.password || !url.hostname.includes('.')) return null;
+    return /^\d+(\.\d+){3}$/.test(url.hostname) ? null : url;
   } catch {
     return null;
   }

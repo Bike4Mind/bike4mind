@@ -190,7 +190,9 @@ describe('BobService.start signed in', () => {
 
   it('refuses an address it cannot read before asking', async () => {
     const { service, allowed } = setup();
-    expect(await service.start({ url: 'localhost', signedIn: true }, ask)).toMatchObject({ ok: false, field: 'url' });
+    for (const url of ['localhost', 'mail.example.com:8443', '10.0.0.1', 'https://u:p@mail.example.com']) {
+      expect(await service.start({ url, signedIn: true }, ask)).toMatchObject({ ok: false, field: 'url' });
+    }
     expect(allowed).not.toHaveBeenCalled();
   });
 });
