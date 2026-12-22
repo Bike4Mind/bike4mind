@@ -52,6 +52,7 @@ apps/client/pages/api/admin/dlq/history.ts
 apps/client/pages/api/admin/dlq/messages.ts
 apps/client/pages/api/admin/dlq/queues.ts
 apps/client/pages/api/admin/dlq/replay.ts
+apps/client/pages/api/admin/email/assets/upload.ts # Email library image upload for email-campaigns:write keys, like the other admin email routes; that scope is confined and not on the contract system
 apps/client/pages/api/admin/email/attempts/[id].ts
 apps/client/pages/api/admin/email/jobs/[id]/analytics.ts
 apps/client/pages/api/admin/email/jobs/[id]/cancel.ts
