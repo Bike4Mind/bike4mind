@@ -81,6 +81,7 @@ vi.mock('@bike4mind/observability', () => ({
 
 import {
   lastSeenAt,
+  PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS,
   PROVIDER_LOOKUP_MIN_MS,
   reserveVoiceHold,
   settlePriorVoiceHold,
@@ -417,7 +418,7 @@ describe('settleVoiceHold', () => {
         readConversation,
       });
 
-      expect(readConversation).toHaveBeenCalledWith('conv_1', { timeoutMs: PROVIDER_CONVERSATION_TIMEOUT_MS });
+      expect(readConversation).toHaveBeenCalledWith('conv_1', { timeoutMs: PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS });
       expect(result).toEqual({ settled: true, connected: true, chargedCredits: 600, refundedCredits: 1400 });
       expect(recordVoiceCall).toHaveBeenCalledWith(expect.objectContaining({ connectedAt: at(30), endedAt: at(120) }));
       expect(recordUsageEvent).toHaveBeenCalledWith(expect.objectContaining({ units: 90 }));
@@ -475,6 +476,31 @@ describe('settleVoiceHold', () => {
         VOICE_HOLD_SETTLED_LOG,
         expect.objectContaining({ billingBasis: 'connect_beat' })
       );
+    });
+
+    it('falls back to the connect-beat rule for a record a bootstrap still finds running', async () => {
+      // A new call opening long after an unended one, where billing a running record to now would take the whole hold.
+      const result = await settleVoiceHold(
+        { ...PROVIDER_HOLD, voiceConnectedAt: at(20), voiceLastActivityAt: at(200) },
+        at(200),
+        'bootstrap',
+        at(3600),
+        { readConversation: recorded(0, 'in-progress') }
+      );
+
+      expect(result).toMatchObject({ chargedCredits: 1200, refundedCredits: 800 });
+      expect(logInfo).toHaveBeenCalledWith(
+        VOICE_HOLD_SETTLED_LOG,
+        expect.objectContaining({ billingBasis: 'connect_beat' })
+      );
+    });
+
+    it('gives the sweep the full read timeout when it sets no deadline', async () => {
+      const readConversation = recorded(90);
+
+      await settleVoiceHold(PROVIDER_HOLD, lastSeenAt(PROVIDER_HOLD), 'sweep', at(900), { readConversation });
+
+      expect(readConversation).toHaveBeenCalledWith('conv_1', { timeoutMs: PROVIDER_CONVERSATION_TIMEOUT_MS });
     });
 
     it("skips the read past the caller's lookup deadline and cuts the read to fit before it", async () => {

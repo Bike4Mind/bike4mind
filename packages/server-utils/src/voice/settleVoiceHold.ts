@@ -177,6 +177,9 @@ export function agentBillingStart(
 /** Below this much of a lookup deadline left, settlement skips the provider read: it could not finish. */
 export const PROVIDER_LOOKUP_MIN_MS = 500;
 
+/** Read timeout (ms) for the end endpoint and a bootstrap, which hold a user's request open on it. */
+export const PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS = 2_000;
+
 export type ProviderLookupDeps = {
   readConversation?: ProviderConversationReader;
   /** The caller's own budget for provider reads (the sweep's run time); each read is cut to fit it. */
@@ -199,7 +202,7 @@ async function lookUpProviderSpan(
     logger.warn('voice provider record unavailable, billing from connect beat', { sessionId: hold.id, reason });
     return null;
   };
-  let timeoutMs = PROVIDER_CONVERSATION_TIMEOUT_MS;
+  let timeoutMs = source === 'sweep' ? PROVIDER_CONVERSATION_TIMEOUT_MS : PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS;
   if (deps.lookupDeadline) {
     const remainingMs = deps.lookupDeadline.getTime() - Date.now();
     if (remainingMs < PROVIDER_LOOKUP_MIN_MS) return fallBack('lookup budget spent');
@@ -212,9 +215,12 @@ async function lookUpProviderSpan(
     lookup = { kind: 'unavailable', reason: err instanceof Error ? err.message : 'lookup threw' };
   }
   if (lookup.kind === 'unavailable') return fallBack(lookup.reason);
-  // The sweep only sees a hold well past the longest call, so a record still running then is stale
-  // on the provider's side, and billing it to `now` would always charge the whole hold.
-  if (source === 'sweep' && lookup.conversation.status === 'in-progress') return fallBack('still in progress at sweep');
+  // Only the end endpoint settles at the call's own end. A sweep or a bootstrap can run long after
+  // it, when a record still running is stale on the provider's side and billing it to `now` would
+  // charge up to the whole hold.
+  if (source !== 'end' && lookup.conversation.status === 'in-progress') {
+    return fallBack(`still in progress at ${source}`);
+  }
   const span = providerBilledSpan(lookup.conversation, now);
   return span ? { conversationId, ...span } : null;
 }
@@ -228,13 +234,14 @@ async function lookUpProviderSpan(
  * An ElevenLabs hold is billed connected time, capped at the hold and no less than the minimum it
  * opened with. The time is the duration ElevenLabs recorded for the hold's conversation
  * (voiceProviderConversationId, providerConversation.ts) whenever that record can be read. Without
- * it (no id, a lookup failure or timeout, a conversation the provider has not seen start, or one the
- * sweep finds still running, and any lookup past the caller's `lookupDeadline`) it runs
- * from voiceConnectedAt (or its connect deadline, if that is earlier: agentBillingStart) to
- * `endedAt`, and a call that ends before its billing starts costs nothing. A realtime hold (billed per response) keeps at
- * least what its responses drew from it and never less than the hold's own rate over the time it
- * was open by the server's clock, up to `now` (capped at the hold's window): a realtime client
- * drives its own activity markers, so a silent one must not settle at its last frame for free.
+ * it (no id, a lookup failure or timeout, a conversation the provider has not seen start, or one a
+ * sweep or bootstrap finds still running, and any lookup past the caller's `lookupDeadline`) it
+ * runs from voiceConnectedAt (or its connect deadline, if that is earlier: agentBillingStart) to
+ * `endedAt`, and a call that ends before its billing starts costs nothing. A realtime hold (billed
+ * per response) keeps at least what its responses drew from it and never less than the hold's own
+ * rate over the time it was open by the server's clock, up to `now` (capped at the hold's window):
+ * a realtime client drives its own activity markers, so a silent one must not settle at its last
+ * frame for free.
  *
  * Refunds and the ledger row go to the user who paid the hold's reserve (voiceHoldUserId), falling
  * back to `hold.userId` for a hold opened before that was recorded.
