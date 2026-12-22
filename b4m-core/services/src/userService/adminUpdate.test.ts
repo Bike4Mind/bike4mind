@@ -905,6 +905,36 @@ describe('adminUpdateUser - org move membership row', () => {
     });
   });
 
+  it('drops the target from the old org users, manager, billing manager and publisher lists', async () => {
+    const { adapters, target } = makeAdapters(100);
+    target.organizationId = 'org-old';
+    adapters.db.organizations.findById.mockImplementation(async (id: string) =>
+      id === 'org-old'
+        ? {
+            id,
+            userId: 'owner-1',
+            users: [
+              { userId: 'other-1', permissions: ['read'] },
+              { userId: TARGET_ID, permissions: ['read'] },
+            ],
+            adminUserIds: ['other-1', TARGET_ID],
+            billingManagerUserIds: [TARGET_ID, 'other-2'],
+            publisherUserIds: ['other-3', TARGET_ID],
+          }
+        : { id, userId: 'owner-2', users: [] }
+    );
+
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, organizationId: 'org-new' }, adapters);
+
+    expect(adapters.db.organizations.update).toHaveBeenCalledWith({
+      id: 'org-old',
+      users: [{ userId: 'other-1', permissions: ['read'] }],
+      adminUserIds: ['other-1'],
+      billingManagerUserIds: ['other-2'],
+      publisherUserIds: ['other-3'],
+    });
+  });
+
   it('adds no row when the target owns the new org', async () => {
     const { adapters, update } = makeAdapters(100);
     adapters.db.organizations.findById.mockResolvedValue({ id: 'org-new', userId: TARGET_ID, users: [] });

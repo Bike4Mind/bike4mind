@@ -55,6 +55,7 @@ export const leave = async (
   const purged = await purgeOrgMembershipArtifacts(user.id, organization, { userId: user.id }, adapters);
   organization.adminUserIds = purged.adminUserIds;
   organization.billingManagerUserIds = purged.billingManagerUserIds;
+  organization.publisherUserIds = purged.publisherUserIds;
 
   await adapters.db.organizations.removeMember(organization.id, user.id);
 

@@ -49,7 +49,7 @@ jobs:
       # review, the path on which REQUEST_CHANGES was refused too.
       verdict_on_clean: COMMENT
       changeset_guard: true
-      runner_label: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+      runner_label: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
       # Set here because the pinned reusable still defaults to older models.
       model_small: claude-sonnet-5-5
       model_large: claude-opus-5-5

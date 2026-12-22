@@ -372,7 +372,14 @@ export async function adminUpdateUser(
 
   if (currentOrg) {
     const remainingUsers = currentOrg.users.filter(userDetail => userDetail.userId !== user.id);
-    await db.organizations.update({ id: currentOrg.id, users: remainingUsers });
+    const without = (ids: string[] | undefined) => (ids ?? []).filter(id => String(id) !== user.id);
+    await db.organizations.update({
+      id: currentOrg.id,
+      users: remainingUsers,
+      adminUserIds: without(currentOrg.adminUserIds),
+      billingManagerUserIds: without(currentOrg.billingManagerUserIds),
+      publisherUserIds: without(currentOrg.publisherUserIds),
+    });
   }
 
   if (newOrg) {
