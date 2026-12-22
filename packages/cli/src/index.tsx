@@ -550,8 +550,8 @@ function CliApp() {
   useInput((input, key) => {
     // Check for ESC key - abort current operation or clear paste
     if (key.escape) {
-      // The sign-in screens handle their own Esc; this one must not also abort the turn or clear the paste.
-      if (state.showLoginFlow || state.showEnvironmentPicker) return;
+      // These screens handle their own Esc; this one must not also abort the turn or clear the paste.
+      if (state.showLoginFlow || state.showEnvironmentPicker || state.trustLocationSelector) return;
       const store = useCliStore.getState();
       if (store.pastedContent) {
         store.clearPaste();
@@ -2864,8 +2864,7 @@ function CliApp() {
         }
 
         // Check if tool can be trusted
-        const canTrust = state.permissionManager.trustTool(toolToTrust);
-        if (!canTrust) {
+        if (!state.permissionManager.canBeTrusted(toolToTrust)) {
           if (state.permissionManager.isDenied(toolToTrust)) {
             console.log(`❌ Tool '${toolToTrust}' is denied by project configuration and cannot be trusted`);
           } else {
@@ -2873,9 +2872,6 @@ function CliApp() {
           }
           return;
         }
-
-        // Remove from permission manager (we'll save to config instead)
-        state.permissionManager.untrustTool(toolToTrust);
 
         // Show interactive location selector
         const handleLocationSelect = async (location: 'local' | 'global' | null) => {

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Box, Text } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import SelectInput from 'ink-select-input';
 
 interface TrustLocationSelectorProps {
@@ -14,6 +14,12 @@ type TrustLocationItem = {
 };
 
 export function TrustLocationSelector({ inProject, onSelect, onCancel }: TrustLocationSelectorProps) {
+  useInput((_input, key) => {
+    if (key.escape) {
+      onCancel();
+    }
+  });
+
   const items: TrustLocationItem[] = [];
 
   if (inProject) {
@@ -52,7 +58,7 @@ export function TrustLocationSelector({ inProject, onSelect, onCancel }: TrustLo
       />
 
       <Box marginTop={1}>
-        <Text dimColor>Use ↑↓ arrows to navigate, Enter to select, Ctrl+C to cancel</Text>
+        <Text dimColor>Use ↑↓ arrows to navigate, Enter to select, Esc to cancel</Text>
       </Box>
     </Box>
   );

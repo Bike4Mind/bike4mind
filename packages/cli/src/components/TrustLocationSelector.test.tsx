@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import React from 'react';
 import { render } from 'ink-testing-library';
 import { TrustLocationSelector } from './TrustLocationSelector';
@@ -24,5 +24,17 @@ describe('TrustLocationSelector', () => {
     const frame = frameFor(false);
     expect(frame).toContain('~/.bike4mind/config.json');
     expect(frame.match(/settings/g)).toHaveLength(1);
+  });
+
+  it('cancels on Esc without choosing a place', async () => {
+    const onSelect = vi.fn();
+    const onCancel = vi.fn();
+    const { lastFrame, stdin } = render(<TrustLocationSelector inProject onSelect={onSelect} onCancel={onCancel} />);
+    expect(lastFrame()).toContain('Esc to cancel');
+
+    stdin.write('\x1b');
+
+    await vi.waitFor(() => expect(onCancel).toHaveBeenCalledOnce());
+    expect(onSelect).not.toHaveBeenCalled();
   });
 });
