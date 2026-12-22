@@ -157,14 +157,18 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
             canUseAdminTools={canUseAdminTools}
           />
         );
-        // data-message-id is the anchor for scroll-to-message highlighting
-        // (see utils/chatScroll.ts)
+        // The gap between messages is padding on the row Virtuoso measures: a margin escapes the
+        // row, so the scroll to the newest message lands short of it by every gap above.
+        // data-message-id is the anchor for scroll-to-message highlighting (see utils/chatScroll.ts);
+        // it sits inside the padding so the highlight flash covers the message, not the gap.
         return (
-          <Box
-            data-message-id={messageData.id ?? undefined}
-            sx={contentMaxWidth ? { maxWidth: contentMaxWidth, marginX: 'auto' } : undefined}
-          >
-            {content}
+          <Box sx={dataIndex !== 0 ? { pt: 6 } : undefined}>
+            <Box
+              data-message-id={messageData.id ?? undefined}
+              sx={contentMaxWidth ? { maxWidth: contentMaxWidth, marginX: 'auto' } : undefined}
+            >
+              {content}
+            </Box>
           </Box>
         );
       },

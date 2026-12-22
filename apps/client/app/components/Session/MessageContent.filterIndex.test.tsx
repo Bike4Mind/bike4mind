@@ -140,3 +140,13 @@ it('keeps a loaded prompt image when filtering moves the turn to another index',
   rerender(turnAt(1, 2));
   expect(screen.getByTestId('prompt-image-loaded')).toBeInTheDocument();
 });
+
+// A margin here would escape Virtuoso's row and go unmeasured; ChatHistory pads the row instead.
+it('puts no margin above a later turn, at any index', () => {
+  const { container, rerender } = render(turnAt(0, 4));
+  for (const index of [0, 1, 2, 3]) {
+    rerender(turnAt(index, 4));
+    const stack = container.querySelector('.message-content-stack') as HTMLElement;
+    expect(getComputedStyle(stack).marginTop).toMatch(/^0(px)?$|^$/);
+  }
+});

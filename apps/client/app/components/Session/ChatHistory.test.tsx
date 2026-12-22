@@ -413,3 +413,40 @@ describe('ChatHistory - opens at the newest message', () => {
     expect(pinCalls(virtuosoRef.current)).toHaveLength(1);
   });
 });
+
+// Virtuoso sizes each row from the element itemContent returns, and a margin that escapes it is
+// not counted, so opening a 4-turn notebook used to stop 3 x 48 px short of the newest reply.
+// jsdom does no layout, so this reads the styles that decide what the measured box holds.
+describe('ChatHistory - the gap between messages is inside the measured row', () => {
+  const GAP = '48px';
+  // filteredChatHistory is newest first; the list renders t1 (data index 0) down to t4.
+  const fourTurns = [quest('t4'), quest('t3'), quest('t2'), quest('t1')];
+  const anchorOf = (id: string) => screen.getByTestId(`message-${id}`).closest('[data-message-id]') as HTMLElement;
+  const rowOf = (id: string) => anchorOf(id).parentElement as HTMLElement;
+
+  it('pads every message after the first by 48px on the row itemContent returns', () => {
+    render(historyElement(fourTurns, null));
+
+    expect(getComputedStyle(rowOf('t1')).paddingTop).toMatch(/^0(px)?$|^$/);
+    for (const id of ['t2', 't3', 't4']) {
+      expect(getComputedStyle(rowOf(id)).paddingTop).toBe(GAP);
+      expect(getComputedStyle(rowOf(id)).marginTop).toMatch(/^0(px)?$|^$/);
+    }
+  });
+
+  it('keeps the gap off the scroll-to-message anchor, so its highlight covers only the message', () => {
+    render(historyElement(fourTurns, null));
+
+    for (const id of ['t1', 't2', 't3', 't4']) {
+      expect(anchorOf(id).dataset.messageId).toBe(id);
+      expect(getComputedStyle(anchorOf(id)).paddingTop).toMatch(/^0(px)?$|^$/);
+    }
+  });
+
+  it('leaves the first loaded message unpadded whatever the first item index is', () => {
+    render(historyElement(fourTurns, null, { current: null }, 1000));
+
+    expect(getComputedStyle(rowOf('t1')).paddingTop).toMatch(/^0(px)?$|^$/);
+    expect(getComputedStyle(rowOf('t2')).paddingTop).toBe(GAP);
+  });
+});
