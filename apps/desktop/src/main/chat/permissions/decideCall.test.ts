@@ -615,6 +615,16 @@ describe('a saved rule naming a merge (statedConsent.ts)', () => {
     );
   });
 
+  it('covers nothing in a call the scan could not follow', async () => {
+    for (const command of ['gh pr merge 12; time { echo x; }', 'gh pr merge 12; coproc { echo x; }']) {
+      const decided = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto');
+      expect(decided.decision.verdict, command).toBe('ask');
+    }
+    expect((await mergeIn(rule(DESKTOP_USER_SOURCE_ID), 'gh pr merge 12; echo x'))('auto').decision.verdict).toBe(
+      'allow'
+    );
+  });
+
   it('asks for a plain merge with no rule, in every mode', async () => {
     const decideIn = await mergeIn(undefined);
     for (const mode of ['ask', 'auto', 'full'] as const) expect(decideIn(mode).decision.verdict, mode).toBe('ask');

@@ -123,6 +123,9 @@ export function decideCall(call: CallToDecide): CallDecision {
     floor,
     command: CLAUDE_CODE_TOOLS.Bash.tools.includes(call.name) ? call.command : undefined,
     parts: (always?.commands ?? []).map(command => command.text),
+    unfollowed: [prompt?.effects ?? [], ...(always?.commands ?? []).map(command => command.effects ?? [])].some(
+      effects => effects.includes('unverifiable')
+    ),
     irreversible: prompt?.irreversible === true,
     savedRules: blockedByRule ? null : appAllowRules.map(rule => rule.text),
     turn: mode === 'auto' || mode === 'full' ? (call.turn ?? null) : null,

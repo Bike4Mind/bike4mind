@@ -28,6 +28,7 @@ const coverOf = (overrides: Partial<FloorCoverInput>): ReturnType<typeof floorCo
     floor: floorAsk('pr-merge'),
     command: 'gh pr merge 12 --squash',
     parts: [overrides.command ?? 'gh pr merge 12 --squash'],
+    unfollowed: false,
     irreversible: false,
     savedRules: null,
     turn: { messageId: 'm1', at: TYPED_AT, text: 'Merge #12 please.' },
@@ -587,6 +588,24 @@ describe('review round: binding and sentence shape', () => {
       ).toMatchObject({
         by: 'saved-rule',
       });
+    }
+  });
+
+  it('cannot bind a line continuation or any empty quoted span in a merge part', () => {
+    for (const command of [
+      'gh pr merge --squash \\\r\n12',
+      'gh pr merge -t x \\\r\n12',
+      'gh pr merge 12 \\\n--squash',
+      'gh pr merge 12 """"',
+      'gh pr merge 12 ""\'\'',
+      'gh pr merge 12 --subject ""x',
+    ]) {
+      expect(consentTargets(command), JSON.stringify(command)).toBeNull();
+      expect(coverOf({ command }), JSON.stringify(command)).toBeNull();
+      expect(coverOf({ command, turn: null, savedRules: ['Bash(gh pr merge:*)'] }), JSON.stringify(command)).toBeNull();
+    }
+    for (const command of ['gh pr merge 12 --subject "x"', 'gh pr merge 12 --squash ', 'gh pr merge 12 --squash\n']) {
+      expect(coverOf({ command }), JSON.stringify(command)).toMatchObject({ by: 'instructed' });
     }
   });
 

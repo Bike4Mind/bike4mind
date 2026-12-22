@@ -2,7 +2,7 @@ import type { ApprovalReasonCode } from './approvalReasons';
 import { commandWords, gitSubcommandIndex, operands, VALUED_GH_OPTIONS } from './commandWords';
 import type { CoveredParts } from './decide';
 import type { FloorVerdict } from './hardFloor';
-import { nestedScript, shellWords, unreadShellParts } from './shellText';
+import { nestedScript, SHELL_SEPARATORS, shellWords, unreadShellParts } from './shellText';
 
 /**
  * Stated consent: an always-ask (hard-floor) shell call the user plainly asked for runs without a card,
@@ -134,9 +134,6 @@ function mayRaiseFloor(words: readonly string[]): boolean {
   );
 }
 
-/** The separators unreadShellParts (shellText.ts) splits on; must stay in sync with it. */
-const SHELL_SEPARATORS = /&&|\|\||\$\(|[;&|\n`()]/;
-
 /**
  * Whether bash may turn a floor part's text into other words after this read: braces, globs or a leading `~`
  * outside quotes, which can add flags or change the target. A backslash or an unterminated quote counts too,
@@ -155,9 +152,8 @@ function expandsLater(part: string): boolean {
     }
     const end = part.indexOf(char, index + 1);
     if (end < 0) return true;
-    // A whole word of `""` or `''` passes an empty argument this file's word reader drops.
-    const alone = (at: number) => at < 0 || at >= part.length || /[ \t]/.test(part[at]);
-    if (end === index + 1 && alone(index - 1) && alone(end + 1)) return true;
+    // An empty quoted span can pass an empty argument this file's word reader drops.
+    if (end === index + 1) return true;
     // A placeholder keeps the quoted span part of its word, so `"x"[1]2` still reads as one globbed word.
     unquoted += 'q';
     index = end;
@@ -179,7 +175,8 @@ const MOVES: ReadonlySet<string> = new Set(['cd', 'pushd', 'popd']);
 export function consentTargets(command: string): ConsentTarget[] | null {
   const targets: ConsentTarget[] = [];
   let moved = false;
-  for (const piece of command.replace(/\\\r?\n/g, ' ').split(SHELL_SEPARATORS)) {
+  // Split before a line continuation is joined, so the backslash check sees it.
+  for (const piece of command.split(SHELL_SEPARATORS)) {
     // unreadShellParts trims every kind of whitespace; bash drops only space, tab and newline around a word.
     const [part] = unreadShellParts(piece);
     if (part === undefined) continue;
@@ -332,6 +329,8 @@ export type FloorCoverInput = {
   floor: FloorVerdict;
   /** The shell command, when the call is one. */
   command: string | undefined;
+  /** The scan could not follow part of the call (an `unverifiable` effect): nothing is covered. */
+  unfollowed: boolean;
   /** The text of each command part the tool scanned, by `DecisionPart.index`. */
   parts: readonly string[];
   irreversible: boolean;
@@ -355,7 +354,7 @@ export type FloorCoverInput = {
  */
 export function floorCover(input: FloorCoverInput): FloorCover | null {
   const { floor, command } = input;
-  if (floor.kind !== 'ask' || command === undefined || input.irreversible) return null;
+  if (floor.kind !== 'ask' || command === undefined || input.irreversible || input.unfollowed) return null;
   const codes = [...new Set(floor.stops.map(([code]) => code))];
   if (!codes.every(code => CONSENTABLE_CODES.has(code))) return null;
   const targets = consentTargets(command);
