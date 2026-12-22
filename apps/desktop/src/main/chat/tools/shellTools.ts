@@ -538,9 +538,7 @@ function reachesProtected(
     );
   };
   const paths = (scan.paths ?? []).filter(path => !madeByMkdir(path));
-  const named = [...paths, ...scan.writes].filter(
-    path => !scan.readOnly || !(isProjectSettingsPath(path) || isProjectLoadedPath(path))
-  );
+  const named = [...paths, ...scan.writes].filter(path => !scan.readOnly || !isProjectSettingsPath(path));
   const inConfigFolder = (path: string): boolean =>
     configs.some(config => protectedPlaceAt(config, placeForm(path)) !== undefined);
   // The scan names a `.claude` folder itself when a write reaches it whole (`cp x .claude`, `find . -delete`).
