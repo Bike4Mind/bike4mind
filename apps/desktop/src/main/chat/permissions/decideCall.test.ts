@@ -637,6 +637,28 @@ describe('a saved rule naming a merge (statedConsent.ts)', () => {
     }
   });
 
+  it('covers nothing in a call with a line continuation anywhere', async () => {
+    for (const command of [
+      'echo ";gh pr merge 12;"; gh pr \\\nmerge 12\r',
+      '# gh pr merge 12\ngh pr \\\nmerge 12\r',
+      'echo ";gh pr merge 12;"; gh pr \\\nmerge "1"2',
+      'gh pr merge 12 \\\r\n--squash',
+    ]) {
+      const decided = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto');
+      expect(decided.decision.verdict, JSON.stringify(command)).toBe('ask');
+    }
+    for (const command of [
+      'git fetch\ngh pr merge 12 --squash',
+      'gh pr merge 12 --squash',
+      'gh pr merge 12 --delete-branch',
+      'gh pr view 12 && gh pr merge 12',
+      'gh pr merge 12; git push',
+    ]) {
+      const decided = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto');
+      expect(decided.decision.verdict, JSON.stringify(command)).toBe('allow');
+    }
+  });
+
   it('covers nothing in a call the scan could not follow', async () => {
     for (const command of ['gh pr merge 12; time { echo x; }', 'gh pr merge 12; coproc { echo x; }']) {
       const decided = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto');

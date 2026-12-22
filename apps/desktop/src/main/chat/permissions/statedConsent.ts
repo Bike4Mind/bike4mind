@@ -357,6 +357,8 @@ export type FloorCoverInput = {
 export function floorCover(input: FloorCoverInput): FloorCover | null {
   const { floor, command } = input;
   if (floor.kind !== 'ask' || command === undefined || input.irreversible || input.unfollowed) return null;
+  // A line continuation joins words the floor and this file read apart, so no part of such a call is matched.
+  if (/\\\r?\n/.test(command)) return null;
   const codes = [...new Set(floor.stops.map(([code]) => code))];
   if (!codes.every(code => CONSENTABLE_CODES.has(code))) return null;
   const targets = consentTargets(command);

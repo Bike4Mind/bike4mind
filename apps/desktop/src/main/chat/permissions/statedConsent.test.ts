@@ -623,6 +623,11 @@ describe('review round: binding and sentence shape', () => {
     }
   });
 
+  it('covers no instruction in a command with a line continuation', () => {
+    expect(coverOf({ command: 'gh pr merge 12 \\\n--squash' })).toBeNull();
+    expect(coverOf({ command: 'gh pr merge 12 --squash' })).toMatchObject({ by: 'instructed' });
+  });
+
   it('covers an instruction only where gh, given no repo, picks the origin checked', () => {
     expect(coverOf({ place: { ...PLACE, ghPicksOrigin: false } })).toBeNull();
     expect(
