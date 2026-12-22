@@ -1,7 +1,7 @@
 {
   "name": "@bike4mind/services-core",
   "description": "This packages contains all the core business logic",
-  "version": "33.15.1",
+  "version": "33.16.0",
   "publishConfig": {
     "access": "restricted"
   },
