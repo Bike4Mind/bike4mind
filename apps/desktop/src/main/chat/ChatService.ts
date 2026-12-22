@@ -10587,7 +10587,10 @@ export class ChatService {
         ...askedReasons,
         ...(floorHeld ? [`${FLOOR_ASK_PREFIX} ${floorReasons.join(' ')}`] : []),
         ...(modeStop ? [modeStop] : []),
-        ...(fullAccessStops.length > 0 ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`] : []),
+        // An ask rule also draws a card for a call Full access would run; the tool's reasons did not cause that one.
+        ...(toolStopped && fullAccessStops.length > 0
+          ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`]
+          : []),
       ].join(' ') || undefined;
     const approvalReasons = [...visibleToolReasons, ...askedReasons];
     let requestedAt: string | undefined;
@@ -10649,7 +10652,7 @@ export class ChatService {
             ...(prompt.irreversible ? { approvalIrreversible: true } : {}),
             ...(prompt.allowOnce ? { approvalOnceOnly: true } : {}),
             ...(approvalWhy ? { approvalWhy } : {}),
-            ...(asked.prompt.askInFull ? { approvalInAppOnly: true } : {}),
+            ...(asked.prompt.askInFull || asked.prompt.effects?.includes('escape') ? { approvalInAppOnly: true } : {}),
             ...(alwaysScope
               ? {
                   approvalAlways: alwaysScope.shown,

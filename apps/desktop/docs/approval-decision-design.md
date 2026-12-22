@@ -345,10 +345,10 @@ named reason, and so does not wait for the user to ask for it:
 `shellApproval` (`tools/shellTools.ts`) computes the route from the scan and records it on the
 prompt. A routed command is decided as an ordinary unsandboxed call by the order in section 4: it is
 not an `escape` (that effect is only for a command the model asked to run unsandboxed with the
-`unsandboxed` input, which always asks the user), and being routed does not ask by itself. Its
-other effects decide it as they would for any command. The route is recorded in the approval log as
-`sandboxRoute`; the `nesting` route is recorded whether or not the sandbox setting is on. A proxy
-for network routes is a separate design and is not part of this one.
+`unsandboxed` input, which asks in Ask and Approve for me and runs in Full access), and being routed
+does not ask by itself. Its other effects decide it as they would for any command. The route is
+recorded in the approval log as `sandboxRoute`; the `nesting` route is recorded whether or not the
+sandbox setting is on. A proxy for network routes is a separate design and is not part of this one.
 
 ## 10. Safety properties and where each is held
 
