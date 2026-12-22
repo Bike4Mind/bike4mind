@@ -29,6 +29,8 @@ interface FakeSite {
   hang?: boolean;
 }
 
+const SESSION_COOKIE = 'fixture-session-value';
+
 class FakePage implements BobCapturePage {
   url = '';
   private chain: string[] = [];
@@ -57,6 +59,8 @@ class FakePage implements BobCapturePage {
   hops = () => [...this.chain];
   currentUrl = () => this.url;
   httpStatus = () => this.site().status ?? 200;
+  /** What the session holds; a capture must never carry it out. */
+  cookieValues = async () => [SESSION_COOKIE, 'en'];
   settle = async () => undefined;
   async snapshot() {
     return { text: this.site().text ?? `# Page ${this.url}`, truncated: false };
@@ -202,7 +206,11 @@ describe('BobSignedInCapture', () => {
   it('reports a failed landing load without exposing the navigation error', async () => {
     const { page, service } = capture({ [LANDING]: { loadError: true } });
 
-    expect(await service.capture(LANDING)).toEqual({ ok: false, kind: 'failed', error: 'The site could not be loaded.' });
+    expect(await service.capture(LANDING)).toEqual({
+      ok: false,
+      kind: 'failed',
+      error: 'The site could not be loaded.',
+    });
     expect(page.closed).toBe(1);
   });
 
@@ -300,6 +308,35 @@ describe('BobSignedInCapture', () => {
     expect(readCookie).not.toHaveBeenCalled();
   });
 
+  it('strips session cookie values the page echoes into its text or HTML', async () => {
+    const { service } = capture({
+      [LANDING]: {
+        text: `# Home\ntoken ${SESSION_COOKIE}`,
+        html: `<html><body><input type=hidden value="${SESSION_COOKIE}"></body></html>`,
+      },
+    });
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0].markdown).toBe('# Home\ntoken [removed]');
+    expect(result.bundle.pages[0].html).toContain('value="[removed]"');
+    expect(JSON.stringify(result.bundle)).not.toContain(SESSION_COOKIE);
+  });
+
+  it('reads a full page whose path only sounds like sign-in', async () => {
+    const { service } = capture({ [LANDING]: { landsOn: 'https://app.example.com/settings/sso' } });
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: true });
+  });
+
+  it('treats a sign-in-sounding path with a password field as a sign-in page', async () => {
+    const landsOn = 'https://app.example.com/oauth/authorize';
+    const { service } = capture({ [LANDING]: { landsOn }, [landsOn]: { passwordFields: 1, textChars: 5_000 } });
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
+  });
+
   it('refuses an address the server does not read, without opening a page', async () => {
     const open = vi.fn(() => new FakePage({}));
     for (const url of ['file:///etc/passwd', 'https://app.example.com:8443/', 'localhost', '10.0.0.1', '']) {
@@ -322,6 +359,7 @@ describe('crawlLinks', () => {
       'https://app.example.com/index.php?sign_out=1',
       'https://fixture@app.example.com/',
       'https://app.example.com/login',
+      'https://app.example.com/auth/callback',
       'https://app.example.com/report.pdf',
       'http://app.example.com/plain',
       'https://other.example.org/',
