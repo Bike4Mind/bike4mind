@@ -62,6 +62,9 @@ describe('describeAuditEntry', () => {
     expect(reset({ kind: 'gear', key: 'voice', was: 'queued', creditsTakenBack: 0, creditsCancelled: 1250 })).toBe(
       'Reset the gear reward claim voice: no credits taken back, 1,250 queued credits cancelled'
     );
+    expect(reset({ kind: 'gear', key: 'voice', was: 'paid', creditsTakenBack: 1250, creditLotMissing: true })).toBe(
+      'Reset the gear reward claim voice: took back 1,250 credits, no credit lot found to check for expired credits'
+    );
   });
 
   it('words the account-deletion actions instead of "Changed deletion"', () => {

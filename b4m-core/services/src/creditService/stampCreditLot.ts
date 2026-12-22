@@ -34,6 +34,8 @@ export interface StampCreditLotParams {
   amount: number;
   grantType: CreditLotGrantType;
   stripeRef?: string;
+  /** _id of the grant's ledger row; see ICreditLot.creditTransactionId. */
+  creditTransactionId?: string;
   /** Overrides the funding the lot's source implies; see ICreditLot.fundingSource. */
   fundingSource?: UsageFundingSource;
   now?: Date;
@@ -61,6 +63,7 @@ export async function stampCreditLot(params: StampCreditLotParams, { db }: Stamp
       expiresAt: expiresAtForGrantType(params.grantType, now),
       consumedAssigned: 0,
       stripeRef: params.stripeRef,
+      creditTransactionId: params.creditTransactionId,
       fundingSource: params.fundingSource,
     });
   } catch (err) {

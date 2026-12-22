@@ -172,7 +172,8 @@ const gearClaimResetSentence = ({ details }: AuditEntry): string => {
       : typeof cancelled === 'number' && cancelled > 0
         ? `, ${formatNumber(cancelled)} queued credits cancelled`
         : '';
-  return `Reset the ${reward} claim${item}: ${outcome}${extra}`;
+  const noLot = details?.creditLotMissing === true ? ', no credit lot found to check for expired credits' : '';
+  return `Reset the ${reward} claim${item}: ${outcome}${extra}${noLot}`;
 };
 
 /** One line naming what the admin did, e.g. "Suspended account" or "Credits +2,000 (5,410 to 7,410)". */

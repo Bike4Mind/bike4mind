@@ -269,11 +269,15 @@ describe('gear claim reset and lot expiry', () => {
     expect(await balanceOf(userId)).toBe(900);
   });
 
-  it('gives a gear and its bonus of the same amount a lot each', async () => {
+  it.each([
+    ['naming their ledger rows', false],
+    ['stamped before lots named one', true],
+  ])('gives a gear and its bonus of the same amount a lot each, %s', async (_label, isOld) => {
     const userId = await seedUser(1_000);
     await seedCountedBonus(userId);
     await pay(userId, GEAR);
     await pay(userId, BONUS);
+    if (isOld) await CreditLot.collection.updateMany({ ownerId: userId }, { $unset: { creditTransactionId: 1 } });
     await spend(userId, 100);
     await sweep(userId, inDays(91));
     expect(await balanceOf(userId)).toBe(1_000);
@@ -296,6 +300,100 @@ describe('gear claim reset and lot expiry', () => {
     await CreditLot.deleteMany({ ownerId: userId, source: 'promo' });
 
     expect((await reset(userId, GEAR)).result).toMatchObject({ creditsTakenBack: 250, balance: 1_000 });
+  });
+
+  describe('when another grant pays the same amount', () => {
+    const grantSame = async (userId: string) => {
+      const before = new Set((await rewardLots(userId)).map(lot => String(lot._id)));
+      const { heldRewards: _heldRewards, users: _users, ...adapters } = buildCreditRewardAdapters();
+      await creditService.addCredits(
+        {
+          type: 'generic_add',
+          ownerId: userId,
+          ownerType: CreditHolderType.User,
+          credits: REWARD,
+          reason: 'referral_reward',
+          description: 'Referral reward',
+        },
+        { ...adapters, balanceCap: 'enforce' }
+      );
+      return (await rewardLots(userId)).find(lot => !before.has(String(lot._id)))!;
+    };
+    const stampedLate = (id: unknown, ms: number) =>
+      CreditLot.collection.updateOne({ _id: id as mongoose.Types.ObjectId }, [
+        { $set: { createdAt: { $add: ['$createdAt', ms] } } },
+      ]);
+
+    it('reduces the lot the claim paid, not one stamped before it', async () => {
+      const userId = await seedUser(1_000);
+      await pay(userId, GEAR);
+      const [own] = await rewardLots(userId);
+      const other = await grantSame(userId);
+      await stampedLate(own._id, 10_000);
+
+      await reset(userId, GEAR);
+
+      expect(await CreditLot.findById(own._id).lean()).toMatchObject({ amount: 0 });
+      expect(await CreditLot.findById(other._id).lean()).toMatchObject({ amount: REWARD });
+    });
+
+    it('leaves the other lot alone when the claim has none, and says so in the audit record', async () => {
+      const userId = await seedUser(1_000);
+      await pay(userId, GEAR);
+      await CreditLot.deleteMany({ ownerId: userId, source: 'promo' });
+      const other = await grantSame(userId);
+      await sweep(userId, inDays(91));
+
+      expect(await list(userId, 1_000)).toEqual([expect.not.objectContaining({ expiredCredits: expect.anything() })]);
+      const { result, record } = await reset(userId, GEAR);
+
+      expect(result).toMatchObject({ creditsTakenBack: REWARD });
+      expect(record).toMatchObject({ creditsTakenBack: REWARD, creditLotMissing: true });
+      expect(await CreditLot.findById(other._id).lean()).toMatchObject({ amount: REWARD });
+    });
+
+    it('finds a lot stamped long after the payout, so its expired credits are not taken again', async () => {
+      const userId = await seedUser(1_000);
+      await pay(userId, GEAR);
+      const [own] = await rewardLots(userId);
+      await stampedLate(own._id, 5 * 60_000);
+      await sweep(userId, inDays(91));
+
+      const { result, record } = await reset(userId, GEAR);
+
+      expect(result).toMatchObject({ creditsTakenBack: 0, creditsExpired: REWARD, balance: 1_000 });
+      expect(record).not.toHaveProperty('creditLotMissing');
+    });
+
+    it.each([
+      ['names its ledger row', false],
+      ['was stamped before lots named one', true],
+    ])('resets a second claim without touching the first one when the lot %s', async (_label, isOld) => {
+      const userId = await seedUser(1_000);
+      const forget = () =>
+        isOld &&
+        CreditLot.collection.updateMany(
+          { ownerId: userId, amount: { $gt: 0 } },
+          { $unset: { creditTransactionId: 1 } }
+        );
+      await pay(userId, GEAR);
+      await forget();
+      await reset(userId, GEAR);
+      const [first] = await rewardLots(userId);
+      const row = await CreditTransaction.findOne({ transactionId: /^gear-claim-reset:/ }).lean();
+      expect(first).toMatchObject({ amount: 0, creditTransactionId: String(row!._id) });
+      expect(first.stripeRef).toBeUndefined();
+
+      await pay(userId, GEAR);
+      await forget();
+      expect((await reset(userId, GEAR)).result).toMatchObject({ creditsTakenBack: REWARD, balance: 1_000 });
+
+      const lots = await rewardLots(userId);
+      expect(lots.map(lot => lot.amount)).toEqual([0, 0]);
+      expect(new Set(lots.map(lot => lot.creditTransactionId)).size).toBe(2);
+      await sweep(userId, inDays(91));
+      expect(await balanceOf(userId)).toBe(1_000);
+    });
   });
 
   it.each(['reset', 'sweep'] as const)(

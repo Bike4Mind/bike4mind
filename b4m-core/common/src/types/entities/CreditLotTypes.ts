@@ -38,10 +38,14 @@ export const CreditLot = z.object({
   settledAt: z.date().optional(),
   /**
    * The grant's Stripe reference (payment intent id), when one exists.
-   * Clawback handlers look up lots by this field. A gear claim reset sets it to the
-   * transactionId it moved the claim's ledger row to (apps/client/server/services/gears/claimReset.ts).
+   * Clawback handlers look up lots by this field.
    */
   stripeRef: z.string().optional(),
+  /**
+   * _id of the ledger row the grant wrote. Absent on lots stamped before addCredits recorded it
+   * and on lots stamped outside addCredits.
+   */
+  creditTransactionId: z.string().optional(),
   /**
    * What funded the lot when its source alone would misstate it, e.g. an admin-comped
    * subscription is a 'subscription' lot that nobody paid for. Absent means the source's

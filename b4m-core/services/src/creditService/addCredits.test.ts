@@ -749,15 +749,18 @@ describe('creditService - addCredits', () => {
       expect(result.creditsAdded).toBe(40);
     });
 
-    it('stamps the lot for the amount actually added and none when nothing was added', async () => {
+    it('stamps the lot with its ledger row, for the amount actually added, and none when nothing was added', async () => {
       const mockCreditLotCreate = vi.fn().mockResolvedValue({ id: 'lot1' });
+      mockCreditTransactionRepo.createTransaction.mockResolvedValue({ id: 'tx-abc' } as never);
       const withLots = {
         ...enforced(),
         db: { ...mockAdapters.db, creditLots: { create: mockCreditLotCreate } as any }, // eslint-disable-line @typescript-eslint/no-explicit-any
       };
       capped.incrementCreditsCapped.mockResolvedValueOnce({ holder: mockUser, creditsAdded: 40, balanceBefore: 0 });
       await addCreditsWithLedgerRow(grant, withLots);
-      expect(mockCreditLotCreate).toHaveBeenCalledWith(expect.objectContaining({ amount: 40 }));
+      expect(mockCreditLotCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 40, creditTransactionId: 'tx-abc' })
+      );
 
       mockCreditLotCreate.mockClear();
       capped.incrementCreditsCapped.mockResolvedValueOnce({

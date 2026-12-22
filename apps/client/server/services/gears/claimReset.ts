@@ -42,6 +42,8 @@ export interface GearClaimResetRecord {
   creditsExpired?: number;
   /** What a queued claim would have paid. */
   creditsCancelled?: number;
+  /** No credit lot was found for a paid claim, so any part that had expired could not be left out. */
+  creditLotMissing?: true;
   resetId: string;
   /** The ledger row that took the credits back; absent when nothing was debited. */
   creditTransactionId?: string;
@@ -69,23 +71,31 @@ interface ClaimLot {
   expired: number;
 }
 
-/** addCredits stamps the lot right after the payout commits. */
+/** For lots that do not name their ledger row: addCredits stamps the lot right after the payout commits. */
 const LOT_STAMP_WINDOW_MS = 60_000;
 
 /**
- * The credit lot behind each paid claim, by ledger row id. A lot does not name its grant, so it is matched by
- * amount and time, one lot per claim: a gear and its bonus often pay the same amount together. Pass every live
- * paid claim of the user, so the list and a reset pair them alike. A claim whose lot was never stamped is absent.
+ * The credit lot behind each paid claim, by ledger row id. An older lot does not name its ledger row, so it is
+ * matched by amount and time, one lot per claim: a gear and its bonus often pay the same amount together. Pass
+ * every live paid claim of the user, so the list and a reset pair them alike. A claim whose lot was never stamped
+ * is absent.
  */
 async function findClaimLots(userId: string, paidClaims: PaidClaim[]): Promise<Map<string, ClaimLot>> {
   const found = new Map<string, ClaimLot>();
   if (paidClaims.length === 0) return found;
   const byAge = (a: { createdAt: Date }, b: { createdAt: Date }) => a.createdAt.getTime() - b.createdAt.getTime();
-  // A lot with a stripeRef belongs to another grant, or to a claim that was already reset.
-  const free = (await creditLotRepository.findByOwner(userId, CreditHolderType.User))
-    .filter(lot => lot.source === 'promo' && !lot.stripeRef)
-    .sort(byAge);
+  const lots = await creditLotRepository.findByOwner(userId, CreditHolderType.User);
+  const named = new Map(
+    lots.flatMap(lot => (lot.creditTransactionId ? [[lot.creditTransactionId, lot] as const] : []))
+  );
+  // A lot that names another row, or has a stripeRef, belongs to another grant or to a claim already reset.
+  const free = lots.filter(lot => lot.source === 'promo' && !lot.stripeRef && !lot.creditTransactionId).sort(byAge);
   for (const paid of [...paidClaims].sort(byAge)) {
+    const own = named.get(String(paid.id));
+    if (own) {
+      found.set(paid.id, { lot: own, expired: 0 });
+      continue;
+    }
     const index = free.findIndex(lot => {
       const delay = lot.createdAt.getTime() - paid.createdAt.getTime();
       return lot.amount === paid.credits && delay >= 0 && delay <= LOT_STAMP_WINDOW_MS;
@@ -172,7 +182,8 @@ export async function resetGearClaim({
     if (!paid && !(held && isQueued(held))) return null;
 
     const claimLot = paid && (await findClaimLots(userId, paidClaims)).get(paid.id);
-    if (paid && paid.credits > 0 && !claimLot)
+    const creditLotMissing = !!paid && paid.credits > 0 && !claimLot;
+    if (creditLotMissing)
       Logger.globalInstance.warn('[gear-claim-reset] No credit lot found for the claim; taking it back in full', {
         userId,
         transactionId,
@@ -203,12 +214,12 @@ export async function resetGearClaim({
       }
       if (claimLot) {
         // What is left is what expired. Left whole, the lot's own expiry would later take credits of another lot.
-        // The ref keeps it from being paired with another claim of the same amount.
+        // Naming the row keeps an older lot from being paired with another claim of the same amount.
         const updated = await creditLotRepository.update({
           id: claimLot.lot.id,
           amount: expired,
           consumedAssigned: Math.min(claimLot.lot.consumedAssigned, expired),
-          stripeRef: resetTransactionId,
+          creditTransactionId: String(paid.id),
         });
         if (!updated) throw new Error('The gear claim credit lot was not reduced');
       }
@@ -230,6 +241,7 @@ export async function resetGearClaim({
       ...outcome,
       ...(!paid && held && { creditsCancelled: held.credits }),
       resetId,
+      ...(creditLotMissing && { creditLotMissing: true as const }),
       ...(creditTransactionId && { creditTransactionId }),
     });
     return { ...outcome, balance: balance - debit, paid };
