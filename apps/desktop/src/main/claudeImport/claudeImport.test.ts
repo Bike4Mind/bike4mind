@@ -887,6 +887,31 @@ describe('web session sync', () => {
       expect(messages.find(message => message.id === webQuestMessageId('q1', 'p'))?.attachments).toBeUndefined();
     });
 
+    it('keeps the model of a reply run from here when a re-sync brings it back without one', async () => {
+      const notebooks = oneNotebook();
+      const web = fakeWeb(notebooks);
+      const { service, store } = await setup(new Map([['account-a', web.api]]));
+      await service.setWebSettings({ enabled: true });
+      await service.syncWeb();
+      const id = idFor(ACCOUNT_A, 'nb1');
+      await store.putLinkedMessage(id, {
+        id: webQuestMessageId('q2', 'r'),
+        role: 'assistant',
+        content: 'Porto',
+        createdAt: '2026-01-01T12:00:00.000Z',
+        model: 'gpt-5',
+      });
+
+      notebooks.nb1.updatedAt = '2026-01-02T00:00:00.000Z';
+      notebooks.nb1.quests.push({ id: 'q2', prompt: 'And then?', reply: 'Porto' });
+      await service.syncWeb();
+      const messages = (await store.get(id))?.messages ?? [];
+      const rerun = messages.find(message => message.id === webQuestMessageId('q2', 'r'));
+      expect(rerun?.web).toBeDefined();
+      expect(rerun?.model).toBe('gpt-5');
+      expect(messages.find(message => message.id === webQuestMessageId('q1', 'r'))).not.toHaveProperty('model');
+    });
+
     it.each([
       ['the server no longer offers it', ['claude-opus']],
       ['the server list cannot be read', null],

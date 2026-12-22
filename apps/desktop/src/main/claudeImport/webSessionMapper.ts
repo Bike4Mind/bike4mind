@@ -212,15 +212,17 @@ export function webLiveReplyMessage(
 /**
  * Keeps what viewing a message already resolved (file names, local copies of images) across a
  * re-read, which replaces every message: without this a re-sync would make every image download
- * again. Matched by message id, then by file id or media key.
+ * again. Matched by message id, then by file id or media key. Also keeps the model a reply ran on.
  */
 export function carryWebParts(messages: ChatMessage[], previous: readonly ChatMessage[] | undefined): ChatMessage[] {
   if (!previous?.length) return messages;
-  const before = new Map(previous.filter(message => message.web).map(message => [message.id, message.web!]));
+  const before = new Map(previous.map(message => [message.id, message]));
   return messages.map(message => {
     const old = before.get(message.id);
-    if (!message.web || !old) return message;
-    return { ...message, web: mergeWebParts(message.web, old) };
+    const web = message.web && old?.web ? mergeWebParts(message.web, old.web) : undefined;
+    const model = message.role === 'assistant' && !message.model ? old?.model : undefined;
+    if (!web && !model) return message;
+    return { ...message, ...(web ? { web } : {}), ...(model ? { model } : {}) };
   });
 }
 

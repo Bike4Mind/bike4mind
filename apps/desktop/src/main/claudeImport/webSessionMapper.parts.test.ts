@@ -280,6 +280,11 @@ describe('webLiveReplyMessage', () => {
     expect(live.web?.media?.[0]).toMatchObject({ key: 'cat.png', mediaUrl: 'b4m-media://media/s/cat.png' });
   });
 
+  it('keeps the model the stored reply ran on', () => {
+    const stored: ChatMessage = { ...reply(quest), model: 'gpt-5' };
+    expect(webLiveReplyMessage('q1', quest, AT, stored)?.model).toBe('gpt-5');
+  });
+
   it('shows generated media before any text, and nothing for an empty frame', () => {
     expect(webLiveReplyMessage('q1', { status: 'running', images: ['cat.png'] }, AT, undefined)?.web?.media).toEqual([
       webMediaOf('cat.png'),
