@@ -449,6 +449,8 @@ const api: DesktopApi = {
       ipcRenderer.invoke(IPC_CHANNELS.chatAddSandboxHost, scope, host, project),
     removeSandboxHost: (scope: SandboxNetworkListScope, host: string, project?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatRemoveSandboxHost, scope, host, project),
+    allowRefusedHost: (sessionId: string, callId: string, host: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.chatAllowRefusedHost, sessionId, callId, host),
     getModelSettings: (modelId: string) => ipcRenderer.invoke(IPC_CHANNELS.chatGetModelSettings, modelId),
     getUnsupportedModelSettings: (modelId: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.chatGetUnsupportedModelSettings, modelId),

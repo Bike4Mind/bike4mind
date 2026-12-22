@@ -51,6 +51,7 @@ import { McpServerRequestCard } from './McpServerRequestCard';
 import { CaretDownIcon, CheckIcon, ChevronIcon } from './icons';
 import { MediaAttachments } from './MediaAttachment';
 import { QuestionCard, QuestionSummary } from './QuestionCard';
+import { RefusedHostActions } from './RefusedHostAction';
 import { signedInSiteOf } from '@shared/signedInSite';
 import { VideoJobsForCall } from './VideoJobCard';
 import { PRODUCTION_ASSEMBLE_TOOL_NAME } from './studio/productions/productionNavigation';
@@ -1061,6 +1062,18 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
   );
 }
 
+/** Each refused host once per row, on the first call that hit it: two buttons for one host would both stay after one is used. */
+function refusedHostsOffered(calls: readonly ChatToolCall[]): Map<string, string[]> {
+  const seen = new Set<string>();
+  const offered = new Map<string, string[]>();
+  for (const call of calls) {
+    const hosts = (call.refusedHosts ?? []).filter(host => !seen.has(host));
+    hosts.forEach(host => seen.add(host));
+    if (hosts.length > 0) offered.set(call.id, hosts);
+  }
+  return offered;
+}
+
 /**
  * One collapsed line of the transcript, and everything behind it.
  *
@@ -1078,13 +1091,22 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
  * the only part of a row that runs to hundreds of lines, and so the only part that can actually
  * build the wall the paragraph above is about.
  */
-function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCallToBackground }) {
+function ToolGroupRow({
+  group,
+  onMove,
+  allowHostsIn,
+}: {
+  group: ToolCallGroup;
+  onMove?: MoveCallToBackground;
+  allowHostsIn?: string;
+}) {
   const [open, setOpen] = useState(false);
   useRevealFindTarget(
     target => group.calls.some(call => call.id === target.callId),
     () => setOpen(true)
   );
   const running = group.status === 'running';
+  const offeredHosts = refusedHostsOffered(group.calls);
   const single = group.calls.length === 1;
   const wraps = single && rowLabelWraps(group.calls[0]);
   // On the summary only when there is no ambiguity about which command it would move; a group
@@ -1187,6 +1209,9 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
       {group.calls.map(call => (
         <Box key={call.id}>
           {call.notice && <NoticeBanner notice={call.notice} />}
+          {allowHostsIn && offeredHosts.get(call.id) && (
+            <RefusedHostActions sessionId={allowHostsIn} callId={call.id} hosts={offeredHosts.get(call.id) ?? []} />
+          )}
           {!INLINE_MEDIA_TOOL_NAMES.has(call.name) && (
             <MediaAttachments
               media={call.media ?? []}
@@ -1299,11 +1324,14 @@ export function ToolCallList({
   onRespond,
   onMove,
   sessionId,
+  allowHostsIn,
 }: {
   calls: ChatToolCall[];
   onRespond: RespondToApproval;
   /** The open chat, so an approval card's feedback link can scope the export to it. */
   sessionId?: string;
+  /** The stored chat these calls belong to; a row's "Allow <host> for this project" is drawn only with it. */
+  allowHostsIn?: string;
   /** Absent where there is no conversation to move a command in; the control is then not drawn. */
   onMove?: MoveCallToBackground;
 }) {
@@ -1391,7 +1419,12 @@ export function ToolCallList({
             {...(sessionId ? { sessionId } : {})}
           />
         ) : (
-          <ToolGroupRow key={group.id} group={group} {...(onMove ? { onMove } : {})} />
+          <ToolGroupRow
+            key={group.id}
+            group={group}
+            {...(onMove ? { onMove } : {})}
+            {...(allowHostsIn ? { allowHostsIn } : {})}
+          />
         );
       })}
     </Stack>
