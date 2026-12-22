@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { gitArgumentPath, gitCommand, gitCommandEnv, hostGitArgs, quickGitTimeout } from '../../git/hostGitArgs';
 import { parseRemoteLocation, type RemoteLocation, type RepositoryName } from '../../fleet/repository';
@@ -444,9 +444,11 @@ export async function writesOwnRepository(write: RepositoryWrite, git: GitReader
   return write.kind === 'push' ? pushesToOrigin(write, origin, git) : githubTargetsOrigin(write, origin, git);
 }
 
+const INCLUDE_SECTION = /^\s*\[\s*include(?:if)?\b/im;
+
 /**
  * Whether the repository's git config (remotes, `gh repo set-default`) may have changed since `since` (ms):
- * true when the shared or the worktree config file is newer, or when either cannot be read. Answers what gh
+ * true when the shared or the worktree config file is newer, includes another file, or cannot be read. Answers what gh
  * and origin pointed at when a message was typed, without keeping a copy of every repository's config.
  */
 export async function repositoryConfigChangedSince(
@@ -461,7 +463,9 @@ export async function repositoryConfigChangedSince(
   if (!common || !own) return true;
   const modified = async (file: string, required: boolean): Promise<boolean> => {
     try {
-      return Math.floor((await stat(file)).mtimeMs) > since;
+      if (Math.floor((await stat(file)).mtimeMs) > since) return true;
+      // An included file can repoint a remote without touching this one.
+      return INCLUDE_SECTION.test(await readFile(file, 'utf8'));
     } catch {
       return required;
     }

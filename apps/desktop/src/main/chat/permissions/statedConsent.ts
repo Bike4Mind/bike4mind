@@ -134,6 +134,29 @@ function mayRaiseFloor(words: readonly string[]): boolean {
   );
 }
 
+/**
+ * Whether bash may turn a floor part's text into other words after this read: braces, globs or a leading `~`
+ * outside quotes, which can add flags or change the target. A backslash or an unterminated quote counts too,
+ * as that is where reading quotes by hand goes wrong. Text inside complete quotes reaches the program as written.
+ */
+function expandsLater(part: string): boolean {
+  if (part.includes('\\')) return true;
+  let unquoted = '';
+  for (let index = 0; index < part.length; index += 1) {
+    const char = part[index];
+    if (char !== "'" && char !== '"') {
+      unquoted += char;
+      continue;
+    }
+    const end = part.indexOf(char, index + 1);
+    if (end < 0) return true;
+    // A placeholder keeps the quoted span part of its word, so `"x"[1]2` still reads as one globbed word.
+    unquoted += 'q';
+    index = end;
+  }
+  return /[{}*?[\]]/.test(unquoted) || /(^|[\s=:])~/.test(unquoted);
+}
+
 /** Programs that move the command elsewhere: a `cd` leaves the chat's folder, so a merge after it names another repo. */
 const MOVES: ReadonlySet<string> = new Set(['cd', 'pushd', 'popd']);
 
@@ -155,8 +178,7 @@ export function consentTargets(command: string): ConsentTarget[] | null {
       continue;
     }
     if (!mayRaiseFloor(words)) continue;
-    // Bash expands braces, globs and `~` after this read, quoted or not they may add flags or change the target.
-    if (/[{}*?[\]~]/.test(part)) return null;
+    if (expandsLater(part)) return null;
     // The program must be the part's first word: `GH_REPO=x gh ...` and `env gh ...` change what it acts on.
     const target = moved || raw[0] !== words[0] ? null : (prMergeTarget(words) ?? forcePushTarget(words));
     if (!target) return null;

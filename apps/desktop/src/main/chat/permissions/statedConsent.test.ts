@@ -497,15 +497,42 @@ describe('review round: binding and sentence shape', () => {
     for (const command of [
       'gh pr merge 12 --body {x,--admin}',
       'gh pr merge 12 --body {x,-R,other/app}',
-      "gh pr merge 12 --body '{x,--admin}'",
       'gh pr merge 12 --subject x*',
       'gh pr merge 12 --body ~',
+      'gh pr merge 12 --body ~/x',
       'gh pr merge 12 --body [a]',
       'gh pr merge 12 --body x?',
+      'gh pr merge 12 --subject fix[skip]',
+      'gh pr merge 12 --body 1{2,3}',
+      'gh pr merge 12 --body "x" [1]2',
+      'gh pr merge 12 --body "x"[1]2',
+      'gh pr merge 12 --body \\"[x]',
+      'gh pr merge 12 --body "fix \\" [x]"',
+      'gh pr merge 12 --body "unterminated [x]',
+      "gh pr merge 12 --body 'unterminated",
     ]) {
       expect(consentTargets(command), command).toBeNull();
       expect(coverOf({ command }), command).toBeNull();
       expect(coverOf({ command, turn: null, savedRules: ['Bash(gh pr merge:*)'] }), command).toBeNull();
+    }
+  });
+
+  it('binds a merge whose brace and glob characters sit inside complete quotes, which bash leaves alone', () => {
+    for (const command of [
+      'gh pr merge 12 --subject "fix [skip ci]"',
+      "gh pr merge 12 --body 'what now?'",
+      "gh pr merge 12 --body 'see ~/x'",
+      'gh pr merge 12 --body "- a * b"',
+      'gh pr merge 12 --body "use {a,b}"',
+      "gh pr merge 12 --body '{x,--admin}'",
+      'gh pr merge 12 --body "it\'s [x]"',
+      'gh pr merge 12 --body \'say "hi" [x]\'',
+      'gh pr merge 12 --body a~b',
+    ]) {
+      expect(consentTargets(command), command).toMatchObject([MERGE_12]);
+      expect(coverOf({ command, turn: null, savedRules: ['Bash(gh pr merge:*)'] }), command).toMatchObject({
+        by: 'saved-rule',
+      });
     }
   });
 
