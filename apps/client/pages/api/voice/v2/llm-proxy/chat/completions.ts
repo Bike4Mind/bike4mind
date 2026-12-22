@@ -235,6 +235,7 @@ async function runFullPipeline(
   await processService.process({
     body: {
       ...invokeBody,
+      projectId: invokeService.resolvedProjectId,
       ...(invokeService.autoNameDispatched ? { autoNameDispatched: true } : {}),
       questId: quest.id,
       userId: sessionCtx.userId,
