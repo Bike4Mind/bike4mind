@@ -31,10 +31,10 @@ export function getSubscriptionPlanByPriceId(priceId: string) {
  * or the Team plan for an org-owned row. Not for checkout or plan changes, which must stay on
  * SUBSCRIPTION_PLANS.
  */
-export function getEntitlingPlanByPriceId(
-  priceId: string
-):
-  | (Pick<SubscriptionPlanDetail, 'priceId' | 'name' | 'interval' | 'tier' | 'overwatchProductId'> & { credits?: number })
+export function getEntitlingPlanByPriceId(priceId: string):
+  | (Pick<SubscriptionPlanDetail, 'priceId' | 'name' | 'interval' | 'tier' | 'overwatchProductId'> & {
+      credits?: number;
+    })
   | undefined {
   if (!priceId) return undefined;
   if (Object.hasOwn(SUBSCRIPTION_PLANS_MAP, priceId)) return SUBSCRIPTION_PLANS_MAP[priceId];

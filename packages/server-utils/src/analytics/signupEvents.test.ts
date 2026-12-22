@@ -252,9 +252,9 @@ describe('emitPurchaseEvents', () => {
     it('sends no copy without a key, and never a second host copy', async () => {
       mockKeyFor.mockImplementation((p: string) => (p === 'bike4mind' ? 'key' : undefined));
       await expect(sold()).resolves.toEqual(['bike4mind']);
-      await expect(
-        emitPurchaseEvents(invoice({ user: user(), soldByProductId: 'bike4mind' }))
-      ).resolves.toEqual(['bike4mind']);
+      await expect(emitPurchaseEvents(invoice({ user: user(), soldByProductId: 'bike4mind' }))).resolves.toEqual([
+        'bike4mind',
+      ]);
     });
   });
 
