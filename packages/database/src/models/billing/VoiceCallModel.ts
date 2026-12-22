@@ -36,7 +36,7 @@ export type VoiceCallEnded = Pick<
   IVoiceCallDocument,
   'userId' | 'sessionId' | 'provider' | 'connectedAt' | 'endedAt' | 'chargedCredits'
 > &
-  Partial<Pick<IVoiceCallDocument, 'usageEndedAt' | 'openConversationId'>> & { holdStartedAt: Date };
+  Partial<Pick<IVoiceCallDocument, 'usageStartedAt' | 'usageEndedAt' | 'openConversationId'>> & { holdStartedAt: Date };
 
 /** A finished call as the free daily voice limit counts it (packages/server-utils/src/voice/voiceDailyLimit.ts). */
 export type VoiceCallUsage = {

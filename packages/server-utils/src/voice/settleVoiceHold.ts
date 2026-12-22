@@ -175,6 +175,16 @@ export function agentBillingStart(
   return new Date(Math.min(...times.map(time => time.getTime())));
 }
 
+/** The connected time our own signals show for a settled agent call: empty when no connect was observed. */
+function localUsageSpan(connectedAt: Date | null, billedFrom: Date, observedEnd: Date, billedEnd: Date) {
+  if (!connectedAt) return { startedAt: billedFrom, endedAt: billedFrom };
+  const startedAt = new Date(connectedAt);
+  return {
+    startedAt,
+    endedAt: new Date(Math.max(startedAt.getTime(), observedEnd.getTime(), billedEnd.getTime())),
+  };
+}
+
 /** Below this much of a lookup deadline left, settlement skips the provider read: it could not finish. */
 export const PROVIDER_LOOKUP_MIN_MS = 500;
 
@@ -336,16 +346,23 @@ export async function settleVoiceHold(
       // From the first connected signal on either path (an agent ping, a realtime billed response),
       // not the hold's start: a realtime hold pays its open-time floor even if it never connected.
       if (recordRow && billedFrom && (chargedCredits > 0 || hasUncountedUsage)) {
+        const rowEndedAt = billedUntil.getTime() < billedFrom.getTime() ? billedFrom : billedUntil;
+        // Billing can start at the connect deadline; the daily limit counts only observed connected time.
+        const usage =
+          billing.basis === 'connect_beat'
+            ? localUsageSpan(connectedAt, billedFrom, usageEndedAt ?? rowEndedAt, rowEndedAt)
+            : { startedAt: billedFrom, endedAt: rowEndedAt };
         try {
           await recordVoiceCallEnded({
             userId: hold.userId,
             sessionId: hold.id,
             provider: billedCredits !== null ? 'openai' : 'elevenlabs',
             connectedAt: billedFrom,
-            endedAt: billedUntil.getTime() < billedFrom.getTime() ? billedFrom : billedUntil,
+            endedAt: rowEndedAt,
             chargedCredits,
             holdStartedAt: new Date(hold.voiceSessionStartedAt),
-            ...(usageEndedAt && usageEndedAt.getTime() > billedUntil.getTime() ? { usageEndedAt } : {}),
+            ...(usage.startedAt.getTime() !== billedFrom.getTime() ? { usageStartedAt: usage.startedAt } : {}),
+            ...(usage.endedAt.getTime() !== rowEndedAt.getTime() ? { usageEndedAt: usage.endedAt } : {}),
             ...(openConversationId ? { openConversationId } : {}),
           });
         } catch (err) {

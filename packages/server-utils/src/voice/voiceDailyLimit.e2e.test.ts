@@ -19,7 +19,7 @@ import type { Logger } from '@bike4mind/observability';
 import type { ProviderConversationReader, ProviderConversationStatus } from './providerConversation';
 import { lastSeenAt, reserveVoiceHold, settleVoiceHold } from './settleVoiceHold';
 import { admitFreeVoiceCall } from './voiceDailyLimit';
-import { VOICE_CONNECT_GRACE_SECONDS } from './voiceSessionLimits';
+import { VOICE_CONNECT_GRACE_SECONDS, creditsForElapsed } from './voiceSessionLimits';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -64,10 +64,14 @@ const createCaller = () =>
     currentCredits: 10 * HOLD_CREDITS,
   });
 
-type Call = { connect?: boolean; conversationId?: string; sessionId?: string };
+type Call = { connect?: boolean; connectGrace?: boolean; conversationId?: string; sessionId?: string };
 
 /** Opens a call's hold as the session routes do, connected at once unless told otherwise. */
-async function openCall(userId: string, startedAt: Date, { connect = true, conversationId, sessionId }: Call = {}) {
+async function openCall(
+  userId: string,
+  startedAt: Date,
+  { connect = true, conversationId, connectGrace = conversationId !== undefined, sessionId }: Call = {}
+) {
   const id: string =
     sessionId ?? (await Session.create({ name: 'Voice', userId, firstCreated: startedAt, lastUpdated: startedAt })).id;
   const opened = await reserveVoiceHold({
@@ -77,9 +81,8 @@ async function openCall(userId: string, startedAt: Date, { connect = true, conve
     reservedCredits: HOLD_CREDITS,
     startedAt,
     realtime: false,
-    ...(conversationId
-      ? { connectGraceSeconds: VOICE_CONNECT_GRACE_SECONDS, providerConversationId: conversationId }
-      : {}),
+    ...(connectGrace ? { connectGraceSeconds: VOICE_CONNECT_GRACE_SECONDS } : {}),
+    ...(conversationId ? { providerConversationId: conversationId } : {}),
     unaffordable: () => new Error('insufficient credits'),
     organizationId: null,
     spendFreezes: { findActiveForSubject: async () => null },
@@ -235,6 +238,46 @@ describe('admitFreeVoiceCall on real holds', () => {
 
     await expect(check(user, 1.5, NOW, undefined, 'v2')).resolves.toBeUndefined();
     await expect(check(user, 1, NOW, undefined, 'v2')).rejects.toMatchObject(refused);
+  });
+
+  describe('a call billed from its connect deadline', () => {
+    const startedAt = minutesBefore(10);
+    const afterStart = (seconds: number) => new Date(startedAt.getTime() + seconds * 1000);
+    const endedAt = afterStart(VOICE_CONNECT_GRACE_SECONDS + 90);
+    const billedNinetySeconds = { settled: true, connected: true, chargedCredits: creditsForElapsed(HOLD_CREDITS, 90) };
+
+    it('counts only its 30 connected seconds when it connected late', async () => {
+      const user = await createCaller();
+      const hold = await openCall(user.id, startedAt, { connect: false, connectGrace: true });
+      const connectedAt = afterStart(VOICE_CONNECT_GRACE_SECONDS + 60);
+      expect(await sessionRepository.recordVoiceActivity(hold.id, connectedAt, startedAt)).toBe(true);
+
+      expect(await settleVoiceHold(hold, endedAt, 'end', endedAt)).toMatchObject(billedNinetySeconds);
+      await expect(check(user, 0.6, NOW, undefined, 'v2')).resolves.toBeUndefined();
+      await expect(check(user, 0.5, NOW, undefined, 'v2')).rejects.toMatchObject(refused);
+    });
+
+    it('counts nothing when no connect was observed', async () => {
+      const user = await createCaller();
+      const hold = await openCall(user.id, startedAt, { connect: false, connectGrace: true });
+
+      expect(await settleVoiceHold(hold, endedAt, 'end', endedAt)).toMatchObject(billedNinetySeconds);
+      await expect(check(user, 0.1, NOW, undefined, 'v2')).resolves.toBeUndefined();
+    });
+
+    it("gives way to the provider's record once it can be read", async () => {
+      const user = await createCaller();
+      const hold = await openCall(user.id, startedAt, { connect: false, conversationId: 'conv_1' });
+
+      const settlement = await settleVoiceHold(hold, endedAt, 'end', endedAt, {
+        readConversation: async () => ({ kind: 'unavailable', reason: 'timeout' }),
+      });
+      expect(settlement).toMatchObject(billedNinetySeconds);
+      const done = provider('done', afterStart(150), 60);
+      await expect(check(user, 1.1, NOW, done)).resolves.toBeUndefined();
+      await expect(check(user, 1, NOW, done)).rejects.toMatchObject(refused);
+      expect(done).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('admits one of two starts made together, and the next once its hold is open', async () => {
