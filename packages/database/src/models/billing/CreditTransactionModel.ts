@@ -27,6 +27,7 @@ import {
   type CreditTransactionType,
   type PurchaseReversalReason,
 } from '@bike4mind/common';
+import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { exchangeAttributionFor } from './exchangeAttribution';
 
 export type ICreditTransactionDocument = ICreditTransaction & IMongoDocument;
@@ -374,6 +375,16 @@ export class CreditTransactionRepository
       { $set: { transactionId: toTransactionId } },
       { returnDocument: 'after' }
     );
+  }
+
+  async findByTransactionIds(transactionIds: string[]): Promise<ICreditTransactionDocument[]> {
+    if (transactionIds.length === 0) return [];
+    return this.model.find({ transactionId: { $in: transactionIds } });
+  }
+
+  /** Rows whose transactionId starts with `prefix`, taken literally. */
+  async findByTransactionIdPrefix(prefix: string): Promise<ICreditTransactionDocument[]> {
+    return this.model.find({ transactionId: new RegExp(`^${escapeRegex(prefix)}`) });
   }
 
   /** Any completed purchase of this owner's that was never refunded or lost to a dispute. */
