@@ -59,6 +59,7 @@ import {
   type SessionTurnDesktopDirectoryEvent,
   type SessionTurnDesktopShellEvent,
   type SessionTurnDesktopToolEvent,
+  PROJECT_NOT_FOUND_ERROR_CODE,
 } from '@bike4mind/common';
 import { localRunSettlement, type RunSpend } from '@shared/runSpend';
 import { readReplyStats } from '@shared/replyStats';
@@ -1087,9 +1088,6 @@ const RESUMABLE_UPLOAD_REFUSALS: ReadonlySet<WebUploadRefusal> = new Set([
   'offline',
   'rate-limited',
 ]);
-
-/** The error code POST /api/v1/turns gives a `project_id` the caller cannot read. */
-const PROJECT_NOT_FOUND_CODE = 'project_not_found';
 
 export class ChatService {
   studioDisposed?: () => void;
@@ -4723,7 +4721,7 @@ export class ChatService {
    * write. The project list is re-read so membership catches up; nothing is removed on the server.
    */
   private projectRefusal(err: unknown, projectId: string | undefined): string | null {
-    if (!projectId || !(err instanceof SessionTurnRequestError) || err.errorCode !== PROJECT_NOT_FOUND_CODE)
+    if (!projectId || !(err instanceof SessionTurnRequestError) || err.errorCode !== PROJECT_NOT_FOUND_ERROR_CODE)
       return null;
     this.deps.onWebProjectMissing?.();
     return "This chat's project is no longer available to you, so the message was not sent. Send it again to continue without the project.";

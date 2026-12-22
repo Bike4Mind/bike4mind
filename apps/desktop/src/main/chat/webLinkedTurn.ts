@@ -11,13 +11,6 @@ import { COMPLETION_HEADER_TIMEOUT_MS, DEFAULT_COMPLETIONS_PATH, STREAM_IDLE_TIM
 import { isConnectionDrop, readErrorBody, readSseResponse, releaseRequestTimeout } from './sseResponse';
 
 /**
- * The turn body, plus the Bike4Mind project whose files and instructions the reply should use.
- * `project_id` is added to the public turns contract server-side; drop the intersection once
- * SessionTurnRequest carries it.
- */
-export type LinkedTurnRequest = SessionTurnRequest & { project_id?: string };
-
-/**
  * One turn of a synced Bike4Mind web chat, run by the server in the web session itself
  * (POST /api/v1/turns, PR-side contract in @bike4mind/common schemas/sessionTurns.ts). The server
  * builds the context and bills it exactly as the web composer does; this side only streams it.
@@ -102,7 +95,7 @@ export class SessionTurnDroppedError extends Error {
 export async function streamSessionTurn(
   axios: AxiosInstance,
   endpoint: string,
-  body: LinkedTurnRequest,
+  body: SessionTurnRequest,
   onEvent: (event: SessionTurnStreamEvent) => void,
   signal?: AbortSignal
 ): Promise<void> {
