@@ -30,6 +30,9 @@ import type {
 import { Logger } from '@bike4mind/observability';
 import { signupDomain } from './signupBurstDetector';
 
+// Re-exported so API routes that match a hold to an address can load both from this one subpath.
+export { signupDomain };
+
 /**
  * Never held. The disposable-list refresh job also drops these, and PRIVACY_RELAY_DOMAINS below, from
  * the upstream lists.

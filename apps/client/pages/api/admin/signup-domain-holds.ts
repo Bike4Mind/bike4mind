@@ -21,7 +21,7 @@ import {
   withTransaction,
 } from '@bike4mind/database';
 import type { Logger } from '@bike4mind/observability';
-import { userService } from '@bike4mind/services';
+import { findEmailsRefusedByDomainHold } from '@bike4mind/services/userService/disposableEmail';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { signupProtection } from '@bike4mind/server-utils/auth/signupProtection';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
@@ -77,7 +77,7 @@ async function withSignupRefusal(reviews: SignupDomainReview[], logger: Logger):
   const blocked = reviews.filter(review => review.status === 'blocked');
   if (blocked.length === 0) return reviews;
   try {
-    const refused = await userService.findEmailsRefusedByDomainHold(
+    const refused = await findEmailsRefusedByDomainHold(
       blocked.map(review => probe(review.domain)),
       signupProtection
     );

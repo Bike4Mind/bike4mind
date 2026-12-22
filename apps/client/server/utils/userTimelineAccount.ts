@@ -8,7 +8,8 @@ import {
   signupProtectionRepository,
   UserAuthAuditLogModel,
 } from '@bike4mind/database';
-import { userService } from '@bike4mind/services';
+import { Logger } from '@bike4mind/observability';
+import { findEmailsRefusedByDomainHold, signupDomain } from '@bike4mind/services/userService/disposableEmail';
 import { signupProtection } from '@bike4mind/server-utils/auth/signupProtection';
 
 const QUERY_MAX_TIME_MS = 15_000;
@@ -34,6 +35,10 @@ export const emailDomainOf = (email: string | undefined): string | undefined => 
     : undefined;
 };
 
+/** The domain a signup hold on this address is keyed on: the registrable one, so a subdomain address has it too. */
+export const holdDomainOf = (email: string | undefined): string | null =>
+  email ? signupDomain(email.trim().toLowerCase()) : null;
+
 /** Whether (at, id) is inside the range and strictly older than the cursor. */
 export const isInWindow = (at: Date, id: string, { cursor, range }: TimelineWindow): boolean => {
   if (range.from && at < range.from) return false;
@@ -54,8 +59,15 @@ const blockedHoldLabel = async (
   status: SignupDomainReview['status'] | undefined
 ): Promise<string | undefined> => {
   if (status !== 'blocked') return undefined;
-  const refused = await userService.findEmailsRefusedByDomainHold([email], signupProtection);
-  return refused.size > 0 ? 'Signup refused for this domain now' : 'Signup credits withheld';
+  const creditsWithheld = 'Signup credits withheld';
+  try {
+    const refused = await findEmailsRefusedByDomainHold([email], signupProtection);
+    return refused.size > 0 ? 'Signup refused for this domain now' : creditsWithheld;
+  } catch (error) {
+    // One label is not worth failing the whole timeline, and a blocked hold withholds credits either way.
+    Logger.globalInstance.warn('[userTimeline] could not read the signup refusal state', error);
+    return creditsWithheld;
+  }
 };
 
 /** The one "Signed up" row, built from the account itself so it outlives the 90-day network rows. */
@@ -67,8 +79,7 @@ export const fetchSignupEntries = async (
   if (!isInWindow(account.createdAt, userId, window)) return { entries: [], hasMore: false };
 
   const domain = emailDomainOf(account.email);
-  // Holds are keyed on the registrable domain, so an address on a subdomain has one too.
-  const holdDomain = account.email ? userService.signupDomain(account.email.trim().toLowerCase()) : null;
+  const holdDomain = holdDomainOf(account.email);
   const [review, disposableSources] = domain
     ? await Promise.all([
         holdDomain ? signupProtectionRepository.findReview(holdDomain) : null,

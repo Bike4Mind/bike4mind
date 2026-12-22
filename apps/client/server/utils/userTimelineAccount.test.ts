@@ -97,6 +97,17 @@ describe('fetchSignupEntries', () => {
     expect(entries[0]).toMatchObject({ flags: [label] });
   });
 
+  it('keeps the signup row when the refusal state cannot be read', async () => {
+    findReview.mockResolvedValue({ status: 'blocked' });
+    refusing.mockRejectedValue(new Error('timed out'));
+    const { entries } = await fetchSignupEntries(
+      USER_ID,
+      { createdAt, currentCredits: 0, email: 'a@held-co.test' },
+      { range: {} }
+    );
+    expect(entries[0]).toMatchObject({ flags: ['Signup credits withheld'] });
+  });
+
   it('does not alert on a datacenter IP alone', async () => {
     const { entries } = await fetchSignupEntries(
       USER_ID,
