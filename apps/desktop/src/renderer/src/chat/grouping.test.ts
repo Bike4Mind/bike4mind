@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach } from 'vitest';
+import { describe, expect, it, afterEach, vi } from 'vitest';
 import type { ChatProject, ChatSessionSummary } from '@shared/chat';
 import { prAttentionRank } from '@shared/prAttention';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
@@ -527,6 +527,129 @@ describe('needs-attention order', () => {
     expect(ids(groupSessions(sessions, 'code'))).toEqual(
       sessions.filter(entry => entry.mode === 'code').map(entry => entry.id)
     );
+  });
+});
+
+describe('Chat date groups', () => {
+  // 09:00 local on Tue 15 Dec 2026; built from local parts so it means the same in any zone.
+  const now = new Date(2026, 11, 15, 9);
+  const at = (...parts: [number, number, number, number?, number?]) =>
+    new Date(parts[0], parts[1], parts[2], parts[3] ?? 12, parts[4] ?? 0).toISOString();
+  const chat = (id: string, updatedAt: string, extra: Partial<ChatSessionSummary> = {}) =>
+    session({ id, updatedAt, createdAt: updatedAt, ...extra });
+  const labels = (sections: ReturnType<typeof groupSessions>) =>
+    sections.dated?.map(group => [group.label, group.sessions.map(entry => entry.id)]);
+
+  it('buckets by local calendar day: Today, Yesterday, 7 and 30 days, then months', () => {
+    const sessions = [
+      chat('midnight', at(2026, 11, 15, 0, 0)),
+      chat('late-yesterday', at(2026, 11, 14, 23, 59)),
+      chat('two-days', at(2026, 11, 13)),
+      chat('seven-days', at(2026, 11, 8)),
+      chat('eight-days', at(2026, 11, 7)),
+      chat('thirty-days', at(2026, 10, 15)),
+      chat('thirty-one-days', at(2026, 10, 14)),
+      chat('january', at(2026, 0, 3)),
+      chat('last-december', at(2025, 11, 31)),
+    ];
+    expect(labels(groupSessions(sessions, 'chat', undefined, false, false, undefined, now))).toEqual([
+      ['Today', ['midnight']],
+      ['Yesterday', ['late-yesterday']],
+      ['Previous 7 Days', ['two-days', 'seven-days']],
+      ['Previous 30 Days', ['eight-days', 'thirty-days']],
+      ['November', ['thirty-one-days']],
+      ['January', ['january']],
+      ['December 2025', ['last-december']],
+    ]);
+  });
+
+  it('names an earlier year across the new-year boundary', () => {
+    const newYear = new Date(2027, 0, 1, 0, 5);
+    const sessions = [chat('eve', at(2026, 11, 31, 23, 50)), chat('old', at(2026, 10, 20))];
+    expect(labels(groupSessions(sessions, 'chat', undefined, false, false, undefined, newYear))).toEqual([
+      ['Yesterday', ['eve']],
+      ['November 2026', ['old']],
+    ]);
+  });
+
+  describe('in another time zone', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it('uses the local day, not the UTC one', () => {
+      vi.stubEnv('TZ', 'America/Los_Angeles');
+      // 20:00 on the 14th in Los Angeles is already the 15th in UTC.
+      const sessions = [chat('evening', '2026-12-15T04:00:00.000Z')];
+      // 02:00 on the 15th in Los Angeles, 19:00 on the 15th in Tokyo.
+      const later = new Date('2026-12-15T10:00:00.000Z');
+      expect(labels(groupSessions(sessions, 'chat', undefined, false, false, undefined, later))).toEqual([
+        ['Yesterday', ['evening']],
+      ]);
+      vi.stubEnv('TZ', 'Asia/Tokyo');
+      // Both instants fall on the 15th in Tokyo.
+      expect(labels(groupSessions(sessions, 'chat', undefined, false, false, undefined, later))).toEqual([
+        ['Today', ['evening']],
+      ]);
+    });
+
+    it('counts a daylight-saving day of 23 hours as one day', () => {
+      vi.stubEnv('TZ', 'America/New_York');
+      // Clocks went forward at 02:00 on Sun 8 Mar 2026.
+      const sessions = [chat('before', '2026-03-08T05:30:00.000Z'), chat('week', '2026-03-02T17:00:00.000Z')];
+      const monday = new Date('2026-03-09T04:30:00.000Z');
+      expect(labels(groupSessions(sessions, 'chat', undefined, false, false, undefined, monday))).toEqual([
+        ['Yesterday', ['before']],
+        ['Previous 7 Days', ['week']],
+      ]);
+    });
+  });
+
+  it('dates a parent by its newest sub-session, so a tree never splits', () => {
+    const sessions = [
+      chat('parent', at(2026, 10, 1)),
+      chat('child', at(2026, 11, 15, 8), { origin: { parentSessionId: 'parent', depth: 1, seedPrompt: 'go' } }),
+      chat('other', at(2026, 11, 14)),
+    ];
+    const sections = groupSessions(sessions, 'chat', undefined, false, true, undefined, now);
+    expect(labels(sections)).toEqual([
+      ['Today', ['parent']],
+      ['Yesterday', ['other']],
+    ]);
+    expect(orderedSessions(sections, { isOpen: () => true }).map(entry => entry.id)).toEqual([
+      'parent',
+      'child',
+      'other',
+    ]);
+  });
+
+  it('ranks PRs within a date group and never moves a row across groups', () => {
+    const sessions = [
+      chat('today-quiet', at(2026, 11, 15, 8)),
+      chat('today-failing', at(2026, 11, 15, 7)),
+      chat('old-failing', at(2026, 11, 1)),
+    ];
+    const failing = new Set(['today-failing', 'old-failing']);
+    const rank = (entry: ChatSessionSummary) => (failing.has(entry.id) ? 0 : 1);
+    const sections = groupSessions(sessions, 'chat', undefined, false, false, rank, now);
+    expect(labels(sections)).toEqual([
+      ['Today', ['today-failing', 'today-quiet']],
+      ['Previous 30 Days', ['old-failing']],
+    ]);
+    expect(orderedSessions(sections).map(entry => entry.id)).toEqual(['today-failing', 'today-quiet', 'old-failing']);
+  });
+
+  it('leaves pinned, filed and archived chats out of the date groups, and Code undated', () => {
+    const sessions = [
+      chat('pin', at(2026, 11, 15), { pinned: true }),
+      chat('gone', at(2026, 11, 15), { archived: true }),
+      chat('loose', at(2026, 11, 15)),
+      session({ id: 'code', mode: 'code' }),
+    ];
+    expect(labels(groupSessions(sessions, 'chat', undefined, false, false, undefined, now))).toEqual([
+      ['Today', ['loose']],
+    ]);
+    expect(groupSessions(sessions, 'code', undefined, false, false, undefined, now).dated).toBeUndefined();
   });
 });
 
