@@ -3,10 +3,12 @@ import { withTransaction } from '@bike4mind/db-core';
 import {
   BadRequestError,
   ConflictError,
+  DEFAULT_CAMPAIGN_TIME_ZONE,
   EMAIL_CAMPAIGNS_BROAD_SEND,
   EmailJobStatus,
   ForbiddenError,
   NotFoundError,
+  isValidTimeZone,
 } from '@bike4mind/common';
 import {
   CAMPAIGN_CHANNELS,
@@ -58,6 +60,7 @@ const FirstNSchema = z.number().int().min(1).nullable();
 const TitleSchema = z.string().trim().max(80).nullable();
 const BlurbSchema = z.string().trim().max(200).nullable();
 const ClaimGraceDaysSchema = z.number().int().min(0).max(MAX_CLAIM_GRACE_DAYS);
+const TimeZoneSchema = z.string().trim().min(1).max(64).refine(isValidTimeZone, 'Pick a valid time zone.');
 
 // z.coerce.date() alone reads null as 1970-01-01; only a string, epoch ms or Date is a date here.
 const DateInputSchema = z.union([z.string().min(1), z.number(), z.date()]).pipe(z.coerce.date());
@@ -71,6 +74,7 @@ export const CreateGearPromotionSchema = z.strictObject({
   startsAt: DateInputSchema.optional(),
   endsAt: DateInputSchema,
   claimGraceDays: ClaimGraceDaysSchema.optional(),
+  timeZone: TimeZoneSchema.optional(),
   title: TitleSchema.optional(),
   blurb: BlurbSchema.optional(),
 });
@@ -85,6 +89,7 @@ export const UpdateGearPromotionSchema = z
     startsAt: DateInputSchema,
     endsAt: DateInputSchema,
     claimGraceDays: ClaimGraceDaysSchema,
+    timeZone: TimeZoneSchema,
     title: TitleSchema,
     blurb: BlurbSchema,
   })
@@ -241,6 +246,7 @@ export async function createGearPromotion(
     startsAt,
     endsAt: input.endsAt,
     claimGraceDays: input.claimGraceDays ?? DEFAULT_CLAIM_GRACE_DAYS,
+    timeZone: input.timeZone ?? DEFAULT_CAMPAIGN_TIME_ZONE,
     status: 'draft',
     title: input.title ?? null,
     blurb: input.blurb ?? null,
@@ -251,7 +257,18 @@ export async function createGearPromotion(
 
 /** Fields an admin may change in each status (action and amount lock once it runs). */
 const EDITABLE_FIELDS: Record<GearPromotionStatus, ReadonlySet<keyof UpdateGearPromotionInput>> = {
-  draft: new Set(['key', 'trigger', 'reward', 'firstN', 'startsAt', 'endsAt', 'claimGraceDays', 'title', 'blurb']),
+  draft: new Set([
+    'key',
+    'trigger',
+    'reward',
+    'firstN',
+    'startsAt',
+    'endsAt',
+    'claimGraceDays',
+    'timeZone',
+    'title',
+    'blurb',
+  ]),
   active: new Set(['firstN', 'endsAt', 'claimGraceDays', 'title', 'blurb']),
   paused: new Set(['firstN', 'endsAt', 'claimGraceDays', 'title', 'blurb']),
   ended: new Set(),
@@ -324,6 +341,7 @@ export async function updateGearPromotion(
   }
   if (patch.startsAt) set.startsAt = patch.startsAt;
   if (patch.endsAt) set.endsAt = patch.endsAt;
+  if (patch.timeZone) set.timeZone = patch.timeZone;
   if (patch.claimGraceDays !== undefined) {
     const claimBy = promotionClaimBy({ endsAt: new Date(endsAt), claimGraceDays: patch.claimGraceDays });
     if (running && claimBy < promotionClaimBy(before)) {
@@ -573,6 +591,8 @@ export type GearPromotionAdminView = {
   startsAt: string;
   endsAt: string;
   claimGraceDays: number;
+  /** IANA zone Starts/Ends are shown in; a bonus saved before zones existed reads as DEFAULT_CAMPAIGN_TIME_ZONE. */
+  timeZone: string;
   /** Ends plus claimGraceDays: the last moment a reader can claim. */
   claimBy: string;
   status: GearPromotionStatus;
@@ -645,6 +665,7 @@ const toAdminView = (promotion: IGearPromotionDocument, stats: GearPromotionStat
   startsAt: new Date(promotion.startsAt).toISOString(),
   endsAt: new Date(promotion.endsAt).toISOString(),
   claimGraceDays: promotion.claimGraceDays ?? DEFAULT_CLAIM_GRACE_DAYS,
+  timeZone: promotion.timeZone ?? DEFAULT_CAMPAIGN_TIME_ZONE,
   claimBy: promotionClaimBy(promotion).toISOString(),
   status: promotion.status,
   title: promotion.title ?? null,
@@ -704,6 +725,7 @@ export type PromotionListRow = {
   campaignName: string | null;
   startsAt: string;
   endsAt: string;
+  timeZone: string;
   claimBy: string;
   status: GearPromotionStatus;
   firstN: number | null;
@@ -734,6 +756,7 @@ export async function listChannelPromotions(channel: CampaignRef['channel']): Pr
     campaignName: names.get(promotion.campaignRef.id) ?? null,
     startsAt: new Date(promotion.startsAt).toISOString(),
     endsAt: new Date(promotion.endsAt).toISOString(),
+    timeZone: promotion.timeZone ?? DEFAULT_CAMPAIGN_TIME_ZONE,
     claimBy: promotionClaimBy(promotion).toISOString(),
     status: promotion.status,
     firstN: promotion.pool.maxClaims ?? null,
@@ -755,6 +778,7 @@ export function promotionChanges(change: PromotionChange): { field: string; befo
     startsAt: new Date(promotion.startsAt).toISOString(),
     endsAt: new Date(promotion.endsAt).toISOString(),
     claimGraceDays: promotion.claimGraceDays ?? DEFAULT_CLAIM_GRACE_DAYS,
+    timeZone: promotion.timeZone ?? DEFAULT_CAMPAIGN_TIME_ZONE,
     status: promotion.status,
     title: promotion.title ?? null,
     blurb: promotion.blurb ?? null,

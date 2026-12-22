@@ -1,5 +1,11 @@
 # @bike4mind/infra
 
+## 8.7.0
+
+### Minor Changes
+
+- [#10808](https://github.com/Bike4Mind/bike4mind/pull/10808) [`ccaa300`](https://github.com/Bike4Mind/bike4mind/commit/ccaa3006436a05d3b8f22dabd6abfc43f73d0a7d) Thanks [@onoya](https://github.com/onoya)! - cap concurrent voice calls platform-wide with a friendly busy refusal
+
 ## 8.6.0
 
 ### Minor Changes

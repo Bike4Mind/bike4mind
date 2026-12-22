@@ -16,7 +16,14 @@ import {
 } from '@mui/joy';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import { isAxiosError } from 'axios';
-import { EMAIL_CAMPAIGNS_BROAD_SEND, EMAIL_CAMPAIGNS_MANAGE, meetsAdminPermissionRequirement } from '@bike4mind/common';
+import {
+  DEFAULT_CAMPAIGN_TIME_ZONE,
+  EMAIL_CAMPAIGNS_BROAD_SEND,
+  EMAIL_CAMPAIGNS_MANAGE,
+  formatCampaignDeadline,
+  formatCampaignShort,
+  meetsAdminPermissionRequirement,
+} from '@bike4mind/common';
 import { useUser } from '@client/app/contexts/UserContext';
 import { getErrorMessage } from '@client/app/utils/error';
 import {
@@ -602,9 +609,6 @@ function PreviewRow({ label, children }: { label: string; children: string }) {
   );
 }
 
-const formatWhen = (iso: string) =>
-  new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-
 function BonusConfirmDialog({
   kind,
   bonus,
@@ -663,7 +667,7 @@ function BonusConfirmDialog({
       open
       onClose={onClose}
       title="Activate bonus"
-      description={`Recipients of this campaign who ${copy.describe(bonus.trigger.params)} by ${formatWhen(bonus.endsAt)} can claim ${formatNumber(reward.amount)} credits each. At most ${formatNumber(stats.maxSpend)} credits ${who}.`}
+      description={`Recipients of this campaign who ${copy.describe(bonus.trigger.params)} by ${formatCampaignDeadline(bonus.endsAt, bonus.timeZone ?? DEFAULT_CAMPAIGN_TIME_ZONE)} can claim ${formatNumber(reward.amount)} credits each. At most ${formatNumber(stats.maxSpend)} credits ${who}.`}
       reasonPresets={[]}
       reasonRequired={false}
       confirmLabel="Activate bonus"
@@ -676,7 +680,7 @@ function BonusConfirmDialog({
         <PreviewRow label="Action">{copy.option}</PreviewRow>
         <PreviewRow label="Who">{`Recipients of "${campaignName}", staff excluded`}</PreviewRow>
         <PreviewRow label="Bonus">{`${formatNumber(reward.amount)} credits, once per person`}</PreviewRow>
-        <PreviewRow label="Window">{`${formatWhen(bonus.startsAt)} - ${formatWhen(bonus.endsAt)}`}</PreviewRow>
+        <PreviewRow label="Window">{`${formatCampaignShort(bonus.startsAt, bonus.timeZone ?? DEFAULT_CAMPAIGN_TIME_ZONE)} - ${formatCampaignShort(bonus.endsAt, bonus.timeZone ?? DEFAULT_CAMPAIGN_TIME_ZONE)}`}</PreviewRow>
         <PreviewRow label="Limit">
           {firstN === null ? 'Everyone who qualifies' : `First ${formatNumber(firstN)} people`}
         </PreviewRow>

@@ -5,7 +5,11 @@ import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { assertCampaignSendAllowed, campaignSenderOf } from '@bike4mind/server-utils/email/campaignSendSafeguards';
+import {
+  assertBonusTokensResolvable,
+  assertCampaignSendAllowed,
+  campaignSenderOf,
+} from '@bike4mind/server-utils/email/campaignSendSafeguards';
 import { z } from 'zod';
 
 export const MAX_TEST_SEND_ADDRESSES = 10;
@@ -47,6 +51,13 @@ const handler = adminApi({
     throw new NotFoundError('Job not found');
   }
 
+  await assertBonusTokensResolvable({
+    id,
+    templateId: existingJob.templateId,
+    subject: existingJob.subject,
+    variables: existingJob.variables,
+  });
+
   const sendCheck = await assertCampaignSendAllowed({
     jobId: id,
     category: existingJob.category,
@@ -58,9 +69,12 @@ const handler = adminApi({
   });
 
   const actingUserId = req.user.id;
+  // startedAt anchors computed variables (offerEndsAt) for this run, as in send.ts.
+  const claimedAt = new Date();
   const job = await withTransaction(async () => {
     const claimed = await emailJobRepository.claimForSending(id, {
-      lastSentAt: new Date(),
+      lastSentAt: claimedAt,
+      startedAt: claimedAt,
       lastSentBy: actingUserId,
       startedBy: actingUserId,
     });
@@ -86,15 +100,22 @@ const handler = adminApi({
     throw new BadRequestError('Job is currently being sent. Please wait for it to complete or cancel it first.');
   }
 
-  await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
-    jobId: id,
-    testMode: true,
-    audienceFreeTest: true,
-    testRecipients,
-    testSubjectIndicator: true,
-    triggeredBy: req.user.name || req.user.email,
-    staffOnly: sendCheck.internalOnly,
-  });
+  try {
+    await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
+      jobId: id,
+      testMode: true,
+      audienceFreeTest: true,
+      testRecipients,
+      testSubjectIndicator: true,
+      triggeredBy: req.user.name || req.user.email,
+      staffOnly: sendCheck.internalOnly,
+    });
+  } catch (error) {
+    // Same release as send.ts: the committed claim would otherwise leave the job SENDING for good.
+    // A timed-out call the queue did accept still runs the job, so this can allow a second claim; accepted as rare.
+    await emailJobRepository.releaseSendingClaim(id, claimedAt, existingJob).catch(() => undefined);
+    throw error;
+  }
 
   return res.json({
     success: true,

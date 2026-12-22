@@ -1,4 +1,5 @@
 import { load } from 'cheerio';
+import { CAMPAIGN_WEB_VERSION_PATH } from '../../email/campaignWebVersion';
 
 // An <a> start tag, quoted values allowed to hold `>`. Only <a href> is wrapped: the click endpoint accepts
 // nothing else, so a wrapped <link href> or data-href would not redirect.
@@ -24,6 +25,8 @@ function wrappedHref(attribute: string, token: string, baseUrl: string): string 
   const url = decodedHref(attribute);
   if (!url || !/^https?:\/\//i.test(url)) return attribute;
   if (url.includes('/api/email/track/') || url.includes('/email/unsubscribe')) return attribute;
+  // Wrapped, the web-version token would sit in the click URL's query string, which WAF logs keep verbatim.
+  if (url.startsWith(`${baseUrl}${CAMPAIGN_WEB_VERSION_PATH}/`)) return attribute;
   // encodeURIComponent leaves no character that needs escaping inside a double-quoted attribute.
   return `href="${baseUrl}/api/email/track/click/${token}?url=${encodeURIComponent(url)}"`;
 }

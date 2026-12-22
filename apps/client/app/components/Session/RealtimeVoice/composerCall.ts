@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { toast } from 'sonner';
 import type { CallBarKind } from './callBarState';
 import { isRealtimeCallActive, useRealtimeVoiceStore } from './useRealtimeVoice';
+import { useShowVoiceErrorToast } from './voiceErrorToast';
 
 // How the composer (SessionBottom, SessionToolbar) behaves around a realtime call.
 
@@ -33,14 +33,15 @@ export function sendComposerTextIntoCall(text: string, onSent: () => void, fromS
  */
 export function useRealtimeCallErrorToast(enabled: boolean): void {
   const errorMessage = useRealtimeVoiceStore(s => (s.dropped ? null : s.errorMessage));
+  const showError = useShowVoiceErrorToast();
   const lastErrorRef = useRef<string | null>(null);
   useEffect(() => {
     if (!enabled) return;
     if (errorMessage && errorMessage !== lastErrorRef.current) {
       lastErrorRef.current = errorMessage;
-      toast.error(errorMessage);
+      showError(errorMessage);
     } else if (!errorMessage) {
       lastErrorRef.current = null;
     }
-  }, [enabled, errorMessage]);
+  }, [enabled, errorMessage, showError]);
 }

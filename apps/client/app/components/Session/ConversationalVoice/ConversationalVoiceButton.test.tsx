@@ -15,6 +15,9 @@ vi.mock('@client/app/components/subscription/CreditsModal', () => ({
   default: ({ open }: { open: boolean }) => (open ? <div data-testid="credits-modal" /> : null),
 }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('@client/app/components/subscription/BillingDeepLinkModals', () => ({
+  useBillingView: () => ({ openView: vi.fn() }),
+}));
 
 const storeState = { phase: 'idle', mode: null as string | null, errorMessage: null, start: vi.fn(), end: vi.fn() };
 vi.mock('./useConversationalVoice', () => ({

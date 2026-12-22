@@ -887,7 +887,7 @@ export function registerChat(
     runtime.turnExtensions.record(extensions)
   );
   registerShellSandboxIpc(ipcMain, runtime.shellSandbox);
-  registerSandboxNetworkIpc(ipcMain, runtime.sandboxNetwork);
+  registerSandboxNetworkIpc(ipcMain, runtime.sandboxNetwork, store);
   registerModelSettingsIpc(ipcMain, modelSettings, {
     offer: (modelId, draftTokens) => local.loadOffer(modelId, draftTokens),
     changed: modelSettingsChanged({

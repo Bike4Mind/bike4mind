@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
-import { appFileKeyToCdnPath } from '@bike4mind/server-utils/utils/appFileProxy';
+import { emailAssetPublicUrl } from '@bike4mind/server-utils/utils/emailAssetUrl';
 import { EMAIL_ASSETS_PREFIX } from '@bike4mind/server-utils/utils/emailAssetsPrefix';
 import { getAppFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
@@ -34,17 +34,6 @@ export const MAX_EMAIL_IMAGE_BYTES = 1024 * 1024;
 
 // ms. Well under the 60 s server Lambda timeout (infra/web.ts) so a slow scan still ends in this route's 503.
 export const EMAIL_IMAGE_SCAN_DEADLINE_MS = 30_000;
-
-function publicUrl(key: string): string {
-  const cdnBase = (process.env.NEXT_PUBLIC_CDN_URL || '').replace(/\/+$/, '');
-  const url = `${cdnBase}/${appFileKeyToCdnPath(key)}`;
-  // Self-host and personal dev stages use a relative CDN base; an email needs an absolute URL.
-  try {
-    return new URL(url, process.env.APP_URL).toString();
-  } catch {
-    return url;
-  }
-}
 
 const handler = adminApi({
   adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
@@ -135,7 +124,7 @@ const handler = adminApi({
     });
     return res
       .status(200)
-      .json({ key, url: publicUrl(key), bytes: body.length, sizeWarning: body.length > EMAIL_IMAGE_WARN_BYTES });
+      .json({ key, url: emailAssetPublicUrl(key), bytes: body.length, sizeWarning: body.length > EMAIL_IMAGE_WARN_BYTES });
   })
 );
 

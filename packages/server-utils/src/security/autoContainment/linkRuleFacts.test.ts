@@ -83,7 +83,7 @@ describe('loadLinkRuleFacts', () => {
       spendProfileByUsers: vi.fn(async () => ({ u1: spent(30), c1: spent(5) })),
     });
 
-    const [facts] = await loadLinkRuleFacts(['u1'], config, deps);
+    const [facts] = await loadLinkRuleFacts(['u1'], config, deps, undefined, new Date(SIGNUP.getTime() + 24 * HOUR_MS));
 
     expect(deps.spendProfileByUsers).toHaveBeenCalledWith(
       expect.arrayContaining(['u1', 'c1', 'c2']),

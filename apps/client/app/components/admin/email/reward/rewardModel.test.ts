@@ -3,6 +3,7 @@ import {
   VOICE_ACTION,
   createBody,
   formFieldOf,
+  formFromBonus,
   maxSpendOf,
   maxSpendWorking,
   newBonusForm,
@@ -12,6 +13,7 @@ import {
   validateForm,
   type BonusForm,
 } from './rewardModel';
+import type { CampaignBonus } from '@client/app/hooks/data/gearPromotions';
 
 const form = (overrides: Partial<BonusForm> = {}): BonusForm => ({
   action: VOICE_ACTION,
@@ -22,6 +24,7 @@ const form = (overrides: Partial<BonusForm> = {}): BonusForm => ({
   claimGraceDays: '7',
   minSeconds: '30',
   blurb: 'Finish a voice call',
+  timeZone: 'America/Chicago',
   ...overrides,
 });
 
@@ -81,7 +84,7 @@ describe('patchBody', () => {
     const edited = form({ amount: '999', firstN: '700', endsAt: '2026-12-31T23:59', blurb: 'New text' });
     expect(patchBody(saved, edited, 'active')).toEqual({
       firstN: 700,
-      endsAt: new Date('2026-12-31T23:59').toISOString(),
+      endsAt: '2027-01-01T05:59:00.000Z',
       blurb: 'New text',
     });
   });
@@ -117,20 +120,21 @@ describe('createBody', () => {
 
 describe('claimByOf', () => {
   it('is Ends plus the grace days', () => {
-    expect(claimByOf({ endsAt: '2026-12-25T23:59', claimGraceDays: '7' })?.getTime()).toBe(
-      new Date('2026-12-25T23:59').getTime() + 7 * 24 * 60 * 60 * 1000
+    expect(claimByOf({ endsAt: '2026-12-25T23:59', claimGraceDays: '7', timeZone: 'America/Chicago' })).toEqual(
+      new Date('2027-01-02T05:59:00.000Z')
     );
-    expect(claimByOf({ endsAt: '', claimGraceDays: '7' })).toBeNull();
+    expect(claimByOf({ endsAt: '', claimGraceDays: '7', timeZone: 'America/Chicago' })).toBeNull();
   });
 });
 
 describe('newBonusForm', () => {
   it('ends a week out at the end of the day, with no amount picked', () => {
-    const draft = newBonusForm(VOICE_ACTION, new Date(2026, 11, 18, 10, 0));
+    const draft = newBonusForm(VOICE_ACTION, new Date('2026-12-18T16:00:00.000Z'));
     expect(draft).toMatchObject({
       action: VOICE_ACTION,
       amount: '',
       endsAt: '2026-12-25T23:59',
+      timeZone: 'America/Chicago',
       startsAt: '',
       claimGraceDays: '7',
     });
@@ -141,6 +145,7 @@ describe('formFieldOf / statusOf', () => {
   it('maps server fields onto inputs', () => {
     expect(formFieldOf('reward.amount')).toBe('amount');
     expect(formFieldOf('trigger.params')).toBe('minSeconds');
+    expect(formFieldOf('timeZone')).toBe('timeZone');
     expect(formFieldOf('confirmMaxSpend')).toBeNull();
   });
 
@@ -183,5 +188,64 @@ describe('formFieldOf / statusOf', () => {
     });
     expect(statusOf({ status: 'paused', endsAt: past, claimBy, stats: stats(false) }, now).label).toBe('Ended');
     expect(statusOf({ status: 'active', endsAt: past, claimBy: past, stats: stats(false) }, now).label).toBe('Ended');
+  });
+});
+
+describe('time zones', () => {
+  const saved = (overrides: Partial<CampaignBonus> = {}) =>
+    ({
+      trigger: { kind: 'action', action: VOICE_ACTION, params: {} },
+      reward: { kind: 'credits', amount: 250 },
+      firstN: null,
+      startsAt: '2026-12-18T15:00:00.000Z',
+      endsAt: '2026-12-26T05:59:00.000Z',
+      claimGraceDays: 7,
+      timeZone: 'America/Chicago',
+      blurb: null,
+      ...overrides,
+    }) as CampaignBonus;
+
+  it('reads and writes Starts and Ends in the bonus zone, not the browser one', () => {
+    const edit = formFromBonus(saved());
+    expect(edit).toMatchObject({ startsAt: '2026-12-18T09:00', endsAt: '2026-12-25T23:59' });
+    expect(createBody(edit, 'job1')).toMatchObject({
+      startsAt: '2026-12-18T15:00:00.000Z',
+      endsAt: '2026-12-26T05:59:00.000Z',
+      timeZone: 'America/Chicago',
+    });
+  });
+
+  it('keeps the instants of a bonus saved before zones existed', () => {
+    const legacy = saved({ timeZone: undefined as unknown as string });
+    const edit = formFromBonus(legacy);
+    expect(edit.timeZone).toBe('America/Chicago');
+    expect(createBody(edit, 'job1')).toMatchObject({ startsAt: legacy.startsAt, endsAt: legacy.endsAt });
+    expect(patchBody(edit, { ...edit }, 'draft')).toEqual({});
+  });
+
+  it('converts across the Chicago DST changes in March and November', () => {
+    expect(createBody(form({ startsAt: '2026-03-07T12:00', endsAt: '2026-03-09T12:00' }), 'job1')).toMatchObject({
+      startsAt: '2026-03-07T18:00:00.000Z',
+      endsAt: '2026-03-09T17:00:00.000Z',
+    });
+    expect(createBody(form({ startsAt: '2026-10-31T12:00', endsAt: '2026-11-02T12:00' }), 'job1')).toMatchObject({
+      startsAt: '2026-10-31T17:00:00.000Z',
+      endsAt: '2026-11-02T18:00:00.000Z',
+    });
+  });
+
+  it('re-sends Starts and Ends with a changed zone, since the same wall times are new instants', () => {
+    expect(patchBody(form(), form({ timeZone: 'America/New_York' }), 'draft')).toEqual({
+      timeZone: 'America/New_York',
+      startsAt: '2026-12-18T14:00:00.000Z',
+      endsAt: '2026-12-26T04:59:00.000Z',
+    });
+    expect(patchBody(form(), form({ timeZone: 'America/New_York' }), 'active')).toEqual({});
+  });
+
+  it('compares Starts and Ends as instants in the zone', () => {
+    expect(validateForm(form({ startsAt: '2026-12-25T23:59', endsAt: '2026-12-25T23:59' }), 'draft').endsAt).toBe(
+      'Ends must be after Starts.'
+    );
   });
 });

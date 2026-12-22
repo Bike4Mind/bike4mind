@@ -6,8 +6,10 @@ import { BadRequestError, ConflictError, ForbiddenError } from '@bike4mind/commo
 type RouteFn = (req: unknown, res: unknown) => unknown;
 
 const h = vi.hoisted(() => ({
+  assertBonusTokens: vi.fn(),
   findById: vi.fn(),
   update: vi.fn(),
+  updateIfCurrent: vi.fn(),
   claimForSending: vi.fn(),
   claimForStart: vi.fn(),
   claimForSchedule: vi.fn(),
@@ -33,6 +35,7 @@ vi.mock('@bike4mind/database', () => ({
   emailJobRepository: {
     findById: h.findById,
     update: h.update,
+    updateIfCurrent: h.updateIfCurrent,
     claimForSending: h.claimForSending,
     claimForStart: h.claimForStart,
     claimForSchedule: h.claimForSchedule,
@@ -49,6 +52,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
 }));
 vi.mock('@bike4mind/server-utils/email/campaignSendSafeguards', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/email/campaignSendSafeguards')>()),
+  assertBonusTokensResolvable: h.assertBonusTokens,
   assertCampaignSendAllowed: h.assertCampaignSendAllowed,
 }));
 
@@ -90,6 +94,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.findById.mockResolvedValue(draftJob);
   h.update.mockImplementation(async (input: Record<string, unknown>) => ({ ...draftJob, ...input }));
+  h.updateIfCurrent.mockImplementation(async (existing: typeof draftJob, input: Record<string, unknown>) => ({
+    ...existing,
+    ...input,
+  }));
   h.claimForSending.mockResolvedValue(draftJob);
   h.claimForStart.mockResolvedValue(draftJob);
   h.claimForSchedule.mockImplementation(async (_id: string, _at: Date, input: Record<string, unknown>) => ({
@@ -142,6 +150,24 @@ describe('send safeguards on the enqueue routes', () => {
     expect(h.claimForStart).not.toHaveBeenCalled();
     expect(h.update).not.toHaveBeenCalled();
     expect(h.claimForSchedule).not.toHaveBeenCalled();
+    expect(h.sendToQueue).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['send', sendHandler, { confirmRecipientCount: 3 }, h.claimForSending],
+    ['start', startHandler, { confirmRecipientCount: 3 }, h.claimForStart],
+    ['schedule', scheduleHandler, { scheduledAt: future(), confirmRecipientCount: 3 }, h.claimForSchedule],
+  ])('%s refuses a bonus token no bonus fills before claiming', async (_name, handler, body, claim) => {
+    h.findById.mockResolvedValue({ ...draftJob, subject: 'Ends {{bonusEndsAt}}' });
+    h.assertBonusTokens.mockRejectedValueOnce(new BadRequestError('no bonus fills it'));
+
+    await expect(call(handler, body)).rejects.toMatchObject({ statusCode: 400 });
+    expect(h.assertBonusTokens).toHaveBeenCalledWith({
+      id: 'job-1',
+      templateId: 'tpl-1',
+      subject: 'Ends {{bonusEndsAt}}',
+    });
+    expect(claim).not.toHaveBeenCalled();
     expect(h.sendToQueue).not.toHaveBeenCalled();
   });
 
@@ -312,7 +338,7 @@ describe('audience lock between schedule and send', () => {
   it('PUT changes the audience of a draft job', async () => {
     await call(jobHandler, { recipientFilter: { segment: 'internal_staff' } }, 'PUT');
 
-    expect(h.update).toHaveBeenCalledWith({ id: 'job-1', recipientFilter: { segment: 'internal_staff' } });
+    expect(h.updateIfCurrent).toHaveBeenCalledWith(draftJob, { recipientFilter: { segment: 'internal_staff' } });
   });
 });
 
@@ -366,6 +392,19 @@ describe('content lock on a scheduled campaign', () => {
     expect(h.update).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['subject', { subject: 'Changed subject' }],
+    ['computed variables', { computedVariables: [{ key: 'offerEnds', kind: 'offerEndsAt', offsetHours: 24 }] }],
+  ])('refuses a key changing the %s of a scheduled campaign', async (_field, body) => {
+    h.findById.mockResolvedValue(scheduledJob);
+
+    await expect(call(jobHandler, body, 'PUT', asKey)).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: expect.objectContaining({ errorCode: 'campaign_content_locked' }),
+    });
+    expect(h.update).not.toHaveBeenCalled();
+  });
+
   it('refuses a person with only email:manage changing the variables of a scheduled campaign', async () => {
     h.findById.mockResolvedValue(scheduledJob);
 
@@ -374,6 +413,87 @@ describe('content lock on a scheduled campaign', () => {
         user: { id: 'u-1', isAdmin: false, adminPermissions: ['email:manage'], email: 'm@example.com' },
       })
     ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('lets a person with only email:manage rename a scheduled campaign when the content is unchanged', async () => {
+    h.findById.mockResolvedValue({
+      ...scheduledJob,
+      subject: 'Ends {{bonusEndsAt}}',
+      variables: new Map([
+        ['headline', 'Hello'],
+        ['cta', 'Go'],
+      ]),
+      computedVariables: [
+        { key: 'offerEnds', kind: 'offerEndsAt', offsetHours: 24 },
+        { key: 'lastCall', kind: 'offerEndsAt', offsetHours: 48 },
+      ],
+    });
+
+    const res = await call(
+      jobHandler,
+      {
+        name: 'Renamed',
+        subject: 'Ends {{bonusEndsAt}}',
+        variables: { cta: 'Go', headline: 'Hello' },
+        computedVariables: [
+          { key: 'lastCall', kind: 'offerEndsAt', offsetHours: 48 },
+          { key: 'offerEnds', kind: 'offerEndsAt', offsetHours: 24 },
+        ],
+      },
+      'PUT',
+      { user: { id: 'u-1', isAdmin: false, adminPermissions: ['email:manage'], email: 'm@example.com' } }
+    );
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(h.update).toHaveBeenCalledWith(expect.objectContaining({ name: 'Renamed' }));
+  });
+
+  it('lets email managers rename a scheduled job with unchanged legacy reserved fields', async () => {
+    const variables = { bonusEndsAt: 'Saved text', webVersionUrl: 'Old landing page' };
+    const computedVariables = [{ key: 'bonusClaimBy', kind: 'offerEndsAt', offsetHours: 48 }];
+    h.findById.mockResolvedValue({ ...scheduledJob, subject: '   ', variables, computedVariables });
+
+    const res = await call(jobHandler, { name: 'Renamed', subject: '', variables, computedVariables }, 'PUT', {
+      user: { id: 'u-1', isAdmin: false, adminPermissions: ['email:manage'], email: 'm@example.com' },
+    });
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(h.update).toHaveBeenCalledExactlyOnceWith({ id: 'job-1', name: 'Renamed' });
+    expect(h.updateIfCurrent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { variables: { bonusEndsAt: 'Different value' } },
+    { variables: { webVersionUrl: 'New reserved key' } },
+    { computedVariables: [{ key: 'bonusClaimBy', kind: 'offerEndsAt', offsetHours: 72 }] },
+  ])('refuses to change or add reserved variables in %j', async body => {
+    h.findById.mockResolvedValue({
+      ...draftJob,
+      variables: { bonusEndsAt: 'Saved text' },
+      computedVariables: [{ key: 'bonusClaimBy', kind: 'offerEndsAt', offsetHours: 48 }],
+    });
+
+    await expect(call(jobHandler, body, 'PUT')).rejects.toMatchObject({ statusCode: 400 });
+    expect(h.update).not.toHaveBeenCalled();
+    expect(h.updateIfCurrent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['subject', { subject: 'Ends soon' }],
+    ['a variable value', { variables: { headline: 'Changed', cta: 'Go' } }],
+    ['the variable set', { variables: { headline: 'Hello' } }],
+    ['a computed offset', { computedVariables: [{ key: 'offerEnds', kind: 'offerEndsAt', offsetHours: 12 }] }],
+  ])('still refuses a key changing only the %s from the stored value', async (_what, body) => {
+    h.findById.mockResolvedValue({
+      ...scheduledJob,
+      subject: 'Ends {{bonusEndsAt}}',
+      variables: { headline: 'Hello', cta: 'Go' },
+      computedVariables: [{ key: 'offerEnds', kind: 'offerEndsAt', offsetHours: 24 }],
+    });
+
+    await expect(call(jobHandler, body, 'PUT', asKey)).rejects.toMatchObject({ statusCode: 403 });
+    expect(h.update).not.toHaveBeenCalled();
+    expect(h.updateIfCurrent).not.toHaveBeenCalled();
   });
 
   it('lets a person who may send to anyone change them, and a key change them on a draft', async () => {

@@ -1,5 +1,11 @@
 # @bike4mind/cli
 
+## 5.12.0
+
+### Minor Changes
+
+- [#10638](https://github.com/Bike4Mind/bike4mind/pull/10638) [`2811dc4`](https://github.com/Bike4Mind/bike4mind/commit/2811dc4e6b5fe785e1ec538c8db5293198664e0b) Thanks [@jjmarfa](https://github.com/jjmarfa)! - functions_author toolset, add_to_lake and get_usage
+
 ## 5.11.0
 
 ### Minor Changes

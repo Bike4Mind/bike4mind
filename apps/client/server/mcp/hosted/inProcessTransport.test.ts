@@ -312,6 +312,28 @@ describe('createInProcessTransport dispatch mechanics', () => {
     }
   });
 
+  it('hands onDispatch each request with its answer, and null before rethrowing a throw', async () => {
+    const onDispatch = vi.fn();
+    const answering = (status: number) =>
+      route((_req: never, res: { status: (n: number) => { json: (b: unknown) => void } }) =>
+        res.status(status).json({ status })
+      );
+    const controller = new AbortController();
+    const traced = (handlers: Options['handlers']) =>
+      createInProcessTransport({ outer, signal: controller.signal, handlers, onDispatch });
+
+    for (const status of [200, 202, 403, 503]) {
+      const request = { params: { public_id: 'p_1' } };
+      await traced({ getPublishedPage: answering(status) }).call('getPublishedPage', request);
+      expect(onDispatch).toHaveBeenLastCalledWith(request, expect.objectContaining({ status, json: { status } }));
+    }
+
+    controller.abort(new Error('budget spent'));
+    await expect(traced({ getMe: answering(200) }).call('getMe')).rejects.toThrow('budget spent');
+    expect(onDispatch).toHaveBeenLastCalledWith({}, null);
+    expect(onDispatch).toHaveBeenCalledTimes(5);
+  });
+
   it('refuses a path param that could reach another route before any route runs', async () => {
     await expect(transport().call('getPublishedPage', { params: { public_id: '../../me' } })).rejects.toThrow(
       /Invalid path parameter/

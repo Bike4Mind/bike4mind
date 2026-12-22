@@ -228,7 +228,7 @@ fun AppRoot(
             !restored -> Unit
             !signedIn && !onboardingCompleted -> OnboardingScreen(onFinish = app.onboarding::complete)
             !signedIn -> ScreenScope(key = Screen.SignIn(graph)) {
-                SignInScreen(app = app, graph = graph, signInError = signInError)
+                SignInRoute(app = app, graph = graph, signInError = signInError)
             }
             deletion != null -> ScreenScope(key = Screen.Restore(graph)) {
                 AccountRestoreRoute(graph = graph, scheduledFor = deletion?.scheduledFor)

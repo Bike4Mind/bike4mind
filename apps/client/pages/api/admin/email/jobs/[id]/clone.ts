@@ -25,6 +25,7 @@ const handler = adminApi({
     templateId: existing.templateId,
     subject: existing.subject,
     variables: existing.variables,
+    computedVariables: existing.computedVariables ?? [],
     category: existing.category,
     status: EmailJobStatus.DRAFT,
     overallStatus: EmailJobOverallStatus.DRAFT,

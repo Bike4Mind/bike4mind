@@ -46,6 +46,7 @@ The editor shows the form on one side and a **Template Preview** on the other. O
 | **Category** (required) | Marketing, Product updates, Newsletter, Announcements or Account emails. An Account emails campaign still skips anyone who unsubscribed from all email. |
 | **Status** | Active or Inactive. Only active templates can be chosen for a campaign. |
 | **Subject Line** (required) | The email subject. Supports template variables. |
+| **Preheader** | A short line, up to 255 characters, that inboxes show after the subject. It is added as hidden text at the top of the HTML and as the first line of the plain-text part. Supports template variables. |
 | **HTML Content** (required) | The HTML email body. Supports template variables. |
 | **Plain Text Content (Optional)** | A plain-text version, sent alongside the HTML in test emails. Campaign emails are sent with the HTML content only. |
 
@@ -60,11 +61,18 @@ Click a variable chip under **Available Variables** to copy it to your clipboard
 | `{{userName}}` | Recipient full name |
 | `{{userFirstName}}` | Recipient first name |
 | `{{userEmail}}` | Recipient email address |
+| `{{recipientEmail}}` | Recipient email address (same as `{{userEmail}}`) |
 | `{{appName}}` | Application name |
 | `{{date}}` | Current date |
 | `{{unsubscribeUrl}}` | Unsubscribe link (the editor marks it as required for marketing emails) |
+| `{{preferencesUrl}}` | Link to the email preferences page, where the recipient picks which categories to get. It is the same page as `{{unsubscribeUrl}}`. |
+| `{{webVersionUrl}}` | Link to the web version of the campaign (see [Web version](#web-version)) |
+| `{{bonusEndsAt}}` | When the campaign's first bonus ends, in the bonus's time zone, for example `Monday, December 21, 2026, 12:00 PM CT`. `{{bonusEndsAt:<key>}}` names a bonus by its key. |
+| `{{bonusClaimBy}}` | The last moment the campaign's first bonus can be claimed (its end plus the claim grace days, counted as 24-hour days, so across a daylight saving change the clock time moves by an hour), in the same format. `{{bonusClaimBy:<key>}}` names a bonus by its key. |
 
-The template preview fills these with sample values.
+The template preview fills the other variables with sample values. Each recipient's own values are filled in when the campaign is sent, so these names cannot be used as campaign variables (see [Content](#content)).
+
+The two bonus variables are filled only in a campaign that has a bonus: a template's own test email and preview leave them as written. When a campaign's content (including a campaign variable's value) uses one that none of its bonuses fills, the campaign preview lists it, the **Send** button is disabled, and sending, scheduling and test sends are refused until the bonus is added or the variable removed. A scheduled campaign that reaches its send time in that state is marked failed instead of sent.
 
 ### What's New content
 
@@ -152,7 +160,7 @@ The **Campaigns** view lists campaigns, newest first, 25 per page:
 
 You can change the page size. Hover a row for **View or edit campaign** and **Clone campaign**. Select **New campaign** to create one.
 
-**Clone campaign** creates a draft named with " (Copy)" that keeps the template, subject, recipients and test-mode settings, with all counts reset. There is no way to delete a campaign.
+**Clone campaign** creates a draft named with " (Copy)" that keeps the template, subject, variables, offer end date, recipients and test-mode settings, with all counts reset. There is no way to delete a campaign.
 
 ### Campaign filters
 
@@ -168,17 +176,40 @@ Select **Filters** to show:
 
 ### Campaign editor
 
-The campaign editor shows the settings in collapsible sections on one side and an email preview on the other. While a campaign is sending, editing is disabled.
+The campaign editor shows five numbered steps on one side (**Template**, **Content**, **Preview**, **Audience** and **Send**) and an email preview on the other. While a campaign is sending, editing is disabled.
 
-#### Campaign Details
+#### Template
 
 | Field | Description |
 |-------|-------------|
 | **Campaign Name** (required) | A name for the campaign. |
-| **Template** (required) | One of the active templates among the 100 newest templates. |
-| **Subject Override (Optional)** | Changes the subject shown in the email preview. Sent campaign emails use the template's **Subject Line**. |
+| **Template** (required) | One of the active templates among the 100 newest templates. Changing the template also changes the campaign's category. The template is locked while the campaign is scheduled or queued; cancel the schedule to change it. |
 
-#### Recipients
+#### Content
+
+| Field | Description |
+|-------|-------------|
+| **Subject Override (Optional)** | Replaces the template's **Subject Line**, in the preview and in the emails that are sent. Leave it blank to use the template's subject. |
+| **Variables** | Extra values for this campaign. Each key fills `{{key}}` in the template's subject, preheader, HTML and plain text. Select **Add variable** to add one. |
+| **Offer end date** | Adds a variable (named `offerEndsAt` by default) set to a date and time a number of hours after the send starts, shown as `YYYY-MM-DD HH:mm UTC`. Select **Add offer end date** to add it. Every recipient of one send gets the same value. Before the first send, the preview counts from now. |
+
+Variable rules:
+
+- A key starts with a letter, then letters, digits or underscores, up to 64 characters.
+- A value can be up to 10,000 characters.
+- The names in [Available variables](#available-variables) are filled in for each recipient, so they cannot be used as keys.
+- A key cannot be both a variable and the offer end date.
+- The offer end date is 1 to 8,760 hours after the send starts.
+
+#### Preview
+
+The **Preview** step shows the saved campaign as your chosen recipient will get it, using the same render as the real send. It shows "Save the campaign to preview it." while the campaign is new or has unsaved changes. When the preview of the saved campaign is ready, the step shows a **Checked** chip and **Open full preview** opens a larger view. Links in the preview use a placeholder token, so they do not work when clicked.
+
+#### Audience
+
+The **Audience** step holds the recipients and test mode. Recipients and test mode are locked while the campaign is scheduled or queued.
+
+##### Recipients
 
 | Option | Description |
 |--------|-------------|
@@ -189,15 +220,15 @@ The campaign editor shows the settings in collapsible sections on one side and a
 
 A summary shows **Total**, **Eligible** and **Excluded** counts. Excluded recipients are those who unsubscribed from all email or from the template's category, plus addresses that hard-bounced or marked an earlier email as spam. Those addresses are suppressed automatically and get no more campaign email. An inline table lists the first five eligible recipients, with search; **View All N Recipients** opens the full list (the preview returns at most 100).
 
-#### Test Mode
+##### Test Mode
 
 With **Enable Test Mode** on, emails are composed for real recipients (to preview personalization) but delivered to the addresses in **Test Email Addresses (one per line)**, and the subject is prefixed with `[TEST]`. One email is sent per test address, up to the number of recipients the campaign targets. Unsubscribed recipients are not filtered out in test mode.
 
-#### Send Campaign
+#### Send
 
 | Action | Description |
 |--------|-------------|
-| **Send Campaign** or **Send Test** | Sends now. When there are unsaved changes or the campaign is new, the label adds "(Save & Send)" and the campaign is saved first. Disabled when there are no eligible recipients. |
+| **Send Campaign** or **Send Test** | Sends now. For a saved campaign, disabled until the **Preview** step shows the saved version. A new campaign can use **Save & Send** directly. Also disabled when there are no eligible recipients. |
 | **Schedule** | For a saved campaign still in draft status. Pick a **Send At** time in the future, then select **Schedule**. Scheduled campaigns are checked every 5 minutes. A scheduled send uses the saved recipients and does not apply Test Mode, so it emails the real recipients even when Test Mode is on. |
 | **Cancel Schedule** | Cancels a scheduled send. |
 | **Cancel All Pending** | While a campaign is sending, cancels the emails not yet sent. |
@@ -222,6 +253,14 @@ A saved campaign also shows:
 
 - **Email Status Summary**: Total, Sent, Failed, Pending and Processing counts (plus Cancelled once any email is cancelled), unique **Opened** and **Clicked** counts, and an **Exclude Test Emails** checkbox. **Bounced** (counted inside Failed) and **Complained** (counted inside Sent) cards appear once any email bounces or is marked as spam. Bounces and complaints can arrive a few minutes after sending, so a campaign shown as complete can turn partial when a late bounce comes in.
 - **Activity History**: each email attempt, searchable by email or subject and filterable by status and date. By default it shows the last 30 days and excludes test emails. You can open an attempt to see the email that was sent.
+
+#### Web version
+
+Each campaign has a web version at a public link you can add to a template with `{{webVersionUrl}}` (for example, a "View in your browser" link). The page opens when the mail transport records its first successful send to a non-test recipient outside the staff domains. The campaign keeps the same link for future visits.
+
+The page uses the template, subject and variables captured when that send run began. Later edits and subsequent sends do not change it. Links without a recorded successful send tied to their snapshot show a "not found" page.
+
+The web version shows the campaign without anyone's personal details: the recipient name variables read "there", the recipient email variables are empty, and the unsubscribe and preferences links open the email preferences in the app's profile settings, where a signed-in reader manages their own. Search engines are asked not to index the page.
 
 ## Related Articles
 

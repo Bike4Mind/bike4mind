@@ -63,8 +63,8 @@ const CategoryTable: FC<{ breakdown: ContextBreakdown }> = ({ breakdown }) => {
       <thead>
         <tr>
           <th>Category</th>
-          <th style={{ width: 120 }}>Tokens</th>
-          <th style={{ width: 90 }}>Share</th>
+          <th style={{ width: '7.5rem' }}>Tokens</th>
+          <th style={{ width: '5.625rem' }}>Share</th>
         </tr>
       </thead>
       <tbody>
@@ -86,9 +86,9 @@ const LayerTable: FC<{ layers: ContextBreakdown['layers'] }> = ({ layers }) => (
       <thead>
         <tr>
           <th>Layer</th>
-          <th style={{ width: 110 }}>Origin</th>
-          <th style={{ width: 100 }}>Tokens</th>
-          <th style={{ width: 130 }}>Delivered</th>
+          <th style={{ width: '6.875rem' }}>Origin</th>
+          <th style={{ width: '6.25rem' }}>Tokens</th>
+          <th style={{ width: '8.125rem' }}>Delivered</th>
         </tr>
       </thead>
       <tbody>
@@ -111,9 +111,9 @@ const ToolTable: FC<{ tools: ContextBreakdown['tools'] }> = ({ tools }) => (
       <thead>
         <tr>
           <th>Tool</th>
-          <th style={{ width: 90 }}>Calls</th>
-          <th style={{ width: 90 }}>Failed</th>
-          <th style={{ width: 110 }}>Time</th>
+          <th style={{ width: '5.625rem' }}>Calls</th>
+          <th style={{ width: '5.625rem' }}>Failed</th>
+          <th style={{ width: '6.875rem' }}>Time</th>
         </tr>
       </thead>
       <tbody>

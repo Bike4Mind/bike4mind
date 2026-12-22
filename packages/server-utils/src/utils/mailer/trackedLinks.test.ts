@@ -74,4 +74,12 @@ describe('wrapLinksForTracking', () => {
     const tracked = `${BASE}/api/email/track/click/${TOKEN}?url=${encodeURIComponent('https://e.org/real?a=1&b=2')}`;
     expect(wrapped).toBe(html.replace('href="https://e.org/real?a=1&amp;b=2"', `href="${tracked}"`));
   });
+
+  it('leaves the view-in-browser link bare while still wrapping a normal link', () => {
+    const view = `${BASE}/email/view/${TOKEN}`;
+    const html = `<a href="${view}">View in browser</a><a href="https://e.org/real">Read</a>`;
+    const wrapped = wrapLinksForTracking(html, TOKEN, BASE);
+    const tracked = `${BASE}/api/email/track/click/${TOKEN}?url=${encodeURIComponent('https://e.org/real')}`;
+    expect(wrapped).toBe(`<a href="${view}">View in browser</a><a href="${tracked}">Read</a>`);
+  });
 });

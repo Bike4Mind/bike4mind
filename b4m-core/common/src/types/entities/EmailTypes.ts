@@ -1,5 +1,6 @@
 import { IBaseRepository, IMongoDocument } from '.';
 import { PaginatedResponse } from '../common';
+import type { EmailComputedVariable } from '../../schemas/emailJobVariables';
 import type { EmailRecipientFilter } from '../../schemas/emailRecipientFilter';
 
 // ================== ENUMS ==================
@@ -90,6 +91,9 @@ export const EMAIL_CATEGORY_DESCRIPTIONS: Record<EmailCategory, string> = {
 
 // ================== EMAIL TEMPLATE ==================
 
+/** Inbox clients show roughly the first 100-150 characters; the cap only bounds storage. */
+export const PREHEADER_MAX_LENGTH = 255;
+
 /**
  * Base interface for email template data
  */
@@ -100,6 +104,7 @@ export interface IEmailTemplate {
   subject: string; // supports variables like {{userName}}
   htmlContent: string; // HTML template with variables
   textContent?: string; // Plain text part; derived from htmlContent when empty
+  preheader?: string; // Inbox preview text, injected as the first (hidden) element of the HTML and first line of the text
   category: EmailCategory;
   // Sender overrides, each falling back to the global sender. fromAddress must be on the sending domain.
   fromName?: string;
@@ -142,6 +147,7 @@ export interface IEmailJob {
   templateId: string;
   subject?: string; // override template subject
   variables: Record<string, string>; // job-level variables
+  computedVariables?: EmailComputedVariable[]; // evaluated per send, see renderCampaign in server-utils
   category: EmailCategory;
   status: EmailJobStatus;
 
@@ -181,6 +187,24 @@ export interface IEmailJob {
   // Audit
   createdBy: string;
   startedBy?: string; // Who triggered the campaign (user ID or 'scheduler' for automated)
+
+  /** Unguessable key of the public web version page; absent on jobs created before it existed until their next send. */
+  webVersionToken?: string;
+
+  /** Neutral render inputs for the first run with a confirmed non-staff, non-test transport success. */
+  webVersionSnapshot?: EmailWebVersionSnapshot;
+  /** An unbound legacy snapshot lacks this proof and is not served. */
+  webVersionDeliveredAttemptId?: string | null;
+}
+
+/** De-personalised render inputs, frozen when a campaign first goes to real (non-test, non-staff-only) recipients. */
+export interface EmailWebVersionSnapshot {
+  subject: string;
+  htmlContent: string;
+  textContent?: string;
+  preheader?: string;
+  variables: Record<string, string>;
+  sentAt: Date;
 }
 
 /**
@@ -194,6 +218,9 @@ export interface IEmailJobDocument extends IEmailJob, IMongoDocument {}
 export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> {
   findByDraftKey: (draftKey: string) => Promise<IEmailJobDocument | null>;
   findByStatus: (status: EmailJobStatus) => Promise<IEmailJobDocument[]>;
+  findByWebVersionToken: (token: string) => Promise<IEmailJobDocument | null>;
+  ensureWebVersionToken: (id: string) => Promise<string | null>;
+  createWebVersionCandidate: (id: string, snapshot: EmailWebVersionSnapshot) => Promise<string | null>;
   findDueScheduledJobs: () => Promise<IEmailJobDocument[]>;
   listJobs: (options: {
     page: number;
@@ -243,6 +270,7 @@ export interface IEmailSendAttempt {
   isTestEmail?: boolean; // Was this a test send?
   originalRecipient?: string; // If test, the original intended recipient email
   testSubjectIndicator?: boolean; // Whether [TEST] was added to subject
+  isStaffOnly?: boolean; // Sent by a run restricted to staff domains; absent on attempts that predate the marker
 
   // Send metadata
   sentBy?: string; // User who triggered this send
@@ -256,6 +284,14 @@ export interface IEmailSendAttempt {
   // Batch send lease and sent marker (apps/workers/src/queueHandlers/emailBatch.ts)
   claimedAt?: Date;
   sendAccepted?: { at: Date; queued: boolean };
+
+  /** Reference to the job-owned candidate for this orchestration. Null means ineligible for publication. */
+  webVersionCandidateId?: string | null;
+  /** Retired anchor fields, retained only to keep old documents hidden and redacted. */
+  webVersionSourceAttemptId?: string | null;
+  webVersionCandidate?: EmailWebVersionSnapshot;
+  /** Records a successful transport result even when open/click state already advanced. */
+  webVersionTransportAcceptedAt?: Date;
 
   // SES feedback (apps/workers/src/queueHandlers/sesFeedback.ts)
   providerMessageId?: string;

@@ -322,6 +322,10 @@ export class AnthropicBackend implements ICompletionBackend {
     return this.credential.kind === 'federated';
   }
 
+  get supportsSingleAttempt(): boolean {
+    return !this.usesFederatedCredentials;
+  }
+
   /**
    * Fix the credential for the next request and return the client that matches it. Runs
    * before anything is sent; see ResolvedProviderCredential for why a later failure never
@@ -929,7 +933,7 @@ export class AnthropicBackend implements ICompletionBackend {
     cb: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
-    const retrySignal = getAbortAwareRetrySignal(options, true);
+    const retrySignal = getAbortAwareRetrySignal(options, this.supportsSingleAttempt);
     if (retrySignal && this.usesFederatedCredentials) {
       throw new Error('Abort-aware completion retries do not support federated credentials');
     }

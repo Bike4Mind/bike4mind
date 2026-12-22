@@ -135,8 +135,8 @@ export async function analyzeEmail(
 
       // Capture token usage
       if (completionInfo) {
-        inputTokens = completionInfo.inputTokens || 0;
-        outputTokens = completionInfo.outputTokens || 0;
+        if (completionInfo.inputTokens !== undefined) inputTokens = completionInfo.inputTokens;
+        if (completionInfo.outputTokens !== undefined) outputTokens = completionInfo.outputTokens;
       }
     }
   );
