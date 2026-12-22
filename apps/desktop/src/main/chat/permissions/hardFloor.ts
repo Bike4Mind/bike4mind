@@ -11,7 +11,7 @@ import {
 } from './commandWords';
 import type { ApprovalPrompt } from '../tools/types';
 import { WSL_REPORTS, WSL_RUNS } from '../tools/shellScan';
-import { nestedScript, shellWords, unreadShellParts, withoutQuotes } from './shellText';
+import { nestedScript, shellWords, unquotedWords, unreadShellParts, withoutQuotes } from './shellText';
 import type { ApprovalReasonCode, CodedReason } from './approvalReasons';
 
 /**
@@ -135,6 +135,8 @@ export type ShellFloorFacts = {
      * its words already split so a quoted word stays whole (shellText.ts shellWords).
      */
     words: string | readonly string[];
+    /** The part as written, quotes kept, when `words` has them removed. */
+    source?: string;
     /** This part deletes recursively or forcefully, and names or runs in a folder outside the granted ones. */
     deletesOutside?: true;
     /** A `git push` target the scan read, when this part pushes. */
@@ -181,7 +183,8 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
       if (publishes(words)) add('publish', 'Publishes a package or a release, which others can install at once.');
       if (deletesRemotely(words))
         add('remote-delete', 'Deletes something on a remote service, which cannot be undone.');
-      if (forcesSharedBranch(command.push, words)) {
+      const source = command.source ?? (typeof command.words === 'string' ? command.words : '');
+      if (forcesSharedBranch(command.push, words, source)) {
         add('force-push', 'Force-pushes to a default or unnamed branch, which can overwrite work others share.');
       }
       if (dumpsEnvironment(words, wrapped, invoked[0] === words[0] ? literal.slice(1) : words.slice(1)))
@@ -193,7 +196,7 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
       // `eval "npm publish"` and `sh -c 'git clean -fdx'` run their argument as a script: read it the same way.
       const nested = depth < MAX_NESTING ? nestedScript(words) : null;
       if (nested) {
-        const commands = unreadShellParts(nested).map(part => ({ words: shellWords(part) }));
+        const commands = unreadShellParts(nested).map(part => ({ words: shellWords(part), source: part }));
         for (const [code, sentence] of shellFloorReasons(
           { commands, envFiles: [], outbound: [], writes: [] },
           depth + 1
@@ -248,6 +251,7 @@ export function unreadShellFloor(command: string, place: UnreadPlace): CodedReas
   const reasons = shellFloorReasons({
     commands: partWords.map((words, index) => ({
       words,
+      source: parts[index],
       ...(deletesOutsideByText(programs[index], place) ? { deletesOutside: true as const } : {}),
     })),
     envFiles: [...command.matchAll(ENV_NAME)].map(match => match[1]).filter(isCredentialFile),
@@ -420,21 +424,41 @@ function deletesRemotely(words: readonly string[]): boolean {
 const SHARED_BRANCHES = /^(main|master|trunk|develop|development|production|release(\/.*)?)$/;
 const FORCE_OPTION = /^(-f|--force|--force-with-lease(=.*)?|--force-if-includes|-[a-z]*f[a-z]*)$/;
 
+/** Whether a brace expansion may make a `+ref` or a force option: `{+main,}`, `{main,-f}`, `-{f,f}`. */
+const bracesMayForce = ({ value, unquoted }: { value: string; unquoted: string }): boolean =>
+  unquoted.includes('{') && (/[{,]\+/.test(value) || (/(^|[{,])-/.test(value) && value.includes('f')));
+
+/**
+ * Whether bash may turn a word into other words: braces, a pattern, a leading `~`, `$` or a backtick left
+ * unquoted. Deliberately wider than bash (`{}` stays as written): a false hit only asks.
+ */
+const bashMayRewrite = (unquoted: string): boolean => /[{}*?[$`]/.test(unquoted) || /(^\+?|:)~/.test(unquoted);
+
 /**
  * A forced push whose destinations are not all plainly named branches the agent may rewrite: a
  * default-like branch, a pattern, a qualified ref, HEAD, a word filled at run time, or no destination
- * at all (git then picks one the scan cannot see). `push` is the target the scan read, when it read one.
+ * at all (git then picks one the scan cannot see), or any argument bash may rewrite (`source` keeps the
+ * quoting that tells). `push` is the target the scan read, when it read one.
  */
 function forcesSharedBranch(
   push: { destinations: readonly string[]; force: boolean } | undefined,
-  words: readonly string[]
+  words: readonly string[],
+  source: string
 ): boolean {
   const index = gitSubcommandIndex(words);
   if (index < 0 || words[index] !== 'push') return false;
   const rest = words.slice(index + 1);
+  const written = unquotedWords(source);
+  const pushAt = written.findIndex(word => word.value === 'push');
+  const rewritten = pushAt < 0 ? [] : written.slice(pushAt + 1).filter(word => bashMayRewrite(word.unquoted));
   // `+ref` forces that ref even without a force option.
-  const forced = push?.force === true || rest.some(word => FORCE_OPTION.test(word) || /^\+[^+]/.test(word));
+  const forced =
+    push?.force === true ||
+    rest.some(word => FORCE_OPTION.test(word) || /^\+[^+]/.test(word)) ||
+    rewritten.some(bracesMayForce);
   if (!forced) return false;
+  // A rewritten remote counts too: it can become extra refspecs.
+  if (rewritten.some(word => !word.value.startsWith('-') || bracesMayForce(word))) return true;
   // The words' own refspecs when the scan read no target: `<remote> <src>:<dst>` or `<remote> <branch>`.
   const destinations =
     push?.destinations ??
@@ -442,19 +466,26 @@ function forcesSharedBranch(
       .slice(1)
       .map(refspec => refspec.slice(refspec.indexOf(':') + 1));
   if (destinations.length === 0) return true;
-  return destinations.some(destination => {
-    const branch = destination.replace(/^\+/, '').replace(/^refs\/heads\//, '');
-    return (
-      branch === '' ||
-      branch === '@' ||
-      branch === 'HEAD' ||
-      branch.includes('*') ||
-      // A word the shell fills at run time may name any branch.
-      /[$`]/.test(branch) ||
-      /^(refs|heads|remotes|tags)\//.test(branch) ||
-      SHARED_BRANCHES.test(branch)
-    );
-  });
+  // Judged with shell quoting removed as well as by the scan's target.
+  const asWritten = (pushAt < 0 ? [] : written.slice(pushAt + 1))
+    .filter(word => !word.value.startsWith('-'))
+    .slice(1)
+    .map(word => word.value.slice(word.value.indexOf(':') + 1));
+  return [...destinations, ...asWritten].some(mayBeSharedBranch);
+}
+
+function mayBeSharedBranch(destination: string): boolean {
+  const branch = destination.replace(/^\+/, '').replace(/^refs\/heads\//, '');
+  return (
+    branch === '' ||
+    branch === '@' ||
+    branch === 'HEAD' ||
+    branch.includes('*') ||
+    // A word the shell fills at run time may name any branch.
+    /[$`]/.test(branch) ||
+    /^(refs|heads|remotes|tags)\//.test(branch) ||
+    SHARED_BRANCHES.test(branch)
+  );
 }
 
 /**

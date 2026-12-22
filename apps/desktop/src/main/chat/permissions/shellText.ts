@@ -71,6 +71,66 @@ export function normalizedPart(part: string): string {
   return words.join(' ');
 }
 
+/**
+ * `script` split as shellWords, but with quoted and escaped characters blanked to `_`, so what is left of a
+ * word is only what bash may still rewrite. `$` and a backtick stay live inside double quotes and `$'...'`.
+ * Redirects, their targets and comments are dropped. `value` is the word as shellWords would read it.
+ */
+export function unquotedWords(script: string): { value: string; unquoted: string }[] {
+  const words: { value: string; unquoted: string }[] = [];
+  let value = '';
+  let unquoted = '';
+  let inWord = false;
+  let quote: '"' | "'" | null = null;
+  let redirectTarget = false;
+  const add = (char: string, live: boolean): void => {
+    value += char;
+    unquoted += live ? char : '_';
+    inWord = true;
+  };
+  const end = (): void => {
+    if (!inWord) return;
+    if (!redirectTarget) words.push({ value, unquoted });
+    redirectTarget = false;
+    value = '';
+    unquoted = '';
+    inWord = false;
+  };
+  for (let index = 0; index < script.length; index += 1) {
+    const char = script[index] as string;
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      else add(char, false);
+    } else if (char === '\\') {
+      index += 1;
+      if (script[index] !== '\n') add(script[index] ?? '', false);
+    } else if (quote === '"') {
+      if (char === '"') quote = null;
+      else add(char, char === '$' || char === '`');
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      inWord = true;
+    } else if (char === '#' && !inWord) {
+      const newline = script.indexOf('\n', index);
+      index = newline === -1 ? script.length : newline;
+    } else if (char === '<' || char === '>') {
+      // `2>` names a file descriptor, not an argument.
+      if (/^\d+$/.test(unquoted)) inWord = false;
+      end();
+      value = '';
+      unquoted = '';
+      while ('<>&|'.includes(script[index + 1] ?? ' ')) index += 1;
+      redirectTarget = true;
+    } else if (/\s|[;&|]/.test(char)) {
+      end();
+    } else {
+      add(char, true);
+    }
+  }
+  end();
+  return words;
+}
+
 const SHELLS: ReadonlySet<string> = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish']);
 
 /** The script an `eval` or a shell's `-c` runs, as text, or null when `words` is neither. */
