@@ -225,8 +225,8 @@ export interface ChatToolCall {
    */
   approvalWhy?: { by: ChatApprovalWhyBy; reason: string };
   /**
-   * Set with `approvalId` when the gate asks about this call in every mode because it acts as the
-   * signed-in user (`askInFull`). Only the full app card may answer it, never the menu bar.
+   * Set with `approvalId` when the call runs outside the sandbox (the `escape` effect) or its tool sets
+   * `askInFull`. Only its own full app card may answer it, never the menu bar or a batched "Allow all".
    */
   approvalInAppOnly?: boolean;
   /**

@@ -799,6 +799,16 @@ describe('ChatService approval record', () => {
       expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
     });
 
+    it('names the ask rule, not the mode, for a call Full access would run', async () => {
+      rules = ruleSet({ ask: ['Bash(ls:*)'] });
+      vi.spyOn(shellScanner, 'scanShell').mockResolvedValue(null);
+      await run('full', 'ls notes.txt');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.askedFor).toEqual(['ask-rule']);
+      expect(entry.approval.askedBecause).toContain('Asked because of the rule');
+      expect(entry.approval.askedBecause).not.toContain('asks in every mode');
+    });
+
     it('adds no Full access reason in ask mode', async () => {
       vi.spyOn(shellScanner, 'scanShell').mockResolvedValue(null);
       await run('ask', 'ls notes.txt');

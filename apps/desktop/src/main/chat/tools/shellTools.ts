@@ -1057,8 +1057,8 @@ export async function shellApproval(
   // one source: `scriptAsks` and `scriptAsksInFull` are derived from these flags. The file tools refuse
   // the protected writes, and reads of secrets, in every mode, so 'full' stops for those too.
   const reasonList: ShellReason[] = [
-    // Full access stops too: the user turned the sandbox on, and leaving it is the one thing it cannot bound.
-    ...(escape ? [shellReason('sandbox-escape', sandboxEscapeSentence(input), { auto: true, full: true })] : []),
+    // Asks in Ask and Approve for me; Full access runs it (the `escape` effect in permissions/decide.ts).
+    ...(escape ? [shellReason('sandbox-escape', sandboxEscapeSentence(input), { auto: true })] : []),
     ...(scriptCheckFailed
       ? [
           shellReason(

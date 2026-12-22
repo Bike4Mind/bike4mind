@@ -10557,15 +10557,16 @@ export class ChatService {
     const fullAccessStops = codedFullAccessStops.map(([, reason]) => reason);
     const unshownStops = [...floorReasons, ...fullAccessStops].filter(reason => !asked.prompt.detail.includes(reason));
     const fullAccessExplanation = fullAccessStops.join(' ');
-    // A tool's reasons can include context that does not itself stop Full access. Name the
-    // every-mode floor separately instead of attributing that floor to every tool check.
-    const loggedFullAccessExplanation =
-      prompt.askInFull && !prompt.irreversible && prompt.reasons?.length
-        ? `This tool asks in every mode. Tool checks: ${fullAccessExplanation}`
-        : fullAccessExplanation;
     // The tool's own effect asked at the mode step (a run outside the sandbox, a signed-in site), or it cannot be undone.
     const toolStopped =
       prompt.irreversible === true || decision.parts.some(part => part.verdict === 'ask' && part.step === 'mode');
+    // A tool's reasons can include context that does not itself stop Full access. Name the
+    // every-mode floor separately instead of attributing that floor to every tool check, and only
+    // when the mode itself asked: an ask rule draws this card for calls Full access would run.
+    const loggedFullAccessExplanation =
+      toolStopped && prompt.askInFull && !prompt.irreversible && prompt.reasons?.length
+        ? `This tool asks in every mode. Tool checks: ${fullAccessExplanation}`
+        : fullAccessExplanation;
     let approvalDetail = asked.prompt.detail;
     const visibleToolReasons = (asked.prompt.reasons ?? []).filter((reason, index) => {
       const code = asked.prompt.reasonCodes?.[index];
@@ -10649,7 +10650,7 @@ export class ChatService {
             ...(prompt.irreversible ? { approvalIrreversible: true } : {}),
             ...(prompt.allowOnce ? { approvalOnceOnly: true } : {}),
             ...(approvalWhy ? { approvalWhy } : {}),
-            ...(asked.prompt.askInFull ? { approvalInAppOnly: true } : {}),
+            ...(asked.prompt.askInFull || asked.prompt.effects?.includes('escape') ? { approvalInAppOnly: true } : {}),
             ...(alwaysScope
               ? {
                   approvalAlways: alwaysScope.shown,
