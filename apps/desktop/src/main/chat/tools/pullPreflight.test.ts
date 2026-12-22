@@ -113,6 +113,20 @@ describe('reading a call that brings commits in', () => {
     expect(readPullCall(command, '/p')).toBeNull();
   });
 
+  it.each([
+    'cd sub && git pull',
+    'pushd sub; git pull',
+    'X=1; git pull',
+    'cd sub && git fetch && git merge origin/main',
+  ])('leaves %s unread: a folder change before the update moves what it compares', command => {
+    expect(readPullCall(command, '/p')).toBeNull();
+  });
+
+  it('reads parts after the update, and plain git parts before it', () => {
+    expect(readPullCall('git pull && cd sub && ls', '/p')?.targets).toEqual(['@{u}']);
+    expect(readPullCall('git status && git pull', '/p')?.targets).toEqual(['@{u}']);
+  });
+
   it('marks an option it does not know as unreadable, so the call is not started blind', () => {
     expect(readPullCall('git pull -X theirs', '/p')?.unreadable).toBe(true);
     expect(readPullCall('git pull -s ours', '/p')?.unreadable).toBe(true);
@@ -187,14 +201,39 @@ describe('the check before a pull starts', () => {
     expect(verdict.message).toContain('.claude/hooks/h.sh');
   });
 
-  it('does not start a merge over an untracked place file or a place changed in the work tree', async () => {
+  it('leaves an untracked or locally edited place to git for a merge, and counts it for a rebase', async () => {
     const { project } = await fixture({ 'src/index.ts': 'two\n' });
     await put(project, '.claude/commands/mine.md', 'x\n');
-    expect((await verdictOf('git pull', project)).start).toBe(false);
-    await rm(join(project, '.claude/commands/mine.md'));
     expect((await verdictOf('git pull', project)).start).toBe(true);
+    expect((await verdictOf('git pull --ff-only', project)).start).toBe(true);
+    expect((await verdictOf('git pull --rebase', project)).start).toBe(false);
+    await rm(join(project, '.claude/commands/mine.md'));
     await put(project, '.mcp.json', '{"edited":true}\n');
+    expect((await verdictOf('git pull', project)).start).toBe(true);
+    expect((await verdictOf('git pull --rebase', project)).start).toBe(false);
+  });
+
+  it('starts a plain pull over a local commit that changed a place, and not a rebase of it', async () => {
+    const { project } = await fixture({ 'src/index.ts': 'two\n' });
+    await put(project, '.claude/skills/s/SKILL.md', 'local\n');
+    await git(project, 'add', '.');
+    await git(project, 'commit', '-q', '-m', 'local skill');
+    expect((await verdictOf('git pull', project)).start).toBe(true);
+    expect((await verdictOf('git pull --no-rebase', project)).start).toBe(true);
+    expect((await verdictOf('git pull --rebase', project)).start).toBe(false);
+    await git(project, 'config', 'pull.rebase', 'true');
     expect((await verdictOf('git pull', project)).start).toBe(false);
+    expect((await verdictOf('git pull --ff-only', project)).start).toBe(true);
+    await git(project, 'config', 'pull.rebase', 'false');
+    await git(project, 'config', 'branch.main.rebase', 'true');
+    expect((await verdictOf('git pull', project)).start).toBe(false);
+  });
+
+  it('stops a pull that brings a place from any folder of the project, as the profile denies it there', async () => {
+    const { project } = await fixture({ 'docs/.mcp.json': '{}\n' });
+    const verdict = await verdictOf('git pull', project);
+    expect(verdict.start).toBe(false);
+    if (!verdict.start) expect(verdict.message).toContain('docs/.mcp.json');
   });
 
   it('does not start a call it could not read', async () => {

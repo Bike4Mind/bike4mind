@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { branchTracksUpstream, incomingPlaceChanges } from './shellWrites';
+import { branchTracksUpstream, incomingPlaceChanges, pullRebases } from './shellWrites';
 
 /**
  * A call made of plain git parts that bring in commits (`pull`, `fetch`, `merge`, `rebase`), read well enough to
@@ -13,6 +13,8 @@ export interface PullCall {
   targets: string[];
   /** The folder the update runs in. */
   directory: string;
+  /** How each update part brings the commits in: a merge, a rebase, or as the repository's config says (a plain pull). */
+  modes: ('merge' | 'rebase' | 'config')[];
   /** Something about the update could not be read, so what it writes is not known. */
   unreadable: boolean;
 }
@@ -73,10 +75,13 @@ export function readPullCall(command: string, cwd: string): PullCall | null {
   if (SHELL_SPECIAL.test(command)) return null;
   const joined = command.replace(/&&/g, ';');
   if (joined.includes('&')) return null;
-  const call: PullCall = { fetches: [], targets: [], directory: cwd, unreadable: false };
+  const call: PullCall = { fetches: [], targets: [], directory: cwd, modes: [], unreadable: false };
+  const chain: (GitPart | null)[] = [];
+  let lastUpdate = -1;
   let found = false;
   for (const segment of joined.split(';')) {
     const part = gitPart(segment, cwd);
+    chain.push(part);
     if (part === null) continue;
     const { sub, args } = part;
     if (sub === 'fetch') {
@@ -85,6 +90,8 @@ export function readPullCall(command: string, cwd: string): PullCall | null {
     }
     if (sub !== 'pull' && sub !== 'merge' && sub !== 'rebase') continue;
     if (args.some(arg => IN_PROGRESS.has(arg))) continue;
+    lastUpdate = chain.length - 1;
+    call.modes.push(updateMode(sub, args));
     if (found && part.directory !== call.directory) call.unreadable = true;
     if (!found) call.directory = part.directory;
     found = true;
@@ -106,8 +113,19 @@ export function readPullCall(command: string, cwd: string): PullCall | null {
     }
   }
   if (!found) return null;
+  // The folder and refs of an update are read from the call as written, which a `cd`, `pushd` or assignment before it
+  // would change; such a call is left to run as it did.
+  if (chain.slice(0, lastUpdate).some(part => part === null)) return null;
   if (call.targets.includes('')) call.unreadable = true;
   return call;
+}
+
+function updateMode(sub: string, args: readonly string[]): 'merge' | 'rebase' | 'config' {
+  if (sub === 'rebase') return 'rebase';
+  if (sub === 'merge') return 'merge';
+  if (args.some(arg => arg === '--rebase' || arg === '-r' || /^--rebase=(true|merges)$/.test(arg))) return 'rebase';
+  if (args.some(arg => arg === '--no-rebase' || arg === '--rebase=false' || arg === '--ff-only')) return 'merge';
+  return 'config';
 }
 
 function blocked(message: string, asksOnRetry: boolean): PreflightVerdict {
@@ -152,7 +170,11 @@ export async function preflightPull(
   // Without an upstream a bare pull, merge or rebase stops on its own before it writes anything.
   const targets = call.targets.filter(target => target !== UPSTREAM || tracks);
   if (targets.length === 0) return { start: true };
-  const places = await incomingPlaceChanges(call.directory, targets);
+  // A merge writes only what the target changed; a rebase, or a pull whose config cannot be read, also touches local
+  // changes and commits, so it is compared whole.
+  const configured = call.modes.includes('config') ? await pullRebases(call.directory) : false;
+  const rebase = call.modes.includes('rebase') || configured !== false;
+  const places = await incomingPlaceChanges(call.directory, targets, rebase);
   if (places === null) {
     return blocked(
       'Not run: what this call would write could not be read, so nothing was changed. Ask the user whether to go ahead; ' +

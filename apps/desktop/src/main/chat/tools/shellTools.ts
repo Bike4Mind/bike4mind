@@ -618,18 +618,45 @@ function writesLoadedPlace(scan: ShellScan): boolean {
   // A git form the scan does not list (`--outpu=`, `-o<file>`) is not known to only read, whatever the scan assumed;
   // it can only be judged by what its words name.
   if (scan.commands.some(entry => entry.gitUnlisted !== undefined && namesLoadedPlace(entry.words))) return true;
-  if (scan.readOnly || onlyInertCommands(scan)) return false;
+  // A call is never quieter than the parts of it that are not a read, an inert git form or a script run: those are
+  // set aside (`remainderOf`) and the rest is judged as a call of its own.
+  const rest = remainders.get(scan.commands);
+  if (rest === 'none') return false;
+  const judged = rest ?? scan;
+  if (judged.readOnly || onlyInertCommands(judged)) return false;
   // A glob is reduced to its folder by the scan, so the words of the commands that may change files are read for it.
-  const globbed = scan.commands
+  const globbed = judged.commands
     .filter(entry => !entry.readOnly && !cannotChangeNamedFiles(entry.words))
     .some(entry => entry.words.split(/\s+/).some(globMayNameLoadedFile));
-  if (globbed) return true;
-  if (![...(scan.writtenPlaces ?? []), ...(scan.paths ?? [])].some(path => isProjectLoadedPath(path))) return false;
-  // A place only a reading, staging or script-running part names does not count; the other parts of the call do not
-  // change it. With no part naming one by its words (a place reached through a directory change), the path decides.
-  const namers = scan.commands.filter(entry => namesLoadedPlace(entry.words));
-  if (namers.length === 0) return true;
-  return namers.some(entry => !entry.readOnly && !cannotChangeNamedFiles(entry.words) && !onlyRunsScript(entry.words));
+  return globbed || [...(judged.writtenPlaces ?? []), ...(judged.paths ?? [])].some(path => isProjectLoadedPath(path));
+}
+
+/** The scan of what is left of a call once its parts that cannot change a place are set aside, or `none` for no part left. */
+const remainders = new WeakMap<ShellScan['commands'], ShellScan | 'none'>();
+
+/** Characters that make a call more than a plain chain of commands, which is all `remainderOf` can take apart. */
+const NOT_A_PLAIN_CHAIN = /[|<>`$(){}\n\\"'*?[\]~!#&]|&&|\|\|/;
+
+/**
+ * The call without its parts that cannot change a place: a read, an inert git form, a script run. Only a plain chain
+ * joined by `&&` or `;` is taken apart; any other call is judged whole. Null when nothing is set aside or the rest
+ * cannot be scanned.
+ */
+async function remainderOf(
+  command: string,
+  startDirectory: string,
+  roots: readonly string[]
+): Promise<ShellScan | 'none' | null> {
+  const joined = command.replace(/&&/g, ';');
+  if (NOT_A_PLAIN_CHAIN.test(joined)) return null;
+  const parts = joined
+    .split(';')
+    .map(part => part.trim())
+    .filter(part => part !== '');
+  const kept = parts.filter(part => !(cannotChangeNamedFiles(part) || onlyRunsScript(part)));
+  if (kept.length === parts.length) return null;
+  if (kept.length === 0) return 'none';
+  return scanShell(kept.join(' && '), startDirectory, roots).catch(() => null);
 }
 
 const SCRIPT_RUNNER = new RegExp(`${PROGRAM_PREFIX}(?:node|bash|sh|python3?)\\s+(\\S+)(.*)$`);
@@ -906,6 +933,10 @@ export async function shellApproval(
   const scanned = await scanShell(command, startDirectory, context.roots).catch(() => null);
   // A read-only command whose only outside paths are places linked from the shared folders is inside them.
   const scan = await withLinkedRoots(scanned, command, startDirectory, context);
+  if (scan) {
+    const rest = await remainderOf(command, startDirectory, context.roots);
+    if (rest !== null) remainders.set(scan.commands, rest);
+  }
   const offered = sandboxOffered(context, startDirectory);
   const guardable = guardOffered(startDirectory);
   const planKey = { sessionId: context.sessionId, callId: context.callId, tool, cwd, command };

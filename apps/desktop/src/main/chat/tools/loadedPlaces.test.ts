@@ -24,6 +24,7 @@ vi.mock('./userPath', async importOriginal => ({
 /** Project places that change what Claude loads or runs next time, and neighbours that do not. */
 const PROJECT_ASKS = [
   '.mcp.json',
+  'docs/.mcp.json',
   '.claude/hooks/pre.sh',
   '.claude/skills/s/SKILL.md',
   '.claude/commands/c.md',
@@ -205,6 +206,10 @@ describe('places Claude loads or runs next time', () => {
     'rsync -a --remove-source-files .claude/skills/ stage-out/',
     'truncate -s 0 .mcp.json',
     'git rm .mcp.json',
+    'cat .mcp.json; cd .claude/commands && rm c.md',
+    'cat .mcp.json; f=.mcp; rm $f.json',
+    'ls .claude/skills; cd .claude/commands && rm c.md',
+    'node .claude/skills/s/run.mjs; cd .claude/commands && rm c.md',
   ])('asks about %s, as it does for the project settings', async command => {
     const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
     expect(prompt.reasonCodes ?? []).toContain('protected-location');
