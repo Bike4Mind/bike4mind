@@ -146,6 +146,39 @@ describe('hookVariationBody', () => {
     expect(body.timeline).toBe(source.timeline);
   });
 
+  it('leaves local files out of the copy, since only the desktop copies them', () => {
+    const localTake = `local_${'1'.repeat(32)}.png`;
+    const localClip = `local_${'2'.repeat(32)}.mp4`;
+    const withLocal: StudioCompositionResponse = {
+      ...source,
+      shots: [
+        source.shots[0],
+        {
+          id: 'shot-2',
+          title: 'Product',
+          fileIds: [FILE_C, localTake, localClip],
+          chosenFileId: localTake,
+          clipFileId: localClip,
+        },
+      ],
+      timeline: {
+        ...source.timeline,
+        tracks: source.timeline.tracks.map(track =>
+          track.kind === 'video'
+            ? { ...track, clips: track.clips.map(clip => (clip.id === 'c2' ? { ...clip, fileId: localClip } : clip)) }
+            : track
+        ),
+      },
+    };
+    const body = hookVariationBody(withLocal, { title: 'Copy' });
+    expect(body.shots?.[1]).toEqual({ id: 'shot-2', title: 'Product', fileIds: [FILE_C] });
+    const videoIds = body.timeline?.tracks
+      .flatMap(track => (track.kind === 'video' ? track.clips : []))
+      .map(clip => clip.id);
+    expect(videoIds).toEqual(['c1']);
+    expect(() => StudioCompositionCreateInputSchema.parse(body)).not.toThrow();
+  });
+
   it('drops a cleared prompt', () => {
     const body = hookVariationBody(source, { title: 'Copy', openingPrompt: '  ' });
     expect(body.shots?.[0]).not.toHaveProperty('prompt');

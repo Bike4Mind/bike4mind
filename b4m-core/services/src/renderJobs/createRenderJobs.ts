@@ -42,6 +42,9 @@ const refuse = (status: number, code: CreateRenderJobsRefusalCode, message: stri
 const timelineHasContent = (timeline: StudioTimeline): boolean =>
   timeline.tracks.some(track => track.enabled && track.clips.length > 0);
 
+const hasVideoClips = (timeline: StudioTimeline): boolean =>
+  timeline.tracks.some(track => track.enabled && track.kind === 'video' && track.clips.length > 0);
+
 /**
  * What the worker renders: disabled tracks are skipped, so their files neither need to be readable nor playable.
  * Caption sync links are an editor concern, so they are dropped too: a caption synced to a voice clip on a disabled
@@ -113,11 +116,19 @@ const loadRenderableTimeline = async (
     return refuse(
       422,
       'local_media',
-      'Some clips are only on the computer that made them; export from that computer, or leave those clips out'
+      'Some clips are only on the computer that made them and cannot be exported yet; remove them, or make them again with credits'
     );
   }
   const timeline = input.skipLocalMedia ? withoutLocalMedia(parsed.data) : parsed.data;
   if (!timelineHasContent(timeline)) return refuse(422, 'empty_timeline', 'The timeline has nothing to render');
+  // Captions alone would bill every second for a video with no picture.
+  if (input.skipLocalMedia && hasVideoClips(parsed.data) && !hasVideoClips(timeline)) {
+    return refuse(
+      422,
+      'empty_timeline',
+      'Every video clip is only on the computer that made it, so there is no picture left to export'
+    );
+  }
 
   const rendered = enabledTracksOnly(timeline);
   const readable = await deps.findReadableFiles(studioTimelineFileIds(rendered), input.user.id);

@@ -529,6 +529,21 @@ describe('local media', () => {
     );
   });
 
+  it('shows a local key frame as the list poster from its own scheme', async () => {
+    const take = `local_${'2'.repeat(32)}.png`;
+    const productionMedia = store(true);
+    const { service, api, files } = setup({ productionMedia });
+    api.get.mockResolvedValue({
+      composition: composition({ shots: [{ id: 's1', title: 'Hero', fileIds: [take], chosenFileId: take }] }),
+    });
+    const result = await service.poster({ id: ID });
+    expect(result).toEqual({
+      ok: true,
+      value: { url: `b4m-production-media://media/${ID}/${take}`, mimeType: 'image/png' },
+    });
+    expect(files.getFile).not.toHaveBeenCalled();
+  });
+
   it('lists the enabled local-only clips by shot title', () => {
     const detail = toDetail(
       StudioCompositionResponseSchema.parse(

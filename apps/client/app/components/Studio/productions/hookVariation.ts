@@ -1,9 +1,10 @@
-import type {
-  StudioCompositionCreateBody,
-  StudioCompositionResponse,
-  StudioShot,
-  StudioTimeline,
-  StudioVideoClip,
+import {
+  isStudioLocalFileId,
+  type StudioCompositionCreateBody,
+  type StudioCompositionResponse,
+  type StudioShot,
+  type StudioTimeline,
+  type StudioVideoClip,
 } from '@bike4mind/common';
 import { shotTimelineFileId } from './shotListEdits';
 
@@ -75,9 +76,35 @@ export const hookVariationBody = (
     template: source.template,
     brief: source.brief,
     brandKit: source.brandKit,
-    shots: opener ? [opener, ...rest] : [],
-    timeline: swapped,
+    shots: (opener ? [opener, ...rest] : []).map(withoutLocalShotFiles),
+    timeline: withoutLocalClips(swapped),
     ...(source.projectId && { projectId: source.projectId }),
+  };
+};
+
+// Only the desktop copies a production's local files into the copy's own folder, so a web copy drops them.
+const withoutLocalShotFiles = (shot: StudioShot): StudioShot => {
+  const { chosenFileId, clipFileId, ...rest } = shot;
+  return {
+    ...rest,
+    fileIds: shot.fileIds.filter(id => !isStudioLocalFileId(id)),
+    ...(chosenFileId && !isStudioLocalFileId(chosenFileId) && { chosenFileId }),
+    ...(clipFileId && !isStudioLocalFileId(clipFileId) && { clipFileId }),
+  };
+};
+
+const withoutLocalClips = (timeline: StudioTimeline): StudioTimeline => {
+  const hasLocal = timeline.tracks.some(
+    track => track.kind !== 'captions' && track.clips.some(clip => isStudioLocalFileId(clip.fileId))
+  );
+  if (!hasLocal) return timeline;
+  return {
+    ...timeline,
+    tracks: timeline.tracks.map(track =>
+      track.kind === 'captions'
+        ? track
+        : ({ ...track, clips: track.clips.filter(clip => !isStudioLocalFileId(clip.fileId)) } as typeof track)
+    ),
   };
 };
 

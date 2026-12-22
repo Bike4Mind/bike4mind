@@ -58,7 +58,9 @@ export function toolCallFor(action: ProductionAction, composition: Composition):
     }
     if (!shot.chosenFileId) throw new ProductionActionRefusal('Choose a take for this shot before animating it.');
     if (isStudioLocalFileId(shot.chosenFileId)) {
-      throw new ProductionActionRefusal('This take is only on the computer that made it; animate it there.');
+      throw new ProductionActionRefusal(
+        'This take is only on the computer that made it, so it cannot be animated with credits. Animate it with Direct set to generate clips locally, or make the take with credits.'
+      );
     }
     return {
       tool: 'production_generate_shot',

@@ -254,7 +254,8 @@ const shotClipDuration = (shot: StudioShot) => (model: VideoModelId) =>
 
 // A take kept only on the desktop that made it cannot be read by server video generation.
 const cloudStill = (shot: StudioShot): boolean => !!shot.chosenFileId && !isStudioLocalFileId(shot.chosenFileId);
-const LOCAL_STILL = 'clip not started: the chosen take is only on the computer that made it; animate it there.';
+const LOCAL_STILL =
+  'clip not started: the chosen take is only on the computer that made it, so it cannot be animated with credits; generate the clip locally, or make the take with credits.';
 
 /** The clip this run already started for a shot, which stays reachable when video model access has since changed. */
 const startedClipFor = (context: Context, config: ProductionToolConfig, shot: StudioShot, aspectRatio: string) =>

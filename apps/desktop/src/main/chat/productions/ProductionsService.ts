@@ -145,6 +145,7 @@ export function toDetail(composition: StudioCompositionResponse): ProductionDeta
         label: shotTitleByFile.get(clip.fileId) ?? `Clip ${ordinal.get(clip.id)}`,
         startMs: clip.startMs,
         durationMs: clip.durationMs,
+        ...(isStudioLocalFileId(clip.fileId) && { localOnly: true }),
       })),
     });
   }
@@ -548,6 +549,12 @@ export class ProductionsService {
   ): Promise<ProductionMedia | null> {
     const fileId = posterFileId(await productions.get(id));
     if (!fileId) return null;
+    if (isStudioLocalFileId(fileId)) {
+      const store = this.deps.productionMedia;
+      const media = studioLocalFileMedia(fileId);
+      if (!store || media?.kind !== 'image' || !(await store.locate(id, fileId))) return null;
+      return { url: store.url(id, fileId), mimeType: media.mimeType };
+    }
     await this.clearing;
     const file = await files.getFile(fileId).catch(() => null);
     // A missing, blocked or still-scanning take just leaves the row on its placeholder.

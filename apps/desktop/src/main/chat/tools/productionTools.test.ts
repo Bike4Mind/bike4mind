@@ -417,6 +417,15 @@ describe('production tools', () => {
       expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual(['regenerate_shot']);
     });
 
+    it('makes takes locally but never sends a local take to the server to animate with credits', async () => {
+      const { client, context, current } = withLocal(composition({ shots: [shot()] }), { images: 'local' });
+      expect(await productionGenerateShotTool.needsApproval?.({ compositionId: ID }, context)).toBe(false);
+      const result = JSON.parse(await productionGenerateShotTool.run({ compositionId: ID }, context));
+      expect(client.runAction).not.toHaveBeenCalled();
+      expect(current().shots[0]?.chosenFileId).toMatch(/^local_/);
+      expect(result.shots[0].problem).toMatch(/cannot be animated with credits/);
+    });
+
     it('reports a failed local shot and carries on with the others', async () => {
       const { context, current } = withLocal(
         composition({ shots: [shot(), shot({ id: 'shot-2', prompt: 'a road at dusk' })] }),

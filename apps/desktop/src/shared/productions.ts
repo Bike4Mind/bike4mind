@@ -133,6 +133,8 @@ export interface ProductionClip {
   label: string;
   startMs: number;
   durationMs: number;
+  /** Kept only on the computer that made it; an export leaves it out. */
+  localOnly?: boolean;
 }
 
 export interface ProductionVideoTrack {

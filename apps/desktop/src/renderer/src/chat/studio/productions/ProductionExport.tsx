@@ -273,7 +273,8 @@ export function ExportPanel({
   const [startError, setStartError] = useState<string | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const [showEarlier, setShowEarlier] = useState(false);
-  const hasClips = detail.videoTracks.some(track => track.clips.length > 0);
+  const hasClips = detail.videoTracks.some(track => track.enabled && track.clips.some(clip => !clip.localOnly));
+  const onlyLocalPicture = !hasClips && localOnly.length > 0;
 
   const grouped = new Map<string, ProductionRenderJob[]>();
   for (const job of renders.jobs) grouped.set(job.groupId, [...(grouped.get(job.groupId) ?? []), job]);
@@ -379,7 +380,9 @@ export function ExportPanel({
             sx={{ color: studioColor('warning') }}
             data-testid="studio-production-export-local-warning"
           >
-            {`Left out of the export, because they are only on the computer that made them: ${localOnly.join(', ')}.`}
+            {onlyLocalPicture
+              ? 'Every video clip is only on the computer that made it, so there is no picture to export yet.'
+              : `Left out of the export, because they are only on the computer that made them: ${localOnly.join(', ')}.`}
           </Typography>
         )}
         {startError && (

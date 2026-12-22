@@ -11,7 +11,7 @@ import Stack from '@mui/joy/Stack';
 import Textarea from '@mui/joy/Textarea';
 import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
-import type { ProductionAction, StudioShot, StudioTimeline } from '@bike4mind/common';
+import { isStudioLocalFileId, type ProductionAction, type StudioShot, type StudioTimeline } from '@bike4mind/common';
 import type { ProductionAsset } from '@shared/productions';
 import { ArrowUpIcon, CloseIcon, PlusIcon, SparkIcon, SpeakerIcon, TrashIcon, VideoIcon } from '../../icons';
 import { studioColor, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
@@ -181,6 +181,7 @@ const ShotRow = memo(function ShotRow({
   const isRunning = (kind: ProductionAction['kind']) =>
     running !== null && running.kind === kind && 'shotId' in running && running.shotId === shot.id;
   const actionDisabled = disabled || running !== null || actionsBlocked !== undefined;
+  const localTake = !!shot.chosenFileId && isStudioLocalFileId(shot.chosenFileId);
 
   return (
     <Stack
@@ -331,8 +332,14 @@ const ShotRow = memo(function ShotRow({
             color="neutral"
             startDecorator={<SparkIcon />}
             loading={isRunning('animate_shot')}
-            disabled={actionDisabled || !shot.chosenFileId}
-            title={shot.chosenFileId ? actionsBlocked : 'Choose a take first'}
+            disabled={actionDisabled || !shot.chosenFileId || localTake}
+            title={
+              !shot.chosenFileId
+                ? 'Choose a take first'
+                : localTake
+                  ? 'This take is only on this computer, so Animate (credits) cannot read it. Use Direct with Animated clips set to Generate locally.'
+                  : actionsBlocked
+            }
             onClick={() => onAction({ kind: 'animate_shot', shotId: shot.id })}
             data-testid={`${testId}-animate-btn`}
           >

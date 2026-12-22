@@ -4,6 +4,7 @@ import {
   STUDIO_COMPOSITION_LIMITS,
   STUDIO_TIMELINE_LIMITS,
   directorStepOn,
+  isStudioLocalFileId,
   withDirectorProduct,
   type DirectorOptionalStep,
   type ProductionAction,
@@ -567,12 +568,25 @@ async function planShots(input: Record<string, unknown>, production: ProductionT
 const needsTakes = (shot: StudioShot, plan: Pick<ShotPlan, 'retake'>) =>
   !!shot.prompt && (plan.retake || !shot.chosenFileId);
 
+// Credits animation runs on the server, which cannot read a take kept on this computer.
+const LOCAL_TAKE_ON_CREDITS =
+  'clip not started: the chosen take is only on this computer, so it cannot be animated with credits. ' +
+  'Set Animated clips to Generate locally, or make the take with credits.';
+
+const localStillOnly = (shot: StudioShot, plan: ShotPlan, production: ProductionToolContext): boolean =>
+  needsTakes(shot, plan)
+    ? runsHere(production, 'images')
+    : !!shot.chosenFileId && isStudioLocalFileId(shot.chosenFileId);
+
 function cloudShotWork(plan: ShotPlan, production: ProductionToolContext): { takes: number; clips: number } {
   const takes = runsHere(production, 'images') ? 0 : plan.selected.filter(shot => needsTakes(shot, plan)).length;
   // A new pick or a retake drops the shot's clip before the animation pass, so that shot is animated again.
   const willAnimate = (shot: StudioShot) =>
     plan.reanimate || !shot.clipFileId || plan.chosen.some(entry => entry.shotId === shot.id) || needsTakes(shot, plan);
-  const clips = plan.animate && !runsHere(production, 'clips') ? plan.selected.filter(willAnimate).length : 0;
+  const clips =
+    plan.animate && !runsHere(production, 'clips')
+      ? plan.selected.filter(shot => willAnimate(shot) && !localStillOnly(shot, plan, production)).length
+      : 0;
   return { takes, clips };
 }
 
@@ -729,6 +743,10 @@ export const productionGenerateShotTool: ToolDefinition = {
               () => localClip(local, fresh, shot, context.signal),
               message => note(shot.id, { problem: `clip failed: ${message}` })
             );
+            continue;
+          }
+          if (shot.chosenFileId && isStudioLocalFileId(shot.chosenFileId)) {
+            note(shot.id, { problem: LOCAL_TAKE_ON_CREDITS });
             continue;
           }
           const action: ProductionAction = { kind: 'animate_shot', shotId: shot.id };

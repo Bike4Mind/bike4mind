@@ -472,6 +472,25 @@ describe('createRenderJobs', () => {
       );
       expect(result).toMatchObject({ ok: false, code: 'empty_timeline' });
     });
+
+    it('refuses as empty_timeline, before holding credits, when skipping leaves only captions', async () => {
+      const captionsLeft = compositionWith(
+        timelineInput({
+          tracks: [
+            { id: 'video-1', kind: 'video', clips: [{ id: 'v1', fileId: LOCAL_CLIP, startMs: 0, durationMs: 5000 }] },
+            { id: 'captions-1', kind: 'captions', clips: [{ id: 'c1', text: 'Hi', startMs: 0, durationMs: 2000 }] },
+          ],
+        })
+      );
+      const { deps } = setup({ findComposition: vi.fn(async () => captionsLeft) });
+      const result = await createRenderJobs(
+        { user, getEntitlements: paid, compositionId: COMPOSITION_ID, outputIds: ['out-wide'], skipLocalMedia: true },
+        deps
+      );
+      expect(result).toMatchObject({ ok: false, status: 422, code: 'empty_timeline' });
+      expect(result.ok ? '' : result.message).toMatch(/no picture/);
+      expect(holdCredits).not.toHaveBeenCalled();
+    });
   });
 
   it.each([
