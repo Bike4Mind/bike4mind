@@ -1180,10 +1180,21 @@ class CounterLogRepository extends BaseRepository<ICounterLogDocument> implement
         { $limit: privacySubjectLimit + 1 },
       ];
     }
+    // A leading $facet cannot use an index. These bounds must cover every facet window; the upper one
+    // is the end of the UTC day, not weekEndDate, because privacySubjects reads past a window clipped to now.
+    const pipeline = [
+      {
+        $match: {
+          datetime: { $gte: lastMonthStart ?? lastWeekStart, $lte: dayjs.utc(date).endOf('day').toDate() },
+        },
+      },
+      { $facet: facetStages },
+    ];
+    // userActivityReport.ts must connect with a socketTimeoutMS above this maxTimeMS.
     const result =
       privacySubjectLimit === undefined
-        ? await this.model.aggregate([{ $facet: facetStages }])
-        : await this.model.aggregate([{ $facet: facetStages }], { maxTimeMS: 20_000 });
+        ? await this.model.aggregate(pipeline)
+        : await this.model.aggregate(pipeline, { maxTimeMS: 120_000 });
 
     // Process the results to match the expected format (similar to the original $project stage)
     if (result && result.length > 0) {

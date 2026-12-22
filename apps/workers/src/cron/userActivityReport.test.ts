@@ -52,6 +52,7 @@ vi.mock('@bike4mind/server-utils/integrations/slack/slack', () => ({
   resolveSlackWebhookUrl: () => 'https://hooks.example.com/x',
 }));
 
+import { connectDB } from '@bike4mind/database';
 import { handler, previousIsoWeek } from './userActivityReport';
 
 const context = {
@@ -107,6 +108,13 @@ describe('weekly user activity report handler', () => {
       expect.objectContaining({ weekStart: '2026-10-19', weekEnd: '2026-10-25' })
     );
     expect(result).toEqual({ status: 'success', reportType: 'weekly', date: '2026-10-19 to 2026-10-25' });
+  });
+
+  it('connects with a socket timeout above the 120 s limit of the metrics query', async () => {
+    await handler({ reportType: 'weekly', eventId: 'event-one', scheduledAt: '2026-10-26T05:00:00Z' }, context);
+
+    const overrides = vi.mocked(connectDB).mock.calls[0][2];
+    expect(overrides?.socketTimeoutMS).toBeGreaterThan(120_000);
   });
 
   it('posts the formatted message to the Slack webhook as JSON', async () => {

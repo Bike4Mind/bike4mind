@@ -70,7 +70,8 @@ export async function handler(event: UserActivityReportEvent, context: Context) 
     const remaining = context.getRemainingTimeInMillis();
     if (!Number.isFinite(remaining) || remaining <= 15_000) throw new Error('Activity report deadline exhausted');
     const deadlineAt = Date.now() + remaining;
-    await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage), logger);
+    // Must stay above the maxTimeMS in CounterLogRepository.metricsByDate, or the socket closes first.
+    await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage), logger, { socketTimeoutMS: 150_000 });
     logger.log('Connected to database');
 
     let reportParams: { date: string; startDate?: string; endDate?: string };

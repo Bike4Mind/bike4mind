@@ -229,6 +229,82 @@ describe('CounterLogRepository.metricsByDate - daily report window is unchanged'
   });
 });
 
+describe('CounterLogRepository.metricsByDate - datetime bound shared by every facet', () => {
+  const SUBJECT_LIMIT = 100;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ['daily', undefined, undefined],
+    ['daily with a subject limit', undefined, SUBJECT_LIMIT],
+    ['weekly', WEEK_START, undefined],
+    ['weekly with a subject limit', WEEK_START, SUBJECT_LIMIT],
+  ])('reads the collection through an index: %s', async (_label, startDate, subjectLimit) => {
+    await seedWeeks();
+    const aggregate = vi.spyOn(CounterLog, 'aggregate');
+
+    await counterLogRepository.metricsByDate(WEEK_END, startDate, subjectLimit);
+
+    // The first call is the facet query; rankDailyTopUsers may run more after it.
+    const [pipeline, options] = aggregate.mock.calls[0];
+    const plan = JSON.stringify(await CounterLog.aggregate(pipeline).explain());
+    expect(plan).toContain('IXSCAN');
+    expect(plan).not.toContain('COLLSCAN');
+    expect(options?.maxTimeMS).toBe(subjectLimit === undefined ? undefined : 120_000);
+  });
+
+  it('daily, past date: keeps the first and last instants it reports on', async () => {
+    const first = await seedUser('first@example.com');
+    const last = await seedUser('last@example.com');
+    await CounterLog.insertMany([logAt(first, '2026-05-27T00:00:00.000Z'), logAt(last, '2026-06-03T23:59:59.999Z')]);
+
+    const [result] = await counterLogRepository.metricsByDate('2026-06-03', undefined, SUBJECT_LIMIT);
+
+    expect(countOf(result.lastWeek)).toBe(1);
+    expect(countOf(result.thisWeek)).toBe(1);
+    expect([...(result.privacySubjectIds ?? [])].sort()).toEqual([first, last].sort());
+  });
+
+  it('daily, today: keeps a person whose only event is later the same day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-06-03T12:00:00.000Z'));
+    const later = await seedUser('later@example.com');
+    await CounterLog.insertMany([logAt(later, '2026-06-03T18:00:00.000Z')]);
+
+    const [result] = await counterLogRepository.metricsByDate('2026-06-03', undefined, SUBJECT_LIMIT);
+
+    expect(countOf(result.thisWeek)).toBe(0);
+    expect(result.privacySubjectIds).toEqual([later]);
+  });
+
+  it('weekly: keeps the first and last instants it reports on', async () => {
+    const first = await seedUser('first@example.com');
+    const last = await seedUser('last@example.com');
+    await CounterLog.insertMany([logAt(first, '2026-04-06T00:00:00.000Z'), logAt(last, '2026-06-07T23:59:59.999Z')]);
+
+    const [result] = await counterLogRepository.metricsByDate(WEEK_END, WEEK_START, SUBJECT_LIMIT);
+
+    expect(countOf(result.lastMonth)).toBe(1);
+    expect(countOf(result.thisWeek)).toBe(1);
+    expect([...(result.privacySubjectIds ?? [])].sort()).toEqual([first, last].sort());
+  });
+
+  it('weekly, in progress: keeps a person whose only event is later in the week', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-06-03T12:00:00.000Z'));
+    const later = await seedUser('later@example.com');
+    await CounterLog.insertMany([logAt(later, '2026-06-06T10:00:00.000Z')]);
+
+    const [result] = await counterLogRepository.metricsByDate(WEEK_END, WEEK_START, SUBJECT_LIMIT);
+
+    expect(countOf(result.thisWeek)).toBe(0);
+    expect(result.privacySubjectIds).toEqual([later]);
+  });
+});
+
 describe('CounterLogRepository.findAllWithUserByDateRange', () => {
   it('returns the logs of the UTC Monday-Sunday range', async () => {
     await seedWeeks();
