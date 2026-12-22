@@ -13,6 +13,7 @@ import type { BrowserPaneState } from '@shared/ipc';
  */
 const contents = vi.hoisted(() => {
   type Handler = (...args: unknown[]) => void;
+  type WebRequest = { id: number; webContentsId?: number };
   const state = {
     handlers: new Map<string, Handler[]>(),
     url: '',
@@ -43,6 +44,11 @@ const contents = vi.hoisted(() => {
     debuggerAttached: false,
     /** What each manager's partition registered with `protocol.handle`, by scheme. */
     protocols: new Map<string, (request: { url: string }) => Response>(),
+    bobRequests: {
+      onBeforeRequest: vi.fn<(listener: (request: WebRequest, respond: (response: object) => void) => void) => void>(),
+      onCompleted: vi.fn<(listener: (request: WebRequest) => void) => void>(),
+      onErrorOccurred: vi.fn<(listener: (request: WebRequest) => void) => void>(),
+    },
     attaches: 0,
     detaches: 0,
     emit(event: string, ...args: unknown[]) {
@@ -176,7 +182,7 @@ vi.mock('electron', () => {
       }),
     },
     session: {
-      fromPartition: vi.fn(() => ({
+      fromPartition: vi.fn((name: string) => ({
         setPermissionRequestHandler: () => undefined,
         setPermissionCheckHandler: () => undefined,
         clearStorageData: vi.fn(async () => undefined),
@@ -188,7 +194,7 @@ vi.mock('electron', () => {
             contents.protocols.set(scheme, handler);
           },
         },
-        webRequest: {
+        webRequest: name === 'bob-signed-in' ? contents.bobRequests : {
           onBeforeRequest: () => undefined,
           onCompleted: () => undefined,
           onErrorOccurred: () => undefined,
@@ -206,10 +212,83 @@ vi.mock('./cookies/CookieImporter', () => ({
 
 const { BrowserWindow, session: electronSession } = await import('electron');
 const { BrowserManager, NO_PAGE } = await import('./BrowserManager');
+const { openBobCapturePage } = await import('../../bob/BobSignedInCapture');
 const { MAX_BROWSER_TABS } = await import('@shared/browserTabs');
 const { resolveAddress } = await import('@shared/browserUrl');
 
 const never = <T>() => new Promise<T>(() => undefined);
+
+describe('Bob capture request tracking', () => {
+  it('tracks only its own pages and waits for completion or failure and a quiet period', async () => {
+    vi.useFakeTimers();
+    const first = openBobCapturePage();
+    const firstId = contents.made.at(-1)!.id;
+    const second = openBobCapturePage();
+    const secondId = contents.made.at(-1)!.id;
+    try {
+      expect(electronSession.fromPartition).toHaveBeenCalledWith('bob-signed-in');
+      const { onBeforeRequest, onCompleted, onErrorOccurred } = contents.bobRequests;
+      expect(onBeforeRequest).toHaveBeenCalledTimes(1);
+      expect(onCompleted).toHaveBeenCalledTimes(1);
+      expect(onErrorOccurred).toHaveBeenCalledTimes(1);
+      const start = onBeforeRequest.mock.calls[0][0];
+      const complete = onCompleted.mock.calls[0][0];
+      const fail = onErrorOccurred.mock.calls[0][0];
+      const respond = vi.fn();
+      start({ id: 1, webContentsId: firstId }, respond);
+      start({ id: 1, webContentsId: firstId }, respond);
+      start({ id: 2, webContentsId: firstId }, respond);
+      start({ id: 3, webContentsId: secondId }, respond);
+      start({ id: 4, webContentsId: -1 }, respond);
+      start({ id: 5, webContentsId: secondId }, respond);
+      expect(respond.mock.calls).toEqual([[{}], [{}], [{}], [{}], [{}], [{}]]);
+
+      const settled = vi.fn();
+      const waiting = first.settle(3_000).then(settled);
+      complete({ id: 1 });
+      fail({ id: 1, webContentsId: firstId });
+      complete({ id: 4, webContentsId: firstId });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(settled).not.toHaveBeenCalled();
+      fail({ id: 2, webContentsId: firstId });
+      await vi.advanceTimersByTimeAsync(399);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await waiting;
+      expect(settled).toHaveBeenCalledTimes(1);
+
+      const secondSettled = vi.fn();
+      const secondWaiting = second.settle(500).then(secondSettled);
+      await vi.advanceTimersByTimeAsync(499);
+      expect(secondSettled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await secondWaiting;
+      expect(secondSettled).toHaveBeenCalledTimes(1);
+      await second.close();
+      complete({ id: 5, webContentsId: secondId });
+
+      const next = openBobCapturePage();
+      try {
+        expect(onBeforeRequest).toHaveBeenCalledTimes(1);
+        start({ id: 3, webContentsId: contents.made.at(-1)!.id }, respond);
+        const nextSettled = vi.fn();
+        const nextWaiting = next.settle(2_000).then(nextSettled);
+        await vi.advanceTimersByTimeAsync(600);
+        expect(nextSettled).not.toHaveBeenCalled();
+        complete({ id: 3 });
+        await vi.advanceTimersByTimeAsync(400);
+        expect(nextSettled).toHaveBeenCalledTimes(1);
+        await nextWaiting;
+      } finally {
+        await next.close();
+      }
+    } finally {
+      await first.close();
+      await second.close();
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('browser cookie profiles', () => {
   it('defaults to the existing shared partition, isolates sessions, and reloads the saved mode', async () => {

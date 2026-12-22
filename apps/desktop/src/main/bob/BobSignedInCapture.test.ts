@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ session: { fromPartition: vi.fn() } }));
@@ -22,11 +23,11 @@ interface FakeSite {
   links?: string[];
   passwordFields?: number;
   textChars?: number;
+  status?: number;
+  loadError?: boolean;
   /** Never finishes loading. */
   hang?: boolean;
 }
-
-const SESSION_COOKIE = 'sid=s3cr3t-session-value';
 
 class FakePage implements BobCapturePage {
   url = '';
@@ -36,8 +37,6 @@ class FakePage implements BobCapturePage {
   stops = 0;
   closed = 0;
   shots = 0;
-  /** What the session holds; a capture must never carry it out. */
-  readonly cookies = SESSION_COOKIE;
 
   constructor(private readonly sites: Record<string, FakeSite>) {}
 
@@ -49,6 +48,7 @@ class FakePage implements BobCapturePage {
     if (this.closed) throw new Error('closed');
     this.loads.push(url);
     const site = this.sites[url] ?? {};
+    if (site.loadError) throw new Error('Test navigation error');
     if (site.hang) return new Promise(() => undefined);
     this.url = site.landsOn ?? url;
     this.chain = [url, ...(site.hops ?? []), this.url];
@@ -56,11 +56,12 @@ class FakePage implements BobCapturePage {
   }
   hops = () => [...this.chain];
   currentUrl = () => this.url;
+  httpStatus = () => this.site().status ?? 200;
   settle = async () => undefined;
   async snapshot() {
     return { text: this.site().text ?? `# Page ${this.url}`, truncated: false };
   }
-  async evaluate(expression: string) {
+  async evaluate(expression: string): Promise<unknown> {
     this.evaluated.push(expression);
     const site = this.site();
     return {
@@ -182,7 +183,50 @@ describe('BobSignedInCapture', () => {
     expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
     expect(page.loads).toEqual([LANDING]);
     expect(page.shots).toBe(0);
+    expect(page.evaluated).toEqual([]);
     expect(page.closed).toBe(1);
+  });
+
+  it.each([
+    [401, 'not-signed-in'],
+    [403, 'failed'],
+    [500, 'failed'],
+  ])('stops before reading a landing page with HTTP %i', async (status, kind) => {
+    const { page, service } = capture({ [LANDING]: { status } });
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind });
+    expect(page.evaluated).toEqual([]);
+    expect(page.shots).toBe(0);
+  });
+
+  it('reports a failed landing load without exposing the navigation error', async () => {
+    const { page, service } = capture({ [LANDING]: { loadError: true } });
+
+    expect(await service.capture(LANDING)).toEqual({ ok: false, kind: 'failed', error: 'The site could not be loaded.' });
+    expect(page.closed).toBe(1);
+  });
+
+  it('skips an HTTP error on a followed link and continues with the next link', async () => {
+    const [unavailable, available] = linked(2);
+    const { page, service } = capture({ [LANDING]: { links: linked(2) }, [unavailable]: { status: 503 } });
+
+    const result = await service.capture(LANDING);
+
+    expect(result.ok && result.bundle.pages.map(capturedPage => capturedPage.url)).toEqual([LANDING, available]);
+    expect(page.evaluated).toHaveLength(2);
+  });
+
+  it('discards content when the page changes while it is being read', async () => {
+    const { page, service } = capture({});
+    const evaluate = page.evaluate.bind(page);
+    page.evaluate = async expression => {
+      const probe = await evaluate(expression);
+      page.url = `${LANDING}login`;
+      return probe;
+    };
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
+    expect(page.shots).toBe(0);
   });
 
   it('gives the not-signed-in result for a landing page that is mostly a password form', async () => {
@@ -220,19 +264,40 @@ describe('BobSignedInCapture', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('puts no cookie data in the bundle', async () => {
-    const { page, service } = capture({ [LANDING]: { links: linked(1) } });
+  it('closes the page when cancelled during the network wait', async () => {
+    const { page, service } = capture({});
+    const controller = new AbortController();
+    page.settle = async () => {
+      controller.abort();
+      throw new Error('Work was stopped');
+    };
+
+    expect(await service.capture(LANDING, controller.signal)).toMatchObject({ ok: false, kind: 'cancelled' });
+    expect(page.evaluated).toEqual([]);
+    expect(page.closed).toBe(1);
+  });
+
+  it('reads the document without querying browser state and returns only the capture fields', async () => {
+    const { page, service } = capture({});
+    const html = '<html><body>Fixture dashboard</body></html>';
+    const readCookie = vi.fn(() => 'fixture-cookie-value');
+    const document = {
+      documentElement: { outerHTML: html },
+      body: { innerText: 'Fixture dashboard' },
+      querySelectorAll: () => [],
+      get cookie() {
+        return readCookie();
+      },
+    };
+    page.evaluate = async expression => runInNewContext(expression, { document }) as unknown;
 
     const result = await service.capture(LANDING);
 
     if (!result.ok) throw new Error(result.error);
-    const keys = (value: unknown): string[] =>
-      value && typeof value === 'object' ? Object.entries(value).flatMap(([key, inner]) => [key, ...keys(inner)]) : [];
-    expect(keys(result.bundle).filter(key => /cookie|header|storage|session/i.test(key))).toEqual([]);
     expect(Object.keys(result.bundle).sort()).toEqual(['capturedAt', 'landingUrl', 'pages']);
     expect(Object.keys(result.bundle.pages[0]).sort()).toEqual(['html', 'markdown', 'redirects', 'truncated', 'url']);
-    expect(JSON.stringify(result.bundle)).not.toContain(SESSION_COOKIE);
-    expect(page.evaluated.join('\n')).not.toMatch(/cookie|localStorage|sessionStorage/);
+    expect(result.bundle.pages[0].html).toBe(html);
+    expect(readCookie).not.toHaveBeenCalled();
   });
 
   it('refuses an address the server does not read, without opening a page', async () => {
@@ -253,6 +318,9 @@ describe('crawlLinks', () => {
       'https://app.example.com/billing',
       'https://app.example.com/logout',
       'https://app.example.com/users/sign_out',
+      'https://app.example.com/index.php?action=log%6fut',
+      'https://app.example.com/index.php?sign_out=1',
+      'https://fixture@app.example.com/',
       'https://app.example.com/login',
       'https://app.example.com/report.pdf',
       'http://app.example.com/plain',

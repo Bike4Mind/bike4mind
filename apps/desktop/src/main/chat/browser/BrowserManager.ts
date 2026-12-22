@@ -334,6 +334,10 @@ export class ElectronPage implements BrowserPage {
     return [...this.hopList];
   }
 
+  httpStatus(): number | undefined {
+    return this.lastStatus;
+  }
+
   record(line: string): void {
     this.events.push(line);
     if (this.events.length > MAX_BUFFERED_EVENTS) this.events.splice(0, this.events.length - MAX_BUFFERED_EVENTS);

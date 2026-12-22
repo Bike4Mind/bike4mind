@@ -41,15 +41,16 @@ export interface BobCaptureScreenshots {
   phone: Buffer;
 }
 
-export type BobCaptureResult =
-  | { ok: true; bundle: BobCaptureBundle; screenshots: BobCaptureScreenshots[] }
-  | { ok: false; kind: 'not-signed-in' | 'cancelled' | 'failed'; error: string };
+type BobCaptureFailure = { ok: false; kind: 'not-signed-in' | 'cancelled' | 'failed'; error: string };
+
+export type BobCaptureResult = { ok: true; bundle: BobCaptureBundle; screenshots: BobCaptureScreenshots[] } | BobCaptureFailure;
 
 /** The ElectronPage calls a capture needs; a fake in tests. */
 export interface BobCapturePage {
   navigate(url: string): Promise<unknown>;
   hops(): string[];
   currentUrl(): string;
+  httpStatus(): number | undefined;
   settle(timeoutMs: number): Promise<void>;
   snapshot(maxChars: number): Promise<Pick<BrowserSnapshot, 'text' | 'truncated'>>;
   evaluate(expression: string): Promise<unknown>;
@@ -68,8 +69,9 @@ const SIGN_IN_FORM_TEXT_CHARS = 1_200;
 
 const NOT_SIGNED_IN = "You're not signed in to this site in Bob's browser, so Bob can't read it signed in.";
 const NOT_READABLE = 'That is not an address Bob reads.';
-const CANCELLED: BobCaptureResult = { ok: false, kind: 'cancelled', error: 'The signed-in read was cancelled.' };
-const failed = (error: string): BobCaptureResult => ({ ok: false, kind: 'failed', error });
+const CANCELLED: BobCaptureFailure = { ok: false, kind: 'cancelled', error: 'The signed-in read was cancelled.' };
+const SIGN_IN_REQUIRED: BobCaptureFailure = { ok: false, kind: 'not-signed-in', error: NOT_SIGNED_IN };
+const failed = (error: string): BobCaptureFailure => ({ ok: false, kind: 'failed', error });
 
 const SIGN_IN_PATH =
   /(^|\/)(log-?in|log_in|sign-?in|sign_in|logon|auth|authenticate|authorize|sso|oauth2?|sessions?\/new)(\/|\.|$)/i;
@@ -123,20 +125,21 @@ export function landingUrlOf(raw: string, urlChars: number = BOB_CAPTURE_LIMITS.
 
 const withoutHash = (url: URL) => url.href.replace(/#.*$/, '');
 
-function isSignInPage(read: Read, landing: URL): boolean {
-  const url = parse(read.url);
-  if (!url || !isOwnSite(url, landing) || SIGN_IN_PATH.test(url.pathname)) return true;
-  return read.probe.passwordFields > 0 && read.probe.textChars < SIGN_IN_FORM_TEXT_CHARS;
+function captureUrl(raw: string, landing: URL): URL | undefined {
+  const url = parse(raw);
+  if (!url || !isOwnSite(url, landing) || url.username || url.password) return undefined;
+  if (url.protocol === 'http:' && landing.protocol === 'https:') return undefined;
+  return url;
 }
 
 /** Same-site page links worth reading, in page order. Never a sign-out link: following it would end the session. */
 export function crawlLinks(links: readonly string[], landing: URL, visited: ReadonlySet<string>): string[] {
   const out: string[] = [];
   for (const raw of links) {
-    const url = parse(raw);
-    if (!url || !isOwnSite(url, landing)) continue;
-    if (url.protocol === 'http:' && landing.protocol === 'https:') continue;
+    const url = captureUrl(raw, landing);
+    if (!url) continue;
     if (SIGN_OUT_PATH.test(url.pathname) || SIGN_IN_PATH.test(url.pathname) || NOT_A_PAGE.test(url.pathname)) continue;
+    if (Array.from(url.searchParams).some(([key, value]) => SIGN_OUT_PATH.test(key) || SIGN_OUT_PATH.test(value))) continue;
     const href = withoutHash(url);
     if (visited.has(href) || out.includes(href)) continue;
     out.push(href);
@@ -184,8 +187,7 @@ function redirectsOf(hops: readonly string[], url: string, landing: URL, limits:
   while (before.length > 0 && before[before.length - 1] === url) before.pop();
   return before
     .filter(hop => {
-      const parsed = parse(hop);
-      return parsed !== undefined && isOwnSite(parsed, landing) && hop.length <= limits.urlChars && hop !== url;
+      return captureUrl(hop, landing) !== undefined && hop.length <= limits.urlChars && hop !== url;
     })
     .slice(-limits.redirects);
 }
@@ -214,10 +216,10 @@ export function bobCaptureSizes(bundle: BobCaptureBundle, screenshots: readonly 
 }
 
 function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
     work.then(
       value => {
         signal.removeEventListener('abort', onAbort);
@@ -232,18 +234,55 @@ function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 let bobSession: Session | undefined;
+const capturePages = new Map<number, ElectronPage>();
+const pendingRequests = new Map<number, ElectronPage>();
+
+function captureSession(): Session {
+  if (bobSession) return bobSession;
+  const partition = hardenSession(electronSession.fromPartition(BOB_COOKIE_PARTITION));
+  partition.webRequest.onBeforeRequest(({ id, webContentsId }, callback) => {
+    const page = webContentsId === undefined ? undefined : capturePages.get(webContentsId);
+    if (page) {
+      // Redirects can send another start for the same request ID.
+      if (!pendingRequests.has(id)) {
+        pendingRequests.set(id, page);
+        page.inflight += 1;
+      }
+      page.lastNetworkAt = Date.now();
+    }
+    callback({});
+  });
+  const finish = ({ id }: { id: number }) => {
+    const page = pendingRequests.get(id);
+    if (!page) return;
+    pendingRequests.delete(id);
+    page.inflight -= 1;
+    page.lastNetworkAt = Date.now();
+  };
+  partition.webRequest.onCompleted(finish);
+  partition.webRequest.onErrorOccurred(finish);
+  bobSession = partition;
+  return partition;
+}
 
 /** An off-screen page in Bob's signed-in partition, never shown and never in the agent's tabs. */
 export function openBobCapturePage(): BobCapturePage {
-  bobSession ??= hardenSession(electronSession.fromPartition(BOB_COOKIE_PARTITION));
   const ignore = () => undefined;
-  return new ElectronPage(bobSession, 0, {
-    onClosed: ignore,
+  const page = new ElectronPage(captureSession(), 0, {
+    onClosed: () => {
+      capturePages.delete(page.contentsId);
+      for (const [id, owner] of pendingRequests) {
+        if (owner === page) pendingRequests.delete(id);
+      }
+      page.inflight = 0;
+    },
     onChanged: ignore,
     onSnapshot: ignore,
     onWindowOpen: ignore,
     onShortcut: ignore,
   });
+  capturePages.set(page.contentsId, page);
+  return page;
 }
 
 /**
@@ -273,10 +312,11 @@ export class BobSignedInCapture {
     const bundle: BobCaptureBundle = { landingUrl: landing.href, capturedAt: new Date().toISOString(), pages: [] };
     const screenshots: BobCaptureScreenshots[] = [];
     try {
-      const first = await this.read(page, landing.href, stop);
-      if (isSignInPage(first, landing)) return { ok: false, kind: 'not-signed-in', error: NOT_SIGNED_IN };
+      const firstRead = await this.read(page, landing.href, landing, stop);
+      if (!firstRead.ok) return firstRead;
+      const first = firstRead.read;
       const firstPage = this.fits(bundle, first, landing);
-      const firstShots = firstPage && (await this.shots(page, stop));
+      const firstShots = firstPage && (await this.shots(page, first.url, stop));
       if (!firstPage || !firstShots) return failed('The landing page is larger than Bob can read.');
       bundle.pages.push(firstPage);
       screenshots.push(firstShots);
@@ -286,13 +326,15 @@ export class BobSignedInCapture {
       for (const link of attempts) {
         if (bundle.pages.length >= limits.pages || stop.aborted) break;
         try {
-          const next = await this.read(page, link, stop);
+          const nextRead = await this.read(page, link, landing, stop);
+          if (!nextRead.ok) continue;
+          const next = nextRead.read;
           const landed = withoutHash(new URL(next.url));
-          if (visited.has(landed) || isSignInPage(next, landing)) continue;
+          if (visited.has(landed)) continue;
           visited.add(landed);
           const candidate = this.fits(bundle, next, landing);
           if (!candidate) break;
-          const shots = await this.shots(page, stop);
+          const shots = await this.shots(page, next.url, stop);
           if (!shots) continue;
           bundle.pages.push(candidate);
           screenshots.push(shots);
@@ -313,12 +355,31 @@ export class BobSignedInCapture {
     }
   }
 
-  private async read(page: BobCapturePage, url: string, stop: AbortSignal): Promise<Read> {
-    await untilStopped(page.navigate(url), stop);
+  private async read(
+    page: BobCapturePage,
+    url: string,
+    landing: URL,
+    stop: AbortSignal
+  ): Promise<{ ok: true; read: Read } | BobCaptureFailure> {
+    try {
+      await untilStopped(page.navigate(url), stop);
+    } catch (error) {
+      if (stop.aborted) throw error;
+      return failed('The site could not be loaded.');
+    }
     await untilStopped(page.settle(SETTLE_MS), stop);
-    const snapshot = await untilStopped(page.snapshot(SNAPSHOT_CHARS), stop);
+    const currentUrl = page.currentUrl();
+    const status = page.httpStatus();
+    if (status === undefined || status <= 0) return failed('The site could not be loaded.');
+    const current = captureUrl(currentUrl, landing);
+    if (!current || status === 401 || SIGN_IN_PATH.test(current.pathname)) return SIGN_IN_REQUIRED;
+    if (status >= 400) return failed(`The site returned HTTP ${status}.`);
     const probe = probeSchema.parse(await untilStopped(page.evaluate(probeScript(this.limits.htmlChars)), stop));
-    return { url: page.currentUrl(), hops: page.hops(), snapshot, probe };
+    if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
+    if (probe.passwordFields > 0 && probe.textChars < SIGN_IN_FORM_TEXT_CHARS) return SIGN_IN_REQUIRED;
+    const snapshot = await untilStopped(page.snapshot(SNAPSHOT_CHARS), stop);
+    if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
+    return { ok: true, read: { url: currentUrl, hops: page.hops(), snapshot, probe } };
   }
 
   /** The page, or undefined when its address is too long or it would take the bundle over its size. */
@@ -328,9 +389,12 @@ export class BobSignedInCapture {
     return bundleBytes({ ...bundle, pages: [...bundle.pages, page] }) <= this.limits.bundleBytes ? page : undefined;
   }
 
-  private async shots(page: BobCapturePage, stop: AbortSignal): Promise<BobCaptureScreenshots | undefined> {
+  private async shots(page: BobCapturePage, url: string, stop: AbortSignal): Promise<BobCaptureScreenshots | undefined> {
+    if (page.currentUrl() !== url) throw new Error('The page changed during capture.');
     const desktop = await untilStopped(page.screenshot(), stop);
+    if (page.currentUrl() !== url) throw new Error('The page changed during capture.');
     const phone = await untilStopped(page.screenshotAt(PHONE_VIEWPORT), stop);
+    if (page.currentUrl() !== url) throw new Error('The page changed during capture.');
     const max = this.limits.screenshotBytes;
     return desktop.length <= max && phone.length <= max ? { desktop, phone } : undefined;
   }
