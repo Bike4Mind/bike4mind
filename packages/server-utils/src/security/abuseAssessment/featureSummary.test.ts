@@ -216,8 +216,7 @@ describe('buildFeatureSummary', () => {
 
   describe('matching setup steps', () => {
     const [a, b, c, d] = Array.from({ length: 4 }, (_, index) => `65f0000000000000000000a${index + 1}`);
-    const setupRefs = (pairs: [string, string][] | undefined) => {
-      const userIds = [a, b, c, d];
+    const setupRefs = (pairs: [string, string][] | undefined, userIds = [a, b, c, d]) => {
       const group = {
         ...campaign(),
         members: userIds.map(userId => ({ userId, membership: 'direct', linkCount: 1, signedUpAt: detectedAt })),
@@ -243,6 +242,20 @@ describe('buildFeatureSummary', () => {
           [c, d],
         ])
       ).toEqual([['acct_1', 'acct_2', 'acct_3']]);
+    });
+
+    it('is left out when a matched group of three has a member past the account cap', () => {
+      const userIds = Array.from({ length: ABUSE_ASSESSMENT_MAX_ACCOUNTS + 1 }, (_, index) =>
+        (0x65f0000000000000000000a0n + BigInt(index)).toString(16)
+      );
+      const omitted = userIds[ABUSE_ASSESSMENT_MAX_ACCOUNTS];
+      const [first, second] = userIds;
+      const pairs: [string, string][] = [
+        [first, second],
+        [first, omitted],
+        [second, omitted],
+      ];
+      expect(setupRefs(pairs, userIds)).toEqual([]);
     });
 
     it('is left out for separate pairs and for a record without links', () => {
