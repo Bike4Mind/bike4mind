@@ -4,7 +4,8 @@
  * of ours in the audio path. This route only gates the call, reserves its credits and mints the
  * token the browser connects with. Not a published endpoint.
  *
- * The call bills like a Voice v2 call: the hold opened here is marked live by
+ * The call bills like a Voice v2 call, from ElevenLabs' record of the conversation whose id the
+ * token response carries (settleVoiceHold.ts). The hold opened here is marked live by
  * ../v2/sessions/[id]/activity.ts and settled by ../../v1/voice/sessions/[id]/end.ts or the
  * stale hold sweep. The gates below mirror ../../v1/voice/sessions/index.ts and must stay in
  * step with it.
@@ -59,7 +60,7 @@ import {
   mintRealtimeConversationToken,
   RealtimeAgentNotReadyError,
 } from '@server/voice/realtimeVoiceAgent';
-import type { RealtimeAgentInfo } from '@server/voice/realtimeVoiceAgent';
+import type { RealtimeAgentInfo, RealtimeConversationToken } from '@server/voice/realtimeVoiceAgent';
 import { Request } from 'express';
 import { z } from 'zod';
 
@@ -156,10 +157,10 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   });
   // From here until the hold opens, any failure gives the slot back.
   try {
-    let conversationToken: string;
+    let minted: RealtimeConversationToken;
     let agentInfo: RealtimeAgentInfo;
     try {
-      [conversationToken, agentInfo] = await Promise.all([
+      [minted, agentInfo] = await Promise.all([
         mintRealtimeConversationToken(apiKey, agentId),
         assertRealtimeAgentReady(apiKey, agentId),
       ]);
@@ -212,6 +213,8 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
       // handshake. Billing starts at its connect beat (RealtimeVoice/callHold.ts), or at the end of
       // the grace if that comes first.
       connectGraceSeconds: VOICE_CONNECT_GRACE_SECONDS,
+      // From the token response, never from the browser: settlement bills ElevenLabs' record of it.
+      ...(minted.conversationId ? { providerConversationId: minted.conversationId } : {}),
       minimumCredits: enforceCredits ? creditsForElapsed(reservedCredits, AGENT_CALL_MINIMUM_SECONDS) : null,
       unaffordable: () => {
         void recordVoiceRefusal(user.id, reservedCredits);
@@ -228,7 +231,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     return res.status(200).json({
       sessionId: session.id,
       isNewSession: !sessionId,
-      conversationToken,
+      conversationToken: minted.token,
       voiceOverride: agentInfo.voiceOverride,
       liveVoiceLabels: agentInfo.liveVoiceLabels,
     });

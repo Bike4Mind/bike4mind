@@ -33,6 +33,7 @@ export function applyReplyDone(message: ChatMessage, event: ReplyDoneEvent): Cha
     model: event.model ?? message.model,
     rounds: event.rounds,
     stopReason: event.stopReason,
+    contextLimitModel: event.contextLimitModel,
     toolCalls: event.toolCalls ?? message.toolCalls,
     artifacts: event.artifacts ?? message.artifacts,
     usage: event.usage ?? message.usage,

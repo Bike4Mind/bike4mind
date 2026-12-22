@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAIL_SEND_FINAL_FAILURE_LOG } from '../../packages/server-utils/src/utils/mailer/sendFailure';
 
 const resources = vi.hoisted(() => {
   function output<T>(value: T) {
@@ -52,12 +53,12 @@ afterEach(() => {
 });
 
 describe('mail send failure alarm', () => {
-  it('counts the subscriber rejection log and alarms on one failure in an hour', async () => {
+  it('counts the worker final-failure line and alarms on one failure in an hour', async () => {
     await load();
     expect(resources.filter).toHaveBeenCalledExactlyOnceWith('mailSendFailuresFilter', {
       name: 'test-app-production-mail-send-failures',
       logGroupName: expect.objectContaining({ value: 'email-subscriber-logs' }),
-      pattern: '"Email delivery failed"',
+      pattern: `"${MAIL_SEND_FINAL_FAILURE_LOG}"`,
       metricTransformation: {
         name: 'MailSendFailures',
         namespace: 'test-app/production/Mail',
@@ -67,7 +68,7 @@ describe('mail send failure alarm', () => {
     });
     expect(resources.alarm).toHaveBeenCalledExactlyOnceWith('mailSendFailures', {
       name: 'test-app-production-mail-send-failures',
-      alarmDescription: 'Outbound email sends rejected by the mail transport in the last hour',
+      alarmDescription: 'Outbound emails the mail transport refused for good in the last hour',
       comparisonOperator: 'GreaterThanOrEqualToThreshold',
       threshold: 1,
       metricName: 'MailSendFailures',

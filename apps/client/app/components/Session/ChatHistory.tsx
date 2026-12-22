@@ -1,7 +1,7 @@
 import { IChatHistoryItem } from '@bike4mind/common';
 import Box from '@mui/joy/Box';
-import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Virtuoso, type FlatIndexLocationWithAlign, type VirtuosoHandle } from 'react-virtuoso';
 import MessageContent from '@client/app/components/Session/MessageContent';
 import FallbackModelBadge from './FallbackModelBadge';
 import { SendMessageOptions } from '@client/app/utils/llm';
@@ -237,9 +237,10 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
     // page is never loaded is never scrolled to - the reader stays at the newest message, which is
     // where they would have landed without the link anyway.
     //
-    // `auto`, not `smooth`: this competes with Virtuoso's initialTopMostItemIndex jump to the
-    // newest message on mount, and an animated scroll can lose that race. The highlight flash is
-    // what draws the eye instead.
+    // A scrollToIndex fired before Virtuoso's first layout loses to its initialTopMostItemIndex
+    // jump, so a turn already loaded at mount is also the mount location below; there this effect
+    // repeats the same index and its job is the flash. `auto`, not `smooth`: an animated scroll
+    // started around mount can still be cut short by that jump.
     const scrolledToDeepLinkRef = useRef<string | null>(null);
     const { questId: deepLinkedQuestId } = useSearch({ strict: false }) as { questId?: string };
 
@@ -251,6 +252,18 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
       }
     }, [deepLinkedQuestId, scrollToMessage]);
 
+    // Virtuoso reads initialTopMostItemIndex only when it mounts, so the location is kept from the
+    // render that mounts it and dropped when the history empties (Virtuoso unmounts below).
+    const deepLinkedIndex = deepLinkedQuestId ? reversedHistory.findIndex(item => item.id === deepLinkedQuestId) : -1;
+    const openingLocation: FlatIndexLocationWithAlign =
+      deepLinkedIndex === -1
+        ? { index: reversedHistory.length - 1, align: 'end' }
+        : { index: deepLinkedIndex, align: 'center' };
+    const [mountLocation, setMountLocation] = useState<FlatIndexLocationWithAlign | null>(null);
+    if (hasHistory ? !mountLocation : mountLocation) {
+      setMountLocation(hasHistory ? openingLocation : null);
+    }
+
     // initialTopMostItemIndex lands on the newest message only for the heights measured at mount.
     // A deep link is left alone even before its turn loads: pinning would pull the reader off it.
     const handleTotalListHeightChanged = useCallback(() => {
@@ -261,7 +274,7 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
 
     // Don't mount Virtuoso until data is available - initialTopMostItemIndex
     // only applies on mount, so the component must mount AFTER data loads
-    // to start at the bottom (newest messages). Render the footer fallback
+    // to start at the newest message or the linked turn. Render the footer fallback
     // so loading spinners and streaming messages still show.
     if (reversedHistory.length === 0) {
       return <>{footer}</>;
@@ -273,7 +286,7 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
         data={reversedHistory}
         computeItemKey={(virtualIndex: number, item: IChatHistoryItem) => item.id ?? String(virtualIndex)}
         firstItemIndex={firstItemIndex}
-        initialTopMostItemIndex={{ index: reversedHistory.length - 1, align: 'end' }}
+        initialTopMostItemIndex={mountLocation ?? openingLocation}
         followOutput="auto"
         atBottomThreshold={50}
         startReached={onStartReached}

@@ -3,13 +3,15 @@
  * connect on a client that never called the end endpoint. Without it such a hold keeps the whole
  * up-front reservation and the session keeps counting against the concurrent-call cap.
  *
- * Bills connected time up to the call's last sign of life (voiceLastActivityAt: client heartbeats
- * and provider turns), capped at the hold; a call that never connected costs nothing. A realtime
- * hold stays open for its whole call, so it is only stale past the realtime hold's own window; it
- * keeps at least what its responses billed and pays the open-time floor up to the sweep (capped at
- * the hold's window), since its activity markers come only from the client. Settles through
- * settleVoiceHold, the same claim-then-refund rule as the end endpoint, so a concurrent end and a
- * second sweep run are both no-ops. Every settlement writes one voice_hold_settled line.
+ * Bills an agent call from the provider's record of it while the run's lookup budget lasts
+ * (VOICE_HOLD_SWEEP_LOOKUP_BUDGET_MS), otherwise connected time up to the call's last sign of life
+ * (voiceLastActivityAt: client heartbeats and provider turns), capped at the hold; a call that
+ * never connected costs nothing. A realtime hold stays open for its whole call, so it is only
+ * stale past the realtime hold's own window; it keeps at least what its responses billed and pays
+ * the open-time floor up to the sweep (capped at the hold's window), since its activity markers
+ * come only from the client. Settles through settleVoiceHold, the same claim-then-refund rule as
+ * the end endpoint, so a concurrent end and a second sweep run are both no-ops. Every settlement
+ * writes one voice_hold_settled line.
  *
  * The hosted handler publishes each run's settled and failed counts, which the
  * voiceStaleHoldsSettled and voiceHoldSweepFailures alarms in infra/alarms.ts watch. The
@@ -41,6 +43,9 @@ export const VOICE_HOLD_STALE_AFTER_MS = (MAX_SESSION_SECONDS + 10 * 60) * 1000;
 export const REALTIME_VOICE_HOLD_STALE_AFTER_MS = (REALTIME_VOICE_HOLD_SECONDS + 10 * 60) * 1000;
 // Per-run cap; a backlog drains over successive runs, oldest first.
 export const VOICE_HOLD_SWEEP_LIMIT = 200;
+// Run time the provider-record reads may use; past it the rest of the batch bills from connect beats.
+// Keep well under the Lambda's 4-minute timeout (infra/cron.ts) so the run still reports its result.
+export const VOICE_HOLD_SWEEP_LOOKUP_BUDGET_MS = 150_000;
 
 export interface VoiceHoldSweepResult {
   candidates: number;
@@ -58,6 +63,7 @@ async function sweepVoiceHolds(now: Date = new Date()): Promise<VoiceHoldSweepRe
     realtimeStartedBefore,
     VOICE_HOLD_SWEEP_LIMIT
   );
+  const lookupDeadline = new Date(Date.now() + VOICE_HOLD_SWEEP_LOOKUP_BUDGET_MS);
   const result: VoiceHoldSweepResult = {
     candidates: holds.length,
     settled: 0,
@@ -68,7 +74,7 @@ async function sweepVoiceHolds(now: Date = new Date()): Promise<VoiceHoldSweepRe
 
   for (const hold of holds) {
     try {
-      const settlement = await settleVoiceHold(hold, lastSeenAt(hold), 'sweep', now);
+      const settlement = await settleVoiceHold(hold, lastSeenAt(hold), 'sweep', now, { lookupDeadline });
       if (!settlement.settled) {
         result.alreadySettled++;
         continue;

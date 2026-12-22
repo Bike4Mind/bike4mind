@@ -49,6 +49,7 @@ const handler = nextRouteForContract(endVoiceSessionContract).post(async (req, r
       voiceConnectedAt: session.voiceConnectedAt ?? null,
       voiceLastActivityAt: session.voiceLastActivityAt ?? null,
       voiceHoldApiKeyId: session.voiceHoldApiKeyId ?? null,
+      voiceProviderConversationId: session.voiceProviderConversationId ?? null,
     },
     // Ending the call is itself the call's last activity.
     new Date(),

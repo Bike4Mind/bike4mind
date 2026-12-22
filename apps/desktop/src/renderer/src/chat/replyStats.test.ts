@@ -841,6 +841,17 @@ describe('replyDone', () => {
       expect(applyReplyDone({ ...message, model: 'kept' }, done({ content: 'Hi.' })).model).toBe('kept');
     });
 
+    it('keeps the context stop model separate from the model that started the reply', () => {
+      const message = { ...streaming([]), model: 'first-model' };
+      const stopped = applyReplyDone(
+        message,
+        done({ content: '', stopReason: 'context_limit', contextLimitModel: 'local:ollama:qwen3:8b' })
+      );
+      expect(stopped.model).toBe('first-model');
+      expect(stopped.contextLimitModel).toBe('local:ollama:qwen3:8b');
+      expect(applyReplyDone(stopped, done({ content: 'Done.' })).contextLimitModel).toBeUndefined();
+    });
+
     it('drops the streamed rounds when the event omits them, so content is what draws', () => {
       // A turn that ran no tools: main sends no `rounds`, and roundsOf rebuilds the single round
       // from `content`. Defaulting to the message's own rounds here would keep the raw markup.

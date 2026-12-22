@@ -156,6 +156,9 @@ const handler = baseApi()
           expiresIn: 60,
         });
         const contentResponse = await fetch(signedUrl);
+        if (!contentResponse.ok) {
+          throw new BadRequestError('Failed to fetch file content from storage');
+        }
         const currentContent = await contentResponse.text();
 
         // Upload backup

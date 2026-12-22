@@ -230,6 +230,23 @@ export function resolveDeprecatedModelId(modelId: string, context?: string): str
   return resolved;
 }
 
+/**
+ * Backstop for a backend's complete(). Call sites resolve sunset ids themselves (see the note in
+ * getLlmByModel), but a provider refuses a retired id outright, so one that slipped past them is
+ * resolved here. The `[model-sunset]` line names the calling frames, since a hit means some call
+ * site skipped resolveDeprecatedModelId and the log is the only way to find which one.
+ */
+export function resolveSunsetIdAtBackend(modelId: string, backend: string): string {
+  if (resolveSuccessorChain(modelId) === modelId) return modelId;
+  // Frames 0-2 are the Error line, this function and the backend's complete(); the caller follows.
+  const callers = new Error().stack
+    ?.split('\n')
+    .slice(3, 6)
+    .map(frame => frame.trim())
+    .join(' <- ');
+  return resolveDeprecatedModelId(modelId, `${backend} backstop, caller: ${callers || 'unknown'}`);
+}
+
 /** Statuses whose replacedBy is a live redirect rather than a plan. */
 const SUNSET_STATUSES: ReadonlySet<string> = new Set(['deprecated', 'retired']);
 

@@ -1338,7 +1338,9 @@ describe('Context limit on a local Ollama model', () => {
 
   beforeEach(() => {
     Element.prototype.scrollIntoView = () => undefined;
-    (window as unknown as { b4m: unknown }).b4m = { chat: { getModelSettings: vi.fn().mockResolvedValue(null) } };
+    vi.stubGlobal('b4m', {
+      chat: { getModelSettings: vi.fn().mockResolvedValue(null), onModelsChanged: () => () => undefined },
+    });
     navigate.mockReset();
     container = document.createElement('div');
     document.body.append(container);
@@ -1348,11 +1350,12 @@ describe('Context limit on a local Ollama model', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    vi.unstubAllGlobals();
   });
 
   const at = '2026-01-01T00:00:00.000Z';
   const prompt: ChatMessage = { id: 'p', role: 'user', content: 'long paste', createdAt: at };
-  const full = (model?: string, rounds?: ChatMessage['rounds']): ChatMessage => ({
+  const full = (model?: string, rounds?: ChatMessage['rounds'], contextLimitModel?: string | null): ChatMessage => ({
     id: 'a',
     role: 'assistant',
     content: '',
@@ -1360,14 +1363,15 @@ describe('Context limit on a local Ollama model', () => {
     stopReason: 'context_limit',
     model,
     rounds,
+    contextLimitModel,
   });
 
-  const render = async (model?: string, rounds?: ChatMessage['rounds']) => {
+  const render = async (model?: string, rounds?: ChatMessage['rounds'], contextLimitModel?: string | null) => {
     act(() =>
       root.render(
         <CssVarsProvider>
           <MessageThread
-            messages={[prompt, full(model, rounds)]}
+            messages={[prompt, full(model, rounds, contextLimitModel)]}
             sessionId="s1"
             streaming={false}
             onRespond={() => undefined}
@@ -1383,24 +1387,36 @@ describe('Context limit on a local Ollama model', () => {
   const link = () => row()?.querySelector<HTMLElement>('[data-testid="context-size-link"]') ?? null;
 
   it("links the stop row to the context size setting for the reply's model", async () => {
-    await render('local:ollama:qwen3:8b');
+    const local = 'local:ollama:qwen3:8b';
+    await render(local, undefined, local);
     act(() => link()?.click());
     expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'models', setting: 'local-context' } });
   });
 
-  it('follows the model a continued reply stopped on, not the one it started on', async () => {
-    const round = (model: string) => ({ text: '', toolCallIds: [], model });
-    await render('claude-opus-5-5', [round('claude-opus-5-5'), round('local:ollama:qwen3:8b')]);
-    expect(link()).not.toBeNull();
-
-    await render('local:ollama:qwen3:8b', [round('local:ollama:qwen3:8b'), round('claude-opus-5-5')]);
+  it('leaves the recovery action available when an older reply has no stopping model', async () => {
+    const local = 'local:ollama:qwen3:8b';
+    await render(local, [{ text: '', toolCallIds: [], model: local }]);
     expect(row()).not.toBeNull();
     expect(link()).toBeNull();
   });
 
+  it('uses the stopping model when a continued reply overflows before recording a round', async () => {
+    const local = 'local:ollama:qwen3:8b';
+    const hosted = 'claude-opus-5-5';
+    await render(hosted, [{ text: '', toolCallIds: [], model: hosted }], local);
+    expect(link()).not.toBeNull();
+
+    const earlierRounds = [{ text: '', toolCallIds: [], model: local }];
+    for (const stoppingModel of [hosted, 'local:srv-abc:qwen3:8b', null]) {
+      await render(local, earlierRounds, stoppingModel);
+      expect(row()).not.toBeNull();
+      expect(link()).toBeNull();
+    }
+  });
+
   it('offers no link for a saved server, a hosted model or an older reply without a model', async () => {
     for (const model of ['local:srv-abc:qwen3:8b', 'claude-opus-5-5', undefined]) {
-      await render(model);
+      await render(model, undefined, model);
       expect(row()).not.toBeNull();
       expect(link()).toBeNull();
     }

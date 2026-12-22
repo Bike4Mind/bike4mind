@@ -125,7 +125,7 @@ function StopReasonRow({
   reason?: string;
   onContinue?: () => void;
   sessionId?: string | null;
-  modelId?: string;
+  modelId?: string | null;
 }) {
   // Continue alone would be refused again: only a raise resumes the run. Offered on the last turn only.
   if (reason === RUN_BUDGET_STOP) {
@@ -731,14 +731,12 @@ const AssistantTurn = memo(function AssistantTurn({
         </Alert>
       )}
 
-      {/* message.model is the model the reply started on; a reply continued on another model
-          names its stopping model on its last stored round. A request that overflowed before
-          producing anything stores no round, so that case still falls back to an earlier model. */}
+      {/* Older stops did not record which model overflowed. */}
       <StopReasonRow
         reason={message.stopReason}
         onContinue={onContinue}
         sessionId={sessionId}
-        modelId={message.rounds?.at(-1)?.model ?? message.model}
+        modelId={message.contextLimitModel}
       />
 
       {/* Last, under the reply it describes, which is where the eye already is while a turn

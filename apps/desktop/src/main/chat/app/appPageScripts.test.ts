@@ -25,6 +25,7 @@ describe('INSPECT_REF', () => {
     expect(inspect('7')).toEqual({
       exists: true,
       label: 'New chat',
+      ref: '7',
       secret: false,
       noDrive: null,
       approval: null,
@@ -108,8 +109,10 @@ describe('INSPECT_REF', () => {
         '<form><input data-b4m-ref="1"><button>Delete</button></form></div>' +
         '<form><input data-b4m-ref="2"><button>Search</button></form>';
     `);
+    inPage(`document.querySelector('[data-agent-approval]').setAttribute('data-agent-approval-id', 'request-1');`);
     expect(inspect('1')).toMatchObject({
-      submitApproval: { request: 'delete_project: type the name to confirm', label: 'Delete' },
+      approval: { requestId: 'request-1' },
+      submitApproval: { request: 'delete_project: type the name to confirm', label: 'Delete', requestId: 'request-1' },
     });
     expect(inspect('2')).toMatchObject({ approval: null, submitApproval: null });
   });

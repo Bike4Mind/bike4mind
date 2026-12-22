@@ -1119,6 +1119,13 @@ export interface ISession {
    * with voiceHoldUserId, so ending the call frees its own slot. Absent when no cap applied.
    */
   voiceCallSlotId?: string;
+
+  /**
+   * The provider's id for the open voice hold's conversation, learned server-side when the call's
+   * token was minted; set and cleared with voiceHoldUserId. Settlement bills the duration the
+   * provider recorded for it (settleVoiceHold.ts). Absent for a hold whose provider gave none.
+   */
+  voiceProviderConversationId?: string;
 }
 
 ///////////

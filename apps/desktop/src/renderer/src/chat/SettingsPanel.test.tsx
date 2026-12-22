@@ -112,11 +112,9 @@ describe('the Settings screen', () => {
     expect(about).not.toContain('aria-labelledby="settings-label-updates"');
   });
 
-  it('highlights the row a deep link names', () => {
-    const linked = markup(
-      <SettingsScreen auth={signedIn} section="models" setting="model-servers" onClose={() => {}} />
-    );
-    expect(linked).toMatch(/data-entry="model-servers" data-highlighted="true"/);
+  it.each(['model-servers', 'local-context'] as const)('highlights the %s row from a deep link', setting => {
+    const linked = markup(<SettingsScreen auth={signedIn} section="models" setting={setting} onClose={() => {}} />);
+    expect(linked).toContain(`data-entry="${setting}" data-highlighted="true"`);
     expect(linked).not.toMatch(/data-entry="reply-stats" data-highlighted/);
     expect(page('models')).not.toContain('data-highlighted');
   });

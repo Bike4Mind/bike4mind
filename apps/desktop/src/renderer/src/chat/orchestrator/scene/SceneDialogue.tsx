@@ -165,6 +165,7 @@ export function SceneDialogue({
           ? `${front.call.name}: ${front.call.approvalDetail ?? ''}`.slice(0, 600)
           : `${name} needs you (${front.kind})`
       }
+      data-agent-approval-id={front.kind === 'approval' ? front.approvalId : undefined}
       data-testid="scene-dialogue"
       data-kind={front.kind}
       onKeyDown={event => {

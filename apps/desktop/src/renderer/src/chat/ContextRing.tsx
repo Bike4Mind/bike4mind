@@ -17,7 +17,12 @@ import { promptCacheExpiresAt } from './modelSwitchCost';
 import { describeUsage, type ComposerUsage } from './statusLine';
 import { useShowDollarCosts } from './costDisplay';
 import { useLoadedModelState } from './useLoadedModelState';
-import { ChangeContextSizeLink } from './localContextLink';
+import {
+  ContextSizeAction,
+  isComputerOllamaModel,
+  useLocalContextLink,
+  useOpenLocalContextSettings,
+} from './localContextLink';
 
 /** Re-renders once a second while `active`, so a countdown in an open tooltip stays live. */
 function useSecondTick(active: boolean): void {
@@ -63,6 +68,7 @@ export function ContextRing({
   streaming,
   hasReply,
   usage,
+  localSettings = true,
 }: {
   tokens: number | null;
   limit: number | null;
@@ -73,13 +79,17 @@ export function ContextRing({
   /** Whether the conversation has an assistant reply for the cache to have been warmed by. */
   hasReply: boolean;
   usage?: ComposerUsage | null;
+  /** The Settings panel only changes models running on the renderer's host. */
+  localSettings?: boolean;
 }) {
   const local = !!modelId && isLocalModel(modelId);
+  const canHaveSettings = localSettings && isComputerOllamaModel(modelId);
+  const target = useLocalContextLink(localSettings ? modelId : null);
+  const openSettings = useOpenLocalContextSettings();
   const loaded = useLoadedModelState(local ? modelId : null, !streaming);
-  const [hovered, setHovered] = useState(false);
-  // `open` is controlled, so the title tracks the pointer too and the link stays up while it is hovered.
+  const [triggerOpen, setTriggerOpen] = useState(false);
   const [overTip, setOverTip] = useState(false);
-  const open = hovered || overTip;
+  const open = triggerOpen || overTip;
   const showDollars = useShowDollarCosts();
   useSecondTick(open);
 
@@ -103,28 +113,45 @@ export function ContextRing({
       title={
         <Stack gap={0.5} onMouseEnter={() => setOverTip(true)} onMouseLeave={() => setOverTip(false)}>
           <span data-testid="composer-context-tooltip">{title}</span>
-          <ChangeContextSizeLink modelId={modelId} />
+          <ContextSizeAction target={target} tabIndex={-1} />
         </Stack>
       }
       open={open}
+      describeChild={canHaveSettings}
       placement="top"
       variant="soft"
       size="sm"
       // Time for the pointer to cross from the ring into the tooltip and reach its link.
-      leaveDelay={300}
+      leaveDelay={target === 'settings' ? 300 : undefined}
       onOpen={() => {
-        setHovered(true);
+        setTriggerOpen(true);
         loaded.refresh();
       }}
       onClose={event => {
-        setHovered(false);
-        // Escape still dismisses it with the pointer resting on the tooltip.
+        setTriggerOpen(false);
         if ('key' in event && event.key === 'Escape') setOverTip(false);
       }}
-      // The popper root otherwise ignores the pointer, and the link needs it.
-      sx={{ whiteSpace: 'pre-line', maxWidth: 360, pointerEvents: 'auto' }}
+      slotProps={{ root: { open, role: target === 'settings' ? 'group' : 'tooltip' } }}
+      // The pointer must be able to reach the action on the portalled content.
+      sx={{ whiteSpace: 'pre-line', maxWidth: 360, pointerEvents: target === 'settings' ? 'auto' : undefined }}
     >
-      <Box tabIndex={0} sx={{ display: 'inline-flex', position: 'relative' }} data-testid="composer-context">
+      <Box
+        component={canHaveSettings ? 'button' : 'div'}
+        type={canHaveSettings ? 'button' : undefined}
+        tabIndex={0}
+        aria-label={canHaveSettings ? (target === 'settings' ? `${label}. Change context size` : label) : undefined}
+        aria-disabled={canHaveSettings && target !== 'settings' ? true : undefined}
+        onClick={target === 'settings' ? openSettings : undefined}
+        sx={{
+          display: 'inline-flex',
+          position: 'relative',
+          border: 0,
+          p: 0,
+          backgroundColor: 'transparent',
+          cursor: target === 'settings' ? 'pointer' : undefined,
+        }}
+        data-testid="composer-context"
+      >
         <CircularProgress
           determinate
           value={ring.arc}
