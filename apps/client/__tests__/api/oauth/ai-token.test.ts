@@ -29,11 +29,11 @@ vi.mock('@server/middlewares/baseApi', () => ({
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({ rateLimit: () => () => {} }));
 
 const mockGetActiveSubscriptions = vi.hoisted(() => vi.fn());
-const mockHoldsPaidStanding = vi.hoisted(() => vi.fn());
+const mockIsPayingAccount = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/entitlements/activeSubscriptions', () => ({
   getActiveSubscriptionsForUser: mockGetActiveSubscriptions,
 }));
-vi.mock('@bike4mind/server-utils/entitlements/paidStanding', () => ({ holdsPaidStanding: mockHoldsPaidStanding }));
+vi.mock('@bike4mind/server-utils/entitlements/paidStanding', () => ({ isPayingAccount: mockIsPayingAccount }));
 
 // Minimal enum surface the handler reads (avoids loading real @bike4mind/common).
 // BadRequestError is included (and constructed by the tests) so the handler's
@@ -170,7 +170,7 @@ describe('POST /api/oauth/ai-token — federated AI-token exchange', () => {
     mockCreateUserApiKey.mockResolvedValue({ id: 'key-1', key: 'b4m_live_deadbeef', scopes: ['ai:generate'] });
     mockAuditCreate.mockResolvedValue({});
     mockGetActiveSubscriptions.mockResolvedValue([]);
-    mockHoldsPaidStanding.mockReturnValue(false);
+    mockIsPayingAccount.mockReturnValue(false);
     mockRevokeUserApiKey.mockResolvedValue(undefined);
     // Default: user has an active grant covering the billable scope (realistic happy path). The
     // billable ai:generate scope - not mere grant existence - is what authorizes the mint.

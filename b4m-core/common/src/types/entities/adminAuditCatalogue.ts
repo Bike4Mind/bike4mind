@@ -52,6 +52,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   },
   'user.credits.grant_blocked': { category: 'credits', severity: 'notice', write: 'strict' },
   'user.credits.grant_unblocked': { category: 'credits', severity: 'notice', write: 'strict' },
+  'user.gear_claim.reset': { category: 'credits', severity: 'critical', write: 'strict' },
   'user.credits.denied': { category: 'credits', severity: 'critical', write: 'bestEffort' },
   'user.subscription.denied': { category: 'credits', severity: 'critical', write: 'bestEffort' },
   'spend.freeze.applied': { category: 'credits', severity: 'critical', write: 'strict' },

@@ -485,6 +485,7 @@ describe('emailBatch delivery through the event bus', () => {
         body: expect.stringContaining('Hello Ada Lovelace'),
         ref: { kind: 'emailAttempt', attemptId: 'attempt-1' },
         mirror: false,
+        logRecipient: false,
       })
     );
     expect(mockPostSummary).toHaveBeenCalledTimes(1);
@@ -649,6 +650,34 @@ describe('emailBatch delivery through the event bus', () => {
 
     expect(sendMocks.publish).toHaveBeenCalledTimes(2);
     expect(sendMocks.markQueued).toHaveBeenCalledWith('attempt-1', expect.objectContaining({ retryCount: 1 }));
+  });
+
+  const loggedText = () =>
+    JSON.stringify(
+      [mockLogger.info, mockLogger.warn, mockLogger.error, mockLogger.log].flatMap(
+        fn => (fn as ReturnType<typeof vi.fn>).mock.calls
+      )
+    );
+
+  it('keeps the recipient address out of the logs when a publish succeeds after a retry', async () => {
+    sendMocks.publish.mockRejectedValueOnce(new Error('bus unreachable'));
+
+    await run();
+
+    const logged = loggedText();
+    expect(logged).not.toContain('to@example.org');
+    expect(logged).toContain('Retry 1/3 for attempt attempt-1');
+    expect(logged).toContain('Email for attempt attempt-1 succeeded after 1 retries');
+  });
+
+  it('keeps the recipient address out of the logs when every publish is rejected', async () => {
+    sendMocks.publish.mockRejectedValue(new Error('bus unreachable'));
+
+    await run();
+
+    const logged = loggedText();
+    expect(logged).not.toContain('to@example.org');
+    expect(logged).toContain('Failed to send attempt attempt-1 after 3 attempts');
   });
 
   it('marks the attempt failed when every publish is rejected', async () => {

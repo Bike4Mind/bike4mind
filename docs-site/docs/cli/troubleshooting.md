@@ -14,7 +14,7 @@ Fixes for common B4M CLI problems, and answers to frequent questions.
 Hosted CLI and desktop cloud access require an active paid subscription by default. This includes
 browser device login, token refresh and existing sessions. Paid standalone plans, subscriptions an
 administrator granted, organization seats and users who have bought credits qualify; administrators
-and developer-tagged users are exempt. Self-hosted installations default to open access.
+and developer-tagged users are exempt. A plan sold only for another product does not qualify. Self-hosted installations default to open access.
 
 If `/login` fails with `subscription_required`, or the browser approval page or a command reports "The
 CLI and desktop app require an active paid subscription", check your plan or ask your administrator to check **Security > API Rate Limiting > API Key Access**.

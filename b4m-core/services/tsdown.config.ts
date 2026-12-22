@@ -140,6 +140,7 @@ export default defineConfig({
     'src/authSessionService/index.ts',
     'src/userService/riskEvidence.ts',
     'src/userService/signupRiskScore.ts',
+    'src/userService/signupGrantBudget.ts',
     'src/userService/refreshSignupRiskScore.ts',
   ],
   format: ['esm', 'cjs'],

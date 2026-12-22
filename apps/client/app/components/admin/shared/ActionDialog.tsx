@@ -35,6 +35,12 @@ export type ActionDialogProps = {
   /** For an endpoint whose own note rule is looser than the shared admin reason; see isAdminReasonComplete. */
   reasonMinLength?: number;
   reasonRequired?: boolean;
+  /** Replaces the reason field's default placeholder. */
+  reasonPlaceholder?: string;
+  /** Replaces the default text, under the field and beside the buttons, while the reason is incomplete. */
+  reasonHint?: string;
+  /** Opens with focus in the reason field instead of on the dialog. */
+  reasonAutoFocus?: boolean;
   /** Repeats the consequence where it helps: "Set balance to 0". */
   confirmLabel: string;
   /**
@@ -101,6 +107,9 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
   reasonAudited = true,
   reasonMinLength,
   reasonRequired = true,
+  reasonPlaceholder,
+  reasonHint: customReasonHint,
+  reasonAutoFocus,
   confirmLabel,
   onConfirm,
   tone = 'neutral',
@@ -123,7 +132,9 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
 
   const typedMatches = !typedConfirm || collapseWhitespace(typedValue) === collapseWhitespace(typedConfirm.expected);
   const reasonHint =
-    reasonRequired && !isAdminReasonComplete(reason, reasonMinLength) ? adminReasonHint(reasonMinLength) : null;
+    reasonRequired && !isAdminReasonComplete(reason, reasonMinLength)
+      ? (customReasonHint ?? adminReasonHint(reasonMinLength))
+      : null;
   const baseHint =
     reasonHint ?? (!typedMatches && typedConfirm ? `Type the ${typedConfirm.noun} exactly to confirm.` : null);
   const hint = blockedReason ?? baseHint;
@@ -198,6 +209,9 @@ const ActionDialogForm: React.FC<ActionDialogProps> = ({
               audited={reasonAudited}
               minLength={reasonMinLength}
               maxRows={reasonMaxRows}
+              placeholder={reasonPlaceholder}
+              incompleteHint={customReasonHint}
+              autoFocus={reasonAutoFocus}
               data-testid={testIds.reason ?? `${testId}-reason-input`}
             />
           )}

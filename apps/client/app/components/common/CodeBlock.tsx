@@ -1,28 +1,23 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef } from 'react';
 import { Box, IconButton, Tooltip } from '@mui/joy';
 import ContentCopy from '@mui/icons-material/ContentCopy';
 import Check from '@mui/icons-material/Check';
+import { useCopyToClipboard } from '@client/app/hooks/useCopyToClipboard';
 
 interface CodeBlockProps extends React.HTMLAttributes<HTMLPreElement> {
   children?: React.ReactNode;
 }
 
 export const CodeBlock: React.FC<CodeBlockProps> = ({ children, ...props }) => {
-  const [copied, setCopied] = useState(false);
+  const { copied, handleCopyToClipboard } = useCopyToClipboard();
   const preRef = useRef<HTMLPreElement>(null);
 
-  const handleCopy = async (e: React.MouseEvent) => {
+  const handleCopy = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (preRef.current) {
       // Use textContent as fallback for testing environments (JSDOM) where innerText might be empty
       const text = preRef.current.innerText || preRef.current.textContent || '';
-      try {
-        await navigator.clipboard.writeText(text);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      } catch (err) {
-        console.error('Failed to copy text: ', err);
-      }
+      handleCopyToClipboard(text);
     }
   };
 
