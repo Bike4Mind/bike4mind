@@ -444,7 +444,8 @@ export async function writesOwnRepository(write: RepositoryWrite, git: GitReader
   return write.kind === 'push' ? pushesToOrigin(write, origin, git) : githubTargetsOrigin(write, origin, git);
 }
 
-const INCLUDE_SECTION = /^\s*\[\s*include(?:if)?\b/im;
+// Anywhere in the file: git honours a section header after another on the same line. A false hit costs a card.
+const INCLUDE_SECTION = /\[\s*include(?:if)?\b/i;
 
 /**
  * Whether the repository's git config (remotes, `gh repo set-default`) may have changed since `since` (ms):

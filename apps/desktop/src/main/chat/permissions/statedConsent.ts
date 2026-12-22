@@ -137,7 +137,9 @@ function mayRaiseFloor(words: readonly string[]): boolean {
 /**
  * Whether bash may turn a floor part's text into other words after this read: braces, globs or a leading `~`
  * outside quotes, which can add flags or change the target. A backslash or an unterminated quote counts too,
- * as that is where reading quotes by hand goes wrong. Text inside complete quotes reaches the program as written.
+ * as that is where reading quotes by hand goes wrong, and so does any character outside quotes other than printable
+ * ASCII and tab, which this file may split on where bash does not. Text inside complete quotes reaches the program
+ * as written.
  */
 function expandsLater(part: string): boolean {
   if (part.includes('\\')) return true;
@@ -154,6 +156,8 @@ function expandsLater(part: string): boolean {
     unquoted += 'q';
     index = end;
   }
+  // Outside quotes only printable ASCII and tab: bash splits words on neither a non-breaking space nor a CR.
+  if (/[^\t\x20-\x7e]/.test(unquoted)) return true;
   return /[{}*?[\]]/.test(unquoted) || /(^|[\s=:])~/.test(unquoted);
 }
 

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -291,6 +291,21 @@ describe('ChatService stated consent', () => {
     await writeFile(included, '[remote "origin"]\n\turl = https://github.com/acme/app.git\n', 'utf8');
     execFileSync('git', ['-C', root, 'remote', 'remove', 'origin']);
     execFileSync('git', ['-C', root, 'config', 'include.path', included]);
+    const sessionId = await open('auto');
+    await service.send(sessionId, INSTRUCTED, [], { typedText: INSTRUCTED });
+    const stream = await awaitStream(0);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await writeFile(included, '[remote "origin"]\n\turl = https://github.com/acme/other.git\n', 'utf8');
+    useShell(stream, { c1: MERGE });
+    await expectCard('c1');
+    expect(runShell).not.toHaveBeenCalled();
+  });
+
+  it('asks when an include section shares a line with another section', async () => {
+    const included = join(root, 'extra.gitconfig');
+    await writeFile(included, '[remote "origin"]\n\turl = https://github.com/acme/app.git\n', 'utf8');
+    execFileSync('git', ['-C', root, 'remote', 'remove', 'origin']);
+    await appendFile(join(root, '.git', 'config'), `[core] [include] path = ${included}\n`, 'utf8');
     const sessionId = await open('auto');
     await service.send(sessionId, INSTRUCTED, [], { typedText: INSTRUCTED });
     const stream = await awaitStream(0);

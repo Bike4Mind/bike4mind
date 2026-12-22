@@ -536,6 +536,26 @@ describe('review round: binding and sentence shape', () => {
     }
   });
 
+  it('cannot bind when unquoted text holds anything but printable ASCII and tab, which bash does not split on', () => {
+    for (const command of [
+      'gh pr merge --subject x\u00a012',
+      'gh pr merge -t x\u00a012',
+      'gh pr merge --subject x\r12',
+      'gh pr merge --subject x\f12',
+      'gh pr merge --subject x\u300012',
+      'gh pr merge 12 --subject caf\u00e9',
+    ]) {
+      expect(consentTargets(command), JSON.stringify(command)).toBeNull();
+      expect(coverOf({ command }), JSON.stringify(command)).toBeNull();
+      expect(coverOf({ command, turn: null, savedRules: ['Bash(gh pr merge:*)'] }), JSON.stringify(command)).toBeNull();
+    }
+    const quoted = 'gh pr merge 12 --subject "caf\u00e9 \u00a0 ok"';
+    expect(coverOf({ command: quoted, turn: null, savedRules: ['Bash(gh pr merge:*)'] })).toMatchObject({
+      by: 'saved-rule',
+    });
+    expect(coverOf({ command: 'gh pr merge 12\t--squash' })).toMatchObject({ by: 'instructed' });
+  });
+
   it('covers an instruction only where gh, given no repo, picks the origin checked', () => {
     expect(coverOf({ place: { ...PLACE, ghPicksOrigin: false } })).toBeNull();
     expect(
