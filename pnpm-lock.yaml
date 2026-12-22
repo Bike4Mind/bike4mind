@@ -4,6 +4,8 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+packageExtensionsChecksum: sha256-WVUJmowGFscXbPPD62ZdDvbNrUoaPPH3B1iMfiD82y0=
+
 overrides:
   esbuild: 0.28.1
   esbuild-wasm: 0.28.1
@@ -19754,6 +19756,7 @@ snapshots:
 
   aws-sdk-client-mock@4.1.0:
     dependencies:
+      '@smithy/types': 4.19.0
       '@types/sinon': 17.0.4
       sinon: 18.0.1
       tslib: 2.8.1

@@ -37,12 +37,7 @@ it('bundles the pinned adapter and shares the invocation budget with a separatel
     assert.equal(wrapper.name, 'aws-lambda');
     assert.equal(wrapper.supportStreaming, false);
     assert.equal(
-      JSON.parse(
-        readFileSync(
-          join(appRequire.resolve('@opennextjs/aws/build/compileConfig.js'), '../../../package.json'),
-          'utf8'
-        )
-      ).version,
+      JSON.parse(readFileSync(new URL('../../package.json', pathToFileURL(openNext)), 'utf8')).version,
       '4.2.2'
     );
     let current;
