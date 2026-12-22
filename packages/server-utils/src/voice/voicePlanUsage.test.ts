@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   settings: {} as Record<string, number>,
   providerUnitsBreakdown: vi.fn(),
   isFreeVoiceCaller: vi.fn(),
+  recordLimit: vi.fn(),
   findById: vi.fn(),
   emitMetric: vi.fn(),
   stage: 'production',
@@ -20,6 +21,7 @@ vi.mock('@bike4mind/utils/settings', () => ({
   getSettingsMap: vi.fn(async () => h.settings),
   getSettingsValue: (key: string, settings: Record<string, number>) => settings[key],
 }));
+vi.mock('../billing/userLimitEvents', () => ({ recordUserLimitEvent: h.recordLimit }));
 vi.mock('./voiceCallCapacity', () => ({ isFreeVoiceCaller: h.isFreeVoiceCaller }));
 vi.mock('../utils/cloudwatch', () => ({ emitMetric: h.emitMetric }));
 vi.mock('../security/resolveStage', () => ({ resolveStage: () => h.stage }));
@@ -106,6 +108,7 @@ describe('refuseFreeVoiceWhenPlanLow', () => {
       expect.stringContaining('free voice call refused'),
       expect.objectContaining({ route: 'realtime', userId: 'user-1', usedMinutes: 180, planMinutes: 200 })
     );
+    expect(h.recordLimit).toHaveBeenCalledWith({ userId: 'user-1', kind: 'voice_free_paused' });
   });
 
   it('lets a paid account through while paused', async () => {

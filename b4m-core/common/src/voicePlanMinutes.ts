@@ -5,7 +5,9 @@ export const VOICE_FREE_PAUSED_MESSAGE = 'Voice is paused for free accounts for 
 
 /** The 429 voice_free_daily_limit text; `limitMinutes` is the freeTierDailyVoiceMinutes setting. */
 export const voiceFreeDailyLimitMessage = (limitMinutes: number): string =>
-  `You've used today's ${limitMinutes} free voice minutes. They reset at 00:00 UTC.`;
+  limitMinutes === 1
+    ? "You've used today's 1 free voice minute. It resets at 00:00 UTC."
+    : `You've used today's ${limitMinutes} free voice minutes. They reset at 00:00 UTC.`;
 
 /**
  * Where the voice plan's agent minutes stand this cycle against the admin thresholds
