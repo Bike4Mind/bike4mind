@@ -213,6 +213,51 @@ describe('emitPurchaseEvents', () => {
     ).resolves.toEqual(['widgets', 'gadgets']);
   });
 
+  describe('a plan sold for another product', () => {
+    const sold = (acquisition?: PurchaseCreditUser['acquisition']) =>
+      emitPurchaseEvents(invoice({ user: user(acquisition), soldByProductId: 'widgets' }));
+    const calls = () => mockEmit.mock.calls.map(([c]) => c);
+
+    beforeEach(() => {
+      mockKeyFor.mockImplementation((p: string) =>
+        p === 'widgets' || p === 'gadgets' || p === 'bike4mind' ? 'key' : undefined
+      );
+    });
+
+    it('sends that product one unmarked copy beside the host copy, for a user who never came through it', async () => {
+      await expect(sold()).resolves.toEqual(['bike4mind', 'widgets']);
+      const [host, copy] = calls();
+      expect(copy.eventId).toBe(stableEventId('purchase', 'widgets', 'in_1'));
+      expect(copy.metadata).toEqual(host.metadata);
+      expect(copy.metadata).not.toHaveProperty('attribution');
+      expect(copy.metadata).not.toHaveProperty('touch');
+      expect(copy).not.toHaveProperty('utm');
+    });
+
+    it('sends still one unmarked copy, with its campaign, for a user who signed up through it', async () => {
+      await expect(sold({ firstTouch: { source: 'widgets', campaign: 'launch' } })).resolves.toEqual([
+        'bike4mind',
+        'widgets',
+      ]);
+      expect(calls()[1].utm).toEqual({ source: 'widgets', campaign: 'launch' });
+      expect(calls()[1].metadata).not.toHaveProperty('attribution');
+      expect(calls()[1].metadata).not.toHaveProperty('touch');
+    });
+
+    it('leaves the copy of another product the user came through as it was', async () => {
+      await expect(sold({ lastTouch: { source: 'gadgets' } })).resolves.toEqual(['bike4mind', 'widgets', 'gadgets']);
+      expect(calls()[2].metadata).toMatchObject({ touch: 'last', attribution: 'self-reported' });
+    });
+
+    it('sends no copy without a key, and never a second host copy', async () => {
+      mockKeyFor.mockImplementation((p: string) => (p === 'bike4mind' ? 'key' : undefined));
+      await expect(sold()).resolves.toEqual(['bike4mind']);
+      await expect(
+        emitPurchaseEvents(invoice({ user: user(), soldByProductId: 'bike4mind' }))
+      ).resolves.toEqual(['bike4mind']);
+    });
+  });
+
   it('credits a credit pack under its payment intent, without a billing reason', async () => {
     await emitPurchaseEvents(
       invoice({ paymentId: 'pi_9', kind: 'credits', amountMinor: 999, billingReason: undefined })
