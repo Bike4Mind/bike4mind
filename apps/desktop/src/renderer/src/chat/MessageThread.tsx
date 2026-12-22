@@ -1167,6 +1167,7 @@ function WindowedTurns({
   to,
   host,
   turn,
+  leadOf,
   above,
 }: {
   messages: ChatMessage[];
@@ -1174,6 +1175,8 @@ function WindowedTurns({
   to: number;
   host: RefObject<HTMLDivElement | null>;
   turn: RenderTurn;
+  /** Drawn at the end of the turns before a reply (a reply is a grid item of its own, so not inside it). */
+  leadOf?: (message: ChatMessage) => ReactNode;
   above?: ReactNode;
 }) {
   const [held, setHeld] = useState<ThreadWindow>(() =>
@@ -1240,6 +1243,11 @@ function WindowedTurns({
     const node = turn(message, index, index === start ? skip : 0, to);
     if (node === null) continue;
     if (isReplyTurn(message)) {
+      const lead = leadOf?.(message);
+      if (lead) {
+        if (run.length === 0) runKey = groupKey(messages, index);
+        run.push(lead);
+      }
       closeRun();
       items.push(node);
     } else {
@@ -1401,7 +1409,7 @@ export function MessageThread({
     [lastSettledReply]
   );
   // A switch anchored on a row the thread does not draw (a notice folded into the child cards, a
-  // stale host-stopped notice) moves down to the next row it does.
+  // stale host-stopped notice) moves down to the next row it does; on a reply, see switchLead.
   const switchesAt = useMemo(() => {
     const before = modelSwitches?.before;
     const drawn = new Map<string, ModelSwitch>();
@@ -1419,6 +1427,10 @@ export function MessageThread({
     });
     return drawn;
   }, [modelSwitches, messages, childCards, staleNotice]);
+  const switchLead = (message: ChatMessage) => {
+    const switched = switchesAt.get(message.id);
+    return switched ? <ModelSwitchDivider key={`switch-${message.id}`} change={switched} /> : null;
+  };
   const withSwitch = (id: string, node: ReactElement): ReactElement => {
     const switched = switchesAt.get(id);
     return switched ? (
@@ -1629,10 +1641,18 @@ export function MessageThread({
               to={messages.length}
               host={host}
               turn={turn}
+              leadOf={switchLead}
               above={
                 boundary > 0 && (
                   <EarlierMessages count={boundary}>
-                    <WindowedTurns messages={messages} from={0} to={boundary} host={host} turn={turn} />
+                    <WindowedTurns
+                      messages={messages}
+                      from={0}
+                      to={boundary}
+                      host={host}
+                      turn={turn}
+                      leadOf={switchLead}
+                    />
                   </EarlierMessages>
                 )
               }

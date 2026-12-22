@@ -215,6 +215,40 @@ describe('MessageThread model switch divider', () => {
     act(() => root.unmount());
   });
 
+  it('draws the separator above the reply when the report that started it folds into the child cards', () => {
+    Element.prototype.scrollIntoView = () => {};
+    container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    // r1 started the turn on the new model; a later report r2 folds r1 under the cards drawn at r2.
+    const report = (id: string): ChatMessage => ({ ...notice(id), reportedChildId: 'child-1' });
+    const messages = [prompt('u1'), reply('a1', 'gpt-5'), report('r1'), reply('a2', 'claude-sonnet'), report('r2')];
+    const result = switches(messages, 'claude-sonnet');
+    expect(labels(result)).toEqual({ r1: 'Switched to Claude Sonnet \u00b7 Hosted' });
+    act(() =>
+      root.render(
+        <CssVarsProvider>
+          <MessageThread
+            messages={messages}
+            sessionId="s1"
+            streaming={false}
+            onRespond={() => {}}
+            modelSwitches={result}
+          />
+        </CssVarsProvider>
+      )
+    );
+    const dividers = container.querySelectorAll('[data-testid="chat-model-switch"]');
+    expect(dividers).toHaveLength(1);
+    const replies = container.querySelectorAll('[data-testid="chat-message-assistant"]');
+    const second = replies[replies.length - 1];
+    expect(second).toBeDefined();
+    // The divider comes after the first reply and before the second.
+    expect(dividers[0].compareDocumentPosition(replies[0]) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(dividers[0].compareDocumentPosition(second!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    act(() => root.unmount());
+  });
+
   it('draws the separator above an automatic turn that started on the new model', () => {
     Element.prototype.scrollIntoView = () => {};
     container = document.createElement('div');
