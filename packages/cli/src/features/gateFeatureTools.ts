@@ -22,8 +22,9 @@ export function featureToolDescriptor(source: FeatureModuleSource): ToolDescript
 /**
  * Register every feature-module tool in the permission manager's catalog and route it through
  * the gateway (disabled-tool refusal, plan mode, permission prompt, PostToolUse hook), exactly
- * like every other tool the agent can call. `previousToolNames` are the tools of a registry this
- * one replaces (the /config hot-reload); their descriptors are dropped first. Re-gating a name
+ * like every other tool the agent can call. `previousToolNames` are the tools a previous call
+ * installed (its return value) for the registry this one replaces (the /config hot-reload);
+ * their feature descriptors are dropped first, and any other descriptor under the name stays. Re-gating a name
  * that already carries a feature descriptor replaces it, since the catalog outlives a session
  * re-init (login, environment switch).
  *
@@ -36,7 +37,9 @@ export function gateFeatureTools(
   previousToolNames: Iterable<string> = []
 ): ICompletionOptionTools[] {
   const { catalog } = deps.permissionManager;
-  for (const toolName of previousToolNames) catalog.unregister(toolName);
+  for (const toolName of previousToolNames) {
+    if (isFeatureSource(catalog.resolve(toolName))) catalog.unregister(toolName);
+  }
 
   const gated: ICompletionOptionTools[] = [];
   for (const { tool, source } of registry.getAllToolsWithSource()) {
@@ -54,4 +57,22 @@ export function gateFeatureTools(
     gated.push(wrapToolWithPermission(moduleTool, deps));
   }
   return gated;
+}
+
+/**
+ * The /config hot-reload swap: gate `registry`'s tools, then replace in `liveTools` (mutated in
+ * place, since tool_search holds the array) only the tools in `installedToolNames`, the set the
+ * gateway installed last time. A tool that already owned a name a module declared was never
+ * replaced, so it stays in the list with its descriptor. Returns the new installed set.
+ */
+export function reloadFeatureTools(
+  registry: FeatureModuleRegistry,
+  deps: WrapToolDeps,
+  liveTools: ICompletionOptionTools[],
+  installedToolNames: ReadonlySet<string>
+): ReadonlySet<string> {
+  const gated = gateFeatureTools(registry, deps, installedToolNames);
+  const baseTools = liveTools.filter(tool => !installedToolNames.has(tool.toolSchema.name));
+  liveTools.splice(0, liveTools.length, ...baseTools, ...gated);
+  return new Set(gated.map(tool => tool.toolSchema.name));
 }

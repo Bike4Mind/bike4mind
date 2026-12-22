@@ -20,7 +20,7 @@ vi.mock('../utils/processHooks.js', () => ({
 
 import { PermissionDeniedError } from '@bike4mind/common';
 import { FeatureModuleRegistry, type FeatureModuleSource } from './FeatureModuleRegistry.js';
-import { gateFeatureTools } from './gateFeatureTools.js';
+import { gateFeatureTools, reloadFeatureTools } from './gateFeatureTools.js';
 import { buildFeatureRegistry } from './buildFeatureRegistry.js';
 import type { ICliFeatureModule } from './ICliFeatureModule.js';
 import type { CliConfig } from '../storage/types.js';
@@ -206,16 +206,46 @@ describe('gateFeatureTools', () => {
     const deps = makeDeps(allowOnce());
     const first = new FeatureModuleRegistry();
     first.register(makeModule('mod', [makeTool('kept'), makeTool('dropped')]));
-    gateFeatureTools(first, deps);
+    const installed = gateFeatureTools(first, deps).map(t => t.toolSchema.name);
 
     const second = new FeatureModuleRegistry();
     second.register(makeModule('mod', [makeTool('kept')]), { kind: 'builtin-module', module: 'mod' });
-    const gated = gateFeatureTools(second, deps, ['kept', 'dropped']);
+    const gated = gateFeatureTools(second, deps, installed);
 
     const { catalog } = deps.permissionManager;
     expect(gated.map(t => t.toolSchema.name)).toEqual(['kept']);
     expect(catalog.resolve('kept')?.source).toEqual({ kind: 'builtin-module', module: 'mod' });
     expect(catalog.resolve('dropped')).toBeUndefined();
+  });
+
+  it('keeps a tool that already owned a declined name across a hot-reload', () => {
+    const deps = makeDeps(allowOnce());
+    const { catalog } = deps.permissionManager;
+    catalog.markMcpTool('server__tool');
+    const ownerTool = makeTool('server__tool');
+
+    const first = new FeatureModuleRegistry();
+    first.register(makeModule('mod', [makeTool('server__tool'), makeTool('plugin_tool')]));
+    const firstGated = gateFeatureTools(first, deps);
+    const installed = new Set(firstGated.map(t => t.toolSchema.name));
+    expect([...installed]).toEqual(['plugin_tool']);
+
+    const liveTools = [ownerTool, ...firstGated];
+    const next = reloadFeatureTools(new FeatureModuleRegistry(), deps, liveTools, installed);
+
+    expect(liveTools).toEqual([ownerTool]);
+    expect(next.size).toBe(0);
+    expect(catalog.resolve('server__tool')?.source.kind).toBe('mcp');
+    expect(catalog.resolve('plugin_tool')).toBeUndefined();
+  });
+
+  it('never drops a non-feature descriptor named in the previous set', () => {
+    const deps = makeDeps(allowOnce());
+    deps.permissionManager.catalog.markMcpTool('server__tool');
+
+    gateFeatureTools(new FeatureModuleRegistry(), deps, ['server__tool']);
+
+    expect(deps.permissionManager.catalog.resolve('server__tool')?.source.kind).toBe('mcp');
   });
 });
 
