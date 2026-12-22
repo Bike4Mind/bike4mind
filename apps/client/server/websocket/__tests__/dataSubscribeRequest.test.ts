@@ -508,6 +508,47 @@ describe('dataSubscribeRequest WS handler - quest field scoping', () => {
       fields: { reply: 1 },
     });
   });
+
+  it('skips a session without an _id and still subscribes the caller to their own session', async () => {
+    // The bad record comes first so the ownership check would have to step over it.
+    mockSessionFind.mockResolvedValue([
+      { _id: null, userId: 'caller-1' },
+      { _id: 'sess-1', userId: 'caller-1' },
+    ]);
+    const collection = fakeCollection();
+    mockFindModelByCollectionName.mockReturnValue(collection);
+
+    await func(questEvent() as any, {} as any, noopLogger as any);
+
+    const [scopedQuery, scopedFields] = collection.find.mock.calls[0];
+    expect(scopedQuery.$and[1]).toEqual({ sessionId: { $in: ['sess-1'] } });
+    expect(scopedFields).toEqual(serverOnlyQuestExclusions);
+    expect(mockUpsertSubscriber).toHaveBeenCalledTimes(1);
+    expect(noopLogger.warn).toHaveBeenCalledWith('[dataSubscribeRequest] Skipped sessions without an _id', {
+      userId: 'caller-1',
+      requestedSessionId: 'sess-1',
+      droppedCount: 1,
+    });
+  });
+
+  it('tells the client when the session lookup fails, and rethrows the same error', async () => {
+    const error = new Error('lookup failed');
+    mockSessionFind.mockRejectedValueOnce(error);
+
+    await expect(func(questEvent() as any, {} as any, noopLogger as any)).rejects.toBe(error);
+
+    expect(sendToConnection).toHaveBeenCalledWith('conn-1', expect.any(String), {
+      action: 'data_subscribe_error',
+      subscriptionId: 'sub-1',
+      error: 'lookup failed',
+    });
+    expect(noopLogger.warn).toHaveBeenCalledWith('[dataSubscribeRequest] Session lookup failed', {
+      userId: 'caller-1',
+      requestedSessionId: 'sess-1',
+      error,
+    });
+    expect(mockUpsertSubscriber).not.toHaveBeenCalled();
+  });
 });
 
 describe('dataSubscribeRequest WS handler - session field scoping', () => {

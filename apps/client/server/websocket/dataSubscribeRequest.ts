@@ -59,9 +59,9 @@ function extractRawSubscriptionId(rawBody: unknown): string | undefined {
 }
 
 /**
- * Notifies the client that its `subscribe_query` frame was refused or its initial fetch was
- * aborted - the two failure modes on this path that are content-dependent rather than auth- or
- * infra-dependent, so they can fire for a caller whose frame is otherwise well-formed. Neither
+ * Notifies the client that its `subscribe_query` frame was refused, its session lookup failed, or
+ * its initial fetch was aborted - the three failure modes on this path that are not auth failures,
+ * so they can fire for a caller whose frame is otherwise well-formed. None of them
  * throws an UnauthorizedError/JsonWebTokenError/ForbiddenError, so withWebSocketContext's status
  * code never reaches the client as a frame; without this, the caller sees silence and the surface
  * just never updates. Deliberately not used for auth failures - those keep their existing behavior.
@@ -163,12 +163,28 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
   // to the caller. Determines whether resolveFieldLimits' owner-only exclusion applies.
   let isOwnQuestSession = false;
   if (collectionName === Quest.collection.collectionName) {
-    const accessibleSessions = await SessionModel.find(accessibleBy(userAbility).ofType(SessionModel), {
-      _id: true,
-      userId: true,
-    });
-    scope = { sessionId: { $in: accessibleSessions.map(s => s._id) } };
     const requestedSessionId = typeof query.sessionId === 'string' ? query.sessionId : undefined;
+    // Built outside the try: an access failure must not be reported through notifySubscribeError.
+    const sessionFilter = accessibleBy(userAbility).ofType(SessionModel);
+    let foundSessions;
+    try {
+      foundSessions = await SessionModel.find(sessionFilter, { _id: true, userId: true });
+    } catch (error) {
+      logger.warn('[dataSubscribeRequest] Session lookup failed', { userId: user.id, requestedSessionId, error });
+      await notifySubscribeError(connectionId, endpoint, clientSubscriberId, error);
+      throw error;
+    }
+    // Sessions without an id cannot scope a quest.
+    const accessibleSessions = foundSessions.filter(s => s._id != null);
+    const droppedCount = foundSessions.length - accessibleSessions.length;
+    if (droppedCount > 0) {
+      logger.warn('[dataSubscribeRequest] Skipped sessions without an _id', {
+        userId: user.id,
+        requestedSessionId,
+        droppedCount,
+      });
+    }
+    scope = { sessionId: { $in: accessibleSessions.map(s => s._id) } };
     isOwnQuestSession =
       !!requestedSessionId &&
       accessibleSessions.some(s => s._id.toString() === requestedSessionId && s.userId === user.id);
