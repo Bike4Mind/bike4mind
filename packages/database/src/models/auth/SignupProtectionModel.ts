@@ -223,29 +223,34 @@ export const signupDomainHoldListRepository = {
   },
 };
 
+/** Holds an admin confirmed blocked on review; an automated confirmation (autoDecision set) never counts. */
+const ADMIN_BLOCKED = {
+  status: 'blocked',
+  reviewedBy: { $type: 'string', $ne: '' },
+  autoDecision: { $exists: false },
+} as const;
+
 /** Queue operations for the automated hold triage (apps/workers/src/cron/signupDomainHoldTriage.ts). */
 export const signupDomainReviewRepository = {
   /**
-   * The first of `candidates` (most specific first, as emailDomainCandidates lists them) an admin
-   * confirmed blocked on review; an automated confirmation (autoDecision set) never counts. Null when none.
+   * The first of `candidates` (most specific first, as emailDomainCandidates lists them) that an
+   * admin blocked. Null when none.
    */
   async findAdminBlockedDomain(candidates: readonly string[]): Promise<string | null> {
     if (candidates.length === 0) return null;
     const rows = await SignupDomainReviewModel.find({
       domain: { $in: [...candidates] },
-      status: 'blocked',
-      reviewedBy: { $type: 'string', $ne: '' },
-      autoDecision: { $exists: false },
+      ...ADMIN_BLOCKED,
     })
       .select('domain')
       .lean();
     const blocked = new Set(rows.map(row => row.domain));
     return candidates.find(candidate => blocked.has(candidate)) ?? null;
   },
-  /** Which of `domains` have a confirmed (blocked) hold, whoever decided it. Exact match on the hold's registrable domain. */
-  async findBlockedDomains(domains: readonly string[]): Promise<Set<string>> {
+  /** Which of `domains` an admin blocked. Exact match on the hold's registrable domain. */
+  async findAdminBlockedDomains(domains: readonly string[]): Promise<Set<string>> {
     if (domains.length === 0) return new Set();
-    const rows = await SignupDomainReviewModel.find({ domain: { $in: [...domains] }, status: 'blocked' })
+    const rows = await SignupDomainReviewModel.find({ domain: { $in: [...domains] }, ...ADMIN_BLOCKED })
       .select('domain')
       .maxTimeMS(20_000)
       .lean();

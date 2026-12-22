@@ -247,7 +247,7 @@ describe('signup protection persistence', () => {
     expect(await find([])).toBeNull();
   });
 
-  it('finds every blocked domain of a batch, whoever decided it, and no other status', async () => {
+  it('finds the domains of a batch an admin blocked, never an automated block or another status', async () => {
     await seed('admin.example', { status: 'blocked', reviewedBy: 'admin-1' });
     await seed('auto.example', {
       status: 'blocked',
@@ -257,10 +257,8 @@ describe('signup protection persistence', () => {
     await seed('released.example', { status: 'released', reviewedBy: 'admin-1' });
     const asked = ['admin.example', 'auto.example', 'pending.example', 'released.example', 'unknown.example'];
 
-    expect(await signupDomainReviewRepository.findBlockedDomains(asked)).toEqual(
-      new Set(['admin.example', 'auto.example'])
-    );
-    expect(await signupDomainReviewRepository.findBlockedDomains([])).toEqual(new Set());
+    expect(await signupDomainReviewRepository.findAdminBlockedDomains(asked)).toEqual(new Set(['admin.example']));
+    expect(await signupDomainReviewRepository.findAdminBlockedDomains([])).toEqual(new Set());
   });
 
   describe('admin hold list', () => {

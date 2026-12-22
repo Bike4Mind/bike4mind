@@ -19,7 +19,7 @@ const row = (userId: string, email: string | null, suspended = false) => ({
   suspension: suspended ? { category: null } : null,
 });
 const deps = (held: string[] = [], latest: [string, LatestUserAuditEntry][] = []) => ({
-  findBlockedDomains: vi.fn(async (): Promise<ReadonlySet<string>> => new Set(held)),
+  findAdminBlockedDomains: vi.fn(async (): Promise<ReadonlySet<string>> => new Set(held)),
   latestSuspensions: vi.fn(async (): Promise<ReadonlyMap<string, LatestUserAuditEntry>> => new Map(latest)),
 });
 
@@ -61,7 +61,7 @@ describe('readCampaignAccounts', () => {
       ['company.example', false],
       [null, false],
     ]);
-    expect(fake.findBlockedDomains).toHaveBeenCalledExactlyOnceWith([
+    expect(fake.findAdminBlockedDomains).toHaveBeenCalledExactlyOnceWith([
       'mailinator.com',
       'held.example',
       'company.example',
@@ -71,7 +71,7 @@ describe('readCampaignAccounts', () => {
   it('skips both lookups when nothing needs them', async () => {
     const fake = deps();
     await readCampaignAccounts([row('1', 'a@gmail.com')], options, fake);
-    expect(fake.findBlockedDomains).not.toHaveBeenCalled();
+    expect(fake.findAdminBlockedDomains).not.toHaveBeenCalled();
     expect(fake.latestSuspensions).not.toHaveBeenCalled();
   });
 
@@ -150,7 +150,7 @@ describe('loadCampaignFactCounts', () => {
 
   it('sends a fact whose read failed as unknown, never as zero', async () => {
     const fake = deps();
-    fake.findBlockedDomains.mockRejectedValue(new Error('timeout'));
+    fake.findAdminBlockedDomains.mockRejectedValue(new Error('timeout'));
     fake.latestSuspensions.mockRejectedValue(new Error('timeout'));
     const facts = await loadCampaignFactCounts(['1', '2', '3'], {}, { ...fake, loadAccounts: async () => rows });
     expect(facts).toMatchObject({

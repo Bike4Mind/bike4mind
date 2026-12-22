@@ -15,7 +15,7 @@ export const detectionCaseShapeSchema = z.object({
   randomPlusTag: z.boolean(),
   /** A Gmail local part dotted so heavily that it reads as a variant of another mailbox. */
   dottedGmail: z.boolean(),
-  /** On the static disposable list, or its registrable domain has a confirmed (blocked) signup hold. */
+  /** On the static disposable list, or its registrable domain has a signup hold an admin blocked. */
   disposableDomain: z.boolean(),
   /** A per-user subdomain of a privacy relay (x@me.alias.example), which mints addresses at will. */
   aliasDomain: z.boolean(),

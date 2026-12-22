@@ -15,7 +15,7 @@ export type CampaignAccount = {
   username: string | null;
   /** Registrable mail domain; null for public mail providers, privacy relays and missing addresses. */
   mailDomain: string | null;
-  /** `mailDomain` is on the static disposable list or has a confirmed signup hold. */
+  /** `mailDomain` is on the static disposable list or has a signup hold an admin blocked. */
   throwawayDomain: boolean;
   /** An admin suspended this account for abuse. */
   suspendedForAbuse: boolean;

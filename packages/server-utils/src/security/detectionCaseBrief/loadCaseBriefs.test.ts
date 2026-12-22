@@ -69,7 +69,7 @@ function deps(
       )
     ),
     deviceSpread: vi.fn(async () => spread),
-    findBlockedDomains: vi.fn(async (): Promise<ReadonlySet<string>> => new Set()),
+    findAdminBlockedDomains: vi.fn(async (): Promise<ReadonlySet<string>> => new Set()),
     latestSuspensions: vi.fn(async (): Promise<ReadonlyMap<string, LatestUserAuditEntry>> => new Map()),
     now: () => NOW,
   } satisfies CaseBriefDeps;
@@ -241,22 +241,33 @@ describe('loadCaseBriefs', () => {
 
     it('looks up holds by registrable domain and suspension reasons once for the whole page', async () => {
       const fake = deps([{ ...heldRows[0], suspension: { category: null } }, ...heldRows.slice(1)]);
-      fake.findBlockedDomains.mockResolvedValue(new Set(['held.example']));
+      fake.findAdminBlockedDomains.mockResolvedValue(new Set(['held.example']));
       fake.latestSuspensions.mockResolvedValue(new Map([['m1', suspension()]]));
 
       const { briefs, caseAccounts } = await loadCaseBriefs(heldInput(), fake);
 
-      expect(fake.findBlockedDomains).toHaveBeenCalledTimes(1);
-      expect(fake.findBlockedDomains).toHaveBeenCalledWith(['held.example']);
+      expect(fake.findAdminBlockedDomains).toHaveBeenCalledTimes(1);
+      expect(fake.findAdminBlockedDomains).toHaveBeenCalledWith(['held.example']);
       expect(fake.latestSuspensions).toHaveBeenCalledTimes(1);
       expect(fake.latestSuspensions).toHaveBeenCalledWith(['m1']);
       expect(caseAccounts.every(account => account.shape.disposableDomain)).toBe(true);
       expect(briefs.map(entry => entry.brief.conclusion)).toEqual(['likely_abuse', 'likely_abuse']);
     });
 
+    it('coworkers with patterned usernames are abuse only once an admin blocked their domain', async () => {
+      const fake = deps(heldRows.map((held, index) => ({ ...held, username: `emp${1001 + index}` })));
+
+      const unblocked = await loadCaseBriefs(heldInput(), fake);
+      expect(unblocked.briefs[0].brief.conclusion).toBe('needs_review');
+
+      fake.findAdminBlockedDomains.mockResolvedValue(new Set(['held.example']));
+      const blocked = await loadCaseBriefs(heldInput(), fake);
+      expect(blocked.briefs[0].brief.conclusion).toBe('likely_abuse');
+    });
+
     it('takes matching setup steps only from the detection that recorded them', async () => {
       const fake = deps(heldRows);
-      fake.findBlockedDomains.mockResolvedValue(new Set(['held.example']));
+      fake.findAdminBlockedDomains.mockResolvedValue(new Set(['held.example']));
       const [a, b, c] = members;
       const links = [
         [a, b],
@@ -272,7 +283,7 @@ describe('loadCaseBriefs', () => {
 
     it('does not rely on matching setup steps in a record that has no links', async () => {
       const fake = deps(heldRows);
-      fake.findBlockedDomains.mockResolvedValue(new Set(['held.example']));
+      fake.findAdminBlockedDomains.mockResolvedValue(new Set(['held.example']));
       const group = { evidence: [setupEvidence] } as unknown as ShadowDetectionItem['group'];
 
       const { briefs } = await loadCaseBriefs(heldInput(vi.fn(), group), fake);
@@ -280,11 +291,11 @@ describe('loadCaseBriefs', () => {
       expect(briefs[0].brief.conclusion).toBe('needs_review');
     });
 
-    it.each(['findBlockedDomains', 'latestSuspensions'] as const)(
+    it.each(['findAdminBlockedDomains', 'latestSuspensions'] as const)(
       'withholds the marker and reports it when %s fails',
       async failing => {
         const fake = deps([{ ...heldRows[0], suspension: { category: null } }, ...heldRows.slice(1)]);
-        fake.findBlockedDomains.mockResolvedValue(new Set(['held.example']));
+        fake.findAdminBlockedDomains.mockResolvedValue(new Set(['held.example']));
         fake.latestSuspensions.mockResolvedValue(new Map([['m1', suspension()]]));
         const failure = new Error('timed out');
         fake[failing].mockRejectedValue(failure);
@@ -293,7 +304,7 @@ describe('loadCaseBriefs', () => {
         const { briefs } = await loadCaseBriefs(heldInput(onEvidenceReadError), fake);
 
         expect(onEvidenceReadError).toHaveBeenCalledExactlyOnceWith(
-          failing === 'findBlockedDomains' ? 'domainHolds' : 'suspensionReasons',
+          failing === 'findAdminBlockedDomains' ? 'domainHolds' : 'suspensionReasons',
           failure
         );
         expect(briefs[0].brief.conclusion).toBe('needs_review');

@@ -26,14 +26,14 @@ import { campaignFacts, type CampaignAccount } from './campaignFacts';
 export type CampaignRead = 'domainHolds' | 'suspensionReasons';
 
 export type CampaignReadDeps = {
-  /** Which of these registrable domains have a confirmed signup hold. */
-  findBlockedDomains: (domains: string[]) => Promise<ReadonlySet<string>>;
+  /** Which of these registrable domains have a signup hold an admin blocked. An automated block does not count. */
+  findAdminBlockedDomains: (domains: string[]) => Promise<ReadonlySet<string>>;
   /** Each user's latest suspension audit entry. */
   latestSuspensions: (userIds: string[]) => Promise<ReadonlyMap<string, LatestUserAuditEntry>>;
 };
 
 export const liveCampaignReadDeps: CampaignReadDeps = {
-  findBlockedDomains: domains => signupDomainReviewRepository.findBlockedDomains(domains),
+  findAdminBlockedDomains: domains => signupDomainReviewRepository.findAdminBlockedDomains(domains),
   latestSuspensions: userIds => adminAuditLogRepository.latestByUsers(userIds, SUSPEND_ACTIONS),
 };
 
@@ -87,7 +87,7 @@ export async function readCampaignAccounts(
   const suspendedIds = rows.filter(row => row.suspension).map(row => row.userId);
   const [held, latest] = await Promise.all([
     domains.length > 0
-      ? deps.findBlockedDomains(domains).catch(orEmpty<ReadonlySet<string>>('domainHolds', new Set()))
+      ? deps.findAdminBlockedDomains(domains).catch(orEmpty<ReadonlySet<string>>('domainHolds', new Set()))
       : new Set<string>(),
     suspendedIds.length > 0
       ? deps
