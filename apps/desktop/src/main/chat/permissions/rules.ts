@@ -13,6 +13,7 @@ import {
 } from '../tools/paths';
 import {
   isConfigFolder,
+  isProjectLoadedPath,
   isProjectSettingsPath,
   protectedPlaceAt,
   treeReachesProtected,
@@ -421,6 +422,7 @@ function isProtectedPath(path: string, roots: readonly GuardRoot[]): boolean {
       const form = guardForm(spelling);
       return (
         isProjectSettingsPath(form) ||
+        isProjectLoadedPath(form) ||
         roots.some(root =>
           root.config
             ? isConfigFolder(root.form, form) || protectedPlaceAt(root.form, form) !== undefined

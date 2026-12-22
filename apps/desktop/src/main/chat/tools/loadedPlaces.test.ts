@@ -1,0 +1,209 @@
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
+import { launchCommand } from './commandLaunch';
+import { permissionProtectedLocations } from '../protectedLocations';
+import { isProjectLoadedPath } from '../permissions/protectedPlaces';
+import { buildProfile, buildProtectedOnlyProfile, caselessRegexLiteral, seatbeltAvailable } from './sandbox';
+import { shellApproval } from './shellTools';
+import type { ToolContext } from './types';
+import { applyPatch } from './applyPatchTool';
+import { fileEdit, fileWrite, resolveWritablePath } from './writeTools';
+
+vi.mock('./userPath', async importOriginal => ({
+  ...(await importOriginal<typeof import('./userPath')>()),
+  resolveLoginShellVariables: async () => ({}),
+  resolveUserPath: vi.fn(async () => process.env.PATH ?? ''),
+}));
+
+/** Project places that change what Claude loads or runs next time, and neighbours that do not. */
+const PROJECT_ASKS = [
+  '.mcp.json',
+  '.claude/hooks/pre.sh',
+  '.claude/skills/s/SKILL.md',
+  '.claude/commands/c.md',
+  '.claude/agents/a.md',
+  '.claude/output-styles/o.md',
+  '.bike4mind/commands/c.md',
+];
+const PROJECT_NEIGHBOURS = [
+  'mcp.json',
+  'notes/.mcp.jsonx/readme',
+  '.claude/orchestrations/n.md',
+  '.claude/skills-notes/n.md',
+  '.bike4mind/notes.md',
+  'skills/s/SKILL.md',
+  'src/index.ts',
+];
+const HOME_ASKS = ['.claude/skills/s/SKILL.md', '.claude/commands/c.md', '.claude/agents/a.md', '.claude/CLAUDE.md'];
+const HOME_NEIGHBOURS = ['.claude/orchestrations/n.md', '.claude/todos/t.json', 'notes.md'];
+
+describe('places Claude loads or runs next time', () => {
+  beforeAll(requireOutsideSandbox);
+  let base: string;
+  let home: string;
+  let project: string;
+
+  beforeAll(async () => {
+    base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-loaded-')));
+    home = join(base, 'home');
+    project = join(home, 'project');
+    await mkdir(project, { recursive: true });
+    for (const place of [...PROJECT_ASKS, ...PROJECT_NEIGHBOURS]) {
+      await mkdir(dirname(join(project, place)), { recursive: true });
+    }
+    for (const place of [...HOME_ASKS, ...HOME_NEIGHBOURS])
+      await mkdir(dirname(join(home, place)), { recursive: true });
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('TMPDIR', join(base, 'tmp'));
+    await mkdir(join(base, 'tmp'));
+  });
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await rm(base, { recursive: true, force: true });
+  });
+
+  const context = (roots: string[], workingDirectory: string): ToolContext => ({
+    roots,
+    workingDirectory,
+    signal: new AbortController().signal,
+    // What ChatService passes: the config folders whose entries the protected-places table lists.
+    uncoverablePaths: permissionProtectedLocations(join(home, 'userdata'), home, join(base, 'managed'), {
+      warn: () => {},
+    }).roots(),
+  });
+  const places = [
+    ['project', () => project, PROJECT_ASKS, PROJECT_NEIGHBOURS],
+    ['home', () => home, HOME_ASKS, HOME_NEIGHBOURS],
+  ] as const;
+
+  describe.each(places)('in the %s', (_scope, rootOf, asks, neighbours) => {
+    const ctx = () => context([rootOf()], rootOf());
+    const stops = (prompt: {
+      reasonCodes?: readonly string[];
+      stopCodes?: { auto: readonly string[]; full: readonly string[] };
+    }) => [prompt.reasonCodes?.includes('protected-location'), prompt.stopCodes?.auto, prompt.stopCodes?.full];
+
+    it.each(asks)('asks in every mode before file_write to %s', async path => {
+      const prompt = await fileWrite.approval!({ path: join(rootOf(), path), content: 'x\n' }, ctx());
+      expect(stops(prompt)).toEqual([true, ['protected-location'], ['protected-location']]);
+      expect(prompt.askInAuto).toBe(true);
+      expect(prompt.askInFull).toBe(true);
+    });
+
+    it.each(asks)('asks in every mode before file_edit creates %s', async path => {
+      const prompt = await fileEdit.approval!({ path: join(rootOf(), path), oldText: '', newText: 'x\n' }, ctx());
+      expect(stops(prompt)).toEqual([true, ['protected-location'], ['protected-location']]);
+    });
+
+    it.each(asks)('asks in every mode before apply_patch adds %s', async path => {
+      const prompt = await applyPatch.approval!(
+        { patch: `*** Begin Patch\n*** Add File: ${join(rootOf(), path)}\n+x\n*** End Patch` },
+        ctx()
+      );
+      expect(stops(prompt)).toEqual([true, ['protected-location'], ['protected-location']]);
+    });
+
+    it.each(asks)('asks in every mode before a shell write to %s', async path => {
+      const prompt = await shellApproval(
+        'bash_execute',
+        { command: `echo x > ${join(rootOf(), path)}`, cwd: rootOf() },
+        ctx()
+      );
+      expect(prompt.reasonCodes).toContain('protected-location');
+      expect(prompt.stopCodes?.auto).toContain('protected-location');
+      expect(prompt.stopCodes?.full).toContain('protected-location');
+    });
+
+    it.each(neighbours)('leaves file_write and a shell write to the neighbour %s unasked', async path => {
+      const filePrompt = await fileWrite.approval!({ path: join(rootOf(), path), content: 'x\n' }, ctx());
+      expect(filePrompt.reasonCodes ?? []).not.toContain('protected-location');
+      expect(filePrompt.askInAuto).toBeUndefined();
+      const shellPrompt = await shellApproval(
+        'bash_execute',
+        { command: `echo x > ${join(rootOf(), path)}`, cwd: rootOf() },
+        ctx()
+      );
+      expect(shellPrompt.reasonCodes ?? []).not.toContain('protected-location');
+    });
+  });
+
+  it('asks about a relative shell write from inside the project', async () => {
+    const prompt = await shellApproval(
+      'bash_execute',
+      { command: 'echo {} > .mcp.json', cwd: project },
+      context([project], project)
+    );
+    expect(prompt.reasonCodes).toContain('protected-location');
+  });
+
+  it('lets a shell command only read these places unasked', async () => {
+    for (const path of ['.mcp.json', '.claude/skills/s/SKILL.md']) {
+      const prompt = await shellApproval(
+        'bash_execute',
+        { command: `cat ${path}`, cwd: project },
+        context([project], project)
+      );
+      expect(prompt.reasonCodes ?? []).not.toContain('protected-location');
+    }
+  });
+
+  it('still refuses ~/.claude/hooks outright through the file tools', async () => {
+    await expect(resolveWritablePath(join(home, '.claude/hooks/h.sh'), context([home], home))).rejects.toThrow(
+      /Refused/
+    );
+  });
+
+  it('matches names the way the file system compares them', () => {
+    expect(isProjectLoadedPath('/p/.CLAUDE/Skills/x.md')).toBe(true);
+    expect(isProjectLoadedPath('C:\\p\\.claude\\hooks\\x.cmd')).toBe(true);
+    expect(isProjectLoadedPath('/p/.mcp.json.bak')).toBe(true);
+    expect(isProjectLoadedPath('/p/.claude/skills-notes')).toBe(false);
+    expect(isProjectLoadedPath('/p/mcp.json')).toBe(false);
+  });
+
+  describe('the sandbox profiles', () => {
+    const rule = (folder: string, name: string, end: string) =>
+      `(deny file-write* (regex #"/${folder ? `${caselessRegexLiteral(folder)}/` : ''}${caselessRegexLiteral(name)}${end}"))`;
+    const rules = [
+      ...['hooks', 'skills', 'commands', 'agents', 'output-styles'].map(name => rule('.claude', name, '(/|$)')),
+      rule('.bike4mind', 'commands', '(/|$)'),
+      rule('', '.mcp.json', '[^/]*$'),
+    ];
+    it.each([
+      ['full', () => buildProfile([], [project])],
+      ['protected-locations', () => buildProtectedOnlyProfile([])],
+    ])('the %s profile denies every place', (_name, build) => {
+      const lines = build().split('\n');
+      for (const expected of rules) expect(lines).toContain(expected);
+    });
+  });
+
+  describe.skipIf(!seatbeltAvailable())('a guarded command', () => {
+    const run = async (command: string): Promise<boolean> => {
+      const launch = await launchCommand(command, [project], [], project, { guarded: true });
+      try {
+        await promisify(execFile)(launch.executable, launch.args, { cwd: project });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        await launch.cleanup();
+      }
+    };
+
+    it.each(PROJECT_ASKS)('cannot write %s', async path => {
+      expect(await run(`echo x > ${join(project, path)}`)).toBe(false);
+      expect(existsSync(join(project, path))).toBe(false);
+    });
+
+    it.each(PROJECT_NEIGHBOURS)('still writes %s', async path => {
+      expect(await run(`echo x > ${join(project, path)}`)).toBe(true);
+    });
+  });
+});
