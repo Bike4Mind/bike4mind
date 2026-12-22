@@ -135,6 +135,7 @@ async function decided(
     prompt,
     subject,
     command,
+    rules: undefined,
     mode: 'auto',
     looping: false,
     sessionId: sessionOf(fixture),
