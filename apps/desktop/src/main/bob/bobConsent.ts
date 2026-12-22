@@ -83,13 +83,22 @@ const ACCEPT = /\b(accept|agree|allow|consent|ok|okay|got\s+it|understood)\b/i;
 // "consent" is left out: it is a noun in settings labels such as "Manage consent".
 const ACCEPTS_ITSELF = /\b(accept|agree|allow|ok|okay|got\s+it|understood)\b/i;
 
+// A closed list, so "Save and accept" or "Confirm purchase" never reads as saving choices.
+const SAVE_CHOICES =
+  /^(save|confirm|apply)(\s+(my|your))?(\s+(choices|preferences|settings|selections?|consent))?(\s*(&|and)\s*(close|exit))?$/i;
+
 const opensSettings = (label: string) => MANAGE.test(label) && !ACCEPTS_ITSELF.test(label);
 const declines = (c: ConsentControl) => REJECT.test(c.label) || NECESSARY_ONLY.test(c.label.trim());
+// Bypasses mayClick's save and submit refusals, so it is only ever offered in a panel Bob opened.
+const savesChoices = (c: ConsentControl) =>
+  !c.link && SAVE_CHOICES.test(c.label.trim()) && !ACCEPTS_ITSELF.test(c.label);
 
 /**
  * The control that clears a consent banner while consenting to as little as possible: a decline
  * choice, else a plain close, else the banner's settings (where a decline often hides), else
- * accept only when the banner offers no way to decline and its settings were never opened.
+ * accept only when the banner offers no way to decline and is not a settings panel. In a settings
+ * panel Bob opened himself that offers no decline, it saves the choices as they stand (optional
+ * cookies stay off); it never accepts there.
  */
 export function chooseConsentControl(
   controls: readonly ConsentControl[],
@@ -97,7 +106,8 @@ export function chooseConsentControl(
 ): ConsentControl | undefined {
   const allowed = controls.filter(mayClick);
   const fallback = () => {
-    if (openedSettings) return undefined;
+    if (openedSettings) return controls.some(declines) ? undefined : controls.find(savesChoices);
+    if (controls.some(savesChoices)) return undefined;
     return (
       allowed.find(c => opensSettings(c.label)) ??
       (controls.some(declines) ? undefined : allowed.find(c => ACCEPT.test(c.label)))

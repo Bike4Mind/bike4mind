@@ -116,6 +116,10 @@ describe('CONSENT_CONTROLS', () => {
       '<p>Get our newsletter</p><button>OK</button><footer><a href="/cookies">Cookie policy</a></footer>',
     ],
     [
+      'a settings dialog that is not about cookies',
+      '<p>Notification settings</p><button>Save my choices</button><button>Accept all</button>',
+    ],
+    [
       'an unnamed dialog that says it uses cookies',
       '<p>We use cookies to improve your experience.</p><button>Accept all</button><button>Reject all</button>',
     ],
@@ -162,8 +166,23 @@ describe('chooseConsentControl', () => {
   });
 
   it('never accepts once the banner settings were opened', () => {
-    expect(chooseConsentControl([control('Save preferences'), control('Accept all')], true)).toBeUndefined();
+    expect(chooseConsentControl([control('Accept all')], true)).toBeUndefined();
+    expect(chooseConsentControl([control('Save and accept'), control('Accept all')], true)).toBeUndefined();
     expect(chooseConsentControl([control('Reject all'), control('Accept all')], true)?.label).toBe('Reject all');
+  });
+
+  it('saves choices only in settings it opened, and only when no decline is offered', () => {
+    expect(chooseConsentControl([control('Save preferences'), control('Accept all')], true)?.label).toBe(
+      'Save preferences'
+    );
+    expect(chooseConsentControl([control('Confirm my choices', { submits: true })], true)?.label).toBe(
+      'Confirm my choices'
+    );
+    expect(
+      chooseConsentControl([control('Save my choices'), control('Reject all', { link: true })], true)
+    ).toBeUndefined();
+    expect(chooseConsentControl([control('Save my choices', { link: true })], true)).toBeUndefined();
+    expect(chooseConsentControl([control('Save my choices'), control('Accept all')])).toBeUndefined();
   });
 
   it('never picks a submit, a link or an account-changing control', () => {
@@ -192,23 +211,46 @@ describe('dismissConsent', () => {
     ]);
   });
 
-  it('leaves an opened settings panel alone rather than saving or accepting in it', async () => {
-    const rounds = [
-      [control('Manage preferences'), control('Accept all')],
-      [control('Save my choices'), control('Accept all')],
-    ];
+  const panel = (rounds: ConsentControl[][]) => {
     let round = 0;
-    const page = {
-      evaluate: vi.fn(async () => rounds[Math.min(round, 1)]),
+    return {
+      evaluate: vi.fn(async () => rounds[round] ?? []),
       click: vi.fn(async (ref: string) => {
         round += 1;
         return ref;
       }),
     };
+  };
+
+  it('saves an opened settings panel that offers only Save and Accept all', async () => {
+    const page = panel([
+      [control('Manage preferences'), control('Accept all')],
+      [control('Save my choices'), control('Accept all')],
+    ]);
 
     expect(await dismissConsent(page, { rounds: 3, pauseMs: 0 }, new AbortController().signal)).toEqual([
       'Manage preferences',
+      'Save my choices',
     ]);
+  });
+
+  it('rejects in an opened settings panel that offers Reject', async () => {
+    const page = panel([
+      [control('Manage preferences'), control('Accept all')],
+      [control('Save my choices'), control('Reject all'), control('Accept all')],
+    ]);
+
+    expect(await dismissConsent(page, { rounds: 3, pauseMs: 0 }, new AbortController().signal)).toEqual([
+      'Manage preferences',
+      'Reject all',
+    ]);
+  });
+
+  it('never clicks Save in a settings panel it did not open', async () => {
+    const page = panel([[control('Save my choices'), control('Accept all')]]);
+
+    expect(await dismissConsent(page, { rounds: 3, pauseMs: 0 }, new AbortController().signal)).toEqual([]);
+    expect(page.click).not.toHaveBeenCalled();
   });
 
   it('stops at the round bound on a banner that never goes away', async () => {
