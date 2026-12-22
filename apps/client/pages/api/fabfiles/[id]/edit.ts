@@ -20,13 +20,13 @@ import {
   userRepository,
   organizationRepository,
 } from '@bike4mind/database';
-import { diffLines } from 'diff';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { BadRequestError, HTTPError, NotFoundError } from '@bike4mind/utils';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { deleteDroppedVersions, getAiEditVersionRetention } from '@server/utils/aiEditVersionRetention';
+import { buildEditDiff } from '@server/utils/editDiff';
 import { getSettingsByNames } from '@bike4mind/utils';
 import {
   isAiEditableOfficeMime,
@@ -384,57 +384,14 @@ Return only the edited content without any markdown code blocks or explanations.
           }
 
           // Generate diff
-          const differences = diffLines(originalContent, editedContent);
-          let additions = 0;
-          let deletions = 0;
-          let changes = 0;
-          let diffString = '';
-
-          differences.forEach((part: any) => {
-            if (part.added) {
-              additions += part.count || 0;
-              changes++;
-              diffString += part.value
-                .split('\n')
-                .map((line: string) => `+ ${line}`)
-                .join('\n');
-            } else if (part.removed) {
-              deletions += part.count || 0;
-              changes++;
-              diffString += part.value
-                .split('\n')
-                .map((line: string) => `- ${line}`)
-                .join('\n');
-            } else {
-              // Context lines
-              const lines = part.value.split('\n').filter((line: string) => line);
-              if (lines.length > 6) {
-                diffString += lines
-                  .slice(0, 3)
-                  .map((line: string) => `  ${line}`)
-                  .join('\n');
-                diffString += '\n  ...\n';
-                diffString += lines
-                  .slice(-3)
-                  .map((line: string) => `  ${line}`)
-                  .join('\n');
-              } else {
-                diffString += lines.map((line: string) => `  ${line}`).join('\n');
-              }
-            }
-          });
+          const diff = buildEditDiff(originalContent, editedContent);
 
           const result = {
             fileId: id,
             fileName: file.fileName,
             original: originalContent,
             modified: editedContent,
-            diff: {
-              additions,
-              deletions,
-              changes,
-              hunks: diffString,
-            },
+            diff,
             applied: false,
           };
 
