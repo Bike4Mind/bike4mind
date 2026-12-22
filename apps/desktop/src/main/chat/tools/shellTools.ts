@@ -562,7 +562,7 @@ async function sessionBodyText(path: string): Promise<string | null> {
   } catch {
     return null;
   } finally {
-    await handle.close();
+    await handle.close().catch(() => undefined);
   }
 }
 
