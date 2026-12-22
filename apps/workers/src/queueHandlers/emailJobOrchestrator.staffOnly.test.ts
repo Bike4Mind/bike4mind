@@ -78,7 +78,12 @@ describe('emailJobOrchestrator staff-only restriction', () => {
 
     expect(h.createAttempt).not.toHaveBeenCalled();
     expect(h.sqsSend).not.toHaveBeenCalled();
-    expect(h.updateJob).toHaveBeenLastCalledWith({ id: 'job-1', status: 'failed', overallStatus: 'failed' });
+    expect(h.updateJob).toHaveBeenLastCalledWith({
+      id: 'job-1',
+      status: 'failed',
+      overallStatus: 'failed',
+      lastFailedRunWasTest: false,
+    });
   });
 
   it('gives a job without a web version token one before any attempt is created', async () => {
@@ -101,6 +106,26 @@ describe('emailJobOrchestrator staff-only restriction', () => {
     await run({ staffOnly: true });
 
     expect(h.ensureToken).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('records whether a refused run was a test (%s)', async testMode => {
+    h.resolveFromFilter.mockResolvedValue([recipient('bob@outside.example')]);
+
+    await run({ staffOnly: true, testMode });
+
+    expect(h.updateJob).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'failed', lastFailedRunWasTest: testMode })
+    );
+  });
+
+  it.each([true, false])('records whether a run that threw was a test (%s)', async testMode => {
+    h.resolveFromFilter.mockRejectedValue(new Error('no staff domains'));
+
+    await expect(run({ testMode })).rejects.toThrow('no staff domains');
+
+    expect(h.updateJob).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'failed', lastFailedRunWasTest: testMode })
+    );
   });
 
   it('sends when every final recipient is on a staff domain', async () => {

@@ -41,6 +41,7 @@ export const NEWSLETTER_NOT_READY = 'newsletter_not_ready';
 export const CAMPAIGN_NOT_DRAFT = 'campaign_not_draft';
 export const ISSUE_ID_TAKEN = 'issue_id_taken';
 export const CAMPAIGN_CHANGED = 'campaign_changed';
+export const SLUG_TAKEN = 'slug_taken';
 
 export interface SaveNewsletterDraftInput {
   issue: NewsletterIssue & { id: string };
@@ -65,24 +66,48 @@ type StoredDraft = { template: IEmailTemplateDocument | null; job: IEmailJobDocu
 const newsletterSlug = (issueId: string) =>
   `newsletter-${createHash('sha256').update(issueId).digest('hex').slice(0, 16)}`;
 
-const notDraft = (campaignId?: string) =>
-  new ConflictError(
-    'This newsletter is scheduled, sending or already sent, so it can no longer be changed. Use a new issue id.',
-    { errorCode: CAMPAIGN_NOT_DRAFT, ...(campaignId && { campaignId }) }
-  );
+const notDraft = (reason: string, campaignId?: string) =>
+  new ConflictError(`${reason}, so this newsletter can no longer be changed. Use a new issue id.`, {
+    errorCode: CAMPAIGN_NOT_DRAFT,
+    ...(campaignId && { campaignId }),
+  });
 
 const changedMeanwhile = () =>
   new ConflictError('The campaign changed while the newsletter was being saved. Save it again.', {
     errorCode: CAMPAIGN_CHANGED,
   });
 
-/** A campaign nobody outside a test send can have received, and that nothing is about to send. */
-async function isEditable(job: IEmailJobDocument): Promise<boolean> {
-  const untouched = job.status === EmailJobStatus.DRAFT && job.overallStatus === EmailJobOverallStatus.DRAFT;
-  const finishedRun = job.status === EmailJobStatus.COMPLETED && job.overallStatus !== EmailJobOverallStatus.SENDING;
-  if (!untouched && !finishedRun) return false;
+const LIVE_STATUSES: ReadonlySet<EmailJobStatus> = new Set([
+  EmailJobStatus.SCHEDULED,
+  EmailJobStatus.QUEUED,
+  EmailJobStatus.PROCESSING,
+]);
+
+/**
+ * Why the campaign can no longer be rewritten, or undefined while nobody outside a test send can have
+ * received it and nothing is about to send it.
+ */
+async function lockedReason(job: IEmailJobDocument): Promise<string | undefined> {
+  if (LIVE_STATUSES.has(job.status) || job.overallStatus === EmailJobOverallStatus.SENDING)
+    return 'The campaign is scheduled or sending';
   const { hasReal, hasTest } = await emailSendAttemptRepository.getRunHistory(job.id);
-  return !hasReal && (untouched || hasTest);
+  if (hasReal) return 'The campaign already has a send to real recipients';
+  if (job.status === EmailJobStatus.CANCELLED) return 'The campaign was cancelled';
+  // A failed real run can still be retried from the queue, even when it made no attempts.
+  if (job.status === EmailJobStatus.FAILED)
+    return job.lastFailedRunWasTest ? undefined : "The campaign's last send failed";
+  if (job.status === EmailJobStatus.COMPLETED && !hasTest) return 'The campaign has already been run';
+  return undefined;
+}
+
+/** Why another campaign on the template keeps its content from being rewritten, or undefined when none does. */
+async function siblingLockedReason(templateId: string, jobId?: string): Promise<string | undefined> {
+  if (await emailJobRepository.hasLiveJobForTemplate(templateId, jobId))
+    return 'Another campaign on the same template is scheduled or sending';
+  const siblings = await emailJobRepository.idsOnTemplate(templateId, jobId);
+  if (await emailSendAttemptRepository.hasRealAttempts(siblings))
+    return 'Another campaign on the same template already has a send to real recipients';
+  return undefined;
 }
 
 /** What the issue is stored as now, refusing anything this admin may not overwrite. */
@@ -94,9 +119,22 @@ async function loadOverwritable(issueId: string, adminId: string): Promise<Store
       errorCode: ISSUE_ID_TAKEN,
     });
   }
-  if (job && !(await isEditable(job))) throw notDraft(job.id);
-  // Another campaign may send this template too, and rewriting it would change what was approved there.
-  if (template && (await emailJobRepository.hasLiveJobForTemplate(template.id, job?.id))) throw notDraft(job?.id);
+  const locked = job && (await lockedReason(job));
+  if (locked) throw notDraft(locked, job.id);
+  if (template) {
+    // Rewriting the template would change what another campaign on it was approved to send, or sent.
+    const siblingLocked = await siblingLockedReason(template.id, job?.id);
+    if (siblingLocked) throw notDraft(siblingLocked, job?.id);
+  } else {
+    const slug = newsletterSlug(issueId);
+    const holder = await emailTemplateRepository.findBySlug(slug);
+    // A concurrent first save of this issue may have stored its template since the read above.
+    if (holder && holder.newsletterIssueId !== issueId)
+      throw new ConflictError(
+        `Another template already uses the slug "${slug}" that this issue id needs. Change that template's slug or use a new issue id.`,
+        { errorCode: SLUG_TAKEN, templateId: holder.id }
+      );
+  }
   return { template, job };
 }
 
@@ -193,7 +231,8 @@ async function writeDraft(
 /**
  * Renders an issue and saves it as one template and one draft campaign, keyed by the issue id: saving the
  * same id again rewrites both. Nothing is written unless the issue is ready to send, and never over a
- * campaign that is scheduled, sending or has any real send attempt.
+ * campaign that is scheduled, sending, cancelled or has any real send attempt, nor over a template another
+ * campaign is sending or has sent.
  */
 export async function saveNewsletterDraft(
   input: SaveNewsletterDraftInput,

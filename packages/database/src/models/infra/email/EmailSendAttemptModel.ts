@@ -173,6 +173,12 @@ export class EmailSendAttemptRepository
     return delivered !== null;
   }
 
+  /** Whether any of the jobs has a non-test attempt, whatever its status. */
+  async hasRealAttempts(jobIds: readonly string[]): Promise<boolean> {
+    if (jobIds.length === 0) return false;
+    return (await this.model.exists({ jobId: { $in: jobIds }, isTestEmail: { $ne: true } })) !== null;
+  }
+
   /**
    * Whether the job has any real and any test attempt, whatever their status. Stricter than
    * hasDeliveredToRealRecipients: a real run that is pending, failed or cancelled counts too.

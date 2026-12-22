@@ -61,6 +61,23 @@ describe('EmailSendAttemptRepository.hasDeliveredToRealRecipients', () => {
   });
 });
 
+describe('EmailSendAttemptRepository.hasRealAttempts', () => {
+  it('ignores test attempts and other jobs', async () => {
+    await attempt(EmailSendStatus.SENT, { isTestEmail: true });
+    await attempt(EmailSendStatus.SENT, { jobId: 'job-3' });
+    await expect(repo.hasRealAttempts(['job-1', 'job-2'])).resolves.toBe(false);
+    await expect(repo.hasRealAttempts([])).resolves.toBe(false);
+  });
+
+  it.each([EmailSendStatus.PENDING, EmailSendStatus.FAILED, EmailSendStatus.SENT])(
+    'finds a %s real attempt on any of the jobs',
+    async status => {
+      await attempt(status, { jobId: 'job-2' });
+      await expect(repo.hasRealAttempts(['job-1', 'job-2'])).resolves.toBe(true);
+    }
+  );
+});
+
 describe('EmailSendAttemptRepository.getRunHistory', () => {
   it('reports nothing for a job without attempts', async () => {
     await expect(repo.getRunHistory('job-1')).resolves.toEqual({ hasReal: false, hasTest: false });

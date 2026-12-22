@@ -84,6 +84,7 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     testEmailAddresses: [{ type: String }],
     draftKey: { type: String },
     newsletter: { type: NewsletterRefSchema },
+    lastFailedRunWasTest: { type: Boolean },
     scheduledAt: { type: Date },
     confirmedRecipientCount: { type: Number, default: null },
     startedAt: { type: Date },
@@ -204,6 +205,13 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
       ],
     });
     return live !== null;
+  }
+
+  async idsOnTemplate(templateId: string, exceptJobId?: string): Promise<string[]> {
+    const jobs = await this.model
+      .find({ templateId, ...(exceptJobId && { _id: { $ne: exceptJobId } }) }, { _id: 1 })
+      .lean();
+    return jobs.map(job => String(job._id));
   }
 
   async findByDraftKey(draftKey: string): Promise<IEmailJobDocument | null> {

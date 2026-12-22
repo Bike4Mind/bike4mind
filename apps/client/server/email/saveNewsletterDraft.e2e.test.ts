@@ -70,10 +70,11 @@ const refusal = async (promise: Promise<unknown>) => {
     (e: { statusCode?: number; additionalInfo?: Record<string, unknown> }) => e
   );
   expect(error).not.toBeNull();
-  return { status: error?.statusCode, ...error?.additionalInfo } as {
+  return { status: error?.statusCode, message: (error as Error | null)?.message, ...error?.additionalInfo } as {
     status?: number;
     errorCode?: string;
     problems?: NewsletterProblem[];
+    message?: string;
   };
 };
 
@@ -234,13 +235,19 @@ describe('saveNewsletterDraft readiness refusals write nothing', () => {
 });
 
 describe('saveNewsletterDraft state refusals write nothing', () => {
+  const FAILED = { status: EmailJobStatus.FAILED, overallStatus: EmailJobOverallStatus.FAILED };
+  const CANCELLED = { status: EmailJobStatus.CANCELLED, overallStatus: EmailJobOverallStatus.PARTIAL };
+
   it.each([
-    ['scheduled', { status: EmailJobStatus.SCHEDULED }],
-    ['queued', { status: EmailJobStatus.QUEUED }],
-    ['cancelled', { status: EmailJobStatus.CANCELLED }],
-    ['sending from draft', { overallStatus: EmailJobOverallStatus.SENDING }],
-    ['completed without any attempt', { status: EmailJobStatus.COMPLETED }],
-  ])('refuses a campaign that is %s', async (_case, state) => {
+    ['scheduled', { status: EmailJobStatus.SCHEDULED }, 'is scheduled or sending'],
+    ['queued', { status: EmailJobStatus.QUEUED }, 'is scheduled or sending'],
+    ['processing', { status: EmailJobStatus.PROCESSING }, 'is scheduled or sending'],
+    ['sending from draft', { overallStatus: EmailJobOverallStatus.SENDING }, 'is scheduled or sending'],
+    ['cancelled', CANCELLED, 'was cancelled'],
+    ['failed in a real run', { ...FAILED, lastFailedRunWasTest: false }, 'last send failed'],
+    ['failed in an unrecorded run', FAILED, 'last send failed'],
+    ['completed without any attempt', { status: EmailJobStatus.COMPLETED }, 'has already been run'],
+  ])('refuses a campaign that is %s, naming its state', async (_case, state, reason) => {
     const { job } = await save();
     await EmailJob.updateOne({ _id: job.id }, { $set: state });
     await expectUnchanged(async () => {
@@ -248,7 +255,18 @@ describe('saveNewsletterDraft state refusals write nothing', () => {
         status: 409,
         errorCode: 'campaign_not_draft',
         campaignId: job.id,
+        message: expect.stringContaining(reason),
       });
+    });
+  });
+
+  it('refuses a failed test run that also has a real attempt', async () => {
+    const { job } = await save();
+    await EmailJob.updateOne({ _id: job.id }, { $set: { ...FAILED, lastFailedRunWasTest: true } });
+    await attempt(job.id, EmailSendStatus.FAILED, false);
+    expect(await refusal(save())).toMatchObject({
+      errorCode: 'campaign_not_draft',
+      message: expect.stringContaining('already has a send to real recipients'),
     });
   });
 
@@ -279,6 +297,30 @@ describe('saveNewsletterDraft state refusals write nothing', () => {
     });
   });
 
+  it.each([EmailSendStatus.SENT, EmailSendStatus.FAILED])(
+    'refuses once another campaign on the template has a real %s attempt',
+    async status => {
+      const { template, job } = await save();
+      const sibling = await siblingOn(template.id);
+      await finishTestRun(sibling.id);
+      await attempt(sibling.id, status, false);
+      await expectUnchanged(async () => {
+        expect(await refusal(save({}, { subject: 'Late' }))).toMatchObject({
+          status: 409,
+          errorCode: 'campaign_not_draft',
+          campaignId: job.id,
+          message: expect.stringContaining('Another campaign on the same template already has a send'),
+        });
+      });
+    }
+  );
+
+  it('saves while another campaign on the template has only test attempts', async () => {
+    const { template } = await save();
+    await finishTestRun((await siblingOn(template.id)).id);
+    expect((await save({}, { subject: 'Newer' })).template.subject).toBe('Newer');
+  });
+
   it("refuses another admin's issue id", async () => {
     await save();
     await expectUnchanged(async () => {
@@ -292,7 +334,10 @@ describe('saveNewsletterDraft state refusals write nothing', () => {
     await EmailJob.deleteMany({});
     await EmailTemplate.updateOne({ _id: template.id }, { $unset: { newsletterIssueId: '' } });
     await expectUnchanged(async () => {
-      expect(await refusal(save())).toMatchObject({ status: 409, errorCode: 'campaign_changed' });
+      const result = await refusal(save());
+      expect(result).toMatchObject({ status: 409, errorCode: 'slug_taken', templateId: template.id });
+      expect(result.message).toContain(template.slug);
+      expect(result.message).not.toMatch(/save it again/i);
     });
   });
 });
@@ -309,6 +354,21 @@ describe('saveNewsletterDraft after a test run', () => {
     expect(third.job).toMatchObject({ name: 'Third', status: EmailJobStatus.COMPLETED, lastSentAt: PAST });
     expect(third.template.subject).toBe('Third');
   });
+
+  it('can be saved again after a test run that failed, with or without attempts', async () => {
+    const { job } = await save();
+    const failed = {
+      status: EmailJobStatus.FAILED,
+      overallStatus: EmailJobOverallStatus.FAILED,
+      lastFailedRunWasTest: true,
+    };
+    await EmailJob.updateOne({ _id: job.id }, { $set: failed });
+    expect((await save({}, { subject: 'Second' })).template.subject).toBe('Second');
+
+    await attempt(job.id, EmailSendStatus.PENDING, true);
+    const third = await save({}, { subject: 'Third' });
+    expect(third.job).toMatchObject({ id: job.id, name: 'Third', status: EmailJobStatus.FAILED });
+  });
 });
 
 describe('saveNewsletterDraft races', () => {
@@ -320,6 +380,12 @@ describe('saveNewsletterDraft races', () => {
     const { templates, jobs } = await stored();
     expect([templates.length, jobs.length]).toEqual([1, 1]);
     expect(jobs[0].name).toBe(templates[0].subject);
+  });
+
+  it('saves over a template another save of the issue stored between its reads', async () => {
+    const first = await save();
+    vi.spyOn(emailTemplateRepository, 'findByNewsletterIssueId').mockResolvedValueOnce(null);
+    expect((await save({}, { subject: 'Newer' })).template).toMatchObject({ id: first.template.id, subject: 'Newer' });
   });
 
   /** Runs `act` after the save has passed its first check and before its transaction starts. */

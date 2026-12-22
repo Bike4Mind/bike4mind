@@ -92,6 +92,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       id: jobId,
       status: EmailJobStatus.FAILED,
       overallStatus: EmailJobOverallStatus.FAILED,
+      lastFailedRunWasTest: testMode ?? false,
     });
     return;
   }
@@ -165,6 +166,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           id: jobId,
           status: EmailJobStatus.FAILED,
           overallStatus: EmailJobOverallStatus.FAILED,
+          lastFailedRunWasTest: testMode ?? false,
         });
         return;
       }
@@ -270,6 +272,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       id: jobId,
       status: EmailJobStatus.FAILED,
       overallStatus: EmailJobOverallStatus.FAILED,
+      lastFailedRunWasTest: testMode ?? false,
     });
     throw error;
   }

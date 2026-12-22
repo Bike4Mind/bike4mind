@@ -171,6 +171,9 @@ export interface IEmailJob {
   /** Set on the one campaign a newsletter issue saves into. Written only by the newsletter draft save. */
   newsletter?: { issueId: string };
 
+  /** Written by the orchestrator with every FAILED status. Absent, the failed run counts as a real one. */
+  lastFailedRunWasTest?: boolean;
+
   // Scheduling
   scheduledAt?: Date;
   /** The count an admin typed when scheduling a non-internal audience; null when it was internal-only. */
@@ -316,6 +319,7 @@ export interface IEmailSendAttemptDocument extends IEmailSendAttempt, IMongoDocu
 export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendAttemptDocument> {
   findByTrackingToken: (token: string) => Promise<IEmailSendAttemptDocument | null>;
   hasDeliveredToRealRecipients: (jobId: string) => Promise<boolean>;
+  hasRealAttempts: (jobIds: readonly string[]) => Promise<boolean>;
   getRunHistory: (jobId: string) => Promise<{ hasReal: boolean; hasTest: boolean }>;
   findByJob: (
     jobId: string,

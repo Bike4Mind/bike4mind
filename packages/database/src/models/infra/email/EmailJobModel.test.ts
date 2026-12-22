@@ -448,6 +448,15 @@ describe('EmailJobRepository newsletter drafts', () => {
     expect(await emailJobRepository.claimForSchedule(sibling.id, sibling.updatedAt, {})).toBeNull();
   });
 
+  it('lists the campaigns on a template, leaving one out', async () => {
+    const self = await newsletterJob();
+    const sibling = await newsletterJob(EmailJobStatus.COMPLETED);
+    await newsletterJob(EmailJobStatus.DRAFT, { templateId: 'tpl-2' });
+
+    expect(await emailJobRepository.idsOnTemplate('tpl-1', self.id)).toEqual([sibling.id]);
+    expect((await emailJobRepository.idsOnTemplate('tpl-1')).sort()).toEqual([self.id, sibling.id].sort());
+  });
+
   it('can leave one campaign out of the live check', async () => {
     const live = await newsletterJob(EmailJobStatus.SCHEDULED);
     expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(true);
