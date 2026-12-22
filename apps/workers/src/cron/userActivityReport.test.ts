@@ -53,6 +53,7 @@ vi.mock('@bike4mind/server-utils/integrations/slack/slack', () => ({
 }));
 
 import { connectDB } from '@bike4mind/database';
+import { ACTIVITY_INSIGHTS_METRICS_MAX_TIME_MS, ACTIVITY_INSIGHTS_SOCKET_TIMEOUT_MS } from '@bike4mind/common';
 import { handler, previousIsoWeek } from './userActivityReport';
 
 const context = {
@@ -110,11 +111,13 @@ describe('weekly user activity report handler', () => {
     expect(result).toEqual({ status: 'success', reportType: 'weekly', date: '2026-10-19 to 2026-10-25' });
   });
 
-  it('connects with a socket timeout above the 120 s limit of the metrics query', async () => {
+  it('connects with a socket timeout above the metrics query limit', async () => {
     await handler({ reportType: 'weekly', eventId: 'event-one', scheduledAt: '2026-10-26T05:00:00Z' }, context);
 
-    const overrides = vi.mocked(connectDB).mock.calls[0][2];
-    expect(overrides?.socketTimeoutMS).toBeGreaterThan(120_000);
+    expect(ACTIVITY_INSIGHTS_SOCKET_TIMEOUT_MS).toBeGreaterThan(ACTIVITY_INSIGHTS_METRICS_MAX_TIME_MS);
+    expect(connectDB).toHaveBeenCalledExactlyOnceWith('mongodb://x/production', expect.anything(), {
+      socketTimeoutMS: ACTIVITY_INSIGHTS_SOCKET_TIMEOUT_MS,
+    });
   });
 
   it('posts the formatted message to the Slack webhook as JSON', async () => {

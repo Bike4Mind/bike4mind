@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import {
   AI_USAGE_TRANSACTION_TYPES,
   ACTIVITY_INSIGHTS_MAX_SUBJECTS,
+  ACTIVITY_INSIGHTS_METRICS_MAX_TIME_MS,
   ACTIVITY_INSIGHTS_PERSON_ID_PATTERN,
   ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID,
   AiEvents,
@@ -1190,11 +1191,10 @@ class CounterLogRepository extends BaseRepository<ICounterLogDocument> implement
       },
       { $facet: facetStages },
     ];
-    // Callers that pass a subject limit must connect with a socketTimeoutMS above this maxTimeMS.
     const result =
       privacySubjectLimit === undefined
         ? await this.model.aggregate(pipeline)
-        : await this.model.aggregate(pipeline, { maxTimeMS: 120_000 });
+        : await this.model.aggregate(pipeline, { maxTimeMS: ACTIVITY_INSIGHTS_METRICS_MAX_TIME_MS });
 
     // Process the results to match the expected format (similar to the original $project stage)
     if (result && result.length > 0) {

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import mongoose from 'mongoose';
+import { ACTIVITY_INSIGHTS_METRICS_MAX_TIME_MS } from '@bike4mind/common';
 import type { MongoMemoryServer } from 'mongodb-memory-server';
 import { createMongoServer } from '../../../__test__/createMongoServer';
 import { CounterLog, counterLogRepository } from './CounterLogModel';
@@ -249,10 +250,13 @@ describe('CounterLogRepository.metricsByDate - datetime bound shared by every fa
     await counterLogRepository.metricsByDate(WEEK_END, startDate, subjectLimit);
 
     const [pipeline, options] = aggregate.mock.calls[0];
-    const plan = JSON.stringify(await CounterLog.aggregate(pipeline).explain());
-    expect(plan).toContain('IXSCAN');
-    expect(plan).not.toContain('COLLSCAN');
-    expect(options?.maxTimeMS).toBe(subjectLimit === undefined ? undefined : 120_000);
+    const explanation = (await CounterLog.aggregate(pipeline, options).explain()) as unknown as {
+      stages: [{ $cursor: { queryPlanner: { winningPlan: unknown } } }];
+    };
+    const winningPlan = JSON.stringify(explanation.stages[0].$cursor.queryPlanner.winningPlan);
+    expect(winningPlan).toContain('"stage":"IXSCAN"');
+    expect(winningPlan).toMatch(/"keyPattern":\{"datetime":1[,}]/);
+    expect(options?.maxTimeMS).toBe(subjectLimit === undefined ? undefined : ACTIVITY_INSIGHTS_METRICS_MAX_TIME_MS);
   });
 
   it('daily, past date: keeps the first and last instants it reports on', async () => {

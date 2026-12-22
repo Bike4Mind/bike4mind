@@ -1,6 +1,6 @@
 #!/usr/bin/env tsx
 
-import { ACTIVITY_INSIGHTS_MAX_SUBJECTS } from '@bike4mind/common';
+import { ACTIVITY_INSIGHTS_MAX_SUBJECTS, ACTIVITY_INSIGHTS_SOCKET_TIMEOUT_MS } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { randomUUID } from 'crypto';
 import { counterService, isPlatformCompletionAccountingError } from '@bike4mind/services';
@@ -69,9 +69,8 @@ export class WeeklyInsightsGenerator {
 
     let run: ActivityInsightsRun | undefined;
     try {
-      // Must stay above the maxTimeMS in CounterLogRepository.metricsByDate, or the socket closes first.
       await connectDB(Resource.MONGODB_URI.value.replace('%STAGE%', this.options.stage), logger, {
-        socketTimeoutMS: 150_000,
+        socketTimeoutMS: ACTIVITY_INSIGHTS_SOCKET_TIMEOUT_MS,
       });
       logger.log('Connected to database');
 
