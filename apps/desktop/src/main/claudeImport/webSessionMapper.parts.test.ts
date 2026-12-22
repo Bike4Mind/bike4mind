@@ -285,6 +285,14 @@ describe('webLiveReplyMessage', () => {
     expect(webLiveReplyMessage('q1', quest, AT, stored)?.model).toBe('gpt-5');
   });
 
+  it('takes the model the frame records over the stored one, and adds none to a reply without', () => {
+    const retried = { ...quest, promptMeta: { ...quest.promptMeta, model: { name: 'claude-opus' } } };
+    const stored: ChatMessage = { ...reply(quest), model: 'gpt-5' };
+    expect(webLiveReplyMessage('q1', retried, AT, stored)?.model).toBe('claude-opus');
+    expect(webLiveReplyMessage('q1', retried, AT, reply(quest))).not.toHaveProperty('model');
+    expect(webLiveReplyMessage('q1', retried, AT, undefined)).not.toHaveProperty('model');
+  });
+
   it('shows generated media before any text, and nothing for an empty frame', () => {
     expect(webLiveReplyMessage('q1', { status: 'running', images: ['cat.png'] }, AT, undefined)?.web?.media).toEqual([
       webMediaOf('cat.png'),

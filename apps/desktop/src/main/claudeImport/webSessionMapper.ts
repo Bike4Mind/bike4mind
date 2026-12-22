@@ -33,6 +33,8 @@ export interface MappedQuests {
   messages: ChatMessage[];
   /** False while a reply is still being written, so the next sync reads the notebook again. */
   settled: boolean;
+  /** The model each reply's quest records, by reply message id; see carryWebParts. */
+  replyModels: ReadonlyMap<string, string>;
 }
 
 type Json = Record<string, unknown>;
@@ -144,6 +146,7 @@ export function webReplyMessage(
 export function mapQuests(quests: readonly unknown[], fallbackAt: string): MappedQuests {
   const messages: ChatMessage[] = [];
   const seen = new Set<string>();
+  const replyModels = new Map<string, string>();
   let settled = true;
   for (const entry of quests) {
     if (!entry || typeof entry !== 'object') continue;
@@ -166,9 +169,17 @@ export function mapQuests(quests: readonly unknown[], fallbackAt: string): Mappe
       });
     }
     const reply = webReplyOfQuest(id, quest, iso(quest.updatedAt) ?? at);
-    if (reply) messages.push(reply);
+    if (!reply) continue;
+    messages.push(reply);
+    const model = recordedModelOf(quest);
+    if (model) replyModels.set(reply.id, model);
   }
-  return { messages, settled };
+  return { messages, settled, replyModels };
+}
+
+function recordedModelOf(quest: Json): string | undefined {
+  const meta = quest.promptMeta as { model?: { name?: unknown } } | null | undefined;
+  return str(meta?.model?.name) || undefined;
 }
 
 /**
@@ -206,21 +217,31 @@ export function webLiveReplyMessage(
     media,
     streaming: true,
   });
-  return carryWebParts([message], current ? [current] : undefined)[0];
+  const model = recordedModelOf(quest);
+  const replyModels = new Map(model ? [[message.id, model]] : []);
+  return carryWebParts([message], current ? [current] : undefined, replyModels)[0];
 }
 
 /**
  * Keeps what viewing a message already resolved (file names, local copies of images) across a
  * re-read, which replaces every message: without this a re-sync would make every image download
- * again. Matched by message id, then by file id or media key. Also keeps the model a reply ran on.
+ * again. Matched by message id, then by file id or media key. A reply stored with a model keeps one:
+ * the one its quest now records (a web retry reuses the quest id), else the stored one.
  */
-export function carryWebParts(messages: ChatMessage[], previous: readonly ChatMessage[] | undefined): ChatMessage[] {
+export function carryWebParts(
+  messages: ChatMessage[],
+  previous: readonly ChatMessage[] | undefined,
+  replyModels?: ReadonlyMap<string, string>
+): ChatMessage[] {
   if (!previous?.length) return messages;
   const before = new Map(previous.map(message => [message.id, message]));
   return messages.map(message => {
     const old = before.get(message.id);
     const web = message.web && old?.web ? mergeWebParts(message.web, old.web) : undefined;
-    const model = message.role === 'assistant' && !message.model ? old?.model : undefined;
+    const model =
+      message.role === 'assistant' && !message.model && old?.model
+        ? (replyModels?.get(message.id) ?? old.model)
+        : undefined;
     if (!web && !model) return message;
     return { ...message, ...(web ? { web } : {}), ...(model ? { model } : {}) };
   });
