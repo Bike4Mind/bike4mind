@@ -59,6 +59,8 @@ describe('ProjectRepository.findAccessibleReferencing', () => {
     await makeProject('session', { sessionIds: ['session-1'] });
     await makeProject('file-only', { fileIds: ['session-1'] });
     await makeProject('unreadable', { sessionIds: ['session-1'], users: [] });
+    const deleted = await makeProject('deleted', { sessionIds: ['session-1'] });
+    await Project.updateOne({ _id: deleted._id }, { deletedAt: new Date() });
 
     const found = await projectRepository.findAccessibleReferencing(MEMBER, { sessionId: 'session-1' });
 
