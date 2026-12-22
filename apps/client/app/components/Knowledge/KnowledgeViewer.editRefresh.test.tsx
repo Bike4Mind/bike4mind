@@ -208,4 +208,52 @@ describe('KnowledgeViewer after an AI edit that moves the file', () => {
     expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
     expect(screen.getByTestId('docx-url').textContent).toBe(NEW_URL);
   });
+
+  describe('while the new version is still being scanned', () => {
+    const held = (moderationStatus: string) =>
+      ({ ...docx(NEW_URL), fileUrl: undefined, moderationStatus }) as unknown as IFabFileDocument;
+    const applyEdit = async () => {
+      h.sessionId.current = null;
+      await openIn(() => seedWorkBench('', [docx(OLD_URL)]));
+      vi.useFakeTimers();
+      await click('edit-preview-btn');
+      await click('diff-preview-apply-btn');
+      expect(screen.queryByTestId('docx-url')).toBeNull();
+    };
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+    afterEach(() => vi.useRealTimers());
+
+    it('shows the new version once its link is ready', async () => {
+      h.fetchFile.mockResolvedValue(held('scanning'));
+      await applyEdit();
+      await wait(2_500);
+      h.fetchFile.mockResolvedValue(docx(NEW_URL));
+      await wait(1_000);
+      expect(screen.getByTestId('docx-url').textContent).toBe(NEW_URL);
+    });
+
+    it('recovers when the scan outlasts the not-available message', async () => {
+      h.fetchFile.mockResolvedValue(held('pending'));
+      await applyEdit();
+      await wait(15_000);
+      expect(screen.getByText('Error: DOCX content not available')).toBeTruthy();
+      h.fetchFile.mockResolvedValue(docx(NEW_URL));
+      await wait(1_000);
+      expect(screen.getByTestId('docx-url').textContent).toBe(NEW_URL);
+    });
+
+    it.each([
+      ['the scan blocks the file', 'blocked', 5_000],
+      ['the scan never finishes', 'scanning', 70_000],
+    ])('stops asking when %s', async (_, status, ms) => {
+      h.fetchFile.mockResolvedValue(held(status));
+      await applyEdit();
+      await wait(ms);
+      const calls = h.fetchFile.mock.calls.length;
+      await wait(30_000);
+      expect(h.fetchFile.mock.calls.length).toBe(calls);
+      expect(screen.getByText('Error: DOCX content not available')).toBeTruthy();
+    });
+  });
 });

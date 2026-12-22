@@ -88,6 +88,7 @@ import {
 import ChessBoard from '../Chess/ChessBoard';
 import InteractiveChessBoard from '../Chess/InteractiveChessBoard';
 import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
+import { useFileUrlWhenReady } from '@client/app/hooks/useFileUrlWhenReady';
 import { StreamedChatCompletionAction, type IMessageDataToClient } from '@bike4mind/common';
 import { z } from 'zod';
 import XLSXViewer from './XLSXViewer';
@@ -1134,9 +1135,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     setPendingMessageFiles(items =>
       items.map(item => (item.fabFile.id === fileId ? { ...item, fabFile: refreshedFile } : item))
     );
-    // Not setSessionLayout: setting previewFile through it also changes the selected tab.
     if (useSessionLayout.getState().previewFile?.id === fileId) {
-      useSessionLayout.setState({ previewFile: refreshedFile });
+      setSessionLayout({ previewFile: refreshedFile });
     }
     // SessionsContext rebuilds a notebook's files from the cached file list, which still holds the dead link.
     queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
@@ -2497,7 +2497,7 @@ const KnowledgeContent: React.FC<{
  */
 export const FileContent = ({
   file,
-  signedUrl,
+  signedUrl: initialSignedUrl,
   fetching,
   bustCache = false,
   showLineNumbers = false,
@@ -2511,6 +2511,7 @@ export const FileContent = ({
   const [content, setContent] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
   const [readyToShow, setReadyToShow] = useState(false);
+  const signedUrl = useFileUrlWhenReady(file, initialSignedUrl);
   // The passage a citation click asked us to mark (#3038), narrowed to THIS file. The anchor is a
   // single store slot shared by every open tab, so without the id guard a citation into one
   // document would mark whatever text happens to collide in the others.
