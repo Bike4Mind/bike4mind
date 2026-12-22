@@ -223,4 +223,19 @@ describe('SessionList date groups', () => {
     expect(headers().map(([label]) => label)).toEqual(['Yesterday', 'Previous 7 Days', 'November']);
     expect(headers()[0]).toEqual(['Yesterday', ['today-a', 'today-b']]);
   });
+
+  it('moves rows down a group at each local midnight with no focus event', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.setSystemTime(new Date(2026, 11, 15, 23, 59));
+    await mount();
+    expect(headers()[0]).toEqual(['Today', ['today-a', 'today-b']]);
+    act(() => {
+      vi.advanceTimersByTime(2 * 60 * 1000);
+    });
+    expect(headers()[0]).toEqual(['Yesterday', ['today-a', 'today-b']]);
+    act(() => {
+      vi.advanceTimersByTime(24 * 60 * 60 * 1000);
+    });
+    expect(headers()[0]).toEqual(['Previous 7 Days', ['today-a', 'today-b', 'yesterday', 'week']]);
+  });
 });
