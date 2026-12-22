@@ -1,9 +1,4 @@
-import {
-  LIKELY_ABUSE_BRIEF_REASON_PREFIX,
-  isAbuseSuspensionCategory,
-  isAbuseSuspensionReason,
-  type AbuseAssessmentCampaignFacts,
-} from '@bike4mind/common';
+import type { AbuseAssessmentCampaignFacts } from '@bike4mind/common';
 import {
   adminAuditLogRepository,
   loadCaseBriefAccounts,
@@ -14,6 +9,7 @@ import {
 import type { Logger } from '@bike4mind/observability';
 import { userService } from '@bike4mind/services';
 import { SUSPEND_ACTIONS } from '../accountStatusAuditActions';
+import { isAbuseSuspension } from '../abuseSuspension';
 import { isConsumerMailDomain } from '../accountLinkSignals';
 import { campaignFacts, type CampaignAccount } from './campaignFacts';
 
@@ -36,21 +32,6 @@ export const liveCampaignReadDeps: CampaignReadDeps = {
   findAdminBlockedDomains: domains => signupDomainReviewRepository.findAdminBlockedDomains(domains),
   latestSuspensions: userIds => adminAuditLogRepository.latestByUsers(userIds, SUSPEND_ACTIONS),
 };
-
-/** Actions that only exist to respond to abuse; a plain suspension needs an abuse reason instead. */
-const ABUSE_RESPONSE_ACTIONS: ReadonlySet<string> = new Set(['user.bulk.contained', 'abuse.bulk.ban']);
-
-/**
- * Whether an admin suspended the account for abuse. A suspension the system made does not count: it can
- * rest on the very assessment these facts feed.
- */
-export function isAbuseSuspension(category: string | null, latest: LatestUserAuditEntry | undefined): boolean {
-  if (isAbuseSuspensionCategory(category)) return true;
-  if (!latest || latest.actorKind === 'system') return false;
-  if (ABUSE_RESPONSE_ACTIONS.has(latest.action)) return true;
-  const reason = latest.reason ?? '';
-  return isAbuseSuspensionReason(reason) || reason.startsWith(LIKELY_ABUSE_BRIEF_REASON_PREFIX);
-}
 
 type CampaignRow = Pick<CaseBriefAccountRow, 'userId' | 'email' | 'username' | 'suspension'>;
 

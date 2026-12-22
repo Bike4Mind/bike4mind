@@ -1,5 +1,5 @@
 import { Types } from 'mongoose';
-import type { AuditLogCursor, ISignupMeta, UserTimelineEntry } from '@bike4mind/common';
+import type { AuditLogCursor, ISignupMeta, SignupDomainReview, UserTimelineEntry } from '@bike4mind/common';
 import {
   AuthEventModel,
   disposableDomainRepository,
@@ -8,6 +8,8 @@ import {
   signupProtectionRepository,
   UserAuthAuditLogModel,
 } from '@bike4mind/database';
+import { userService } from '@bike4mind/services';
+import { signupProtection } from '@bike4mind/server-utils/auth/signupProtection';
 
 const QUERY_MAX_TIME_MS = 15_000;
 
@@ -46,6 +48,16 @@ const SIGNUP_HOLD_LABELS: Readonly<Record<string, string>> = {
   risk_review: 'Signup credits held: risk review',
 };
 
+/** What a blocked hold on the account's domain does to a signup now; undefined when the hold is not blocked. */
+const blockedHoldLabel = async (
+  email: string,
+  status: SignupDomainReview['status'] | undefined
+): Promise<string | undefined> => {
+  if (status !== 'blocked') return undefined;
+  const refused = await userService.findEmailsRefusedByDomainHold([email], signupProtection);
+  return refused.size > 0 ? 'Signup refused for this domain now' : 'Signup credits withheld';
+};
+
 /** The one "Signed up" row, built from the account itself so it outlives the 90-day network rows. */
 export const fetchSignupEntries = async (
   userId: string,
@@ -55,18 +67,21 @@ export const fetchSignupEntries = async (
   if (!isInWindow(account.createdAt, userId, window)) return { entries: [], hasMore: false };
 
   const domain = emailDomainOf(account.email);
+  // Holds are keyed on the registrable domain, so an address on a subdomain has one too.
+  const holdDomain = account.email ? userService.signupDomain(account.email.trim().toLowerCase()) : null;
   const [review, disposableSources] = domain
     ? await Promise.all([
-        signupProtectionRepository.findReview(domain),
+        holdDomain ? signupProtectionRepository.findReview(holdDomain) : null,
         disposableDomainRepository.disposableSources([domain]),
       ])
     : [null, []];
+  const blockedLabel = account.email ? await blockedHoldLabel(account.email, review?.status) : undefined;
   const meta = account.signupMeta;
 
   const flags = [
     disposableSources.length > 0 ? 'Disposable domain' : undefined,
     review?.status === 'held_pending_review' ? 'Domain held' : undefined,
-    review?.status === 'blocked' ? 'Domain blocked' : undefined,
+    blockedLabel,
     meta?.isDatacenter ? 'Datacenter IP' : undefined,
     meta?.wafAnonIp ? 'Anonymous IP' : undefined,
     account.signupGrantHeldReason ? SIGNUP_HOLD_LABELS[account.signupGrantHeldReason] : undefined,

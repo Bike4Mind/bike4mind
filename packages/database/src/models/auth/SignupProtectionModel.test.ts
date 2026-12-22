@@ -261,6 +261,30 @@ describe('signup protection persistence', () => {
     expect(await signupDomainReviewRepository.findAdminBlockedDomains([])).toEqual(new Set());
   });
 
+  it('finds the domains of a batch automation blocked, until an admin confirms or releases them', async () => {
+    const automated = {
+      status: 'blocked' as const,
+      autoDecision: { policy: 'advisory-decision' as const, decidedAt: autoDecidedAt },
+    };
+    await seed('admin.example', { status: 'blocked', reviewedBy: 'admin-1' });
+    await seed('auto.example', automated);
+    await seed('confirmed.example', automated);
+    await seed('released.example', automated);
+    await seed('pending.example');
+    const asked = ['admin.example', 'auto.example', 'confirmed.example', 'released.example', 'pending.example'];
+    const { findAutoBlockedDomains, findAdminBlockedDomains, decideAsAdmin } = signupDomainReviewRepository;
+    expect(await findAutoBlockedDomains(asked)).toEqual(
+      new Set(['auto.example', 'confirmed.example', 'released.example'])
+    );
+
+    await decideAsAdmin('confirmed.example', 'blocked', 'admin-1', autoDecidedAt);
+    await decideAsAdmin('released.example', 'released', 'admin-1', autoDecidedAt);
+
+    expect(await findAutoBlockedDomains(asked)).toEqual(new Set(['auto.example']));
+    expect(await findAdminBlockedDomains(asked)).toEqual(new Set(['admin.example', 'confirmed.example']));
+    expect(await findAutoBlockedDomains([])).toEqual(new Set());
+  });
+
   describe('signupDomainReviewRepository.decideAsAdmin', () => {
     const decidedAt = new Date('2026-02-01T00:00:00Z');
     const autoDecision = { policy: 'disposable-aggregate-rule' as const, decidedAt: autoDecidedAt };

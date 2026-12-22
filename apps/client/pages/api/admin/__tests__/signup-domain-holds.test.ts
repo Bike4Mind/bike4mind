@@ -23,7 +23,9 @@ const {
   listed,
   countByStatus,
   settings,
+  refusing,
 } = vi.hoisted(() => ({
+  refusing: vi.fn(async (_domains: string[]) => new Set<string>()),
   handlers: {} as Record<string, (req: unknown, res: unknown) => Promise<void>>,
   listed: vi.fn(async (_filter: unknown, _page: number, _limit: number): Promise<unknown[]> => []),
   countByStatus: vi.fn(async (_filter: unknown) => ({ pending: 0, blocked: 0, released: 0, all: 0 })),
@@ -95,6 +97,12 @@ vi.mock('@bike4mind/database', () => {
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: recordAudit,
   isSelfOrImpersonator: (user: { id?: string } | undefined, id: string) => user?.id === id,
+}));
+vi.mock('@bike4mind/server-utils/auth/signupProtection', () => ({
+  signupProtection: {
+    repository: { isOrganizationDomain: async (email: string) => email.endsWith('@customer-org.test') },
+    findDomainsRefusingSignups: refusing,
+  },
 }));
 vi.mock('@bike4mind/server-utils/auth/pendingFreeCredits', () => ({
   isEligibleForFreeCredits: eligible,
@@ -192,6 +200,52 @@ describe('signup domain hold listing', () => {
         { source: 'curated', count: 3 },
         { source: 'aggregate', count: 0, lastError: 'HTTP 503' },
       ],
+    });
+  });
+  describe('signup refusal per blocked hold', () => {
+    const row = (domain: string, status = 'blocked') => ({
+      domain,
+      status,
+      reason: 'pattern',
+      triggeredAt: new Date('2026-01-01'),
+      cohortUserIds: [],
+      sampleEmails: [],
+      signupCount: 5,
+    });
+    const list = async (rows: unknown[]) => {
+      listed.mockResolvedValueOnce(rows);
+      const { req, res } = createMocks({ method: 'GET', query: { status: 'all' } });
+      const logger = { warn: vi.fn() };
+      Object.assign(req, { user: { id: 'admin-1', isAdmin: true }, logger });
+      await handlers.get(req, res);
+      const { data } = res._getJSONData() as { data: { domain: string; signupsRefused?: boolean }[] };
+      return { logger, refused: data.map(({ domain, signupsRefused }) => [domain, signupsRefused]) };
+    };
+
+    it('says whether signup refuses each blocked domain, and nothing on other statuses', async () => {
+      refusing.mockResolvedValueOnce(new Set(['refused.test', 'customer-org.test']));
+      const { refused } = await list([
+        row('refused.test'),
+        row('credits-only.test'),
+        row('customer-org.test'),
+        row('pending.test', 'held_pending_review'),
+        row('released.test', 'released'),
+      ]);
+      expect(refused).toEqual([
+        ['refused.test', true],
+        ['credits-only.test', false],
+        ['customer-org.test', false],
+        ['pending.test', undefined],
+        ['released.test', undefined],
+      ]);
+      expect(refusing).toHaveBeenLastCalledWith(['refused.test', 'credits-only.test', 'customer-org.test']);
+    });
+
+    it('still lists the holds, unmarked, when the refusal read fails', async () => {
+      refusing.mockRejectedValueOnce(new Error('db down'));
+      const { refused, logger } = await list([row('refused.test')]);
+      expect(refused).toEqual([['refused.test', undefined]]);
+      expect(logger.warn).toHaveBeenCalledOnce();
     });
   });
   it('returns the advisory assessment stored on a hold', async () => {
