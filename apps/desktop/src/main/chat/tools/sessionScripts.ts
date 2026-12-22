@@ -578,6 +578,8 @@ export interface SessionScriptBody {
   name: string;
   directories: string[];
   runs: 'shell' | 'direct';
+  /** A hook git runs, rather than a file the call names. */
+  hook?: true;
 }
 
 /** How a call runs a file: `other` is an interpreter that is not sh or bash, `unknown` any role the scan cannot name. */
@@ -615,7 +617,13 @@ export async function sessionScriptRun(
   for (const [path, run] of all) {
     const role = run.roles.size === 1 ? [...run.roles][0] : undefined;
     if ((role === 'shell' || role === 'direct') && run.directories.size > 0 && !rewritten(path)) {
-      files.push({ path, name: run.name, directories: [...run.directories], runs: role });
+      files.push({
+        path,
+        name: run.name,
+        directories: [...run.directories],
+        runs: role,
+        ...(run.hook ? { hook: true as const } : {}),
+      });
     } else unlisted = true;
   }
   return {

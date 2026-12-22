@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { access, chmod, link, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { access, chmod, link, mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -283,13 +283,22 @@ describe('ChatService running a script written in the same session', () => {
   });
 
   describe('under a saved OutsideSandbox rule, the contents of a chat-written script', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
       rules = desktopAllows(OUTSIDE_SANDBOX_RULE);
       vi.spyOn(bashExecute, 'run').mockResolvedValue('ok');
+      // Files that were there before the session: another script, a tool that rewrites setup.sh, and a link to it.
+      await writeFile(join(root, 'other.sh'), 'echo other\n', 'utf8');
+      await writeFile(join(root, 'tool.sh'), 'cp other.sh setup.sh\n', 'utf8');
+      await symlink('setup.sh', join(root, 'link.sh'));
     });
 
     it.each([
       ['bash setup.sh', 'echo hi\n'],
+      ['bash setup.sh > out.txt', 'ls\n'],
+      ['bash setup.sh 2>&1 | tee log.txt', 'ls\n'],
+      ['bash setup.sh >> log.txt 2>&1', 'ls\n'],
+      ['echo hi > out.txt && bash setup.sh', 'ls\n'],
+      ['mkdir -p out && chmod +x setup.sh && ./setup.sh', 'ls\n'],
       ['./setup.sh', '#!/bin/bash\nset -euo pipefail\nls -la\ngrep -rn TODO . || true\n'],
       ['sh ./setup.sh', 'printf "%s\\n" "$PWD"\ncat README.md\n'],
     ])('runs %s unasked when the scan reads it clean', async (command, content) => {
@@ -360,13 +369,42 @@ describe('ChatService running a script written in the same session', () => {
         'could not read',
       ],
       [
-        'runs after the call writes any file',
+        'runs after a find that copies over it',
         'setup.sh',
-        'echo hi > out.txt && bash setup.sh',
+        'find . -name setup.sh -exec cp other.sh {} \\; ; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'runs after a program that was there before',
+        'setup.sh',
+        'bash tool.sh; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'runs after git commit',
+        'setup.sh',
+        'git commit -q --allow-empty -m x; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      ['runs after a write into it', 'setup.sh', 'echo ls > setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      [
+        'runs after a write through a symlink',
+        'setup.sh',
+        'echo ls > link.sh; bash setup.sh',
         'ls\n',
         'could not read',
       ],
       ['appends to itself', 'setup.sh', 'bash setup.sh', "printf 'k%s\\n' 1 >> setup.sh\nls\n", 'could not read'],
+      [
+        'appends to itself through a symlink',
+        'setup.sh',
+        'bash setup.sh',
+        'echo ls >> link.sh\nls\n',
+        'could not read',
+      ],
       ['writes a git hook', 'setup.sh', 'bash setup.sh', 'echo ls > .git/hooks/pre-commit\n', 'could not read'],
       [
         'writes a file the call runs next',
@@ -465,13 +503,21 @@ describe('ChatService running a script written in the same session', () => {
       const next = await reply(id, [write('setup.sh', 'ls\n')]);
       await settled('file_write');
       await finish(next);
-      await link(join(root, 'setup.sh'), join(root, 'other.sh'));
+      await link(join(root, 'setup.sh'), join(root, 'alias.sh'));
 
       events.length = 0;
       await reply(id, [shell('bash setup.sh')], 'ask');
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
       expect(asked.approvalDetail).toContain('could not read');
       expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
+
+    it('reads a script in the folder a leading cd moves to', async () => {
+      await mkdir(join(root, 'sub'));
+      await reply(await session('auto'), [write('sub/setup.sh', 'ls\n'), shell('cd sub && bash setup.sh')]);
+
+      await settled('bash_execute');
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
     });
 
     it('does not read a script found only in the starting folder when the call runs one from another', async () => {

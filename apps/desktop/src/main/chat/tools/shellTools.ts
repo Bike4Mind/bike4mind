@@ -5,7 +5,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { BackgroundProcessInfo } from '@shared/chat';
 import type { OutputStream } from './outputBuffer';
 import { CappedOutput } from './cappedOutput';
-import { guardForm, isWithin, realpathNearest, resolveWithinRoots, withinGuarded } from './paths';
+import { guardForm, isWithin, physicalTarget, realpathNearest, resolveWithinRoots, withinGuarded } from './paths';
 import { inspectReadOnlySkill } from './readOnlySkillScript';
 import {
   deletesFiles,
@@ -28,6 +28,7 @@ import {
   runsComputedCode,
   sessionScriptRun,
   shellCommandRan,
+  type SessionScriptBody,
   type SessionScriptRun,
 } from './sessionScripts';
 import { gitOwnProgram, gitWritesArePlain } from './gitSessionProgram';
@@ -567,6 +568,29 @@ async function sessionBodyText(path: string): Promise<string | null> {
   }
 }
 
+/** Programs that cannot change a file's contents, apart from a redirect or the files tee names, checked as writes. */
+const LEAVES_CONTENTS = new Set(['mkdir', 'touch', 'chmod', 'cd', 'echo', 'printf', 'test', '[', 'true', ':', 'tee']);
+
+/**
+ * Whether every typed command other than the runs of the listed files leaves file contents alone: read-only by the
+ * scan, or on `LEAVES_CONTENTS`. Any other program (`find -exec`, xargs, a script that was there before the session,
+ * git with its hooks) may rewrite a listed file before it runs, whether or not the scan sees a write. A git or gh
+ * command counts as a run when every listed file is a hook.
+ */
+function typedLeavesCodeAlone(typed: ShellScan, files: readonly SessionScriptBody[]): boolean {
+  const onlyHooks = files.length > 0 && files.every(file => file.hook);
+  const plain = (name: string): string => name.replace(/^(\.\/)+/, '');
+  const names = new Set(files.map(file => plain(file.name)));
+  return typed.commands.every(entry => {
+    const [first = '', second = ''] = entry.words.trim().split(/\s+/);
+    const program = first.split(/[/\\]/).pop() ?? '';
+    if (entry.readOnly || LEAVES_CONTENTS.has(program)) return true;
+    if (names.has(plain(first))) return true;
+    if (['bash', 'sh', 'source', '.'].includes(program) && names.has(plain(second))) return true;
+    return (program === 'git' || program === 'gh') && onlyHooks;
+  });
+}
+
 /**
  * Why the session code a call runs outside the full sandbox still needs the user, with a saved OutsideSandbox rule:
  * the same scan a typed command gets, run on the contents of each session-written file the call runs as shell code.
@@ -578,8 +602,10 @@ async function sessionBodyText(path: string): Promise<string | null> {
  */
 async function sessionBodyReasons(
   script: SessionScriptRun | null,
-  /** Code the call itself may change before it runs: it writes, supplies a git program, or writes the scan cannot place. */
+  /** Code the call itself may change before it runs: a git program it supplies, or writes the scan cannot place. */
   callChangesCode: boolean,
+  /** The scan of the typed call. */
+  typed: ShellScan,
   /** The call's own lookup again, treating `assumed` as written in this session too. */
   lookupAgain: (assumed: readonly string[]) => Promise<SessionScriptRun | null>,
   context: ToolContext,
@@ -597,8 +623,20 @@ async function sessionBodyReasons(
   const files = script?.bodies.files ?? [];
   // Contents are read before the call runs, so they hold only while nothing the call runs can write before them.
   const bodyWrites: string[] = [];
-  const writesRunCode = (written: string): boolean =>
-    files.some(file => isWithin(written, file.path)) || /(^|[/\\])(\.git|\.husky)([/\\]|$)/.test(written);
+  const writesRunCode = async (written: string): Promise<boolean> => {
+    // Through any symlink, as the run files are.
+    const physical = await physicalTarget(written).catch(() => written);
+    return [written, physical].some(
+      path => files.some(file => isWithin(path, file.path)) || /(^|[/\\])(\.git|\.husky)([/\\]|$)/.test(path)
+    );
+  };
+  const anyWritesRunCode = async (paths: readonly string[]): Promise<boolean> => {
+    for (const path of paths) if (await writesRunCode(path)) return true;
+    return false;
+  };
+  if (!typedLeavesCodeAlone(typed, files) || (await anyWritesRunCode([...typed.writes, ...typed.writtenTrees]))) {
+    checks(unread);
+  }
   for (const file of files) {
     const body = await sessionBodyText(file.path);
     const firstLine = body?.split('\n', 1)[0] ?? '';
@@ -625,7 +663,7 @@ async function sessionBodyReasons(
       bodyWrites.push(...writes);
       // With more than one file to run, an earlier one may change a later one in ways the scan does not report
       // (git rewriting the work tree), so each must only read. A file that writes code the call runs is not read.
-      if ((files.length > 1 && !scan.readOnly) || writes.some(writesRunCode)) checks(unread);
+      if ((files.length > 1 && !scan.readOnly) || (await anyWritesRunCode(writes))) checks(unread);
       // What the contents write counts as session-written for this lookup only, so a script that writes a file and
       // runs it is seen running session code. That is not followed further.
       const nested = await sessionScriptRun(body, directory, context.sessionId, scan.writes, writes).catch(
@@ -1177,7 +1215,8 @@ export async function shellApproval(
     sessionCodeOutside && !scriptCheckFailed
       ? await sessionBodyReasons(
           script,
-          ownGitProgram !== null || scanWritesUnread(scan) || scan.writes.length > 0 || scan.writtenTrees.length > 0,
+          ownGitProgram !== null || scanWritesUnread(scan),
+          scan,
           assumed => sessionScriptRun(command, startDirectory, context.sessionId, scan.writes, assumed),
           context,
           protectedPaths,
