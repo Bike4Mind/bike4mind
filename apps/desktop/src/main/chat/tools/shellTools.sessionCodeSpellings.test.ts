@@ -33,6 +33,13 @@ const SPELLINGS: readonly string[] = [
   'bash x.sh -c k0',
   's=x.sh; bash $s -c foo',
   's=x.sh; bash -e $s -c foo',
+  'F=-e; s=x.sh; bash $F $s -c foo',
+  's=x.sh; F=-e; bash $s $F -c foo',
+  'A=-e; B=-u; s=x.sh; bash $A $B $s -c foo',
+  'F=-e; s=x.sh; bash -e $F $s -c foo',
+  'F=-e; s=x.sh; sh $F $s -c foo',
+  'F=-e; d=.; bash $F $d/x.sh -c foo',
+  'F=-e; d=dir; sh $F $d/y.sh -c foo',
   's=x.sh; sh $s -c foo',
   "F=-e; bash $F -c 'bash x.sh'",
   "F=-e; sh $F -c 'bash x.sh'",
@@ -188,6 +195,13 @@ describe('code this session wrote, run through a spelling the scan must still re
     expect(prompt.sandboxed, command).not.toBe(true);
     expect(prompt.stopCodes?.auto, command).toContain(STOP);
     expect(verdict, command).toBe('ask');
+  });
+
+  // A word after the inline code is that code's `$0`, not a run, but with an expansion before `-c` it is still asked about.
+  it('asks about a file named after inline code when an expansion comes first', async () => {
+    const { verdict, prompt } = await decided(outside("bash $F -c 'echo hi' x.sh"), 'written');
+    expect(prompt.stopCodes?.auto).toContain(STOP);
+    expect(verdict).toBe('ask');
   });
 
   it.each([...SPELLINGS, ...CONTAINED, ...NOT_SESSION_CODE])(

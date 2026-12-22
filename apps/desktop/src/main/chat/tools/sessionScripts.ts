@@ -1183,17 +1183,16 @@ async function scanScripts(
     const code = inline !== -1 ? inline : inlineCodeAt(name, args);
     const body = code === -1 ? undefined : args[code].includes('=') ? args[code] : args[code + 1];
     if (runs) {
+      // An expansion before `-c` may be the script operand (or a flag, with the script after it), which makes the
+      // `-c` an argument of that script. Every such word is read as the script, and every operand as a path, as
+      // when there is no inline code; the inline code is read on top.
+      const expanded = inline > 0 ? args.slice(0, inline).filter(arg => /[$`]/.test(arg)) : [];
       // An interpreter's script is its first operand.
-      // An expansion before `-c` may be the script operand, which makes the `-c` an argument of that script.
-      const script =
-        interpreted && code === -1
-          ? args.find(arg => !arg.startsWith('-'))
-          : inline > 0
-            ? args.slice(0, inline).find(arg => /[$`]/.test(arg))
-            : undefined;
+      const script = interpreted && code === -1 ? args.find(arg => !arg.startsWith('-')) : undefined;
+      for (const word of expanded) await consider(word, from, false, new Set(), true);
       if (script !== undefined) await consider(script, from, false, new Set(), true);
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
-      for (const word of code === -1 ? operands : body === undefined ? [] : [body]) {
+      for (const word of code === -1 || expanded.length > 0 ? operands : body === undefined ? [] : [body]) {
         // `eval` in the string can run a file it just wrote, which the scan of the string does not find.
         const skip = word === inlineScript && !/\beval\b/.test(word) ? ownWrites : undefined;
         for (const path of pathsIn(word)) await consider(path, from, false, skip);
