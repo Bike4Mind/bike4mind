@@ -64,6 +64,7 @@ import {
   clearRecentArtifacts,
   clearSessionScopedViewerState,
   saveOpenArtifactContent,
+  setPendingMessageFiles,
 } from '@client/app/hooks/useSessionLayout';
 import { getContentFromFabfile } from '@client/app/utils/fabFileUtils';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
@@ -1115,6 +1116,31 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     }
   };
 
+  // An Office edit moves the file to a new storage path, which kills the link every open copy holds, so
+  // the fresh file replaces it in each source knowledgeItems reads. A new chat's files sit under ''.
+  const refreshEditedFile = async (fileId: string) => {
+    const refreshedFile = await getFabFileByIdFromServer(fileId);
+    const swap = (files: IFabFileDocument[]) => files.map(f => (f.id === fileId ? refreshedFile : f));
+
+    setWorkBenchFiles(currentSessionId ?? '', swap);
+    queryClient.setQueryData<IFabFileDocument[]>(
+      fabFileKeys.ownBySession(currentSessionId ?? ''),
+      files => files && swap(files)
+    );
+    queryClient.setQueriesData<IFabFileDocument[]>(
+      { queryKey: ['system-prompt-files'] },
+      files => files && swap(files)
+    );
+    setPendingMessageFiles(items =>
+      items.map(item => (item.fabFile.id === fileId ? { ...item, fabFile: refreshedFile } : item))
+    );
+    // Not setSessionLayout: setting previewFile through it also changes the selected tab.
+    if (useSessionLayout.getState().previewFile?.id === fileId) {
+      useSessionLayout.setState({ previewFile: refreshedFile });
+    }
+    setFileRefreshKey(prev => prev + 1);
+  };
+
   const handleEditSubmit = async (instruction: string, options: EditOptions) => {
     const currentItem = knowledgeItems[selectedTabIndex];
     if (!currentItem || currentItem.type !== 'file') return;
@@ -1133,15 +1159,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
 
       if (options.applyImmediately) {
         toast.success('Edit applied successfully');
-        // Refetch to get a fresh signed URL and bypass the cache.
-        const refreshedFile = await getFabFileByIdFromServer(fileId);
-        if (currentSessionId) {
-          setWorkBenchFiles(
-            currentSessionId,
-            workBenchFiles.map(f => (f.id === fileId ? refreshedFile : f))
-          );
-        }
-        setFileRefreshKey(prev => prev + 1);
+        await refreshEditedFile(fileId);
       } else if (options.returnDiff) {
         setEditResult(response.data);
         setIsDiffPreviewOpen(true);
@@ -1173,15 +1191,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       setIsDiffPreviewOpen(false);
       setEditResult(null);
 
-      // Refetch to get a fresh signed URL and bypass the cache.
-      const refreshedFile = await getFabFileByIdFromServer(fileId);
-      if (currentSessionId) {
-        setWorkBenchFiles(
-          currentSessionId,
-          workBenchFiles.map(f => (f.id === fileId ? refreshedFile : f))
-        );
-      }
-      setFileRefreshKey(prev => prev + 1);
+      await refreshEditedFile(fileId);
     } catch (error) {
       console.error('Apply edit failed:', error);
       toast.error(serverStorageLimitMessage(error) ?? 'Failed to apply changes');
