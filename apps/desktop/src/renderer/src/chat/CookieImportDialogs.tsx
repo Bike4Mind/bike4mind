@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -90,17 +90,25 @@ export function CookieImportDialog({
   const [listOpen, setListOpen] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<CookieImportResult | null>(null);
+  const hostRequest = useRef(0);
 
   const loadHosts = useCallback(
     async (dir: string) => {
+      const request = ++hostRequest.current;
       setHosts([]);
       setPicked([]);
-      const found = await api.listHosts(dir);
-      if (!found.ok) {
-        setError(found.message);
+      setError('');
+      let found: ChromeHostsResult | null;
+      try {
+        found = await api.listHosts(dir);
+      } catch {
+        found = null;
+      }
+      if (request !== hostRequest.current) return;
+      if (!found || !found.ok) {
+        setError(found ? found.message : 'Could not read the sites in this profile.');
         return;
       }
-      setError('');
       setHosts(found.hosts);
       // Everything ticked, because taking the whole profile is what this is normally for. The
       // ticks are still what the import reads, so narrowing it is unticking rather than a
@@ -115,6 +123,10 @@ export function CookieImportDialog({
     let live = true;
     setStep('choose');
     setResult(null);
+    setProfiles([]);
+    setProfileDir('');
+    setHosts([]);
+    setPicked([]);
     setFilter('');
     setError('');
     setListOpen(false);
@@ -129,10 +141,11 @@ export function CookieImportDialog({
       setProfiles(found.profiles);
       const first = found.profiles.find(profile => profile.primary) ?? found.profiles[0];
       setProfileDir(first?.dir ?? '');
-      if (first) await loadHosts(first.dir).catch(() => setError('Could not read the sites in this profile.'));
+      if (first) await loadHosts(first.dir);
     })();
     return () => {
       live = false;
+      hostRequest.current += 1;
     };
     // Only on opening: reloading on an api identity change would wipe the user's ticks.
   }, [open]);
@@ -183,7 +196,7 @@ export function CookieImportDialog({
                   onChange={(_event, value) => {
                     if (typeof value !== 'string') return;
                     setProfileDir(value);
-                    void loadHosts(value).catch(() => setError('Could not read the sites in this profile.'));
+                    void loadHosts(value);
                   }}
                   slotProps={{ button: { 'data-testid': id('cookies-profile') } }}
                 >
