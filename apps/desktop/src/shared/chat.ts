@@ -1521,6 +1521,8 @@ export interface ChatModelOption {
   supportsTools?: boolean;
   /** A saved model server's model, grouped under it in the picker. Absent for hosted models and this computer's. */
   server?: { id: string; name: string };
+  /** The engine a turn on this row runs on, when the model source that lists it names one. Absent, the id decides (see sessionEngineOf). */
+  engine?: string;
   /** A LoRA adapter's base model on the same server, shown with it in the picker. */
   baseModel?: string;
   /** `contextWindow` is set by the server (vLLM --max-model-len), so Desktop cannot grow it to fit its tools. */
@@ -1841,7 +1843,7 @@ export interface ChatSessionOrigin {
   kind?: 'side-chat';
 }
 
-interface ChatSessionMeta {
+export interface ChatSessionMeta {
   /** The runtime engine of the session's last turn (see sessionEngineOf). Unset for hosted models and older sessions, so debug info falls back to the model's provider. */
   engine?: string;
   orchestrationPolicy?: RootPolicy;
@@ -2123,6 +2125,8 @@ type ChatStreamEventBody =
        * than keeping a total of its own.
        */
       baseUsage?: ChatUsage;
+      /** The model this run answers on, so a live reply records it before `done`; see ChatMessage.model. */
+      model?: string;
     }
   | { type: 'delta'; sessionId: string; messageId: string; text: string }
   | { type: 'tool-start'; sessionId: string; messageId: string; call: ChatToolCall }
@@ -2163,6 +2167,8 @@ type ChatStreamEventBody =
       sessionId: string;
       messageId: string;
       message: string;
+      /** The model the failed reply ran on, as `done` carries it. */
+      model?: string;
       stopReason?: string;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;
       /** What was measured before it failed; absent when the reply was already stored whole. */

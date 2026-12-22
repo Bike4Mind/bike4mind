@@ -81,6 +81,19 @@ describe('liveReply', () => {
       expect(reply.content).toBe('Halfway.');
     });
 
+    it('stamps a fresh reply with the model it runs on, and leaves a resumed one its own', () => {
+      const [fresh] = startReply([], ids.messageId, 'claude-sonnet');
+      expect(fresh.model).toBe('claude-sonnet');
+      const stored: ChatMessage = {
+        id: ids.messageId,
+        role: 'assistant',
+        content: 'Half',
+        createdAt: '',
+        model: 'gpt-5',
+      };
+      expect(startReply([stored], ids.messageId, 'claude-sonnet')[0].model).toBe('gpt-5');
+    });
+
     it('puts reasoning on the round it precedes, opening a new one after tools', () => {
       const [reply] = fold([
         { type: 'start', ...ids },

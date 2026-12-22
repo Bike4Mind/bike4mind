@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type ReactElement,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -78,6 +79,8 @@ import { railGroupId, ReplyStatsRail, turnGridSx, useRailDrawn } from './ReplySt
 import { clampWindow, extendWindow, initialWindow, WINDOW_STEP, type ThreadWindow } from './threadWindow';
 import { ToolCallList, type MoveCallToBackground, type RespondToApproval } from './ToolCallList';
 import { OrphanVideoJobs } from './VideoJobCard';
+import type { ModelSwitch, ModelSwitches } from './modelSources';
+import { ModelSwitchDivider } from './ModelSwitchDivider';
 import { WebFileRow, WebMediaList } from './WebParts';
 import { isWebMirroredId } from '@shared/claudeImport';
 import { numberTurnSources } from '@shared/webSearch';
@@ -1164,6 +1167,7 @@ function WindowedTurns({
   to,
   host,
   turn,
+  leadOf,
   above,
 }: {
   messages: ChatMessage[];
@@ -1171,6 +1175,8 @@ function WindowedTurns({
   to: number;
   host: RefObject<HTMLDivElement | null>;
   turn: RenderTurn;
+  /** Drawn at the end of the turns before a reply (a reply is a grid item of its own, so not inside it). */
+  leadOf?: (message: ChatMessage) => ReactNode;
   above?: ReactNode;
 }) {
   const [held, setHeld] = useState<ThreadWindow>(() =>
@@ -1237,6 +1243,11 @@ function WindowedTurns({
     const node = turn(message, index, index === start ? skip : 0, to);
     if (node === null) continue;
     if (isReplyTurn(message)) {
+      const lead = leadOf?.(message);
+      if (lead) {
+        if (run.length === 0) runKey = groupKey(messages, index);
+        run.push(lead);
+      }
       closeRun();
       items.push(node);
     } else {
@@ -1283,6 +1294,7 @@ export function MessageThread({
   scrollToLatest = 0,
   openFind = null,
   onFindConsumed,
+  modelSwitches = null,
 }: {
   messages: ChatMessage[];
   /** Needed to read attachment bytes back; they are stored per conversation. */
@@ -1350,6 +1362,8 @@ export function MessageThread({
   openFind?: { query: string; nonce: number } | null;
   /** Called once openFind has been applied, so the owner can drop it. */
   onFindConsumed?: () => void;
+  /** Where the conversation changed model, each drawn as a divider (see modelSwitches). */
+  modelSwitches?: ModelSwitches | null;
 }) {
   const bottom = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -1389,6 +1403,45 @@ export function MessageThread({
     const message = messages[index];
     return !message || !childCards.folded.has(message.id) || index === childCards.anchor;
   };
+  const staleNotice = useCallback(
+    (message: ChatMessage, index: number) =>
+      !!message.hostStopped && !message.sideChatOf && !message.childReport && index < lastSettledReply,
+    [lastSettledReply]
+  );
+  // A switch anchored on a row the thread does not draw (a notice folded into the child cards, a
+  // stale host-stopped notice) moves down to the next row it does; on a reply, see switchLead.
+  const switchesAt = useMemo(() => {
+    const before = modelSwitches?.before;
+    const drawn = new Map<string, ModelSwitch>();
+    if (!before?.size) return drawn;
+    let carried: ModelSwitch | undefined;
+    messages.forEach((message, index) => {
+      carried = before.get(message.id) ?? carried;
+      const hidden =
+        (childCards.folded.has(message.id) && index !== childCards.anchor) ||
+        (message.system && staleNotice(message, index));
+      if (carried && !hidden) {
+        drawn.set(message.id, carried);
+        carried = undefined;
+      }
+    });
+    return drawn;
+  }, [modelSwitches, messages, childCards, staleNotice]);
+  const switchLead = (message: ChatMessage) => {
+    const switched = switchesAt.get(message.id);
+    return switched ? <ModelSwitchDivider key={`switch-${message.id}`} change={switched} /> : null;
+  };
+  const withSwitch = (id: string, node: ReactElement): ReactElement => {
+    const switched = switchesAt.get(id);
+    return switched ? (
+      <Fragment key={node.key ?? id}>
+        <ModelSwitchDivider change={switched} />
+        {node}
+      </Fragment>
+    ) : (
+      node
+    );
+  };
   // Through a ref so UserTurn's memo holds: the callback changes with every thread update.
   const editRef = useRef(onEditMessage);
   editRef.current = onEditMessage;
@@ -1402,23 +1455,26 @@ export function MessageThread({
   // rules rather than a second rendering path that can drift from this one.
   const turn: RenderTurn = (message, index, skipRounds, end) => {
     if (message.boundary) return <BoundaryRow key={message.id} message={message} />;
-    if (message.automatic) return <AutomaticTurn key={message.id} message={message} />;
-    if (message.relay) return <RelayTurn key={message.id} message={message} />;
+    if (message.automatic) return withSwitch(message.id, <AutomaticTurn key={message.id} message={message} />);
+    if (message.relay) return withSwitch(message.id, <RelayTurn key={message.id} message={message} />);
     if (childCards.folded.has(message.id)) {
-      return index === childCards.anchor ? (
-        <ChildSessionCards key="child-session-cards" cards={childCards.cards} />
-      ) : null;
+      return index === childCards.anchor
+        ? withSwitch(message.id, <ChildSessionCards key="child-session-cards" cards={childCards.cards} />)
+        : null;
     }
     if (message.system) {
-      const stale = message.hostStopped && !message.sideChatOf && !message.childReport && index < lastSettledReply;
-      return stale ? null : <SystemTurn key={message.id} message={message} />;
+      return staleNotice(message, index)
+        ? null
+        : withSwitch(message.id, <SystemTurn key={message.id} message={message} />);
     }
     if (message.role === 'user') {
       // An optimistic prompt has no stored id yet for main to rewind to.
       const editWarning = message.id.startsWith(OPTIMISTIC_ID_PREFIX) ? undefined : warnings.get(message.id);
       // Always a fragment, so the prompt is not remounted when the failure row comes and goes.
+      const switched = switchesAt.get(message.id);
       return (
         <Fragment key={message.id}>
+          {switched && <ModelSwitchDivider change={switched} />}
           {message === openingTask ? (
             <DelegatedTaskCard message={message} />
           ) : (
@@ -1585,10 +1641,18 @@ export function MessageThread({
               to={messages.length}
               host={host}
               turn={turn}
+              leadOf={switchLead}
               above={
                 boundary > 0 && (
                   <EarlierMessages count={boundary}>
-                    <WindowedTurns messages={messages} from={0} to={boundary} host={host} turn={turn} />
+                    <WindowedTurns
+                      messages={messages}
+                      from={0}
+                      to={boundary}
+                      host={host}
+                      turn={turn}
+                      leadOf={switchLead}
+                    />
                   </EarlierMessages>
                 )
               }
@@ -1605,6 +1669,7 @@ export function MessageThread({
               <CompactFailedRow error={autoCompaction.error} />
             )}
             <OrphanVideoJobs messages={messages} />
+            {modelSwitches?.pending && <ModelSwitchDivider change={modelSwitches.pending} />}
             {footer}
             {queuedMessages}
             {sendAlert}
