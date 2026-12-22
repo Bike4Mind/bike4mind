@@ -66,6 +66,29 @@ const listOrganizationParam = (organizationId: BobOrganizationId) =>
 const bobRefusalSchema = z.object({ ok: z.literal(false), error: z.string() });
 const bobStartAcceptedSchema = z.object({ ok: z.literal(true) });
 
+const bobCaptureUploadSchema = z.object({
+  url: z.string().regex(/^https?:\/\//),
+  headers: z.record(z.string(), z.string()),
+});
+const bobCaptureStartedSchema = z.object({
+  ok: z.literal(true),
+  captureId: z.string().min(1).max(100),
+  uploads: z.object({
+    bundle: bobCaptureUploadSchema,
+    pages: z.array(z.object({ desktop: bobCaptureUploadSchema, phone: bobCaptureUploadSchema })),
+  }),
+});
+
+/** Where to PUT one captured object: exactly these headers, exactly the size it was signed for. */
+export type BobCaptureUpload = z.infer<typeof bobCaptureUploadSchema>;
+export type BobCaptureUploads = z.infer<typeof bobCaptureStartedSchema>['uploads'];
+
+/** The byte size of the bundle JSON and of each page's two PNGs, in bundle order. */
+export interface BobCaptureRequest {
+  bundleBytes: number;
+  pages: { desktop: number; phone: number }[];
+}
+
 const SCREENSHOT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 
 // A re-check answers on the request thread within about 20 s; a gateway gives up near 30 s.
@@ -145,6 +168,8 @@ export class BobApiClient {
     packId?: string;
     packSource?: BobPackSource;
     customPersonaIds?: string[];
+    signedIn?: true;
+    captureId?: string;
   }): Promise<void> {
     const body = {
       url: args.url,
@@ -153,11 +178,25 @@ export class BobApiClient {
       ...(args.packId !== undefined ? { packId: args.packId } : {}),
       ...(args.packSource !== undefined ? { packSource: args.packSource } : {}),
       ...(args.customPersonaIds?.length ? { customPersonaIds: args.customPersonaIds } : {}),
+      ...(args.signedIn && args.captureId ? { signedIn: true, captureId: args.captureId } : {}),
     };
     const response = await this.call('Starting the read', () =>
       this.api.post<unknown>(`${BOB_ROUTE}/bob-run`, body, { timeout: TIMEOUT_MS.start })
     );
     throwBobRefusal(response);
+  }
+
+  /** POST bob-capture: a capture id and one signed upload URL per object of a signed-in capture. */
+  async startCapture(request: BobCaptureRequest): Promise<{ captureId: string; uploads: BobCaptureUploads }> {
+    const response = await this.call('Preparing the upload', () =>
+      this.api.post<unknown>(`${BOB_ROUTE}/bob-capture`, request, { timeout: TIMEOUT_MS.read })
+    );
+    throwBobRefusal(response);
+    const parsed = bobCaptureStartedSchema.safeParse(response);
+    if (!parsed.success || parsed.data.uploads.pages.length !== request.pages.length) {
+      throw new BobApiError('failed', 'This server answered the upload in a shape this app does not read.');
+    }
+    return { captureId: parsed.data.captureId, uploads: parsed.data.uploads };
   }
 
   async getRun(runId: string, signal?: AbortSignal): Promise<BobRun> {

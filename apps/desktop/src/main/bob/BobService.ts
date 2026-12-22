@@ -39,7 +39,10 @@ import {
   toBobError,
   type BobApiClient,
 } from './BobApiClient';
+import { uploadBobCapture, type BobPut } from './BobCaptureUpload';
 import type { BobComparisonPoller } from './BobComparisonPoller';
+import type { BobCaptureResult } from './BobSignedInCapture';
+import { bobSignedInUrl, type BobAskConsent, type BobSignedInConsent } from './BobSignedInConsent';
 import type { BobCookies } from './BobCookies';
 import type { BobRunPoller } from './BobRunPoller';
 
@@ -55,6 +58,12 @@ export interface BobServiceDeps {
   comparisonPoller: BobComparisonPoller;
   /** Captures the authenticated client and a guard for the report's local side effects. */
   reportSession: () => { client: BobApiClient; webBase: string; isCurrent: () => boolean } | null;
+  /** Signed-in reads; absent where the app cannot capture a site. */
+  signedIn?: {
+    capture: (url: string) => Promise<BobCaptureResult>;
+    consent: Pick<BobSignedInConsent, 'allowed'>;
+    put?: BobPut;
+  };
 }
 
 /** Ask where to save and return a writer for the chosen destination, or null when cancelled. */
@@ -166,19 +175,51 @@ export class BobService {
   }
 
   /** Starts the read only: the view that shows the run owns its poll, so leaving mid-start leaves none behind. */
-  async start(raw: unknown): Promise<BobResult<{ runId: string }>> {
+  async start(raw: unknown, ask?: BobAskConsent): Promise<BobResult<{ runId: string }>> {
     const request = bobStartRequestSchema.safeParse(raw);
     if (!request.success) return INVALID;
     const client = this.deps.client();
     if (!client) return SIGNED_OUT;
+    const { signedIn, ...fields } = request.data;
+    let capture: { signedIn: true; captureId: string } | Record<string, never> = {};
+    if (signedIn) {
+      const prepared = await this.prepareSignedIn(client, fields.url, ask);
+      if (!prepared.ok) return prepared;
+      capture = { signedIn: true, captureId: prepared.captureId };
+    }
     const runId = randomUUID();
     try {
       const { organization_id } = await this.deps.payer();
-      await client.startRun({ ...request.data, runId, organizationId: organization_id });
+      await client.startRun({ ...fields, ...capture, runId, organizationId: organization_id });
     } catch (error) {
       return failureOf(error, 'Starting the read');
     }
     return { ok: true, runId };
+  }
+
+  /** Consent, then capture, then upload. Nothing is uploaded unless the user allowed it and the capture was signed in. */
+  private async prepareSignedIn(
+    client: BobApiClient,
+    rawUrl: string,
+    ask: BobAskConsent | undefined
+  ): Promise<BobResult<{ captureId: string }>> {
+    const signedIn = this.deps.signedIn;
+    if (!signedIn) return { ok: false, kind: 'failed', error: 'Signed-in reads are not available in this app.' };
+    const url = bobSignedInUrl(rawUrl);
+    if (!url) return { ok: false, kind: 'failed', error: 'That is not an address Bob reads.', field: 'url' };
+    if (!(await signedIn.consent.allowed(url, ask))) {
+      return { ok: false, kind: 'refused', error: 'Bob did not read this site signed in: you did not allow it.' };
+    }
+    const captured = await signedIn.capture(url.href);
+    if (!captured.ok) return { ok: false, kind: 'failed', error: captured.error };
+    try {
+      return {
+        ok: true,
+        captureId: await uploadBobCapture(client, captured.bundle, captured.screenshots, signedIn.put),
+      };
+    } catch (error) {
+      return failureOf(error, 'Uploading the pages');
+    }
   }
 
   async read(raw: unknown): Promise<BobResult<{ run: BobRun }>> {
