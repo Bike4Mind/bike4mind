@@ -359,6 +359,14 @@ export const infraHolders = {
     kind: 'holder',
     references: [{ path: 'replayedBy', matchBy: 'userId', action: 'anonymize' }],
   },
+  // Shared library image that sent mail keeps pointing at, so erasure drops only the uploading admin.
+  // `originalName` is the uploaded file's name and is not scanned for the person.
+  EmailAsset: {
+    kind: 'holder',
+    references: [{ path: 'uploadedBy', matchBy: 'userId', action: 'anonymize' }],
+    // How the upload authenticated ('session' or 'apiKey'), not a person.
+    unrelatedPaths: ['actor'],
+  },
   EmailJob: {
     kind: 'holder',
     references: [

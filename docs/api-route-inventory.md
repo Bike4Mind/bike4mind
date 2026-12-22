@@ -143,7 +143,11 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/dlq/replay` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 2: `components/admin/DlqTriageRecommendation.tsx`, `hooks/data/dlqManagement.ts` |
 | `/api/admin/dlq/triage` | GET, POST | jwt | - | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/DlqTriageRecommendation.tsx` |
 | `/api/admin/elevenlabs-usage` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useElevenLabsUsage.ts` |
-| `/api/admin/email/assets` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailImageUploadButton.tsx` |
+| `/api/admin/email/assets` | GET, POST | jwt | - | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 2: `components/admin/email/EmailAssetLibraryDialog.tsx`, `components/admin/email/EmailImageUploadButton.tsx` |
+| `/api/admin/email/assets/[id]` | DELETE | jwt | - | DELETE: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
+| `/api/admin/email/assets/[id]/purge` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
+| `/api/admin/email/assets/[id]/restore` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
+| `/api/admin/email/assets/[id]/usage` | GET | jwt | - | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
 | `/api/admin/email/attempts/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `components/admin/email/EmailPreviewModal.tsx` |
 | `/api/admin/email/census` | GET | jwt | - | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/image-preflight` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailImagePreflightPanel.tsx` |

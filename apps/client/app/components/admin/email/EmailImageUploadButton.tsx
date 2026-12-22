@@ -17,11 +17,24 @@ const uploadErrorMessage = (err: unknown): string => {
   return getErrorMessage(err);
 };
 
-interface EmailImageUploadButtonProps {
-  onUploaded: (url: string) => void;
+export interface UploadedEmailImage {
+  id: string;
+  key: string;
+  url: string;
+  bytes: number;
+  width: number;
+  height: number;
+  sizeWarning: boolean;
+  deduped: boolean;
 }
 
-export default function EmailImageUploadButton({ onUploaded }: EmailImageUploadButtonProps) {
+interface EmailImageUploadButtonProps {
+  onUploaded: (url: string, asset: UploadedEmailImage) => void;
+  /** Product tag the upload is filed under in the email image library. */
+  product?: string;
+}
+
+export default function EmailImageUploadButton({ onUploaded, product }: EmailImageUploadButtonProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,12 +53,11 @@ export default function EmailImageUploadButton({ onUploaded }: EmailImageUploadB
     }
     setUploading(true);
     try {
-      const response = await api.post<{ url: string; bytes: number; sizeWarning: boolean }>(
-        '/api/admin/email/assets',
-        file,
-        { headers: { 'Content-Type': file.type } }
-      );
-      onUploaded(response.data.url);
+      const response = await api.post<UploadedEmailImage>('/api/admin/email/assets', file, {
+        headers: { 'Content-Type': file.type },
+        params: { name: file.name, ...(product ? { product } : {}) },
+      });
+      onUploaded(response.data.url, response.data);
       if (response.data.sizeWarning) {
         setWarning(
           `This image is ${Math.ceil(response.data.bytes / 1024)} KB. Images over ${EMAIL_IMAGE_WARN_BYTES / 1024} KB load slowly in email. Compress it if you can.`

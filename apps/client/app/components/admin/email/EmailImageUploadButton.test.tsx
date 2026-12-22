@@ -32,8 +32,11 @@ describe('EmailImageUploadButton', () => {
     const { onUploaded, choose } = setup();
     const file = new File([new Uint8Array([1, 2, 3])], 'logo.png', { type: 'image/png' });
     choose(file);
-    await waitFor(() => expect(onUploaded).toHaveBeenCalledWith(url));
-    expect(m.post).toHaveBeenCalledWith('/api/admin/email/assets', file, { headers: { 'Content-Type': 'image/png' } });
+    await waitFor(() => expect(onUploaded).toHaveBeenCalledWith(url, expect.objectContaining({ url })));
+    expect(m.post).toHaveBeenCalledWith('/api/admin/email/assets', file, {
+      headers: { 'Content-Type': 'image/png' },
+      params: { name: file.name },
+    });
     expect(screen.queryByTestId('email-image-upload-error')).toBeNull();
     expect(screen.queryByTestId('email-image-upload-warning')).toBeNull();
   });
