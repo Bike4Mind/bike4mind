@@ -52,7 +52,7 @@ export interface BobCapturePage {
   hops(): string[];
   currentUrl(): string;
   httpStatus(): number | undefined;
-  cookieValues(url: string): Promise<string[]>;
+  hasCookieEcho(url: string, fields: readonly string[]): Promise<boolean>;
   settle(timeoutMs: number): Promise<void>;
   snapshot(maxChars: number): Promise<Pick<BrowserSnapshot, 'text' | 'truncated'>>;
   evaluate(expression: string): Promise<unknown>;
@@ -68,9 +68,8 @@ const SNAPSHOT_CHARS = 60_000;
 const MAX_LINKS = 500;
 /** A landing page with a password field and less visible text than this is a sign-in form. */
 const SIGN_IN_FORM_TEXT_CHARS = 1_200;
-/** Shorter cookie values (a locale, a flag) are too common in page text to strip. */
+/** Shorter values include common locales and flags. */
 const MIN_SECRET_CHARS = 8;
-const REMOVED = '[removed]';
 
 const NOT_SIGNED_IN = "You're not signed in to this site in Bob's browser, so Bob can't read it signed in.";
 const NOT_READABLE = 'That is not an address Bob reads.';
@@ -78,9 +77,8 @@ const CANCELLED: BobCaptureFailure = { ok: false, kind: 'cancelled', error: 'The
 const SIGN_IN_REQUIRED: BobCaptureFailure = { ok: false, kind: 'not-signed-in', error: NOT_SIGNED_IN };
 const failed = (error: string): BobCaptureFailure => ({ ok: false, kind: 'failed', error });
 
-const SIGN_IN_PATH = /(^|\/)(log-?in|log_in|sign-?in|sign_in|logon|sessions?\/new)(\/|\.|$)/i;
-/** Also names settings pages (`/settings/sso`), so a page on one is a sign-in page only if it looks like one. */
-const BROAD_SIGN_IN_PATH = /(^|\/)(auth|authenticate|authorize|sso|oauth2?)(\/|\.|$)/i;
+const SIGN_IN_PATH =
+  /(^|\/)(log-?in|log_in|sign-?in|sign_in|logon|auth|authenticate|authorize|sso|oauth2?|sessions?\/new)(\/|\.|$)/i;
 const SIGN_OUT_PATH = /(^|\/)(log-?out|log_out|sign-?out|sign_out|logoff|sessions?\/(destroy|delete))(\/|\.|$)/i;
 const NOT_A_PAGE = /\.(pdf|zip|gz|dmg|exe|png|jpe?g|gif|webp|svg|mp4|mp3|csv|xlsx?|docx?)$/i;
 
@@ -103,10 +101,9 @@ const probeScript = (htmlChars: number) =>
 interface Read {
   url: string;
   hops: string[];
-  snapshot: Pick<BrowserSnapshot, 'text' | 'truncated'>;
   probe: Probe;
-  /** The session's cookie values for this page, longest first. */
-  secrets: string[];
+  markdown: string;
+  snapshotTruncated: boolean;
 }
 
 const bareHost = (u: URL) => u.hostname.replace(/^www\./, '');
@@ -147,7 +144,7 @@ export function crawlLinks(links: readonly string[], landing: URL, visited: Read
     const url = captureUrl(raw, landing);
     if (!url) continue;
     if (SIGN_OUT_PATH.test(url.pathname) || NOT_A_PAGE.test(url.pathname)) continue;
-    if (SIGN_IN_PATH.test(url.pathname) || BROAD_SIGN_IN_PATH.test(url.pathname)) continue;
+    if (SIGN_IN_PATH.test(url.pathname)) continue;
     if (Array.from(url.searchParams).some(([key, value]) => SIGN_OUT_PATH.test(key) || SIGN_OUT_PATH.test(value)))
       continue;
     const href = withoutHash(url);
@@ -202,21 +199,25 @@ function redirectsOf(hops: readonly string[], url: string, landing: URL, limits:
     .slice(-limits.redirects);
 }
 
-/** A page can echo a session cookie back (a CSRF token, an id in a link); none of it leaves the machine. */
-const scrub = (text: string, secrets: readonly string[]) =>
-  secrets.reduce((out, secret) => out.split(secret).join(REMOVED), text);
+function includesCookieValue(fields: readonly string[], value: string): boolean {
+  if (value.length < MIN_SECRET_CHARS) return false;
+  const urlValue = encodeURIComponent(value);
+  const htmlValue = value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const forms = new Set([value, urlValue, htmlValue, htmlValue.replaceAll('"', '&quot;')]);
+  return [...forms].some(form => fields.some(field => field.includes(form)));
+}
+
+class CapturePrivacyError extends Error {}
 
 function pageOf(read: Read, landing: URL, limits: BobCaptureLimits): BobCapturedPage {
-  const fullMarkdown = scrub(snapshotMarkdown(read.snapshot.text, read.url), read.secrets);
-  const markdown = fullMarkdown.slice(0, limits.markdownChars);
-  const fullHtml = scrub(read.probe.html, read.secrets);
-  const html = fullHtml.slice(0, limits.htmlChars);
+  const markdown = read.markdown.slice(0, limits.markdownChars);
+  const html = read.probe.html.slice(0, limits.htmlChars);
   return {
     url: read.url,
     redirects: redirectsOf(read.hops, read.url, landing, limits),
     markdown,
     html,
-    truncated: read.snapshot.truncated || markdown.length < fullMarkdown.length || html.length < fullHtml.length,
+    truncated: read.snapshotTruncated || markdown.length < read.markdown.length || html.length < read.probe.html.length,
   };
 }
 
@@ -283,7 +284,8 @@ function captureSession(): Session {
 /** An off-screen page in Bob's signed-in partition, never shown and never in the agent's tabs. */
 export function openBobCapturePage(): BobCapturePage {
   const ignore = () => undefined;
-  const page = new ElectronPage(captureSession(), 0, {
+  const partition = captureSession();
+  const page = new ElectronPage(partition, 0, {
     onClosed: () => {
       capturePages.delete(page.contentsId);
       for (const [id, owner] of pendingRequests) {
@@ -297,9 +299,12 @@ export function openBobCapturePage(): BobCapturePage {
     onShortcut: ignore,
   });
   capturePages.set(page.contentsId, page);
-  const jar = captureSession();
   return Object.assign(page, {
-    cookieValues: async (url: string) => (await jar.cookies.get({ url })).map(cookie => cookie.value),
+    hasCookieEcho: async (url: string, fields: readonly string[]) => {
+      if (!parse(url) || page.currentUrl() !== url) throw new Error('The page changed during capture.');
+      const cookies = await partition.cookies.get({ url });
+      return cookies.some(cookie => includesCookieValue(fields, cookie.value));
+    },
   });
 }
 
@@ -330,7 +335,7 @@ export class BobSignedInCapture {
     const bundle: BobCaptureBundle = { landingUrl: landing.href, capturedAt: new Date().toISOString(), pages: [] };
     const screenshots: BobCaptureScreenshots[] = [];
     try {
-      const firstRead = await this.read(page, landing.href, landing, stop);
+      const firstRead = await this.read(page, landing.href, landing, bundle, stop);
       if (!firstRead.ok) return firstRead;
       const first = firstRead.read;
       const firstPage = this.fits(bundle, first, landing);
@@ -344,7 +349,7 @@ export class BobSignedInCapture {
       for (const link of attempts) {
         if (bundle.pages.length >= limits.pages || stop.aborted) break;
         try {
-          const nextRead = await this.read(page, link, landing, stop);
+          const nextRead = await this.read(page, link, landing, bundle, stop);
           if (!nextRead.ok) continue;
           const next = nextRead.read;
           const landed = withoutHash(new URL(next.url));
@@ -356,7 +361,8 @@ export class BobSignedInCapture {
           if (!shots) continue;
           bundle.pages.push(candidate);
           screenshots.push(shots);
-        } catch {
+        } catch (error) {
+          if (error instanceof CapturePrivacyError) throw error;
           if (stop.aborted) break;
         }
       }
@@ -377,6 +383,7 @@ export class BobSignedInCapture {
     page: BobCapturePage,
     url: string,
     landing: URL,
+    bundle: BobCaptureBundle,
     stop: AbortSignal
   ): Promise<{ ok: true; read: Read } | BobCaptureFailure> {
     try {
@@ -394,16 +401,34 @@ export class BobSignedInCapture {
     if (status >= 400) return failed(`The site returned HTTP ${status}.`);
     const probe = probeSchema.parse(await untilStopped(page.evaluate(probeScript(this.limits.htmlChars)), stop));
     if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
-    const hasPassword = probe.passwordFields > 0;
-    const little = probe.textChars < SIGN_IN_FORM_TEXT_CHARS;
-    if (hasPassword && little) return SIGN_IN_REQUIRED;
-    if (BROAD_SIGN_IN_PATH.test(current.pathname) && (hasPassword || little)) return SIGN_IN_REQUIRED;
+    if (probe.passwordFields > 0 && probe.textChars < SIGN_IN_FORM_TEXT_CHARS) return SIGN_IN_REQUIRED;
     const snapshot = await untilStopped(page.snapshot(SNAPSHOT_CHARS), stop);
     if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
-    const secrets = (await untilStopped(page.cookieValues(currentUrl), stop))
-      .filter(value => value.length >= MIN_SECRET_CHARS)
-      .sort((a, b) => b.length - a.length);
-    return { ok: true, read: { url: currentUrl, hops: page.hops(), snapshot, probe, secrets } };
+    const hops = page.hops();
+    const markdown = snapshotMarkdown(snapshot.text, currentUrl);
+    const existingFields = bundle.pages.flatMap(captured => [captured.url, ...captured.redirects, captured.markdown, captured.html]);
+    const fields = [
+      bundle.landingUrl,
+      url,
+      currentUrl,
+      ...hops,
+      ...probe.links,
+      probe.html,
+      snapshot.text,
+      markdown,
+      ...existingFields,
+    ];
+    let hasEcho: boolean;
+    try {
+      hasEcho = await untilStopped(page.hasCookieEcho(currentUrl, fields), stop);
+    } catch (error) {
+      if (stop.aborted) throw error;
+      throw new CapturePrivacyError('The page could not be checked for session data.');
+    }
+    // Treat a match as unsafe for the entire capture, including screenshots.
+    if (hasEcho) throw new CapturePrivacyError('The page contains session data and cannot be captured.');
+    if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
+    return { ok: true, read: { url: currentUrl, hops, probe, markdown, snapshotTruncated: snapshot.truncated } };
   }
 
   /** The page, or undefined when its address is too long or it would take the bundle over its size. */

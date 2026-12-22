@@ -49,6 +49,7 @@ const contents = vi.hoisted(() => {
       onCompleted: vi.fn<(listener: (request: WebRequest) => void) => void>(),
       onErrorOccurred: vi.fn<(listener: (request: WebRequest) => void) => void>(),
     },
+    bobCookies: { get: vi.fn<(_filter: { url: string }) => Promise<Array<{ value: string }>>>() },
     attaches: 0,
     detaches: 0,
     emit(event: string, ...args: unknown[]) {
@@ -188,6 +189,7 @@ vi.mock('electron', () => {
         clearStorageData: vi.fn(async () => undefined),
         clearAuthCache: vi.fn(async () => undefined),
         clearCache: vi.fn(async () => undefined),
+        cookies: name === 'bob-signed-in' ? contents.bobCookies : undefined,
         on: () => undefined,
         protocol: {
           handle: (scheme: string, handler: (request: { url: string }) => Response) => {
@@ -286,6 +288,36 @@ describe('Bob capture request tracking', () => {
       await first.close();
       await second.close();
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('Bob capture echo check', () => {
+  it('matches synthetic markers without rewriting the source and ignores common short values', async () => {
+    const previousUrl = contents.url;
+    const page = openBobCapturePage();
+    const fixtureUrl = 'https://fixture.example.test/';
+    const marker = 'fixture-a&b"test';
+    const overlappingMarker = 'fixture-a&b';
+    contents.url = fixtureUrl;
+    const getCookies = contents.bobCookies.get.mockResolvedValue([
+      { value: 'en' },
+      { value: overlappingMarker },
+      { value: marker },
+    ]);
+    try {
+      expect(await page.hasCookieEcho(fixtureUrl, ['English content'])).toBe(false);
+      expect(await page.hasCookieEcho(fixtureUrl, [marker])).toBe(true);
+      expect(await page.hasCookieEcho(fixtureUrl, [encodeURIComponent(marker)])).toBe(true);
+      expect(await page.hasCookieEcho(fixtureUrl, ['fixture-a&amp;b&quot;test'])).toBe(true);
+      expect(getCookies.mock.calls).toEqual(Array.from({ length: 4 }, () => [{ url: fixtureUrl }]));
+
+      await expect(page.hasCookieEcho(`${fixtureUrl}other`, [marker])).rejects.toThrow('The page changed during capture.');
+      expect(getCookies).toHaveBeenCalledTimes(4);
+    } finally {
+      getCookies.mockReset();
+      contents.url = previousUrl;
+      await page.close();
     }
   });
 });

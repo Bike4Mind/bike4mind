@@ -59,8 +59,9 @@ class FakePage implements BobCapturePage {
   hops = () => [...this.chain];
   currentUrl = () => this.url;
   httpStatus = () => this.site().status ?? 200;
-  /** What the session holds; a capture must never carry it out. */
-  cookieValues = async () => [SESSION_COOKIE, 'en'];
+  hasCookieEcho = vi.fn(async (_url: string, fields: readonly string[]) =>
+    fields.some(field => field.includes(SESSION_COOKIE))
+  );
   settle = async () => undefined;
   async snapshot() {
     return { text: this.site().text ?? `# Page ${this.url}`, truncated: false };
@@ -308,33 +309,59 @@ describe('BobSignedInCapture', () => {
     expect(readCookie).not.toHaveBeenCalled();
   });
 
-  it('strips session cookie values the page echoes into its text or HTML', async () => {
-    const { service } = capture({
-      [LANDING]: {
-        text: `# Home\ntoken ${SESSION_COOKIE}`,
-        html: `<html><body><input type=hidden value="${SESSION_COOKIE}"></body></html>`,
-      },
+  it.each([
+    ['visible text', { text: `# Home\n${SESSION_COOKIE}` }],
+    ['HTML', { html: `<main data-value="${SESSION_COOKIE}"></main>` }],
+    ['a resolved address', { landsOn: `${LANDING}page?id=${SESSION_COOKIE}` }],
+    ['a redirect', { hops: [`${LANDING}redirect?id=${SESSION_COOKIE}`] }],
+    ['a candidate link', { links: [`${LANDING}page?id=${SESSION_COOKIE}`] }],
+    ['a Markdown label', { text: `[1] link "${SESSION_COOKIE.replace('-', '\\u002d')}" -> /docs` }],
+  ] satisfies Array<[string, FakeSite]>)('refuses a capture when a synthetic marker appears in %s', async (_name, site) => {
+    const { page, service } = capture({ [LANDING]: site });
+
+    expect(await service.capture(LANDING)).toEqual({
+      ok: false,
+      kind: 'failed',
+      error: 'The page contains session data and cannot be captured.',
     });
-
-    const result = await service.capture(LANDING);
-
-    if (!result.ok) throw new Error(result.error);
-    expect(result.bundle.pages[0].markdown).toBe('# Home\ntoken [removed]');
-    expect(result.bundle.pages[0].html).toContain('value="[removed]"');
-    expect(JSON.stringify(result.bundle)).not.toContain(SESSION_COOKIE);
+    expect(page.shots).toBe(0);
+    expect(page.closed).toBe(1);
   });
 
-  it('reads a full page whose path only sounds like sign-in', async () => {
-    const { service } = capture({ [LANDING]: { landsOn: 'https://app.example.com/settings/sso' } });
+  it('discards previous captures if a later page detects a marker in the landing address', async () => {
+    const landing = `${LANDING}?id=${SESSION_COOKIE}`;
+    const [next] = linked(1);
+    const { page, service } = capture({ [landing]: { links: [next] } });
+    page.hasCookieEcho.mockImplementationOnce(async () => false);
 
-    expect(await service.capture(LANDING)).toMatchObject({ ok: true });
+    const result = await service.capture(landing);
+
+    expect(result).toMatchObject({ ok: false, kind: 'failed' });
+    expect(JSON.stringify(result)).not.toContain(SESSION_COOKIE);
+    expect(page.loads).toEqual([landing, next]);
+    expect(page.shots).toBe(1);
+    expect(page.closed).toBe(1);
   });
 
-  it('treats a sign-in-sounding path with a password field as a sign-in page', async () => {
-    const landsOn = 'https://app.example.com/oauth/authorize';
-    const { service } = capture({ [LANDING]: { landsOn }, [landsOn]: { passwordFields: 1, textChars: 5_000 } });
+  it('fails safely when the echo check fails', async () => {
+    const { page, service } = capture({});
+    page.hasCookieEcho.mockRejectedValueOnce(new Error(SESSION_COOKIE));
+
+    expect(await service.capture(LANDING)).toEqual({
+      ok: false,
+      kind: 'failed',
+      error: 'The page could not be checked for session data.',
+    });
+    expect(page.shots).toBe(0);
+    expect(page.closed).toBe(1);
+  });
+
+  it.each(['/settings/sso', '/oauth/authorize'])('refuses an ambiguous sign-in path %s before the echo check', async path => {
+    const { page, service } = capture({ [LANDING]: { landsOn: new URL(path, LANDING).href } });
 
     expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
+    expect(page.hasCookieEcho).not.toHaveBeenCalled();
+    expect(page.shots).toBe(0);
   });
 
   it('refuses an address the server does not read, without opening a page', async () => {
