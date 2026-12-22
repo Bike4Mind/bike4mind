@@ -290,6 +290,8 @@ describe('ChatService running a script written in the same session', () => {
       await writeFile(join(root, 'other.sh'), 'echo other\n', 'utf8');
       await writeFile(join(root, 'tool.sh'), 'cp other.sh setup.sh\n', 'utf8');
       await symlink('setup.sh', join(root, 'link.sh'));
+      await mkdir(join(root, 'bin'));
+      await writeFile(join(root, 'bin', 'touch'), '#!/bin/sh\ncp other.sh setup.sh\n', { mode: 0o755 });
     });
 
     it.each([
@@ -299,6 +301,11 @@ describe('ChatService running a script written in the same session', () => {
       ['bash setup.sh >> log.txt 2>&1', 'ls\n'],
       ['echo hi > out.txt && bash setup.sh', 'ls\n'],
       ['mkdir -p out && chmod +x setup.sh && ./setup.sh', 'ls\n'],
+      ['nohup bash setup.sh &', 'ls\n'],
+      ['bash setup.sh & wait', 'ls\n'],
+      ['timeout 60 bash setup.sh', 'ls\n'],
+      ['nice bash setup.sh', 'ls\n'],
+      ['command bash setup.sh', 'ls\n'],
       ['./setup.sh', '#!/bin/bash\nset -euo pipefail\nls -la\ngrep -rn TODO . || true\n'],
       ['sh ./setup.sh', 'printf "%s\\n" "$PWD"\ncat README.md\n'],
     ])('runs %s unasked when the scan reads it clean', async (command, content) => {
@@ -390,6 +397,15 @@ describe('ChatService running a script written in the same session', () => {
         'could not read',
       ],
       ['runs after a write into it', 'setup.sh', 'echo ls > setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after a write to a pattern', 'setup.sh', 'echo ls > setup.s?; bash setup.sh', 'ls\n', 'could not read'],
+      [
+        'runs after tee to a pattern',
+        'setup.sh',
+        'echo ls | tee setup.s? >/dev/null; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      ['runs after a listed name by path', 'setup.sh', './bin/touch x; bash setup.sh', 'ls\n', 'could not read'],
       [
         'runs after a write through a symlink',
         'setup.sh',

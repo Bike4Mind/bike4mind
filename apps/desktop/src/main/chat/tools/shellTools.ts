@@ -569,11 +569,27 @@ async function sessionBodyText(path: string): Promise<string | null> {
 }
 
 /** Programs that cannot change a file's contents, apart from a redirect or the files tee names, checked as writes. */
-const LEAVES_CONTENTS = new Set(['mkdir', 'touch', 'chmod', 'cd', 'echo', 'printf', 'test', '[', 'true', ':', 'tee']);
+const LEAVES_CONTENTS = new Set([
+  'mkdir',
+  'touch',
+  'chmod',
+  'cd',
+  'echo',
+  'printf',
+  'test',
+  '[',
+  'true',
+  ':',
+  'tee',
+  'wait',
+]);
+
+/** Leading words that run the rest of the command as it is, with `timeout` taking a number first. */
+const PASS_THROUGH = new Set(['command', 'nohup', 'nice']);
 
 /**
  * Whether every typed command other than the runs of the listed files leaves file contents alone: read-only by the
- * scan, or on `LEAVES_CONTENTS`. Any other program (`find -exec`, xargs, a script that was there before the session,
+ * scan, or on `LEAVES_CONTENTS` by its bare name. A run may follow `PASS_THROUGH` words. Any other program (`find -exec`, xargs, a script that was there before the session,
  * git with its hooks) may rewrite a listed file before it runs, whether or not the scan sees a write. A git or gh
  * command counts as a run when every listed file is a hook.
  */
@@ -582,9 +598,16 @@ function typedLeavesCodeAlone(typed: ShellScan, files: readonly SessionScriptBod
   const plain = (name: string): string => name.replace(/^(\.\/)+/, '');
   const names = new Set(files.map(file => plain(file.name)));
   return typed.commands.every(entry => {
-    const [first = '', second = ''] = entry.words.trim().split(/\s+/);
+    const tokens = entry.words.trim().replace(/\s*&$/, '').split(/\s+/);
+    for (;;) {
+      if (PASS_THROUGH.has(tokens[0] ?? '')) tokens.shift();
+      else if (tokens[0] === 'timeout' && /^\d+(\.\d+)?[smhd]?$/.test(tokens[1] ?? '')) tokens.splice(0, 2);
+      else break;
+    }
+    const [first = '', second = ''] = tokens;
     const program = first.split(/[/\\]/).pop() ?? '';
-    if (entry.readOnly || LEAVES_CONTENTS.has(program)) return true;
+    // Only a bare name finds the builtin or system program; `./bin/touch` may be anything.
+    if (entry.readOnly || LEAVES_CONTENTS.has(first)) return true;
     if (names.has(plain(first))) return true;
     if (['bash', 'sh', 'source', '.'].includes(program) && names.has(plain(second))) return true;
     return (program === 'git' || program === 'gh') && onlyHooks;
@@ -624,6 +647,8 @@ async function sessionBodyReasons(
   // Contents are read before the call runs, so they hold only while nothing the call runs can write before them.
   const bodyWrites: string[] = [];
   const writesRunCode = async (written: string): Promise<boolean> => {
+    // bash expands a pattern, brace, tilde or variable in a write target, so its spelling says nothing about the file.
+    if (/[*?[\]{}~$`]/.test(written)) return true;
     // Through any symlink, as the run files are.
     const physical = await physicalTarget(written).catch(() => written);
     return [written, physical].some(
