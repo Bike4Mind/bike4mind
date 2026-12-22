@@ -3,7 +3,7 @@ import type { ResolvedCampaignSender } from '@client/app/hooks/data/emailMarketi
 
 interface EmailCampaignSenderSummaryProps {
   resolvedSender?: ResolvedCampaignSender;
-  /** Holds the From and Reply-to lines' space while the sender is still being fetched. */
+  /** Holds the From and Reply-to lines' space during the fetch, but not an ignored-sender alert's. */
   loading?: boolean;
   /** Prefix for the data-testids, so a second copy (the send confirmation dialog) stays addressable. */
   testIdPrefix?: string;

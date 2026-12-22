@@ -271,7 +271,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   // Send saves the form first, so its confirmation shows the form's template sender.
   const { data: selectedTemplateData, isLoading: isTemplateLoading } = useEmailTemplate(formData.templateId);
   // Schedule sends the saved job, so its confirmation shows the saved template's sender.
-  const { data: savedTemplateData } = useEmailTemplate(job?.templateId ?? '');
+  const { data: savedTemplateData, isLoading: isSavedTemplateLoading } = useEmailTemplate(job?.templateId ?? '');
 
   // Recipients list state
   const [viewUsersSearch, setViewUsersSearch] = useState('');
@@ -747,7 +747,13 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     );
   };
 
-  if (isEditing && isLoadingJob) {
+  // The sender lines sit above the audience cards and their height depends on the sender, so a saved campaign
+  // opens only once either template query has it, or both have settled.
+  const savedSender =
+    savedTemplateData?.resolvedSender ?? templates?.data?.find(t => t.id === job?.templateId)?.resolvedSender;
+  const isSavedSenderPending = !savedSender && (isLoadingTemplates || isSavedTemplateLoading);
+
+  if (isEditing && (isLoadingJob || isSavedSenderPending)) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', p: 4 }}>
         <CircularProgress />
@@ -1069,6 +1075,8 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                           p: 2,
                           borderRadius: 'md',
                           mb: 1,
+                          // The soft variant has no border; without one the card shrinks when picked.
+                          ...(isSelected && { border: '1px solid transparent' }),
                           opacity: canEditAudience ? 1 : 0.7,
                           '&:hover': canEditAudience ? { bgcolor: 'background.level1' } : {},
                         }}
@@ -1115,7 +1123,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                             >
                               {description}
                             </Typography>
-                            {/* Every card keeps this slot, so picking one or loading its count moves nothing. */}
+                            {/* Every card keeps this fixed-height slot, so its count can load or fail without resizing it. */}
                             <Box
                               data-testid={`email-job-audience-${value}-count`}
                               sx={{

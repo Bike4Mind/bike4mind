@@ -54,6 +54,7 @@ const m = vi.hoisted(() => ({
       { id: 't2', name: 'Template two', category: 'marketing', isActive: true },
     ],
   },
+  templatesLoading: false,
   // Overridable to hold or fail the template detail query.
   templateDetail: 'loaded' as 'loaded' | 'loading' | 'error',
 }));
@@ -62,7 +63,7 @@ const mutation = (mutateAsync: (...args: unknown[]) => unknown) => ({ mutateAsyn
 
 vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useEmailJob: () => ({ data: m.job, isLoading: false }),
-  useEmailTemplates: () => ({ data: m.templates }),
+  useEmailTemplates: () => ({ data: m.templatesLoading ? undefined : m.templates, isLoading: m.templatesLoading }),
   useEmailTemplate: (id: string) => ({
     isLoading: Boolean(id) && m.templateDetail === 'loading',
     data:
@@ -187,6 +188,7 @@ describe('EmailJobDetail', () => {
     vi.clearAllMocks();
     m.job = draftJob();
     m.templates.data[0].resolvedSender = undefined;
+    m.templatesLoading = false;
     m.templateDetail = 'loaded';
     m.preview.mockResolvedValue(previewResult());
     reward.save.mockResolvedValue(true);
@@ -225,16 +227,65 @@ describe('EmailJobDetail', () => {
     expect(screen.getByTestId('email-job-sender-from').textContent).toBe('"News" <news@example.org>');
   });
 
-  it('holds the sender lines with a skeleton only while a template with no known sender loads', () => {
+  it('holds the sender lines with a skeleton only while a picked template with no known sender loads', async () => {
+    m.job = undefined;
     m.templateDetail = 'loading';
-    const { unmount } = renderDetail('job1');
+    const { unmount } = renderDetail();
+    expect(screen.queryByTestId('email-job-sender-skeleton')).toBeNull();
+    await pickTemplate(/Template one/);
     expect(screen.getByTestId('email-job-sender-skeleton')).toBeInTheDocument();
     unmount();
 
     m.templateDetail = 'error';
-    renderDetail('job1');
+    renderDetail();
+    await pickTemplate(/Template one/);
     expect(screen.queryByTestId('email-job-sender-skeleton')).toBeNull();
     expect(screen.queryByTestId('email-job-sender')).toBeNull();
+  });
+
+  describe('opening a saved campaign', () => {
+    const ignoredSender = { from: 'noreply@example.com', source: 'global', ignoredReason: 'Domain not allowed.' };
+    const form = () => screen.queryByTestId('email-job-audience-picker');
+
+    it.each(['list', 'detail'])('waits for the sender, then opens with it once the %s has it', async first => {
+      m.templatesLoading = true;
+      m.templateDetail = 'loading';
+      const { unmount } = renderDetail('job1');
+      expect(form()).toBeNull();
+      unmount();
+
+      if (first === 'list') {
+        m.templatesLoading = false;
+        m.templates.data[0].resolvedSender = ignoredSender;
+      } else {
+        m.templateDetail = 'loaded';
+      }
+      renderDetail('job1');
+      expect(form()).toBeInTheDocument();
+      expect(screen.getByTestId('email-job-sender')).toBeInTheDocument();
+      expect(screen.queryByTestId('email-job-sender-ignored') !== null).toBe(first === 'list');
+      expect(screen.queryByTestId('email-job-sender-skeleton')).toBeNull();
+    });
+
+    it('waits for the detail when the list has no sender for its template', () => {
+      m.templateDetail = 'loading';
+      renderDetail('job1');
+      expect(form()).toBeNull();
+    });
+
+    it('waits for the list when the detail failed', () => {
+      m.templatesLoading = true;
+      m.templateDetail = 'error';
+      renderDetail('job1');
+      expect(form()).toBeNull();
+    });
+
+    it('opens without a sender once both queries settled', () => {
+      m.templateDetail = 'error';
+      renderDetail('job1');
+      expect(form()).toBeInTheDocument();
+      expect(screen.queryByTestId('email-job-sender')).toBeNull();
+    });
   });
 
   it('loads the job into the form and fetches the recipient preview', async () => {
@@ -943,6 +994,12 @@ describe('EmailJobDetail', () => {
         pickAudience('both');
         expect(audienceRadio('both')).toBeChecked();
         expect(audienceRadio('all_users')).not.toBeChecked();
+      });
+
+      it('keeps a border on the selected card so picking it does not change its height', () => {
+        renderDetail('job1');
+        const { borderWidth, borderStyle } = getComputedStyle(audienceCard('all_users'));
+        expect({ borderWidth, borderStyle }).toEqual({ borderWidth: '1px', borderStyle: 'solid' });
       });
 
       it('takes Specific Emails while the picked template is still loading', async () => {
