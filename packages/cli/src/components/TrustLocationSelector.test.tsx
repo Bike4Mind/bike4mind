@@ -15,13 +15,12 @@ describe('TrustLocationSelector', () => {
     const frame = frameFor(true);
     expect(frame).toContain('.bike4mind/local.json');
     expect(frame).toContain('~/.bike4mind/config.json');
-    expect(frame).not.toContain('team-wide');
-    expect(frame).not.toContain('Checked in at');
+    expect(frame.match(/settings/g)).toHaveLength(2);
   });
 
   it('offers only user settings outside a project', () => {
     const frame = frameFor(false);
     expect(frame).toContain('~/.bike4mind/config.json');
-    expect(frame).not.toContain('Project settings');
+    expect(frame.match(/settings/g)).toHaveLength(1);
   });
 });
