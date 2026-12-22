@@ -60,6 +60,9 @@ const CONTAINED = ['\\bash x.sh', '\\export PATH=./bin:$PATH; mytool'];
 /** Calls that run nothing the chat wrote, though most are spelled the same way. */
 const NOT_SESSION_CODE = [
   'bash other.sh -c k0',
+  'b=cat; $b x.sh',
+  'b=ls; $b x.sh',
+  'bash ./other/*.sh',
   'eval "echo hi"',
   'find . -name "*.md" -exec cat {} \\;',
   'PS4="+ "; set -x; ls',
@@ -171,9 +174,8 @@ describe('code this session wrote, run through a spelling the scan must still re
   );
 
   it.each(CONTAINED)('stays inside the sandbox: %j', async command => {
-    const { prompt } = await decided(outside(command), 'written');
-    expect(prompt.stopCodes?.auto ?? [], command).not.toContain(STOP);
     const alone = await decided(command, 'written');
+    expect(alone.prompt.stopCodes?.auto ?? [], command).not.toContain(STOP);
     expect(alone.prompt.sandboxed, command).toBe(true);
   });
 });

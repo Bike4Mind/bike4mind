@@ -522,6 +522,28 @@ function shellInlineAt(args: readonly string[]): number {
 /** A word as bash hands it to the program; the text without its quotes when an expansion makes that unknowable. */
 const spelled = (word: string): string => (/[$`]/.test(word) ? unquote(word) : wordValue(word));
 
+/** A glob with `{a,b}` alternatives as a pattern over physical paths under `folder`; `*` and `?` stay in one segment. */
+function globRegex(glob: string, folder: string): RegExp {
+  let depth = 0;
+  const source = resolve(folder, glob)
+    .split('')
+    .map(char => {
+      if (char === '{') return depth++ >= 0 ? '(?:' : '';
+      if (char === '}' && depth > 0) return depth-- > 0 ? ')' : '';
+      if (char === ',' && depth > 0) return '|';
+      if (char === '*') return '[^/]*';
+      if (char === '?') return '[^/]';
+      if (char === '[' || char === ']') return char;
+      return /[\\^$.|+(){}]/.test(char) ? `\\${char}` : char;
+    })
+    .join('');
+  try {
+    return new RegExp(`^${source}$`);
+  } catch {
+    return /^$/;
+  }
+}
+
 /** At most this many spellings of one word, as variables with several values multiply. */
 const MAX_EXPANSIONS = 32;
 
@@ -766,6 +788,25 @@ async function scanScripts(
     if (text.includes('$') || text.includes('`')) {
       if (program) for (const value of expandBound(text, bindings)) await consider(value, directory, exact, skip);
       return;
+    }
+    // A glob or brace word runs every file it can match; each match is a candidate, and so is any file the session
+    // wrote under the folder it names, in case the pattern is wider than this reads.
+    if (/[*?[{]/.test(text)) {
+      for (const base of new Set(exact ? [directory] : [directory, startDirectory])) {
+        const pattern = globRegex(text, await physicalFrom(base, base));
+        for (const [file, generation] of written) {
+          if (!found.has(file) && !skip.has(file) && pattern.test(file)) found.set(file, { name: text, generation });
+        }
+        for (const [folder, generation] of trees) {
+          if (
+            !found.has(folder) &&
+            (pattern.test(folder) || isWithin(folder, resolve(base, text.replace(/[*?[{].*$/, ''))))
+          ) {
+            found.set(folder, { name: text, generation });
+          }
+        }
+      }
+      // With no match bash passes the word as written, so it is also read as a literal name.
     }
     for (const base of new Set(exact ? [directory] : [directory, startDirectory])) {
       for (const target of operandTargets(base, text)) {
@@ -1054,9 +1095,8 @@ async function scanScripts(
     // A program an expansion names (`$b x.sh`, `$(echo bash) x.sh`) may be an interpreter: one the call binds to a
     // literal is read as it is, and for the rest an operand that looks runnable counts.
     const unknownProgram = /[$`]/.test(executable);
-    const interpreted =
-      INTERPRETER.test(name) ||
-      (unknownProgram && expandBound(executable, bindings).some(value => INTERPRETER.test(programName(value))));
+    const bound = unknownProgram ? expandBound(executable, bindings) : [];
+    const interpreted = INTERPRETER.test(name) || bound.some(value => INTERPRETER.test(programName(value)));
     if (name === 'git') await visitGit(words(node).map(wordValue).slice(start), from);
     if (name === 'gh' && ghRunsLocalGit(args)) await gitHooks([from]);
     if (name === 'find') {
@@ -1130,7 +1170,8 @@ async function scanScripts(
       }
       for (const target of inputRedirects(node)) await consider(target, cwd);
     }
-    if (unknownProgram && !interpreted) {
+    // A name bound only to known non-interpreters (`b=cat; $b x.sh`) reads its operands as data.
+    if (unknownProgram && !interpreted && bound.length === 0) {
       for (const word of args) {
         for (const path of pathsIn(word)) {
           const mode = (await stat(resolve(from, path)).catch(() => null))?.mode ?? 0;
