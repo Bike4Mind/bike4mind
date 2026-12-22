@@ -59,7 +59,7 @@ Type `/` in the composer to see the commands.
 
 ### Context and credits
 
-The ring beside the composer shows how full the conversation's context is. Its tooltip shows your personal credit balance against your monthly plan allowance (an account without a monthly allowance sees the balance with no percentage) and, for models whose prompts Desktop caches, how long the cache stays warm. For an Ollama model, it says whether the model is loaded. A second ring for credits appears when your balance runs low.
+The ring beside the composer shows how full the conversation's context is. Its tooltip shows your personal credit balance against your monthly plan allowance (an account without a monthly allowance sees the balance with no percentage) and, for models whose prompts Desktop caches, how long the cache stays warm. For an Ollama model, it says whether the model is loaded. For a model on this computer's Ollama that has no context size of its own, **Change context size** in the tooltip opens [Memory for local models](./local-models.md#memory-for-local-models). A second ring for credits appears when your balance runs low.
 
 ### Images
 
