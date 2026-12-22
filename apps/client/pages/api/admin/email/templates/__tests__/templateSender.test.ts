@@ -10,6 +10,8 @@ const h = vi.hoisted(() => ({
   findBySlug: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
+  listTemplates: vi.fn(),
+  settingReads: [] as string[],
   settings: {} as Record<string, unknown>,
 }));
 
@@ -34,12 +36,14 @@ vi.mock('@bike4mind/database', () => ({
     findBySlug: h.findBySlug,
     create: h.create,
     update: h.update,
-    listTemplates: vi.fn(),
+    listTemplates: h.listTemplates,
   },
   // The real sender checks run against these settings.
   adminSettingsRepository: {
-    findOne: async ({ settingName }: { settingName: string }) =>
-      settingName in h.settings ? { settingName, settingValue: h.settings[settingName] } : null,
+    findOne: async ({ settingName }: { settingName: string }) => {
+      h.settingReads.push(settingName);
+      return settingName in h.settings ? { settingName, settingValue: h.settings[settingName] } : null;
+    },
   },
   emailJobRepository: { hasLiveJobForTemplate: vi.fn().mockResolvedValue(false) },
 }));
@@ -67,6 +71,7 @@ const newTemplate = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.settingReads = [];
   h.settings = { mailFrom: 'Example <noreply@example.com>' };
   h.findBySlug.mockResolvedValue(null);
   h.create.mockImplementation(async (data: Record<string, unknown>) => ({ id: 'tpl-1', ...data }));
@@ -218,5 +223,59 @@ describe('template GET resolved sender', () => {
       source: 'global',
       ignoredReason: "The from address must use the global sender's domain or one of the Campaign Sending Domains.",
     });
+  });
+});
+
+describe('template list GET resolved senders', () => {
+  const list = async (data: Record<string, unknown>[]) => {
+    h.listTemplates.mockResolvedValue({ data, meta: { currentPage: 1, totalPages: 1, total: data.length } });
+    const { req, res } = createMocks({ method: 'GET', query: {} });
+    await (indexHandler as unknown as Handler)(req, res);
+    return res._getJSONData();
+  };
+
+  it('adds the sender each template sends with and keeps the rest of the response', async () => {
+    const body = await list([
+      { id: 'own', name: 'Own', fromName: 'News', fromAddress: 'news@example.com' },
+      { id: 'none', name: 'None' },
+      { id: 'ignored', name: 'Ignored', fromAddress: 'news@example.org' },
+    ]);
+
+    expect(body.meta).toEqual({ currentPage: 1, totalPages: 1, total: 3 });
+    expect(body.data).toEqual([
+      {
+        id: 'own',
+        name: 'Own',
+        fromName: 'News',
+        fromAddress: 'news@example.com',
+        resolvedSender: { from: '"News" <news@example.com>', source: 'template' },
+      },
+      { id: 'none', name: 'None', resolvedSender: { from: 'Example <noreply@example.com>', source: 'global' } },
+      {
+        id: 'ignored',
+        name: 'Ignored',
+        fromAddress: 'news@example.org',
+        resolvedSender: {
+          from: 'Example <noreply@example.com>',
+          source: 'global',
+          ignoredReason: "The from address must use the global sender's domain or one of the Campaign Sending Domains.",
+        },
+      },
+    ]);
+  });
+
+  it('reads the sending policy once however many templates are listed', async () => {
+    await list([{ id: 'a' }]);
+    const readsForOne = h.settingReads.length;
+    expect(readsForOne).toBeGreaterThan(0);
+
+    h.settingReads = [];
+    await list([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+    expect(h.settingReads).toHaveLength(readsForOne);
+  });
+
+  it('returns an empty page without reading the policy', async () => {
+    expect((await list([])).data).toEqual([]);
+    expect(h.settingReads).toEqual([]);
   });
 });

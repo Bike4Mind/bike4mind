@@ -256,7 +256,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   // Set synchronously on click, before any mutation is pending, so a double click cannot start two sends.
   const sendInFlightRef = useRef(false);
   // Send saves the form first, so its confirmation shows the form's template sender.
-  const { data: selectedTemplateData } = useEmailTemplate(formData.templateId);
+  const { data: selectedTemplateData, isLoading: isTemplateLoading } = useEmailTemplate(formData.templateId);
   // Schedule sends the saved job, so its confirmation shows the saved template's sender.
   const { data: savedTemplateData } = useEmailTemplate(job?.templateId ?? '');
 
@@ -891,7 +891,11 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                   </Select>
                 </FormControl>
 
-                <EmailCampaignSenderSummary resolvedSender={selectedTemplateData?.resolvedSender} />
+                {/* The list already carries the sender, so the lines appear with the pick instead of after the fetch. */}
+                <EmailCampaignSenderSummary
+                  resolvedSender={selectedTemplateData?.resolvedSender ?? selectedTemplate?.resolvedSender}
+                  loading={Boolean(formData.templateId) && isTemplateLoading}
+                />
               </Stack>
             </EmailComposeStep>
 

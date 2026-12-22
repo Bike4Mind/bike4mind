@@ -47,6 +47,9 @@ const m = vi.hoisted(() => ({
   })),
   staffCount: { data: undefined as { eligibleCount: number } | undefined, isError: false },
   loggedInCount: { data: undefined as { eligibleCount: number } | undefined, isError: false },
+  // The template list and detail queries, overridable to hold or fail one of them.
+  listSender: undefined as { from: string; source: string } | undefined,
+  templateDetail: 'loaded' as 'loaded' | 'loading' | 'error',
 }));
 
 const mutation = (mutateAsync: (...args: unknown[]) => unknown) => ({ mutateAsync, isPending: false });
@@ -56,23 +59,25 @@ vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useEmailTemplates: () => ({
     data: {
       data: [
-        { id: 't1', name: 'Template one', category: 'marketing', isActive: true },
+        { id: 't1', name: 'Template one', category: 'marketing', isActive: true, resolvedSender: m.listSender },
         { id: 't2', name: 'Template two', category: 'marketing', isActive: true },
       ],
     },
   }),
   useEmailTemplate: (id: string) => ({
-    data: id
-      ? {
-          id,
-          subject: 'Hi {{userName}}',
-          htmlContent: '<p>Hello {{userName}}</p>',
-          resolvedSender:
-            id === 't2'
-              ? { from: '"Promo" <promo@example.com>', source: 'template' }
-              : { from: '"News" <news@example.org>', replyTo: 'hello@example.net', source: 'template' },
-        }
-      : undefined,
+    isLoading: Boolean(id) && m.templateDetail === 'loading',
+    data:
+      id && m.templateDetail === 'loaded'
+        ? {
+            id,
+            subject: 'Hi {{userName}}',
+            htmlContent: '<p>Hello {{userName}}</p>',
+            resolvedSender:
+              id === 't2'
+                ? { from: '"Promo" <promo@example.com>', source: 'template' }
+                : { from: '"News" <news@example.org>', replyTo: 'hello@example.net', source: 'template' },
+          }
+        : undefined,
   }),
   useCreateEmailJob: () => mutation(m.create),
   useUpdateEmailJob: () => mutation(m.update),
@@ -173,6 +178,8 @@ describe('EmailJobDetail', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     m.job = draftJob();
+    m.listSender = undefined;
+    m.templateDetail = 'loaded';
     m.preview.mockResolvedValue(previewResult());
     reward.save.mockResolvedValue(true);
   });
@@ -194,6 +201,31 @@ describe('EmailJobDetail', () => {
 
     m.job = undefined;
     renderDetail();
+    expect(screen.queryByTestId('email-job-sender')).toBeNull();
+  });
+
+  it("shows the list's sender at once while the template detail loads, then the detail's", async () => {
+    m.templateDetail = 'loading';
+    m.listSender = { from: 'list@example.org', source: 'template' };
+    const { unmount } = renderDetail('job1');
+    expect(screen.getByTestId('email-job-sender-from').textContent).toBe('list@example.org');
+    expect(screen.queryByTestId('email-job-sender-skeleton')).toBeNull();
+    unmount();
+
+    m.templateDetail = 'loaded';
+    renderDetail('job1');
+    expect(screen.getByTestId('email-job-sender-from').textContent).toBe('"News" <news@example.org>');
+  });
+
+  it('holds the sender lines with a skeleton only while a template with no known sender loads', () => {
+    m.templateDetail = 'loading';
+    const { unmount } = renderDetail('job1');
+    expect(screen.getByTestId('email-job-sender-skeleton')).toBeInTheDocument();
+    unmount();
+
+    m.templateDetail = 'error';
+    renderDetail('job1');
+    expect(screen.queryByTestId('email-job-sender-skeleton')).toBeNull();
     expect(screen.queryByTestId('email-job-sender')).toBeNull();
   });
 
