@@ -303,7 +303,7 @@ export function isCreatableWorkingState(folder: string, path: string): boolean {
   return isAbsentOrRealFolder(join(folder, segments[0]));
 }
 
-/** Whether `path`, in guard form, needs no new entry in the config folder `folder` that the sandbox cannot create. */
+/** Whether `path` is outside `folder`, is creatable working state of it, or lies in an existing real folder of it. */
 export function fitsSandboxedConfigFolder(folder: string, path: string): boolean {
   if (path === folder || !guardFormWithin(folder, path)) return true;
   return isCreatableWorkingState(folder, path) || isRealFolder(join(folder, segmentsBelow(folder, path)[0]));
