@@ -230,6 +230,7 @@ describe('loadCaseBriefs', () => {
       accounts: members.map(id => status(id)),
       onEvidenceReadError,
     });
+    const setupEvidence = { relationship: 'lifecycle', value: null, population: 4, userIds: members };
     const suspension = (overrides: Partial<LatestUserAuditEntry> = {}): LatestUserAuditEntry => ({
       action: 'user.suspended',
       reason: 'Case brief: Likely abuse. 3 accounts.',
@@ -256,13 +257,27 @@ describe('loadCaseBriefs', () => {
     it('takes matching setup steps only from the detection that recorded them', async () => {
       const fake = deps(heldRows);
       fake.findBlockedDomains.mockResolvedValue(new Set(['held.example']));
-      const group = {
-        evidence: [{ relationship: 'lifecycle', value: null, population: 4, userIds: members }],
-      } as unknown as ShadowDetectionItem['group'];
+      const [a, b, c] = members;
+      const links = [
+        [a, b],
+        [a, c],
+        [b, c],
+      ].map(userIds => ({ userIds, relationships: ['lifecycle', 'mailDomain'] }));
+      const group = { evidence: [setupEvidence], links } as unknown as ShadowDetectionItem['group'];
 
       const { briefs } = await loadCaseBriefs(heldInput(vi.fn(), group), fake);
 
       expect(briefs.map(entry => entry.brief.conclusion)).toEqual(['likely_abuse', 'needs_review']);
+    });
+
+    it('does not rely on matching setup steps in a record that has no links', async () => {
+      const fake = deps(heldRows);
+      fake.findBlockedDomains.mockResolvedValue(new Set(['held.example']));
+      const group = { evidence: [setupEvidence] } as unknown as ShadowDetectionItem['group'];
+
+      const { briefs } = await loadCaseBriefs(heldInput(vi.fn(), group), fake);
+
+      expect(briefs[0].brief.conclusion).toBe('needs_review');
     });
 
     it.each(['findBlockedDomains', 'latestSuspensions'] as const)(

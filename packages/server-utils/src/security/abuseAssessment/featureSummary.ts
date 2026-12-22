@@ -37,6 +37,7 @@ import {
   type RiskEvidenceSummary,
   type ShadowDetectionItem,
 } from '@bike4mind/common';
+import { matchedSetupGroup } from '../campaignFacts/matchedSetupGroup';
 
 const providerSummarySchema = abuseAssessmentFeatureSummarySchema.extend({
   evidenceVersion: z.literal(ABUSE_ASSESSMENT_EVIDENCE_VERSION),
@@ -220,7 +221,10 @@ function projectCampaign(detection: ShadowDetectionItem, kept: AbuseAssessmentAc
       relationship: entry.relationship,
       axis: ACCOUNT_CAMPAIGN_AXIS_OF[entry.relationship],
       population: entry.population,
-      memberRefs: memberRefs(entry.userIds),
+      // The lifecycle entry lists everyone with any match; only accounts that all matched each other count.
+      memberRefs: memberRefs(
+        entry.relationship === 'lifecycle' ? matchedSetupGroup(group.links, new Set(order.keys())) : entry.userIds
+      ),
     }))
     .filter(entry => entry.memberRefs.length >= 2);
   return {

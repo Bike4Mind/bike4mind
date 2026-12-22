@@ -118,12 +118,6 @@ function sharedDeviceKeys(cases: readonly CaseBriefAccountInput[][]): Set<string
   return shared;
 }
 
-/** Accounts the detector linked by matching setup steps (the lifecycle evidence of an accountCampaign group). */
-const matchingSetupOf = (item: ShadowDetectionItem): ReadonlySet<string> =>
-  new Set(
-    (item.group?.evidence ?? []).filter(entry => entry.relationship === 'lifecycle').flatMap(entry => entry.userIds)
-  );
-
 /**
  * The common-device guard for these keys. A spread that cannot be read makes every device common, so
  * a failed read can only withhold a link (the brief then says needs_review), never invent one.
@@ -181,7 +175,7 @@ export async function loadCaseBriefs(
       .filter(id => !item.userIds.includes(id))
       .flatMap(id => facts.get(id) ?? [])
       .map(fact => toBriefInput(fact, 'peer'));
-    return { detectionId: item.id, members: [...named, ...peers], matchingSetup: matchingSetupOf(item) };
+    return { detectionId: item.id, members: [...named, ...peers], links: item.group?.links };
   });
   const isCommonDevice = await commonDeviceGuard(
     facts,
@@ -189,9 +183,9 @@ export async function loadCaseBriefs(
     deps,
     input.onEvidenceReadError
   );
-  const briefs = cases.map(({ detectionId, members, matchingSetup }) => ({
+  const briefs = cases.map(({ detectionId, members, links }) => ({
     detectionId,
-    brief: buildDetectionCaseBrief(members, { isCommonDevice, matchingSetup }),
+    brief: buildDetectionCaseBrief(members, { isCommonDevice, links }),
   }));
   return { caseAccounts: [...facts.values()].map(fact => fact.account), briefs };
 }

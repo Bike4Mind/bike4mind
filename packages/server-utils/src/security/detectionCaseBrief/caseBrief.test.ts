@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectionCaseBriefSchema, type DetectionCaseBrief } from '@bike4mind/common';
+import { detectionCaseBriefSchema, type AccountCampaignLink, type DetectionCaseBrief } from '@bike4mind/common';
 import { accountShape, maskEmail } from './accountShape';
 import { userService } from '@bike4mind/services';
 import { isConsumerMailDomain } from '../accountLinkSignals';
@@ -57,6 +57,11 @@ function account(spec: Spec): CaseBriefAccountInput {
     },
   };
 }
+
+const setupMatches = (pairs: [string, string][]): AccountCampaignLink[] =>
+  pairs.map(userIds => ({ userIds, relationships: ['lifecycle', 'mailDomain'] }));
+const allPairs = (members: string[]) =>
+  members.flatMap((left, index) => members.slice(index + 1).map((right): [string, string] => [left, right]));
 
 const keys = (brief: DetectionCaseBrief) => brief.reasons.map(reason => reason.key);
 
@@ -1030,7 +1035,7 @@ describe('buildDetectionCaseBrief: throwaway domain route', () => {
     const colleagues = group(5, { domain: 'acme-tools.example', suspendedForAbuse: true });
     const brief = buildDetectionCaseBrief(colleagues, {
       isCommonDevice: () => false,
-      matchingSetup: new Set(ids(colleagues)),
+      links: setupMatches(allPairs(ids(colleagues))),
     });
     expect(brief.conclusion).toBe('needs_review');
     expect(brief.reasons.map(reason => reason.text)).toContain(
@@ -1048,15 +1053,58 @@ describe('buildDetectionCaseBrief: throwaway domain route', () => {
     expect(build(group(2)).conclusion).toBe('needs_review');
   });
 
-  it('matching setup steps qualify only when three accounts on the domain share them', () => {
+  describe('matching setup steps', () => {
     const accounts = group(4, { username: plainName });
-    const withSetup = (members: string[]) =>
-      buildDetectionCaseBrief(accounts, { isCommonDevice: () => false, matchingSetup: new Set(members) });
-    expect(withSetup(['g0', 'g1', 'elsewhere']).conclusion).toBe('needs_review');
-    const brief = withSetup(['g0', 'g1', 'g2']);
-    expect(brief.conclusion).toBe('likely_abuse');
-    expect(keys(brief)).toContain('matching_setup_steps');
-    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ids(accounts) });
+    const withSetup = (pairs: [string, string][]) =>
+      buildDetectionCaseBrief(accounts, { isCommonDevice: () => false, links: setupMatches(pairs) });
+
+    it('qualify when three accounts on the domain all matched each other, and count only those', () => {
+      const brief = withSetup(allPairs(['g0', 'g1', 'g2']));
+      expect(brief.conclusion).toBe('likely_abuse');
+      expect(brief.reasons.find(reason => reason.key === 'matching_setup_steps')?.text).toBe(
+        '3 accounts ran the same setup steps at matching times'
+      );
+      expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ids(accounts) });
+    });
+
+    it.each<[string, [string, string][]]>([
+      [
+        'two separate pairs',
+        [
+          ['g0', 'g1'],
+          ['g2', 'g3'],
+        ],
+      ],
+      [
+        'a chain',
+        [
+          ['g0', 'g1'],
+          ['g1', 'g2'],
+          ['g2', 'g3'],
+        ],
+      ],
+      ['a group with a member off the domain', allPairs(['g0', 'g1', 'elsewhere'])],
+      ['no recorded links', []],
+    ])('do not qualify on %s', (_label, pairs) => {
+      const brief = withSetup(pairs);
+      expect(brief.conclusion).toBe('needs_review');
+      expect(keys(brief)).not.toContain('matching_setup_steps');
+    });
+
+    it('do not add up across throwaway domains', () => {
+      const other = group(4, { username: plainName, domain: 'yopmail.com' }).map(input => ({
+        ...input,
+        account: { ...input.account, userId: `h${input.account.userId}` },
+        campaign: input.campaign && { ...input.campaign, userId: `h${input.account.userId}` },
+      }));
+      const brief = buildDetectionCaseBrief([...accounts, ...other], {
+        isCommonDevice: () => false,
+        links: setupMatches([...allPairs(['g0', 'g1', 'g2']), ...allPairs(['hg0', 'hg1', 'hg2', 'hg3'])]),
+      });
+      expect(brief.reasons.find(reason => reason.key === 'matching_setup_steps')?.text).toBe(
+        '4 accounts ran the same setup steps at matching times'
+      );
+    });
   });
 
   it('a pattern or suspension held by accounts off the domain does not reach the ones on it', () => {

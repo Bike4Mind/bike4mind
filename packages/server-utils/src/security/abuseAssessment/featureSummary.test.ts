@@ -214,6 +214,48 @@ describe('buildFeatureSummary', () => {
     }
   });
 
+  describe('matching setup steps', () => {
+    const [a, b, c, d] = Array.from({ length: 4 }, (_, index) => `65f0000000000000000000a${index + 1}`);
+    const setupRefs = (pairs: [string, string][] | undefined) => {
+      const userIds = [a, b, c, d];
+      const group = {
+        ...campaign(),
+        members: userIds.map(userId => ({ userId, membership: 'direct', linkCount: 1, signedUpAt: detectedAt })),
+        links: pairs?.map(pair => ({ userIds: pair, relationships: ['lifecycle', 'mailDomain'] })),
+        evidence: [
+          { relationship: 'lifecycle', axis: 'behavior', value: null, label: 'timing', population: 9, userIds },
+        ],
+      } as unknown as AccountCampaignGroup;
+      const summary = buildFeatureSummary({
+        detection: detection({ detector: 'accountCampaign', userIds, group }),
+        accounts: [],
+        group: null,
+      });
+      return summary.detection.campaign?.evidence.map(entry => entry.memberRefs);
+    };
+
+    it('lists only the accounts that all matched each other', () => {
+      expect(
+        setupRefs([
+          [a, b],
+          [a, c],
+          [b, c],
+          [c, d],
+        ])
+      ).toEqual([['acct_1', 'acct_2', 'acct_3']]);
+    });
+
+    it('is left out for separate pairs and for a record without links', () => {
+      expect(
+        setupRefs([
+          [a, b],
+          [c, d],
+        ])
+      ).toEqual([]);
+      expect(setupRefs(undefined)).toEqual([]);
+    });
+  });
+
   it('does not attach campaign context to another detector or require it on stored summaries', () => {
     const summary = buildFeatureSummary({ detection: detection({ group: campaign() }), accounts: [], group: null });
     expect(summary.detection.campaign).toBeUndefined();

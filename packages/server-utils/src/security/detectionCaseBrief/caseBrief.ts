@@ -1,5 +1,6 @@
 import {
   detectionCaseBriefSchema,
+  type AccountCampaignLink,
   type DetectionCaseAccount,
   type DetectionCaseAction,
   type DetectionCaseBrief,
@@ -16,6 +17,7 @@ import {
   type CampaignAccount,
   type CampaignFacts,
 } from '../campaignFacts/campaignFacts';
+import { matchedSetupGroup } from '../campaignFacts/matchedSetupGroup';
 
 /**
  * The deterministic case brief for one detection (contract: b4m-core/common/src/schemas/detectionCaseBrief.ts).
@@ -28,8 +30,8 @@ import {
  *   mainstream profile (one managed laptop model on one browser build) is shared by strangers.
  *   It recommends suspending only the linked accounts that carry a marker or drained a grant.
  * - Throwaway domain: 3+ accounts on one throwaway mail domain AND, among them, one username pattern on
- *   3+, matching setup steps on 3+, or a member suspended for abuse. It recommends suspending every
- *   active account on that domain. A shared company domain is never enough: colleagues share one too.
+ *   3+, one group of 3+ that all matched each other's setup steps, or a member suspended for abuse. It
+ *   recommends suspending every active account on that domain. A shared company domain is never enough: colleagues share one too.
  * Every other active account in the case is listed with the reason it was left out.
  * - likely_legitimate needs the same name across accounts, no marker at all and little spend.
  * - Everything else needs a human look.
@@ -65,8 +67,8 @@ export type CaseBriefOptions = {
    * the baseline network spread and answers true for every key when the spread could not be read.
    */
   isCommonDevice: (deviceKey: string) => boolean;
-  /** Accounts the detector found running the same setup steps at matching times after signup. */
-  matchingSetup?: ReadonlySet<string>;
+  /** The pair links the detection recorded; matching setup steps are read from them. */
+  links?: readonly AccountCampaignLink[];
 };
 
 type Reasons = DetectionCaseReason[];
@@ -261,17 +263,22 @@ type ThrowawayRoute = { userIds: ReadonlySet<string>; reasons: Reasons; matching
 function throwawayRoute(
   accounts: readonly CampaignAccount[],
   facts: CampaignFacts,
-  matchingSetup: ReadonlySet<string>
+  links: readonly AccountCampaignLink[] | undefined
 ): ThrowawayRoute | null {
-  const qualifying = throwawayGroups(facts).filter(
-    ({ userIds }) =>
+  const domains = throwawayGroups(facts).map(({ userIds }) => ({
+    userIds,
+    sameSetup: matchedSetupGroup(links, userIds).length,
+  }));
+  const qualifying = domains.filter(
+    ({ userIds, sameSetup }) =>
       sharedUsernamePattern(accounts.filter(account => userIds.has(account.userId))).size >= CAMPAIGN_MIN_ACCOUNTS ||
-      intersection(userIds, matchingSetup).size >= CAMPAIGN_MIN_ACCOUNTS ||
+      sameSetup >= CAMPAIGN_MIN_ACCOUNTS ||
       intersection(userIds, facts.suspendedForAbuse).size > 0
   );
   if (qualifying.length === 0) return null;
   const userIds = new Set(qualifying.flatMap(group => [...group.userIds]));
-  const sameSetup = intersection(userIds, matchingSetup).size;
+  // The largest single group: groups on different domains never add up.
+  const sameSetup = Math.max(...qualifying.map(domain => domain.sameSetup));
   const setupReasons: Reasons =
     sameSetup >= CAMPAIGN_MIN_ACCOUNTS
       ? [{ key: 'matching_setup_steps', text: `${sameSetup} accounts ran the same setup steps at matching times` }]
@@ -385,7 +392,7 @@ export function buildDetectionCaseBrief(
 
   const evidence = linked.length >= 2 ? farmingEvidence(linked, onListedDomain) : null;
   const deviceEvidence = evidence?.farming ? evidence : null;
-  const route = throwawayRoute(campaignAccounts, facts, options.matchingSetup ?? new Set());
+  const route = throwawayRoute(campaignAccounts, facts, options.links);
   if (deviceEvidence || route) {
     const onDevice = deviceEvidence ? linked : [];
     const action = withThrowawayAccounts(accounts, abuseAction(onDevice), route);
