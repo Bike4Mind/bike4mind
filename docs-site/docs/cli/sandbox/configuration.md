@@ -2,7 +2,7 @@
 title: Sandbox Configuration
 description: Configure the CLI sandbox's filesystem rules, network filtering, excluded commands and container socket access.
 sidebar_position: 3
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-22
 tags: [configuration, reference, sandbox]
 ---
 
@@ -14,7 +14,7 @@ The sandbox reads its settings from the `sandbox` key of the CLI's JSON config f
 
 | Layer | Path | Notes |
 |-------|------|-------|
-| Global | `~/.bike4mind/config.json` | Your own defaults. The `/sandbox` commands that change a setting save here: the saved block holds the settings in effect for the session, including values a project or local layer applied. |
+| Global | `~/.bike4mind/config.json` | Your own defaults. The `/sandbox` commands that change a setting save here. Each saves only the setting it changes, never values a project or local layer applied. |
 | Project | `.bike4mind/config.json` at the project root | Read only when you trust the project. |
 | Local | `.bike4mind/local.json` at the project root | Read only when you trust the project. Meant to stay out of version control. |
 
@@ -286,7 +286,7 @@ In `.bike4mind/config.json`, committed to the repository. For anyone who trusts 
 }
 ```
 
-A project or local layer cannot add a domain that is not in your global list. To allow an extra domain, add it to your global config or run `/sandbox:trust-domain`.
+A project or local layer cannot add a domain that is not in your global list. To allow an extra domain, add it to your global config or run `/sandbox:trust-domain`. In a project that sets its own list, the domain must be on that list too.
 
 ## Next steps
 
