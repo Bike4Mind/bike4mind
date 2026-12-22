@@ -167,8 +167,9 @@ Under the config folder (`~/.claude`, or the folder `CLAUDE_CONFIG_DIR` names):
   counts as a file, so a new top-level file is protected; a folder made there is released. One
   exception: in the full macOS sandbox, a missing `orchestrations` or `todos` in an existing
   config folder that is not a link is released too when the command's only writers are `mkdir`
-  and printers. The exception does not apply when the config folder is or holds the home folder,
-  or when it lies in a protected subfolder of another config folder.
+  and printers and the sandbox can create every path it names below that folder. The exception
+  does not apply when the config folder is or holds the home folder, or when it lies in a
+  protected subfolder of another config folder.
 
 Unchanged: a command the scan cannot follow that names `.claude` anywhere still asks every time
 (`settings-write-unfollowable`); a followed command is judged by the paths it reaches. A write the

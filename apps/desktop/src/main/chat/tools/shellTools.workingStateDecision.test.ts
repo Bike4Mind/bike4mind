@@ -144,6 +144,7 @@ describe('Approve for me and the Claude working-state folders', () => {
     ['mkdir -p then a cat', () => 'mkdir -p ~/.claude/todos && cat a > ~/.claude/todos/x'],
     ['mkdir -p of a nested folder', () => `mkdir -p "${claude}/todos/a/b"`],
     ['a reader beside it', () => 'mkdir -p ~/.claude/todos && ls ~/.claude/hooks'],
+    ['a subfolder of an existing folder beside it', () => 'mkdir -p ~/.claude/todos ~/.claude/orchestrations/new'],
   ])('creates a missing working-state folder in the macOS sandbox without asking: %s', async (_label, command) => {
     const { verdict, prompt } = await onPlatform('darwin', () => decided(command(), sandboxOn));
     expect(prompt.stopCodes?.auto ?? []).toEqual([]);
@@ -183,6 +184,41 @@ describe('Approve for me and the Claude working-state folders', () => {
     if (platform === 'darwin') expect(prompt.sandboxed).not.toBe(true);
     expect(prompt.reasonCodes).toContain('protected-location');
     expect(verdict).toBe('ask');
+  });
+
+  it.each([
+    ['is a file', (todos: string) => writeFileSync(todos, 'x\n'), 'mkdir -p ~/.claude/todos'],
+    ['is a dangling link', (todos: string) => symlinkSync(join(home, 'nowhere'), todos), 'mkdir -p ~/.claude/todos/x'],
+  ])('still asks when the working-state folder %s', async (_label, occupy, command) => {
+    const todos = join(claude, 'todos');
+    occupy(todos);
+    try {
+      const { verdict } = await onPlatform('darwin', () => decided(command, sandboxOn));
+      expect(verdict).toBe('ask');
+    } finally {
+      rmSync(todos, { force: true });
+    }
+  });
+
+  // CLAUDE_CONFIG_DIR names the target, which is released; the same folder spelled through the link is not.
+  it('still asks when the config folder is a link', async () => {
+    const aside = join(home, 'claude-aside');
+    renameSync(claude, aside);
+    try {
+      symlinkSync(aside, claude);
+      vi.stubEnv('CLAUDE_CONFIG_DIR', aside);
+      const locations = permissionProtectedLocations(join(home, 'userData'), home, join(home, 'managed'), {
+        warn: () => {},
+      });
+      const context = { ...sandboxOn, uncoverablePaths: locations.roots() };
+      const command = `mkdir -p ~/.claude/todos "${aside}/todos"`;
+      const { verdict } = await onPlatform('darwin', () => decided(command, context));
+      expect(verdict).toBe('ask');
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(claude, { force: true });
+      renameSync(aside, claude);
+    }
   });
 
   // The profile denies creating `.claude`, so an unasked run would only fail.
@@ -265,6 +301,8 @@ describe('Approve for me and the Claude working-state folders', () => {
     ['an unlisted folder', () => 'mkdir -p ~/.claude/plans-new'],
     ['an unlisted folder beside a missing one', () => 'mkdir -p ~/.claude/todos ~/.claude/plans-new'],
     ['a longer-named sibling beside a missing one', () => 'mkdir -p ~/.claude/todos ~/.claude/todos-x'],
+    ['a nested unlisted folder beside a missing one', () => 'mkdir -p ~/.claude/todos ~/.claude/plans-new/sub'],
+    ['a Claude folder deeper below the missing folder', () => 'mkdir -p ~/.claude/todos/.claude/skills'],
     ['a new file in the config folder', () => `echo x > "${claude}/new-file"`],
     ['the config folder removed beside it', () => 'rm -rf ~/.claude; mkdir -p ~/.claude/todos'],
     ['a deletion beside it', () => 'mkdir -p ~/.claude/todos && rm -rf ~/.claude/plans'],

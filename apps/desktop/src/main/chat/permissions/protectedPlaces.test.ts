@@ -9,7 +9,9 @@ import { MEMORY_PROJECTS_FOLDER } from '../project/memory';
 import { COMMAND_DIRS } from '../skills/SkillCatalog';
 import {
   configFolders,
+  fitsSandboxedConfigFolder,
   inWorkingStateFolder,
+  isCreatableWorkingState,
   isConfigFolder,
   placeForm,
   protectedPlaceAt,
@@ -144,6 +146,36 @@ describe('inWorkingStateFolder', () => {
     expect(inWorkingStateFolder(folder, `${folder}-x/todos`)).toBe(false);
     // As long as the folder, so only the check that the path is inside it tells them apart.
     expect(inWorkingStateFolder(folder, `${folder.slice(0, -1)}z/todos`)).toBe(false);
+  });
+});
+
+describe('what the sandbox can create in a config folder', () => {
+  const at = (...parts: string[]) => placeForm(join(base, CONFIG_FOLDER, ...parts));
+  const creatable = (...parts: string[]) => isCreatableWorkingState(folder, at(...parts));
+  const onDisk = (name: string) => join(base, CONFIG_FOLDER, name);
+
+  beforeEach(() => {
+    for (const name of ['todos', 'orchestrations']) rmSync(onDisk(name), { recursive: true });
+  });
+
+  it('creates working state in a folder that is absent or real', () => {
+    expect(creatable('todos', 'a')).toBe(true);
+    mkdirSync(onDisk('todos'));
+    expect(creatable('todos', 'a')).toBe(true);
+  });
+
+  it('creates nothing where the working-state folder is a file or a link, or below a Claude folder', () => {
+    expect(creatable('todos', '.Claude', 'skills')).toBe(false);
+    writeFileSync(onDisk('todos'), 'x');
+    symlinkSync(join(base, 'nowhere'), onDisk('orchestrations'));
+    expect(creatable('todos')).toBe(false);
+    expect(creatable('orchestrations', 'a')).toBe(false);
+  });
+
+  it('fits a path under an existing folder, but not a new unlisted one', () => {
+    expect(fitsSandboxedConfigFolder(folder, at('plans', 'a'))).toBe(true);
+    expect(fitsSandboxedConfigFolder(folder, at('todos'))).toBe(true);
+    expect(fitsSandboxedConfigFolder(folder, at('plans-new', 'sub'))).toBe(false);
   });
 });
 

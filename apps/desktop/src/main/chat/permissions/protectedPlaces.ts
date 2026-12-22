@@ -284,6 +284,31 @@ export function isRealFolder(candidate: string): boolean {
   }
 }
 
+const segmentsBelow = (folder: string, path: string): string[] =>
+  path.slice(folder.length).replace(/^\/+/, '').split('/');
+
+function isAbsentOrRealFolder(candidate: string): boolean {
+  try {
+    return lstatSync(candidate, { throwIfNoEntry: false })?.isDirectory() !== false;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the sandbox can create `path` as working state of the config folder `folder`, both in guard form. */
+export function isCreatableWorkingState(folder: string, path: string): boolean {
+  if (!inWorkingStateFolder(folder, path)) return false;
+  const segments = segmentsBelow(folder, path);
+  if (segments.some(segment => segment.toLowerCase() === CLAUDE_FOLDER_NAME)) return false;
+  return isAbsentOrRealFolder(join(folder, segments[0]));
+}
+
+/** Whether `path`, in guard form, needs no new entry in the config folder `folder` that the sandbox cannot create. */
+export function fitsSandboxedConfigFolder(folder: string, path: string): boolean {
+  if (path === folder || !guardFormWithin(folder, path)) return true;
+  return isCreatableWorkingState(folder, path) || isRealFolder(join(folder, segmentsBelow(folder, path)[0]));
+}
+
 const homeEntries = (kind: 'config' | 'home'): ProtectedPlace[] =>
   PROTECTED_PLACES.filter(place => place.scope === 'home' && place.anchor === kind);
 

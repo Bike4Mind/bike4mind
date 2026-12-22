@@ -44,6 +44,8 @@ import {
   isClaudeFolderPath,
   isConfigFolder,
   isRealFolder,
+  isCreatableWorkingState,
+  fitsSandboxedConfigFolder,
   isProjectSettingsPath,
   placeForm,
   protectedPlaceAt,
@@ -507,6 +509,7 @@ function reachesProtected(
   // every writer is one that cannot remove or replace a folder it names. Redirect targets stay in `scan.writes`.
   // Seatbelt does not let `.claude` itself be created, so a missing config folder releases nothing. Bubblewrap
   // reopens only the working-state folders that already exist.
+  // The config folder is released only when every path named below it already has a folder or can get one.
   const onlyMakesFolders =
     seatbeltProfile &&
     scan.commands.every(entry => entry.readOnly || FOLDER_SAFE_WRITERS.has(programOf(entry.text)?.raw ?? ''));
@@ -524,8 +527,9 @@ function reachesProtected(
     if (listed(form)) return false;
     return releasing.some(config =>
       isConfigFolder(config, form)
-        ? forms.some(other => inWorkingStateFolder(config, other))
-        : inWorkingStateFolder(config, form) && protectedPlaceAt(config, form) !== undefined
+        ? forms.some(other => inWorkingStateFolder(config, other)) &&
+          forms.every(other => fitsSandboxedConfigFolder(config, other))
+        : isCreatableWorkingState(config, form) && protectedPlaceAt(config, form) !== undefined
     );
   };
   const paths = (scan.paths ?? []).filter(path => !madeByMkdir(path));
