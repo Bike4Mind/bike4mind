@@ -1,5 +1,12 @@
 # @bike4mind/mcp-server
 
+## 0.11.2
+
+### Patch Changes
+
+- Updated dependencies [[`5ff27d6`](https://github.com/Bike4Mind/bike4mind/commit/5ff27d62bc75db9cb44012b204b48f536904815c)]:
+  - @bike4mind/common@35.16.0
+
 ## 0.11.1
 
 ### Patch Changes

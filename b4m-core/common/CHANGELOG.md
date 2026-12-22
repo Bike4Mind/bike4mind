@@ -1,5 +1,11 @@
 # @bike4mind/common
 
+## 35.16.0
+
+### Minor Changes
+
+- [#10799](https://github.com/Bike4Mind/bike4mind/pull/10799) [`5ff27d6`](https://github.com/Bike4Mind/bike4mind/commit/5ff27d62bc75db9cb44012b204b48f536904815c) Thanks [@onoya](https://github.com/onoya)! - open Explore to users
+
 ## 35.15.0
 
 ### Minor Changes
