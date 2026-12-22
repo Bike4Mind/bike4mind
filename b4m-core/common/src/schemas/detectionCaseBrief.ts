@@ -95,11 +95,13 @@ export type DetectionCaseAction = z.infer<typeof detectionCaseActionSchema>;
  * - not_device_linked: it joined the case by signup network or timing, not by the shared device.
  * - no_own_evidence: it shares the device but carries no farming marker and has not drained its grant.
  * - not_on_throwaway_domain: the case rests on a throwaway mail domain this account does not use.
+ * - throwaway_domain_only: on another throwaway domain, whose accounts share nothing else.
  */
 export const DETECTION_CASE_EXCLUSION_REASONS = [
   'not_device_linked',
   'no_own_evidence',
   'not_on_throwaway_domain',
+  'throwaway_domain_only',
 ] as const;
 export type DetectionCaseExclusionReason = (typeof DETECTION_CASE_EXCLUSION_REASONS)[number];
 

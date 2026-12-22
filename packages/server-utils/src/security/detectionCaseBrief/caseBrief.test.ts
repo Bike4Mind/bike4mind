@@ -1092,7 +1092,7 @@ describe('buildDetectionCaseBrief: throwaway domain route', () => {
     ]);
   });
 
-  it('keeps the domain block when a shared device already covers every account, and widens it when not', () => {
+  it('keeps the domain block when a shared device covers some or all of the accounts', () => {
     const shared = group(3, { devices: [DEVICE] });
     expect(build(shared).recommendedAction).toEqual({
       kind: 'block_domain',
@@ -1100,7 +1100,11 @@ describe('buildDetectionCaseBrief: throwaway domain route', () => {
       userIds: ids(shared),
     });
     const partly = [...shared.slice(0, 2), ...group(3).slice(2)];
-    expect(build(partly).recommendedAction).toEqual({ kind: 'suspend', userIds: ids(partly) });
+    expect(build(partly).recommendedAction).toEqual({
+      kind: 'block_domain',
+      domain: 'mailinator.com',
+      userIds: ids(partly),
+    });
   });
 
   it('never calls a group legitimate while a member is suspended for abuse', () => {
@@ -1131,5 +1135,51 @@ describe('maskEmail', () => {
   it('is null without a valid address', () => {
     expect(maskEmail(null)).toBeNull();
     expect(maskEmail('not-an-email')).toBeNull();
+  });
+});
+
+describe('buildDetectionCaseBrief: throwaway route scope', () => {
+  const member = (id: string, email: string, username: string, minutesAfter: number, extra: Partial<Spec> = {}) =>
+    account({ id, email, username, name: `Person-${id}`, minutesAfter, ...extra });
+  const series = (domain: string, prefix: string, extra: Partial<Spec> = {}) =>
+    [4107, 4418, 4729].map((suffix, i) =>
+      member(`${prefix}${i}`, `box-${prefix}-${i}@${domain}`, `${prefix}${suffix}`, i, extra)
+    );
+
+  it('suspends instead when the accounts to cover are on different domains', () => {
+    const device = [0, 1].map(i =>
+      member(`d${i}`, `box-d-${i}@yopmail.com`, `person_${'xy'[i]}`, i, { devices: [DEVICE] })
+    );
+    const brief = build([...device, ...series('mailinator.com', 'drift')]);
+    expect(brief.recommendedAction).toEqual({
+      kind: 'suspend',
+      userIds: ['d0', 'd1', 'drift0', 'drift1', 'drift2'],
+    });
+  });
+
+  it('says why accounts on a second throwaway domain with nothing else in common are left out', () => {
+    const others = ['maple', 'orchid', 'willow'].map((username, i) =>
+      member(`o${i}`, `box-o-${i}@yopmail.com`, username, i)
+    );
+    const outsider = member('x', 'person-x@company.test', 'person_x', 5);
+    const brief = build([...series('mailinator.com', 'drift'), ...others, outsider]);
+    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['drift0', 'drift1', 'drift2'] });
+    expect(brief.conclusion === 'likely_abuse' && brief.excludedFromAction).toEqual([
+      ...['o0', 'o1', 'o2'].map(userId => ({ userId, reason: 'throwaway_domain_only' })),
+      { userId: 'x', reason: 'not_on_throwaway_domain' },
+    ]);
+    expect(brief.headline).toBe(
+      '3 accounts on one throwaway domain (mailinator.com); 3 usernames follow the same pattern'
+    );
+  });
+
+  it('names only evidence of the throwaway accounts in the headline', () => {
+    const onDomain = ['maple', 'orchid', 'willow'].map((username, i) =>
+      member(`o${i}`, `box-o-${i}@mailinator.com`, username, i, { suspendedForAbuse: i === 0 })
+    );
+    const brief = build([...onDomain, ...series('company.test', 'drift')]);
+    expect(brief.headline).toBe(
+      '3 accounts on one throwaway domain (mailinator.com); 1 account in this group is already suspended for abuse'
+    );
   });
 });

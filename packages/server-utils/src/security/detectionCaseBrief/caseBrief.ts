@@ -252,7 +252,7 @@ function campaignReasons(facts: CampaignFacts): Reasons {
   return reasons;
 }
 
-type ThrowawayRoute = { userIds: ReadonlySet<string>; matchingSetup: ReadonlySet<string> };
+type ThrowawayRoute = { userIds: ReadonlySet<string>; reasons: Reasons; matchingSetup: Reasons };
 
 /**
  * The accounts on every throwaway domain that meets the second route; null when none does. Each domain
@@ -271,7 +271,14 @@ function throwawayRoute(
   );
   if (qualifying.length === 0) return null;
   const userIds = new Set(qualifying.flatMap(group => [...group.userIds]));
-  return { userIds, matchingSetup: intersection(userIds, matchingSetup) };
+  const sameSetup = intersection(userIds, matchingSetup).size;
+  const setupReasons: Reasons =
+    sameSetup >= CAMPAIGN_MIN_ACCOUNTS
+      ? [{ key: 'matching_setup_steps', text: `${sameSetup} accounts ran the same setup steps at matching times` }]
+      : [];
+  // Read over the route's own accounts, so the headline never cites evidence held by others in the case.
+  const own = campaignReasons(campaignFacts(accounts.filter(account => userIds.has(account.userId))));
+  return { userIds, reasons: [...own, ...setupReasons], matchingSetup: setupReasons };
 }
 
 function abuseAction(scope: readonly CaseBriefAccountInput[]): DetectionCaseAction {
@@ -306,7 +313,11 @@ function withThrowawayAccounts(
     .filter(({ account }) => account.status === 'active')
     .map(({ account }) => account.userId)
     .filter(id => covered.has(id) || route.userIds.has(id));
-  // A domain block that already covers them all stays: it suspends the same accounts and stops the next.
+  // A domain block stays while every account to cover is on that domain: it suspends them and stops the next.
+  const domains = new Map(accounts.map(input => [input.account.userId, input.emailDomain]));
+  if (deviceAction.kind === 'block_domain' && userIds.every(id => domains.get(id) === deviceAction.domain)) {
+    return { ...deviceAction, userIds };
+  }
   if (userIds.length === covered.size) return deviceAction;
   return { kind: 'suspend', userIds };
 }
@@ -316,7 +327,7 @@ function actionExclusions(
   accounts: readonly CaseBriefAccountInput[],
   linked: readonly CaseBriefAccountInput[],
   action: DetectionCaseAction,
-  offScope: 'not_device_linked' | 'not_on_throwaway_domain'
+  offScope: (userId: string) => DetectionCaseExclusion['reason']
 ): DetectionCaseExclusion[] {
   const covered = new Set(action.kind === 'none' ? [] : action.userIds);
   const linkedIds = new Set(linked.map(input => input.account.userId));
@@ -324,7 +335,7 @@ function actionExclusions(
     .filter(input => input.account.status === 'active' && !covered.has(input.account.userId))
     .map(({ account }) => ({
       userId: account.userId,
-      reason: linkedIds.has(account.userId) ? 'no_own_evidence' : offScope,
+      reason: linkedIds.has(account.userId) ? 'no_own_evidence' : offScope(account.userId),
     }));
 }
 
@@ -378,16 +389,7 @@ export function buildDetectionCaseBrief(
   if (deviceEvidence || route) {
     const onDevice = deviceEvidence ? linked : [];
     const action = withThrowawayAccounts(accounts, abuseAction(onDevice), route);
-    const setup: Reasons =
-      route && route.matchingSetup.size >= CAMPAIGN_MIN_ACCOUNTS
-        ? [
-            {
-              key: 'matching_setup_steps',
-              text: `${route.matchingSetup.size} accounts ran the same setup steps at matching times`,
-            },
-          ]
-        : [];
-    const [domainLine, ...campaignRest] = [...campaign, ...setup];
+    const setup = route?.matchingSetup ?? [];
     const marker = (deviceEvidence?.reasons[0] ?? campaign[0])?.text.toLowerCase() ?? 'farming markers';
     const markers = deviceEvidence?.reasons ?? markerReasons(accounts, onListedDomain);
     // A name match is a same-person signal; listed under abuse it would read as evidence for it.
@@ -395,17 +397,18 @@ export function buildDetectionCaseBrief(
     return parse({
       conclusion: 'likely_abuse',
       headline: route
-        ? `${domainLine.text}; ${campaignRest[0].text}`
+        ? route.reasons
+            .slice(0, 2)
+            .map(reason => reason.text)
+            .join('; ')
         : `${plural(linked.length, 'account')} on one device; ${marker}`,
       reasons: deviceEvidence ? [device, ...shared] : [...shared, device],
       members,
       recommendedAction: action,
-      excludedFromAction: actionExclusions(
-        accounts,
-        onDevice,
-        action,
-        route ? 'not_on_throwaway_domain' : 'not_device_linked'
-      ),
+      excludedFromAction: actionExclusions(accounts, onDevice, action, userId => {
+        if (!route) return 'not_device_linked';
+        return onListedDomain.has(userId) ? 'throwaway_domain_only' : 'not_on_throwaway_domain';
+      }),
     });
   }
 
