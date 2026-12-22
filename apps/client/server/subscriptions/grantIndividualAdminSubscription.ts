@@ -2,7 +2,7 @@ import { creditLotRepository, creditTransactionRepository, userRepository, withT
 import { creditService } from '@bike4mind/services';
 import { CreditHolderType, dayjs } from '@bike4mind/common';
 import { SubscriptionOwnerType, SubscriptionSource } from '@bike4mind/server-utils/lib/subscriptions/types';
-import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
+import { findSubscriptionPlan } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
 import { randomUUID } from 'crypto';
@@ -62,7 +62,7 @@ export async function grantIndividualAdminSubscription(params: {
 }): Promise<GrantIndividualAdminSubscriptionResult> {
   const { userId, priceId, durationMonths, grantedBy, grantedReason, skipIfAnyActiveIndividual } = params;
 
-  const planDetail = SUBSCRIPTION_PLANS.find(plan => plan.priceId === priceId);
+  const planDetail = findSubscriptionPlan(priceId);
   if (!planDetail) return { status: 'unknown_plan' };
 
   // Per-price check is active-only; the any-price check covers every non-terminal status.

@@ -72,6 +72,23 @@ export function subscriptionPeriodEnd(invoice: Pick<Stripe.Invoice, 'lines'>): D
   return ends.length ? new Date(Math.max(...ends) * 1000) : undefined;
 }
 
+/**
+ * The Overwatch product a paid subscription invoice's plan is sold for (the plan's
+ * `overwatchProductId`), read from the price on its subscription lines. Undefined for a plan the host
+ * sells for itself. Reads the same first 10 lines subscriptionPeriodEnd does.
+ */
+export function invoiceSoldByProductId(invoice: Pick<Stripe.Invoice, 'lines'>): string | undefined {
+  for (const line of invoice.lines?.data ?? []) {
+    if (line.parent?.type !== 'subscription_item_details') continue;
+    // Stripe sends the id, or the whole price when the caller expanded it.
+    const price = line.pricing?.price_details?.price;
+    const priceId = typeof price === 'string' ? price : price?.id;
+    const productId = priceId ? getEntitlingPlanByPriceId(priceId)?.overwatchProductId : undefined;
+    if (productId) return productId;
+  }
+  return undefined;
+}
+
 /** Whole days from `from` to `to`, or undefined when either is missing or unparseable. */
 export function wholeDaysBetween(
   from: Date | string | null | undefined,

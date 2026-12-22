@@ -275,7 +275,7 @@ async function processAttempt(
           ...sender,
         },
         // One summary per campaign run replaces the per-recipient email-audit copy (reconcileEmailJob).
-        { ref: { kind: 'emailAttempt', attemptId: attempt.id }, mirror: false }
+        { ref: { kind: 'emailAttempt', attemptId: attempt.id }, mirror: false, logRecipient: false }
       );
       if (!result) throw new Error('Mailer returned false');
       accepted = { at: new Date(), queued: 'queued' in result };
@@ -284,14 +284,14 @@ async function processAttempt(
       lastError = errorMessage(error);
 
       if (retryAttempt < MAX_RETRY_ATTEMPTS - 1) {
-        logger.info(`Retry ${retryAttempt + 1}/${MAX_RETRY_ATTEMPTS} for ${attempt.recipientEmail}: ${lastError}`);
+        logger.info(`Retry ${retryAttempt + 1}/${MAX_RETRY_ATTEMPTS} for attempt ${attempt.id}: ${lastError}`);
         await sleep(RETRY_DELAY_MS * (retryAttempt + 1)); // linear backoff
       }
     }
   }
 
   if (!accepted) {
-    logger.error(`Failed to send to ${attempt.recipientEmail} after ${MAX_RETRY_ATTEMPTS} attempts: ${lastError}`);
+    logger.error(`Failed to send attempt ${attempt.id} after ${MAX_RETRY_ATTEMPTS} attempts: ${lastError}`);
     await emailSendAttemptRepository.markSendFailed(attempt.id, {
       errorMessage: `Failed after ${MAX_RETRY_ATTEMPTS} attempts: ${lastError}`,
       retryCount: startRetryCount + MAX_RETRY_ATTEMPTS,
@@ -300,7 +300,7 @@ async function processAttempt(
   }
 
   if (sendTries > 0) {
-    logger.info(`Email to ${attempt.recipientEmail} succeeded after ${sendTries} retries`);
+    logger.info(`Email for attempt ${attempt.id} succeeded after ${sendTries} retries`);
   }
 
   try {

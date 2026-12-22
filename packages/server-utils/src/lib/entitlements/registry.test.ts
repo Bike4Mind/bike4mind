@@ -665,7 +665,7 @@ describe('built-in rows with no contribution', () => {
 
     expect(__registryRows.contributedRows).toEqual({});
     expect(__registryRows.rejectedContributions).toEqual([]);
-    expect(fingerprint).toBe('00073766f192d6f5ac12eede237587b3aca2ae17893bfabfdd235e83a0e1a15c');
+    expect(fingerprint).toBe('f4828f13adea9983b38a2734cce98751868eb28175b7f583f12ad74e20ea3b2d');
   });
 
   it('keep every built-in key known', () => {
