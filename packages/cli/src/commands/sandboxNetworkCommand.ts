@@ -7,12 +7,12 @@
  * invariant lives in SandboxOrchestrator.setNetworkEnabled - this layer just
  * validates input, gates the ENABLE path on availability, persists, and reports.
  */
-import type { SandboxConfig, SandboxMode } from '../sandbox/types.js';
+import type { SandboxConfigChange, SandboxMode } from '../sandbox/types.js';
 import type { SandboxOrchestrator } from '../sandbox/SandboxOrchestrator.js';
 
 export interface SandboxNetworkDeps {
   orchestrator: SandboxOrchestrator | null | undefined;
-  configStore: { saveSandboxConfig: (config: SandboxConfig) => Promise<void> };
+  configStore: { saveSandboxConfig: (change: SandboxConfigChange) => Promise<void> };
   permissionManager?: { setSandboxState: (mode: SandboxMode, active: boolean) => void } | null;
 }
 
@@ -33,12 +33,12 @@ export async function handleSandboxNetworkCommand(deps: SandboxNetworkDeps, arg:
   // reset (same policy as the other paths) so disk and memory agree, then report.
   if (enable && !active) {
     permissionManager?.setSandboxState(orchestrator.getMode(), orchestrator.isActive());
-    await configStore.saveSandboxConfig(orchestrator.getConfig());
+    await configStore.saveSandboxConfig({ networkEnabled: false });
     return 'Failed to start the network proxy; network stays disabled (fail-closed).';
   }
 
   permissionManager?.setSandboxState(orchestrator.getMode(), orchestrator.isActive());
-  await configStore.saveSandboxConfig(orchestrator.getConfig());
+  await configStore.saveSandboxConfig({ networkEnabled: enable });
 
   if (!enable) return 'Sandbox network disabled (fail-closed)';
   const port = orchestrator.getProxyManager()?.getPort();
