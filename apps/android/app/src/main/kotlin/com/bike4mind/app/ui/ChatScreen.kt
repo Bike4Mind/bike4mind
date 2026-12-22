@@ -1,6 +1,7 @@
 package com.bike4mind.app.ui
 
 import android.Manifest
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -63,9 +66,17 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
 import com.bike4mind.app.capture.PickedFile
+import com.bike4mind.kit.approvals.PendingActionDecision
+import com.bike4mind.kit.capture.CaptureFailure
+import com.bike4mind.kit.capture.ComposerAttachment
 import com.bike4mind.kit.capture.readyFileIds
 import com.bike4mind.kit.chat.ChatError
+import com.bike4mind.kit.chat.ChatState
+import com.bike4mind.kit.chat.FailedSend
 import com.bike4mind.kit.feedback.Haptic
+import com.bike4mind.kit.sessions.PendingAction
+import com.bike4mind.kit.sessions.Quest
+import com.bike4mind.kit.sessions.QuestStatus
 import com.bike4mind.kit.sessions.TranscriptExporter
 
 class ChatViewModel(graph: AppGraph, sessionId: String?) : ViewModel() {
@@ -95,12 +106,12 @@ internal class StartedSessionLatch {
  * [showBack] is false beside the chats list, where back has nowhere to go. [onSessionStarted] gets the id the
  * first message of a new chat ([sessionId] null) created.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(
+fun ChatRoute(
     graph: AppGraph,
     sessionId: String?,
     onBack: () -> Unit,
+    modifier: Modifier = Modifier,
     composeDraft: String? = null,
     showBack: Boolean = true,
     onSessionStarted: (String) -> Unit = {},
@@ -137,7 +148,6 @@ fun ChatScreen(
     }
     var offeredScan by remember { mutableStateOf<Pair<PickedFile, String>?>(null) }
     var handoff by remember { mutableStateOf<Pair<PickedFile, String>?>(null) }
-    val list = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
     PlayHaptic(state.haptic)
     val fileIds = attachments.readyFileIds()
@@ -146,11 +156,6 @@ fun ChatScreen(
     val started by rememberUpdatedState(onSessionStarted)
     LaunchedEffect(state.sessionId) {
         model.startedSession.take(requested = sessionId, created = state.sessionId)?.let(started)
-    }
-
-    val rows = state.turns.size + state.failedSends.size
-    LaunchedEffect(rows) {
-        if (rows > 0) list.animateScrollToItem(rows - 1)
     }
 
     // Counts openings, so each gets a fresh conversation (VoiceConversationRoute's view model key).
@@ -181,10 +186,143 @@ fun ChatScreen(
         onDismissFailure = model.dictation::dismissFailure,
     )
 
+    ChatScreen(
+        state = state,
+        attachments = attachments,
+        draft = draft,
+        onDraftChange = { draft = it },
+        newChat = sessionId == null && state.sessionId == null,
+        problem = problem,
+        transcriptBusy = transcriptBusy,
+        canStartAgentRun = model.controller.canStartAgentRun(state),
+        messageActions = messageActions,
+        onBack = onBack,
+        onVoice = {
+            problem = null
+            val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (allowed) {
+                voiceOpenings += 1
+                voiceOpen = true
+            } else {
+                voiceMicrophone.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        },
+        onCopyTranscript = { id -> model.transcript.export(id, share = false) },
+        onShareTranscript = { id -> model.transcript.export(id, share = true) },
+        onRetryTurn = { turnId ->
+            haptics.perform(Haptic.TAP)
+            model.controller.retryTurn(turnId)
+        },
+        onRespond = { turnId, action, decision -> model.controller.respond(turnId, action, decision) },
+        onRetrySend = { failedId ->
+            haptics.perform(Haptic.TAP)
+            model.controller.retry(failedId)
+        },
+        onRemoveAttachment = model.attachments::remove,
+        onRetryAttachment = model.attachments::retry,
+        onToggleAgentRun = { model.controller.setSendsAsAgentRun(!state.sendsAsAgentRun) },
+        onSend = {
+            // A turn needs words; files sent on their own go out named.
+            val message = draft.text.ifBlank { attachedMessage }
+            val sentFileIds = fileIds.orEmpty()
+            haptics.perform(Haptic.TAP)
+            model.controller.send(message, sentFileIds) { model.attachments.clear(sentFileIds) }
+            draft = TextFieldValue()
+        },
+        attachMenu = {
+            AttachMenu(
+                onPicked = { picked ->
+                    problem = null
+                    model.attachments.add(picked.file, picked.name, picked.mimeType)
+                },
+                onDictate = {
+                    problem = null
+                    model.dictation.start()
+                },
+                onProblem = { problem = it },
+                enabled = !state.sending,
+                onScanned = { picked, text -> offeredScan = picked to text },
+            )
+        },
+        modifier = modifier,
+        showBack = showBack,
+        composerFocus = composer,
+    )
+    offeredScan?.let { (picked, text) ->
+        AlertDialog(
+            onDismissRequest = { offeredScan = null },
+            title = { Text(stringResource(R.string.capture_handoff_title)) },
+            text = { Text(stringResource(R.string.capture_handoff_message)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        offeredScan = null
+                        handoff = picked to text
+                    },
+                    modifier = Modifier.testTag("capture-handoff-btn"),
+                ) { Text(stringResource(R.string.capture_handoff)) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        offeredScan = null
+                        model.attachments.add(picked.file, picked.name, picked.mimeType)
+                    },
+                    modifier = Modifier.testTag("capture-scan-attach-btn"),
+                ) { Text(stringResource(R.string.capture_handoff_attach)) }
+            },
+        )
+    }
+    handoff?.let { (picked, text) ->
+        val controller = remember(picked) { graph.obligationHandoff() }
+        ObligationConfirmSheet(controller, picked.file, text, onClose = { handoff = null })
+    }
+}
+
+/**
+ * The transcript, its failed sends and the composer. [newChat] titles a chat that has no session yet;
+ * [attachMenu] is the composer's attach control, a slot because it registers activity-result launchers.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(
+    state: ChatState,
+    attachments: List<ComposerAttachment>,
+    draft: TextFieldValue,
+    onDraftChange: (TextFieldValue) -> Unit,
+    newChat: Boolean,
+    problem: String?,
+    transcriptBusy: Boolean,
+    canStartAgentRun: Boolean,
+    messageActions: MessageActions,
+    onBack: () -> Unit,
+    onVoice: () -> Unit,
+    onCopyTranscript: (String) -> Unit,
+    onShareTranscript: (String) -> Unit,
+    onRetryTurn: (String) -> Unit,
+    onRespond: (String, PendingAction, PendingActionDecision) -> Unit,
+    onRetrySend: (String) -> Unit,
+    onRemoveAttachment: (String) -> Unit,
+    onRetryAttachment: (String) -> Unit,
+    onToggleAgentRun: () -> Unit,
+    onSend: () -> Unit,
+    attachMenu: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    showBack: Boolean = true,
+    composerFocus: FocusRequester = remember { FocusRequester() },
+    listState: LazyListState = rememberLazyListState(),
+) {
+    val rows = state.turns.size + state.failedSends.size
+    LaunchedEffect(rows) {
+        if (rows > 0) listState.animateScrollToItem(rows - 1)
+    }
+
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { TopBarTitle(stringResource(if (sessionId == null && state.sessionId == null) R.string.chat_title_new else R.string.chat_title)) },
+                title = { TopBarTitle(stringResource(if (newChat) R.string.chat_title_new else R.string.chat_title)) },
                 navigationIcon = {
                     if (showBack) TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("chat-back-btn"))
                 },
@@ -192,25 +330,15 @@ fun ChatScreen(
                     TopBarIconButton(
                         R.drawable.ic_graphic_eq,
                         stringResource(R.string.voice_open),
-                        onClick = {
-                            problem = null
-                            val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                                PackageManager.PERMISSION_GRANTED
-                            if (allowed) {
-                                voiceOpenings += 1
-                                voiceOpen = true
-                            } else {
-                                voiceMicrophone.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        },
+                        onClick = onVoice,
                         modifier = Modifier.testTag("chat-voice-btn"),
                         enabled = !state.sending,
                     )
                     state.sessionId?.let { id ->
                         ChatOverflowMenu(
                             busy = transcriptBusy,
-                            onCopy = { model.transcript.export(id, share = false) },
-                            onShare = { model.transcript.export(id, share = true) },
+                            onCopy = { onCopyTranscript(id) },
+                            onShare = { onShareTranscript(id) },
                         )
                     }
                 },
@@ -220,21 +348,17 @@ fun ChatScreen(
         Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding().readableWidth()) {
             if (state.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             LazyColumn(
-                state = list,
+                state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(Spacing.m),
             ) {
                 items(state.turns, key = { it.id }) { turn ->
-                    Turn(turn, state, actions = messageActions, onRetry = {
-                        haptics.perform(Haptic.TAP)
-                        model.controller.retryTurn(turn.id)
-                    }) { action, decision -> model.controller.respond(turn.id, action, decision) }
+                    Turn(turn, state, actions = messageActions, onRetry = { onRetryTurn(turn.id) }) { action, decision ->
+                        onRespond(turn.id, action, decision)
+                    }
                 }
                 items(state.failedSends, key = { it.id }) { failed ->
-                    FailedSendRow(failed, retryEnabled = !state.sending) {
-                        haptics.perform(Haptic.TAP)
-                        model.controller.retry(failed.id)
-                    }
+                    FailedSendRow(failed, retryEnabled = !state.sending) { onRetrySend(failed.id) }
                 }
             }
             LiveRegionText(
@@ -268,26 +392,14 @@ fun ChatScreen(
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(horizontal = Spacing.m).testTag("chat-composer-agent-no-attachments"),
             )
-            AttachmentList(attachments, onRemove = model.attachments::remove, onRetry = model.attachments::retry)
+            AttachmentList(attachments, onRemove = onRemoveAttachment, onRetry = onRetryAttachment)
             ComposerBar(tools = {
-                AttachMenu(
-                    onPicked = { picked ->
-                        problem = null
-                        model.attachments.add(picked.file, picked.name, picked.mimeType)
-                    },
-                    onDictate = {
-                        problem = null
-                        model.dictation.start()
-                    },
-                    onProblem = { problem = it },
-                    enabled = !state.sending,
-                    onScanned = { picked, text -> offeredScan = picked to text },
-                )
+                attachMenu()
                 // An agent run reports progress in its notification (push/AgentRunNotifications.kt), not here.
-                if (model.controller.canStartAgentRun(state)) {
+                if (canStartAgentRun) {
                     FilterChip(
                         selected = state.sendsAsAgentRun,
-                        onClick = { model.controller.setSendsAsAgentRun(!state.sendsAsAgentRun) },
+                        onClick = onToggleAgentRun,
                         label = { Text(stringResource(R.string.chat_agent_toggle)) },
                         modifier = Modifier.testTag("chat-composer-agent-toggle"),
                     )
@@ -295,56 +407,20 @@ fun ChatScreen(
             }) {
                 ComposerInput(
                     draft = draft,
-                    onDraftChange = { draft = it },
+                    onDraftChange = onDraftChange,
                     placeholder = stringResource(if (state.sendsAsAgentRun) R.string.chat_agent_placeholder else R.string.chat_message_placeholder),
                     canSend = composerCanSend(
                         sending = state.sending,
                         agentRunWithFiles = agentRunWithFiles,
-                        filesReady = fileIds != null,
+                        filesReady = attachments.readyFileIds() != null,
                         draft = draft.text,
                         hasAttachments = attachments.isNotEmpty(),
                     ),
-                    onSend = {
-                        // A turn needs words; files sent on their own go out named.
-                        val message = draft.text.ifBlank { attachedMessage }
-                        val sentFileIds = fileIds.orEmpty()
-                        haptics.perform(Haptic.TAP)
-                        model.controller.send(message, sentFileIds) { model.attachments.clear(sentFileIds) }
-                        draft = TextFieldValue()
-                    },
-                    fieldModifier = Modifier.focusRequester(composer),
+                    onSend = onSend,
+                    fieldModifier = Modifier.focusRequester(composerFocus),
                 )
             }
         }
-    }
-    offeredScan?.let { (picked, text) ->
-        AlertDialog(
-            onDismissRequest = { offeredScan = null },
-            title = { Text(stringResource(R.string.capture_handoff_title)) },
-            text = { Text(stringResource(R.string.capture_handoff_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        offeredScan = null
-                        handoff = picked to text
-                    },
-                    modifier = Modifier.testTag("capture-handoff-btn"),
-                ) { Text(stringResource(R.string.capture_handoff)) }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        offeredScan = null
-                        model.attachments.add(picked.file, picked.name, picked.mimeType)
-                    },
-                    modifier = Modifier.testTag("capture-scan-attach-btn"),
-                ) { Text(stringResource(R.string.capture_handoff_attach)) }
-            },
-        )
-    }
-    handoff?.let { (picked, text) ->
-        val controller = remember(picked) { graph.obligationHandoff() }
-        ObligationConfirmSheet(controller, picked.file, text, onClose = { handoff = null })
     }
 }
 
@@ -417,3 +493,115 @@ internal fun RowScope.ComposerInput(
 }
 
 private fun caretAtEnd(text: String) = TextFieldValue(text, TextRange(text.length))
+
+private const val PREVIEW_SESSION = "s1"
+
+private val PREVIEW_TURNS = listOf(
+    Quest("q1", PREVIEW_SESSION, "What should I pack for a weekend ride?", "Water, a spare tube, a pump and a light jacket.", QuestStatus.DONE, null, null),
+    Quest("q2", PREVIEW_SESSION, "And for the rain?", "Add a waterproof shell and mudguards.", QuestStatus.DONE, null, null),
+)
+
+@Composable
+private fun ChatPreview(
+    state: ChatState,
+    attachments: List<ComposerAttachment> = emptyList(),
+    draft: String = "",
+    problem: String? = null,
+    canStartAgentRun: Boolean = state.sessionId != null,
+) {
+    B4MTheme {
+        ChatScreen(
+            state = state,
+            attachments = attachments,
+            draft = caretAtEnd(draft),
+            onDraftChange = {},
+            newChat = state.sessionId == null,
+            problem = problem,
+            transcriptBusy = false,
+            canStartAgentRun = canStartAgentRun,
+            messageActions = rememberMessageActions(),
+            onBack = {},
+            onVoice = {},
+            onCopyTranscript = {},
+            onShareTranscript = {},
+            onRetryTurn = {},
+            onRespond = { _, _, _ -> },
+            onRetrySend = {},
+            onRemoveAttachment = {},
+            onRetryAttachment = {},
+            onToggleAgentRun = {},
+            onSend = {},
+            attachMenu = { TextButton(onClick = {}) { Text(stringResource(R.string.capture_attach)) } },
+        )
+    }
+}
+
+@Preview(name = "Conversation", showBackground = true)
+@Preview(name = "Conversation, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ChatConversationPreview() {
+    ChatPreview(ChatState(sessionId = PREVIEW_SESSION, turns = PREVIEW_TURNS), draft = "Thanks!")
+}
+
+@Preview(name = "New chat", showBackground = true)
+@Preview(name = "New chat, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ChatNewPreview() {
+    ChatPreview(ChatState(sessionId = null))
+}
+
+@Preview(name = "Loading", showBackground = true)
+@Composable
+private fun ChatLoadingPreview() {
+    ChatPreview(ChatState(sessionId = PREVIEW_SESSION, loading = true))
+}
+
+@Preview(name = "Reply streaming", showBackground = true)
+@Composable
+private fun ChatStreamingPreview() {
+    ChatPreview(
+        ChatState(
+            sessionId = PREVIEW_SESSION,
+            turns = PREVIEW_TURNS.take(1) + Quest("q3", PREVIEW_SESSION, "Any route ideas?", "A loop along the", QuestStatus.RUNNING, null, null),
+            sending = true,
+            statusMessage = "Thinking\u2026",
+        ),
+    )
+}
+
+@Preview(name = "Send failed", showBackground = true)
+@Preview(name = "Send failed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun ChatSendFailedPreview() {
+    ChatPreview(
+        ChatState(
+            sessionId = PREVIEW_SESSION,
+            turns = PREVIEW_TURNS.take(1),
+            failedSends = listOf(FailedSend("f1", "And for the rain?", emptyList())),
+            error = ChatError.Refused(errorCode = "insufficient_credits", message = null),
+        ),
+    )
+}
+
+@Preview(name = "Attachments", showBackground = true)
+@Composable
+private fun ChatAttachmentsPreview() {
+    ChatPreview(
+        ChatState(sessionId = PREVIEW_SESSION, turns = PREVIEW_TURNS.take(1)),
+        attachments = listOf(
+            ComposerAttachment("a1", "route.gpx", "application/gpx+xml", ComposerAttachment.Phase.Ready("file1")),
+            ComposerAttachment("a2", "receipt.jpg", "image/jpeg", ComposerAttachment.Phase.Uploading),
+            ComposerAttachment("a3", "notes.pdf", "application/pdf", ComposerAttachment.Phase.Failed(CaptureFailure.Offline)),
+        ),
+    )
+}
+
+@Preview(name = "Agent run with files", showBackground = true)
+@Composable
+private fun ChatAgentRunWithFilesPreview() {
+    ChatPreview(
+        ChatState(sessionId = PREVIEW_SESSION, turns = PREVIEW_TURNS.take(1), sendsAsAgentRun = true),
+        attachments = listOf(ComposerAttachment("a1", "route.gpx", "application/gpx+xml", ComposerAttachment.Phase.Ready("file1"))),
+        draft = "Plan three loops from this route",
+    )
+}

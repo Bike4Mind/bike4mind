@@ -208,7 +208,7 @@ fun AppRoot(
             // Keyed like the screen so its saved composer text starts over too.
             key(chat, chatLaunch) {
                 BackHandler { showChat(null) }
-                ChatScreen(
+                ChatRoute(
                     graph = graph,
                     sessionId = chat.takeUnless { it == NEW_CHAT },
                     onBack = { showChat(null) },
