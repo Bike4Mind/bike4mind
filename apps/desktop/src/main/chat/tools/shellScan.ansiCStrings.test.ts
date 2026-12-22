@@ -51,6 +51,7 @@ describe('shell scan: ANSI-C strings inside expansions', () => {
     `y=ab; k0 "\${y#$'\\cA'}"`,
     `y=ab; k0 "\${y#$'\\q$'(k1)}"`,
     `y=ab; k0 "\${y#$'\\q'}"`,
+    `y=ab; k0 "\${y#$'\\e'}"`,
     `y=ab; k0 "\${y#$'\\u0024'(k1)}"`,
     // An escaped backslash.
     `y=ab; k0 "\${y#$'\\\\'\\$(k1)}"`,
@@ -61,6 +62,10 @@ describe('shell scan: ANSI-C strings inside expansions', () => {
     `y=ab; k0 "\${y#$'>'(k1)}"`,
     `y=ab; k0 "\${y#$'a$'''(k1)}"`,
     `y=ab; k0 "\${y#$'a$b'}"`,
+    `y=ab; k0 "\${y#$'='}"`,
+    `y=ab; k0 "\${y#$'"'}"`,
+    // A plain quoted string that ends in a dollar sign, inside a quoted expansion.
+    `y=ab; k0 "\${y#'a$'}"`,
     // An empty string.
     `y=ab; k0 "\${y#$$''(k1)}"`,
     `y=ab; k0 "\${y#<$''(k1)}"`,
