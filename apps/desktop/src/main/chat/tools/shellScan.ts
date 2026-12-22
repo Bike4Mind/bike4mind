@@ -1215,11 +1215,24 @@ const UNLISTED_ANSI_C = /\$'(?!(?:[\w .,:/+%-]|\\[ntr])+')/;
 
 const ESCAPED_BRACE = /(?<!\\)(?:\\\\)*\\\}/;
 
+const BRACELESS_QUOTES = /'[^'}]*'|"[^"}]*"/g;
+
+/**
+ * Whether bash may read the expansion `text` on past the `}` the parse ends it at: a `}` in it is escaped or quoted, a
+ * quote in it is left open, it opens more expansions than it closes, or it holds a `$[ ]`, which may hold a `}`.
+ */
+const mayReadOn = (text: string): boolean =>
+  ESCAPED_BRACE.test(text) ||
+  /['"]/.test(text.replace(BRACELESS_QUOTES, '')) ||
+  text.split('${').length > text.split('}').length ||
+  text.includes('$[');
+
 /**
  * Whether an expansion holds an ANSI-C string (`$'...'`) with content off the list above; such a call is not fully
  * read. Matched on source text, because the parse gives a pattern operand, or the right side of `=~`, as one `regex`
  * token with no string node in it. So a `$` closing a plain quoted string counts too, unless the parse has a node for
- * that string and bash reads it as quoted.
+ * that string and bash reads it as quoted. After an expansion bash may read on past, or one inside backticks that hold
+ * a backslash, the parse's quoting is not trusted: every `$'` from there to the end of the script counts.
  */
 function holdsUnlistedAnsiCInExpansion(root: Node): boolean {
   const base = root.startIndex;
@@ -1239,11 +1252,15 @@ function holdsUnlistedAnsiCInExpansion(root: Node): boolean {
     end = node.endIndex;
     const from = node.startIndex - base + open;
     const text = source.slice(from, end - base);
-    const close = text.lastIndexOf('}');
-    // The parse may end an expansion at an escaped `}` where bash reads on, so neither the node's end nor any later
-    // quoting is trusted.
-    const openEnded = close === -1 || ESCAPED_BRACE.test(text);
-    if (UNLISTED_ANSI_C.test(openEnded ? source.slice(from) : unquoted.slice(from, from + close + 1))) return true;
+    const close = text.lastIndexOf('}') + 1;
+    const openEnded = close === 0 || mayReadOn(text.slice(0, close));
+    if (UNLISTED_ANSI_C.test(openEnded ? source.slice(from) : unquoted.slice(from, from + close))) return true;
+  }
+  // Bash removes a level of backslashes inside backticks before it reads the text, so `\${` opens an expansion there.
+  for (const node of root.descendantsOfType('command_substitution')) {
+    if (node === null || !isBacktickSubstitution(node) || !node.text.includes('\\')) continue;
+    const open = node.text.indexOf('${');
+    if (open !== -1 && UNLISTED_ANSI_C.test(source.slice(node.startIndex - base + open))) return true;
   }
   return false;
 }

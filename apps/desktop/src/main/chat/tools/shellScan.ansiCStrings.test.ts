@@ -70,6 +70,24 @@ describe('shell scan: ANSI-C strings inside expansions', () => {
     `y=ab; k0 "\${y%\\}$'\\x24'(k1)}"`,
     `y=ab; k0 "\${y#\${z#\\}}$'\\x24'(k1)}"`,
     `y=ab; k0 "\${y#\\}"'"$'\\x24'(k1)}" #'`,
+    `y=ab; k0 "\${y#\\\\\\}$'\\x24'(k1)}"`,
+    // After a quoted brace, or a quote left open.
+    `y=ab; k0 "\${y#\${y:-'}'}$'\\x24'(k1)}"`,
+    `y=ab; k0 "\${y#\${y#"}"}$'\\x24'(k1)}"`,
+    `y=ab; k0 "\${y/'a}b'$'\\x24'(k1)}"`,
+    `y=ab; k0 <<E\n\${y#\${y:-'}}'}$'\\x24'(k1)}\nE`,
+    // After an expansion that opens another it does not close.
+    `y=ab; case ab in "\${y:+$\${#y}\${y#'a'}$'$'(k1)$(k2 '}')"}"}"|x) k0;; esac #' }'`,
+    // After a brace inside `$[ ]`.
+    `y=ab; k0 "\${y:-$[}]$'\\x24'(k1)}"`,
+    // Between two inner expansions.
+    `y=ab; k0 "\${y#\${z}$'\\x24'(k1)\${z}}"`,
+    // A string that holds the closing brace.
+    `y=ab; k0 \${y#$'}'(k1)}`,
+    // Inside backticks, at one and two levels of backslashes.
+    `y=ab; k0 \`k2 "\\\${y#$'\\x24'(k1)}"\``,
+    `y=ab; k0 \`k2 "\${y#\\\\}$'\\x24'(k1)}"\``,
+    `y=ab; k0 \`k2 \\\`k2 "\\\\\\\${y#$'\\x24'(k1)}"\\\`\``,
     // A listed string before an unlisted one.
     `y=ab; k0 "\${y#$'\\n'$'\\x24'(k1)}"`,
     // Wherever the expansion sits.
@@ -97,15 +115,21 @@ describe('shell scan: ANSI-C strings inside expansions', () => {
     `y=ab; k0 "\${y%$'\\r'}"`,
     `y=ab; k0 "\${y//[$'\\t\\r\\n ']/}"`,
     `y=ab; k0 "\${y%%$'a b'*}"`,
+    `y=ab; k0 "\${y%$'Az_09 .,:/+%-'}"`,
     // Outside an expansion.
     `y=ab; k0 "\${y#\\\\}$'\\x24'(k1)}"`,
+    `y=ab; k0 "\${y}$'\\x24'"`,
     `y=ab; [[ $y =~ \${y}$'\\x1b' ]]`,
-    `y=ab; [[ $y =~ ^"\${y}"'$' ]]`,
+    `y=ab; [[ $y =~ $'\\x1b'\${y} ]]`,
+    `[[ $y =~ ^$'\\x24' ]]`,
     // A plain quoted string that ends in a dollar sign.
     `V=\${V:-$(git tag | grep -E '^v[0-9]+$')}; echo "$V"`,
-    `[[ $y =~ ^$'\\x24' ]]`,
-    `y=ab; k0 "\${y}$'\\x24'"`,
+    `y=ab; [[ $y =~ ^"\${y}"'$' ]]`,
     `grep -E 'x$' f`,
+    `y=ab; k0 "\${y#'a'}"; grep -E 'x$' f`,
+    `y=ab; k0 "\${y:-\${z}}"; grep -E 'x$' f`,
+    `y=ab; k0 \`k2 "\${y}"\`; grep -E 'x$' f`,
+    `y=ab; k0 \`k2 "\\$y"\` "\${y}"; grep -E 'x$' f`,
   ];
 
   it.each(readable)('still reads the script fully: %j', async command => {
