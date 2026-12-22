@@ -31,6 +31,9 @@ const STOP = 'session-code-outside';
  */
 const SPELLINGS: readonly string[] = [
   'bash x.sh -c k0',
+  "bash $FLAGS -c 'bash x.sh'",
+  "bash $FLAGS -c 'cd dir && bash y.sh'",
+  "bash `echo` -c 'bash x.sh'",
   'bash x.sh -o pipefail',
   'builtin source x.sh',
   'builtin . x.sh',

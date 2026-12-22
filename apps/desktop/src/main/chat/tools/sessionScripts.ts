@@ -509,11 +509,14 @@ function inlineCodeAt(name: string, args: readonly string[]): number {
 
 /**
  * Where a shell is given its code inline (`-c`), else -1. Only the options before the script operand count: in
- * `bash x.sh -c k0` the `-c` is an argument of the script.
+ * `bash x.sh -c k0` the `-c` is an argument of the script. A word with an expansion is skipped, not trusted as the
+ * script operand.
  */
 function shellInlineAt(args: readonly string[]): number {
   for (let at = 0; at < args.length; at++) {
     const arg = args[at] as string;
+    // A word known only at run time may become an option or vanish, so a later `-c` can still be the inline code.
+    if (/[$`]/.test(arg)) continue;
     if (!/^[-+]/.test(arg) || arg === '--') return -1;
     if (/^[-+][a-z]*c[a-z]*$/.test(arg)) return at;
     // These options take the next word as their value.
