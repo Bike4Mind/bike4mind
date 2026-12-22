@@ -1271,10 +1271,12 @@ describe('EmailJobDetail', () => {
     const wide = declared('email-job-detail-title', '600px');
     expect(wide.order).toBe('0');
     expect(wide['flex-basis']).toMatch(/^0(px|%)?$/);
+    expect(wide['min-width']).toBe('9rem');
     expect(getComputedStyle(screen.getByTestId('email-job-detail-actions')).flexShrink).toBe('0');
   });
 
   describe('copy link', () => {
+    const originalUrl = window.location.href;
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const setClipboard = (value: unknown) =>
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value });
@@ -1283,16 +1285,26 @@ describe('EmailJobDetail', () => {
     afterEach(() => {
       if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
       else Reflect.deleteProperty(navigator, 'clipboard');
+      window.history.replaceState(null, '', originalUrl);
     });
 
     it('sits just before Save on a saved campaign', () => {
       renderDetail('job1');
 
       expect(copyButton()).toHaveAccessibleName('Copy campaign link');
+      expect(copyButton()).toHaveTextContent(/^Copy link$/);
       expect(Array.from(screen.getByTestId('email-job-detail-actions').children)).toEqual([
         copyButton(),
         screen.getByTestId('email-job-detail-save-btn'),
       ]);
+    });
+
+    it('explains the link in a tooltip on hover', async () => {
+      renderDetail('job1');
+
+      fireEvent.mouseOver(copyButton());
+
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Copy a link to this campaign \(admins only\)$/);
     });
 
     it('is absent in create mode', () => {
@@ -1314,6 +1326,8 @@ describe('EmailJobDetail', () => {
     it('copies the saved campaign link with unsaved edits', async () => {
       const writeText = vi.fn().mockResolvedValue(undefined);
       setClipboard({ writeText });
+      // A path and query, so building from location.href instead of the origin fails here.
+      window.history.replaceState(null, '', '/admin?tab=email-marketing');
       renderDetail('job1');
       fireEvent.change(screen.getByDisplayValue('Draft job'), { target: { value: 'Renamed' } });
 

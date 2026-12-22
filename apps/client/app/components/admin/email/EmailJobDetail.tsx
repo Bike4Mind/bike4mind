@@ -726,7 +726,8 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           Back to Campaigns
         </Button>
 
-        {/* Below sm the title gets its own row under Back and Save, so neither squeezes the other */}
+        {/* Below sm the title gets its own row under Back and Save, so neither squeezes the other.
+            From sm up its minimum width wraps the actions to a second row before words break. */}
         <Stack
           data-testid="email-job-detail-title"
           direction="row"
@@ -735,7 +736,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           sx={{
             flexWrap: 'wrap',
             gap: 1,
-            minWidth: 0,
+            minWidth: { xs: 0, sm: '9rem' },
             flex: { xs: '1 1 100%', sm: '1 1 0%' },
             order: { xs: 1, sm: 0 },
             justifyContent: { xs: 'flex-start', sm: 'center' },
@@ -774,7 +775,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           )}
         </Stack>
 
-        <Stack data-testid="email-job-detail-actions" direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+        <Stack data-testid="email-job-detail-actions" direction="row" spacing={1} sx={{ flexShrink: 0, ml: 'auto' }}>
           {isEditing && jobId && (
             <Tooltip title="Copy a link to this campaign (admins only)">
               <Button
