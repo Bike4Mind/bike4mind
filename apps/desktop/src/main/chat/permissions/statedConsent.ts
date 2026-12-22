@@ -333,6 +333,8 @@ export type FloorCoverInput = {
   unfollowed: boolean;
   /** The text of each command part the tool scanned, by `DecisionPart.index`. */
   parts: readonly string[];
+  /** The indexes in `parts` the floor holds (`protected`). */
+  flagged: readonly number[];
   irreversible: boolean;
   /**
    * The allow rules the user saved through the app, one of which must name each always-ask action; null when
@@ -361,6 +363,7 @@ export function floorCover(input: FloorCoverInput): FloorCover | null {
   if (!targets || targets.length === 0) return null;
   // The floor and this file must agree on what the command does.
   if (!codes.every(code => targets.some(target => target.code === code))) return null;
+  if (!boundOneToOne(input, targets)) return null;
   const { savedRules } = input;
   if (savedRules) {
     const coveringRule = (target: ConsentTarget) => savedRules.find(rule => ruleCovers(rule, target));
@@ -376,6 +379,26 @@ export function floorCover(input: FloorCoverInput): FloorCover | null {
     }
   }
   return instructedCover(input, targets, codes);
+}
+
+/**
+ * Whether every part the floor reads as a merge or force-push is one this file bound, in the same order with the
+ * same words. The floor's parts are read after a line continuation is joined and this file's before, so a merge
+ * split across lines is flagged there and bound nowhere here.
+ */
+function boundOneToOne(input: FloorCoverInput, targets: readonly ConsentTarget[]): boolean {
+  const flagged = new Set(input.flagged);
+  const floorParts = input.parts.flatMap((text, index) => {
+    const { words } = commandWords(shellWords(text));
+    return flagged.has(index) || mayRaiseFloor(words) ? [words] : [];
+  });
+  return (
+    floorParts.length === targets.length &&
+    floorParts.every((words, index) => {
+      const bound = targets[index].words ?? [];
+      return words.length === bound.length && words.every((word, at) => word === bound[at]);
+    })
+  );
 }
 
 /** How many parts the shell text has, as the floor splits it: an assignment alone counts, as it can change the merge. */

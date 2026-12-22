@@ -615,6 +615,28 @@ describe('a saved rule naming a merge (statedConsent.ts)', () => {
     );
   });
 
+  it('covers a merge only where the merge check bound it, one to one with the merges the floor flags', async () => {
+    for (const command of [
+      'gh pr merge 12; gh pr \\\nmerge 13',
+      'gh pr \\\nmerge 1{2,3}',
+      'gh pr \\\nmerge 12 ""',
+      'gh pr \\\nmerge --subject x\u00a012',
+      'gh pr \\\nmerge 12 --admin',
+      'gh pr merge 12; gh pr \\\nmerge 13 --admin',
+    ]) {
+      const decided = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto');
+      expect(decided.decision.verdict, JSON.stringify(command)).toBe('ask');
+    }
+    for (const command of [
+      'gh pr merge 12; gh pr merge 13',
+      'git fetch && gh pr merge 12 --squash',
+      'gh pr merge 12; npm test',
+    ]) {
+      const decided = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto');
+      expect(decided.decision.verdict, command).toBe('allow');
+    }
+  });
+
   it('covers nothing in a call the scan could not follow', async () => {
     for (const command of ['gh pr merge 12; time { echo x; }', 'gh pr merge 12; coproc { echo x; }']) {
       const decided = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto');

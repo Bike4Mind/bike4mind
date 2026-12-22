@@ -1,3 +1,4 @@
+import { unreadShellParts } from './shellText';
 import { describe, expect, it } from 'vitest';
 import type { ApprovalGate } from '../tools/ApprovalGate';
 import type { ApprovalPrompt } from '../tools/types';
@@ -29,6 +30,7 @@ const coverOf = (overrides: Partial<FloorCoverInput>): ReturnType<typeof floorCo
     command: 'gh pr merge 12 --squash',
     parts: [overrides.command ?? 'gh pr merge 12 --squash'],
     unfollowed: false,
+    flagged: [],
     irreversible: false,
     savedRules: null,
     turn: { messageId: 'm1', at: TYPED_AT, text: 'Merge #12 please.' },
@@ -275,10 +277,19 @@ describe('decideCall: a covered floor ask', () => {
       wholeToolAllow: () => null,
       coversFolder: () => false,
     }) as unknown as PermissionRuleSet;
+  // The shell scan lists the command's parts; the floor's merge parts must match what statedConsent.ts bound.
+  const scanned = (command: string, prompt: ApprovalPrompt = MERGE_PROMPT): ApprovalPrompt => ({
+    ...prompt,
+    always: {
+      namespace: 'bash_execute',
+      commands: unreadShellParts(command).map(text => ({ text, pattern: text, coverable: false })),
+      directories: [],
+    },
+  });
   const run = (overrides: Partial<Parameters<typeof decideCall>[0]> = {}) =>
     decideCall({
       name: 'bash_execute',
-      prompt: MERGE_PROMPT,
+      prompt: scanned(overrides.command ?? 'gh pr merge 12 --squash', overrides.prompt ?? MERGE_PROMPT),
       subject: { tool: 'bash_execute' } as unknown as PermissionSubject,
       rules: undefined,
       command: 'gh pr merge 12 --squash',
@@ -289,6 +300,9 @@ describe('decideCall: a covered floor ask', () => {
       turn: { messageId: 'm1', at: TYPED_AT, text: 'merge #12' },
       place: PLACE,
       ...overrides,
+      ...(overrides.prompt === undefined
+        ? {}
+        : { prompt: scanned(overrides.command ?? 'gh pr merge 12 --squash', overrides.prompt) }),
     });
 
   it('runs without a card after a clear instruction for that target', () => {

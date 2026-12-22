@@ -123,6 +123,9 @@ export function decideCall(call: CallToDecide): CallDecision {
     floor,
     command: CLAUDE_CODE_TOOLS.Bash.tools.includes(call.name) ? call.command : undefined,
     parts: (always?.commands ?? []).map(command => command.text),
+    flagged: (always?.commands ?? []).flatMap((command, index) =>
+      (command.effects ?? []).includes('protected') ? [index] : []
+    ),
     unfollowed: [prompt?.effects ?? [], ...(always?.commands ?? []).map(command => command.effects ?? [])].some(
       effects => effects.includes('unverifiable')
     ),
