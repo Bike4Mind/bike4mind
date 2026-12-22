@@ -5,6 +5,7 @@ import {
   type StudioShot,
 } from '@bike4mind/common';
 import { runsLocally } from '@shared/directSteps';
+import { requireLocalMediaSupport } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
 import type { LocalGenerationRequest, LocalStepKey } from '../productions/localGeneration/LocalGenerator';
 import {
@@ -85,6 +86,7 @@ async function make(
   signal: AbortSignal,
   inputFileId?: string
 ): Promise<{ fileId: string; durationMs?: number }> {
+  requireLocalMediaSupport(composition);
   const { local } = production;
   const generator = await local.pick(ask.step);
   if (!generator) {
@@ -134,6 +136,7 @@ async function patchShot(
   signal: AbortSignal
 ): Promise<void> {
   const current = await production.client.get(production.compositionId);
+  requireLocalMediaSupport(current);
   const shots = current.shots.map(shot => (shot.id === shotId ? patch(shot) : shot));
   // Stop must leave the production as it was, even when it lands during the upload or the read above.
   signal.throwIfAborted();
@@ -222,6 +225,7 @@ async function writeLane(
   signal: AbortSignal
 ): Promise<void> {
   const current = await production.client.get(production.compositionId);
+  requireLocalMediaSupport(current);
   const timeline = withDirectorTracks(current.timeline, { [lane]: clips }, totalMs);
   signal.throwIfAborted();
   await production.client.updateContent(production.compositionId, { timeline }, action);
@@ -344,6 +348,7 @@ async function localMusic(
     signal
   );
   const current = await production.client.get(production.compositionId);
+  requireLocalMediaSupport(current);
   signal.throwIfAborted();
   const durationMs = Math.min(result.durationMs ?? totalMs, totalMs);
   const fadeOutMs = Math.min(MUSIC_FADE_OUT_MS, Math.floor(durationMs / 2));

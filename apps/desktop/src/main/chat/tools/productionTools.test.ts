@@ -55,6 +55,7 @@ const CLIP = 'c'.repeat(24);
 
 function composition(overrides: Partial<ProductionComposition> = {}): ProductionComposition {
   return {
+    supportsLocalMedia: true,
     id: ID,
     title: 'Launch',
     template: 'ad_campaign',

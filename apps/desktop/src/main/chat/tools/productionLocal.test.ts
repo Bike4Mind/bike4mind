@@ -45,6 +45,7 @@ function setup(current: StudioShot, located: string | null = '/data/production-m
     download,
   };
   const composition = {
+    supportsLocalMedia: true,
     shots: [current],
     timeline: { outputs: [{ aspectRatio: '9:16' }] },
   } as unknown as ProductionComposition;
@@ -61,6 +62,19 @@ const savedShots = (updateContent: ReturnType<typeof vi.fn>) =>
   (updateContent.mock.calls.at(-1) as unknown as [string, { shots: StudioShot[] }])[1].shots;
 
 describe('local results are kept on disk, not uploaded', () => {
+  it('waits for server support before it generates or keeps a file', async () => {
+    const current = shot();
+    const { production, composition, generate, keep, upload, updateContent } = setup(current);
+    const legacy = { ...composition, supportsLocalMedia: undefined };
+    await expect(localTake(production, legacy, current, new AbortController().signal)).rejects.toThrow(
+      /server cannot save local production media/
+    );
+    expect(generate).not.toHaveBeenCalled();
+    expect(keep).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(updateContent).not.toHaveBeenCalled();
+  });
+
   it('keeps a local key frame image and chooses it', async () => {
     const current = shot();
     const { production, composition, updateContent, upload, keep } = setup(current);

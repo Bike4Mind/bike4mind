@@ -149,6 +149,16 @@ function setup(
   return { service, api, patch, files, media, account, reveal };
 }
 
+describe('ProductionsClient.get', () => {
+  it.each([true, undefined])('reads a production when local-media support is %s', async supportsLocalMedia => {
+    const { api } = setup();
+    api.get.mockResolvedValue({ composition: composition(), supportsLocalMedia });
+    const client = new ProductionsClient(api as unknown as AuthenticatedApiClient);
+    await expect(client.get(ID)).resolves.toMatchObject({ id: ID });
+    expect((await client.get(ID)).supportsLocalMedia).toBe(supportsLocalMedia);
+  });
+});
+
 describe('toProductionsError', () => {
   it('reads the rollout gate as not-enabled on any route', () => {
     const error = toProductionsError(

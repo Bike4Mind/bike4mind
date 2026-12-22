@@ -8,7 +8,6 @@ import {
   withDirectorProduct,
   type DirectorOptionalStep,
   type ProductionAction,
-  type StudioCompositionResponse,
   type StudioCompositionUpdateInput,
   type StudioShot,
 } from '@bike4mind/common';
@@ -23,6 +22,7 @@ import {
   shotPicture,
   withDirectorTracks,
 } from './productionLayout';
+import type { ProductionRead } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
 import { localAudio, localClip, localStep, localTake, runsHere } from './productionLocal';
 import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
@@ -37,7 +37,7 @@ import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
  * approval, the way the media tools do.
  */
 
-export type ProductionComposition = StudioCompositionResponse;
+export type ProductionComposition = ProductionRead;
 
 /** What the production tools reach the server through; bound to the directed session's production. */
 export interface ProductionToolContext {
