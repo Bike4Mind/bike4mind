@@ -56,6 +56,15 @@ const UNREADABLE = [
   'git push --force origin ma\\?n',
 ];
 
+// A variable that carries the sign itself, so the push may be forced although no force option is written.
+const SIGNED_VARIABLE = [
+  'git push origin ${x:-+main}',
+  'git push origin $e+main',
+  'git push origin +$b',
+  'git push -$f origin main',
+  'git push origin "$e+main"',
+];
+
 // Words whose value the text does not show.
 const UNKNOWN = [
   'git push -f origin ~main',
@@ -75,6 +84,9 @@ const LITERAL = [
   "git -c 'alias.x=y' push -f origin feature-x",
   'git push',
   'git push -u origin feature/x',
+  'git push origin "$BRANCH"',
+  'git push -u origin $(git branch --show-current)',
+  'git push origin $b',
   'git push origin "feature"',
   'git push \\\n  --force origin feature-x',
   'git commit -m "a {b,c} \\\\n" && git push',
@@ -123,8 +135,15 @@ describe('force-push floor reads push arguments as bash will', () => {
     }
   );
 
-  it.each([...REWRITTEN_TO_MAIN, ...UNREADABLE, ...WRAPPED])('asks from the text alone for %s', command => {
-    expect(textFloorAsks(command)).toBe(true);
+  it.each([...REWRITTEN_TO_MAIN, ...UNREADABLE, ...SIGNED_VARIABLE, ...WRAPPED])(
+    'asks from the text alone for %s',
+    command => {
+      expect(textFloorAsks(command)).toBe(true);
+    }
+  );
+
+  it('does not ask from the text alone for a quoted search pattern', () => {
+    expect(textFloorAsks("grep -n 'first\\|git init\\|execFile' notes.txt")).toBe(false);
   });
 
   it.each(LITERAL)('does not ask for %s', async command => {

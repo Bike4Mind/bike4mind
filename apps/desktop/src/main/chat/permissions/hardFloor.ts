@@ -451,6 +451,10 @@ const FORCE_OPTION = /^(-f|--force|--force-with-lease(=.*)?|--force-if-includes|
  */
 const bashMayRewrite = (unquoted: string): boolean => /[{}*?[$`]/.test(unquoted) || /(^\+?|:)~/.test(unquoted);
 
+/** A variable or substitution that may yield `+ref` or a force option: `$e+main`, `+$b`, `-$f`, `${x:-+main}`. */
+const variableCarriesSign = ({ value, unquoted }: UnquotedWord): boolean =>
+  /[$`]/.test(unquoted) && (value.includes('+') || /^[-+]+[$`]/.test(value));
+
 /**
  * A `git push` with a word bash does not pass on as written (the `push` word and options included): it
  * may force a default branch whatever the text shows.
@@ -461,8 +465,13 @@ function pushesUnreadably(written: readonly UnquotedWord[]): boolean {
   if (subcommand < 0) return false;
   const start = written.length - program.length;
   const name = written[start + subcommand];
+  if (!name) return false;
+  // A brace or `$'...'` subcommand may still turn into `push`.
+  const mayBePush = name.value === 'push' || (name.unreadable && /[{$]/.test(name.value));
   return (
-    (name?.value === 'push' || name?.unreadable === true) && written.slice(start + 1).some(word => word.unreadable)
+    mayBePush &&
+    (written.slice(start + 1).some(word => word.unreadable) ||
+      written.slice(start + subcommand + 1).some(variableCarriesSign))
   );
 }
 
