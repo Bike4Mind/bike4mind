@@ -38,8 +38,14 @@ vi.mock('@client/app/hooks/data/subscriptions', () => ({
   useSubscribePlan: () => mocks.subscribe,
 }));
 vi.mock('@bike4mind/server-utils/lib/userSubscriptions/constants', () => ({
-  SUBSCRIPTION_PLANS_MAP: { price_known: { priceId: 'price_known' } },
+  SUBSCRIPTION_PLANS_MAP: { price_known: { priceId: 'price_known' }, price_k2: { priceId: 'price_k2' } },
   PROFESSIONAL_PRICE_ID: 'price_known',
+}));
+
+// The yearly price stands for one whose env var is unset.
+vi.mock('@bike4mind/server-utils/lib/entitlements/registry', () => ({
+  K2_PLUS_MONTHLY_PRICE_ID: 'price_k2',
+  K2_PLUS_YEARLY_PRICE_ID: '',
 }));
 
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -87,6 +93,7 @@ describe('SubscriptionsCheckoutPage', () => {
   it.each([
     ['missing', undefined],
     ['unknown', 'price_unknown'],
+    ['named but unpriced', 'k2plus-yearly'],
   ])('explains a %s plan instead of silently redirecting', (_label, plan) => {
     mocks.plan = plan;
     renderPage();
@@ -150,6 +157,16 @@ describe('SubscriptionsCheckoutPage', () => {
     const callbackUrl = new URL(mocks.subscribe.mutate.mock.calls[0]![0].callbackUrl);
     expect(callbackUrl.origin).toBe(window.location.origin);
     expect(callbackUrl.searchParams.get('checkout_return_to')).toBe('https://paintbox.bike4mind.com/');
+  });
+
+  it('takes the K2 Plus alias and returns to K2 Kanji', () => {
+    mocks.plan = 'k2plus-monthly';
+    mocks.returnTo = 'https://k2kanji.com/japanese';
+    renderPage();
+
+    const { priceId, callbackUrl } = mocks.subscribe.mutate.mock.calls[0]![0];
+    expect(priceId).toBe('price_k2');
+    expect(new URL(callbackUrl).searchParams.get('checkout_return_to')).toBe('https://k2kanji.com/japanese');
   });
 
   it('ignores a return target it does not allow', () => {

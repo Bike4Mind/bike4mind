@@ -819,6 +819,9 @@ export const SettingKeySchema = z.enum([
   // LIBREONCOLOGY SETTINGS
   'EnableLibreOncology',
 
+  // K2 PLUS SETTINGS
+  'EnableK2Plus',
+
   // CONTEXT TELEMETRY SETTINGS
   'EnableContextTelemetry',
   'contextTelemetryAlerts',
@@ -2833,6 +2836,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableOllamaDefault', order: 71 },
       { key: 'ollamaBackend', order: 72 },
       { key: 'EnableLibreOncology', order: 85 },
+      { key: 'EnableK2Plus', order: 86 },
       { key: 'QuestMasterLegacyShutdownDate', order: 93.5 },
       { key: 'EnableHearth', order: 94 },
       { key: 'EnableHearthDefault', order: 95 },
@@ -9102,6 +9106,18 @@ export const settingsMap = {
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 85,
+  }),
+  // K2 Plus launch gate. When off, the public subscribe endpoint refuses checkout (the generic
+  // plan.availabilityFlag path). Admin comp-grants are unaffected (different route).
+  EnableK2Plus: makeBooleanSetting({
+    key: 'EnableK2Plus',
+    name: 'Enable K2 Plus',
+    defaultValue: false,
+    description:
+      'Enable public K2 Plus subscriptions (checkout). Off = the plan cannot be purchased; existing members are unaffected.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 86,
   }),
   // Context Telemetry Settings
   // Note: These settings are managed in the Context Inspector tab (Admin UI)

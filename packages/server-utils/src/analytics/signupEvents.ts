@@ -19,9 +19,10 @@ import { Logger } from '@bike4mind/observability';
 // is created, and the billing and account events that follow it (see BillingEvent): `purchase`
 // when that account pays, a failed payment, a subscription ending or changing, the account being
 // deleted. The credited product is picked from a self-reported `utm.source` and the event says so
-// (see ATTRIBUTION). Billing events also go to the host itself, unmarked, since it observed them
-// directly. docs-site/docs/security/telemetry-data-classification.md describes these streams and
-// must stay in sync with what this module sends.
+// (see ATTRIBUTION). Billing events also go, unmarked, to the host itself, since it observed them
+// directly, and to the product a paid plan is sold for, since the price names it.
+// docs-site/docs/security/telemetry-data-classification.md describes these streams and must stay in
+// sync with what this module sends.
 
 /**
  * A UUID that is the same every time for the same parts, so a retried request sends the same
@@ -171,13 +172,16 @@ export type BillingEvent =
  * Send one billing or account event about `user` to the host and to each product the user arrived
  * through.
  *
- * Two kinds of copy, from one call, so they cannot drift apart:
+ * Three kinds of copy, from one call, so they cannot drift apart:
  *   - the host's, under `bike4mind`, with no attribution marker: the host observed the payment
  *     or the cancellation itself, so nothing about it is self-reported. Its campaign is the stored
  *     first touch, the same one `signup_completed` carries (funnel.ts), so the two stay joinable;
  *   - one per source product (see sourceProducts), with its touch and `attribution:
  *     'self-reported'`, exactly as the signup is credited, so a product's billing events line up
- *     with the signups credited to it.
+ *     with the signups credited to it;
+ *   - one for `soldByProductId`, the product the paid plan is sold for, when there is one. The
+ *     server read it from the price, so it carries no touch and no attribution marker, and it
+ *     replaces that product's self-reported copy rather than adding to it.
  * Each copy goes only to a product this deployment holds a key for, the host included.
  *
  * Every copy carries `userAction: false`. These arrive from a Stripe webhook, a worker or an
@@ -231,6 +235,8 @@ export type BillingEventInput = {
   occurrence: string;
   metadata: Record<string, string | number | boolean>;
   visitId?: string;
+  /** The product the paid plan is sold for (see emitBillingEvent). */
+  soldByProductId?: string;
 };
 
 /**
@@ -239,7 +245,7 @@ export type BillingEventInput = {
  * never-throws boundary.
  */
 export function billingEventCopies(opts: BillingEventInput): ProductEventOptions[] {
-  const { user, event, occurrence, visitId } = opts;
+  const { user, event, occurrence, visitId, soldByProductId } = opts;
   if (!user?.id || user.isSynthetic || !occurrence) return [];
   const userId = user.id;
   // The credit marks, userAction and the lane marks are this emitter's to set. Dropped from the
@@ -256,6 +262,12 @@ export function billingEventCopies(opts: BillingEventInput): ProductEventOptions
   } = opts.metadata;
   const acquisition = user.acquisition ?? undefined;
   const hostUtm = acquisition?.firstTouch;
+  const sources = sourceProducts(acquisition);
+  const soldBy =
+    soldByProductId && soldByProductId !== HOST_PRODUCT_ID && ingestKeyFor(soldByProductId)
+      ? { productId: soldByProductId, utm: sources.get(soldByProductId)?.utm }
+      : undefined;
+  if (soldBy) sources.delete(soldBy.productId);
   const copies: Array<{
     productId: string;
     utm?: OverwatchUtm;
@@ -265,7 +277,8 @@ export function billingEventCopies(opts: BillingEventInput): ProductEventOptions
     ...(ingestKeyFor(HOST_PRODUCT_ID)
       ? [{ productId: HOST_PRODUCT_ID, ...(hostUtm && { utm: hostUtm }), ...(visitId && { sessionId: visitId }) }]
       : []),
-    ...[...sourceProducts(acquisition).entries()].map(([productId, { touch, utm }]) => ({
+    ...(soldBy ? [soldBy] : []),
+    ...[...sources.entries()].map(([productId, { touch, utm }]) => ({
       productId,
       utm,
       credit: { touch, attribution: ATTRIBUTION },
@@ -335,6 +348,8 @@ export type PurchaseEventInput = {
   visitId?: string;
   /** When the period this subscription payment bought ends. Ignored for a credit pack. */
   periodEnd?: Date | null;
+  /** The product the paid plan is sold for (see emitBillingEvent). */
+  soldByProductId?: string;
 };
 
 /** The billing event emitPurchaseEvents sends for `opts`, or undefined when it sends none. */
@@ -360,5 +375,6 @@ export function purchaseBillingEvent(opts: PurchaseEventInput): BillingEventInpu
       ...(coveredUntil && { periodEnd: coveredUntil }),
     },
     ...(startedInVisit && opts.visitId && { visitId: opts.visitId }),
+    ...(opts.soldByProductId && { soldByProductId: opts.soldByProductId }),
   };
 }
