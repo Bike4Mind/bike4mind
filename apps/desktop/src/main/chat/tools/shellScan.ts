@@ -1210,6 +1210,26 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
   return false;
 }
 
+/** The start of an ANSI-C string holding anything but the listed plain characters and `\n`, `\t` or `\r`. */
+const UNLISTED_ANSI_C = /\$'(?!(?:[\w .,:/+%-]|\\[ntr])*')/;
+
+/**
+ * Whether an expansion holds an ANSI-C string (`$'...'`) with content off the list above; such a call is not fully
+ * read. Matched on source text, because the parse gives a pattern operand, or the right side of `=~`, as one `regex`
+ * token with no string node in it.
+ */
+function holdsUnlistedAnsiCInExpansion(root: Node): boolean {
+  let end = -1;
+  for (const node of root.descendantsOfType(['expansion', 'regex'])) {
+    // Preorder: a node starting before `end` sits inside one already checked.
+    if (node === null || node.startIndex < end) continue;
+    if (node.type === 'regex' && !node.text.includes('${')) continue;
+    end = node.endIndex;
+    if (UNLISTED_ANSI_C.test(node.text)) return true;
+  }
+  return false;
+}
+
 /**
  * Node types a comment may sit under and still be a comment to every bash: statement containers, the words
  * and redirects that carry a substitution, and the array literal. Any other ancestor (a subscript, an
@@ -11710,6 +11730,7 @@ export async function scanShell(
     if (homeGuessed) return null;
     if (
       holdsUncoveredSubstitutionText(tree.rootNode) ||
+      holdsUnlistedAnsiCInExpansion(tree.rootNode) ||
       holdsUntrustedComment(tree.rootNode, command) ||
       processSubstitutionGluedToAssignment(tree.rootNode)
     ) {
