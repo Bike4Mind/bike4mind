@@ -412,4 +412,17 @@ describe('review round: binding and sentence shape', () => {
     expect(instructsMerge("Don't merge #13. Merge #12.", '12', PLACE)).toBe(true);
     expect(instructsMerge('Thanks.\n\nmerge #12', '12', PLACE)).toBe(true);
   });
+
+  it('asks when a short hedge with no target of its own comes just after the merge', () => {
+    for (const text of [
+      'merge #12. Wait.',
+      'merge #12.\n\nActually no.',
+      'merge #12. Never mind.',
+      'merge #12. Stop.',
+    ]) {
+      expect(instructsMerge(text, '12', PLACE), text).toBe(false);
+    }
+    expect(instructsMerge('merge #12. Thanks.', '12', PLACE)).toBe(true);
+    expect(instructsMerge("Don't merge #13. Merge #12.", '12', PLACE)).toBe(true);
+  });
 });

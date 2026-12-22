@@ -193,7 +193,7 @@ first decider with an answer wins.
      lead-in such as "ok" or "can you", the merge verb, one target and an optional short tail such as
      "now"), where the target is this PR's number or URL, or "it" / "this PR" for the PR the app tracks
      for the chat, with no negation, condition or question, and no short hedge (four words or fewer, no target) just
-     before it; a single line break does not end a sentence
+     before or after it; a single line break does not end a sentence
      (step `instructed`). The merge must be the whole call (an assignment alone counts as a part), run in the chat's folder and its github.com
      repository. Each PR runs once per message. Relay, automatic, loop,
      skill and seed turns, earlier turns and sub-agents carry no instruction. A force-push is never

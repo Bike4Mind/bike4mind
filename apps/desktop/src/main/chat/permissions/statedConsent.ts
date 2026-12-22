@@ -164,7 +164,7 @@ export function consentTargets(command: string): ConsentTarget[] | null {
 
 /** Words that make a sentence something other than a plain go-ahead. */
 const HEDGE =
-  /\b(don'?t|do not|doesn'?t|not|never|no|without|unless|if|when|whenever|once|after|before|until|wait|stop|cancel|nope|hold|later|tomorrow|should|shall|maybe|whether|instead)\b|n't\b/i;
+  /\b(don'?t|do not|doesn'?t|not|never|no|without|unless|if|when|whenever|once|after|before|until|wait|stop|cancel|nope|hold|actually|later|tomorrow|should|shall|maybe|whether|instead)\b|n't\b/i;
 /** A request phrased as a question ("can you merge #12?") still asks for the action. */
 const POLITE_REQUEST = /^\s*(please\s+)?(can|could|would|will)\s+you\b/i;
 /**
@@ -233,11 +233,14 @@ function asksToMerge(sentence: string, number: string, place: ChatPlace): boolea
 export function instructsMerge(text: string, number: string, place: ChatPlace): boolean {
   const all = sentences(text);
   return all.some(
-    (sentence, index) => !(index > 0 && holdsBack(all[index - 1])) && asksToMerge(sentence, number, place)
+    (sentence, index) =>
+      !(index > 0 && holdsBack(all[index - 1])) &&
+      !(index < all.length - 1 && holdsBack(all[index + 1])) &&
+      asksToMerge(sentence, number, place)
   );
 }
 
-/** A short hedge with no target of its own ("No.", "Stop.", "please don't") reads as said of the merge after it. */
+/** A short hedge with no target of its own ("No.", "Stop.", "Wait.") reads as said of the merge beside it. */
 function holdsBack(sentence: string): boolean {
   return HEDGE.test(sentence) && sentence.split(/\s+/).length <= 4 && !/\d|https?:/i.test(sentence);
 }

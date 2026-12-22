@@ -601,6 +601,20 @@ describe('a saved rule naming a merge (statedConsent.ts)', () => {
   };
   const rule = (id: string) => ruleSet({ allow: ['Bash(gh pr merge:*)'], ask: [], deny: [] }, { id, label: id });
 
+  it('decides a merge chained with a nested shell the same with the merge rule as without it', async () => {
+    const command = "gh pr merge 12; bash -c 'gh pr merge 13 --admin'";
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      const without = (await mergeIn(undefined, command))(mode);
+      const withRule = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))(mode);
+      expect(withRule.decision, mode).toEqual(without.decision);
+      expect(withRule.decision.verdict, mode).toBe('ask');
+    }
+    // The shell tool refuses the nested shell as a whole call; there is no call to decide.
+    await expect(mergeIn(rule(DESKTOP_USER_SOURCE_ID), "bash -c 'gh pr merge 13 --admin'")).rejects.toThrow(
+      'not gathered'
+    );
+  });
+
   it('asks for a plain merge with no rule, in every mode', async () => {
     const decideIn = await mergeIn(undefined);
     for (const mode of ['ask', 'auto', 'full'] as const) expect(decideIn(mode).decision.verdict, mode).toBe('ask');
