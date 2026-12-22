@@ -261,6 +261,66 @@ describe('signup protection persistence', () => {
     expect(await signupDomainReviewRepository.findAdminBlockedDomains([])).toEqual(new Set());
   });
 
+  describe('signupDomainReviewRepository.decideAsAdmin', () => {
+    const decidedAt = new Date('2026-02-01T00:00:00Z');
+    const autoDecision = { policy: 'disposable-aggregate-rule' as const, decidedAt: autoDecidedAt };
+    const decide = (domain: string, status: 'blocked' | 'released') =>
+      signupDomainReviewRepository.decideAsAdmin(domain, status, 'admin-2', decidedAt);
+
+    it('turns an automated block into an admin decision that then counts as one', async () => {
+      await seed('auto.example', { status: 'blocked', reviewedAt: autoDecidedAt, autoDecision });
+      expect(await signupDomainReviewRepository.findAdminBlockedDomain(['auto.example'])).toBeNull();
+
+      expect(await decide('auto.example', 'blocked')).toMatchObject({ status: 'blocked', autoDecision });
+
+      const confirmed = await stored('auto.example');
+      expect(confirmed).toMatchObject({ status: 'blocked', reviewedBy: 'admin-2', reviewedAt: decidedAt });
+      expect(confirmed).not.toHaveProperty('autoDecision');
+      expect(await signupDomainReviewRepository.findAdminBlockedDomain(['auto.example'])).toBe('auto.example');
+    });
+
+    it.each(['blocked', 'released'] as const)('does not confirm a hold an admin already %s', async status => {
+      await seed('admin.example', { status, reviewedBy: 'admin-1', reviewedAt: autoDecidedAt });
+      expect(await decide('admin.example', 'blocked')).toBeNull();
+      expect(await stored('admin.example')).toMatchObject({
+        status,
+        reviewedBy: 'admin-1',
+        reviewedAt: autoDecidedAt,
+      });
+    });
+
+    it.each([
+      ['a pending hold', { status: 'held_pending_review' }],
+      ['an automated release', { status: 'released', autoDecision }],
+    ] as const)('confirms %s', async (_label, overrides) => {
+      await seed('open.example', overrides);
+      expect(await decide('open.example', 'blocked')).toMatchObject({ status: overrides.status });
+      const confirmed = await stored('open.example');
+      expect(confirmed).toMatchObject({ status: 'blocked', reviewedBy: 'admin-2' });
+      expect(confirmed).not.toHaveProperty('autoDecision');
+    });
+
+    it.each([
+      ['a pending hold', { status: 'held_pending_review' }],
+      ['an admin block', { status: 'blocked', reviewedBy: 'admin-1' }],
+      ['an automated block', { status: 'blocked', autoDecision }],
+      ['an automated release', { status: 'released', autoDecision }],
+    ] as const)('releases %s', async (_label, overrides) => {
+      await seed('open.example', overrides);
+      expect(await decide('open.example', 'released')).toMatchObject({ status: overrides.status });
+      const released = await stored('open.example');
+      expect(released).toMatchObject({ status: 'released', reviewedBy: 'admin-2' });
+      expect(released).not.toHaveProperty('autoDecision');
+    });
+
+    it('leaves an admin release final and ignores an unknown domain', async () => {
+      await seed('released.example', { status: 'released', reviewedBy: 'admin-1' });
+      expect(await decide('released.example', 'released')).toBeNull();
+      expect(await stored('released.example')).toMatchObject({ reviewedBy: 'admin-1' });
+      expect(await decide('missing.example', 'blocked')).toBeNull();
+    });
+  });
+
   describe('admin hold list', () => {
     const window = new Date('2026-03-01');
     const seed = () =>

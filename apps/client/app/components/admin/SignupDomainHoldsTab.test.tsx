@@ -146,7 +146,31 @@ describe('SignupDomainHoldsTab', () => {
     expect(screen.queryByTestId('signup-domain-auto-decision-alpha.test')).not.toBeInTheDocument();
     await openMenu('beta.test');
     expectEnabledItem('signup-domain-release-beta.test');
-    expectDisabledItem('signup-domain-confirm-beta.test');
+  });
+  it('lets an admin confirm a hold automation blocked, saying who blocked it', async () => {
+    getMock.mockResolvedValue({
+      data: {
+        data: [
+          {
+            ...reviews[1],
+            autoDecision: { policy: 'disposable-aggregate-rule', decidedAt: '2026-01-02T00:00:00.000Z' },
+          },
+        ],
+        total: 1,
+      },
+    });
+    postMock.mockResolvedValue({ data: { status: 'blocked', creditsReleased: 0, remaining: 0, nextCursor: null } });
+    renderTab();
+    await openMenu('beta.test');
+    expectEnabledItem('signup-domain-confirm-beta.test');
+    expect(screen.queryByTestId('signup-domain-confirm-hint-beta.test')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('signup-domain-confirm-beta.test'));
+    expect(await screen.findByTestId('signup-domain-decision-dialog')).toHaveTextContent(
+      'Automation already blocked beta.test. Confirming makes it your decision.'
+    );
+    await confirmDialog();
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith(endpoint, { domain: 'beta.test', action: 'confirm' }));
+    expect(await screen.findByText('Domain confirmed; pending credits remain held.')).toBeInTheDocument();
   });
   it('shows the advisory verdict, its auto-confirmation and a failed assessment', async () => {
     const young = 'young-domain (<30 days)';
@@ -395,12 +419,14 @@ describe('SignupDomainHoldsTab', () => {
     expect(router.get().holdReason).toBeFalsy();
   });
 
-  it('explains why Confirm hold is unavailable on a settled hold', async () => {
+  it.each([
+    ['beta.test', 'Already confirmed by an admin'],
+    ['gamma.test', 'Already released by an admin'],
+  ])('does not offer Confirm hold again once an admin decided %s', async (domain, hint) => {
     renderTab();
-    await openMenu('gamma.test');
-    expect(screen.getByTestId('signup-domain-confirm-hint-gamma.test')).toHaveTextContent(
-      'Only pending or auto-released holds'
-    );
+    await openMenu(domain);
+    expectDisabledItem(`signup-domain-confirm-${domain}`);
+    expect(screen.getByTestId(`signup-domain-confirm-hint-${domain}`)).toHaveTextContent(hint);
   });
 
   it('refreshes pending exposure when a domain release fails after possible payouts', async () => {

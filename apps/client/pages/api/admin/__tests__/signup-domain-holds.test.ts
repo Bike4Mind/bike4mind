@@ -79,7 +79,8 @@ vi.mock('@bike4mind/database', () => {
   return {
     adminSettingsRepository: {},
     signupDomainHoldListRepository: { list: listed, countByStatus },
-    SignupDomainReviewModel: { findOneAndUpdate: reviewUpdate, findOne: reviewFind },
+    signupDomainReviewRepository: { decideAsAdmin: reviewUpdate },
+    SignupDomainReviewModel: { findOne: reviewFind },
     DomainIntelligenceModel: { estimatedDocumentCount: async () => 12 },
     disposableDomainRepository: {
       getDisposableSourceStatus: async () => [
@@ -296,20 +297,7 @@ describe('signup domain hold decisions', () => {
   it('releases only verified pending users from the reviewed domain and reports remaining work', async () => {
     const { req, res } = makeRequest({ domain: 'example.net', action: 'release' });
     await handlers.post(req, res);
-    expect(reviewUpdate).toHaveBeenCalledWith(
-      {
-        domain: 'example.net',
-        $or: [
-          { status: { $in: ['held_pending_review', 'blocked'] } },
-          { status: 'released', autoDecision: { $exists: true } },
-        ],
-      },
-      {
-        $set: { status: 'released', reviewedBy: 'admin-1', reviewedAt: expect.any(Date) },
-        $unset: { autoDecision: 1 },
-      },
-      { returnDocument: 'before' }
-    );
+    expect(reviewUpdate).toHaveBeenCalledWith('example.net', 'released', 'admin-1', expect.any(Date));
     const filter = find.mock.calls[0][0];
     expect(filter).toMatchObject({ emailVerified: true, tags: PENDING_FREE_CREDITS_TAG });
     const domainMatch = new RegExp(filter.email.$regex, filter.email.$options);
@@ -390,12 +378,7 @@ describe('signup domain hold decisions', () => {
     const { req, res } = makeRequest({ domain: 'example.net', action: 'release' });
     await handlers.post(req, res);
     expect(res._getStatusCode()).toBe(200);
-    const [filter, update] = reviewUpdate.mock.calls[0];
-    expect(filter.$or[0].status.$in).toContain('blocked');
-    expect(update).toMatchObject({
-      $set: { status: 'released', reviewedBy: 'admin-1' },
-      $unset: { autoDecision: 1 },
-    });
+    expect(reviewUpdate).toHaveBeenCalledWith('example.net', 'released', 'admin-1', expect.any(Date));
     expect(release).toHaveBeenCalled();
     expect(recordAudit).toHaveBeenCalledWith(
       req,
@@ -503,10 +486,7 @@ describe('signup domain hold decisions', () => {
     const { req, res } = makeRequest({ domain: 'example.net', action: 'confirm' });
     await handlers.post(req, res);
     expect(res._getJSONData()).toMatchObject({ status: 'blocked' });
-    const [filter, update] = reviewUpdate.mock.calls[0];
-    // Only an automated release is open to an admin's Confirm; an admin's own release is not matched.
-    expect(filter.$or).toContainEqual({ status: 'released', autoDecision: { $exists: true } });
-    expect(update).toMatchObject({ $set: { status: 'blocked', reviewedBy: 'admin-1' }, $unset: { autoDecision: 1 } });
+    expect(reviewUpdate).toHaveBeenCalledWith('example.net', 'blocked', 'admin-1', expect.any(Date));
     expect(recordAudit).toHaveBeenCalledWith(
       req,
       expect.objectContaining({
@@ -529,10 +509,7 @@ describe('signup domain hold decisions', () => {
     const { req, res } = makeRequest({ domain: 'example.net', action: 'release', overrideAutoDecision: true });
     await handlers.post(req, res);
     expect(res._getStatusCode()).toBe(200);
-    expect(reviewUpdate.mock.calls[0][1]).toMatchObject({
-      $set: { status: 'released', reviewedBy: 'admin-1' },
-      $unset: { autoDecision: 1 },
-    });
+    expect(reviewUpdate).toHaveBeenCalledWith('example.net', 'released', 'admin-1', expect.any(Date));
     expect(recordAudit).toHaveBeenCalledWith(
       req,
       expect.objectContaining({
@@ -565,7 +542,7 @@ describe('signup domain hold decisions', () => {
     expect(recordAudit).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalled();
   });
-  it('records the overridden policy when an admin confirms an auto-confirmed hold', async () => {
+  it('makes an automated block an admin decision when an admin confirms it, and audits it', async () => {
     reviewUpdate.mockResolvedValue({
       domain: 'example.net',
       status: 'blocked',
@@ -574,9 +551,14 @@ describe('signup domain hold decisions', () => {
     });
     const { req, res } = makeRequest({ domain: 'example.net', action: 'confirm' });
     await handlers.post(req, res);
+    expect(reviewUpdate).toHaveBeenCalledWith('example.net', 'blocked', 'admin-1', expect.any(Date));
+    expect(res._getJSONData()).toMatchObject({ status: 'blocked', creditsReleased: 0 });
+    expect(release).not.toHaveBeenCalled();
+    expect(recordAudit).toHaveBeenCalledTimes(1);
     expect(recordAudit).toHaveBeenCalledWith(
       req,
       expect.objectContaining({
+        action: 'signup_domain_hold.confirmed',
         details: { reason: 'disposable-aggregate', overrodeAutoDecision: 'disposable-aggregate-rule' },
       })
     );
@@ -584,7 +566,7 @@ describe('signup domain hold decisions', () => {
   it('confirmation grants no credits', async () => {
     const { req, res } = makeRequest({ domain: 'example.net', action: 'confirm' });
     await handlers.post(req, res);
-    expect(reviewUpdate.mock.calls[0][1]).toMatchObject({ $set: { status: 'blocked' } });
+    expect(reviewUpdate).toHaveBeenCalledWith('example.net', 'blocked', 'admin-1', expect.any(Date));
     expect(res._getJSONData()).toMatchObject({ status: 'blocked' });
     expect(release).not.toHaveBeenCalled();
     expect(find).not.toHaveBeenCalled();

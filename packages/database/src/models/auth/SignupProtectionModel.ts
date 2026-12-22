@@ -230,7 +230,7 @@ const ADMIN_BLOCKED = {
   autoDecision: { $exists: false },
 } as const;
 
-/** Queue operations for the automated hold triage (apps/workers/src/cron/signupDomainHoldTriage.ts). */
+/** Hold decisions: an admin's, and the automated triage's (apps/workers/src/cron/signupDomainHoldTriage.ts). */
 export const signupDomainReviewRepository = {
   /**
    * The first of `candidates` (most specific first, as emailDomainCandidates lists them) that an
@@ -255,6 +255,31 @@ export const signupDomainReviewRepository = {
       .maxTimeMS(20_000)
       .lean();
     return new Set(rows.map(row => row.domain));
+  },
+  /**
+   * Settles a hold as an admin and clears any automated marker, so it counts as an admin decision. Matches
+   * pending and automated holds; an admin's own release is final, and an admin's own block can only be released.
+   * Returns the hold as it was before, or null when nothing matched.
+   */
+  async decideAsAdmin(
+    domain: string,
+    status: 'blocked' | 'released',
+    adminId: string,
+    decidedAt: Date
+  ): Promise<SignupDomainReview | null> {
+    const adminBlockIsOpen = status === 'released';
+    return SignupDomainReviewModel.findOneAndUpdate(
+      {
+        domain,
+        $or: [
+          { status: 'held_pending_review' },
+          { status: 'blocked', ...(adminBlockIsOpen ? {} : { autoDecision: { $exists: true } }) },
+          { status: 'released', autoDecision: { $exists: true } },
+        ],
+      },
+      { $set: { status, reviewedBy: adminId, reviewedAt: decidedAt }, $unset: { autoDecision: 1 } },
+      { returnDocument: 'before', runValidators: true }
+    ).lean();
   },
   /** Oldest first, so a backlog drains in order across runs. */
   async listPending(reason: string, limit: number): Promise<SignupDomainReview[]> {

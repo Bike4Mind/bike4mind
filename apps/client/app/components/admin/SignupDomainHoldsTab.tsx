@@ -86,12 +86,18 @@ type DecisionInput = {
   overrideAutoDecision?: boolean;
 };
 
-// An automated release stays open to an admin's Confirm or Release (a takeover) and can retry its own payout;
-// an admin's own release is final and only offers to retry its pending grants.
+// An automated decision stays open to an admin's Confirm or Release (a takeover), and an automated release can
+// retry its own payout. An admin's own release is final and only offers to retry its pending grants.
 const isAdminReleased = (review: SignupDomainReview) => review.status === 'released' && !review.autoDecision;
 const isAutoReleased = (review: SignupDomainReview) => review.status === 'released' && !!review.autoDecision;
-const canConfirm = (review: SignupDomainReview) =>
-  review.status === 'held_pending_review' || (review.status === 'released' && Boolean(review.autoDecision));
+const isAutoBlocked = (review: SignupDomainReview) => review.status === 'blocked' && !!review.autoDecision;
+const canConfirm = (review: SignupDomainReview) => review.status === 'held_pending_review' || !!review.autoDecision;
+// Null means the status never disables Confirm.
+const CONFIRM_SETTLED_HINTS: Record<SignupDomainReview['status'], string | null> = {
+  held_pending_review: null,
+  blocked: 'Already confirmed by an admin',
+  released: 'Already released by an admin',
+};
 type DecisionResult = {
   status: 'blocked' | 'released';
   creditsReleased: number;
@@ -245,17 +251,18 @@ export default function SignupDomainHoldsTab() {
                   cannot be re-blocked. Granted balances are never changed. Configure detection in Users settings. Holds
                   from domains only on the aggregate disposable list are confirmed automatically on stages that run
                   scheduled jobs unless that is turned off in Users settings; each is recorded in the Admin Audit Log as
-                  a system action and can still be released here. When the advisory assessment is on, a model judges
-                  young-domain holds from counts and flags; a confident abuse verdict confirms the hold the same way. A
-                  confident legitimate verdict releases the hold only when auto-release is turned on and the hold passes
-                  every guard (a real site, Google or Microsoft mail, no disposable-mail wording, known residential
-                  networks, few waiting accounts), up to a daily cap; each auto-release is recorded in the Admin Audit
-                  Log and pays only the accounts it judged. Its domain stays watched: a burst, or a later signup while
-                  the domain is still young, puts it back in this queue. Retry pending grants on an auto-released row
-                  pays only those judged accounts; Release takes the release over and exempts the domain for good. Any
-                  other verdict leaves it for you. Young-domain holds are rechecked, and one whose domain has since
-                  passed the age threshold is marked. Settled holds older than {query.data?.settledVisibleDays ?? 90}{' '}
-                  days are hidden, never deleted; turn on Include older to see them.
+                  a system action and can still be confirmed by an admin or released here. When the advisory assessment
+                  is on, a model judges young-domain holds from counts and flags; a confident abuse verdict confirms the
+                  hold the same way. A confident legitimate verdict releases the hold only when auto-release is turned
+                  on and the hold passes every guard (a real site, Google or Microsoft mail, no disposable-mail wording,
+                  known residential networks, few waiting accounts), up to a daily cap; each auto-release is recorded in
+                  the Admin Audit Log and pays only the accounts it judged. Its domain stays watched: a burst, or a
+                  later signup while the domain is still young, puts it back in this queue. Retry pending grants on an
+                  auto-released row pays only those judged accounts; Release takes the release over and exempts the
+                  domain for good. Any other verdict leaves it for you. Young-domain holds are rechecked, and one whose
+                  domain has since passed the age threshold is marked. Settled holds older than{' '}
+                  {query.data?.settledVisibleDays ?? 90} days are hidden, never deleted; turn on Include older to see
+                  them.
                 </Typography>
               }
             >
@@ -415,7 +422,7 @@ export default function SignupDomainHoldsTab() {
                   Confirm hold
                   {(missingModerate || !canConfirm(review)) && (
                     <Typography level="body-xs" data-testid={`signup-domain-confirm-hint-${review.domain}`}>
-                      {missingModerate ?? 'Only pending or auto-released holds can be confirmed'}
+                      {missingModerate ?? CONFIRM_SETTLED_HINTS[review.status]}
                     </Typography>
                   )}
                 </div>
@@ -568,7 +575,12 @@ export default function SignupDomainHoldsTab() {
         title={reviewing?.action === 'confirm' ? 'Confirm hold' : 'Release hold'}
         tone={reviewing?.action === 'confirm' ? 'danger' : 'neutral'}
         description={
-          reviewing?.action === 'confirm' ? (
+          reviewing?.action === 'confirm' && isAutoBlocked(reviewing.review) ? (
+            <>
+              Automation already blocked <b>{reviewing.review.domain}</b>. Confirming makes it your decision. Pending
+              signup credits stay held and future signups from the domain get none. It can still be released later.
+            </>
+          ) : reviewing?.action === 'confirm' ? (
             <>
               Keep the pending signup credits for <b>{reviewing.review.domain}</b> held and give future signups from the
               domain none. It can still be released later.
