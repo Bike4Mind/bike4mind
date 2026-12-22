@@ -2,6 +2,7 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApprovalAnswer } from '../app/appPageScripts';
 import type { CdpTarget, SocketLike } from '../app/cdp';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import { reportedParts, shownParts } from '../permissions/decideInputs.testHelper';
@@ -17,8 +18,8 @@ type Inspection =
       label: string;
       secret: boolean;
       noDrive: string | null;
-      approval: { request: string } | null;
-      submitApproval: { request: string; label: string } | null;
+      approval: ApprovalAnswer | null;
+      submitApproval: (ApprovalAnswer & { label: string }) | null;
     };
 
 const plain = (label: string, extra: Partial<Extract<Inspection, { exists: true }>> = {}): Inspection => ({
@@ -36,6 +37,8 @@ class FakeApp {
   pages: CdpTarget[] = [page('w1', 'Bike4Mind Dev', 'http://localhost:5173/')];
   refs = new Map<string, Inspection>();
   focused: Inspection = plain('Message');
+  focusedRef: string | null = null;
+  onFill = () => {};
   sent: { method: string; params: Record<string, unknown> }[] = [];
 
   respond(method: string, params: Record<string, unknown>): unknown {
@@ -48,12 +51,17 @@ class FakeApp {
     const args = JSON.parse(expression.slice(expression.lastIndexOf('(...') + 4, -1)) as unknown[];
     if (expression.includes('data-agent-approval')) {
       const ref = args[0] as string | null;
-      return { result: { value: ref === null ? this.focused : (this.refs.get(ref) ?? { exists: false }) } };
+      const element = ref === null ? this.focused : (this.refs.get(ref) ?? { exists: false });
+      return { result: { value: { ...element, ref: ref ?? this.focusedRef } } };
     }
     if (expression.includes('pointerdown'))
       return { result: { value: { ok: true, description: 'clicked-' + String(args[0]) } } };
-    if (expression.includes('setValue'))
+    if (expression.includes('setValue')) {
+      this.focusedRef = String(args[0]);
+      this.focused = this.refs.get(this.focusedRef) ?? { exists: false };
+      this.onFill();
       return { result: { value: { ok: true, description: `filled ${JSON.stringify(args[1])}` } } };
+    }
     return {
       result: {
         value: {
@@ -103,8 +111,9 @@ function fakeRegistry() {
   const processes = new Map<string, { sessionId: string; status: 'running' | 'killed' }>();
   const registry = {
     start: vi.fn(async (request: { sessionId: string; command: string; cwd: string }) => {
-      processes.set('bg1', { sessionId: request.sessionId, status: 'running' });
-      return { id: 'bg1', command: request.command, cwd: request.cwd, status: 'running' };
+      const id = `bg${processes.size + 1}`;
+      processes.set(id, { sessionId: request.sessionId, status: 'running' });
+      return { id, command: request.command, cwd: request.cwd, status: 'running' };
     }),
     get: (id: string, sessionId: string) => {
       const entry = processes.get(id);
@@ -297,6 +306,28 @@ describe('app tools', () => {
     );
   });
 
+  it('requires a fresh decision for a different app, window, or pending request', async () => {
+    await launch();
+    const input = { app: 'bg1', ref: '4' };
+    const request = 'Generate a local preview?';
+    app.refs.set('4', plain('Generate', { approval: { request, requestId: 'request-1' } }));
+    const prompt = await ask('app_click', input);
+    await launch();
+    await expect(call('app_click', { ...input, app: 'bg2' }, { approvedKey: prompt.key })).rejects.toThrow(
+      /not approve/
+    );
+
+    const originalPages = app.pages;
+    app.pages = [page('w2', 'Another preview', 'http://localhost:5173/')];
+
+    await expect(call('app_click', input, { approvedKey: prompt.key })).rejects.toThrow(/not approve/);
+
+    app.pages = originalPages;
+    app.refs.set('4', plain('Generate', { approval: { request, requestId: 'request-2' } }));
+    await expect(call('app_click', input, { approvedKey: prompt.key })).rejects.toThrow(/not approve/);
+    expect(app.sent.some(entry => String(entry.params.expression).includes('pointerdown'))).toBe(false);
+  });
+
   it("reports a click on the app's own permission prompt as irreversible", async () => {
     await launch();
     app.refs.set('4', plain('Allow once', { approval: { request: 'bash_execute: ls' } }));
@@ -379,10 +410,20 @@ describe('app tools', () => {
 
   it("asks before a submit that answers the app's permission prompt through the form's button", async () => {
     await launch();
-    const request = 'delete_project: type the name to confirm';
-    app.refs.set('1', plain('Project name', { submitApproval: { request, label: 'Delete' } }));
+    const request = 'Name the local preview';
+    app.refs.set(
+      '1',
+      plain('Preview name', {
+        approval: { request },
+        submitApproval: { request, label: 'Generate' },
+      })
+    );
     const prompt = await ask('app_type', { app: 'bg1', ref: '1', text: 'demo', submit: true });
-    expect(prompt).toMatchObject({ irreversible: true, askInFull: true });
+    expect(prompt).toMatchObject({
+      irreversible: true,
+      askInFull: true,
+      appAction: 'Type and submit with "Generate" in the app?',
+    });
     expect(prompt.detail).toContain(request);
     await expect(
       call('app_type', { app: 'bg1', ref: '1', text: 'demo', submit: true }, { approvedKey: 'app_drive\x00bg1' })
@@ -393,6 +434,20 @@ describe('app tools', () => {
     ).resolves.toContain('pressed Enter');
     // Typing without submitting answers nothing, so it follows the mode.
     expect(await ask('app_type', { app: 'bg1', ref: '1', text: 'demo' })).toMatchObject({ key: 'app_drive\x00bg1' });
+  });
+
+  it('does not submit a form when its action changes after filling the field', async () => {
+    await launch();
+    const input = { app: 'bg1', ref: '1', text: 'demo', submit: true };
+    const request = 'Name the local preview';
+    app.refs.set('1', plain('Preview name', { submitApproval: { request, label: 'Generate' } }));
+    const prompt = await ask('app_type', input);
+    app.onFill = () => {
+      app.focused = plain('Preview name', { submitApproval: { request, label: 'Save for later' } });
+    };
+
+    await expect(call('app_type', input, { approvedKey: prompt.key })).rejects.toThrow(/not approve/);
+    expect(app.sent.some(entry => entry.method === 'Input.dispatchKeyEvent')).toBe(false);
   });
 
   it('never types into a password or one-time-code field', async () => {

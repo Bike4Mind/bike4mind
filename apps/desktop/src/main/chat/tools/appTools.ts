@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { INSPECT_REF, type RefInspection } from '../app/appPageScripts';
+import { INSPECT_REF, type ApprovalAnswer, type RefInspection } from '../app/appPageScripts';
 import { CdpSession, listPages, portAnswers, type CdpTarget, type FetchLike, type SocketFactory } from '../app/cdp';
 import { isDrivableUrl, planLaunch, type PackageScripts } from '../app/launchCommand';
 import {
@@ -38,6 +38,8 @@ import {
  */
 
 export const APP_LAUNCH_TOOL_NAME = 'app_launch';
+
+const APP_APPROVAL_PREFIX = 'app_approval\x00';
 
 const DEFAULT_WAIT_SECONDS = 120;
 const MAX_WAIT_SECONDS = 300;
@@ -233,8 +235,8 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
   }
 
   const driveKey = (app: LaunchedApp): string => `app_drive\x00${app.id}`;
-  const approvalKey = (app: LaunchedApp, ref: string, label: string, request: string): string =>
-    `app_approval\x00${app.id}\x00${JSON.stringify([ref, label, request])}`;
+  const approvalKey = (app: LaunchedApp, target: CdpTarget, action: string, answer: Answer): string =>
+    APP_APPROVAL_PREFIX + JSON.stringify([app.id, target.id, target.url, action, answer]);
 
   /**
    * `observes` marks a call that only reads the app (snapshot, screenshot, scroll); clicking, typing
@@ -249,12 +251,13 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
     };
   }
 
-  /** Asked in every mode and never remembered: the click answers the driven app's own permission prompt. */
-  function approvalPrompt(app: LaunchedApp, { ref, label, request }: Answer, appAction: string): ApprovalPrompt {
+  /** Asked in every mode and never remembered: this answers the driven app's own permission prompt. */
+  function approvalPrompt(app: LaunchedApp, target: CdpTarget, action: string, answer: Answer): ApprovalPrompt {
+    const appAction = `${action} ${JSON.stringify(answer.label)} in the app?`;
     return {
       appAction,
-      detail: [appAction, request].join('\n\n'),
-      key: approvalKey(app, ref, label, request),
+      detail: [appAction, answer.request].join('\n\n'),
+      key: approvalKey(app, target, action, answer),
       irreversible: true,
       askInFull: true,
       effects: ['irreversible'],
@@ -266,45 +269,35 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
     input: Record<string, unknown>,
     context: ToolContext,
     ref: string | null,
-    action: string
+    key: string | null
   ) {
     const app = requireApp(input, context);
-    return withPage(app, optionalString(input, 'window'), true, async session => {
+    const action = key === null ? 'Click' : `Press ${key}`;
+    return withPage(app, optionalString(input, 'window'), true, async (session, target) => {
       const found = await inspect(session, ref);
       if (ref !== null && !found.exists)
         throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
       if (!found.exists) return drivePrompt(app, action);
       assertDrivable(found);
-      const key = ref === null ? requireKey(input) : null;
       if (key !== null && found.secret && typesText(key)) throw new Error(SECRET_REFUSAL);
-      const answer = answerOf(found, ref, key);
-      if (answer) {
-        const target = JSON.stringify(answer.label);
-        return approvalPrompt(
-          app,
-          answer,
-          key ? `Press ${key} on ${target} in the app?` : `Click ${target} in the app?`
-        );
-      }
+      const answer = answerOf(found, key);
+      if (answer) return approvalPrompt(app, target, key === null ? action : `${action} on`, answer);
       return drivePrompt(app, action);
     });
   }
 
-  /**
-   * Refuses an activation the user did not see a card for, should the page have changed since.
-   * `key` is the key pressed on the focused element, or null for a click on `ref`.
-   */
+  /** A pending approval can only answer the control and request shown on its card. */
   function assertActivationApproved(
     app: LaunchedApp,
-    found: RefInspection,
-    ref: string | null,
-    key: string | null,
+    target: CdpTarget,
+    action: string,
+    answer: Answer | null,
     context: ToolContext
   ): void {
-    if (!found.exists) return;
-    const answer = answerOf(found, ref, key);
-    if (!answer || context.approvedKey === approvalKey(app, answer.ref, answer.label, answer.request)) return;
-    throw new Error(UNAPPROVED_ANSWER);
+    const approved = answer
+      ? context.approvedKey === approvalKey(app, target, action, answer)
+      : !context.approvedKey?.startsWith(APP_APPROVAL_PREFIX);
+    if (!approved) throw new Error(UNAPPROVED_ANSWER);
   }
 
   const appProperty = { app: { type: 'string', description: 'The app id app_launch returned.' } };
@@ -508,15 +501,15 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         additionalProperties: false,
       },
     },
-    approval: (input, context) => promptForActivation(input, context, requireString(input, 'ref'), 'Click'),
+    approval: (input, context) => promptForActivation(input, context, requireString(input, 'ref'), null),
     async run(input, context) {
       const app = requireApp(input, context);
       const ref = requireString(input, 'ref');
-      return withPage(app, optionalString(input, 'window'), true, async session => {
+      return withPage(app, optionalString(input, 'window'), true, async (session, target) => {
         const found = await inspect(session, ref);
         if (!found.exists) throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
         assertDrivable(found);
-        assertActivationApproved(app, found, ref, null, context);
+        assertActivationApproved(app, target, 'Click', answerOf(found, null), context);
         const outcome = await session.evaluate<ElementOutcome>(pageCall(CLICK_REF, ref));
         if (!outcome.ok) throw new Error(outcome.error);
         context.report?.label(`Clicked ${outcome.description}`);
@@ -546,15 +539,14 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
     async approval(input, context) {
       const app = requireApp(input, context);
       const ref = requireString(input, 'ref');
-      return withPage(app, optionalString(input, 'window'), true, async session => {
+      return withPage(app, optionalString(input, 'window'), true, async (session, target) => {
         const found = await inspect(session, ref);
         if (!found.exists) throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
         assertDrivable(found);
         if (found.secret) throw new Error(SECRET_REFUSAL);
         // Typing alone answers nothing; `submit` presses Enter in the field, as app_press would.
-        const answer = input.submit === true ? answerOf(found, ref, 'Enter') : null;
-        if (answer)
-          return approvalPrompt(app, answer, `Type and submit with ${JSON.stringify(answer.label)} in the app?`);
+        const answer = input.submit === true ? answerOf(found, 'Enter') : null;
+        if (answer) return approvalPrompt(app, target, 'Type and submit with', answer);
         return drivePrompt(app, 'Type');
       });
     },
@@ -562,15 +554,26 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
       const app = requireApp(input, context);
       const ref = requireString(input, 'ref');
       const text = typeof input.text === 'string' ? input.text : '';
-      return withPage(app, optionalString(input, 'window'), true, async session => {
+      return withPage(app, optionalString(input, 'window'), true, async (session, target) => {
         const found = await inspect(session, ref);
         if (!found.exists) throw new Error(`No element with ref ${ref} in that window. Take a new app_snapshot.`);
         assertDrivable(found);
         if (found.secret) throw new Error(SECRET_REFUSAL);
-        if (input.submit === true) assertActivationApproved(app, found, ref, 'Enter', context);
+        if (input.submit === true)
+          assertActivationApproved(app, target, 'Type and submit with', answerOf(found, 'Enter'), context);
         const outcome = await session.evaluate<ElementOutcome>(pageCall(FILL_REF, ref, text));
         if (!outcome.ok) throw new Error(outcome.error);
-        if (input.submit === true) await pressKey(session, 'Enter');
+        if (input.submit === true) {
+          // Filling can change the form or move focus. Recheck before sending Enter.
+          const focused = await inspect(session, null);
+          assertDrivable(focused);
+          if (!focused.exists || focused.ref !== ref) {
+            throw new Error('The app moved focus while typing. Take a new app_snapshot before submitting.');
+          }
+          if (focused.secret) throw new Error(SECRET_REFUSAL);
+          assertActivationApproved(app, target, 'Type and submit with', answerOf(focused, 'Enter'), context);
+          await pressKey(session, 'Enter');
+        }
         context.report?.label(`Typed into ${found.label || 'a field'}`);
         return `${outcome.description}${input.submit === true ? ' and pressed Enter' : ''}.`;
       });
@@ -590,7 +593,7 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
     },
     approval(input, context) {
       const key = requireKey(input);
-      if (!NAVIGATION_KEYS.has(key)) return promptForActivation(input, context, null, `Press ${key}`);
+      if (!NAVIGATION_KEYS.has(key)) return promptForActivation(input, context, null, key);
       const app = requireApp(input, context);
       return withPage(app, optionalString(input, 'window'), true, async session => {
         assertDrivable(await inspect(session, null));
@@ -600,12 +603,12 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
     async run(input, context) {
       const app = requireApp(input, context);
       const key = requireKey(input);
-      return withPage(app, optionalString(input, 'window'), true, async session => {
+      return withPage(app, optionalString(input, 'window'), true, async (session, target) => {
         const focused = await inspect(session, null);
         assertDrivable(focused);
         if (!NAVIGATION_KEYS.has(key)) {
           if (focused.exists && focused.secret && typesText(key)) throw new Error(SECRET_REFUSAL);
-          assertActivationApproved(app, focused, null, key, context);
+          assertActivationApproved(app, target, `Press ${key} on`, answerOf(focused, key), context);
         }
         await pressKey(session, key);
         context.report?.label(`Pressed ${key}`);
@@ -719,26 +722,19 @@ function assertDrivable(found: RefInspection): void {
 }
 
 const UNAPPROVED_ANSWER =
-  "That control now answers the app's permission prompt, which the user did not approve. Nothing was done. Call the tool again so the user is asked.";
+  'The user did not approve this app action. Call the tool again to ask about the current control.';
 
-type Answer = { ref: string; label: string; request: string };
+type Answer = ApprovalAnswer & { ref: string; label: string };
 
 /**
- * The approval an action on `found` would answer, keyed by what it acts on: a click on `ref` or a
- * key on the focused element (`ref` null) answers the element's own approval, and Enter also
- * answers what its form's submit button or its dialog would. Null when it answers nothing.
+ * The approval an action on `found` would answer. Enter in a form field answers through the
+ * submit button, so the card and the binding use that button's label.
  */
-function answerOf(
-  found: Extract<RefInspection, { exists: true }>,
-  ref: string | null,
-  key: string | null
-): Answer | null {
-  const target = ref ?? 'focus';
-  if (found.approval) return { ref: target, label: found.label, request: found.approval.request };
-  if (key === 'Enter' && found.submitApproval) {
-    return { ref: `${target}:submit`, label: found.submitApproval.label, request: found.submitApproval.request };
-  }
-  return null;
+function answerOf(found: RefInspection, key: string | null): Answer | null {
+  if (!found.exists) return null;
+  const target = found.ref ?? 'focus';
+  if (key === 'Enter' && found.submitApproval) return { ...found.submitApproval, ref: `${target}:submit` };
+  return found.approval ? { ...found.approval, ref: target, label: found.label } : null;
 }
 
 /** One launch's approval: the script it runs is part of it, so a script edited after the card is caught. */
