@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request, Response } from 'express';
+import { EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 
 const h = vi.hoisted(() => ({
@@ -30,9 +31,10 @@ describe('POST /api/admin/email/image-preflight', () => {
     vi.clearAllMocks();
   });
 
-  it('is POST-only, requires settings:manage, and bounds the body', () => {
-    expect(h.adminOptions).toMatchObject({ adminPermissions: { POST: 'settings:manage' }, auth: 'jwtOnly' });
+  it('is POST-only and requires the same email-campaign manager permission as the upload route', () => {
+    expect(h.adminOptions).toMatchObject({ adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE }, auth: 'jwtOnly' });
     expect(Object.keys((h.adminOptions as { adminPermissions: object }).adminPermissions)).toEqual(['POST']);
+    expect(h.adminOptions).not.toHaveProperty('requiredScopes');
   });
 
   it('lets the largest multibyte html through the body parser so the schema decides', async () => {

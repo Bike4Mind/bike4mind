@@ -5,7 +5,7 @@
  */
 import { MCP_CLIENT_NAME } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
-import { OPERATIONS, type ApiTransport, type TransportResponse } from '@bike4mind/mcp-server';
+import { OPERATIONS, type ApiTransport, type TransportRequest, type TransportResponse } from '@bike4mind/mcp-server';
 import { markInProcessDispatch } from './dispatchMarker';
 import { buildDispatchRequest, buildDispatchResponse, type DispatchResult, type OuterRequest } from './dispatchShim';
 import {
@@ -25,6 +25,11 @@ export interface InProcessTransportOptions {
   mcpClient?: string;
   /** Where a route that fails to load or throws is logged; the tool only sees a generic 500. */
   logger?: Pick<Logger, 'error'>;
+  /**
+   * Sees each dispatch's request and answer (null when it threw, as at the wait budget's abort), so the outer usage
+   * row can name the page a call acted on and why it failed. See usageOutcome.ts traceDispatch.
+   */
+  onDispatch?: (request: TransportRequest, answer: Pick<TransportResponse, 'status' | 'json'> | null) => void;
   /** Test seam; defaults to OPERATION_HANDLERS. */
   handlers?: Partial<Record<keyof typeof OPERATIONS, HandlerEntry>>;
   /** Test seam for the add-on routes an OPTIONAL_ROUTE entry resolves through; defaults to the generated map. */
@@ -66,12 +71,13 @@ export function createInProcessTransport({
   signal,
   mcpClient,
   logger,
+  onDispatch,
   handlers = OPERATION_HANDLERS,
   optionalRoutes,
 }: InProcessTransportOptions): ApiTransport {
   const userAgent = dispatchUserAgent(mcpClient);
 
-  return {
+  const transport: ApiTransport = {
     async call(operation, request = {}) {
       const def = OPERATIONS[operation];
       const load = resolveRouteLoader(operation, handlers, optionalRoutes);
@@ -120,6 +126,20 @@ export function createInProcessTransport({
       } finally {
         abort.removeEventListener('abort', onAbort);
       }
+    },
+  };
+  if (!onDispatch) return transport;
+  return {
+    async call(operation, request = {}) {
+      let res: TransportResponse;
+      try {
+        res = await transport.call(operation, request);
+      } catch (error) {
+        onDispatch(request, null);
+        throw error;
+      }
+      onDispatch(request, res);
+      return res;
     },
   };
 }

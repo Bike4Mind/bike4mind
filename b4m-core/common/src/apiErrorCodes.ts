@@ -10,6 +10,10 @@ export const BILLING_ORGANIZATION_MISMATCH_ERROR_CODE = 'billing_organization_mi
 export const REQUEST_TIMEOUT_ERROR_CODE = 'request_timeout';
 export const TOKEN_RATE_LIMIT_EXCEEDED_ERROR_CODE = 'token_rate_limit_exceeded';
 export const CONCURRENCY_LIMIT_EXCEEDED_ERROR_CODE = 'concurrency_limit_exceeded';
+export const VOICE_CAPACITY_REACHED_ERROR_CODE = 'voice_capacity_reached';
+export const VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE = 'voice_provider_unavailable';
+export const VOICE_USER_LIMIT_ERROR_CODE = 'voice_user_limit';
+export const VOICE_FREE_PAUSED_ERROR_CODE = 'voice_free_paused';
 export const API_KEY_RATE_LIMIT_EXCEEDED_ERROR_CODE = 'api_key_rate_limit_exceeded';
 export const API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE = 'api_key_daily_limit_exceeded';
 export const OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE = 'output_budget_exhausted';
@@ -264,6 +268,17 @@ export const API_ERROR_CODES = [
    * withdraws a listing, which a key with a ceiling never does. Remediation is the browser or a wider key.
    */
   EXPOSURE_CEILING_EXCEEDED_ERROR_CODE,
+  /** A 503 on starting a voice call: every voice call slot on the platform (or the free-account share) is in use; retry shortly. */
+  VOICE_CAPACITY_REACHED_ERROR_CODE,
+  /** A 503 on starting a voice call: the voice provider refused or failed to open the conversation; retry shortly. */
+  VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE,
+  /** A 403 on starting a voice call: the caller already has as many voice calls open as one account may; end one first. */
+  VOICE_USER_LIMIT_ERROR_CODE,
+  /**
+   * A 403 on starting a voice call: free accounts may not start voice calls until the voice plan's minutes reset;
+   * paid accounts are unaffected. Remediation is upgrading or waiting for the next plan cycle.
+   */
+  VOICE_FREE_PAUSED_ERROR_CODE,
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/scripts",
-  "version": "0.1.135",
+  "version": "0.1.139",
   "private": true,
   "type": "module",
   "main": "index.ts",
@@ -52,6 +52,8 @@
     "test:email-ingestion": "tsx testEmailIngestLambda.ts",
     "test:api-usage": "tsx test-api-usage-monitoring.ts",
     "smoke:selfhost-agent-run": "tsx src/smoke-selfhost-agent-run.ts",
+    "smoke:mcp-release": "tsx src/smoke-mcp-release.ts",
+    "report:mcp-usage": "tsx src/report-mcp-usage.ts",
     "test:agent-execute-ws": "tsx testAgentExecuteWs.ts",
     "smoke:selfhost-history-import": "tsx src/smoke-selfhost-history-import.ts",
     "test:kb-refusal": "tsx testKnowledgeToolRefusal.ts",

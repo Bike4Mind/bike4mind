@@ -5,7 +5,7 @@ import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatQueuedMessage, ChatQueueEvent } from '@shared/chat';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueuedMessageList } from './QueuedMessageList';
-import { describeReturn, mergeIntoDraft, queuedPreview } from './queuedMessages';
+import { describeReturn, mergeIntoDraft, queuedPreview, queuedSendsPreview } from './queuedMessages';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -103,6 +103,122 @@ describe('QueuedMessageList send now', () => {
     mount({ canSendNow: true });
 
     expect(sendNowButtons()).toHaveLength(0);
+  });
+
+  it('says in words that it stops the reply, and keeps its accessible name', () => {
+    mount({ onSendNow: vi.fn(), canSendNow: true });
+
+    const [button] = sendNowButtons();
+    expect(button?.textContent).toBe('Stop and send');
+    expect(button?.getAttribute('aria-label')).toBe('Stop the reply and send this message now');
+    expect(button?.querySelector('svg')).toBeNull();
+  });
+});
+
+describe('QueuedMessageList hint', () => {
+  const hints = () => [...(host?.querySelectorAll('[data-testid="thread-queued-hint"]') ?? [])];
+  const automatic: ChatQueuedMessage = {
+    id: 'q3',
+    sessionId: 's1',
+    text: 'fix the checks',
+    queuedAt: '2026-10-05T00:00:02.000Z',
+    automatic: {
+      kind: 'auto-fix',
+      prUrl: 'https://github.com/example/project/pull/1',
+      prNumber: 1,
+      summary: 'Failing checks',
+    },
+  };
+
+  it('says when a typed message goes in', () => {
+    mount({ showHint: true });
+
+    expect(hints().map(hint => hint.textContent)).toEqual(['goes in at the next step, or when the reply ends']);
+  });
+
+  it('is off unless the host asks for it, as the child-agent drawer does not', () => {
+    mount();
+
+    expect(hints()).toHaveLength(0);
+  });
+
+  it('is never on a relayed or automatic row', () => {
+    mount({ messages: [relayed, automatic, typed], showHint: true });
+
+    const rows = [...(host?.querySelectorAll('[data-testid="thread-queued-message"]') ?? [])];
+    expect(rows.map(row => row.querySelector('[data-testid="thread-queued-hint"]') !== null)).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+});
+
+describe('QueuedMessageList draft bubble', () => {
+  const rows = () => [...(host?.querySelectorAll('[data-testid="thread-queued-message"]') ?? [])];
+  const labels = () => rows().map(row => row.querySelector('[data-testid="thread-queued-label"]')?.textContent);
+
+  it("draws only the user's own message as a draft bubble", () => {
+    mount({ messages: [relayed, typed] });
+
+    expect(rows().map(row => row.getAttribute('data-draft'))).toEqual([null, 'true']);
+  });
+
+  it('labels a typed row "Queued" and a relay by its sender, never the other way round', () => {
+    mount({ messages: [relayed, typed] });
+
+    expect(labels()).toEqual(['From Sender', 'Queued']);
+  });
+
+  it('keeps the label apart from the message text', () => {
+    mount();
+
+    const label = rows()[0]?.querySelector('[data-testid="thread-queued-label"]');
+    expect(label?.textContent).not.toContain('typed ahead');
+  });
+});
+
+describe('QueuedMessageList merged sends', () => {
+  const merged: ChatQueuedMessage = {
+    ...typed,
+    text: 'first, long enough to fill the clamp\nthe newest one',
+    sends: ['first, long enough to fill the clamp', 'the newest one'],
+  };
+  const byId = (id: string) => host?.querySelector(`[data-testid="${id}"]`)?.textContent;
+
+  it('shows the newest send apart from the earlier ones, and says they go together', () => {
+    mount({ messages: [merged], showHint: true });
+
+    expect(byId('thread-queued-newest')).toBe('the newest one');
+    expect(byId('thread-queued-earlier')).toBe('first, long enough to fill the clamp');
+    expect(byId('thread-queued-count')).toBe(' \u00b7 2 messages, sent together');
+  });
+
+  it('draws a single send whole, with no fold and no count', () => {
+    mount();
+
+    expect(byId('thread-queued-newest')).toBeUndefined();
+    expect(byId('thread-queued-earlier')).toBeUndefined();
+    expect(byId('thread-queued-count')).toBeUndefined();
+  });
+});
+
+describe('queuedSendsPreview', () => {
+  it('is null for a single send', () => {
+    expect(queuedSendsPreview(typed)).toBeNull();
+    expect(queuedSendsPreview({ ...typed, sends: ['only'] })).toBeNull();
+  });
+
+  it('counts the earlier sends once there is more than one, flattened to one line', () => {
+    expect(queuedSendsPreview({ ...typed, sends: ['one\n  two', 'three', 'four'] })).toEqual({
+      count: 3,
+      earlier: '2 earlier: one two \u00b7 three',
+      newest: 'four',
+    });
+  });
+
+  it("keeps the newest send's own line breaks", () => {
+    expect(queuedSendsPreview({ ...typed, sends: ['one', 'two\nlines'] })?.newest).toBe('two\nlines');
   });
 });
 

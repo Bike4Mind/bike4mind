@@ -324,6 +324,13 @@ export interface ChatToolCall {
    * approval gate and absent on one that never needed approval. Absent on older sessions too.
    */
   approval?: ChatToolApproval;
+  /**
+   * Hosts the sandbox proxy refused during this call on an HTTPS tunnel for not being on the list
+   * (`SandboxNetworkReport.unlistedHosts`), in ASCII (punycode for an internationalized name), set
+   * only by the main process from the proxy's own log. The row offers "Allow <host> for this project"
+   * for each, and main adds a host only if it is listed here (main/chat/refusedHostAction.ts).
+   */
+  refusedHosts?: string[];
 }
 
 /** Why a call settled without anyone deciding it: the card was closed out from under it. */
@@ -1514,6 +1521,8 @@ export interface ChatModelOption {
   supportsTools?: boolean;
   /** A saved model server's model, grouped under it in the picker. Absent for hosted models and this computer's. */
   server?: { id: string; name: string };
+  /** The engine a turn on this row runs on, when the model source that lists it names one. Absent, the id decides (see sessionEngineOf). */
+  engine?: string;
   /** A LoRA adapter's base model on the same server, shown with it in the picker. */
   baseModel?: string;
   /** `contextWindow` is set by the server (vLLM --max-model-len), so Desktop cannot grow it to fit its tools. */
@@ -1834,7 +1843,7 @@ export interface ChatSessionOrigin {
   kind?: 'side-chat';
 }
 
-interface ChatSessionMeta {
+export interface ChatSessionMeta {
   /** The runtime engine of the session's last turn (see sessionEngineOf). Unset for hosted models and older sessions, so debug info falls back to the model's provider. */
   engine?: string;
   orchestrationPolicy?: RootPolicy;
@@ -2033,6 +2042,16 @@ export interface ChatSessionExportResult {
   warnings?: string[];
 }
 
+/** The formats one assistant reply can be exported as; the save dialog lists them in this order. */
+export type ChatReplyExportFormat = 'md' | 'docx';
+
+/** What exporting one reply did; `failed` names the format when conversion or the write threw. */
+export interface ChatReplyExportResult {
+  saved: boolean;
+  path?: string;
+  failed?: ChatReplyExportFormat;
+}
+
 /** A worktree being cut ahead of a session's first turn. `since` is epoch ms. */
 export interface WorkspacePreparation {
   since: number;
@@ -2106,6 +2125,8 @@ type ChatStreamEventBody =
        * than keeping a total of its own.
        */
       baseUsage?: ChatUsage;
+      /** The model this run answers on, so a live reply records it before `done`; see ChatMessage.model. */
+      model?: string;
     }
   | { type: 'delta'; sessionId: string; messageId: string; text: string }
   | { type: 'tool-start'; sessionId: string; messageId: string; call: ChatToolCall }
@@ -2146,6 +2167,8 @@ type ChatStreamEventBody =
       sessionId: string;
       messageId: string;
       message: string;
+      /** The model the failed reply ran on, as `done` carries it. */
+      model?: string;
       stopReason?: string;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;
       /** What was measured before it failed; absent when the reply was already stored whole. */
@@ -2319,6 +2342,12 @@ export interface ChatQueuedMessage {
   /** Descriptors whose bytes are already on disk; they are held back from pruning while queued. */
   attachments?: ChatAttachment[];
   queuedAt: string;
+  /**
+   * The text of each send merged into this entry, in order, when there is more than one. Display
+   * only: `text` is still what is sent. Kept as a list because one send can hold line breaks, so
+   * `text` cannot be split back into its sends.
+   */
+  sends?: string[];
   /** The composer's own words in this entry, when every line of it came from the composer. */
   typedText?: string;
   /**
@@ -2841,4 +2870,16 @@ export function isResumableStop(reason?: string): boolean {
     reason === RUN_BUDGET_STOP ||
     reason === HOST_STOPPED_STOP
   );
+}
+
+/**
+ * Rides in `notes` with a message typed while the turn ran, so the model answers it without
+ * dropping the task. Written by ChatService.takeArrivals; the thread reads it to caption the bubble.
+ */
+export const MID_TURN_NOTE =
+  'The user sent this while you were still working. Answer or act on it now, then carry on with the task unless it changes what they want.';
+
+/** A message the user typed that reached a turn already running, rather than starting one. */
+export function sentWhileWorking(message: Pick<ChatMessage, 'system' | 'notes'>): boolean {
+  return !message.system && (message.notes ?? []).includes(MID_TURN_NOTE);
 }

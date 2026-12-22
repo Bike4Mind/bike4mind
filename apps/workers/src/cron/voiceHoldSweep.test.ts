@@ -1,19 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { findStaleVoiceHolds, claimVoiceHold, incrementCredits, createTransaction, connectDB, emitMetrics } = vi.hoisted(
-  () => ({
-    findStaleVoiceHolds: vi.fn(),
-    claimVoiceHold: vi.fn(),
-    incrementCredits: vi.fn(),
-    createTransaction: vi.fn(),
-    connectDB: vi.fn(async () => undefined),
-    emitMetrics: vi.fn(async () => undefined),
-  })
-);
+const {
+  findStaleVoiceHolds,
+  claimVoiceHold,
+  incrementCredits,
+  createTransaction,
+  connectDB,
+  emitMetrics,
+  countOpenVoiceHolds,
+  readVoicePlanMinuteStatus,
+} = vi.hoisted(() => ({
+  countOpenVoiceHolds: vi.fn(async () => 3),
+  readVoicePlanMinuteStatus: vi.fn(),
+  findStaleVoiceHolds: vi.fn(),
+  claimVoiceHold: vi.fn(),
+  incrementCredits: vi.fn(),
+  createTransaction: vi.fn(),
+  connectDB: vi.fn(async () => undefined),
+  emitMetrics: vi.fn(async () => undefined),
+}));
 
 vi.mock('@bike4mind/database', () => ({
   connectDB,
-  sessionRepository: { findStaleVoiceHolds, claimVoiceHold },
+  sessionRepository: { findStaleVoiceHolds, claimVoiceHold, countOpenVoiceHolds },
 }));
 // The settle path imports these from their own modules.
 vi.mock('@bike4mind/db-core', async importOriginal => ({
@@ -24,13 +33,17 @@ vi.mock('@bike4mind/database/models/billing/exchangeAttribution', () => ({
   warmExchangeAttribution: async () => undefined,
 }));
 vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
-  sessionRepository: { findStaleVoiceHolds, claimVoiceHold },
+  sessionRepository: { findStaleVoiceHolds, claimVoiceHold, countOpenVoiceHolds },
 }));
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { incrementCredits } }));
 vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', () => ({
   creditTransactionRepository: { createTransaction },
 }));
 vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({ usageEventRepository: { record: vi.fn() } }));
+// Written inside the settlement transaction, so an unmocked write would fail the settle.
+vi.mock('@bike4mind/database/models/billing/VoiceCallModel', () => ({
+  voiceCallRepository: { recordEnded: vi.fn(async () => undefined) },
+}));
 vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', () => ({ newAccountSpendCapAdapters: {} }));
 vi.mock('@bike4mind/observability', () => ({
   Logger: class {
@@ -40,11 +53,17 @@ vi.mock('@bike4mind/observability', () => ({
   },
 }));
 vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({ emitMetrics }));
+vi.mock('@bike4mind/server-utils/voice/voicePlanUsage', () => ({
+  readVoicePlanMinuteStatus,
+  emitVoiceConnectedSeconds: vi.fn(async () => undefined),
+}));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://host/%STAGE%' } }));
 vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
 
+import { voicePlanMinuteStatus } from '@bike4mind/common';
 import {
   handler,
+  publishVoicePlanMetrics,
   REALTIME_VOICE_HOLD_STALE_AFTER_MS,
   runVoiceHoldSweep,
   VOICE_HOLD_STALE_AFTER_MS,
@@ -55,6 +74,7 @@ import {
   MAX_SESSION_SECONDS,
   REALTIME_VOICE_HOLD_SECONDS,
 } from '@bike4mind/server-utils/voice/voiceSessionLimits';
+import { VOICE_CALL_SLOT_SECONDS } from '@bike4mind/server-utils/voice/voiceCallCapacity';
 
 const NOW = new Date('2026-10-11T12:00:00Z');
 const STARTED = new Date(NOW.getTime() - 60 * 60 * 1000);
@@ -205,8 +225,7 @@ describe('voiceHoldSweep', () => {
 
     await handler();
 
-    expect(emitMetrics).toHaveBeenCalledTimes(1);
-    expect(emitMetrics).toHaveBeenCalledWith('Lumina5/Voice', [
+    expect(emitMetrics).toHaveBeenNthCalledWith(1, 'Lumina5/Voice', [
       { name: 'HoldSweepSettled', value: 1, dimensions: { Stage: 'test' }, unit: 'Count' },
       { name: 'HoldSweepFailed', value: 1, dimensions: { Stage: 'test' }, unit: 'Count' },
     ]);
@@ -240,6 +259,62 @@ describe('voiceHoldSweep', () => {
 
     await runVoiceHoldSweep(NOW);
 
+    expect(emitMetrics).not.toHaveBeenCalled();
+  });
+
+  it('publishes the plan minute metrics after the sweep', async () => {
+    readVoicePlanMinuteStatus.mockResolvedValue(
+      voicePlanMinuteStatus({ usedMinutes: 150, planMinutes: 200, warnPercent: 70, pausePercent: 90 })
+    );
+
+    await handler();
+
+    expect(emitMetrics).toHaveBeenCalledTimes(2);
+    expect(emitMetrics).toHaveBeenLastCalledWith('Lumina5/Voice', [
+      { name: 'ActiveCalls', value: 3, dimensions: { Stage: 'test' }, unit: 'Count' },
+      { name: 'PlanMinutesOverWarn', value: 1, dimensions: { Stage: 'test' }, unit: 'Count' },
+      { name: 'FreeVoicePaused', value: 0, dimensions: { Stage: 'test' }, unit: 'Count' },
+      { name: 'PlanMinutesUsedPercent', value: 75, dimensions: { Stage: 'test' }, unit: 'Percent' },
+    ]);
+  });
+});
+
+describe('publishVoicePlanMetrics', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('raises the pause flag and leaves the percent out while the plan minutes are unset', async () => {
+    readVoicePlanMinuteStatus.mockResolvedValueOnce(
+      voicePlanMinuteStatus({ usedMinutes: 190, planMinutes: 200, warnPercent: 70, pausePercent: 90 })
+    );
+    await publishVoicePlanMetrics('production', NOW);
+    expect(emitMetrics).toHaveBeenLastCalledWith(
+      'Lumina5/Voice',
+      expect.arrayContaining([expect.objectContaining({ name: 'FreeVoicePaused', value: 1 })])
+    );
+
+    readVoicePlanMinuteStatus.mockResolvedValueOnce(
+      voicePlanMinuteStatus({ usedMinutes: 190, planMinutes: 0, warnPercent: 70, pausePercent: 90 })
+    );
+    await publishVoicePlanMetrics('production', NOW);
+    const [, metrics] = emitMetrics.mock.lastCall as unknown as [string, { name: string; value: number }[]];
+    expect(metrics.map(m => m.name)).not.toContain('PlanMinutesUsedPercent');
+    expect(metrics).toContainEqual(expect.objectContaining({ name: 'FreeVoicePaused', value: 0 }));
+  });
+
+  it('counts the holds opened within the longest a call can run', async () => {
+    readVoicePlanMinuteStatus.mockResolvedValueOnce(
+      voicePlanMinuteStatus({ usedMinutes: 0, planMinutes: 200, warnPercent: 70, pausePercent: 90 })
+    );
+    await publishVoicePlanMetrics('production', NOW);
+    const [since] = countOpenVoiceHolds.mock.lastCall as unknown as [Date];
+    expect(since.getTime()).toBe(NOW.getTime() - VOICE_CALL_SLOT_SECONDS * 1000);
+  });
+
+  it('never throws when the usage read fails', async () => {
+    readVoicePlanMinuteStatus.mockRejectedValueOnce(new Error('aggregate failed'));
+    await expect(publishVoicePlanMetrics('production', NOW)).resolves.toBeUndefined();
     expect(emitMetrics).not.toHaveBeenCalled();
   });
 });

@@ -253,6 +253,7 @@ export const createMockSessionRepository = (): MockedObject<ISessionRepository> 
     claimVoiceHold: vi.fn(),
     openVoiceHold: vi.fn(),
     recordVoiceActivity: vi.fn(),
+    countOpenVoiceHolds: vi.fn(),
   });
 
 export const createMockAuthSessionRepository = (): MockedObject<IAuthSessionRepository> =>

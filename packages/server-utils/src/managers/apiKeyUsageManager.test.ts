@@ -137,6 +137,16 @@ describe('ApiKeyUsageManager.logUsage', () => {
     expect(beginMock.mock.calls.at(-1)?.[0]).not.toHaveProperty('mcpTool');
   });
 
+  it('stamps the MCP outcome, cause and page when set and omits them when absent', async () => {
+    const params = { ...baseParams, source: 'mcp' as const, ownerType: CreditHolderType.User } as const;
+    const mcp = { mcpOutcome: 'tool_error', mcpErrorCause: 'missing_scope', mcpPage: 'abc123' } as const;
+    await ApiKeyUsageManager.logUsage({ ...params, mcpTool: 'publish_live_artifact', ...mcp });
+    expect(createMock).toHaveBeenCalledWith(expect.objectContaining(mcp));
+
+    await ApiKeyUsageManager.logUsage(params);
+    for (const field of Object.keys(mcp)) expect(createMock.mock.calls.at(-1)?.[0]).not.toHaveProperty(field);
+  });
+
   it('drops a standing that has no app and stamps nothing for a personal key', async () => {
     await ApiKeyUsageManager.logUsage({
       ...baseParams,

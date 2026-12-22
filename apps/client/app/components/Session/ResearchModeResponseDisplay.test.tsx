@@ -1,6 +1,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { scaledPx } from '@client/app/utils/pxToRem';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { CitableSource, IChatHistoryItem } from '@bike4mind/common';
@@ -158,14 +159,27 @@ function rect(left: number, width: number): DOMRect {
   return { x: left, y: 0, left, top: 0, width, height: 400, right: left + width, bottom: 400, toJSON: () => ({}) };
 }
 
+// The chat row's side padding around the block's column, in design px.
+const CHAT_ROW_PADDING_PX = 40;
+
 /**
- * jsdom lays nothing out, so give the block's column and the chat pane their widths. Stubbed on
- * HTMLElement, where a file sharing this worker may have left its own copy shadowing Element's.
+ * jsdom lays nothing out, so give the block's column and the chat pane their widths. `columnWidth`
+ * is the column at 100%: the chat row is rem-sized, so at a larger Text size the row and its padding
+ * grow with the root font size, capped by the pane, as in the app. Read on every call, so a test
+ * can change the Text size after mounting. Stubbed on HTMLElement, where a file sharing this worker
+ * may have left its own copy shadowing Element's.
  */
 function stubLayout(columnWidth: number, paneWidth = 0) {
-  const columnLeft = paneWidth ? (paneWidth - columnWidth) / 2 : 0;
+  const scaledColumn = () => {
+    const scale = scaledPx(1);
+    const row = (columnWidth + CHAT_ROW_PADDING_PX) * scale;
+    return (paneWidth ? Math.min(paneWidth, row) : row) - CHAT_ROW_PADDING_PX * scale;
+  };
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    if (this.getAttribute('data-testid') === 'research-results') return rect(columnLeft, columnWidth);
+    if (this.getAttribute('data-testid') === 'research-results') {
+      const width = scaledColumn();
+      return rect(paneWidth ? (paneWidth - width) / 2 : 0, width);
+    }
     if (this.hasAttribute('data-chat-pane')) return rect(0, paneWidth);
     return rect(0, 0);
   });
@@ -951,6 +965,52 @@ describe('ResearchModeResponseDisplay', () => {
       expect(block().style.width).toBe(`${width}px`);
       expect(block().style.marginLeft).toBe(`${Math.round((paneWidth - width) / 2 - (paneWidth - 910) / 2)}px`);
       expect(columns()).toBe(expected);
+    });
+
+    it('fits fewer, wider columns at a larger text size', () => {
+      document.documentElement.style.fontSize = '24px';
+      try {
+        stubLayout(910, 2000);
+        renderDisplay({ results: FOUR_RESULTS }, { inPane: true });
+        showGrid();
+        // The gutters scale too: 2000 - 2 * 36.
+        expect(block().style.width).toBe('1928px');
+        // 1928px holds 4 columns at 100%, but at 150% each needs 630px.
+        expect(columns()).toBe('2');
+      } finally {
+        document.documentElement.style.fontSize = '';
+      }
+    });
+
+    it('re-lays out the grid when the Text size changes while it is showing', () => {
+      // Nothing subscribes to the Text size: the rem-sized chat row resizes, and the observer re-measures.
+      const resizeCallbacks: Array<() => void> = [];
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: () => void) {
+            resizeCallbacks.push(callback);
+          }
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        }
+      );
+      try {
+        stubLayout(910, 2000);
+        renderDisplay({ results: FOUR_RESULTS }, { inPane: true });
+        showGrid();
+        expect(columns()).toBe('4');
+
+        document.documentElement.style.fontSize = '24px';
+        act(() => resizeCallbacks.forEach(callback => callback()));
+
+        expect(block().style.width).toBe('1928px');
+        expect(columns()).toBe('2');
+      } finally {
+        document.documentElement.style.fontSize = '';
+        vi.unstubAllGlobals();
+      }
     });
 
     it('stays in its column outside a chat pane, for a single result, or when the pane is no wider', () => {

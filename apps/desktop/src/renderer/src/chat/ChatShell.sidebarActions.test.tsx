@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act } from './lazyPanel.testHelper';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatSession, ChatSessionSummary } from '@shared/chat';
@@ -7,6 +7,7 @@ import type { SidebarSectionsState } from '@shared/sidebarSections';
 import type { SessionWorktreeRemoval } from '@shared/worktreeRemoval';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
+import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { clearLastSession } from './lastSession';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
@@ -100,7 +101,8 @@ let createSession = vi.fn<(request?: unknown) => Promise<unknown>>();
 const deleteSession = vi.fn<(sessionId: string, removeWorktree: boolean) => Promise<void>>();
 const deleteSessionTree = vi.fn<(...args: unknown[]) => Promise<{ deleted: string[]; error?: string }>>();
 let nestedSessions: ChatSessionSummary[] = [];
-const inspectWorktreeRemoval = vi.fn<(sessionId: string) => Promise<SessionWorktreeRemoval | null>>();
+const inspectWorktreeRemoval =
+  vi.fn<(sessionId: string, alsoDeleting?: string[]) => Promise<SessionWorktreeRemoval | null>>();
 
 beforeEach(() => {
   deleteSession.mockReset();
@@ -359,8 +361,16 @@ describe('bulk deleting from the sidebar', () => {
   const rowOf = (id: string) =>
     document.querySelector<HTMLElement>(`[data-testid="chat-session-item"][data-session-id="${id}"]`)!;
 
-  it('confirms once, deletes every selected session and closes the open one', async () => {
+  it('removes a shared worktree after deleting its other selected owner', async () => {
     nestedSessions = [OTHER];
+    inspectWorktreeRemoval.mockImplementation(async (_id, alsoDeleting) =>
+      alsoDeleting ? safe : { ...safe, safe: false, removable: false, reason: 'Used by another conversation' }
+    );
+    let completeOther!: () => void;
+    deleteSession.mockImplementation(id => {
+      if (id === OTHER.id) return new Promise<void>(resolve => (completeOther = resolve));
+      return Promise.resolve();
+    });
     await openSession();
     for (const id of [OPEN.id, OTHER.id]) {
       await act(async () => {
@@ -372,20 +382,22 @@ describe('bulk deleting from the sidebar', () => {
     );
     await act(async () => el('chat-bulk-delete-btn').click());
     expect(el('bulk-delete-dialog').textContent).toContain('Delete 2 chats?');
+    expect(query(`bulk-delete-worktree-checkbox-${OPEN.id}`)).toBeTruthy();
+    expect(query(`bulk-delete-worktree-checkbox-${OTHER.id}`)).toBeNull();
     expect(deleteSession).not.toHaveBeenCalled();
 
     await act(async () => el('bulk-delete-confirm-btn').click());
-    await act(async () => undefined);
+    expect(deleteSession).toHaveBeenCalledExactlyOnceWith(OTHER.id, false);
+    await act(async () => completeOther());
     expect(deleteSession).toHaveBeenCalledTimes(2);
-    expect(deleteSession).toHaveBeenCalledWith(OPEN.id, false);
-    expect(deleteSession).toHaveBeenCalledWith(OTHER.id, false);
-    expect(inspectWorktreeRemoval).not.toHaveBeenCalled();
+    expect(deleteSession).toHaveBeenLastCalledWith(OPEN.id, true);
     expect(query('chat-session-item')).toBeNull();
     expect(query('chat-session-title')).toBeNull();
   });
 
   it('skips a selected chat that is already being deleted instead of counting it as a failure', async () => {
     nestedSessions = [OTHER];
+    inspectWorktreeRemoval.mockResolvedValue(null);
     await openSession();
     let resolve!: () => void;
     deleteSession.mockReturnValueOnce(new Promise<void>(done => (resolve = done)));

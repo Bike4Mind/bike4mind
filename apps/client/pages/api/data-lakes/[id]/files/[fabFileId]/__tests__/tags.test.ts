@@ -84,6 +84,7 @@ vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async () => 
 });
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({ toAccessContext: h.toAccessContext }));
 
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
 import handler from '../tags';
 
 const makeRes = () => {
@@ -235,6 +236,22 @@ describe('PUT /api/data-lakes/[id]/files/[fabFileId]/tags', () => {
     };
 
     await expect(call(readOnly, res)).rejects.toThrow();
+    expect(h.setDataLakeFileTags).not.toHaveBeenCalled();
+  });
+
+  it('refuses an MCP key before the lake gate or the write', async () => {
+    const mcp = {
+      method: 'PUT',
+      query: { id: 'lake1', fabFileId: 'f1' },
+      body: { tags: ['lk:x'] },
+      apiKeyInfo: { keyId: 'k', scopes: ['datalake:write'], exposureCeiling: 'private' },
+    };
+
+    await expect(call(mcp, makeRes().res)).rejects.toMatchObject({
+      statusCode: 403,
+      message: MCP_KEY_LAKE_JOIN_REFUSED,
+    });
+    expect(h.assertLakeAccessById).not.toHaveBeenCalled();
     expect(h.setDataLakeFileTags).not.toHaveBeenCalled();
   });
 

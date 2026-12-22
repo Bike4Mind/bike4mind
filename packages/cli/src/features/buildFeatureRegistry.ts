@@ -46,7 +46,7 @@ export async function buildFeatureRegistry(params: {
   // plugins) so a collision is caught at build time, not as a 400 mid-session.
   const claimedToolNames = new Set(params.reservedToolNames ?? []);
   for (const module of builtins) {
-    registry.register(module);
+    registry.register(module, { kind: 'builtin-module', module: module.name });
     for (const tool of module.getTools()) {
       claimedToolNames.add(tool.toolSchema.name);
     }
@@ -96,7 +96,7 @@ export async function buildFeatureRegistry(params: {
       continue;
     }
 
-    registry.register(module);
+    registry.register(module, { kind: 'plugin', packageName: descriptor.name });
     toolNames.forEach(n => claimedToolNames.add(n));
     loaded.push(descriptor.name);
   }

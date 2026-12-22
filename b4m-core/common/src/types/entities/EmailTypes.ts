@@ -1,11 +1,30 @@
 import { IBaseRepository, IMongoDocument } from '.';
 import { PaginatedResponse } from '../common';
+import type { EmailComputedVariable } from '../../schemas/emailJobVariables';
 import type { EmailRecipientFilter } from '../../schemas/emailRecipientFilter';
 
 // ================== ENUMS ==================
 
-/** What the transport did with one message: `at` is when it accepted it. */
-export type EmailDeliveryOutcome = { ok: true; at: Date } | { ok: false; error: string };
+/**
+ * What the transport did with one message: `at` is when it accepted it. `messageId` is the
+ * provider's id for the message, the key SES bounce and complaint events are matched back by.
+ */
+export type EmailDeliveryOutcome = { ok: true; at: Date; messageId?: string } | { ok: false; error: string };
+
+/** Why an address stopped receiving campaign mail without the reader asking (SES feedback). */
+export type EmailSuppressionReason = 'bounce' | 'complaint';
+
+/** A bounce or complaint SES reported for one sent message. */
+export interface EmailSendFeedback {
+  kind: 'bounce' | 'complaint';
+  /** SES bounceType (Permanent, Transient, Undetermined) or complaintFeedbackType. */
+  type?: string;
+  /** SES bounceSubType, e.g. General, NoEmail, MailboxFull. */
+  subType?: string;
+  /** SES feedbackId; one per bounce or complaint report. */
+  feedbackId: string;
+  at: Date;
+}
 
 export enum EmailJobStatus {
   DRAFT = 'draft',
@@ -72,6 +91,9 @@ export const EMAIL_CATEGORY_DESCRIPTIONS: Record<EmailCategory, string> = {
 
 // ================== EMAIL TEMPLATE ==================
 
+/** Inbox clients show roughly the first 100-150 characters; the cap only bounds storage. */
+export const PREHEADER_MAX_LENGTH = 255;
+
 /**
  * Base interface for email template data
  */
@@ -82,6 +104,7 @@ export interface IEmailTemplate {
   subject: string; // supports variables like {{userName}}
   htmlContent: string; // HTML template with variables
   textContent?: string; // Plain text part; derived from htmlContent when empty
+  preheader?: string; // Inbox preview text, injected as the first (hidden) element of the HTML and first line of the text
   category: EmailCategory;
   // Sender overrides, each falling back to the global sender. fromAddress must be on the sending domain.
   fromName?: string;
@@ -124,6 +147,7 @@ export interface IEmailJob {
   templateId: string;
   subject?: string; // override template subject
   variables: Record<string, string>; // job-level variables
+  computedVariables?: EmailComputedVariable[]; // evaluated per send, see renderCampaign in server-utils
   category: EmailCategory;
   status: EmailJobStatus;
 
@@ -137,6 +161,9 @@ export interface IEmailJob {
   // Test Mode - sends to test addresses instead of actual recipients
   isTestMode?: boolean;
   testEmailAddresses?: string[]; // emails to send to when in test mode
+
+  /** Generated once per unsaved campaign form, so a repeated create from that form returns the same job. */
+  draftKey?: string;
 
   // Scheduling
   scheduledAt?: Date;
@@ -160,6 +187,24 @@ export interface IEmailJob {
   // Audit
   createdBy: string;
   startedBy?: string; // Who triggered the campaign (user ID or 'scheduler' for automated)
+
+  /** Unguessable key of the public web version page; absent on jobs created before it existed until their next send. */
+  webVersionToken?: string;
+
+  /** Neutral render inputs for the first run with a confirmed non-staff, non-test transport success. */
+  webVersionSnapshot?: EmailWebVersionSnapshot;
+  /** An unbound legacy snapshot lacks this proof and is not served. */
+  webVersionDeliveredAttemptId?: string | null;
+}
+
+/** De-personalised render inputs, frozen when a campaign first goes to real (non-test, non-staff-only) recipients. */
+export interface EmailWebVersionSnapshot {
+  subject: string;
+  htmlContent: string;
+  textContent?: string;
+  preheader?: string;
+  variables: Record<string, string>;
+  sentAt: Date;
 }
 
 /**
@@ -171,7 +216,11 @@ export interface IEmailJobDocument extends IEmailJob, IMongoDocument {}
  * Repository interface for email job operations
  */
 export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> {
+  findByDraftKey: (draftKey: string) => Promise<IEmailJobDocument | null>;
   findByStatus: (status: EmailJobStatus) => Promise<IEmailJobDocument[]>;
+  findByWebVersionToken: (token: string) => Promise<IEmailJobDocument | null>;
+  ensureWebVersionToken: (id: string) => Promise<string | null>;
+  createWebVersionCandidate: (id: string, snapshot: EmailWebVersionSnapshot) => Promise<string | null>;
   findDueScheduledJobs: () => Promise<IEmailJobDocument[]>;
   listJobs: (options: {
     page: number;
@@ -221,6 +270,7 @@ export interface IEmailSendAttempt {
   isTestEmail?: boolean; // Was this a test send?
   originalRecipient?: string; // If test, the original intended recipient email
   testSubjectIndicator?: boolean; // Whether [TEST] was added to subject
+  isStaffOnly?: boolean; // Sent by a run restricted to staff domains; absent on attempts that predate the marker
 
   // Send metadata
   sentBy?: string; // User who triggered this send
@@ -234,6 +284,18 @@ export interface IEmailSendAttempt {
   // Batch send lease and sent marker (apps/workers/src/queueHandlers/emailBatch.ts)
   claimedAt?: Date;
   sendAccepted?: { at: Date; queued: boolean };
+
+  /** Reference to the job-owned candidate for this orchestration. Null means ineligible for publication. */
+  webVersionCandidateId?: string | null;
+  /** Retired anchor fields, retained only to keep old documents hidden and redacted. */
+  webVersionSourceAttemptId?: string | null;
+  webVersionCandidate?: EmailWebVersionSnapshot;
+  /** Records a successful transport result even when open/click state already advanced. */
+  webVersionTransportAcceptedAt?: Date;
+
+  // SES feedback (apps/workers/src/queueHandlers/sesFeedback.ts)
+  providerMessageId?: string;
+  feedback?: EmailSendFeedback;
 }
 
 /**
@@ -273,6 +335,11 @@ export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendA
   markSendAccepted: (id: string, accepted: { at: Date; queued: boolean }) => Promise<boolean>;
   markOpened: (trackingToken: string) => Promise<IEmailSendAttemptDocument | null>;
   recordClick: (trackingToken: string, link: string) => Promise<IEmailSendAttemptDocument | null>;
+  recordFeedback: (
+    providerMessageId: string,
+    feedback: EmailSendFeedback,
+    status?: EmailSendStatus.BOUNCED | EmailSendStatus.COMPLAINED
+  ) => Promise<{ jobId: string; applied: boolean } | null>;
   getJobSummary: (jobId: string) => Promise<{
     total: number;
     pending: number;
@@ -280,6 +347,10 @@ export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendA
     sent: number;
     failed: number;
     cancelled: number;
+    /** Subset of `failed`. */
+    bounced: number;
+    /** Subset of `sent`: a complaint is about mail that arrived. */
+    complained: number;
     testEmails: {
       total: number;
       pending: number;
@@ -287,6 +358,8 @@ export interface IEmailSendAttemptRepository extends IBaseRepository<IEmailSendA
       sent: number;
       failed: number;
       cancelled: number;
+      bounced: number;
+      complained: number;
     };
   }>;
   cancelPendingAttempts: (jobId: string, userIds?: string[]) => Promise<number>;
@@ -312,6 +385,15 @@ export interface IEmailPreferences {
   unsubscribeToken: string;
 
   unsubscribedAt?: Date;
+  /**
+   * The send attempt whose email link made the latest unsubscribe; unset when it came from anywhere else.
+   * That link may undo it even though its email is older than unsubscribedAt (pages/api/email/unsubscribe.ts).
+   */
+  unsubscribedViaAttemptId?: string;
+
+  // Set by SES feedback alongside globalUnsubscribe, so suppression is told apart from a reader's choice.
+  suppressedAt?: Date;
+  suppressionReason?: EmailSuppressionReason;
 }
 
 /**
@@ -320,14 +402,59 @@ export interface IEmailPreferences {
 export interface IEmailPreferencesDocument extends IEmailPreferences, IMongoDocument {}
 
 /**
+ * The email link asking to re-subscribe: its send attempt and when that email was sent. A link may only undo an
+ * unsubscribe its email predates when that same link made it (pages/api/email/unsubscribe.ts).
+ */
+export type ResubscribeLink = { attemptId: string; sentAt: Date };
+
+export type ResubscribeResult = { ok: true } | { ok: false; reason: 'stale_link' };
+
+export type ClearGlobalUnsubscribeResult = { ok: true } | { ok: false; reason: 'suppressed' | 'stale_link' };
+
+/** What the preference surfaces (unsubscribe page, Settings, admin) read about one address. */
+export interface EmailPreferencesView {
+  email: string;
+  unsubscribedCategories: EmailCategory[];
+  globalUnsubscribe: boolean;
+  unsubscribedAt?: Date;
+  /** Present when SES feedback stopped the address; not clearable from these surfaces. */
+  suppression?: { reason?: EmailSuppressionReason; at: Date };
+}
+
+export const toEmailPreferencesView = (
+  prefs: Pick<
+    IEmailPreferences,
+    'email' | 'unsubscribedCategories' | 'globalUnsubscribe' | 'unsubscribedAt' | 'suppressedAt' | 'suppressionReason'
+  >
+): EmailPreferencesView => ({
+  email: prefs.email,
+  unsubscribedCategories: prefs.unsubscribedCategories,
+  globalUnsubscribe: prefs.globalUnsubscribe,
+  ...(prefs.unsubscribedAt && { unsubscribedAt: prefs.unsubscribedAt }),
+  ...(prefs.suppressedAt && {
+    suppression: { at: prefs.suppressedAt, ...(prefs.suppressionReason && { reason: prefs.suppressionReason }) },
+  }),
+});
+
+/**
  * Repository interface for email preferences operations
  */
 export interface IEmailPreferencesRepository extends IBaseRepository<IEmailPreferencesDocument> {
   findByEmail: (email: string) => Promise<IEmailPreferencesDocument | null>;
   findByUnsubscribeToken: (token: string) => Promise<IEmailPreferencesDocument | null>;
   findOrCreate: (email: string, userId?: string, subscriberId?: string) => Promise<IEmailPreferencesDocument>;
-  unsubscribeFromCategory: (email: string, category: EmailCategory) => Promise<void>;
-  globalUnsubscribe: (email: string) => Promise<void>;
+  /** `viaAttemptId` names the send attempt whose email link made this unsubscribe, if any. */
+  unsubscribeFromCategory: (email: string, category: EmailCategory, viaAttemptId?: string) => Promise<void>;
+  globalUnsubscribe: (email: string, viaAttemptId?: string) => Promise<void>;
+  /** With `link`, refuses (stale_link) when a later unsubscribe that link did not make is on the row. */
+  resubscribeToCategory: (email: string, category: EmailCategory, link?: ResubscribeLink) => Promise<ResubscribeResult>;
+  /**
+   * Clears a reader's own "unsubscribe from all". Refuses a suppressed address (bounce or complaint):
+   * re-subscribing must never undo a suppression.
+   */
+  clearGlobalUnsubscribe: (email: string, link?: ResubscribeLink) => Promise<ClearGlobalUnsubscribeResult>;
+  /** Stops all campaign mail to `email` after a permanent bounce or a complaint. Idempotent. */
+  suppress: (email: string, reason: EmailSuppressionReason, at: Date) => Promise<void>;
   /** The subset of `emails` (any case) whose address has a global unsubscribe set, lowercased. */
   findGloballyUnsubscribedEmails: (emails: string[]) => Promise<string[]>;
 }

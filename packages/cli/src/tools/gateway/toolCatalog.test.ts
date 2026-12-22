@@ -143,12 +143,12 @@ describe('ToolCatalog resolution order', () => {
     expect(resolveStaticToolDescriptor('skill_hook:post-invoke')?.source.kind).toBe('hook');
   });
 
-  it('falls back to prompt_default and read-only for an unknown tool', () => {
+  it('falls back to prompt_default and not read-only for an unknown tool', () => {
     const catalog = new ToolCatalog();
     expect(catalog.resolve('some_unknown_tool')).toBeUndefined();
     expect(catalog.category('some_unknown_tool')).toBe('prompt_default');
     expect(catalog.canTrust('some_unknown_tool')).toBe(true);
-    expect(catalog.isReadOnly('some_unknown_tool')).toBe(true);
+    expect(catalog.isReadOnly('some_unknown_tool')).toBe(false);
   });
 
   it('keeps registrations per instance', () => {

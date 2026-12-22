@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatApprovalMode, ChatStreamEvent, ChatToolCall } from '@shared/chat';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
 import type { AccessStore } from './tools/AccessStore';
@@ -250,6 +250,11 @@ describe('ChatService approval gate', () => {
   /** A slow reviewer is not the agent working: the card's wait must not spend the turn's time budget. */
   it('does not count time spent waiting on an approval card toward the time budget', async () => {
     // Long enough for a round's own work, shorter than the card wait below.
+    // The budget and the turn clock both read Date.now, so the card wait is skewed rather than slept.
+    const realNow = Date.now;
+    let skew = 0;
+    const now = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + skew);
+    onTestFinished(() => now.mockRestore());
     service = new ChatService({ ...deps, turnLimits: { wallClockMs: 1_500 } });
     const id = await askingSession();
     await service.send(id, 'run it');
@@ -259,7 +264,7 @@ describe('ChatService approval gate', () => {
     streams[0].write(frame('[DONE]'));
     const approvalId = await pendingApprovalId();
     // Past the whole 1.5s budget, all of it on the card.
-    await new Promise(resolve => setTimeout(resolve, 2_000));
+    skew += 2_000;
     approvals.resolve(approvalId, { decision: 'once' });
 
     // A second request means the turn carried on rather than stopping at turn_time_limit.

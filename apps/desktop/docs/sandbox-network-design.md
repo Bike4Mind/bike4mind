@@ -154,7 +154,7 @@ Defaults, shipped in code and shown read-only in Settings:
 
 Additions:
 
-- **User list:** Settings > Approvals > "Sandbox network". Hosts added here apply to every project.
+- **User list:** Settings > Permissions > "Sandbox network". Hosts added here apply to every project.
 - **Project list:** kept in the app's data folder, keyed by project path. It is never read from a
   file in the repo, because the sandboxed command could write that file.
 - **Storage is a protected location:** both lists live in the app's data folder (the Electron
@@ -166,6 +166,8 @@ Additions:
   - The action runs in the main process only, never as a model tool call.
   - It shows the exact host in ASCII, and in punycode for an internationalized name.
   - It offers only the host the proxy refused, never a value taken from other model output.
+  - The action shows under the tool row, even when the call then ran again outside and succeeded
+    (4.9). Allowing the host keeps the next run of that call inside the sandbox.
 
 **Decision (v1):** a host not on the list gets `403` with a one-line body naming the host. The
 call is logged, and the sandboxed command fails. The model may retry with `unsandboxed: true`.
@@ -277,6 +279,29 @@ can use. It is never set for a call that has an unread sub-command.
   config or names a program to run. The script also must not change program lookup (`PATH=`,
   `GH_HOST=`, a function or an alias) or name a token variable (`GH_TOKEN`, `GITHUB_TOKEN`, jq's
   `$ENV` or `env`). Any other call keeps today's route.
+- A second rule (`githubLoginWordsRule`) admits more, and the login goes to a call either rule
+  admits. It runs the same checks over the words bash hands each program, read with the read
+  grant's grammar (4.11, `plainScript`; inside double quotes only `$` and backtick are refused), so
+  literal text in a quoted argument (a review body that says "env", `-f query=...`) no longer keeps
+  a call off. Its programs are `cd`, `gh` and `git` alone.
+- A gh part with a character bash may expand outside quotes (a brace, `*`, `?`, `[`, `$`, a
+  backtick or a leading `~`), or with a `--jq` or `--template` option or a short cluster holding
+  `q` or `t`, gets the login under the first rule only when the whole script also fits that
+  grammar, which refuses all of them, so each gh word, option names included, reaches gh as
+  written.
+- Text filters beside gh (`grep`, `head`, `tail`, `sort`, `uniq`, `cut`, `tr`, `wc`, `echo` and
+  `jq`) never get the login on this route: such a call gets it only through the read grant (4.11),
+  where no process holds the token. A call with filters that the grant does not admit, a write
+  among them, keeps today's route.
+- On both rules, and on the read grant (4.11), no gh or jq part may read the environment
+  (`readsEnvironment`): a jq filter, gh `--jq` or `--template` value, or gh short cluster holding
+  `q` or `t`, whose words as bash hands them over hold `env` or `_TOKEN` in any spelling. A part is
+  gh or jq when any of its words is, so a wrapper or a quoted program name does not hide it, and a
+  `$'...'` or `$"..."` word anywhere in the call is refused rather than decoded.
+  `GH_TOKEN` is set for the whole call, as the launch has one environment; on this route every
+  program in the call is gh, git or `cd`.
+- A `required` call that neither rule nor the read grant admits keeps today's route, logged as
+  `gh-call-shape` unless the app's last login read, still current, found none. gh is not run to find out.
 - With no token, a `required` call keeps the `gh-credentials` deferral, so it routes as before. An
   `optional` one still runs inside without the token, as in step 4. `gh auth` always keeps the
   deferral: it manages the keychain login itself.
@@ -302,8 +327,9 @@ can use. It is never set for a call that has an unread sub-command.
   `networkHosts: [{ host, allowed }]` once the call ends (in a second line, see 4.9). Reason codes
   stay append-only.
 - **The tool result** of a call that hit a refusal names the refused hosts, so the model does not
-  have to guess from an error message. Until step 6 a refused call falls back (4.9), so the model
-  sees only the result of the run outside, and the refused hosts are in the log only.
+  have to guess from an error message. A refused call falls back (4.9), so the model sees only the
+  result of the run outside. Since step 6 the call's row also lists each host refused on an HTTPS
+  tunnel for not being on the list, with an "Allow <host> for this project" action (4.3).
 
 ### 4.9 Fallback to the run outside (step 4)
 
@@ -329,6 +355,8 @@ Calls that would only fail inside and run twice take no proxied attempt at all. 
 `network` route, and the approval line records why in `proxyDeferred`, so step 7 can count what later
 steps would move inside (`sandboxRouting.ts` `proxyDeferral`):
 
+- `gh-call-shape`: a call that needs the GitHub login whose shape does not get it (4.7), when the
+  app does not know the login to be missing.
 - `gh-credentials`: a call that needs the GitHub login (any `gh` part, or an ssh GitHub remote) when
   the app cannot read one, and any `gh auth` call. gh is signed in through the keychain, which the
   full profile cannot read. Step 5 lifted the rest by handing gh `GH_TOKEN` and the credential
@@ -443,7 +471,7 @@ programs or environments (`~/.cargo/bin`, `GOBIN`, pipx and poetry environments)
 
 **Hosts.** No change to the default list (4.3). npm-family installs use `registry.npmjs.org`
 and `registry.yarnpkg.com`; git and tarball dependencies use the GitHub hosts already listed.
-Private registries come from the user or project list (Settings > Approvals > "Sandbox network").
+Private registries come from the user or project list (Settings > Permissions > "Sandbox network").
 Hosts that postinstall scripts download from (`nodejs.org` for node-gyp headers, browser and
 binary CDNs) are not added: they are refused and the call falls back, and the log names them, so
 Canary data decides whether any is worth a default.
@@ -485,7 +513,8 @@ without the login in its environment. The app attaches the login to each request
   can reach its socket, so `read` needs all of: macOS; every part of the call read by the scan;
   a pure read with no writes, but for the git fetches below; a script that fits a small grammar
   (`readGrantScript`): simple commands of plain words joined only by `&&`, `||`, `;`, `|` or a
-  newline, each starting with `cd`, `gh`, `git` or `jq` by bare name, with `2>&1`, `>/dev/null` and `2>/dev/null` the only
+  newline, each starting with `cd`, `gh`, `git`, `jq` or another text filter (`grep`, `head`,
+  `tail`, `sort`, `uniq`, `cut`, `tr`, `wc`, `echo`; beside gh and no git) by bare name, with `2>&1`, `>/dev/null` and `2>/dev/null` the only
   redirects, and outside quotes no other shell character (no `$`, backtick, glob, brace,
   bracket, parenthesis, `!`, `#`, `<`, other `>`, a lone `&` or `~`), with no `$`, backtick,
   glob or `~` inside double quotes either; as many commands read by the grammar, not
@@ -504,7 +533,11 @@ without the login in its environment. The app attaches the login to each request
   options from a fixed list (`-r`, `-c`, `-e`, `-s`, `-n`, `-j`, `-a`, `-S`, `-M`, `-C`, `--tab`
   and their long forms, `--arg`, `--argjson`, `--indent`) and one filter that neither imports
   nor includes a module and names neither `modulemeta` nor `get_search_list`, so it reads only
-  its standard input. `gh api graphql` and any other gh
+  its standard input. Each other text filter has a fixed option list (`FILTER_SPECS`) and no file
+  operand, so it too reads only its standard input: `grep -f`, `--files0-from`, `sort -o`,
+  `sort --compress-program` and any redirect to or from a file get no grant. The lists hold only
+  forms macOS's own tools parse as listed (`grep --context` takes its value only as
+  `--context=N`). `gh api graphql` and any other gh
   command, including `gh pr checks`, `gh pr status`, `gh issue status`, `gh search` and
   `gh run view --log`, keeps the `GH_TOKEN` route of 4.7 unchanged, as does a call with a write.
   A gh version that sends a request the scope does not cover is withheld and falls back. The
@@ -704,7 +737,7 @@ Each step is its own PR. Steps 1 to 3 change nothing a user sees.
    - defaults, the user list and the per-project list in the data folder;
    - a write denial for that folder in the protected-locations profile;
    - git-remote host discovery;
-   - Settings > Approvals > "Sandbox network", with read-only defaults and editable additions;
+   - Settings > Permissions > "Sandbox network", with read-only defaults and editable additions;
    - all behind a preference that is off on stable and on in prerelease builds.
 3. **Routing split:** `networkReason` returns proxyable or not proxyable, applied in the order of
    4.6, with tests over the existing routing cases. With the preference off, both still route

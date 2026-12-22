@@ -142,8 +142,27 @@ describe('moderateImageOrThrow (moderation gate)', () => {
       })
     ).resolves.toBeUndefined();
 
-    expect(service.checkImage).toHaveBeenCalledWith(buffer, 'image/png');
+    expect(service.checkImage).toHaveBeenCalledWith(buffer, 'image/png', undefined);
     expect(record).not.toHaveBeenCalled();
+  });
+
+  it('passes checkOptions through to checkImage unchanged', async () => {
+    const service: ImageModerationService = { checkImage: vi.fn().mockResolvedValue(undefined) };
+    const buffer = Buffer.from('bytes');
+    const checkOptions = { reserveDetectorCalls: vi.fn().mockResolvedValue(true) };
+
+    await moderateImageOrThrow({
+      service,
+      enabled: true,
+      incidents: undefined,
+      buffer,
+      mimeType: 'image/png',
+      incidentMeta: makeMeta(),
+      logger: Logger.globalInstance,
+      checkOptions,
+    });
+
+    expect(service.checkImage).toHaveBeenCalledWith(buffer, 'image/png', checkOptions);
   });
 
   it('enabled=false: checkImage is NOT called (skipped)', async () => {

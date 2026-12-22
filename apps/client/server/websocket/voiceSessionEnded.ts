@@ -34,6 +34,7 @@ import {
   isVoiceLedgerKeyTaken,
   recordVoiceUsage,
   VOICE_TRANSACTION_OPTIONS,
+  recordVoiceCallEnded,
 } from '@bike4mind/server-utils/voice/settleVoiceHold';
 
 export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async (event, context, logger) => {
@@ -246,6 +247,21 @@ export const func = withWebSocketContext<APIGatewayProxyWebsocketEventV2>(async 
             transactionId: `realtime-voice-close:${sessionId}:${startedAt.toISOString()}`,
             apiKeyId: claimed.apiKeyId,
             ...(shortfall > 0 ? { metadata: { shortfallCredits: shortfall } } : {}),
+          });
+        }
+        // Everything the call paid, the responses billed earlier plus this frame.
+        const total = billed + charged;
+        // Connected from the first billed response (recordVoiceActivity above), never the hold's start:
+        // a hold closed without a conversation still pays its floor but is not a finished call.
+        if (total > 0 && session.voiceConnectedAt) {
+          await recordVoiceCallEnded({
+            userId: user.id,
+            sessionId,
+            provider: 'openai',
+            connectedAt: new Date(session.voiceConnectedAt),
+            endedAt: new Date(startedAt.getTime() + elapsedMs),
+            chargedCredits: total,
+            holdStartedAt: startedAt,
           });
         }
         return { credits: charged, capped, floor: floored ? floor : null };

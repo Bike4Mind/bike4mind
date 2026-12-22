@@ -7,7 +7,7 @@ import { useQuestPreparation } from '@client/app/hooks/useQuestPreparation';
 import { setQuestLaunchIntent, consumeTrustedQuestLaunch } from '@client/app/utils/questLaunchIntent';
 
 const NewNotebookPage = () => {
-  const { setCurrentSession, setCurrentSessionId, setWorkBenchAgents } = useSessions();
+  const { currentSessionId, setCurrentSession, setCurrentSessionId, setWorkBenchAgents } = useSessions();
   const { clearAllSessions } = useWorkBenchActions();
   const search = useSearch({ strict: false }) as { goal?: string; article?: string };
   const navigate = useNavigate();
@@ -16,6 +16,9 @@ const NewNotebookPage = () => {
   // notebook" action, and re-running it because a search param later changed would clear a live
   // session out from under the user.
   const arrivedWithDeepLink = useRef(!!search.article);
+  // With no chat open, adds (Files Manager on Gears or Projects) stage into the '' bucket, which is
+  // the one /new shows. Those files are for this notebook; only a chat being left gets cleared.
+  const arrivedWithoutChat = useRef(!currentSessionId);
   const { setPreparingQuest, isPreparingQuest } = useQuestPreparation();
 
   useDocumentTitle(search.goal || isPreparingQuest ? 'Preparing Quest...' : 'New Notebook');
@@ -49,7 +52,7 @@ const NewNotebookPage = () => {
   useEffect(() => {
     // Clear workbench state for new notebook
     console.log('🧹 Clearing all workbench files for new notebook');
-    clearAllSessions();
+    clearAllSessions(arrivedWithoutChat.current ? '' : undefined);
     setWorkBenchAgents([]);
 
     setCurrentSession(null);

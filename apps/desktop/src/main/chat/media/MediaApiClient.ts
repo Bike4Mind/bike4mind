@@ -314,7 +314,7 @@ export class MediaApiClient {
         )
       );
     } catch (error) {
-      throw toMediaError(error, 'Uploading the input image');
+      throw toMediaError(error, 'Uploading the file');
     }
     try {
       const target = new URL(upload.upload_url, this.api.getAxiosInstance().defaults.baseURL ?? undefined);
@@ -325,7 +325,7 @@ export class MediaApiClient {
         maxBodyLength: Infinity,
       });
     } catch (error) {
-      throw toMediaError(error, 'Uploading the input image');
+      throw toMediaError(error, 'Uploading the file');
     }
     return upload;
   }
@@ -337,6 +337,14 @@ export class MediaApiClient {
       );
     } catch (error) {
       throw toMediaError(error, 'Checking the input image');
+    }
+  }
+
+  async deleteFile(fileId: string): Promise<void> {
+    try {
+      await this.api.delete(`/api/v1/files/${encodeURIComponent(fileId)}`, { timeout: TIMEOUT_MS.download });
+    } catch (error) {
+      throw toMediaError(error, 'Removing the input image');
     }
   }
 

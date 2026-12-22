@@ -6,6 +6,8 @@ import {
   ApiKeyScopeValue,
   IUserApiKeyRateLimit,
   IUserDocument,
+  McpCallOutcome,
+  McpErrorCause,
   OAuthClientUnpaidAccountLimits,
   PayerStanding,
 } from '@bike4mind/common';
@@ -50,7 +52,10 @@ declare global {
       exposureCeiling?: ApiKeyExposureCeiling;
       /** 'connector' for an MCP connector grant (connectorGrantAuth); absent for a UserApiKey. */
       credentialKind?: 'connector';
-      /** A connector grant whose account lacks paid standing, so its paid scopes were narrowed away. */
+      /**
+       * A connector grant whose account lacks paid standing, or whose client registration is unverified, so its paid
+       * scopes were narrowed away.
+       */
       nonSpending?: true;
       /** The exchange key owner's paid standing at mint; absent when the mint could not read it. */
       payerStanding?: PayerStanding;
@@ -113,6 +118,10 @@ declare global {
       apiKeyFailureReason?: string;
       /** The MCP tool a hosted `tools/call` ran, logged on ApiKeyUsageLog so latency groups per tool. */
       mcpTool?: string;
+      /** How that hosted MCP call ended, why it failed, and the page it acted on; logged with mcpTool. */
+      mcpOutcome?: McpCallOutcome;
+      mcpErrorCause?: McpErrorCause;
+      mcpPage?: string;
       locals?: {
         params?: Record<string, string | undefined>;
       };

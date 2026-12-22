@@ -93,7 +93,7 @@ export const COVER: Readonly<
   guarded: { rule: true, allowances: ['exact'] },
   unverifiable: { rule: true, allowances: ['exact', 'shape'] },
   'unread-write': { rule: true, wholeTool: true, allowances: ['exact'] },
-  // Only an exact answer, keyed on the write generation (shellTools.ts `runKey`), so a rewrite asks again; no rule.
+  // An exact chat answer is keyed on the write generation so a rewrite asks again.
   'session-code-outside': { rule: false, allowances: ['exact'] },
   consent: { rule: true, allowances: ['exact'] },
   identity: { rule: true, allowances: ['exact'] },
@@ -145,6 +145,7 @@ export interface DecisionInput {
    */
   namedSite?: boolean;
   sandboxEscapeRule?: string;
+  outsideSandboxRule?: string;
   outboundWriteRule?: string;
 }
 
@@ -192,6 +193,9 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
     return settled ? { verdict: 'allow', step: 'chat-allowance', effect } : { verdict: 'ask', step: 'floor', effect };
   }
   if (asksByRule) return { verdict: 'ask', step: 'ask-rule', effect, rule: part.rule?.text };
+  if (input.outsideSandboxRule && (effect === 'session-code-outside' || effect === 'escape')) {
+    return { verdict: 'allow', step: 'allow-rule', effect, rule: input.outsideSandboxRule };
+  }
   if (input.sandboxEscapeRule && effect === 'escape') {
     return { verdict: 'allow', step: 'allow-rule', effect, rule: input.sandboxEscapeRule };
   }

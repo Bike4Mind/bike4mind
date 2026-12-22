@@ -249,7 +249,7 @@ export interface paths {
     put?: never;
     /**
      * Add a turn to a session
-     * @description Adds a user message to a session (called a "notebook" in the product UI), or to a new one when `new_session` is true, and runs the assistant reply through the same pipeline as the web app, so the turn appears in the session and every other client watching it sees it live. A successful request is answered with an SSE stream (`text/event-stream`): a `meta` event carrying `requestId`, a `turn` event with the new `quest_id` and `session_id`, then `delta` events (`{ quest_id, slot, text }`) that each APPEND `text` to reply slot `slot`, and `replace` events (`{ quest_id, slot, text }`) that REPLACE a slot whole when the server reset or rewrote it (a retry, a rapid-reply handoff). Thinking models stream their reasoning in an earlier slot than the answer. One `settled` event (`{ quest_id, status, failed, credits_used, error_code }`) follows the last slot event, then `data: [DONE]`. `status` is `done` or `stopped`; when `failed` is true the slots hold an explanation rather than an answer, and `error_code` names the cause when it is a known one.
+     * @description Adds a user message to a session (called a "notebook" in the product UI), or to a new one when `new_session` is true, and runs the assistant reply through the same pipeline as the web app, so the turn appears in the session and every other client watching it sees it live. A successful request is answered with an SSE stream (`text/event-stream`): a `meta` event carrying `requestId`, a `turn` event with the new `quest_id` and `session_id`. The `turn` event also includes `refusal: { message?, error_code? }` when the quest already failed before dispatch. Then `delta` events (`{ quest_id, slot, text }`) each APPEND `text` to reply slot `slot`, and `replace` events (`{ quest_id, slot, text }`) that REPLACE a slot whole when the server reset or rewrote it (a retry, a rapid-reply handoff). Thinking models stream their reasoning in an earlier slot than the answer. One `settled` event (`{ quest_id, status, failed, credits_used, error_code }`) follows the last slot event, then `data: [DONE]`. `status` is `done` or `stopped`; when `failed` is true the slots hold an explanation rather than an answer, and `error_code` names the cause when it is a known one.
      *
      *     DISCONNECTS. Closing the stream detaches from the turn; it does not stop it. The turn runs to the end and is saved to the session, and an API key's concurrent-request slot stays held until the turn finishes. Stop a turn with `POST /api/sessions/{id}/chat/stop-reply`.
      *
@@ -5729,6 +5729,18 @@ export interface components {
           type: 'turn';
           quest_id: string;
           session_id: string;
+          refusal?: {
+            message?: string;
+            /** @enum {string} */
+            error_code?:
+              | 'insufficient_credits'
+              | 'spend_cap_exceeded'
+              | 'spend_frozen'
+              | 'free_quest_limit_reached'
+              | 'run_budget_exhausted'
+              | 'admin_ai_budget_exhausted'
+              | 'content_blocked';
+          };
         }
       | {
           /** @enum {string} */
@@ -7757,12 +7769,14 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`), `deleteFunction` (a function), or `addDataLakeFile` (a file added to a shared data lake; its `result` carries `lake_id`, `file_id`, `file_count` and `total_size_bytes`). */
       operation: string;
       public_id: string | null;
-      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
+      /** @description The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
+        /** @description With `addDataLakeFile`: the name of the file the action adds. */
+        subject?: string;
         from?: string;
         to: string;
       };
@@ -7780,12 +7794,14 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`), `deleteFunction` (a function), or `addDataLakeFile` (a file added to a shared data lake; its `result` carries `lake_id`, `file_id`, `file_count` and `total_size_bytes`). */
       operation: string;
       public_id: string | null;
-      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
+      /** @description The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
+        /** @description With `addDataLakeFile`: the name of the file the action adds. */
+        subject?: string;
         from?: string;
         to: string;
       };
@@ -7814,12 +7830,14 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`), `deleteFunction` (a function), or `addDataLakeFile` (a file added to a shared data lake; its `result` carries `lake_id`, `file_id`, `file_count` and `total_size_bytes`). */
       operation: string;
       public_id: string | null;
-      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
+      /** @description The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
+        /** @description With `addDataLakeFile`: the name of the file the action adds. */
+        subject?: string;
         from?: string;
         to: string;
       };
@@ -7848,12 +7866,14 @@ export interface components {
       id: string;
       /** @enum {string} */
       status: 'pending' | 'executing' | 'approved' | 'failed' | 'declined' | 'expired' | 'withdrawn';
-      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), or `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`). */
+      /** @description The action that waits, e.g. `updateSettings`, `finalize`, `unpublish`, `deleteSession` (a notebook), `startAgentExecution` (an agent run that names outbound tools; its `result` carries `execution_id`), `deleteFunction` (a function), or `addDataLakeFile` (a file added to a shared data lake; its `result` carries `lake_id`, `file_id`, `file_count` and `total_size_bytes`). */
       operation: string;
       public_id: string | null;
-      /** @description The page (or notebook) and the audience the action opens it to; `private` for a delete. */
+      /** @description The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete. */
       summary: {
         title?: string;
+        /** @description With `addDataLakeFile`: the name of the file the action adds. */
+        subject?: string;
         from?: string;
         to: string;
       };
@@ -12951,6 +12971,16 @@ export interface components {
       file_count: number;
       total_size_bytes: number;
     };
+    addDataLakeFileResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
+    };
     removeDataLakeFileResponse200: {
       lake_id: string;
       file_id: string;
@@ -15846,7 +15876,7 @@ export interface components {
       error: string;
       request_id?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'spend_frozen';
+      errorCode?: 'account_suspended' | 'spend_frozen' | 'voice_user_limit' | 'voice_free_paused';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -15887,7 +15917,7 @@ export interface components {
       error: string;
       request_id?: string;
       /** @enum {string} */
-      errorCode?: 'provider_not_configured';
+      errorCode?: 'provider_not_configured' | 'voice_capacity_reached' | 'voice_provider_unavailable';
     };
     /**
      * @example {
@@ -21196,6 +21226,16 @@ export interface components {
            */
           approval: 'default' | 'always_allow' | 'always_ask';
         };
+    deleteFunctionResponse202: {
+      /** @enum {string} */
+      status: 'needs_confirmation';
+      /** @description Poll it at `GET /api/v1/mcp-confirmations/{id}`. */
+      confirmation_id: string;
+      /** @description Where the key owner approves or denies the action, signed in. */
+      confirm_url: string;
+      /** @description When the action lapses unanswered (ISO 8601). */
+      expires_at: string;
+    };
     setFunctionExamplesResponse200: {
       data: {
         id: string;
@@ -26889,7 +26929,10 @@ export interface operations {
   };
   getClientConfig: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description List models for a JWT turn billed to personal credits. API keys retain their own payer. */
+        billing_scope?: 'personal';
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -26948,6 +26991,29 @@ export interface operations {
           'X-Request-ID'?: string;
           /** @description The methods this path serves. GET implies HEAD. */
           Allow?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorResponse'];
+        };
+      };
+      /** @description Request failed validation. */
+      422: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
           [name: string]: unknown;
         };
         content: {
@@ -27339,7 +27405,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions. */
+      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, `functions:author` for a function delete, `datalake:write` for a data lake file, or `artifacts:publish` for other actions. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -27442,7 +27508,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, or `artifacts:publish` for other actions. */
+      /** @description The key needs `ai:chat` or `ai:generate` for an agent run, `functions:author` for a function delete, `datalake:write` for a data lake file, or `artifacts:publish` for other actions. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -39779,6 +39845,29 @@ export interface operations {
           'application/json': components['schemas']['addDataLakeFileResponse200'];
         };
       };
+      /** @description An MCP key or connector asked to add to a lake others can read (public, organization, gated or granted): nothing was added yet. The add waits for the owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. A connector gets a 403 instead. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['addDataLakeFileResponse202'];
+        };
+      };
       /** @description The file does not meet the lake's admission policy (for example, its passages were chunked to a size the lake does not accept). Reprocess the file to the required size, then add it again. */
       400: {
         headers: {
@@ -39813,7 +39902,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `datalake:write`, the caller can read this lake but may not change its membership (including every built-in lake, which is read-only), or Data Lakes are disabled on this deployment. */
+      /** @description The API key lacks `datalake:write`, the caller can read this lake but may not change its membership (including every built-in lake, which is read-only), or Data Lakes are disabled on this deployment. An MCP key or connector also gets this for a lake its owner does not own. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -46113,7 +46202,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key does not hold `ai:generate`, Voice is not enabled on this deployment (`voiceV2Enabled` is off), or the caller already has the maximum number of concurrent voice sessions open (end one first). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      /** @description The API key does not hold `ai:generate`, Voice is not enabled on this deployment (`voiceV2Enabled` is off), or the caller already has the maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts until the voice plan's minutes reset; paid accounts are not affected. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -46266,34 +46355,13 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description ElevenLabs failed to provision the conversation; any reserved credits are refunded. */
-      502: {
-        headers: {
-          /** @description Correlation id for this request; safe to log and quote in support requests. */
-          'X-Request-ID'?: string;
-          /** @description Request quota per minute. */
-          'X-RateLimit-Limit-Minute'?: number;
-          /** @description Requests remaining in the current minute. */
-          'X-RateLimit-Remaining-Minute'?: number;
-          /** @description Unix epoch (seconds) when the minute window resets. */
-          'X-RateLimit-Reset-Minute'?: number;
-          /** @description Request quota per day. */
-          'X-RateLimit-Limit-Day'?: number;
-          /** @description Requests remaining in the current day. */
-          'X-RateLimit-Remaining-Day'?: number;
-          /** @description Unix epoch (seconds) when the day window resets. */
-          'X-RateLimit-Reset-Day'?: number;
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorResponse'];
-        };
-      };
-      /** @description This deployment has no ElevenLabs server API key configured (`errorCode: "provider_not_configured"`). */
+      /** @description No ElevenLabs server API key is configured (`errorCode: "provider_not_configured"`); every voice call slot on this deployment is in use (`errorCode: "voice_capacity_reached"`); or ElevenLabs failed to provision the conversation or its agent cannot take calls (`errorCode: "voice_provider_unavailable"`). Nothing is reserved or charged; retry after `Retry-After`. */
       503: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
           'X-Request-ID'?: string;
+          /** @description Seconds to wait before retrying (busy refusals only). */
+          'Retry-After'?: string;
           /** @description Request quota per minute. */
           'X-RateLimit-Limit-Minute'?: number;
           /** @description Requests remaining in the current minute. */
@@ -62691,6 +62759,29 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
+      /** @description An MCP key or connector asked: nothing was deleted yet. The delete waits for the owner to approve it at `confirm_url`; poll `GET /api/v1/mcp-confirmations/{id}` for the outcome. A connector gets a 403 instead. */
+      202: {
+        headers: {
+          /** @description Correlation id for this request; safe to log and quote in support requests. */
+          'X-Request-ID'?: string;
+          /** @description Request quota per minute. */
+          'X-RateLimit-Limit-Minute'?: number;
+          /** @description Requests remaining in the current minute. */
+          'X-RateLimit-Remaining-Minute'?: number;
+          /** @description Unix epoch (seconds) when the minute window resets. */
+          'X-RateLimit-Reset-Minute'?: number;
+          /** @description Request quota per day. */
+          'X-RateLimit-Limit-Day'?: number;
+          /** @description Requests remaining in the current day. */
+          'X-RateLimit-Remaining-Day'?: number;
+          /** @description Unix epoch (seconds) when the day window resets. */
+          'X-RateLimit-Reset-Day'?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['deleteFunctionResponse202'];
+        };
+      };
       /** @description Deleted. */
       204: {
         headers: {

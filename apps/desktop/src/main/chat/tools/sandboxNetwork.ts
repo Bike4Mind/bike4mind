@@ -198,6 +198,12 @@ export type ProxyFallbackReason =
  */
 export type SandboxNetworkReport = {
   networkHosts: NetworkHost[];
+  /**
+   * Hosts refused on an HTTPS tunnel (443) only because no list entry matched them (`refused-host`): the ones adding
+   * to the project list would let through. A port, address or rate refusal, a plain-HTTP or other-port request, or a
+   * failed connection to a listed host, is not one.
+   */
+  unlistedHosts?: string[];
   fallback?: ProxyFallbackReason;
   install?: InstallRunReport;
   github?: GitHubRunReport;
@@ -228,6 +234,20 @@ function withheldFailed(record: GitHubRequestRecord): boolean {
 }
 
 export type InstallRunReport = { proxyWrites: string[]; sessionCode: boolean };
+
+/**
+ * The hosts the proxy refused for not being on the list, each once; see `SandboxNetworkReport.unlistedHosts`. Only
+ * an HTTPS tunnel on 443 counts: the entry the allow action adds has no plain-HTTP opt-in, so it admits only 443, and
+ * adding the host for a refusal on 80 or 8443 would not let the next try through.
+ */
+export function unlistedHosts(
+  entries: readonly Pick<SandboxNetworkLogEntry, 'host' | 'decision' | 'port' | 'kind'>[]
+): string[] {
+  const refused = entries.filter(
+    entry => entry.decision === 'refused-host' && entry.kind === 'connect' && entry.port === 443
+  );
+  return [...new Set(refused.map(entry => entry.host))];
+}
 
 export function networkHosts(entries: readonly Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[]): NetworkHost[] {
   const hosts = new Map<string, boolean>();
@@ -329,6 +349,8 @@ export type SandboxNetworkAccess = {
   allowedHosts?: (project: string) => Promise<readonly AllowedHost[] | null>;
   /** Drops the cached GitHub login, so the next call reads it again (after a `gh auth` call). */
   forgetGithubLogin?: () => void;
+  /** Whether the last login read, still current, found none. Reads nothing and runs nothing; logging only. */
+  githubLoginKnownMissing?: () => boolean;
   /**
    * Fixes a chat's read-grant scope (design 4.11): the GitHub repositories of its project's remotes, read once, at
    * the chat's first turn in this run of the app. Later calls to it for the same chat change nothing, so a remote
@@ -426,6 +448,10 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     this.github.forget?.();
   }
 
+  githubLoginKnownMissing(): boolean {
+    return this.github.knownMissing?.() ?? false;
+  }
+
   allowedHosts(project: string): Promise<readonly AllowedHost[] | null> {
     return this.source.effectiveAllowlist(project).catch(() => null);
   }
@@ -458,9 +484,7 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     this.calls.set(call.callId, record);
     const url = proxy.registerCall(call);
     const socket =
-      grant === 'read'
-        ? await this.openSocket(call, url, allowlist, identity, options, record, requests)
-        : undefined;
+      grant === 'read' ? await this.openSocket(call, url, allowlist, identity, options, record, requests) : undefined;
     if (socket === null) {
       proxy.revokeCall(call.callId);
       if (this.calls.get(call.callId) === record) this.calls.delete(call.callId);
@@ -511,7 +535,10 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     options: SandboxCallOptions,
     record: CallRecord,
     requests: GitHubRequestRecord[]
-  ): Promise<{ launch: Pick<SandboxNetworkLaunch, 'env' | 'gitConfig' | 'sockets'>; close: () => Promise<void> } | null> {
+  ): Promise<{
+    launch: Pick<SandboxNetworkLaunch, 'env' | 'gitConfig' | 'sockets'>;
+    close: () => Promise<void>;
+  } | null> {
     const writable = options.writable ?? [];
     let server: GitHubSocket | undefined;
     try {

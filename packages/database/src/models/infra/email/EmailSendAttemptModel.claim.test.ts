@@ -94,6 +94,50 @@ describe('EmailSendAttemptRepository.claimForSend', () => {
   });
 });
 
+describe('EmailSendAttemptRepository.failSendBeforeClaim', () => {
+  const errorMessage = 'Unresolved bonus token';
+  const fail = (id: string) => repo.failSendBeforeClaim(id, { staleBefore, errorMessage });
+
+  it('atomically fails an unaccepted stale lease without counting a transport attempt', async () => {
+    const id = await attemptIn(EmailSendStatus.PROCESSING, {
+      claimedAt: new Date(now.getTime() - 600_000),
+      retryCount: 2,
+    });
+
+    await expect(fail(id)).resolves.toBe(true);
+    await expect(claim(id)).resolves.toBe(false);
+    expect(await EmailSendAttempt.findById(id).lean()).toMatchObject({
+      status: EmailSendStatus.FAILED,
+      errorMessage,
+      retryCount: 2,
+    });
+  });
+
+  it('lets exactly one operation take a pending attempt when failing and claiming concurrently', async () => {
+    const id = await attemptIn(EmailSendStatus.PENDING);
+
+    const [failed, claimed] = await Promise.all([fail(id), claim(id)]);
+
+    expect(failed).toBe(!claimed);
+    expect((await EmailSendAttempt.findById(id).lean())?.status).toBe(
+      failed ? EmailSendStatus.FAILED : EmailSendStatus.PROCESSING
+    );
+  });
+
+  it('preserves active and accepted attempts', async () => {
+    const recentId = await attemptIn(EmailSendStatus.PROCESSING, { claimedAt: now });
+    const acceptedId = await attemptIn(EmailSendStatus.PROCESSING, {
+      claimedAt: new Date(now.getTime() - 600_000),
+      sendAccepted: { at: new Date(now.getTime() - 590_000), queued: true },
+    });
+
+    await expect(fail(recentId)).resolves.toBe(false);
+    await expect(fail(acceptedId)).resolves.toBe(false);
+    expect((await EmailSendAttempt.findById(recentId).lean())?.status).toBe(EmailSendStatus.PROCESSING);
+    expect((await EmailSendAttempt.findById(acceptedId).lean())?.sendAccepted?.queued).toBe(true);
+  });
+});
+
 describe('EmailSendAttemptRepository.markSendAccepted', () => {
   const accepted = { at: new Date('2026-03-01T12:00:05Z'), queued: true };
 

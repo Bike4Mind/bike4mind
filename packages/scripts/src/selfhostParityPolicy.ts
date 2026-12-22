@@ -349,6 +349,11 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     '2b68b75cf6843e937ae8e8686a3eb7d2a5b68a5f3ff785b117d5cab8364b0a2f'
   ),
   hostedOnly(
+    'eventRule:infra/sesFeedback.ts:SesFeedbackRule',
+    '1a731154ea70939351dadb641eb4827e79923470ebf53bcec3b1b062cae8959a',
+    'Delivers SES bounce and complaint events to sesFeedbackQueue; self-host sends no mail through SES.'
+  ),
+  hostedOnly(
     'eventRule:infra/providerSpend.ts:ProviderAdminKeyChangeRule',
     '1b17cab0a6a5e409dd326026ecab80393a3ff6848949d797f4ad3662abc4e5d9',
     'Records access to the provider admin key store, which exists only on hosted stages that run scheduled jobs; self-host reads the keys from its own configuration.',
@@ -472,7 +477,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/emailMarketing.ts:emailBatchQueue',
-    'affae38260cb85cf2db76ff3ce6c237f05061afc631f005c062d1c896322689f',
+    'd217b974f53bc9dd147dba7dbfc87cd2baa74f41f9092180cdaa448e4c40caeb',
     'Fed only by the email job orchestrator (the emailJobQueue consumer), so it stays empty until emailJobQueue is wired. Wire the two together.'
   ),
   broker(
@@ -481,12 +486,21 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/emailMarketing.ts:emailJobQueue',
-    '030d7fc859015e74cc3cf2d26af3dbe417f0cab306f60f91089e8b0a1e97e634',
+    'fa9c1621f96ef01b8d00e416967f297e6c0e0902cc8b077f79a50937c55e6ca3',
     'The admin email-job start and send routes enqueue here, but no self-host consumer runs the email job orchestrator, so a started job never sends. Needs a consumer and an outbound mail provider decision.'
   ),
   broker(
     'queue:infra/emailMarketing.ts:emailJobQueueDLQ',
     '6d6a3df0afbdc622c4cac46865a7875da157e26a9f0d4295a491faf9ec1d2968'
+  ),
+  hostedOnly(
+    'queue:infra/sesFeedback.ts:sesFeedbackQueue',
+    'a518fdf0a7e040679a0b64ac165707bb8a6a19985031e3cab1292edb1ef0c045',
+    'Filled only by SES bounce and complaint events through an EventBridge rule, which self-host has no equivalent of. Listed as unreachable in b4m-core/resource/src/manifestCoverage.repo.test.ts.'
+  ),
+  broker(
+    'queue:infra/sesFeedback.ts:sesFeedbackQueueDLQ',
+    '00769f0f44b563cd14c455322a10300b8db7d734354194050a43b67a8d767884'
   ),
   broker(
     'queue:infra/eventBus.ts:billingEventsDLQ',
@@ -1314,7 +1328,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'schedule:infra/apiProbeDetector.ts:apiProbeDetector',
-    'b507cd2a3af7f1f28e3dd38b3b4d45d599b37a1797eae35537e7f8e9422f0089',
+    '8c86f7e1e1ad892972009084d1f4e1401df69ba8b18460d48725e27b3c676e81',
     'Queries the hosted server function CloudWatch log group; a portable deployment has none.'
   ),
   hostedOnly(

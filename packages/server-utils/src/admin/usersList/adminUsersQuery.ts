@@ -167,6 +167,14 @@ export function buildAdminUsersMatch(filter: AdminUsersFilter, context: AdminUse
       },
     });
   }
+  if (filter.isInternal) conditions.push({ isInternal: filter.isInternal === 'yes' ? true : { $ne: true } });
+  if (filter.isSynthetic) conditions.push({ isSynthetic: filter.isSynthetic === 'yes' ? true : { $ne: true } });
+  if (filter.lastActiveFrom && filter.lastActiveTo) {
+    conditions.push({ lastActiveAt: { $gte: new Date(filter.lastActiveFrom), $lt: new Date(filter.lastActiveTo) } });
+  }
+  if (filter.firstValueFrom && filter.firstValueTo) {
+    conditions.push({ firstValueAt: { $gte: new Date(filter.firstValueFrom), $lt: new Date(filter.firstValueTo) } });
+  }
   if (filter.risk) conditions.push({ 'signupGrantAssessment.band': RISK_BAND[filter.risk] });
   if (filter.hasApiKey) {
     if (!context.liveApiKeyUserIds) throw new Error('hasApiKey needs liveApiKeyUserIds in the query context');

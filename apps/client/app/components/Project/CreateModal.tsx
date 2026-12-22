@@ -168,7 +168,7 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
                     }}
                   >
                     <span>{errors.name?.message as string}</span>
-                    <span style={{ fontSize: '12px' }}>{watch('name').length}/50</span>
+                    <span style={{ fontSize: '0.75rem' }}>{watch('name').length}/50</span>
                   </FormHelperText>
                 </FormControl>
                 <FormControl className="create-project-description-control">
@@ -188,7 +188,7 @@ const ProjectCreateModal = ({ label, testId = 'new-project-btn' }: { label?: str
                     }}
                   >
                     <span>{errors.description?.message as string}</span>
-                    <span style={{ fontSize: '12px' }}>{watch('description').length}/500</span>
+                    <span style={{ fontSize: '0.75rem' }}>{watch('description').length}/500</span>
                   </FormHelperText>
                 </FormControl>
 

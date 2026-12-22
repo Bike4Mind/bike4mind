@@ -11,7 +11,15 @@ import { PUBLISH_ACCESS_META, type PublishAccess } from './PublishAccessBadge';
 import type { PublishResult, PublishVisibility } from '@bike4mind/common';
 import { toast } from 'sonner';
 
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
+vi.mock('@client/app/hooks/useExploreEnabled', () => ({
+  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
+}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
+const userState = vi.hoisted(() => ({ currentUser: { id: 'me' } as { id: string } | null }));
+vi.mock('@client/app/contexts/UserContext', () => ({
+  useUser: (select: (state: typeof userState) => unknown) => select(userState),
+}));
 
 // Mock the axios instance so we can assert the exact comment-policy PATCH an update issues
 // (the restricted->open widening regression). Mocking at the transport level keeps the real
@@ -2518,5 +2526,275 @@ describe('PublishShareModal agent permission view lifetime', () => {
     expect(readsOfA()).toBe(before);
     expect(toggle()).not.toBeChecked();
     expect(screen.queryByTestId('publish-share-token-url')).toBeNull();
+  });
+});
+
+describe('PublishShareModal - Show in Explore', () => {
+  const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
+  const exploreToggle = () => screen.getByTestId('publish-share-explore-listing-toggle') as HTMLInputElement;
+  const helper = () => screen.getByTestId('publish-share-explore-listing-helper').textContent;
+  const listedPatch = (listedInExplore: boolean) =>
+    expect(apiPatch).toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore });
+
+  beforeEach(() => {
+    userState.currentUser = { id: 'me' };
+    apiGet.mockReset().mockResolvedValue({ data: {} });
+    apiPatch.mockReset().mockResolvedValue({ data: {} });
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.warning).mockClear();
+  });
+
+  const renderModal = (props: Partial<React.ComponentProps<typeof PublishShareModal>> = {}) => {
+    const publish = vi.fn().mockResolvedValue({ publicId: 'pub-1', url: '/p/u/me/s', tier: 'user' });
+    render(
+      <Wrapper>
+        <PublishShareModal
+          open
+          onClose={() => {}}
+          publish={publish}
+          title="My artifact"
+          defaultVisibility="public"
+          {...props}
+        />
+      </Wrapper>
+    );
+    return publish;
+  };
+
+  it('is off by default and sits directly under the search-engine switch', () => {
+    renderModal();
+    expect(exploreToggle().checked).toBe(false);
+    expect(exploreToggle().disabled).toBe(false);
+    const discoverable = screen.getByTestId('publish-share-discoverable-text');
+    const explore = screen.getByTestId('publish-share-explore-listing-control');
+    expect(discoverable.compareDocumentPosition(explore) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('stays visible but disabled for a private page, saying what would make it eligible', () => {
+    renderModal({ defaultVisibility: 'private' });
+    expect(exploreToggle().disabled).toBe(true);
+    expect(helper()).toBe('Make the page public with no passphrase to show it in Explore.');
+  });
+
+  it('holds the choice until publishing, then lists the page', async () => {
+    renderModal();
+    fireEvent.click(exploreToggle());
+    expect(apiPatch).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await waitFor(() => listedPatch(true));
+    expect(toast.success).toHaveBeenCalledWith('Listed in Explore');
+  });
+
+  it('drops a held choice when a gate is picked, and publishes unlisted', async () => {
+    renderModal();
+    fireEvent.click(exploreToggle());
+    fireEvent.click(radio('passphrase')!);
+    expect(exploreToggle().checked).toBe(false);
+    expect(exploreToggle().disabled).toBe(true);
+    const passphrase = screen
+      .getAllByTestId('publish-share-gate-passphrase')
+      .find(element => element instanceof HTMLInputElement && element.type === 'password');
+    fireEvent.change(passphrase!, { target: { value: 'long-enough-pass' } });
+
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await screen.findByTestId('publish-share-url');
+    expect(apiPatch).not.toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: true });
+  });
+
+  it('drops a held choice when the page is switched to Private', () => {
+    renderModal();
+    fireEvent.click(exploreToggle());
+    fireEvent.click(screen.getByTestId('publish-share-visibility-private'));
+    fireEvent.click(screen.getByTestId('publish-share-visibility-public'));
+    expect(exploreToggle().checked).toBe(false);
+  });
+
+  it('seeds from a prior listed publication, and turning it off unlists the new version', async () => {
+    renderModal({
+      resolveExisting: () =>
+        Promise.resolve({
+          title: 'My artifact',
+          versionsCount: 1,
+          slug: 's',
+          visibility: 'public',
+          commentPolicy: 'none',
+          listedInExplore: true,
+        }),
+    });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(exploreToggle());
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await waitFor(() => listedPatch(false));
+  });
+
+  const listedExisting =
+    (extra: Record<string, unknown> = {}) =>
+    () =>
+      Promise.resolve({
+        title: 'My artifact',
+        versionsCount: 1,
+        slug: 's',
+        visibility: 'public' as const,
+        commentPolicy: 'none' as const,
+        listedInExplore: true,
+        ...extra,
+      });
+
+  it('keeps an untouched listing when an update goes Private and back to Public', async () => {
+    renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(screen.getByTestId('publish-share-visibility-private'));
+    fireEvent.click(screen.getByTestId('publish-share-visibility-public'));
+    expect(exploreToggle().checked).toBe(true);
+
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await screen.findByTestId('publish-share-url');
+    expect(apiPatch).not.toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: false });
+    expect(apiPatch).not.toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: true });
+  });
+
+  it('keeps an untouched listing when an update picks a passphrase and then none again', async () => {
+    renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(radio('passphrase')!);
+    expect(exploreToggle().checked).toBe(false);
+    fireEvent.click(radio('none')!);
+    expect(exploreToggle().checked).toBe(true);
+
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await screen.findByTestId('publish-share-url');
+    expect(apiPatch).not.toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: false });
+    expect(apiPatch).not.toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: true });
+  });
+
+  it('still unlists an update that ends Private', async () => {
+    renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(screen.getByTestId('publish-share-visibility-private'));
+
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await waitFor(() => listedPatch(false));
+  });
+
+  it('starts a page published as new unlisted, even when the earlier page is listed', async () => {
+    renderModal({ resolveExisting: listedExisting() });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(radio('new')!);
+    expect(exploreToggle().checked).toBe(false);
+
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await screen.findByTestId('publish-share-url');
+    expect(apiPatch).not.toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: true });
+  });
+
+  it('lists a page published as new only when the owner turns it on for that page', async () => {
+    renderModal({ resolveExisting: listedExisting() });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(radio('new')!);
+    fireEvent.click(exploreToggle());
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await waitFor(() => listedPatch(true));
+  });
+
+  it('shows the stored listing again when the owner switches back to updating the page', async () => {
+    renderModal({ resolveExisting: listedExisting() });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    fireEvent.click(radio('new')!);
+    fireEvent.click(radio('update')!);
+    expect(exploreToggle().checked).toBe(true);
+  });
+
+  it('lets a co-manager list a page published as new, since they will own it', async () => {
+    renderModal({ resolveExisting: listedExisting({ ownerId: 'someone-else', listedInExplore: false }) });
+    await waitFor(() => expect(exploreToggle().disabled).toBe(true));
+    fireEvent.click(radio('new')!);
+    expect(exploreToggle().disabled).toBe(false);
+  });
+
+  it('warns, and shows the switch off, when listing fails after publishing', async () => {
+    apiPatch.mockImplementation((_url: string, body: Record<string, unknown>) =>
+      'listedInExplore' in body ? Promise.reject(new Error('nope')) : Promise.resolve({ data: {} })
+    );
+    renderModal();
+    fireEvent.click(exploreToggle());
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await screen.findByTestId('publish-share-url');
+    expect(toast.warning).toHaveBeenCalledWith(
+      'Published, but showing it in Explore failed - you can turn it on below.'
+    );
+    expect(exploreToggle().checked).toBe(false);
+  });
+
+  it('saves at once after publishing', async () => {
+    renderModal();
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await screen.findByTestId('publish-share-url');
+    fireEvent.click(exploreToggle());
+    await waitFor(() => listedPatch(true));
+    expect(toast.success).toHaveBeenCalledWith('Listed in Explore');
+  });
+
+  const reopen = (artifact: Record<string, unknown>) => {
+    apiGet.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith('/share-token') ? { data: { shareToken: null } } : { data: { artifact } })
+    );
+    renderModal({
+      resolvePublished: () =>
+        Promise.resolve({ publicId: 'pub-1', url: '/p/u/them/s', tier: 'user', visibility: 'public' } as PublishResult),
+    });
+  };
+  const openPublic = { visibility: 'public', accessGate: null, commentPolicy: 'none', discoverable: false };
+
+  it('reopening seeds the switch from the record', async () => {
+    reopen({ ...openPublic, listedInExplore: true, ownerId: 'me' });
+    await screen.findByTestId('publish-share-url');
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+    expect(exploreToggle().disabled).toBe(false);
+  });
+
+  it("cannot be turned on from someone else's page", async () => {
+    reopen({ ...openPublic, listedInExplore: false, ownerId: 'someone-else' });
+    await screen.findByTestId('publish-share-url');
+    await waitFor(() => expect(helper()).toBe("Only the page's owner can show it in Explore."));
+    expect(exploreToggle().disabled).toBe(true);
+  });
+
+  it('keeps a listing shown on when the switch to Private fails, and off once it lands', async () => {
+    reopen({ ...openPublic, listedInExplore: true, ownerId: 'me' });
+    await waitFor(() => expect(exploreToggle().checked).toBe(true));
+
+    apiPatch.mockRejectedValueOnce(new Error('nope'));
+    fireEvent.click(screen.getByTestId('publish-share-visibility-private'));
+    await waitFor(() => expect(radio('public')?.checked).toBe(true));
+    expect(exploreToggle().checked).toBe(true);
+
+    fireEvent.click(screen.getByTestId('publish-share-visibility-private'));
+    await waitFor(() => expect(radio('private')?.checked).toBe(true));
+    fireEvent.click(screen.getByTestId('publish-share-visibility-public'));
+    await waitFor(() => expect(radio('public')?.checked).toBe(true));
+    expect(exploreToggle().checked).toBe(false);
+  });
+
+  it("does not offer listing on someone else's page found by the update lookup", async () => {
+    renderModal({
+      resolveExisting: () =>
+        Promise.resolve({
+          title: 'Team page',
+          versionsCount: 1,
+          slug: 's',
+          visibility: 'public',
+          commentPolicy: 'none',
+          ownerId: 'someone-else',
+        }),
+    });
+    await waitFor(() => expect(helper()).toBe("Only the page's owner can show it in Explore."));
+    expect(exploreToggle().disabled).toBe(true);
+  });
+
+  it('reopening a gated page shows the switch disabled', async () => {
+    reopen({ ...openPublic, accessGate: { kind: 'passphrase' }, ownerId: 'me' });
+    await screen.findByTestId('publish-share-url');
+    await waitFor(() => expect(exploreToggle().disabled).toBe(true));
   });
 });

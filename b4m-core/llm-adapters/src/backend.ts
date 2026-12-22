@@ -250,7 +250,7 @@ export interface ICompletionOptions {
   /**
    * Use single-attempt SDK requests with abort-aware retries owned by the adapter.
    * Requires abortSignal and stream:false text, without tools, structured output, or evaluation.
-   * 'single-attempt' disables adapter retries too (direct OpenAI, Anthropic and Bedrock text).
+   * 'single-attempt' also disables adapter retries on backends that advertise supportsSingleAttempt.
    * OpenAI and Anthropic also reject a response without measured usage; Bedrock does not, and reports
    * missing usage as zero tokens, so callers that meter on it must check for that themselves.
    * Omit for the backend's default retry behavior.
@@ -541,6 +541,9 @@ export type CompletionInfo = {
 };
 
 export interface ICompletionBackend {
+  /** This instance accepts single-attempt text completion and dispatches it without retries. */
+  readonly supportsSingleAttempt?: boolean;
+
   /**
    * The currently selected model for this backend instance
    */

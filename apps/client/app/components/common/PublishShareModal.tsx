@@ -35,8 +35,10 @@ import { ELISION_PUBLISH_TITLE } from '@bike4mind/common';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { getValidationViolationsMessage } from '@client/app/utils/error';
 import { api } from '@client/app/contexts/ApiContext';
+import { useUser } from '@client/app/contexts/UserContext';
 import { ShareActions } from './ShareActions';
 import { EmbedAllowlistEditor } from './EmbedAllowlistEditor';
+import { ExploreListingToggle, EXPLORE_LISTING_COPY } from './ExploreListingToggle';
 import { ClearGateConfirmModal, StoredGateNote, STORED_GATE_CLEARED_MESSAGE } from './StoredGateClear';
 import { getPublishAccess, LIGHT_WARNING_TEXT, PUBLISH_ACCESS_META, type PublishAccess } from './PublishAccessBadge';
 import {
@@ -48,6 +50,7 @@ import {
   updatePublishedVisibility,
   updatePublishedCommentPolicy,
   updatePublishedDiscoverable,
+  updatePublishedListedInExplore,
   updatePublishedAccessGate,
   setAgentUpdatePermission,
   getPublishedManageState,
@@ -90,6 +93,9 @@ export interface PublishShareModalProps {
     commentPolicy?: CommentPolicy;
     /** Whether the prior publication opted into search-engine indexing. */
     discoverable?: boolean;
+    /** Seeds the "Show in Explore" switch; `ownerId` decides whether this user may turn it on. */
+    listedInExplore?: boolean;
+    ownerId?: string;
   } | null>;
   /**
    * Optional lookup, run on open, for a source that has at most one publication (a chat reply).
@@ -332,6 +338,12 @@ export function PublishShareModal({
   // Search-engine opt-IN, off by default. Publishing publicly must never imply
   // "list this in Google" - that has to be a deliberate click.
   const [discoverableOn, setDiscoverableOn] = useState(false);
+  const [exploreOn, setExploreOn] = useState(false);
+  // Set once the owner flips the switch while it is enabled; an untouched stored listing survives a round trip through an ineligible choice.
+  const exploreTouched = useRef(false);
+  // Null until the record says otherwise: a page published from this dialog belongs to the caller.
+  const [pageOwnerId, setPageOwnerId] = useState<string | null>(null);
+  const currentUserId = useUser(s => s.currentUser?.id);
   // Standing permission for agent updates, as stored: pinned to the visibility it was granted at.
   const [agentGrant, setAgentGrant] = useState<{ visibility: string } | null>(null);
   const [result, setResult] = useState<PublishResult | null>(null);
@@ -367,6 +379,8 @@ export function PublishShareModal({
     slug: string;
     commentPolicy?: CommentPolicy;
     discoverable?: boolean;
+    listedInExplore?: boolean;
+    ownerId?: string;
   } | null>(null);
   const [mode, setMode] = useState<PublishMode>('new');
   // The opt-in no-sign-in (`/a/<token>`) share link, minted lazily only when the owner asks.
@@ -419,6 +433,9 @@ export function PublishShareModal({
       setVisibility(defaultVisibility);
       setCommentsOn(true);
       setDiscoverableOn(false);
+      setExploreOn(false);
+      exploreTouched.current = false;
+      setPageOwnerId(null);
       setAgentGrant(null);
       agentToggles.current = 0;
       setBusy(false);
@@ -450,6 +467,7 @@ export function PublishShareModal({
       .then(state => {
         if (!active || revision !== gateRevision.current) return;
         setStoredAccess({ status: 'known', gate: state.accessGate?.kind ?? null });
+        setPageOwnerId(state.ownerId);
         if (agentToggles.current === 0) setAgentGrant(state.agentUpdatePermission);
       })
       .catch(() => {
@@ -498,7 +516,10 @@ export function PublishShareModal({
           slug: found.slug,
           commentPolicy: found.commentPolicy,
           discoverable: found.discoverable,
+          listedInExplore: found.listedInExplore,
+          ownerId: found.ownerId,
         });
+        if (found.ownerId) setPageOwnerId(found.ownerId);
         setMode('update');
         // Carry the existing publication's exposure into the (now default) "update" action.
         // finalize $sets visibility/commentPolicy unconditionally from what we publish, so NOT
@@ -510,6 +531,8 @@ export function PublishShareModal({
         // update can't widen it. Seeded anyway so the toggle shows the artifact's real
         // current state instead of a misleading "off".
         setDiscoverableOn(!!found.discoverable);
+        // Same as discoverable: a re-publish keeps the stored listing, so show it.
+        setExploreOn(!!found.listedInExplore);
       })
       .catch(() => {
         /* lookup failure -> no choice shown; publishes as new */
@@ -540,6 +563,8 @@ export function PublishShareModal({
         if (state) {
           setCommentsOn(state.commentPolicy === 'open' || state.commentPolicy === 'restricted');
           setDiscoverableOn(state.discoverable);
+          setExploreOn(state.listedInExplore);
+          setPageOwnerId(state.ownerId);
           setAgentGrant(state.agentUpdatePermission);
           setGateKind(state.accessGate?.kind ?? 'none');
           setStoredGate(state.accessGate?.kind ?? null);
@@ -565,8 +590,33 @@ export function PublishShareModal({
   }, [open, resolvePublished, setStoredGate]);
 
   const phase: 'choose' | 'shared' = result ? 'shared' : 'choose';
+  const exploreIsOwner = pageOwnerId === null || (!!currentUserId && pageOwnerId === String(currentUserId));
+
+  // Explore listing is a per-page opt-in: a new page starts unlisted and is owned by whoever
+  // publishes it, while updating shows the existing page's stored listing and owner.
+  const changeMode = (next: PublishMode) => {
+    setMode(next);
+    setExploreOn(next === 'update' && !!existing?.listedInExplore);
+    exploreTouched.current = false;
+    setPageOwnerId(next === 'update' ? (existing?.ownerId ?? null) : null);
+  };
   const url = result ? toShareUrl(result) : '';
   const isPublic = visibility === 'public';
+  const exploreEligible =
+    isPublic && (phase === 'shared' && storedGate !== undefined ? storedGate === null : gateKind === 'none');
+  const storedListed = !!existing?.listedInExplore;
+  useEffect(() => {
+    if (phase === 'choose' && mode === 'update' && exploreEligible && !exploreTouched.current) {
+      setExploreOn(storedListed);
+    }
+  }, [phase, mode, exploreEligible, storedListed]);
+  const onExploreChange = useCallback(
+    (next: boolean) => {
+      if (exploreEligible) exploreTouched.current = true;
+      setExploreOn(next);
+    },
+    [exploreEligible]
+  );
 
   // Visibility choices, ordered by openness. The Team (org) entry appears only when the caller
   // supplied `orgOption` (an org account context).
@@ -660,6 +710,26 @@ export function PublishShareModal({
           toast.warning('Published, but the search-listing setting failed - you can toggle it below.');
         });
       }
+      // Explore listing, written on change for the same reason. The toggle already dropped a held
+      // choice once a gate or a non-public visibility was picked; the guard repeats that rule.
+      // "Publish as new" makes a separate page, which starts unlisted whatever the earlier one holds.
+      const storedExplore = mode === 'update' && !!existing?.listedInExplore;
+      // Turning it on is the owner's alone; anyone managing the page may still turn it off.
+      const wantExplore = exploreOn && visibility === 'public' && gateKind === 'none' && exploreIsOwner;
+      if (wantExplore !== storedExplore) {
+        try {
+          await updatePublishedListedInExplore(r.publicId, wantExplore);
+          if (wantExplore) toast.success(EXPLORE_LISTING_COPY.listedToast);
+          void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
+        } catch {
+          setExploreOn(storedExplore);
+          toast.warning(
+            wantExplore
+              ? 'Published, but showing it in Explore failed - you can turn it on below.'
+              : 'Published, but removing it from Explore failed - you can turn it off below.'
+          );
+        }
+      }
       setResult(r);
     } catch (err) {
       const message = errorMessage(err);
@@ -752,6 +822,8 @@ export function PublishShareModal({
     setBusy(true);
     try {
       await updatePublishedVisibility(result.publicId, next);
+      // Leaving public cleared the Explore listing on the server.
+      if (next !== 'public') setExploreOn(false);
       toast.success(next === 'public' ? 'Now public - anyone with the link can view' : `Visibility set to ${next}`);
     } catch (err) {
       setVisibility(prev);
@@ -910,6 +982,7 @@ export function PublishShareModal({
       // that here rather than leaving the switch showing a value storage no longer holds.
       // Clearing a gate does NOT restore it - re-opting-in is an explicit choice.
       if (gate !== null) setDiscoverableOn(false);
+      if (gate !== null) setExploreOn(false);
       toast.success(
         gate === null
           ? 'Link is open to anyone again'
@@ -961,7 +1034,7 @@ export function PublishShareModal({
             <FormLabel>This artifact is already published</FormLabel>
             <RadioGroup
               value={mode}
-              onChange={e => setMode(e.target.value as PublishMode)}
+              onChange={e => changeMode(e.target.value as PublishMode)}
               data-testid="publish-share-mode"
               sx={{ gap: 1 }}
             >
@@ -1223,6 +1296,20 @@ export function PublishShareModal({
             />
           </FormControl>
         )}
+
+        {/* Stays visible (disabled) when the page cannot be listed, so the owner learns why. Once
+            published, eligibility follows the stored gate: a picked gate waits for "Update access". */}
+        <Box sx={{ mb: 2 }}>
+          <ExploreListingToggle
+            publicId={result?.publicId}
+            listed={exploreOn}
+            onListedChange={onExploreChange}
+            eligible={exploreEligible}
+            isOwner={exploreIsOwner}
+            disabled={busy}
+            testIdPrefix="publish-share-explore-listing"
+          />
+        </Box>
 
         <FormControl
           orientation="horizontal"

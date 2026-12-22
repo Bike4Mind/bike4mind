@@ -265,7 +265,7 @@ export async function runOrchestrationEvaluation(
   auth: AuthService,
   directory: string,
   config: EvaluationConfig,
-  options: { recoverRunId?: string; quietMs?: number } = {}
+  options: { recoverRunId?: string; quietMs?: number; pollMs?: number } = {}
 ): Promise<LiveEvaluationOutcome> {
   const settings = config.orchestration;
   if (!settings) throw new Error('The orchestration suite needs its config block.');
@@ -548,7 +548,7 @@ export async function runOrchestrationEvaluation(
             const busy = [parentId!, ...children].some(id => service.isSessionBusy(id));
             if (busy) quietSince = Date.now();
             if (!busy && Date.now() - quietSince > (options.quietMs ?? 1000)) return true;
-            await new Promise(resolve => setTimeout(resolve, 50));
+            await new Promise(resolve => setTimeout(resolve, options.pollMs ?? 50));
           }
           return false;
         };

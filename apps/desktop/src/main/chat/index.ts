@@ -7,6 +7,7 @@ import { createStudioDiagnostics } from './studio/StudioDiagnostics';
 import { registerStudio } from './studio/registerStudio';
 import { homedir } from 'node:os';
 import { registerLibrary } from './library/registerLibrary';
+import { registerFiles } from './files/registerFiles';
 import { registerDictation } from '../dictation/registerDictation';
 import { registerProductions } from './productions/registerProductions';
 import { registerDirect } from './productions/registerDirect';
@@ -375,6 +376,8 @@ export function registerChat(
     pinnedProjectors?(): ReadonlyMap<string, number>;
     /** The curated family sampling for an installed local model; see ModelHubService.catalogSampling. */
     catalogSampling?: CatalogSamplingHook;
+    /** Bob's service, so agents get the Bob tools where the server serves it. */
+    bob?: ChatServiceDeps['bob'];
   } = {}
 ): RegisteredChat {
   const logger = createMainLogger(VERBOSE);
@@ -646,6 +649,7 @@ export function registerChat(
       },
       spareWorktrees,
       media,
+      bob: hooks.bob,
       videoJobs,
       directModes,
       sidebarSections,
@@ -734,6 +738,8 @@ export function registerChat(
     changed: event => send(IPC_CHANNELS.studioChanged, event),
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
+  const filesService = registerFiles({ ipc: ipcMain, userData, sessions: store, media, auth, send });
+  onAuthStateChanged(() => filesService.syncScope());
   registerDictation({ ipc: ipcMain, auth });
   const productions = registerProductions({
     ipc: ipcMain,
@@ -769,6 +775,7 @@ export function registerChat(
             const api = auth.getApiClient();
             return api ? new MediaApiClient(api).listMusicModels() : [];
           },
+          directorModel: () => service.directorModel(),
         },
         line => logger.warn(line)
       ),
@@ -880,7 +887,7 @@ export function registerChat(
     runtime.turnExtensions.record(extensions)
   );
   registerShellSandboxIpc(ipcMain, runtime.shellSandbox);
-  registerSandboxNetworkIpc(ipcMain, runtime.sandboxNetwork);
+  registerSandboxNetworkIpc(ipcMain, runtime.sandboxNetwork, store);
   registerModelSettingsIpc(ipcMain, modelSettings, {
     offer: (modelId, draftTokens) => local.loadOffer(modelId, draftTokens),
     changed: modelSettingsChanged({
@@ -1186,6 +1193,7 @@ export function registerChat(
       typeof content === 'string' ? writeFile(path, content, 'utf8') : writeFile(path, content),
     downloadsDirectory: () => app.getPath('downloads'),
     reveal: path => shell.showItemInFolder(path),
+    logError: (message, error) => logger.error(message, error),
   });
 
   registerLocalDataExportIpc(ipcMain, {

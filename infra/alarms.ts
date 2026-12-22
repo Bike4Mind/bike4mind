@@ -2076,6 +2076,62 @@ if (isMonitoredStage) {
   }
 
   /**
+   * Alarm: Voice plan minutes over the warning threshold
+   *
+   * The cycle's agent minutes reached `elevenLabsMinutesWarnPercent` of `elevenLabsPlanAgentMinutes`.
+   * The sweep emits a 0/1 flag computed against those admin settings, so the threshold follows the
+   * settings (and the plan) without a deploy. Time to buy minutes or move the plan up.
+   *
+   * Metric emitted by: apps/workers/src/cron/voiceHoldSweep.ts -> publishVoicePlanMetrics.
+   */
+  new aws.cloudwatch.MetricAlarm('voicePlanMinutesWarning', {
+    name: `${$app.name}-${$app.stage}-voice-plan-minutes-warning`,
+    alarmDescription: "Voice has used the warning share of the voice plan's agent minutes this cycle",
+    comparisonOperator: 'GreaterThanThreshold',
+    evaluationPeriods: 1,
+    metricName: VOICE_METRICS.PlanMinutesOverWarn,
+    namespace: VOICE_NAMESPACE,
+    period: 300, // 5 minutes, one sweep run
+    statistic: 'Maximum',
+    threshold: 0,
+    treatMissingData: 'notBreaching',
+    dimensions: { Stage: $app.stage },
+    alarmActions: [dlqAlarmTopic.arn],
+    tags: {
+      Application: 'Voice',
+      Severity: 'Medium',
+    },
+  });
+
+  /**
+   * Alarm: Free voice paused for the rest of the plan cycle
+   *
+   * The cycle's agent minutes reached `elevenLabsFreeTierPausePercent` of the plan, so both voice
+   * session routes now refuse free accounts (voice_free_paused). Paid users still call, and once the
+   * plan runs out the provider blocks them too, hence High.
+   *
+   * Metric emitted by: apps/workers/src/cron/voiceHoldSweep.ts -> publishVoicePlanMetrics.
+   */
+  new aws.cloudwatch.MetricAlarm('voiceFreeTierPaused', {
+    name: `${$app.name}-${$app.stage}-voice-free-tier-paused`,
+    alarmDescription: "Free voice is paused: the voice plan's agent minutes reached the pause share this cycle",
+    comparisonOperator: 'GreaterThanThreshold',
+    evaluationPeriods: 1,
+    metricName: VOICE_METRICS.FreeVoicePaused,
+    namespace: VOICE_NAMESPACE,
+    period: 300, // 5 minutes, one sweep run
+    statistic: 'Maximum',
+    threshold: 0,
+    treatMissingData: 'notBreaching',
+    dimensions: { Stage: $app.stage },
+    alarmActions: [dlqAlarmTopic.arn],
+    tags: {
+      Application: 'Voice',
+      Severity: 'High',
+    },
+  });
+
+  /**
    * The brief schedule reconciler throws when any due user failed to start, and a timeout or crash lands
    * here too. Only on scheduled stages, where the cron exists.
    */

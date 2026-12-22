@@ -26,6 +26,11 @@ export const lakeAccessDb = {
   settings: adminSettingsRepository,
 };
 
+export type CheckLakeMembership = (
+  lake: IDataLakeDocument,
+  grants: Awaited<ReturnType<typeof dataLakeService.assertLakeAccessWithGrants>>['grants']
+) => void;
+
 /**
  * The membership-write gate: readable (404 otherwise), then manageable and not built-in (403).
  * Decided here from the manage rule itself rather than by matching the service's refusal text.
@@ -33,7 +38,8 @@ export const lakeAccessDb = {
 export async function assertLakeMembershipWritable(
   lakeIdOrSlug: string,
   ctx: AccessContext,
-  logger: Request['logger']
+  logger: Request['logger'],
+  checkLake?: CheckLakeMembership
 ): Promise<IDataLakeDocument> {
   const { lake, grants } = await dataLakeService.assertLakeAccessWithGrants(lakeIdOrSlug, ctx, {
     db: lakeAccessDb,
@@ -42,6 +48,7 @@ export async function assertLakeMembershipWritable(
   if (dataLakeService.isFallbackLake(lake)) {
     throw new ForbiddenError('This data lake is built into the platform and is read-only');
   }
+  checkLake?.(lake, grants);
   if (!dataLakeService.canManageLake(lake, ctx, grants)) {
     throw new ForbiddenError('You do not have permission to change which files belong to this data lake');
   }
@@ -72,10 +79,11 @@ export async function addFileToWritableLake<T = undefined>(opts: {
   actor: MembershipActor;
   resolveFileId: () => string;
   logger: Request['logger'];
+  checkLake?: CheckLakeMembership;
   alsoInTransaction?: (lake: IDataLakeDocument) => Promise<T>;
 }) {
   return withTransaction(async () => {
-    const lake = await assertLakeMembershipWritable(opts.lakeIdOrSlug, opts.ctx, opts.logger);
+    const lake = await assertLakeMembershipWritable(opts.lakeIdOrSlug, opts.ctx, opts.logger, opts.checkLake);
     const fileId = opts.resolveFileId();
     const result = await dataLakeService.addFileToDataLake(opts.actor, lake.id, fileId, {
       db: { ...membershipWriteDb, scopedSettings: scopedSettingsRepository },

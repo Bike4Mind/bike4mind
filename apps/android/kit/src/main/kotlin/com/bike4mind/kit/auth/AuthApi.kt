@@ -12,8 +12,10 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import java.io.IOException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 
 data class Tokens(val accessToken: String, val refreshToken: String)
 
@@ -54,6 +56,9 @@ class AuthApi(private val environment: ServerEnvironment, private val http: Http
     @Serializable
     private data class ErrorResponse(val error: String? = null)
 
+    @Serializable
+    private data class UserInfo(val sub: String)
+
     suspend fun exchange(code: String, request: AuthorizationRequest, deviceName: String?): Tokens {
         val body = TokenRequest(
             grantType = "authorization_code",
@@ -93,6 +98,26 @@ class AuthApi(private val environment: ServerEnvironment, private val http: Http
             HttpStatusCode.TooManyRequests -> throw AuthException.RateLimited()
             else -> throw AuthException.Server(response.status.value)
         }
+    }
+
+    /** Compare subjects authenticated by the same server before sharing local work across two grants. */
+    internal suspend fun confirmsSameAccount(previous: Tokens, granted: Tokens): Boolean {
+        if (!baseUrl.startsWith("https://")) return false
+        val previousSubject = verifiedSubject(previous.accessToken) ?: return false
+        return previousSubject == verifiedSubject(granted.accessToken)
+    }
+
+    private suspend fun verifiedSubject(accessToken: String): String? = try {
+        val response = http.get(baseUrl + "/api/oauth/userinfo") { bearerAuth(accessToken) }
+        if (response.status == HttpStatusCode.OK) {
+            B4MClientJson.decodeFromString(UserInfo.serializer(), response.bodyAsText()).sub.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+    } catch (_: IOException) {
+        null
+    } catch (_: SerializationException) {
+        null
     }
 
     val baseUrl: String get() = environment.baseUrl

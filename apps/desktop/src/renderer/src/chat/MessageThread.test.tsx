@@ -2,7 +2,14 @@
 import { CssVarsProvider } from '@mui/joy/styles';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { type ChatAttachment, type ChatMessage, type ChatToolCall, RUN_BUDGET_STOP } from '@shared/chat';
+import {
+  type ChatAttachment,
+  type ChatMessage,
+  type ChatToolCall,
+  MID_TURN_NOTE,
+  RUN_BUDGET_STOP,
+  sentWhileWorking,
+} from '@shared/chat';
 import { formatModelEditNote } from '@shared/modelEdit';
 import type { SkillSource } from '@shared/skills';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +20,9 @@ import { SessionOpenerContext } from './SessionLink';
 import { findShortcut } from './useThreadFind';
 import type { AutoCompaction } from './autoCompaction';
 import { desktopTheme } from '../theme';
+
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 
 // A settled mermaid fence starts drawing on mount; the draw itself is MermaidFence's to test.
 const drawMermaid = vi.hoisted(() => vi.fn((): Promise<unknown> => new Promise(() => {})));
@@ -227,6 +237,29 @@ describe('a point-and-edit turn in the thread', () => {
   it('draws no chip on an ordinary turn', () => {
     render({ id: 'm2', role: 'user', content: 'hello', createdAt: new Date().toISOString() });
     expect(byTestId('chat-message-model-edit-chip')).toBeNull();
+  });
+
+  it('captions a message that reached a turn already running, outside the bubble', () => {
+    render({
+      id: 'm3',
+      role: 'user',
+      content: 'what are you building?',
+      createdAt: new Date().toISOString(),
+      notes: [MID_TURN_NOTE],
+    });
+    expect(byTestId('chat-message-user-midturn')?.textContent).toBe('Sent while working');
+    expect(byTestId('chat-message-user')?.contains(byTestId('chat-message-user-midturn'))).toBe(false);
+    expect(byTestId('chat-message-user')?.textContent).not.toContain('still working');
+  });
+
+  it('never captions a relay, which carries its own note and is not the user typing', () => {
+    expect(sentWhileWorking({ system: true, notes: [MID_TURN_NOTE] })).toBe(false);
+    expect(sentWhileWorking({ notes: [MID_TURN_NOTE] })).toBe(true);
+  });
+
+  it('draws no caption on an ordinary turn', () => {
+    render({ id: 'm4', role: 'user', content: 'hello', createdAt: new Date().toISOString() });
+    expect(byTestId('chat-message-user-midturn')).toBeNull();
   });
 });
 
@@ -943,6 +976,73 @@ describe('rewind', () => {
       expect(onRegenerate).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('export a reply in the thread', () => {
+    let container: HTMLDivElement;
+    let root: Root;
+    const onExportReply = vi.fn<(messageId: string) => void>();
+
+    beforeEach(() => {
+      Element.prototype.scrollIntoView = () => undefined;
+      onExportReply.mockReset();
+      container = document.createElement('div');
+      document.body.append(container);
+      root = createRoot(container);
+    });
+
+    afterEach(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    const render = (messages: ChatMessage[], { streaming = false, exportable = true } = {}) =>
+      act(() =>
+        root.render(
+          <CssVarsProvider>
+            <MessageThread
+              messages={messages}
+              sessionId="s1"
+              streaming={streaming}
+              onRespond={() => undefined}
+              onRegenerate={() => undefined}
+              {...(exportable ? { onExportReply } : {})}
+            />
+          </CssVarsProvider>
+        )
+      );
+
+    const all = (testId: string) => [...container.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)];
+
+    it('offers Export on every finished reply, between Copy and Regenerate, for that reply', () => {
+      render([user('u1'), reply('a1'), user('u2'), reply('a2')]);
+      const exports = all('chat-message-assistant-export-btn');
+      expect(exports).toHaveLength(2);
+      const row = exports[1].closest('span')!.parentElement!;
+      expect([...row.querySelectorAll('[data-testid]')].map(node => node.getAttribute('data-testid'))).toEqual([
+        'chat-message-assistant-copy-btn',
+        'chat-message-assistant-copy-btn-status',
+        'chat-message-assistant-export-btn',
+        'chat-message-assistant-regenerate-btn',
+      ]);
+      act(() => exports[0].click());
+      expect(onExportReply).toHaveBeenCalledWith('a1');
+    });
+
+    it('offers no Export on a prompt, an empty reply, a failed reply, a streaming reply, or without a handler', () => {
+      render([user('u1'), { ...reply('a1'), content: '  ' }]);
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), reply('a1')], { streaming: true });
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), { ...reply('a1'), error: 'Something failed.' }]);
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), reply('a1')], { exportable: false });
+      expect(all('chat-message-assistant-copy-btn')).toHaveLength(1);
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+    });
+  });
 });
 
 describe('message actions', () => {
@@ -1229,5 +1329,80 @@ describe('a mermaid fence in a reply', () => {
 
     render(false);
     expect(one('chat-markdown-mermaid-drawing')).not.toBeNull();
+  });
+});
+
+describe('Context limit on a local Ollama model', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    (window as unknown as { b4m: unknown }).b4m = { chat: { getModelSettings: vi.fn().mockResolvedValue(null) } };
+    navigate.mockReset();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const at = '2026-01-01T00:00:00.000Z';
+  const prompt: ChatMessage = { id: 'p', role: 'user', content: 'long paste', createdAt: at };
+  const full = (model?: string, rounds?: ChatMessage['rounds']): ChatMessage => ({
+    id: 'a',
+    role: 'assistant',
+    content: '',
+    createdAt: at,
+    stopReason: 'context_limit',
+    model,
+    rounds,
+  });
+
+  const render = async (model?: string, rounds?: ChatMessage['rounds']) => {
+    act(() =>
+      root.render(
+        <CssVarsProvider>
+          <MessageThread
+            messages={[prompt, full(model, rounds)]}
+            sessionId="s1"
+            streaming={false}
+            onRespond={() => undefined}
+            onContinue={() => undefined}
+          />
+        </CssVarsProvider>
+      )
+    );
+    await act(async () => {});
+  };
+
+  const row = () => container.querySelector<HTMLElement>('[data-testid="chat-context-limit-row"]');
+  const link = () => row()?.querySelector<HTMLElement>('[data-testid="context-size-link"]') ?? null;
+
+  it("links the stop row to the context size setting for the reply's model", async () => {
+    await render('local:ollama:qwen3:8b');
+    act(() => link()?.click());
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'models', setting: 'local-context' } });
+  });
+
+  it('follows the model a continued reply stopped on, not the one it started on', async () => {
+    const round = (model: string) => ({ text: '', toolCallIds: [], model });
+    await render('claude-opus-5-5', [round('claude-opus-5-5'), round('local:ollama:qwen3:8b')]);
+    expect(link()).not.toBeNull();
+
+    await render('local:ollama:qwen3:8b', [round('local:ollama:qwen3:8b'), round('claude-opus-5-5')]);
+    expect(row()).not.toBeNull();
+    expect(link()).toBeNull();
+  });
+
+  it('offers no link for a saved server, a hosted model or an older reply without a model', async () => {
+    for (const model of ['local:srv-abc:qwen3:8b', 'claude-opus-5-5', undefined]) {
+      await render(model);
+      expect(row()).not.toBeNull();
+      expect(link()).toBeNull();
+    }
   });
 });

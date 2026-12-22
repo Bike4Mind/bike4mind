@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/utils",
-  "version": "13.4.12",
+  "version": "13.4.16",
   "publishConfig": {
     "access": "restricted"
   },

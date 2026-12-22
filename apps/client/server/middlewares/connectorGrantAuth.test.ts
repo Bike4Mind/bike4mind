@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
+import { EventEmitter } from 'events';
 import type { Request } from 'express';
 
 const h = vi.hoisted(() => ({
   resolve: vi.fn(),
   touchLastUsed: vi.fn(async () => undefined),
+  logUsage: vi.fn(async () => undefined),
   resolveApiKeyAccessTier: vi.fn(async (): Promise<'full' | 'nonSpending' | 'none'> => 'full'),
   resolveUntrustedKeyLimits: vi.fn(async (_u: unknown, key: { rateLimit: unknown }) => ({
     rateLimit: key.rateLimit,
@@ -26,6 +28,9 @@ vi.mock('@bike4mind/server-utils/auth/assertAccountStateUsable', () => ({ assert
 vi.mock('@bike4mind/database/models/auth/OAuthGrantModel', () => ({
   oauthGrantRepository: { touchLastUsed: h.touchLastUsed },
 }));
+vi.mock('@bike4mind/server-utils/managers/apiKeyUsageManager', () => ({
+  ApiKeyUsageManager: { logUsage: h.logUsage },
+}));
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({ can: () => true }) }));
 
 import { ApiKeyScope, ForbiddenError, MCP_CONNECTOR_RATE_LIMIT, UnauthorizedError } from '@bike4mind/common';
@@ -41,6 +46,7 @@ const grant = () => ({
   grantId: '64b000000000000000000001',
   grantCreatedAt: new Date(0),
   exposureCeiling: 'private',
+  clientUnverified: false,
 });
 
 const request = (authorization?: string) =>
@@ -48,13 +54,16 @@ const request = (authorization?: string) =>
     apiKeyFailureReason?: string;
   };
 
+const response = () => Object.assign(new EventEmitter(), { statusCode: 200 });
+
 const run = async (
   middleware: ReturnType<typeof connectorGrantAuth>,
-  req: Request
+  req: Request,
+  res = response()
 ): Promise<{ error?: unknown; nexted: boolean }> => {
   const next = vi.fn();
   try {
-    await middleware(req, {} as never, next);
+    await middleware(req, res as never, next);
     return { nexted: next.mock.calls.length > 0 };
   } catch (error) {
     return { error, nexted: false };
@@ -142,6 +151,43 @@ describe('connectorGrantAuth', () => {
       nexted: true,
     });
     expect(h.touchLastUsed).not.toHaveBeenCalled();
+  });
+
+  it('logs a usage row under the grant id when the MCP response finishes, with the fields the route set', async () => {
+    const res = response();
+    const req = request(`Bearer ${TOKEN}`);
+    await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }), req, res);
+    // The hosted route sets these while handling, after the middleware ran.
+    Object.assign(req, {
+      method: 'POST',
+      mcpTool: 'get_live_artifact',
+      mcpOutcome: 'tool_error',
+      mcpErrorCause: 'not_found',
+      mcpPage: 'aB3dE5gH7jK9',
+    });
+    expect(h.logUsage).not.toHaveBeenCalled();
+    res.emit('finish');
+    expect(h.logUsage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        keyId: grant().grantId,
+        userId: 'u1',
+        mcpTool: 'get_live_artifact',
+        mcpOutcome: 'tool_error',
+        mcpErrorCause: 'not_found',
+        mcpPage: 'aB3dE5gH7jK9',
+      })
+    );
+  });
+
+  it('logs no usage row on a route that does not accept connector tokens, though it admits the dispatch', async () => {
+    const dispatched = request(`Bearer ${TOKEN}`);
+    markInProcessDispatch(dispatched);
+    const inner = response();
+    expect(await run(connectorGrantAuth({ requiredScopes: [ApiKeyScope.READ_NOTEBOOKS] }), dispatched, inner)).toEqual({
+      nexted: true,
+    });
+    inner.emit('finish');
+    expect(h.logUsage).not.toHaveBeenCalled();
   });
 
   it('still admits the request when recording use fails', async () => {
@@ -249,6 +295,50 @@ describe('connectorGrantAuth', () => {
       expect(result.error).toBeInstanceOf(ForbiddenError);
       expect((result.error as Error).message).toContain('require an active paid subscription');
       expect((result.error as Error).message).toContain(ApiKeyScope.AI_CHAT);
+    });
+  });
+
+  describe('a grant to an unverified client of a paid account', () => {
+    beforeEach(() => {
+      (h.resolve as Mock).mockResolvedValue({
+        ok: true,
+        grant: {
+          ...grant(),
+          scopes: [ApiKeyScope.ME_READ, ApiKeyScope.AI_CHAT],
+          exposureCeiling: 'public',
+          clientUnverified: true,
+        },
+      });
+    });
+
+    it('is narrowed to its non-spending scopes and a private ceiling', async () => {
+      const req = request(`Bearer ${TOKEN}`);
+      const result = await run(
+        connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], acceptConnectorTokens: true }),
+        req
+      );
+      expect(result).toEqual({ nexted: true });
+      expect(req.apiKeyInfo?.scopes).toEqual([ApiKeyScope.ME_READ]);
+      expect(req.apiKeyInfo?.exposureCeiling).toBe('private');
+      expect(req.apiKeyInfo?.nonSpending).toBe(true);
+    });
+
+    it('is refused on a credit-spending route, naming the client rather than the plan', async () => {
+      const result = await run(
+        connectorGrantAuth({ requiredScopes: [ApiKeyScope.ME_READ], spendsCredits: true, acceptConnectorTokens: true }),
+        request(`Bearer ${TOKEN}`)
+      );
+      expect(result.error).toBeInstanceOf(ForbiddenError);
+      expect((result.error as Error).message).toContain('not verified');
+    });
+
+    it('is refused a route that needs a spending scope it holds', async () => {
+      const result = await run(
+        connectorGrantAuth({ requiredScopes: [ApiKeyScope.AI_CHAT], acceptConnectorTokens: true }),
+        request(`Bearer ${TOKEN}`)
+      );
+      expect(result.error).toBeInstanceOf(ForbiddenError);
+      expect((result.error as Error).message).toContain('not verified');
     });
   });
 

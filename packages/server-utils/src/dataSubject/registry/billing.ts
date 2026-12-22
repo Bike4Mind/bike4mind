@@ -325,4 +325,9 @@ export const billingHolders = {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'retain', ...FINANCIAL_RECORD }],
   },
+  // A finished voice call's times and charge; the charge itself stays on the credit ledger.
+  VoiceCall: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
+  },
 } satisfies DataHolderRegistry;

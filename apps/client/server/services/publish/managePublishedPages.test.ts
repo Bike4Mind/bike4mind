@@ -19,11 +19,13 @@ const mocks = vi.hoisted(() => ({
   assertPublicationPublicLink: vi.fn(async () => undefined),
   refund: vi.fn(async () => undefined),
   consume: vi.fn(),
+  exploreEnabled: vi.fn(async (_key: string) => true),
   createConfirmation: vi.fn(async () => ({ _id: 'conf-1', expiresAt: new Date('2026-01-01T01:00:00Z') })),
 }));
 mocks.consume.mockImplementation(async () => ({ refund: mocks.refund }));
 
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActionAllowed: mocks.assertOutbound }));
+vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled: mocks.exploreEnabled }));
 vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({
   deletePublishThumbnails: mocks.deletePublishThumbnails,
 }));
@@ -530,6 +532,32 @@ describe('listing a page in Explore', () => {
     );
     expect(error.statusCode).toBe(409);
     expect(mocks.refund).toHaveBeenCalledOnce();
+  });
+
+  it('refuses to list a page while Explore is switched off, but still unlists one', async () => {
+    mocks.exploreEnabled.mockResolvedValue(false);
+    try {
+      mocks.findOne.mockResolvedValue(makeArtifact({ listedInExplore: false }));
+      const error = await errorOf(
+        updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { listedInExplore: true } })
+      );
+      expect(error.statusCode).toBe(403);
+      expect(error.additionalInfo.errorCode).toBe('feature_disabled');
+      expect(mocks.exploreEnabled).toHaveBeenCalledWith('EnableExplore');
+      expect((await patchPage({ listedInExplore: false }, { listedInExplore: true })).listedInExplore).toBe(false);
+    } finally {
+      mocks.exploreEnabled.mockResolvedValue(true);
+    }
+  });
+
+  it('lets an admin list their own page while Explore is switched off, to seed it', async () => {
+    mocks.exploreEnabled.mockResolvedValue(false);
+    try {
+      const admin = { id: 'owner-1', isAdmin: true };
+      expect((await patchPage({ listedInExplore: true }, {}, admin)).listedInExplore).toBe(true);
+    } finally {
+      mocks.exploreEnabled.mockResolvedValue(true);
+    }
   });
 });
 

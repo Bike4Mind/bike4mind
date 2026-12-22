@@ -1,5 +1,37 @@
 # @bike4mind/status-site
 
+## 0.0.23
+
+### Patch Changes
+
+- Updated dependencies [[`5ff27d6`](https://github.com/Bike4Mind/bike4mind/commit/5ff27d62bc75db9cb44012b204b48f536904815c)]:
+  - @bike4mind/common@35.16.0
+  - @bike4mind/status-ui@0.0.23
+
+## 0.0.22
+
+### Patch Changes
+
+- Updated dependencies [[`7d290a6`](https://github.com/Bike4Mind/bike4mind/commit/7d290a64d0f830f6fc79a93c0753975bf4cffec9), [`3989e54`](https://github.com/Bike4Mind/bike4mind/commit/3989e54250a62294c7db12992614acf7ee5b2221), [`d414bf0`](https://github.com/Bike4Mind/bike4mind/commit/d414bf0f0b34e3cffa42592d93047312471e0f89), [`4159ede`](https://github.com/Bike4Mind/bike4mind/commit/4159ede233e0ff852a74fffb939af28eb75d2316), [`97cbe68`](https://github.com/Bike4Mind/bike4mind/commit/97cbe68b47994759fe06b7e92320303f70d23abb)]:
+  - @bike4mind/common@35.15.0
+  - @bike4mind/status-ui@0.0.22
+
+## 0.0.21
+
+### Patch Changes
+
+- Updated dependencies [[`2811dc4`](https://github.com/Bike4Mind/bike4mind/commit/2811dc4e6b5fe785e1ec538c8db5293198664e0b), [`982e318`](https://github.com/Bike4Mind/bike4mind/commit/982e3182eaa893bcb6ec1c14346660deb7ad4a6a), [`dfce0b5`](https://github.com/Bike4Mind/bike4mind/commit/dfce0b563f040b6f807f7cc468ad6b150fd60c52), [`14e0a20`](https://github.com/Bike4Mind/bike4mind/commit/14e0a20786fc41c08c25e7419ef01468c1096e94), [`263ede2`](https://github.com/Bike4Mind/bike4mind/commit/263ede2fa7ccf4690a87c127efd869e320ac1e11), [`f147abf`](https://github.com/Bike4Mind/bike4mind/commit/f147abfa71324ce01467be67d964ab937ba5ffa0), [`78febda`](https://github.com/Bike4Mind/bike4mind/commit/78febda0a3cedc5d2a18bd12b4d94e02bfe041f9), [`84fb4d5`](https://github.com/Bike4Mind/bike4mind/commit/84fb4d571b1989496f60c0a1896798c30d4136e8), [`ccaa300`](https://github.com/Bike4Mind/bike4mind/commit/ccaa3006436a05d3b8f22dabd6abfc43f73d0a7d), [`7a21efe`](https://github.com/Bike4Mind/bike4mind/commit/7a21efe9ea011640e86f1eff74afce5f9118b051), [`227d2b4`](https://github.com/Bike4Mind/bike4mind/commit/227d2b4803ec9e7ced5a9d674d1856a5013ebb51)]:
+  - @bike4mind/common@35.14.0
+  - @bike4mind/status-ui@0.0.21
+
+## 0.0.20
+
+### Patch Changes
+
+- Updated dependencies [[`c93e57b`](https://github.com/Bike4Mind/bike4mind/commit/c93e57b3189752ced926b46450fdc3e2bf81ec63), [`7132441`](https://github.com/Bike4Mind/bike4mind/commit/7132441e74b56af517b5cb24c42cd95e491edc8a), [`c5a69f2`](https://github.com/Bike4Mind/bike4mind/commit/c5a69f25c837d66853f5baf7b6914d9c0f1e5ca7), [`aea6069`](https://github.com/Bike4Mind/bike4mind/commit/aea6069a0fcfa304e48cfe9e271693222c21bb9d), [`181b3aa`](https://github.com/Bike4Mind/bike4mind/commit/181b3aa9a548c451cfc93100949794845753b99d), [`dcc1e7e`](https://github.com/Bike4Mind/bike4mind/commit/dcc1e7ed9476e5554ce0327519c359c4ce4b2432)]:
+  - @bike4mind/common@35.13.0
+  - @bike4mind/status-ui@0.0.20
+
 ## 0.0.19
 
 ### Patch Changes

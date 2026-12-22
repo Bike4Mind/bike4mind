@@ -393,6 +393,7 @@ apps/client/pages/api/email/track/open/[token].ts
 apps/client/pages/api/email/unsubscribe.ts
 apps/client/pages/api/email/verify-change.ts
 apps/client/pages/api/email/verify.ts
+apps/client/pages/api/email/view/[token].ts # Deliberately public auth:false page: a sent campaign's web version behind an unguessable token, no recipient data
 apps/client/pages/api/embed/branding.ts
 apps/client/pages/api/embed/history.ts
 apps/client/pages/api/embed/serve.ts
@@ -547,6 +548,7 @@ apps/client/pages/api/oauth/jwks.ts
 apps/client/pages/api/oauth/openid-configuration.ts
 apps/client/pages/api/oauth/protected-resource.ts  # public RFC 9728 metadata (auth: false), named by the /mcp 401 challenge
 apps/client/pages/api/oauth/refresh.ts
+apps/client/pages/api/oauth/register.ts  # RFC 7591 dynamic client registration (auth: false): MCP clients register before any sign-in exists; rate limited per IP and globally
 apps/client/pages/api/oauth/token.ts
 apps/client/pages/api/oauth/userinfo.ts
 apps/client/pages/api/organizations/[id]/addUser.ts

@@ -1,5 +1,5 @@
 import { isWebToolCallId } from '@shared/claudeImport';
-import { useState, type MouseEvent } from 'react';
+import { Suspense, useState, type MouseEvent } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import ButtonGroup from '@mui/joy/ButtonGroup';
@@ -29,6 +29,7 @@ import type {
 import {
   OUTBOUND_WRITE_RULE,
   SANDBOX_ESCAPE_RULE,
+  OUTSIDE_SANDBOX_RULE,
   isDesktopWideShellRule,
   type RememberedLaunch,
 } from '@shared/permissions';
@@ -50,9 +51,11 @@ import { McpServerRequestCard } from './McpServerRequestCard';
 import { CaretDownIcon, CheckIcon, ChevronIcon } from './icons';
 import { MediaAttachments } from './MediaAttachment';
 import { QuestionCard, QuestionSummary } from './QuestionCard';
+import { RefusedHostActions } from './RefusedHostAction';
 import { signedInSiteOf } from '@shared/signedInSite';
 import { VideoJobsForCall } from './VideoJobCard';
-import { PRODUCTION_ASSEMBLE_TOOL_NAME, ProductionCutCard } from './studio/productions/ProductionCutCard';
+import { PRODUCTION_ASSEMBLE_TOOL_NAME } from './studio/productions/productionNavigation';
+import { lazyPanel } from './lazyPanel';
 import { WebResultCount, WebToolDetail, useWebSearchHits } from './WebResults';
 import {
   diffTotals,
@@ -66,6 +69,10 @@ import {
   type DiffTotals,
   type ToolCallGroup,
 } from './toolRows';
+
+const ProductionCutCard = lazyPanel(() =>
+  import('./studio/productions/ProductionCutCard').then(m => m.ProductionCutCard)
+);
 
 /** Tools that spend credits on the server rather than doing something to this machine. */
 function isGeneration(name: string): boolean {
@@ -219,9 +226,18 @@ function siteHosts(rules: readonly string[]): string | null {
   return hosts.length > 0 && hosts.every(host => host !== null) ? hosts.join(', ') : null;
 }
 
+const DESKTOP_SHELL_RULE_COPY = {
+  [SANDBOX_ESCAPE_RULE]: { label: 'Always allow outside the sandbox', scope: 'runs outside the sandbox' },
+  [OUTBOUND_WRITE_RULE]: { label: 'Always allow sending data', scope: 'outbound shell writes to any host or service' },
+  [OUTSIDE_SANDBOX_RULE]: {
+    label: 'Always allow outside the sandbox',
+    scope: 'runs outside the sandbox, including scripts, configs and Git hooks a chat set up',
+  },
+};
+
 function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChatAllowance: boolean }) {
   const selectableRules = call.approvalRules ?? [];
-  const desktopWide = selectableRules.some(isDesktopWideShellRule);
+  const desktopWide = selectableRules.filter(isDesktopWideShellRule);
   const scope = chatApprovalScope(call);
   return (
     <Typography
@@ -242,8 +258,8 @@ function AlwaysScopeLine({ call, noChatAllowance }: { call: ChatToolCall; noChat
       )}
       {call.approvalRules && call.approvalRules.length > 0 && (
         <span data-testid="chat-tool-approval-rules">
-          {desktopWide
-            ? ` The saved permission applies to future ${selectableRules.map(rule => (rule === SANDBOX_ESCAPE_RULE ? 'runs outside the sandbox' : 'outbound shell writes to any host or service')).join(' or ')} in every chat. Manage ${selectableRules.join(' or ')} in Settings > Permissions.`
+          {desktopWide.length > 0
+            ? ` The saved permission applies to future ${desktopWide.map(rule => DESKTOP_SHELL_RULE_COPY[rule].scope).join(' or ')} in every chat. Manage ${desktopWide.join(' or ')} in Settings > Permissions.`
             : siteHosts(call.approvalRules)
               ? ` "Always allow this site" saves ${siteHosts(call.approvalRules)} to Settings > Permissions, so no session asks again.`
               : ` "Always allow" saves ${call.approvalRules.map(ruleScope).join(', ')} to Settings > Permissions, so no session asks again.`}
@@ -538,9 +554,7 @@ function ApprovalPrompt({
                           }
                           data-testid={`chat-tool-approve-everywhere-${rule}`}
                         >
-                          {rule === OUTBOUND_WRITE_RULE
-                            ? 'Always allow sending data'
-                            : 'Always allow outside the sandbox'}
+                          {DESKTOP_SHELL_RULE_COPY[rule].label}
                         </MenuItem>
                       ))}
                     {desktopWideRules.length <= 1 && !!call.approvalRules?.length && (
@@ -1048,6 +1062,18 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
   );
 }
 
+/** Each refused host once per row, on the first call that hit it: two buttons for one host would both stay after one is used. */
+function refusedHostsOffered(calls: readonly ChatToolCall[]): Map<string, string[]> {
+  const seen = new Set<string>();
+  const offered = new Map<string, string[]>();
+  for (const call of calls) {
+    const hosts = (call.refusedHosts ?? []).filter(host => !seen.has(host));
+    hosts.forEach(host => seen.add(host));
+    if (hosts.length > 0) offered.set(call.id, hosts);
+  }
+  return offered;
+}
+
 /**
  * One collapsed line of the transcript, and everything behind it.
  *
@@ -1065,13 +1091,22 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
  * the only part of a row that runs to hundreds of lines, and so the only part that can actually
  * build the wall the paragraph above is about.
  */
-function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCallToBackground }) {
+function ToolGroupRow({
+  group,
+  onMove,
+  allowHostsIn,
+}: {
+  group: ToolCallGroup;
+  onMove?: MoveCallToBackground;
+  allowHostsIn?: string;
+}) {
   const [open, setOpen] = useState(false);
   useRevealFindTarget(
     target => group.calls.some(call => call.id === target.callId),
     () => setOpen(true)
   );
   const running = group.status === 'running';
+  const offeredHosts = refusedHostsOffered(group.calls);
   const single = group.calls.length === 1;
   const wraps = single && rowLabelWraps(group.calls[0]);
   // On the summary only when there is no ambiguity about which command it would move; a group
@@ -1174,6 +1209,9 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
       {group.calls.map(call => (
         <Box key={call.id}>
           {call.notice && <NoticeBanner notice={call.notice} />}
+          {allowHostsIn && offeredHosts.get(call.id) && (
+            <RefusedHostActions sessionId={allowHostsIn} callId={call.id} hosts={offeredHosts.get(call.id) ?? []} />
+          )}
           {!INLINE_MEDIA_TOOL_NAMES.has(call.name) && (
             <MediaAttachments
               media={call.media ?? []}
@@ -1181,7 +1219,11 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
             />
           )}
           {call.name === GENERATE_VIDEO_TOOL_NAME && <VideoJobsForCall callId={call.id} />}
-          {call.name === PRODUCTION_ASSEMBLE_TOOL_NAME && call.status === 'done' && <ProductionCutCard call={call} />}
+          {call.name === PRODUCTION_ASSEMBLE_TOOL_NAME && call.status === 'done' && (
+            <Suspense fallback={null}>
+              <ProductionCutCard call={call} />
+            </Suspense>
+          )}
         </Box>
       ))}
     </Box>
@@ -1282,11 +1324,14 @@ export function ToolCallList({
   onRespond,
   onMove,
   sessionId,
+  allowHostsIn,
 }: {
   calls: ChatToolCall[];
   onRespond: RespondToApproval;
   /** The open chat, so an approval card's feedback link can scope the export to it. */
   sessionId?: string;
+  /** The stored chat these calls belong to; a row's "Allow <host> for this project" is drawn only with it. */
+  allowHostsIn?: string;
   /** Absent where there is no conversation to move a command in; the control is then not drawn. */
   onMove?: MoveCallToBackground;
 }) {
@@ -1374,7 +1419,12 @@ export function ToolCallList({
             {...(sessionId ? { sessionId } : {})}
           />
         ) : (
-          <ToolGroupRow key={group.id} group={group} {...(onMove ? { onMove } : {})} />
+          <ToolGroupRow
+            key={group.id}
+            group={group}
+            {...(onMove ? { onMove } : {})}
+            {...(allowHostsIn ? { allowHostsIn } : {})}
+          />
         );
       })}
     </Stack>

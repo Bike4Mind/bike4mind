@@ -4,6 +4,7 @@ import { createMongoServer } from './__test__/createMongoServer';
 import { createModelCollections, createModelIndexes } from './modelStorageSync';
 import { ModalModel } from './models/social/ModalModel';
 import { OrgGitHubConnection } from './models/infra/integrations/OrgGitHubConnectionModel';
+import { EmailJob } from './models/infra/email/EmailJobModel';
 
 let server: Awaited<ReturnType<typeof createMongoServer>>;
 const logger = { info: vi.fn(), warn: vi.fn() };
@@ -84,6 +85,26 @@ describe('OrgGitHubConnection organization index', () => {
       { isSystemDefault: false },
       { organizationId: null },
       { organizationId: null },
+    ]);
+  });
+});
+
+describe('EmailJob draft key index', () => {
+  const jobs = () => EmailJob.collection;
+
+  it('builds the draft key index', async () => {
+    expect(failedIndexes.filter(name => name.startsWith('emailjobs.'))).toEqual([]);
+    expect((await jobs().indexes()).map(i => i.name)).toContain('draft_key_unique');
+  });
+
+  it('rejects a second job with the same draft key, allows any number without one', async () => {
+    await jobs().insertOne({ name: 'a', draftKey: 'draft-key-1' });
+    await rejectsDuplicate(jobs().insertOne({ name: 'b', draftKey: 'draft-key-1' }));
+    await jobs().insertMany([
+      { name: 'c' },
+      { name: 'd' },
+      { name: 'e', draftKey: null },
+      { name: 'f', draftKey: null },
     ]);
   });
 });

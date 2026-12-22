@@ -259,7 +259,7 @@ export function StudioMain({
         {library ?? (
           <EmptyState
             title="Your Library is a place of its own"
-            body="Open Library from the rail to browse everything you have made."
+            body="Open Files from the rail to browse everything you have made."
             testId="studio-library-empty"
           />
         )}

@@ -27,6 +27,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearch, Link } from '@tanstack/react-router';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import {
+  Alert,
   CircularProgress,
   Box,
   Typography,
@@ -53,12 +54,16 @@ interface ConsentInfo {
   scopes: string[];
   /** RFC 9207 issuer, echoed on the denial redirect too. */
   iss?: string;
-  /** MCP connectors only: the host its client_id lives on, shown ahead of the name it gives itself. */
+  /** MCP connectors only: the host its client_id lives on, or a registered app's redirect host, shown ahead of its name. */
   clientHost?: string | null;
   /** MCP connectors only: scopes an earlier consent already allowed. */
   grantedScopes?: string[];
   /** MCP connectors only: the ceilings this account may pick; absent for any other client. */
   ceilingOptions?: ApiKeyExposureCeiling[];
+  /** MCP connectors only: false for a self-registered app whose redirect address is not on the allowlist. */
+  clientVerified?: boolean;
+  /** MCP connectors only: scopes an unverified app asked for and will not get. */
+  withheldScopes?: string[];
   /** MCP connectors only: requested credit-spending scopes the grant does not hold yet, each an opt-in. */
   spendingScopes?: string[];
 }
@@ -172,6 +177,8 @@ const OAuthAuthorizePage = () => {
           granted_scopes,
           exposure_ceiling,
           ceiling_options,
+          client_verified,
+          withheld_scopes,
           spending_scopes,
           monthly_spend_cap,
           iss,
@@ -191,6 +198,8 @@ const OAuthAuthorizePage = () => {
             clientHost: client_host,
             grantedScopes: granted_scopes,
             ceilingOptions: ceiling_options,
+            clientVerified: client_verified,
+            withheldScopes: withheld_scopes,
             spendingScopes: spending_scopes,
           });
           // Default off: nothing that spends credits is ticked until the user ticks it.
@@ -288,7 +297,16 @@ const OAuthAuthorizePage = () => {
   }
 
   if (status === 'consent' && consentInfo) {
-    const { clientName, clientHost, scopes, grantedScopes = [], ceilingOptions, spendingScopes = [] } = consentInfo;
+    const {
+      clientName,
+      clientHost,
+      scopes,
+      grantedScopes = [],
+      ceilingOptions,
+      spendingScopes = [],
+      clientVerified,
+      withheldScopes = [],
+    } = consentInfo;
     // Opt-in spending scopes get their own checkboxes below, so the plain lists leave them out.
     const listedScopes = scopes.filter(s => !spendingScopes.includes(s));
     const newScopes = listedScopes.filter(s => !grantedScopes.includes(s));
@@ -335,7 +353,7 @@ const OAuthAuthorizePage = () => {
           }}
         >
           {clientHost ? (
-            // A metadata document names itself, so the host it is served from is what the user can trust.
+            // A client names itself, so the host its metadata or redirect lives on is what the user can trust.
             <Box>
               <Typography level="h4" component="h1" data-testid="oauth-consent-client-host">
                 {clientHost}
@@ -353,6 +371,19 @@ const OAuthAuthorizePage = () => {
               <Typography level="body-sm" color="neutral" sx={{ mt: 0.5 }}>
                 {clientName} is requesting access to your Bike4Mind account:
               </Typography>
+            </Box>
+          )}
+
+          {clientVerified === false && (
+            <Alert color="warning" variant="soft" data-testid="oauth-consent-unverified">
+              This app registered itself and is not verified. It cannot spend credits or publish beyond private.
+            </Alert>
+          )}
+
+          {withheldScopes.length > 0 && (
+            <Box>
+              <Typography level="title-sm">Asked for, not granted</Typography>
+              <ScopeList scopes={withheldScopes} testId="oauth-consent-withheld-scopes" />
             </Box>
           )}
 
@@ -441,7 +472,8 @@ const OAuthAuthorizePage = () => {
                   />
                 ))}
               </RadioGroup>
-              {ceilingOptions.length === 1 && (
+              {/* An unverified app is capped by its own alert above, not by the account's plan. */}
+              {ceilingOptions.length === 1 && clientVerified !== false && (
                 <Typography
                   level="body-xs"
                   textColor="text.primary"

@@ -6,11 +6,27 @@ import type { ExploreItem, ExplorePeriod, ExplorePublisher, ExploreTab } from '@
 import { Sparkline } from '@client/app/components/artifacts/library/Sparkline';
 import { formatRelativeDate } from '@client/app/components/artifacts/library/artifactLibraryFormat';
 import { formatCompactCount, initialsOf, periodLabel, publisherImageUrl, publisherName } from './exploreFormat';
+import { ReactionPills } from './ReactionBar';
 
 const KIND_LABELS: Record<ExploreItem['kind'], string> = { page: 'Page', reply: 'Reply', file: 'File' };
 
-/** Opening a listed page always leaves Explore in place, for click, Cmd/Ctrl-click and middle-click alike. */
+/** Opening a listed page in full always leaves Explore in place. */
 export const NEW_TAB_LINK = { target: '_blank', rel: 'noopener noreferrer' } as const;
+
+/** Opens Quick look; given the element that asked, so focus can go back to it on close. */
+export type OpenQuickLook = (opener: HTMLElement) => void;
+
+/**
+ * Click handler for a link to a page: a plain click (or Enter) opens Quick look, while Cmd/Ctrl/Shift-click
+ * and middle-click (no `click` event at all) keep the link's own new-tab behavior.
+ */
+export function quickLookClick(onOpen: OpenQuickLook | undefined) {
+  return (event: React.MouseEvent<HTMLElement>) => {
+    if (!onOpen || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onOpen(event.currentTarget);
+  };
+}
 
 export function ExplorePublisherAvatar({ publisher, size }: { publisher: ExplorePublisher; size: string }) {
   const name = publisherName(publisher);
@@ -136,6 +152,7 @@ export function ExploreCardStats({ item, tab, period }: { item: ExploreItem; tab
         <Box sx={{ ml: 'auto', width: '2.75rem', height: '1rem', '& svg': { width: '100%', height: '100%' } }}>
           <Sparkline values={item.dailyViews} width={44} height={16} />
         </Box>
+        <ReactionPills item={item} limit={1} />
       </Box>
     </Tooltip>
   );
@@ -147,15 +164,18 @@ export type ExploreCardProps = {
   rank: number | null;
   tab: ExploreTab;
   period: ExplorePeriod;
+  onOpen?: OpenQuickLook;
 };
 
-/** One listed page. The whole card is a single link to the live page, opened in a new tab. */
-export function ExploreCard({ item, rank, tab, period }: ExploreCardProps) {
+/** One listed page. The whole card is a single link: Quick look on click, the live page in a new tab otherwise. */
+export function ExploreCard({ item, rank, tab, period, onOpen }: ExploreCardProps) {
   return (
     <Sheet
       component="a"
       href={item.url}
       {...NEW_TAB_LINK}
+      onClick={quickLookClick(onOpen)}
+      data-explore-id={item.publicId}
       aria-label={item.title}
       variant="outlined"
       data-testid="explore-card"

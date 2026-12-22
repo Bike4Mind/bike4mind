@@ -1,6 +1,6 @@
 import { IChatHistoryItem } from '@bike4mind/common';
 import Box from '@mui/joy/Box';
-import React, { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import MessageContent from '@client/app/components/Session/MessageContent';
 import FallbackModelBadge from './FallbackModelBadge';
@@ -70,6 +70,11 @@ const VIRTUOSO_COMPONENTS = {
 };
 
 // --- ChatHistory ---
+
+// How long an opened notebook keeps re-pinning to its newest message (ms). The last turns grow
+// after Virtuoso's mount jump as attachment thumbnails, markdown and diagrams render; on a slow
+// open that runs for several seconds. Any scroll intent from the reader lets go sooner.
+const OPEN_SETTLE_MS = 8000;
 
 interface ChatHistoryProps {
   filteredChatHistory: IChatHistoryItem[];
@@ -152,14 +157,18 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
             canUseAdminTools={canUseAdminTools}
           />
         );
-        // data-message-id is the anchor for scroll-to-message highlighting
-        // (see utils/chatScroll.ts)
+        // The gap between messages is padding on the row Virtuoso measures: a margin escapes the
+        // row, so the scroll to the newest message lands short of it by every gap above.
+        // data-message-id is the anchor for scroll-to-message highlighting (see utils/chatScroll.ts);
+        // it sits inside the padding so the highlight flash covers the message, not the gap.
         return (
-          <Box
-            data-message-id={messageData.id ?? undefined}
-            sx={contentMaxWidth ? { maxWidth: contentMaxWidth, marginX: 'auto' } : undefined}
-          >
-            {content}
+          <Box sx={dataIndex !== 0 ? { pt: 6 } : undefined}>
+            <Box
+              data-message-id={messageData.id ?? undefined}
+              sx={contentMaxWidth ? { maxWidth: contentMaxWidth, marginX: 'auto' } : undefined}
+            >
+              {content}
+            </Box>
           </Box>
         );
       },
@@ -184,6 +193,19 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
       [sessionId, footer, temporaryChat]
     );
 
+    // While set (epoch ms), a change in the list's height scrolls it back to the newest message.
+    // Armed when a notebook opens; cleared by a scroll to a named turn or any reader scroll intent.
+    const pinToNewestUntilRef = useRef(0);
+    const hasHistory = reversedHistory.length > 0;
+
+    useLayoutEffect(() => {
+      pinToNewestUntilRef.current = hasHistory ? Date.now() + OPEN_SETTLE_MS : 0;
+    }, [sessionId, hasHistory]);
+
+    const releasePinToNewest = useCallback(() => {
+      pinToNewestUntilRef.current = 0;
+    }, []);
+
     // Virtuoso's index API reaches messages that are currently virtualized out and have no DOM
     // node, so neither caller below can use a DOM query. Returns false when the turn is not in
     // the loaded history at all.
@@ -192,6 +214,7 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
         const reversedIndex = reversedHistory.findIndex(item => item.id === messageId);
         if (reversedIndex === -1) return false;
         // scrollToIndex counts from the first loaded item, unlike the indexes itemContent receives.
+        pinToNewestUntilRef.current = 0;
         virtuosoRef.current?.scrollToIndex({
           index: reversedIndex,
           align: 'center',
@@ -228,6 +251,14 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
       }
     }, [deepLinkedQuestId, scrollToMessage]);
 
+    // initialTopMostItemIndex lands on the newest message only for the heights measured at mount.
+    // A deep link is left alone even before its turn loads: pinning would pull the reader off it.
+    const handleTotalListHeightChanged = useCallback(() => {
+      if (deepLinkedQuestId || Date.now() > pinToNewestUntilRef.current) return;
+      // The last index also scrolls past the Footer, so this is the true bottom.
+      virtuosoRef.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' });
+    }, [deepLinkedQuestId, virtuosoRef]);
+
     // Don't mount Virtuoso until data is available - initialTopMostItemIndex
     // only applies on mount, so the component must mount AFTER data loads
     // to start at the bottom (newest messages). Render the footer fallback
@@ -247,6 +278,13 @@ const ChatHistory: React.FC<ChatHistoryProps> = memo(
         atBottomThreshold={50}
         startReached={onStartReached}
         atBottomStateChange={onAtBottomStateChange}
+        totalListHeightChanged={handleTotalListHeightChanged}
+        // Spread onto the Scroller: wheel, touch, a scrollbar drag or a key in the list is the
+        // reader taking over, so the open-time pin lets go.
+        onWheel={releasePinToNewest}
+        onTouchStart={releasePinToNewest}
+        onPointerDown={releasePinToNewest}
+        onKeyDown={releasePinToNewest}
         itemContent={itemContent}
         context={virtuosoContext}
         // Generous overscan: chat items are few and wildly uneven (a one-line reply next to a

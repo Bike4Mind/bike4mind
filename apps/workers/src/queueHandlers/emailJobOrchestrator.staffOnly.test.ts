@@ -3,14 +3,22 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   findJob: vi.fn(),
   updateJob: vi.fn(),
+  ensureToken: vi.fn(),
+  createCandidate: vi.fn(),
   findTemplate: vi.fn(),
   createAttempt: vi.fn(),
   resolveFromFilter: vi.fn(),
   sqsSend: vi.fn(),
+  gearLinks: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
-  emailJobRepository: { findById: h.findJob, update: h.updateJob },
+  emailJobRepository: {
+    findById: h.findJob,
+    update: h.updateJob,
+    ensureWebVersionToken: h.ensureToken,
+    createWebVersionCandidate: h.createCandidate,
+  },
   emailTemplateRepository: { findById: h.findTemplate },
   emailSendAttemptRepository: { create: h.createAttempt },
 }));
@@ -26,6 +34,7 @@ vi.mock('@bike4mind/server-utils/queueHandlers/utils', () => ({
     (event: unknown, context: unknown) =>
       fn(event, context, { info: vi.fn(), error: vi.fn(), updateMetadata: vi.fn() }),
 }));
+vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', () => ({ campaignBonusVariables: h.gearLinks }));
 vi.mock('sst', () => ({ Resource: { emailBatchQueue: { url: 'queue://emailBatchQueue' } } }));
 vi.mock('@aws-sdk/client-sqs', () => ({
   SQSClient: class {
@@ -52,8 +61,12 @@ beforeEach(() => {
     recipientFilter: { segment: 'internal_staff' },
     recipientCount: 0,
   });
-  h.findTemplate.mockResolvedValue({ id: 'tpl-1' });
-  h.createAttempt.mockImplementation(async (input: Record<string, unknown>) => ({ id: 'attempt-1', ...input }));
+  h.findTemplate.mockResolvedValue({ id: 'tpl-1', subject: 'Hello {{userFirstName}}', htmlContent: '<p>Hi</p>' });
+  h.createAttempt.mockImplementation(async (input: Record<string, unknown>) => ({
+    id: `attempt-${h.createAttempt.mock.calls.length}`,
+    ...input,
+  }));
+  h.createCandidate.mockResolvedValue('candidate-1');
   h.sqsSend.mockResolvedValue({});
 });
 
@@ -68,12 +81,35 @@ describe('emailJobOrchestrator staff-only restriction', () => {
     expect(h.updateJob).toHaveBeenLastCalledWith({ id: 'job-1', status: 'failed', overallStatus: 'failed' });
   });
 
+  it('gives a job without a web version token one before any attempt is created', async () => {
+    h.resolveFromFilter.mockResolvedValue([recipient('ann@staff.example')]);
+    h.ensureToken.mockImplementation(async () => {
+      expect(h.createAttempt).not.toHaveBeenCalled();
+      return 'tok';
+    });
+
+    await run({ staffOnly: true });
+
+    expect(h.ensureToken).toHaveBeenCalledWith('job-1');
+    expect(h.createAttempt).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the token of a job that has one alone', async () => {
+    h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'tpl-1', webVersionToken: 'existing', recipientCount: 0 });
+    h.resolveFromFilter.mockResolvedValue([recipient('ann@staff.example')]);
+
+    await run({ staffOnly: true });
+
+    expect(h.ensureToken).not.toHaveBeenCalled();
+  });
+
   it('sends when every final recipient is on a staff domain', async () => {
     h.resolveFromFilter.mockResolvedValue([recipient('ann@staff.example')]);
 
     await run({ staffOnly: true });
 
     expect(h.createAttempt).toHaveBeenCalledTimes(1);
+    expect(h.createAttempt).toHaveBeenCalledWith(expect.objectContaining({ isStaffOnly: true }));
     expect(h.sqsSend).toHaveBeenCalledTimes(1);
   });
 
@@ -83,5 +119,72 @@ describe('emailJobOrchestrator staff-only restriction', () => {
     await run({});
 
     expect(h.createAttempt).toHaveBeenCalledTimes(1);
+    expect(h.createAttempt).toHaveBeenCalledWith(expect.objectContaining({ isStaffOnly: false }));
+  });
+});
+
+describe('emailJobOrchestrator web version snapshot', () => {
+  it('freezes one candidate and links only outside recipients in a mixed run', async () => {
+    const startedAt = new Date('2026-03-01T10:00:00Z');
+    h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'tpl-1', variables: { offer: 'Sale' }, startedAt });
+    h.resolveFromFilter.mockResolvedValue([
+      recipient('ann@staff.example'),
+      recipient('bob@outside.example'),
+      recipient('carol@outside.example'),
+    ]);
+
+    await run({});
+
+    expect(h.createCandidate).toHaveBeenCalledExactlyOnceWith(
+      'job-1',
+      expect.objectContaining({
+        subject: 'Hello {{userFirstName}}',
+        htmlContent: '<p>Hi</p>',
+        variables: expect.objectContaining({ offer: 'Sale', userFirstName: 'there', userEmail: '' }),
+        sentAt: startedAt,
+      })
+    );
+    expect(h.createCandidate.mock.invocationCallOrder[0]).toBeLessThan(h.createAttempt.mock.invocationCallOrder[0]);
+    expect(h.createAttempt).toHaveBeenCalledTimes(3);
+    expect(h.createAttempt.mock.calls[0][0]).toMatchObject({ isStaffOnly: false, webVersionCandidateId: null });
+    expect(h.createAttempt.mock.calls[1][0]).toMatchObject({ webVersionCandidateId: 'candidate-1' });
+    expect(h.createAttempt.mock.calls[2][0]).toMatchObject({ webVersionCandidateId: 'candidate-1' });
+    expect(h.createAttempt.mock.calls[1][0]).not.toHaveProperty('webVersionCandidate');
+  });
+
+  it("freezes the campaign's bonus links and deadlines into the snapshot", async () => {
+    vi.stubEnv('APP_URL', 'https://app.example.com');
+    h.gearLinks.mockResolvedValue({
+      gearLinks: { gearLink: 'https://app.example.com/gears?gear=spring' },
+      deadlines: { bonusEndsAt: 'Monday, December 21, 2026, 12:00 PM CT' },
+    });
+    h.resolveFromFilter.mockResolvedValue([recipient('bob@outside.example')]);
+
+    await run({});
+    vi.unstubAllEnvs();
+
+    expect(h.gearLinks).toHaveBeenCalledWith({ channel: 'email', id: 'job-1' }, 'https://app.example.com');
+    expect(h.createCandidate).toHaveBeenCalledWith(
+      'job-1',
+      expect.objectContaining({
+        variables: expect.objectContaining({
+          gearLink: 'https://app.example.com/gears?gear=spring',
+          bonusEndsAt: 'Monday, December 21, 2026, 12:00 PM CT',
+        }),
+      })
+    );
+  });
+
+  it.each([
+    ['a staff-only run', { staffOnly: true }],
+    ['a test run', { testMode: true }],
+  ])('writes no snapshot for %s', async (_label, payload) => {
+    h.resolveFromFilter.mockResolvedValue([recipient('ann@staff.example')]);
+
+    await run(payload);
+
+    expect(h.createAttempt).toHaveBeenCalled();
+    expect(h.createAttempt.mock.calls[0][0]).toMatchObject({ webVersionCandidateId: null });
+    expect(h.createCandidate).not.toHaveBeenCalled();
   });
 });

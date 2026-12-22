@@ -1,9 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 
-const h = vi.hoisted(() => ({ toastError: vi.fn() }));
+const h = vi.hoisted(() => ({ toastError: vi.fn(), openView: vi.fn(), enforceCredits: true }));
 
 vi.mock('sonner', () => ({ toast: { error: h.toastError } }));
+vi.mock('@client/app/components/subscription/BillingDeepLinkModals', () => ({
+  useBillingView: () => ({ openView: h.openView }),
+}));
+vi.mock('@client/app/hooks/data/settings', () => ({
+  useGetSettingsValue: (key: string) => (key === 'enforceCredits' ? h.enforceCredits : undefined),
+}));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: vi.fn() } }));
 vi.mock('@elevenlabs/client', () => ({ Conversation: { startSession: vi.fn() } }));
 vi.mock('./callCues', () => ({
@@ -13,6 +19,7 @@ vi.mock('./callCues', () => ({
   releaseCallCues: vi.fn(),
 }));
 
+import { VOICE_FREE_PAUSED_MESSAGE } from './voiceStartError';
 import {
   IN_CALL_PLACEHOLDER,
   getInCallPlaceholder,
@@ -115,6 +122,28 @@ describe('useRealtimeCallErrorToast', () => {
     rerender();
     expect(h.toastError).toHaveBeenCalledTimes(1);
     expect(h.toastError).toHaveBeenCalledWith('Out of credits');
+  });
+
+  it('offers Upgrade on the free-tier pause, opening the billing plans', () => {
+    renderHook(() => useRealtimeCallErrorToast(true));
+    fail(VOICE_FREE_PAUSED_MESSAGE);
+    expect(h.toastError).toHaveBeenCalledWith(VOICE_FREE_PAUSED_MESSAGE, {
+      action: { label: 'Upgrade', onClick: expect.any(Function) },
+    });
+    const [, options] = h.toastError.mock.lastCall as [string, { action: { onClick: () => void } }];
+    options.action.onClick();
+    expect(h.openView).toHaveBeenCalledWith('plans');
+  });
+
+  it('offers no Upgrade on the free-tier pause while billing is off', () => {
+    h.enforceCredits = false;
+    try {
+      renderHook(() => useRealtimeCallErrorToast(true));
+      fail(VOICE_FREE_PAUSED_MESSAGE);
+      expect(h.toastError).toHaveBeenCalledWith(VOICE_FREE_PAUSED_MESSAGE);
+    } finally {
+      h.enforceCredits = true;
+    }
   });
 
   it('toasts the same message again after the error clears', () => {

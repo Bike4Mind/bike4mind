@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { EmailJobOverallStatus, EmailJobStatus, EmailSendStatus } from '@bike4mind/common';
+import { EmailJobOverallStatus, EmailJobStatus, EmailSendStatus, NewsletterIssueSchema } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 
 // Passthrough so `dispatch` is the raw (event, ctx, logger) handler - the queue is
@@ -21,6 +21,7 @@ const sendMocks = vi.hoisted(() => ({
   publish: vi.fn(),
   smtpSendEmail: vi.fn(),
   claimForSend: vi.fn(),
+  failSendBeforeClaim: vi.fn(),
   markSendAccepted: vi.fn(),
   markQueued: vi.fn(),
   recordOutcome: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock('@bike4mind/database', () => ({
     findById: (...args: unknown[]) => mockFindAttemptById(...args),
     count: (...args: unknown[]) => mockCountAttempts(...args),
     claimForSend: sendMocks.claimForSend,
+    failSendBeforeClaim: sendMocks.failSendBeforeClaim,
     markSendAccepted: sendMocks.markSendAccepted,
     markQueued: sendMocks.markQueued,
     recordDeliveryOutcome: sendMocks.recordOutcome,
@@ -51,6 +53,8 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: { findById: sendMocks.findUserById },
   subscriberRepository: { findById: vi.fn() },
 }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: sendMocks.findUserById } }));
+vi.mock('@bike4mind/database/models/auth/SubscriberModel', () => ({ subscriberRepository: { findById: vi.fn() } }));
 
 // The real queuedMailer runs: the event bus is the seam, and the SMTP mailer must stay untouched.
 vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({
@@ -67,9 +71,26 @@ vi.mock('@bike4mind/server-utils/utils/mailer/sender', async importOriginal => (
   resolveSendingPolicy,
 }));
 
+// Bonus links and deadlines are read from the campaign's gear promotions (campaignPools.ts); none
+// unless a test sets them.
+const mockBonusVariables = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/gearPromotions/campaignPools', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/gearPromotions/campaignPools')>()),
+  campaignBonusVariables: mockBonusVariables,
+}));
+
 // The run summary has its own tests; here it only has to be the one Slack post a run makes.
 const mockPostSummary = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/email/campaignSlackSummary', () => ({ postCampaignRunSummary: mockPostSummary }));
+
+const mockAcquireSlot = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/utils/mailer/sendRateLimiter', () => ({
+  acquireSendSlot: mockAcquireSlot,
+  CAMPAIGN_RATE_SHARE: 0.8,
+  EMAIL_PUBLISH_RATE_KEY: 'email-publish-rate',
+  SendRateDeferredError: class SendRateDeferredError extends Error {},
+}));
+import { SendRateDeferredError } from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
 
 const mockLogger = {
   info: vi.fn(),
@@ -80,7 +101,10 @@ const mockLogger = {
 } as never;
 
 import { buildSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
-import { dispatch, renderTemplate } from './emailBatch';
+import { dispatch } from './emailBatch';
+import { PREVIEW_TRACKING_TOKEN, renderCampaignForRecipient } from '@bike4mind/server-utils/email/renderCampaign';
+import { renderNewsletterIssue } from '@bike4mind/server-utils/email/newsletter/renderNewsletterIssue';
+import { SAMPLE_ISSUE, SAMPLE_RENDER_OPTIONS } from '@bike4mind/server-utils/email/newsletter/__fixtures__/sampleIssue';
 
 function makeSqsEvent(messages: Array<{ messageId: string; body: Record<string, unknown> }>) {
   return {
@@ -100,6 +124,7 @@ describe('emailBatch dispatch', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockCountAttempts.mockResolvedValue(0);
+    mockBonusVariables.mockResolvedValue({ gearLinks: {}, deadlines: {} });
   });
 
   it('reports only the failing record in batchItemFailures, still processing the rest', async () => {
@@ -170,6 +195,7 @@ describe('emailBatch delivery through the event bus', () => {
     vi.spyOn(Logger, 'error').mockImplementation(() => {});
     resolveSendingPolicy.mockResolvedValue(buildSendingPolicy('Example <noreply@example.com>'));
     mockCountAttempts.mockResolvedValue(0);
+    mockBonusVariables.mockResolvedValue({ gearLinks: {}, deadlines: {} });
     mockFindJobById.mockResolvedValue({ id: 'job-1', status: EmailJobStatus.PROCESSING, variables: {} });
     mockFindTemplateById.mockResolvedValue({
       id: 'template-1',
@@ -179,15 +205,267 @@ describe('emailBatch delivery through the event bus', () => {
     mockFindAttemptById.mockResolvedValue(pendingAttempt());
     sendMocks.findUserById.mockResolvedValue({ name: 'Ada Lovelace' });
     sendMocks.claimForSend.mockResolvedValue(true);
+    sendMocks.failSendBeforeClaim.mockResolvedValue(true);
     sendMocks.markSendAccepted.mockResolvedValue(true);
     sendMocks.markQueued.mockResolvedValue(true);
     sendMocks.publish.mockResolvedValue({ FailedEntryCount: 0, Entries: [{ EventId: 'event-1' }] });
+    mockAcquireSlot.mockResolvedValue(0);
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it('sends exactly what the shared preview render produces for the same recipient, modulo the token', async () => {
+    const template = {
+      id: 'template-1',
+      subject: 'Hi {{userFirstName}}, {{promo.code}}',
+      preheader: 'Teaser {{promo.code}}',
+      htmlContent:
+        '<html><body><p>Hello {{userName}} ({{(x)}})</p><a href="https://example.com/a">a</a>' +
+        '<a href="{{unsubscribeUrl}}">Unsubscribe</a> <a href="{{preferencesUrl}}">Preferences</a></body></html>',
+    };
+    const job = {
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: new Map([
+        ['promo.code', 'SAVE$&10'],
+        ['(x)', '<b>'],
+      ]),
+    };
+    mockFindJobById.mockResolvedValue(job);
+    mockFindTemplateById.mockResolvedValue(template);
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+    const sent = sendMocks.publish.mock.calls[0][0];
+
+    const preview = await renderCampaignForRecipient({
+      job,
+      template: template as never,
+      recipientId: 'user-1',
+      recipientType: 'user',
+      email: 'to@example.org',
+      trackingToken: 'tok-1',
+      baseUrl: 'https://app.example.com',
+    });
+    const untracked = await renderCampaignForRecipient({
+      job,
+      template: template as never,
+      recipientId: 'user-1',
+      recipientType: 'user',
+      email: 'to@example.org',
+      trackingToken: PREVIEW_TRACKING_TOKEN,
+      baseUrl: 'https://app.example.com',
+    });
+
+    expect(sent.subject).toBe('Hi Ada, SAVE$&10');
+    expect(sent.text.startsWith('Teaser SAVE$&10\n\n')).toBe(true);
+    expect(sent.subject).toBe(preview.subject);
+    expect(sent.body).toBe(preview.html);
+    expect(sent.text).toBe(preview.text);
+    expect(sent.body).toContain('href="https://app.example.com/email/unsubscribe#token=tok-1">Preferences');
+    expect(untracked.html).not.toContain('/api/email/track/');
+    expect(untracked.text).toBe(preview.text.split('tok-1').join(PREVIEW_TRACKING_TOKEN));
+  });
+
+  it("links {{webVersionUrl}} to the job's web version, with a value that cannot replace it", async () => {
+    mockFindJobById.mockResolvedValue({
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: { webVersionUrl: 'https://evil.example' },
+      webVersionToken: 'AbCdEfGhIjKlMnOpQrStUv',
+    });
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'S',
+      htmlContent: '<body><a href="{{webVersionUrl}}">View online</a></body>',
+      textContent: 'View online: {{webVersionUrl}}',
+    });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    const sent = sendMocks.publish.mock.calls[0][0];
+    const url = 'https://app.example.com/email/view/AbCdEfGhIjKlMnOpQrStUv';
+    expect(sent.body).toContain(`href="${url}"`);
+    expect(sent.body).not.toContain('/api/email/track/click/');
+    expect(sent.text).toBe(`View online: ${url}`);
+    expect(sent.body).not.toContain('evil.example');
+  });
+
+  it('sends a rendered newsletter issue exactly as the shared preview renders it', async () => {
+    const issue = renderNewsletterIssue(NewsletterIssueSchema.parse(SAMPLE_ISSUE), SAMPLE_RENDER_OPTIONS);
+    const template = {
+      id: 'template-1',
+      subject: issue.subject,
+      preheader: issue.preheader,
+      htmlContent: issue.html,
+      textContent: issue.text,
+    };
+    const job = {
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: new Map<string, string>(),
+      computedVariables: [{ key: 'offerEndsAt', kind: 'offerEndsAt' as const, offsetHours: 48 }],
+      startedAt: new Date('2026-03-01T10:15:00Z'),
+    };
+    mockFindJobById.mockResolvedValue(job);
+    mockFindTemplateById.mockResolvedValue(template);
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+    const sent = sendMocks.publish.mock.calls[0][0];
+
+    const render = (trackingToken: string) =>
+      renderCampaignForRecipient({
+        job,
+        template: template as never,
+        recipientId: 'user-1',
+        recipientType: 'user',
+        email: 'to@example.org',
+        trackingToken,
+        baseUrl: 'https://app.example.com',
+        sendStartedAt: job.startedAt,
+      });
+    const preview = await render('tok-1');
+    const untracked = await render(PREVIEW_TRACKING_TOKEN);
+
+    expect(sent.subject).toBe(preview.subject);
+    expect(sent.body).toBe(preview.html);
+    expect(sent.text).toBe(preview.text);
+    expect(untracked.html).not.toContain('/api/email/track/');
+    expect(sent.body + sent.text).not.toContain('{{');
+    expect(sent.body).toContain('2026-03-03 10:15 UTC');
+    expect(sent.body).toContain('href="https://app.example.com/email/unsubscribe#token=tok-1"');
+    expect(sent.body.split(issue.preheader)).toHaveLength(2);
+  });
+
+  it('sends with the job subject override in place of the template subject', async () => {
+    mockFindJobById.mockResolvedValue({
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: {},
+      subject: 'Issue 1 for {{userName}}',
+    });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.publish.mock.calls[0][0].subject).toBe('Issue 1 for Ada Lovelace');
+  });
+
+  it('fills the campaign bonus deadlines in the sent mail', async () => {
+    mockBonusVariables.mockResolvedValue({
+      gearLinks: {},
+      deadlines: { bonusEndsAt: 'Monday, December 21, 2026, 12:00 PM CT', 'bonusClaimBy:voice': 'Later CT' },
+    });
+    mockFindJobById.mockResolvedValue({
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: { offer: '{{details}}', details: 'Ends {{bonusEndsAt}}', bonusEndsAt: 'Old value' },
+    });
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: '{{offer}}',
+      htmlContent: '<p>Claim by {{bonusClaimBy:voice}}</p>',
+    });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(mockBonusVariables).toHaveBeenCalledWith({ channel: 'email', id: 'job-1' }, 'https://app.example.com');
+    expect(sendMocks.publish.mock.calls[0][0].subject).toBe('Ends Monday, December 21, 2026, 12:00 PM CT');
+    expect(JSON.stringify(sendMocks.publish.mock.calls[0][0])).toContain('Claim by Later CT');
+  });
+
+  it('fails an unaccepted attempt before rendering when a queued campaign lost its bonus', async () => {
+    mockFindTemplateById.mockResolvedValue({ id: 'template-1', subject: 'Ends {{bonusEndsAt}}', htmlContent: '' });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.failSendBeforeClaim).toHaveBeenCalledExactlyOnceWith('attempt-1', {
+      staleBefore: expect.any(Date),
+      errorMessage: '[EMAIL_UNRESOLVED_BONUS_TOKEN] {{bonusEndsAt}}',
+    });
+    expect(sendMocks.findUserById).not.toHaveBeenCalled();
+    expect(mockAcquireSlot).not.toHaveBeenCalled();
+    expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('fails an attempt when personalization introduces an unresolved bonus token', async () => {
+    sendMocks.findUserById.mockResolvedValue({ name: 'Ada {{bonusEndsAt}}' });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.findUserById).toHaveBeenCalledWith('user-1');
+    expect(sendMocks.failSendBeforeClaim).toHaveBeenCalledExactlyOnceWith(
+      'attempt-1',
+      expect.objectContaining({
+        errorMessage: '[EMAIL_UNRESOLVED_BONUS_TOKEN] {{bonusEndsAt}}',
+      })
+    );
+    expect(mockAcquireSlot).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('redelivers the record when another invocation still owns the unresolved attempt', async () => {
+    mockFindTemplateById.mockResolvedValue({ id: 'template-1', subject: 'Ends {{bonusEndsAt}}', htmlContent: '' });
+    mockFindAttemptById.mockResolvedValue(pendingAttempt({ status: EmailSendStatus.PROCESSING }));
+    sendMocks.failSendBeforeClaim.mockResolvedValue(false);
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+
+    expect(sendMocks.failSendBeforeClaim).toHaveBeenCalledOnce();
+    expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('finishes recording an accepted send even if the campaign later lost its bonus', async () => {
+    const at = new Date('2026-01-02T00:00:00Z');
+    mockFindTemplateById.mockResolvedValue({ id: 'template-1', subject: 'Ends {{bonusEndsAt}}', htmlContent: '' });
+    mockFindAttemptById.mockResolvedValue(
+      pendingAttempt({ status: EmailSendStatus.PROCESSING, sendAccepted: { at, queued: true } })
+    );
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.markQueued).toHaveBeenCalledExactlyOnceWith('attempt-1', { sentAt: at, retryCount: 0 });
+    expect(sendMocks.failSendBeforeClaim).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('retries when APP_URL is missing, without failing the attempt for bonus content', async () => {
+    vi.stubEnv('APP_URL', undefined);
+    mockFindTemplateById.mockResolvedValue({ id: 'template-1', subject: 'Ends {{bonusEndsAt}}', htmlContent: '' });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+
+    expect(mockBonusVariables).not.toHaveBeenCalled();
+    expect(sendMocks.failSendBeforeClaim).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('counts an offer end rule from the send claim time, not the render time', async () => {
+    mockFindJobById.mockResolvedValue({
+      id: 'job-1',
+      status: EmailJobStatus.PROCESSING,
+      variables: {},
+      subject: 'Ends {{ends}}',
+      computedVariables: [{ key: 'ends', kind: 'offerEndsAt', offsetHours: 48 }],
+      startedAt: new Date('2026-03-01T10:15:00Z'),
+      lastSentAt: new Date('2026-02-01T08:00:00Z'),
+    });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.publish.mock.calls[0][0].subject).toBe('Ends 2026-03-03 10:15 UTC');
+  });
+
+  it.each([undefined, '', '   '])('keeps the template subject when the job override is %j', async subject => {
+    mockFindJobById.mockResolvedValue({ id: 'job-1', status: EmailJobStatus.PROCESSING, variables: {}, subject });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.publish.mock.calls[0][0].subject).toBe('Hi Ada Lovelace');
   });
 
   it('publishes the rendered mail with its attempt ref and marks the attempt queued', async () => {
@@ -465,6 +743,80 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
   });
 
+  it('paces each publish on the publish-rate key before claiming the attempt', async () => {
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(mockAcquireSlot).toHaveBeenCalledExactlyOnceWith({
+      key: 'email-publish-rate',
+      maxWaitMs: 20_000,
+      rateShare: 0.8,
+    });
+    expect(mockAcquireSlot.mock.invocationCallOrder[0]).toBeLessThan(
+      sendMocks.claimForSend.mock.invocationCallOrder[0]
+    );
+    expect(sendMocks.publish).toHaveBeenCalledOnce();
+  });
+
+  it('redelivers a pace-deferred attempt without claiming it or recording a send failure', async () => {
+    mockAcquireSlot.mockRejectedValueOnce(new SendRateDeferredError('deferred'));
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+
+    expect(sendMocks.claimForSend).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+    expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
+  });
+
+  it('redelivers the original record and only publishes the deferred attempt on retry', async () => {
+    const event = makeSqsEvent([{ messageId: 'msg-1', body: basePayload('job-1', ['attempt-1', 'attempt-2']) }]);
+    const queued = new Set<string>();
+    mockFindAttemptById.mockImplementation(async (id: string) =>
+      pendingAttempt({ id, ...(queued.has(id) && { status: EmailSendStatus.QUEUED }) })
+    );
+    sendMocks.markQueued.mockImplementation(async (id: string) => {
+      queued.add(id);
+      return true;
+    });
+    mockAcquireSlot.mockResolvedValueOnce(0).mockRejectedValueOnce(new SendRateDeferredError('deferred'));
+
+    await expect(dispatch(event, {} as never, mockLogger)).resolves.toEqual({
+      batchItemFailures: [{ itemIdentifier: 'msg-1' }],
+    });
+    expect([...queued]).toEqual(['attempt-1']);
+
+    await expect(dispatch(event, {} as never, mockLogger)).resolves.toEqual({ batchItemFailures: [] });
+    expect([...queued]).toEqual(['attempt-1', 'attempt-2']);
+    expect(sendMocks.publish.mock.calls).toEqual([
+      [expect.objectContaining({ ref: { kind: 'emailAttempt', attemptId: 'attempt-1' } })],
+      [expect.objectContaining({ ref: { kind: 'emailAttempt', attemptId: 'attempt-2' } })],
+    ]);
+  });
+
+  it('stops taking slots once the invocation runs short of time and leaves the rest unclaimed for redelivery', async () => {
+    const result = dispatch(
+      makeSqsEvent([{ messageId: 'msg-1', body: basePayload('job-1', ['attempt-1']) }]),
+      { getRemainingTimeInMillis: () => 25_000 } as never,
+      mockLogger
+    );
+    await vi.runAllTimersAsync();
+
+    await expect(result).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+    expect(mockAcquireSlot).not.toHaveBeenCalled();
+    expect(sendMocks.claimForSend).not.toHaveBeenCalled();
+  });
+
+  it('bounds each slot wait by the time the invocation has left', async () => {
+    const result = dispatch(
+      makeSqsEvent([{ messageId: 'msg-1', body: basePayload('job-1', ['attempt-1']) }]),
+      { getRemainingTimeInMillis: () => 40_000 } as never,
+      mockLogger
+    );
+    await vi.runAllTimersAsync();
+
+    await expect(result).resolves.toEqual({ batchItemFailures: [] });
+    expect(mockAcquireSlot).toHaveBeenCalledWith(expect.objectContaining({ maxWaitMs: 10_000 }));
+  });
+
   it('skips an attempt that moved on before it could be claimed', async () => {
     sendMocks.claimForSend.mockResolvedValue(false);
     mockFindAttemptById
@@ -474,67 +826,5 @@ describe('emailBatch delivery through the event bus', () => {
     await expect(run()).resolves.toEqual({ batchItemFailures: [] });
 
     expect(sendMocks.publish).not.toHaveBeenCalled();
-  });
-});
-
-describe('renderTemplate variable substitution', () => {
-  const template = (subject: string, htmlContent: string) => ({ subject, htmlContent }) as never;
-
-  beforeEach(() => {
-    process.env.APP_URL = 'https://app.example.com';
-  });
-
-  it('HTML-escapes substituted values', () => {
-    const { html } = renderTemplate(
-      template('hi', '<p>Hello {{userName}}</p>'),
-      { userName: '<img src=x onerror=alert(1)>' },
-      'tok'
-    );
-    expect(html).not.toContain('<img src=x');
-    expect(html).toContain('&lt;img');
-  });
-
-  it('does not expand $-patterns in the value into raw template text', () => {
-    // With a plain string replacement, `$&` in the replacement expands to the matched
-    // substring, so the `{{userName}}` placeholder would be spliced back in verbatim.
-    // A function replacer inserts the (escaped) value literally instead.
-    const { html } = renderTemplate(template('hi', 'A{{userName}}B'), { userName: '$&' }, 'tok');
-    expect(html).not.toContain('{{userName}}');
-    expect(html).toContain('A$&amp;B');
-  });
-
-  it('puts the unsubscribe token in the URL fragment, not the query string', () => {
-    const { html } = renderTemplate(template('hi', '<a href="{{unsubscribeUrl}}">Unsubscribe</a>'), {}, 'tok-123');
-    expect(html).toContain('href="https://app.example.com/email/unsubscribe#token=tok-123"');
-    expect(html).not.toContain('unsubscribe?token=');
-  });
-
-  it('substitutes variables and the unsubscribe URL into the template text, unescaped', () => {
-    const { text } = renderTemplate(
-      {
-        subject: 'hi',
-        htmlContent: '<p>ignored</p>',
-        textContent: 'Hi {{userName}}, leave: {{unsubscribeUrl}}',
-      } as never,
-      { userName: 'A & B' },
-      'tok-9'
-    );
-    expect(text).toBe('Hi A & B, leave: https://app.example.com/email/unsubscribe#token=tok-9');
-  });
-
-  it('derives the text from the HTML when the template has none, with real link targets and no pixel', () => {
-    const { text } = renderTemplate(
-      template(
-        'hi',
-        '<p>Hi {{userName}}, see <a href="https://example.com/news">news</a>.</p>' +
-          '<p><a href="{{unsubscribeUrl}}">Unsubscribe</a></p>'
-      ),
-      { userName: 'A & B' },
-      'tok-9'
-    );
-    expect(text).toBe(
-      'Hi A & B, see news (https://example.com/news).\n\nUnsubscribe (https://app.example.com/email/unsubscribe#token=tok-9)'
-    );
-    expect(text).not.toContain('/api/email/track/');
   });
 });

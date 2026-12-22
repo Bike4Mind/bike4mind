@@ -5,8 +5,8 @@ import { aliasName, type Tool } from './tool';
 export const MAX_DESCRIPTION_LENGTH = 600;
 export const DEFAULT_PAGE_SIZE = 20;
 const NAME_RE = /^[a-z]+(_[a-z0-9]+)+$/;
-/** Names kept off verb_noun because clients and users already type them that way. */
-const NAME_EXCEPTIONS = new Set(['whoami']);
+/** Names kept off verb_noun because clients and users already type them that way (search/fetch: ChatGPT's shape). */
+const NAME_EXCEPTIONS = new Set(['whoami', 'search', 'fetch']);
 
 /**
  * Every property name reachable in a zod schema: objects, arrays, tuples, unions, records, intersections, and

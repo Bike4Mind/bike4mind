@@ -2,6 +2,12 @@ import { INVITE_CENTER_SEARCH_PARSERS, INVITE_CENTER_TAB_PARAMS, type InviteCent
 import { INTEGRATION_DEMAND_TAB_PARAMS } from './integrationDemandSearch';
 import { SIGNUP_RISK_REVIEW_TAB_PARAMS } from './signupRiskReviewSearch';
 import { DLQ_TAB_PARAMS } from './dlqSearch';
+import {
+  ADMIN_EMAIL_MARKETING_TAB_SLUG,
+  EMAIL_MARKETING_SEARCH_PARSERS,
+  EMAIL_MARKETING_TAB_PARAMS,
+  type EmailMarketingSearch,
+} from './email/emailMarketingSearch';
 import { ANALYTICS_TAB_PARAMS } from './Analytics/analyticsTabSearch';
 import { EVENTS_TAB_PARAMS } from './EventMetrics/eventsTabSearch';
 import { CAMPAIGN_WATCH_SEARCH_PARAM, SHADOW_DETECTION_TAB_PARAMS } from './shadowDetectionSearch';
@@ -172,6 +178,7 @@ export const ADMIN_TAB_PARAMS = {
   [MODELS_TAB_SLUG]: MODELS_TAB_PARAMS,
   [ADMIN_DLQ_REPLAY_TAB_SLUG]: DLQ_TAB_PARAMS,
   [ADMIN_INTEGRATION_HEALTH_TAB_SLUG]: INTEGRATION_HEALTH_TAB_PARAMS,
+  [ADMIN_EMAIL_MARKETING_TAB_SLUG]: EMAIL_MARKETING_TAB_PARAMS,
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 type AdminTabParam = (typeof ADMIN_TAB_PARAMS)[keyof typeof ADMIN_TAB_PARAMS][number];
@@ -195,7 +202,8 @@ type TypedAdminSearch = UsersSearch &
   SecurityDashboardSearch &
   InviteCenterSearch &
   ModelsSearch &
-  CreditTabSearch;
+  CreditTabSearch &
+  EmailMarketingSearch;
 
 /** Params with a typed parser; every other registered param is an optional string. */
 export type AdminSearch = Partial<Record<Exclude<AdminSearchParam, keyof TypedAdminSearch>, string>> & TypedAdminSearch;
@@ -215,6 +223,7 @@ const TYPED_PARAM_PARSERS: ReadonlyMap<string, (value: unknown, search: Record<s
     ...INVITE_CENTER_SEARCH_PARSERS,
     ...MODELS_SEARCH_PARSERS,
     ...CREDIT_TAB_SEARCH_PARSERS,
+    ...EMAIL_MARKETING_SEARCH_PARSERS,
     ...RECORD_ID_SEARCH_PARSERS,
   })
 );
@@ -260,4 +269,14 @@ export function usersCountrySearch(previous: Record<string, unknown>, country: s
     ...adminSearchForTab(previous, ADMIN_USERS_TAB_SLUG),
     ...usersViewToSearch({ ...DEFAULT_USERS_PARAMS, country: parseCountry(country) }),
   } as AdminSearch;
+}
+
+/** The `/admin` search that opens one email campaign's detail at its Reward section. */
+export function campaignRewardSearch(previous: Record<string, unknown>, campaignId: string): AdminSearch {
+  return {
+    ...adminSearchForTab(previous, ADMIN_EMAIL_MARKETING_TAB_SLUG),
+    emailView: 'campaigns',
+    emailCampaign: campaignId,
+    campaignSection: 'reward',
+  };
 }

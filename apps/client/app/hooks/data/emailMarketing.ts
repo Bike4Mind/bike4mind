@@ -7,6 +7,7 @@ import {
   EmailJobStatus,
   EmailJobOverallStatus,
   EmailSendStatus,
+  type EmailComputedVariable,
   type EmailAudienceSegment,
   type EmailRecipientFilter,
 } from '@bike4mind/common';
@@ -58,6 +59,7 @@ interface CreateTemplateData {
   subject: string;
   htmlContent: string;
   textContent?: string;
+  preheader?: string;
   category: EmailCategory;
   /** Sender overrides; blank falls back to the global sender. */
   fromName?: string;
@@ -146,6 +148,9 @@ export const useEmailJobs = (params: ListJobsParams = {}) => {
       return response.data;
     },
     placeholderData: keepPreviousData,
+    // A row shown as sending keeps polling, so its chip and Cancel button follow the job once it finishes.
+    refetchInterval: query =>
+      query.state.data?.data.some(job => job.overallStatus === EmailJobOverallStatus.SENDING) ? 5000 : false,
   });
 };
 
@@ -165,9 +170,12 @@ interface CreateJobData {
   templateId: string;
   subject?: string;
   variables?: Record<string, string>;
+  computedVariables?: EmailComputedVariable[];
   recipientFilter?: EmailRecipientFilter;
   isTestMode?: boolean;
   testEmailAddresses?: string[];
+  /** Generated once per unsaved form; a repeated create with it returns the job the first one made. */
+  draftKey?: string;
 }
 
 export const useCreateEmailJob = () => {
@@ -195,6 +203,8 @@ export const useUpdateEmailJob = () => {
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['email-jobs'] });
       queryClient.invalidateQueries({ queryKey: ['email-job', variables.id] });
+      // The preview renders the saved job, so a save makes it stale.
+      queryClient.invalidateQueries({ queryKey: ['email-preview-for-user', variables.id] });
     },
   });
 };
@@ -222,7 +232,8 @@ export const useCancelEmailJob = () => {
       const response = await api.post(`/api/admin/email/jobs/${id}/cancel`);
       return response.data;
     },
-    onSuccess: (_, id) => {
+    // A refused cancel usually means the row was stale (the send already finished), so refresh it either way.
+    onSettled: (_, __, id) => {
       queryClient.invalidateQueries({ queryKey: ['email-jobs'] });
       queryClient.invalidateQueries({ queryKey: ['email-job', id] });
     },
@@ -330,6 +341,8 @@ interface JobSummary {
   sent: number;
   failed: number;
   cancelled: number;
+  bounced: number;
+  complained: number;
   testEmails: {
     total: number;
     pending: number;
@@ -337,6 +350,8 @@ interface JobSummary {
     sent: number;
     failed: number;
     cancelled: number;
+    bounced: number;
+    complained: number;
   };
   jobMetrics: {
     recipientCount: number;
@@ -455,16 +470,19 @@ interface PreviewForUserParams {
   type?: 'user' | 'subscriber';
 }
 
-interface PreviewForUserResponse {
+export interface PreviewForUserResponse {
   subject: string;
+  preheader: string;
   html: string;
+  text: string;
   recipient: {
     id: string;
     email: string;
     name?: string;
     type: 'user' | 'subscriber';
   };
-  variables: Record<string, string>;
+  /** {{bonusEndsAt}} / {{bonusClaimBy}} tokens no bonus on the campaign fills; sending is refused while any remain. */
+  unresolvedTokens?: string[];
 }
 
 export const usePreviewForUser = (params: PreviewForUserParams | null) => {
@@ -641,5 +659,37 @@ export const useFetchWhatsNewContent = () => {
       });
       return response.data;
     },
+  });
+};
+
+// ================== AUDIENCE CENSUS ==================
+
+/** Response of GET /api/admin/email/census (packages/server-utils/src/email/audienceCensus.ts). */
+export interface AudienceCensus {
+  total: number;
+  buckets: {
+    noEmail: number;
+    banned: number;
+    syntheticOrSystem: number;
+    internal: number;
+    clientOrg: number;
+    neverLoggedIn: number;
+    loggedIn: number;
+  };
+  activeUsers: number;
+  mailable: number;
+  category: EmailCategory;
+}
+
+export const useAudienceCensus = (category: EmailCategory = EmailCategory.PRODUCT_UPDATE) => {
+  return useQuery<AudienceCensus>({
+    queryKey: ['email-audience-census', category],
+    queryFn: async () => {
+      const response = await api.get('/api/admin/email/census', { params: { category } });
+      return response.data;
+    },
+    // The census scans every user; refetch on a deliberate reload, not every tab mount or focus.
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
   });
 };

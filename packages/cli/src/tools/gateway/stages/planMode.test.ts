@@ -19,7 +19,10 @@ describe('planModeRefusal', () => {
   it('lets read-only tools through in plan mode', () => {
     expect(refusal('file_read', { path: 'a.ts' })).toBeNull();
     expect(refusal('write_todos', {})).toBeNull();
-    expect(refusal('some_unknown_tool', {})).toBeNull();
+  });
+
+  it('blocks a tool the catalog cannot resolve', () => {
+    expect(refusal('some_unknown_tool', {})).toMatch(/"some_unknown_tool" is blocked while plan mode is active/);
   });
 
   it('blocks write and execute tools in plan mode', () => {
