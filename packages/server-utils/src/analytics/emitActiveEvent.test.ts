@@ -469,6 +469,7 @@ describe('emitProductEvent', () => {
     ],
     ['account deleted', { initiatedBy: 'self', wasSubscriber: true, daysSinceSignup: 30 }],
     ['cancel', { reason: 'payment_failed', plan: 'Team', interval: 'yearly' }],
+    ['K2 Plus', { plan: 'K2 Plus', fromPlan: 'K2 Plus', toPlan: 'K2 Plus' }],
     [
       'funnel',
       { amount: 5, source: 'signup', feature: 'chat', secondsSinceSignup: 42, userAction: false, internal: true },

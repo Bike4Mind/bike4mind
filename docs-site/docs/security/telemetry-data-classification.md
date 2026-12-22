@@ -69,7 +69,7 @@ The app sends product events to the operator's analytics service, Overwatch, at 
 - `referral_link_visit` and `referral_link_signup` for share links (see [Share-link referrals](#share-link-referrals)).
 - `hop` when a hop is redeemed (see [Verified hops](#verified-hops)).
 
-When a consented campaign touch or a registered OAuth client names another Overwatch product that this deployment holds an ingest key for, the new account's `signup` and its later billing events are also sent to that product.
+When a consented campaign touch or a registered OAuth client names another Overwatch product that this deployment holds an ingest key for, the new account's `signup` and its later billing events are also sent to that product, marked self-reported. The `purchase` for a plan sold for another product is also sent to that product when this deployment holds its key. That copy is not marked self-reported, because the server knows the product from the price, and it replaces the self-reported copy that product would otherwise get.
 
 Events already sent stay with the analytics service after account deletion, keyed by the pseudonym.
 

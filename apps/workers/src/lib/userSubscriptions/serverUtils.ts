@@ -752,7 +752,11 @@ export const handleUserSubscriptionInvoice = async (
         // Cooldown: prevent credit farming via cancel + re-subscribe within 72h
         const COOLDOWN_HOURS = 72;
         const cooldownMs = COOLDOWN_HOURS * 60 * 60 * 1000;
-        if (user.lastCreditGrantAt && Date.now() - new Date(user.lastCreditGrantAt).getTime() < cooldownMs) {
+        if (
+          !planDetail.skipsCreditCooldown &&
+          user.lastCreditGrantAt &&
+          Date.now() - new Date(user.lastCreditGrantAt).getTime() < cooldownMs
+        ) {
           logger.warn(
             `Credit grant cooldown active for user ${user.id}, skipping credit grant (lastCreditGrantAt: ${user.lastCreditGrantAt})`
           );
@@ -790,7 +794,9 @@ export const handleUserSubscriptionInvoice = async (
         }
 
         // Record grant timestamp for cooldown enforcement on future re-subscribes
-        await userRepository.update({ id: user.id, lastCreditGrantAt: new Date() });
+        if (!planDetail.skipsCreditCooldown) {
+          await userRepository.update({ id: user.id, lastCreditGrantAt: new Date() });
+        }
 
         logger.info(`Created user subscription and added ${credits} credits for user ${user.email}`);
         break;
