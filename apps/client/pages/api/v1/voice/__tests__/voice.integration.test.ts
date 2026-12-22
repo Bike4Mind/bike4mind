@@ -37,7 +37,7 @@ const mocks = vi.hoisted(() => ({
   tryAcquireLease: vi.fn(),
   releaseLease: vi.fn(),
   assertCallLengthCapped: vi.fn(),
-  sumVoiceSeconds: vi.fn(),
+  findCallUsage: vi.fn(),
   findOpenAgentHolds: vi.fn(),
 }));
 
@@ -243,7 +243,7 @@ vi.mock('@bike4mind/database/models/billing/VoiceCallModel', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   voiceCallRepository: {
     recordEnded: async () => undefined,
-    sumConnectedSecondsSince: (...a: unknown[]) => mocks.sumVoiceSeconds(...a),
+    findUsageSince: (...a: unknown[]) => mocks.findCallUsage(...a),
   },
 }));
 
@@ -333,7 +333,7 @@ beforeEach(() => {
   validateWithScopes([ApiKeyScope.AI_GENERATE]);
   mocks.fetchVoices.mockResolvedValue([{ id: 'v1', name: 'Rachel', labels: { accent: 'american' } }]);
   mocks.createTransportSession.mockResolvedValue(undefined);
-  mocks.sumVoiceSeconds.mockResolvedValue(0);
+  mocks.findCallUsage.mockResolvedValue([]);
   mocks.findOpenAgentHolds.mockResolvedValue([]);
   mocks.findDefaultVoiceAgent.mockResolvedValue({ type: 'voice', elevenLabsAgentId: 'agent_123' });
   mocks.listPublicVoiceAgents.mockResolvedValue([]);

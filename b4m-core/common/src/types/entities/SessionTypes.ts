@@ -1488,10 +1488,11 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
     startedAfter: Date
   ) => Promise<
     Array<{
+      sessionId: string;
       voiceSessionStartedAt: Date;
       voiceConnectedAt: Date | null;
       voiceLastActivityAt: Date | null;
-      voiceConnectBy: Date | null;
+      voiceProviderConversationId: string | null;
     }>
   >;
 

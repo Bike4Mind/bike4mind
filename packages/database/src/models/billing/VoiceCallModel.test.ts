@@ -81,34 +81,56 @@ describe('voiceCallRepository.hasCompletedCallBetween', () => {
   });
 });
 
-describe('voiceCallRepository.sumConnectedSecondsSince', () => {
-  const sum = () => voiceCallRepository.sumConnectedSecondsSince('u1', 'elevenlabs', FROM);
+describe('voiceCallRepository.findUsageSince', () => {
+  const find = () => voiceCallRepository.findUsageSince('u1', 'elevenlabs', FROM);
 
-  it('is 0 without a finished call', async () => {
-    expect(await sum()).toBe(0);
-  });
-
-  it('adds up every call finished since the start', async () => {
-    await record(at(FROM, 3600), at(FROM, 3645));
-    await record(at(FROM, 7200), at(FROM, 7500));
-    expect(await sum()).toBe(345);
-  });
-
-  it('counts only the time after the start for a call that straddles it', async () => {
-    await record(at(FROM, -200), at(FROM, 40));
-    expect(await sum()).toBe(40);
-  });
-
-  it('counts nothing for a call that ended before the start or exactly at it', async () => {
-    await record(at(FROM, -600), at(FROM, -300));
+  it("returns the user's calls on the provider that settled at or after the start, oldest first", async () => {
+    await record(at(FROM, 300), at(FROM, 310));
     await record(at(FROM, -120), FROM);
-    expect(await sum()).toBe(0);
-  });
-
-  it("leaves out other users' calls and other providers", async () => {
+    await record(at(FROM, -600), at(FROM, -300));
     await record(at(FROM, 60), at(FROM, 120), { userId: 'someone-else' });
     await record(at(FROM, 180), at(FROM, 240), { provider: 'openai' });
-    await record(at(FROM, 300), at(FROM, 310));
-    expect(await sum()).toBe(10);
+    expect(await find()).toMatchObject([
+      { startedAt: at(FROM, -120), endedAt: FROM, settledUntil: FROM, openConversationId: null },
+      { startedAt: at(FROM, 300), endedAt: at(FROM, 310), settledUntil: at(FROM, 310) },
+    ]);
+  });
+
+  it('gives the usage span once stored, and leaves the settled times and the charge alone', async () => {
+    await voiceCallRepository.recordEnded({
+      userId: 'u1',
+      sessionId: 's1',
+      provider: 'elevenlabs',
+      connectedAt: at(FROM, 60),
+      endedAt: at(FROM, 90),
+      usageEndedAt: at(FROM, 110),
+      openConversationId: 'conv_1',
+      chargedCredits: 20,
+      holdStartedAt: at(FROM, 50),
+    });
+    const [call] = await find();
+    expect(call).toMatchObject({
+      startedAt: at(FROM, 60),
+      endedAt: at(FROM, 110),
+      settledUntil: at(FROM, 90),
+      openConversationId: 'conv_1',
+    });
+
+    await voiceCallRepository.recordUsageSpan(call.callId, { startedAt: at(FROM, 65), endedAt: at(FROM, 200) });
+    expect(await find()).toEqual([
+      {
+        callId: call.callId,
+        startedAt: at(FROM, 65),
+        endedAt: at(FROM, 200),
+        settledUntil: at(FROM, 90),
+        openConversationId: null,
+      },
+    ]);
+    expect(await VoiceCall.findOne().lean()).toMatchObject({
+      connectedAt: at(FROM, 60),
+      endedAt: at(FROM, 90),
+      connectedSeconds: 30,
+      chargedCredits: 20,
+    });
   });
 });

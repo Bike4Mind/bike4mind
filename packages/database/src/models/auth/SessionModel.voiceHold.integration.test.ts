@@ -77,8 +77,7 @@ describe('sessionRepository voice holds', () => {
     const connectedAt = minutesAgo(2);
     const startedAt = minutesAgo(3);
     const live = await seed('live', 100, startedAt);
-    const connectBy = minutesAgo(1);
-    await Session.updateOne({ _id: live }, { $set: { voiceConnectBy: connectBy } });
+    await Session.updateOne({ _id: live }, { $set: { voiceProviderConversationId: 'conv_1' } });
     await sessionRepository.recordVoiceActivity(live, connectedAt, startedAt);
     await seed('realtime', 100, minutesAgo(2), 0);
     await seed('no-reservation', null, minutesAgo(2));
@@ -90,10 +89,11 @@ describe('sessionRepository voice holds', () => {
 
     expect(await sessionRepository.findOpenAgentVoiceHoldsByUserId('user-1', minutesAgo(10))).toEqual([
       {
+        sessionId: live,
         voiceSessionStartedAt: startedAt,
         voiceConnectedAt: connectedAt,
         voiceLastActivityAt: connectedAt,
-        voiceConnectBy: connectBy,
+        voiceProviderConversationId: 'conv_1',
       },
     ]);
   });
@@ -106,7 +106,7 @@ describe('sessionRepository voice holds', () => {
 
     expect(await Session.findById(id)).toBeNull();
     expect(await sessionRepository.findOpenAgentVoiceHoldsByUserId('user-1', minutesAgo(10))).toMatchObject([
-      { voiceSessionStartedAt: startedAt, voiceConnectedAt: null, voiceConnectBy: null },
+      { voiceSessionStartedAt: startedAt, voiceConnectedAt: null, voiceProviderConversationId: null },
     ]);
   });
 

@@ -873,15 +873,16 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           voiceReservedCredits: { $gt: 0 },
           voiceBilledCredits: { $exists: false },
         },
-        { voiceSessionStartedAt: 1, voiceConnectedAt: 1, voiceLastActivityAt: 1, voiceConnectBy: 1 }
+        { voiceSessionStartedAt: 1, voiceConnectedAt: 1, voiceLastActivityAt: 1, voiceProviderConversationId: 1 }
       )
       .setOptions({ includeDeleted: true, [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true })
       .lean();
     return sessions.map(s => ({
+      sessionId: String(s._id),
       voiceSessionStartedAt: s.voiceSessionStartedAt as Date,
       voiceConnectedAt: s.voiceConnectedAt ?? null,
       voiceLastActivityAt: s.voiceLastActivityAt ?? null,
-      voiceConnectBy: s.voiceConnectBy ?? null,
+      voiceProviderConversationId: s.voiceProviderConversationId ?? null,
     }));
   }
 

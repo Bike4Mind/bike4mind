@@ -36,7 +36,7 @@ import {
 } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
-import { refuseFreeVoiceOverDailyLimit } from '@bike4mind/server-utils/voice/voiceDailyLimit';
+import { admitFreeVoiceCall } from '@bike4mind/server-utils/voice/voiceDailyLimit';
 import { refuseFreeVoiceWhenPlanLow } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import {
   MAX_CONCURRENT_VOICE_CALLS_PER_USER,
@@ -145,7 +145,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     throw holdUnaffordableError(reservedCredits);
   }
 
-  // Last gate before the provider: a refused call has made no provider call and holds no credits.
+  // Before the provider: a refused call has made no provider call and holds no credits.
   const { slotId, release: releaseSlot } = await admitVoiceCall({
     user,
     limits: {
@@ -157,16 +157,19 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     logger: req.logger,
     route: 'realtime',
   });
+  // Lets the account's next start in; see admitFreeVoiceCall.
+  let releaseStart = async () => {};
   // From here until the hold opens, any failure gives the slot back.
   try {
-    await refuseFreeVoiceOverDailyLimit({
+    ({ release: releaseStart } = await admitFreeVoiceCall({
       user,
       req,
       limitMinutes: getSettingsValue('freeTierDailyVoiceMinutes', settings) ?? 0,
       enforceCredits: enforceCredits === true,
+      store: cacheRepository,
       logger: req.logger,
       route: 'realtime',
-    });
+    }));
     let minted: RealtimeConversationToken;
     let agentInfo: RealtimeAgentInfo;
     try {
@@ -236,6 +239,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
       throw new ConflictError('Another voice call on this session started at the same time; retry');
     }
 
+    await releaseStart();
     req.logger.info('[voice-realtime/sessions] provisioned', { sessionId: session.id, isNewSession: !sessionId });
 
     return res.status(200).json({
@@ -246,7 +250,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
       liveVoiceLabels: agentInfo.liveVoiceLabels,
     });
   } catch (error) {
-    await releaseSlot();
+    await Promise.all([releaseSlot(), releaseStart()]);
     throw error;
   }
 });

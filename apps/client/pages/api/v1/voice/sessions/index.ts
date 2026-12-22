@@ -46,7 +46,7 @@ import {
 } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
-import { refuseFreeVoiceOverDailyLimit } from '@bike4mind/server-utils/voice/voiceDailyLimit';
+import { admitFreeVoiceCall } from '@bike4mind/server-utils/voice/voiceDailyLimit';
 import { refuseFreeVoiceWhenPlanLow } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import { signVoiceSessionToken } from '@server/voice/voiceSessionToken';
 import { assertVoiceAgentCallLengthCapped } from '@server/voice/realtimeVoiceAgent';
@@ -206,18 +206,21 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
         logger: req.logger,
         route: 'v2',
       });
+  // Lets the account's next start in; see admitFreeVoiceCall.
+  let releaseStart = async () => {};
   // From here until the hold opens, any failure gives the slot back.
   try {
-    // Reconnects are never refused: their call is already running.
+    // Only a reconnect that keeps its open hold skips this; any other start is a new call.
     if (!reuseHold) {
-      await refuseFreeVoiceOverDailyLimit({
+      ({ release: releaseStart } = await admitFreeVoiceCall({
         user: req.user,
         req,
         limitMinutes: getSettingsValue('freeTierDailyVoiceMinutes', settings) ?? 0,
         enforceCredits: enforceCredits === true,
+        store: cacheRepository,
         logger: req.logger,
         route: 'v2',
-      });
+      }));
     }
     try {
       await assertVoiceAgentCallLengthCapped(elevenLabsApiKey, elevenLabsAgentId);
@@ -251,7 +254,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
     }
 
     if (!session) {
-      await releaseSlot();
+      await Promise.all([releaseSlot(), releaseStart()]);
       return res.status(500).json({ error: 'Failed to create or retrieve session' });
     }
     const resolvedSessionId = session.id;
@@ -353,13 +356,14 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
       }
     }
 
+    await releaseStart();
     return res.status(200).json({
       session: { id: session.id, name: session.name },
       reasoningModelId,
       clientBootstrap,
     });
   } catch (error) {
-    await releaseSlot();
+    await Promise.all([releaseSlot(), releaseStart()]);
     throw error;
   }
 });

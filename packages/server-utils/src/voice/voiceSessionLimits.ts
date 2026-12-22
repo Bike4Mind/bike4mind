@@ -11,6 +11,17 @@ export const AGENT_CALL_MINIMUM_SECONDS = 60;
 // opens: enough for a microphone prompt and the provider handshake.
 export const VOICE_CONNECT_GRACE_SECONDS = 120;
 
+// A call is taken to be still running while its last sign of life is this recent: two client beats
+// (RealtimeVoice/callHold.ts, useConversationalVoice.ts) plus the time one takes to arrive.
+export const VOICE_CALL_SILENT_AFTER_SECONDS = 75;
+
+/** When a connected call was last running, as far as its beats and provider turns show, up to the longest call. */
+export function observedCallEnd(connectedAt: Date, lastActivityAt: Date | null | undefined, now: Date): Date {
+  const lastSeen = Math.max(connectedAt.getTime(), lastActivityAt?.getTime() ?? 0);
+  const running = now.getTime() - lastSeen <= VOICE_CALL_SILENT_AFTER_SECONDS * 1000;
+  return new Date(Math.min(running ? now.getTime() : lastSeen, connectedAt.getTime() + MAX_SESSION_SECONDS * 1000));
+}
+
 // Lifetime of an ElevenLabs call's session token, measured from its hold's start: the call cap plus
 // headroom for the provider's last turns. The llm-proxy refuses any turn past it, so reconnecting
 // onto the same hold can never stretch one reserve past this window.
