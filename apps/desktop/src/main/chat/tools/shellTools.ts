@@ -48,8 +48,10 @@ import {
   fitsSandboxedConfigFolder,
   isProjectLoadedPath,
   isProjectSettingsPath,
+  namesLoadedPlace,
   placeForm,
   protectedPlaceAt,
+  realWrites,
   splitRoots,
   treeReachesProtected,
   type ProtectedRoot,
@@ -548,18 +550,32 @@ function reachesProtected(
         inConfigFolder(path) ||
         protectionFor([path], 'write', spellings) !== undefined
     ) ||
-    // A write changes what a project's loaded places hold; a path a command only names (`git add`, a read) does not.
-    [
-      ...scan.writes,
-      ...scan.writtenTrees,
-      ...(scan.commands.some(entry => entry.deletes) ? (scan.paths ?? []) : []),
-    ].some(path => isProjectLoadedPath(path)) ||
+    writesLoadedPlace(scan) ||
     replaced.some(
       path => isClaudeFolderPath(path) || configs.some(config => isConfigFolder(config, placeForm(path)))
     ) ||
     foldersReach(scan, guarded, configFolders) ||
     shellReachesProtected({ script: command, ...scan, paths: named, followed: !scanUnfollowed(scan) }, permissionRoots)
   );
+}
+
+const COPY_PROGRAM = /^(?:\w+=\S*\s+)*(?:cp|rsync)\b/;
+const GIT_STAGING = /^git\s+(?:-C\s+\S+\s+)?add\b/;
+
+/**
+ * Whether a command that is not read-only names a project place Claude loads or runs next time, or writes one: any
+ * path such a command names counts, as for the project settings. Left out: a place that only stages (`git add`) and
+ * the source of a copy, whose destination is in `scan.writes`.
+ */
+function writesLoadedPlace(scan: ShellScan): boolean {
+  if (realWrites(scan.writes).some(path => isProjectLoadedPath(path))) return true;
+  if (scan.writtenTrees.some(path => isProjectLoadedPath(path))) return true;
+  if (scan.readOnly) return false;
+  const acting = scan.commands.filter(entry => !entry.readOnly);
+  if (acting.length > 0 && acting.every(entry => GIT_STAGING.test(entry.words) || COPY_PROGRAM.test(entry.words))) {
+    return false;
+  }
+  return [...(scan.writtenPlaces ?? []), ...(scan.paths ?? [])].some(path => isProjectLoadedPath(path));
 }
 
 /** Whether the scan could not read some part of the command, so what it names is not all it can reach. */
@@ -1098,7 +1114,8 @@ export async function shellApproval(
   const unfollowed = unchecked || unfollowable || scanUnfollowed(scan);
   // A call that leaves the profile (approved on a protected-location card) is not confined, so its name still counts.
   const confined = contained && !(writesProtected && !scan.readOnly);
-  const uncheckedSettingsWrite = unfollowed && !scan.readOnly && !confined && namesSettingsPlace(command);
+  const uncheckedSettingsWrite =
+    unfollowed && !scan.readOnly && !confined && (namesSettingsPlace(command) || namesLoadedPlace(command));
   const runsSessionCode = !!script || scriptCheckFailed;
   const partsAsk = parts.some(ask => ask !== undefined && ask.mode !== 'ask');
   const skillRead =

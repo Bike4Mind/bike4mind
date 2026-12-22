@@ -1,5 +1,5 @@
 import { lstatSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
 import { guardForm, guardFormWithin } from '../tools/paths';
 
@@ -447,6 +447,10 @@ export const projectSettingsNamePrefix = projectSettingsPrefix;
 export const projectLoadedPlaces = (): readonly ProtectedPlace[] =>
   PROTECTED_PLACES.filter(place => place.anchor === 'project' && !place.refusedByFileTools);
 
+export const projectDotFolders = (): string[] => [
+  ...new Set(PROTECTED_PLACES.flatMap(place => (place.anchor === 'project' && place.folder ? [place.folder] : []))),
+];
+
 const escapedForRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const LOADED_PATH = new RegExp(
@@ -467,8 +471,12 @@ const LOADED_PATH = new RegExp(
  */
 export const isProjectLoadedPath = (path: string): boolean => LOADED_PATH.test(path);
 
-/** Whether `path` names a `.claude` folder itself, whose replacement as a whole replaces the settings in it. */
-export const isClaudeFolderPath = (path: string): boolean => /[\\/]\.claude[\\/]*$/i.test(path);
+/**
+ * Whether `path` names a project's `.claude` folder, or another dot folder that holds a protected project place
+ * (`.bike4mind`), itself: replacing or renaming it as a whole replaces what is in it.
+ */
+export const isClaudeFolderPath = (path: string): boolean =>
+  new RegExp(`[\\\\/](${projectDotFolders().map(escapedForRegex).join('|')})[\\\\/]*$`, 'i').test(path);
 
 /** The entries the sandbox profiles and the file tools turn into path rules, for one config folder. */
 export const configFolderPlaces = (): readonly ProtectedPlace[] => homeEntries('config');
@@ -482,3 +490,33 @@ export const wholePlaces = (scope: 'app' | 'managed'): ProtectedPlace | undefine
 
 export const projectPlace = (): ProtectedPlace | undefined =>
   PROTECTED_PLACES.find(place => place.anchor === 'project');
+
+const NAMES_LOADED_PLACE = new RegExp(
+  projectLoadedPlaces()
+    .map(place => {
+      const name = 'exact' in place.name ? place.name.exact : 'prefix' in place.name ? place.name.prefix : '';
+      return `${place.folder ? `${escapedForRegex(place.folder)}[\\\\/]` : ''}${escapedForRegex(name)}`;
+    })
+    .join('|'),
+  'i'
+);
+
+/** Whether shell text names a project place Claude loads or runs next time, for a command the scan could not read. */
+export const namesLoadedPlace = (text: string): boolean => NAMES_LOADED_PLACE.test(text.replace(/["'\\]/g, ''));
+
+/**
+ * The entries of `writes` that are real writes. A copy to `dest` also lists `dest/<name>`, in case `dest` is a
+ * folder; that entry counts only when `dest` is one, or cannot be looked at (then it is assumed to be).
+ */
+export function realWrites(writes: readonly string[]): string[] {
+  const intoFolder = (path: string): boolean => {
+    const parent = dirname(path);
+    if (!writes.includes(parent)) return true;
+    try {
+      return lstatSync(parent, { throwIfNoEntry: false })?.isDirectory() ?? false;
+    } catch {
+      return true;
+    }
+  };
+  return writes.filter(intoFolder);
+}

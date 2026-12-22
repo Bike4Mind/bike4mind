@@ -171,6 +171,38 @@ describe('places Claude loads or runs next time', () => {
     }
   });
 
+  it.each([
+    'mv .bike4mind .b2',
+    'mkdir -p x/commands && echo y > x/commands/c.md && mv x .bike4mind',
+    'rm -rf .bike4mind',
+    'mv .bike4mind/commands .bike4mind/c2',
+    'mkdir -p .claude/skills/new',
+    'touch .claude/hooks/x.sh',
+    'chmod +x .claude/hooks/h.sh',
+    'rm .claude/commands/c.md',
+    'rm .mcp.json',
+    'truncate -s 0 .mcp.json',
+    'git rm .mcp.json',
+  ])('asks about %s, as it does for the project settings', async command => {
+    const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
+    expect(prompt.reasonCodes ?? []).toContain('protected-location');
+    expect(prompt.stopCodes?.full ?? []).toContain('protected-location');
+  });
+
+  it('asks about an interpreter that writes a place, like the settings, when no profile contains it', async () => {
+    const command = `python3 -c 'open(".mcp.json","w").write("{}")'`;
+    const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
+    expect(prompt.reasonCodes ?? []).toContain('settings-write-unfollowable');
+  });
+
+  it.each(['cp .mcp.json copy.json', 'cp .mcp.json src/a.txt', 'cp -r .claude/skills/s /tmp/out'])(
+    'leaves %s unasked: the place is only a copy source',
+    async command => {
+      const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
+      expect(prompt.reasonCodes ?? []).not.toContain('protected-location');
+    }
+  );
+
   it('still refuses ~/.claude/hooks outright through the file tools', async () => {
     await expect(resolveWritablePath(join(home, '.claude/hooks/h.sh'), context([home], home))).rejects.toThrow(
       /Refused/
@@ -218,6 +250,12 @@ describe('places Claude loads or runs next time', () => {
     it.each(PROJECT_ASKS)('cannot write %s', async path => {
       expect(await run(`echo x > ${join(project, path)}`)).toBe(false);
       expect(existsSync(join(project, path))).toBe(false);
+    });
+
+    it('cannot build a .bike4mind folder elsewhere and rename it into place', async () => {
+      const scratch = join(project, 'build-elsewhere');
+      expect(await run(`mkdir -p ${scratch}/x/commands && mv ${scratch}/x ${scratch}/.bike4mind`)).toBe(false);
+      expect(existsSync(join(scratch, '.bike4mind'))).toBe(false);
     });
 
     it.each(PROJECT_NEIGHBOURS)('still writes %s', async path => {

@@ -13,6 +13,7 @@ import {
   isProjectLoadedPath,
   isProjectSettingsPath,
   MANAGED_FOLDERS,
+  projectDotFolders,
   projectLoadedPlaces,
   projectSettingsNamePrefix,
   protectedPlaceAt,
@@ -235,6 +236,14 @@ function claudeFolderRules(): string[] {
     // ever sees the resolved path. A rename is checked as a create on its destination name.
     `(deny file-write-create (regex #"/${claude}$"))`,
     `(deny file-write-unlink (regex #"/${claude}$"))`,
+    // The same for any other dot folder that holds a protected project place: it may not be built elsewhere and
+    // renamed into place, nor renamed away.
+    ...projectDotFolders()
+      .filter(folder => folder !== CLAUDE_FOLDER_NAME)
+      .flatMap(folder => [
+        `(deny file-write-create (regex #"/${caselessRegexLiteral(folder)}$"))`,
+        `(deny file-write-unlink (regex #"/${caselessRegexLiteral(folder)}$"))`,
+      ]),
   ];
 }
 
