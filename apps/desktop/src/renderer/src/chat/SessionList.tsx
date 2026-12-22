@@ -1443,7 +1443,7 @@ const OWN_CONTEXT_TARGETS = '[data-testid="chat-session-item"], input, textarea,
 
 /**
  * The sidebar of the Chat and Code places: primary nav, a pinned section, then the sessions for
- * the current mode - Code sessions under a header per project, Chat sessions in one flat list.
+ * the current mode - Code sessions under a header per project, Chat sessions under date headers.
  *
  * Configuration (Customize, Models) and the account live in the rail's avatar menu, not here:
  * this column lists where the user works. New behaves identically in both modes.
@@ -2551,9 +2551,7 @@ export function SessionList({
                   {(refHits.length > 0 ||
                     sections.pinned.length > 0 ||
                     sections.custom.length > 0 ||
-                    sections.projects.length > 0) && (
-                    <SectionLabel>{mode === 'code' ? 'No project' : 'Conversations'}</SectionLabel>
-                  )}
+                    sections.projects.length > 0) && <SectionLabel>No project</SectionLabel>}
                   <List size="sm" sx={SESSION_LIST_SX}>
                     {sections.loose.flatMap(row)}
                   </List>
