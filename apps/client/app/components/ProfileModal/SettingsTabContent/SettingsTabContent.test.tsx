@@ -92,13 +92,18 @@ describe('SettingsTabContent sub-tabs', () => {
   it('gives every sub-tab an accessible name when its text label is hidden', () => {
     enableMementos = true;
     renderSettings();
-    const names = ['General', 'instructions.title', 'Email Inbox', 'mementos.title'];
+    const tabs = [
+      ['settings-subtab-general', 'General'],
+      ['settings-subtab-custom-instructions', 'instructions.title'],
+      ['settings-subtab-email-inbox', 'Email Inbox'],
+      ['settings-subtab-mementos', 'mementos.title'],
+    ];
 
     // jsdom applies no breakpoint, so hide the labels the way the phone layout does.
-    for (const name of names) screen.getByText(name).style.display = 'none';
+    for (const [, name] of tabs) screen.getByText(name).style.display = 'none';
 
-    for (const name of names) {
-      expect(screen.getByRole('tab', { name })).toBeInTheDocument();
+    for (const [testId, name] of tabs) {
+      expect(screen.getByTestId(testId)).toHaveAccessibleName(name);
     }
   });
 
