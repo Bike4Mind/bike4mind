@@ -5,6 +5,7 @@ import type { DirectStepModes } from '@shared/directSteps';
 import { MediaApiClient } from '../../media/MediaApiClient';
 import type { LocalGenerationResult, LocalGenerator, LocalStepKey } from './LocalGenerator';
 import { localGenerators, pickLocalGenerator } from './registry';
+import { SCENE_KEYFRAME_PREFIX, isSceneKeyFrame } from './sceneStyle';
 
 /**
  * What the production tools need to run a step locally (productionTools.ts `ProductionToolContext.local`).
@@ -84,7 +85,12 @@ export function localProductionContext(
         );
       }
       const { bytes } = await media.fetchGenerated(file.download_url, 'Downloading the key frame');
-      const path = join(workDir, `input-${fileId.replace(/[^A-Za-z0-9]/g, '')}${EXTENSIONS[file.mime_type] ?? ''}`);
+      // The clip step tells a scene key frame from an outside image by this prefix (hyperframesClipGenerator.ts).
+      const marker = isSceneKeyFrame(file.file_name) ? SCENE_KEYFRAME_PREFIX : '';
+      const path = join(
+        workDir,
+        `${marker}input-${fileId.replace(/[^A-Za-z0-9]/g, '')}${EXTENSIONS[file.mime_type] ?? ''}`
+      );
       await writeFile(path, bytes);
       return path;
     },

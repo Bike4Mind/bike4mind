@@ -1,0 +1,177 @@
+import { describe, expect, it } from 'vitest';
+import {
+  SCENE_TEMPLATES,
+  luminance,
+  pickSceneTemplate,
+  scenePalette,
+  sceneShot,
+  sceneStat,
+  sceneWords,
+  type SceneTemplate,
+} from './sceneStyle';
+import { buildSceneHtml, sceneLayout, SCENE_SNAPSHOT_FRACTION, type SceneInput } from './sceneTemplates';
+
+const words = { headline: 'Run further every day', body: 'Meet the new shoe' };
+
+const scene = (overrides: Partial<SceneInput> = {}): SceneInput => ({
+  template: 'kinetic-headline',
+  words,
+  colors: ['#ff5500', '#0066ff'],
+  size: { width: 1920, height: 1080 },
+  durationSeconds: 4,
+  ...overrides,
+});
+
+const sampleWords: Record<SceneTemplate, SceneInput['words']> = {
+  'kinetic-headline': words,
+  'stat-count': { headline: '3x faster checkout', body: 'Measured across stores' },
+  'split-shapes': words,
+  'problem-solution': { headline: 'Slow checkout', body: 'One tap pay' },
+  'end-card': { headline: 'Acme', body: 'Shop now' },
+};
+
+describe('pickSceneTemplate', () => {
+  const shot = (intent: string | undefined, headline = 'Better every day', extra = {}) => ({
+    text: { headline, body: 'Body copy' },
+    ...(intent && { intent }),
+    ...extra,
+  });
+
+  it('picks from the intent first', () => {
+    expect(pickSceneTemplate(shot('call to action'))).toBe('end-card');
+    expect(pickSceneTemplate(shot('problem'))).toBe('problem-solution');
+    expect(pickSceneTemplate(shot('hook'))).toBe('kinetic-headline');
+    expect(pickSceneTemplate(shot('product reveal'))).toBe('split-shapes');
+    expect(
+      pickSceneTemplate(shot('proof', 'Loved by teams', { text: { headline: 'Loved', body: '40% fewer returns' } }))
+    ).toBe('stat-count');
+  });
+
+  it('needs a body for a contrast and a number for a stat', () => {
+    expect(pickSceneTemplate({ text: { headline: 'Slow checkout' }, intent: 'problem' })).not.toBe('problem-solution');
+    expect(pickSceneTemplate(shot(undefined, '3x faster checkout', { index: 2, count: 5 }))).toBe('stat-count');
+    expect(pickSceneTemplate(shot(undefined, 'Since 2024', { index: 0 }))).toBe('kinetic-headline');
+  });
+
+  it('falls back on the shot position, the same way every time', () => {
+    expect(pickSceneTemplate(shot(undefined, 'Hello', { index: 0, count: 4 }))).toBe('kinetic-headline');
+    expect(pickSceneTemplate(shot(undefined, 'Bye', { index: 3, count: 4 }))).toBe('end-card');
+    const middle = shot(undefined, 'Made for the city', { index: 1, count: 4 });
+    expect(['split-shapes', 'kinetic-headline']).toContain(pickSceneTemplate(middle));
+    expect(pickSceneTemplate(middle)).toBe(pickSceneTemplate({ ...middle }));
+  });
+});
+
+describe('scene words and stats', () => {
+  it('reads the words, intent and position from the request options', () => {
+    const request = {
+      prompt: 'a runner',
+      line: 'Run further.',
+      options: { title: 'Hook', description: 'Meet the shoe', intent: 'Launch', shotIndex: 2, shotCount: 5 },
+    };
+    expect(sceneWords(request)).toEqual({ headline: 'Hook', body: 'Meet the shoe', kicker: 'Launch' });
+    expect(sceneShot(request)).toMatchObject({ intent: 'Launch', index: 2, count: 5 });
+    expect(sceneWords({ line: 'Run further.' })).toEqual({ headline: 'Run further.' });
+  });
+
+  it('finds a number worth counting, but not a year or a one', () => {
+    expect(sceneStat('Save $1,200 a year')).toMatchObject({ value: 1200, prefix: '$', match: '$1,200' });
+    expect(sceneStat('40% fewer returns')).toMatchObject({ value: 40, suffix: '%' });
+    expect(sceneStat('Since 2024')).toBeUndefined();
+    expect(sceneStat('Only 1 step')).toBeUndefined();
+  });
+});
+
+describe('scenePalette', () => {
+  it('uses the brand colours as the gradient and lifts near-black ones', () => {
+    expect(scenePalette(['#ff5500', '#0066ff'])).toMatchObject({ from: '#ff5500', via: '#0066ff' });
+    const dark = scenePalette(['#000000', 'not-a-colour']);
+    expect(luminance(dark.from)).toBeGreaterThanOrEqual(0.08);
+    expect(scenePalette([]).from).toBe('#5b2bff');
+  });
+});
+
+describe('buildSceneHtml', () => {
+  it.each(SCENE_TEMPLATES)('draws %s as its own finite, offline composition', template => {
+    const html = buildSceneHtml(scene({ template, words: sampleWords[template] }));
+    expect(html).toContain(`data-layout="${template}"`);
+    expect(html).toContain('data-composition-id="scene" data-no-timeline');
+    expect(html).toContain('data-width="1920" data-height="1080" data-duration="4"');
+    expect(html).not.toMatch(/<script|https?:|infinite|url\(/);
+    expect(html).toBe(buildSceneHtml(scene({ template, words: sampleWords[template] })));
+  });
+
+  it('keeps scene text out of the bottom of the frame for captions', () => {
+    for (const template of SCENE_TEMPLATES) {
+      const html = buildSceneHtml(
+        scene({ template, words: sampleWords[template], size: { width: 1080, height: 1920 } })
+      );
+      expect(html).toContain('.safe { position: absolute; top: 7%; left: 7%; right: 7%; bottom: 22%;');
+      const bottoms = [...html.matchAll(/[{;]\s*bottom:\s*([\d.]+)%/g)].map(m => Number(m[1]));
+      expect(bottoms.every(value => value >= 22)).toBe(true);
+      expect(html.indexOf('class="safe')).toBeLessThan(html.search(/class="(headline|stat|panel)/));
+    }
+  });
+
+  it('paints a brand gradient with the brand font and escapes the words', () => {
+    const html = buildSceneHtml(
+      scene({ words: { headline: '<b>Hi</b> & "you"', body: '<i>x</i>' }, fontFamily: 'Inter"; x' })
+    );
+    expect(html).toContain('linear-gradient(135deg, #ff5500 0%, #0066ff 55%');
+    expect(html).toContain('"Inter x"');
+    expect(html).toContain('&lt;b&gt;Hi&lt;/b&gt;');
+    expect(html).toContain('&amp;');
+    expect(html).toContain('&quot;you&quot;');
+    expect(html).not.toMatch(/<b>|<i>/);
+  });
+
+  it('reveals the headline word by word on a stagger', () => {
+    const html = buildSceneHtml(scene());
+    const delays = [
+      ...html.matchAll(/class="w[^"]*" style="animation: word-up [\d.]+s cubic-bezier\([^)]*\) ([\d.]+)s/g),
+    ].map(m => Number(m[1]));
+    expect(delays).toHaveLength(4);
+    expect(delays).toEqual([...delays].sort((a, b) => a - b));
+    expect(new Set(delays).size).toBe(4);
+  });
+
+  it.each([3, 4, 6, 10])('finishes every entrance by the snapshot and exits after it, at %ss', seconds => {
+    for (const template of SCENE_TEMPLATES) {
+      const html = buildSceneHtml(scene({ template, words: sampleWords[template], durationSeconds: seconds }));
+      const runs = [
+        ...html.matchAll(/animation: ([\w-]+) ([\d.]+)s (?:cubic-bezier\([^)]*\)|linear) ([\d.]+)s 1 \w+/g),
+      ];
+      expect(runs.length).toBeGreaterThan(4);
+      for (const [, name, dur, delay] of runs) {
+        if (name === 'scene-out') {
+          expect(Number(delay)).toBeGreaterThanOrEqual(seconds * SCENE_SNAPSHOT_FRACTION);
+          expect(Number(delay) + Number(dur)).toBeLessThanOrEqual(seconds);
+        } else if (!/^(drift-|slow-push)/.test(name)) {
+          expect(Number(delay) + Number(dur)).toBeLessThanOrEqual(seconds * SCENE_SNAPSHOT_FRACTION + 1e-6);
+        }
+      }
+    }
+  });
+
+  it('puts the brand logo on the end card, else a monogram', () => {
+    expect(buildSceneHtml(scene({ template: 'end-card', logoFile: 'logo.png' }))).toContain(
+      '<img class="mark" src="logo.png"'
+    );
+    expect(buildSceneHtml(scene({ template: 'end-card' }))).toContain('class="mark mono"');
+    expect(buildSceneHtml(scene({ logoFile: 'logo.png' }))).toContain('class="corner-logo" src="logo.png"');
+  });
+
+  it('falls back to the headline when the words do not fit the template', () => {
+    expect(sceneLayout({ template: 'stat-count', words: { headline: 'No numbers here' } })).toBe('kinetic-headline');
+    expect(sceneLayout({ template: 'problem-solution', words: { headline: 'Alone' } })).toBe('kinetic-headline');
+  });
+
+  it('animates a foreign key frame whole, under a text layer', () => {
+    const html = buildSceneHtml(scene({ imageFile: 'keyframe.jpg' }));
+    expect(html).toContain('data-layout="image-overlay"');
+    expect(html).toContain('src="keyframe.jpg"');
+    expect(html).toContain('object-fit: contain');
+    expect(html).toContain('@keyframes slow-push { from { transform: scale(1); } to { transform: scale(1.04); } }');
+    expect(html).toMatch(/class="w[^"]*" style="animation: word-up/);
+  });
+});

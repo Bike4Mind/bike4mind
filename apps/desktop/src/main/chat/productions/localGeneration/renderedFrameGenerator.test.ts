@@ -4,15 +4,14 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalGenerationRequest } from './LocalGenerator';
 import {
-  buildKeyFrameHtml,
   createRenderedFrameGenerator,
-  keyFramePalette,
   keyFrameSize,
   keyFrameSnapshotArgs,
-  keyFrameText,
   memoizeBrandSource,
+  sceneSnapshotSeconds,
   setKeyFrameBrandSource,
 } from './renderedFrameGenerator';
+import { isSceneKeyFrame } from './sceneStyle';
 
 let workDir: string;
 
@@ -30,9 +29,9 @@ const request = (overrides: Partial<LocalGenerationRequest> = {}): LocalGenerati
   shotId: 'shot-1',
   prompt: 'a runner at dawn',
   line: 'Run further.',
-  durationSeconds: 4,
+  durationSeconds: 5,
   aspectRatio: '9:16',
-  options: { title: 'Hook', description: 'Meet the shoe', intent: 'Launch' },
+  options: { title: 'Hook', description: 'Meet the shoe', intent: 'Launch', shotIndex: 0, shotCount: 3 },
   workDir,
   signal: new AbortController().signal,
   ...overrides,
@@ -42,46 +41,33 @@ const request = (overrides: Partial<LocalGenerationRequest> = {}): LocalGenerati
 const writingRun = vi.fn(async (args: string[]) => {
   const out = args[args.indexOf('--output') + 1];
   await mkdir(out, { recursive: true });
-  await writeFile(join(out, 'at-0s.png'), 'png');
+  await writeFile(join(out, `at-${args[args.indexOf('--at') + 1]}s.png`), 'png');
   return { stdout: '{}', stderr: '' };
 });
 
-describe('rendered frame layout', () => {
-  it('takes the words from the shot title, description and intent', () => {
-    expect(keyFrameText(request())).toEqual({ headline: 'Hook', body: 'Meet the shoe', kicker: 'Launch' });
-    expect(keyFrameText(request({ options: undefined }))).toEqual({ headline: 'Run further.' });
-    expect(keyFrameText(request({ options: undefined, line: undefined }))).toEqual({ headline: 'a runner at dawn' });
-  });
-
+describe('rendered frame timing and size', () => {
   it('renders at the production aspect ratio', () => {
     expect(keyFrameSize('9:16')).toEqual({ width: 1080, height: 1920 });
     expect(keyFrameSize('4:5')).toEqual({ width: 1080, height: 1350 });
     expect(keyFrameSize('nope')).toEqual({ width: 1920, height: 1080 });
   });
 
-  it('picks the brand colours, ignoring invalid ones, with a readable ink', () => {
-    expect(keyFramePalette(['red', '#ffffff', '#ff0000'])).toEqual({
-      background: '#ffffff',
-      ink: '#111111',
-      accent: '#ff0000',
-    });
-    expect(keyFramePalette([])).toMatchObject({ background: '#101418', ink: '#ffffff' });
-  });
-
-  it('lays out the brand font, colours and logo, escaping the text', () => {
-    const html = buildKeyFrameHtml({
-      text: { headline: '<b>Hook</b>' },
-      brand: { colors: ['#123456', '#abcdef'], fontFamily: 'Inter"; x' },
-      size: { width: 1080, height: 1920 },
-      logoFile: 'logo.png',
-    });
-    expect(html).toContain('background: #123456');
-    expect(html).toContain('background: #abcdef');
-    expect(html).toContain('"Inter x"');
-    expect(html).toContain('src="logo.png"');
-    expect(html).toContain('&lt;b&gt;Hook&lt;/b&gt;');
-    expect(html).toContain('data-width="1080" data-height="1920"');
-    expect(html).not.toMatch(/<script src=/);
+  it('snapshots the scene at 60% of the shot, when everything is on screen', () => {
+    expect(sceneSnapshotSeconds(5)).toBe(3);
+    expect(sceneSnapshotSeconds(4)).toBe(2.4);
+    expect(sceneSnapshotSeconds(0)).toBe(2.4);
+    expect(sceneSnapshotSeconds(120)).toBe(18);
+    expect(keyFrameSnapshotArgs('/f', '/f/out', 3)).toEqual([
+      'snapshot',
+      '/f',
+      '--at',
+      '3',
+      '--no-end',
+      '--keep',
+      '--output',
+      '/f/out',
+      '--json',
+    ]);
   });
 });
 
@@ -113,7 +99,7 @@ describe('rendered frame generator', () => {
     });
   });
 
-  it('writes the composition with the brand and snapshots it at 0 s', async () => {
+  it('writes the branded scene and snapshots it at 60% under the scene key frame name', async () => {
     const logo = join(workDir, 'brand-logo.png');
     await writeFile(logo, 'logo');
     const runCli = writingRun;
@@ -121,18 +107,22 @@ describe('rendered frame generator', () => {
     const signal = new AbortController().signal;
     const generator = createRenderedFrameGenerator({
       runCli,
-      brand: async () => ({ colors: ['#123456'], fontFamily: 'Inter', logoPath: logo }),
+      brand: async () => ({ colors: ['#ff5500', '#0066ff'], fontFamily: 'Inter', logoPath: logo }),
     });
     const result = await generator.generate(request({ signal }));
     const frameDir = join(workDir, 'keyframe-shot-1');
-    expect(runCli).toHaveBeenCalledWith(keyFrameSnapshotArgs(frameDir, join(frameDir, 'out')), {
+    expect(runCli).toHaveBeenCalledWith(keyFrameSnapshotArgs(frameDir, join(frameDir, 'out'), 3), {
       cwd: frameDir,
       signal,
     });
-    expect(result).toEqual({ path: join(frameDir, 'out', 'at-0s.png'), mimeType: 'image/png' });
+    expect(result).toEqual({ path: join(frameDir, 'scene-keyframe-shot-1.png'), mimeType: 'image/png' });
+    expect(isSceneKeyFrame(result.path)).toBe(true);
+    expect(await readFile(result.path, 'utf8')).toBe('png');
     const html = await readFile(join(frameDir, 'index.html'), 'utf8');
-    expect(html).toContain('data-width="1080" data-height="1920"');
-    expect(html).toContain('background: #123456');
+    expect(html).toContain('data-width="1080" data-height="1920" data-duration="5"');
+    expect(html).toContain('data-layout="kinetic-headline"');
+    expect(html).toContain('linear-gradient(135deg, #ff5500 0%, #0066ff 55%');
+    expect(html).toContain('"Inter"');
     expect(html).toContain('src="logo.png"');
     expect(await readFile(join(frameDir, 'logo.png'), 'utf8')).toBe('logo');
   });
@@ -144,6 +134,7 @@ describe('rendered frame generator', () => {
     });
     const result = await generator.generate(request());
     expect(result.mimeType).toBe('image/png');
+    expect(await readFile(join(workDir, 'keyframe-shot-1', 'index.html'), 'utf8')).toContain('#5b2bff');
   });
 
   it('stops before rendering when the signal is already aborted', async () => {
@@ -155,9 +146,12 @@ describe('rendered frame generator', () => {
     expect(runCli).not.toHaveBeenCalled();
   });
 
-  it('fails when HyperFrames writes no still', async () => {
+  it('fails when HyperFrames writes no still, or the shot has no words', async () => {
     const generator = createRenderedFrameGenerator({ runCli: async () => ({ stdout: '', stderr: '' }) });
     await expect(generator.generate(request())).rejects.toThrow(/without writing/);
+    await expect(
+      generator.generate(request({ prompt: undefined, line: undefined, options: undefined }))
+    ).rejects.toThrow(/no title or line/);
   });
 });
 

@@ -121,6 +121,17 @@ async function patchShot(
   await production.client.updateContent(production.compositionId, { shots }, action);
 }
 
+/** The words a rendered scene lays out, and the shot's place in the cut that picks its template. */
+function sceneOptions(composition: ProductionComposition, shot: StudioShot): Record<string, unknown> {
+  const index = composition.shots.findIndex(entry => entry.id === shot.id);
+  return {
+    title: shot.title,
+    description: shot.description,
+    intent: shot.intent,
+    ...(index >= 0 && { shotIndex: index, shotCount: composition.shots.length }),
+  };
+}
+
 /** A new key frame, chosen at once; the shot's old clip no longer matches it, so it is dropped. */
 export async function localTake(
   production: LocalProduction,
@@ -137,7 +148,7 @@ export async function localTake(
       prompt: shot.prompt,
       ...(shot.voiceLine ? { line: shot.voiceLine } : {}),
       // A rendered key frame lays out these words; a diffusion backend uses only the prompt.
-      options: { title: shot.title, description: shot.description, intent: shot.intent },
+      options: sceneOptions(composition, shot),
       durationSeconds: shotSeconds(shot),
     },
     signal
@@ -157,11 +168,17 @@ export async function localClip(
   shot: StudioShot,
   signal: AbortSignal
 ): Promise<void> {
-  if (!shot.chosenFileId) throw new Error('the shot has no chosen take to animate.');
+  // With no chosen take the clip is rendered as a scene from the shot's words and the brand kit.
   const { fileId } = await make(
     production,
     composition,
-    { step: 'clips', shotId: shot.id, durationSeconds: shotSeconds(shot) },
+    {
+      step: 'clips',
+      shotId: shot.id,
+      ...(shot.voiceLine ? { line: shot.voiceLine } : {}),
+      options: sceneOptions(composition, shot),
+      durationSeconds: shotSeconds(shot),
+    },
     signal,
     shot.chosenFileId
   );

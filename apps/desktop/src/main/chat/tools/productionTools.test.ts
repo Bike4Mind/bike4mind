@@ -400,6 +400,19 @@ describe('production tools', () => {
       expect(video?.clips[0]).toMatchObject({ fileId: made.clipFileId });
     });
 
+    it('renders a local clip from the words for a shot with no chosen take', async () => {
+      const { client, context, current, requests } = withLocal(
+        composition({ shots: [shot({ prompt: undefined, voiceLine: 'Go' })] }),
+        { clips: 'local' }
+      );
+      await productionGenerateShotTool.run({ compositionId: ID }, context);
+      expect(client.runAction).not.toHaveBeenCalled();
+      expect(requests.map(request => request.step)).toEqual(['clips']);
+      expect(requests[0]).not.toHaveProperty('inputPath');
+      expect(requests[0]).toMatchObject({ line: 'Go', options: { shotIndex: 0, shotCount: 1 } });
+      expect(current().shots[0]?.clipFileId).toBeDefined();
+    });
+
     it('still asks for the steps left on the cloud, and names only those', async () => {
       const { client, context } = withLocal(composition({ shots: [shot()] }), { clips: 'local' });
       expect(await productionGenerateShotTool.needsApproval?.({ compositionId: ID }, context)).toBe(true);

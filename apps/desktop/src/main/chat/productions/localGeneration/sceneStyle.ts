@@ -1,0 +1,217 @@
+import { basename } from 'node:path';
+
+export const SCENE_TEMPLATES = [
+  'kinetic-headline',
+  'stat-count',
+  'split-shapes',
+  'problem-solution',
+  'end-card',
+] as const;
+export type SceneTemplate = (typeof SCENE_TEMPLATES)[number];
+
+/** A key frame rendered from a scene is uploaded under this name, so the clip step can render the scene itself. */
+export const SCENE_KEYFRAME_PREFIX = 'scene-keyframe-';
+export const isSceneKeyFrame = (path: string): boolean => basename(path).startsWith(SCENE_KEYFRAME_PREFIX);
+
+export interface SceneWords {
+  headline: string;
+  body?: string;
+  kicker?: string;
+}
+
+const optionText = (options: Record<string, unknown> | undefined, key: string): string | undefined => {
+  const value = options?.[key];
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+};
+
+const optionIndex = (options: Record<string, unknown> | undefined, key: string): number | undefined => {
+  const value = options?.[key];
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
+};
+
+/** Direct writes a scene's words, not an image prompt: title, description and intent, else the line. */
+export function sceneWords(request: { prompt?: string; line?: string; options?: Record<string, unknown> }): SceneWords {
+  const title = optionText(request.options, 'title');
+  const description = optionText(request.options, 'description');
+  const line = request.line?.trim() || undefined;
+  const headline = title ?? line ?? request.prompt?.trim() ?? '';
+  const body = [description, line].find(text => text && text !== headline);
+  const kicker = optionText(request.options, 'intent');
+  return { headline, ...(body && { body }), ...(kicker && { kicker }) };
+}
+
+/** The shot's words, intent and storyboard position, as productionLocal.ts passes them in `options`. */
+export function sceneShot(request: { prompt?: string; line?: string; options?: Record<string, unknown> }): SceneShot {
+  const index = optionIndex(request.options, 'shotIndex');
+  const count = optionIndex(request.options, 'shotCount');
+  const intent = optionText(request.options, 'intent');
+  return {
+    text: sceneWords(request),
+    ...(intent && { intent }),
+    ...(index !== undefined && { index }),
+    ...(count !== undefined && { count }),
+  };
+}
+
+export interface SceneShot {
+  text: SceneWords;
+  intent?: string;
+  /** 0-based position of the shot in the storyboard, and how many shots it has. */
+  index?: number;
+  count?: number;
+}
+
+export interface SceneStat {
+  match: string;
+  value: number;
+  prefix: string;
+  suffix: string;
+}
+
+const STAT = /([$\u20ac\u00a3]?)(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s?(%|x\b|k\b|m\b|\+)?/i;
+
+/** The first number worth counting up to in `text`; a bare year is not one. */
+export function sceneStat(text: string): SceneStat | undefined {
+  const match = STAT.exec(text);
+  if (!match) return undefined;
+  const [whole, prefix = '', digits, suffix = ''] = match;
+  const value = Number(digits.replace(/,/g, ''));
+  if (!Number.isFinite(value) || value < 2) return undefined;
+  if (!prefix && !suffix && /^(19|20)\d\d$/.test(digits)) return undefined;
+  return { match: whole.trim(), value, prefix, suffix };
+}
+
+const hash = (text: string): number => {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+};
+
+const END = /\b(cta|call to action|end ?card|outro|closing|close|sign[- ]?off|offer|shop|buy|sign up|get started)\b/;
+const CONTRAST = /\b(problem|pain|before|vs|versus|contrast|solution|fix|myth)\b/;
+const STATS = /\b(stat|stats|number|numbers|proof|result|results|metric|data)\b/;
+const HOOK = /\b(hook|intro|opening|open|title|headline|tease|teaser)\b/;
+const SHOWCASE = /\b(product|reveal|feature|features|benefit|benefits|demo|how|showcase)\b/;
+
+/** Same shot, same template: from the intent first, then the words, then the shot's place in the cut. */
+export function pickSceneTemplate(shot: SceneShot): SceneTemplate {
+  const intent = (shot.intent ?? '').toLowerCase();
+  const words = `${shot.text.headline} ${shot.text.body ?? ''}`;
+  if (END.test(intent)) return 'end-card';
+  if (CONTRAST.test(intent) && shot.text.body) return 'problem-solution';
+  if (STATS.test(intent) ? sceneStat(words) : sceneStat(shot.text.headline)) return 'stat-count';
+  if (HOOK.test(intent)) return 'kinetic-headline';
+  if (SHOWCASE.test(intent)) return 'split-shapes';
+  const index = shot.index ?? 0;
+  if (shot.count && shot.count > 1 && index === shot.count - 1) return 'end-card';
+  if (index === 0) return 'kinetic-headline';
+  return (hash(shot.text.headline) + index) % 2 === 0 ? 'split-shapes' : 'kinetic-headline';
+}
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const DEFAULT_COLORS = ['#5b2bff', '#ff3d81', '#ffb703'];
+
+const rgb = (hex: string): number[] => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+const toHex = (channels: number[]) =>
+  `#${channels
+    .map(c =>
+      Math.round(Math.min(255, Math.max(0, c)))
+        .toString(16)
+        .padStart(2, '0')
+    )
+    .join('')}`;
+
+export const mixHex = (from: string, to: string, t: number): string => {
+  const a = rgb(from);
+  const b = rgb(to);
+  return toHex(a.map((c, i) => c + (b[i] - c) * t));
+};
+
+export const luminance = (hex: string): number => {
+  const [r, g, b] = rgb(hex).map(v => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+const contrast = (x: string, y: string) => {
+  const [hi, lo] = [luminance(x), luminance(y)].sort((p, q) => q - p);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+/** Rotates the hue of `hex` by `degrees`, for a second gradient stop when the brand has one colour. */
+export function rotateHue(hex: string, degrees: number): string {
+  const [r, g, b] = rgb(hex).map(v => v / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (d === 0) return hex;
+  const s = d / (1 - Math.abs(2 * l - 1));
+  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (((h * 60 + degrees) % 360) + 360) % 360;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  const [r1, g1, b1] =
+    h < 60
+      ? [c, x, 0]
+      : h < 120
+        ? [x, c, 0]
+        : h < 180
+          ? [0, c, x]
+          : h < 240
+            ? [0, x, c]
+            : h < 300
+              ? [x, 0, c]
+              : [c, 0, x];
+  return toHex([r1, g1, b1].map(v => (v + m) * 255));
+}
+
+/** Near-black brand colours are lifted toward white until a gradient built on them reads as colour. */
+const lift = (hex: string, minLuminance: number): string => {
+  let out = hex;
+  for (let t = 0.1; luminance(out) < minLuminance && t <= 1; t += 0.1) out = mixHex(hex, '#ffffff', t);
+  return out;
+};
+
+export interface ScenePalette {
+  /** Gradient stops, brightest last. */
+  from: string;
+  via: string;
+  to: string;
+  ink: string;
+  /** The accent for bars, pills and highlights, readable against `ink`'s opposite. */
+  accent: string;
+  accentInk: string;
+}
+
+export function scenePalette(colors: readonly string[]): ScenePalette {
+  const valid = colors.filter(color => HEX.test(color)).map(color => color.toLowerCase());
+  const brand = valid.length > 0 ? valid : DEFAULT_COLORS;
+  const from = lift(brand[0], 0.08);
+  const via = lift(brand[1] ?? rotateHue(brand[0], 40), 0.1);
+  const to = lift(brand[2] ?? mixHex(via, rotateHue(via, 35), 0.6), 0.16);
+  const middle = mixHex(from, via, 0.5);
+  const ink = contrast('#ffffff', middle) >= contrast('#111111', middle) ? '#ffffff' : '#111111';
+  const accent =
+    [brand[2], brand[1], to].find((color): color is string => !!color && contrast(color, middle) >= 1.6) ?? ink;
+  const accentInk = contrast('#ffffff', accent) >= contrast('#111111', accent) ? '#ffffff' : '#111111';
+  return { from, via, to, ink, accent, accentInk };
+}
+
+/** A family name safe inside a quoted CSS string; anything else falls back to the system stack. */
+export const cssFontStack = (family: string | undefined): string => {
+  const fallback = 'system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif';
+  const safe = family?.trim().replace(/[^\w\s-]/g, '');
+  return safe ? `"${safe}", ${fallback}` : fallback;
+};
+
+export const escapeHtml = (text: string): string =>
+  text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');

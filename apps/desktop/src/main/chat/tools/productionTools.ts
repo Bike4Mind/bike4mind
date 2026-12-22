@@ -714,7 +714,7 @@ export const productionGenerateShotTool: ToolDefinition = {
         const toAnimate = fresh.shots.filter(
           shot =>
             plan.selected.some(selected => selected.id === shot.id) &&
-            shot.chosenFileId &&
+            (!!shot.chosenFileId || runsHere(production, 'clips')) &&
             (plan.reanimate || !shot.clipFileId) &&
             !reports.get(shot.id)?.pending
         );
