@@ -133,9 +133,35 @@ the campaign list and detail), rendered bodies and tracking tokens are left out,
 
 When a send finishes, one summary (name, category, sender, counts) is posted to the email-audit Slack channel.
 
+### 7. Upload a library image
+
+`POST /api/admin/email/assets/upload` adds an image to the email image library, so a template can link to it.
+
+```bash
+curl -sS "$APP_URL/api/admin/email/assets/upload" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{
+  "fileName": "hero.png",
+  "product": "newsletter",
+  "contentBase64": "<standard base64 of the image, one line, no data: prefix>"
+}'
+```
+
+Provide `fileName` and `contentBase64` for a PNG, JPEG or GIF of at most 1 MiB (1,048,576 bytes). An optional
+`product` tags the image for library filtering. Use up to 40 lowercase letters, digits and hyphens, starting
+with a letter or digit. The response includes `id`, `key`, `url`, `bytes`, `width`, `height`, `sizeWarning`
+and `deduped`. Put `url` in the template's `htmlContent`.
+
+- `201`: a new image.
+- `200` with `deduped: true`: the same bytes were uploaded before, so you get that image back. It shows in the library again if it was hidden.
+- `400`: invalid fields or base64, an unsupported or corrupt image, or an image the scanner cannot process.
+- `409`: the matching image is being deleted or disappeared during upload. Retry the upload after a short wait.
+- `413`: larger than 1 MB.
+- `422`: blocked by content moderation.
+- `429`: the daily image-scan allowance is used up; retry tomorrow.
+- `503`: the image could not be checked now; retry shortly.
+
 ## Runbook: a weekly newsletter
 
-1. **Compose** the copy and create or update the template (step 1). Use merge values, not names. A template
+1. **Compose** the copy, upload its images (step 7), and create or update the template (step 1). Use merge values, not names. A template
    that a scheduled or sending campaign still uses is locked; create a new one for this week instead.
 2. **Draft** the campaign with no audience, or with the real one for a person to review (step 2).
 3. **Test to yourself** (step 4) and read it in your inbox: subject, links, unsubscribe footer, sender.

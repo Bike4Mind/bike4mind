@@ -125,6 +125,17 @@ const OrganizationSchema = new Schema<IOrganizationDocument>(
     adminUserIds: { type: [String], default: [] },
     // Billing managers (orgRoles.ts). Same users[]-row requirement; adminUserIds wins on overlap.
     billingManagerUserIds: { type: [String], default: [] },
+    // See IOrganization.slug. No default: orgs without one are left out of the partial unique index.
+    slug: { type: String, required: false },
+    officialPublishing: {
+      type: new Schema(
+        { enabled: { type: Boolean, required: true }, verifiedAt: { type: Date, default: null } },
+        { _id: false }
+      ),
+      default: undefined,
+    },
+    // Publish-as-org grant on top of the owner; an entry counts only with a users[] row.
+    publisherUserIds: { type: [String], default: [] },
     removedUserIds: { type: [String], default: [] },
     // `users[]` (the shareable ACL, from IShareableDocument) is AUTHORITATIVE for org membership -
     // every membership check reads it. `userDetails[]` below is a per-member credit side-table
@@ -305,6 +316,13 @@ OrganizationSchema.index({ 'users.userId': 1 });
 OrganizationSchema.index({ adminUserIds: 1 });
 // Keeps the account-erasure `$or` (purgeAccountContent) index-unioned now that it has a billing-manager arm.
 OrganizationSchema.index({ billingManagerUserIds: 1 });
+// One feed address per org. Partial on string type so the many orgs without a slug do not collide on null.
+OrganizationSchema.index(
+  { slug: 1 },
+  { name: 'organization_slug_unique', unique: true, partialFilterExpression: { slug: { $type: 'string' } } }
+);
+// Same reason as billingManagerUserIds: keeps the account-erasure `$or` index-unioned.
+OrganizationSchema.index({ publisherUserIds: 1 });
 OrganizationSchema.index(
   { personal: 1, retentionLastSweptAt: 1, _id: 1 },
   { name: 'retention_opted_in_sweep', partialFilterExpression: { retentionVersion: { $gt: 0 } } }
@@ -325,6 +343,21 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
   ) {
     super(organizationModel);
     this.shareable = extensions.shareable;
+  }
+
+  /**
+   * Soft-deletes the org and, in the same write, frees its feed address and turns official publishing off,
+   * so a deleted org neither keeps /o/{slug} nor blocks another org from taking it.
+   */
+  async delete(id: string): Promise<unknown> {
+    return this.organizationModel.updateOne(
+      { _id: id, deletedAt: null },
+      {
+        $set: { deletedAt: new Date(), 'officialPublishing.enabled': false },
+        $unset: { slug: '' },
+      },
+      { runValidators: true }
+    );
   }
 
   async findByStripeCustomerId(stripeCustomerId: string): Promise<IOrganizationDocument | null> {
@@ -764,6 +797,7 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
             userDetails: without('userDetails', '$$this.id'),
             adminUserIds: without('adminUserIds', '$$this'),
             billingManagerUserIds: without('billingManagerUserIds', '$$this'),
+            publisherUserIds: without('publisherUserIds', '$$this'),
             ...(options.block && {
               removedUserIds: { $setUnion: [{ $ifNull: ['$removedUserIds', []] }, [userId]] },
             }),
@@ -855,6 +889,21 @@ export class OrganizationRepository extends BaseRepository<IOrganizationDocument
     await this.organizationModel.updateOne(
       { _id: organizationId },
       accountSegment ? { $set: { accountSegment } } : { $unset: { accountSegment: 1 } }
+    );
+  }
+
+  /**
+   * Writes the official-publishing state and feed address together. A duplicate address rejects with
+   * Mongo code 11000 (organization_slug_unique); the caller maps that to a conflict.
+   */
+  async setOfficialPublishing(
+    organizationId: string,
+    state: { enabled: boolean; slug: string; verifiedAt: Date | null }
+  ): Promise<void> {
+    await this.organizationModel.updateOne(
+      { _id: organizationId },
+      { $set: { slug: state.slug, officialPublishing: { enabled: state.enabled, verifiedAt: state.verifiedAt } } },
+      { runValidators: true }
     );
   }
 

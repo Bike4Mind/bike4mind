@@ -164,6 +164,18 @@ describe('toSafeOrganization', () => {
     expect(JSON.stringify(safe.userDetails)).not.toMatch(/usedCredits|maxCredits|lastCreditUsedAt|periodStart/);
   });
 
+  it('shows a plain member the official publishing fields', () => {
+    const org = {
+      ...fullOrg,
+      slug: 'acme',
+      officialPublishing: { enabled: true, verifiedAt: new Date('2026-12-01') },
+      publisherUserIds: ['member2'],
+    } as unknown as IOrganization;
+    const safe = toSafeOrganization(org, { userId: 'member2', isAdmin: false })!;
+    expect(safe).toMatchObject({ slug: 'acme', publisherUserIds: ['member2'] });
+    expect(safe.officialPublishing).toEqual({ enabled: true, verifiedAt: new Date('2026-12-01') });
+  });
+
   it('assigns every field to exactly one visibility list', () => {
     const all = [
       ...ORGANIZATION_MEMBER_VISIBLE_FIELDS,

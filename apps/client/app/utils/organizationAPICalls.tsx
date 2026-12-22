@@ -181,6 +181,24 @@ export function useUploadOrganizationLogo() {
   });
 }
 
+export type OfficialPublishingState = {
+  slug?: string;
+  officialPublishing?: { enabled: boolean; verifiedAt: string | Date | null };
+};
+
+// PUT /api/admin/organizations/:id/official-publishing - needs orgs:manage.
+export const setOrganizationOfficialPublishing = async (
+  organizationId: string,
+  change: { enabled: true; slug: string } | { enabled: false },
+  reason: string
+): Promise<OfficialPublishingState> => {
+  const response = await api.put<OfficialPublishingState>(
+    `/api/admin/organizations/${organizationId}/official-publishing`,
+    { ...change, reason }
+  );
+  return response.data;
+};
+
 // PUT /api/admin/organizations/:id/segment - platform-admin only.
 export const setOrganizationAccountSegment = async (
   organizationId: string,

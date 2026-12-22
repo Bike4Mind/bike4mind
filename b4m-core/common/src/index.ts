@@ -77,6 +77,7 @@ export type { GeneratedFile } from './schemas/quest';
 export * from './constants/user';
 export * from './constants/organization';
 export * from './constants/orgRoles';
+export * from './constants/officialPublishing';
 export * from './constants/dataLakes';
 export * from './constants/githubLakeFileRules';
 export * from './constants/dataLakeApiKeyScopes';
