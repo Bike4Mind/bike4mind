@@ -82,6 +82,7 @@ const STILL_JPEG_QUALITY = 80;
 /** Network idle has to hold this long to count; a SPA fires its next request right after load. */
 const QUIET_MS = 400;
 const MAX_BUFFERED_EVENTS = 200;
+const MAX_HOPS = 20;
 /**
  * How long after an agent step a popup still counts as the agent's. Synthetic key events are
  * delivered asynchronously, so the popup a pressed Enter causes can arrive after press() returned.
@@ -93,7 +94,7 @@ type ConsoleArgs = [unknown, ...unknown[]];
 /** The url bar's half of the pane state: one tab's. The manager adds the strip. */
 type TabBarState = Omit<BrowserPaneState, 'tabs' | 'activeTabId'>;
 
-interface TabHooks {
+export interface TabHooks {
   onClosed: () => void;
   onChanged: () => void;
   onSnapshot: (snapshot: BrowserSnapshot) => void;
@@ -118,6 +119,15 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T | typeof TIMED
 }
 
 const seconds = (ms: number) => `${Math.round(ms / 1000)} seconds`;
+
+/** The address a main-frame, cross-document navigation event is for. Electron 44 passes details; older builds positional args. */
+function mainFrameNavigation(event: unknown, args: unknown[]): string | undefined {
+  const details = (event ?? {}) as { url?: unknown; isMainFrame?: unknown; isSameDocument?: unknown };
+  const url = typeof details.url === 'string' ? details.url : args[0];
+  const mainFrame = typeof details.isMainFrame === 'boolean' ? details.isMainFrame : args[2];
+  const sameDocument = typeof details.isSameDocument === 'boolean' ? details.isSameDocument : args[1];
+  return typeof url === 'string' && mainFrame === true && sameDocument !== true ? url : undefined;
+}
 
 /** Whether a page has been anywhere yet. A blank one would paint white over the pane's empty state. */
 function hasContent(url: string): boolean {
@@ -152,7 +162,7 @@ function consoleEntry(args: ConsoleArgs): { level: string; message: string; sour
  * That hidden window keeps a parked page alive and laid out at the viewport, but it is never
  * shown, so it gives the page no surface for `capturePage` to read; see {@link capture}.
  */
-class ElectronPage implements BrowserPage {
+export class ElectronPage implements BrowserPage {
   /** Where the view sits when it is not in the pane. Also the page's keep-alive; see above. */
   private readonly host: BrowserWindow;
   private readonly view: WebContentsView;
@@ -168,6 +178,8 @@ class ElectronPage implements BrowserPage {
   private commits = 0;
   /** Any frame navigation invalidates a capture, even if that frame detaches before capture resolves. */
   private frameGeneration = 0;
+  /** Every main-frame address since the last navigate(), redirects included, in order. */
+  private hopList: string[] = [];
   /** Set by close(), so the host's own 'closed' does not run the teardown a second time. */
   private closing = false;
   /** In the app window but hidden for a moment; see hold(). */
@@ -243,8 +255,12 @@ class ElectronPage implements BrowserPage {
       event.preventDefault();
       this.hooks.onShortcut(shortcut);
     });
-    contents.on('did-start-navigation', () => {
+    contents.on('did-start-navigation', (event: unknown, ...args: unknown[]) => {
       this.frameGeneration += 1;
+      this.hop(mainFrameNavigation(event, args));
+    });
+    contents.on('did-redirect-navigation', (event: unknown, ...args: unknown[]) => {
+      this.hop(mainFrameNavigation(event, args));
     });
     contents.on('did-frame-navigate', () => {
       this.frameGeneration += 1;
@@ -305,6 +321,17 @@ class ElectronPage implements BrowserPage {
    */
   setActive(active: boolean): void {
     if (!this.webContents.isDestroyed()) this.webContents.setBackgroundThrottling(!active);
+  }
+
+  private hop(url: string | undefined): void {
+    if (!url || this.hopList[this.hopList.length - 1] === url) return;
+    this.hopList.push(url);
+    // A tab the user only clicks through never calls navigate(), which is what resets the list.
+    if (this.hopList.length > MAX_HOPS) this.hopList.splice(0, this.hopList.length - MAX_HOPS);
+  }
+
+  hops(): string[] {
+    return [...this.hopList];
   }
 
   record(line: string): void {
@@ -443,6 +470,7 @@ class ElectronPage implements BrowserPage {
 
   async navigate(url: string): Promise<{ url: string; title: string; status?: number; stillLoading?: boolean }> {
     this.lastStatus = undefined;
+    this.hopList = [url];
     const commitsBefore = this.commits;
     let loaded: unknown;
     try {
@@ -628,6 +656,36 @@ class ElectronPage implements BrowserPage {
       // A Retina capture is twice the viewport; the extra pixels only cost the model image tokens.
       const { width } = image.getSize();
       return (width > VIEWPORT.width ? image.resize({ width: VIEWPORT.width, quality: 'best' }) : image).toPNG();
+    } finally {
+      controller.abort();
+    }
+  }
+
+  /** A PNG of the page laid out at `viewport` as a phone would, through DevTools, so it works off screen. */
+  async screenshotAt(viewport: { width: number; height: number }): Promise<Buffer> {
+    const controller = new AbortController();
+    try {
+      const shot = await within(
+        this.withDebugger(this.contents, controller.signal, async cdp => {
+          await cdp.sendCommand('Emulation.setDeviceMetricsOverride', {
+            ...viewport,
+            deviceScaleFactor: 1,
+            mobile: true,
+          });
+          try {
+            const { data } = (await cdp.sendCommand('Page.captureScreenshot', { format: 'png' })) as { data: string };
+            return Buffer.from(data, 'base64');
+          } finally {
+            await cdp.sendCommand('Emulation.clearDeviceMetricsOverride').catch(() => undefined);
+          }
+        }),
+        CAPTURE_TIMEOUT_MS
+      );
+      if (shot === TIMED_OUT) {
+        throw new Error(`The page did not paint a frame to capture within ${seconds(CAPTURE_TIMEOUT_MS)}.`);
+      }
+      if (shot.length === 0) throw new Error('The page rendered nothing to capture.');
+      return shot;
     } finally {
       controller.abort();
     }

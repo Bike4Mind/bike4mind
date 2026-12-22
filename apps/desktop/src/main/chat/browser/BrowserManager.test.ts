@@ -1122,6 +1122,48 @@ describe('BrowserManager screenshots', () => {
     expect(contents.debuggerAttached).toBe(false);
   });
 
+  it('draws a phone-width screenshot through DevTools and clears the override', async () => {
+    const tab = (await page()) as unknown as { screenshotAt(v: { width: number; height: number }): Promise<Buffer> };
+
+    await expect(tab.screenshotAt({ width: 390, height: 844 })).resolves.toEqual(Buffer.from('devtools'));
+    expect(cdp.mock.calls.map(([method]) => method)).toEqual([
+      'Emulation.setDeviceMetricsOverride',
+      'Page.captureScreenshot',
+      'Emulation.clearDeviceMetricsOverride',
+    ]);
+    expect(cdp).toHaveBeenCalledWith('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    expect(contents.debuggerAttached).toBe(false);
+  });
+
+  it('records the main-frame redirect chain of a load, and no subframe or in-page hop', async () => {
+    const tab = (await page()) as unknown as { navigate(url: string): Promise<unknown>; hops(): string[] };
+    const own = contents.made[contents.made.length - 1];
+    contents.load = async () => {
+      contents.emit('did-start-navigation', 'https://example.com/', false, true);
+      contents.emit('did-redirect-navigation', 'https://www.example.com/', false, true);
+      contents.emit('did-start-navigation', 'https://ads.example.net/frame', false, false);
+      own.fire('did-redirect-navigation', {
+        url: 'https://www.example.com/home',
+        isMainFrame: true,
+        isSameDocument: false,
+      });
+      own.fire('did-start-navigation', {
+        url: 'https://www.example.com/home#x',
+        isMainFrame: true,
+        isSameDocument: true,
+      });
+    };
+
+    await tab.navigate('https://example.com/');
+
+    expect(tab.hops()).toEqual(['https://example.com/', 'https://www.example.com/', 'https://www.example.com/home']);
+  });
+
   it('selects files on the resolved input through DevTools and releases its attachment', async () => {
     cdp.mockResolvedValueOnce({ result: { objectId: 'input-id' } });
     await (await page()).setFiles('4', ['/project/report.txt'], contents.url, new AbortController().signal);
