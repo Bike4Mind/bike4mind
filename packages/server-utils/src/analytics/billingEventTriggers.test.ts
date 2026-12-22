@@ -129,6 +129,15 @@ describe('subscriptionInvoicePurchase', () => {
     }
   });
 
+  it('ignores the price on a line that is not for a subscription', () => {
+    const priced = pricedAt('price_side');
+    const oneOff = {
+      ...priced,
+      lines: { data: priced.lines.data.map(line => ({ ...line, parent: { type: 'invoice_item_details' } })) },
+    } as unknown as Stripe.Invoice;
+    expect(subscriptionInvoicePurchase({ invoice: oneOff, payer: user }).soldByProductId).toBeUndefined();
+  });
+
   it('names no visit for a renewal, and nothing for a $0 invoice', () => {
     const renewal = purchaseBillingEvent(
       subscriptionInvoicePurchase({

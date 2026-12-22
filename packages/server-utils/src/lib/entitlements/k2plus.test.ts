@@ -61,7 +61,12 @@ describe('K2 Plus', () => {
       [registry.K2_PLUS_YEARLY_PRICE_ID, 'yearly'],
     ]);
     for (const plan of rows) {
-      expect(plan).toMatchObject({ hidden: true, availabilityFlag: 'EnableK2Plus' });
+      expect(plan).toMatchObject({
+        hidden: true,
+        availabilityFlag: 'EnableK2Plus',
+        skipsCreditCooldown: true,
+        overwatchProductId: 'k2kanji',
+      });
       expect(plan.tier).toBeUndefined();
       // A renewal throws on a plan that grants no credits.
       expect(plan.credits).toBeGreaterThan(0);

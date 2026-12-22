@@ -1,5 +1,6 @@
+import { pickDisplayedSubscription } from '../subscriptions/types';
 import { findSubscriptionPlan, SUBSCRIPTION_PLANS_MAP, TEAM_PLAN } from './constants';
-import { SubscriptionPlanDetail, SubscriptionPlanInterval, UserSubscriptionTier } from './types';
+import { IUserSubscription, SubscriptionPlanDetail, SubscriptionPlanInterval, UserSubscriptionTier } from './types';
 
 export function getIntervalLabel(interval: SubscriptionPlanInterval) {
   switch (interval) {
@@ -39,6 +40,26 @@ export function getEntitlingPlanByPriceId(priceId: string):
   if (!priceId) return undefined;
   if (Object.hasOwn(SUBSCRIPTION_PLANS_MAP, priceId)) return SUBSCRIPTION_PLANS_MAP[priceId];
   return priceId === TEAM_PLAN.priceId ? TEAM_PLAN : undefined;
+}
+
+/**
+ * Whether `priceId` is a known plan with no tier: a separate product held alongside the B4M plan
+ * ladder, which the change route refuses. An unknown price is not one.
+ */
+export function isStandalonePlanPriceId(priceId: string): boolean {
+  const plan = findSubscriptionPlan(priceId);
+  return !!plan && plan.tier === undefined;
+}
+
+/**
+ * The row to show a user as their own plan: `pickDisplayedSubscription`'s rule, with a standalone plan
+ * shown only when there is no other, so it never hides the B4M plan held beside it.
+ */
+export function pickDisplayedUserPlan(subscriptions: readonly IUserSubscription[]): IUserSubscription | undefined {
+  return (
+    pickDisplayedSubscription(subscriptions.filter(sub => !isStandalonePlanPriceId(sub.priceId))) ??
+    pickDisplayedSubscription(subscriptions)
+  );
 }
 
 /**

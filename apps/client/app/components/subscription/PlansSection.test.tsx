@@ -292,6 +292,14 @@ describe('PlansSection', () => {
       expect(screen.queryByTestId('hidden-plan-manage-row')).not.toBeInTheDocument();
     });
 
+    it('is pointed to the portal first when the payment failed', () => {
+      subscriptions = [k2Row({ status: 'past_due' })];
+      renderSection();
+
+      expect(screen.getByTestId('hidden-plan-manage-row')).toBeInTheDocument();
+      expect(screen.getByTestId('plan-card-manage-subscription-btn')).toHaveClass('MuiButton-variantSolid');
+    });
+
     it('sees none for a plan an admin granted, which the portal refuses', () => {
       subscriptions = [k2Row({ source: SubscriptionSource.AdminGrant })];
       renderSection();

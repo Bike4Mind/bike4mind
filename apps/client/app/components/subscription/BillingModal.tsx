@@ -17,6 +17,7 @@ import {
   SubscriptionOwnerType,
 } from '@bike4mind/server-utils/lib/subscriptions/types';
 import { SUBSCRIPTION_PLANS_MAP, TEAM_PLAN } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
+import { pickDisplayedUserPlan } from '@bike4mind/server-utils/lib/userSubscriptions/utils';
 import { CreditsSection } from './CreditsSection';
 import CreditsExplanation from './CreditsExplanation';
 import { PlansSection, PlansSectionSkeleton } from './PlansSection';
@@ -169,8 +170,8 @@ const BillingModal = ({ open, focus, entry = 'unknown', onClose }: BillingModalP
     logEvent({ type: FirstRunEvents.BILLING_OPENED, metadata: openedMetadataRef.current });
   }, [open, entry, focus, isOrgAccount, logEvent]);
 
-  // The shared display rule (lib/subscriptions/types), so this header and the plan card agree on the row.
-  const currentSubscription = useMemo(() => pickDisplayedSubscription(subscriptions.data ?? []), [subscriptions.data]);
+  // The shared display rule, so this header and the plan card agree on the row.
+  const currentSubscription = useMemo(() => pickDisplayedUserPlan(subscriptions.data ?? []), [subscriptions.data]);
   const hasPaymentIssue = !!currentSubscription && isDelinquentSubscriptionStatus(currentSubscription.status);
   // A failed read says nothing about the plan, so nothing below may read it as "no plan" (Free, Upgrade,
   // plans-first). Data from an earlier successful read is still the user's plan.
