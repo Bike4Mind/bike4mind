@@ -546,9 +546,14 @@ function reachesProtected(
       path =>
         withinGuarded(guarded, [path]) ||
         inConfigFolder(path) ||
-        isProjectLoadedPath(path) ||
         protectionFor([path], 'write', spellings) !== undefined
     ) ||
+    // A write changes what a project's loaded places hold; a path a command only names (`git add`, a read) does not.
+    [
+      ...scan.writes,
+      ...scan.writtenTrees,
+      ...(scan.commands.some(entry => entry.deletes) ? (scan.paths ?? []) : []),
+    ].some(path => isProjectLoadedPath(path)) ||
     replaced.some(
       path => isClaudeFolderPath(path) || configs.some(config => isConfigFolder(config, placeForm(path)))
     ) ||

@@ -153,6 +153,24 @@ describe('places Claude loads or runs next time', () => {
     }
   });
 
+  it('leaves staging or listing these places unasked, since neither changes them', async () => {
+    for (const command of [
+      'git add .mcp.json .claude/skills/s/SKILL.md',
+      'ls .claude/commands',
+      'git diff .claude/agents',
+    ]) {
+      const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
+      expect(prompt.reasonCodes ?? [], command).not.toContain('protected-location');
+    }
+  });
+
+  it('asks about a command that removes or rewrites a whole place', async () => {
+    for (const command of ['rm -rf .claude/skills', 'cp -r src .bike4mind/commands', 'sed -i s/a/b/ .mcp.json']) {
+      const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
+      expect(prompt.reasonCodes ?? [], command).toContain('protected-location');
+    }
+  });
+
   it('still refuses ~/.claude/hooks outright through the file tools', async () => {
     await expect(resolveWritablePath(join(home, '.claude/hooks/h.sh'), context([home], home))).rejects.toThrow(
       /Refused/
