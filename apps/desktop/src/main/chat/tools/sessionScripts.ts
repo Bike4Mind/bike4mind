@@ -731,7 +731,6 @@ async function gitPlace(physical: string): Promise<GitPlace> {
   };
 }
 
-/** Adds what `command` runs to `found`, `hooks` and `hookWrites`; a nested `sh -c` string adds to the same maps. */
 /**
  * Whether a script runs a program, or hands an interpreter or `source` a script, whose name is built at run time
  * (`bash "$(dirname "$0")/y.sh"`, `bash ./y*.sh`, `~/y.sh`), or that moves to the previous directory (`cd -`,
@@ -950,6 +949,7 @@ async function callChangesShellState(command: string): Promise<boolean> {
   }
 }
 
+/** Adds what `command` runs to `found`, `hooks` and `hookWrites`; a nested `sh -c` string adds to the same maps. */
 async function scanScripts(
   command: string,
   startDirectory: string,
