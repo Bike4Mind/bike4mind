@@ -88,6 +88,20 @@ describe('SettingsTabContent sub-tabs', () => {
     expect(screen.queryByTestId('settings-subtab-email-inbox')).not.toBeInTheDocument();
   });
 
+  // A phone hides each sub-tab's text label and shows only the icon, so the tab needs its own name.
+  it('gives every sub-tab an accessible name when its text label is hidden', () => {
+    enableMementos = true;
+    renderSettings();
+    const names = ['General', 'instructions.title', 'Email Inbox', 'mementos.title'];
+
+    // jsdom applies no breakpoint, so hide the labels the way the phone layout does.
+    for (const name of names) screen.getByText(name).style.display = 'none';
+
+    for (const name of names) {
+      expect(screen.getByRole('tab', { name })).toBeInTheDocument();
+    }
+  });
+
   // Billing (credit analytics) was promoted out to the top-level `usage` tab,
   // so it must no longer appear as a Settings sub-tab.
   it('no longer renders the Billing sub-tab', () => {
