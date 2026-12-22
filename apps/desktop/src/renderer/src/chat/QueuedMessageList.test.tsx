@@ -5,7 +5,7 @@ import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatQueuedMessage, ChatQueueEvent } from '@shared/chat';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QueuedMessageList } from './QueuedMessageList';
-import { describeReturn, mergeIntoDraft, queuedPreview } from './queuedMessages';
+import { describeReturn, mergeIntoDraft, queuedPreview, queuedSendsPreview } from './queuedMessages';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -175,6 +175,50 @@ describe('QueuedMessageList draft bubble', () => {
 
     const label = rows()[0]?.querySelector('[data-testid="thread-queued-label"]');
     expect(label?.textContent).not.toContain('typed ahead');
+  });
+});
+
+describe('QueuedMessageList merged sends', () => {
+  const merged: ChatQueuedMessage = {
+    ...typed,
+    text: 'first, long enough to fill the clamp\nthe newest one',
+    sends: ['first, long enough to fill the clamp', 'the newest one'],
+  };
+  const byId = (id: string) => host?.querySelector(`[data-testid="${id}"]`)?.textContent;
+
+  it('shows the newest send apart from the earlier ones, and says they go together', () => {
+    mount({ messages: [merged], showHint: true });
+
+    expect(byId('thread-queued-newest')).toBe('the newest one');
+    expect(byId('thread-queued-earlier')).toBe('first, long enough to fill the clamp');
+    expect(byId('thread-queued-count')).toBe(' \u00b7 2 messages, sent together');
+  });
+
+  it('draws a single send whole, with no fold and no count', () => {
+    mount();
+
+    expect(byId('thread-queued-newest')).toBeUndefined();
+    expect(byId('thread-queued-earlier')).toBeUndefined();
+    expect(byId('thread-queued-count')).toBeUndefined();
+  });
+});
+
+describe('queuedSendsPreview', () => {
+  it('is null for a single send', () => {
+    expect(queuedSendsPreview(typed)).toBeNull();
+    expect(queuedSendsPreview({ ...typed, sends: ['only'] })).toBeNull();
+  });
+
+  it('counts the earlier sends once there is more than one, flattened to one line', () => {
+    expect(queuedSendsPreview({ ...typed, sends: ['one\n  two', 'three', 'four'] })).toEqual({
+      count: 3,
+      earlier: '2 earlier: one two \u00b7 three',
+      newest: 'four',
+    });
+  });
+
+  it("keeps the newest send's own line breaks", () => {
+    expect(queuedSendsPreview({ ...typed, sends: ['one', 'two\nlines'] })?.newest).toBe('two\nlines');
   });
 });
 

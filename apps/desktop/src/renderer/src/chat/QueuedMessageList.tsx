@@ -7,7 +7,7 @@ import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
 import type { ChatQueuedMessage } from '@shared/chat';
 import { ClockIcon, CloseIcon } from './icons';
-import { queuedPreview } from './queuedMessages';
+import { queuedPreview, queuedSendsPreview } from './queuedMessages';
 import { AUTOMATIC_TAGS } from './relayRows';
 
 type RowProps = {
@@ -51,6 +51,9 @@ function CancelButton({ message, onCancel }: Pick<RowProps, 'message' | 'onCance
  */
 function DraftBubbleRow({ message, onCancel, onSendNow, canSendNow, showHint }: RowProps) {
   const attachmentCount = message.attachments?.length ?? 0;
+  // Several sends merged into one message: the newest stays readable rather than vanishing
+  // under the line clamp, and the caption says they go as one.
+  const sendsPreview = queuedSendsPreview(message);
   return (
     <Stack alignItems="flex-end" spacing={0.25} data-testid="thread-queued-message" data-draft="true">
       <Sheet
@@ -66,9 +69,26 @@ function DraftBubbleRow({ message, onCancel, onSendNow, canSendNow, showHint }: 
           minWidth: 0,
         }}
       >
-        <Typography level="body-sm" textColor="text.secondary" sx={previewClampSx}>
-          {queuedPreview(message)}
-        </Typography>
+        {sendsPreview ? (
+          <>
+            <Typography level="body-xs" textColor="text.tertiary" noWrap data-testid="thread-queued-earlier">
+              {sendsPreview.earlier}
+            </Typography>
+            <Box sx={{ my: 0.75, borderTop: '1px dashed', borderColor: 'neutral.outlinedBorder' }} aria-hidden />
+            <Typography
+              level="body-sm"
+              textColor="text.secondary"
+              sx={previewClampSx}
+              data-testid="thread-queued-newest"
+            >
+              {sendsPreview.newest}
+            </Typography>
+          </>
+        ) : (
+          <Typography level="body-sm" textColor="text.secondary" sx={previewClampSx}>
+            {queuedPreview(message)}
+          </Typography>
+        )}
       </Sheet>
 
       <Stack
@@ -95,6 +115,9 @@ function DraftBubbleRow({ message, onCancel, onSendNow, canSendNow, showHint }: 
             <Typography component="span" fontWeight="lg" textColor="text.secondary">
               Queued
             </Typography>
+            {sendsPreview && (
+              <span data-testid="thread-queued-count">{` \u00b7 ${sendsPreview.count} messages, sent together`}</span>
+            )}
             {showHint && (
               <>
                 {' \u00b7 '}

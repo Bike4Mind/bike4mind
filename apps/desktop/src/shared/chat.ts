@@ -2336,6 +2336,12 @@ export interface ChatQueuedMessage {
   /** Descriptors whose bytes are already on disk; they are held back from pruning while queued. */
   attachments?: ChatAttachment[];
   queuedAt: string;
+  /**
+   * The text of each send merged into this entry, in order, when there is more than one. Display
+   * only: `text` is still what is sent. Kept as a list because one send can hold line breaks, so
+   * `text` cannot be split back into its sends.
+   */
+  sends?: string[];
   /** The composer's own words in this entry, when every line of it came from the composer. */
   typedText?: string;
   /**
