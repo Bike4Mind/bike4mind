@@ -573,8 +573,9 @@ async function sessionBodyText(path: string): Promise<string | null> {
  * already expanded, and `~+`/`~-` name the shell's current and previous folders, so its spelling cannot be checked.
  */
 function writesToTilde(text: string): boolean {
-  // Any redirect spelling ends in `>` or `&` (`>`, `>>`, `N>`, `>|`, `&>`, `>&`); a false hit only adds a card.
-  return /[>&][\s'"]*~|(?:^|[\s;|&(])tee(?:\s+[^\s;|&]+)*?\s+['"]?~/m.test(text);
+  // Every redirect spelling ends in `>`, `&` or `|` (`>`, `>>`, `N>`, `>|`, `&>`, `>&`), and bash joins a line ending in a
+  // backslash to the next; a false hit (`cmd | ~/bin/x`) only adds a card.
+  return /[>&|](?:\\\n|[\s'"])*~|(?:^|[\s;|&(])tee(?:\s+[^\s;|&]+)*?\s+['"]?~/m.test(text);
 }
 
 /** Programs that cannot change a file's contents, apart from a redirect or the files tee names, checked as writes. */
