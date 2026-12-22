@@ -5,13 +5,14 @@
  */
 
 /** The request an approval control answers, as the prompt words it. */
-export type ApprovalAnswer = { request: string };
+export type ApprovalAnswer = { request: string; requestId?: string };
 
 /** What INSPECT_REF learns about one element before the tool acts on it. */
 export type RefInspection =
   | { exists: false }
   | {
       exists: true;
+      ref: string | null;
       /** The element's own words, for the result and the card. */
       label: string;
       /** A password, one-time-code, PIN or card-security field, which the agent never types into. */
@@ -77,7 +78,10 @@ export const INSPECT_REF = String.raw`function (ref) {
     var holder = marked || closestAcross(control, DIALOG + ',section,article,li,form') || control.parentElement;
     var request = marked ? marked.getAttribute('data-agent-approval') : '';
     if (!request && holder) request = clean(holder.innerText || holder.textContent);
-    return { request: clean(request).slice(0, 600) };
+    var requestId = marked && marked.getAttribute('data-agent-approval-id');
+    var answer = { request: clean(request).slice(0, 600) };
+    if (requestId) answer.requestId = requestId;
+    return answer;
   }
   var el = ref === null ? (document.activeElement || document.body) : document.querySelector('[data-b4m-ref="' + ref + '"]');
   if (!el) return { exists: false };
@@ -98,14 +102,19 @@ export const INSPECT_REF = String.raw`function (ref) {
   }
   if (approval && !approval.request) approval.request = label;
   var submitApproval = null;
-  var submitter = el.form && el.form.querySelector('button:not([type]),button[type=submit],input[type=submit],input[type=image]');
+  var button = el.matches('button,input[type=submit],input[type=button],input[type=image],input[type=reset]');
+  var submitter = !button && el.form && el.form.querySelector('button:not([type]),button[type=submit],input[type=submit],input[type=image]');
   if (submitter) {
     var answers = approvalOf(submitter);
-    if (answers) submitApproval = { request: answers.request || words(submitter), label: words(submitter).slice(0, 80) };
+    if (answers) {
+      answers.request = answers.request || words(submitter);
+      answers.label = words(submitter).slice(0, 80);
+      submitApproval = answers;
+    }
   } else if (editable && !el.form) {
     // A dialog's field with no form of its own: Enter there is the dialog's to handle, usually as its answer.
     var dialog = closestAcross(el, DIALOG);
     if (dialog) submitApproval = { request: clean(dialog.innerText || dialog.textContent).slice(0, 600), label: 'Enter' };
   }
-  return { exists: true, label: label, secret: secret, noDrive: noDrive, approval: approval, submitApproval: submitApproval };
+  return { exists: true, ref: el.getAttribute('data-b4m-ref'), label: label, secret: secret, noDrive: noDrive, approval: approval, submitApproval: submitApproval };
 }`;

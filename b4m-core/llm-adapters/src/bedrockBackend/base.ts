@@ -31,6 +31,7 @@ import {
   ICompletionResponseChunk,
 } from '../backend';
 import { getCachingAdapter } from '../caching/adapters';
+import { resolveSunsetIdAtBackend } from '../resolveDeprecatedModel';
 import { describePayloadShape } from './payloadShape';
 import { handleToolResultStreaming, createRecursiveArtifactGuard, declaredArtifactType } from '../toolStreamingHelper';
 import { injectJsonSchemaInstruction, isBestEffortJsonSchema } from '../responseFormatHelpers';
@@ -329,12 +330,14 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
   }
 
   async complete(
-    model: string,
+    requestedModel: string,
     messages: IMessage[],
     options: Partial<ICompletionOptions>,
     callback: (text: (string | null | undefined)[], completionInfo?: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
+    // Bedrock refuses a Legacy model outright, so a retired id a call site forgot to resolve fails the turn.
+    const model = resolveSunsetIdAtBackend(requestedModel, 'bedrock');
     const retrySignal = getAbortAwareRetrySignal(options, this.supportsSingleAttempt);
     this.currentModel = model;
     // Update client region if needed for this specific model

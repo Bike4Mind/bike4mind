@@ -10645,6 +10645,7 @@ export class ChatService {
             ...(asked.parts ? { approvalParts: asked.parts } : {}),
             ...(prompt.diff ? { approvalDiff: prompt.diff } : {}),
             ...(prompt.diffs ? { approvalDiffs: prompt.diffs } : {}),
+            ...(prompt.appAction ? { approvalAppAction: prompt.appAction } : {}),
             ...(prompt.irreversible ? { approvalIrreversible: true } : {}),
             ...(prompt.allowOnce ? { approvalOnceOnly: true } : {}),
             ...(approvalWhy ? { approvalWhy } : {}),
