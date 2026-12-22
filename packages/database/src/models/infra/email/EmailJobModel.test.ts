@@ -457,6 +457,19 @@ describe('EmailJobRepository newsletter drafts', () => {
     expect((await emailJobRepository.idsOnTemplate('tpl-1')).sort()).toEqual([self.id, sibling.id].sort());
   });
 
+  it.each([
+    [EmailJobStatus.FAILED, false, true],
+    [EmailJobStatus.COMPLETED, false, true],
+    [EmailJobStatus.FAILED, undefined, true],
+    [EmailJobStatus.FAILED, true, false],
+    [EmailJobStatus.COMPLETED, undefined, false],
+  ])('reads a %s campaign with onlyTestRunsFailed %s as a failed real run: %s', async (status, marker, expected) => {
+    const job = await newsletterJob(status, { onlyTestRunsFailed: marker });
+    expect(await emailJobRepository.hasFailedRealRunOnTemplate('tpl-1')).toBe(expected);
+    expect(await emailJobRepository.hasFailedRealRunOnTemplate('tpl-1', job.id)).toBe(false);
+    expect(await emailJobRepository.hasFailedRealRunOnTemplate('tpl-2')).toBe(false);
+  });
+
   it('can leave one campaign out of the live check', async () => {
     const live = await newsletterJob(EmailJobStatus.SCHEDULED);
     expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(true);

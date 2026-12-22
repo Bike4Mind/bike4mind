@@ -192,9 +192,9 @@ the campaign in the admin console) and `warnings`. `status` stays `completed` af
   `problems`: unfilled copy, unknown merge values, an image that does not load over https from the app's own hosts, a
   sign-off that does not match the sender, or no usable sender. Nothing is saved.
 - `409` with an `errorCode`, and nothing is changed:
-  - `campaign_not_draft`: the campaign is scheduled, sending or cancelled, its last real send failed, or it has any
-    send to real recipients; or another campaign on the same template is scheduled, sending or has a send to real
-    recipients. The message names which. Test sends do not count. Use a new issue id.
+  - `campaign_not_draft`: the campaign is scheduled, sending or cancelled, or it has any send to real recipients, even
+    a failed one; or another campaign on the same template is scheduled, sending or has such a send. The message
+    names which. Test sends do not count. Use a new issue id.
   - `issue_id_taken`: another admin already uses this issue id. Choose a different one.
   - `slug_taken`: another template already uses the slug this issue id needs. Change that template's slug or use a new
     issue id; saving again does not help.

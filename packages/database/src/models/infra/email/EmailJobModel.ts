@@ -84,7 +84,7 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     testEmailAddresses: [{ type: String }],
     draftKey: { type: String },
     newsletter: { type: NewsletterRefSchema },
-    lastFailedRunWasTest: { type: Boolean },
+    onlyTestRunsFailed: { type: Boolean },
     scheduledAt: { type: Date },
     confirmedRecipientCount: { type: Number, default: null },
     startedAt: { type: Date },
@@ -205,6 +205,16 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
       ],
     });
     return live !== null;
+  }
+
+  /** Whether another campaign on the template had a real run fail, which its queue may still retry. */
+  async hasFailedRealRunOnTemplate(templateId: string, exceptJobId?: string): Promise<boolean> {
+    const failed = await this.model.exists({
+      templateId,
+      ...(exceptJobId && { _id: { $ne: exceptJobId } }),
+      $or: [{ onlyTestRunsFailed: false }, { status: EmailJobStatus.FAILED, onlyTestRunsFailed: { $ne: true } }],
+    });
+    return failed !== null;
   }
 
   async idsOnTemplate(templateId: string, exceptJobId?: string): Promise<string[]> {

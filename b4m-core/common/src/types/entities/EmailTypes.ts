@@ -171,8 +171,11 @@ export interface IEmailJob {
   /** Set on the one campaign a newsletter issue saves into. Written only by the newsletter draft save. */
   newsletter?: { issueId: string };
 
-  /** Written by the orchestrator with every FAILED status. Absent, the failed run counts as a real one. */
-  lastFailedRunWasTest?: boolean;
+  /**
+   * Written by the orchestrator with every FAILED status; false once any real run has failed, and never
+   * true again after that. Absent on a FAILED job, the failed run counts as a real one.
+   */
+  onlyTestRunsFailed?: boolean;
 
   // Scheduling
   scheduledAt?: Date;

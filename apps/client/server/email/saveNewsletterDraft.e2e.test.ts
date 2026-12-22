@@ -244,8 +244,13 @@ describe('saveNewsletterDraft state refusals write nothing', () => {
     ['processing', { status: EmailJobStatus.PROCESSING }, 'is scheduled or sending'],
     ['sending from draft', { overallStatus: EmailJobOverallStatus.SENDING }, 'is scheduled or sending'],
     ['cancelled', CANCELLED, 'was cancelled'],
-    ['failed in a real run', { ...FAILED, lastFailedRunWasTest: false }, 'last send failed'],
-    ['failed in an unrecorded run', FAILED, 'last send failed'],
+    ['failed in a real run', { ...FAILED, onlyTestRunsFailed: false }, 'to real recipients failed'],
+    ['failed in an unrecorded run', FAILED, 'to real recipients failed'],
+    [
+      'tested after a real run failed',
+      { ...FAILED, status: EmailJobStatus.COMPLETED, onlyTestRunsFailed: false },
+      'to real recipients failed',
+    ],
     ['completed without any attempt', { status: EmailJobStatus.COMPLETED }, 'has already been run'],
   ])('refuses a campaign that is %s, naming its state', async (_case, state, reason) => {
     const { job } = await save();
@@ -262,7 +267,7 @@ describe('saveNewsletterDraft state refusals write nothing', () => {
 
   it('refuses a failed test run that also has a real attempt', async () => {
     const { job } = await save();
-    await EmailJob.updateOne({ _id: job.id }, { $set: { ...FAILED, lastFailedRunWasTest: true } });
+    await EmailJob.updateOne({ _id: job.id }, { $set: { ...FAILED, onlyTestRunsFailed: true } });
     await attempt(job.id, EmailSendStatus.FAILED, false);
     expect(await refusal(save())).toMatchObject({
       errorCode: 'campaign_not_draft',
@@ -315,6 +320,28 @@ describe('saveNewsletterDraft state refusals write nothing', () => {
     }
   );
 
+  it.each([
+    ['recorded', { ...FAILED, onlyTestRunsFailed: false }],
+    ['unrecorded', FAILED],
+  ])('refuses once another campaign on the template had a real run fail (%s)', async (_case, state) => {
+    const { template } = await save();
+    const sibling = await siblingOn(template.id);
+    await EmailJob.updateOne({ _id: sibling.id }, { $set: state });
+    await expectUnchanged(async () => {
+      expect(await refusal(save({}, { subject: 'Late' }))).toMatchObject({
+        errorCode: 'campaign_not_draft',
+        message: expect.stringContaining('Another campaign on the same template had a send'),
+      });
+    });
+  });
+
+  it('saves while another campaign on the template only had a test run fail', async () => {
+    const { template } = await save();
+    const sibling = await siblingOn(template.id);
+    await EmailJob.updateOne({ _id: sibling.id }, { $set: { ...FAILED, onlyTestRunsFailed: true } });
+    expect((await save({}, { subject: 'Newer' })).template.subject).toBe('Newer');
+  });
+
   it('saves while another campaign on the template has only test attempts', async () => {
     const { template } = await save();
     await finishTestRun((await siblingOn(template.id)).id);
@@ -360,7 +387,7 @@ describe('saveNewsletterDraft after a test run', () => {
     const failed = {
       status: EmailJobStatus.FAILED,
       overallStatus: EmailJobOverallStatus.FAILED,
-      lastFailedRunWasTest: true,
+      onlyTestRunsFailed: true,
     };
     await EmailJob.updateOne({ _id: job.id }, { $set: failed });
     expect((await save({}, { subject: 'Second' })).template.subject).toBe('Second');

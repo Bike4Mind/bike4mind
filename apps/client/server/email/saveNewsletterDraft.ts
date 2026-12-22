@@ -93,9 +93,9 @@ async function lockedReason(job: IEmailJobDocument): Promise<string | undefined>
   const { hasReal, hasTest } = await emailSendAttemptRepository.getRunHistory(job.id);
   if (hasReal) return 'The campaign already has a send to real recipients';
   if (job.status === EmailJobStatus.CANCELLED) return 'The campaign was cancelled';
-  // A failed real run can still be retried from the queue, even when it made no attempts.
-  if (job.status === EmailJobStatus.FAILED)
-    return job.lastFailedRunWasTest ? undefined : "The campaign's last send failed";
+  // A failed real run can still be retried from the queue, even when it made no attempts or a test ran since.
+  if (job.onlyTestRunsFailed === false || (job.status === EmailJobStatus.FAILED && !job.onlyTestRunsFailed))
+    return 'A send of the campaign to real recipients failed';
   if (job.status === EmailJobStatus.COMPLETED && !hasTest) return 'The campaign has already been run';
   return undefined;
 }
@@ -104,6 +104,8 @@ async function lockedReason(job: IEmailJobDocument): Promise<string | undefined>
 async function siblingLockedReason(templateId: string, jobId?: string): Promise<string | undefined> {
   if (await emailJobRepository.hasLiveJobForTemplate(templateId, jobId))
     return 'Another campaign on the same template is scheduled or sending';
+  if (await emailJobRepository.hasFailedRealRunOnTemplate(templateId, jobId))
+    return 'Another campaign on the same template had a send to real recipients fail';
   const siblings = await emailJobRepository.idsOnTemplate(templateId, jobId);
   if (await emailSendAttemptRepository.hasRealAttempts(siblings))
     return 'Another campaign on the same template already has a send to real recipients';
@@ -231,8 +233,8 @@ async function writeDraft(
 /**
  * Renders an issue and saves it as one template and one draft campaign, keyed by the issue id: saving the
  * same id again rewrites both. Nothing is written unless the issue is ready to send, and never over a
- * campaign that is scheduled, sending, cancelled or has any real send attempt, nor over a template another
- * campaign is sending or has sent.
+ * campaign that is scheduled, sending, cancelled or has any real send, even a failed one, nor over a template
+ * another campaign is sending or has sent.
  */
 export async function saveNewsletterDraft(
   input: SaveNewsletterDraftInput,

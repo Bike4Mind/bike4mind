@@ -82,7 +82,7 @@ describe('emailJobOrchestrator staff-only restriction', () => {
       id: 'job-1',
       status: 'failed',
       overallStatus: 'failed',
-      lastFailedRunWasTest: false,
+      onlyTestRunsFailed: false,
     });
   });
 
@@ -114,7 +114,7 @@ describe('emailJobOrchestrator staff-only restriction', () => {
     await run({ staffOnly: true, testMode });
 
     expect(h.updateJob).toHaveBeenLastCalledWith(
-      expect.objectContaining({ status: 'failed', lastFailedRunWasTest: testMode })
+      expect.objectContaining({ status: 'failed', onlyTestRunsFailed: testMode })
     );
   });
 
@@ -124,7 +124,7 @@ describe('emailJobOrchestrator staff-only restriction', () => {
     await expect(run({ testMode })).rejects.toThrow('no staff domains');
 
     expect(h.updateJob).toHaveBeenLastCalledWith(
-      expect.objectContaining({ status: 'failed', lastFailedRunWasTest: testMode })
+      expect.objectContaining({ status: 'failed', onlyTestRunsFailed: testMode })
     );
   });
 

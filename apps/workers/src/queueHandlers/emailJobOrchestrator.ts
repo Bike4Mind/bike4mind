@@ -83,6 +83,10 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   // sets the status to SENDING before queuing the message. The API endpoint
   // already prevents concurrent sends by checking overallStatus before allowing a new send.
 
+  // A failed real run stays queued for retry, so a later failed test must not hide it.
+  const realRunFailed = job.status === EmailJobStatus.FAILED && job.onlyTestRunsFailed !== true;
+  const onlyTestRunsFailed = Boolean(testMode) && !realRunFailed && job.onlyTestRunsFailed !== false;
+
   // 2. Get template
   const template = await emailTemplateRepository.findById(job.templateId);
   if (!template) {
@@ -92,7 +96,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       id: jobId,
       status: EmailJobStatus.FAILED,
       overallStatus: EmailJobOverallStatus.FAILED,
-      lastFailedRunWasTest: testMode ?? false,
+      onlyTestRunsFailed,
     });
     return;
   }
@@ -166,7 +170,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           id: jobId,
           status: EmailJobStatus.FAILED,
           overallStatus: EmailJobOverallStatus.FAILED,
-          lastFailedRunWasTest: testMode ?? false,
+          onlyTestRunsFailed,
         });
         return;
       }
@@ -272,7 +276,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       id: jobId,
       status: EmailJobStatus.FAILED,
       overallStatus: EmailJobOverallStatus.FAILED,
-      lastFailedRunWasTest: testMode ?? false,
+      onlyTestRunsFailed,
     });
     throw error;
   }

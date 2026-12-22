@@ -41,8 +41,28 @@ describe('emailJobOrchestrator with a missing template', () => {
     await run('job-1', { testMode: true });
 
     expect(h.update).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ status: EmailJobStatus.FAILED, lastFailedRunWasTest: true })
+      expect.objectContaining({ status: EmailJobStatus.FAILED, onlyTestRunsFailed: true })
     );
+  });
+
+  it.each([
+    ['a real run failed', { status: EmailJobStatus.FAILED, onlyTestRunsFailed: false }, true, false],
+    [
+      'a real run failed and a test then finished',
+      { status: EmailJobStatus.COMPLETED, onlyTestRunsFailed: false },
+      true,
+      false,
+    ],
+    ['an unrecorded run failed', { status: EmailJobStatus.FAILED }, true, false],
+    ['a test run failed', { status: EmailJobStatus.FAILED, onlyTestRunsFailed: true }, true, true],
+    ['a test run failed, now a real one', { status: EmailJobStatus.FAILED, onlyTestRunsFailed: true }, false, false],
+  ])('keeps the failure history after %s', async (_case, state, testMode, onlyTestRunsFailed) => {
+    h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'gone', ...state });
+    h.findTemplate.mockResolvedValue(null);
+
+    await run('job-1', { testMode });
+
+    expect(h.update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ onlyTestRunsFailed }));
   });
 
   it('fails a queued run on both statuses so the job can be sent again', async () => {
@@ -55,7 +75,7 @@ describe('emailJobOrchestrator with a missing template', () => {
       id: 'job-1',
       status: EmailJobStatus.FAILED,
       overallStatus: EmailJobOverallStatus.FAILED,
-      lastFailedRunWasTest: false,
+      onlyTestRunsFailed: false,
     });
   });
 });
