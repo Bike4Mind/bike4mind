@@ -247,6 +247,20 @@ describe('signup protection persistence', () => {
     expect(await find([])).toBeNull();
   });
 
+  it('finds the domains of a batch an admin blocked, never an automated block or another status', async () => {
+    await seed('admin.example', { status: 'blocked', reviewedBy: 'admin-1' });
+    await seed('auto.example', {
+      status: 'blocked',
+      autoDecision: { policy: 'advisory-decision', decidedAt: autoDecidedAt },
+    });
+    await seed('pending.example');
+    await seed('released.example', { status: 'released', reviewedBy: 'admin-1' });
+    const asked = ['admin.example', 'auto.example', 'pending.example', 'released.example', 'unknown.example'];
+
+    expect(await signupDomainReviewRepository.findAdminBlockedDomains(asked)).toEqual(new Set(['admin.example']));
+    expect(await signupDomainReviewRepository.findAdminBlockedDomains([])).toEqual(new Set());
+  });
+
   describe('admin hold list', () => {
     const window = new Date('2026-03-01');
     const seed = () =>

@@ -69,7 +69,7 @@ const handler = adminApi({
         examples.push({
           id: detection.id,
           label: detection.verdict,
-          summary: await summarizeDetection(detection, req.logger),
+          summary: await summarizeDetection(detection, req.logger, { suspendedBefore: detection.detectedAt }),
         });
       }
       const result = await replayAbuseAssessments({

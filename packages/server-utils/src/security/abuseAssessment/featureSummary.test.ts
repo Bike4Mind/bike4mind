@@ -214,6 +214,61 @@ describe('buildFeatureSummary', () => {
     }
   });
 
+  describe('matching setup steps', () => {
+    const [a, b, c, d] = Array.from({ length: 4 }, (_, index) => `65f0000000000000000000a${index + 1}`);
+    const setupRefs = (pairs: [string, string][] | undefined, userIds = [a, b, c, d]) => {
+      const group = {
+        ...campaign(),
+        members: userIds.map(userId => ({ userId, membership: 'direct', linkCount: 1, signedUpAt: detectedAt })),
+        links: pairs?.map(pair => ({ userIds: pair, relationships: ['lifecycle', 'mailDomain'] })),
+        evidence: [
+          { relationship: 'lifecycle', axis: 'behavior', value: null, label: 'timing', population: 9, userIds },
+        ],
+      } as unknown as AccountCampaignGroup;
+      const summary = buildFeatureSummary({
+        detection: detection({ detector: 'accountCampaign', userIds, group }),
+        accounts: [],
+        group: null,
+      });
+      return summary.detection.campaign?.evidence.map(entry => entry.memberRefs);
+    };
+
+    it('lists only the accounts that all matched each other', () => {
+      expect(
+        setupRefs([
+          [a, b],
+          [a, c],
+          [b, c],
+          [c, d],
+        ])
+      ).toEqual([['acct_1', 'acct_2', 'acct_3']]);
+    });
+
+    it('is left out when a matched group of three has a member past the account cap', () => {
+      const userIds = Array.from({ length: ABUSE_ASSESSMENT_MAX_ACCOUNTS + 1 }, (_, index) =>
+        (0x65f0000000000000000000a0n + BigInt(index)).toString(16)
+      );
+      const omitted = userIds[ABUSE_ASSESSMENT_MAX_ACCOUNTS];
+      const [first, second] = userIds;
+      const pairs: [string, string][] = [
+        [first, second],
+        [first, omitted],
+        [second, omitted],
+      ];
+      expect(setupRefs(pairs, userIds)).toEqual([]);
+    });
+
+    it('is left out for separate pairs and for a record without links', () => {
+      expect(
+        setupRefs([
+          [a, b],
+          [c, d],
+        ])
+      ).toEqual([]);
+      expect(setupRefs(undefined)).toEqual([]);
+    });
+  });
+
   it('does not attach campaign context to another detector or require it on stored summaries', () => {
     const summary = buildFeatureSummary({ detection: detection({ group: campaign() }), accounts: [], group: null });
     expect(summary.detection.campaign).toBeUndefined();
@@ -282,10 +337,10 @@ describe('buildFeatureSummary', () => {
     });
   });
 
-  it('is evidence v2 and carries each account profile beside its stored evidence', () => {
+  it('is evidence v3 and carries each account profile beside its stored evidence', () => {
     const summary = buildFeatureSummary({ detection: detection(), accounts: accounts(), group: null });
     expect(summary.evidenceVersion).toBe(ABUSE_ASSESSMENT_EVIDENCE_VERSION);
-    expect(ABUSE_ASSESSMENT_EVIDENCE_VERSION).toBe(2);
+    expect(ABUSE_ASSESSMENT_EVIDENCE_VERSION).toBe(3);
     expect(summary.accounts[0].profile).toEqual(profile);
   });
 
