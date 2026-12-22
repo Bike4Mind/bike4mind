@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Alert, ListItemContent, ListItemDecorator, MenuItem, Stack, Typography } from '@mui/joy';
+import React, { useEffect, useRef, useState } from 'react';
+import { Alert, Box, ListItemContent, ListItemDecorator, MenuItem, Stack, Typography } from '@mui/joy';
 import RestartAltOutlinedIcon from '@mui/icons-material/RestartAltOutlined';
 import { toast } from 'sonner';
 import type { AdminGearClaim } from '@bike4mind/common';
@@ -16,6 +16,7 @@ import {
   useMissingAdminPermission,
   type DataColumn,
 } from '../../../../shared';
+import { adminFocus } from '../../../../shared/adminStyles';
 import { formatCredits } from '../../actions/creditAdjustment';
 import type { AdminUserProfile } from '../../userProfileModel';
 
@@ -101,11 +102,12 @@ const ResetMenu: React.FC<{ claim: AdminGearClaim; onReset: () => void }> = ({ c
   </RowActionsMenu>
 );
 
-const ResetDialog: React.FC<{ user: AdminUserProfile; claim: AdminGearClaim; onClose: () => void }> = ({
-  user,
-  claim,
-  onClose,
-}) => {
+const ResetDialog: React.FC<{
+  user: AdminUserProfile;
+  claim: AdminGearClaim;
+  onClose: () => void;
+  onDone: () => void;
+}> = ({ user, claim, onClose, onDone }) => {
   const reset = useAdminResetGearClaim(user.id);
   const summary = useAdminCreditSummary(user.id);
   const balance = summary.data?.balance ?? user.currentCredits ?? 0;
@@ -132,7 +134,7 @@ const ResetDialog: React.FC<{ user: AdminUserProfile; claim: AdminGearClaim; onC
             : 'Claim reset.'
         );
       }
-      onClose();
+      onDone();
     } catch (error) {
       toast.error(`Could not reset the claim. ${getErrorMessage(error)}`);
       throw error;
@@ -180,41 +182,70 @@ export const GearClaimsCard: React.FC<{ user: AdminUserProfile }> = ({ user }) =
   const claims = useAdminGearClaims(user.id);
   const canReset = useMissingAdminPermission('gears:reset_claims') === null;
   const [resetting, setResetting] = useState<AdminGearClaim | null>(null);
+  const [refocus, setRefocus] = useState(false);
+  const regionRef = useRef<HTMLDivElement>(null);
   // A queued claim can be paid while its dialog is open; one already reset keeps the row it was opened from.
   const current =
     resetting &&
     (claims.data?.find(claim => claimId(claim) === claimId(resetting) && claim.status !== 'reset') ?? resetting);
+
+  // A reset row loses the menu the dialog returns focus to, at once or on a later refetch, so focus the
+  // region around the table, which also outlives the table's error state.
+  useEffect(() => {
+    if (!refocus) return;
+    regionRef.current?.focus();
+    setRefocus(false);
+  }, [refocus]);
 
   return (
     <SectionCard title="Gear rewards and bonuses" body="custom" data-testid="user-gear-claims-card">
       <Typography level="body-sm" sx={{ px: 2, py: 1.5, color: 'admin.inkMuted' }}>
         Claims this user has made. Resetting one lets them claim it again.
       </Typography>
-      <DataTable
-        rows={claims.data ?? []}
-        columns={COLUMNS}
-        getRowId={claimId}
-        label="Gear rewards and bonuses"
-        loading={claims.isLoading}
-        error={claims.isError ? 'Gear claims could not be loaded.' : undefined}
-        onRetry={() => void claims.refetch()}
-        empty={
-          <Typography level="body-sm" sx={{ p: 2, color: 'admin.inkMuted' }}>
-            This user has not claimed any gear rewards or bonuses.
-          </Typography>
-        }
-        testId="user-gear-claims-table"
-        rowTestId={claim => `user-gear-claim-row-${claimId(claim)}`}
-        isRowMuted={claim => claim.status === 'reset'}
-        rowActions={
-          canReset
-            ? claim =>
-                claim.status === 'reset' ? null : <ResetMenu claim={claim} onReset={() => setResetting(claim)} />
-            : undefined
-        }
-        framed={false}
-      />
-      {current && <ResetDialog user={user} claim={current} onClose={() => setResetting(null)} />}
+      <Box
+        ref={regionRef}
+        role="group"
+        aria-label="Gear rewards and bonuses"
+        tabIndex={-1}
+        sx={{ ...adminFocus, borderBottomLeftRadius: 'inherit', borderBottomRightRadius: 'inherit' }}
+        data-testid="user-gear-claims-region"
+      >
+        <DataTable
+          rows={claims.data ?? []}
+          columns={COLUMNS}
+          getRowId={claimId}
+          label="Gear rewards and bonuses"
+          loading={claims.isLoading}
+          error={claims.isError ? 'Gear claims could not be loaded.' : undefined}
+          onRetry={() => void claims.refetch()}
+          empty={
+            <Typography level="body-sm" sx={{ p: 2, color: 'admin.inkMuted' }}>
+              This user has not claimed any gear rewards or bonuses.
+            </Typography>
+          }
+          testId="user-gear-claims-table"
+          rowTestId={claim => `user-gear-claim-row-${claimId(claim)}`}
+          isRowMuted={claim => claim.status === 'reset'}
+          rowActions={
+            canReset
+              ? claim =>
+                  claim.status === 'reset' ? null : <ResetMenu claim={claim} onReset={() => setResetting(claim)} />
+              : undefined
+          }
+          framed={false}
+        />
+      </Box>
+      {current && (
+        <ResetDialog
+          user={user}
+          claim={current}
+          onClose={() => setResetting(null)}
+          onDone={() => {
+            setResetting(null);
+            setRefocus(true);
+          }}
+        />
+      )}
     </SectionCard>
   );
 };

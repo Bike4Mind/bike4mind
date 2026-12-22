@@ -1,5 +1,7 @@
+import { useEffect } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AdminGearClaim } from '@bike4mind/common';
@@ -280,5 +282,73 @@ describe('GearClaimsCard', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByTestId('user-gear-claim-reset-dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  describe('focus after a completed reset', () => {
+    // Real focus and keys: fireEvent never focuses the trigger, so the dialog would have nothing to restore.
+    let refetchAll = () => Promise.resolve();
+    const RefetchProbe = () => {
+      const client = useQueryClient();
+      useEffect(() => {
+        refetchAll = () => client.invalidateQueries();
+      }, [client]);
+      return null;
+    };
+    const resetFromKeyboard = async () => {
+      const user = userEvent.setup();
+      const trigger = await screen.findByTestId('user-gear-claim-actions-gear-voice');
+      act(() => trigger.focus());
+      await user.keyboard('{Enter}');
+      await screen.findByTestId('user-gear-claim-reset-gear-voice');
+      await user.keyboard('{Enter}');
+      await screen.findByTestId('user-gear-claim-reset-dialog');
+      await waitFor(() => expect(reasonInput()).toHaveFocus());
+      await user.keyboard('QA retest');
+      await user.click(confirmButton());
+      await waitFor(() => expect(screen.queryByTestId('user-gear-claim-reset-dialog')).not.toBeInTheDocument());
+    };
+    const trigger = () => screen.queryByTestId('user-gear-claim-actions-gear-voice');
+    const region = () => screen.getByTestId('user-gear-claims-region');
+
+    beforeEach(() => {
+      mocks.post.mockResolvedValue({ data: { outcome: 'reset', was: 'paid', creditsTakenBack: 1250, balance: 2150 } });
+      mocks.get.mockResolvedValueOnce({ data: { claims: [claim(), BONUS] } });
+    });
+
+    it('moves to the claims table when the refetch removes the row menu before the dialog closes', async () => {
+      serve(claim({ status: 'reset', resettable: false }), BONUS);
+      renderCard();
+      await resetFromKeyboard();
+      expect(trigger()).not.toBeInTheDocument();
+      await waitFor(() => expect(document.body).not.toHaveFocus());
+      expect(region()).toHaveFocus();
+    });
+
+    it('stays on the claims table when a later refetch removes the row menu', async () => {
+      serve(claim(), BONUS);
+      render(
+        <>
+          <GearClaimsCard user={buildProfile({ currentCredits: 5000 })} />
+          <RefetchProbe />
+        </>,
+        { wrapper: ProfileTestWrapper }
+      );
+      await resetFromKeyboard();
+      expect(trigger()).toBeInTheDocument();
+      serve(claim({ status: 'reset', resettable: false }), BONUS);
+      await act(() => refetchAll());
+      await waitFor(() => expect(trigger()).not.toBeInTheDocument());
+      expect(document.body).not.toHaveFocus();
+      expect(region()).toHaveFocus();
+    });
+
+    it('stays on the claims region when the refetch fails and the table gives way to the error', async () => {
+      mocks.get.mockRejectedValue(new Error('down'));
+      renderCard();
+      await resetFromKeyboard();
+      expect(await screen.findByText('Gear claims could not be loaded.')).toBeInTheDocument();
+      await waitFor(() => expect(document.body).not.toHaveFocus());
+      expect(region()).toHaveFocus();
+    });
   });
 });
