@@ -1131,7 +1131,7 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
 
   describe('credit cooldown', () => {
     const recentGrant = (minutesAgo: number) =>
-      (userRepository.findByStripeCustomerId as any).mockResolvedValue({
+      vi.mocked(userRepository.findByStripeCustomerId, { partial: true }).mockResolvedValue({
         id: 'u1',
         email: 'owner@acme.com',
         lastCreditGrantAt: new Date(Date.now() - minutesAgo * 60 * 1000),
