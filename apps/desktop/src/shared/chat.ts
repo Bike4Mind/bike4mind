@@ -209,6 +209,7 @@ export interface ChatToolCall {
    * against it however the user answered an earlier identical call.
    */
   approvalIrreversible?: boolean;
+  approvalAppAction?: string;
   /**
    * Set with `approvalId` when the gate gave reasons for asking (a shell call that runs a script
    * written in this session, reaches a protected location, reads a secret, ...). Each is already a

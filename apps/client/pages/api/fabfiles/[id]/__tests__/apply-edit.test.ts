@@ -136,6 +136,22 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
       await expect(call('new content!')).rejects.toMatchObject({ statusCode: 404 });
       expect(h.upload).not.toHaveBeenCalled();
     });
+
+    it('backs up the original before overwriting it', async () => {
+      await call('new content!');
+
+      expect(h.upload.mock.calls.map(([content]) => content)).toEqual(['original', 'new content!']);
+      expect(h.upload.mock.calls[0][1]).not.toBe('files/u1/doc');
+      expect(h.upload.mock.calls[1][1]).toBe('files/u1/doc');
+    });
+
+    it('writes nothing when the original cannot be read', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(new Response('AccessDenied', { status: 403 }));
+
+      await expect(call('new content!')).rejects.toThrow('Failed to fetch file content from storage');
+      expect(h.upload).not.toHaveBeenCalled();
+      expect(h.commitContentRewrite).not.toHaveBeenCalled();
+    });
   });
 
   describe('Office branch', () => {

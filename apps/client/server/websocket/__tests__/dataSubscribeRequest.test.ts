@@ -480,6 +480,7 @@ describe('dataSubscribeRequest WS handler - quest field scoping', () => {
     expect(scopedFields).not.toHaveProperty('promptMeta.functionCalls.error');
     // The callback belongs to whichever API key armed it, possibly a collaborator's.
     expect(scopedFields).toEqual(serverOnlyQuestExclusions);
+    expect(noopLogger.warn).not.toHaveBeenCalled();
   });
 
   it('still excludes returnValue/error when the caller only has a share on the requested session', async () => {
@@ -507,6 +508,59 @@ describe('dataSubscribeRequest WS handler - quest field scoping', () => {
     expect(noopLogger.warn).toHaveBeenCalledWith(expect.stringContaining('Dropping inclusion fields'), {
       fields: { reply: 1 },
     });
+  });
+
+  it('skips a session without an _id and still subscribes the caller to their own session', async () => {
+    // The bad record comes first so the ownership check would have to step over it.
+    mockSessionFind.mockResolvedValue([
+      { _id: null, userId: 'caller-1' },
+      { _id: 'sess-1', userId: 'caller-1' },
+    ]);
+    const collection = fakeCollection();
+    mockFindModelByCollectionName.mockReturnValue(collection);
+
+    await func(questEvent() as never, {} as never, noopLogger as never);
+
+    const [scopedQuery, scopedFields] = collection.find.mock.calls[0];
+    expect(scopedQuery.$and[1]).toEqual({ sessionId: { $in: ['sess-1'] } });
+    expect(scopedFields).toEqual(serverOnlyQuestExclusions);
+    expect(mockUpsertSubscriber).toHaveBeenCalledTimes(1);
+    expect(noopLogger.warn).toHaveBeenCalledWith('[dataSubscribeRequest] Skipped sessions without an _id', {
+      userId: 'caller-1',
+      requestedSessionId: 'sess-1',
+      droppedCount: 1,
+    });
+  });
+
+  it('tells the client when the session lookup fails, and rethrows the same error', async () => {
+    const error = new Error('lookup failed');
+    mockSessionFind.mockRejectedValueOnce(error);
+
+    await expect(func(questEvent() as never, {} as never, noopLogger as never)).rejects.toBe(error);
+
+    expect(sendToConnection).toHaveBeenCalledWith('conn-1', expect.any(String), {
+      action: 'data_subscribe_error',
+      subscriptionId: 'sub-1',
+      error: 'lookup failed',
+    });
+    expect(noopLogger.warn).toHaveBeenCalledWith('[dataSubscribeRequest] Session lookup failed', {
+      userId: 'caller-1',
+      requestedSessionId: 'sess-1',
+      error,
+    });
+    expect(mockUpsertSubscriber).not.toHaveBeenCalled();
+  });
+
+  it('does not report a failed access filter to the client', async () => {
+    const error = new Error('filter failed');
+    vi.mocked(accessibleBy).mockImplementationOnce(() => {
+      throw error;
+    });
+
+    await expect(func(questEvent() as never, {} as never, noopLogger as never)).rejects.toBe(error);
+
+    expect(sendToConnection).not.toHaveBeenCalled();
+    expect(mockUpsertSubscriber).not.toHaveBeenCalled();
   });
 });
 

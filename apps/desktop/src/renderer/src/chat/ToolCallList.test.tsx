@@ -279,6 +279,45 @@ describe('ToolCallList', () => {
     expect(html).not.toContain('data-testid="chat-tool-approval-options-btn"');
   });
 
+  it('shows the app target outside the clipped request without deletion wording', () => {
+    const action = 'Click "Generate locally" in the app?';
+    const html = markup([
+      awaiting({
+        name: 'app_click',
+        approvalAppAction: action,
+        approvalIrreversible: true,
+        approvalDetail: `${action}\n\nSettings`,
+        approvalWhy: { by: 'floor', reason: 'It cannot be undone, so it is asked every time.' },
+      }),
+    ]);
+    const container = document.createElement('div');
+    container.innerHTML = html;
+    const card = container.querySelector('[data-testid="chat-tool-approval"]');
+    const detail = card?.querySelector('[data-testid="chat-tool-approval-detail"]');
+    expect(card?.firstElementChild?.textContent).toBe(action);
+    expect(detail?.textContent).toBe('Settings');
+    expect(card?.getAttribute('data-agent-approval-id')).toBe('approval-1');
+    expect(html).toContain('Allow once');
+    expect(html).toContain('Deny');
+    expect(html).not.toMatch(/Delete it|Keep it|Run this command|cannot be undone|chat-tool-approve-always/);
+  });
+
+  it('keeps legacy app approval replies actionable without deletion wording', () => {
+    const legacyDetail = 'Approve inside the app it launched? The agent wants to click "Generate" on this request:';
+    const html = markup([
+      awaiting({
+        name: 'app_click',
+        approvalIrreversible: true,
+        approvalDetail: `${legacyDetail}\n\nPreview settings`,
+      }),
+    ]);
+    expect(html).toContain('Approve this app action?');
+    expect(html).toContain('Preview settings');
+    expect(html).toContain('Allow once');
+    expect(html).toContain('Deny');
+    expect(html).not.toMatch(/Delete it|Keep it|chat-tool-approve-always/);
+  });
+
   it('asks once for a whole batch of deletes, naming how many', () => {
     const html = markup([
       awaiting({ name: 'session_delete', input: { session_ids: ['a', 'b', 'c'] }, approvalIrreversible: true }),

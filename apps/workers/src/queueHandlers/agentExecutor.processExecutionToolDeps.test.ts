@@ -826,6 +826,30 @@ describe('processExecution tool deps', () => {
       expect(deps.subagentModels.map(m => m.id)).toEqual(['claude-sonnet-5']);
     });
 
+    it('runs the agent and its tools on the successor of a retired model the agent is pinned to', async () => {
+      const retired = 'us.anthropic.claude-sonnet-4-5-20250929-v1:0';
+      const successor = 'global.anthropic.claude-sonnet-5-5';
+      const { ReActAgent } = await import('@bike4mind/agents');
+      const { agentExecutionRepository } = await import('@bike4mind/database');
+      const contexts: Array<Record<string, unknown>> = [];
+      const on = vi.spyOn(ReActAgent.prototype, 'on').mockImplementation(function (this: unknown) {
+        // reads the private AgentContext the constructor stored
+        contexts.push((this as { context: Record<string, unknown> }).context);
+        return this as never;
+      });
+      vi.mocked(agentExecutionRepository.findById).mockResolvedValue({ ...execDoc, model: retired } as never);
+      buildSharedToolsMock.mockImplementation(() => []);
+      try {
+        await runWithModels([{ ...runModel, id: successor, backend: 'bedrock' }]);
+      } finally {
+        on.mockRestore();
+        vi.mocked(agentExecutionRepository.findById).mockResolvedValue(execDoc as never);
+      }
+
+      expect(contexts[0]).toMatchObject({ model: successor });
+      expect(buildSharedToolsMock.mock.calls[0][0]).toMatchObject({ model: successor });
+    });
+
     describe('substitute identity', () => {
       const cheapModel = { id: 'cheap-model', type: 'text', name: 'Cheap', backend: 'anthropic' };
 

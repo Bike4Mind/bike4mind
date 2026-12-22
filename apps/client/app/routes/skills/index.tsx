@@ -115,7 +115,16 @@ const SkillsListPage: FC = () => {
                 >
                   <Typography level="title-sm" component="code">
                     /{skill.name}
-                    {skill.argumentHint ? <span style={{ opacity: 0.6 }}> {skill.argumentHint}</span> : null}
+                    {skill.argumentHint ? (
+                      <Box
+                        component="span"
+                        data-testid={`skill-card-hint-${skill.name}`}
+                        sx={{ color: 'text.tertiary' }}
+                      >
+                        {' '}
+                        {skill.argumentHint}
+                      </Box>
+                    ) : null}
                   </Typography>
                   <Typography level="body-sm" textColor="text.tertiary">
                     {skill.description}

@@ -1,5 +1,16 @@
 # @bike4mind/server-utils
 
+## 0.0.55
+
+### Patch Changes
+
+- Updated dependencies [[`2638ef5`](https://github.com/Bike4Mind/bike4mind/commit/2638ef52422d4dea02ce07c406b55652dc9917bf)]:
+  - @bike4mind/llm-adapters@2.15.11
+  - @bike4mind/agents@1.11.12
+  - @bike4mind/slack@8.2.25
+  - @bike4mind/utils@13.4.18
+  - @bike4mind/database@0.4.65
+
 ## 0.0.54
 
 ### Patch Changes
