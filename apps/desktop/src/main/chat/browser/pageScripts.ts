@@ -24,7 +24,7 @@ export type ScrollTarget =
   { ref: string } | { text: string } | { direction: 'up' | 'down' | 'top' | 'bottom'; pixels?: number; pages?: number };
 
 /** Declarations shared by the scripts below, spliced into each one's body. */
-const PAGE_HELPERS = String.raw`
+export const PAGE_HELPERS = String.raw`
   var isJsdom = navigator.userAgent.indexOf('jsdom') !== -1;
   function clean(value) { return (value || '').replace(/\s+/g, ' ').trim(); }
   function visible(el) {

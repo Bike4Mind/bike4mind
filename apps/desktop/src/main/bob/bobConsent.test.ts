@@ -62,6 +62,11 @@ describe('CONSENT_CONTROLS', () => {
       '<p>Turn on order tracking for this store?</p><button>Allow</button><button>Deny</button>',
     ],
     ['new terms', '<p>I consent to the new terms of service.</p><button>I agree</button>'],
+    ['an issue tracking prompt', '<p>Enable tracking for this issue?</p><button>OK</button><button>Cancel</button>'],
+    [
+      'a location prompt',
+      '<p>Share location to improve your privacy report</p><button>Allow</button><button>Not now</button>',
+    ],
   ])('never clicks in %s, which is not a cookie banner', async (_name, body) => {
     inPage(`document.body.innerHTML = '<div role="dialog">${body}</div>'`);
     const page = {
@@ -129,6 +134,25 @@ describe('dismissConsent', () => {
     expect(await dismissConsent(page, { rounds: 5, pauseMs: 0 }, new AbortController().signal)).toEqual([
       'Manage',
       'Reject all',
+    ]);
+  });
+
+  it('leaves an opened settings panel alone rather than saving or accepting in it', async () => {
+    const rounds = [
+      [control('Manage preferences'), control('Accept all')],
+      [control('Save my choices'), control('Accept all')],
+    ];
+    let round = 0;
+    const page = {
+      evaluate: vi.fn(async () => rounds[Math.min(round, 1)]),
+      click: vi.fn(async (ref: string) => {
+        round += 1;
+        return ref;
+      }),
+    };
+
+    expect(await dismissConsent(page, { rounds: 3, pauseMs: 0 }, new AbortController().signal)).toEqual([
+      'Manage preferences',
     ]);
   });
 

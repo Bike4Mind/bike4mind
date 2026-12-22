@@ -118,7 +118,7 @@ type Probe = z.infer<typeof probeSchema>;
 
 const probeScript = (htmlChars: number) =>
   `(() => ({
-    html: document.documentElement.outerHTML.slice(0, ${htmlChars + 1}),
+    html: document.documentElement.outerHTML.replace(/ data-b4m-ref="\\d+"/g, '').slice(0, ${htmlChars + 1}),
     links: Array.from(document.querySelectorAll('a[href]'), a => a.href).slice(0, ${MAX_LINKS}),
     navLinks: Array.from(document.querySelectorAll('nav a[href],header a[href],[role=navigation] a[href]'), a => a.href).slice(0, ${MAX_LINKS}),
     passwordFields: Array.from(document.querySelectorAll('input[type=password]')).filter(el => el.getClientRects().length > 0).length,

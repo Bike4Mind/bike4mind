@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PAGE_HELPERS } from '../chat/browser/pageScripts';
 import { attempt, sleep } from './bobAbort';
 import { mayClick } from './bobRefusals';
 
@@ -19,19 +20,12 @@ const consentControlsSchema = z.array(consentControlSchema);
  * chat/browser/pageScripts.ts) can press it; refs continue after any the snapshot already stamped.
  */
 export const CONSENT_CONTROLS = String.raw`(() => {
-  var isJsdom = navigator.userAgent.indexOf('jsdom') !== -1;
+  ${PAGE_HELPERS}
   var ATTR = 'data-b4m-ref';
   var COOKIES = /cookie|gdpr/i;
   var HINT = '[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i],[id*=gdpr i],[class*=gdpr i],' +
     '[aria-label*=cookie i],[aria-label*=consent i],[role=dialog],[role=alertdialog],[aria-modal=true],dialog';
   var CONTROLS = 'button,[role=button],a,input[type=button],input[type=submit]';
-  function clean(value) { return (value || '').replace(/\s+/g, ' ').trim(); }
-  function visible(el) {
-    if (el.closest('[hidden],[aria-hidden=true]')) return false;
-    var style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden') return false;
-    return isJsdom || el.getClientRects().length > 0;
-  }
   function overlay(el) {
     if (el.matches('[role=dialog],[role=alertdialog],[aria-modal=true],dialog')) return true;
     for (var at = el; at && at !== document.body; at = at.parentElement) {

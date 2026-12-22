@@ -470,6 +470,21 @@ describe('BobSignedInCapture', () => {
     expect(readCookie).not.toHaveBeenCalled();
   });
 
+  it('leaves the refs Bob stamped on banner controls out of the captured HTML', async () => {
+    const { page, service } = capture({});
+    const document = {
+      documentElement: { outerHTML: '<html><body><button data-b4m-ref="12">Reject all</button></body></html>' },
+      body: { innerText: 'Reject all' },
+      querySelectorAll: () => [],
+    };
+    page.evaluate = async expression => runInNewContext(expression, { document }) as unknown;
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0].html).toBe('<html><body><button>Reject all</button></body></html>');
+  });
+
   it.each([
     ['visible text', { text: `# Home\n${SESSION_COOKIE}` }],
     ['HTML', { html: `<main data-value="${SESSION_COOKIE}"></main>` }],
