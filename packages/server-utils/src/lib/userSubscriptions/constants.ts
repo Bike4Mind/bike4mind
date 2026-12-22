@@ -1,4 +1,8 @@
-import { LIBREONCOLOGY_PRO_PRICE_ID } from '../entitlements/registry';
+import {
+  K2_PLUS_MONTHLY_PRICE_ID,
+  K2_PLUS_YEARLY_PRICE_ID,
+  LIBREONCOLOGY_PRO_PRICE_ID,
+} from '../entitlements/registry';
 import { ORGANIZATION_SUBSCRIPTION_PRICE_ID } from '../subscriptions/constants';
 import { SubscriptionPlanDetail, SubscriptionPlanInterval, UserSubscriptionTier } from './types';
 
@@ -15,6 +19,20 @@ export const professionalPriceIdForStage = (testMode: boolean): string =>
     : (process.env.NEXT_PUBLIC_STRIPE_PRICE_PRO_PROD ?? '');
 
 export const PROFESSIONAL_PRICE_ID = professionalPriceIdForStage(isTestMode);
+
+// K2 Plus, sold from K2 Kanji through /subscriptions/checkout, so it is hidden here. No tier: it is a
+// separate product, not a rung on the B4M plan ladder.
+const K2_PLUS_PLAN: Omit<SubscriptionPlanDetail, 'priceId' | 'interval'> = {
+  name: 'K2 Plus',
+  // Per paid invoice, so the yearly price grants once a year. Must stay above 0: a renewal throws on 0.
+  credits: 100,
+  hidden: true,
+  availabilityFlag: 'EnableK2Plus',
+  skipsCreditCooldown: true,
+  overwatchProductId: 'k2kanji',
+  features: ['K2 Plus on K2 Kanji'],
+  description: 'K2 Plus membership for K2 Kanji, billed by Bike4Mind.',
+};
 
 export const SUBSCRIPTION_PLANS: Array<SubscriptionPlanDetail> = [
   {
@@ -73,6 +91,16 @@ export const SUBSCRIPTION_PLANS: Array<SubscriptionPlanDetail> = [
     ],
     description: 'Access every major AI model through one unified interface.',
   },
+  {
+    ...K2_PLUS_PLAN,
+    priceId: K2_PLUS_MONTHLY_PRICE_ID,
+    interval: SubscriptionPlanInterval.Monthly,
+  },
+  {
+    ...K2_PLUS_PLAN,
+    priceId: K2_PLUS_YEARLY_PRICE_ID,
+    interval: SubscriptionPlanInterval.Yearly,
+  },
 ];
 
 /**
@@ -91,7 +119,8 @@ export const SUBSCRIPTION_PLANS_GROUPED_BY_INTERVAL = SUBSCRIPTION_PLANS.filter(
   {} as Record<SubscriptionPlanInterval, SubscriptionPlanDetail[]>
 );
 
-export const SUBSCRIPTION_PLANS_MAP = SUBSCRIPTION_PLANS.reduce(
+/** Plans by price id. A plan whose price is unset is left out, so an empty id matches nothing. */
+export const SUBSCRIPTION_PLANS_MAP = SUBSCRIPTION_PLANS.filter(plan => plan.priceId).reduce(
   (acc, plan) => {
     acc[plan.priceId] = plan;
     return acc;
@@ -114,9 +143,10 @@ export const TEAM_PLAN: Pick<SubscriptionPlanDetail, 'priceId' | 'name' | 'inter
 /**
  * The individual plan checkout sells under `priceId`. The subscribe route and the invoice credit grant
  * both resolve through this, and the admin checkout catalog test asserts every listed plan does too.
+ * An empty id finds nothing, so it can never match a plan whose price is unset.
  */
 export const findSubscriptionPlan = (priceId: string): SubscriptionPlanDetail | undefined =>
-  SUBSCRIPTION_PLANS.find(plan => plan.priceId === priceId);
+  priceId ? SUBSCRIPTION_PLANS.find(plan => plan.priceId === priceId) : undefined;
 
 /** Whether `priceId` is the Team seat price the org subscribe route accepts. */
 export const isTeamPlanPriceId = (priceId: string): boolean => priceId === TEAM_PLAN.priceId;

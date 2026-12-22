@@ -114,12 +114,31 @@ const LIBREONCOLOGY_PRO_PRICE_IDS: StagedPriceId = {
 export const LIBREONCOLOGY_PRO_PRICE_ID = resolveStagePriceId(LIBREONCOLOGY_PRO_PRICE_IDS);
 
 /**
+ * K2 Plus Stripe prices (test + live modes), monthly and yearly, sold for K2 Kanji. Also consumed by
+ * the SUBSCRIPTION_PLANS rows. Empty when unconfigured == that price's checkout is inactive.
+ */
+const K2_PLUS_MONTHLY_PRICE_IDS: StagedPriceId = {
+  test: process.env.NEXT_PUBLIC_STRIPE_PRICE_K2PLUS_MONTHLY_TEST ?? '',
+  prod: process.env.NEXT_PUBLIC_STRIPE_PRICE_K2PLUS_MONTHLY_PROD ?? '',
+};
+const K2_PLUS_YEARLY_PRICE_IDS: StagedPriceId = {
+  test: process.env.NEXT_PUBLIC_STRIPE_PRICE_K2PLUS_YEARLY_TEST ?? '',
+  prod: process.env.NEXT_PUBLIC_STRIPE_PRICE_K2PLUS_YEARLY_PROD ?? '',
+};
+
+/** Resolved (stage-correct) K2 Plus Stripe price ids. */
+export const K2_PLUS_MONTHLY_PRICE_ID = resolveStagePriceId(K2_PLUS_MONTHLY_PRICE_IDS);
+export const K2_PLUS_YEARLY_PRICE_ID = resolveStagePriceId(K2_PLUS_YEARLY_PRICE_IDS);
+
+/**
  * Stripe price -> entitlement key(s), authored per-stage. The runtime
  * `PRICE_ENTITLEMENT_ROWS` below resolves each to the deployed stage's id.
  */
 const PRICE_STAGED_ROWS: ReadonlyArray<{ priceIds: StagedPriceId; entitlements: EntitlementKey[] }> = [
   // [DELETION-FOOTPRINT] LibreOncology Pro.
   { priceIds: LIBREONCOLOGY_PRO_PRICE_IDS, entitlements: ['libreoncology:pro'] },
+  { priceIds: K2_PLUS_MONTHLY_PRICE_IDS, entitlements: ['k2kanji:plus'] },
+  { priceIds: K2_PLUS_YEARLY_PRICE_IDS, entitlements: ['k2kanji:plus'] },
   {
     priceIds: {
       test: process.env.NEXT_PUBLIC_STRIPE_PRICE_PRO_TEST ?? '',

@@ -1129,6 +1129,67 @@ describe('handleUserSubscriptionInvoice — plan lookup', () => {
     expect((subscriptionRepository.create as any).mock.calls[0][0]).not.toHaveProperty('acquisition');
   });
 
+  describe('credit cooldown', () => {
+    const recentGrant = (minutesAgo: number) =>
+      (userRepository.findByStripeCustomerId as any).mockResolvedValue({
+        id: 'u1',
+        email: 'owner@acme.com',
+        lastCreditGrantAt: new Date(Date.now() - minutesAgo * 60 * 1000),
+      });
+
+    it.each(['price_test_k2plus_monthly', 'price_test_k2plus_yearly'])(
+      'grants %s inside the cooldown, and does not start one',
+      async priceId => {
+        recentGrant(5);
+        await handleUserSubscriptionInvoice(buildInvoice(), buildUserSubscription(priceId), metadata, logger);
+
+        expect(creditService.addCredits).toHaveBeenCalledWith(
+          expect.objectContaining({ credits: 100 }),
+          expect.anything()
+        );
+        expect(userRepository.update).not.toHaveBeenCalled();
+      }
+    );
+
+    it('still blocks an ordinary plan inside the cooldown', async () => {
+      recentGrant(5);
+      await handleUserSubscriptionInvoice(
+        buildInvoice(),
+        buildUserSubscription('price_test_professional'),
+        metadata,
+        logger
+      );
+
+      expect(subscriptionRepository.create).toHaveBeenCalled();
+      expect(creditService.addCredits).not.toHaveBeenCalled();
+    });
+
+    it('starts a cooldown for an ordinary plan', async () => {
+      await handleUserSubscriptionInvoice(
+        buildInvoice(),
+        buildUserSubscription('price_test_professional'),
+        metadata,
+        logger
+      );
+
+      expect(userRepository.update).toHaveBeenCalledWith({ id: 'u1', lastCreditGrantAt: expect.any(Date) });
+    });
+
+    it.each(['price_test_k2plus_monthly', 'price_test_k2plus_yearly'])('grants a %s renewal', async priceId => {
+      await handleUserSubscriptionInvoice(
+        { ...buildInvoice(), billing_reason: 'subscription_cycle' } as Stripe.Invoice,
+        buildUserSubscription(priceId),
+        metadata,
+        logger
+      );
+
+      expect(creditService.addCredits).toHaveBeenCalledWith(
+        expect.objectContaining({ credits: 100 }),
+        expect.anything()
+      );
+    });
+  });
+
   it('stores the campaign touches checkout recorded on the new subscription row', async () => {
     const sub = {
       ...buildUserSubscription('price_test_professional'),

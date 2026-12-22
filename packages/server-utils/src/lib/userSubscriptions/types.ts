@@ -49,6 +49,16 @@ export type SubscriptionPlanDetail = {
    * purchasable (the default for B4M's own plans).
    */
   availabilityFlag?: SettingKey;
+  /**
+   * The first-payment credit grant neither obeys the re-subscribe cooldown nor starts it. For a plan
+   * whose grant is too small to farm, so buying it cannot cost the user a bigger plan's credits.
+   */
+  skipsCreditCooldown?: boolean;
+  /**
+   * The Overwatch product this plan is sold for. Its payments are also reported to that product, as
+   * something the server knows from the price rather than a self-reported credit.
+   */
+  overwatchProductId?: string;
 };
 
 export interface IUserSubscription extends IMongoDocument {

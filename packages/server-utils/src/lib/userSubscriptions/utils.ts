@@ -1,4 +1,4 @@
-import { SUBSCRIPTION_PLANS, SUBSCRIPTION_PLANS_MAP, TEAM_PLAN } from './constants';
+import { findSubscriptionPlan, SUBSCRIPTION_PLANS_MAP, TEAM_PLAN } from './constants';
 import { SubscriptionPlanDetail, SubscriptionPlanInterval, UserSubscriptionTier } from './types';
 
 export function getIntervalLabel(interval: SubscriptionPlanInterval) {
@@ -23,7 +23,7 @@ export function isUpgrade(oldTier: UserSubscriptionTier, newTier: UserSubscripti
  * Look up a subscription plan by its Stripe priceId.
  */
 export function getSubscriptionPlanByPriceId(priceId: string) {
-  return SUBSCRIPTION_PLANS.find(plan => plan.priceId === priceId);
+  return findSubscriptionPlan(priceId);
 }
 
 /**
@@ -33,7 +33,9 @@ export function getSubscriptionPlanByPriceId(priceId: string) {
  */
 export function getEntitlingPlanByPriceId(
   priceId: string
-): (Pick<SubscriptionPlanDetail, 'priceId' | 'name' | 'interval' | 'tier'> & { credits?: number }) | undefined {
+):
+  | (Pick<SubscriptionPlanDetail, 'priceId' | 'name' | 'interval' | 'tier' | 'overwatchProductId'> & { credits?: number })
+  | undefined {
   if (!priceId) return undefined;
   if (Object.hasOwn(SUBSCRIPTION_PLANS_MAP, priceId)) return SUBSCRIPTION_PLANS_MAP[priceId];
   return priceId === TEAM_PLAN.priceId ? TEAM_PLAN : undefined;
