@@ -102,7 +102,10 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
   const [form, setForm] = useState<FormState>(editing ? ruleToForm(editing) : emptyForm);
   const [formError, setFormError] = useState<string | null>(null);
   // A plan removed from the catalog after the rule was saved would otherwise match no Option and render blank.
-  const planOptions = SUBSCRIPTION_PLANS.map(plan => ({ priceId: plan.priceId, label: planLabel(plan) }));
+  const planOptions = SUBSCRIPTION_PLANS.filter(plan => plan.priceId).map(plan => ({
+    priceId: plan.priceId,
+    label: planLabel(plan),
+  }));
   if (form.subscriptionPriceId && !planOptions.some(option => option.priceId === form.subscriptionPriceId)) {
     planOptions.push({ priceId: form.subscriptionPriceId, label: `${form.subscriptionPriceId} (unavailable)` });
   }

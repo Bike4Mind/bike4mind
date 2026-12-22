@@ -270,6 +270,36 @@ describe('PlansSection', () => {
     }
   });
 
+  describe('a member of a hidden plan', () => {
+    const k2Row = (overrides: Partial<IUserSubscription> = {}) =>
+      subRow({ subscriptionId: 'sub_k2', priceId: 'price_test_k2plus_monthly', ...overrides });
+
+    it('can open the Stripe portal and still subscribe to Professional', async () => {
+      subscriptions = [k2Row()];
+      renderSection();
+
+      expect(screen.getByRole('button', { name: 'Subscribe to Professional' })).toBeEnabled();
+      expect(screen.getByTestId('hidden-plan-manage-row')).toHaveTextContent('K2 Plus');
+      await userEvent.setup({ delay: null }).click(screen.getByTestId('plan-card-manage-subscription-btn'));
+      expect(portalMutate).toHaveBeenCalledTimes(1);
+    });
+
+    it('sees one Manage button when the Professional card already has it', () => {
+      subscriptions = [k2Row(), subRow()];
+      renderSection();
+
+      expect(screen.getAllByTestId('plan-card-manage-subscription-btn')).toHaveLength(1);
+      expect(screen.queryByTestId('hidden-plan-manage-row')).not.toBeInTheDocument();
+    });
+
+    it('sees none for a plan an admin granted, which the portal refuses', () => {
+      subscriptions = [k2Row({ source: SubscriptionSource.AdminGrant })];
+      renderSection();
+
+      expect(screen.queryByTestId('hidden-plan-manage-row')).not.toBeInTheDocument();
+    });
+  });
+
   it('says every account starts with free credits rather than claiming there is no free tier', () => {
     settingValues = { signupGrantInitialCredits: 5000 };
     renderSection();

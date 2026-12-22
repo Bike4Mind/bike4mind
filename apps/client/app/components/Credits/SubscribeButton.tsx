@@ -1,6 +1,7 @@
 import { useCancelSubscription, useChangeSubscription, useSubscribePlan } from '@client/app/hooks/data/subscriptions';
 import { pickSubscriptionByPrice } from '@bike4mind/server-utils/lib/subscriptions/types';
 import { trackUpsell, type UpsellSurface } from '@client/app/utils/funnelEvents';
+import { SUBSCRIPTION_PLANS_MAP } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import { IUserSubscription } from '@bike4mind/server-utils/lib/userSubscriptions/types';
 import { Button } from '@mui/joy';
 import dayjs from 'dayjs';
@@ -20,6 +21,12 @@ interface SubscribeButtonProps {
   /** Where the button lives; reports the click and tags the checkout. */
   surface?: UpsellSurface;
 }
+
+/** A known plan with no tier is a separate product: the change route refuses it, so it is bought alongside. */
+const isStandalonePlan = (priceId: string) => {
+  const plan = SUBSCRIPTION_PLANS_MAP[priceId];
+  return !!plan && plan.tier === undefined;
+};
 
 const SubscribeButton = ({
   priceId,
@@ -42,7 +49,7 @@ const SubscribeButton = ({
   const type: 'subscribe' | 'cancel' | 'change' = useMemo(() => {
     if (activeSubscription) {
       return 'cancel';
-    } else if (cancellableSubscriptions.some(sub => sub.status === 'active')) {
+    } else if (cancellableSubscriptions.some(sub => sub.status === 'active' && !isStandalonePlan(sub.priceId))) {
       // The affordance requires an active plan to change from; a delinquent,
       // trialing or paused row falls through to Subscribe. The change route itself
       // no longer requires an active row (it acts on the displayed plan), so this
