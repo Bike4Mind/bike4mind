@@ -158,6 +158,7 @@ import { isAxiosError } from 'axios';
 import { logger } from './utils/Logger';
 import { sanitizeTerminalText } from './utils/sanitizeTerminalText.js';
 import { startPeonNotifier, emitPeonSessionEnd } from './utils/peonNotifier';
+import { untrustToolMessage } from './utils/untrustToolMessage';
 import packageJson from '../package.json';
 import type { ICreditTransactionResponse, ModelInfo } from '@bike4mind/common';
 import { CREDIT_DEDUCT_TRANSACTION_TYPES, tokenEstimateMultiplier } from '@bike4mind/common';
@@ -2990,9 +2991,11 @@ function CliApp() {
           console.log('Usage: /untrust <tool-name>');
           return;
         }
-        state.permissionManager.untrustTool(toolToUntrust);
-        await state.configStore.untrustTool(toolToUntrust);
-        console.log(`✅ Tool '${toolToUntrust}' removed from trusted list`);
+        const { permissionManager } = state;
+        const wasTrusted = permissionManager.isTrusted(toolToUntrust);
+        permissionManager.untrustTool(toolToUntrust);
+        const untrustResult = await state.configStore.untrustTool(toolToUntrust);
+        console.log(untrustToolMessage(toolToUntrust, untrustResult, { wasTrusted, permissionManager }));
         break;
       }
 
