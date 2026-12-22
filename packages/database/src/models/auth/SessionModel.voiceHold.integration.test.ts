@@ -309,6 +309,48 @@ describe('sessionRepository voice holds', () => {
     expect(await Session.findById(id).lean()).not.toHaveProperty('voiceCallSlotId');
   });
 
+  it("binds the provider's conversation id to a hold, hands it to the one claim, and drops it after", async () => {
+    const id = await seed('call', null, null);
+    const first = minutesAgo(1);
+    await sessionRepository.openVoiceHold(id, null, {
+      voiceReservedCredits: null,
+      voiceSessionStartedAt: first,
+      realtime: false,
+      payerId: 'payer-1',
+      providerConversationId: 'conv_1',
+    });
+    expect(await Session.findById(id).lean()).toMatchObject({ voiceProviderConversationId: 'conv_1' });
+    const [stale] = await sessionRepository.findStaleVoiceHolds(minutesAgo(-1), minutesAgo(-1), 10);
+    // A no-reserve hold is not swept; the stale query is checked on a reserved one below.
+    expect(stale).toBeUndefined();
+
+    // A call opened over an unclaimed hold without an id of its own never inherits the old one.
+    const second = minutesAgo(0);
+    await sessionRepository.openVoiceHold(id, first, {
+      voiceReservedCredits: 100,
+      voiceSessionStartedAt: second,
+      realtime: false,
+      payerId: 'payer-1',
+    });
+    expect(await Session.findById(id).lean()).not.toHaveProperty('voiceProviderConversationId');
+
+    const other = await seed('other', null, null);
+    const startedAt = minutesAgo(30);
+    await sessionRepository.openVoiceHold(other, null, {
+      voiceReservedCredits: 100,
+      voiceSessionStartedAt: startedAt,
+      realtime: false,
+      payerId: 'payer-1',
+      providerConversationId: 'conv_2',
+    });
+    const swept = await sessionRepository.findStaleVoiceHolds(minutesAgo(15), minutesAgo(15), 10);
+    expect(swept).toEqual([expect.objectContaining({ id: other, voiceProviderConversationId: 'conv_2' })]);
+    expect(await sessionRepository.claimVoiceHold(other, startedAt)).toMatchObject({
+      providerConversationId: 'conv_2',
+    });
+    expect(await Session.findById(other).lean()).not.toHaveProperty('voiceProviderConversationId');
+  });
+
   it('drops the key of an unclaimed hold when a JWT call opens over it', async () => {
     const id = await seed('call', null, null);
     const first = minutesAgo(1);
