@@ -1151,6 +1151,15 @@ function quotedText(node: Node): boolean {
   return true;
 }
 
+/** The here-doc bodies bash does not expand, as their delimiter is quoted. */
+function quotedHeredocBodies(root: Node): Node[] {
+  return root
+    .descendantsOfType('heredoc_redirect')
+    .filter(redirect => /['"\\]/.test(redirect?.descendantsOfType('heredoc_start')[0]?.text ?? ''))
+    .flatMap(redirect => redirect?.descendantsOfType('heredoc_body') ?? [])
+    .filter((body): body is Node => body !== null);
+}
+
 /**
  * Whether the script holds substitution text (`$(`, a backtick, `<(`, `>(`) that no substitution node's own delimiters,
  * quoted string, comment, quoted here-doc body or backslash escape covers. Bash may run such text while the
@@ -1190,14 +1199,7 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
   for (const node of root.descendantsOfType('arithmetic_expansion')) {
     if (node !== null) cover(node.startIndex, node.startIndex + 3);
   }
-  for (const redirect of root.descendantsOfType('heredoc_redirect')) {
-    if (redirect === null) continue;
-    const delimiter = redirect.descendantsOfType('heredoc_start')[0]?.text ?? '';
-    if (!/['"\\]/.test(delimiter)) continue;
-    for (const body of redirect.descendantsOfType('heredoc_body')) {
-      if (body !== null) cover(body.startIndex, body.endIndex);
-    }
-  }
+  for (const body of quotedHeredocBodies(root)) cover(body.startIndex, body.endIndex);
   for (let at = 0; at < text.length; at++) {
     if (covered[at] === 1) continue;
     if (text[at] === '\\') {
@@ -1219,20 +1221,24 @@ const BRACELESS_QUOTES = /'[^'}]*'|"[^"}]*"/g;
 
 /**
  * Whether bash may read the expansion `text` on past the `}` the parse ends it at: a `}` in it is escaped or quoted, a
- * quote in it is left open, it opens more expansions than it closes, or it holds a `$[ ]`, which may hold a `}`.
+ * quote in it is escaped or left open, it opens more expansions than it closes, or it holds a `$[ ]` or a function
+ * substitution (`${ cmd; }`, `${|cmd; }`), which may hold a `}`.
  */
 const mayReadOn = (text: string): boolean =>
   ESCAPED_BRACE.test(text) ||
+  /\\['"]/.test(text) ||
   /['"]/.test(text.replace(BRACELESS_QUOTES, '')) ||
   text.split('${').length > text.split('}').length ||
-  text.includes('$[');
+  text.includes('$[') ||
+  /\$\{[\s|]/.test(text);
 
 /**
  * Whether an expansion holds an ANSI-C string (`$'...'`) with content off the list above; such a call is not fully
  * read. Matched on source text, because the parse gives a pattern operand, or the right side of `=~`, as one `regex`
  * token with no string node in it. So a `$` closing a plain quoted string counts too, unless the parse has a node for
  * that string and bash reads it as quoted. After an expansion bash may read on past, or one inside backticks that hold
- * a backslash, the parse's quoting is not trusted: every `$'` from there to the end of the script counts.
+ * a backslash, the parse's quoting is not trusted: every `$'` from there to the end of the script counts. The same goes
+ * for a `${` the parse has no node for, as in `"$${x}"` and some here-doc bodies.
  */
 function holdsUnlistedAnsiCInExpansion(root: Node): boolean {
   const base = root.startIndex;
@@ -1251,6 +1257,7 @@ function holdsUnlistedAnsiCInExpansion(root: Node): boolean {
     if (open === -1) continue;
     end = node.endIndex;
     const from = node.startIndex - base + open;
+    chars.fill(' ', from, end - base);
     const text = source.slice(from, end - base);
     const close = text.lastIndexOf('}') + 1;
     const openEnded = close === 0 || mayReadOn(text.slice(0, close));
@@ -1262,7 +1269,12 @@ function holdsUnlistedAnsiCInExpansion(root: Node): boolean {
     const open = node.text.indexOf('${');
     if (open !== -1 && UNLISTED_ANSI_C.test(source.slice(node.startIndex - base + open))) return true;
   }
-  return false;
+  const comments = root.descendantsOfType('comment').filter(node => node !== null && !insideBackticks(node));
+  for (const node of [...comments, ...quotedHeredocBodies(root)]) {
+    if (node !== null) chars.fill(' ', node.startIndex - base, node.endIndex - base);
+  }
+  const uncovered = chars.join('').indexOf('${');
+  return uncovered !== -1 && UNLISTED_ANSI_C.test(source.slice(uncovered));
 }
 
 /**

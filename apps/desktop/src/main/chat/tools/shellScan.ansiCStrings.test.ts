@@ -71,11 +71,27 @@ describe('shell scan: ANSI-C strings inside expansions', () => {
     `y=ab; k0 "\${y#\${z#\\}}$'\\x24'(k1)}"`,
     `y=ab; k0 "\${y#\\}"'"$'\\x24'(k1)}" #'`,
     `y=ab; k0 "\${y#\\\\\\}$'\\x24'(k1)}"`,
+    `y=ab; k0 "\${y#\\\\\\\\\\}$'\\x24'(k1)}"`,
     // After a quoted brace, or a quote left open.
     `y=ab; k0 "\${y#\${y:-'}'}$'\\x24'(k1)}"`,
     `y=ab; k0 "\${y#\${y#"}"}$'\\x24'(k1)}"`,
     `y=ab; k0 "\${y/'a}b'$'\\x24'(k1)}"`,
     `y=ab; k0 <<E\n\${y#\${y:-'}}'}$'\\x24'(k1)}\nE`,
+    // After an escaped quote and a quoted brace.
+    `y=ab; k0 "\${y#\\'x'}'$'\\x24'(k1)}"`,
+    `y=ab; k0 "\${y#it\\'s '}'$'\\x24'(k1)}"`,
+    `y=ab; k0 "\${y#'a'\\''}'$'\\x24'(k1)}"`,
+    // After a function substitution.
+    `y=ab; k0 $"\${y=\${y^\${|REPLY=};}}$'\\x24'(k1)}"`,
+    `y=ab; k0 "\${y:+\${ k2 #}\n}$'\\x24'(k1)}"`,
+    // Where the parse has no expansion node: after `$$`, and in an indented here-doc body.
+    `y=ab; k0 "$\${y#$'\\x24'(k1)}"`,
+    `y=ab; z="$\${y#$'\\x24'(k1)}"; k0`,
+    `y=ab; z=$\${y# #$'\\x24'(k1)}; k0`,
+    `y=ab; k0 <<E\n \${y:$'\\x60'k1$'\\x60'}\nE\n`,
+    `y=ab; k0 <<E\ntext\n \${y:$'\\x60'k1$'\\x60'}\nE\n`,
+    `y=ab; k0 <<-E\n\t\${y:$'\\x24(k1)'}\n\tE\n`,
+    `y=ab; k0 <<E\n \${y#$'\\x24'(k1)}\nE\n`,
     // After an expansion that opens another it does not close.
     `y=ab; case ab in "\${y:+$\${#y}\${y#'a'}$'$'(k1)$(k2 '}')"}"}"|x) k0;; esac #' }'`,
     // After a brace inside `$[ ]`.
@@ -84,10 +100,11 @@ describe('shell scan: ANSI-C strings inside expansions', () => {
     `y=ab; k0 "\${y#\${z}$'\\x24'(k1)\${z}}"`,
     // A string that holds the closing brace.
     `y=ab; k0 \${y#$'}'(k1)}`,
-    // Inside backticks, at one and two levels of backslashes.
+    // Inside backticks that hold a backslash.
     `y=ab; k0 \`k2 "\\\${y#$'\\x24'(k1)}"\``,
     `y=ab; k0 \`k2 "\${y#\\\\}$'\\x24'(k1)}"\``,
-    `y=ab; k0 \`k2 \\\`k2 "\\\\\\\${y#$'\\x24'(k1)}"\\\`\``,
+    `y=ab; k0 "$(k2 \`k2 "\\\${y#$'\\x24'(k1)}"\`)"`,
+    `y=ab; k0 \`k2 "$(k2 "\\\${y#$'\\x24'(k1)}")"\``,
     // A listed string before an unlisted one.
     `y=ab; k0 "\${y#$'\\n'$'\\x24'(k1)}"`,
     // Wherever the expansion sits.
@@ -130,6 +147,10 @@ describe('shell scan: ANSI-C strings inside expansions', () => {
     `y=ab; k0 "\${y:-\${z}}"; grep -E 'x$' f`,
     `y=ab; k0 \`k2 "\${y}"\`; grep -E 'x$' f`,
     `y=ab; k0 \`k2 "\\$y"\` "\${y}"; grep -E 'x$' f`,
+    // After a `${` bash does not expand.
+    `k0 # \${y}\ngrep -E 'x$' f`,
+    `k0 '\${y}'; grep -E 'x$' f`,
+    `k0 <<'E'\n \${y}\nE\ngrep -E 'x$' f`,
   ];
 
   it.each(readable)('still reads the script fully: %j', async command => {
