@@ -198,28 +198,100 @@ final class CaptureClientTests: XCTestCase {
     }
   }
 
-  func testSessionMessageCarriesFileIDsOnTheChatRoute() async throws {
-    let transport = FakeTransport { _ in (200, Data(#"{"id":"q1","sessionId":"s1"}"#.utf8)) }
-    try await client(transport).sendSessionMessage(sessionID: "s1", message: "look", fileIDs: ["f1", "f2"])
-    let requests = await transport.requests
-    let request = try XCTUnwrap(requests.first)
-    XCTAssertEqual(request.url?.path(), "/api/chat")
-    let body = try json(request)
-    XCTAssertEqual(body["sessionId"] as? String, "s1")
-    XCTAssertEqual(body["message"] as? String, "look")
-    XCTAssertEqual(body["fileIds"] as? [String], ["f1", "f2"])
+  private func turnsClient(
+    turns: @escaping @Sendable (URLRequest) -> (Int, Data) = { _ in (200, TurnFixtures.stream(sessionID: "s1")) }
+  ) -> (CaptureClient, FakeTransport) {
+    let transport = FakeTransport { request in
+      request.url?.path() == "/api/v1/client-config" ? (200, TurnFixtures.config()) : turns(request)
+    }
+    let tokens = ScriptedTokens([TurnFixtures.jwt(user: "u1")])
+    return (CaptureClient(baseURL: base, tokens: tokens, transport: transport), transport)
   }
 
-  func testSessionMessageRefusedUpFrontIsAnError() async {
-    let transport = FakeTransport { _ in
-      (200, Data(#"{"id":"q1","type":"error","errorCode":"insufficient_credits","message":"Not enough credits"}"#.utf8))
+  func testSessionMessageCarriesFileIDsOnTheTurnsRoute() async throws {
+    let (capture, transport) = turnsClient()
+    try await capture.sendSessionMessage(sessionID: "s1", message: "look", fileIDs: ["f1", "f2"])
+    let requests = await transport.requests
+    XCTAssertEqual(requests.map { $0.url?.path() }, ["/api/v1/client-config", "/api/v1/turns"])
+    let request = try XCTUnwrap(requests.last)
+    XCTAssertEqual(request.httpMethod, "POST")
+    let body = try json(request)
+    XCTAssertEqual(body["session_id"] as? String, "s1")
+    XCTAssertEqual(body["message"] as? String, "look")
+    XCTAssertEqual(body["message_file_ids"] as? [String], ["f1", "f2"])
+    XCTAssertEqual((body["composer"] as? [String: Any])?["messageOnlyFileIds"] as? [String], ["f1", "f2"])
+    XCTAssertTrue(body["organization_id"] is NSNull)
+  }
+
+  func testSessionMessageWithoutFilesOmitsBothLists() async throws {
+    let (capture, transport) = turnsClient()
+    try await capture.sendSessionMessage(sessionID: "s1", message: "hi", fileIDs: [])
+    let requests = await transport.requests(to: "/api/v1/turns")
+    let body = try json(try XCTUnwrap(requests.first))
+    XCTAssertNil(body["message_file_ids"])
+    XCTAssertNil((body["composer"] as? [String: Any])?["messageOnlyFileIds"])
+  }
+
+  func testTheServersRefusalOfATurnIsARejection() async {
+    for status in [400, 422] {
+      let (capture, _) = turnsClient { _ in (status, Data(#"{"error":"Model not available"}"#.utf8)) }
+      do {
+        try await capture.sendSessionMessage(sessionID: "s1", message: "hi", fileIDs: [])
+        XCTFail("expected failure")
+      } catch {
+        XCTAssertEqual(error as? CaptureError, .rejected(message: "Model not available"))
+      }
     }
+  }
+
+  func testASendTimeRefusalInTheFirstTurnFrameFailsCapture() async {
+    let line = #"data: {"type":"turn","quest_id":"q1","session_id":"s1","refusal":{"message":"Not enough credits"}}"#
+    let (capture, transport) = turnsClient { _ in TurnFixtures.ok(line) }
     do {
-      try await client(transport).sendSessionMessage(sessionID: "s1", message: "hi", fileIDs: [])
-      XCTFail("expected failure")
+      try await capture.sendSessionMessage(sessionID: "s1", message: "hi", fileIDs: [])
+      XCTFail("expected a refusal")
     } catch {
       XCTAssertEqual(error as? CaptureError, .turnRefused(message: "Not enough credits"))
     }
+    let posts = await transport.requests(to: "/api/v1/turns")
+    XCTAssertEqual(posts.count, 1)
+  }
+
+  func testLookingUpASavedRefusalReturnsFailedInsteadOfSent() async throws {
+    let transport = FakeTransport { _ in
+      TurnFixtures.ok(#"{"data":[{"id":"q1","prompt":"hi","type":"error","reply":"Not enough credits"}]}"#)
+    }
+    let outcome = try await client(transport).findSentTurn(sessionID: "s1", message: "hi", sentAfter: .distantPast)
+    XCTAssertEqual(outcome, .failed(message: "Not enough credits"))
+  }
+
+  func testABrokenTurnStreamIsTransient() async {
+    let broken = [
+      Data(),
+      Data(#"data: {"type":"meta","requestId":"r"}"#.utf8),
+      Data(#"data: {"type":"error","message":"x"}"#.utf8),
+    ]
+    for body in broken {
+      let (capture, _) = turnsClient { _ in (200, body) }
+      do {
+        try await capture.sendSessionMessage(sessionID: "s1", message: "hi", fileIDs: [])
+        XCTFail("expected failure")
+      } catch {
+        XCTAssertEqual(error as? APIError, .server(status: 502))
+      }
+    }
+  }
+
+  func testAServerErrorOnTheTurnIsNotRetriedByTheClient() async {
+    let (capture, transport) = turnsClient { _ in (503, Data("{}".utf8)) }
+    do {
+      try await capture.sendSessionMessage(sessionID: "s1", message: "hi", fileIDs: [])
+      XCTFail("expected failure")
+    } catch {
+      XCTAssertEqual(error as? APIError, .server(status: 503))
+    }
+    let turns = await transport.requests(to: "/api/v1/turns")
+    XCTAssertEqual(turns.count, 1)
   }
 
   func testA401RefreshesOnceThenRetries() async throws {
@@ -245,19 +317,5 @@ final class CaptureClientTests: XCTestCase {
     }
     let rejections = await tokens.rejections
     XCTAssertEqual(rejections, 1)
-  }
-}
-
-final class ChatSendWireAttachmentTests: XCTestCase {
-  func testFilesAreSentAsFileIds() throws {
-    let body = try ChatSendWire.body(for: ChatSendRequest(message: "hi", target: .session("s1"), fileIDs: ["a"]))
-    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
-    XCTAssertEqual(object["fileIds"] as? [String], ["a"])
-  }
-
-  func testNoFilesLeavesTheBodyUnchanged() throws {
-    let body = try ChatSendWire.body(for: ChatSendRequest(message: "hi", target: .session("s1")))
-    let object = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
-    XCTAssertNil(object["fileIds"])
   }
 }
