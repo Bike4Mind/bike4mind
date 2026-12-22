@@ -606,7 +606,8 @@ function writesLoadedPlace(scan: ShellScan): boolean {
 /** Whether a glob's last segment (`.mcp.jso?`, `.mcp.j*`) can match the name of a loaded project file. */
 function globMayNameLoadedFile(path: string): boolean {
   const pattern = basename(path);
-  if (!/[*?[]/.test(pattern)) return false;
+  // A wildcard never matches a leading dot, so only a pattern that starts with one can name a dot file.
+  if (!pattern.startsWith('.') || !/[*?[]/.test(pattern)) return false;
   const source = pattern
     .replace(/[.+^${}()|\\]/g, '\\$&')
     .replace(/\*/g, '.*')
