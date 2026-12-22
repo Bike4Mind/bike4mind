@@ -426,6 +426,30 @@ describe('production tools', () => {
       expect(result.shots[0].problem).toMatch(/cannot be animated with credits/);
     });
 
+    it('asks before animating a credits take picked over a local one', async () => {
+      const localTake = `local_${'1'.repeat(32)}.png`;
+      const { client, context } = withLocal(
+        composition({ shots: [shot({ fileIds: [localTake, TAKE], chosenFileId: localTake })] }),
+        { images: 'local' }
+      );
+      const input = { compositionId: ID, chosenTakes: [{ shotId: 'shot-1', fileId: TAKE }] };
+      expect(await productionGenerateShotTool.needsApproval?.(input, context)).toBe(true);
+      await productionGenerateShotTool.run(input, context);
+      expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual(['animate_shot']);
+    });
+
+    it('asks before a local retake, since a failed one leaves the credits take to animate', async () => {
+      const { client, context } = withLocal(
+        composition({ shots: [shot({ fileIds: [TAKE], chosenFileId: TAKE })] }),
+        { images: 'local' },
+        request => request.step === 'images'
+      );
+      const input = { compositionId: ID, retake: true };
+      expect(await productionGenerateShotTool.needsApproval?.(input, context)).toBe(true);
+      await productionGenerateShotTool.run(input, context);
+      expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual(['animate_shot']);
+    });
+
     it('reports a failed local shot and carries on with the others', async () => {
       const { context, current } = withLocal(
         composition({ shots: [shot(), shot({ id: 'shot-2', prompt: 'a road at dusk' })] }),

@@ -573,10 +573,13 @@ const LOCAL_TAKE_ON_CREDITS =
   'clip not started: the chosen take is only on this computer, so it cannot be animated with credits. ' +
   'Set Animated clips to Generate locally, or make the take with credits.';
 
-const localStillOnly = (shot: StudioShot, plan: ShotPlan, production: ProductionToolContext): boolean =>
-  needsTakes(shot, plan)
-    ? runsHere(production, 'images')
-    : !!shot.chosenFileId && isStudioLocalFileId(shot.chosenFileId);
+// A local retake can fail and leave the shot's current take in place, so only a take already known to be local
+// is left out of the credit count.
+const localStillOnly = (shot: StudioShot, plan: ShotPlan, production: ProductionToolContext): boolean => {
+  if (needsTakes(shot, plan) && !runsHere(production, 'images')) return false;
+  const take = plan.chosen.find(entry => entry.shotId === shot.id)?.fileId ?? shot.chosenFileId;
+  return take ? isStudioLocalFileId(take) : runsHere(production, 'images');
+};
 
 function cloudShotWork(plan: ShotPlan, production: ProductionToolContext): { takes: number; clips: number } {
   const takes = runsHere(production, 'images') ? 0 : plan.selected.filter(shot => needsTakes(shot, plan)).length;

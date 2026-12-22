@@ -1,5 +1,6 @@
 import {
   isStudioLocalFileId,
+  shiftSyncedCaptions,
   type StudioCompositionCreateBody,
   type StudioCompositionResponse,
   type StudioShot,
@@ -98,14 +99,15 @@ const withoutLocalClips = (timeline: StudioTimeline): StudioTimeline => {
     track => track.kind !== 'captions' && track.clips.some(clip => isStudioLocalFileId(clip.fileId))
   );
   if (!hasLocal) return timeline;
-  return {
+  // Captions synced to a dropped voice clip keep their place and lose the link the server would refuse.
+  return shiftSyncedCaptions(timeline, {
     ...timeline,
     tracks: timeline.tracks.map(track =>
       track.kind === 'captions'
         ? track
         : ({ ...track, clips: track.clips.filter(clip => !isStudioLocalFileId(clip.fileId)) } as typeof track)
     ),
-  };
+  });
 };
 
 /** A new take may have another shape, so the old take's framing (crop rects) does not carry over. */

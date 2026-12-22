@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   StudioCompositionCreateInputSchema,
+  StudioTimelineSchema,
   defaultStudioTimeline,
+  validateStudioTimeline,
   type StudioCompositionResponse,
 } from '@bike4mind/common';
 import { hookVariationBody } from './hookVariation';
@@ -177,6 +179,31 @@ describe('hookVariationBody', () => {
       .map(clip => clip.id);
     expect(videoIds).toEqual(['c1']);
     expect(() => StudioCompositionCreateInputSchema.parse(body)).not.toThrow();
+  });
+
+  it('unlinks captions synced to a dropped local voice clip', () => {
+    const localVoice = `local_${'3'.repeat(32)}.wav`;
+    const withVoice: StudioCompositionResponse = {
+      ...source,
+      timeline: StudioTimelineSchema.parse({
+        ...source.timeline,
+        tracks: source.timeline.tracks.map(track =>
+          track.kind === 'voice'
+            ? { ...track, clips: [{ id: 'vo1', fileId: localVoice, startMs: 0, durationMs: 2000 }] }
+            : track.kind === 'captions'
+              ? {
+                  ...track,
+                  clips: [{ id: 'cap1', text: 'Hi', startMs: 500, durationMs: 1000, syncedVoiceClipId: 'vo1' }],
+                }
+              : track
+        ),
+      }),
+    };
+    const body = hookVariationBody(withVoice, { title: 'Copy' });
+    const captions = body.timeline?.tracks.flatMap(track => (track.kind === 'captions' ? track.clips : [])) ?? [];
+    expect(captions).toEqual([expect.objectContaining({ id: 'cap1', startMs: 500 })]);
+    expect(captions[0]).not.toHaveProperty('syncedVoiceClipId');
+    expect(validateStudioTimeline(body.timeline!)).toEqual([]);
   });
 
   it('drops a cleared prompt', () => {
