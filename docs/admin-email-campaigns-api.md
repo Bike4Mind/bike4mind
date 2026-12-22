@@ -145,10 +145,15 @@ curl -sS "$APP_URL/api/admin/email/assets/upload" -H "Authorization: Bearer $KEY
 }'
 ```
 
-Required: `fileName` and `contentBase64`. Optional: `product`, a tag for filtering the library (lowercase letters, digits and `-`). The image must be a PNG, JPEG or GIF of at most 1 MB. The answer holds `id`, `url`, `bytes`, `width`, `height`, `sizeWarning` and `deduped`; put `url` in the template's `htmlContent`.
+Provide `fileName` and `contentBase64` for a PNG, JPEG or GIF of at most 1 MiB (1,048,576 bytes). An optional
+`product` tags the image for library filtering. Use up to 40 lowercase letters, digits and hyphens, starting
+with a letter or digit. The response includes `id`, `key`, `url`, `bytes`, `width`, `height`, `sizeWarning`
+and `deduped`. Put `url` in the template's `htmlContent`.
 
 - `201`: a new image.
 - `200` with `deduped: true`: the same bytes were uploaded before, so you get that image back. It shows in the library again if it was hidden.
+- `400`: invalid fields or base64, an unsupported or corrupt image, or an image the scanner cannot process.
+- `409`: the matching image is being deleted or disappeared during upload. Retry the upload after a short wait.
 - `413`: larger than 1 MB.
 - `422`: blocked by content moderation.
 - `429`: the daily image-scan allowance is used up; retry tomorrow.

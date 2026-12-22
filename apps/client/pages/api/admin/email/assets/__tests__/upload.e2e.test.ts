@@ -4,7 +4,7 @@
  * real email asset repository on an in-memory mongod. Storage, the image scanner, its budget and the audit
  * writer are stubbed at their module seams.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'events';
 import { createMocks } from 'node-mocks-http';
 import mongoose from 'mongoose';
@@ -98,7 +98,7 @@ import {
   ModerationBudgetExceededError,
   ModerationUnavailableError,
 } from '@bike4mind/utils/imageModeration';
-import { emailAssetRepository } from '@bike4mind/database/models/infra/email/EmailAssetModel';
+import { EmailAsset, emailAssetRepository } from '@bike4mind/database/models/infra/email/EmailAssetModel';
 import { makePng, makeWebp } from '@server/email/__fixtures__/emailImages';
 import { MAX_EMAIL_IMAGE_BYTES } from '@server/email/uploadEmailAsset';
 import handler, { MAX_EMAIL_IMAGE_BASE64_LENGTH } from '../upload';
@@ -146,6 +146,7 @@ let mongo: MongoMemoryServer;
 beforeAll(async () => {
   mongo = await createMongoServer();
   await mongoose.connect(mongo.getUri());
+  await EmailAsset.init();
 });
 
 afterAll(async () => {
@@ -155,7 +156,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   vi.clearAllMocks();
-  await mongoose.connection.db?.dropDatabase();
+  await EmailAsset.deleteMany({});
   withScopes([ApiKeyScope.EMAIL_CAMPAIGNS_WRITE]);
   ownerHolds(['email:manage']);
   h.rateLimit.mockResolvedValue({ allowed: true, retryAfter: undefined, headers: {} });
@@ -163,7 +164,11 @@ beforeEach(async () => {
   h.deletePermanently.mockResolvedValue(undefined);
   h.checkImage.mockResolvedValue(undefined);
   h.reserve.mockResolvedValue(true);
-  process.env.NEXT_PUBLIC_CDN_URL = 'https://cdn.example.com/';
+  vi.stubEnv('NEXT_PUBLIC_CDN_URL', 'https://cdn.example.com/');
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe('POST /api/admin/email/assets/upload with an API key', () => {
@@ -193,6 +198,36 @@ describe('POST /api/admin/email/assets/upload with an API key', () => {
     expect(page.items[0]?.products).toEqual(expect.arrayContaining(['newsletter', 'launch']));
   });
 
+  it('keeps one library image and deletes the extra object when identical uploads overlap', async () => {
+    // Both requests must pass the initial lookup before either inserts a record.
+    h.upload.mockImplementation(async () => {
+      await vi.waitFor(() => expect(h.upload).toHaveBeenCalledTimes(2), { timeout: 5_000 });
+    });
+
+    const responses = await Promise.all([
+      upload({ fileName: 'a.png', product: 'newsletter', contentBase64: PNG_B64 }),
+      upload({ fileName: 'b.png', product: 'launch', contentBase64: PNG_B64 }),
+    ]);
+    const [reused, created] = responses.sort((first, second) => first._getStatusCode() - second._getStatusCode());
+    expect(reused._getStatusCode()).toBe(200);
+    expect(created._getStatusCode()).toBe(201);
+    const winner = created._getJSONData();
+    expect(reused._getJSONData()).toMatchObject({ id: winner.id, key: winner.key, deduped: true });
+
+    const uploadedKeys = h.upload.mock.calls.map(([, key]) => key);
+    expect(uploadedKeys).toContain(winner.key);
+    const extraKeys = uploadedKeys.filter(key => key !== winner.key);
+    expect(extraKeys).toHaveLength(1);
+    expect(h.deletePermanently.mock.calls).toEqual([[extraKeys[0]]]);
+
+    const page = await emailAssetRepository.list({ limit: 10 });
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0]).toMatchObject({
+      key: winner.key,
+      products: expect.arrayContaining(['newsletter', 'launch']),
+    });
+  });
+
   it('rejects a key without admin:* or email-campaigns:write (403) before any upload', async () => {
     withScopes([ApiKeyScope.AI_GENERATE]);
     const res = await upload({ fileName: 'a.png', contentBase64: PNG_B64 });
@@ -218,11 +253,14 @@ describe('POST /api/admin/email/assets/upload with an API key', () => {
 
   it('413s base64 one block over the length cap without decoding it', async () => {
     const fromSpy = vi.spyOn(Buffer, 'from');
-    const over = await upload({ fileName: 'a.png', contentBase64: 'A'.repeat(MAX_EMAIL_IMAGE_BASE64_LENGTH + 4) });
-    expect(over._getStatusCode()).toBe(413);
-    expect(over._getJSONData().error).toBe('Image is larger than 1 MB');
-    expect(fromSpy.mock.calls.some(([, enc]) => enc === 'base64')).toBe(false);
-    fromSpy.mockRestore();
+    try {
+      const over = await upload({ fileName: 'a.png', contentBase64: 'A'.repeat(MAX_EMAIL_IMAGE_BASE64_LENGTH + 4) });
+      expect(over._getStatusCode()).toBe(413);
+      expect(over._getJSONData().error).toBe('Image is larger than 1 MB');
+      expect(fromSpy.mock.calls.some(([, enc]) => enc === 'base64')).toBe(false);
+    } finally {
+      fromSpy.mockRestore();
+    }
     expect(h.checkImage).not.toHaveBeenCalled();
   });
 

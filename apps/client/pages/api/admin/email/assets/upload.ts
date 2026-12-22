@@ -20,9 +20,13 @@ import type { Request, Response } from 'express';
 /** Longest base64 string that can decode to MAX_EMAIL_IMAGE_BYTES. */
 export const MAX_EMAIL_IMAGE_BASE64_LENGTH = 4 * Math.ceil(MAX_EMAIL_IMAGE_BYTES / 3);
 
-// ~1.4 MB of base64 plus the JSON around it. Must equal bodyParser.sizeLimit below ('1.5mb' is 1.5 * 1024 * 1024),
-// which is the only cap a chunked request without content-length meets.
-const MAX_JSON_BODY_BYTES = 1.5 * 1024 * 1024;
+export const config = {
+  api: {
+    externalResolver: true,
+    // 1.5 MiB leaves room for the JSON wrapper. Next.js requires a static literal here.
+    bodyParser: { sizeLimit: 1_572_864 },
+  },
+};
 
 // Buffer.from(_, 'base64') silently skips characters outside the alphabet, so the shape is checked first.
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -40,7 +44,7 @@ const tooLarge = (res: Response) =>
 const handler = adminApi({
   adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
   requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
-  maxBodySize: MAX_JSON_BODY_BYTES,
+  maxBodySize: config.api.bodyParser.sizeLimit,
 }).post(
   asyncHandler(async (req: Request, res: Response) => {
     const parsed = UploadBodySchema.safeParse(req.body);
@@ -67,12 +71,5 @@ const handler = adminApi({
     return res.status(result.deduped ? 200 : 201).json(emailAssetResponse(result.asset, result.deduped));
   })
 );
-
-export const config = {
-  api: {
-    externalResolver: true,
-    bodyParser: { sizeLimit: '1.5mb' },
-  },
-};
 
 export default handler;
