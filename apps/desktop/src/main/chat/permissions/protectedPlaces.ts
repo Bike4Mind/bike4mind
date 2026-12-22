@@ -520,3 +520,9 @@ export function realWrites(writes: readonly string[]): string[] {
   };
   return writes.filter(intoFolder);
 }
+
+/** The file names directly in a project's root that the table lists (`.mcp.json`), as their prefixes. */
+export const projectRootFileNames = (): string[] =>
+  projectLoadedPlaces().flatMap(place =>
+    place.folder === undefined && 'prefix' in place.name ? [place.name.prefix] : []
+  );

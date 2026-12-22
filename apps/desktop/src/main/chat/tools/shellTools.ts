@@ -50,6 +50,7 @@ import {
   isProjectSettingsPath,
   namesLoadedPlace,
   placeForm,
+  projectRootFileNames,
   protectedPlaceAt,
   realWrites,
   splitRoots,
@@ -552,45 +553,69 @@ function reachesProtected(
     ) ||
     writesLoadedPlace(scan) ||
     replaced.some(
-      path => isClaudeFolderPath(path) || configs.some(config => isConfigFolder(config, placeForm(path)))
+      path =>
+        (isClaudeFolderPath(path) && !(onlyInertCommands(scan) && !/[\\/]\.claude[\\/]*$/i.test(path))) ||
+        configs.some(config => isConfigFolder(config, placeForm(path)))
     ) ||
     foldersReach(scan, guarded, configFolders) ||
     shellReachesProtected({ script: command, ...scan, paths: named, followed: !scanUnfollowed(scan) }, permissionRoots)
   );
 }
 
-/** `cp` has no option that changes its sources, so a place it names as a source is only read; rsync has some. */
-const COPY_PROGRAM = /^(?:\w+=\S*\s+)*(?:(?:command|builtin)\s+)?(?:\S*\/)?cp(?:\s|$)/;
+const PROGRAM_PREFIX = String.raw`^(?:\w+=\S*\s+)*(?:(?:command|builtin)\s+)?(?:\S*\/)?`;
+/** `cp` has no option that changes its sources, so a place it names as a source is only read. */
+const COPY_PROGRAM = new RegExp(`${PROGRAM_PREFIX}cp(?:\\s|$)`);
 /** Programs that only read what they name; where they write, a redirect, `scan.writes` lists the destination. */
-const READ_PROGRAM =
-  /^(?:\w+=\S*\s+)*(?:(?:command|builtin)\s+)?(?:\S*\/)?(?:cat|head|tail|wc|grep|rg|jq|diff|ls|stat|file|sort|uniq|less)(?:\s|$)/;
-/**
- * A git command's effect on the work tree is read from git itself (shellWrites.ts), so naming a place in `git add` or
- * `git commit` changes nothing; `rm`, `mv` and `clean` act on the paths they name.
- */
-const GIT_BY_TREE = /^(?:\w+=\S*\s+)*git\s+(?:-C\s+\S+\s+)?(?!rm\b|mv\b|clean\b|clone\b)[a-z]/;
+const READ_PROGRAM = new RegExp(`${PROGRAM_PREFIX}(?:cat|head|tail|wc|grep|rg|jq|diff|ls|stat|file)(?:\\s|$)`);
+const GIT_PROGRAM = new RegExp(`${PROGRAM_PREFIX}git\\s+(?:-C\\s+\\S+\\s+)?([a-z-]+)`);
+/** git subcommands that change no work-tree file, and ones that do not unless given an output option. */
+const GIT_INERT = new Set(['add', 'commit', 'status', 'push', 'fetch']);
+const GIT_INERT_WITHOUT_OUTPUT = new Set(['diff', 'log', 'show']);
+const GIT_OUTPUT_OPTION = /(?:^|\s)(?:--output\b|-o)/;
+
+/** Whether a command, by its own words, cannot change a file it names. Anything not listed here can. */
+function cannotChangeNamedFiles(words: string): boolean {
+  if (COPY_PROGRAM.test(words) || READ_PROGRAM.test(words)) return true;
+  const sub = GIT_PROGRAM.exec(words)?.[1];
+  if (sub === undefined) return false;
+  return GIT_INERT.has(sub) || (GIT_INERT_WITHOUT_OUTPUT.has(sub) && !GIT_OUTPUT_OPTION.test(words));
+}
+
+/** Whether every command of the call that is not read-only is one that cannot change a file it names. */
+function onlyInertCommands(scan: ShellScan): boolean {
+  const acting = scan.commands.filter(entry => !entry.readOnly);
+  return acting.length > 0 && acting.every(entry => cannotChangeNamedFiles(entry.words));
+}
 
 /**
  * Whether a command that is not read-only names a project place Claude loads or runs next time, or writes one. A
- * place named only by commands that cannot change it (a git command, whose tree changes are read from git itself,
- * a copy source, a reader) does not count, so committing an edited skill or `.mcp.json` stays quiet.
+ * place named in a call whose every acting command is inert (stage, commit, push, a copy, a read) does not count, so
+ * committing an edited skill or `.mcp.json` stays quiet; one other command and every named place counts.
  */
 function writesLoadedPlace(scan: ShellScan): boolean {
   if (realWrites(scan.writes).some(path => isProjectLoadedPath(path))) return true;
   if (scan.writtenTrees.some(path => isProjectLoadedPath(path))) return true;
-  if (scan.readOnly) return false;
-  const places = [...(scan.writtenPlaces ?? []), ...(scan.paths ?? [])].filter(path => isProjectLoadedPath(path));
-  if (places.length === 0) return false;
-  const acting = scan.commands.filter(entry => !entry.readOnly);
-  const inert = acting.filter(
-    entry => GIT_BY_TREE.test(entry.words) || COPY_PROGRAM.test(entry.words) || READ_PROGRAM.test(entry.words)
-  );
-  const active = acting.filter(entry => !inert.includes(entry));
-  if (active.length === 0) return false;
-  // A place only the inert commands name by their own words is explained by them; any other place is the active ones'.
-  const names = (entries: readonly { words: string }[], place: string): boolean =>
-    entries.some(entry => entry.words.includes(basename(place)));
-  return places.some(place => names(active, place) || !names(inert, place));
+  if (scan.readOnly || onlyInertCommands(scan)) return false;
+  // A glob is reduced to its folder by the scan, so the words of the commands that may change files are read for it.
+  const globbed = scan.commands
+    .filter(entry => !entry.readOnly && !cannotChangeNamedFiles(entry.words))
+    .some(entry => entry.words.split(/\s+/).some(globMayNameLoadedFile));
+  return globbed || [...(scan.writtenPlaces ?? []), ...(scan.paths ?? [])].some(path => isProjectLoadedPath(path));
+}
+
+/** Whether a glob's last segment (`.mcp.jso?`, `.mcp.j*`) can match the name of a loaded project file. */
+function globMayNameLoadedFile(path: string): boolean {
+  const pattern = basename(path);
+  if (!/[*?[]/.test(pattern)) return false;
+  const source = pattern
+    .replace(/[.+^${}()|\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  try {
+    return projectRootFileNames().some(name => new RegExp(`^${source}$`, 'i').test(name));
+  } catch {
+    return true;
+  }
 }
 
 /** Whether the scan could not read some part of the command, so what it names is not all it can reach. */
