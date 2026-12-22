@@ -1,0 +1,272 @@
+import { createHash } from 'node:crypto';
+import {
+  emailJobRepository,
+  emailSendAttemptRepository,
+  emailTemplateRepository,
+  isTransientTransactionError,
+  withTransaction,
+} from '@bike4mind/database';
+import {
+  EmailCategory,
+  EmailJobOverallStatus,
+  EmailJobStatus,
+  PREHEADER_MAX_LENGTH,
+  type EmailAudienceSegment,
+  type EmailComputedVariable,
+  type IEmailJobDocument,
+  type IEmailTemplate,
+  type IEmailTemplateDocument,
+  type NewsletterIssue,
+  type NewsletterProblem,
+} from '@bike4mind/common';
+import {
+  configuredInternalStaffDomains,
+  resolveEligibleRecipients,
+} from '@bike4mind/server-utils/email/emailRecipients';
+import { authorNewsletter } from '@bike4mind/server-utils/email/newsletter/author';
+import {
+  DEFAULT_NEWSLETTER_VARIABLES,
+  OFFER_ENDS_VARIABLE,
+} from '@bike4mind/server-utils/email/newsletter/campaignReadiness';
+import { renderNewsletterIssue } from '@bike4mind/server-utils/email/newsletter/renderNewsletterIssue';
+import { emailAssetPublicUrl } from '@bike4mind/server-utils/utils/emailAssetUrl';
+import { EMAIL_ASSETS_PREFIX } from '@bike4mind/server-utils/utils/emailAssetsPrefix';
+import { BadRequestError, ConflictError } from '@bike4mind/server-utils/utils/errors';
+import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
+import { describeCampaignSender, resolveSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
+import { preflightEmailImages, type EmailImageFetcher, type EmailImageResult } from './emailImagePreflight';
+
+/** `errorCode` values of the refusals; NEWSLETTER_NOT_READY carries `problems`. */
+export const NEWSLETTER_NOT_READY = 'newsletter_not_ready';
+export const CAMPAIGN_NOT_DRAFT = 'campaign_not_draft';
+export const ISSUE_ID_TAKEN = 'issue_id_taken';
+export const CAMPAIGN_CHANGED = 'campaign_changed';
+
+export interface SaveNewsletterDraftInput {
+  issue: NewsletterIssue & { id: string };
+  segment: EmailAudienceSegment;
+  /** Fills {{offerEndsAt}} with the send start plus this many hours. */
+  offerEndsInHours?: number;
+  /** The signed-in admin: owner, sender and sign-off of the campaign. */
+  admin: { id: string; name?: string | null; email?: string | null };
+}
+
+export interface SavedNewsletterDraft {
+  template: IEmailTemplateDocument;
+  job: IEmailJobDocument;
+  templateCreated: boolean;
+  jobCreated: boolean;
+  audienceCount: number;
+  warnings: NewsletterProblem[];
+}
+
+type StoredDraft = { template: IEmailTemplateDocument | null; job: IEmailJobDocument | null };
+
+const newsletterSlug = (issueId: string) =>
+  `newsletter-${createHash('sha256').update(issueId).digest('hex').slice(0, 16)}`;
+
+const notDraft = (campaignId?: string) =>
+  new ConflictError(
+    'This newsletter is scheduled, sending or already sent, so it can no longer be changed. Use a new issue id.',
+    { errorCode: CAMPAIGN_NOT_DRAFT, ...(campaignId && { campaignId }) }
+  );
+
+const changedMeanwhile = () =>
+  new ConflictError('The campaign changed while the newsletter was being saved. Save it again.', {
+    errorCode: CAMPAIGN_CHANGED,
+  });
+
+/** A campaign nobody outside a test send can have received, and that nothing is about to send. */
+async function isEditable(job: IEmailJobDocument): Promise<boolean> {
+  const untouched = job.status === EmailJobStatus.DRAFT && job.overallStatus === EmailJobOverallStatus.DRAFT;
+  const finishedRun = job.status === EmailJobStatus.COMPLETED && job.overallStatus !== EmailJobOverallStatus.SENDING;
+  if (!untouched && !finishedRun) return false;
+  const { hasReal, hasTest } = await emailSendAttemptRepository.getRunHistory(job.id);
+  return !hasReal && (untouched || hasTest);
+}
+
+/** What the issue is stored as now, refusing anything this admin may not overwrite. */
+async function loadOverwritable(issueId: string, adminId: string): Promise<StoredDraft> {
+  const template = await emailTemplateRepository.findByNewsletterIssueId(issueId);
+  const job = await emailJobRepository.findByNewsletterIssueId(issueId);
+  if ([template, job].some(stored => stored && stored.createdBy !== adminId)) {
+    throw new ConflictError('Another admin already uses this issue id. Choose a different one.', {
+      errorCode: ISSUE_ID_TAKEN,
+    });
+  }
+  if (job && !(await isEditable(job))) throw notDraft(job.id);
+  // Another campaign may send this template too, and rewriting it would change what was approved there.
+  if (template && (await emailJobRepository.hasLiveJobForTemplate(template.id, job?.id))) throw notDraft(job?.id);
+  return { template, job };
+}
+
+const imageProblem = ({ src, reason, status }: EmailImageResult): NewsletterProblem => ({
+  severity: 'error',
+  code: 'image_unavailable',
+  message: `Image "${src}" failed its check: ${reason ?? 'unknown'}${status ? ` (HTTP ${status})` : ''}`,
+  where: 'html',
+});
+
+async function senderProblem(sender: Parameters<typeof describeCampaignSender>[0]): Promise<NewsletterProblem[]> {
+  const { from, ignoredReason } = describeCampaignSender(sender, await resolveSendingPolicy());
+  if (!ignoredReason && from) return [];
+  return [
+    {
+      severity: 'error',
+      code: 'sender_unavailable',
+      message: ignoredReason ?? 'No global sender is configured, so the campaign could not be sent',
+      where: 'sender',
+    },
+  ];
+}
+
+const tokensIn = (...parts: string[]) => [
+  ...new Set(parts.flatMap(part => [...part.matchAll(/\{\{(\w+)\}\}/g)].map(match => match[1]))),
+];
+
+type RenderedDraft = {
+  content: Pick<IEmailTemplate, 'name' | 'subject' | 'preheader' | 'htmlContent' | 'textContent' | 'variables'>;
+  sender: Pick<IEmailTemplate, 'fromName' | 'replyTo'>;
+  computedVariables: EmailComputedVariable[];
+};
+
+/** Creates or rewrites the issue's template and campaign. Idempotent: withTransaction may run it again. */
+async function writeDraft(
+  { issue, segment, admin }: SaveNewsletterDraftInput,
+  { content, sender, computedVariables }: RenderedDraft
+): Promise<Pick<SavedNewsletterDraft, 'template' | 'job' | 'templateCreated' | 'jobCreated'>> {
+  const stored = await loadOverwritable(issue.id, admin.id);
+
+  // fromAddress is never written, so one an admin set in the console survives a re-save.
+  const template = stored.template
+    ? await emailTemplateRepository.update(
+        { id: stored.template.id, ...content, ...sender },
+        {
+          runValidators: true,
+          unset: (['fromName', 'replyTo'] as const).filter(field => sender[field] === undefined),
+        }
+      )
+    : await emailTemplateRepository.create({
+        ...content,
+        ...sender,
+        slug: newsletterSlug(issue.id),
+        category: EmailCategory.NEWSLETTER,
+        isActive: true,
+        newsletterIssueId: issue.id,
+        createdBy: admin.id,
+      });
+  if (!template) throw changedMeanwhile();
+
+  const campaign = {
+    name: content.subject,
+    templateId: template.id,
+    // The template's own, since it decides who has unsubscribed.
+    category: template.category,
+    recipientFilter: { segment },
+    variables: {},
+    computedVariables,
+  };
+  // Status and send history stay as they are after a test run: a late recount completes the job by its
+  // lastSentAt, and must not land on a campaign that looks new and has since been scheduled.
+  const job = stored.job
+    ? await emailJobRepository.updateIfCurrent(stored.job, campaign, ['subject'])
+    : await emailJobRepository.create({
+        ...campaign,
+        status: EmailJobStatus.DRAFT,
+        overallStatus: EmailJobOverallStatus.DRAFT,
+        recipientCount: 0,
+        sentCount: 0,
+        failedCount: 0,
+        cancelledCount: 0,
+        openedCount: 0,
+        clickedCount: 0,
+        totalEmailsSent: 0,
+        newsletter: { issueId: issue.id },
+        createdBy: admin.id,
+      });
+  if (!job) throw changedMeanwhile();
+
+  await emailJobRepository.touchOthersOnTemplate(template.id, job.id);
+  return { template, job, templateCreated: !stored.template, jobCreated: !stored.job };
+}
+
+/**
+ * Renders an issue and saves it as one template and one draft campaign, keyed by the issue id: saving the
+ * same id again rewrites both. Nothing is written unless the issue is ready to send, and never over a
+ * campaign that is scheduled, sending or has any real send attempt.
+ */
+export async function saveNewsletterDraft(
+  input: SaveNewsletterDraftInput,
+  { fetcher }: { fetcher?: EmailImageFetcher } = {}
+): Promise<SavedNewsletterDraft> {
+  const { segment, offerEndsInHours, admin } = input;
+  const stored = await loadOverwritable(input.issue.id, admin.id);
+
+  const { issue, sender, problems: authorProblems } = authorNewsletter(input.issue, admin, process.env.APP_NAME);
+  const computedVariables: EmailComputedVariable[] =
+    offerEndsInHours === undefined
+      ? []
+      : [{ key: OFFER_ENDS_VARIABLE, kind: 'offerEndsAt', offsetHours: offerEndsInHours }];
+  const rendered = renderNewsletterIssue(issue, {
+    assetUrlPrefix: emailAssetPublicUrl(EMAIL_ASSETS_PREFIX),
+    knownVariables: [...DEFAULT_NEWSLETTER_VARIABLES, ...computedVariables.map(rule => rule.key)],
+  });
+
+  const [preflight, recipients, senderProblems] = await Promise.all([
+    preflightEmailImages(rendered.html, { fetcher }),
+    resolveEligibleRecipients({
+      filter: { segment },
+      category: stored.template?.category ?? EmailCategory.NEWSLETTER,
+      staffDomains: configuredInternalStaffDomains(),
+    }),
+    senderProblem({ ...sender, fromAddress: stored.template?.fromAddress }),
+  ]);
+
+  const problems: NewsletterProblem[] = [
+    ...rendered.problems.map(problem =>
+      // Reported only when no offer end rule was given, and then the token would be sent as typed.
+      problem.code === 'conditional_token' ? { ...problem, severity: 'error' as const } : problem
+    ),
+    ...authorProblems,
+    ...senderProblems,
+    ...preflight.results.filter(result => !result.ok).map(imageProblem),
+  ];
+  if (rendered.preheader.length > PREHEADER_MAX_LENGTH)
+    problems.push({
+      severity: 'error',
+      code: 'preheader_too_long',
+      message: `Preheader is ${rendered.preheader.length} characters; the limit is ${PREHEADER_MAX_LENGTH}`,
+      where: 'preheader',
+    });
+  if (problems.some(problem => problem.severity === 'error'))
+    throw new BadRequestError('The newsletter is not ready to save. Fix the listed problems and save again.', {
+      errorCode: NEWSLETTER_NOT_READY,
+      problems,
+    });
+
+  const draft: RenderedDraft = {
+    content: {
+      name: rendered.subject,
+      subject: rendered.subject,
+      preheader: rendered.preheader,
+      htmlContent: rendered.html,
+      textContent: rendered.text,
+      variables: tokensIn(rendered.subject, rendered.preheader, rendered.html, rendered.text),
+    },
+    sender,
+    computedVariables,
+  };
+  const write = () => withTransaction(() => writeDraft(input, draft));
+  const lostRace = (error: unknown) => isDuplicateKeyError(error) || isTransientTransactionError(error);
+  // A duplicate key aborts the transaction, so the winner's rows are only readable from a new one.
+  const saved = await write()
+    .catch(error => {
+      if (!lostRace(error)) throw error;
+      return write();
+    })
+    .catch(error => {
+      throw lostRace(error) ? changedMeanwhile() : error;
+    });
+
+  return { ...saved, audienceCount: recipients.length, warnings: problems };
+}
