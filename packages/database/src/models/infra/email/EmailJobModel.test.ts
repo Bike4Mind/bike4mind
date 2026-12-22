@@ -29,6 +29,40 @@ const createJob = (status: EmailJobStatus) =>
     createdBy: 'admin-1',
   });
 
+describe('EmailJobRepository.updateIfCurrent', () => {
+  it('refuses to write draft content after the scheduler claims the job', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const originalRevision = new Date('2026-01-01T00:00:00Z');
+    await EmailJob.updateOne({ _id: job.id }, { $set: { updatedAt: originalRevision } }, { timestamps: false });
+    const draft = (await emailJobRepository.findById(job.id))!;
+
+    const scheduled = await emailJobRepository.claimForSchedule(job.id, draft.updatedAt, {});
+    expect(scheduled?.updatedAt.getTime()).toBeGreaterThan(originalRevision.getTime());
+    expect(await emailJobRepository.updateIfCurrent(draft, { subject: 'Late edit' })).toBeNull();
+    expect((await emailJobRepository.findById(job.id))?.subject).toBeUndefined();
+  });
+
+  it('refuses a same-status update after a manual send claim', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const draft = (await emailJobRepository.findById(job.id))!;
+    const sending = await emailJobRepository.claimForSending(job.id);
+    expect(sending?.status).toBe(draft.status);
+    expect(await emailJobRepository.updateIfCurrent(draft, { subject: 'Late edit' })).toBeNull();
+  });
+
+  it('accepts a legacy job without a timestamp once and rejects that same stale snapshot', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    await EmailJob.updateOne({ _id: job.id }, { $unset: { updatedAt: '' } }, { timestamps: false });
+    const draft = (await emailJobRepository.findById(job.id))!;
+    expect(draft.updatedAt).toBeUndefined();
+
+    const updated = await emailJobRepository.updateIfCurrent(draft, { subject: 'First edit' });
+    expect(updated?.subject).toBe('First edit');
+    expect(updated?.updatedAt).toBeInstanceOf(Date);
+    expect(await emailJobRepository.updateIfCurrent(draft, { subject: 'Late edit' })).toBeNull();
+  });
+});
+
 describe('EmailJobRepository.claimForStart', () => {
   it('moves a draft job to queued and records who started it', async () => {
     const job = await createJob(EmailJobStatus.DRAFT);
@@ -50,11 +84,47 @@ describe('EmailJobRepository.claimForStart', () => {
     expect(stored?.startedBy).toBeUndefined();
   });
 
+  it('returns null for a draft job a manual send has claimed', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    await emailJobRepository.claimForSending(job.id, { startedAt: new Date() });
+
+    expect(await emailJobRepository.claimForStart(job.id, { startedBy: 'admin-3' })).toBeNull();
+    expect((await EmailJob.findById(job.id))?.status).toBe(EmailJobStatus.DRAFT);
+  });
+
   it('returns null for a missing job', async () => {
     const claimed = await emailJobRepository.claimForStart(new mongoose.Types.ObjectId().toString());
 
     expect(claimed).toBeNull();
   });
+});
+
+describe('EmailJobRepository.claimForSending', () => {
+  it('claims a draft job and stamps the run anchor', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    const startedAt = new Date('2026-01-02T03:04:05Z');
+
+    const claimed = await emailJobRepository.claimForSending(job.id, { startedAt });
+
+    expect(claimed?.overallStatus).toBe(EmailJobOverallStatus.SENDING);
+    expect(claimed?.startedAt?.toISOString()).toBe(startedAt.toISOString());
+  });
+
+  it.each([EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING])(
+    'returns null and keeps startedAt for a %s run started by /start or the scheduler',
+    async status => {
+      const job = await createJob(status);
+      const originalStart = new Date('2026-01-01T00:00:00Z');
+      await EmailJob.updateOne({ _id: job.id }, { $set: { startedAt: originalStart } });
+
+      const claimed = await emailJobRepository.claimForSending(job.id, { startedAt: new Date() });
+
+      expect(claimed).toBeNull();
+      const stored = await EmailJob.findById(job.id);
+      expect(stored?.startedAt?.toISOString()).toBe(originalStart.toISOString());
+      expect(stored?.overallStatus).not.toBe(EmailJobOverallStatus.SENDING);
+    }
+  );
 });
 
 describe('EmailJobRepository.completeRun', () => {
@@ -145,6 +215,17 @@ describe('EmailJobRepository scheduling claims', () => {
     const claimed = await emailJobRepository.claimScheduledForQueue(scheduled.id, scheduled.updatedAt);
     expect(claimed?.status).toBe(EmailJobStatus.QUEUED);
     expect(claimed?.startedBy).toBe('scheduler');
+    expect(claimed?.startedAt).toBeInstanceOf(Date);
+  });
+
+  it('claimScheduledForQueue skips a scheduled job a manual send has claimed', async () => {
+    const job = await createJob(EmailJobStatus.SCHEDULED);
+    const sending = await emailJobRepository.claimForSending(job.id, { startedAt: new Date() });
+    if (!sending) throw new Error('expected the manual send to claim the job');
+    expect(sending.status).toBe(EmailJobStatus.SCHEDULED);
+
+    expect(await emailJobRepository.claimScheduledForQueue(job.id, sending.updatedAt)).toBeNull();
+    expect((await EmailJob.findById(job.id))?.status).toBe(EmailJobStatus.SCHEDULED);
   });
 
   it('transitionStatus with expectedUpdatedAt matches only an unwritten job', async () => {
@@ -164,6 +245,40 @@ describe('EmailJobRepository scheduling claims', () => {
     );
     expect(await emailJobRepository.transitionStatus(job.id, EmailJobStatus.QUEUED, EmailJobStatus.FAILED)).toBe(true);
     expect((await EmailJob.findById(job.id))?.status).toBe(EmailJobStatus.FAILED);
+  });
+});
+
+describe('EmailJobRepository.transitionStatus unset', () => {
+  it('clears the named fields in the same write', async () => {
+    const job = await createJob(EmailJobStatus.QUEUED);
+    await EmailJob.updateOne({ _id: job._id }, { $set: { startedBy: 'admin-1', startedAt: new Date() } }).exec();
+
+    await emailJobRepository.transitionStatus(job.id, EmailJobStatus.QUEUED, EmailJobStatus.DRAFT, undefined, [
+      'startedAt',
+      'startedBy',
+    ]);
+
+    const after = await EmailJob.findById(job.id);
+    expect(after?.status).toBe(EmailJobStatus.DRAFT);
+    expect(after?.startedAt).toBeUndefined();
+    expect(after?.startedBy).toBeUndefined();
+  });
+});
+
+describe('EmailJob computedVariables bounds', () => {
+  it.each([
+    ['a key with a dot', { key: 'a.b', kind: 'offerEndsAt', offsetHours: 1 }],
+    ['zero hours', { key: 'ends', kind: 'offerEndsAt', offsetHours: 0 }],
+    ['too many hours', { key: 'ends', kind: 'offerEndsAt', offsetHours: 8761 }],
+  ])('rejects %s', async (_label, rule) => {
+    const job = new EmailJob({
+      name: 'Launch',
+      templateId: 'tpl-1',
+      category: EmailCategory.MARKETING,
+      createdBy: 'admin-1',
+      computedVariables: [rule],
+    });
+    await expect(job.validate()).rejects.toThrow();
   });
 });
 
@@ -212,5 +327,49 @@ describe('EmailJobRepository.hasLiveJobForTemplate', () => {
     ).exec();
     expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(true);
     expect(await emailJobRepository.hasLiveJobForTemplate('tpl-2')).toBe(false);
+  });
+});
+
+describe('EmailJob web version token', () => {
+  it('gives each new job its own 128-bit base64url token', async () => {
+    const first = await createJob(EmailJobStatus.DRAFT);
+    const second = await createJob(EmailJobStatus.DRAFT);
+
+    expect(first.webVersionToken).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(second.webVersionToken).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(first.webVersionToken).not.toBe(second.webVersionToken);
+    expect((await EmailJob.findById(first.id).lean())?.webVersionToken).toBe(first.webVersionToken);
+  });
+
+  it('rejects a second job with the same token', async () => {
+    const first = await createJob(EmailJobStatus.DRAFT);
+    await EmailJob.init();
+
+    await expect(
+      EmailJob.create({
+        name: 'Dup',
+        templateId: 'tpl-1',
+        category: EmailCategory.MARKETING,
+        createdBy: 'admin-1',
+        webVersionToken: first.webVersionToken,
+      })
+    ).rejects.toThrow(/duplicate key/);
+  });
+
+  it('reads a job created before tokens without inventing one, and ensureWebVersionToken stores one once', async () => {
+    const job = await createJob(EmailJobStatus.DRAFT);
+    await EmailJob.collection.updateOne({ _id: job._id }, { $unset: { webVersionToken: '' } });
+
+    expect((await emailJobRepository.findById(job.id))?.webVersionToken).toBeUndefined();
+
+    const token = await emailJobRepository.ensureWebVersionToken(job.id);
+    expect(token).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(await emailJobRepository.ensureWebVersionToken(job.id)).toBe(token);
+    expect((await emailJobRepository.findByWebVersionToken(token!))?.id).toBe(job.id);
+  });
+
+  it('finds nothing for an unknown token', async () => {
+    await createJob(EmailJobStatus.DRAFT);
+    expect(await emailJobRepository.findByWebVersionToken('ZZZZZZZZZZZZZZZZZZZZZZ')).toBeNull();
   });
 });

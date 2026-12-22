@@ -22,13 +22,13 @@ const renderButton = (props: React.ComponentProps<typeof CreateAgentButton>) =>
 // phone from a desktop; read the authored rules that target the element instead.
 const authoredDisplayRules = (el: Element): string[] => {
   const found: string[] = [];
-  // Workers are reused across files, so sheets from other tests can hold selectors jsdom cannot
-  // parse (e.g. ::-moz-selection); those can never target this element.
+  // Reused jsdom workers can keep global selectors that their selector engine cannot parse.
   const matches = (selector: string) => {
     try {
       return el.matches(selector);
-    } catch {
-      return false;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'SyntaxError') return false;
+      throw error;
     }
   };
   const visit = (rules: CSSRuleList) => {
@@ -60,9 +60,16 @@ describe('CreateAgentButton', () => {
   });
 
   it('does not hide the empty-state label at the base (phone) breakpoint', () => {
-    renderButton({ variant: 'empty' });
-    const label = screen.getByText('Create your first agent');
-    expect(authoredDisplayRules(label)).toEqual(['block']);
+    const style = document.createElement('style');
+    style.textContent = '::-moz-selection { color: inherit; }';
+    document.head.append(style);
+    try {
+      renderButton({ variant: 'empty' });
+      const label = screen.getByText('Create your first agent');
+      expect(authoredDisplayRules(label)).toEqual(['block']);
+    } finally {
+      style.remove();
+    }
   });
 
   it('keeps the header label hidden at the base (phone) breakpoint', () => {

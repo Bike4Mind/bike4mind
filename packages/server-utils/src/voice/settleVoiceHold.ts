@@ -18,6 +18,7 @@ import { recordKeySpendSafely } from '@bike4mind/services/billing/keyMonthlySpen
 import { keySpendMeterDb } from '../billing/keySpendMeter';
 import { spendFreezeSubjectForRequest } from '../billing/spendFreezeSubject';
 import { creditsForElapsed, realtimeCreditsFloor } from './voiceSessionLimits';
+import { emitVoiceConnectedSeconds } from './voicePlanUsage';
 
 const logger = new Logger({ metadata: { service: 'voiceHoldSettlement' } });
 
@@ -104,7 +105,8 @@ type AgentCallUsage = { payerId: string; connectedSeconds: number; apiKeyId?: st
 /**
  * The analytics row for a settled ElevenLabs agent call, so agent minutes count against the vendor plan like every
  * other ElevenLabs path (see elevenLabsPlanUsage.ts). Units are the connected seconds, uncapped by the hold: the
- * vendor bills the call's real length. Agent calls always run on the platform key. Never throws: the credits moved.
+ * vendor bills the call's real length. Agent calls always run on the platform key. Also emits the call's
+ * ConnectedSeconds metric (voicePlanUsage.ts). Never throws: the credits moved.
  */
 async function recordAgentCallUsage(hold: VoiceHold, call: AgentCallUsage, chargedCredits: number): Promise<void> {
   try {
@@ -131,6 +133,7 @@ async function recordAgentCallUsage(hold: VoiceHold, call: AgentCallUsage, charg
   } catch (err) {
     logger.warn('failed to record voice agent usage event', { sessionId: hold.id, err });
   }
+  await emitVoiceConnectedSeconds(hold.userId, call.connectedSeconds, logger);
 }
 
 /**

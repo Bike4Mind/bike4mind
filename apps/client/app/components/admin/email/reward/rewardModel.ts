@@ -5,6 +5,7 @@ import type {
   UpdateCampaignBonusInput,
 } from '@client/app/hooks/data/gearPromotions';
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
+import { DEFAULT_CAMPAIGN_TIME_ZONE, isoToZonedWallTime, zonedWallTimeToIso } from '@bike4mind/common';
 
 /**
  * Pure state for the campaign Reward section: the editable form of one bonus, what it would spend,
@@ -42,9 +43,11 @@ export type BonusForm = {
   action: string;
   amount: string;
   firstN: string;
-  /** `datetime-local` value in the browser's zone; empty means "when the campaign is sent". */
+  /** `datetime-local` wall time in `timeZone`; empty means "when the campaign is sent". */
   startsAt: string;
   endsAt: string;
+  /** IANA zone Starts and Ends are entered in. */
+  timeZone: string;
   /** Days after Ends a reader can still claim; DEFAULT_CLAIM_GRACE_DAYS in GearPromotionModel.ts. */
   claimGraceDays: string;
   minSeconds: string;
@@ -59,7 +62,17 @@ export type BonusField = keyof BonusForm | 'maxSpend';
 
 /** Fields the server lets an admin change in each status (EDITABLE_FIELDS in promotionAdmin.ts). */
 const EDITABLE: Record<CampaignBonusStatus, ReadonlySet<keyof BonusForm>> = {
-  draft: new Set(['action', 'amount', 'firstN', 'startsAt', 'endsAt', 'claimGraceDays', 'minSeconds', 'blurb']),
+  draft: new Set([
+    'action',
+    'amount',
+    'firstN',
+    'startsAt',
+    'endsAt',
+    'timeZone',
+    'claimGraceDays',
+    'minSeconds',
+    'blurb',
+  ]),
   active: new Set(['firstN', 'endsAt', 'claimGraceDays', 'blurb']),
   paused: new Set(['firstN', 'endsAt', 'claimGraceDays', 'blurb']),
   ended: new Set(),
@@ -67,27 +80,26 @@ const EDITABLE: Record<CampaignBonusStatus, ReadonlySet<keyof BonusForm>> = {
 
 export const isEditable = (status: CampaignBonusStatus, field: keyof BonusForm) => EDITABLE[status].has(field);
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export const isRunning = (status: CampaignBonusStatus) => status === 'active' || status === 'paused';
 
-const pad = (value: number) => String(value).padStart(2, '0');
+const wallTimeOf = (iso: string, timeZone: string) =>
+  Number.isNaN(new Date(iso).getTime()) ? '' : isoToZonedWallTime(iso, timeZone);
 
-export function toDatetimeLocal(iso: string | Date): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-export const fromDatetimeLocal = (value: string): string | undefined =>
-  value ? new Date(value).toISOString() : undefined;
+/** The instant a form's wall time names in the form's zone. */
+export const instantOf = (value: string, timeZone: string): string | undefined => zonedWallTimeToIso(value, timeZone);
 
 export function formFromBonus(bonus: CampaignBonus): BonusForm {
   const minSeconds = bonus.trigger.params.minConnectedSeconds;
+  const timeZone = bonus.timeZone ?? DEFAULT_CAMPAIGN_TIME_ZONE;
   return {
     action: bonus.trigger.action,
     amount: String(bonus.reward.amount),
     firstN: bonus.firstN === null ? '' : String(bonus.firstN),
-    startsAt: toDatetimeLocal(bonus.startsAt),
-    endsAt: toDatetimeLocal(bonus.endsAt),
+    startsAt: wallTimeOf(bonus.startsAt, timeZone),
+    endsAt: wallTimeOf(bonus.endsAt, timeZone),
+    timeZone,
     claimGraceDays: String(bonus.claimGraceDays ?? DEFAULT_CLAIM_GRACE_DAYS),
     minSeconds: typeof minSeconds === 'number' ? String(minSeconds) : '',
     blurb: bonus.blurb ?? '',
@@ -95,16 +107,19 @@ export function formFromBonus(bonus: CampaignBonus): BonusForm {
 }
 
 /** A new draft: a week long, ending at the end of a day; the amount is left for the admin to choose. */
-export function newBonusForm(action: string, now: Date = new Date()): BonusForm {
-  const ends = new Date(now);
-  ends.setDate(ends.getDate() + 7);
-  ends.setHours(23, 59, 0, 0);
+export function newBonusForm(
+  action: string,
+  now: Date = new Date(),
+  timeZone: string = DEFAULT_CAMPAIGN_TIME_ZONE
+): BonusForm {
+  const weekOut = isoToZonedWallTime(new Date(now.getTime() + 7 * DAY_MS), timeZone);
   return {
     action,
     amount: '',
     firstN: '',
     startsAt: '',
-    endsAt: toDatetimeLocal(ends),
+    endsAt: `${weekOut.slice(0, 10)}T23:59`,
+    timeZone,
     claimGraceDays: String(DEFAULT_CLAIM_GRACE_DAYS),
     minSeconds: '',
     blurb: '',
@@ -138,7 +153,10 @@ export function validateForm(form: BonusForm, status: CampaignBonusStatus, claim
   if (graceDays === null || graceDays > MAX_CLAIM_GRACE_DAYS)
     errors.claimGraceDays = `Enter 0 to ${MAX_CLAIM_GRACE_DAYS} days.`;
   if (!form.endsAt) errors.endsAt = 'Pick when the bonus ends.';
-  else if (form.startsAt && new Date(form.endsAt) <= new Date(form.startsAt))
+  else if (
+    form.startsAt &&
+    new Date(instantOf(form.endsAt, form.timeZone) ?? '') <= new Date(instantOf(form.startsAt, form.timeZone) ?? '')
+  )
     errors.endsAt = 'Ends must be after Starts.';
   return errors;
 }
@@ -182,8 +200,9 @@ export function createBody(form: BonusForm, campaignId: string): CreateCampaignB
     trigger: triggerOf(form),
     reward: { kind: 'credits', amount: wholeOrNull(form.amount) ?? 0 },
     firstN: wholeOrNull(form.firstN),
-    ...(form.startsAt && { startsAt: fromDatetimeLocal(form.startsAt) }),
-    endsAt: fromDatetimeLocal(form.endsAt) ?? '',
+    ...(form.startsAt && { startsAt: instantOf(form.startsAt, form.timeZone) }),
+    endsAt: instantOf(form.endsAt, form.timeZone) ?? '',
+    timeZone: form.timeZone,
     claimGraceDays: wholeOrNull(form.claimGraceDays) ?? DEFAULT_CLAIM_GRACE_DAYS,
     blurb: textOrNull(form.blurb),
   };
@@ -196,8 +215,11 @@ export function patchBody(saved: BonusForm, form: BonusForm, status: CampaignBon
   if (changed('action') || changed('minSeconds')) patch.trigger = triggerOf(form);
   if (changed('amount')) patch.reward = { kind: 'credits', amount: wholeOrNull(form.amount) ?? 0 };
   if (changed('firstN')) patch.firstN = wholeOrNull(form.firstN);
-  if (changed('startsAt') && form.startsAt) patch.startsAt = fromDatetimeLocal(form.startsAt);
-  if (changed('endsAt')) patch.endsAt = fromDatetimeLocal(form.endsAt);
+  // A new zone moves the instants the unchanged wall times name, so both are re-sent with it.
+  const zoneChanged = changed('timeZone');
+  if (zoneChanged) patch.timeZone = form.timeZone;
+  if ((changed('startsAt') || zoneChanged) && form.startsAt) patch.startsAt = instantOf(form.startsAt, form.timeZone);
+  if (changed('endsAt') || zoneChanged) patch.endsAt = instantOf(form.endsAt, form.timeZone);
   if (changed('claimGraceDays')) patch.claimGraceDays = wholeOrNull(form.claimGraceDays) ?? DEFAULT_CLAIM_GRACE_DAYS;
   if (changed('blurb')) patch.blurb = textOrNull(form.blurb);
   return patch;
@@ -215,6 +237,8 @@ export function formFieldOf(serverField: unknown): BonusField | null {
       return 'startsAt';
     case 'endsAt':
       return 'endsAt';
+    case 'timeZone':
+      return 'timeZone';
     case 'claimGraceDays':
       return 'claimGraceDays';
     case 'trigger.params':
@@ -234,30 +258,54 @@ export function formFieldOf(serverField: unknown): BonusField | null {
 export const formatNumber = (value: number) => value.toLocaleString('en-US');
 export const formatCredits = (value: number) => `${formatNumber(value)} credits`;
 
-export const formatDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+export const formatDay = (iso: string, timeZone?: string) =>
+  new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone });
 
-export const formatWindow = (startsAt: string, endsAt: string) => `${formatDay(startsAt)} - ${formatDay(endsAt)}`;
+/** "CT" for America/Chicago; the GMT offset where Intl has no generic name. */
+export const zoneAbbrev = (timeZone: string, at: string | Date = new Date()) =>
+  new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'shortGeneric' })
+    .formatToParts(new Date(at))
+    .find(part => part.type === 'timeZoneName')?.value ?? timeZone;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+const zoneLabels = new Map<string, string>();
 
-/** The claim-by a form would save: Ends plus the grace days, mirroring promotionClaimBy (GearPromotionModel.ts). */
-export function claimByOf(form: Pick<BonusForm, 'endsAt' | 'claimGraceDays'>): Date | null {
-  const graceDays = wholeOrNull(form.claimGraceDays);
-  if (!form.endsAt || graceDays === null) return null;
-  const ends = new Date(form.endsAt);
-  return Number.isNaN(ends.getTime()) ? null : new Date(ends.getTime() + graceDays * DAY_MS);
+const zoneLabel = (timeZone: string) => {
+  let label = zoneLabels.get(timeZone);
+  if (label === undefined) {
+    let name: string | undefined;
+    try {
+      name = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longGeneric' })
+        .formatToParts(new Date())
+        .find(part => part.type === 'timeZoneName')?.value;
+    } catch {
+      // A stored zone this browser's Intl lacks is listed by its IANA name.
+    }
+    label = name ? `${name} (${timeZone})` : timeZone;
+    zoneLabels.set(timeZone, label);
+  }
+  return label;
+};
+
+let allZones: string[] | null = null;
+
+/** Every zone the browser knows, the default first; `current` is kept even if the browser lacks it. */
+export function timeZoneOptions(current: string): { value: string; label: string }[] {
+  allZones ??= typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+  const zones = [DEFAULT_CAMPAIGN_TIME_ZONE, ...allZones.filter(zone => zone !== DEFAULT_CAMPAIGN_TIME_ZONE)];
+  if (!zones.includes(current)) zones.splice(1, 0, current);
+  return zones.map(zone => ({ value: zone, label: zoneLabel(zone) }));
 }
 
-/** "Mon, Dec 28, 12:00 PM CST" in the admin's zone. */
-export const formatDateTime = (value: string | Date) =>
-  new Date(value).toLocaleString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZoneName: 'short',
-  });
+export const formatWindow = (startsAt: string, endsAt: string, timeZone: string = DEFAULT_CAMPAIGN_TIME_ZONE) =>
+  `${formatDay(startsAt, timeZone)} - ${formatDay(endsAt, timeZone)} ${zoneAbbrev(timeZone, endsAt)}`;
+
+/** The claim-by a form would save: Ends plus the grace days, mirroring promotionClaimBy (GearPromotionModel.ts). */
+export function claimByOf(form: Pick<BonusForm, 'endsAt' | 'claimGraceDays' | 'timeZone'>): Date | null {
+  const graceDays = wholeOrNull(form.claimGraceDays);
+  if (!form.endsAt || graceDays === null) return null;
+  const ends = new Date(instantOf(form.endsAt, form.timeZone) ?? '');
+  return Number.isNaN(ends.getTime()) ? null : new Date(ends.getTime() + graceDays * DAY_MS);
+}
 
 /**
  * The chip for a bonus. A running bonus past its Ends takes no new qualifying actions: until its

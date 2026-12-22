@@ -92,6 +92,7 @@ vi.mock('@bike4mind/database', () => ({
     findById: () => found({ overallStatus: 'draft' }),
     hasLiveJobForTemplate: () => Promise.resolve(false),
     update: writeSpy,
+    updateIfCurrent: writeSpy,
   },
   // `userId` matches the request user below, so the ownership check passes and the body
   // validation is what decides the outcome.

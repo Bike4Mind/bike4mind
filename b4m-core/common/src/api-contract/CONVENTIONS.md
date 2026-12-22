@@ -144,6 +144,7 @@ re-deciding per endpoint:
 | Every voice call slot on the deployment (or the free-account share) is in use, so a voice call cannot start (`Retry-After`) | `503` | `voice_capacity_reached` |
 | The voice provider failed to open a call, or its agent cannot take calls (`Retry-After`) | `503` | `voice_provider_unavailable` |
 | The caller already has as many voice calls open as one account may | `403` | `voice_user_limit` |
+| Voice is paused for free accounts until the voice plan's minutes reset (paid accounts are not affected) | `403` | `voice_free_paused` |
 | Insufficient credits | `422` | `insufficient_credits` |
 | Spend cap exceeded | `422` | `spend_cap_exceeded` |
 | An admin paused spending for the account, organization or API key | `403` | `spend_frozen` (the body carries `frozenScope`: `user`, `organization` or `api_key`, and `frozenAt`; never the reason; not retryable) |

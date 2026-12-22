@@ -4,6 +4,8 @@ import type {
   ApiKeyBillingOwnerType,
   ApiKeyCompletionSource,
   IUserApiKeyBaseline,
+  McpCallOutcome,
+  McpErrorCause,
   PayerStanding,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
@@ -21,6 +23,10 @@ export interface LogApiKeyUsageParams {
   mcpClient?: string;
   /** The tool a hosted MCP `tools/call` ran. */
   mcpTool?: string;
+  mcpOutcome?: McpCallOutcome;
+  mcpErrorCause?: McpErrorCause;
+  /** Public id of the live-artifact page the call acted on. */
+  mcpPage?: string;
   ownerType: ApiKeyBillingOwnerType;
   /** Set for an exchange key only. */
   oauthClientId?: string;
@@ -30,9 +36,20 @@ export interface LogApiKeyUsageParams {
   logger?: Logger;
 }
 
-const optionalAttributionFields = ({ oauthClientId, payerStanding, mcpClient, mcpTool }: LogApiKeyUsageParams) => ({
+const optionalAttributionFields = ({
+  oauthClientId,
+  payerStanding,
+  mcpClient,
+  mcpTool,
+  mcpOutcome,
+  mcpErrorCause,
+  mcpPage,
+}: LogApiKeyUsageParams) => ({
   ...(mcpClient ? { mcpClient } : {}),
   ...(mcpTool ? { mcpTool } : {}),
+  ...(mcpOutcome ? { mcpOutcome } : {}),
+  ...(mcpErrorCause ? { mcpErrorCause } : {}),
+  ...(mcpPage ? { mcpPage } : {}),
   ...(oauthClientId ? { oauthClientId } : {}),
   ...(oauthClientId && payerStanding ? { payerStanding } : {}),
 });

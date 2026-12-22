@@ -443,6 +443,9 @@ export const apiKeyAuth = (
           payerStanding: usageInfo.payerStanding,
           // Read at finish: the hosted MCP route sets it while handling.
           mcpTool: req.mcpTool,
+          mcpOutcome: req.mcpOutcome,
+          mcpErrorCause: req.mcpErrorCause,
+          mcpPage: req.mcpPage,
           logger: req.logger,
         }).catch(err => {
           req.logger?.warn('Failed to log detailed API key usage', err);

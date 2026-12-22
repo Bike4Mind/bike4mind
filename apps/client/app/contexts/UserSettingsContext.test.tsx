@@ -1,8 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { stepTextSize, type TextSize } from '@bike4mind/common';
+import { DEFAULT_TEXT_SIZE, stepTextSize, type TextSize } from '@bike4mind/common';
 import { UserSettingsProvider, useUserSettings } from './UserSettingsContext';
 
 type MockUser = { id: string; preferences: Record<string, unknown> } & Record<string, unknown>;
@@ -245,7 +245,7 @@ describe('UserSettingsContext - concurrent toggles vs. a failed write', () => {
 
     const { result } = renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
 
-    // Same tick, so neither call sees the other's store write: this is the race.
+    // Same tick: the second write queues behind the first.
     await act(async () => {
       result.current.updatePreferences({ experimentalFeatures: { enableAgents: true } });
       result.current.updatePreferences({ experimentalFeatures: { enableArtifacts: true } });
@@ -258,7 +258,7 @@ describe('UserSettingsContext - concurrent toggles vs. a failed write', () => {
     warn.mockRestore();
   });
 
-  it('silently drops the losing toggle from the persisted payload', async () => {
+  it('keeps the first toggle in the second write instead of dropping it', async () => {
     vi.mocked(updateUserToServer).mockResolvedValue({});
 
     const { result } = renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
@@ -268,13 +268,13 @@ describe('UserSettingsContext - concurrent toggles vs. a failed write', () => {
       result.current.updatePreferences({ experimentalFeatures: { enableArtifacts: true } });
     });
 
-    // Both calls built their payload from the same stale base, so the second write
-    // carries only its own key - enableAgents never reaches the server.
+    // The second write waits for the first and builds its payload from the store the first
+    // left, so it carries both toggles.
     const secondPayload = vi.mocked(updateUserToServer).mock.calls[1][1] as {
       preferences: { experimentalFeatures: Record<string, boolean> };
     };
     expect(secondPayload.preferences.experimentalFeatures.enableArtifacts).toBe(true);
-    expect(secondPayload.preferences.experimentalFeatures.enableAgents).toBeUndefined();
+    expect(secondPayload.preferences.experimentalFeatures.enableAgents).toBe(true);
   });
 
   it('reaches the write-failure path when the server genuinely rejects', async () => {
@@ -820,12 +820,21 @@ describe('UserSettingsContext - model access revision wiring', () => {
   });
 });
 
-describe('UserSettingsContext - quick writes of one key: last write wins', () => {
+describe('UserSettingsContext - quick preference saves: one at a time, last pick wins', () => {
   type Settings = ReturnType<typeof useUserSettings>;
-  type HeldWrite = { textSize: unknown; resolve: () => void; reject: (error: unknown) => void };
+  type Saved = Awaited<ReturnType<Settings['updatePreferences']>>;
+  type HeldWrite = {
+    preferences: Record<string, unknown>;
+    rerunTelemetryDeletion?: boolean;
+    settled: boolean;
+    resolve: (response?: unknown) => void;
+    reject: (error: unknown) => void;
+  };
 
   let writes: HeldWrite[];
   let seen: TextSize[];
+  let inFlight: number;
+  let maxInFlight: number;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -834,11 +843,30 @@ describe('UserSettingsContext - quick writes of one key: last write wins', () =>
     useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 150 } } });
     writes = [];
     seen = [];
+    inFlight = 0;
+    maxInFlight = 0;
     // Every save stays in flight until the test settles it, like PUTs still on the wire.
     vi.mocked(updateUserToServer).mockImplementation(
       (_userId, body) =>
         new Promise((resolve, reject) => {
-          writes.push({ textSize: body.preferences?.textSize, resolve: () => resolve({}), reject });
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          const write: HeldWrite = {
+            preferences: body.preferences as Record<string, unknown>,
+            rerunTelemetryDeletion: body.rerunTelemetryDeletion,
+            settled: false,
+            resolve: response => {
+              write.settled = true;
+              inFlight -= 1;
+              resolve(response ?? {});
+            },
+            reject: error => {
+              write.settled = true;
+              inFlight -= 1;
+              reject(error);
+            },
+          };
+          writes.push(write);
         })
     );
   });
@@ -854,6 +882,8 @@ describe('UserSettingsContext - quick writes of one key: last write wins', () =>
     ).result;
   }
 
+  const textSizes = () => writes.map(write => write.preferences.textSize);
+
   // What TextSizeStepper does on a click: step from the size on screen and save it.
   function click(result: { current: Settings }, direction: 'smaller' | 'larger') {
     act(() => {
@@ -862,70 +892,160 @@ describe('UserSettingsContext - quick writes of one key: last write wins', () =>
     });
   }
 
-  // A `users` socket push: the server's preferences as of the write it reports.
+  function save(result: { current: Settings }, diff: Parameters<Settings['updatePreferences']>[0]) {
+    act(() => {
+      void result.current.updatePreferences(diff);
+    });
+  }
+
+  // A `users` socket push: the server's preferences as of the save it reports.
   function serverEcho(preferences: Record<string, unknown>) {
     act(() => {
       useUser.setState({ currentUser: { ...storedUser(), preferences: { experimentalFeatures: {}, ...preferences } } });
     });
   }
 
-  async function settle(index: number, error?: unknown) {
+  async function settle(index: number, outcome?: { error?: unknown; response?: unknown }) {
     await act(async () => {
-      if (error) writes[index].reject(error);
-      else writes[index].resolve();
+      if (outcome?.error) writes[index].reject(outcome.error);
+      else writes[index].resolve(outcome?.response);
     });
   }
 
-  it('lands four quick Smaller clicks from 150 on 90 when the echo of 125 arrives mid-burst', async () => {
+  it('sends four quick Smaller clicks from 150 as two saves, 90 only once 125 has settled', async () => {
     const result = renderSettings();
 
-    click(result, 'smaller');
-    click(result, 'smaller');
-    click(result, 'smaller');
-    expect(writes.map(write => write.textSize)).toEqual([125, 110, 100]);
-    const afterThirdClick = seen.length;
+    for (let i = 0; i < 4; i++) click(result, 'smaller');
+    expect(textSizes()).toEqual([125]);
+    expect(result.current.settings.textSize).toBe(90);
+    const afterLastClick = seen.length;
 
     await settle(0);
+    expect(textSizes()).toEqual([125, 90]);
+    // The 125 save's echo lands while the 90 save is still on the wire.
     serverEcho({ textSize: 125 });
-    expect(result.current.settings.textSize).toBe(100);
-
-    click(result, 'smaller');
-    serverEcho({ textSize: 110 });
     await settle(1);
-    serverEcho({ textSize: 100 });
-    await settle(2);
-    await settle(3);
     serverEcho({ textSize: 90 });
 
-    expect(writes.map(write => write.textSize)).toEqual([125, 110, 100, 90]);
-    expect(seen.slice(afterThirdClick)).not.toContain(125);
+    expect(seen.slice(afterLastClick)).not.toContain(125);
     expect(result.current.settings.textSize).toBe(90);
     expect(storedPrefs().textSize).toBe(90);
+    expect(maxInFlight).toBe(1);
   });
 
-  it('lands four quick Larger clicks from 90 on 150 when the echo of 100 arrives mid-burst', async () => {
+  it('lands quick Larger clicks from 90 on 150 when more clicks queue behind a save in flight', async () => {
     useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 90 } } });
     const result = renderSettings();
 
-    click(result, 'larger');
-    click(result, 'larger');
-    click(result, 'larger');
+    for (let i = 0; i < 3; i++) click(result, 'larger');
     const afterThirdClick = seen.length;
     await settle(0);
     serverEcho({ textSize: 100 });
     expect(result.current.settings.textSize).toBe(125);
 
     click(result, 'larger');
-    for (const index of [1, 2, 3]) await settle(index);
+    await settle(1);
+    serverEcho({ textSize: 125 });
+    await settle(2);
     serverEcho({ textSize: 150 });
 
-    expect(writes.map(write => write.textSize)).toEqual([100, 110, 125, 150]);
+    expect(textSizes()).toEqual([100, 125, 150]);
     expect(seen.slice(afterThirdClick)).not.toContain(100);
     expect(result.current.settings.textSize).toBe(150);
+    expect(maxInFlight).toBe(1);
+  });
+
+  it('never has two saves in flight across a burst that mixes keys', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    save(result, { showDebug: true });
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    click(result, 'smaller');
+    await settle(0);
+    click(result, 'smaller');
+    save(result, { showDebug: false });
+    while (writes.some(write => !write.settled)) {
+      await settle(writes.findIndex(write => !write.settled));
+    }
+
+    expect(maxInFlight).toBe(1);
+    expect(writes).toHaveLength(3);
+    const last = writes[2].preferences;
+    expect(last.textSize).toBe(100);
+    expect(last.showDebug).toBe(false);
+    expect(last.experimentalFeatures).toEqual({ enableAgents: true });
+    expect(storedPrefs().textSize).toBe(100);
+  });
+
+  it('sends the queued pick when the save in flight fails, and keeps it on screen', async () => {
+    const result = renderSettings();
+
+    for (let i = 0; i < 3; i++) click(result, 'smaller');
+    const afterThirdClick = seen.length;
+    await settle(0, { error: axiosError(500) });
+
+    expect(textSizes()).toEqual([125, 100]);
+    expect(result.current.settings.textSize).toBe(100);
+
+    await settle(1);
+    serverEcho({ textSize: 100 });
+    expect(seen.slice(afterThirdClick)).toEqual(expect.not.arrayContaining([150, 125]));
+    expect(result.current.settings.textSize).toBe(100);
+    expect(storedPrefs().textSize).toBe(100);
+  });
+
+  it('resolves a caller with undefined when its save fails', async () => {
+    const result = renderSettings();
+    let saved: Saved = { telemetryDeletion: undefined };
+
+    act(() => {
+      void result.current.updatePreferences({ textSize: 125 }).then(value => {
+        saved = value;
+      });
+    });
+    await settle(0, { error: axiosError(500) });
+
+    expect(saved).toBeUndefined();
+  });
+
+  it('returns to the server value when the latest save fails', async () => {
+    const result = renderSettings();
+
+    for (let i = 0; i < 3; i++) click(result, 'smaller');
+    await settle(0);
+    serverEcho({ textSize: 125 });
+    expect(result.current.settings.textSize).toBe(100);
+
+    await settle(1, { error: axiosError(500) });
+
+    expect(textSizes()).toEqual([125, 100]);
+    expect(result.current.settings.textSize).toBe(125);
+    expect(mockToastError).toHaveBeenCalledTimes(1);
+  });
+
+  it('carries the queued size in a save of another key made behind it', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    click(result, 'smaller');
+    serverEcho({ textSize: 125 });
+    save(result, { showDebug: true });
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    expect(writes).toHaveLength(1);
+
+    await settle(0);
+
+    expect(writes).toHaveLength(2);
+    expect(writes[1].preferences).toMatchObject({
+      textSize: 110,
+      showDebug: true,
+      experimentalFeatures: { enableAgents: true },
+    });
   });
 
   // The final echo can be slow or missing (a silent socket). The store seeds identify and the
-  // next write, so the saved size must be in it, not the older echo's.
+  // next save, so the saved size must be in it, not the older echo's.
   it('puts the saved size back in the store when the last echo seen is an older one', async () => {
     const result = renderSettings();
 
@@ -937,59 +1057,8 @@ describe('UserSettingsContext - quick writes of one key: last write wins', () =>
 
     expect(storedPrefs().textSize).toBe(110);
     expect(result.current.settings.textSize).toBe(110);
-    act(() => {
-      void result.current.updatePreferences({ showDebug: true });
-    });
-    expect(writes[2].textSize).toBe(110);
-  });
-
-  it('carries the pending size in a write of another key made while an older echo holds the store', () => {
-    const result = renderSettings();
-
-    click(result, 'smaller');
-    click(result, 'smaller');
-    serverEcho({ textSize: 125 });
-    act(() => {
-      void result.current.updatePreferences({ showDebug: true });
-    });
-
-    expect(writes[2].textSize).toBe(110);
-  });
-
-  it('returns to the server value when the latest write fails', async () => {
-    const result = renderSettings();
-
-    click(result, 'smaller');
-    click(result, 'smaller');
-    click(result, 'smaller');
-    await settle(0);
-    serverEcho({ textSize: 125 });
-    await settle(1);
-    serverEcho({ textSize: 110 });
-    expect(result.current.settings.textSize).toBe(100);
-
-    await settle(2, axiosError(500));
-
-    expect(result.current.settings.textSize).toBe(110);
-    expect(mockToastError).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps the later pick when an earlier write fails while it is still pending', async () => {
-    const result = renderSettings();
-
-    click(result, 'smaller');
-    click(result, 'smaller');
-    click(result, 'smaller');
-    await settle(0);
-    serverEcho({ textSize: 125 });
-    await settle(1, axiosError(500));
-
-    expect(result.current.settings.textSize).toBe(100);
-
-    await settle(2);
-    serverEcho({ textSize: 100 });
-    expect(result.current.settings.textSize).toBe(100);
-    expect(storedPrefs().textSize).toBe(100);
+    save(result, { showDebug: true });
+    expect(writes[2].preferences.textSize).toBe(110);
   });
 
   it('still applies a server push for a key with no pending write', async () => {
@@ -1003,26 +1072,685 @@ describe('UserSettingsContext - quick writes of one key: last write wins', () =>
     expect(result.current.settings.textSize).toBe(125);
 
     await settle(0);
-    serverEcho({ textSize: 110, showDebug: true });
-    expect(result.current.settings.textSize).toBe(110);
+    serverEcho({ textSize: 125, showDebug: true });
+    expect(result.current.settings.textSize).toBe(125);
   });
 
-  // Why a pending key is released on settle of its latest write and not on an echo that matches
-  // it: a size picked twice in one burst matches the FIRST write's echo, and the echo after it
-  // is older than the pick on screen.
-  it('holds a size picked twice in one burst until its latest write settles', async () => {
+  // A pick queued behind a save stays pending when that save settles: the echo of the save
+  // ahead is older than the pick on screen, even when the pick is the size the page loaded with.
+  it('holds a size picked back while the save ahead of it settles', async () => {
     const result = renderSettings();
 
     click(result, 'smaller');
     click(result, 'larger');
-    click(result, 'smaller');
-    expect(writes.map(write => write.textSize)).toEqual([125, 150, 125]);
+    expect(textSizes()).toEqual([125]);
 
     await settle(0);
     serverEcho({ textSize: 125 });
+    expect(textSizes()).toEqual([125, 150]);
+    expect(result.current.settings.textSize).toBe(150);
+
     await settle(1);
     serverEcho({ textSize: 150 });
+    expect(result.current.settings.textSize).toBe(150);
+  });
 
+  it('keeps a telemetry re-run save to itself, in call order', async () => {
+    const result = renderSettings();
+    let telemetrySaved: Saved;
+
+    click(result, 'smaller');
+    click(result, 'smaller');
+    act(() => {
+      void result.current
+        .updatePreferences({ contextTelemetryLevel: 'none' }, { rerunTelemetryDeletion: true })
+        .then(saved => {
+          telemetrySaved = saved;
+        });
+    });
+    click(result, 'smaller');
+    await settle(0);
+    await settle(1);
+    await settle(2, { response: { telemetryDeletion: { verified: true } } });
+    await settle(3);
+
+    expect(writes.map(write => write.rerunTelemetryDeletion ?? false)).toEqual([false, false, true, false]);
+    expect(writes[1].preferences.contextTelemetryLevel).not.toBe('none');
+    expect(writes[2].preferences.contextTelemetryLevel).toBe('none');
+    expect(textSizes()).toEqual([125, 110, 110, 100]);
+    expect(telemetrySaved!).toEqual({ telemetryDeletion: { verified: true } });
+    expect(maxInFlight).toBe(1);
+  });
+
+  it('resolves each caller with the result of the save that carried its pick', async () => {
+    const result = renderSettings();
+    const results: Saved[] = [];
+
+    act(() => {
+      ([125, 110, 100] as const).forEach((size, index) => {
+        void result.current.updatePreferences({ textSize: size }).then(saved => {
+          results[index] = saved;
+        });
+      });
+    });
+    await settle(0, { response: { telemetryDeletion: { verified: true } } });
+    expect(results).toEqual([{ telemetryDeletion: { verified: true } }]);
+
+    await settle(1, { response: { telemetryDeletion: { verified: false, remainingCount: 1 } } });
+    const second = { telemetryDeletion: { verified: false, remainingCount: 1 } };
+    expect(results).toEqual([{ telemetryDeletion: { verified: true } }, second, second]);
+  });
+
+  it('keeps a saved toggle in the save queued behind it when an older update lands with the response', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    save(result, { showDebug: true });
+    await act(async () => {
+      writes[0].resolve();
+      // A push from before the toggle, handled before the response is.
+      useUser.setState({ currentUser: { ...storedUser(), preferences: { experimentalFeatures: {}, textSize: 150 } } });
+    });
+
+    expect(writes).toHaveLength(2);
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: true } });
+  });
+
+  it('puts a saved toggle back in the store when an older echo lands while it is in flight', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    serverEcho({ textSize: 150 });
+    await settle(0);
+
+    expect(storedFeatures().enableAgents).toBe(true);
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(true);
+    save(result, { showDebug: true });
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: true } });
+  });
+
+  it('lets a queued toggle of the same feature win over the saved one it follows', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true, enableLattice: true } });
+    save(result, { experimentalFeatures: { enableAgents: false } });
+    serverEcho({ textSize: 150 });
+    await settle(0);
+
+    expect(writes).toHaveLength(2);
+    expect(writes[1].preferences.experimentalFeatures).toEqual({ enableAgents: false, enableLattice: true });
+    expect(storedFeatures()).toEqual({ enableAgents: false, enableLattice: true });
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(false);
+  });
+
+  // The server holds the first save's value, so a failed save after it rolls back to that value,
+  // not to the older update in the store, and the next save of any key carries it.
+  it.each([
+    ['after the save ahead settles', false],
+    ['before the save ahead settles', true],
+  ])('keeps a saved toggle when the queued flip of it fails and an older update lands %s', async (_when, echoFirst) => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    save(result, { experimentalFeatures: { enableAgents: false } });
+    if (echoFirst) serverEcho({ textSize: 150 });
+    await settle(0);
+    if (!echoFirst) serverEcho({ textSize: 150 });
+    await settle(1, { error: axiosError(500) });
+
+    expect(writes[1].preferences.experimentalFeatures).toEqual({ enableAgents: false });
+    expect(storedFeatures().enableAgents).toBe(true);
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(true);
+    expect(result.current.settings.experimentalFeatures.enableAgents).toBe(true);
+    save(result, { showDebug: true });
+    expect(writes[2].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: true } });
+  });
+
+  it.each([
+    ['after the save ahead settles', false],
+    ['before the save ahead settles', true],
+  ])(
+    'keeps a saved size when the queued save of a newer size fails and an older echo lands %s',
+    async (_when, echoFirst) => {
+      const result = renderSettings();
+
+      click(result, 'smaller');
+      click(result, 'smaller');
+      if (echoFirst) serverEcho({ textSize: 150 });
+      await settle(0);
+      if (!echoFirst) serverEcho({ textSize: 150 });
+      await settle(1, { error: axiosError(500) });
+
+      expect(textSizes()).toEqual([125, 110]);
+      expect(storedPrefs().textSize).toBe(125);
+      expect(result.current.settings.textSize).toBe(125);
+      save(result, { showDebug: true });
+      expect(writes[2].preferences).toMatchObject({ showDebug: true, textSize: 125 });
+    }
+  );
+
+  it('restores a size saved two saves back when a later save of it fails under an older echo', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    save(result, { showDebug: true });
+    await settle(0);
+    await settle(1);
+    click(result, 'smaller');
+    serverEcho({ textSize: 150 });
+    await settle(2, { error: axiosError(500) });
+
+    expect(textSizes()).toEqual([125, 125, 110]);
+    expect(storedPrefs().textSize).toBe(125);
     expect(result.current.settings.textSize).toBe(125);
+  });
+
+  it('keeps a push for another key that lands while the failing save is in flight', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    click(result, 'smaller');
+    await settle(0);
+    // Another tab turns debug on; its push still carries the size the first save confirmed.
+    serverEcho({ textSize: 125, showDebug: true });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs()).toMatchObject({ textSize: 125, showDebug: true });
+    expect(result.current.settings.showDebug).toBe(true);
+  });
+
+  it('leaves a new account alone when the save in flight from the old one fails', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    click(result, 'smaller');
+    await settle(0);
+    act(() => {
+      useUser.setState({ currentUser: { id: 'u2', preferences: { experimentalFeatures: {}, textSize: 90 } } });
+    });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedUser().id).toBe('u2');
+    expect(storedPrefs().textSize).toBe(90);
+  });
+
+  it("does not restore one account's saved value into another account's failed save", async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    await settle(0);
+    act(() => {
+      useUser.setState({ currentUser: { id: 'u2', preferences: { experimentalFeatures: {}, textSize: 90 } } });
+    });
+    click(result, 'larger');
+    await settle(1, { error: axiosError(500) });
+
+    expect(writes[1].preferences.textSize).toBe(100);
+    expect(storedPrefs().textSize).toBe(90);
+    expect(result.current.settings.textSize).toBe(90);
+  });
+
+  // Server write times: the update response and a `users` push both carry the document's updatedAt.
+  const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+
+  // A `users` push with the server write time it reports.
+  function serverPush(preferences: Record<string, unknown>, updatedAt: string) {
+    act(() => {
+      useUser.setState({
+        currentUser: { ...storedUser(), updatedAt, preferences: { experimentalFeatures: {}, ...preferences } },
+      });
+    });
+  }
+
+  it.each([
+    ['between the saves', false],
+    ['while the failing save is in flight', true],
+  ])(
+    'restores a size another tab saved since this tab last saved it when the next save fails (push lands %s)',
+    async (_when, pushInFlight) => {
+      useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+      const result = renderSettings();
+
+      click(result, 'larger');
+      await settle(0, { response: { updatedAt: at(1) } });
+      if (!pushInFlight) serverPush({ textSize: 125 }, at(2));
+      save(result, { textSize: 150 });
+      if (pushInFlight) serverPush({ textSize: 125 }, at(2));
+      await settle(1, { error: axiosError(500) });
+
+      expect(textSizes()).toEqual([110, 150]);
+      expect(storedPrefs().textSize).toBe(125);
+      expect(result.current.settings.textSize).toBe(125);
+      save(result, { showDebug: true });
+      expect(writes[2].preferences).toMatchObject({ showDebug: true, textSize: 125 });
+    }
+  );
+
+  it.each([
+    ['between the saves', false, true],
+    ['while the failing save is in flight', true, false],
+  ])(
+    'restores a toggle another tab flipped since this tab last saved it when the next save fails (push lands %s)',
+    async (_when, pushInFlight, pick) => {
+      const result = renderSettings();
+
+      save(result, { experimentalFeatures: { enableAgents: true } });
+      await settle(0, { response: { updatedAt: at(1) } });
+      if (!pushInFlight) serverPush({ experimentalFeatures: { enableAgents: false } }, at(2));
+      save(result, { experimentalFeatures: { enableAgents: pick } });
+      if (pushInFlight) serverPush({ experimentalFeatures: { enableAgents: false } }, at(2));
+      await settle(1, { error: axiosError(500) });
+
+      expect(storedFeatures().enableAgents).toBe(false);
+      expect(result.current.rawExperimentalPreferences.enableAgents).toBe(false);
+      expect(result.current.settings.experimentalFeatures.enableAgents).toBe(false);
+      save(result, { showDebug: true });
+      expect(writes[2].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: false } });
+    }
+  );
+
+  it('still restores the saved size under an echo written before that save', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    await settle(0, { response: { updatedAt: at(2) } });
+    serverPush({ textSize: 150 }, at(1));
+    save(result, { textSize: 110 });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(125);
+    expect(result.current.settings.textSize).toBe(125);
+  });
+
+  it("does not let another account's newer copy replace this account's saved size", async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    await settle(0, { response: { updatedAt: at(1) } });
+    act(() => {
+      useUser.setState({ currentUser: { id: 'u2', updatedAt: at(5), preferences: { textSize: 90 } } });
+    });
+    act(() => {
+      useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 150 } } });
+    });
+    save(result, { textSize: 110 });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(125);
+  });
+
+  it('keeps the newer pushed size when an older echo lands after it and the next save fails', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(1) } });
+    serverPush({ textSize: 125 }, at(3));
+    save(result, { textSize: 150 });
+    serverPush({ textSize: 100 }, at(0));
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(125);
+    expect(result.current.settings.textSize).toBe(125);
+  });
+
+  it('keeps a size another tab saved after this save when its push lands before the response', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(1) } });
+    save(result, { textSize: 150 });
+    serverPush({ textSize: 125 }, at(3));
+    await settle(1, { response: { updatedAt: at(2) } });
+
+    expect(storedPrefs().textSize).toBe(125);
+    expect(result.current.settings.textSize).toBe(125);
+    save(result, { textSize: 90 });
+    await settle(2, { error: axiosError(500) });
+    expect(storedPrefs().textSize).toBe(125);
+  });
+
+  it('shows a toggle another tab flipped after this save when its push lands before the response', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    serverPush({ experimentalFeatures: { enableAgents: false } }, at(3));
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(true);
+    await settle(0, { response: { updatedAt: at(2) } });
+
+    expect(storedFeatures().enableAgents).toBe(false);
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(false);
+    expect(result.current.settings.experimentalFeatures.enableAgents).toBe(false);
+  });
+
+  it('keeps a size another tab saved before the first response arrives when the next save fails', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    serverPush({ textSize: 125 }, at(2));
+    await settle(0, { response: { updatedAt: at(1) } });
+    save(result, { textSize: 150 });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(125);
+    expect(result.current.settings.textSize).toBe(125);
+    save(result, { showDebug: true });
+    expect(textSizes()).toEqual([110, 150, 125]);
+    expect(writes[2].preferences).toMatchObject({ showDebug: true, textSize: 125 });
+  });
+
+  it('keeps a toggle another tab flipped before the first response arrives when the next save fails', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    serverPush({ experimentalFeatures: { enableAgents: false } }, at(2));
+    await settle(0, { response: { updatedAt: at(1) } });
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedFeatures().enableAgents).toBe(false);
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(false);
+    expect(result.current.settings.experimentalFeatures.enableAgents).toBe(false);
+    save(result, { showDebug: true });
+    expect(writes[2].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: false } });
+  });
+
+  it('keeps the newer pushed size over an older echo when both land before the first response', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    serverPush({ textSize: 125 }, at(3));
+    serverPush({ textSize: 100 }, at(2));
+    await settle(0, { response: { updatedAt: at(1) } });
+    save(result, { textSize: 150 });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(125);
+  });
+
+  // Without a write time on the response the two cannot be ordered, so this tab's save stays the baseline.
+  it('keeps the saved size when its response has no write time, even after a timed push', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    serverPush({ textSize: 125 }, at(2));
+    await settle(0, { response: {} });
+    save(result, { textSize: 150 });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(110);
+  });
+
+  it("takes this account's newer copy after another account's copy written later", async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(1) } });
+    act(() => {
+      useUser.setState({ currentUser: { id: 'u2', updatedAt: at(5), preferences: { textSize: 90 } } });
+    });
+    act(() => {
+      useUser.setState({
+        currentUser: { id: 'u1', updatedAt: at(2), preferences: { experimentalFeatures: {}, textSize: 125 } },
+      });
+    });
+    save(result, { textSize: 150 });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(125);
+  });
+
+  it("never takes this tab's unsaved copy for a server value, whatever write time it carries", async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(1) } });
+    save(result, { textSize: 150 });
+    // The store copy holding the unsaved 150 is re-stamped with a later write time.
+    act(() => {
+      useUser.setState({ currentUser: { ...storedUser(), updatedAt: at(3) } });
+    });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(110);
+    expect(result.current.settings.textSize).toBe(110);
+  });
+
+  it("never takes the language write's copy for a server value, whatever write time it carries", async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(1) } });
+    save(result, { textSize: 150 });
+    act(() => {
+      useLanguage.getState().setLanguage('fr');
+    });
+    expect(storedPrefs()).toMatchObject({ language: 'fr', textSize: 150 });
+    act(() => {
+      useUser.setState({ currentUser: { ...storedUser(), updatedAt: at(3) } });
+    });
+    await settle(1, { error: axiosError(500) });
+
+    expect(storedPrefs().textSize).toBe(110);
+  });
+
+  it('keeps a size another tab saved when an older copy lands after it and before the save succeeds', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    serverPush({ textSize: 125 }, at(3));
+    serverPush({ textSize: 100 }, at(1));
+    await settle(0, { response: { updatedAt: at(2) } });
+
+    expect(storedPrefs().textSize).toBe(125);
+    expect(result.current.settings.textSize).toBe(125);
+    save(result, { showDebug: true });
+    expect(textSizes()).toEqual([110, 125]);
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, textSize: 125 });
+  });
+
+  it('keeps a toggle another tab flipped when an older copy lands after it and before the save succeeds', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    serverPush({ experimentalFeatures: { enableAgents: false } }, at(3));
+    serverPush({}, at(1));
+    await settle(0, { response: { updatedAt: at(2) } });
+
+    expect(storedFeatures().enableAgents).toBe(false);
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(false);
+    expect(result.current.settings.experimentalFeatures.enableAgents).toBe(false);
+    save(result, { showDebug: true });
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, experimentalFeatures: { enableAgents: false } });
+  });
+
+  it('keeps the saved size when the only other copy was written before the save', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    serverPush({ textSize: 125 }, at(1));
+    await settle(0, { response: { updatedAt: at(2) } });
+
+    expect(storedPrefs().textSize).toBe(110);
+    expect(result.current.settings.textSize).toBe(110);
+    save(result, { showDebug: true });
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, textSize: 110 });
+  });
+
+  it("keeps another tab's size that the save reply already holds", async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    // The other tab wrote between this write and the re-read that dates the reply.
+    serverPush({ textSize: 125 }, at(2));
+    await settle(0, { response: { updatedAt: at(2), preferences: { experimentalFeatures: {}, textSize: 125 } } });
+
+    expect(storedPrefs().textSize).toBe(125);
+    expect(result.current.settings.textSize).toBe(125);
+    save(result, { showDebug: true });
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, textSize: 125 });
+  });
+
+  it.each<{ by: string; newerPushes: Array<[number, number]>; expected: number }>([
+    { by: 'this save', newerPushes: [], expected: 110 },
+    { by: "another tab's later save", newerPushes: [[125, 3]], expected: 125 },
+  ])(
+    'sends the size $by confirmed, not an older copy that lands once no save is in flight',
+    async ({ newerPushes, expected }) => {
+      useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+      const result = renderSettings();
+
+      click(result, 'larger');
+      await settle(0, { response: { updatedAt: at(2) } });
+      for (const [textSize, second] of newerPushes) serverPush({ textSize }, at(second));
+      serverPush({ textSize: 100 }, at(1));
+      save(result, { showDebug: true });
+
+      expect(writes[1].preferences).toMatchObject({ showDebug: true, textSize: expected });
+    }
+  );
+
+  it('sends the confirmed size with a language change made after an older copy lands', async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(2) } });
+    serverPush({ textSize: 100 }, at(1));
+    act(() => {
+      useLanguage.getState().setLanguage('fr');
+    });
+
+    expect(writes[1].preferences).toMatchObject({ language: 'fr', textSize: 110 });
+  });
+
+  it('sends the size still in flight with a language change, not the older confirmed one', async () => {
+    useUser.setState({
+      currentUser: { id: 'u1', updatedAt: at(0), preferences: { experimentalFeatures: {}, textSize: 100 } },
+    });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(1) } });
+    click(result, 'larger');
+    act(() => {
+      useLanguage.getState().setLanguage('fr');
+    });
+
+    expect(textSizes()).toEqual([110, 125, 125]);
+    expect(writes[2].preferences).toMatchObject({ language: 'fr', textSize: 125 });
+  });
+
+  it("does not send this account's confirmed size in another account's save", async () => {
+    useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
+    const result = renderSettings();
+
+    click(result, 'larger');
+    await settle(0, { response: { updatedAt: at(2) } });
+    act(() => {
+      useUser.setState({
+        currentUser: { id: 'u2', updatedAt: at(1), preferences: { experimentalFeatures: {}, textSize: 90 } },
+      });
+    });
+    save(result, { showDebug: true });
+
+    expect(writes[1].preferences).toMatchObject({ showDebug: true, textSize: 90 });
+  });
+
+  it('shows the server toggle again when its save fails after an older push', async () => {
+    const result = renderSettings();
+
+    save(result, { experimentalFeatures: { enableAgents: true } });
+    serverEcho({ textSize: 150 });
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBe(true);
+    expect(result.current.settings.experimentalFeatures.enableAgents).toBe(true);
+    await settle(0, { error: axiosError(500) });
+
+    expect(storedFeatures().enableAgents).toBeUndefined();
+    expect(result.current.rawExperimentalPreferences.enableAgents).toBeUndefined();
+    expect(result.current.settings.experimentalFeatures.enableAgents).toBe(false);
+  });
+
+  it.each([
+    ['after the first click', 1],
+    ['after the third click', 3],
+  ])('shows and saves the last of three quick toggle clicks when an older push lands %s', async (_when, pushAfter) => {
+    const shown: Array<boolean | undefined> = [];
+    const result = renderHook(
+      () => {
+        const value = useUserSettings();
+        shown.push(value.rawExperimentalPreferences.enableHearth);
+        return value;
+      },
+      { wrapper: makeWrapper() }
+    ).result;
+    // What the Beta Features switch does on a click: flip the value on screen and save it.
+    const flip = (n: number) => {
+      save(result, { experimentalFeatures: { enableHearth: !result.current.rawExperimentalPreferences.enableHearth } });
+      if (n === pushAfter) serverEcho({ textSize: 150 });
+    };
+
+    flip(1);
+    flip(2);
+    flip(3);
+    const afterClicks = shown.length;
+    expect(result.current.settings.experimentalFeatures.enableHearth).toBe(true);
+    await settle(0);
+    await settle(1);
+
+    expect(
+      writes.map(write => (write.preferences.experimentalFeatures as Record<string, boolean>).enableHearth)
+    ).toEqual([true, true]);
+    expect(new Set(shown.slice(afterClicks - 1))).toEqual(new Set([true]));
+    expect(result.current.settings.experimentalFeatures.enableHearth).toBe(true);
+    expect(storedFeatures().enableHearth).toBe(true);
+  });
+
+  it('still sends the saves behind one that throws, and resolves its caller with undefined', async () => {
+    const result = renderSettings();
+    const { setCurrentUser } = useUser.getState();
+    onTestFinished(() => useUser.setState({ setCurrentUser }));
+    useUser.setState({
+      setCurrentUser: vi
+        .fn()
+        .mockImplementationOnce(() => {
+          throw new Error('store write failed');
+        })
+        .mockImplementation(setCurrentUser),
+    });
+    let first: Promise<Saved> | undefined;
+
+    act(() => {
+      first = result.current.updatePreferences({ showDebug: true });
+      void result.current.updatePreferences({ textSize: 125 });
+    });
+
+    await expect(first).resolves.toBeUndefined();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].preferences.textSize).toBe(125);
+  });
+
+  it('drops a queued save when the account changes before its turn', async () => {
+    const result = renderSettings();
+
+    click(result, 'smaller');
+    click(result, 'smaller');
+    act(() => {
+      useUser.setState({ currentUser: { id: 'u2', preferences: { experimentalFeatures: {} } } });
+    });
+    await settle(0);
+
+    expect(writes).toHaveLength(1);
+    expect(result.current.settings.textSize).toBe(DEFAULT_TEXT_SIZE);
   });
 });

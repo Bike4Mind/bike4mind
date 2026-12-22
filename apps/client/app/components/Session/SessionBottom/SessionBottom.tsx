@@ -120,9 +120,12 @@ type Props = {
   enableFileAttachments?: boolean;
   /** The session the host shows (SessionContainer's currentSessionId); see composerDraftSessionId. */
   openingSessionId?: string;
+  /** Size the composer to its parent instead of the screen on phones; for hosts narrower than the viewport. */
+  fillParent?: boolean;
 };
 
-const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments = true, openingSessionId }, ref) => {
+const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
+  const { enableFileAttachments = true, openingSessionId, fillParent = false } = props;
   const { t } = useTranslation();
   const { mutate: logEvent } = useLogEvent();
   const { currentSession, currentSessionId, setCurrentSession, workBenchAgents } = useSessions();
@@ -739,7 +742,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
           className="session-bottom-container"
           data-testid="session-bottom-container"
           sx={theme => ({
-            width: isMobile ? '100vw' : '100%',
+            width: isMobile && !fillParent && !isDockedLayout && !isFloatingLayout ? '100vw' : '100%',
             // Docked/floating panels are already width-constrained; capping the input
             // at 950px would leave visible panel-background gutters beside it.
             maxWidth: promptBarMaxWidth,

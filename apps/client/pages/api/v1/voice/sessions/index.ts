@@ -46,6 +46,7 @@ import {
 } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
+import { refuseFreeVoiceWhenPlanLow } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import { signVoiceSessionToken } from '@server/voice/voiceSessionToken';
 import { assertVoiceAgentCallLengthCapped } from '@server/voice/realtimeVoiceAgent';
 import {
@@ -188,7 +189,8 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
     reuseHold && session?.voiceSessionStartedAt ? new Date(session.voiceSessionStartedAt) : new Date();
 
   // Before the notebook, the provider and the hold, so a refused call leaves nothing behind. A
-  // reconnect keeps the slot its call already holds.
+  // reconnect keeps the slot its call already holds, and is never paused mid-call.
+  if (!reuseHold) await refuseFreeVoiceWhenPlanLow({ user: req.user, logger: req.logger, route: 'v2' });
   const { slotId, release: releaseSlot } = reuseHold
     ? { slotId: null, release: async () => {} }
     : await admitVoiceCall({

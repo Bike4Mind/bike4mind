@@ -35,7 +35,7 @@ import {
   useCreateEmailTemplate,
   useUpdateEmailTemplate,
 } from '@client/app/hooks/data/emailMarketing';
-import { EMAIL_CATEGORY_LABELS, EmailCategory } from '@bike4mind/common';
+import { EMAIL_CATEGORY_LABELS, EmailCategory, PREHEADER_MAX_LENGTH } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage } from '@client/app/utils/error';
 import PhotoLibraryOutlinedIcon from '@mui/icons-material/PhotoLibraryOutlined';
@@ -55,6 +55,7 @@ const AVAILABLE_VARIABLES = [
   { variable: '{{appName}}', description: 'Application name' },
   { variable: '{{date}}', description: 'Current date' },
   { variable: '{{unsubscribeUrl}}', description: 'Unsubscribe link (required for marketing emails)' },
+  { variable: '{{webVersionUrl}}', description: 'Link to the web version of the sent campaign' },
 ];
 
 const generateSlug = (name: string): string => {
@@ -72,6 +73,7 @@ interface TemplateFormData {
   slug: string;
   description: string;
   subject: string;
+  preheader: string;
   htmlContent: string;
   textContent: string;
   category: EmailCategory;
@@ -86,6 +88,7 @@ const initialFormData: TemplateFormData = {
   slug: '',
   description: '',
   subject: '',
+  preheader: '',
   htmlContent: '',
   textContent: '',
   category: EmailCategory.MARKETING,
@@ -186,6 +189,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
         slug: existingTemplate.slug,
         description: existingTemplate.description || '',
         subject: existingTemplate.subject,
+        preheader: existingTemplate.preheader || '',
         htmlContent: existingTemplate.htmlContent,
         textContent: existingTemplate.textContent || '',
         category: existingTemplate.category,
@@ -272,6 +276,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     html = html.replace(/{{appName}}/g, APP_NAME || 'App');
     html = html.replace(/{{date}}/g, new Date().toLocaleDateString());
     html = html.replace(/{{unsubscribeUrl}}/g, '#unsubscribe');
+    html = html.replace(/{{webVersionUrl}}/g, '#web-version');
     setPreviewHtml(html);
   };
 
@@ -303,7 +308,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     const variableRegex = /{{(\w+)}}/g;
     const variables: string[] = [];
     let match;
-    const content = formData.htmlContent + ' ' + formData.subject;
+    const content = [formData.htmlContent, formData.subject, formData.preheader].join(' ');
     while ((match = variableRegex.exec(content)) !== null) {
       if (!variables.includes(match[1])) {
         variables.push(match[1]);
@@ -552,6 +557,19 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
                 onChange={e => handleFieldChange('subject', e.target.value)}
                 placeholder="What's New at {{appName}} - {{date}}"
               />
+            </FormControl>
+
+            <FormControl>
+              <FormLabel>Preheader</FormLabel>
+              <Input
+                value={formData.preheader}
+                onChange={e => handleFieldChange('preheader', e.target.value)}
+                placeholder="A short line inboxes show after the subject"
+                slotProps={{
+                  input: { maxLength: PREHEADER_MAX_LENGTH, 'data-testid': 'email-template-preheader-input' },
+                }}
+              />
+              <FormHelperText>Leave blank if the HTML already has its own hidden preheader.</FormHelperText>
             </FormControl>
 
             <FormControl>

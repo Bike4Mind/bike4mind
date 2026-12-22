@@ -2,6 +2,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it } from 'vitest';
 import {
   VOICE_BUSY_MESSAGE,
+  VOICE_FREE_PAUSED_MESSAGE,
   VOICE_START_FALLBACK_MESSAGE,
   VOICE_USER_LIMIT_MESSAGE,
   formatVoiceStartError,
@@ -21,6 +22,7 @@ describe('formatVoiceStartError', () => {
     ['voice_capacity_reached', 503, VOICE_BUSY_MESSAGE],
     ['voice_provider_unavailable', 503, VOICE_BUSY_MESSAGE],
     ['voice_user_limit', 403, VOICE_USER_LIMIT_MESSAGE],
+    ['voice_free_paused', 403, VOICE_FREE_PAUSED_MESSAGE],
   ])('maps %s to its copy', (errorCode, status, message) => {
     expect(formatVoiceStartError(httpError(status, { error: 'server text', errorCode }))).toBe(message);
   });

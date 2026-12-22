@@ -10,7 +10,7 @@ import {
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { emailAssetRepository, type IEmailAsset } from '@bike4mind/database/models/infra/email/EmailAssetModel';
-import { emailAssetUrl } from '@server/email/emailAssetUrl';
+import { emailAssetPublicUrl } from '@bike4mind/server-utils/utils/emailAssetUrl';
 import { finishEmailAssetPurge, isStalePurge } from '@server/email/emailAssetPurge';
 import { EMAIL_ASSETS_PREFIX } from '@bike4mind/server-utils/utils/emailAssetsPrefix';
 import { getAppFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
@@ -75,7 +75,7 @@ export const EMAIL_ASSET_PAGE_MAX = 100;
 const toListItem = (asset: IEmailAsset): EmailAssetListItem => ({
   id: String(asset._id),
   key: asset.key,
-  url: emailAssetUrl(asset.key),
+  url: emailAssetPublicUrl(asset.key),
   contentType: asset.contentType,
   bytes: asset.bytes,
   width: asset.width,
@@ -119,7 +119,7 @@ const isDuplicateKeyError = (error: unknown): boolean =>
 const assetResponse = (asset: IEmailAsset, deduped: boolean) => ({
   id: String(asset._id),
   key: asset.key,
-  url: emailAssetUrl(asset.key),
+  url: emailAssetPublicUrl(asset.key),
   bytes: asset.bytes,
   width: asset.width,
   height: asset.height,

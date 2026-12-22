@@ -9,6 +9,7 @@ import {
   type ElevenLabsDayUsage,
   type ElevenLabsModelUsage,
   type ElevenLabsPlanUsage,
+  type ElevenLabsUsageResponse,
   type ElevenLabsProduct,
   type ElevenLabsUsageTotals,
 } from '@bike4mind/common';
@@ -37,6 +38,7 @@ import {
 import { useElevenLabsUsage } from '../hooks/useElevenLabsUsage';
 import { formatCredits } from '../utils/format';
 import { DailyAreaChart } from './DailyAreaChart';
+import { AgentMinutesMeter } from './AgentMinutesMeter';
 
 export const PRODUCT_LABELS: Record<ElevenLabsProduct, string> = {
   text_to_speech: 'Text to speech',
@@ -209,7 +211,7 @@ function ElevenLabsUsageBody({
   chartData,
   onRetry,
 }: {
-  data: ElevenLabsPlanUsage;
+  data: ElevenLabsUsageResponse;
   chartData: { day: string; value: number }[];
   onRetry: () => void;
 }) {
@@ -254,8 +256,16 @@ function ElevenLabsUsageBody({
         <StatTile
           label="Agent minutes used"
           value={formatMinutes(platform.agentMinutes)}
-          comparison={formatShare(platform.agentMinutes, plan.agentMinutes)}
+          comparison={
+            plan.agentMinutes === null
+              ? 'Set plan minutes to track usage'
+              : formatShare(platform.agentMinutes, plan.agentMinutes)
+          }
+          footer={<AgentMinutesMeter voice={data.voice} />}
         />
+        {data.voice.activeCalls !== null && (
+          <StatTile label="Calls in progress" value={data.voice.activeCalls.toLocaleString()} />
+        )}
         <StatTile
           label="Failed, may be billed (credits)"
           value={formatCredits(platform.possiblyBilledCredits)}
