@@ -56,7 +56,7 @@ concurrency:
 jobs:
   build:
     name: OpenNext build
-    runs-on: ${{ vars.RUNNER_LABEL_HEAVY || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL_HEAVY || 'ubuntu-latest' }}
     timeout-minutes: 40
     permissions:
       contents: read
