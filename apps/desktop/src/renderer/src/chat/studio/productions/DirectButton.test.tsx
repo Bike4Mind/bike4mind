@@ -535,6 +535,31 @@ describe('DirectButton', () => {
     await act(async () => release());
   });
 
+  it('guards a reopened dialog until the first send settles', async () => {
+    let releaseFirstSend: () => void = () => undefined;
+    const firstSend = new Promise<void>(resolve => {
+      releaseFirstSend = resolve;
+    });
+    const onDirected = vi.fn<OnDirected>().mockResolvedValue(undefined).mockReturnValueOnce(firstSend);
+    const directApi = api(state({ brief: 'x' }));
+    await render(directApi, onDirected);
+
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-submit-btn');
+    expect(byTestId('studio-production-direct-dialog')).toBeNull();
+
+    await click('fresh-direct-btn');
+    const submit = byTestId('studio-production-direct-submit-btn') as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledTimes(1);
+
+    await act(async () => releaseFirstSend());
+    expect(submit.disabled).toBe(false);
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledTimes(2);
+  });
+
   it('shows a failed first send beside the button', async () => {
     const onDirected = vi.fn(async () => Promise.reject(new Error('Send refused')));
     await render(api(state({ brief: 'x' })), onDirected);

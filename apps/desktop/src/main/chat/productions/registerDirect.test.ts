@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { StudioCompositionResponse } from '@bike4mind/common';
+import type { DirectLocalSteps } from '@shared/directSteps';
 import type { ChatSessionSummary } from '@shared/chat';
 import { createDirect, directedSessionFor } from './registerDirect';
 import { ProductionsError } from './ProductionsClient';
@@ -172,8 +173,10 @@ describe('Direct main half', () => {
     await direct.start({ id: ID, brief: 'x', modes: { clips: 'local', music: 'cloud' } });
     expect(saveModes).toHaveBeenCalledWith(ID, { clips: 'local' });
     await direct.start({ id: ID, brief: 'x', modes: { images: 'local', clips: 'local' } });
-    expect(saveModes).toHaveBeenCalledWith(ID, { images: 'local', clips: 'local' });
-    await vi.waitFor(() => expect(saveModes).toHaveBeenLastCalledWith(ID, { clips: 'local' }));
+    expect(saveModes.mock.calls).toEqual([
+      [ID, { clips: 'local' }],
+      [ID, { images: 'local', clips: 'local' }],
+    ]);
   });
 
   it('opens the session without waiting on the local generator check', async () => {
@@ -191,6 +194,41 @@ describe('Direct main half', () => {
     expect(result.ok && result.value.sessionId).toBe('fresh');
     expect(saveModes).toHaveBeenCalledWith(ID, { clips: 'local' });
     expect(probeLocal).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps newer step choices when an earlier generator check completes late', async () => {
+    const earlier = Promise.withResolvers<DirectLocalSteps>();
+    const available = {
+      images: { available: false },
+      clips: { available: false },
+      voiceover: { available: false },
+      music: { available: true },
+      soundEffects: { available: false },
+    };
+    const probeLocal = vi
+      .fn<() => Promise<DirectLocalSteps>>()
+      .mockReturnValueOnce(earlier.promise)
+      .mockResolvedValue(available);
+    const saveModes = vi.fn(async () => undefined);
+    const direct = createDirect({
+      getProduction: async () => composition,
+      listSessions: async () => [],
+      createDirectedSession: vi.fn(async () => summary({ id: 'fresh' })),
+      ...extras(),
+      saveModes,
+      probeLocal,
+    });
+
+    await direct.start({ id: ID, brief: 'Clips', modes: { clips: 'local' } });
+    await direct.start({ id: ID, brief: 'Music', modes: { music: 'local' } });
+    earlier.resolve(available);
+    await earlier.promise;
+    await Promise.resolve();
+
+    expect(saveModes.mock.calls).toEqual([
+      [ID, { clips: 'local' }],
+      [ID, { music: 'local' }],
+    ]);
   });
 
   it('probes nothing when every step is on the cloud', async () => {
@@ -222,7 +260,7 @@ describe('Direct main half', () => {
     expect(saveVoice).toHaveBeenCalledWith(ID, 'am_adam');
   });
 
-  it('saves every step on the cloud and warns when the local check fails', async () => {
+  it('warns and keeps the saved choices when the local check fails', async () => {
     const saveModes = vi.fn(async () => undefined);
     const warn = vi.fn();
     await createDirect({
@@ -234,8 +272,8 @@ describe('Direct main half', () => {
       probeLocal: async () => Promise.reject(new Error('probe crashed')),
       warn,
     }).start({ id: ID, brief: 'x', modes: { clips: 'local' } });
-    await vi.waitFor(() => expect(saveModes).toHaveBeenLastCalledWith(ID, {}));
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('probe crashed'));
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('probe crashed')));
+    expect(saveModes.mock.calls).toEqual([[ID, { clips: 'local' }]]);
   });
 
   it('reports a production failure with its kind', async () => {

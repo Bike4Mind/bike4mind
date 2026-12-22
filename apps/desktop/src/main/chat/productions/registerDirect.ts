@@ -10,7 +10,6 @@ import { buildDirectPrompt, directSessionTitle } from '@shared/directPrompt';
 import {
   localDirectSteps,
   normalizeDirectStepModes,
-  usableDirectModes,
   type DirectLocalSteps,
   type DirectPricing,
   type DirectStepModes,
@@ -76,15 +75,6 @@ export function createDirect(deps: DirectDeps) {
       deps.warn?.(`DIRECT: could not ${what}: ${String(error)}`);
       return fallback;
     };
-  // The turn start puts an unusable local step back on the cloud anyway (usableLocalModes), so the saved
-  // choice is only narrowed here, after the session opens: a cold probe spawns the HyperFrames CLI.
-  const keepUsableModes = async (id: string, modes: DirectStepModes): Promise<void> => {
-    if (!deps.probeLocal || !deps.saveModes || localDirectSteps(modes).length === 0) return;
-    const local = await deps.probeLocal().catch(warned('check the local generators', undefined));
-    const usable = local ? usableDirectModes(modes, local) : {};
-    if (localDirectSteps(usable).join() === localDirectSteps(modes).join()) return;
-    await deps.saveModes(id, usable).catch(warned('save the step choices', undefined));
-  };
   return {
     state: (ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>> =>
       settle(async () => {
@@ -139,7 +129,11 @@ export function createDirect(deps: DirectDeps) {
           if (request.voice && deps.saveVoice) await deps.saveVoice(composition.id, request.voice);
         };
         await Promise.all([saveRemote(), saveLocal()]);
-        if (modes) void keepUsableModes(composition.id, modes);
+        // Warm the generator cache for the first turn. The turn filters unavailable steps
+        // at runtime, so this probe never changes the saved choices.
+        if (modes && localDirectSteps(modes).length > 0) {
+          void deps.probeLocal?.().catch(warned('check the local generators', undefined));
+        }
         const session = await deps.createDirectedSession(composition.id, directSessionTitle(request.brief));
         const context = request.contextFileIds ?? [];
         const contextLine =
