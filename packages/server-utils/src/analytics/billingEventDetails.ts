@@ -80,7 +80,9 @@ export function subscriptionPeriodEnd(invoice: Pick<Stripe.Invoice, 'lines'>): D
 export function invoiceSoldByProductId(invoice: Pick<Stripe.Invoice, 'lines'>): string | undefined {
   for (const line of invoice.lines?.data ?? []) {
     if (line.parent?.type !== 'subscription_item_details') continue;
-    const priceId = line.pricing?.price_details?.price;
+    // Stripe sends the id, or the whole price when the caller expanded it.
+    const price = line.pricing?.price_details?.price;
+    const priceId = typeof price === 'string' ? price : price?.id;
     const productId = priceId ? getEntitlingPlanByPriceId(priceId)?.overwatchProductId : undefined;
     if (productId) return productId;
   }

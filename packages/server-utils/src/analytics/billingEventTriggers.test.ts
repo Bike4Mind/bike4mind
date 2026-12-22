@@ -105,7 +105,7 @@ describe('subscriptionInvoicePurchase', () => {
     for (const event of events) expect(OverwatchAnalyticsEventSchema.safeParse(event).success).toBe(true);
   });
 
-  const pricedAt = (price: string) =>
+  const pricedAt = (price: string | { id: string }) =>
     ({
       ...invoice,
       lines: { data: invoice.lines.data.map(line => ({ ...line, pricing: { price_details: { price } } })) },
@@ -119,6 +119,11 @@ describe('subscriptionInvoicePurchase', () => {
     expect(events[1].metadata).not.toHaveProperty('attribution');
     expect(events[1].metadata).not.toHaveProperty('touch');
     expect(OverwatchAnalyticsEventSchema.safeParse(events[1]).success).toBe(true);
+  });
+
+  it('reads the price when Stripe sends the whole object instead of its id', () => {
+    const priced = pricedAt({ id: 'price_side' });
+    expect(subscriptionInvoicePurchase({ invoice: priced, payer: user }).soldByProductId).toBe('widgets');
   });
 
   it('names no such product for the host plan, an unknown price, or an invoice with no lines', () => {
