@@ -97,11 +97,25 @@ describe('localProductionContext.keyFrame', () => {
       await vi.advanceTimersByTimeAsync(61_000);
       const result = await pending;
       expect(result.path).toBeUndefined();
-      expect(result.note).toMatch(/not downloadable yet.*rendered from the shot's words/);
+      expect(result.note).toMatch(/not downloadable yet.*rendered from the shot's words.*again later/);
       expect(media.fetchGenerated).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('names a stand-in clip upload so a later run can recognise it', async () => {
+    const local = context();
+    const path = join(workDir, 'clip.mp4');
+    await writeFile(path, 'mp4');
+    await local.upload({ path, mimeType: 'video/mp4' }, origin, { standIn: true });
+    expect(media.uploadFile).toHaveBeenLastCalledWith('standin-clip-clip.mp4', 'video/mp4', expect.anything());
+    media.getFile.mockResolvedValueOnce(file('standin-clip-clip.mp4'));
+    expect(await local.isStandIn('f1')).toBe(true);
+    media.getFile.mockResolvedValueOnce(file('clip.mp4'));
+    expect(await local.isStandIn('f1')).toBe(false);
+    media.getFile.mockRejectedValueOnce(new Error('gone'));
+    expect(await local.isStandIn('f1')).toBe(false);
   });
 
   it('still refuses a blocked key frame when uploaded for this shot in this run', async () => {

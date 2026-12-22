@@ -31,7 +31,8 @@ function setup(
     pick: async () => generator,
     makeWorkDir: async () => '/tmp/work',
     removeWorkDir: async () => undefined,
-    upload: async () => 'file-1',
+    upload: vi.fn(async () => 'file-1'),
+    isStandIn: async () => false,
     keyFrame: vi.fn(keyFrame),
   };
   const composition = {
@@ -93,10 +94,29 @@ describe('localClip', () => {
   it('renders the scene from the words and says so when the take is not downloadable', async () => {
     const current = shot({ chosenFileId: 'take-1', fileIds: ['take-1'] });
     const note = "its key frame is not downloadable yet, so the clip was rendered from the shot's words.";
-    const { production, composition, generate, updateContent } = setup(current, async () => ({ note }));
+    const { production, composition, generate, updateContent, local } = setup(current, async () => ({ note }));
     expect(await localClip(production, composition, current, new AbortController().signal)).toBe(note);
     expect(generate.mock.calls[0][0]).not.toHaveProperty('inputPath');
     expect(generate.mock.calls[0][0]).toMatchObject({ step: 'clips', options: { title: 'Hook' } });
+    expect(local.upload).toHaveBeenCalledWith(expect.anything(), expect.anything(), { standIn: true });
+    expect(updateContent).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a stand-in clip without rendering while its chosen take is still not downloadable', async () => {
+    const current = shot({ chosenFileId: 'take-1', fileIds: ['take-1', 'clip-1'], clipFileId: 'clip-1' });
+    const note = 'its chosen image is not downloadable yet.';
+    const { production, composition, generate, updateContent } = setup(current, async () => ({ note }));
+    expect(await localClip(production, composition, current, new AbortController().signal, true)).toBe(note);
+    expect(generate).not.toHaveBeenCalled();
+    expect(updateContent).not.toHaveBeenCalled();
+  });
+
+  it('replaces a stand-in clip by animating the chosen take once it downloads', async () => {
+    const current = shot({ chosenFileId: 'take-1', fileIds: ['take-1', 'clip-1'], clipFileId: 'clip-1' });
+    const { production, composition, generate, updateContent, local } = setup(current);
+    expect(await localClip(production, composition, current, new AbortController().signal, true)).toBeUndefined();
+    expect(generate.mock.calls[0][0]).toMatchObject({ inputPath: '/tmp/work/in.png' });
+    expect(local.upload).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined);
     expect(updateContent).toHaveBeenCalledTimes(1);
   });
 });

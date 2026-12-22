@@ -18,6 +18,7 @@ import type { DirectStepModes } from '@shared/directSteps';
 
 function fakeLocal(modes: DirectStepModes, fail: (request: LocalGenerationRequest) => boolean = () => false) {
   const requests: LocalGenerationRequest[] = [];
+  const standIns = new Set<string>();
   let uploads = 0;
   const generator = (step: LocalGenerator['step']): LocalGenerator => ({
     id: `fake-${step}`,
@@ -38,8 +39,15 @@ function fakeLocal(modes: DirectStepModes, fail: (request: LocalGenerationReques
     pick: async step => generator(step),
     makeWorkDir: vi.fn(async () => '/tmp/work'),
     removeWorkDir: vi.fn(async () => undefined),
-    upload: vi.fn(async () => (++uploads).toString(16).padStart(24, '0')),
-    keyFrame: vi.fn(async (fileId: string) => ({ path: `/tmp/work/input-${fileId}` })),
+    upload: vi.fn(async (_result, _origin, options?: { standIn?: boolean }) => {
+      const id = (++uploads).toString(16).padStart(24, '0');
+      if (options?.standIn) standIns.add(id);
+      return id;
+    }),
+    isStandIn: vi.fn(async (fileId: string) => standIns.has(fileId)),
+    keyFrame: vi.fn(async (fileId: string): Promise<{ path?: string; note?: string }> => ({
+      path: `/tmp/work/input-${fileId}`,
+    })),
   };
   return { local, requests };
 }
@@ -412,6 +420,35 @@ describe('production tools', () => {
       expect(requests[0]).not.toHaveProperty('inputPath');
       expect(requests[0]).toMatchObject({ line: 'Go', options: { shotIndex: 0, shotCount: 1, captions: true } });
       expect(current().shots[0]?.clipFileId).toBeDefined();
+    });
+
+    it('replaces a stand-in clip on a later call once the chosen image downloads', async () => {
+      const { context, current, requests, local } = withLocal(
+        composition({ shots: [shot({ fileIds: [TAKE], chosenFileId: TAKE })] }),
+        { clips: 'local' }
+      );
+      const note = 'its chosen image is not downloadable yet.';
+      vi.mocked(local.keyFrame).mockResolvedValueOnce({ note });
+      const first = JSON.parse(await productionGenerateShotTool.run({ compositionId: ID }, context));
+      expect(first.shots[0].problem).toBe(note);
+      const standIn = current().shots[0]!.clipFileId;
+      expect(standIn).toBeDefined();
+
+      vi.mocked(local.keyFrame).mockResolvedValueOnce({ note });
+      await productionGenerateShotTool.run({ compositionId: ID }, context);
+      expect(requests).toHaveLength(1);
+      expect(current().shots[0]!.clipFileId).toBe(standIn);
+
+      const third = JSON.parse(await productionGenerateShotTool.run({ compositionId: ID }, context));
+      expect(third.shots[0].problem).toBeUndefined();
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toMatchObject({ inputPath: `/tmp/work/input-${TAKE}` });
+      const replaced = current().shots[0]!.clipFileId;
+      expect(replaced).not.toBe(standIn);
+
+      await productionGenerateShotTool.run({ compositionId: ID }, context);
+      expect(requests).toHaveLength(2);
+      expect(current().shots[0]!.clipFileId).toBe(replaced);
     });
 
     it('still asks for the steps left on the cloud, and names only those', async () => {

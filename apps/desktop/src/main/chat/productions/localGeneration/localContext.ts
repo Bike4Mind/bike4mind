@@ -19,7 +19,9 @@ export interface LocalProductionContext {
   makeWorkDir(): Promise<string>;
   removeWorkDir(dir: string): Promise<void>;
   /** Uploads a generated file to the user's Files and returns its id. */
-  upload(result: LocalGenerationResult, origin: SceneOrigin): Promise<string>;
+  upload(result: LocalGenerationResult, origin: SceneOrigin, options?: { standIn?: boolean }): Promise<string>;
+  /** True for a clip uploaded as a stand-in, which a later run replaces once the shot's chosen image downloads. */
+  isStandIn(fileId: string): Promise<boolean>;
   /**
    * A shot's chosen take as a clip input, downloaded into `workDir` after waiting out a pending scan. No `path` means
    * the clip renders the shot's scene instead: for a scene key frame, or an outside image still not downloadable
@@ -32,6 +34,9 @@ export interface LocalProductionContext {
     signal?: AbortSignal
   ): Promise<{ path?: string; note?: string }>;
 }
+
+/** Upload name prefix of a clip rendered from the shot's words because its chosen image was not downloadable. */
+export const STAND_IN_CLIP_PREFIX = 'standin-clip-';
 
 // A file just uploaded is scanned before it can be downloaded; a take made a moment ago is usually clean within seconds.
 const SCAN_WAIT_MS = 60_000;
@@ -67,15 +72,20 @@ export function localProductionContext(
     pick: step => pickLocalGenerator(step, generators),
     makeWorkDir: () => mkdtemp(join(tmpdir(), 'b4m-direct-')),
     removeWorkDir: dir => rm(dir, { recursive: true, force: true }),
-    async upload(result, origin) {
+    async upload(result, origin, options) {
       const info = await lstat(result.path);
       if (!info.isFile() || info.size < 1 || info.size > MAX_UPLOAD_BYTES) {
         throw new Error('the local generator produced no usable file.');
       }
       const bytes = await readFile(result.path);
-      const uploaded = await media.uploadFile(basename(result.path), result.mimeType, bytes);
+      const name = `${options?.standIn ? STAND_IN_CLIP_PREFIX : ''}${basename(result.path)}`;
+      const uploaded = await media.uploadFile(name, result.mimeType, bytes);
       if (result.mimeType === 'image/png' && hasSceneMark(bytes, origin)) uploadedScenes.set(uploaded.id, origin);
       return uploaded.id;
+    },
+    async isStandIn(fileId) {
+      const file = await media.getFile(fileId).catch(() => null);
+      return !!file?.file_name.startsWith(STAND_IN_CLIP_PREFIX);
     },
     async keyFrame(fileId, workDir, origin, signal) {
       let file = await media.getFile(fileId);
@@ -100,7 +110,11 @@ export function localProductionContext(
       }
       if (file.moderation_status === 'blocked') throw new Error('the key frame was blocked and cannot be animated.');
       if (!file.download_url) {
-        return { note: "its key frame is not downloadable yet, so the clip was rendered from the shot's words." };
+        return {
+          note:
+            "its chosen image is not downloadable yet, so its clip is rendered from the shot's words; call " +
+            'production_generate_shot again later to animate the image.',
+        };
       }
       const { bytes } = await media.fetchGenerated(file.download_url, 'Downloading the key frame');
       const path = join(workDir, `input-${fileId.replace(/[^A-Za-z0-9]/g, '')}${EXTENSIONS[file.mime_type] ?? ''}`);

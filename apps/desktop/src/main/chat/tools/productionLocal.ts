@@ -58,13 +58,16 @@ const shotSeconds = (shot: StudioShot): number => (shot.durationMs ?? DEFAULT_SH
 
 type Ask = Omit<LocalGenerationRequest, 'productionId' | 'aspectRatio' | 'workDir' | 'signal'>;
 
+/** A stand-in's chosen image that is still not downloadable, so the stand-in is kept. */
+class KeyFrameUnavailable extends Error {}
+
 /** One generation in a work dir of its own, removed afterwards; returns the uploaded file and its measured length. */
 async function make(
   production: LocalProduction,
   composition: ProductionComposition,
   ask: Ask,
   signal: AbortSignal,
-  inputFileId?: string
+  inputFile?: { fileId: string; required?: boolean }
 ): Promise<{ fileId: string; durationMs?: number; note?: string }> {
   const { local, compositionId: productionId } = production;
   const generator = await local.pick(ask.step);
@@ -76,7 +79,8 @@ async function make(
   const workDir = await local.makeWorkDir();
   const origin = { productionId, shotId: ask.shotId };
   try {
-    const input = inputFileId ? await local.keyFrame(inputFileId, workDir, origin, signal) : {};
+    const input = inputFile ? await local.keyFrame(inputFile.fileId, workDir, origin, signal) : {};
+    if (inputFile?.required && input.note) throw new KeyFrameUnavailable(input.note);
     const result = await generator.generate({
       ...ask,
       ...(input.path ? { inputPath: input.path } : {}),
@@ -86,7 +90,7 @@ async function make(
       signal,
     });
     signal.throwIfAborted();
-    const fileId = await local.upload(result, origin);
+    const fileId = await local.upload(result, origin, input.note ? { standIn: true } : undefined);
     signal.throwIfAborted();
     return {
       fileId,
@@ -165,27 +169,38 @@ export async function localTake(
   );
 }
 
-/** Returns a note when the clip had to be rendered from the shot's words instead of its chosen take. */
+/**
+ * Returns a note when the clip is a stand-in rendered from the shot's words because its chosen take is not
+ * downloadable yet. Replacing a stand-in keeps it until the take downloads, rather than rendering it again.
+ */
 export async function localClip(
   production: LocalProduction,
   composition: ProductionComposition,
   shot: StudioShot,
-  signal: AbortSignal
+  signal: AbortSignal,
+  replacingStandIn = false
 ): Promise<string | undefined> {
-  // With no chosen take the clip is rendered as a scene from the shot's words and the brand kit.
-  const { fileId, note } = await make(
-    production,
-    composition,
-    {
-      step: 'clips',
-      shotId: shot.id,
-      ...(shot.voiceLine ? { line: shot.voiceLine } : {}),
-      options: sceneOptions(composition, shot),
-      durationSeconds: shotSeconds(shot),
-    },
-    signal,
-    shot.chosenFileId
-  );
+  let made: Awaited<ReturnType<typeof make>>;
+  try {
+    // With no chosen take the clip is rendered as a scene from the shot's words and the brand kit.
+    made = await make(
+      production,
+      composition,
+      {
+        step: 'clips',
+        shotId: shot.id,
+        ...(shot.voiceLine ? { line: shot.voiceLine } : {}),
+        options: sceneOptions(composition, shot),
+        durationSeconds: shotSeconds(shot),
+      },
+      signal,
+      shot.chosenFileId ? { fileId: shot.chosenFileId, required: replacingStandIn } : undefined
+    );
+  } catch (error) {
+    if (error instanceof KeyFrameUnavailable) return error.message;
+    throw error;
+  }
+  const { fileId, note } = made;
   await patchShot(
     production,
     shot.id,

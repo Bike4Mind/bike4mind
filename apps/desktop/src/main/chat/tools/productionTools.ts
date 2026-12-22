@@ -713,11 +713,21 @@ export const productionGenerateShotTool: ToolDefinition = {
       }
       if (plan.animate) {
         const fresh = await client.get(compositionId);
+        const selected = (shot: { id: string }) => plan.selected.some(entry => entry.id === shot.id);
+        // A stand-in clip is replaced on a later call once the chosen image downloads.
+        const standIns = new Set<string>();
+        if (runsHere(production, 'clips') && !plan.reanimate) {
+          for (const shot of fresh.shots) {
+            if (selected(shot) && shot.chosenFileId && shot.clipFileId) {
+              if (await production.local.isStandIn(shot.clipFileId)) standIns.add(shot.id);
+            }
+          }
+        }
         const toAnimate = fresh.shots.filter(
           shot =>
-            plan.selected.some(selected => selected.id === shot.id) &&
+            selected(shot) &&
             (!!shot.chosenFileId || runsHere(production, 'clips')) &&
-            (plan.reanimate || !shot.clipFileId) &&
+            (plan.reanimate || !shot.clipFileId || standIns.has(shot.id)) &&
             !reports.get(shot.id)?.pending
         );
         for (const shot of toAnimate) {
@@ -727,10 +737,10 @@ export const productionGenerateShotTool: ToolDefinition = {
             let fallback: string | undefined;
             await localStep(
               memo.steps,
-              `local-clip:${shot.id}:${shot.chosenFileId ?? ''}`,
+              `local-clip:${shot.id}:${shot.chosenFileId ?? ''}:${shot.clipFileId ?? ''}`,
               context.signal,
               async () => {
-                fallback = await localClip(local, fresh, shot, context.signal);
+                fallback = await localClip(local, fresh, shot, context.signal, standIns.has(shot.id));
               },
               message => note(shot.id, { problem: `clip failed: ${message}` })
             );
