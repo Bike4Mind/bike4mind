@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   registerScrollToMessageHandler: vi.fn(() => vi.fn()),
   search: {} as { questId?: string },
   totalListHeightChanged: undefined as ((height: number) => void) | undefined,
+  initialTopMostItemIndex: undefined as unknown,
 }));
 
 vi.mock('@client/app/components/Session/MessageContent', () => ({
@@ -38,6 +39,7 @@ vi.mock('react-virtuoso', () => ({
     components,
     context,
     totalListHeightChanged,
+    initialTopMostItemIndex,
     onWheel,
     onTouchStart,
     onPointerDown,
@@ -52,10 +54,12 @@ vi.mock('react-virtuoso', () => ({
     };
     context?: unknown;
     totalListHeightChanged?: (height: number) => void;
+    initialTopMostItemIndex?: unknown;
   } & Pick<React.HTMLAttributes<HTMLDivElement>, 'onWheel' | 'onTouchStart' | 'onPointerDown' | 'onKeyDown'>) => {
     const Scroller = components?.Scroller ?? 'div';
     const Header = components?.Header;
     mocks.totalListHeightChanged = totalListHeightChanged;
+    mocks.initialTopMostItemIndex = initialTopMostItemIndex;
     // Like the real Virtuoso, root HTML props land on the Scroller element.
     return (
       <Scroller onWheel={onWheel} onTouchStart={onTouchStart} onPointerDown={onPointerDown} onKeyDown={onKeyDown}>
@@ -273,6 +277,78 @@ describe('ChatHistory - questId deep link', () => {
     expect(virtuosoRef.current.scrollToIndex).toHaveBeenCalledTimes(1);
     expect(virtuosoRef.current.scrollToIndex).toHaveBeenCalledWith(expect.objectContaining({ index: 0 }));
     expect(mocks.flashMessageHighlight).toHaveBeenCalledWith('old');
+  });
+});
+
+/**
+ * A scrollToIndex fired before Virtuoso's first layout loses to its initialTopMostItemIndex jump,
+ * so a link to a loaded turn must be the mount location itself. jsdom does no layout: these pin
+ * the location Virtuoso is mounted with, not the pixels it scrolls to.
+ */
+describe('ChatHistory - mount location for a questId deep link', () => {
+  // The bug's shape: five turns, the third with a 50-line list, the link naming the oldest.
+  const longList = Array.from({ length: 50 }, (_, i) => `- item ${i + 1}`).join('\n');
+  const fiveTurns = () => [
+    quest('t5'),
+    quest('t4'),
+    { ...quest('t3'), prompt: longList } as IChatHistoryItem,
+    quest('t2'),
+    quest('t1'),
+  ];
+
+  beforeEach(() => {
+    mocks.flashMessageHighlight.mockClear();
+    mocks.initialTopMostItemIndex = undefined;
+    mocks.search = {};
+  });
+
+  it('mounts the list centred on the linked turn and flashes it', () => {
+    mocks.search = { questId: 't1' };
+
+    renderHistory(fiveTurns(), null, { current: { scrollToIndex: vi.fn() } });
+
+    // Newest-first in, oldest-first in the list: 't1' is index 0.
+    expect(mocks.initialTopMostItemIndex).toEqual({ index: 0, align: 'center' });
+    expect(mocks.flashMessageHighlight).toHaveBeenCalledWith('t1');
+  });
+
+  it('mounts on the newest message when the URL names no turn', () => {
+    renderHistory(fiveTurns(), null, { current: { scrollToIndex: vi.fn() } });
+
+    expect(mocks.initialTopMostItemIndex).toEqual({ index: 4, align: 'end' });
+    expect(mocks.flashMessageHighlight).not.toHaveBeenCalled();
+  });
+
+  it('mounts on the newest message when the linked turn is not loaded yet', () => {
+    mocks.search = { questId: 'older' };
+
+    renderHistory(fiveTurns(), null, { current: { scrollToIndex: vi.fn() } });
+
+    expect(mocks.initialTopMostItemIndex).toEqual({ index: 4, align: 'end' });
+  });
+
+  // Virtuoso ignores the prop after mount; a value that moved with the history would claim a
+  // location the list never went to. The later page is the deep-link effect's job.
+  it('keeps the mount location when a later page brings the linked turn in', () => {
+    mocks.search = { questId: 'older' };
+    const virtuosoRef = { current: { scrollToIndex: vi.fn() } };
+
+    const { rerender } = renderHistory(fiveTurns(), null, virtuosoRef);
+    rerender(historyElement([...fiveTurns(), quest('older')], null, virtuosoRef));
+
+    expect(mocks.initialTopMostItemIndex).toEqual({ index: 4, align: 'end' });
+    expect(virtuosoRef.current.scrollToIndex).toHaveBeenCalledWith(expect.objectContaining({ index: 0 }));
+  });
+
+  it('works the location out again when the history empties and the list mounts again', () => {
+    const virtuosoRef = { current: { scrollToIndex: vi.fn() } };
+
+    const { rerender } = renderHistory(fiveTurns(), null, virtuosoRef);
+    rerender(historyElement([], null, virtuosoRef));
+    mocks.search = { questId: 't2' };
+    rerender(historyElement(fiveTurns(), null, virtuosoRef));
+
+    expect(mocks.initialTopMostItemIndex).toEqual({ index: 1, align: 'center' });
   });
 });
 
