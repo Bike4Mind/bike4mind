@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   listUnreviewed: vi.fn(),
   addVerdict: vi.fn(),
   findSummaries: vi.fn(),
+  loadCampaignFacts: vi.fn(async (): Promise<unknown> => null),
   findByCacheKey: vi.fn(),
   save: vi.fn(),
   callCap: vi.fn(),
@@ -65,6 +66,8 @@ vi.mock('@bike4mind/database', async importActual => ({
 }));
 // Account profiles have their own suite (accountProfile.test.ts).
 vi.mock('./accountProfile', () => ({ loadAccountProfiles: async () => new Map() }));
+// Campaign facts have their own suite (../campaignFacts/loadCampaignFacts.test.ts).
+vi.mock('../campaignFacts/loadCampaignFacts', () => ({ loadCampaignFactCounts: mocks.loadCampaignFacts }));
 vi.mock('../../billing/reserveRequestCredits', () => ({ reserveRequestCredits: mocks.reserveRequestCredits }));
 vi.mock('../../decisions/providers', () => ({
   getDecisionProviderRegistry: () => ({
@@ -672,6 +675,34 @@ describe('summarizeDetection', () => {
     expect(collectRequestActivity).toHaveBeenCalledTimes(ABUSE_ASSESSMENT_MAX_ACCOUNTS);
     expect(collectRequestActivity).not.toHaveBeenCalledWith(userIds.at(-1), expect.anything(), logger);
     expect(summary.accounts).toHaveLength(ABUSE_ASSESSMENT_MAX_ACCOUNTS);
+  });
+
+  it('counts campaign facts over every account, the ones past the cap included, with the replay cutoff', async () => {
+    const facts = {
+      accounts: ABUSE_ASSESSMENT_MAX_ACCOUNTS + 1,
+      sameUsernamePatternAccounts: 9,
+      sameThrowawayDomainAccounts: null,
+      sameNonPublicDomainAccounts: 9,
+      suspendedForAbuseAccounts: 2,
+    };
+    mocks.loadCampaignFacts.mockResolvedValueOnce(facts);
+    const userIds = Array.from({ length: ABUSE_ASSESSMENT_MAX_ACCOUNTS + 1 }, (_, index) =>
+      (0x65f0000000000000000000a0n + BigInt(index)).toString(16)
+    );
+    const suspendedBefore = new Date('2026-11-01T00:00:00Z');
+    const summary = await summarizeDetection({ ...detection, userIds }, logger, { suspendedBefore });
+    expect(mocks.loadCampaignFacts).toHaveBeenLastCalledWith(userIds, { suspendedBefore, logger });
+    expect(summary.campaignFacts).toEqual(facts);
+  });
+
+  it('assesses without campaign facts, and warns, when they cannot be loaded', async () => {
+    mocks.loadCampaignFacts.mockRejectedValueOnce(new Error('timeout'));
+    const summary = await summarizeDetection(detection, logger);
+    expect(summary.campaignFacts).toBeNull();
+    expect((logger as unknown as { warn: ReturnType<typeof vi.fn> }).warn).toHaveBeenCalledWith(
+      expect.stringContaining('campaign facts failed'),
+      expect.objectContaining({ detectionId: DETECTION_ID, errorName: 'Error' })
+    );
   });
 
   it('assesses without profiles, and warns, when the profile load fails', async () => {

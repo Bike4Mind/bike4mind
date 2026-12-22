@@ -18,6 +18,8 @@ export type CaseBriefAccountRow = {
   hostingNetwork: boolean | null;
   /** signupCredits + unlockCredits; null without a signup grant record. */
   grantCredits: number | null;
+  /** Set while the account is suspended; `category` is null when the suspension recorded none. */
+  suspension: { category: string | null } | null;
   devices: { screenResolution: string | null; devicePixelRatio: number | null; userAgent: string | null }[];
 };
 
@@ -35,6 +37,8 @@ type LeanCaseBriefUser = {
     isDatacenter?: boolean | null;
     wafAnonIp?: boolean | null;
   } | null;
+  isBanned?: boolean | null;
+  suspensionReasonCategory?: string | null;
   signupGrant?: { signupCredits?: number | null; unlockCredits?: number | null } | null;
   loginRecords?: { screenResolution?: string | null; devicePixelRatio?: number | null; userAgent?: string | null }[];
 };
@@ -44,6 +48,8 @@ const PROJECTION = {
   username: 1,
   name: 1,
   createdAt: 1,
+  isBanned: 1,
+  suspensionReasonCategory: 1,
   'signupMeta.ip': 1,
   'signupMeta.asn': 1,
   'signupMeta.isDatacenter': 1,
@@ -78,6 +84,7 @@ function toRow(user: LeanCaseBriefUser): CaseBriefAccountRow {
     signupAsn: typeof asn === 'number' && asn > 0 ? asn : null,
     hostingNetwork: hostingOf(user.signupMeta),
     grantCredits: grantOf(user.signupGrant),
+    suspension: user.isBanned ? { category: user.suspensionReasonCategory ?? null } : null,
     devices: (user.loginRecords ?? []).map(record => ({
       screenResolution: record.screenResolution ?? null,
       devicePixelRatio: record.devicePixelRatio ?? null,

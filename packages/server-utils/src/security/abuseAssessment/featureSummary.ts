@@ -25,6 +25,7 @@ import {
   type AbuseAssessmentAccount,
   type AbuseAssessmentAccountProfile,
   type AbuseAssessmentAccountEvidence,
+  type AbuseAssessmentCampaignFacts,
   type AbuseAssessmentFeatureSummary,
   type AbuseAssessmentGroupEvidence,
   type AbuseAssessmentRequestActivity,
@@ -251,10 +252,13 @@ export function buildFeatureSummary({
   detection,
   accounts,
   group,
+  campaignFacts = null,
 }: {
   detection: ShadowDetectionItem;
   accounts: readonly AssessedAccountSource[];
   group: AbuseAssessmentGroupEvidence | null;
+  /** Over every account on the detection, the ones past the cap included; null when unreadable. */
+  campaignFacts?: AbuseAssessmentCampaignFacts | null;
 }): AbuseAssessmentFeatureSummary {
   const byId = new Map(accounts.map(account => [account.id, account]));
   const included = detection.userIds.slice(0, ABUSE_ASSESSMENT_MAX_ACCOUNTS);
@@ -281,6 +285,7 @@ export function buildFeatureSummary({
           })),
       },
       accounts: kept,
+      campaignFacts,
       completionSequence: projectCompletionSequence(detection, kept),
       completionSynchrony: projectCompletionSynchrony(detection, kept),
       accountsOmitted: detection.userIds.length - kept.length,

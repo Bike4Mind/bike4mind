@@ -310,11 +310,11 @@ describe('dead letters count', () => {
 describe('likelyAbuseDetections count', () => {
   const moderator = { id: 'r', isAdmin: false, adminPermissions: ['users:moderate'] };
   const brief = (conclusion: string) => ({ brief: { conclusion } });
-  const briefs = (cases: unknown[], deviceBaselineFailed = false) => ({
+  const briefs = (cases: unknown[], evidenceReadFailed = false) => ({
     cases,
     accounts: new Map(),
     truncated: false,
-    deviceBaselineFailed,
+    evidenceReadFailed,
   });
 
   it('counts only ungraded detections whose brief concludes likely_abuse', async () => {

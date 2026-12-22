@@ -2,8 +2,8 @@
  * Posts the daily digest of ungraded likely_abuse detections to the security Slack webhook
  * (AdminSettings SlackSecurityAlertsWebhookUrl; unset turns it off). The message is built by
  * packages/server-utils/src/security/detectionCaseBrief/clearCaseDigest.ts from the same case briefs
- * the Detections page shows. A failed post, or briefs built without the device baseline (which can
- * never conclude likely_abuse), throws, so the run lands in the DLQ instead of reading as a quiet day.
+ * the Detections page shows. A failed post, or briefs built without all of their evidence (which can
+ * miss likely_abuse), throws, so the run lands in the DLQ instead of reading as a quiet day.
  * Schedule: daily (infra/cron.ts detectionClearCaseDigest); the window ends at the scheduled time, so
  * consecutive runs tile. APP_URL builds the links.
  */
@@ -44,8 +44,8 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
 
   const until = deps.now();
   const since = new Date(until.getTime() - DIGEST_WINDOW_HOURS * HOUR_MS);
-  const { cases, accounts, truncated, deviceBaselineFailed } = await deps.loadBriefs(since, until);
-  if (deviceBaselineFailed) throw new Error('Detection briefs were built without the device baseline');
+  const { cases, accounts, truncated, evidenceReadFailed } = await deps.loadBriefs(since, until);
+  if (evidenceReadFailed) throw new Error('Detection briefs were built without all of their evidence');
   const { appUrl } = deps;
   const text = buildClearCaseDigest({
     cases,
@@ -82,8 +82,9 @@ export const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
     loadUnreviewedCaseBriefs({
       since,
       until,
-      onDeviceSpreadError: error =>
-        logger.warn('[detectionClearCaseDigest] device baseline unreadable; briefs carry no device links', {
+      onEvidenceReadError: (read, error) =>
+        logger.warn('[detectionClearCaseDigest] case evidence unreadable; briefs are incomplete', {
+          read,
           errorName: error instanceof Error ? error.name : typeof error,
         }),
     }),

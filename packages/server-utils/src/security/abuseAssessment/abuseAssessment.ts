@@ -76,6 +76,7 @@ import {
   type AssessedAccountSource,
 } from './featureSummary';
 import { collectRequestActivity } from './requestActivity';
+import { loadCampaignFactCounts } from '../campaignFacts/loadCampaignFacts';
 import { loadAccountProfiles } from './accountProfile';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -112,8 +113,17 @@ export const ABUSE_ASSESSMENT_QUESTION: DecisionQuestion = {
     'legitimate users; coordination alone does not establish abuse. Ignored relationships are not positive',
     'evidence. Your verdict applies to every account on the detection, transitive members included; answer abuse',
     'only if it is justified for the whole set, not just for directly linked accounts. Truncated evidence is incomplete.',
-    'Account profile link counts include shared signup IPs, JA4 values and mail domains; these traits',
-    'do not establish common ownership. Profile fields and stored evidence can describe the same event;',
+    'Account profile link counts include shared signup IPs, JA4 values and mail domains; a shared IP, JA4 value',
+    'or public mail provider does not establish common ownership. Campaign facts (campaignFacts) count what all',
+    'accounts on the detection have in common, including accounts left out of the summary; they are counts only,',
+    'and null means unknown, not zero. Several accounts on one throwaway mail domain',
+    '(sameThrowawayDomainAccounts) are an independent signal of one operator. A shared domain that is not a public',
+    'provider (sameNonPublicDomainAccounts) can be a company or a school, which is ordinary affiliation and not',
+    'evidence of abuse unless the domain is a throwaway one. Three or more usernames on one pattern',
+    '(sameUsernamePatternAccounts) support one operator when the domain is also a throwaway one; staff and student',
+    'ids on a company or school domain look alike too. Members already suspended for abuse',
+    '(suspendedForAbuseAccounts) are an admin judgment on part of the group; they support abuse for the rest only',
+    'when the rest share a throwaway domain, a pattern or a device with them. Profile fields and stored evidence can describe the same event;',
     'do not count repeated representations as independent signals.',
     "Group evidence (source linkedAccounts) counts how many of the detection's own accounts signed in from one",
     'uncommon device (maxAccountsOnOneDevice, accountsOnSharedDevice); devices common across many networks are',
@@ -161,6 +171,8 @@ const REASON_QUESTION_TEXT: Record<AbuseAssessmentReasonKey, string> = {
   linkedAccounts:
     'The accounts share a signup network, fingerprint or mailbox with other accounts, or with blocked ones.',
   sharedDevice: 'Several of the accounts signed in from the same uncommon device.',
+  sharedUsernamePattern:
+    'Three or more of the accounts have usernames on one pattern: the same start followed by a number or random characters.',
   concentratedExpensiveSpend: 'Spend is concentrated on expensive models at a high rate soon after signup.',
   signupBurst: 'Several accounts signed up from one network within a short window.',
   ordinaryUse:
@@ -321,6 +333,10 @@ export type AbuseAssessmentDeps = {
   groupEvidence?: AbuseAssessmentGroupEvidenceSource;
   /** Overrides the live account profile loader (accountProfile.ts); for tests. */
   loadAccountProfiles?: (ids: readonly string[]) => Promise<Map<string, AbuseAssessmentAccountProfile>>;
+  /** Overrides the live campaign facts loader (campaignFacts/loadCampaignFacts.ts); for tests. */
+  loadCampaignFacts?: typeof loadCampaignFactCounts;
+  /** Replay only: count only accounts suspended before this, so a graded detection cannot show its own outcome. */
+  suspendedBefore?: Date;
   /**
    * Sweep only: called with every judgment the sweep reads or makes, cached included. A failure is
    * logged and counted as an error; it never stops the sweep.
@@ -336,7 +352,7 @@ export async function summarizeDetection(
 ): Promise<AbuseAssessmentFeatureSummary> {
   const detection = inSummaryOrder(source);
   const keptIds = detection.userIds.slice(0, ABUSE_ASSESSMENT_MAX_ACCOUNTS);
-  const [stored, profiles] = await Promise.all([
+  const [stored, profiles, campaignFacts] = await Promise.all([
     userRepository.findRiskEvidenceSummaries(keptIds),
     (deps.loadAccountProfiles ?? (ids => loadAccountProfiles(ids, undefined, logger)))(keptIds).catch(
       (error: unknown) => {
@@ -347,6 +363,16 @@ export async function summarizeDetection(
         return new Map<string, AbuseAssessmentAccountProfile>();
       }
     ),
+    (deps.loadCampaignFacts ?? loadCampaignFactCounts)(detection.userIds, {
+      suspendedBefore: deps.suspendedBefore,
+      logger,
+    }).catch((error: unknown) => {
+      logger.warn('Abuse assessment campaign facts failed; assessing without them', {
+        detectionId: detection.id,
+        errorName: error instanceof Error ? error.name : typeof error,
+      });
+      return null;
+    }),
   ]);
   const byId = new Map(stored.map(account => [account.id, account]));
   const accounts: AssessedAccountSource[] = await Promise.all(
@@ -356,7 +382,9 @@ export async function summarizeDetection(
       profile: profiles.get(id) ?? null,
     }))
   );
-  const refs = buildFeatureSummary({ detection, accounts, group: null }).accounts.map(account => account.ref);
+  const refs = buildFeatureSummary({ detection, accounts, group: null, campaignFacts }).accounts.map(
+    account => account.ref
+  );
   let group: AbuseAssessmentGroupEvidence | null = null;
   if (deps.groupEvidence) {
     try {
@@ -375,7 +403,7 @@ export async function summarizeDetection(
       });
     }
   }
-  return buildFeatureSummary({ detection, accounts, group });
+  return buildFeatureSummary({ detection, accounts, group, campaignFacts });
 }
 
 /**

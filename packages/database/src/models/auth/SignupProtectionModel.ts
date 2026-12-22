@@ -242,6 +242,15 @@ export const signupDomainReviewRepository = {
     const blocked = new Set(rows.map(row => row.domain));
     return candidates.find(candidate => blocked.has(candidate)) ?? null;
   },
+  /** Which of `domains` have a confirmed (blocked) hold, whoever decided it. Exact match on the hold's registrable domain. */
+  async findBlockedDomains(domains: readonly string[]): Promise<Set<string>> {
+    if (domains.length === 0) return new Set();
+    const rows = await SignupDomainReviewModel.find({ domain: { $in: [...domains] }, status: 'blocked' })
+      .select('domain')
+      .maxTimeMS(20_000)
+      .lean();
+    return new Set(rows.map(row => row.domain));
+  },
   /** Oldest first, so a backlog drains in order across runs. */
   async listPending(reason: string, limit: number): Promise<SignupDomainReview[]> {
     return SignupDomainReviewModel.find({ status: 'held_pending_review', reason })

@@ -282,10 +282,10 @@ describe('buildFeatureSummary', () => {
     });
   });
 
-  it('is evidence v2 and carries each account profile beside its stored evidence', () => {
+  it('is evidence v3 and carries each account profile beside its stored evidence', () => {
     const summary = buildFeatureSummary({ detection: detection(), accounts: accounts(), group: null });
     expect(summary.evidenceVersion).toBe(ABUSE_ASSESSMENT_EVIDENCE_VERSION);
-    expect(ABUSE_ASSESSMENT_EVIDENCE_VERSION).toBe(2);
+    expect(ABUSE_ASSESSMENT_EVIDENCE_VERSION).toBe(3);
     expect(summary.accounts[0].profile).toEqual(profile);
   });
 

@@ -20,6 +20,13 @@ import { AdminAuditReviewModel, toAuditReview } from './AdminAuditReviewModel';
 /** The stored shape: everything on an AuditEntry except `id` (virtual from `_id`) and `source` (read-side tag). */
 export type AdminAuditLogRecord = Omit<AuditEntry, 'id' | 'source'>;
 
+export type LatestUserAuditEntry = {
+  action: string;
+  reason: string | null;
+  actorKind: AuditEntry['actor']['kind'];
+  occurredAt: Date;
+};
+
 const IMMUTABLE_MESSAGE = 'AdminAuditLog entries are immutable';
 const DUPLICATE_KEY_ERROR_CODE = 11000;
 
@@ -529,6 +536,30 @@ class AdminAuditLogRepository implements SubscriptionTimelineAuditLogRepository 
     return records.map(toAuditEntry);
   }
 
+  /** Each user's most recent entry among `actions`, in one read; users with none are absent. */
+  async latestByUsers(
+    userIds: readonly string[],
+    actions: readonly string[]
+  ): Promise<Map<string, LatestUserAuditEntry>> {
+    if (userIds.length === 0) return new Map();
+    const rows = await this.auditLogModel
+      .aggregate<LatestUserAuditEntry & { _id: string }>([
+        { $match: { 'target.kind': 'user', 'target.id': { $in: [...userIds] }, action: { $in: [...actions] } } },
+        { $sort: { occurredAt: -1, _id: -1 } },
+        {
+          $group: {
+            _id: '$target.id',
+            action: { $first: '$action' },
+            reason: { $first: { $ifNull: ['$reason', null] } },
+            actorKind: { $first: '$actor.kind' },
+            occurredAt: { $first: '$occurredAt' },
+          },
+        },
+      ])
+      .option({ maxTimeMS: 20_000 });
+    return new Map(rows.map(({ _id, ...entry }) => [_id, entry]));
+  }
+
   async summarize(since: Date): Promise<Omit<AuditSummary, 'windowDays' | 'since'>> {
     // A denied attempt moved nothing, so it is neither a grant nor part of the totals.
     const creditGrants = { category: 'credits', action: { $not: /\.denied$/ } };
@@ -705,4 +736,4 @@ class AdminAuditLogRepository implements SubscriptionTimelineAuditLogRepository 
 }
 
 export const adminAuditLogRepository: SubscriptionTimelineAuditLogRepository &
-  Pick<AdminAuditLogRepository, 'listForFeedback'> = new AdminAuditLogRepository(AdminAuditLogModel);
+  Pick<AdminAuditLogRepository, 'listForFeedback' | 'latestByUsers'> = new AdminAuditLogRepository(AdminAuditLogModel);

@@ -38,7 +38,7 @@ describe('loadCaseBriefAccounts', () => {
         loginRecords: [{ screenResolution: '390x844', devicePixelRatio: 3, userAgent: 'Test UA' }],
         deletedAt: new Date(),
       },
-      { _id: bare, username: 'bare', name: 'Bare', signupMeta: { asn: 0, wafAnonIp: true } },
+      { _id: bare, username: 'bare', name: 'Bare', isBanned: true, signupMeta: { asn: 0, wafAnonIp: true } },
     ]);
     const find = vi.spyOn(User, 'find');
 
@@ -57,6 +57,7 @@ describe('loadCaseBriefAccounts', () => {
       signupAsn: 64501,
       hostingNetwork: false,
       grantCredits: 2000,
+      suspension: null,
       devices: [{ screenResolution: '390x844', devicePixelRatio: 3, userAgent: 'Test UA' }],
     });
     expect(byId.get(bare.toString())).toMatchObject({
@@ -64,6 +65,7 @@ describe('loadCaseBriefAccounts', () => {
       signupAsn: null,
       hostingNetwork: true,
       grantCredits: null,
+      suspension: { category: null },
       devices: [],
     });
   });

@@ -15,6 +15,7 @@ export const detectionCaseShapeSchema = z.object({
   randomPlusTag: z.boolean(),
   /** A Gmail local part dotted so heavily that it reads as a variant of another mailbox. */
   dottedGmail: z.boolean(),
+  /** On the static disposable list, or its registrable domain has a confirmed (blocked) signup hold. */
   disposableDomain: z.boolean(),
   /** A per-user subdomain of a privacy relay (x@me.alias.example), which mints addresses at will. */
   aliasDomain: z.boolean(),
@@ -55,6 +56,10 @@ export const DETECTION_CASE_REASON_KEYS = [
   'no_shared_device',
   'ip_only_match',
   'shared_carrier_network',
+  'throwaway_domain_group',
+  'username_pattern',
+  'matching_setup_steps',
+  'suspended_for_abuse',
   'disposable_domain',
   'alias_domain',
   'random_plus_tags',
@@ -89,8 +94,13 @@ export type DetectionCaseAction = z.infer<typeof detectionCaseActionSchema>;
  * Why an active account in a likely-abuse case is left out of its recommended action:
  * - not_device_linked: it joined the case by signup network or timing, not by the shared device.
  * - no_own_evidence: it shares the device but carries no farming marker and has not drained its grant.
+ * - not_on_throwaway_domain: the case rests on a throwaway mail domain this account does not use.
  */
-export const DETECTION_CASE_EXCLUSION_REASONS = ['not_device_linked', 'no_own_evidence'] as const;
+export const DETECTION_CASE_EXCLUSION_REASONS = [
+  'not_device_linked',
+  'no_own_evidence',
+  'not_on_throwaway_domain',
+] as const;
 export type DetectionCaseExclusionReason = (typeof DETECTION_CASE_EXCLUSION_REASONS)[number];
 
 export const detectionCaseExclusionSchema = z.object({
@@ -98,6 +108,12 @@ export const detectionCaseExclusionSchema = z.object({
   reason: z.enum(DETECTION_CASE_EXCLUSION_REASONS),
 });
 export type DetectionCaseExclusion = z.infer<typeof detectionCaseExclusionSchema>;
+
+/**
+ * How the audit reason of a suspension taken from a likely-abuse brief starts (caseBriefReason in
+ * apps/client/app/components/admin/DetectionCaseBrief.tsx); it reads back as an abuse suspension.
+ */
+export const LIKELY_ABUSE_BRIEF_REASON_PREFIX = 'Case brief: Likely abuse.';
 
 /** An account's place in one case: whether the detection names it or it is a burst peer. */
 export const detectionCaseMemberSchema = z.object({

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ShadowDetectionAccount, ShadowDetectionItem } from '@bike4mind/common';
-import type { CaseBriefAccountRow } from '@bike4mind/database';
+import type { CaseBriefAccountRow, LatestUserAuditEntry } from '@bike4mind/database';
 import { userService } from '@bike4mind/services';
 import { loadCaseBriefs, type CaseBriefDeps } from './loadCaseBriefs';
 
@@ -51,6 +51,7 @@ const row = (userId: string, email: string, minutesAfter: number, overrides: Par
   signupAsn: 64501,
   hostingNetwork: false,
   grantCredits: 2000,
+  suspension: null,
   devices: [DEVICE],
   ...overrides,
 });
@@ -68,6 +69,8 @@ function deps(
       )
     ),
     deviceSpread: vi.fn(async () => spread),
+    findBlockedDomains: vi.fn(async (): Promise<ReadonlySet<string>> => new Set()),
+    latestSuspensions: vi.fn(async (): Promise<ReadonlyMap<string, LatestUserAuditEntry>> => new Map()),
     now: () => NOW,
   } satisfies CaseBriefDeps;
   return fake;
@@ -79,11 +82,11 @@ const FARM_ROWS = [
   row('u3', 'user-c@example.test', 30, { devices: [] }),
 ];
 
-const farmInput = (onDeviceSpreadError = vi.fn()) => ({
+const farmInput = (onEvidenceReadError = vi.fn()) => ({
   items: [item('d1', ['u1']), item('d2', ['u2', 'u1'])],
   burstPeers: [{ detectionId: 'd1', userIds: ['u2', 'u3'], truncated: false }],
   accounts: [status('u1'), status('u2'), status('u3')],
-  onDeviceSpreadError,
+  onEvidenceReadError,
 });
 
 describe('loadCaseBriefs', () => {
@@ -121,11 +124,11 @@ describe('loadCaseBriefs', () => {
     const fake = deps(FARM_ROWS);
     const failure = new Error('baseline timed out');
     fake.deviceSpread.mockRejectedValue(failure);
-    const onDeviceSpreadError = vi.fn();
+    const onEvidenceReadError = vi.fn();
 
-    const { briefs } = await loadCaseBriefs(farmInput(onDeviceSpreadError), fake);
+    const { briefs } = await loadCaseBriefs(farmInput(onEvidenceReadError), fake);
 
-    expect(onDeviceSpreadError).toHaveBeenCalledWith(failure);
+    expect(onEvidenceReadError).toHaveBeenCalledWith('deviceBaseline', failure);
     expect(briefs.map(entry => entry.brief.conclusion)).toEqual(['needs_review', 'needs_review']);
   });
 
@@ -133,7 +136,7 @@ describe('loadCaseBriefs', () => {
     const fake = deps([row('u1', 'user-a@example.test', 0)]);
 
     await loadCaseBriefs(
-      { items: [item('d1', ['u1'])], burstPeers: [], accounts: [status('u1')], onDeviceSpreadError: vi.fn() },
+      { items: [item('d1', ['u1'])], burstPeers: [], accounts: [status('u1')], onEvidenceReadError: vi.fn() },
       fake
     );
 
@@ -144,7 +147,7 @@ describe('loadCaseBriefs', () => {
     const fake = deps([row('u1', 'User.Ab@school.example.test', 0)], { u1: 12.345 });
 
     const { caseAccounts } = await loadCaseBriefs(
-      { items: [item('d1', ['u1'])], burstPeers: [], accounts: [status('u1', 0, 2)], onDeviceSpreadError: vi.fn() },
+      { items: [item('d1', ['u1'])], burstPeers: [], accounts: [status('u1', 0, 2)], onEvidenceReadError: vi.fn() },
       fake
     );
 
@@ -189,7 +192,7 @@ describe('loadCaseBriefs', () => {
             sameMailboxAccounts: 0,
           },
         ],
-        onDeviceSpreadError: vi.fn(),
+        onEvidenceReadError: vi.fn(),
       },
       fake
     );
@@ -210,9 +213,76 @@ describe('loadCaseBriefs', () => {
 
     await expect(
       loadCaseBriefs(
-        { items: [item('d1', ['u1'])], burstPeers: [], accounts: [status('u1')], onDeviceSpreadError: vi.fn() },
+        { items: [item('d1', ['u1'])], burstPeers: [], accounts: [status('u1')], onEvidenceReadError: vi.fn() },
         fake
       )
     ).rejects.toThrow('timed out');
+  });
+
+  describe('throwaway domains and earlier suspensions', () => {
+    const members = Array.from({ length: 4 }, (_, index) => `m${index + 1}`);
+    const heldRows = members.map((id, index) =>
+      row(id, `person${index}@mail.held.example`, index, { devices: [], username: `Member ${id}` })
+    );
+    const heldInput = (onEvidenceReadError = vi.fn(), group: ShadowDetectionItem['group'] = null) => ({
+      items: [{ ...item('d1', members), group }, item('d2', members)],
+      burstPeers: [],
+      accounts: members.map(id => status(id)),
+      onEvidenceReadError,
+    });
+    const suspension = (overrides: Partial<LatestUserAuditEntry> = {}): LatestUserAuditEntry => ({
+      action: 'user.suspended',
+      reason: 'Case brief: Likely abuse. 3 accounts.',
+      actorKind: 'user',
+      occurredAt: T0,
+      ...overrides,
+    });
+
+    it('looks up holds by registrable domain and suspension reasons once for the whole page', async () => {
+      const fake = deps([{ ...heldRows[0], suspension: { category: null } }, ...heldRows.slice(1)]);
+      fake.findBlockedDomains.mockResolvedValue(new Set(['held.example']));
+      fake.latestSuspensions.mockResolvedValue(new Map([['m1', suspension()]]));
+
+      const { briefs, caseAccounts } = await loadCaseBriefs(heldInput(), fake);
+
+      expect(fake.findBlockedDomains).toHaveBeenCalledTimes(1);
+      expect(fake.findBlockedDomains).toHaveBeenCalledWith(['held.example']);
+      expect(fake.latestSuspensions).toHaveBeenCalledTimes(1);
+      expect(fake.latestSuspensions).toHaveBeenCalledWith(['m1']);
+      expect(caseAccounts.every(account => account.shape.disposableDomain)).toBe(true);
+      expect(briefs.map(entry => entry.brief.conclusion)).toEqual(['likely_abuse', 'likely_abuse']);
+    });
+
+    it('takes matching setup steps only from the detection that recorded them', async () => {
+      const fake = deps(heldRows);
+      fake.findBlockedDomains.mockResolvedValue(new Set(['held.example']));
+      const group = {
+        evidence: [{ relationship: 'lifecycle', value: null, population: 4, userIds: members }],
+      } as unknown as ShadowDetectionItem['group'];
+
+      const { briefs } = await loadCaseBriefs(heldInput(vi.fn(), group), fake);
+
+      expect(briefs.map(entry => entry.brief.conclusion)).toEqual(['likely_abuse', 'needs_review']);
+    });
+
+    it.each(['findBlockedDomains', 'latestSuspensions'] as const)(
+      'withholds the marker and reports it when %s fails',
+      async failing => {
+        const fake = deps([{ ...heldRows[0], suspension: { category: null } }, ...heldRows.slice(1)]);
+        fake.findBlockedDomains.mockResolvedValue(new Set(['held.example']));
+        fake.latestSuspensions.mockResolvedValue(new Map([['m1', suspension()]]));
+        const failure = new Error('timed out');
+        fake[failing].mockRejectedValue(failure);
+        const onEvidenceReadError = vi.fn();
+
+        const { briefs } = await loadCaseBriefs(heldInput(onEvidenceReadError), fake);
+
+        expect(onEvidenceReadError).toHaveBeenCalledExactlyOnceWith(
+          failing === 'findBlockedDomains' ? 'domainHolds' : 'suspensionReasons',
+          failure
+        );
+        expect(briefs[0].brief.conclusion).toBe('needs_review');
+      }
+    );
   });
 });

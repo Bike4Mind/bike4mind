@@ -77,6 +77,7 @@ export const recommendationText = (brief: DetectionCaseBrief): string =>
 export const EXCLUSION_REASON_TEXT: Record<DetectionCaseExclusionReason, string> = {
   not_device_linked: 'Not on the shared device; in this case by signup network or timing only',
   no_own_evidence: 'On the shared device, but no farming marker of its own and its grant is not drained',
+  not_on_throwaway_domain: 'Not on the throwaway domain; in this case by another link only',
 };
 
 const PREFILL_REASON_COUNT = 3;
