@@ -92,7 +92,9 @@ export interface ProductionsDeps {
   connection(): { scope: string; productions: ProductionsClient; files: MediaApiClient } | null;
   media: Pick<MediaStore, 'saveStream' | 'clearReusableBucket' | 'locate'>;
   /** Media the local Direct steps kept on this computer. Absent in tests that do not use it. */
-  productionMedia?: Pick<ProductionMediaStore, 'locate' | 'url' | 'removeProduction' | 'prune' | 'copy'>;
+  productionMedia?: (scope: string) => Pick<ProductionMediaStore, 'locate' | 'url' | 'removeProduction' | 'copy'>;
+  productionMediaScope?: () => string | null;
+  warn?: (message: string) => void;
   /** Shows a local file in the file manager. */
   reveal?: (path: string) => void;
 }
@@ -244,9 +246,15 @@ export class ProductionsService {
 
   remove(ref: ProductionRef): Promise<ProductionsResult<ProductionRef>> {
     return settle(async () => {
-      await this.connect().productions.remove(ref.id);
+      const { productions, scope } = this.connect();
+      await productions.remove(ref.id);
       this.posters.delete(ref.id);
-      await this.deps.productionMedia?.removeProduction(ref.id).catch(() => undefined);
+      await this.deps
+        .productionMedia?.(scope)
+        .removeProduction(ref.id)
+        .catch((error: unknown) => {
+          this.deps.warn?.(`Could not remove the production's local media: ${String(error)}`);
+        });
       return { id: ref.id };
     });
   }
@@ -390,7 +398,6 @@ export class ProductionsService {
         'Saving the timeline'
       );
       this.posters.delete(request.id);
-      this.pruneLocal(saved);
       return toEditorState(saved);
     });
   }
@@ -399,7 +406,6 @@ export class ProductionsService {
     return settle(async () => {
       const saved = await this.connect().productions.update(request.id, { shots: request.shots }, 'Saving the shots');
       this.posters.delete(request.id);
-      this.pruneLocal(saved);
       return toEditorState(saved);
     });
   }
@@ -420,19 +426,18 @@ export class ProductionsService {
     this.posters.delete(id);
   }
 
-  /** Drops the kept local files a saved production no longer names (a removed take or clip). Off the hot path. */
-  private pruneLocal(saved: StudioCompositionResponse): void {
-    void this.deps.productionMedia?.prune(saved.id, studioCompositionLocalFileIds(saved)).catch(() => undefined);
-  }
-
   variation(request: ProductionVariation): Promise<ProductionsResult<ProductionDetail>> {
     return settle(async () => {
-      const created = await this.connect().productions.createFromBody(request.body);
+      const { productions, scope } = this.connect();
+      const created = await productions.createFromBody(request.body);
       // The copy names the source's local files, so it gets its own copies of them.
-      if (request.fromId && this.deps.productionMedia) {
-        await this.deps.productionMedia
+      if (request.fromId) {
+        await this.deps
+          .productionMedia?.(scope)
           .copy(request.fromId, created.id, studioCompositionLocalFileIds(created))
-          .catch(() => undefined);
+          .catch((error: unknown) => {
+            this.deps.warn?.(`Could not copy the production's local media: ${String(error)}`);
+          });
       }
       return toDetail(created);
     });
@@ -459,14 +464,18 @@ export class ProductionsService {
   private async localAsset(ref: ProductionAssetRef): Promise<ProductionAsset> {
     const media = studioLocalFileMedia(ref.fileId);
     if (!media) throw new ProductionsError('failed', 'Not a local file.');
-    const store = this.deps.productionMedia;
+    const scope = this.deps.productionMediaScope?.();
+    const store = scope ? this.deps.productionMedia?.(scope) : undefined;
     const found = store && ref.productionId ? await store.locate(ref.productionId, ref.fileId) : null;
     return {
       id: ref.fileId,
       fileName: ref.fileId,
       mimeType: media.mimeType,
       mediaKind: media.kind,
-      url: found && store && ref.productionId ? store.url(ref.productionId, ref.fileId) : null,
+      url:
+        found && store && ref.productionId && this.deps.productionMediaScope?.() === scope
+          ? store.url(ref.productionId, ref.fileId)
+          : null,
       localOnly: true,
     };
   }
@@ -545,12 +554,12 @@ export class ProductionsService {
 
   private async loadPoster(
     id: string,
-    { productions, files }: { productions: ProductionsClient; files: MediaApiClient }
+    { productions, files, scope }: { productions: ProductionsClient; files: MediaApiClient; scope: string }
   ): Promise<ProductionMedia | null> {
     const fileId = posterFileId(await productions.get(id));
     if (!fileId) return null;
     if (isStudioLocalFileId(fileId)) {
-      const store = this.deps.productionMedia;
+      const store = this.deps.productionMedia?.(scope);
       const media = studioLocalFileMedia(fileId);
       if (!store || media?.kind !== 'image' || !(await store.locate(id, fileId))) return null;
       return { url: store.url(id, fileId), mimeType: media.mimeType };

@@ -96,8 +96,7 @@ export function useProductionEditorState(api: Pick<ProductionsEditingApi, 'edito
 }
 
 /**
- * Local copies of the Library files the editor shows, each asked for once. A file that failed (or is still being
- * scanned) is asked for again the next time the set of ids or `generation` changes.
+ * Cache Library lookups for this mount. Recheck kept local media whenever the editor refreshes.
  */
 export function useProductionAssets(
   api: Pick<ProductionsEditingApi, 'asset'>,
@@ -107,21 +106,24 @@ export function useProductionAssets(
   productionId?: string
 ): ReadonlyMap<string, ProductionAsset> {
   const [assets, setAssets] = useState<ReadonlyMap<string, ProductionAsset>>(new Map());
-  const requested = useRef(new Set<string>());
+  const requested = useRef(new Map<string, number>());
   const live = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    live.current = true;
+    return () => {
       live.current = false;
-    },
-    []
-  );
+    };
+  }, []);
   const key = fileIds.join(',');
   useEffect(() => {
     for (const fileId of key ? key.split(',') : []) {
       const local = isStudioLocalFileId(fileId);
-      if (!(FILE_ID.test(fileId) || (local && productionId)) || requested.current.has(fileId)) continue;
-      requested.current.add(fileId);
+      if (!(FILE_ID.test(fileId) || (local && productionId))) continue;
+      const requestGeneration = local ? generation : 0;
+      if (requested.current.get(fileId) === requestGeneration) continue;
+      requested.current.set(fileId, requestGeneration);
       void call(() => api.asset(local ? { fileId, productionId } : { fileId })).then(result => {
+        if (requested.current.get(fileId) !== requestGeneration) return;
         if (!result.ok) {
           requested.current.delete(fileId);
           return;

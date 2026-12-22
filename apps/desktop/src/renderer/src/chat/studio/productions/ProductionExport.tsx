@@ -274,7 +274,8 @@ export function ExportPanel({
   const [playing, setPlaying] = useState<string | null>(null);
   const [showEarlier, setShowEarlier] = useState(false);
   const hasClips = detail.videoTracks.some(track => track.enabled && track.clips.some(clip => !clip.localOnly));
-  const onlyLocalPicture = !hasClips && localOnly.length > 0;
+  const onlyLocalPicture =
+    !hasClips && detail.videoTracks.some(track => track.enabled && track.clips.some(clip => clip.localOnly));
 
   const grouped = new Map<string, ProductionRenderJob[]>();
   for (const job of renders.jobs) grouped.set(job.groupId, [...(grouped.get(job.groupId) ?? []), job]);

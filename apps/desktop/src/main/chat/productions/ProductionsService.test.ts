@@ -85,7 +85,7 @@ function setup(
   options: {
     connected?: boolean;
     payer?: BillingPayer;
-    productionMedia?: ConstructorParameters<typeof ProductionsService>[0]['productionMedia'];
+    productionMedia?: ReturnType<NonNullable<ConstructorParameters<typeof ProductionsService>[0]['productionMedia']>>;
   } = {}
 ) {
   const account = { scope: 'acct' };
@@ -128,6 +128,7 @@ function setup(
     locate: vi.fn(async () => ({ path: '/cache/x.mp4', size: 10, mimeType: 'video/mp4' })),
   };
   const reveal = vi.fn();
+  const { productionMedia } = options;
   const service = new ProductionsService({
     reveal,
     connection: () =>
@@ -142,7 +143,8 @@ function setup(
             files: files as unknown as MediaApiClient,
           },
     media: media as never,
-    ...(options.productionMedia ? { productionMedia: options.productionMedia } : {}),
+    productionMedia: productionMedia ? () => productionMedia : undefined,
+    productionMediaScope: () => account.scope,
   });
   return { service, api, patch, files, media, account, reveal };
 }
@@ -480,7 +482,6 @@ describe('local media', () => {
     locate: vi.fn(async () => (located ? { path: '/p/x.mp4', size: 1, mimeType: 'video/mp4' } : null)),
     url: vi.fn((productionId: string, fileId: string) => `b4m-production-media://media/${productionId}/${fileId}`),
     removeProduction: vi.fn(async () => undefined),
-    prune: vi.fn(async () => undefined),
     copy: vi.fn(async () => undefined),
   });
 
@@ -512,11 +513,16 @@ describe('local media', () => {
     expect(productionMedia.removeProduction).toHaveBeenCalledWith(ID);
   });
 
-  it('prunes the kept files a shots save no longer names', async () => {
+  it('retains the bytes when a shots save no longer references a local file', async () => {
     const productionMedia = store(true);
     const { service } = setup({ productionMedia });
-    await service.saveShots({ id: ID, shots: [{ id: 's1', title: 'Hero', fileIds: [LOCAL], chosenFileId: LOCAL }] });
-    await vi.waitFor(() => expect(productionMedia.prune).toHaveBeenCalledWith(ID, [LOCAL]));
+    const saved = await service.saveShots({ id: ID, shots: [{ id: 's1', title: 'Hero', fileIds: [] }] });
+    expect(saved.ok).toBe(true);
+    expect(productionMedia.removeProduction).not.toHaveBeenCalled();
+    expect(await service.asset({ fileId: LOCAL, productionId: ID })).toMatchObject({
+      ok: true,
+      value: { url: expect.stringContaining(LOCAL) },
+    });
   });
 
   it('asks the server to leave local clips out of an export', async () => {

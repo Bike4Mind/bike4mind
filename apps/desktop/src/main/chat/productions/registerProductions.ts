@@ -22,7 +22,7 @@ import {
 import type { AuthService } from '../../auth/AuthService';
 import type { SessionStore } from '../SessionStore';
 import type { MediaStore } from '../media/MediaStore';
-import type { ProductionMediaStore } from './ProductionMediaStore';
+import type { ProductionMediaForScope } from './ProductionMediaStore';
 import { MediaApiClient } from '../media/MediaApiClient';
 import { pickAndUploadImage } from '../media/uploadPickedImage';
 import { addContextPaths, pickContextPaths } from '../media/uploadPickedContext';
@@ -75,7 +75,9 @@ export function registerProductions(deps: {
   ipc: IpcMain;
   sessions: SessionStore;
   media: MediaStore;
-  productionMedia?: ProductionMediaStore;
+  productionMedia?: ProductionMediaForScope;
+  productionMediaScope?: () => string | null;
+  warn?: (message: string) => void;
   auth: AuthService;
   reveal?: (path: string) => void;
 }): ProductionsService {
@@ -87,7 +89,9 @@ export function registerProductions(deps: {
       return scope && api ? { scope, productions: new ProductionsClient(api), files: new MediaApiClient(api) } : null;
     },
     media: deps.media,
-    ...(deps.productionMedia ? { productionMedia: deps.productionMedia } : {}),
+    productionMedia: deps.productionMedia,
+    productionMediaScope: deps.productionMediaScope,
+    warn: deps.warn,
     ...(deps.reveal ? { reveal: deps.reveal } : {}),
   });
   ipc.handle(IPC_CHANNELS.productionsList, (_event, raw: unknown) =>

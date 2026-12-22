@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -9,15 +9,16 @@ vi.mock('electron', () => ({ protocol: { handle: vi.fn(), registerSchemesAsPrivi
 
 const PRODUCTION = 'a'.repeat(24);
 const OTHER = 'b'.repeat(24);
+const SCOPE = 'example-account';
 
-async function setup(options?: ConstructorParameters<typeof ProductionMediaStore>[1]) {
+async function setup() {
   const root = await mkdtemp(join(tmpdir(), 'b4m-production-media-'));
   const base = join(root, 'production-media');
   const work = join(root, 'work');
   await mkdir(work);
   const source = join(work, 'clip.mp4');
   await writeFile(source, '0123456789');
-  return { root, base, work, source, store: new ProductionMediaStore(base, options) };
+  return { root, base, work, source, store: new ProductionMediaStore(base, SCOPE) };
 }
 
 describe('ProductionMediaStore', () => {
@@ -25,7 +26,7 @@ describe('ProductionMediaStore', () => {
     const { store, source, base } = await setup();
     const fileId = await store.keep(PRODUCTION, source, 'video/mp4');
     expect(fileId).toMatch(/^local_[a-f0-9]{32}\.mp4$/);
-    expect(await readdir(join(base, PRODUCTION))).toEqual([fileId]);
+    expect(await readdir(join(base, SCOPE, PRODUCTION))).toEqual([fileId]);
     expect(await store.locate(PRODUCTION, fileId)).toMatchObject({ size: 10, mimeType: 'video/mp4' });
   });
 
@@ -51,8 +52,8 @@ describe('ProductionMediaStore', () => {
     const outside = join(root, 'secret.png');
     await writeFile(outside, 'secret');
     const fileId = `local_${'d'.repeat(32)}.png`;
-    await mkdir(join(base, PRODUCTION), { recursive: true });
-    await symlink(outside, join(base, PRODUCTION, fileId));
+    await mkdir(join(base, SCOPE, PRODUCTION), { recursive: true });
+    await symlink(outside, join(base, SCOPE, PRODUCTION, fileId));
     expect(await store.locate(PRODUCTION, fileId)).toBeNull();
   });
 
@@ -61,20 +62,7 @@ describe('ProductionMediaStore', () => {
     await store.keep(PRODUCTION, source, 'video/mp4');
     await store.keep(PRODUCTION, source, 'video/mp4');
     await store.removeProduction(PRODUCTION);
-    await expect(readdir(join(base, PRODUCTION))).rejects.toThrow();
-  });
-
-  it('prunes the files a saved production no longer names, but not ones kept a moment ago', async () => {
-    const now = Date.now();
-    const { store, source, base } = await setup({ now: () => now, pruneGraceMs: 60_000 });
-    const kept = await store.keep(PRODUCTION, source, 'video/mp4');
-    const dropped = await store.keep(PRODUCTION, source, 'video/mp4');
-    const fresh = await store.keep(PRODUCTION, source, 'video/mp4');
-    const old = new Date(now - 120_000);
-    await utimes(join(base, PRODUCTION, kept), old, old);
-    await utimes(join(base, PRODUCTION, dropped), old, old);
-    await store.prune(PRODUCTION, [kept]);
-    expect((await readdir(join(base, PRODUCTION))).sort()).toEqual([kept, fresh].sort());
+    await expect(readdir(join(base, SCOPE, PRODUCTION))).rejects.toThrow();
   });
 
   it('copies the named files to another production', async () => {
@@ -92,6 +80,7 @@ describe('serveProductionMedia', () => {
     const url = productionMediaUrl(PRODUCTION, fileId);
     expect(parseProductionMediaUrl(url)).toEqual({ productionId: PRODUCTION, fileId });
 
+    expect((await serveProductionMedia(null, new Request(url))).status).toBe(404);
     const whole = await serveProductionMedia(store, new Request(url));
     expect(whole.status).toBe(200);
     expect(whole.headers.get('content-type')).toBe('video/mp4');

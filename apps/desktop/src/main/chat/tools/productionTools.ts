@@ -593,6 +593,11 @@ function cloudShotWork(plan: ShotPlan, production: ProductionToolContext): { tak
   return { takes, clips };
 }
 
+// The runner gives each call its own context. A refresh may discover paid work even after the
+// approval check found none, so that call must still run only free steps.
+const freeShotCalls = new WeakSet<ToolContext>();
+const SHOT_CREDITS_NEED_APPROVAL = 'The shot changed. Run this step again to approve credits.';
+
 export const productionGenerateShotTool: ToolDefinition = {
   schema: {
     name: 'production_generate_shot',
@@ -631,10 +636,13 @@ export const productionGenerateShotTool: ToolDefinition = {
 
   async needsApproval(input, context) {
     const production = context.production;
+    freeShotCalls.delete(context);
     if (!production?.local) return true;
     try {
       const { takes, clips } = cloudShotWork(await planShots(input, requireProduction(input, context)), production);
-      return takes > 0 || clips > 0;
+      if (takes > 0 || clips > 0) return true;
+      freeShotCalls.add(context);
+      return false;
     } catch {
       return true;
     }
@@ -657,6 +665,7 @@ export const productionGenerateShotTool: ToolDefinition = {
     waitingOnJobs(context, async () => {
       const production = requireProduction(input, context);
       const { client, compositionId } = production;
+      const freeOnly = freeShotCalls.delete(context);
       const plan = await planShots(input, production);
       const deadline = Date.now() + (production.waitMs ?? DEFAULT_WAIT_MS);
       const sessionId = context.sessionId ?? '';
@@ -699,6 +708,10 @@ export const productionGenerateShotTool: ToolDefinition = {
             () => localTake(local, plan.composition, shot, context.signal),
             message => note(shot.id, { problem: `take failed: ${message}` })
           );
+          continue;
+        }
+        if (freeOnly) {
+          note(shot.id, { problem: SHOT_CREDITS_NEED_APPROVAL });
           continue;
         }
         const action: ProductionAction = { kind: 'regenerate_shot', shotId: shot.id };
@@ -750,6 +763,10 @@ export const productionGenerateShotTool: ToolDefinition = {
           }
           if (shot.chosenFileId && isStudioLocalFileId(shot.chosenFileId)) {
             note(shot.id, { problem: LOCAL_TAKE_ON_CREDITS });
+            continue;
+          }
+          if (freeOnly) {
+            note(shot.id, { problem: SHOT_CREDITS_NEED_APPROVAL });
             continue;
           }
           const action: ProductionAction = { kind: 'animate_shot', shotId: shot.id };

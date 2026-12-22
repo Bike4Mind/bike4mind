@@ -275,7 +275,7 @@ import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { localProductionContext } from './productions/localGeneration/localContext';
-import type { ProductionMediaStore } from './productions/ProductionMediaStore';
+import type { ProductionMediaForScope } from './productions/ProductionMediaStore';
 import { usableLocalModes } from './productions/localGeneration/registry';
 import { localDirectSteps } from '@shared/directSteps';
 import { normalizeProductionId } from './SessionStore';
@@ -845,7 +845,7 @@ export interface ChatServiceDeps {
   /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
   directModes?: Pick<DirectModeStore, 'read'> & Partial<Pick<DirectModeStore, 'readVoice'>>;
   /** Where local Direct steps keep their results. Absent in tests, which then cannot keep local media. */
-  productionMedia?: Pick<ProductionMediaStore, 'keep' | 'locate'>;
+  productionMedia?: ProductionMediaForScope;
   /**
    * The user's MCP servers. Absent in tests and in a build without them, which then declares no
    * MCP tools at all - the same "an undeclared tool is a cleaner no" rule the local tools follow.
@@ -5938,6 +5938,7 @@ export class ChatService {
     isLoopTurn = false
   ): Promise<TurnOutcome> {
     const sessionId = session.id;
+    const turnScope = this.deps.store.scopeKey();
     // A ring left over from before this turn answers nothing in it, but a typed entry still queued
     // that this turn will take (typed while it was being accepted, or behind an automatic entry
     // that went first) rings again. A relay is taken mid-turn too, but never cuts a wait short.
@@ -6072,6 +6073,7 @@ export class ChatService {
         productionId && localSteps.includes('voiceover') && this.deps.directModes?.readVoice
           ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
           : undefined;
+      const mediaStore = turnScope ? this.deps.productionMedia?.(turnScope) : undefined;
       const production: ProductionToolContext | undefined =
         api && productionId
           ? {
@@ -6084,7 +6086,7 @@ export class ChatService {
                       directModes,
                       undefined,
                       directVoice,
-                      this.deps.productionMedia ? { store: this.deps.productionMedia, productionId } : undefined
+                      mediaStore ? { store: mediaStore, productionId } : undefined
                     ),
                   }
                 : {}),

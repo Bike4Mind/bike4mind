@@ -404,8 +404,6 @@ export function registerChat(
   configureLinkedFolderStore(join(userData, 'production-linked-folders.json'));
   configureProjectRefsStore(join(userData, 'production-project-refs.json'));
   registerMediaProtocol(media);
-  const productionMedia = new ProductionMediaStore(join(userData, 'production-media'));
-  registerProductionMediaProtocol(productionMedia);
   registerArtifactProtocol();
   registerModelProtocol();
   const artifacts = new ArtifactPublisher(() => auth.getApiClient(), logger);
@@ -413,6 +411,8 @@ export function registerChat(
     const scope = sessionScopeFor(auth.getState());
     return scope ? sessionScopeKey(scope) : null;
   };
+  const productionMedia = (scope: string) => new ProductionMediaStore(join(userData, 'production-media'), scope);
+  registerProductionMediaProtocol(productionMedia, accountScopeKey);
   const artifactLibrary = new ArtifactLibrary(() => auth.getApiClient(), accountScopeKey, logger, {
     writeFile: (path, content) => writeFile(path, content, 'utf8'),
   });
@@ -751,6 +751,8 @@ export function registerChat(
     sessions: store,
     media,
     productionMedia,
+    productionMediaScope: accountScopeKey,
+    warn: message => logger.warn(message),
     auth,
     reveal: path => shell.showItemInFolder(path),
   });

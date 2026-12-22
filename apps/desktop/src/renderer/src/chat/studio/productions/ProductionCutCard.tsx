@@ -96,7 +96,13 @@ function CutBody({ api, id }: { api: CutApi; id: string }) {
   if (!editor.state) return <CircularProgress size="sm" />;
   return (
     <Stack spacing={1.25}>
-      <CutPlayer key={editor.version} api={api} id={id} timeline={editor.state.timeline} syncs={editor.syncs} />
+      <CutPlayer
+        key={`${id}-${editor.version}`}
+        api={api}
+        id={id}
+        timeline={editor.state.timeline}
+        syncs={editor.syncs}
+      />
       <Stack direction="row" spacing={1} justifyContent="flex-end">
         <Button
           size="sm"

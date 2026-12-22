@@ -426,6 +426,20 @@ describe('production tools', () => {
       expect(result.shots[0].problem).toMatch(/cannot be animated with credits/);
     });
 
+    it('keeps a free Direct call free after a concurrent edit', async () => {
+      const localTake = `local_${'1'.repeat(32)}.png`;
+      const { client, context } = withLocal(
+        composition({ shots: [shot({ fileIds: [localTake], chosenFileId: localTake })] }),
+        { images: 'local' }
+      );
+      const input = { compositionId: ID };
+      expect(await productionGenerateShotTool.needsApproval?.(input, context)).toBe(false);
+      client.get.mockResolvedValue(composition({ shots: [shot({ fileIds: [TAKE], chosenFileId: TAKE })] }));
+      const result = JSON.parse(await productionGenerateShotTool.run(input, context));
+      expect(client.runAction).not.toHaveBeenCalled();
+      expect(result.shots[0].problem).toMatch(/Run this step again to approve credits/);
+    });
+
     it('asks before animating a credits take picked over a local one', async () => {
       const localTake = `local_${'1'.repeat(32)}.png`;
       const { client, context } = withLocal(
