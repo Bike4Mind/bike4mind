@@ -74,8 +74,8 @@ describe('isReadOnlyTool', () => {
     expect(isReadOnlyTool(descriptor({ source: { kind: 'hook' }, effect: 'none' }))).toBe(false);
   });
 
-  it('treats an unresolved tool as read-only', () => {
-    expect(isReadOnlyTool(undefined)).toBe(true);
+  it('never treats an unresolved tool as read-only', () => {
+    expect(isReadOnlyTool(undefined)).toBe(false);
   });
 });
 
@@ -123,9 +123,17 @@ describe('sandboxedCommandArg', () => {
 describe('isAutoAcceptable', () => {
   const fileEdit = { effect: 'write' as const, approval: 'prompt_always' as const, writePathArg: 'path' };
 
-  it('covers prompt_default tools and an unresolved tool', () => {
+  it('covers prompt_default tools', () => {
     expect(isAutoAcceptable(descriptor())).toBe(true);
-    expect(isAutoAcceptable(undefined)).toBe(true);
+  });
+
+  it('excludes a tool the catalog cannot resolve', () => {
+    expect(isAutoAcceptable(undefined)).toBe(false);
+  });
+
+  it('excludes plugin tools, which cannot skip their first prompt', () => {
+    expect(isAutoAcceptable(descriptor({ source: { kind: 'plugin', packageName: 'p' }, effect: 'none' }))).toBe(false);
+    expect(isAutoAcceptable(descriptor({ source: { kind: 'plugin', packageName: 'p' }, ...fileEdit }))).toBe(false);
   });
 
   it('covers a core file edit that declares writePathArg', () => {
