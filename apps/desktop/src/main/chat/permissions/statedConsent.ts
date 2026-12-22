@@ -235,12 +235,25 @@ export function instructsMerge(text: string, number: string, place: ChatPlace): 
   return all.some(
     (sentence, index) =>
       !(index > 0 && holdsBack(all[index - 1])) &&
-      !(index < all.length - 1 && holdsBack(all[index + 1])) &&
+      all.slice(index + 1).every(isCloser) &&
       asksToMerge(sentence, number, place)
   );
 }
 
-/** A short hedge with no target of its own ("No.", "Stop.", "Wait.") reads as said of the merge beside it. */
+/** What may follow the merge sentence: a closer from this list, with punctuation and emoji ignored. */
+const CLOSER = /^(?:thanks|thank you|cheers|please|great|perfect|lgtm|looks good|go ahead|do it|ship it)$/;
+
+/** Anything else after a go-ahead (a retraction, a condition, more work first) may change it, so the card stays. */
+const isCloser = (sentence: string): boolean =>
+  CLOSER.test(
+    sentence
+      .toLowerCase()
+      .replace(/[^a-z\s]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
+
+/** A short hedge with no target of its own ("No.", "Stop.", "Wait.") reads as said of the merge after it. */
 function holdsBack(sentence: string): boolean {
   return HEDGE.test(sentence) && sentence.split(/\s+/).length <= 4 && !/\d|https?:/i.test(sentence);
 }

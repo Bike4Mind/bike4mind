@@ -425,4 +425,23 @@ describe('review round: binding and sentence shape', () => {
     expect(instructsMerge('merge #12. Thanks.', '12', PLACE)).toBe(true);
     expect(instructsMerge("Don't merge #13. Merge #12.", '12', PLACE)).toBe(true);
   });
+
+  it('covers only when nothing but a closer follows the merge sentence', () => {
+    for (const text of [
+      'merge #12. On second thought, leave it.',
+      'merge #12. Actually, also update the changelog first.',
+      'merge #12. Then update the changelog.',
+      "merge #12. Don't squash.",
+    ]) {
+      expect(instructsMerge(text, '12', PLACE), text).toBe(false);
+    }
+    for (const text of [
+      'merge #12. Thanks!',
+      'Thanks. merge #12. Cheers.',
+      'CI is green. Merge #12.',
+      'merge #12. Thank you \u{1F64F}',
+    ]) {
+      expect(instructsMerge(text, '12', PLACE), text).toBe(true);
+    }
+  });
 });
