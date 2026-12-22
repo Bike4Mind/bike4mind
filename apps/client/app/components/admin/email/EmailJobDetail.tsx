@@ -22,8 +22,10 @@ import {
   AccordionGroup,
   Divider,
   IconButton,
+  Tooltip,
 } from '@mui/joy';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import LinkIcon from '@mui/icons-material/Link';
 import SaveIcon from '@mui/icons-material/Save';
 import SendIcon from '@mui/icons-material/Send';
 import ScheduleIcon from '@mui/icons-material/Schedule';
@@ -70,8 +72,10 @@ import {
   TYPED_CONFIRM_RECIPIENT_THRESHOLD,
 } from '@bike4mind/common';
 import { getErrorMessage } from '@client/app/utils/error';
+import { copyTextWithToast } from '@client/app/utils/copyToClipboard';
 import { RewardSection, type RewardSectionHandle } from './reward/RewardSection';
 import type { EmailCampaignSection } from './emailMarketingSearch';
+import { buildEmailCampaignLink } from './emailCampaignLink';
 import EmailStatusSummary from './EmailStatusSummary';
 import EmailActivityHistory from './EmailActivityHistory';
 import EmailPreviewModal from './EmailPreviewModal';
@@ -722,7 +726,8 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           Back to Campaigns
         </Button>
 
-        {/* Below sm the title gets its own row under Back and Save, so neither squeezes the other */}
+        {/* Below sm the title gets its own row under Back and Save, so neither squeezes the other.
+            From sm up its minimum width wraps the actions to a second row before words break. */}
         <Stack
           data-testid="email-job-detail-title"
           direction="row"
@@ -731,7 +736,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           sx={{
             flexWrap: 'wrap',
             gap: 1,
-            minWidth: 0,
+            minWidth: { xs: 0, sm: '9rem' },
             flex: { xs: '1 1 100%', sm: '1 1 0%' },
             order: { xs: 1, sm: 0 },
             justifyContent: { xs: 'flex-start', sm: 'center' },
@@ -770,7 +775,35 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           )}
         </Stack>
 
-        <Stack data-testid="email-job-detail-actions" direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+        <Stack data-testid="email-job-detail-actions" direction="row" spacing={1} sx={{ flexShrink: 0, ml: 'auto' }}>
+          {isEditing && jobId && (
+            <Tooltip title="Copy a link to this campaign (admins only)">
+              <Button
+                data-testid="email-job-detail-copy-link-btn"
+                aria-label="Copy campaign link"
+                variant="outlined"
+                color="neutral"
+                startDecorator={<LinkIcon sx={{ color: 'admin.inkMuted' }} />}
+                onClick={() =>
+                  copyTextWithToast(
+                    buildEmailCampaignLink(window.location.origin, jobId),
+                    'Campaign link copied',
+                    'Could not copy the link'
+                  )
+                }
+                // The gap is the icon's right margin, which would push it off-center once the label is hidden.
+                sx={theme => ({ [theme.breakpoints.down('sm')]: { '--Button-gap': '0px' } })}
+              >
+                <Box
+                  component="span"
+                  data-testid="email-job-detail-copy-link-label"
+                  sx={{ display: { xs: 'none', sm: 'inline' } }}
+                >
+                  Copy link
+                </Box>
+              </Button>
+            </Tooltip>
+          )}
           {(canEdit || rewardDirty) && (
             <Button
               data-testid="email-job-detail-save-btn"
