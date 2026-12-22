@@ -16,9 +16,10 @@ const m = vi.hoisted(() => ({
     htmlContent: '<p>Hello {{userName}}</p>',
     category: 'marketing',
     isActive: true,
+    preheader: 'Saved teaser',
   },
   query: { data: undefined as unknown, isLoading: false },
-  mutation: { mutateAsync: () => Promise.resolve(), isPending: false },
+  mutation: { mutateAsync: vi.fn(() => Promise.resolve()), isPending: false },
 }));
 m.query.data = m.template;
 
@@ -61,6 +62,26 @@ const declared = (testId: string, minWidth: string) => {
 };
 
 describe('EmailTemplateEditor', () => {
+  it('loads the saved preheader and sends an edited one, with its variables, in the save payload', async () => {
+    renderEditor();
+    const input = screen.getByTestId('email-template-preheader-input') as HTMLInputElement;
+    expect(input.value).toBe('Saved teaser');
+    expect(input.maxLength).toBe(255);
+
+    fireEvent.change(input, { target: { value: 'Ends {{offerEndsAt}}' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(m.mutation.mutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 't1',
+          preheader: 'Ends {{offerEndsAt}}',
+          variables: expect.arrayContaining(['offerEndsAt']),
+        })
+      )
+    );
+  });
+
   it('stacks the form and preview columns on a narrow window and splits them 50/50 from md up', () => {
     renderEditor();
 

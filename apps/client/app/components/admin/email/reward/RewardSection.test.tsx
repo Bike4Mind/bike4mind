@@ -13,10 +13,15 @@ const user = vi.hoisted(() => ({
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: user.current }) }));
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api }));
+const zone = vi.hoisted(() => ({ browser: 'America/Chicago' }));
+vi.mock('@bike4mind/common', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/common')>()),
+  browserTimeZone: () => zone.browser,
+}));
 
 import { UndoToastProvider } from '../../shared';
 import { RewardSection, type RewardSectionHandle } from './RewardSection';
-import { SAVE_FIRST_REASON, SEND_PERMISSION_REASON } from './BonusCard';
+import { SAVE_FIRST_REASON, SEND_PERMISSION_REASON, ZONE_LOCKED_HELPER } from './BonusCard';
 
 const VOICE = 'b4m.voice.call_completed';
 const appTheme = extendTheme({ ...getThemeConfig() });
@@ -30,6 +35,7 @@ const bonus = (overrides: Partial<CampaignBonus> & Pick<CampaignBonus, 'id'>): C
   startsAt: '2026-12-18T09:00:00.000Z',
   endsAt: '2026-12-25T23:59:00.000Z',
   claimGraceDays: 7,
+  timeZone: 'America/Chicago',
   claimBy: '2027-01-01T23:59:00.000Z',
   status: 'draft',
   title: null,
@@ -235,6 +241,8 @@ describe('RewardSection', () => {
     expect(within(card).getByTestId('email-job-reward-amount-input')).toBeDisabled();
     expect(within(card).getByTestId('email-job-reward-min-seconds-input')).toBeDisabled();
     expect(within(card).getByTestId('email-job-reward-starts-input')).toBeDisabled();
+    expect(within(card).getByRole('combobox', { name: 'Time zone' })).toBeDisabled();
+    expect(within(card).getByText(ZONE_LOCKED_HELPER)).toBeInTheDocument();
     expect(within(card).getAllByText('Locked while the bonus is active.').length).toBeGreaterThanOrEqual(3);
     expect(within(card).getByTestId('email-job-reward-first-n-input')).toBeEnabled();
     expect(within(card).getByTestId('email-job-reward-ends-input')).toBeEnabled();
@@ -246,6 +254,29 @@ describe('RewardSection', () => {
     expect(within(card).getByTestId('email-job-reward-link')).toHaveTextContent(
       `${window.location.origin}/gears?gear=voice-b1`
     );
+  });
+
+  it('enters Starts and Ends in the bonus zone, Central by default, with the admin time beside them', async () => {
+    zone.browser = 'Asia/Manila';
+    try {
+      renderSection(listing([bonus({ id: 'b2' })]));
+      const card = await openBonus('b2');
+      expect(within(card).getByRole('combobox', { name: 'Time zone' })).toHaveTextContent('(America/Chicago)');
+      expect(within(card).getByRole('combobox', { name: 'Time zone' })).toBeEnabled();
+      expect(within(card).getByTestId('email-job-reward-starts-input')).toHaveValue('2026-12-18T03:00');
+      expect(within(card).getByTestId('email-job-reward-ends-local')).toHaveTextContent('your time (GMT+8)');
+      expect(within(card).getByTestId('email-job-reward-starts-local')).toHaveTextContent('your time (GMT+8)');
+      expect(within(card).getByTestId('email-job-reward-claim-by')).toHaveTextContent(/PM CT\.$/);
+    } finally {
+      zone.browser = 'America/Chicago';
+    }
+  });
+
+  it('hides the your-time lines when the admin is in the bonus zone', async () => {
+    renderSection(listing([bonus({ id: 'b2' })]));
+    const card = await openBonus('b2');
+    expect(within(card).queryByTestId('email-job-reward-ends-local')).not.toBeInTheDocument();
+    expect(within(card).queryByTestId('email-job-reward-starts-local')).not.toBeInTheDocument();
   });
 
   it('names the paused state in its locks and offers Resume, and leaves an ended bonus read-only', async () => {
@@ -420,7 +451,7 @@ describe('RewardSection', () => {
     expect(saved).toBe(true);
     expect(api.patch).toHaveBeenCalledWith('/api/admin/gear-promotions/b1', {
       firstN: 900,
-      endsAt: new Date('2026-12-31T23:59').toISOString(),
+      endsAt: '2027-01-01T05:59:00.000Z',
     });
   });
 

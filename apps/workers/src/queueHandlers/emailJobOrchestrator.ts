@@ -14,6 +14,8 @@ import {
   type EmailRecipient,
 } from '@bike4mind/server-utils/email/emailRecipients';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
+import { buildWebVersionSnapshot } from '@bike4mind/server-utils/email/renderCampaign';
+import { campaignBonusVariables } from '@bike4mind/server-utils/gearPromotions/campaignPools';
 import { dedupeTestRecipients } from './emailTestRecipients';
 import { SQSClient, SendMessageBatchCommand } from '@aws-sdk/client-sqs';
 import { Resource } from 'sst';
@@ -46,7 +48,10 @@ export type Recipient = EmailRecipient;
 interface SendAttemptOptions {
   isTestEmail: boolean;
   testSubjectIndicator: boolean;
+  isStaffOnly: boolean;
   sentBy?: string;
+  staffDomains: readonly string[];
+  webVersionCandidateId: string | null;
 }
 
 export const dispatch = dispatchWithLogger(async (event, context, logger) => {
@@ -82,8 +87,10 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   const template = await emailTemplateRepository.findById(job.templateId);
   if (!template) {
     logger.error('Template not found');
+    // status too: a /start or scheduler run is still QUEUED here, and a QUEUED job cannot be sent again.
     await emailJobRepository.update({
       id: jobId,
+      status: EmailJobStatus.FAILED,
       overallStatus: EmailJobOverallStatus.FAILED,
     });
     return;
@@ -96,6 +103,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   });
 
   try {
+    // A job created before web versions gets its token here, before the batch worker renders {{webVersionUrl}}.
+    if (!job.webVersionToken) await emailJobRepository.ensureWebVersionToken(jobId);
+
     // 4. Build recipient list based on payload options
     let recipients: Recipient[];
 
@@ -171,10 +181,40 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       return;
     }
 
+    // Capture the neutral run-start render once. Only a confirmed transport result for one of
+    // this run's outside recipients can make it the stable public version.
+    let webVersionCandidateId: string | null = null;
+    if (
+      !testMode &&
+      !audienceFreeTest &&
+      !staffOnly &&
+      eligibleRecipients.some(
+        recipient => !recipient.isTestEmail && !isInternalStaffEmail(recipient.email, staffDomains)
+      )
+    ) {
+      const appUrl = process.env.APP_URL;
+      const bonus = appUrl
+        ? await campaignBonusVariables({ channel: 'email', id: jobId }, appUrl)
+        : { gearLinks: {}, deadlines: {} };
+      webVersionCandidateId = await emailJobRepository.createWebVersionCandidate(
+        jobId,
+        buildWebVersionSnapshot({
+          job,
+          template,
+          sentAt: job.startedAt ?? new Date(),
+          gearLinks: bonus.gearLinks,
+          bonusDeadlines: bonus.deadlines,
+        })
+      );
+    }
+
     // 6. Create send attempts with test mode info
     const attempts = await createSendAttempts(jobId, eligibleRecipients, {
       isTestEmail: testMode || false,
       testSubjectIndicator: testSubjectIndicator || false,
+      isStaffOnly: staffOnly ?? false,
+      staffDomains,
+      webVersionCandidateId,
       sentBy: triggeredBy,
     });
     logger.info(`Created ${attempts.length} send attempts`);
@@ -277,6 +317,10 @@ async function createSendAttempts(
   const attempts: Array<{ id: string }> = [];
 
   for (const recipient of recipients) {
+    const webVersionCandidateId =
+      !recipient.isTestEmail && !isInternalStaffEmail(recipient.email, options.staffDomains)
+        ? options.webVersionCandidateId
+        : null;
     const attempt = await emailSendAttemptRepository.create({
       jobId,
       recipientId: recipient.id,
@@ -288,7 +332,9 @@ async function createSendAttempts(
       isTestEmail: recipient.isTestEmail || options.isTestEmail,
       originalRecipient: recipient.originalRecipient,
       testSubjectIndicator: options.testSubjectIndicator,
+      isStaffOnly: options.isStaffOnly,
       sentBy: options.sentBy,
+      webVersionCandidateId,
     });
     attempts.push({ id: attempt.id });
   }
