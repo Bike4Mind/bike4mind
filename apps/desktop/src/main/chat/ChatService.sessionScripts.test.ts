@@ -406,6 +406,23 @@ describe('ChatService running a script written in the same session', () => {
         'could not read',
       ],
       ['runs after a listed name by path', 'setup.sh', './bin/touch x; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after a write to ~+', 'setup.sh', 'echo ls > ~+/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      ['runs after a write to ~-', 'setup.sh', 'echo ls >> ~-/setup.sh; bash setup.sh', 'ls\n', 'could not read'],
+      [
+        'runs after tee to ~+',
+        'setup.sh',
+        'echo ls | tee -a ~+/setup.sh >/dev/null; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'runs after a write under the home folder',
+        'setup.sh',
+        'echo ls > ~/out.txt; bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      ['writes to ~+', 'setup.sh', 'bash setup.sh', 'echo ls >> ~+/setup.sh\nls\n', 'could not read'],
       [
         'runs after a write through a symlink',
         'setup.sh',

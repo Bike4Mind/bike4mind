@@ -568,6 +568,14 @@ async function sessionBodyText(path: string): Promise<string | null> {
   }
 }
 
+/**
+ * Whether `text` redirects or tees to a target that starts with a tilde. The scan places such a target with the tilde
+ * already expanded, and `~+`/`~-` name the shell's current and previous folders, so its spelling cannot be checked.
+ */
+function writesToTilde(text: string): boolean {
+  return /(?:[>]|>\||&>)\s*['"]?~|(?:^|[\s;|&(])tee(?:\s+[^\s;|&]+)*?\s+['"]?~/m.test(text);
+}
+
 /** Programs that cannot change a file's contents, apart from a redirect or the files tee names, checked as writes. */
 const LEAVES_CONTENTS = new Set([
   'mkdir',
@@ -674,7 +682,7 @@ async function sessionBodyReasons(
       continue;
     }
     // A shell or interpreter the script starts on a name built at run time may run session code no one listed.
-    if ((await runsComputedCode(body).catch(() => null)) !== false) {
+    if (writesToTilde(body) || (await runsComputedCode(body).catch(() => null)) !== false) {
       checks(unread);
       continue;
     }
@@ -1240,7 +1248,7 @@ export async function shellApproval(
     sessionCodeOutside && !scriptCheckFailed
       ? await sessionBodyReasons(
           script,
-          ownGitProgram !== null || scanWritesUnread(scan),
+          ownGitProgram !== null || scanWritesUnread(scan) || writesToTilde(command),
           scan,
           assumed => sessionScriptRun(command, startDirectory, context.sessionId, scan.writes, assumed),
           context,
