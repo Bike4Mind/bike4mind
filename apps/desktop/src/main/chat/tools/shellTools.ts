@@ -568,17 +568,36 @@ const COPY_PROGRAM = new RegExp(`${PROGRAM_PREFIX}cp(?:\\s|$)`);
 /** Programs that only read what they name; where they write, a redirect, `scan.writes` lists the destination. */
 const READ_PROGRAM = new RegExp(`${PROGRAM_PREFIX}(?:cat|head|tail|wc|grep|rg|jq|diff|ls|stat|file)(?:\\s|$)`);
 const GIT_PROGRAM = new RegExp(`${PROGRAM_PREFIX}git\\s+(?:-C\\s+\\S+\\s+)?([a-z-]+)`);
-/** git subcommands that change no work-tree file, and ones that do not unless given an output option. */
+/** git subcommands that change no work-tree file. */
 const GIT_INERT = new Set(['add', 'commit', 'status', 'push', 'fetch']);
-const GIT_INERT_WITHOUT_OUTPUT = new Set(['diff', 'log', 'show']);
-const GIT_OUTPUT_OPTION = /(?:^|\s)(?:--output\b|-o)/;
+
+/** The options of `cp` that leave its sources as they are and make no link to them (`-l`, `-s` do). */
+const PLAIN_COPY_LETTERS = 'rRapfnvi';
+const PLAIN_COPY_LONG = new Set(['recursive', 'archive', 'force', 'no-clobber', 'verbose', 'interactive']);
+
+/** Whether every option of a `cp` command is a plain one, read after unquoting; any other option makes it active. */
+function copiesPlainly(words: string): boolean {
+  const args = words
+    .split(/\s+/)
+    .map(word => word.replace(/["'\\]/g, ''))
+    .slice(1);
+  for (const arg of args.slice(args.findIndex(word => /^cp$|\/cp$/.test(word)) + 1)) {
+    if (arg === '--') return true;
+    if (arg.startsWith('--')) {
+      if (!PLAIN_COPY_LONG.has(arg.slice(2))) return false;
+    } else if (/^-./.test(arg) && ![...arg.slice(1)].every(letter => PLAIN_COPY_LETTERS.includes(letter))) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** Whether a command, by its own words, cannot change a file it names. Anything not listed here can. */
 function cannotChangeNamedFiles(words: string): boolean {
-  if (COPY_PROGRAM.test(words) || READ_PROGRAM.test(words)) return true;
+  if ((COPY_PROGRAM.test(words) && copiesPlainly(words)) || READ_PROGRAM.test(words)) return true;
   const sub = GIT_PROGRAM.exec(words)?.[1];
   if (sub === undefined) return false;
-  return GIT_INERT.has(sub) || (GIT_INERT_WITHOUT_OUTPUT.has(sub) && !GIT_OUTPUT_OPTION.test(words));
+  return GIT_INERT.has(sub);
 }
 
 /** Whether every command of the call that is not read-only is one that cannot change a file it names. */
@@ -595,6 +614,9 @@ function onlyInertCommands(scan: ShellScan): boolean {
 function writesLoadedPlace(scan: ShellScan): boolean {
   if (realWrites(scan.writes).some(path => isProjectLoadedPath(path))) return true;
   if (scan.writtenTrees.some(path => isProjectLoadedPath(path))) return true;
+  // A git form the scan does not list (`--outpu=`, `-o<file>`) is not known to only read, whatever the scan assumed;
+  // it can only be judged by what its words name.
+  if (scan.commands.some(entry => entry.gitUnlisted !== undefined && namesLoadedPlace(entry.words))) return true;
   if (scan.readOnly || onlyInertCommands(scan)) return false;
   // A glob is reduced to its folder by the scan, so the words of the commands that may change files are read for it.
   const globbed = scan.commands
@@ -1013,7 +1035,11 @@ export async function shellApproval(
         seatbeltProfile
       ));
   // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
-  const leavesForProtected = writesProtected && !scan.readOnly;
+  // An unlisted git form that names a loaded place is not known to only read it.
+  const unlistedLoadedWrite = scan.commands.some(
+    entry => entry.gitUnlisted !== undefined && namesLoadedPlace(entry.words)
+  );
+  const leavesForProtected = writesProtected && (!scan.readOnly || unlistedLoadedWrite);
   const sessionHooks = !!script && script.hooks.length > 0;
   // git running a hook or git setting this session set up.
   const sessionGitProgram =
@@ -1261,7 +1287,10 @@ export async function shellApproval(
           shellReason(
             'protected-location',
             'Reaches a location Desktop protects, such as its own data or permission and hook settings.',
-            { auto: writesProtected || secret, full: (writesProtected && !scan.readOnly) || secret }
+            {
+              auto: writesProtected || secret,
+              full: (writesProtected && (!scan.readOnly || unlistedLoadedWrite)) || secret,
+            }
           ),
         ]
       : []),
