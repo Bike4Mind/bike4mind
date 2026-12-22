@@ -50,14 +50,30 @@ describe('shell scan: ANSI-C strings inside expansions', () => {
     `y=ab; k0 "\${y#$'\\044'(k1)}"`,
     `y=ab; k0 "\${y#$'\\cA'}"`,
     `y=ab; k0 "\${y#$'\\q$'(k1)}"`,
+    `y=ab; k0 "\${y#$'\\q'}"`,
+    `y=ab; k0 "\${y#$'\\u0024'(k1)}"`,
     // An escaped backslash.
     `y=ab; k0 "\${y#$'\\\\'\\$(k1)}"`,
     // Plain characters off the list.
     `y=ab; k0 "\${y#$'$'(k1)}"`,
     `y=ab; k0 "\${y#<$'('k1)}"`,
+    `y=ab; k0 "\${y#$'<'(k1)}"`,
+    `y=ab; k0 "\${y#$'>'(k1)}"`,
+    `y=ab; k0 "\${y#$'a$'''(k1)}"`,
+    `y=ab; k0 "\${y#$'a$b'}"`,
+    // An empty string.
+    `y=ab; k0 "\${y#$$''(k1)}"`,
+    `y=ab; k0 "\${y#<$''(k1)}"`,
+    `y=ab; k0 "\${y#>$''(k1)}"`,
+    // After an escaped brace, where the expansion goes on.
+    `y=ab; k0 "\${y#\\}$'\\x24'(k1)}"`,
+    `y=ab; k0 "\${y%\\}$'\\x24'(k1)}"`,
+    `y=ab; k0 "\${y#\${z#\\}}$'\\x24'(k1)}"`,
+    `y=ab; k0 "\${y#\\}"'"$'\\x24'(k1)}" #'`,
     // A listed string before an unlisted one.
     `y=ab; k0 "\${y#$'\\n'$'\\x24'(k1)}"`,
     // Wherever the expansion sits.
+    `y=ab; k0 "\${y}\${y#$'\\x24'(k1)}"`,
     `y=ab; x="\${y#$'\\x24'(k1)}"`,
     `y=ab; case "\${y#$'\\x24'(k1)}" in a) k0 ;; esac`,
     `y=ab; k0 <<< "\${y#$'\\x24'(k1)}"`,
@@ -82,6 +98,11 @@ describe('shell scan: ANSI-C strings inside expansions', () => {
     `y=ab; k0 "\${y//[$'\\t\\r\\n ']/}"`,
     `y=ab; k0 "\${y%%$'a b'*}"`,
     // Outside an expansion.
+    `y=ab; k0 "\${y#\\\\}$'\\x24'(k1)}"`,
+    `y=ab; [[ $y =~ \${y}$'\\x1b' ]]`,
+    `y=ab; [[ $y =~ ^"\${y}"'$' ]]`,
+    // A plain quoted string that ends in a dollar sign.
+    `V=\${V:-$(git tag | grep -E '^v[0-9]+$')}; echo "$V"`,
     `[[ $y =~ ^$'\\x24' ]]`,
     `y=ab; k0 "\${y}$'\\x24'"`,
     `grep -E 'x$' f`,

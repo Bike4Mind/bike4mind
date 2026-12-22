@@ -1210,22 +1210,40 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
   return false;
 }
 
-/** The start of an ANSI-C string holding anything but the listed plain characters and `\n`, `\t` or `\r`. */
-const UNLISTED_ANSI_C = /\$'(?!(?:[\w .,:/+%-]|\\[ntr])*')/;
+/** The start of an ANSI-C string that is empty or holds anything but the listed plain characters and `\n`, `\t`, `\r`. */
+const UNLISTED_ANSI_C = /\$'(?!(?:[\w .,:/+%-]|\\[ntr])+')/;
+
+const ESCAPED_BRACE = /(?<!\\)(?:\\\\)*\\\}/;
 
 /**
  * Whether an expansion holds an ANSI-C string (`$'...'`) with content off the list above; such a call is not fully
  * read. Matched on source text, because the parse gives a pattern operand, or the right side of `=~`, as one `regex`
- * token with no string node in it.
+ * token with no string node in it. So a `$` closing a plain quoted string counts too, unless the parse has a node for
+ * that string and bash reads it as quoted.
  */
 function holdsUnlistedAnsiCInExpansion(root: Node): boolean {
+  const base = root.startIndex;
+  const source = root.text;
+  const chars = source.split('');
+  for (const node of root.descendantsOfType('raw_string')) {
+    // The opening quote stays, so a `$` just before it still counts.
+    if (node !== null && quotedText(node)) chars.fill(' ', node.startIndex + 1 - base, node.endIndex - base);
+  }
+  const unquoted = chars.join('');
   let end = -1;
   for (const node of root.descendantsOfType(['expansion', 'regex'])) {
     // Preorder: a node starting before `end` sits inside one already checked.
     if (node === null || node.startIndex < end) continue;
-    if (node.type === 'regex' && !node.text.includes('${')) continue;
+    const open = node.text.indexOf('${');
+    if (open === -1) continue;
     end = node.endIndex;
-    if (UNLISTED_ANSI_C.test(node.text)) return true;
+    const from = node.startIndex - base + open;
+    const text = source.slice(from, end - base);
+    const close = text.lastIndexOf('}');
+    // The parse may end an expansion at an escaped `}` where bash reads on, so neither the node's end nor any later
+    // quoting is trusted.
+    const openEnded = close === -1 || ESCAPED_BRACE.test(text);
+    if (UNLISTED_ANSI_C.test(openEnded ? source.slice(from) : unquoted.slice(from, from + close + 1))) return true;
   }
   return false;
 }
