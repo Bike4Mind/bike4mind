@@ -4,15 +4,23 @@ import {
   type ShadowDetectionVerdict,
   type ShadowDetector,
 } from '@bike4mind/common';
-import { abuseAssessmentRepository, AdminAuditLogModel, shadowDetectionRepository, User } from '@bike4mind/database';
+import {
+  abuseAssessmentRepository,
+  AdminAuditLogModel,
+  shadowDetectionRepository,
+  usageEventRepository,
+  User,
+} from '@bike4mind/database';
 import type { Logger } from '@bike4mind/observability';
 import type { AdminAuditWriter } from '@bike4mind/server-utils/utils/adminAudit';
 import { ACCOUNT_STATUS_ACTIONS_FILTER } from '@bike4mind/server-utils/security/accountStatusAuditActions';
 
 /**
  * Grades stale, ungraded signup network burst detections insufficient_evidence as automation, unless
- * a named account was suspended or reinstated, another detector names it, or an assessment says abuse.
- * A person grading in between wins; the skipped cases are the corroborated ones.
+ * a named account was suspended or reinstated, another detector names it, or the latest assessment says
+ * abuse, or says legitimate automation when a named account has spent credits. A person grading in
+ * between wins. The rule is also stated in ShadowDetectionsTab.tsx and the description of
+ * shadowDetectionAutoGradeAfterDays (common/src/schemas/settings.ts); keep them in sync.
  */
 
 export const AUTO_GRADED_DETECTOR: ShadowDetector = 'signupNetworkBurst';
@@ -41,6 +49,8 @@ export type StaleDetectionGradeDeps = {
   flaggedByOtherDetectors: (userIds: string[]) => Promise<Set<string>>;
   /** The latest judged (not unknown) assessment result per detection id; unassessed ids are absent. */
   latestAssessments: (detectionIds: string[]) => Promise<Map<string, AbuseAssessmentResult>>;
+  /** Of these users, those that ever spent credits. */
+  usersWithSpend: (userIds: string[]) => Promise<Set<string>>;
   grade: (input: {
     id: string;
     expectedRevision: number;
@@ -54,7 +64,13 @@ export type StaleDetectionGradeDeps = {
 export type StaleDetectionGradeReport = {
   considered: number;
   graded: number;
-  skipped: { accountActioned: number; otherDetector: number; assessment: number; changedMeanwhile: number };
+  skipped: {
+    accountActioned: number;
+    otherDetector: number;
+    assessment: number;
+    spend: number;
+    changedMeanwhile: number;
+  };
   failed: number;
   /** True when the run stopped at the scan limit with more ungraded detections possibly left. */
   scanLimitReached: boolean;
@@ -63,7 +79,7 @@ export type StaleDetectionGradeReport = {
 };
 
 export const autoGradeReason = (afterDays: number) =>
-  `No suspension, reinstatement, other detector or conclusive assessment within ${afterDays} days`;
+  `No suspension, reinstatement, other detector or abuse assessment within ${afterDays} days`;
 
 type SkipReason = Exclude<keyof StaleDetectionGradeReport['skipped'], 'changedMeanwhile'>;
 
@@ -74,6 +90,7 @@ function skipReason(
     statusChanges: Map<string, Date>;
     flagged: Set<string>;
     assessments: Map<string, AbuseAssessmentResult>;
+    spenders: Set<string>;
   }
 ): SkipReason | null {
   const actioned = detection.userIds.some(userId => {
@@ -83,8 +100,12 @@ function skipReason(
   if (actioned) return 'accountActioned';
   if (detection.userIds.some(userId => facts.flagged.has(userId))) return 'otherDetector';
   const assessment = facts.assessments.get(detection.id);
-  if (assessment !== undefined && assessment !== 'insufficient_evidence') return 'assessment';
-  return null;
+  if (assessment === undefined || assessment === 'insufficient_evidence') return null;
+  if (assessment === 'legitimate_automation') {
+    return detection.userIds.some(userId => facts.spenders.has(userId)) ? 'spend' : null;
+  }
+  // Abuse, and any result added later, stays with a person.
+  return 'assessment';
 }
 
 export async function gradeStaleSignupBursts({
@@ -105,7 +126,7 @@ export async function gradeStaleSignupBursts({
   const report: StaleDetectionGradeReport = {
     considered: 0,
     graded: 0,
-    skipped: { accountActioned: 0, otherDetector: 0, assessment: 0, changedMeanwhile: 0 },
+    skipped: { accountActioned: 0, otherDetector: 0, assessment: 0, spend: 0, changedMeanwhile: 0 },
     failed: 0,
     scanLimitReached: false,
     gradeLimitReached: false,
@@ -147,9 +168,15 @@ async function gradePage(
     deps.latestAssessments(stale.map(detection => detection.id)),
   ]);
 
+  const assessedLegitimate = stale.filter(detection => assessments.get(detection.id) === 'legitimate_automation');
+  const spenders =
+    assessedLegitimate.length > 0
+      ? await deps.usersWithSpend([...new Set(assessedLegitimate.flatMap(detection => detection.userIds))])
+      : new Set<string>();
+
   for (const detection of stale) {
     if (report.graded >= gradeLimit) return;
-    const skip = skipReason(detection, { suspended, statusChanges, flagged, assessments });
+    const skip = skipReason(detection, { suspended, statusChanges, flagged, assessments, spenders });
     if (skip) {
       report.skipped[skip] += 1;
       continue;
@@ -242,5 +269,9 @@ export const liveStaleDetectionGradeDeps = (
         row.result,
       ])
     ),
+  usersWithSpend: async userIds => {
+    const spent = await usageEventRepository.creditsSpentByUsers(userIds);
+    return new Set(userIds.filter(id => spent[id] > 0));
+  },
   grade: input => shadowDetectionRepository.addAutomationVerdict(input),
 });
