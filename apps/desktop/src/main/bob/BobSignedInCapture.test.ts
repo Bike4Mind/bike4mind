@@ -43,6 +43,7 @@ const SESSION_COOKIE = 'fixture-session-value';
 
 class FakePage implements BobCapturePage {
   url = '';
+  mainDocumentGeneration = 0;
   navigationGeneration = 0;
   private chain: string[] = [];
   readonly loads: string[] = [];
@@ -50,7 +51,6 @@ class FakePage implements BobCapturePage {
   stops = 0;
   closed = 0;
   shots = 0;
-  readonly click = vi.fn();
   readonly scrolls: ScrollTarget[] = [];
   private scrolled = 0;
 
@@ -68,6 +68,7 @@ class FakePage implements BobCapturePage {
     if (site.hang) return new Promise(() => undefined);
     this.url = site.landsOn ?? url;
     this.chain = [url, ...(site.hops ?? []), this.url];
+    this.mainDocumentGeneration += 1;
     this.navigationGeneration += 1;
     this.scrolled = 0;
     return { url: this.url };
@@ -90,7 +91,10 @@ class FakePage implements BobCapturePage {
     if (this.scrolled >= (this.site().scrollPages ?? 0)) return 'Already at the bottom of the page; nothing moved.';
     this.scrolled += 1;
     const movesTo = this.site().scrollLandsOn;
-    if (movesTo) this.url = movesTo;
+    if (movesTo) {
+      this.url = movesTo;
+      this.navigationGeneration += 1;
+    }
     return 'Scrolled down 800px in the page.';
   }
   async evaluate(expression: string): Promise<unknown> {
@@ -175,19 +179,17 @@ describe('BobSignedInCapture', () => {
   });
 
   it('leaves consent and settings controls untouched', async () => {
-    const { page, service } = capture({
+    const { service } = capture({
       [LANDING]: { text: 'Cookie settings\n[1] button "Reject all"\n[2] button "Save choices"' },
     });
 
     const result = await service.capture(LANDING);
 
     if (!result.ok) throw new Error(result.error);
-    expect(page.click).not.toHaveBeenCalled();
     expect(result.bundle.pages[0].markdown).toContain('Cookie settings');
   });
 
-  it('stops scrolling once the page has left the site', async () => {
-    const other = 'https://other.example.org/';
+  it.each(['https://other.example.org/', `${LANDING}other`])('stops scrolling if the page moves to %s', async other => {
     const { page, service } = capture({
       [LANDING]: { scrollPages: 2, scrollLandsOn: other },
       [other]: { scrollPages: 3 },
@@ -225,17 +227,66 @@ describe('BobSignedInCapture', () => {
     expect(result.bundle.pages[0].url).toBe(dashboard);
   });
 
-  it.each(['?page=2', '#section'])('stops scrolling when the address changes to %s', async suffix => {
+  it.each(['?page=2', '#section'])('stops scrolling and validates the settled address after %s', async suffix => {
+    const updated = `${LANDING}${suffix}`;
     const { page, service } = capture({
-      [LANDING]: { scrollPages: 2, scrollLandsOn: `${LANDING}${suffix}` },
+      [LANDING]: { scrollPages: 2, scrollLandsOn: updated, lazyText: 'Fixture content below the fold' },
     });
 
-    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
+    const result = await service.capture(LANDING);
+    if (!result.ok) throw new Error(result.error);
     expect(page.scrolls).toEqual([{ direction: 'down', pages: 1 }]);
+    expect(result.bundle.pages[0]).toMatchObject({
+      url: updated,
+      markdown: expect.stringContaining('Fixture content'),
+    });
+    expect(page.hasCookieEcho).toHaveBeenCalledWith(updated, expect.arrayContaining([updated]));
+    expect(result.screenshots[0].desktop.toString()).toBe(`desktop:${updated}`);
+  });
+
+  it('checks session data at the updated address before taking a screenshot', async () => {
+    const { page, service } = capture({
+      [LANDING]: { scrollPages: 1, scrollLandsOn: `${LANDING}?item=${SESSION_COOKIE}` },
+    });
+
+    expect(await service.capture(LANDING)).toMatchObject({
+      ok: false,
+      kind: 'failed',
+      error: 'The page contains session data and cannot be captured.',
+    });
     expect(page.shots).toBe(0);
   });
 
-  it('discards a screenshot when the document is replaced at the same URL', async () => {
+  it('keeps content when a subframe loads during scrolling', async () => {
+    const { page, service } = capture({ [LANDING]: { scrollPages: 1, lazyText: 'Embedded fixture' } });
+    const scroll = page.scroll.bind(page);
+    page.scroll = async target => {
+      const result = await scroll(target);
+      if ('direction' in target && target.direction === 'down') page.navigationGeneration += 1;
+      return result;
+    };
+
+    const result = await service.capture(LANDING);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0].markdown).toContain('Embedded fixture');
+  });
+
+  it('discards the page when its main document is replaced during scrolling at the same URL', async () => {
+    const { page, service } = capture({ [LANDING]: { scrollPages: 2 } });
+    const scroll = page.scroll.bind(page);
+    page.scroll = async target => {
+      const result = await scroll(target);
+      page.mainDocumentGeneration += 1;
+      return result;
+    };
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
+    expect(page.scrolls).toEqual([{ direction: 'down', pages: 1 }]);
+    expect(page.hasCookieEcho).not.toHaveBeenCalled();
+    expect(page.shots).toBe(0);
+  });
+
+  it('discards a screenshot when a frame changes after the capture is validated', async () => {
     const { page, service } = capture({});
     const screenshot = page.screenshot.bind(page);
     const phone = vi.spyOn(page, 'screenshotAt');

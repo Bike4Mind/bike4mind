@@ -71,6 +71,7 @@ export interface BobCapturePage {
   navigate(url: string): Promise<unknown>;
   hops(): string[];
   currentUrl(): string;
+  readonly mainDocumentGeneration: number;
   readonly navigationGeneration: number;
   httpStatus(): number | undefined;
   hasCookieEcho(url: string, fields: readonly string[]): Promise<boolean>;
@@ -134,8 +135,12 @@ const probeScript = (htmlChars: number) =>
     };
   })()`;
 
-type PageIdentity = {
+type DocumentIdentity = {
   url: string;
+  mainDocumentGeneration: number;
+};
+
+type PageIdentity = DocumentIdentity & {
   navigationGeneration: number;
 };
 
@@ -170,9 +175,23 @@ export function landingUrlOf(raw: string, urlChars: number = BOB_CAPTURE_LIMITS.
 
 const withoutHash = (url: URL) => url.href.replace(/#.*$/, '');
 const LEFT_PAGE = 'The page changed during capture.';
+const addressWithoutQueryOrFragment = (url: string) => url.replace(/[?#].*$/, '');
+
+function verifyDocument(page: BobCapturePage, identity: DocumentIdentity): void {
+  if (
+    page.mainDocumentGeneration !== identity.mainDocumentGeneration ||
+    addressWithoutQueryOrFragment(page.currentUrl()) !== addressWithoutQueryOrFragment(identity.url)
+  ) {
+    throw new Error(LEFT_PAGE);
+  }
+}
 
 function verifyPage(page: BobCapturePage, identity: PageIdentity): void {
-  if (page.navigationGeneration !== identity.navigationGeneration || page.currentUrl() !== identity.url) {
+  if (
+    page.mainDocumentGeneration !== identity.mainDocumentGeneration ||
+    page.navigationGeneration !== identity.navigationGeneration ||
+    page.currentUrl() !== identity.url
+  ) {
     throw new Error(LEFT_PAGE);
   }
 }
@@ -439,16 +458,20 @@ export class BobSignedInCapture {
     // Client-side redirects (to a sign-in page, or on to a dashboard) often land during that wait.
     const settled = this.landed(page, landing);
     if (!settled.ok) return settled;
-    const identity = { url: settled.url, navigationGeneration: page.navigationGeneration };
-    const currentUrl = identity.url;
+    const scrollDocument = { url: settled.url, mainDocumentGeneration: page.mainDocumentGeneration };
     const signInForm = signInFormSchema.parse(
       await untilStopped(() => page.evaluate(`(() => ({${signInFormFields}}))()`), stop)
     );
-    verifyPage(page, identity);
+    verifyDocument(page, scrollDocument);
     if (looksLikeSignInForm(signInForm)) return SIGN_IN_REQUIRED;
 
-    await this.scrollPage(page, identity, stop);
-    verifyPage(page, identity);
+    await this.scrollPage(page, scrollDocument, stop);
+    verifyDocument(page, scrollDocument);
+    const ready = this.landed(page, landing);
+    if (!ready.ok) return ready;
+    const currentUrl = ready.url;
+    // Pin the settled frame tree and exact address before reading any fields for the bundle.
+    const identity = { ...scrollDocument, url: currentUrl, navigationGeneration: page.navigationGeneration };
     const probe = probeSchema.parse(await untilStopped(() => page.evaluate(probeScript(this.limits.htmlChars)), stop));
     verifyPage(page, identity);
     if (looksLikeSignInForm(probe)) return SIGN_IN_REQUIRED;
@@ -506,20 +529,25 @@ export class BobSignedInCapture {
     };
   }
 
-  private async scrollPage(page: BobCapturePage, identity: PageIdentity, stop: AbortSignal): Promise<void> {
+  private async scrollPage(page: BobCapturePage, identity: DocumentIdentity, stop: AbortSignal): Promise<void> {
+    let addressChanged = false;
     const guardedPage = {
       scroll: async (target: ScrollTarget) => {
-        verifyPage(page, identity);
-        return page.scroll(target, identity.url);
+        addressChanged ||= page.currentUrl() !== identity.url;
+        if (addressChanged) throw new Error(LEFT_PAGE);
+        verifyDocument(page, identity);
+        const movement = await page.scroll(target, identity.url);
+        addressChanged ||= page.currentUrl() !== identity.url;
+        return movement;
       },
     };
     const scrolled = await scrollThrough(guardedPage, this.pacing.scroll, stop);
-    verifyPage(page, identity);
+    verifyDocument(page, identity);
     if (scrolled > 0) {
       const sample = this.sampler(page, stop);
       await waitForContent(
         () => {
-          verifyPage(page, identity);
+          verifyDocument(page, identity);
           return sample();
         },
         this.pacing.resettle,

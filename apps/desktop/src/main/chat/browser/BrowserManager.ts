@@ -178,6 +178,8 @@ export class ElectronPage implements BrowserPage {
   private commits = 0;
   /** Any frame navigation invalidates a capture, even if that frame detaches before capture resolves. */
   private frameGeneration = 0;
+  /** Tracks main-document replacement separately from iframe loads and in-page navigation. */
+  private documentGeneration = 0;
   /** Every main-frame address since the last navigate(), redirects included, in order. */
   private hopList: string[] = [];
   /** Set by close(), so the host's own 'closed' does not run the teardown a second time. */
@@ -257,7 +259,9 @@ export class ElectronPage implements BrowserPage {
     });
     contents.on('did-start-navigation', (event: unknown, ...args: unknown[]) => {
       this.frameGeneration += 1;
-      this.hop(mainFrameNavigation(event, args));
+      const url = mainFrameNavigation(event, args);
+      if (url !== undefined) this.documentGeneration += 1;
+      this.hop(url);
     });
     contents.on('did-redirect-navigation', (event: unknown, ...args: unknown[]) => {
       this.hop(mainFrameNavigation(event, args));
@@ -266,6 +270,7 @@ export class ElectronPage implements BrowserPage {
       this.frameGeneration += 1;
     });
     contents.on('did-navigate', (_event, url, status) => {
+      this.documentGeneration += 1;
       this.commits += 1;
       this.lastStatus = status;
       this.lastError = '';
@@ -422,6 +427,10 @@ export class ElectronPage implements BrowserPage {
 
   get navigationGeneration(): number {
     return this.frameGeneration;
+  }
+
+  get mainDocumentGeneration(): number {
+    return this.documentGeneration;
   }
 
   frameUrls(): string[] {
