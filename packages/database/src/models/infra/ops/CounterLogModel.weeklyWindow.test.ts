@@ -248,7 +248,6 @@ describe('CounterLogRepository.metricsByDate - datetime bound shared by every fa
 
     await counterLogRepository.metricsByDate(WEEK_END, startDate, subjectLimit);
 
-    // The first call is the facet query; rankDailyTopUsers may run more after it.
     const [pipeline, options] = aggregate.mock.calls[0];
     const plan = JSON.stringify(await CounterLog.aggregate(pipeline).explain());
     expect(plan).toContain('IXSCAN');

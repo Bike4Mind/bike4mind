@@ -69,7 +69,10 @@ export class WeeklyInsightsGenerator {
 
     let run: ActivityInsightsRun | undefined;
     try {
-      await connectDB(Resource.MONGODB_URI.value.replace('%STAGE%', this.options.stage), logger);
+      // Must stay above the maxTimeMS in CounterLogRepository.metricsByDate, or the socket closes first.
+      await connectDB(Resource.MONGODB_URI.value.replace('%STAGE%', this.options.stage), logger, {
+        socketTimeoutMS: 150_000,
+      });
       logger.log('Connected to database');
 
       // Calculate the week dates

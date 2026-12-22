@@ -1190,7 +1190,7 @@ class CounterLogRepository extends BaseRepository<ICounterLogDocument> implement
       },
       { $facet: facetStages },
     ];
-    // userActivityReport.ts must connect with a socketTimeoutMS above this maxTimeMS.
+    // Callers that pass a subject limit must connect with a socketTimeoutMS above this maxTimeMS.
     const result =
       privacySubjectLimit === undefined
         ? await this.model.aggregate(pipeline)

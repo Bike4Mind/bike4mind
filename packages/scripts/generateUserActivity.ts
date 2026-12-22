@@ -68,7 +68,10 @@ export class DailyInsightsGenerator {
 
     let run: ActivityInsightsRun | undefined;
     try {
-      await connectDB(Resource.MONGODB_URI.value.replace('%STAGE%', Resource.App.stage), logger);
+      // Must stay above the maxTimeMS in CounterLogRepository.metricsByDate, or the socket closes first.
+      await connectDB(Resource.MONGODB_URI.value.replace('%STAGE%', Resource.App.stage), logger, {
+        socketTimeoutMS: 150_000,
+      });
 
       logger.log('Activity report recovery identity:', this.executionId);
       run = await ActivityInsightsRun.acquire(
