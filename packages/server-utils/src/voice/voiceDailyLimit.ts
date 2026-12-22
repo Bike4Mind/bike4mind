@@ -13,6 +13,7 @@
 import {
   TooManyRequestsError,
   VOICE_FREE_DAILY_LIMIT_ERROR_CODE,
+  limitConcurrency,
   voiceFreeDailyLimitMessage,
   type IUserDocument,
 } from '@bike4mind/common';
@@ -35,7 +36,7 @@ import {
   type ProviderConversation,
   type ProviderConversationReader,
 } from './providerConversation';
-import { PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS } from './settleVoiceHold';
+import { PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS, PROVIDER_LOOKUP_MIN_MS } from './settleVoiceHold';
 import { MAX_CONCURRENT_VOICE_CALLS_PER_USER, voiceUserLimitError, type VoiceCallSlotStore } from './voiceCallCapacity';
 import { MAX_SESSION_SECONDS, observedCallEnd } from './voiceSessionLimits';
 
@@ -46,6 +47,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * longest call. A record still unfinished by then is taken as it stands.
  */
 export const CONVERSATION_SETTLES_WITHIN_MS = 30 * 60 * 1000;
+
+/** Bounds on one start's provider reads; a call left unread when the time is up counts from our own signals. */
+const PROVIDER_READS_AT_ONCE = 5;
+const PROVIDER_READS_BUDGET_MS = 4_000;
 
 /** Longer than a start takes; a start that died holding it blocks the account's next one until it lapses. */
 const START_LEASE_MS = 60 * 1000;
@@ -127,12 +132,24 @@ async function readUsage(
   read: ProviderConversationReader,
   logger: Logger
 ): Promise<{ usedSeconds: number; callsOpen: number }> {
-  const lookUp: Lookup = async conversationId => {
-    const lookup = await lookUpConversation(read, conversationId, PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS);
-    if (lookup.kind === 'found') return lookup.conversation;
-    logger.warn('[voice-daily-limit] provider record unavailable; counting our own signals', { reason: lookup.reason });
-    return null;
-  };
+  const limitReads = limitConcurrency(PROVIDER_READS_AT_ONCE);
+  const readsEndAt = Date.now() + PROVIDER_READS_BUDGET_MS;
+  let unread = 0;
+  const lookUp: Lookup = conversationId =>
+    limitReads(async () => {
+      const remainingMs = readsEndAt - Date.now();
+      if (remainingMs < PROVIDER_LOOKUP_MIN_MS) {
+        unread += 1;
+        return null;
+      }
+      const timeoutMs = Math.min(PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS, remainingMs);
+      const lookup = await lookUpConversation(read, conversationId, timeoutMs);
+      if (lookup.kind === 'found') return lookup.conversation;
+      logger.warn('[voice-daily-limit] provider record unavailable; counting our own signals', {
+        reason: lookup.reason,
+      });
+      return null;
+    });
   // A call that began before `since` can run past it.
   const from = new Date(since.getTime() - CONVERSATION_SETTLES_WITHIN_MS);
   // Holds first: a call that settles between the two reads is then in both, and only its row counts.
@@ -140,14 +157,17 @@ async function readUsage(
   const calls = await voiceCallRepository.findUsageSince(userId, 'elevenlabs', from);
   const holdsOpen = await sessionRepository.countActiveVoiceSessionsByUserId(userId);
   const settledIds = new Set(calls.map(call => call.callId));
-  const [settled, open] = await Promise.all([
-    Promise.all(calls.map(call => settledCallUsage(call, now, lookUp, logger))),
+  // Open calls, then the newest settled ones: the reads that matter most if the time runs out.
+  const [open, settled] = await Promise.all([
     Promise.all(
       holds
         .filter(hold => !settledIds.has(voiceCallId(hold.sessionId, hold.voiceSessionStartedAt)))
         .map(hold => openHoldUsage(hold, now, lookUp))
     ),
+    Promise.all(calls.toReversed().map(call => settledCallUsage(call, now, lookUp, logger))),
   ]);
+  if (unread > 0)
+    logger.warn('[voice-daily-limit] out of time for provider records; counting our own signals', { unread });
   return {
     usedSeconds: [...settled, ...open].reduce((total, usage) => total + secondsSince(since, usage.span), 0),
     callsOpen: holdsOpen + settled.filter(usage => usage.running).length,

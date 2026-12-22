@@ -249,6 +249,42 @@ describe('settled call time', () => {
     expect(h.recordSpan).not.toHaveBeenCalled();
   });
 
+  it('reads at most five records at once, newest call first', async () => {
+    const calls = Array.from({ length: 12 }, (_, i) => settled({ from: 100, to: 60, conversation: `conv_${i}` }));
+    h.findCalls.mockResolvedValue(calls);
+    let active = 0;
+    let most = 0;
+    readConversation.mockImplementation(async () => {
+      most = Math.max(most, ++active);
+      await new Promise(resolve => setImmediate(resolve));
+      active -= 1;
+      return { kind: 'unavailable', reason: 'status 500' };
+    });
+    expect(await usedSeconds()).toBe(12 * 40);
+    expect(most).toBe(5);
+    expect(readConversation.mock.calls.map(([id]) => id)).toEqual(calls.map(c => c.openConversationId).reverse());
+  });
+
+  it('stops reading records when its time is up and counts the rest from the settled times', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: NOW });
+    try {
+      h.findCalls.mockResolvedValue(
+        Array.from({ length: 12 }, (_, i) => settled({ from: 100, to: 60, conversation: `conv_${i}` }))
+      );
+      readConversation.mockImplementation(async (_id: string, { timeoutMs }: { timeoutMs: number }) => {
+        vi.setSystemTime(Date.now() + timeoutMs);
+        return { kind: 'unavailable', reason: 'TimeoutError' };
+      });
+      expect(await usedSeconds()).toBe(12 * 40);
+      expect(readConversation.mock.calls.length).toBeLessThan(12);
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('out of time'), {
+        unread: 12 - readConversation.mock.calls.length,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('takes the finished record over the settled times and stores it', async () => {
     h.findCalls.mockResolvedValue([settled({ from: 400, to: 390, conversation: 'conv_1' })]);
     provider('done', 395, 200);
