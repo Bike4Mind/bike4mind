@@ -1,5 +1,21 @@
 # @bike4mind/common
 
+## 35.15.0
+
+### Minor Changes
+
+- [#10711](https://github.com/Bike4Mind/bike4mind/pull/10711) [`3989e54`](https://github.com/Bike4Mind/bike4mind/commit/3989e54250a62294c7db12992614acf7ee5b2221) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - render campaign previews and sends through one shared function
+
+- [#10752](https://github.com/Bike4Mind/bike4mind/pull/10752) [`d414bf0`](https://github.com/Bike4Mind/bike4mind/commit/d414bf0f0b34e3cffa42592d93047312471e0f89) Thanks [@jjmarfa](https://github.com/jjmarfa)! - MCP release smoke run and usage report for the hosted MCP server
+
+- [#10817](https://github.com/Bike4Mind/bike4mind/pull/10817) [`4159ede`](https://github.com/Bike4Mind/bike4mind/commit/4159ede233e0ff852a74fffb939af28eb75d2316) Thanks [@onoya](https://github.com/onoya)! - plan-minute metrics, alarms and an automatic free-tier pause
+
+- [#10861](https://github.com/Bike4Mind/bike4mind/pull/10861) [`97cbe68`](https://github.com/Bike4Mind/bike4mind/commit/97cbe68b47994759fe06b7e92320303f70d23abb) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - email image library with sha256 reuse, hide and permanent delete
+
+### Patch Changes
+
+- [#10574](https://github.com/Bike4Mind/bike4mind/pull/10574) [`7d290a6`](https://github.com/Bike4Mind/bike4mind/commit/7d290a64d0f830f6fc79a93c0753975bf4cffec9) Thanks [@jebie](https://github.com/jebie)! - send chat and Capture messages through /api/v1/turns
+
 ## 35.14.0
 
 ### Minor Changes

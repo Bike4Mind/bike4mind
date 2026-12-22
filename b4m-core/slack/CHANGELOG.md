@@ -1,5 +1,18 @@
 # @bike4mind/slack
 
+## 8.2.22
+
+### Patch Changes
+
+- Updated dependencies [[`80c1ad4`](https://github.com/Bike4Mind/bike4mind/commit/80c1ad473d40bb655df4954ccf74aec878cadffd), [`7d290a6`](https://github.com/Bike4Mind/bike4mind/commit/7d290a64d0f830f6fc79a93c0753975bf4cffec9), [`3989e54`](https://github.com/Bike4Mind/bike4mind/commit/3989e54250a62294c7db12992614acf7ee5b2221), [`d414bf0`](https://github.com/Bike4Mind/bike4mind/commit/d414bf0f0b34e3cffa42592d93047312471e0f89), [`4159ede`](https://github.com/Bike4Mind/bike4mind/commit/4159ede233e0ff852a74fffb939af28eb75d2316), [`97cbe68`](https://github.com/Bike4Mind/bike4mind/commit/97cbe68b47994759fe06b7e92320303f70d23abb)]:
+  - @bike4mind/llm-adapters@2.15.8
+  - @bike4mind/services-core@33.14.0
+  - @bike4mind/common@35.15.0
+  - @bike4mind/agents@1.11.9
+  - @bike4mind/utils@13.4.15
+  - @bike4mind/fab-pipeline@4.0.22
+  - @bike4mind/mcp@2.3.22
+
 ## 8.2.21
 
 ### Patch Changes
