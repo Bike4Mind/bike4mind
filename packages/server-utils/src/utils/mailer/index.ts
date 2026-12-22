@@ -40,6 +40,9 @@ export interface SendEmailOptions {
   category?: MailCategory;
 }
 
+export type MailSendOutcome =
+  { ok: true; result: MailSendResult } | { ok: false; error: unknown; loggedRecipient: string; subject: string };
+
 export interface TestEmailResult {
   success: boolean;
   messageId?: string;
@@ -136,18 +139,37 @@ export class MailService {
   /**
    * `mirror: false` skips the email-audit Slack copy and `logRecipient: false` keeps the address out
    * of the delivery logs, for mail whose recipients or existence should stay in the mailbox.
+   * Never throws: a refused send is logged here and returns false.
    */
   async sendEmail(
     to: string | string[],
     data: unknown,
     options: SendEmailOptions = {}
   ): Promise<MailSendResult | false> {
+    const outcome = await this.trySendEmail(to, data, options);
+    if (outcome.ok) return outcome.result;
+    const e = outcome.error as { message?: string; code?: string; name?: string; command?: string; stack?: string };
+    Logger.error(
+      `Email delivery failed to ${outcome.loggedRecipient} (subject: ${outcome.subject}). ` +
+        `Transport: ${this.transport.describe()}. ` +
+        `Error: ${e?.message}`,
+      e?.code ? `SMTP code: ${e.code}` : e?.name && e.name !== 'Error' ? `Error: ${e.name}` : '',
+      e?.command ? `SMTP command: ${e.command}` : '',
+      e?.stack ? `\nStack: ${e.stack}` : ''
+    );
+    return false;
+  }
+
+  /**
+   * sendEmail without its failure log: a refused send comes back with the transport's error, for a caller
+   * that decides itself whether the failure is final (apps/workers/src/events/sendEmail.ts).
+   */
+  async trySendEmail(to: string | string[], data: unknown, options: SendEmailOptions = {}): Promise<MailSendOutcome> {
     const { mirror = true, logRecipient = true, category } = options;
     const recipient = to instanceof Array ? to.join(', ') : to;
     const loggedRecipient = logRecipient ? recipient : '[redacted]';
     const subject = (data as { subject?: string })?.subject || 'unknown';
 
-    // try/catch here (not delegating the error) so the API call still succeeds even when mail fails
     try {
       const { from: requestedFrom, ...content } = (typeof data === 'object' && data !== null ? data : {}) as {
         from?: unknown;
@@ -181,19 +203,9 @@ export class MailService {
         });
       }
 
-      return result;
-      // eslint-disable-next-line
-    } catch (e: any) {
-      // "Email delivery failed" is the metric filter pattern in infra/mailAlarms.ts.
-      Logger.error(
-        `Email delivery failed to ${loggedRecipient} (subject: ${subject}). ` +
-          `Transport: ${this.transport.describe()}. ` +
-          `Error: ${e.message}`,
-        e.code ? `SMTP code: ${e.code}` : e.name && e.name !== 'Error' ? `Error: ${e.name}` : '',
-        e.command ? `SMTP command: ${e.command}` : '',
-        e.stack ? `\nStack: ${e.stack}` : ''
-      );
-      return false;
+      return { ok: true, result };
+    } catch (error) {
+      return { ok: false, error, loggedRecipient, subject };
     }
   }
 }

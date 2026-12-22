@@ -32,6 +32,9 @@ import {
 } from '@bike4mind/server-utils/lib/subscriptions/types';
 import { useToggleShowCreditsUsed } from '@client/app/hooks/data/user';
 
+// The switch's accessible name and the words beside it, kept as one string so they cannot drift.
+const SHOW_CREDITS_USED_LABEL = 'Display credit usage in replies';
+
 function centsToDollars(cents: number | undefined) {
   if (cents === undefined) return 0;
   return cents / 100;
@@ -109,9 +112,10 @@ const AboutTabContent = () => {
                   onChange={event => {
                     toggleShowCreditsUsed.mutate(event.target.checked);
                   }}
+                  aria-label={SHOW_CREDITS_USED_LABEL}
                 />
                 <Typography level="body-xs" sx={{ color: 'text.secondary', fontSize: '12px' }}>
-                  Display credit usage in replies
+                  {SHOW_CREDITS_USED_LABEL}
                 </Typography>
               </Box>
             </Box>

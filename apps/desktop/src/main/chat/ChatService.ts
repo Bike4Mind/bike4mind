@@ -3742,7 +3742,7 @@ export class ChatService {
     for (const event of live.events) {
       messages =
         event.type === 'start'
-          ? startReply(messages, event.messageId)
+          ? startReply(messages, event.messageId, event.model)
           : messages.map(message => applyLiveEvent(message, event));
     }
     return {
@@ -4511,7 +4511,7 @@ export class ChatService {
     let applying = Promise.resolve();
     const begin = (id: string): string => {
       replyId = id;
-      this.emit({ type: 'start', sessionId, messageId: id });
+      this.emit({ type: 'start', sessionId, messageId: id, model: session.model });
       report({ kind: 'started', replyId: id });
       return id;
     };
@@ -4647,7 +4647,7 @@ export class ChatService {
         const unoffered = failedCode ? null : await this.unofferedWebChatModel(session.model);
         const message = unoffered ?? (slots.text || 'The server could not complete this reply.');
         await storeReply({ content: '', error: message });
-        this.emit({ type: 'error', sessionId, messageId, message });
+        this.emit({ type: 'error', sessionId, messageId, message, model: session.model });
         return 'failed';
       }
       const stopReason = controller.signal.aborted ? 'aborted' : undefined;
@@ -4685,7 +4685,7 @@ export class ChatService {
       // A quest that started and never settled keeps running on the server after the stream is
       // lost, so the chat stays busy until a sync sees it settle.
       await storeReply({ error: reason }, !settled);
-      this.emit({ type: 'error', sessionId, messageId: replyId, message: reason });
+      this.emit({ type: 'error', sessionId, messageId: replyId, message: reason, model: session.model });
       return 'failed';
     }
   }
@@ -5962,6 +5962,8 @@ export class ChatService {
       sessionId,
       messageId: replyId,
       ...(resume?.usage ? { baseUsage: resume.usage } : {}),
+      // A resumed reply keeps the model it was stored with.
+      ...(resume ? {} : { model: session.model }),
     });
 
     // Seeded from the interrupted run on a resume, so `done` carries the whole reply: the
@@ -6487,6 +6489,7 @@ export class ChatService {
             ? { cachedAt: lastTiming.firstTokenAt ?? lastTiming.endedAt, ttl: cacheTtl, model: session.model }
             : undefined;
         const stats = replyStats();
+        const contextLimitModel = stopReason === 'context_limit' ? session.model : undefined;
 
         const message: ChatMessage = {
           id: replyId,
@@ -6495,6 +6498,7 @@ export class ChatService {
           createdAt: new Date().toISOString(),
           model: resume ? resume.model : session.model,
           stopReason,
+          ...(contextLimitModel !== undefined ? { contextLimitModel } : {}),
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
           ...(keepRounds ? { rounds } : {}),
           ...(keepRounds ? {} : plainRequestOf(rounds)),
@@ -6516,6 +6520,7 @@ export class ChatService {
           content: finalContent,
           model: message.model,
           stopReason,
+          ...(contextLimitModel !== undefined ? { contextLimitModel } : {}),
           usage,
           ...(contextSnapshot ? { contextSnapshot } : {}),
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
@@ -7018,7 +7023,7 @@ export class ChatService {
           // New input is new information: repeating the last round may be the right answer to it.
           stalled = 0;
           previousRound = null;
-          this.emit({ type: 'start', sessionId, messageId: replyId });
+          this.emit({ type: 'start', sessionId, messageId: replyId, model: session.model });
           for (const arrival of arrivals) {
             const turn = await this.arrivalWire(session, arrival.message);
             if (turn) wire.push(turn);
@@ -7093,6 +7098,7 @@ export class ChatService {
         return expired ? 'expired' : 'failed';
       }
       const stats = replyStats(Date.now());
+      const failedModel = resume ? resume.model : session.model;
       // Persisted even though it failed: a thread that silently drops the turn leaves the
       // user's own prompt sitting there with no explanation next time they open it.
       await this.settleReply(sessionId, !!resume, {
@@ -7100,7 +7106,7 @@ export class ChatService {
         role: 'assistant',
         content,
         createdAt: new Date().toISOString(),
-        model: resume ? resume.model : session.model,
+        model: failedModel,
         error: message,
         ...stop,
         // A resumed reply is rewritten in place, so whatever it already held must be passed back
@@ -7134,6 +7140,7 @@ export class ChatService {
         sessionId,
         messageId: replyId,
         message,
+        ...(failedModel ? { model: failedModel } : {}),
         ...stop,
         ...(contextSnapshot ? { contextSnapshot } : {}),
         ...(stats ? { stats } : {}),
@@ -7204,6 +7211,7 @@ export class ChatService {
       content: message.content,
       model: message.model,
       stopReason: message.stopReason,
+      contextLimitModel: message.contextLimitModel,
       error: message.error,
       toolCalls: message.toolCalls,
       rounds: message.rounds,
@@ -10637,6 +10645,7 @@ export class ChatService {
             ...(asked.parts ? { approvalParts: asked.parts } : {}),
             ...(prompt.diff ? { approvalDiff: prompt.diff } : {}),
             ...(prompt.diffs ? { approvalDiffs: prompt.diffs } : {}),
+            ...(prompt.appAction ? { approvalAppAction: prompt.appAction } : {}),
             ...(prompt.irreversible ? { approvalIrreversible: true } : {}),
             ...(prompt.allowOnce ? { approvalOnceOnly: true } : {}),
             ...(approvalWhy ? { approvalWhy } : {}),

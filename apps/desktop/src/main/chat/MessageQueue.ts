@@ -108,6 +108,9 @@ export class MessageQueue {
     } else {
       delete merged.typedText;
     }
+    const sends = pending ? [...(pending.sends ?? [pending.text]), text].filter(Boolean) : [];
+    if (sends.length > 1) merged.sends = sends;
+    else delete merged.sends;
     if (mergedNotes.length > 0) merged.notes = mergedNotes;
     this.replace(sessionId, pending ? [...messages.slice(0, -1), merged] : [...messages, merged]);
     this.announce(sessionId);

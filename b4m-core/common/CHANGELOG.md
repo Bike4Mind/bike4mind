@@ -1,5 +1,21 @@
 # @bike4mind/common
 
+## 35.17.0
+
+### Minor Changes
+
+- [#10762](https://github.com/Bike4Mind/bike4mind/pull/10762) [`5bf0b97`](https://github.com/Bike4Mind/bike4mind/commit/5bf0b97a3f6c743453bba3cb71f0e5e8e62b9ed3) Thanks [@onoya](https://github.com/onoya)! - let admins turn on official publishing and owners pick publishers
+
+### Patch Changes
+
+- [#10816](https://github.com/Bike4Mind/bike4mind/pull/10816) [`e70d530`](https://github.com/Bike4Mind/bike4mind/commit/e70d5301dc1de22c566782666b99d0f010b0f8c9) Thanks [@onoya](https://github.com/onoya)! - bill realtime voice from the provider's conversation record
+
+## 35.16.0
+
+### Minor Changes
+
+- [#10799](https://github.com/Bike4Mind/bike4mind/pull/10799) [`5ff27d6`](https://github.com/Bike4Mind/bike4mind/commit/5ff27d62bc75db9cb44012b204b48f536904815c) Thanks [@onoya](https://github.com/onoya)! - open Explore to users
+
 ## 35.15.0
 
 ### Minor Changes

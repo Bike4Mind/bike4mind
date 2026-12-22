@@ -47,6 +47,8 @@ const NOT_A_REWRITE = new Set([
   'apps/workers/src/cron/modelPriceSnapshotWriter.ts',
   'b4m-core/services/src/fabFileService/create.ts',
   'b4m-core/services/src/fabFileService/createByUrl.ts',
+  // Creates a new email library image under a fresh random key (no FabFile row); nothing to invalidate.
+  'apps/client/server/email/uploadEmailAsset.ts',
   // Stages an admin audit-log CSV under exports/ (no FabFile row); nothing to invalidate.
   'apps/client/server/utils/adminAuditExportStorage.ts',
   // Writes its status object and MP4 under studio-render/ in the generated media bucket (no FabFile row);

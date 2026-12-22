@@ -1,5 +1,7 @@
 /**
- * Alarm on outbound email sends the mail transport rejects (sign-in codes included).
+ * Alarm on outbound emails the email-send worker gives up on (sign-in codes included). Refusals it leaves
+ * to a retry (throttling, server faults) log MAIL_SEND_RETRY_LOG instead and do not count; one that runs out
+ * of retries lands in emailEventsDLQ, which pages through its own alarm (infra/dlqAlarms.ts).
  */
 
 import { isMonitoredStage } from '@bike4mind/infra';
@@ -20,13 +22,14 @@ if (isMonitoredStage($app.stage, ['production'], process.env.ENABLE_MONITORING))
   new aws.cloudwatch.LogMetricFilter('mailSendFailuresFilter', {
     name: `${$app.name}-${$app.stage}-mail-send-failures`,
     logGroupName,
-    pattern: '"Email delivery failed"',
+    // MAIL_SEND_FINAL_FAILURE_LOG in packages/server-utils/src/utils/mailer/sendFailure.ts.
+    pattern: '"Email send failed permanently"',
     metricTransformation: { name: 'MailSendFailures', namespace, value: '1', unit: 'Count' },
   });
 
   new aws.cloudwatch.MetricAlarm('mailSendFailures', {
     name: `${$app.name}-${$app.stage}-mail-send-failures`,
-    alarmDescription: 'Outbound email sends rejected by the mail transport in the last hour',
+    alarmDescription: 'Outbound emails the mail transport refused for good in the last hour',
     comparisonOperator: 'GreaterThanOrEqualToThreshold',
     threshold: 1,
     metricName: 'MailSendFailures',

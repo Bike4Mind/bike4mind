@@ -96,11 +96,12 @@ describe('autoName write-time re-check', () => {
 describe('autoName input', () => {
   const makeAdapters = (
     history: Record<string, unknown>[],
-    files?: { findAccessibleInIds: ReturnType<typeof vi.fn> }
+    files?: { findAccessibleInIds: ReturnType<typeof vi.fn> },
+    session: Record<string, unknown> = {}
   ) => ({
     db: {
       sessions: {
-        findById: vi.fn().mockResolvedValue({ id: 's1' }),
+        findById: vi.fn().mockResolvedValue({ id: 's1', ...session }),
         update: vi.fn(),
       },
       quests: { getMostRecentChatHistory: vi.fn().mockResolvedValue(history) },
@@ -111,6 +112,7 @@ describe('autoName input', () => {
   });
   const sentPrompt = (adapters: ReturnType<typeof makeAdapters>) =>
     adapters.createCompletion.mock.calls[0][0] as string;
+  const FILE_NOTE = 'Files are attached to this chat. Their contents are left out here on purpose.';
 
   it('names from a turn that has no reply yet', async () => {
     const adapters = makeAdapters([{ prompt: 'Plan a trip to Kyoto', reply: null, replies: [] }]);
@@ -129,7 +131,8 @@ describe('autoName input', () => {
     await autoName({ sessionId: 's1' }, adapters as never);
 
     expect(files.findAccessibleInIds).toHaveBeenCalledWith(['f1'], { userId: 'user-1', userGroups: ['group-1'] });
-    expect(sentPrompt(adapters)).toContain('Request: summarize\nAttachments: q3-forecast.xlsx');
+    expect(sentPrompt(adapters)).toContain(FILE_NOTE);
+    expect(sentPrompt(adapters)).toContain('<chat>\nRequest: summarize\nAttachments: q3-forecast.xlsx\n</chat>');
   });
 
   it('omits attachment names for files not returned by the accessible lookup', async () => {
@@ -142,7 +145,8 @@ describe('autoName input', () => {
       userId: 'user-1',
       userGroups: ['group-1'],
     });
-    expect(sentPrompt(adapters)).toMatch(/Request: summarize\nAttachments: forecast\.xlsx$/);
+    expect(sentPrompt(adapters)).toMatch(/Request: summarize\nAttachments: forecast\.xlsx\n<\/chat>$/);
+    expect(sentPrompt(adapters)).not.toContain('name not available');
   });
 
   it('still names when the attachment lookup fails', async () => {
@@ -152,7 +156,67 @@ describe('autoName input', () => {
     await autoName({ sessionId: 's1' }, adapters as never);
 
     expect(adapters.logger.warn).toHaveBeenCalled();
-    expect(sentPrompt(adapters)).toContain('Request: summarize');
+    expect(sentPrompt(adapters)).toContain(FILE_NOTE);
+    expect(sentPrompt(adapters)).toContain('Request: summarize\nAttachments: a file (name not available)');
+    expect(adapters.db.sessions.update).toHaveBeenCalledWith({ id: 's1', name: 'Title', isAutoNamed: true });
+  });
+
+  it('says a file is attached, without its id, when the lookup returns nothing', async () => {
+    const files = { findAccessibleInIds: vi.fn().mockResolvedValue([]) };
+    const adapters = makeAdapters([{ prompt: 'summarize', reply: null, fabFileIds: ['file-id-123'] }], files);
+
+    await autoName({ sessionId: 's1' }, adapters as never);
+
+    expect(sentPrompt(adapters)).toContain(FILE_NOTE);
+    expect(sentPrompt(adapters)).toContain('Request: summarize\nAttachments: a file (name not available)');
+    expect(sentPrompt(adapters)).not.toContain('file-id-123');
+  });
+
+  it('says a file is attached when the caller passes no files adapter', async () => {
+    const adapters = makeAdapters([
+      { prompt: 'summarize', reply: 'Done', fabFileIds: ['f1'] },
+      { prompt: 'thanks', reply: null },
+    ]);
+
+    await autoName({ sessionId: 's1' }, adapters as never);
+
+    expect(sentPrompt(adapters)).toContain(FILE_NOTE);
+    expect(sentPrompt(adapters)).toContain(
+      '<chat>\nQuestion: summarize\nAttachments: a file (name not available)\nAnswer: Done\n\nRequest: thanks\n</chat>'
+    );
+  });
+
+  it('adds the file note when only the session has files', async () => {
+    const adapters = makeAdapters([{ prompt: 'summarize', reply: null }], undefined, { knowledgeIds: ['f1'] });
+
+    await autoName({ sessionId: 's1' }, adapters as never);
+
+    expect(sentPrompt(adapters)).toContain(FILE_NOTE);
+    expect(sentPrompt(adapters)).toContain('<chat>\nRequest: summarize\n</chat>');
     expect(sentPrompt(adapters)).not.toContain('Attachments:');
+  });
+
+  it('sends the plain prompt, with no file note or markers, for a chat without files', async () => {
+    const adapters = makeAdapters(
+      [
+        { prompt: 'Plan a trip', reply: 'Where to?', fabFileIds: [] },
+        { prompt: 'Kyoto', reply: null },
+      ],
+      undefined,
+      { knowledgeIds: [] }
+    );
+
+    await autoName({ sessionId: 's1' }, adapters as never);
+
+    expect(sentPrompt(adapters)).toBe(`Give a title to this session of messages in 5 words or less.
+
+Note: Some entries may be requests without a response yet (for example a just-asked question or an image generation).
+
+IMPORTANT: Respond with ONLY the title text. Do not include quotes, asterisks, bold formatting, or phrases like "The title is". Just output the plain title text directly.
+
+Question: Plan a trip
+Answer: Where to?
+
+Request: Kyoto`);
   });
 });

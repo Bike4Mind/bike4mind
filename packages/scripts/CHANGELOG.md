@@ -1,5 +1,44 @@
 # @bike4mind/scripts
 
+## 0.1.141
+
+### Patch Changes
+
+- Updated dependencies [[`2638ef5`](https://github.com/Bike4Mind/bike4mind/commit/2638ef52422d4dea02ce07c406b55652dc9917bf)]:
+  - @bike4mind/llm-adapters@2.15.11
+  - @bike4mind/utils@13.4.18
+  - @bike4mind/database@0.4.65
+  - @bike4mind/server-utils@0.0.55
+
+## 0.1.140
+
+### Patch Changes
+
+- Updated dependencies [[`5bf0b97`](https://github.com/Bike4Mind/bike4mind/commit/5bf0b97a3f6c743453bba3cb71f0e5e8e62b9ed3), [`e70d530`](https://github.com/Bike4Mind/bike4mind/commit/e70d5301dc1de22c566782666b99d0f010b0f8c9), [`cec2d9d`](https://github.com/Bike4Mind/bike4mind/commit/cec2d9d6803b57704e8d168d67f291a95184b8c2)]:
+  - @bike4mind/common@35.17.0
+  - @bike4mind/infra@8.9.0
+  - @bike4mind/db-core@1.1.22
+  - @bike4mind/fab-pipeline@4.0.24
+  - @bike4mind/llm-adapters@2.15.10
+  - @bike4mind/local-models@0.1.42
+  - @bike4mind/utils@13.4.17
+  - @bike4mind/database@0.4.64
+  - @bike4mind/server-utils@0.0.54
+
+## 0.1.139
+
+### Patch Changes
+
+- Updated dependencies [[`5ff27d6`](https://github.com/Bike4Mind/bike4mind/commit/5ff27d62bc75db9cb44012b204b48f536904815c)]:
+  - @bike4mind/common@35.16.0
+  - @bike4mind/db-core@1.1.21
+  - @bike4mind/fab-pipeline@4.0.23
+  - @bike4mind/llm-adapters@2.15.9
+  - @bike4mind/local-models@0.1.41
+  - @bike4mind/utils@13.4.16
+  - @bike4mind/database@0.4.63
+  - @bike4mind/server-utils@0.0.53
+
 ## 0.1.138
 
 ### Patch Changes

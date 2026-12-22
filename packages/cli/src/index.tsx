@@ -50,7 +50,9 @@ import {
   wrapTools,
   type PermissionPromptKind,
   type PermissionPromptOptions,
+  type WrapToolDeps,
 } from './tools/gateway/index.js';
+import { gateFeatureTools, reloadFeatureTools } from './features/gateFeatureTools.js';
 import { buildSystemPrompt } from './core/prompts';
 import { getPlanModeFilePath } from './utils/planMode.js';
 import { whoamiReport } from './utils/whoami.js';
@@ -318,6 +320,10 @@ interface CliState {
   checkpointStore: CheckpointStore | null; // File change checkpointing for undo/restore
   additionalDirectories: string[]; // Additional directories for file access (from --add-dir or /add-dir)
   featureRegistry: FeatureModuleRegistry | null; // Opt-in feature module registry
+  /** Gateway deps the feature-module tools are wrapped with; the /config hot-reload reuses them. */
+  featureToolWrapDeps: WrapToolDeps | null;
+  /** Names of the feature tools the gateway installed; the /config hot-reload removes only these. */
+  featureToolNames: ReadonlySet<string>;
   pluginDescriptors: PluginDescriptor[]; // Installed plugins discovered at bootstrap (installs need a restart)
   /** This session started signed out and chats with local models only. */
   signedOutLocal: boolean;
@@ -376,6 +382,8 @@ function CliApp() {
     checkpointStore: null,
     additionalDirectories: [],
     featureRegistry: null,
+    featureToolWrapDeps: null,
+    featureToolNames: new Set(),
     pluginDescriptors: [],
     signedOutLocal: false,
   });
@@ -1132,7 +1140,7 @@ function CliApp() {
       // Deps for routing the CLI-built tools through the ONE permission wrapper,
       // exactly like the B4M and MCP tools. `additionalDirectories` is the same live
       // allow-list reference threaded into generateCliTools, so runtime grants apply here too.
-      const cliWrapDeps = {
+      const cliWrapDeps: WrapToolDeps = {
         permissionManager,
         showPermissionPrompt: promptFn,
         agentContext,
@@ -1238,7 +1246,7 @@ function CliApp() {
         featureRegistry.registerAllWsHandlers(wsManager);
       }
 
-      const featureTools = featureRegistry.getAllTools();
+      const featureTools = gateFeatureTools(featureRegistry, cliWrapDeps);
       const allTools = [...loadedB4mTools, ...cliTools, ...featureTools];
 
       startupLog.push(`📂 Working directory: ${process.cwd()}`);
@@ -1333,6 +1341,8 @@ function CliApp() {
         checkpointStore, // File change checkpointing for undo/restore
         additionalDirectories, // Store additional directories for file access
         featureRegistry, // Feature module registry for opt-in modules
+        featureToolWrapDeps: cliWrapDeps,
+        featureToolNames: new Set(featureTools.map(tool => tool.toolSchema.name)),
         pluginDescriptors, // Reused by /config hot-reload and the config editor
         signedOutLocal: apiClient.signedOut,
       }));
@@ -4105,7 +4115,12 @@ function CliApp() {
 
     // Hot-reload feature modules if features changed
     let newFeatureRegistry = state.featureRegistry;
+    let newFeatureToolNames = state.featureToolNames;
     if (featuresChanged && state.agent) {
+      const featureToolWrapDeps = state.featureToolWrapDeps;
+      if (!featureToolWrapDeps) {
+        throw new Error('Feature tools cannot be reloaded before the session wires the permission gateway');
+      }
       // Dispose old registry (unsubscribes WS handlers)
       state.featureRegistry?.disposeAll();
 
@@ -4116,7 +4131,9 @@ function CliApp() {
         : new ApiClient(requireApiUrl(updatedConfig.apiConfig), state.configStore);
       // The agent's non-feature tools (core + B4M + tool_search) are reserved so
       // a hot-reloaded plugin can't claim a name that would 400 completions.
-      const oldFeatureToolNames = new Set(state.featureRegistry?.getAllToolNames() ?? []);
+      // Only the tools the gateway installed: a declined module tool never replaced the tool
+      // that already owned its name, so that tool stays.
+      const oldFeatureToolNames = state.featureToolNames;
       const baseTools = state.agent.getTools().filter(t => !oldFeatureToolNames.has(t.toolSchema.name));
       const rebuilt = await buildFeatureRegistry({
         builtins: createBuiltinModules(updatedConfig, apiClient),
@@ -4153,12 +4170,14 @@ function CliApp() {
       }
 
       // Hot-swap agent tools: remove old feature tools, add new ones
-      const newFeatureTools = newFeatureRegistry.getAllTools();
       // A peer toggle or deferred tool search may have changed this array during registry loading.
       // Publish from the current live list and retain its identity for tool_search.
-      const liveTools = state.agent.getTools();
-      const currentBaseTools = liveTools.filter(tool => !oldFeatureToolNames.has(tool.toolSchema.name));
-      liveTools.splice(0, liveTools.length, ...currentBaseTools, ...newFeatureTools);
+      newFeatureToolNames = reloadFeatureTools(
+        newFeatureRegistry,
+        featureToolWrapDeps,
+        state.agent.getTools(),
+        oldFeatureToolNames
+      );
 
       // Rebuild system prompt with new feature module sections
       const newFeaturePrompts = newFeatureRegistry.getSystemPromptSections();
@@ -4195,6 +4214,7 @@ function CliApp() {
 
       if (featuresChanged) {
         updates.featureRegistry = newFeatureRegistry;
+        updates.featureToolNames = newFeatureToolNames;
       }
 
       return { ...prev, ...updates };

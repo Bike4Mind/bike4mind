@@ -19,6 +19,13 @@ import { keySpendMeterDb } from '../billing/keySpendMeter';
 import { spendFreezeSubjectForRequest } from '../billing/spendFreezeSubject';
 import { creditsForElapsed, realtimeCreditsFloor } from './voiceSessionLimits';
 import { emitVoiceConnectedSeconds } from './voicePlanUsage';
+import {
+  PROVIDER_CONVERSATION_TIMEOUT_MS,
+  providerBilledSpan,
+  readProviderConversation,
+  type ProviderConversationLookup,
+  type ProviderConversationReader,
+} from './providerConversation';
 
 const logger = new Logger({ metadata: { service: 'voiceHoldSettlement' } });
 
@@ -93,9 +100,14 @@ export type VoiceHold = {
   voiceLastActivityAt?: Date | null;
   /** The key that opened the hold, so its attribution can be cached before the settlement transaction. */
   voiceHoldApiKeyId?: string | null;
+  /** The provider's conversation id bound to the hold when it opened (voiceProviderConversationId). */
+  voiceProviderConversationId?: string | null;
 };
 
 export type VoiceHoldSettlementSource = 'end' | 'sweep' | 'bootstrap';
+
+/** Where an agent call's billed time came from, for the settlement log. */
+export type VoiceBillingBasis = 'provider' | 'connect_beat' | 'realtime';
 
 export type VoiceHoldSettlement =
   { settled: false } | { settled: true; connected: boolean; chargedCredits: number; refundedCredits: number };
@@ -162,18 +174,74 @@ export function agentBillingStart(
   return new Date(Math.min(...times.map(time => time.getTime())));
 }
 
+/** Below this much of a lookup deadline left, settlement skips the provider read: it could not finish. */
+export const PROVIDER_LOOKUP_MIN_MS = 500;
+
+/** Read timeout (ms) for the end endpoint and a bootstrap, which hold a user's request open on it. */
+export const PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS = 2_000;
+
+export type ProviderLookupDeps = {
+  readConversation?: ProviderConversationReader;
+  /** The caller's own budget for provider reads (the sweep's run time); each read is cut to fit it. */
+  lookupDeadline?: Date;
+};
+
+/**
+ * The connected span the provider's record bills, when the record can decide it: read before the
+ * settlement transaction (no network inside it), and used only if the claim confirms the same id.
+ */
+async function lookUpProviderSpan(
+  hold: VoiceHold,
+  source: VoiceHoldSettlementSource,
+  now: Date,
+  deps: ProviderLookupDeps
+): Promise<{ conversationId: string; startedAt: Date; seconds: number } | null> {
+  const conversationId = hold.voiceProviderConversationId;
+  if (!conversationId) return null;
+  const fallBack = (reason: string) => {
+    logger.warn('voice provider record unavailable, billing from connect beat', { sessionId: hold.id, reason });
+    return null;
+  };
+  let timeoutMs = source === 'sweep' ? PROVIDER_CONVERSATION_TIMEOUT_MS : PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS;
+  if (deps.lookupDeadline) {
+    const remainingMs = deps.lookupDeadline.getTime() - Date.now();
+    if (remainingMs < PROVIDER_LOOKUP_MIN_MS) return fallBack('lookup budget spent');
+    timeoutMs = Math.min(timeoutMs, remainingMs);
+  }
+  let lookup: ProviderConversationLookup;
+  try {
+    lookup = await (deps.readConversation ?? readProviderConversation)(conversationId, { timeoutMs });
+  } catch (err) {
+    lookup = { kind: 'unavailable', reason: err instanceof Error ? err.message : 'lookup threw' };
+  }
+  if (lookup.kind === 'unavailable') return fallBack(lookup.reason);
+  // Only the end endpoint settles at the call's own end. A sweep or a bootstrap can run long after
+  // it, when a record still running is stale on the provider's side and billing it to `now` would
+  // charge up to the whole hold.
+  if (source !== 'end' && lookup.conversation.status === 'in-progress') {
+    return fallBack(`still in progress at ${source}`);
+  }
+  const span = providerBilledSpan(lookup.conversation, now);
+  return span ? { conversationId, ...span } : null;
+}
+
 /**
  * Settle a voice credit hold for a call that ended at `endedAt`. The one settlement rule shared by
  * POST /api/v1/voice/sessions/{id}/end, the stale hold sweep (apps/workers/src/cron/voiceHoldSweep.ts)
  * and a fresh bootstrap over an open hold; the realtime closing frame
  * (server/websocket/voiceSessionEnded.ts) applies the same realtime rule inline.
  *
- * An ElevenLabs hold is billed connected time, from voiceConnectedAt (or its connect deadline, if
- * that is earlier: agentBillingStart) to `endedAt`, capped at the hold and no less than the minimum
- * it opened with; a call that ends before its billing starts costs nothing. A realtime hold (billed per response) keeps at
- * least what its responses drew from it and never less than the hold's own rate over the time it
- * was open by the server's clock, up to `now` (capped at the hold's window): a realtime client
- * drives its own activity markers, so a silent one must not settle at its last frame for free.
+ * An ElevenLabs hold is billed connected time, capped at the hold and no less than the minimum it
+ * opened with. The time is the duration ElevenLabs recorded for the hold's conversation
+ * (voiceProviderConversationId, providerConversation.ts) whenever that record can be read. Without
+ * it (no id, a lookup failure or timeout, a conversation the provider has not seen start, or one a
+ * sweep or bootstrap finds still running, and any lookup past the caller's `lookupDeadline`) it
+ * runs from voiceConnectedAt (or its connect deadline, if that is earlier: agentBillingStart) to
+ * `endedAt`, and a call that ends before its billing starts costs nothing. A realtime hold (billed
+ * per response) keeps at least what its responses drew from it and never less than the hold's own
+ * rate over the time it was open by the server's clock, up to `now` (capped at the hold's window):
+ * a realtime client drives its own activity markers, so a silent one must not settle at its last
+ * frame for free.
  *
  * Refunds and the ledger row go to the user who paid the hold's reserve (voiceHoldUserId), falling
  * back to `hold.userId` for a hold opened before that was recorded.
@@ -189,9 +257,12 @@ export async function settleVoiceHold(
   hold: VoiceHold,
   endedAt: Date,
   source: VoiceHoldSettlementSource,
-  now: Date = new Date()
+  now: Date = new Date(),
+  deps: ProviderLookupDeps = {}
 ): Promise<VoiceHoldSettlement> {
   const reserved = hold.voiceReservedCredits;
+  const providerSpan = await lookUpProviderSpan(hold, source, now, deps);
+  const billing: { basis?: VoiceBillingBasis } = {};
   let settlement: VoiceHoldSettlement;
   // Set by the claimer of an ElevenLabs hold, for the usage event written after the transaction commits.
   let agentCall: AgentCallUsage | null = null;
@@ -206,6 +277,7 @@ export async function settleVoiceHold(
       agentCall = null;
       delete metered.keySpend;
       delete rowWrite.error;
+      delete billing.basis;
       const claimed = await sessionRepository.claimVoiceHold(hold.id, hold.voiceSessionStartedAt);
       if (!claimed) return { settled: false };
 
@@ -216,20 +288,36 @@ export async function settleVoiceHold(
       // The claim's own copy is current; the caller's read can predate the call's connect signal.
       const connectedAt = claimed.connectedAt ?? hold.voiceConnectedAt ?? null;
       let billedFrom: Date | null = connectedAt ? new Date(connectedAt) : null;
+      let billedUntil = endedAt;
+      // Backstop only: openVoiceHold rewrites the id in the same update that moves the start, so a
+      // replaced hold already fails the claim above and a claimed hold cannot carry another id.
+      const provider =
+        providerSpan && claimed.providerConversationId === providerSpan.conversationId ? providerSpan : null;
       if (billedCredits !== null) {
+        billing.basis = 'realtime';
         chargedCredits = Math.max(
           Math.min(billedCredits, reserved),
           realtimeCreditsFloor(reserved, secondsBetween(hold.voiceSessionStartedAt, now))
         );
         connected = chargedCredits > 0;
       } else {
-        billedFrom = agentBillingStart(connectedAt, claimed.connectBy);
-        // Only an /end sees the call stop, so only it can show a call ended before its billing
-        // started; a sweep or bootstrap with no connect signal ends at the hold's own start.
-        const endedBeforeBilling =
-          source === 'end' && claimed.connectBy != null && claimed.connectBy.getTime() >= endedAt.getTime();
-        connected = connectedAt != null || (billedFrom != null && !endedBeforeBilling);
-        const connectedSeconds = connected && billedFrom ? secondsBetween(billedFrom, endedAt) : 0;
+        let connectedSeconds: number;
+        if (provider) {
+          billing.basis = 'provider';
+          billedFrom = provider.startedAt;
+          billedUntil = new Date(provider.startedAt.getTime() + provider.seconds * 1000);
+          connected = provider.seconds > 0;
+          connectedSeconds = provider.seconds;
+        } else {
+          billing.basis = 'connect_beat';
+          billedFrom = agentBillingStart(connectedAt, claimed.connectBy);
+          // Only an /end sees the call stop, so only it can show a call ended before its billing
+          // started; a sweep or bootstrap with no connect signal ends at the hold's own start.
+          const endedBeforeBilling =
+            source === 'end' && claimed.connectBy != null && claimed.connectBy.getTime() >= endedAt.getTime();
+          connected = connectedAt != null || (billedFrom != null && !endedBeforeBilling);
+          connectedSeconds = connected && billedFrom ? secondsBetween(billedFrom, endedAt) : 0;
+        }
         const minimum = Math.min(reserved, claimed.minimumCredits ?? 0);
         chargedCredits = connected ? Math.max(minimum, creditsForElapsed(reserved, connectedSeconds)) : 0;
         agentCall = connected ? { payerId, connectedSeconds, apiKeyId: claimed.apiKeyId ?? undefined } : null;
@@ -244,7 +332,7 @@ export async function settleVoiceHold(
             sessionId: hold.id,
             provider: billedCredits !== null ? 'openai' : 'elevenlabs',
             connectedAt: billedFrom,
-            endedAt: endedAt.getTime() < billedFrom.getTime() ? billedFrom : endedAt,
+            endedAt: billedUntil.getTime() < billedFrom.getTime() ? billedFrom : billedUntil,
             chargedCredits,
             holdStartedAt: new Date(hold.voiceSessionStartedAt),
           });
@@ -303,6 +391,7 @@ export async function settleVoiceHold(
       chargedCredits: settlement.chargedCredits,
       refundedCredits: settlement.refundedCredits,
       connected: settlement.connected,
+      billingBasis: billing.basis,
     });
   }
   return settlement;
@@ -333,6 +422,8 @@ export async function reserveVoiceHold(args: {
   minimumCredits?: number | null;
   /** Billing starts no later than this long after `startedAt`, connect signal or not. */
   connectGraceSeconds?: number;
+  /** The provider's id for this call's conversation, learned server-side; settlement bills its record. */
+  providerConversationId?: string;
   /** The UserApiKey that authenticated the bootstrap; every ledger row billed against the hold names it. */
   apiKeyId?: string;
   /** The call's lease in the platform call cap (voiceCallCapacity.ts), stored so its end frees it. */
@@ -377,6 +468,7 @@ export async function reserveVoiceHold(args: {
         : {}),
       ...(args.apiKeyId ? { apiKeyId: args.apiKeyId } : {}),
       callSlotId: args.callSlotId,
+      ...(args.providerConversationId ? { providerConversationId: args.providerConversationId } : {}),
     });
     if (!opened) return false;
     if (args.reservedCredits) {
@@ -410,6 +502,7 @@ export async function settlePriorVoiceHold(session: {
   voiceConnectedAt?: Date | null;
   voiceLastActivityAt?: Date | null;
   voiceHoldApiKeyId?: string | null;
+  voiceProviderConversationId?: string | null;
 }): Promise<VoiceHoldSettlement> {
   if (session.voiceReservedCredits == null || session.voiceSessionStartedAt == null) return { settled: false };
   const hold: VoiceHold = {
@@ -420,6 +513,7 @@ export async function settlePriorVoiceHold(session: {
     voiceConnectedAt: session.voiceConnectedAt ?? null,
     voiceLastActivityAt: session.voiceLastActivityAt ?? null,
     voiceHoldApiKeyId: session.voiceHoldApiKeyId ?? null,
+    voiceProviderConversationId: session.voiceProviderConversationId ?? null,
   };
   return settleVoiceHold(hold, lastSeenAt(hold), 'bootstrap');
 }

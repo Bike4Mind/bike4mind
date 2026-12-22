@@ -21,6 +21,8 @@ vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   assertOutboundActionAllowed: assertOutbound,
 }));
 vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({ deletePublishThumbnails }));
+// Listing runs with Explore open; the setting and admin access are covered in exploreAccess.test.ts.
+vi.mock('@server/services/publish/exploreAccess', () => ({ isExploreOpenTo: vi.fn(async () => true) }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {

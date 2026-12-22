@@ -2,10 +2,19 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
+vi.mock('@client/app/hooks/useExploreEnabled', () => ({
+  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
+}));
 vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { get: vi.fn(), patch: vi.fn().mockResolvedValue({ data: {} }) },
+}));
+const userState = vi.hoisted(() => ({ currentUser: { id: 'u1' } as { id: string } | null }));
+vi.mock('@client/app/contexts/UserContext', () => ({
+  useUser: (select: (state: typeof userState) => unknown) => select(userState),
 }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 import { api } from '@client/app/contexts/ApiContext';
@@ -15,7 +24,9 @@ import { ManageSharingPanel } from './ManageSharingPanel';
 const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
 const appTheme = extendTheme({ ...getThemeConfig() });
 const Wrapper = ({ children }: { children: React.ReactNode }) => (
-  <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  <QueryClientProvider client={new QueryClient()}>
+    <CssVarsProvider theme={appTheme}>{children}</CssVarsProvider>
+  </QueryClientProvider>
 );
 
 const renderPanel = async (artifact: Record<string, unknown>, visibility = 'public') => {
@@ -36,6 +47,53 @@ const renderPanel = async (artifact: Record<string, unknown>, visibility = 'publ
 describe('ManageSharingPanel', () => {
   beforeEach(() => {
     (api.patch as unknown as ReturnType<typeof vi.fn>).mockReset().mockResolvedValue({ data: {} });
+    userState.currentUser = { id: 'u1' };
+  });
+
+  describe('Show in Explore', () => {
+    const openPublic = {
+      visibility: 'public',
+      accessGate: null,
+      embedOrigins: [],
+      commentPolicy: 'none',
+      ownerId: 'u1',
+    };
+    const exploreToggle = () => screen.getByTestId('manage-explore-listing-toggle') as HTMLInputElement;
+
+    it('sits directly under the search-engine switch, seeded from the record', async () => {
+      await renderPanel({ ...openPublic, listedInExplore: true });
+      const discoverable = screen.getByTestId('manage-discoverable-control');
+      const explore = screen.getByTestId('manage-explore-listing-control');
+      expect(discoverable.compareDocumentPosition(explore) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(exploreToggle().checked).toBe(true);
+      expect(exploreToggle().disabled).toBe(false);
+    });
+
+    it('saves a change to the listing', async () => {
+      await renderPanel(openPublic);
+      fireEvent.click(exploreToggle());
+      await waitFor(() =>
+        expect(api.patch).toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: true })
+      );
+    });
+
+    it('cannot be turned on by someone who manages but does not own the page', async () => {
+      await renderPanel({ ...openPublic, ownerId: 'someone-else' });
+      expect(exploreToggle().disabled).toBe(true);
+    });
+
+    it('stays visible but disabled on a gated page', async () => {
+      await renderPanel({ ...openPublic, accessGate: { kind: 'passphrase' } });
+      expect(exploreToggle().disabled).toBe(true);
+      expect(screen.getByTestId('manage-explore-listing-helper').textContent).toBe(
+        'Make the page public with no passphrase to show it in Explore.'
+      );
+    });
+
+    it('stays visible but disabled on a private page', async () => {
+      await renderPanel({ ...openPublic, visibility: 'private' }, 'private');
+      expect(exploreToggle().disabled).toBe(true);
+    });
   });
 
   it('open-public: shows share row, gate editor, and the embed editor', async () => {

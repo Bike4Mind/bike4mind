@@ -37,6 +37,42 @@ describe('MessageQueue', () => {
     expect(queue.list('a').map(message => message.text)).toEqual(['one\ntwo']);
   });
 
+  // The row shows each send apart, and a send can hold line breaks of its own, so text alone
+  // cannot be split back into them.
+  it('records each send of a merged entry, line breaks and all', () => {
+    expect(queue.enqueue('a', 'one\nstill one').sends).toBeUndefined();
+    queue.enqueue('a', 'two');
+    const merged = queue.enqueue('a', 'three');
+
+    expect(merged.sends).toEqual(['one\nstill one', 'two', 'three']);
+    expect(merged.text).toBe('one\nstill one\ntwo\nthree');
+  });
+
+  it('leaves an attachment-only send out of the sends', () => {
+    const shot = {
+      id: 'att1',
+      kind: 'image' as const,
+      name: 'shot.png',
+      mediaType: 'image/png',
+      byteSize: 10,
+      sourceBytes: 10,
+    };
+    queue.enqueue('a', '', [shot]);
+    expect(queue.enqueue('a', 'caption').sends).toBeUndefined();
+    expect(queue.enqueue('a', 'more').sends).toEqual(['caption', 'more']);
+  });
+
+  it('never records sends on a relay, or carries them past one', () => {
+    queue.enqueue('a', 'mine');
+    queue.enqueue('a', 'also mine');
+    const relay = queue.enqueueRelay('a', 'theirs', { fromSessionId: 's', fromTitle: 'S', hops: 1 });
+    const after = queue.enqueue('a', 'mine again');
+
+    expect(relay.sends).toBeUndefined();
+    expect(after.sends).toBeUndefined();
+    expect(queue.list('a').map(message => message.sends)).toEqual([['mine', 'also mine'], undefined, undefined]);
+  });
+
   it('keeps the composer words only while every line of an entry came from the composer', () => {
     expect(queue.enqueue('a', 'Regarding:\n> q\n\none', [], [], 'one').typedText).toBe('one');
     expect(queue.enqueue('a', 'two', [], [], 'two').typedText).toBe('one\ntwo');

@@ -90,6 +90,34 @@ describe('GearCard', () => {
     expect(screen.getByTestId('gear-pending-note-projects')).toHaveTextContent('7 days old');
   });
 
+  // The soft orange is about 2:1 on a white card. jsdom lower-cases the custom property names it reports.
+  describe('pending reward ink', () => {
+    const pending = { ...gear, claimable: undefined, rewardPending: true, pendingReason: 'unverified' } as GearStatus;
+    const renderIn = (mode: 'light' | 'dark') =>
+      render(
+        <CssVarsProvider theme={appTheme} defaultMode={mode} modeStorageKey={`gear-card-test-${mode}`}>
+          <GearCard gear={pending} ctaLabel="Learn more" onActivate={onActivate} onClaim={onClaim} />
+        </CssVarsProvider>
+      );
+
+    it('sets the note in warning.plainColor and the amount in warning 600 in light mode', () => {
+      renderIn('light');
+      expect(getComputedStyle(screen.getByTestId('gear-pending-note-projects')).color).toBe(
+        'var(--joy-palette-warning-plaincolor)'
+      );
+      expect(getComputedStyle(screen.getByTestId('gear-pending-projects')).color).toBe(
+        'var(--joy-palette-warning-600)'
+      );
+    });
+
+    it('sets the amount in warning.plainColor in dark mode', () => {
+      renderIn('dark');
+      expect(getComputedStyle(screen.getByTestId('gear-pending-projects')).color).toBe(
+        'var(--joy-palette-warning-plaincolor)'
+      );
+    });
+  });
+
   it('shows the artifact-view message for a reward_check pending gear', () => {
     const pending = {
       ...gear,

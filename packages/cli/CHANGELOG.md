@@ -1,5 +1,11 @@
 # @bike4mind/cli
 
+## 5.12.2
+
+### Patch Changes
+
+- [#10876](https://github.com/Bike4Mind/bike4mind/pull/10876) [`2469949`](https://github.com/Bike4Mind/bike4mind/commit/246994919f9f4aec495e2318b4a9490df63382d8) Thanks [@onoya](https://github.com/onoya)! - route feature-module and plugin tools through the permission gateway
+
 ## 5.12.1
 
 ### Patch Changes

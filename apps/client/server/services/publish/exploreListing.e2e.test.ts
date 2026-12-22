@@ -12,6 +12,12 @@ const { assertOutbound, consume, refund } = vi.hoisted(() => {
   const refund = vi.fn(async () => undefined);
   return { assertOutbound: vi.fn(async () => undefined), refund, consume: vi.fn(async () => ({ refund })) };
 });
+// Listing behavior runs with the EnableExplore setting on; the off case is its own test below.
+const exploreSetting = vi.hoisted(() => ({ on: true }));
+vi.mock('@bike4mind/server-utils/middlewares/featureFlag', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/middlewares/featureFlag')>()),
+  isFeatureEnabled: vi.fn(async (key: string) => key === 'EnableExplore' && exploreSetting.on),
+}));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActionAllowed: assertOutbound }));
 vi.mock('./publishRateLimit', () => ({ consumePublishAction: consume }));
 vi.mock('./organizationPolicy', () => ({ assertPublicationPublicLink: vi.fn(async () => undefined) }));
@@ -62,6 +68,40 @@ const patchPage = (patch: PublishedPagePatch) =>
 const stored = async () => (await PublishedArtifact.findOne({ publicId: 'pub-1' }).lean())!;
 
 describe('listing a page in Explore (real database)', () => {
+  it('refuses to list a page while Explore is switched off, but still unlists one', async () => {
+    exploreSetting.on = false;
+    try {
+      await makePage();
+      await expect(patchPage({ listedInExplore: true })).rejects.toMatchObject({
+        statusCode: 403,
+        additionalInfo: { errorCode: 'feature_disabled' },
+      });
+      expect((await stored()).listedInExplore).not.toBe(true);
+
+      await PublishedArtifact.updateOne({ publicId: 'pub-1' }, { $set: { listedInExplore: true } });
+      await patchPage({ listedInExplore: false });
+      expect((await stored()).listedInExplore).toBe(false);
+    } finally {
+      exploreSetting.on = true;
+    }
+  });
+
+  it('lets a platform admin list their own page while Explore is switched off', async () => {
+    exploreSetting.on = false;
+    try {
+      await makePage();
+      await updatePublishedPage({
+        user: { id: OWNER, isAdmin: true } as never,
+        logger,
+        publicId: 'pub-1',
+        patch: { listedInExplore: true },
+      });
+      expect((await stored()).listedInExplore).toBe(true);
+    } finally {
+      exploreSetting.on = true;
+    }
+  });
+
   it('lists a public page, and a private page made public in the same request', async () => {
     await makePage();
     await patchPage({ listedInExplore: true });

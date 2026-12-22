@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/core",
-  "version": "0.4.81",
+  "version": "0.4.83",
   "publishConfig": {
     "access": "restricted"
   },

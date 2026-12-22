@@ -70,7 +70,7 @@ jobs:
   # single-cell and all-specs dispatch modes — those use the dispatch-selected model.
   discover-models:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_full_matrix)
-    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest' }}
     # The dev AWS role trusts environment-bound jobs, so this job's OIDC subject names one.
     environment: e2e-dev
     timeout-minutes: 30
@@ -230,7 +230,7 @@ jobs:
     needs: [discover-models]
     # Run even when discover-models is skipped (single-cell / all-specs modes don't need it).
     if: always()
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     outputs:
       spec_files: ${{ steps.matrix.outputs.spec_files }}
       ai_models: ${{ steps.matrix.outputs.ai_models }}
@@ -292,7 +292,7 @@ jobs:
     # There is no run shape in which some cells skip and others do not.
     outputs:
       preview_skipped: ${{ steps.e2e.outputs.preview_skipped }}
-    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest' }}
     name: '${{ matrix.spec_file }} — ${{ matrix.ai_model }}'
     timeout-minutes: 90
     # The dev AWS role trusts environment-bound jobs, so this job's OIDC subject names one.
@@ -552,7 +552,7 @@ jobs:
   notify:
     needs: [setup-matrix, e2e-ai-latency]
     if: always()
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
 
     steps:
       - name: Resolve environment URL

@@ -10,8 +10,7 @@ import { parseLocalModelId } from '@shared/chat';
  * models" row sizes. Saved servers (`srv-*` runtimes) route elsewhere; see main/modelServers/LocalModels.ts.
  */
 export function isComputerOllamaModel(modelId: string | null | undefined): boolean {
-  const runtimeId = modelId ? parseLocalModelId(modelId)?.runtimeId : undefined;
-  return runtimeId === LOCAL_OLLAMA_RUNTIME_ID || !!runtimeId?.startsWith(`${LOCAL_OLLAMA_RUNTIME_ID}:`);
+  return !!modelId && parseLocalModelId(modelId)?.runtimeId === LOCAL_OLLAMA_RUNTIME_ID;
 }
 
 export type LocalContextTarget = 'settings' | 'model' | null;
@@ -23,18 +22,25 @@ export function useLocalContextLink(modelId: string | null | undefined): LocalCo
 
   useEffect(() => {
     if (!ollama || !modelId) return;
-    let live = true;
-    const settle = (target: LocalContextTarget) => {
-      if (live) setRead({ modelId, target });
+    const chat = window.b4m.chat;
+    let latestRequest: AbortController | undefined;
+    const refresh = async () => {
+      latestRequest?.abort();
+      const request = new AbortController();
+      latestRequest = request;
+      setRead(null);
+      try {
+        const settings = await chat.getModelSettings(modelId);
+        if (!request.signal.aborted) setRead({ modelId, target: settings?.context ? 'model' : 'settings' });
+      } catch (error) {
+        if (!request.signal.aborted) console.warn('Could not read the local model context setting', error);
+      }
     };
-    Promise.resolve()
-      .then(() => window.b4m.chat.getModelSettings(modelId))
-      .then(
-        settings => settle(settings?.context ? 'model' : 'settings'),
-        () => settle('settings')
-      );
+    const unsubscribe = chat.onModelsChanged(() => void refresh());
+    void refresh();
     return () => {
-      live = false;
+      unsubscribe();
+      latestRequest?.abort();
     };
   }, [ollama, modelId]);
 
@@ -43,7 +49,10 @@ export function useLocalContextLink(modelId: string | null | undefined): LocalCo
 }
 
 export function ChangeContextSizeLink({ modelId }: { modelId: string | null | undefined }) {
-  const target = useLocalContextLink(modelId);
+  return <ContextSizeAction target={useLocalContextLink(modelId)} />;
+}
+
+export function ContextSizeAction({ target, tabIndex }: { target: LocalContextTarget; tabIndex?: number }) {
   if (target === 'model') {
     return (
       <Typography level="body-xs" data-testid="context-size-model-note">
@@ -51,17 +60,23 @@ export function ChangeContextSizeLink({ modelId }: { modelId: string | null | un
       </Typography>
     );
   }
-  return target === 'settings' ? <SettingsButton /> : null;
+  return target === 'settings' ? <SettingsButton tabIndex={tabIndex} /> : null;
 }
 
-function SettingsButton() {
+export function useOpenLocalContextSettings() {
   const navigate = useNavigate();
+  return () => void navigate({ to: '/settings', search: { section: 'models', setting: 'local-context' } });
+}
+
+function SettingsButton({ tabIndex }: { tabIndex?: number }) {
+  const openSettings = useOpenLocalContextSettings();
   return (
     <Button
       size="sm"
       variant="plain"
       sx={{ alignSelf: 'flex-start', px: 0.5, minHeight: 0 }}
-      onClick={() => void navigate({ to: '/settings', search: { section: 'models', setting: 'local-context' } })}
+      tabIndex={tabIndex}
+      onClick={openSettings}
       data-testid="context-size-link"
     >
       Change context size

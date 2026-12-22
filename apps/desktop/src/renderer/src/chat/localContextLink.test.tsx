@@ -10,6 +10,7 @@ import { isComputerOllamaModel, useLocalContextLink, type LocalContextTarget } f
 
 const getModelSettings = vi.fn<(modelId: string) => Promise<ModelSettings | null>>();
 let root: Root | null = null;
+let announceModelsChanged: (() => void) | undefined;
 let seen: LocalContextTarget | undefined;
 
 function Probe({ modelId }: { modelId: string | null }) {
@@ -27,21 +28,36 @@ beforeEach(() => {
   seen = undefined;
   getModelSettings.mockReset();
   getModelSettings.mockResolvedValue(null);
-  (window as unknown as { b4m: unknown }).b4m = { chat: { getModelSettings } };
+  vi.stubGlobal('b4m', {
+    chat: {
+      getModelSettings,
+      onModelsChanged: (listener: () => void) => {
+        announceModelsChanged = listener;
+        return () => {
+          announceModelsChanged = undefined;
+        };
+      },
+    },
+  });
   root = createRoot(document.createElement('div'));
 });
 
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('isComputerOllamaModel', () => {
   it.each([
     ['local:ollama:qwen3:8b', true],
-    ['local:ollama%3A127.0.0.1%3A11435:qwen3:8b', true],
+    ['local:ollama%3A127.0.0.1%3A11435:qwen3:8b', false],
     ['local:srv-abc:qwen3:8b', false],
     ['local:ollamax:qwen3:8b', false],
+    ['local:ollama:', false],
+    ['local:%ZZ:qwen3', false],
+    ['', false],
     [NO_LOCAL_MODEL, false],
     ['claude-opus-5-5', false],
     [null, false],
@@ -65,10 +81,27 @@ describe('useLocalContextLink', () => {
     expect(seen).toBe('model');
   });
 
-  it('falls back to Settings when the read fails', async () => {
-    getModelSettings.mockRejectedValue(new Error('ipc'));
+  it('does not suggest a setting when it cannot read the model override', async () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const failure = new Error('ipc');
+    getModelSettings.mockRejectedValue(failure);
     show('local:ollama:qwen3:8b');
     await settle();
+    expect(seen).toBeNull();
+    expect(warning).toHaveBeenCalledWith('Could not read the local model context setting', failure);
+  });
+
+  it('refreshes an open stop row when the model context override changes', async () => {
+    show('local:ollama:qwen3:8b');
+    await settle();
+    expect(seen).toBe('settings');
+
+    getModelSettings.mockResolvedValue({ context: { mode: 'auto' } });
+    await act(async () => announceModelsChanged?.());
+    expect(seen).toBe('model');
+
+    getModelSettings.mockResolvedValue(null);
+    await act(async () => announceModelsChanged?.());
     expect(seen).toBe('settings');
   });
 

@@ -209,6 +209,7 @@ export interface ChatToolCall {
    * against it however the user answered an earlier identical call.
    */
   approvalIrreversible?: boolean;
+  approvalAppAction?: string;
   /**
    * Set with `approvalId` when the gate gave reasons for asking (a shell call that runs a script
    * written in this session, reaches a protected location, reads a secret, ...). Each is already a
@@ -1128,6 +1129,8 @@ export interface ChatMessage {
    * `isTurnBudgetStop` covers mean the agent loop's own budget ran out mid-task.
    */
   stopReason?: string;
+  /** The model that hit the context limit, even when the request produced no round. Null for a CLI engine. */
+  contextLimitModel?: string | null;
   /** Set instead of a reply when the turn failed; the message is kept so the thread shows why. */
   error?: string;
   /**
@@ -1521,6 +1524,8 @@ export interface ChatModelOption {
   supportsTools?: boolean;
   /** A saved model server's model, grouped under it in the picker. Absent for hosted models and this computer's. */
   server?: { id: string; name: string };
+  /** The engine a turn on this row runs on, when the model source that lists it names one. Absent, the id decides (see sessionEngineOf). */
+  engine?: string;
   /** A LoRA adapter's base model on the same server, shown with it in the picker. */
   baseModel?: string;
   /** `contextWindow` is set by the server (vLLM --max-model-len), so Desktop cannot grow it to fit its tools. */
@@ -1841,7 +1846,7 @@ export interface ChatSessionOrigin {
   kind?: 'side-chat';
 }
 
-interface ChatSessionMeta {
+export interface ChatSessionMeta {
   /** The runtime engine of the session's last turn (see sessionEngineOf). Unset for hosted models and older sessions, so debug info falls back to the model's provider. */
   engine?: string;
   orchestrationPolicy?: RootPolicy;
@@ -2123,6 +2128,8 @@ type ChatStreamEventBody =
        * than keeping a total of its own.
        */
       baseUsage?: ChatUsage;
+      /** The model this run answers on, so a live reply records it before `done`; see ChatMessage.model. */
+      model?: string;
     }
   | { type: 'delta'; sessionId: string; messageId: string; text: string }
   | { type: 'tool-start'; sessionId: string; messageId: string; call: ChatToolCall }
@@ -2146,6 +2153,8 @@ type ChatStreamEventBody =
       /** The model the reply ran on, which can differ from the session's selected model; see ChatMessage.model. */
       model?: string;
       stopReason?: string;
+      /** See ChatMessage.contextLimitModel. */
+      contextLimitModel?: string | null;
       usage?: ChatUsage;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;
       toolCalls?: ChatToolCall[];
@@ -2163,6 +2172,8 @@ type ChatStreamEventBody =
       sessionId: string;
       messageId: string;
       message: string;
+      /** The model the failed reply ran on, as `done` carries it. */
+      model?: string;
       stopReason?: string;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;
       /** What was measured before it failed; absent when the reply was already stored whole. */
@@ -2336,6 +2347,12 @@ export interface ChatQueuedMessage {
   /** Descriptors whose bytes are already on disk; they are held back from pruning while queued. */
   attachments?: ChatAttachment[];
   queuedAt: string;
+  /**
+   * The text of each send merged into this entry, in order, when there is more than one. Display
+   * only: `text` is still what is sent. Kept as a list because one send can hold line breaks, so
+   * `text` cannot be split back into its sends.
+   */
+  sends?: string[];
   /** The composer's own words in this entry, when every line of it came from the composer. */
   typedText?: string;
   /**

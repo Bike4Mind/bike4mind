@@ -133,6 +133,8 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'org.group_types.updated': { category: 'org', severity: 'info', write: 'strict' },
   'org.segment.changed': { category: 'org', severity: 'notice', write: 'strict' },
   'org.admins.updated': { category: 'org', severity: 'notice', write: 'bestEffort' },
+  'org.official_publishing.changed': { category: 'org', severity: 'notice', write: 'strict' },
+  'org.publishers.updated': { category: 'org', severity: 'notice', write: 'bestEffort' },
   'org.owner.transferred': { category: 'org', severity: 'notice', write: 'strict' },
   'org.group_member.assigned': { category: 'org', severity: 'info', write: 'bestEffort' },
   'org.group_member.unassigned': { category: 'org', severity: 'info', write: 'bestEffort' },
