@@ -46261,7 +46261,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description Another call on the same session was provisioned concurrently and holds its reservation; this request's reservation is refunded. Or a free account's previous start is still being set up, and nothing was reserved. Retry. */
+      /** @description Another call on the same session was provisioned concurrently and holds its reservation; this request's reservation is refunded. Or a free account's previous start is still being set up, and nothing was reserved. A reconnect can also conflict if its call ended during setup. Retry. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

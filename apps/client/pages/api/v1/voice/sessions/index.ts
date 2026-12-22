@@ -131,13 +131,25 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
 
   const enforceCredits = getSettingsValue('enforceCredits', settings);
 
-  if (enforceCredits && (req.user?.currentCredits ?? 0) <= 0) {
+  // Resolve the owned notebook before applying new-call limits. A reconnect reuses its reservation
+  // and capacity slot, and the token must keep the original hold's deadline.
+  let session: ISessionDocument | null = null;
+  if (sessionId) {
+    if (!isValidObjectId(sessionId)) throw new NotFoundError('Session not found');
+    session = await sessionRepository.findByIdAndUserId(sessionId, req.user.id);
+    if (!session) throw new NotFoundError('Session not found');
+  }
+  const reuseHold = shouldReuseVoiceHold(isReconnect, session, false);
+
+  if (!reuseHold && enforceCredits && (req.user?.currentCredits ?? 0) <= 0) {
     await recordVoiceRefusal(req.user.id, 1, req.user?.currentCredits ?? 0);
     throw insufficientCreditsError('Out of Credits!');
   }
 
-  const activeVoiceCount = await sessionRepository.countActiveVoiceSessionsByUserId(req.user.id);
-  if (activeVoiceCount >= MAX_CONCURRENT_VOICE_CALLS_PER_USER) throw voiceUserLimitError();
+  if (!reuseHold) {
+    const activeVoiceCount = await sessionRepository.countActiveVoiceSessionsByUserId(req.user.id);
+    if (activeVoiceCount >= MAX_CONCURRENT_VOICE_CALLS_PER_USER) throw voiceUserLimitError();
+  }
 
   // No slot: the call runs on the provider long after this request returns.
   await admitRequestCompletion(req, { holdSlot: false });
@@ -163,32 +175,6 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   const admission = await createModelAdmission(req.user!);
   await admission.assert(CONVERSATIONAL_VOICE_MODEL_ID);
   await admission.assert(reasoningModelId);
-
-  // Always resolve to a real session row so transcripts can be persisted to it.
-  // Either attach to an existing notebook or create a new one with a voice-flavored
-  // name. The llm-proxy appends voice_transcript quests to this session as the
-  // conversation progresses, so the session won't stay empty in normal use.
-  let session: ISessionDocument | null = null;
-  if (sessionId) {
-    // A malformed id is a 404, not a CastError from deep in the query (CONVENTIONS.md status table).
-    if (!isValidObjectId(sessionId)) throw new NotFoundError('Session not found');
-    session = await sessionRepository.findByIdAndUserId(sessionId, req.user.id);
-    if (!session) {
-      throw new NotFoundError('Session not found');
-    }
-  }
-
-  // A reconnect re-attaches to a session that still holds a live reservation from
-  // the original connect. Reuse that hold: skip the second deduction and keep the
-  // original voiceSessionStartedAt, so the single end-reconciliation covers the
-  // whole call (against MAX_SESSION_SECONDS). Without this, every mobile reconnect
-  // would burn another full reserve that's never refunded. Guarded by an explicit
-  // live hold so a stray flag can't skip a real charge.
-  // ElevenLabs: only a hold without the realtime marker. A new notebook has no hold to reuse.
-  const reuseHold = session ? shouldReuseVoiceHold(isReconnect, session, false) : false;
-  // Decided before signing so the token names the hold this call bills against.
-  const holdStartedAt =
-    reuseHold && session?.voiceSessionStartedAt ? new Date(session.voiceSessionStartedAt) : new Date();
 
   // Before the notebook, the provider and the hold, so a refused call leaves nothing behind. A
   // reconnect keeps the slot its call already holds, and is never paused mid-call.
@@ -258,6 +244,8 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
       return res.status(500).json({ error: 'Failed to create or retrieve session' });
     }
     const resolvedSessionId = session.id;
+    const priorHoldStartedAt = session.voiceSessionStartedAt ? new Date(session.voiceSessionStartedAt) : null;
+    const holdStartedAt = reuseHold && priorHoldStartedAt ? priorHoldStartedAt : new Date();
 
     // Sign a session-bound token the proxy verifies on every turn. The browser
     // forwards it to ElevenLabs; the proxy trusts only these claims, never raw
@@ -291,8 +279,6 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
     const estimate = transport.estimateCost(MAX_SESSION_SECONDS);
     const reservedCredits = estimate.creditsToReserve;
 
-    // The hold read before any credit moves; the new hold is written only over it (or over none).
-    const priorHoldStartedAt = session.voiceSessionStartedAt ? new Date(session.voiceSessionStartedAt) : null;
     // A fresh call writes its hold over this session's, so an earlier call left open is settled first.
     if (!reuseHold) {
       await settlePriorVoiceHold(session);
@@ -353,6 +339,15 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
       });
       if (!opened) {
         throw new ConflictError('Another voice call on this session started at the same time; retry');
+      }
+    } else {
+      // Settlement or another start may have replaced the hold while ElevenLabs prepared the URL.
+      const currentSession = await sessionRepository.findByIdAndUserId(resolvedSessionId, req.user.id);
+      if (
+        !shouldReuseVoiceHold(true, currentSession, false) ||
+        currentSession?.voiceSessionStartedAt?.getTime() !== holdStartedAt.getTime()
+      ) {
+        throw new ConflictError('This voice call is no longer open; retry');
       }
     }
 

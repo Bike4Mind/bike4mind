@@ -306,15 +306,16 @@ describe('POST /api/voice/realtime/sessions', () => {
   });
 
   it('refuses with 429 voice_free_daily_limit, frees the slot, and calls no provider and opens no notebook or hold', async () => {
+    h.findSession.mockResolvedValue({ id: SESSION_ID, voiceSessionStartedAt: new Date() });
     h.admitDaily.mockRejectedValueOnce(
       new TooManyRequestsError('limit', { errorCode: VOICE_FREE_DAILY_LIMIT_ERROR_CODE })
     );
-    await expect(post({})).rejects.toMatchObject({
+    await expect(post()).rejects.toMatchObject({
       statusCode: 429,
       additionalInfo: { errorCode: 'voice_free_daily_limit' },
     });
     expect(h.releaseSlot).toHaveBeenCalledTimes(1);
-    for (const effect of [h.mintToken, h.assertAgent, h.createSession, h.reserve])
+    for (const effect of [h.settlePrior, h.mintToken, h.assertAgent, h.createSession, h.reserve])
       expect(effect).not.toHaveBeenCalled();
   });
 

@@ -38,7 +38,7 @@ import {
 } from './providerConversation';
 import { PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS, PROVIDER_LOOKUP_MIN_MS } from './settleVoiceHold';
 import { MAX_CONCURRENT_VOICE_CALLS_PER_USER, voiceUserLimitError, type VoiceCallSlotStore } from './voiceCallCapacity';
-import { MAX_SESSION_SECONDS, observedCallEnd } from './voiceSessionLimits';
+import { capEstimatedCallEnd, MAX_SESSION_SECONDS, observedCallEnd } from './voiceSessionLimits';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -107,7 +107,10 @@ async function settledCallUsage(call: VoiceCallUsage, now: Date, lookUp: Lookup,
       const { startedAt, durationSeconds } = conversation;
       usage =
         durationSeconds > 0
-          ? { span: { startedAt, endedAt: addSeconds(startedAt, durationSeconds) }, running: false }
+          ? {
+              span: { startedAt, endedAt: capEstimatedCallEnd(startedAt, addSeconds(startedAt, durationSeconds)) },
+              running: false,
+            }
           : own;
     }
   }
@@ -204,7 +207,7 @@ export async function admitFreeVoiceCall(params: {
   now?: Date;
   readConversation?: ProviderConversationReader;
 }): Promise<FreeVoiceAdmission> {
-  const { user, req, limitMinutes, enforceCredits, store, logger, route, now = new Date() } = params;
+  const { user, req, limitMinutes, enforceCredits, store, logger, route } = params;
   if (!enforceCredits || limitMinutes <= 0) return UNLIMITED;
   const admitUnread = (error: unknown) =>
     logger.warn('[voice-daily-limit] usage or plan unavailable; admitting the call', {
@@ -231,10 +234,21 @@ export async function admitFreeVoiceCall(params: {
     }
   };
 
-  const startOfDay = utcMidnight(now);
+  const read = params.readConversation ?? readProviderConversation;
+  let now = params.now ?? new Date();
+  let startOfDay = utcMidnight(now);
   let usage: Awaited<ReturnType<typeof readUsage>>;
   try {
-    usage = await readUsage(user.id, startOfDay, now, params.readConversation ?? readProviderConversation, logger);
+    usage = await readUsage(user.id, startOfDay, now, read, logger);
+    const checkedAt = params.now ?? new Date();
+    // A lookup can straddle midnight. Re-evaluate in the new window before refusing a start.
+    if (checkedAt.getTime() >= startOfDay.getTime() + DAY_MS) {
+      now = checkedAt;
+      startOfDay = utcMidnight(now);
+      usage = await readUsage(user.id, startOfDay, now, read, logger);
+    } else {
+      now = checkedAt;
+    }
   } catch (error) {
     admitUnread(error);
     return { release };

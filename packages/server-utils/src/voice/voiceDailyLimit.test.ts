@@ -116,6 +116,23 @@ describe('admitFreeVoiceCall', () => {
     expect(h.recordLimit).not.toHaveBeenCalled();
   });
 
+  it('uses the new UTC day when the usage read crosses midnight', async () => {
+    const beforeMidnight = new Date('2026-12-20T23:59:59Z');
+    vi.useFakeTimers({ toFake: ['Date'], now: beforeMidnight });
+    try {
+      h.findCalls.mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date('2026-12-21T00:00:01Z'));
+        return [settled({ from: 660, to: 60 }, beforeMidnight)];
+      });
+      await expect(check({ now: undefined })).resolves.toBeDefined();
+      expect(h.findCalls).toHaveBeenCalledTimes(2);
+      expect(h.findCalls).toHaveBeenLastCalledWith('user-1', 'elevenlabs', new Date('2026-12-20T23:30:00Z'));
+      expect(h.recordLimit).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('admits an exempt account on a strict plan read through the request, without a lease or a usage read', async () => {
     h.isFreeTierCapUser.mockResolvedValue(false);
     const req = { user: { id: 'user-1' } } as never;

@@ -137,8 +137,6 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   const reservedCredits = estimateElevenLabsConversationalCost(MAX_SESSION_SECONDS).creditsToReserve;
   // Read before any credit moves; the new hold is written only over this one (or over none).
   const priorHoldStartedAt = session?.voiceSessionStartedAt ? new Date(session.voiceSessionStartedAt) : null;
-  // The new hold replaces this notebook's, so a call left open on it is settled first.
-  if (session) await settlePriorVoiceHold(session);
 
   if (enforceCredits && (user.currentCredits ?? 0) < reservedCredits) {
     await recordVoiceRefusal(user.id, reservedCredits, user.currentCredits ?? 0);
@@ -170,6 +168,9 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
       logger: req.logger,
       route: 'realtime',
     }));
+    // A refused start leaves the prior call alone. An admitted replacement settles it first.
+    if (session) await settlePriorVoiceHold(session);
+
     let minted: RealtimeConversationToken;
     let agentInfo: RealtimeAgentInfo;
     try {

@@ -17,7 +17,7 @@ import * as creditService from '@bike4mind/services/creditService';
 import { recordKeySpendSafely } from '@bike4mind/services/billing/keyMonthlySpendCap';
 import { keySpendMeterDb } from '../billing/keySpendMeter';
 import { spendFreezeSubjectForRequest } from '../billing/spendFreezeSubject';
-import { creditsForElapsed, observedCallEnd, realtimeCreditsFloor } from './voiceSessionLimits';
+import { capEstimatedCallEnd, creditsForElapsed, observedCallEnd, realtimeCreditsFloor } from './voiceSessionLimits';
 import { emitVoiceConnectedSeconds } from './voicePlanUsage';
 import {
   PROVIDER_CONVERSATION_TIMEOUT_MS,
@@ -181,7 +181,7 @@ function localUsageSpan(connectedAt: Date | null, billedFrom: Date, observedEnd:
   const startedAt = new Date(connectedAt);
   return {
     startedAt,
-    endedAt: new Date(Math.max(startedAt.getTime(), observedEnd.getTime(), billedEnd.getTime())),
+    endedAt: capEstimatedCallEnd(startedAt, observedEnd > billedEnd ? observedEnd : billedEnd),
   };
 }
 
@@ -336,7 +336,7 @@ export async function settleVoiceHold(
       // A bootstrap can settle a call that is still running, past the last beat it is billed to.
       const usageEndedAt =
         billing.basis === 'connect_beat' && source !== 'end' && connectedAt
-          ? observedCallEnd(new Date(connectedAt), hold.voiceLastActivityAt, now)
+          ? observedCallEnd(new Date(connectedAt), claimed.lastActivityAt ?? hold.voiceLastActivityAt, now)
           : null;
       const hasUncountedUsage =
         openConversationId !== null || (usageEndedAt !== null && usageEndedAt.getTime() > billedUntil.getTime());
@@ -351,7 +351,10 @@ export async function settleVoiceHold(
         const usage =
           billing.basis === 'connect_beat'
             ? localUsageSpan(connectedAt, billedFrom, usageEndedAt ?? rowEndedAt, rowEndedAt)
-            : { startedAt: billedFrom, endedAt: rowEndedAt };
+            : {
+                startedAt: billedFrom,
+                endedAt: provider && !provider.finished ? capEstimatedCallEnd(billedFrom, rowEndedAt) : rowEndedAt,
+              };
         try {
           await recordVoiceCallEnded({
             userId: hold.userId,

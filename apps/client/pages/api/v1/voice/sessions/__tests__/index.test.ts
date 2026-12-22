@@ -34,6 +34,7 @@ const h = vi.hoisted(() => ({
   assertCallLength: vi.fn(),
   transportCreate: vi.fn(),
   findSession: vi.fn(),
+  countActive: vi.fn().mockResolvedValue(0),
 }));
 
 vi.mock('@server/middlewares/defineNextRoute', () => ({
@@ -48,7 +49,7 @@ vi.mock('@bike4mind/database', () => ({
   projectRepository: {},
   cacheRepository: { cache: true },
   sessionRepository: {
-    countActiveVoiceSessionsByUserId: vi.fn().mockResolvedValue(0),
+    countActiveVoiceSessionsByUserId: h.countActive,
     findByIdAndUserId: h.findSession,
   },
   usageEventRepository: { userTokensSince: h.tokensSince },
@@ -379,10 +380,10 @@ describe('POST /api/v1/voice/sessions - monthly key spend cap', () => {
 describe('POST /api/v1/voice/sessions - platform call cap', () => {
   const SESSION_ID = '0123456789abcdef01234567';
   let logger = { error: vi.fn(), warn: vi.fn() };
-  const start = (validated: Record<string, unknown> = {}) => {
+  const start = (validated: Record<string, unknown> = {}, currentCredits = 1000) => {
     logger = { error: vi.fn(), warn: vi.fn() };
     return (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(
-      { validated, user: { id: 'owner-1', organizationId: 'home-org', currentCredits: 1000 }, logger },
+      { validated, user: { id: 'owner-1', organizationId: 'home-org', currentCredits }, logger },
       { status: () => ({ json: vi.fn() }) }
     );
   };
@@ -391,6 +392,7 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     vi.clearAllMocks();
     h.settings.freeTierDailyVoiceMinutes = 10;
     delete h.settings.enforceCredits;
+    h.countActive.mockReset().mockResolvedValue(0);
     h.admitCall.mockResolvedValue({ slotId: 'slot-1', release: h.releaseSlot });
     h.admitDaily.mockResolvedValue({ release: h.releaseStart });
     h.assertCallLength.mockResolvedValue(undefined);
@@ -496,18 +498,35 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
   });
 
   it('admits a reconnect of an open call without taking another slot or checking the free-tier limits', async () => {
+    h.settings.enforceCredits = true;
+    h.countActive.mockResolvedValue(2);
     h.findSession.mockResolvedValue({
       id: SESSION_ID,
       voiceReservedCredits: 100,
       voiceSessionStartedAt: new Date(),
     });
     h.admitCall.mockRejectedValue(voiceCapacityReachedError());
-    await start({ sessionId: SESSION_ID, isReconnect: true });
+    await start({ sessionId: SESSION_ID, isReconnect: true }, 0);
     // A call already running is never paused mid-call.
     expect(h.refuseFree).not.toHaveBeenCalled();
     expect(h.admitDaily).not.toHaveBeenCalled();
     expect(h.admitCall).not.toHaveBeenCalled();
     expect(h.transportCreate).toHaveBeenCalledOnce();
+    expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it('refuses to return a reconnect when its original hold ended during setup', async () => {
+    h.findSession
+      .mockResolvedValueOnce({
+        id: SESSION_ID,
+        voiceReservedCredits: 100,
+        voiceSessionStartedAt: new Date(),
+      })
+      .mockResolvedValueOnce({ id: SESSION_ID, voiceSessionStartedAt: null });
+
+    await expect(start({ sessionId: SESSION_ID, isReconnect: true })).rejects.toMatchObject({ statusCode: 409 });
+    expect(h.reserve).not.toHaveBeenCalled();
+    expect(h.releaseSlot).not.toHaveBeenCalled();
   });
 
   it('answers 503 voice_provider_unavailable and frees the slot when ElevenLabs refuses the call', async () => {

@@ -146,7 +146,7 @@ export const createVoiceSessionContract = defineEndpoint({
       description:
         'Another call on the same session was provisioned concurrently and holds its reservation; this ' +
         "request's reservation is refunded. Or a free account's previous start is still being set up, and " +
-        'nothing was reserved. Retry.',
+        'nothing was reserved. A reconnect can also conflict if its call ended during setup. Retry.',
       schema: ApiErrorSchema,
     },
     422: {

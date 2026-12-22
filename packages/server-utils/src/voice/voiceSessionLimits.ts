@@ -15,11 +15,17 @@ export const VOICE_CONNECT_GRACE_SECONDS = 120;
 // (RealtimeVoice/callHold.ts, useConversationalVoice.ts) plus the time one takes to arrive.
 export const VOICE_CALL_SILENT_AFTER_SECONDS = 75;
 
+/** The latest possible end of an estimated connected-time span. */
+export function capEstimatedCallEnd(connectedAt: Date, endedAt: Date): Date {
+  const start = connectedAt.getTime();
+  return new Date(Math.max(start, Math.min(endedAt.getTime(), start + MAX_SESSION_SECONDS * 1000)));
+}
+
 /** When a connected call was last running, as far as its beats and provider turns show, up to the longest call. */
 export function observedCallEnd(connectedAt: Date, lastActivityAt: Date | null | undefined, now: Date): Date {
-  const lastSeen = Math.max(connectedAt.getTime(), lastActivityAt?.getTime() ?? 0);
-  const running = now.getTime() - lastSeen <= VOICE_CALL_SILENT_AFTER_SECONDS * 1000;
-  return new Date(Math.min(running ? now.getTime() : lastSeen, connectedAt.getTime() + MAX_SESSION_SECONDS * 1000));
+  const lastSeen = lastActivityAt ?? connectedAt;
+  const running = now.getTime() - lastSeen.getTime() <= VOICE_CALL_SILENT_AFTER_SECONDS * 1000;
+  return capEstimatedCallEnd(connectedAt, running ? now : lastSeen);
 }
 
 // Lifetime of an ElevenLabs call's session token, measured from its hold's start: the call cap plus

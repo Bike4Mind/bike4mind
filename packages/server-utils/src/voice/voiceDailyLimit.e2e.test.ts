@@ -164,6 +164,24 @@ describe('admitFreeVoiceCall on real holds', () => {
     await expect(check(user, 1, new Date('2026-12-19T00:00:00Z'))).resolves.toBeUndefined();
   });
 
+  it('counts the part of a capped local call after midnight when settlement arrives late', async () => {
+    const user = await createCaller();
+    const startedAt = new Date('2026-12-18T23:58:00Z');
+    const endedAt = new Date('2026-12-19T00:08:00Z');
+    const hold = await openCall(user.id, startedAt);
+
+    await expect(settleVoiceHold(hold, endedAt, 'end', endedAt)).resolves.toMatchObject({
+      settled: true,
+      chargedCredits: HOLD_CREDITS,
+    });
+    expect(await VoiceCall.findOne({ userId: user.id }).lean()).toMatchObject({
+      endedAt,
+      usageEndedAt: new Date('2026-12-19T00:03:00Z'),
+    });
+    await expect(check(user, 3, endedAt)).rejects.toMatchObject(refused);
+    await expect(check(user, 4, endedAt)).resolves.toBeUndefined();
+  });
+
   it("leaves out another account's calls", async () => {
     await useSevenMinutes((await createCaller()).id);
     await expect(check(await createCaller(), 1)).resolves.toBeUndefined();
@@ -209,7 +227,9 @@ describe('admitFreeVoiceCall on real holds', () => {
 
   it('v2: counts a restarted call to the restart, and bills it to its last beat', async () => {
     const user = await createCaller();
-    const hold = await openCall(user.id, new Date(NOW.getTime() - 65_000));
+    const hold = await openCall(user.id, new Date(NOW.getTime() - 90_000));
+    // The heartbeat arrived after the settling caller read the hold.
+    await sessionRepository.recordVoiceActivity(hold.id, new Date(NOW.getTime() - 30_000), hold.voiceSessionStartedAt);
 
     // The gate runs before the notebook's open hold is settled, and counts it as running.
     await expect(check(user, 1, NOW, undefined, 'v2')).rejects.toMatchObject(refused);
