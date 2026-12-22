@@ -163,6 +163,14 @@ describe('POST /api/admin/email/templates/:id/clone', () => {
       details: { sourceTemplateId: 'tpl-1' },
     });
   });
+
+  it('copies the preheader', async () => {
+    h.findById.mockResolvedValue({ ...template, preheader: 'Short teaser' });
+
+    await call(cloneHandler, 'POST');
+
+    expect(h.create.mock.calls[0][0]).toMatchObject({ preheader: 'Short teaser' });
+  });
 });
 
 describe('POST /api/admin/email/templates/:id/test', () => {

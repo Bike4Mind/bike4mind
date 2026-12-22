@@ -9,7 +9,7 @@ import {
 import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { emailAssetRepository, type IEmailAsset } from '@bike4mind/database/models/infra/email/EmailAssetModel';
-import { emailAssetUrl } from '@server/email/emailAssetUrl';
+import { emailAssetPublicUrl } from '@bike4mind/server-utils/utils/emailAssetUrl';
 import { EMAIL_IMAGE_WARN_BYTES, isEmailImageMime } from '@server/email/emailAssetImage';
 import {
   emailAssetResponse,
@@ -44,7 +44,7 @@ export const EMAIL_ASSET_PAGE_MAX = 100;
 const toListItem = (asset: IEmailAsset): EmailAssetListItem => ({
   id: String(asset._id),
   key: asset.key,
-  url: emailAssetUrl(asset.key),
+  url: emailAssetPublicUrl(asset.key),
   contentType: asset.contentType,
   bytes: asset.bytes,
   width: asset.width,

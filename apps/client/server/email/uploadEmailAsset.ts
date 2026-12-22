@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'crypto';
 import type { EmailAssetActor } from '@bike4mind/common';
 import { emailAssetRepository, type IEmailAsset } from '@bike4mind/database/models/infra/email/EmailAssetModel';
-import { emailAssetUrl } from '@server/email/emailAssetUrl';
+import { emailAssetPublicUrl } from '@bike4mind/server-utils/utils/emailAssetUrl';
 import { finishEmailAssetPurge, isStalePurge } from '@server/email/emailAssetPurge';
 import { EMAIL_ASSETS_PREFIX } from '@bike4mind/server-utils/utils/emailAssetsPrefix';
 import { getAppFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
@@ -55,7 +55,7 @@ const isDuplicateKeyError = (error: unknown): boolean =>
 export const emailAssetResponse = (asset: IEmailAsset, deduped: boolean) => ({
   id: String(asset._id),
   key: asset.key,
-  url: emailAssetUrl(asset.key),
+  url: emailAssetPublicUrl(asset.key),
   bytes: asset.bytes,
   width: asset.width,
   height: asset.height,

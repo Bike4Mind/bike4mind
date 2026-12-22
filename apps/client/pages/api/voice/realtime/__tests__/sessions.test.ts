@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
+import { HTTPError, VOICE_FREE_PAUSED_ERROR_CODE } from '@bike4mind/common';
 
 type RouteHandler = (req: unknown, res: unknown) => unknown;
 
@@ -20,6 +21,7 @@ const h = vi.hoisted(() => ({
   refusal: vi.fn(),
   frozen: vi.fn(),
   admitCall: vi.fn(),
+  refuseFree: vi.fn(),
   releaseSlot: vi.fn(),
 }));
 
@@ -38,6 +40,7 @@ vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ fabFileRepos
 vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: {} }));
 vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({ spendFreezeRepository: {} }));
 vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: { cache: true } }));
+vi.mock('@bike4mind/server-utils/voice/voicePlanUsage', () => ({ refuseFreeVoiceWhenPlanLow: h.refuseFree }));
 vi.mock('@bike4mind/server-utils/voice/voiceCallCapacity', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/voice/voiceCallCapacity')>()),
   admitVoiceCall: h.admitCall,
@@ -234,6 +237,28 @@ describe('POST /api/voice/realtime/sessions', () => {
     );
     expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ callSlotId: 'slot-1' }));
     expect(h.releaseSlot).not.toHaveBeenCalled();
+  });
+
+  it('checks the free-tier pause for the caller before the platform call cap', async () => {
+    await post();
+    expect(h.refuseFree).toHaveBeenCalledWith(
+      expect.objectContaining({ user: expect.objectContaining({ id: 'user-1' }), route: 'realtime' })
+    );
+    expect(h.refuseFree.mock.invocationCallOrder[0]).toBeLessThan(h.admitCall.mock.invocationCallOrder[0]);
+  });
+
+  it('refuses a paused free account with 403 voice_free_paused before a slot, the provider, a notebook or a hold', async () => {
+    h.refuseFree.mockRejectedValueOnce(
+      new HTTPError(403, 'Voice is paused for free accounts', { errorCode: VOICE_FREE_PAUSED_ERROR_CODE })
+    );
+    await expect(post()).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: 'voice_free_paused' },
+    });
+    expect(h.admitCall).not.toHaveBeenCalled();
+    expect(h.mintToken).not.toHaveBeenCalled();
+    expect(h.createSession).not.toHaveBeenCalled();
+    expect(h.reserve).not.toHaveBeenCalled();
   });
 
   it('refuses a full platform with 503 voice_capacity_reached before the provider, the notebook and the hold', async () => {

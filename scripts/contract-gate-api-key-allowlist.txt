@@ -394,6 +394,7 @@ apps/client/pages/api/email/track/open/[token].ts
 apps/client/pages/api/email/unsubscribe.ts
 apps/client/pages/api/email/verify-change.ts
 apps/client/pages/api/email/verify.ts
+apps/client/pages/api/email/view/[token].ts # Deliberately public auth:false page: a sent campaign's web version behind an unguessable token, no recipient data
 apps/client/pages/api/embed/branding.ts
 apps/client/pages/api/embed/history.ts
 apps/client/pages/api/embed/serve.ts

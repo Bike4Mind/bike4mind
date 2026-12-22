@@ -6,6 +6,7 @@ import { BadRequestError } from '@bike4mind/common';
 type RouteFn = (req: unknown, res: unknown) => unknown;
 
 const h = vi.hoisted(() => ({
+  assertBonusTokens: vi.fn(),
   findById: vi.fn(),
   update: vi.fn(),
   claimForSending: vi.fn(),
@@ -47,6 +48,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
 }));
 vi.mock('@bike4mind/server-utils/email/campaignSendSafeguards', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/email/campaignSendSafeguards')>()),
+  assertBonusTokensResolvable: h.assertBonusTokens,
   assertCampaignSendAllowed: h.assertCampaignSendAllowed,
 }));
 
@@ -109,6 +111,13 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
     });
   });
 
+  it('stamps startedAt with the claim time so computed variables anchor on this run', async () => {
+    await call();
+    const fields = h.claimForSending.mock.calls[0][1];
+    expect(fields.startedAt).toBeInstanceOf(Date);
+    expect(fields.startedAt).toEqual(fields.lastSentAt);
+  });
+
   it('sends to the given addresses, normalized and deduped', async () => {
     await call({ testRecipients: ['A@example.com', 'a@example.com ', 'b@example.com'] });
     expect(h.sendToQueue.mock.calls[0][1].testRecipients).toEqual(['a@example.com', 'b@example.com']);
@@ -169,6 +178,15 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
       expect(h.claimForSending).not.toHaveBeenCalled();
       expect(h.sendToQueue).not.toHaveBeenCalled();
     });
+  });
+
+  it('refuses a bonus token no bonus fills and claims nothing', async () => {
+    h.assertBonusTokens.mockRejectedValueOnce(new BadRequestError('no bonus fills it'));
+
+    await expect(call()).rejects.toMatchObject({ statusCode: 400 });
+    expect(h.assertBonusTokens).toHaveBeenCalledWith(expect.objectContaining({ id: 'job-1', templateId: 'tpl-1' }));
+    expect(h.claimForSending).not.toHaveBeenCalled();
+    expect(h.sendToQueue).not.toHaveBeenCalled();
   });
 
   it('enqueues nothing while the job is already sending', async () => {

@@ -1,5 +1,11 @@
 import { emailJobRepository, emailTemplateRepository } from '@bike4mind/database';
-import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE, EMAIL_CAMPAIGNS_READ, EmailCategory } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  EMAIL_CAMPAIGNS_MANAGE,
+  EMAIL_CAMPAIGNS_READ,
+  EmailCategory,
+  PREHEADER_MAX_LENGTH,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { z } from 'zod';
@@ -19,6 +25,7 @@ const SENT_CONTENT_FIELDS = [
   'subject',
   'htmlContent',
   'textContent',
+  'preheader',
   'category',
   'variables',
   'fromName',
@@ -45,6 +52,7 @@ const updateBodySchema = z.object({
   subject: z.string().optional(),
   htmlContent: z.string().optional(),
   textContent: z.string().optional(),
+  preheader: z.string().trim().max(PREHEADER_MAX_LENGTH).optional(),
   category: z.enum(EmailCategory).optional(),
   variables: z.array(z.string()).optional(),
   isActive: z.boolean().optional(),
@@ -87,6 +95,7 @@ const handler = adminApi({
       subject,
       htmlContent,
       textContent,
+      preheader,
       variables,
       isActive,
       category,
@@ -126,6 +135,7 @@ const handler = adminApi({
       ...(subject !== undefined && { subject }),
       ...(htmlContent !== undefined && { htmlContent }),
       ...(textContent !== undefined && { textContent }),
+      ...(preheader !== undefined && { preheader }),
       ...(category !== undefined && { category }),
       ...(variables !== undefined && { variables }),
       ...(isActive !== undefined && { isActive }),

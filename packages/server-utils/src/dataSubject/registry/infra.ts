@@ -384,6 +384,8 @@ export const infraHolders = {
       'recipientFilter.allSubscribers',
       'recipientFilter.subscriberIds',
     ],
+    // The bearer token, frozen campaign content and the winning recipient's attempt are publication-only.
+    secretPaths: ['webVersionToken', 'webVersionSnapshot', 'webVersionDeliveredAttemptId'],
   },
   EmailPreferences: {
     kind: 'holder',
@@ -410,12 +412,24 @@ export const infraHolders = {
       { path: 'originalRecipient', matchBy: 'email', action: 'deleteDocument' },
       { path: 'sentBy', matchBy: 'userId', action: 'anonymize' },
     ],
-    secretPaths: ['trackingToken'],
+    // Keep the run reference and transport receipt internal. Legacy attempts may hold a candidate
+    // body or link to another recipient's attempt.
+    secretPaths: [
+      'trackingToken',
+      'webVersionCandidateId',
+      'webVersionCandidate',
+      'webVersionSourceAttemptId',
+      'webVersionTransportAcceptedAt',
+    ],
     unrelatedPaths: ['isTestEmail'],
   },
   EmailTemplate: {
     kind: 'holder',
     references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
+  },
+  EmailWebVersionCandidate: {
+    kind: 'noUserData',
+    note: 'Job-owned neutral campaign render inputs. No recipient identifiers, personalized substitutions, or tracking tokens.',
   },
   // Triage of the person's own mail. The draft's recipient is the third-party sender, which goes with the document.
   EmailTriageItem: {

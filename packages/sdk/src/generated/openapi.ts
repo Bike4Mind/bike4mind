@@ -15864,7 +15864,7 @@ export interface components {
       error: string;
       request_id?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'spend_frozen' | 'voice_user_limit';
+      errorCode?: 'account_suspended' | 'spend_frozen' | 'voice_user_limit' | 'voice_free_paused';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -46164,7 +46164,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key does not hold `ai:generate`, Voice is not enabled on this deployment (`voiceV2Enabled` is off), or the caller already has the maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      /** @description The API key does not hold `ai:generate`, Voice is not enabled on this deployment (`voiceV2Enabled` is off), or the caller already has the maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts until the voice plan's minutes reset; paid accounts are not affected. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

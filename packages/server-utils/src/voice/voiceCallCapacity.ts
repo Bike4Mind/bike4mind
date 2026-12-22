@@ -108,18 +108,23 @@ export async function releaseVoiceCallSlot(store: VoiceCallSlotStore, slotId: st
 }
 
 /**
- * Whether the caller counts against the free pool. Admins and developer-tagged users never do; an
- * entitlement read that fails counts as free, which only matters while the free pool is full.
+ * Whether the caller counts against the free pool. Admins and developer-tagged users never do. An
+ * entitlement read that fails counts as free by default, which only matters while the free pool is
+ * full; `onReadFailure: 'paid'` lets a caller that refuses free accounts outright fail open instead.
  */
-export async function isFreeVoiceCaller(user: IUserDocument, logger: Logger): Promise<boolean> {
+export async function isFreeVoiceCaller(
+  user: IUserDocument,
+  logger: Logger,
+  { onReadFailure = 'free' }: { onReadFailure?: 'free' | 'paid' } = {}
+): Promise<boolean> {
   if (isFreeTierExempt(user)) return false;
   try {
     return !(await getUserEntitlements(toEntitlementUser(user))).includes(PAID_PLAN_ENTITLEMENT_KEY);
   } catch (error) {
-    logger.warn('[voice-capacity] entitlement read failed; counting the caller as a free account', {
+    logger.warn(`[voice-capacity] entitlement read failed; counting the caller as a ${onReadFailure} account`, {
       err: error instanceof Error ? error.message : String(error),
     });
-    return true;
+    return onReadFailure === 'free';
   }
 }
 

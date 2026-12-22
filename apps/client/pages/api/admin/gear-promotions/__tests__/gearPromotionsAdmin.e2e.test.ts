@@ -299,6 +299,9 @@ describe('validation', () => {
     ['Ends before Starts', { endsAt: new Date(Date.now() - 2 * DAY_MS).toISOString() }, 'endsAt'],
     ['a key that is not a slug', { key: 'Voice Dec' }, 'key'],
     ['a null Starts, which would otherwise read as 1970', { startsAt: null }, 'startsAt'],
+    ['an empty time zone', { timeZone: '' }, 'timeZone'],
+    ['a time zone that does not exist', { timeZone: 'Mars/Base' }, 'timeZone'],
+    ['a time zone in non-canonical casing', { timeZone: 'utc' }, 'timeZone'],
   ])('refuses %s', async (_label, overrides, field) => {
     const campaign = await seedCampaign();
     const response = await call(route.list, 'POST', { body: draftBody(campaign, overrides) });
@@ -899,6 +902,43 @@ describe('state transitions', () => {
     expect(moved.status).toBe(200);
   });
 
+  it('defaults the time zone to Central, edits it only in draft, and reads a bonus saved without one as Central', async () => {
+    const campaign = await seedCampaign();
+    const zoneOf = async (id: string) =>
+      (await list(campaign)).bonuses.find(entry => entry.id === id) as unknown as { timeZone: string; endsAt: string };
+
+    const defaulted = await createDraft(campaign);
+    expect((await zoneOf(defaulted.id)).timeZone).toBe('America/Chicago');
+    expect((await GearPromotion.findById(defaulted.id).lean())?.timeZone).toBe('America/Chicago');
+
+    const eastern = await createDraft(campaign, { timeZone: 'America/New_York' });
+    expect((await zoneOf(eastern.id)).timeZone).toBe('America/New_York');
+    const moved = await call(route.item, 'PATCH', { query: { id: eastern.id }, body: { timeZone: 'Asia/Manila' } });
+    expect(moved.status).toBe(200);
+    expect((await zoneOf(eastern.id)).timeZone).toBe('Asia/Manila');
+    const invalid = await call(route.item, 'PATCH', { query: { id: eastern.id }, body: { timeZone: 'Mars/Base' } });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.field).toBe('timeZone');
+
+    await activate(eastern.id, 100_000);
+    const locked = await call(route.item, 'PATCH', {
+      query: { id: eastern.id },
+      body: { timeZone: 'America/Chicago' },
+    });
+    expect(locked.status).toBe(409);
+    expect(locked.body).toMatchObject({ errorCode: 'gear_promotion_field_locked', fields: ['timeZone'] });
+    expect((await zoneOf(eastern.id)).timeZone).toBe('Asia/Manila');
+
+    const before = await zoneOf(defaulted.id);
+    await GearPromotion.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(defaulted.id) },
+      { $unset: { timeZone: '' } }
+    );
+    const legacy = await zoneOf(defaulted.id);
+    expect(legacy.timeZone).toBe('America/Chicago');
+    expect(legacy.endsAt).toBe(before.endsAt);
+  });
+
   it('writes the raise and its strict audit together, so a failed audit leaves the cap as it was', async () => {
     const campaign = await seedCampaign();
     const { id } = await createDraft(campaign, { firstN: 10 });
@@ -1114,10 +1154,13 @@ describe('{{gearLink}} in the campaign preview', () => {
     const preview = await call(route.preview, 'GET', { query: { id: campaign.id, userId: String(user._id) } });
     expect(preview.status).toBe(200);
     expect(preview.body.subject).toBe('News https://app.example.com/gears?gear=voice-dec18');
-    expect(preview.body.html).toBe(
-      '<a href="https://app.example.com/gears?gear=voice-dec18">a</a>' +
-        '<a href="https://app.example.com/gears?gear=image-dec20">b</a>' +
-        '<a href="https://app.example.com/gears">c</a>'
-    );
+    // The preview links straight to the targets and adds no tracking requests.
+    const html: string = preview.body.html;
+    expect(html).not.toContain('/api/email/track/');
+    expect([...html.matchAll(/<a href="([^"]+)"/g)].map(m => m[1].replace(/&amp;/g, '&'))).toEqual([
+      'https://app.example.com/gears?gear=voice-dec18',
+      'https://app.example.com/gears?gear=image-dec20',
+      'https://app.example.com/gears',
+    ]);
   });
 });
