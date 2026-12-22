@@ -49,6 +49,15 @@ export interface IOrganization extends ICreditHolder, IModelConfig {
    * control. Like `adminUserIds`, an entry counts only with a `users[]` row; Manager wins on overlap.
    */
   billingManagerUserIds?: string[];
+  /** URL address of the org's official feed (/o/{slug}); unique across orgs, absent until first enabled. */
+  slug?: string;
+  /** Set by a platform admin. Turning it off hides official posts without deleting them. */
+  officialPublishing?: { enabled: boolean; verifiedAt: Date | null };
+  /**
+   * User ids granted publishing as the org, on top of the owner (who holds it implicitly). Like
+   * `adminUserIds`, an entry counts only with a `users[]` row.
+   */
+  publisherUserIds?: string[];
   /**
    * Users an administrator removed from the roster. Self-service joins (verified-domain, partner
    * rule, share link) refuse them; an administrator's add or a named invite lifts the entry.
@@ -300,6 +309,11 @@ export interface IOrganizationRepository
    * `block` also records them in `removedUserIds`.
    */
   removeMember(organizationId: string, userId: string, options?: { block?: boolean }): Promise<void>;
+  /** Writes the official-publishing state and feed address; a duplicate address rejects with Mongo code 11000. */
+  setOfficialPublishing(
+    organizationId: string,
+    state: { enabled: boolean; slug: string; verifiedAt: Date | null }
+  ): Promise<void>;
 
   /** Drop the user from `removedUserIds` (idempotent). */
   clearRemovedMember(organizationId: string, userId: string): Promise<void>;
