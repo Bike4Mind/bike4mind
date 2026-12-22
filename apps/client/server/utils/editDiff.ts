@@ -12,7 +12,8 @@ export function buildEditDiff(original: string, edited: string) {
   let changes = 0;
   const output: string[] = [];
 
-  for (const part of diffLines(original, edited)) {
+  // The edit route trims the AI answer, so an unchanged last line may have lost its line break.
+  for (const part of diffLines(original, edited, { ignoreNewlineAtEof: true })) {
     if (part.added) {
       additions += part.count || 0;
       changes++;

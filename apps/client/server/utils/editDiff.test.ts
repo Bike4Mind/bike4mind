@@ -14,6 +14,15 @@ describe('buildEditDiff', () => {
     });
   });
 
+  it('does not count an unchanged last line when only the original ends with a line break', () => {
+    expect(buildEditDiff('a\nb\nc\n', 'A\nb\nc')).toEqual({
+      additions: 1,
+      deletions: 1,
+      changes: 2,
+      hunks: '- a\n+ A\n  b\n  c',
+    });
+  });
+
   it('separates context lines from the changes around them', () => {
     expect(buildEditDiff('top\nold\nbottom\n', 'top\nnew\nbottom\n').hunks).toBe('  top\n- old\n+ new\n  bottom');
   });
