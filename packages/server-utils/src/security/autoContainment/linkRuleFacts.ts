@@ -11,7 +11,7 @@ import type { IUserSpendProfile, UserAccountRiskProfile, UserSignupLinkCandidate
 import type { Logger } from '@bike4mind/observability';
 import { Resource } from 'sst';
 import { getActiveSubscriptionsForUser } from '../../entitlements/activeSubscriptions';
-import { hasPaidSubscription, hasPurchasedCredits } from '../../entitlements/paidStanding';
+import { hasPurchasedCredits, isPayingAccount } from '../../entitlements/paidStanding';
 import { accountLinkKeys } from '../accountLinkSignals';
 import { LINK_CANDIDATE_LIMIT } from '../abuseAssessment/accountProfile';
 import { emitMetric } from '../../utils/cloudwatch';
@@ -199,7 +199,7 @@ async function payingOf(
   if (!stamps) return true;
   if (hasPurchasedCredits({ lastCreditsPurchasedAt: stamps.get(userId) ?? null })) return true;
   const subscriptions = await read('paying', () => deps.findActiveSubscriptions(userId), null);
-  return subscriptions === null || hasPaidSubscription(subscriptions);
+  return subscriptions === null || isPayingAccount({}, subscriptions);
 }
 
 /**

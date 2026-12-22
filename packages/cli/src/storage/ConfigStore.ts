@@ -12,6 +12,7 @@ import {
   DEFAULT_SANDBOX_CONFIG,
   type PartialSandboxConfig,
   type SandboxConfig,
+  type SandboxConfigChange,
   type SandboxMode,
 } from '../sandbox/types.js';
 import { resolveStaticToolDescriptor } from '../tools/gateway/toolCatalog.js';
@@ -553,6 +554,46 @@ function upsertRawMcpServer(raw: Record<string, unknown>, server: CliConfig['mcp
   } else {
     throw new ShapeMismatchError();
   }
+  return true;
+}
+
+/** `base` with `change` applied, always as a new object: a loaded config can share DEFAULT_SANDBOX_CONFIG's arrays. */
+function applySandboxChange(base: SandboxConfig | undefined, change: SandboxConfigChange): SandboxConfig {
+  const next = structuredClone(base ?? DEFAULT_SANDBOX_CONFIG);
+  if (change.mode !== undefined) {
+    next.mode = change.mode;
+    next.enabled = change.mode !== 'disabled';
+  }
+  if (change.networkEnabled !== undefined) next.network.enabled = change.networkEnabled;
+  if (change.addAllowedDomains) {
+    next.network.allowedDomains = unionStrings(next.network.allowedDomains, change.addAllowedDomains);
+  }
+  return next;
+}
+
+/** applySandboxChange for the file's own JSON: sets only the keys `change` owns and fills in no other defaults. */
+function patchRawSandbox(raw: Record<string, unknown>, change: SandboxConfigChange): boolean {
+  const { mode, networkEnabled, addAllowedDomains } = change;
+  const sandbox = raw.sandbox === undefined ? {} : raw.sandbox;
+  if (!isJsonObject(sandbox)) throw new ShapeMismatchError();
+  if (networkEnabled !== undefined || addAllowedDomains) {
+    const network = sandbox.network === undefined ? {} : sandbox.network;
+    if (!isJsonObject(network)) throw new ShapeMismatchError();
+    if (networkEnabled !== undefined) network.enabled = networkEnabled;
+    if (addAllowedDomains) {
+      // A list holding only the new names would drop the defaults a missing list stands for.
+      const domains: unknown =
+        network.allowedDomains === undefined ? DEFAULT_SANDBOX_CONFIG.network.allowedDomains : network.allowedDomains;
+      if (!Array.isArray(domains)) throw new ShapeMismatchError();
+      network.allowedDomains = [...new Set([...domains, ...addAllowedDomains])];
+    }
+    sandbox.network = network;
+  }
+  if (mode !== undefined) {
+    sandbox.enabled = mode !== 'disabled';
+    sandbox.mode = mode;
+  }
+  raw.sandbox = sandbox;
   return true;
 }
 
@@ -2074,17 +2115,19 @@ export class ConfigStore {
   }
 
   /**
-   * Persist a sandbox config to the GLOBAL layer (the `/sandbox` handlers' path).
-   * Sandbox is excluded from the generic `save()` allowlist so it flows only
-   * through here - a merged-config save() can never launder a repo-tightened
-   * sandbox into the user's global default.
+   * Apply a `/sandbox` command's change to the GLOBAL layer's own sandbox settings, never to the
+   * merged view, so values a repo layer contributed stay out of the user's file. Sandbox is
+   * excluded from the generic `save()` allowlist, so it is written only through here.
    */
-  async saveSandboxConfig(sandbox: SandboxConfig): Promise<void> {
+  async saveSandboxConfig(change: SandboxConfigChange): Promise<void> {
     await this.load();
-    // Clone at the boundary: callers pass the orchestrator's live config object, so
-    // aliasing it into globalConfig would make a later unrelated save() serialize
-    // whatever in-memory sandbox state has since mutated.
-    this.globalConfig!.sandbox = structuredClone(sandbox);
+    const apply = (config: CliConfig) => {
+      config.sandbox = applySandboxChange(config.sandbox, change);
+    };
+    // Patch the file before memory: if the patch is refused, a sandbox block built from defaults
+    // left in memory would be written by the next unrelated save.
+    if (await this.patchInFallback(apply, raw => patchRawSandbox(raw, change))) return;
+    apply(this.globalConfig!);
     await this.save();
   }
 
