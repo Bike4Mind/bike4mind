@@ -145,6 +145,7 @@ import {
   localBackend,
   MAX_SPAWN_DEPTH,
   messagesSinceBoundary,
+  MID_TURN_NOTE,
   modelSupportsTools,
   NO_LOCAL_MODEL,
   orchestratesAgents,
@@ -575,10 +576,6 @@ function recordedServerRun(policy: RootPolicy | undefined): ServerRun | undefine
   if (!policy?.serverRunId) return undefined;
   return { runId: policy.serverRunId, payer: { organization_id: policy.serverRunOrganizationId ?? null } };
 }
-
-/** Rides with a message typed while the turn ran, so the model answers it without dropping the task. */
-const MID_TURN_NOTE =
-  'The user sent this while you were still working. Answer or act on it now, then carry on with the task unless it changes what they want.';
 
 /** Rides with a relay that reached a running turn; the relay's own framing says whose words they are. */
 const RELAY_MID_TURN_NOTE =

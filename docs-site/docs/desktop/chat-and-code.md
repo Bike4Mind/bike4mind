@@ -50,7 +50,7 @@ Type `/` in the composer to see the commands.
 
 ## Working in a conversation
 
-- **Queue a follow-up:** send while a reply is still streaming, and your message waits for the turn to finish.
+- **Queue a follow-up:** send while a reply is still streaming, and your message goes in at the next step, or when the reply ends.
 - **Edit and resend** a prompt, or **Regenerate reply**, once the reply finishes.
 - **Drafts are kept:** an unsent prompt survives quitting the app.
 - **Find in conversation:** press Cmd/Ctrl+F.
