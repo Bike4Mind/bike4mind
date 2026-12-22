@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { Chip, FormControl, FormHelperText, FormLabel, Stack, Textarea } from '@mui/joy';
 import { adminFocusScope } from './adminStyles';
 import {
@@ -54,6 +54,11 @@ export const ReasonPicker: React.FC<ReasonPickerProps> = ({
   disabled = false,
 }) => {
   const labelId = useId();
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  // Not the native autoFocus: Strict Mode replays effects on mount, and a dialog's focus trap then takes focus back.
+  useEffect(() => {
+    if (autoFocus) noteRef.current?.focus();
+  }, [autoFocus]);
   const composed = composeAdminReason(value);
   const complete = isAdminReasonComplete(value, minLength);
   const hint = adminReasonHint(minLength);
@@ -89,7 +94,6 @@ export const ReasonPicker: React.FC<ReasonPickerProps> = ({
         disabled={disabled}
         minRows={2}
         maxRows={maxRows}
-        autoFocus={autoFocus}
         placeholder={
           value.preset
             ? 'Add a note (optional)'
@@ -100,6 +104,7 @@ export const ReasonPicker: React.FC<ReasonPickerProps> = ({
         onChange={event => onChange({ ...value, note: event.target.value })}
         slotProps={{
           textarea: {
+            ref: noteRef,
             maxLength: maxAdminReasonNoteLength(value.preset),
             'aria-label': value.preset ? `${label} note` : label,
             'data-testid': testId,
