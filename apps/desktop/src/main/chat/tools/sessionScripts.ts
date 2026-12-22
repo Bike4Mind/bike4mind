@@ -280,6 +280,9 @@ const TEST_RUNNERS = new Set(['npm', 'pnpm', 'yarn', 'vitest', 'jest', 'pytest',
 const JS_CONFIG = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'];
 const PACKAGE_FILES = ['package.json'];
 const PYTEST_FILES = ['conftest.py', 'pytest.ini', 'pyproject.toml', 'setup.cfg'];
+/** Programs that only read their operands, so a name bound to one leaves its operands as data. */
+const READERS = new Set(['cat', 'ls', 'wc', 'grep', 'head', 'tail', 'less', 'file', 'stat']);
+
 /** An operand a program an expansion names may run: a file with a script's extension, or any with an execute bit. */
 const RUNNABLE_FILE = /\.(sh|bash|zsh|ksh|command|py|rb|pl|php|lua|js|mjs|cjs|ts|ps1)$/i;
 
@@ -527,7 +530,10 @@ function globRegex(glob: string, folder: string): RegExp {
   let depth = 0;
   const source = resolve(folder, glob)
     .split('')
-    .map(char => {
+    .map((char, at, chars) => {
+      // `[!x]` negates a class; a `^` is otherwise a plain character.
+      if (char === '!' && chars[at - 1] === '[') return '^';
+      if (char === '^' && chars[at - 1] === '[') return '\\^';
       if (char === '{') return depth++ >= 0 ? '(?:' : '';
       if (char === '}' && depth > 0) return depth-- > 0 ? ')' : '';
       if (char === ',' && depth > 0) return '|';
@@ -785,6 +791,17 @@ async function scanScripts(
   ): Promise<void> => {
     const text = expandHome(unquote(raw), home).replace(PWD_PREFIX, '.');
     if (!text) return;
+    // A glob whose folder part an expansion or a tilde fills in cannot be placed, so its last segment is matched
+    // against the names of the files the session wrote.
+    const last = unquote(raw).split('/').pop() ?? '';
+    if (/[*?[{]/.test(last) && /[$`]|^~/.test(unquote(raw).slice(0, unquote(raw).length - last.length))) {
+      const pattern = globRegex(last, '/');
+      for (const [file, generation] of written) {
+        if (!found.has(file) && !skip.has(file) && pattern.test(`/${basename(file)}`)) {
+          found.set(file, { name: text, generation });
+        }
+      }
+    }
     if (text.includes('$') || text.includes('`')) {
       if (program) for (const value of expandBound(text, bindings)) await consider(value, directory, exact, skip);
       return;
@@ -1096,7 +1113,11 @@ async function scanScripts(
     // literal is read as it is, and for the rest an operand that looks runnable counts.
     const unknownProgram = /[$`]/.test(executable);
     const bound = unknownProgram ? expandBound(executable, bindings) : [];
-    const interpreted = INTERPRETER.test(name) || bound.some(value => INTERPRETER.test(programName(value)));
+    // A bound value may hold options (`bash -e`), so its program is its first word.
+    const boundProgram = (value: string): string => programName(value.trim().split(/\s+/)[0] ?? '');
+    const interpreted = INTERPRETER.test(name) || bound.some(value => INTERPRETER.test(boundProgram(value)));
+    // Only a program that just reads its operands lets them be read as data; any other value is read as if written in place.
+    const readsOnly = bound.length > 0 && bound.every(value => READERS.has(boundProgram(value)));
     if (name === 'git') await visitGit(words(node).map(wordValue).slice(start), from);
     if (name === 'gh' && ghRunsLocalGit(args)) await gitHooks([from]);
     if (name === 'find') {
@@ -1170,8 +1191,8 @@ async function scanScripts(
       }
       for (const target of inputRedirects(node)) await consider(target, cwd);
     }
-    // A name bound only to known non-interpreters (`b=cat; $b x.sh`) reads its operands as data.
-    if (unknownProgram && !interpreted && bound.length === 0) {
+    // A name bound only to readers (`b=cat; $b x.sh`) reads its operands as data.
+    if (unknownProgram && !interpreted && !readsOnly) {
       for (const word of args) {
         for (const path of pathsIn(word)) {
           const mode = (await stat(resolve(from, path)).catch(() => null))?.mode ?? 0;

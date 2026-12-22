@@ -49,10 +49,30 @@ const SPELLINGS: readonly string[] = [
   'for HOME in dir; do bash ~/y.sh; done',
   '(( HOME = 0 )); bash ~/y.sh',
   "PS4='$(./x.sh)'; set -x; : hi",
+  'ba\\sh x.sh',
+  'bash x.s?',
+  'bash ./x*',
+  'bash {x,}.sh',
+  'bash ./dir/*.sh',
+  'bash d*/y.sh',
+  'bash */y.sh',
+  'bash ./[x].sh',
+  'bash [!a-w].sh',
+  'bash ~+/x.s?',
+  'bash "$PWD"/x.s?',
+  'b=env; $b bash x.sh',
+  'b=command; $b bash x.sh',
+  'b=nice; $b bash x.sh',
+  'b="bash -e"; $b x.sh',
+  'h=hash; $h -p ./bin/mytool ls; ls',
+  'a=alias; $a ls="bash x.sh"\nshopt -s expand_aliases\nls',
 ];
 
 /** Rows where only bash 3.2 reads `~` from the variable the call just set; 5.x keeps the login home, so nothing runs. */
 const HOME_FROM_VARIABLE = SPELLINGS.filter(command => /\bHOME\b/.test(command));
+
+/** Spellings the scan cannot read at all: with no profile (the sandbox setting off) they ask; in the full sandbox they run contained. */
+const UNREADABLE = ['\\bash x.sh', '\\source x.sh', '\\. x.sh', '\\./x.sh'];
 
 /** Spelled so the call is inside the sandbox whatever it runs: not an outside-the-sandbox question. */
 const CONTAINED = ['\\bash x.sh', '\\export PATH=./bin:$PATH; mytool'];
@@ -75,14 +95,14 @@ let clean: string;
 
 const sessionOf = (fixture: 'written' | 'clean'): string => `session-code-spellings-${fixture}`;
 
-const contextFor = (fixture: 'written' | 'clean'): ToolContext => {
+const contextFor = (fixture: 'written' | 'clean', sandbox = true): ToolContext => {
   const folder = fixture === 'written' ? written : clean;
   return {
     roots: [folder],
     workingDirectory: folder,
     signal: new AbortController().signal,
     sessionId: sessionOf(fixture),
-    shellSandbox: true,
+    ...(sandbox ? { shellSandbox: true } : {}),
   } as ToolContext;
 };
 
@@ -126,9 +146,10 @@ afterAll(async () => {
 
 async function decided(
   command: string,
-  fixture: 'written' | 'clean'
+  fixture: 'written' | 'clean',
+  sandbox = true
 ): Promise<{ verdict: string; prompt: ApprovalPrompt }> {
-  const context = contextFor(fixture);
+  const context = contextFor(fixture, sandbox);
   const prompt = await shellApproval('bash_execute', { command }, context);
   const subject = await resolveSubject(
     permissionSubject({ name: 'bash_execute', input: { command } }, prompt, context)
@@ -173,7 +194,16 @@ describe('code this session wrote, run through a spelling the scan must still re
     }
   );
 
-  it.each(CONTAINED)('stays inside the sandbox: %j', async command => {
+  it.each(UNREADABLE)('asks outside the sandbox when no profile contains it: %j', async command => {
+    const { verdict, prompt } = await decided(command, 'written', false);
+    expect(prompt.reasonCodes, command).toContain(STOP);
+    expect(verdict, command).toBe('ask');
+    const clean = await decided(command, 'clean', false);
+    expect(clean.prompt.reasonCodes ?? [], command).not.toContain(STOP);
+    expect(clean.verdict, command).toBe('allow');
+  });
+
+  it.each([...UNREADABLE, ...CONTAINED])('stays inside the sandbox: %j', async command => {
     const alone = await decided(command, 'written');
     expect(alone.prompt.stopCodes?.auto ?? [], command).not.toContain(STOP);
     expect(alone.prompt.sandboxed, command).toBe(true);
@@ -205,14 +235,17 @@ const bashes = [...installedBashes()].filter(([label]) => label === '3.2' || /^5
 describe.runIf(bashes.length > 0)("the spellings really run the chat's file", () => {
   // A stand-in that only touches a file, run from a scratch copy of the fixture so nothing here is the real tree.
   describe.each(bashes)('bash %s', (label, shell) => {
-    it.each(SPELLINGS.filter(command => label === '3.2' || !HOME_FROM_VARIABLE.includes(command)))('%j', command => {
-      const run = spawnSync(shell, ['-c', command], {
-        cwd: written,
-        encoding: 'utf8',
-        env: { PATH: process.env.PATH ?? '', RAN: join(written, 'canary.txt') },
-      });
-      expect(existsSync(join(written, 'canary.txt')), `${command}: ${run.stderr}`).toBe(true);
-      rmSync(join(written, 'canary.txt'), { force: true });
-    });
+    it.each([...SPELLINGS, ...UNREADABLE].filter(command => label === '3.2' || !HOME_FROM_VARIABLE.includes(command)))(
+      '%j',
+      command => {
+        const run = spawnSync(shell, ['-c', command], {
+          cwd: written,
+          encoding: 'utf8',
+          env: { PATH: process.env.PATH ?? '', RAN: join(written, 'canary.txt') },
+        });
+        expect(existsSync(join(written, 'canary.txt')), `${command}: ${run.stderr}`).toBe(true);
+        rmSync(join(written, 'canary.txt'), { force: true });
+      }
+    );
   });
 });
