@@ -8804,7 +8804,7 @@ export const settingsMap = {
     max: 1440,
     int: true,
     description:
-      'Voice minutes a free account can use per UTC day. A call in progress is never cut off. 0 turns the limit off.',
+      'Minutes of ElevenLabs voice calls (realtime and Voice v2) a free account can use per UTC day. A call in progress is never cut off. 0 turns the limit off.',
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 21,
