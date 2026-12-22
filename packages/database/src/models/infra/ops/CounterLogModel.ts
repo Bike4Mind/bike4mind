@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import {
   AI_USAGE_TRANSACTION_TYPES,
   ACTIVITY_INSIGHTS_MAX_SUBJECTS,
+  ACTIVITY_INSIGHTS_METRICS_MAX_TIME_MS,
   ACTIVITY_INSIGHTS_PERSON_ID_PATTERN,
   ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID,
   AiEvents,
@@ -1180,10 +1181,20 @@ class CounterLogRepository extends BaseRepository<ICounterLogDocument> implement
         { $limit: privacySubjectLimit + 1 },
       ];
     }
+    // A leading $facet cannot use an index. These bounds must cover every facet window; the upper one
+    // is the end of the UTC day, not weekEndDate, because privacySubjects reads past a window clipped to now.
+    const pipeline = [
+      {
+        $match: {
+          datetime: { $gte: lastMonthStart ?? lastWeekStart, $lte: dayjs.utc(date).endOf('day').toDate() },
+        },
+      },
+      { $facet: facetStages },
+    ];
     const result =
       privacySubjectLimit === undefined
-        ? await this.model.aggregate([{ $facet: facetStages }])
-        : await this.model.aggregate([{ $facet: facetStages }], { maxTimeMS: 20_000 });
+        ? await this.model.aggregate(pipeline)
+        : await this.model.aggregate(pipeline, { maxTimeMS: ACTIVITY_INSIGHTS_METRICS_MAX_TIME_MS });
 
     // Process the results to match the expected format (similar to the original $project stage)
     if (result && result.length > 0) {

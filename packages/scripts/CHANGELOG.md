@@ -1,5 +1,15 @@
 # @bike4mind/scripts
 
+## 0.1.141
+
+### Patch Changes
+
+- Updated dependencies [[`2638ef5`](https://github.com/Bike4Mind/bike4mind/commit/2638ef52422d4dea02ce07c406b55652dc9917bf)]:
+  - @bike4mind/llm-adapters@2.15.11
+  - @bike4mind/utils@13.4.18
+  - @bike4mind/database@0.4.65
+  - @bike4mind/server-utils@0.0.55
+
 ## 0.1.140
 
 ### Patch Changes

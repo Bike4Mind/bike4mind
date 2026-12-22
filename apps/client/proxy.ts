@@ -186,9 +186,9 @@ export function proxy(request: NextRequest) {
   const scriptSrcPolicy = `'self' 'unsafe-inline'${wasmUnsafeEval}${devUnsafeEval} blob: https://accounts.google.com https://js.stripe.com https://apis.google.com https://cdn.jsdelivr.net https://www.googletagmanager.com https://www.redditstatic.com https://connect.facebook.net https://challenges.cloudflare.com`;
   const styleSrcPolicy = `'self' 'unsafe-inline'`;
 
-  // Deployment's own files subdomain for CSP, derived from the account-tied SERVER_DOMAIN with
-  // no brand fallback (#9310/#9306); empty when unconfigured.
-  const filesOrigin = resolveFilesOrigin(process.env.SERVER_DOMAIN);
+  // The shared-dev stage's files subdomain, derived from the account-tied SERVER_DOMAIN with
+  // no brand fallback (#9310/#9306); empty on every other stage or when unconfigured.
+  const filesOrigin = resolveFilesOrigin(process.env.SERVER_DOMAIN, process.env.SEED_STAGE_NAME);
   const filesHost = filesOrigin ? ` ${filesOrigin}` : '';
 
   // Operator blog host for the optional blog-integration feature, driven by the same
