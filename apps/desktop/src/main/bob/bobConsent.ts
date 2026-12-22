@@ -34,9 +34,13 @@ export const CONSENT_CONTROLS = String.raw`(() => {
     }
     return false;
   }
+  var ACCOUNT = /\b(terms|agreements?|invite|invitation|join)\b/i;
   function aboutCookies(box) {
     var named = (box.id || '') + ' ' + (box.getAttribute('class') || '') + ' ' + (box.getAttribute('aria-label') || '');
-    return COOKIES.test(box.textContent || '') || COOKIES.test(named);
+    if (COOKIES.test(named)) return true;
+    // A terms or invite dialog may mention cookies in passing; only a box named for cookies outranks that.
+    var text = box.textContent || '';
+    return COOKIES.test(text) && !ACCOUNT.test(text);
   }
   var next = 1;
   document.querySelectorAll('[' + ATTR + ']').forEach(function (el) {

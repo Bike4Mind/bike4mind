@@ -67,6 +67,14 @@ describe('CONSENT_CONTROLS', () => {
       'a location prompt',
       '<p>Share location to improve your privacy report</p><button>Allow</button><button>Not now</button>',
     ],
+    [
+      'updated terms that mention cookies',
+      '<p>We have updated our Terms of Service and Privacy Policy, including how we use cookies.</p><button>I agree</button>',
+    ],
+    [
+      'a GDPR data processing agreement',
+      '<p>Data processing agreement (GDPR) for your workspace</p><button>Accept</button><button>Not now</button>',
+    ],
   ])('never clicks in %s, which is not a cookie banner', async (_name, body) => {
     inPage(`document.body.innerHTML = '<div role="dialog">${body}</div>'`);
     const page = {
@@ -76,6 +84,18 @@ describe('CONSENT_CONTROLS', () => {
 
     expect(await dismissConsent(page, { rounds: 3, pauseMs: 0 }, new AbortController().signal)).toEqual([]);
     expect(page.click).not.toHaveBeenCalled();
+  });
+
+  it('still declines a cookie banner found only by its text', async () => {
+    inPage(
+      `document.body.innerHTML = '<div role="dialog"><p>We use cookies to improve your experience.</p><button>Accept all</button><button>Reject all</button></div>'`
+    );
+    const page = {
+      evaluate: async (expression: string) => inPage<unknown>(expression),
+      click: vi.fn(async (ref: string) => ref),
+    };
+
+    expect(await dismissConsent(page, { rounds: 1, pauseMs: 0 }, new AbortController().signal)).toEqual(['Reject all']);
   });
 
   it('finds nothing when there is no banner', () => {

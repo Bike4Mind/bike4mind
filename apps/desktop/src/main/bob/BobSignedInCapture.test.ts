@@ -40,6 +40,8 @@ interface FakeSite {
   clickLandsOn?: string;
   /** Where a script redirects to while Bob waits for content. */
   movesTo?: string;
+  /** The address the page gives itself once scrolled, as endless-scroll pages do. */
+  scrollLandsOn?: string;
 }
 
 const SESSION_COOKIE = 'fixture-session-value';
@@ -60,7 +62,7 @@ class FakePage implements BobCapturePage {
   constructor(private readonly sites: Record<string, FakeSite>) {}
 
   private site(): FakeSite {
-    return this.sites[this.url] ?? this.sites[this.url.replace(/#.*$/, '')] ?? {};
+    return this.sites[this.url] ?? this.sites[this.url.replace(/[?#].*$/, '')] ?? {};
   }
 
   async navigate(url: string): Promise<unknown> {
@@ -102,6 +104,8 @@ class FakePage implements BobCapturePage {
     if ('direction' in target && target.direction === 'top') return 'Scrolled to the top of the page.';
     if (this.scrolled >= (this.site().scrollPages ?? 0)) return 'Already at the bottom of the page; nothing moved.';
     this.scrolled += 1;
+    const movesTo = this.site().scrollLandsOn;
+    if (movesTo) this.url = movesTo;
     return 'Scrolled down 800px in the page.';
   }
   async evaluate(expression: string): Promise<unknown> {
@@ -262,6 +266,30 @@ describe('BobSignedInCapture', () => {
   it('keeps a page whose banner link only added a hash', async () => {
     const { page, service } = capture({
       [LANDING]: { banner: { text: 'Cookies', controls: [control('1', 'Manage')] }, clickLandsOn: `${LANDING}#` },
+    });
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(page.clicks).toEqual(['Manage']);
+  });
+
+  it('keeps scrolling a page that adds a query to its own address as it scrolls', async () => {
+    const { page, service } = capture({ [LANDING]: { scrollPages: 2, scrollLandsOn: `${LANDING}?page=2` } });
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(page.scrolls.filter(s => 'direction' in s && s.direction === 'down')).toHaveLength(3);
+    expect(result.bundle.pages[0].url).toBe(`${LANDING}?page=2`);
+  });
+
+  it('keeps a page whose banner click only added a query', async () => {
+    const { page, service } = capture({
+      [LANDING]: {
+        banner: { text: 'Cookies', controls: [control('1', 'Manage')] },
+        clickLandsOn: `${LANDING}?consent=1`,
+      },
     });
 
     const result = await service.capture(LANDING);

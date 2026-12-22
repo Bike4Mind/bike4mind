@@ -156,7 +156,7 @@ export function landingUrlOf(raw: string, urlChars: number = BOB_CAPTURE_LIMITS.
 }
 
 const withoutHash = (url: URL) => url.href.replace(/#.*$/, '');
-const sameDocument = (a: string, b: string) => a.replace(/#.*$/, '') === b.replace(/#.*$/, '');
+const samePage = (a: string, b: string) => a.replace(/[?#].*$/, '') === b.replace(/[?#].*$/, '');
 const LEFT_PAGE = 'The page changed during capture.';
 
 function captureUrl(raw: string, landing: URL): URL | undefined {
@@ -480,10 +480,11 @@ export class BobSignedInCapture {
 
   /**
    * Clears consent banners and scrolls as a visitor would, refusing every action once the page has
-   * left `here` (a hash change is not leaving). Returns the address it ended on, or undefined if it left.
+   * left `here` (a query or hash change, as endless scroll and banners make, is not leaving).
+   * Returns the address it ended on, or undefined if it left.
    */
   private async drive(page: BobCapturePage, here: string, stop: AbortSignal): Promise<string | undefined> {
-    const onPage = () => sameDocument(page.currentUrl(), here);
+    const onPage = () => samePage(page.currentUrl(), here);
     const guard = <T>(act: () => Promise<T>) => (onPage() ? act() : Promise.reject(new Error(LEFT_PAGE)));
     const guarded = {
       evaluate: (expression: string) => guard(() => page.evaluate(expression)),
