@@ -11,6 +11,8 @@ export const adminGearClaimSchema = z.object({
   title: z.string(),
   /** What the claim credited, or will credit while it is queued. */
   credits: z.number(),
+  /** The part of a paid claim's credits that already expired, so a reset leaves it out. Absent when none did. */
+  expiredCredits: z.number().optional(),
   /** `reset` when an admin reset the latest claim and the user has not claimed the item again. */
   status: z.enum(['paid', 'queued', 'reset']),
   claimedAt: z.string(),
@@ -29,6 +31,8 @@ export const adminGearClaimResetResultSchema = z.discriminatedUnion('outcome', [
     outcome: z.literal('reset'),
     was: z.enum(['paid', 'queued']),
     creditsTakenBack: z.number(),
+    /** The part of the claim that had already expired and was not taken again. Absent when none had. */
+    creditsExpired: z.number().optional(),
     balance: z.number(),
   }),
   z.object({ outcome: z.literal('nothing_to_reset') }),

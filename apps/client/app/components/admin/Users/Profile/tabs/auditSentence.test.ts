@@ -56,6 +56,12 @@ describe('describeAuditEntry', () => {
     expect(reset({ kind: 'promotion', key: 'voice-dec', was: 'queued', creditsTakenBack: 0 })).toBe(
       'Reset the campaign bonus claim voice-dec: no credits taken back'
     );
+    expect(reset({ kind: 'gear', key: 'voice', was: 'paid', creditsTakenBack: 100, creditsExpired: 1150 })).toBe(
+      'Reset the gear reward claim voice: took back 100 credits, 1,150 already expired'
+    );
+    expect(reset({ kind: 'gear', key: 'voice', was: 'queued', creditsTakenBack: 0, creditsCancelled: 1250 })).toBe(
+      'Reset the gear reward claim voice: no credits taken back, 1,250 queued credits cancelled'
+    );
   });
 
   it('words the account-deletion actions instead of "Changed deletion"', () => {

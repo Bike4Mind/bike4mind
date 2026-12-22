@@ -24,8 +24,8 @@ export const CreditLot = z.object({
   ownerType: z.enum(CreditHolderType),
   source: z.enum(CreditLotSources),
   /**
-   * Original grant amount. Never mutated except by a clawback (dispute/refund),
-   * which reduces it to reflect the credits that were taken back.
+   * Original grant amount. Never mutated except by a clawback (dispute/refund) or an
+   * admin's gear claim reset, which reduce it to reflect the credits that were taken back.
    */
   amount: z.number(),
   expiresAt: z.date(),
@@ -38,7 +38,8 @@ export const CreditLot = z.object({
   settledAt: z.date().optional(),
   /**
    * The grant's Stripe reference (payment intent id), when one exists.
-   * Clawback handlers look up lots by this field.
+   * Clawback handlers look up lots by this field. A gear claim reset sets it to the
+   * transactionId it moved the claim's ledger row to (apps/client/server/services/gears/claimReset.ts).
    */
   stripeRef: z.string().optional(),
   /**

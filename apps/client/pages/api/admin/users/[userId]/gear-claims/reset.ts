@@ -43,13 +43,13 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { POST: 'gears:res
       item,
       actorId: req.user!.impersonatedBy ?? req.user!.id,
       reason,
-      audit: async ({ was, creditsTakenBack, resetId, creditTransactionId }) => {
+      audit: async ({ creditTransactionId, ...record }) => {
         await recordAdminActionFromRequest(req, {
           action: 'user.gear_claim.reset',
           target,
           summary: `reset ${item.kind === 'gear' ? 'gear reward' : 'campaign bonus'} claim ${item.key}`,
           reason,
-          details: { ...item, was, creditsTakenBack, resetId },
+          details: { ...item, ...record },
           related: creditTransactionId ? { creditTransactionId } : undefined,
         });
       },

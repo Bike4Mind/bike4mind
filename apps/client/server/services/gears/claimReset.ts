@@ -6,11 +6,13 @@ import {
   type AdminGearClaim,
   type AdminGearClaimResetResult,
   type AdminGearClaims,
+  type ICreditLotDocument,
   type ICreditTransaction,
 } from '@bike4mind/common';
 import { withTransaction } from '@bike4mind/db-core';
 import { Logger } from '@bike4mind/observability';
 import { User, userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { creditLotRepository } from '@bike4mind/database/models/billing/CreditLotModel';
 import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
 import {
   heldCreditRewardRepository,
@@ -36,6 +38,10 @@ export type GearClaimItem = { kind: 'gear'; key: GearKey } | { kind: 'promotion'
 export interface GearClaimResetRecord {
   was: 'paid' | 'queued';
   creditsTakenBack: number;
+  /** The part of a paid claim the expiry sweep had already removed; absent when none. */
+  creditsExpired?: number;
+  /** What a queued claim would have paid. */
+  creditsCancelled?: number;
   resetId: string;
   /** The ledger row that took the credits back; absent when nothing was debited. */
   creditTransactionId?: string;
@@ -49,8 +55,62 @@ const resetTxPrefix = (userId: string) => `gear-claim-reset:${userId}:`;
 
 const formatCredits = (credits: number) => credits.toLocaleString('en-US');
 
-const balanceTooLow = (balance: number, credits: number) =>
-  `Balance is ${formatCredits(balance)}, below the ${formatCredits(credits)} credits this claim paid. Adjust credits first, then reset.`;
+const balanceTooLow = (balance: number, debit: number, expired: number) => {
+  const due = expired
+    ? `${formatCredits(debit)} credits of this claim that did not expire`
+    : `${formatCredits(debit)} credits this claim paid`;
+  return `Balance is ${formatCredits(balance)}, below the ${due}. Adjust credits first, then reset.`;
+};
+
+type PaidClaim = ICreditTransaction & { id: string; transactionId?: string; createdAt: Date };
+interface ClaimLot {
+  lot: ICreditLotDocument;
+  /** Credits of the lot the expiry sweep already took off the balance. */
+  expired: number;
+}
+
+/** addCredits stamps the lot right after the payout commits. */
+const LOT_STAMP_WINDOW_MS = 60_000;
+
+/**
+ * The credit lot behind each paid claim, by ledger row id. A lot does not name its grant, so it is matched by
+ * amount and time, one lot per claim: a gear and its bonus often pay the same amount together. Pass every live
+ * paid claim of the user, so the list and a reset pair them alike. A claim whose lot was never stamped is absent.
+ */
+async function findClaimLots(userId: string, paidClaims: PaidClaim[]): Promise<Map<string, ClaimLot>> {
+  const found = new Map<string, ClaimLot>();
+  if (paidClaims.length === 0) return found;
+  const byAge = (a: { createdAt: Date }, b: { createdAt: Date }) => a.createdAt.getTime() - b.createdAt.getTime();
+  // A lot with a stripeRef belongs to another grant, or to a claim that was already reset.
+  const free = (await creditLotRepository.findByOwner(userId, CreditHolderType.User))
+    .filter(lot => lot.source === 'promo' && !lot.stripeRef)
+    .sort(byAge);
+  for (const paid of [...paidClaims].sort(byAge)) {
+    const index = free.findIndex(lot => {
+      const delay = lot.createdAt.getTime() - paid.createdAt.getTime();
+      return lot.amount === paid.credits && delay >= 0 && delay <= LOT_STAMP_WINDOW_MS;
+    });
+    if (index >= 0) found.set(paid.id, { lot: free.splice(index, 1)[0], expired: 0 });
+  }
+  const settled = [...found.values()].filter(({ lot }) => lot.settledAt);
+  const expired = await creditTransactionRepository.expiredCreditsByLot(
+    userId,
+    CreditHolderType.User,
+    settled.map(({ lot }) => lot.id)
+  );
+  for (const claimLot of settled) claimLot.expired = Math.min(claimLot.lot.amount, expired.get(claimLot.lot.id) ?? 0);
+  return found;
+}
+
+/** Every item a user can have claimed, disabled gears and ended promotions included. */
+async function loadClaimItems() {
+  const promotions = await gearPromotionRepository.find({ status: { $ne: 'draft' } });
+  const items: GearClaimItem[] = [
+    ...GEAR_KEYS.map(key => ({ kind: 'gear' as const, key })),
+    ...promotions.map(({ key }) => ({ kind: 'promotion' as const, key })),
+  ];
+  return { items, promotionTitles: new Map(promotions.map(({ key, title }) => [key, title])) };
+}
 
 /** Owed and not yet paid; a paused row is a blocked account's. */
 const isQueued = (held: HeldCreditReward) => held.status === 'held' || held.status === 'paused';
@@ -70,9 +130,10 @@ async function releaseReservations(promotionKey: string, userId: string, credits
 }
 
 /**
- * Takes back what the claim credited and frees its transactionId, in one transaction with `audit`: if any
- * part fails, `audit` included, nothing changes. A claim never made, or already reset, is
- * `nothing_to_reset` and is not audited. Throws ConflictError when the balance does not cover the debit.
+ * Takes back what the claim credited, less what already expired, and frees its transactionId, in one
+ * transaction with `audit`: if any part fails, `audit` included, nothing changes. A claim never made, or
+ * already reset, is `nothing_to_reset` and is not audited. Throws ConflictError when the balance does not
+ * cover the debit.
  */
 export async function resetGearClaim({
   userId,
@@ -102,26 +163,54 @@ export async function resetGearClaim({
     if (!user) throw new NotFoundError('User not found');
     const balance = user.currentCredits ?? 0;
 
-    const [paid] = await creditTransactionRepository.findByTransactionIds([transactionId]);
+    const { items } = await loadClaimItems();
+    const paidClaims = (await creditTransactionRepository.findByTransactionIds([
+      ...new Set([transactionId, ...items.map(other => claimTxId(userId, other))]),
+    ])) as PaidClaim[];
+    const paid = paidClaims.find(claim => claim.transactionId === transactionId);
     const [held] = await heldCreditRewardRepository.findByTransactionIds([transactionId]);
     if (!paid && !(held && isQueued(held))) return null;
 
-    const debit = paid?.credits ?? 0;
+    const claimLot = paid && (await findClaimLots(userId, paidClaims)).get(paid.id);
+    if (paid && paid.credits > 0 && !claimLot)
+      Logger.globalInstance.warn('[gear-claim-reset] No credit lot found for the claim; taking it back in full', {
+        userId,
+        transactionId,
+      });
+    const expired = claimLot?.expired ?? 0;
+    const debit = (paid?.credits ?? 0) - expired;
     let creditTransactionId: string | undefined;
     if (paid) {
       if (debit > 0) {
         if (!(await userRepository.decrementCreditsIfCovered(userId, debit)))
-          throw new ConflictError(balanceTooLow(balance, debit));
+          throw new ConflictError(balanceTooLow(balance, debit, expired));
         const reversal = await creditTransactionRepository.createTransaction('generic_deduct', {
           ownerId: userId,
           ownerType: CreditHolderType.User,
           credits: -debit,
           reason: 'gear_claim_reset',
           description: `Reset ${item.kind === 'gear' ? 'gear reward' : 'campaign bonus'} claim: ${item.key}`,
-          metadata: { originalTransactionId: String(paid.id), resetId, actorId, note: reason },
+          metadata: {
+            originalTransactionId: String(paid.id),
+            resetId,
+            actorId,
+            note: reason,
+            ...(expired && { expiredCredits: expired }),
+          },
         });
         if (!reversal) throw new Error('The gear claim reversal was not written to the ledger');
         creditTransactionId = String(reversal.id);
+      }
+      if (claimLot) {
+        // What is left is what expired. Left whole, the lot's own expiry would later take credits of another lot.
+        // The ref keeps it from being paired with another claim of the same amount.
+        const updated = await creditLotRepository.update({
+          id: claimLot.lot.id,
+          amount: expired,
+          consumedAssigned: Math.min(claimLot.lot.consumedAssigned, expired),
+          stripeRef: resetTransactionId,
+        });
+        if (!updated) throw new Error('The gear claim credit lot was not reduced');
       }
       await creditTransactionRepository.rekeyTransaction(transactionId, resetTransactionId);
     }
@@ -130,13 +219,20 @@ export async function resetGearClaim({
 
     if (item.kind === 'promotion') {
       // A queued bonus was counted in full when claimed, even if the credit cap later let less of it land.
-      const counted = held?.credits ?? debit;
+      // Expired credits count too: the promotion paid them.
+      const counted = held?.credits ?? paid?.credits ?? 0;
       await releaseReservations(item.key, userId, counted);
     }
 
     const was: 'paid' | 'queued' = paid ? 'paid' : 'queued';
-    await audit({ was, creditsTakenBack: debit, resetId, ...(creditTransactionId && { creditTransactionId }) });
-    return { was, creditsTakenBack: debit, balance: balance - debit, paid };
+    const outcome = { was, creditsTakenBack: debit, ...(expired && { creditsExpired: expired }) };
+    await audit({
+      ...outcome,
+      ...(!paid && held && { creditsCancelled: held.credits }),
+      resetId,
+      ...(creditTransactionId && { creditTransactionId }),
+    });
+    return { ...outcome, balance: balance - debit, paid };
   });
   if (!done) return { outcome: 'nothing_to_reset' };
 
@@ -174,12 +270,7 @@ export async function listGearClaims(
   userId: string,
   { balance, actorBlock }: { balance: number; actorBlock: string | null }
 ): Promise<AdminGearClaims> {
-  const promotions = await gearPromotionRepository.find({ status: { $ne: 'draft' } });
-  const promotionTitles = new Map(promotions.map(({ key, title }) => [key, title]));
-  const items: GearClaimItem[] = [
-    ...GEAR_KEYS.map(key => ({ kind: 'gear' as const, key })),
-    ...promotions.map(({ key }) => ({ kind: 'promotion' as const, key })),
-  ];
+  const { items, promotionTitles } = await loadClaimItems();
   const transactionIds = items.map(item => claimTxId(userId, item));
   const [paidRows, heldRows, resetPaidRows, resetHeldRows] = await Promise.all([
     creditTransactionRepository.findByTransactionIds(transactionIds),
@@ -187,10 +278,8 @@ export async function listGearClaims(
     creditTransactionRepository.findByTransactionIdPrefix(resetTxPrefix(userId)),
     heldCreditRewardRepository.findByTransactionIdPrefix(resetTxPrefix(userId)),
   ]);
-  const paidById = byTransactionId([...paidRows, ...resetPaidRows] as (ICreditTransaction & {
-    transactionId?: string;
-    createdAt: Date;
-  })[]);
+  const paidById = byTransactionId([...paidRows, ...resetPaidRows] as PaidClaim[]);
+  const lots = await findClaimLots(userId, paidRows as PaidClaim[]);
   const heldById = byTransactionId([...heldRows, ...resetHeldRows]);
 
   const titleOf = (kind: GearClaimItem['kind'], key: string) =>
@@ -203,13 +292,16 @@ export async function listGearClaims(
     // A queued claim was made when it was held, not when the release paid it.
     const claimedAt = new Date(held?.heldAt ?? paid!.createdAt).toISOString();
     const status = isReset ? ('reset' as const) : paid ? ('paid' as const) : ('queued' as const);
-    const ownBlock = status === 'paid' && balance < credits ? balanceTooLow(balance, credits) : null;
+    const expired = (status === 'paid' && paid && lots.get(paid.id)?.expired) || 0;
+    const debit = credits - expired;
+    const ownBlock = status === 'paid' && balance < debit ? balanceTooLow(balance, debit, expired) : null;
     const blockedReason = status === 'reset' ? null : (actorBlock ?? ownBlock);
     return {
       kind,
       key,
       title: titleOf(kind, key),
       credits,
+      ...(expired && { expiredCredits: expired }),
       status,
       claimedAt,
       resettable: status !== 'reset' && blockedReason === null,

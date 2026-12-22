@@ -139,6 +139,36 @@ describe('GearClaimsCard', () => {
     expect(confirmButton()).toHaveTextContent('Reset and take back 1,250 credits');
   });
 
+  it('shows and previews only what did not expire of a partly expired claim', async () => {
+    mocks.post.mockResolvedValue({
+      data: { outcome: 'reset', was: 'paid', creditsTakenBack: 1000, creditsExpired: 250, balance: 2400 },
+    });
+    serve(claim({ expiredCredits: 250 }));
+    renderCard();
+    expect(await screen.findByText('250 expired')).toBeInTheDocument();
+    await openDialog('gear-voice');
+    expect(screen.getByTestId('user-gear-claim-reset-preview').textContent).toBe(
+      'Credits taken back: 1,000. The other 250 already expired. Their balance goes from 3,400 to 2,400.'
+    );
+    expect(confirmButton()).toHaveTextContent('Reset and take back 1,000 credits');
+    submit();
+    await waitFor(() =>
+      expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith(
+        'Claim reset. 1,000 credits taken back. 250 had already expired.'
+      )
+    );
+  });
+
+  it('says nothing is taken back from a claim that expired whole', async () => {
+    serve(claim({ expiredCredits: 1250 }));
+    renderCard();
+    await openDialog('gear-voice');
+    expect(screen.getByTestId('user-gear-claim-reset-preview').textContent).toBe(
+      'All 1,250 credits already expired, so nothing is taken back.'
+    );
+    expect(confirmButton().textContent).toBe('Reset claim');
+  });
+
   it('adds the campaign line for a bonus, and falls back to the profile balance', async () => {
     mocks.summary.mockReturnValue({ data: undefined });
     renderCard();

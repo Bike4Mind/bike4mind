@@ -248,7 +248,14 @@ describe('resetGearClaim', () => {
     if (status === 'paused') await heldCreditRewardRepository.pauseForUser(user.id);
     expect(await totals(user.id)).toEqual({ credits: 250, claims: 1, earned: 250 });
 
-    expect(await reset(user.id, BONUS)).toEqual({ outcome: 'reset', was: 'queued', creditsTakenBack: 0, balance: 70 });
+    const records: GearClaimResetRecord[] = [];
+    expect(await reset(user.id, BONUS, async record => void records.push(record))).toEqual({
+      outcome: 'reset',
+      was: 'queued',
+      creditsTakenBack: 0,
+      balance: 70,
+    });
+    expect(records.at(-1)).toMatchObject({ was: 'queued', creditsTakenBack: 0, creditsCancelled: 250 });
 
     expect(await totals(user.id)).toEqual({ credits: 0, claims: 0, earned: 0 });
     expect(await debits(user.id)).toEqual([]);

@@ -26,6 +26,7 @@ import {
   PAYER_STANDINGS,
   type CreditTransactionType,
   type PurchaseReversalReason,
+  creditExpiryDescriptionPrefix,
 } from '@bike4mind/common';
 import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 import { exchangeAttributionFor } from './exchangeAttribution';
@@ -385,6 +386,28 @@ export class CreditTransactionRepository
   /** Rows whose transactionId starts with `prefix`, taken literally. */
   async findByTransactionIdPrefix(prefix: string): Promise<ICreditTransactionDocument[]> {
     return this.model.find({ transactionId: new RegExp(`^${escapeRegex(prefix)}`) });
+  }
+
+  /** What the expiry sweep (creditLotSweep) debited for each of these lots; a lot it took nothing for is absent. */
+  async expiredCreditsByLot(
+    ownerId: string,
+    ownerType: CreditHolderType,
+    lotIds: string[]
+  ): Promise<Map<string, number>> {
+    const expired = new Map<string, number>();
+    if (lotIds.length === 0) return expired;
+    const rows = await this.model
+      .find({ ownerId, ownerType, type: 'generic_deduct', reason: 'credit_expiry' }, { credits: 1, description: 1 })
+      .lean<{ credits: number; description?: string }[]>();
+    for (const lotId of lotIds) {
+      const own = rows.filter(row => row.description?.startsWith(creditExpiryDescriptionPrefix(lotId)));
+      if (own.length > 0)
+        expired.set(
+          lotId,
+          own.reduce((sum, row) => sum + Math.abs(row.credits), 0)
+        );
+    }
+    return expired;
   }
 
   /** Any completed purchase of this owner's that was never refunded or lost to a dispute. */

@@ -164,7 +164,15 @@ const gearClaimResetSentence = ({ details }: AuditEntry): string => {
   const taken = details?.creditsTakenBack;
   const outcome =
     typeof taken === 'number' && taken > 0 ? `took back ${formatNumber(taken)} credits` : 'no credits taken back';
-  return `Reset the ${reward} claim${item}: ${outcome}`;
+  const expired = details?.creditsExpired;
+  const cancelled = details?.creditsCancelled;
+  const extra =
+    typeof expired === 'number' && expired > 0
+      ? `, ${formatNumber(expired)} already expired`
+      : typeof cancelled === 'number' && cancelled > 0
+        ? `, ${formatNumber(cancelled)} queued credits cancelled`
+        : '';
+  return `Reset the ${reward} claim${item}: ${outcome}${extra}`;
 };
 
 /** One line naming what the admin did, e.g. "Suspended account" or "Credits +2,000 (5,410 to 7,410)". */

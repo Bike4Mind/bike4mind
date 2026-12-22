@@ -52,7 +52,16 @@ const COLUMNS: DataColumn<AdminGearClaim>[] = [
     label: 'Credits',
     numeric: true,
     width: '7rem',
-    render: claim => formatCredits(claim.credits),
+    render: claim => (
+      <>
+        {formatCredits(claim.credits)}
+        {claim.expiredCredits ? (
+          <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
+            {formatCredits(claim.expiredCredits)} expired
+          </Typography>
+        ) : null}
+      </>
+    ),
   },
   { id: 'status', label: 'Status', width: '7rem', render: claim => <StatusChip {...STATUS_CHIP[claim.status]} /> },
   {
@@ -100,8 +109,15 @@ const ResetDialog: React.FC<{ user: AdminUserProfile; claim: AdminGearClaim; onC
   const reset = useAdminResetGearClaim(user.id);
   const summary = useAdminCreditSummary(user.id);
   const balance = summary.data?.balance ?? user.currentCredits ?? 0;
-  const amount = formatCredits(claim.credits);
   const paid = claim.status === 'paid';
+  const expired = claim.expiredCredits ?? 0;
+  const takeBack = claim.credits - expired;
+  const amount = formatCredits(takeBack);
+  const preview = !paid
+    ? 'Not paid yet. The held reward is cancelled and nothing is taken back.'
+    : takeBack === 0 && expired > 0
+      ? `All ${formatCredits(expired)} credits already expired, so nothing is taken back.`
+      : `Credits taken back: ${amount}.${expired > 0 ? ` The other ${formatCredits(expired)} already expired.` : ''} Their balance goes from ${formatCredits(balance)} to ${formatCredits(balance - takeBack)}.`;
 
   const confirm = async (reason: string) => {
     try {
@@ -112,7 +128,7 @@ const ResetDialog: React.FC<{ user: AdminUserProfile; claim: AdminGearClaim; onC
         // The server's outcome, not the row's: a queued claim may have been paid since the list loaded.
         toast.success(
           result.was === 'paid'
-            ? `Claim reset. ${formatCredits(result.creditsTakenBack)} credits taken back.`
+            ? `Claim reset. ${formatCredits(result.creditsTakenBack)} credits taken back.${result.creditsExpired ? ` ${formatCredits(result.creditsExpired)} had already expired.` : ''}`
             : 'Claim reset.'
         );
       }
@@ -134,7 +150,7 @@ const ResetDialog: React.FC<{ user: AdminUserProfile; claim: AdminGearClaim; onC
       reasonPlaceholder="Why is this claim being reset? (QA retest, wrong claim, ...)"
       reasonHint={`Write at least ${REASON_MIN_LENGTH} characters.`}
       reasonAutoFocus
-      confirmLabel={paid ? `Reset and take back ${amount} credits` : 'Reset claim'}
+      confirmLabel={paid && !(expired > 0 && takeBack === 0) ? `Reset and take back ${amount} credits` : 'Reset claim'}
       tone="danger"
       pending={reset.isPending}
       onConfirm={confirm}
@@ -142,9 +158,7 @@ const ResetDialog: React.FC<{ user: AdminUserProfile; claim: AdminGearClaim; onC
     >
       <Stack gap={0.5} data-testid="user-gear-claim-reset-preview">
         <Typography level="body-sm" sx={{ color: 'admin.ink' }}>
-          {paid
-            ? `Credits taken back: ${amount}. Their balance goes from ${formatCredits(balance)} to ${formatCredits(balance - claim.credits)}.`
-            : 'Not paid yet. The held reward is cancelled and nothing is taken back.'}
+          {preview}
         </Typography>
         {claim.kind === 'promotion' && (
           <Typography level="body-sm" sx={{ color: 'admin.ink' }}>
