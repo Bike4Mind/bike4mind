@@ -14,6 +14,7 @@ export const VOICE_CAPACITY_REACHED_ERROR_CODE = 'voice_capacity_reached';
 export const VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE = 'voice_provider_unavailable';
 export const VOICE_USER_LIMIT_ERROR_CODE = 'voice_user_limit';
 export const VOICE_FREE_PAUSED_ERROR_CODE = 'voice_free_paused';
+export const VOICE_FREE_DAILY_LIMIT_ERROR_CODE = 'voice_free_daily_limit';
 export const API_KEY_RATE_LIMIT_EXCEEDED_ERROR_CODE = 'api_key_rate_limit_exceeded';
 export const API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE = 'api_key_daily_limit_exceeded';
 export const OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE = 'output_budget_exhausted';
@@ -279,6 +280,11 @@ export const API_ERROR_CODES = [
    * paid accounts are unaffected. Remediation is upgrading or waiting for the next plan cycle.
    */
   VOICE_FREE_PAUSED_ERROR_CODE,
+  /**
+   * A 429 on starting a voice call: the free account has used its voice minutes for the UTC day; paid accounts
+   * are unaffected. Remediation is upgrading or waiting for the next UTC midnight (`Retry-After`).
+   */
+  VOICE_FREE_DAILY_LIMIT_ERROR_CODE,
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

@@ -13,10 +13,12 @@ import {
   CreditHolderType,
   HTTPError,
   TooManyRequestsError,
+  VOICE_FREE_DAILY_LIMIT_ERROR_CODE,
   VOICE_FREE_PAUSED_ERROR_CODE,
 } from '@bike4mind/common';
 
 const h = vi.hoisted(() => ({
+  settings: { voiceV2Enabled: true, elevenLabsServerApiKey: 'el-key' } as Record<string, unknown>,
   signToken: vi.fn(),
   createSession: vi.fn(),
   trustSettings: vi.fn(),
@@ -26,6 +28,7 @@ const h = vi.hoisted(() => ({
   findKeySpendState: vi.fn(),
   admitCall: vi.fn(),
   refuseFree: vi.fn(),
+  refuseDaily: vi.fn(),
   releaseSlot: vi.fn(),
   assertCallLength: vi.fn(),
   transportCreate: vi.fn(),
@@ -81,7 +84,7 @@ vi.mock('@bike4mind/services/userApiKeyService', () => ({ loadApiKeyTrustSetting
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({ resolveApiKeyTrust: vi.fn() }));
 vi.mock('@bike4mind/utils', () => ({
   getSettingsMap: vi.fn().mockResolvedValue({}),
-  getSettingsValue: (name: string) => ({ voiceV2Enabled: true, elevenLabsServerApiKey: 'el-key' })[name],
+  getSettingsValue: (name: string) => h.settings[name],
 }));
 vi.mock('@bike4mind/voice', () => ({
   createElevenLabsConversationalTransport: () => ({
@@ -96,6 +99,7 @@ vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
 vi.mock('@server/voice/voiceSessionToken', () => ({ signVoiceSessionToken: h.signToken }));
 vi.mock('@server/voice/realtimeVoiceAgent', () => ({ assertVoiceAgentCallLengthCapped: h.assertCallLength }));
 vi.mock('@bike4mind/server-utils/voice/voicePlanUsage', () => ({ refuseFreeVoiceWhenPlanLow: h.refuseFree }));
+vi.mock('@bike4mind/server-utils/voice/voiceDailyLimit', () => ({ refuseFreeVoiceOverDailyLimit: h.refuseDaily }));
 vi.mock('@bike4mind/server-utils/voice/voiceCallCapacity', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/voice/voiceCallCapacity')>()),
   admitVoiceCall: h.admitCall,
@@ -380,6 +384,7 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    h.settings.freeTierDailyVoiceMinutes = 10;
     h.admitCall.mockResolvedValue({ slotId: 'slot-1', release: h.releaseSlot });
     h.assertCallLength.mockResolvedValue(undefined);
     h.transportCreate.mockResolvedValue({ clientBootstrap: {} });
@@ -419,6 +424,33 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     expect(h.reserve).not.toHaveBeenCalled();
   });
 
+  it('checks the daily voice limit with the slot taken, before the provider', async () => {
+    await start();
+    expect(h.refuseDaily).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user: expect.objectContaining({ id: 'owner-1' }),
+        limitMinutes: 10,
+        enforceCredits: false,
+        route: 'v2',
+      })
+    );
+    expect(h.refuseDaily.mock.invocationCallOrder[0]).toBeGreaterThan(h.admitCall.mock.invocationCallOrder[0]);
+    expect(h.refuseDaily.mock.invocationCallOrder[0]).toBeLessThan(h.assertCallLength.mock.invocationCallOrder[0]);
+  });
+
+  it('refuses with 429 voice_free_daily_limit, frees the slot, and calls no provider and opens no notebook or hold', async () => {
+    h.refuseDaily.mockRejectedValueOnce(
+      new TooManyRequestsError('limit', { errorCode: VOICE_FREE_DAILY_LIMIT_ERROR_CODE })
+    );
+    await expect(start()).rejects.toMatchObject({
+      statusCode: 429,
+      additionalInfo: { errorCode: 'voice_free_daily_limit' },
+    });
+    expect(h.releaseSlot).toHaveBeenCalledTimes(1);
+    for (const effect of [h.assertCallLength, h.createSession, h.transportCreate, h.reserve])
+      expect(effect).not.toHaveBeenCalled();
+  });
+
   it('refuses a full platform with 503 voice_capacity_reached before a notebook, the provider or a hold', async () => {
     h.admitCall.mockRejectedValue(voiceCapacityReachedError());
     await expect(start()).rejects.toMatchObject({
@@ -430,7 +462,7 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     expect(h.reserve).not.toHaveBeenCalled();
   });
 
-  it('admits a reconnect of an open call without taking another slot or checking the free-tier pause', async () => {
+  it('admits a reconnect of an open call without taking another slot or checking the free-tier limits', async () => {
     h.findSession.mockResolvedValue({
       id: SESSION_ID,
       voiceReservedCredits: 100,
@@ -440,6 +472,7 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     await start({ sessionId: SESSION_ID, isReconnect: true });
     // A call already running is never paused mid-call.
     expect(h.refuseFree).not.toHaveBeenCalled();
+    expect(h.refuseDaily).not.toHaveBeenCalled();
     expect(h.admitCall).not.toHaveBeenCalled();
     expect(h.transportCreate).toHaveBeenCalledOnce();
   });

@@ -18,6 +18,7 @@ import {
   API_KEY_RATE_LIMIT_EXCEEDED_ERROR_CODE,
   API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE,
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+  VOICE_FREE_DAILY_LIMIT_ERROR_CODE,
   UPGRADE_REQUIRED_ERROR_CODE,
   ACCOUNT_SUSPENDED_ERROR_CODE,
   API_KEY_EXPIRED_ERROR_CODE,
@@ -109,6 +110,7 @@ describe('API_ERROR_CODES', () => {
     // packages/server-utils/src/utils/apiKeyRateLimitCheck.test.ts.
     // MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE likewise; proven by services/src/llm/modelAdmission.test.ts.
     // DAILY_FREE_LIMIT_REACHED_ERROR_CODE likewise; proven by packages/server-utils/src/billing/freeTierDailyCapGate.test.ts.
+    // VOICE_FREE_DAILY_LIMIT_ERROR_CODE likewise; proven by packages/server-utils/src/voice/voiceDailyLimit.test.ts.
     // UPGRADE_REQUIRED_ERROR_CODE likewise; proven by packages/server-utils/src/middlewares/clientVersionGate.test.ts.
     // ACCOUNT_SUSPENDED_ERROR_CODE likewise; proven by packages/server-utils/src/auth/assertAccountStateUsable.test.ts.
     // API_KEY_EXPIRED_ERROR_CODE likewise; proven by apps/client/server/middlewares/apiKeyAuth.test.ts.
@@ -143,6 +145,7 @@ describe('API_ERROR_CODES', () => {
       API_KEY_RATE_LIMIT_EXCEEDED_ERROR_CODE,
       API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE,
       DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+      VOICE_FREE_DAILY_LIMIT_ERROR_CODE,
       UPGRADE_REQUIRED_ERROR_CODE,
       ACCOUNT_SUSPENDED_ERROR_CODE,
       API_KEY_EXPIRED_ERROR_CODE,

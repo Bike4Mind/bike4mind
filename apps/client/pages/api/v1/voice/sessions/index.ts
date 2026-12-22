@@ -46,6 +46,7 @@ import {
 } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
+import { refuseFreeVoiceOverDailyLimit } from '@bike4mind/server-utils/voice/voiceDailyLimit';
 import { refuseFreeVoiceWhenPlanLow } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import { signVoiceSessionToken } from '@server/voice/voiceSessionToken';
 import { assertVoiceAgentCallLengthCapped } from '@server/voice/realtimeVoiceAgent';
@@ -118,6 +119,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
         'elevenLabsServerApiKey',
         'voicePlatformMaxConcurrentCalls',
         'voicePaidReservedCalls',
+        'freeTierDailyVoiceMinutes',
       ],
       skipCache: true,
     }
@@ -206,6 +208,17 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
       });
   // From here until the hold opens, any failure gives the slot back.
   try {
+    // Reconnects are never refused: their call is already running.
+    if (!reuseHold) {
+      await refuseFreeVoiceOverDailyLimit({
+        user: req.user,
+        req,
+        limitMinutes: getSettingsValue('freeTierDailyVoiceMinutes', settings) ?? 0,
+        enforceCredits: enforceCredits === true,
+        logger: req.logger,
+        route: 'v2',
+      });
+    }
     try {
       await assertVoiceAgentCallLengthCapped(elevenLabsApiKey, elevenLabsAgentId);
     } catch (error) {

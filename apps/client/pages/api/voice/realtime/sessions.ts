@@ -36,6 +36,7 @@ import {
 } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
+import { refuseFreeVoiceOverDailyLimit } from '@bike4mind/server-utils/voice/voiceDailyLimit';
 import { refuseFreeVoiceWhenPlanLow } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import {
   MAX_CONCURRENT_VOICE_CALLS_PER_USER,
@@ -97,6 +98,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
         'elevenLabsServerApiKey',
         'voicePlatformMaxConcurrentCalls',
         'voicePaidReservedCalls',
+        'freeTierDailyVoiceMinutes',
       ],
       skipCache: true,
     }
@@ -157,6 +159,14 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   });
   // From here until the hold opens, any failure gives the slot back.
   try {
+    await refuseFreeVoiceOverDailyLimit({
+      user,
+      req,
+      limitMinutes: getSettingsValue('freeTierDailyVoiceMinutes', settings) ?? 0,
+      enforceCredits: enforceCredits === true,
+      logger: req.logger,
+      route: 'realtime',
+    });
     let minted: RealtimeConversationToken;
     let agentInfo: RealtimeAgentInfo;
     try {

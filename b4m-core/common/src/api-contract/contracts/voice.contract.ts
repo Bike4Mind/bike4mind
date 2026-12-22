@@ -157,7 +157,9 @@ export const createVoiceSessionContract = defineEndpoint({
     429: {
       description:
         'Rate limit exceeded, or the account used up its tokens-per-minute allowance ' +
-        '(`errorCode: "token_rate_limit_exceeded"`; `Retry-After` says when the window drains).',
+        '(`errorCode: "token_rate_limit_exceeded"`; `Retry-After` says when the window drains). Also `429` ' +
+        '(`errorCode: "voice_free_daily_limit"`) for a free account that has used its voice minutes for the UTC ' +
+        'day; `Retry-After` is the next UTC midnight, and paid accounts and reconnects are not affected.',
       schema: ApiErrorSchema,
       headers: { 'Retry-After': 'Seconds to wait before retrying.' },
     },

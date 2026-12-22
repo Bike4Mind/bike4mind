@@ -1,7 +1,12 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import { HTTPError, VOICE_FREE_PAUSED_ERROR_CODE } from '@bike4mind/common';
+import {
+  HTTPError,
+  TooManyRequestsError,
+  VOICE_FREE_DAILY_LIMIT_ERROR_CODE,
+  VOICE_FREE_PAUSED_ERROR_CODE,
+} from '@bike4mind/common';
 
 type RouteHandler = (req: unknown, res: unknown) => unknown;
 
@@ -22,6 +27,7 @@ const h = vi.hoisted(() => ({
   frozen: vi.fn(),
   admitCall: vi.fn(),
   refuseFree: vi.fn(),
+  refuseDaily: vi.fn(),
   releaseSlot: vi.fn(),
 }));
 
@@ -41,6 +47,7 @@ vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepos
 vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({ spendFreezeRepository: {} }));
 vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: { cache: true } }));
 vi.mock('@bike4mind/server-utils/voice/voicePlanUsage', () => ({ refuseFreeVoiceWhenPlanLow: h.refuseFree }));
+vi.mock('@bike4mind/server-utils/voice/voiceDailyLimit', () => ({ refuseFreeVoiceOverDailyLimit: h.refuseDaily }));
 vi.mock('@bike4mind/server-utils/voice/voiceCallCapacity', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/voice/voiceCallCapacity')>()),
   admitVoiceCall: h.admitCall,
@@ -109,6 +116,7 @@ describe('POST /api/voice/realtime/sessions', () => {
       elevenLabsServerApiKey: 'el-key',
       voicePlatformMaxConcurrentCalls: 10,
       voicePaidReservedCalls: 2,
+      freeTierDailyVoiceMinutes: 10,
     };
     h.admitCall.mockResolvedValue({ slotId: 'slot-1', release: h.releaseSlot });
     h.findSession.mockResolvedValue({ id: SESSION_ID, voiceSessionStartedAt: null });
@@ -275,6 +283,33 @@ describe('POST /api/voice/realtime/sessions', () => {
     expect(h.mintToken).not.toHaveBeenCalled();
     expect(h.createSession).not.toHaveBeenCalled();
     expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it('checks the daily voice limit with the slot taken, before the provider', async () => {
+    await post();
+    expect(h.refuseDaily).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user: expect.objectContaining({ id: 'user-1' }),
+        limitMinutes: 10,
+        enforceCredits: true,
+        route: 'realtime',
+      })
+    );
+    expect(h.refuseDaily.mock.invocationCallOrder[0]).toBeGreaterThan(h.admitCall.mock.invocationCallOrder[0]);
+    expect(h.refuseDaily.mock.invocationCallOrder[0]).toBeLessThan(h.mintToken.mock.invocationCallOrder[0]);
+  });
+
+  it('refuses with 429 voice_free_daily_limit, frees the slot, and calls no provider and opens no notebook or hold', async () => {
+    h.refuseDaily.mockRejectedValueOnce(
+      new TooManyRequestsError('limit', { errorCode: VOICE_FREE_DAILY_LIMIT_ERROR_CODE })
+    );
+    await expect(post({})).rejects.toMatchObject({
+      statusCode: 429,
+      additionalInfo: { errorCode: 'voice_free_daily_limit' },
+    });
+    expect(h.releaseSlot).toHaveBeenCalledTimes(1);
+    for (const effect of [h.mintToken, h.assertAgent, h.createSession, h.reserve])
+      expect(effect).not.toHaveBeenCalled();
   });
 
   it('refuses a full platform with 503 voice_capacity_reached before the provider, the notebook and the hold', async () => {

@@ -61,6 +61,7 @@ Under **Admin > Settings > General**, open the **AI Configuration** tab and find
 | **ElevenLabs Server API Key (Voice v2)** (`elevenLabsServerApiKey`) | Server-side key used to mint signed URLs, provision agents, and list workspace voices. It is also the org-wide fallback key for ElevenLabs text-to-speech, sound effects and music when a user has no personal key. Marked sensitive. |
 | **ElevenLabs Music Concurrency Limit** (`elevenLabsMusicConcurrencyLimit`) | How many music generations from the music API may run at once on the server key, across all users (default 2). Match it to your ElevenLabs plan: extra requests wait briefly for a free slot, then get a `429` with `Retry-After` and a credit refund. |
 | **ElevenLabs Sound-Effects Concurrency Limit** (`elevenLabsSoundConcurrencyLimit`) | How many sound-effect generations from the sound-effects API and chat may run at once on the server key, across all users (default 5). Requests on a personal ElevenLabs key are not counted against either limit. |
+| **Free daily voice minutes** (`freeTierDailyVoiceMinutes`) | Voice minutes a free account can use per UTC day, across Voice v2 and realtime voice calls (default 10, 0 turns the limit off). A call in progress is never cut off. Paid accounts, admins and developer-tagged users are exempt, and the limit applies only while `enforceCredits` is on. |
 
 ### 3. Create voice agents and set the default
 
@@ -101,6 +102,7 @@ Each row has an actions menu with **Download ElevenLabs config**, **Edit voice a
 - Each session reserves a pessimistic credit hold up to **5 minutes** of voice time (`MAX_SESSION_SECONDS` in `packages/server-utils/src/voice/voiceSessionLimits.ts`).
 - Reservation is skipped when `enforceCredits` is disabled.
 - On call end the browser calls `POST /api/voice/v2/sessions/:id/end`, which **reconciles the hold down to the call's connected time and refunds the unused portion** (`creditsForElapsed`). A call that never connected costs nothing. The endpoint is owner-scoped and idempotent. It fires from both the user-initiated end and a natural disconnect.
+- A **free account** can use a set number of voice minutes per UTC day (`freeTierDailyVoiceMinutes`). Finished calls and the time open calls have run so far both count. At the limit a new call is refused with `429` before anything is reserved. Calls already open keep running, and reconnecting to one is allowed, so a day can end slightly over the limit.
 - A user may hold at most **2 concurrent voice sessions** (`MAX_CONCURRENT_VOICE_SESSIONS`).
 
 ## Public API
@@ -113,6 +115,7 @@ Each row has an actions menu with **Download ElevenLabs config**, **Edit voice a
 | --- | --- |
 | Toolbar button missing | `voiceV2Enabled` is false, `voiceRealtimeEnabled` is on, the message box has text, you are recording, or Temporary chat is on with no live call. |
 | `POST /api/voice/v2/sessions` returns 403 | Feature disabled, the API key lacks `ai:generate`, or the user already has 2 concurrent voice sessions open. |
+| `POST /api/voice/v2/sessions` returns 429 `voice_free_daily_limit` | A free account has used its voice minutes for the UTC day. They reset at 00:00 UTC (`Retry-After`). Raise **Free daily voice minutes**, or set it to 0 to turn the limit off. |
 | `POST /api/voice/v2/sessions` returns 422 `insufficient_credits` | User is out of credits (or cannot cover the up-front reservation) with `enforceCredits` on. |
 | `POST /api/voice/v2/sessions` returns 400 "No default voice agent configured" | No voice agent is flagged as the org default. Admin > AI > Voice > turn on **Default** for an agent. |
 | `POST /api/voice/v2/sessions` or `GET /api/voice/v2/voices` returns 503 `provider_not_configured` | `elevenLabsServerApiKey` admin setting is empty. |
