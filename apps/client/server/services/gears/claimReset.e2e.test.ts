@@ -19,7 +19,7 @@ import {
   GearPromotionCampaign,
   GearPromotionEarning,
 } from '@bike4mind/database';
-import { USER_CREDIT_BALANCE_CAP } from '@bike4mind/common';
+import { adminGearClaimsSchema, USER_CREDIT_BALANCE_CAP } from '@bike4mind/common';
 import { creditService } from '@bike4mind/services';
 import { signupGrantBudgetDay, signupGrantBudgetKey } from '@bike4mind/services/userService/signupGrantBudget';
 import { signupGrantBudgetRepository } from '@bike4mind/database/models/auth/SignupGrantBudgetModel';
@@ -28,7 +28,8 @@ import {
   heldCreditRewardRepository,
 } from '@bike4mind/database/models/billing/HeldCreditRewardModel';
 import { buildCreditRewardAdapters } from '@bike4mind/server-utils/credits/creditRewardAdapters';
-import { resetGearClaim, type GearClaimItem, type GearClaimResetRecord } from './claimReset';
+import { GEAR_PRESENTATION } from '@client/lib/gears/presentation';
+import { listGearClaims, resetGearClaim, type GearClaimItem, type GearClaimResetRecord } from './claimReset';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -448,5 +449,113 @@ describe('resetGearClaim', () => {
     expect((await releaseQueue()).paid).toBe(0);
     expect(await balanceOf(user.id)).toBe(0);
     expect((await claim(user.id, BONUS)).body).toMatchObject({ promotionState: 'claimed' });
+  });
+});
+
+describe('listGearClaims', () => {
+  const list = async (userId: string, balance = 1_000, actorBlock: string | null = null) =>
+    adminGearClaimsSchema.parse(await listGearClaims(userId, { balance, actorBlock })).claims;
+
+  it('lists nothing for a user who claimed nothing', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    expect(await list(user.id)).toEqual([]);
+  });
+
+  it("lists a paid gear reward and bonus, and no other user's", async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    const other = await seedReadyRecipient();
+    await claim(user.id, BONUS);
+    const paid = { credits: 250, status: 'paid', claimedAt: expect.any(String), resettable: true, blockedReason: null };
+
+    const claims = await list(user.id);
+    expect(claims).toHaveLength(2);
+    expect(claims).toEqual(
+      expect.arrayContaining([
+        { kind: 'gear', key: 'voice', title: `Gear: ${GEAR_PRESENTATION.voice.title}`, ...paid },
+        { kind: 'promotion', key: PROMO, title: 'Winter voice bonus', ...paid },
+      ])
+    );
+    expect(await list(other.id)).toEqual([]);
+    await reset(user.id, BONUS);
+    expect(await list(other.id)).toEqual([]);
+  });
+
+  it('names a bonus without a title by its key', async () => {
+    await seedPromotion();
+    await GearPromotion.updateOne({ key: PROMO }, { $unset: { title: '' } });
+    const user = await seedReadyRecipient();
+    await claim(user.id, BONUS);
+    expect((await list(user.id)).find(c => c.kind === 'promotion')?.title).toBe(PROMO);
+  });
+
+  it('lists a held or paused claim as queued and resettable at any balance, and a refused one not at all', async () => {
+    await setDailyPool('0');
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    await claim(user.id, BONUS);
+    const queued = { credits: 250, status: 'queued', resettable: true, blockedReason: null };
+    expect(await list(user.id, 0)).toEqual([expect.objectContaining(queued), expect.objectContaining(queued)]);
+
+    await heldCreditRewardRepository.pauseForUser(user.id);
+    expect(await list(user.id, 0)).toEqual([expect.objectContaining(queued), expect.objectContaining(queued)]);
+
+    await heldCreditRewardRepository.resumeForUser(user.id);
+    await heldCreditRewardRepository.settle(`gear-promo:${PROMO}:${user.id}`, 'void');
+    expect((await list(user.id)).map(c => c.kind)).toEqual(['gear']);
+  });
+
+  it('dates a claim paid from the queue by when it was claimed', async () => {
+    await setDailyPool('0');
+    const user = await seedReadyRecipient();
+    await claim(user.id, GEAR);
+    const heldAt = new Date(Date.now() - 5 * DAY_MS);
+    await HeldCreditRewardModel.updateOne({ userId: user.id }, { $set: { heldAt } });
+    await setDailyPool('1000000000');
+    await releaseQueue();
+
+    expect(await list(user.id)).toEqual([expect.objectContaining({ status: 'paid', claimedAt: heldAt.toISOString() })]);
+  });
+
+  it('keeps one row per item: reset, then paid once it is claimed again, then the latest reset', async () => {
+    await setDailyPool('0');
+    const user = await seedReadyRecipient();
+    await claim(user.id, GEAR);
+    await reset(user.id, GEAR);
+    const isReset = { status: 'reset', resettable: false, blockedReason: null };
+    expect(await list(user.id, 0, 'Not allowed')).toEqual([expect.objectContaining({ ...isReset, credits: 250 })]);
+
+    await setDailyPool('1000000000');
+    await setBalance(user.id, USER_CREDIT_BALANCE_CAP - 100);
+    await claim(user.id, GEAR);
+    expect(await list(user.id)).toEqual([expect.objectContaining({ status: 'paid', credits: 100 })]);
+
+    await reset(user.id, GEAR);
+    expect(await list(user.id)).toEqual([expect.objectContaining({ ...isReset, credits: 100 })]);
+  });
+
+  it('blocks a paid claim the balance does not cover, and every claim for an admin who may not reset', async () => {
+    const user = await seedReadyRecipient();
+    await claim(user.id, GEAR);
+
+    expect(await list(user.id, 250)).toEqual([expect.objectContaining({ resettable: true, blockedReason: null })]);
+    expect(await list(user.id, 249)).toEqual([
+      expect.objectContaining({
+        resettable: false,
+        blockedReason: 'Balance is 249, below the 250 credits this claim paid. Adjust credits first, then reset.',
+      }),
+    ]);
+    expect(await list(user.id, 249, 'Not your own account')).toEqual([
+      expect.objectContaining({ resettable: false, blockedReason: 'Not your own account' }),
+    ]);
+  });
+
+  it('puts the newest claim first', async () => {
+    await seedPromotion();
+    const user = await seedReadyRecipient();
+    await claim(user.id, GEAR);
+    await claim(user.id, BONUS);
+    expect((await list(user.id)).map(c => c.kind)).toEqual(['promotion', 'gear']);
   });
 });
