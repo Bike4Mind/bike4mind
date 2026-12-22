@@ -6,6 +6,7 @@ import {
   MEDIA_GENERATION_TOOL_NAMES,
   NOTEBOOK_NOT_OWNED_ERROR_CODE,
   NotFoundError,
+  PROJECT_NOT_FOUND_ERROR_CODE,
   type ISessionOrigin,
 } from '@bike4mind/common';
 import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
@@ -51,7 +52,8 @@ export async function assertTurnProjectReadable(
 ): Promise<void> {
   assertProjectsReadScope(caller);
   const project = await projectRepository.shareable.findAccessibleById(caller.user, projectId);
-  if (!project || project.deletedAt) throw new NotFoundError('Project not found');
+  if (!project || project.deletedAt)
+    throw new NotFoundError('Project not found', { errorCode: PROJECT_NOT_FOUND_ERROR_CODE });
 }
 
 /**

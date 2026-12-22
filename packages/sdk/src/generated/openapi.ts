@@ -253,7 +253,7 @@ export interface paths {
      *
      *     DISCONNECTS. Closing the stream detaches from the turn; it does not stop it. The turn runs to the end and is saved to the session, and an API key's concurrent-request slot stays held until the turn finishes. Stop a turn with `POST /api/sessions/{id}/chat/stop-reply`.
      *
-     *     ERRORS. Everything checked before the turn starts fails with a JSON error body and a real HTTP status, before any stream opens: a bad credential `401`; a key holding neither `ai:chat` nor `ai:generate` `403` (with `required_scopes`), or a `project_id` sent with a key that lacks `projects:read`; a suspended account, paused spending or an organization the caller cannot bill `403` with an `errorCode`; a `model` that does not exist, is disabled or cannot run a chat completion `400`; a `session_id` that does not exist or that the caller cannot write to, or a `project_id` that does not exist or that the caller cannot read, `404` (each pair is indistinguishable on purpose); a body that fails schema validation, or that sends both or neither of `session_id` and `new_session`, `422`; an API key at its monthly spend cap `422` with `errorCode: "spend_cap_exceeded"`; too many requests, or the free-tier daily allowance used up, `429` with `Retry-After`. Once the turn exists the stream opens and the status stays `200`: a turn the account cannot pay for (`error_code: "insufficient_credits"`) or a model its plan or organization does not allow is reported by its `settled` event with `failed: true`, like any other failed turn, and an `error` event is sent only when the server could not follow the turn to its end.
+     *     ERRORS. Everything checked before the turn starts fails with a JSON error body and a real HTTP status, before any stream opens: a bad credential `401`; a key holding neither `ai:chat` nor `ai:generate` `403` (with `required_scopes`), or a `project_id` sent with a key that lacks `projects:read`; a suspended account, paused spending or an organization the caller cannot bill `403` with an `errorCode`; a `model` that does not exist, is disabled or cannot run a chat completion `400`; a `session_id` that does not exist or that the caller cannot write to, or a `project_id` that does not exist or that the caller cannot read, `404`, with `errorCode: "project_not_found"` for the project (each pair is indistinguishable on purpose); a body that fails schema validation, or that sends both or neither of `session_id` and `new_session`, `422`; an API key at its monthly spend cap `422` with `errorCode: "spend_cap_exceeded"`; too many requests, or the free-tier daily allowance used up, `429` with `Retry-After`. Once the turn exists the stream opens and the status stays `200`: a turn the account cannot pay for (`error_code: "insufficient_credits"`) or a model its plan or organization does not allow is reported by its `settled` event with `failed: true`, like any other failed turn, and an `error` event is sent only when the server could not follow the turn to its end.
      */
     post: operations['createSessionTurn'];
     delete?: never;
@@ -5869,6 +5869,12 @@ export interface components {
       frozenScope?: 'user' | 'organization' | 'api_key';
       /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
       frozenAt?: string;
+    };
+    createSessionTurnResponse404: {
+      error: string;
+      request_id?: string;
+      /** @enum {string} */
+      errorCode?: 'project_not_found';
     };
     createSessionTurnResponse422: {
       error: string;
@@ -24932,7 +24938,7 @@ export interface operations {
           'application/json': components['schemas']['createSessionTurnResponse403'];
         };
       };
-      /** @description No session with that id exists or the caller cannot write to it, or no project with the `project_id` exists or the caller cannot read it. */
+      /** @description No session with that id exists or the caller cannot write to it, or no project with the `project_id` exists or the caller cannot read it (`errorCode: "project_not_found"`; a missing, deleted and unreadable project give the same answer). */
       404: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -24940,7 +24946,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorResponse'];
+          'application/json': components['schemas']['createSessionTurnResponse404'];
         };
       };
       /** @description The path does not serve this HTTP method. */

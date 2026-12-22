@@ -135,6 +135,7 @@ import {
   HOSTED_MCP_DENIED_TOOL_NAMES,
   MEDIA_GENERATION_TOOL_NAMES,
   NotFoundError,
+  PROJECT_NOT_FOUND_ERROR_CODE,
   SessionTurnStreamEventSchema,
   TooManyRequestsError,
   UnauthorizedError,
@@ -249,6 +250,7 @@ describe('POST /api/v1/turns', () => {
     const res = await post(VALID_BODY);
 
     expect(res.status).toBe(404);
+    expect(await res.json()).not.toHaveProperty('errorCode');
     expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION_ID }));
     expect(invoke.fn).not.toHaveBeenCalled();
   });
@@ -828,7 +830,7 @@ describe('POST /api/v1/turns', () => {
 
       expect(res.status).toBe(404);
       expect(res.headers.get('content-type')).toContain('application/json');
-      expect(await res.json()).toMatchObject({ error: expect.any(String) });
+      expect(await res.json()).toMatchObject({ error: expect.any(String), errorCode: PROJECT_NOT_FOUND_ERROR_CODE });
       expect(createSession).not.toHaveBeenCalled();
       expect(getOrCreateSession).not.toHaveBeenCalled();
       expect(invoke.fn).not.toHaveBeenCalled();
@@ -841,6 +843,7 @@ describe('POST /api/v1/turns', () => {
       const res = await post({ ...VALID_BODY, project_id: 'not-a-project' });
 
       expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ errorCode: PROJECT_NOT_FOUND_ERROR_CODE });
       expect(invoke.fn).not.toHaveBeenCalled();
     });
 
