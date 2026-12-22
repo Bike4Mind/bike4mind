@@ -30,6 +30,7 @@ const K2_PLUS_PLAN: Omit<SubscriptionPlanDetail, 'priceId' | 'interval'> = {
   availabilityFlag: 'EnableK2Plus',
   skipsCreditCooldown: true,
   overwatchProductId: 'k2kanji',
+  excludedFromPaidStanding: true,
   features: ['K2 Plus on K2 Kanji'],
   description: 'K2 Plus membership for K2 Kanji, billed by Bike4Mind.',
 };

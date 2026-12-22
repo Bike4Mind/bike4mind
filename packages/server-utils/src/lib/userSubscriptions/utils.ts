@@ -33,7 +33,10 @@ export function getSubscriptionPlanByPriceId(priceId: string) {
  * SUBSCRIPTION_PLANS.
  */
 export function getEntitlingPlanByPriceId(priceId: string):
-  | (Pick<SubscriptionPlanDetail, 'priceId' | 'name' | 'interval' | 'tier' | 'overwatchProductId'> & {
+  | (Pick<
+      SubscriptionPlanDetail,
+      'priceId' | 'name' | 'interval' | 'tier' | 'overwatchProductId' | 'excludedFromPaidStanding'
+    > & {
       credits?: number;
     })
   | undefined {

@@ -66,6 +66,7 @@ describe('K2 Plus', () => {
         availabilityFlag: 'EnableK2Plus',
         skipsCreditCooldown: true,
         overwatchProductId: 'k2kanji',
+        excludedFromPaidStanding: true,
       });
       expect(plan.tier).toBeUndefined();
       // A renewal throws on a plan that grants no credits.
@@ -74,6 +75,19 @@ describe('K2 Plus', () => {
     expect(Object.values(plans.SUBSCRIPTION_PLANS_GROUPED_BY_INTERVAL).flat()).not.toEqual(
       expect.arrayContaining([expect.objectContaining({ name: 'K2 Plus' })])
     );
+  });
+
+  it('confers no paid standing, still counts as paying, and leaves Professional paid', async () => {
+    const { plans, registry } = await load();
+    const standing = await import('../../entitlements/paidStanding');
+
+    for (const priceId of [registry.K2_PLUS_MONTHLY_PRICE_ID, registry.K2_PLUS_YEARLY_PRICE_ID]) {
+      expect(standing.resolvePaidStanding({}, [{ priceId }])).toEqual({ holdsPaidStanding: false, subscriberKeys: [] });
+      expect(standing.isPayingAccount({}, [{ priceId }])).toBe(true);
+      expect(standing.holdsPaidStanding({}, [{ priceId }, { priceId: plans.PROFESSIONAL_PRICE_ID }])).toBe(true);
+      // The client still refreshes its entitlements when the plan starts or ends.
+      expect(standing.priceAffectsEntitlements(priceId)).toBe(true);
+    }
   });
 
   it('is switched off by default', async () => {

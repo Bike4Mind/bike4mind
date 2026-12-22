@@ -59,6 +59,11 @@ export type SubscriptionPlanDetail = {
    * something the server knows from the price rather than a self-reported credit.
    */
   overwatchProductId?: string;
+  /**
+   * The plan pays for another product only, so it confers no paid standing here (see
+   * entitlements/paidStanding.ts). Its own registry entitlements still apply.
+   */
+  excludedFromPaidStanding?: boolean;
 };
 
 export interface IUserSubscription extends IMongoDocument {
