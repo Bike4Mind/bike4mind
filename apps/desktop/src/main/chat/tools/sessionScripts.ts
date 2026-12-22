@@ -605,9 +605,11 @@ export async function sessionScriptRun(
   const runs = all.filter(([, run]) => !run.hook).map(([, run]) => run);
   const files: SessionScriptBody[] = [];
   let unlisted = configWrites.size > 0;
+  // A file the call itself rewrites before running it would be read here as it was before the call.
+  const rewritten = (path: string): boolean => [...own].some(written => isWithin(written, path));
   for (const [path, run] of all) {
     const role = run.roles.size === 1 ? [...run.roles][0] : undefined;
-    if ((role === 'shell' || role === 'direct') && run.directories.size > 0) {
+    if ((role === 'shell' || role === 'direct') && run.directories.size > 0 && !rewritten(path)) {
       files.push({ path, name: run.name, directories: [...run.directories], runs: role });
     } else unlisted = true;
   }

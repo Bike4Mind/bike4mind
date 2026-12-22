@@ -577,7 +577,8 @@ async function sessionBodyText(path: string): Promise<string | null> {
  */
 async function sessionBodyReasons(
   script: SessionScriptRun | null,
-  ownGitProgram: string | null,
+  /** Code the call itself may change before it runs: a git program it supplies, or writes the scan cannot place. */
+  callChangesCode: boolean,
   context: ToolContext,
   protectedPaths: readonly string[],
   spellings: GuardSpellings
@@ -589,7 +590,7 @@ async function sessionBodyReasons(
   };
   const checks = (sentence: string): void => add(shellReason('session-code-unchecked', sentence, { auto: true }));
   const unread = SESSION_CODE_UNREAD;
-  if (ownGitProgram !== null || !script || script.bodies.unlisted) checks(unread);
+  if (callChangesCode || !script || script.bodies.unlisted) checks(unread);
   for (const file of script?.bodies.files ?? []) {
     const body = await sessionBodyText(file.path);
     const firstLine = body?.split('\n', 1)[0] ?? '';
@@ -1149,7 +1150,13 @@ export async function shellApproval(
   // A failed check already asks and can only be allowed once.
   const sessionBody =
     sessionCodeOutside && !scriptCheckFailed
-      ? await sessionBodyReasons(script, ownGitProgram, context, protectedPaths, spellings)
+      ? await sessionBodyReasons(
+          script,
+          ownGitProgram !== null || scanWritesUnread(scan),
+          context,
+          protectedPaths,
+          spellings
+        )
       : [];
   // A call holding the Nix daemon socket can fetch through the daemon and pass the socket to child processes.
   const contained = (sandboxed || sandboxOnly) && !gitUnread(scan) && !nixDaemon;

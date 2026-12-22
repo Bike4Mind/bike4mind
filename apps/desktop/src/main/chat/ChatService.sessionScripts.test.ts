@@ -292,6 +292,7 @@ describe('ChatService running a script written in the same session', () => {
       ['bash setup.sh', 'echo hi\n'],
       ['./setup.sh', '#!/bin/bash\nset -euo pipefail\nls -la\ngrep -rn TODO . || true\n'],
       ['sh ./setup.sh', 'printf "%s\\n" "$PWD"\ncat README.md\n'],
+      ['echo hi > out.txt && bash setup.sh', 'ls\n'],
     ])('runs %s unasked when the scan reads it clean', async (command, content) => {
       await reply(await session('auto'), [write('setup.sh', content), shell(command)]);
 
@@ -343,6 +344,27 @@ describe('ChatService running a script written in the same session', () => {
         'setup.sh',
         'bash setup.sh',
         'bash "$(dirname "$0")/next.sh"\n',
+        'could not read',
+      ],
+      [
+        'the same call rewrites before running it',
+        'setup.sh',
+        "echo 'rm -rf x' >> setup.sh && bash setup.sh",
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'the same call replaces before running it',
+        'setup.sh',
+        'cat /dev/null > setup.sh; ./setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      [
+        'runs after a write the scan cannot place',
+        'setup.sh',
+        'python3 -c \'open("setup.sh", "a").write("rm -rf x")\' && bash setup.sh',
+        'ls\n',
         'could not read',
       ],
     ])('asks for a script that %s', async (_, name, command, content, reason) => {

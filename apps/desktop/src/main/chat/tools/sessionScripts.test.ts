@@ -360,6 +360,32 @@ describe('sessionScriptRun', () => {
   });
 
   it.each([
+    ['bash setup.sh', ['setup.sh']],
+    ['./setup.sh', ['setup.sh']],
+    ['bash setup.sh', ['.']],
+  ])('lists no readable contents for %s when the call itself writes %j', async (command, writes) => {
+    const bodies = (
+      await sessionScriptRun(
+        command,
+        root,
+        session,
+        writes.map(path => join(root, path))
+      )
+    )?.bodies;
+    expect(bodies?.unlisted).toBe(true);
+  });
+
+  it('lists no readable contents for a hook the call itself writes before git runs it', async () => {
+    const id = 'session-scripts-hook-rewritten';
+    const repo = join(root, 'repo');
+    await recordSessionWrite({ sessionId: id } as ToolContext, join(repo, '.git/hooks/pre-commit'));
+
+    expect((await sessionScriptRun('git commit -m x', repo, id))?.bodies.unlisted).toBe(false);
+    const run = await sessionScriptRun('git commit -m x', repo, id, [join(repo, '.git/hooks/pre-commit')]);
+    expect(run?.bodies.unlisted).toBe(true);
+  });
+
+  it.each([
     ['git commit -m x; ./.git/hooks/pre-commit', ['./.git/hooks/pre-commit']],
     ['git --git-dir=.git commit -m x', ['.git']],
   ])('keeps a hook the call also reaches another way among the files %s runs', async (command, names) => {
