@@ -757,7 +757,9 @@ async function sessionBodyReasons(
           { ...scan, paths: scan.writtenPlaces ?? scan.paths },
           protectedPaths,
           permissionRoots,
-          spellings
+          spellings,
+          // The contents run outside the sandbox, so no Seatbelt profile releases a working-state folder.
+          false
         );
       if (writesProtected || readsSecret(scan, protectedPaths, spellings) || scan.envFiles.length > 0) {
         add(
