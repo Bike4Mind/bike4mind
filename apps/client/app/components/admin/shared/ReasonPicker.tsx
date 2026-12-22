@@ -26,6 +26,10 @@ type ReasonPickerProps = {
   audited?: boolean;
   /** See isAdminReasonComplete; ActionDialog passes its `reasonMinLength` through. */
   minLength?: number;
+  /** Replaces the default placeholder until a preset is picked. */
+  placeholder?: string;
+  /** Replaces the helper text while the reason is incomplete. */
+  incompleteHint?: string;
   disabled?: boolean;
 };
 
@@ -45,6 +49,8 @@ export const ReasonPicker: React.FC<ReasonPickerProps> = ({
   maxRows = 4,
   audited = true,
   minLength,
+  placeholder,
+  incompleteHint,
   disabled = false,
 }) => {
   const labelId = useId();
@@ -87,9 +93,8 @@ export const ReasonPicker: React.FC<ReasonPickerProps> = ({
         placeholder={
           value.preset
             ? 'Add a note (optional)'
-            : audited
-              ? 'Why are you doing this? Recorded in the audit log.'
-              : 'Why are you doing this?'
+            : (placeholder ??
+              (audited ? 'Why are you doing this? Recorded in the audit log.' : 'Why are you doing this?'))
         }
         value={value.note}
         onChange={event => onChange({ ...value, note: event.target.value })}
@@ -102,13 +107,15 @@ export const ReasonPicker: React.FC<ReasonPickerProps> = ({
         }}
       />
       <FormHelperText data-testid={`${testId}-helper`}>
-        {!audited
-          ? complete
-            ? UNSTORED_REASON_NOTE
-            : `${hint} ${UNSTORED_REASON_NOTE}`
-          : complete
-            ? `Recorded in the audit log as "${composed}".`
-            : `${hint} Recorded in the audit log.`}
+        {!complete && incompleteHint
+          ? incompleteHint
+          : !audited
+            ? complete
+              ? UNSTORED_REASON_NOTE
+              : `${hint} ${UNSTORED_REASON_NOTE}`
+            : complete
+              ? `Recorded in the audit log as "${composed}".`
+              : `${hint} Recorded in the audit log.`}
       </FormHelperText>
     </FormControl>
   );
