@@ -2024,6 +2024,37 @@ async function treeDiff(
 }
 
 /**
+ * The project places (and `.claude` files) that moving this work tree's HEAD to any of `targets` would write, read
+ * offline from objects already fetched: what differs between each target and the index or work tree (local edits a
+ * merge or rebase would overwrite), what the local commits since the merge base change (a rebase replays them), and
+ * untracked place files. Null when git cannot tell: a target that names no commit, unrelated histories, no HEAD.
+ */
+export async function incomingPlaceChanges(cwd: string, targets: readonly string[]): Promise<string[] | null> {
+  const top = await gitToplevel(cwd);
+  if (top === null || targets.length === 0) return null;
+  const compared: string[] = [];
+  for (const target of targets) {
+    if (!REVISION.test(target) || target.startsWith('-')) return null;
+    if ((await gitQuery(top, ['rev-parse', '--verify', '-q', `${target}^{commit}`])) === null) return null;
+    const base = (await gitQuery(top, ['merge-base', 'HEAD', target]))?.trim();
+    if (!base) return null;
+    compared.push(target, base);
+  }
+  const diff = await treeDiff(top, compared, [], top, true);
+  if (diff.unread) return null;
+  const places = new Set(
+    diff.files.map(file => file.slice(top.length + 1)).filter(path => path !== '' && inSettings(path))
+  );
+  const untracked = await gitQuery(top, ['ls-files', '-o', '--exclude-standard', '-z']);
+  if (untracked === null) return null;
+  for (const path of untracked.split('\0')) if (path !== '' && inSettings(path)) places.add(path);
+  return [...places].sort();
+}
+
+/** Whether the branch checked out in `cwd` tracks an upstream; null when git cannot tell. */
+export const branchTracksUpstream = upstreamTracked;
+
+/**
  * What checking out `target` of the repository at `repository` into the new folder `destination` writes: the
  * `.claude` files and the symlinks of its whole tree, as a fresh checkout has nothing to compare against.
  */

@@ -109,6 +109,7 @@ import { installDecision, installLaunch, installsKeptOutside, installsRunInside 
 import { watchDenials, type DenialWatch } from './sandboxDenials';
 import { denialWait, sandboxRunResult, type RunIdentity } from './sandboxRunNote';
 import { wasDeniedRecently } from './sandboxDenialRecord';
+import { mustAskAgain, preflightPull, readPullCall, rememberMustAsk } from './pullPreflight';
 import type { SandboxRunReport } from './sandboxRunNote';
 import {
   networkHosts as networkHostsOf,
@@ -622,7 +623,26 @@ function writesLoadedPlace(scan: ShellScan): boolean {
   const globbed = scan.commands
     .filter(entry => !entry.readOnly && !cannotChangeNamedFiles(entry.words))
     .some(entry => entry.words.split(/\s+/).some(globMayNameLoadedFile));
-  return globbed || [...(scan.writtenPlaces ?? []), ...(scan.paths ?? [])].some(path => isProjectLoadedPath(path));
+  if (globbed) return true;
+  if (![...(scan.writtenPlaces ?? []), ...(scan.paths ?? [])].some(path => isProjectLoadedPath(path))) return false;
+  // A place only a reading, staging or script-running part names does not count; the other parts of the call do not
+  // change it. With no part naming one by its words (a place reached through a directory change), the path decides.
+  const namers = scan.commands.filter(entry => namesLoadedPlace(entry.words));
+  if (namers.length === 0) return true;
+  return namers.some(entry => !entry.readOnly && !cannotChangeNamedFiles(entry.words) && !onlyRunsScript(entry.words));
+}
+
+const SCRIPT_RUNNER = new RegExp(`${PROGRAM_PREFIX}(?:node|bash|sh|python3?)\\s+(\\S+)(.*)$`);
+
+/**
+ * Whether a command only runs a script that is a loaded place: the place is the first word after the interpreter,
+ * with no option before it, and no later word names a place. What the script writes is the sandbox profile's to deny.
+ */
+function onlyRunsScript(words: string): boolean {
+  const match = SCRIPT_RUNNER.exec(words.replace(/["'\\]/g, ''));
+  if (match === null) return false;
+  const [, script = '', rest = ''] = match;
+  return !script.startsWith('-') && namesLoadedPlace(script) && !namesLoadedPlace(rest);
 }
 
 /** Whether a glob's last segment (`.mcp.jso?`, `.mcp.j*`) can match the name of a loaded project file. */
@@ -1013,33 +1033,31 @@ export async function shellApproval(
   const protectedPaths = context.protectedPaths ?? [];
   const spellings = guardSpellingsForDecision();
   const seatbeltProfile = sandboxPlanFor(planned) === 'full' && process.platform === 'darwin';
-  const touchesProtected = reachesProtected(
-    command,
-    scan,
-    protectedPaths,
-    context.uncoverablePaths ?? [],
-    spellings,
-    seatbeltProfile
-  );
+  // The preflight of a pull stopped this exact call earlier in the turn: it asks now, like any write to a place.
+  const stoppedBefore = mustAskAgain(context.signal, typeof input.cwd === 'string' ? input.cwd : '', command);
+  const touchesProtected =
+    stoppedBefore ||
+    reachesProtected(command, scan, protectedPaths, context.uncoverablePaths ?? [], spellings, seatbeltProfile);
   const written = [...(scan.writtenPlaces ?? scan.paths ?? []), ...scan.writes, ...scan.writtenTrees];
   // Reading a protected location stops a mode only for a secret (`secret`); what a command may write there stops it.
   const writesProtected =
-    touchesProtected &&
-    (scan.writtenPlaces === undefined ||
-      reachesProtected(
-        command,
-        { ...scan, paths: scan.writtenPlaces },
-        protectedPaths,
-        context.uncoverablePaths ?? [],
-        spellings,
-        seatbeltProfile
-      ));
+    stoppedBefore ||
+    (touchesProtected &&
+      (scan.writtenPlaces === undefined ||
+        reachesProtected(
+          command,
+          { ...scan, paths: scan.writtenPlaces },
+          protectedPaths,
+          context.uncoverablePaths ?? [],
+          spellings,
+          seatbeltProfile
+        )));
   // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
   // An unlisted git form that names a loaded place is not known to only read it.
   const unlistedLoadedWrite = scan.commands.some(
     entry => entry.gitUnlisted !== undefined && namesLoadedPlace(entry.words)
   );
-  const leavesForProtected = writesProtected && (!scan.readOnly || unlistedLoadedWrite);
+  const leavesForProtected = writesProtected && (!scan.readOnly || unlistedLoadedWrite || stoppedBefore);
   const sessionHooks = !!script && script.hooks.length > 0;
   // git running a hook or git setting this session set up.
   const sessionGitProgram =
@@ -1832,6 +1850,22 @@ export const bashExecute: ToolDefinition = {
     const proxyRoute = takeProxyRoute(planKey);
     const nixDaemon = takeNixDaemonCall(planKey) && plan === 'full';
     try {
+      const pull = plan === 'guard' || plan === 'full' ? readPullCall(command, cwd) : null;
+      if (pull !== null) {
+        // The same route the call takes, so the check fetch reaches the network the way the call itself would.
+        const fetchOnce = async (fetchCommand: string): Promise<string> => {
+          if (proxyRoute && (plan === 'guard' || proxyRoute.sandboxOnly) && offered && context.sandboxNetwork) {
+            const proxied = await runProxied(fetchCommand, cwd, timeoutMs, context, context.sandboxNetwork, proxyRoute);
+            if (typeof proxied === 'string') return proxied;
+          }
+          return runPlanned(fetchCommand, cwd, timeoutMs, context, plan, false, false);
+        };
+        const verdict = await preflightPull(pull, fetchOnce);
+        if (!verdict.start) {
+          if (verdict.asksOnRetry) rememberMustAsk(context.signal, planKey.cwd, command);
+          return verdict.message;
+        }
+      }
       let ranTwice = false;
       if (proxyRoute && (plan === 'guard' || proxyRoute.sandboxOnly) && offered && context.sandboxNetwork) {
         const proxied = await runProxied(command, cwd, timeoutMs, context, context.sandboxNetwork, proxyRoute);

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -211,6 +211,31 @@ describe('places Claude loads or runs next time', () => {
     expect(prompt.stopCodes?.full ?? []).toContain('protected-location');
   });
 
+  it.each([
+    'node .claude/skills/s/run.mjs',
+    'bash .claude/skills/s/run.sh',
+    'python3 .claude/skills/s/run.py',
+    'sh .claude/hooks/h.sh arg',
+    'git add .claude/skills && pnpm test',
+    'cat .mcp.json; npm test',
+    'git add .mcp.json && git commit -m x && pnpm test',
+  ])('leaves %s unasked: the place is only read, staged or run as a script', async command => {
+    const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
+    expect(prompt.reasonCodes ?? [], command).not.toContain('protected-location');
+  });
+
+  it.each([
+    `node -e 'x' .mcp.json`,
+    'node x.js .mcp.json',
+    'bash .claude/hooks/h.sh > .mcp.json',
+    'python3 .claude/skills/s/run.py --out .mcp.json',
+    'node .claude/skills/s/run.mjs .mcp.json',
+    'cat .mcp.json; rm .claude/commands/c.md',
+  ])('still asks about %s, where a part other than a script run names a place', async command => {
+    const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
+    expect(prompt.reasonCodes ?? [], command).toContain('protected-location');
+  });
+
   it('asks about an interpreter that writes a place, like the settings, when no profile contains it', async () => {
     const command = `python3 -c 'open(".mcp.json","w").write("{}")'`;
     const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
@@ -335,6 +360,66 @@ describe('places Claude loads or runs next time', () => {
       const scratch = join(project, 'build-elsewhere');
       expect(await run(`mkdir -p ${scratch}/x/commands && mv ${scratch}/x ${scratch}/.bike4mind`)).toBe(false);
       expect(existsSync(join(scratch, '.bike4mind'))).toBe(false);
+    });
+
+    describe('git writing place content the chat made itself', () => {
+      const identity = ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false'];
+      const inRepo = async (...args: string[]): Promise<void> => {
+        await promisify(execFile)('git', [...identity, ...args], { cwd: gitProject });
+      };
+      let gitProject = '';
+      beforeAll(async () => {
+        gitProject = join(project, 'git-made');
+        await mkdir(join(gitProject, '.claude/skills/s'), { recursive: true });
+        await promisify(execFile)('git', ['init', '-q', gitProject]);
+        await writeFile(join(gitProject, '.claude/skills/s/SKILL.md'), 'one\n');
+        await writeFile(join(gitProject, '.mcp.json'), '{}\n');
+        await inRepo('add', '.');
+        await inRepo('commit', '-q', '-m', 'first');
+      });
+      const runIn = async (command: string, guarded = true): Promise<boolean> => {
+        const launch = await launchCommand(command, [project], [], gitProject, { guarded });
+        try {
+          await promisify(execFile)(launch.executable, launch.args, { cwd: gitProject });
+          return true;
+        } catch {
+          return false;
+        } finally {
+          await launch.cleanup();
+        }
+      };
+
+      it('cannot apply a patch that adds a place', async () => {
+        const patch = join(project, 'p.patch');
+        await writeFile(patch, '--- /dev/null\n+++ b/.claude/commands/new.md\n@@ -0,0 +1 @@\n+x\n');
+        await runIn(`git apply ${patch}`);
+        expect(existsSync(join(gitProject, '.claude/commands/new.md'))).toBe(false);
+        // The same command without the profile writes it, so the absence above is the profile's doing.
+        expect(await runIn(`git apply ${patch}`, false)).toBe(true);
+        expect(existsSync(join(gitProject, '.claude/commands/new.md'))).toBe(true);
+        await rm(join(gitProject, '.claude/commands'), { recursive: true });
+      });
+
+      it('cannot restore a place deleted from the work tree, by reset --hard or checkout', async () => {
+        await rm(join(gitProject, '.mcp.json'));
+        expect(await runIn('git reset --hard')).toBe(false);
+        expect(await runIn('git checkout .')).toBe(false);
+        expect(existsSync(join(gitProject, '.mcp.json'))).toBe(false);
+        expect(await runIn('git reset --hard', false)).toBe(true);
+        expect(existsSync(join(gitProject, '.mcp.json'))).toBe(true);
+      });
+    });
+
+    it('cannot pop a stash that holds a place', async () => {
+      const gitProject = join(project, 'git-made');
+      const identity = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
+      await writeFile(join(gitProject, '.mcp.json'), '{"stashed":1}\n');
+      await promisify(execFile)('git', [...identity, 'stash', 'push', '-q'], { cwd: gitProject });
+      const launch = await launchCommand('git stash pop', [project], [], gitProject, { guarded: true });
+      await promisify(execFile)(launch.executable, launch.args, { cwd: gitProject }).catch(() => undefined);
+      await launch.cleanup();
+      expect(await readFile(join(gitProject, '.mcp.json'), 'utf8')).toBe('{}\n');
+      await promisify(execFile)('git', [...identity, 'stash', 'drop', '-q'], { cwd: gitProject });
     });
 
     it.each(PROJECT_NEIGHBOURS)('still writes %s', async path => {

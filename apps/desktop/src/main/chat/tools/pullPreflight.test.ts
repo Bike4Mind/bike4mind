@@ -1,0 +1,278 @@
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
+import { mustAskAgain, preflightPull, readPullCall, rememberMustAsk } from './pullPreflight';
+import { seatbeltAvailable } from './sandbox';
+import { bashExecute, shellApproval } from './shellTools';
+import type { ToolContext } from './types';
+
+vi.mock('./userPath', async importOriginal => ({
+  ...(await importOriginal<typeof import('./userPath')>()),
+  resolveLoginShellVariables: async () => ({}),
+  resolveUserPath: vi.fn(async () => process.env.PATH ?? ''),
+}));
+
+const exec = promisify(execFile);
+const git = async (cwd: string, ...args: string[]): Promise<string> =>
+  (
+    await exec('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], {
+      cwd,
+    })
+  ).stdout;
+
+let base: string;
+beforeAll(async () => {
+  requireOutsideSandbox();
+  base = await realpath(await mkdtemp(join(tmpdir(), 'b4m-pull-preflight-')));
+});
+afterAll(async () => {
+  await rm(base, { recursive: true, force: true });
+});
+
+let count = 0;
+interface Fixture {
+  project: string;
+  other: string;
+  origin: string;
+}
+
+const put = async (folder: string, path: string, text: string): Promise<void> => {
+  await mkdir(dirname(join(folder, path)), { recursive: true });
+  await writeFile(join(folder, path), text);
+};
+
+/** A project cloned from a bare origin, and a second clone that pushes `incoming` files to it. */
+async function fixture(incoming: Record<string, string>): Promise<Fixture> {
+  const folder = join(base, `f${count++}`);
+  const origin = join(folder, 'origin.git');
+  const project = join(folder, 'project');
+  const other = join(folder, 'other');
+  await mkdir(folder, { recursive: true });
+  await git(folder, 'init', '-q', '--bare', '-b', 'main', origin);
+  await git(folder, 'clone', '-q', origin, other);
+  await put(other, 'src/index.ts', 'one\n');
+  await put(other, '.claude/skills/s/SKILL.md', 'one\n');
+  await put(other, '.mcp.json', '{}\n');
+  await git(other, 'add', '.');
+  await git(other, 'commit', '-q', '-m', 'first');
+  await git(other, 'push', '-q', 'origin', 'HEAD:main');
+  await git(folder, 'clone', '-q', origin, project);
+  await git(project, 'config', 'user.name', 't');
+  await git(project, 'config', 'user.email', 't@example.com');
+  for (const [path, text] of Object.entries(incoming)) await put(other, path, text);
+  await git(other, 'add', '.');
+  await git(other, 'commit', '-q', '-m', 'second');
+  await git(other, 'push', '-q', 'origin', 'HEAD:main');
+  return { project, other, origin };
+}
+
+const realFetch =
+  (cwd: string) =>
+  async (command: string): Promise<string> => {
+    try {
+      await exec('/bin/sh', ['-c', command], { cwd });
+      return '[exit 0]';
+    } catch (error) {
+      return `[exit 1]\n${error instanceof Error ? error.message : String(error)}`;
+    }
+  };
+
+const verdictOf = async (command: string, project: string, fetch = realFetch(project)) => {
+  const call = readPullCall(command, project);
+  expect(call, command).not.toBeNull();
+  return preflightPull(call!, fetch);
+};
+
+describe('reading a call that brings commits in', () => {
+  it.each([
+    ['git pull', ['@{u}']],
+    ['git pull --rebase', ['@{u}']],
+    ['git pull --ff-only origin main', ['FETCH_HEAD']],
+    ['git merge origin/main', ['origin/main']],
+    ['git fetch && git merge origin/main', ['origin/main']],
+    ['git rebase origin/main', ['origin/main']],
+  ])('reads %s', (command, targets) => {
+    const call = readPullCall(command, '/p');
+    expect(call?.targets).toEqual(targets);
+    expect(call?.unreadable).toBe(false);
+  });
+
+  it.each([
+    'git status',
+    'ls',
+    'git pull | tee out',
+    'git pull; echo $(id)',
+    'git commit -m "x" && git pull',
+    'cp a b',
+  ])('leaves %s unread', command => {
+    expect(readPullCall(command, '/p')).toBeNull();
+  });
+
+  it('marks an option it does not know as unreadable, so the call is not started blind', () => {
+    expect(readPullCall('git pull -X theirs', '/p')?.unreadable).toBe(true);
+    expect(readPullCall('git pull -s ours', '/p')?.unreadable).toBe(true);
+  });
+
+  it('leaves a step of a merge or rebase under way to its own approval', () => {
+    expect(readPullCall('git rebase --continue', '/p')).toBeNull();
+    expect(readPullCall('git merge --abort', '/p')).toBeNull();
+  });
+});
+
+describe('the check before a pull starts', () => {
+  it('starts a pull whose incoming change touches no place', async () => {
+    const { project } = await fixture({ 'src/index.ts': 'two\n' });
+    expect(await verdictOf('git pull', project)).toEqual({ start: true });
+    expect(await verdictOf('git pull --rebase', project)).toEqual({ start: true });
+    expect(await readFile(join(project, 'src/index.ts'), 'utf8')).toBe('one\n');
+  });
+
+  it.each([
+    ['git pull'],
+    ['git pull --rebase'],
+    ['git pull --ff-only origin main'],
+    ['git fetch && git merge origin/main'],
+    ['git fetch origin && git rebase origin/main'],
+  ])('does not start %s when it brings a skill, a command file or .mcp.json', async command => {
+    const { project } = await fixture({
+      'src/index.ts': 'two\n',
+      '.claude/skills/s/SKILL.md': 'two\n',
+      '.mcp.json': '{"a":1}\n',
+    });
+    const verdict = await verdictOf(command, project);
+    expect(verdict.start).toBe(false);
+    if (verdict.start) return;
+    expect(verdict.asksOnRetry).toBe(true);
+    expect(verdict.message).toContain('.claude/skills/s/SKILL.md');
+    expect(verdict.message).toContain('.mcp.json');
+    expect(await readFile(join(project, 'src/index.ts'), 'utf8')).toBe('one\n');
+  });
+
+  it('does not start a pull that brings a new place', async () => {
+    const { project } = await fixture({ '.claude/commands/new.md': 'x\n' });
+    const verdict = await verdictOf('git pull', project);
+    expect(verdict.start).toBe(false);
+  });
+
+  it('does not start when the check fetch fails, and the retry needs no card', async () => {
+    const { project, origin } = await fixture({ 'src/index.ts': 'two\n' });
+    await rm(origin, { recursive: true, force: true });
+    const verdict = await verdictOf('git pull', project);
+    expect(verdict.start).toBe(false);
+    if (verdict.start) return;
+    expect(verdict.asksOnRetry).toBe(false);
+    expect(verdict.message).toContain('nothing was changed');
+  });
+
+  it('leaves a branch with no upstream to the plain pull behaviour', async () => {
+    const { project } = await fixture({ '.mcp.json': '{"a":1}\n' });
+    await git(project, 'checkout', '-q', '-b', 'loose');
+    expect(await verdictOf('git pull', project, async () => '[exit 0]')).toEqual({ start: true });
+  });
+
+  it('does not start a rebase whose local commit carries a place change that is not on disk', async () => {
+    const { project } = await fixture({ 'src/index.ts': 'two\n' });
+    await put(project, '.claude/hooks/h.sh', 'echo hi\n');
+    await git(project, 'add', '.');
+    await git(project, 'commit', '-q', '-m', 'local hook');
+    await rm(join(project, '.claude/hooks/h.sh'));
+    const verdict = await verdictOf('git pull --rebase', project);
+    expect(verdict.start).toBe(false);
+    if (verdict.start) return;
+    expect(verdict.message).toContain('.claude/hooks/h.sh');
+  });
+
+  it('does not start a merge over an untracked place file or a place changed in the work tree', async () => {
+    const { project } = await fixture({ 'src/index.ts': 'two\n' });
+    await put(project, '.claude/commands/mine.md', 'x\n');
+    expect((await verdictOf('git pull', project)).start).toBe(false);
+    await rm(join(project, '.claude/commands/mine.md'));
+    expect((await verdictOf('git pull', project)).start).toBe(true);
+    await put(project, '.mcp.json', '{"edited":true}\n');
+    expect((await verdictOf('git pull', project)).start).toBe(false);
+  });
+
+  it('does not start a call it could not read', async () => {
+    const { project } = await fixture({ 'src/index.ts': 'two\n' });
+    const verdict = await verdictOf('git pull -X theirs', project);
+    expect(verdict.start).toBe(false);
+  });
+});
+
+describe('the retry card', () => {
+  it('remembers an exact call for the turn it was stopped in, and no other', () => {
+    const turn = new AbortController();
+    rememberMustAsk(turn.signal, '/p', 'git pull');
+    expect(mustAskAgain(turn.signal, '/p', 'git pull')).toBe(true);
+    expect(mustAskAgain(turn.signal, '/p', 'git pull --rebase')).toBe(false);
+    expect(mustAskAgain(turn.signal, '/q', 'git pull')).toBe(false);
+    expect(mustAskAgain(new AbortController().signal, '/p', 'git pull')).toBe(false);
+  });
+});
+
+describe.skipIf(!seatbeltAvailable())('a pull run through the shell tool', () => {
+  const contextFor = (project: string, turn = new AbortController()): ToolContext => ({
+    roots: [project],
+    workingDirectory: project,
+    signal: turn.signal,
+    sessionId: 'pull-preflight',
+    shellSandbox: true,
+    approvalMode: 'auto',
+  });
+  const run = async (command: string, context: ToolContext): Promise<string> => {
+    const input = { command };
+    context = { ...context, callId: `call-${count++}` };
+    await bashExecute.approval?.(input, context);
+    return bashExecute.run(input, context);
+  };
+
+  it('pulls a change that touches no place, whole, under the profile', async () => {
+    const { project } = await fixture({ 'src/index.ts': 'two\n' });
+    const result = await run('git pull', contextFor(project));
+    expect(result).toContain('[exit 0]');
+    expect(await readFile(join(project, 'src/index.ts'), 'utf8')).toBe('two\n');
+  });
+
+  it('does not start a pull that brings a place, leaves the tree as it was, and asks on the retry', async () => {
+    const { project } = await fixture({ 'src/index.ts': 'two\n', '.claude/skills/s/SKILL.md': 'two\n' });
+    const context = contextFor(project);
+    const result = await run('git pull', context);
+    expect(result).toContain('Not run');
+    expect(result).toContain('.claude/skills/s/SKILL.md');
+    expect(await readFile(join(project, 'src/index.ts'), 'utf8')).toBe('one\n');
+    expect(await readFile(join(project, '.claude/skills/s/SKILL.md'), 'utf8')).toBe('one\n');
+    const retry = await shellApproval('bash_execute', { command: 'git pull' }, context);
+    expect(retry.reasonCodes).toContain('protected-location');
+    expect(retry.stopCodes?.full ?? []).toContain('protected-location');
+    expect(retry.stopCodes?.auto ?? []).toContain('protected-location');
+    // A different pull in the same turn is checked afresh, and a new turn starts without the memory.
+    const other = await shellApproval('bash_execute', { command: 'git pull --rebase' }, context);
+    expect(other.reasonCodes ?? []).not.toContain('protected-location');
+    const later = await shellApproval('bash_execute', { command: 'git pull' }, contextFor(project));
+    expect(later.reasonCodes ?? []).not.toContain('protected-location');
+  });
+
+  it('does not start a pull when the fetch fails, and changes nothing', async () => {
+    const { project, origin } = await fixture({ 'src/index.ts': 'two\n' });
+    await rm(origin, { recursive: true, force: true });
+    const result = await run('git pull', contextFor(project));
+    expect(result).toContain('Not run');
+    expect(existsSync(join(project, 'src/index.ts'))).toBe(true);
+    expect(await readFile(join(project, 'src/index.ts'), 'utf8')).toBe('one\n');
+  });
+
+  it('pulls with a rebase when nothing it brings is a place', async () => {
+    const { project } = await fixture({ 'src/index.ts': 'two\n' });
+    await put(project, 'notes.txt', 'mine\n');
+    await git(project, 'add', '.');
+    await git(project, 'commit', '-q', '-m', 'local');
+    const result = await run('git pull --rebase', contextFor(project));
+    expect(result).toContain('[exit 0]');
+    expect(await readFile(join(project, 'src/index.ts'), 'utf8')).toBe('two\n');
+  });
+});
