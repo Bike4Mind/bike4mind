@@ -65,6 +65,7 @@ import {
   parentHints,
   type CustomGroup,
   type ProjectGroup,
+  type WebProjectGroup,
 } from './grouping';
 import { ImportedBadge } from './ImportedBadge';
 import { SessionListFooter, type SessionListPaging } from './SessionListFooter';
@@ -124,6 +125,17 @@ import {
 } from './sidebarWidth';
 import type { SidebarSectionActions } from './useSidebarSections';
 import { useSidebarSelection } from './useSidebarSelection';
+import { webNotebookIdOf, type WebProject, type WebProjectsState } from '@shared/webProjects';
+import {
+  AddToProjectEntry,
+  AddToProjectItems,
+  ProjectGroupRow,
+  ProjectNameDialog,
+  ProjectsLabel,
+  ProjectsNote,
+  ShareConfirmDialog,
+} from './ProjectsSidebar';
+import { shareConfirmSkipped, skipShareConfirm } from './useWebProjects';
 
 const NO_HELD_HITS: ReadonlyMap<string, ChatSessionSummary> = new Map();
 
@@ -428,6 +440,11 @@ interface RowActions {
   requestNewSection: (sessionId: string) => void;
   /** A row was picked up to drag into, or out of, a section; null when the drag ends. */
   drag: (sessionId: string | null) => void;
+  /** Asks the share confirm (unless skipped for that project), then adds the chat. */
+  addToProject: (sessionId: string, project: WebProject) => void;
+  removeFromProject: (sessionId: string, project: WebProject) => void;
+  /** Opens the New project dialog for a project the chat will be added to. */
+  requestNewProject: (sessionId: string) => void;
 }
 
 interface RowProps extends NestProps {
@@ -459,6 +476,13 @@ interface RowProps extends NestProps {
   batchCount?: number;
   /** Selected chats a section can take (not pinned, not archived); Move is disabled at 0. */
   batchMovable?: number;
+  /**
+   * The account's Bike4Mind projects, for the Add to project menu; absent (Code, sync off, signed
+   * out) leaves the item out. The catalog's own array, so it is stable between changes.
+   */
+  projects?: readonly WebProject[];
+  /** The project this chat is in. */
+  projectId?: string;
   /** Selected chats the bulk Archive/Unarchive item would change. */
   batchArchivable?: number;
   /** Every selected session is archived, so the bulk menu offers Unarchive. */
@@ -707,9 +731,11 @@ const SessionRow = memo(function SessionRow({
   batchMovable = 0,
   batchArchivable = 0,
   bulkUnarchive = false,
+  projects,
+  projectId,
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuView, setMenuView] = useState<'main' | 'move' | 'export'>('main');
+  const [menuView, setMenuView] = useState<'main' | 'move' | 'export' | 'project'>('main');
   const exportFocus = useExportViewFocus(menuView === 'export' ? 'export' : 'main');
   const [editing, setEditing] = useState(false);
   // Joy clicks a div button on Space's keyup; a Space that toggled the selection must not also open the row.
@@ -835,6 +861,18 @@ const SessionRow = memo(function SessionRow({
                     }}
                     onExport={format => actions.exportAs(session, format)}
                   />
+                ) : menuView === 'project' && projects ? (
+                  <AddToProjectItems
+                    projects={projects}
+                    currentId={projectId}
+                    onPick={project => actions.addToProject(session.id, project)}
+                    onRemove={project => actions.removeFromProject(session.id, project)}
+                    onNew={() => actions.requestNewProject(session.id)}
+                    onBack={event => {
+                      keepMenuOpen(event);
+                      setMenuView('main');
+                    }}
+                  />
                 ) : menuView === 'move' ? (
                   <MoveToItems
                     userSections={userSections}
@@ -939,6 +977,15 @@ const SessionRow = memo(function SessionRow({
                     {!session.pinned && !session.archived && (
                       <>
                         <ListDivider />
+                        {projects && (
+                          <AddToProjectEntry
+                            webChat={webNotebookIdOf(session) !== undefined}
+                            onOpen={event => {
+                              keepMenuOpen(event);
+                              setMenuView('project');
+                            }}
+                          />
+                        )}
                         <MenuItem
                           onClick={event => {
                             keepMenuOpen(event);
@@ -1386,7 +1433,7 @@ function CappedSessionRows({
   descendants,
 }: {
   groupKey: string;
-  testIdPrefix: 'sidebar-project' | 'sidebar-section';
+  testIdPrefix: 'sidebar-project' | 'sidebar-section' | 'sidebar-web-project';
   sessions: ChatSessionSummary[];
   uncapped: boolean;
   activeId: string | null;
@@ -1433,6 +1480,37 @@ function CappedSessionRows({
       )}
     </>
   );
+}
+
+/**
+ * The Chat sidebar's Bike4Mind projects and what it can do with them. Absent while web sync is
+ * off or signed out, which draws no Projects block and no Add to project item.
+ */
+export interface SidebarWebProjects {
+  state: Exclude<WebProjectsState, { status: 'off' }>;
+  onRetry: () => void;
+  /** Resolves to the new project's id, or null when it could not be made. */
+  onCreate: (name: string, sessionId?: string) => Promise<string | null>;
+  /** Resolve to whether the server took the change. */
+  onAdd: (sessionId: string, projectId: string) => Promise<boolean>;
+  onRemove: (sessionId: string, projectId: string) => Promise<boolean>;
+  onNewChat: (projectId: string) => void;
+  onOpenOnWeb: (projectId: string) => void;
+}
+
+const NO_PROJECTS: readonly WebProject[] = [];
+
+/** A drawn session row, matched on its dataset so no id needs escaping into a selector. */
+function sessionRowElement(root: HTMLElement | null, sessionId: string): HTMLElement | undefined {
+  return Array.from(root?.querySelectorAll<HTMLElement>('[data-testid="chat-session-item"]') ?? []).find(
+    row => row.dataset.sessionId === sessionId
+  );
+}
+
+/** The row's ... button, where focus goes back after a menu flow ends in a dialog. */
+function focusRowMenuButton(root: HTMLElement | null, sessionId: string): void {
+  const row = sessionRowElement(root, sessionId);
+  row?.closest('li')?.querySelector<HTMLElement>('[data-testid="chat-session-menu-btn"]')?.focus();
 }
 
 /** Where a dragged row would land: a section by id, or the default groups, out of any section. */
@@ -1487,6 +1565,8 @@ export function SessionList({
   onTurnOnWebSync,
   onOpenMessageResult,
   signedIn,
+  webProjects,
+  revealRequest,
 }: {
   sessions: ChatSessionSummary[];
   mode: ChatSessionMode;
@@ -1551,6 +1631,10 @@ export function SessionList({
   onTurnOnWebSync?: () => void;
   /** Signing out clears the multi-selection. */
   signedIn?: boolean;
+  /** Chat only; see SidebarWebProjects. */
+  webProjects?: SidebarWebProjects;
+  /** Expands the chat's project and scrolls its row into view (the header breadcrumb); `at` makes a repeat count. */
+  revealRequest?: { sessionId: string; at: number };
 }) {
   const [query, setQuery] = useState('');
   const reviewRecords = useReviewRecords();
@@ -1606,6 +1690,13 @@ export function SessionList({
   const [revealId, setRevealId] = useState<string | null>(null);
   const dragFrame = useRef(0);
   const [nameRequest, setNameRequest] = useState<SectionNameRequest | null>(null);
+  const projectsOn = mode === 'chat' && !!webProjects;
+  const projectList = projectsOn && webProjects.state.status === 'ready' ? webProjects.state.projects : NO_PROJECTS;
+  const [openProjects, setOpenProjects] = useState<ReadonlySet<string>>(() => new Set());
+  const [shareRequest, setShareRequest] = useState<{ sessionId: string; project: WebProject } | null>(null);
+  const [projectNameRequest, setProjectNameRequest] = useState<{ sessionId?: string } | null>(null);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const [projectDrop, setProjectDrop] = useState<string | null>(null);
   const [messageTarget, setMessageTarget] = useState<ChatSessionSummary | null>(null);
   // Selected title-search hits from pages not loaded yet, so a query change does not drop them.
   const [heldHits, setHeldHits] = useState<ReadonlyMap<string, ChatSessionSummary>>(NO_HELD_HITS);
@@ -1676,11 +1767,45 @@ export function SessionList({
       importedInline,
       nested && !searching,
       attentionRank,
-      today
+      today,
+      projectList
     );
-    // An empty section under a search is only noise; with no query it stays so it can be found.
-    return searching ? { ...grouped, custom: grouped.custom.filter(group => group.sessions.length > 0) } : grouped;
-  }, [matching, mode, userSections, searching, importedInline, nested, rankedPrs, today]);
+    // An empty section or project under a search is only noise; with no query it stays so it can be found.
+    return searching
+      ? {
+          ...grouped,
+          custom: grouped.custom.filter(group => group.sessions.length > 0),
+          webProjects: grouped.webProjects.filter(group => group.sessions.length > 0),
+        }
+      : grouped;
+  }, [matching, mode, userSections, searching, importedInline, nested, rankedPrs, today, projectList]);
+
+  // A search shows every matching project open; otherwise a project shows its chats when expanded.
+  const isProjectOpen = useCallback(
+    (projectId: string) => searching || openProjects.has(projectId),
+    [searching, openProjects]
+  );
+  const expandProject = useCallback((projectId: string) => {
+    setOpenProjects(current => (current.has(projectId) ? current : new Set(current).add(projectId)));
+  }, []);
+  const projectOfSession = useMemo(() => {
+    const byId = new Map<string, WebProject>();
+    for (const group of sections.webProjects) for (const session of group.sessions) byId.set(session.id, group.project);
+    return byId;
+  }, [sections.webProjects]);
+  // The Add to project menu lists projects in the order the sidebar draws them; a search's hidden ones go last.
+  // Keyed on the order itself, so a session update that leaves it alone does not redraw every memoised row.
+  const projectOrder = sections.webProjects.map(group => group.project.id).join('\n');
+  const menuProjects = useMemo(() => {
+    const rank = new Map(projectOrder.split('\n').map((id, index) => [id, index]));
+    const at = (project: WebProject) => rank.get(project.id) ?? Number.MAX_SAFE_INTEGER;
+    return [...projectList].sort((a, b) => at(a) - at(b));
+  }, [projectOrder, projectList]);
+  // The project holding the open chat opens with it, so the selection is never hidden in a fold.
+  const activeProjectId = activeId ? projectOfSession.get(activeId)?.id : undefined;
+  useEffect(() => {
+    if (activeProjectId) expandProject(activeProjectId);
+  }, [activeProjectId, expandProject]);
 
   // Strings, not the hint objects, reach the memoised rows, so an unrelated session update leaves them be.
   // No hints with nesting off: the setting brings back the plain flat list.
@@ -1738,6 +1863,7 @@ export function SessionList({
     refHits.length === 0 &&
     sections.pinned.length === 0 &&
     sections.custom.length === 0 &&
+    sections.webProjects.length === 0 &&
     sections.projects.length === 0 &&
     sections.loose.length === 0 &&
     sections.archived.length === 0 &&
@@ -1753,9 +1879,13 @@ export function SessionList({
   const ordered = useMemo(
     () => [
       ...refHits.map(hit => hit.session),
-      ...orderedSessions(sections, { isOpen: sessionId => !isFolded(sessionId), includeImported: importedShown }),
+      ...orderedSessions(sections, {
+        isOpen: sessionId => !isFolded(sessionId),
+        includeImported: importedShown,
+        isProjectOpen,
+      }),
     ],
-    [refHits, sections, importedShown, isFolded]
+    [refHits, sections, importedShown, isFolded, isProjectOpen]
   );
   const messageHits = useMemo(
     () =>
@@ -1895,6 +2025,55 @@ export function SessionList({
     setNameRequest({ kind: 'create', sessionIds: movableIds });
   };
 
+  const [scrollTarget, setScrollTarget] = useState<{ sessionId: string; at: number } | null>(null);
+  const revealInProject = (sessionId: string, projectId: string) => {
+    setRevealId(sessionId);
+    expandProject(projectId);
+    setScrollTarget({ sessionId, at: Date.now() });
+  };
+  useEffect(() => {
+    if (!scrollTarget) return;
+    sessionRowElement(scrollRoot, scrollTarget.sessionId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [scrollTarget, scrollRoot, sections]);
+  useEffect(() => {
+    if (!revealRequest) return;
+    const project = projectOfSession.get(revealRequest.sessionId);
+    if (project) revealInProject(revealRequest.sessionId, project.id);
+    // Only a new request reveals; the project list changing under an old one must not scroll again.
+  }, [revealRequest]);
+
+  const runProjectAdd = async (sessionId: string, project: WebProject, dontAskAgain = false): Promise<void> => {
+    if (!webProjects) return;
+    setProjectError(null);
+    const added = await webProjects.onAdd(sessionId, project.id).catch(() => false);
+    if (!added) {
+      setProjectError(`Could not add the chat to ${project.name}. Try again.`);
+      return;
+    }
+    if (dontAskAgain) skipShareConfirm(project.id);
+    revealInProject(sessionId, project.id);
+  };
+  const requestProjectAdd = (sessionId: string, project: WebProject) => {
+    if (shareConfirmSkipped(project.id)) void runProjectAdd(sessionId, project);
+    else setShareRequest({ sessionId, project });
+  };
+  const removeFromProject = async (sessionId: string, project: WebProject) => {
+    if (!webProjects) return;
+    setProjectError(null);
+    const removed = await webProjects.onRemove(sessionId, project.id).catch(() => false);
+    if (!removed) setProjectError(`Could not remove the chat from ${project.name}. Try again.`);
+    else setRevealId(sessionId);
+  };
+  const submitProjectName = async (name: string): Promise<boolean> => {
+    if (!webProjects || !projectNameRequest) return false;
+    const { sessionId } = projectNameRequest;
+    const projectId = await webProjects.onCreate(name, sessionId);
+    if (!projectId) return false;
+    if (sessionId) revealInProject(sessionId, projectId);
+    else expandProject(projectId);
+    return true;
+  };
+
   // Read inside the key handler so the listener is bound once rather than rebuilt on every
   // keystroke in the search box, which re-orders this list. The row actions read it for the
   // same reason: the shell hands down fresh callbacks on every render, and passing those to
@@ -1922,6 +2101,8 @@ export function SessionList({
     onExport,
     onCopySession,
     sectionActions,
+    requestProjectAdd,
+    removeFromProject,
   };
   const target = useRef(latest);
   target.current = latest;
@@ -2000,6 +2181,9 @@ export function SessionList({
         // starting one is what opens the empty sections' drop slots.
         dragFrame.current = requestAnimationFrame(() => setDraggedSession(sessionId));
       },
+      addToProject: (sessionId, project) => target.current.requestProjectAdd(sessionId, project),
+      removeFromProject: (sessionId, project) => void target.current.removeFromProject(sessionId, project),
+      requestNewProject: sessionId => setProjectNameRequest({ sessionId }),
     };
   }, [moveSession, canCopy, canDeleteMany, extendSelection, toggleSelected, clearSelection]);
 
@@ -2107,6 +2291,8 @@ export function SessionList({
         orchestrator={orchestrators.shown.has(session.id)}
         orchestratorAutomatic={orchestrators.automatic.has(session.id)}
         showHost={showHost}
+        projects={projectsOn ? menuProjects : undefined}
+        projectId={projectOfSession.get(session.id)?.id}
         {...selectionProps(session.id)}
       />,
       ...(folded
@@ -2193,6 +2379,113 @@ export function SessionList({
     if (selection.has(sessionId) && selection.size > 1) moveSelected(null);
     else if (sectionOf(userSections, sessionId) !== undefined) moveSession(sessionId, null);
   };
+
+  // A web chat not already in the project lands in it; anything else is refused, with no highlight.
+  const projectTakesDrag = (projectId: string) => {
+    if (!draggedSession || batchDrag) return false;
+    const dragged = sessions.find(session => session.id === draggedSession);
+    return !!dragged && webNotebookIdOf(dragged) !== undefined && projectOfSession.get(dragged.id)?.id !== projectId;
+  };
+  const dragOverProject = (projectId: string) => (event: DragEvent<HTMLElement>) => {
+    if (!draggedSession || !event.dataTransfer.types.includes(SESSION_DRAG_TYPE)) return;
+    event.stopPropagation();
+    if (dropTarget !== null) setDropTarget(null);
+    if (!projectTakesDrag(projectId)) {
+      event.dataTransfer.dropEffect = 'none';
+      if (projectDrop !== null) setProjectDrop(null);
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    if (projectDrop !== projectId) setProjectDrop(projectId);
+  };
+  const dropOnProject = (project: WebProject) => (event: DragEvent<HTMLElement>) => {
+    const sessionId = event.dataTransfer.getData(SESSION_DRAG_TYPE);
+    if (!sessionId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const takes = projectTakesDrag(project.id);
+    actions.drag(null);
+    setProjectDrop(null);
+    if (takes) requestProjectAdd(sessionId, project);
+  };
+
+  const webProjectGroup = (group: WebProjectGroup) => {
+    const open = isProjectOpen(group.project.id);
+    return (
+      <Box key={group.project.id} data-testid="sidebar-project" data-project-id={group.project.id}>
+        <ProjectGroupRow
+          project={group.project}
+          open={open}
+          onToggle={next =>
+            setOpenProjects(current => {
+              const updated = new Set(current);
+              if (next) updated.add(group.project.id);
+              else updated.delete(group.project.id);
+              return updated;
+            })
+          }
+          onNewChat={() => webProjects?.onNewChat(group.project.id)}
+          onOpenOnWeb={() => webProjects?.onOpenOnWeb(group.project.id)}
+          dropTarget={projectDrop === group.project.id}
+          onDragOver={dragOverProject(group.project.id)}
+          onDrop={dropOnProject(group.project)}
+          onDragLeave={event => {
+            if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+              setProjectDrop(null);
+            }
+          }}
+        />
+        {open &&
+          (group.sessions.length > 0 ? (
+            <Box sx={{ pl: `${NEST_INDENT}px` }}>
+              <CappedSessionRows
+                groupKey={`web-project:${group.project.id}`}
+                testIdPrefix="sidebar-web-project"
+                sessions={group.sessions}
+                uncapped={searching}
+                activeId={activeId}
+                statuses={statuses}
+                revealId={revealId}
+                row={row}
+                descendants={descendants}
+              />
+            </Box>
+          ) : (
+            <ProjectsNote indent>No chats yet</ProjectsNote>
+          ))}
+      </Box>
+    );
+  };
+
+  // Loading and failed draw the label with a note; a ready account with no projects draws nothing.
+  const projectsBlock = (() => {
+    if (!projectsOn || !webProjects) return null;
+    const { state } = webProjects;
+    if (state.status === 'ready' && sections.webProjects.length === 0) return null;
+    if (state.status !== 'ready' && searching) return null;
+    return (
+      <Box data-testid="sidebar-projects">
+        <ProjectsLabel onNewProject={() => setProjectNameRequest({})} />
+        {state.status === 'loading' && <ProjectsNote>Loading projects...</ProjectsNote>}
+        {state.status === 'error' && (
+          <ProjectsNote>
+            Could not load projects.
+            <Button
+              size="sm"
+              variant="plain"
+              onClick={webProjects.onRetry}
+              sx={{ ml: 0.5, minHeight: 0, py: 0, px: 0.5, fontSize: 'inherit' }}
+              data-testid="sidebar-projects-retry-btn"
+            >
+              Try again
+            </Button>
+          </ProjectsNote>
+        )}
+        {sections.webProjects.map(webProjectGroup)}
+      </Box>
+    );
+  })();
 
   const customGroup = (group: CustomGroup) => (
     <Box
@@ -2424,6 +2717,18 @@ export function SessionList({
             {sectionError}
           </Alert>
         )}
+        {projectError && (
+          <Alert
+            size="sm"
+            color="danger"
+            variant="soft"
+            sx={{ cursor: 'pointer', mx: 0.5 }}
+            onClick={() => setProjectError(null)}
+            data-testid="chat-project-error"
+          >
+            {projectError}
+          </Alert>
+        )}
       </Stack>
 
       <Box
@@ -2499,6 +2804,8 @@ export function SessionList({
               </Box>
             )}
 
+            {projectsBlock}
+
             {sections.custom.map(customGroup)}
 
             {sections.projects.map(group => {
@@ -2540,7 +2847,7 @@ export function SessionList({
             {sections.dated ? (
               <DateGroupLists
                 groups={sections.dated}
-                divided={sections.pinned.length > 0 || sections.custom.length > 0}
+                divided={sections.pinned.length > 0 || projectsBlock !== null || sections.custom.length > 0}
                 row={row}
               />
             ) : (
@@ -2683,11 +2990,39 @@ export function SessionList({
           <MenuItem onClick={() => setNameRequest({ kind: 'create' })} data-testid="sidebar-context-new-section-btn">
             New section
           </MenuItem>
+          {projectsOn && (
+            <MenuItem onClick={() => setProjectNameRequest({})} data-testid="sidebar-context-new-project-btn">
+              New project...
+            </MenuItem>
+          )}
         </Menu>
       </Dropdown>
 
       {nameRequest && (
         <SectionNameDialog request={nameRequest} onSubmit={submitSectionName} onClose={() => setNameRequest(null)} />
+      )}
+
+      {projectNameRequest && (
+        <ProjectNameDialog
+          forChat={!!projectNameRequest.sessionId}
+          onSubmit={submitProjectName}
+          onClose={() => setProjectNameRequest(null)}
+        />
+      )}
+
+      {shareRequest && (
+        <ShareConfirmDialog
+          project={shareRequest.project}
+          onConfirm={async dontAskAgain => {
+            await runProjectAdd(shareRequest.sessionId, shareRequest.project, dontAskAgain);
+            setShareRequest(null);
+          }}
+          onCancel={() => {
+            const { sessionId } = shareRequest;
+            setShareRequest(null);
+            requestAnimationFrame(() => focusRowMenuButton(scrollRoot, sessionId));
+          }}
+        />
       )}
 
       {messageTarget && <MessageSessionDialog session={messageTarget} onClose={() => setMessageTarget(null)} />}

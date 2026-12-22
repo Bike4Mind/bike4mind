@@ -99,6 +99,9 @@ import { registerSessionExportIpc } from './sessionExportIpc';
 import { registerLocalDataExportIpc } from './localDataExportIpc';
 import { confirmArchiveFromIpc } from './sessionArchive';
 import { registerSessionCreateIpc } from './sessionCreateIpc';
+import { ProjectCatalog } from './ProjectCatalog';
+import { registerWebProjectsIpc } from './webProjectsIpc';
+import { openProjectOnWeb } from '../handoff';
 import { registerTemporarySessionIpc } from './temporarySessionIpc';
 import { registerSessionOrchestrateIpc } from './sessionOrchestrateIpc';
 import { placeNewSession, registerSidebarIpc } from './sidebarIpc';
@@ -497,6 +500,14 @@ export function registerChat(
 
   const historyScopeKey = () => sessionScopeKeyForChat(auth.getState());
 
+  const projectCatalog = new ProjectCatalog({
+    api: () => auth.getApiClient(),
+    scopeKey: accountScopeKey,
+    publish: state => send(IPC_CHANNELS.webProjectsChanged, state),
+    logger,
+  });
+  onAuthStateChanged(() => projectCatalog.syncScope());
+
   // Windows get stream events from the host protocol (HostServer); this is main's own reaction to them.
   const observeStreamEvent = (event: ChatStreamEvent) => {
     logDownstream('session/event', event);
@@ -664,6 +675,8 @@ export function registerChat(
       artifacts,
       modelServerNames: async () => new Map((await modelServers.views()).map(server => [server.id, server.name])),
       discardUnsentWebNotebook: notebookId => claudeImport.discardUnsentWebNotebook(notebookId),
+      webProjectIdFor: notebookId => projectCatalog.projectIdForNotebook(notebookId),
+      onWebProjectMissing: () => void projectCatalog.refresh(),
     },
     hooks: {
       sessionClosed: hooks.sessionClosed,
@@ -1031,15 +1044,33 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.capabilitiesGetState, () => capabilityIpc.getState());
   ipcMain.handle(IPC_CHANNELS.capabilitiesRevoke, (_event, grantId: unknown) => capabilityIpc.revoke(grantId));
   registerTemporarySessionIpc(ipcMain, service);
+  registerWebProjectsIpc(ipcMain, {
+    catalog: projectCatalog,
+    getSession: sessionId => store.get(sessionId),
+    openProjectOnWeb: projectId => openProjectOnWeb(auth, projectId),
+    logger,
+  });
   registerSessionCreateIpc(ipcMain, {
     createSession: (mode, options) => runtime.createSession(mode, options),
     createWebSession: async request => {
+      let created: Awaited<ReturnType<typeof claudeImport.createWebChat>>;
       try {
-        return (await service.firstSendStaysLocal(request)) ? null : await claudeImport.createWebChat(request);
+        created = (await service.firstSendStaysLocal(request)) ? null : await claudeImport.createWebChat(request);
       } catch (error) {
         logger.warn(`CHAT: starting a local chat, as a web chat could not start: ${String(error)}`);
         return null;
       }
+      // "New chat in project": in the project before its first turn, so that turn carries it. A
+      // failed add leaves an ordinary web chat, which the sidebar then draws outside the project.
+      const notebookId = created?.importOrigin?.sourceId;
+      if (created && request.projectId && notebookId) {
+        await projectCatalog
+          .add(request.projectId, notebookId)
+          .catch((error: unknown) =>
+            logger.warn(`PROJECTS: could not add a new chat to its project: ${String(error)}`)
+          );
+      }
+      return created;
     },
     place: (sessionId, sectionId) =>
       placeNewSession(sidebarSections, sessionId, sectionId, error =>
@@ -1503,6 +1534,7 @@ export function registerChat(
     },
     send,
     logger,
+    onWebSyncPass: () => void projectCatalog.refresh(),
     webApi: () => auth.getApiClient(),
     notebookApi: () => auth.getApiClient(),
     isReplying: sessionId => service.isReplying(sessionId),

@@ -781,6 +781,13 @@ export interface ChatServiceDeps {
   attachments?: AttachmentStore;
   /** Uploads a synced web chat's attachments to the web files store. Replaced in tests. */
   uploadWebFile?: typeof uploadWebFile;
+  /**
+   * The Bike4Mind project a web notebook is in (ProjectCatalog), sent with each of its turns so
+   * the reply gets the project's files and instructions. Absent sends none.
+   */
+  webProjectIdFor?: (notebookId: string) => string | undefined;
+  /** The server could not find the project a turn named: re-read the project list so membership catches up. */
+  onWebProjectMissing?: () => void;
   deleteWebFile?: typeof deleteWebFile;
   /** Unsent composer text; a deleted conversation's draft goes with it. Absent in tests. */
   composerDrafts?: Pick<ComposerDraftStore, 'forget'>;
@@ -4557,6 +4564,7 @@ export class ChatService {
       if (!posted || questId !== null) stream.abort();
     });
 
+    const projectId = sourceId ? this.deps.webProjectIdFor?.(sourceId) : undefined;
     try {
       if (!sourceId) throw new Error('This chat is not linked to a web session.');
       const { endpoint } = await this.resolveServerConfig(api);
@@ -4583,6 +4591,7 @@ export class ChatService {
           ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
           ...(localToolsAvailable ? { desktop_shell: true as const, desktop_directory: true as const } : {}),
           client_submitted_at: Date.parse(promptAt),
+          ...(projectId ? { project_id: projectId } : {}),
         },
         event => {
           applying = applying.then(async () => {
@@ -4694,7 +4703,7 @@ export class ChatService {
           err instanceof SessionTurnRequestError && (err.status === 400 || err.status === 403 || err.status === 422)
             ? await this.unofferedWebChatModel(session.model)
             : null;
-        report({ kind: 'refused', error: refusedModel ?? reason });
+        report({ kind: 'refused', error: refusedModel ?? this.projectRefusal(err, projectId) ?? reason });
         return 'failed';
       }
       // A quest that started and never settled keeps running on the server after the stream is
@@ -4703,6 +4712,23 @@ export class ChatService {
       this.emit({ type: 'error', sessionId, messageId: replyId, message: reason, model: session.model });
       return 'failed';
     }
+  }
+
+  /**
+   * Words for a turn the server refused over its project (POST /api/v1/turns `project_id`): a 404 is a
+   * project that is gone or no longer shared with this account, which also re-reads the project list so
+   * the chat leaves it; a 403 with no error code is a sign-in that may not read projects.
+   */
+  private projectRefusal(err: unknown, projectId: string | undefined): string | null {
+    if (!projectId || !(err instanceof SessionTurnRequestError) || err.errorCode) return null;
+    if (err.status === 404) {
+      this.deps.onWebProjectMissing?.();
+      return "This chat's project is no longer available to you, so the message was not sent. Send it again to continue without the project.";
+    }
+    if (err.status === 403) {
+      return `This sign-in cannot use Bike4Mind projects, so the message was not sent. Remove the chat from its project to continue. (${err.message})`;
+    }
+    return null;
   }
 
   private async runLinkedDesktopTool(

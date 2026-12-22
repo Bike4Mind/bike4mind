@@ -181,6 +181,80 @@ describe('ChatService linked web turns', () => {
     });
   });
 
+  describe('the Bike4Mind project the chat is in', () => {
+    it("sends the notebook's project with the turn", async () => {
+      const asked: string[] = [];
+      deps.webProjectIdFor = notebookId => {
+        asked.push(notebookId);
+        return 'project-1';
+      };
+      service = new ChatService(deps);
+      await sendLinked();
+      expect(asked).toHaveLength(1);
+      expect(turnPosts()[0][1]).toHaveProperty('project_id', 'project-1');
+    });
+
+    it('sends no project for a chat in none', async () => {
+      deps.webProjectIdFor = () => undefined;
+      service = new ChatService(deps);
+      await sendLinked();
+      expect(turnPosts()[0][1]).not.toHaveProperty('project_id');
+    });
+
+    const refuseProject = (status: number, body: Record<string, unknown>) =>
+      post.mockRejectedValueOnce(
+        Object.assign(new Error(`Request failed with status code ${status}`), {
+          isAxiosError: true,
+          response: { status, data: JSON.stringify(body) },
+        })
+      );
+
+    it('says the project is gone and re-reads the project list on a 404', async () => {
+      const onWebProjectMissing = vi.fn();
+      deps.webProjectIdFor = () => 'project-1';
+      deps.onWebProjectMissing = onWebProjectMissing;
+      service = new ChatService(deps);
+      refuseProject(404, { message: 'Project not found' });
+
+      expect(await service.send(SESSION_ID, 'new question')).toEqual({
+        ok: false,
+        error:
+          "This chat's project is no longer available to you, so the message was not sent. Send it again to continue without the project.",
+      });
+      expect(onWebProjectMissing).toHaveBeenCalledOnce();
+    });
+
+    it('says the sign-in cannot use projects on a 403 with no error code', async () => {
+      deps.webProjectIdFor = () => 'project-1';
+      service = new ChatService(deps);
+      refuseProject(403, { message: 'Missing projects:read' });
+
+      expect(await service.send(SESSION_ID, 'new question')).toMatchObject({
+        ok: false,
+        error: expect.stringMatching(/^This sign-in cannot use Bike4Mind projects.*Missing projects:read/),
+      });
+    });
+
+    it("keeps the server's words for a 403 that carries an error code, or a 404 with no project", async () => {
+      deps.webProjectIdFor = () => 'project-1';
+      service = new ChatService(deps);
+      refuseProject(403, { message: 'Account suspended', errorCode: 'account_suspended' });
+      expect(await service.send(SESSION_ID, 'new question')).toMatchObject({
+        error: expect.stringMatching(/^Account suspended/),
+      });
+
+      const onWebProjectMissing = vi.fn();
+      deps.webProjectIdFor = () => undefined;
+      deps.onWebProjectMissing = onWebProjectMissing;
+      service = new ChatService(deps);
+      refuseProject(404, { message: 'Session not found' });
+      expect(await service.send(SESSION_ID, 'new question')).toMatchObject({
+        error: expect.stringMatching(/^Session not found/),
+      });
+      expect(onWebProjectMissing).not.toHaveBeenCalled();
+    });
+  });
+
   it.each(['once', 'deny', 'auto'] as const)(
     'returns a local command result after %s without forking the chat',
     async decision => {
