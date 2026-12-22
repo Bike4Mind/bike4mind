@@ -1088,6 +1088,9 @@ const RESUMABLE_UPLOAD_REFUSALS: ReadonlySet<WebUploadRefusal> = new Set([
   'rate-limited',
 ]);
 
+/** The error code POST /api/v1/turns gives a `project_id` the caller cannot read. */
+const PROJECT_NOT_FOUND_CODE = 'project_not_found';
+
 export class ChatService {
   studioDisposed?: () => void;
   studioWithSessionDeletion?: <T>(sessionId: string, remove: () => Promise<T>) => Promise<T>;
@@ -4715,20 +4718,15 @@ export class ChatService {
   }
 
   /**
-   * Words for a turn the server refused over its project (POST /api/v1/turns `project_id`): a 404 is a
-   * project that is gone or no longer shared with this account, which also re-reads the project list so
-   * the chat leaves it; a 403 with no error code is a sign-in that may not read projects.
+   * Words for a turn the server refused because it cannot find or read the chat's project. Only the
+   * `project_not_found` code counts: the turns route also answers 404 for a session the caller cannot
+   * write. The project list is re-read so membership catches up; nothing is removed on the server.
    */
   private projectRefusal(err: unknown, projectId: string | undefined): string | null {
-    if (!projectId || !(err instanceof SessionTurnRequestError) || err.errorCode) return null;
-    if (err.status === 404) {
-      this.deps.onWebProjectMissing?.();
-      return "This chat's project is no longer available to you, so the message was not sent. Send it again to continue without the project.";
-    }
-    if (err.status === 403) {
-      return `This sign-in cannot use Bike4Mind projects, so the message was not sent. Remove the chat from its project to continue. (${err.message})`;
-    }
-    return null;
+    if (!projectId || !(err instanceof SessionTurnRequestError) || err.errorCode !== PROJECT_NOT_FOUND_CODE)
+      return null;
+    this.deps.onWebProjectMissing?.();
+    return "This chat's project is no longer available to you, so the message was not sent. Send it again to continue without the project.";
   }
 
   private async runLinkedDesktopTool(
