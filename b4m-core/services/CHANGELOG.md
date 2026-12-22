@@ -1,5 +1,25 @@
 # @bike4mind/services
 
+## 33.15.0
+
+### Minor Changes
+
+- [#10762](https://github.com/Bike4Mind/bike4mind/pull/10762) [`5bf0b97`](https://github.com/Bike4Mind/bike4mind/commit/5bf0b97a3f6c743453bba3cb71f0e5e8e62b9ed3) Thanks [@onoya](https://github.com/onoya)! - let admins turn on official publishing and owners pick publishers
+
+### Patch Changes
+
+- [#10912](https://github.com/Bike4Mind/bike4mind/pull/10912) [`f2262ba`](https://github.com/Bike4Mind/bike4mind/commit/f2262ba8792b17fc29a4475e07dcea81a27fb774) Thanks [@julsanchez](https://github.com/julsanchez)! - title a chat about an attached file by its topic
+
+- Updated dependencies [[`5bf0b97`](https://github.com/Bike4Mind/bike4mind/commit/5bf0b97a3f6c743453bba3cb71f0e5e8e62b9ed3), [`e70d530`](https://github.com/Bike4Mind/bike4mind/commit/e70d5301dc1de22c566782666b99d0f010b0f8c9)]:
+  - @bike4mind/common@35.17.0
+  - @bike4mind/agents@1.11.11
+  - @bike4mind/auth@1.5.34
+  - @bike4mind/db-core@1.1.22
+  - @bike4mind/fab-pipeline@4.0.24
+  - @bike4mind/llm-adapters@2.15.10
+  - @bike4mind/mcp@2.3.24
+  - @bike4mind/utils@13.4.17
+
 ## 33.14.1
 
 ### Patch Changes

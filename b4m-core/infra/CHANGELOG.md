@@ -1,5 +1,11 @@
 # @bike4mind/infra
 
+## 8.9.0
+
+### Minor Changes
+
+- [#10864](https://github.com/Bike4Mind/bike4mind/pull/10864) [`cec2d9d`](https://github.com/Bike4Mind/bike4mind/commit/cec2d9d6803b57704e8d168d67f291a95184b8c2) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - accept email image uploads from email-campaigns:write API keys
+
 ## 8.8.0
 
 ### Minor Changes

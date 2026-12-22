@@ -1,5 +1,16 @@
 # @bike4mind/database
 
+## 0.4.64
+
+### Patch Changes
+
+- Updated dependencies [[`5bf0b97`](https://github.com/Bike4Mind/bike4mind/commit/5bf0b97a3f6c743453bba3cb71f0e5e8e62b9ed3), [`e70d530`](https://github.com/Bike4Mind/bike4mind/commit/e70d5301dc1de22c566782666b99d0f010b0f8c9)]:
+  - @bike4mind/common@35.17.0
+  - @bike4mind/db-core@1.1.22
+  - @bike4mind/fab-pipeline@4.0.24
+  - @bike4mind/llm-adapters@2.15.10
+  - @bike4mind/utils@13.4.17
+
 ## 0.4.63
 
 ### Patch Changes
