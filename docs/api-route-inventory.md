@@ -166,6 +166,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/email/jobs/[id]/summary` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/[id]/test-send` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/preview-recipients` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/newsletter/draft` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 0 |
 | `/api/admin/email/newsletter/render` | POST | jwt | - | POST: `support:read` or `email:manage` or `email:send` | no | - | 0 |
 | `/api/admin/email/templates` | GET, POST | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/templates/[id]` | GET, PUT, DELETE | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage`; DELETE: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
