@@ -151,16 +151,12 @@ export function matchesQuery(
 }
 
 /**
- * Whether picking `target` should first be confirmed: the conversation has run on a local or
- * self-hosted model, and the next message on a hosted one sends all of it to Bike4Mind.
+ * Whether the conversation has run on a local or self-hosted model, so picking a model in a group
+ * that takes it off this device (ModelGroup.leavesDevice) is confirmed first, and that group's
+ * heading warns.
  */
-export function needsHostedSwitchConfirm(
-  currentModelId: string | null,
-  target: Pick<ChatModelOption, 'id'>,
-  hasHistory: boolean
-): boolean {
-  if (!hasHistory || !currentModelId || !parseLocalModelId(currentModelId)) return false;
-  return modelLocation(target) === 'hosted';
+export function holdsLocalHistory(currentModelId: string | null, hasHistory: boolean): boolean {
+  return hasHistory && !!currentModelId && !!parseLocalModelId(currentModelId);
 }
 
 /** Per-machine UI chrome, so localStorage, like the session panel's flags (sessionPanelState.ts). */

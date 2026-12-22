@@ -2125,6 +2125,8 @@ type ChatStreamEventBody =
        * than keeping a total of its own.
        */
       baseUsage?: ChatUsage;
+      /** The model this run answers on, so a live reply records it before `done`; see ChatMessage.model. */
+      model?: string;
     }
   | { type: 'delta'; sessionId: string; messageId: string; text: string }
   | { type: 'tool-start'; sessionId: string; messageId: string; call: ChatToolCall }
@@ -2165,6 +2167,8 @@ type ChatStreamEventBody =
       sessionId: string;
       messageId: string;
       message: string;
+      /** The model the failed reply ran on, as `done` carries it. */
+      model?: string;
       stopReason?: string;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;
       /** What was measured before it failed; absent when the reply was already stored whole. */

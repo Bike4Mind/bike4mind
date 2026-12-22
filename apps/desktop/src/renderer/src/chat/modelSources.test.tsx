@@ -22,6 +22,12 @@ window.matchMedia ??= ((query: string) => ({
 
 const at = '2026-01-01T00:00:00.000Z';
 const prompt = (id: string): ChatMessage => ({ id, role: 'user', content: 'Hi', createdAt: at });
+const automatic = (id: string): ChatMessage => ({
+  ...prompt(id),
+  content: 'Command finished',
+  automatic: { kind: 'background-exit', processIds: ['p1'], summary: 'Command finished' },
+});
+const notice = (id: string): ChatMessage => ({ ...prompt(id), content: 'Note', system: true });
 const reply = (id: string, model?: string): ChatMessage => ({
   id,
   role: 'assistant',
@@ -112,6 +118,48 @@ describe('modelSwitches', () => {
     expect(result.before.size).toBe(0);
   });
 
+  it('counts a reply that records no model as having answered its prompt', () => {
+    // A failed or older reply with no model: a switch made after it belongs to the next prompt.
+    const failed = [prompt('u1'), reply('a1', 'gpt-5'), prompt('u2'), reply('a2')];
+    const pending = switches(failed, 'claude-sonnet');
+    expect(pending.before.size).toBe(0);
+    expect(pending.pending?.label).toBe('Switched to Claude Sonnet \u00b7 Hosted');
+    const answered = switches([...failed, prompt('u3'), reply('a3', 'claude-sonnet')], 'claude-sonnet');
+    expect(labels(answered)).toEqual({ u3: 'Switched to Claude Sonnet \u00b7 Hosted' });
+  });
+
+  it('keeps a switch made while a reply streams below the prompt that reply answers', () => {
+    // The streaming reply is stamped with its model at `start`.
+    const result = switches([prompt('u1'), reply('a1', 'gpt-5'), prompt('u2'), reply('a2', 'gpt-5')], 'claude-sonnet');
+    expect(result.before.size).toBe(0);
+    expect(result.pending?.label).toBe('Switched to Claude Sonnet \u00b7 Hosted');
+  });
+
+  it('marks a switch whose first turn was automatic before the row that started it', () => {
+    const answered = switches(
+      [prompt('u1'), reply('a1', 'gpt-5'), automatic('x1'), reply('a2', 'claude-sonnet')],
+      null
+    );
+    expect(labels(answered)).toEqual({ x1: 'Switched to Claude Sonnet \u00b7 Hosted' });
+    const running = switches([prompt('u1'), reply('a1', 'gpt-5'), automatic('x1')], 'claude-sonnet');
+    expect(running.pending).toBeNull();
+    expect(labels(running)).toEqual({ x1: 'Switched to Claude Sonnet \u00b7 Hosted' });
+    // A typed prompt still wins over an automatic row in the same gap.
+    const typed = switches(
+      [prompt('u1'), reply('a1', 'gpt-5'), automatic('x1'), prompt('u2'), reply('a2', 'claude-sonnet')],
+      null
+    );
+    expect(labels(typed)).toEqual({ u2: 'Switched to Claude Sonnet \u00b7 Hosted' });
+  });
+
+  it('falls back to a notice for an answered switch, but keeps an unsent one at the end', () => {
+    const answered = switches([prompt('u1'), reply('a1', 'gpt-5'), notice('n1'), reply('a2', 'claude-sonnet')], null);
+    expect(labels(answered)).toEqual({ n1: 'Switched to Claude Sonnet \u00b7 Hosted' });
+    const unsent = switches([prompt('u1'), reply('a1', 'gpt-5'), notice('n1')], 'claude-sonnet');
+    expect(unsent.before.size).toBe(0);
+    expect(unsent.pending?.label).toBe('Switched to Claude Sonnet \u00b7 Hosted');
+  });
+
   it('lets a source that owns a stamp name the place, ahead of the built-ins', () => {
     const engine: ModelSource = {
       id: 'engine',
@@ -164,6 +212,32 @@ describe('MessageThread model switch divider', () => {
     // The first sits right above the second prompt.
     const text = container.textContent ?? '';
     expect(text.indexOf('Switched to Claude Sonnet')).toBeLessThan(text.lastIndexOf('Hi'));
+    act(() => root.unmount());
+  });
+
+  it('draws the separator above an automatic turn that started on the new model', () => {
+    Element.prototype.scrollIntoView = () => {};
+    container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const messages = [prompt('u1'), reply('a1', 'gpt-5'), automatic('x1'), reply('a2', 'claude-sonnet')];
+    act(() =>
+      root.render(
+        <CssVarsProvider>
+          <MessageThread
+            messages={messages}
+            sessionId="s1"
+            streaming={false}
+            onRespond={() => {}}
+            modelSwitches={switches(messages, 'claude-sonnet')}
+          />
+        </CssVarsProvider>
+      )
+    );
+    const text = container.textContent ?? '';
+    const divider = text.indexOf('Switched to Claude Sonnet');
+    expect(divider).toBeGreaterThan(text.indexOf('Hello'));
+    expect(divider).toBeLessThan(text.indexOf('Command finished'));
     act(() => root.unmount());
   });
 });

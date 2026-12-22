@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type ReactElement,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -78,7 +79,7 @@ import { railGroupId, ReplyStatsRail, turnGridSx, useRailDrawn } from './ReplySt
 import { clampWindow, extendWindow, initialWindow, WINDOW_STEP, type ThreadWindow } from './threadWindow';
 import { ToolCallList, type MoveCallToBackground, type RespondToApproval } from './ToolCallList';
 import { OrphanVideoJobs } from './VideoJobCard';
-import type { ModelSwitches } from './modelSources';
+import type { ModelSwitch, ModelSwitches } from './modelSources';
 import { ModelSwitchDivider } from './ModelSwitchDivider';
 import { WebFileRow, WebMediaList } from './WebParts';
 import { isWebMirroredId } from '@shared/claudeImport';
@@ -1394,6 +1395,41 @@ export function MessageThread({
     const message = messages[index];
     return !message || !childCards.folded.has(message.id) || index === childCards.anchor;
   };
+  const staleNotice = useCallback(
+    (message: ChatMessage, index: number) =>
+      !!message.hostStopped && !message.sideChatOf && !message.childReport && index < lastSettledReply,
+    [lastSettledReply]
+  );
+  // A switch anchored on a row the thread does not draw (a notice folded into the child cards, a
+  // stale host-stopped notice) moves down to the next row it does.
+  const switchesAt = useMemo(() => {
+    const before = modelSwitches?.before;
+    const drawn = new Map<string, ModelSwitch>();
+    if (!before?.size) return drawn;
+    let carried: ModelSwitch | undefined;
+    messages.forEach((message, index) => {
+      carried = before.get(message.id) ?? carried;
+      const hidden =
+        (childCards.folded.has(message.id) && index !== childCards.anchor) ||
+        (message.system && staleNotice(message, index));
+      if (carried && !hidden) {
+        drawn.set(message.id, carried);
+        carried = undefined;
+      }
+    });
+    return drawn;
+  }, [modelSwitches, messages, childCards, staleNotice]);
+  const withSwitch = (id: string, node: ReactElement): ReactElement => {
+    const switched = switchesAt.get(id);
+    return switched ? (
+      <Fragment key={node.key ?? id}>
+        <ModelSwitchDivider change={switched} />
+        {node}
+      </Fragment>
+    ) : (
+      node
+    );
+  };
   // Through a ref so UserTurn's memo holds: the callback changes with every thread update.
   const editRef = useRef(onEditMessage);
   editRef.current = onEditMessage;
@@ -1407,22 +1443,23 @@ export function MessageThread({
   // rules rather than a second rendering path that can drift from this one.
   const turn: RenderTurn = (message, index, skipRounds, end) => {
     if (message.boundary) return <BoundaryRow key={message.id} message={message} />;
-    if (message.automatic) return <AutomaticTurn key={message.id} message={message} />;
-    if (message.relay) return <RelayTurn key={message.id} message={message} />;
+    if (message.automatic) return withSwitch(message.id, <AutomaticTurn key={message.id} message={message} />);
+    if (message.relay) return withSwitch(message.id, <RelayTurn key={message.id} message={message} />);
     if (childCards.folded.has(message.id)) {
-      return index === childCards.anchor ? (
-        <ChildSessionCards key="child-session-cards" cards={childCards.cards} />
-      ) : null;
+      return index === childCards.anchor
+        ? withSwitch(message.id, <ChildSessionCards key="child-session-cards" cards={childCards.cards} />)
+        : null;
     }
     if (message.system) {
-      const stale = message.hostStopped && !message.sideChatOf && !message.childReport && index < lastSettledReply;
-      return stale ? null : <SystemTurn key={message.id} message={message} />;
+      return staleNotice(message, index)
+        ? null
+        : withSwitch(message.id, <SystemTurn key={message.id} message={message} />);
     }
     if (message.role === 'user') {
       // An optimistic prompt has no stored id yet for main to rewind to.
       const editWarning = message.id.startsWith(OPTIMISTIC_ID_PREFIX) ? undefined : warnings.get(message.id);
       // Always a fragment, so the prompt is not remounted when the failure row comes and goes.
-      const switched = modelSwitches?.before.get(message.id);
+      const switched = switchesAt.get(message.id);
       return (
         <Fragment key={message.id}>
           {switched && <ModelSwitchDivider change={switched} />}

@@ -15,7 +15,7 @@ import {
   filterOptions,
   matchesFilters,
   matchesQuery,
-  needsHostedSwitchConfirm,
+  holdsLocalHistory,
   NO_FILTERS,
   readModelPickerFilters,
   writeModelPickerFilters,
@@ -596,7 +596,7 @@ describe('ModelPicker filters', () => {
   });
 });
 
-// The decision of when to ask is needsHostedSwitchConfirm, covered case by case below.
+// Whether the conversation holds local history is holdsLocalHistory, covered case by case below.
 describe('ModelPicker hosted switch warning', () => {
   const models: ChatModelOption[] = [
     { id: 'local:ollama:qwen3:8b', name: 'qwen3:8b' },
@@ -851,15 +851,14 @@ describe('matchesQuery', () => {
   });
 });
 
-describe('needsHostedSwitchConfirm', () => {
-  it('asks only when a local conversation with messages moves to a hosted model', () => {
-    expect(needsHostedSwitchConfirm(qwen.id, haiku, true)).toBe(true);
-    expect(needsHostedSwitchConfirm(llama.id, haiku, true)).toBe(true);
-    expect(needsHostedSwitchConfirm(qwen.id, haiku, false)).toBe(false);
-    expect(needsHostedSwitchConfirm(qwen.id, llama, true)).toBe(false);
-    expect(needsHostedSwitchConfirm(haiku.id, bedrockHaiku, true)).toBe(false);
-    expect(needsHostedSwitchConfirm(null, haiku, true)).toBe(false);
-    expect(needsHostedSwitchConfirm('local:', haiku, true)).toBe(false);
+describe('holdsLocalHistory', () => {
+  it('holds only for a conversation with messages that ran on a local or self-hosted model', () => {
+    expect(holdsLocalHistory(qwen.id, true)).toBe(true);
+    expect(holdsLocalHistory(llama.id, true)).toBe(true);
+    expect(holdsLocalHistory(qwen.id, false)).toBe(false);
+    expect(holdsLocalHistory(haiku.id, true)).toBe(false);
+    expect(holdsLocalHistory(null, true)).toBe(false);
+    expect(holdsLocalHistory('local:', true)).toBe(false);
   });
 });
 

@@ -31,6 +31,7 @@ import {
   type ModelPickerFilters,
   type ServerRef,
   useModelPickerFilters,
+  holdsLocalHistory,
   visibleControls,
 } from './modelPickerFilters';
 import {
@@ -511,7 +512,7 @@ export function ModelPicker({
       ? options.servers.find(server => server.id === filters.server)?.name
       : undefined;
   const changeFilters = (change: Partial<ModelPickerFilters>) => setFilters(nextFilters(filters, change));
-  const leavingLocal = hasHistory && !!modelId && !!parseLocalModelId(modelId);
+  const leavingLocal = holdsLocalHistory(modelId, hasHistory);
 
   // A question asked about one conversation's model must not be answered for another's.
   const pendingKey = `${sessionId ?? ''}\n${modelId ?? ''}`;

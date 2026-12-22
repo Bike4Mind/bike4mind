@@ -230,7 +230,7 @@ export const HOSTED_SOURCE: ModelSource = {
   },
 };
 
-export const BUILT_IN_MODEL_SOURCES: readonly ModelSource[] = [LOCAL_SOURCE, HOSTED_SOURCE];
+export const BUILT_IN_MODEL_SOURCES: readonly ModelSource[] = [HOSTED_SOURCE, LOCAL_SOURCE];
 
 /** Every source the picker draws, fixed at module load. */
 export const MODEL_SOURCES: readonly ModelSource[] = extendModelSources(BUILT_IN_MODEL_SOURCES);
@@ -265,7 +265,7 @@ export interface ModelSwitch {
 }
 
 export interface ModelSwitches {
-  /** Keyed by the user message the switch comes before. */
+  /** Keyed by the user-side row (a prompt, automatic turn, relay or notice) the switch comes before. */
   before: ReadonlyMap<string, ModelSwitch>;
   /** The conversation's model has changed since its last reply and nothing has been sent on it yet. */
   pending: ModelSwitch | null;
@@ -278,7 +278,8 @@ function switchTo(place: ModelPlace): ModelSwitch {
 /**
  * Where a conversation changed model between replies, derived from the model each reply records
  * rather than stored. A switch is drawn before the first prompt after the last reply on the old
- * model; one the conversation has not sent on yet is drawn at the end.
+ * model, or, when no prompt was typed, before the row that started the turn (an automatic turn, a
+ * relay, a notice). One the conversation has not sent on yet is drawn at the end.
  */
 export function modelSwitches(
   messages: readonly ChatMessage[],
@@ -288,26 +289,33 @@ export function modelSwitches(
 ): ModelSwitches {
   const before = new Map<string, ModelSwitch>();
   let last: ModelPlace | null = null;
-  let promptAfterLast: string | null = null;
+  // The first row of each kind since the last reply.
+  let prompt: string | null = null;
+  let turnRow: string | null = null;
+  let notice: string | null = null;
   for (const message of messages) {
     if (message.role === 'user') {
-      if (!message.automatic && !message.relay && !message.system) promptAfterLast ??= message.id;
+      if (message.automatic || message.relay) turnRow ??= message.id;
+      else if (message.system) notice ??= message.id;
+      else prompt ??= message.id;
       continue;
     }
-    if (message.role !== 'assistant' || message.system || message.relay || message.boundary || !message.model) {
-      continue;
+    if (message.role !== 'assistant' || message.system || message.relay || message.boundary) continue;
+    const place = message.model ? placeOf(sources, message, context) : null;
+    if (place) {
+      const anchor = prompt ?? turnRow ?? notice;
+      if (last && place.key !== last.key && anchor) before.set(anchor, switchTo(place));
+      last = place;
     }
-    const place = placeOf(sources, message, context);
-    if (!place) continue;
-    if (last && place.key !== last.key && promptAfterLast) before.set(promptAfterLast, switchTo(place));
-    last = place;
-    promptAfterLast = null;
+    // A reply that records no model (older, synced from the web) still answered what came before it.
+    prompt = turnRow = notice = null;
   }
   const next = session?.model ? placeOf(sources, session, context) : null;
   if (!last || !next || next.key === last.key) return { before, pending: null };
-  // Sent but not answered yet: the prompt already went to the new model.
-  if (promptAfterLast) {
-    before.set(promptAfterLast, switchTo(next));
+  // Sent but not answered yet: the prompt already went to the new model. A notice starts no turn.
+  const sent = prompt ?? turnRow;
+  if (sent) {
+    before.set(sent, switchTo(next));
     return { before, pending: null };
   }
   return { before, pending: switchTo(next) };
