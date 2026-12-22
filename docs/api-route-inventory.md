@@ -457,6 +457,8 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/users/[userId]/erasure` | GET, POST | jwt | `admin:*` | GET: `users:delete`; POST: `users:delete` | no | - | 1: `components/admin/Users/Profile/actions/useAdminErasure.ts` |
 | `/api/admin/users/[userId]/erasure/preview` | POST | jwt | `admin:*` | POST: `users:delete` | no | - | 0 |
 | `/api/admin/users/[userId]/file-embedding-window` | POST | jwt | - | POST: `settings:manage` | no | - | 0 |
+| `/api/admin/users/[userId]/gear-claims` | GET | jwt | - | GET: `support:read` or `credits:adjust` or `gears:reset_claims` | no | - | 0 |
+| `/api/admin/users/[userId]/gear-claims/reset` | POST | jwt | - | POST: `gears:reset_claims` | no | - | 0 |
 | `/api/admin/users/[userId]/generate-api-key` | POST | jwt+key | `admin:*` | POST: `keys:revoke` | no | - | 1: `hooks/data/userApiKeys.ts` |
 | `/api/admin/users/[userId]/grant-subscription` | POST | jwt+key | `admin:*` | POST: `credits:adjust` | no | - | 1: `hooks/data/subscriptions.ts` |
 | `/api/admin/users/[userId]/home-organization` | GET, DELETE | jwt | - | GET: `users:moderate`; DELETE: `users:moderate` | no | - | 1: `components/admin/Users/Profile/actions/useAdminUserOrgMembership.ts` |

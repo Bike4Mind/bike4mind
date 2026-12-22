@@ -4,6 +4,7 @@ import {
   CreditHolderType,
   NotFoundError,
   type AdminGearClaim,
+  type AdminGearClaimResetResult,
   type AdminGearClaims,
   type ICreditTransaction,
 } from '@bike4mind/common';
@@ -39,10 +40,6 @@ export interface GearClaimResetRecord {
   /** The ledger row that took the credits back; absent when nothing was debited. */
   creditTransactionId?: string;
 }
-
-export type GearClaimResetResult =
-  | { outcome: 'reset'; was: 'paid' | 'queued'; creditsTakenBack: number; balance: number }
-  | { outcome: 'nothing_to_reset' };
 
 const claimTxId = (userId: string, item: GearClaimItem) =>
   item.kind === 'gear' ? gearTxId(userId, item.key) : gearPromoTxId(item.key, userId);
@@ -90,7 +87,7 @@ export async function resetGearClaim({
   reason: string;
   /** Runs inside the transaction, which can retry, so it must only write to the database. */
   audit: (record: GearClaimResetRecord) => Promise<void>;
-}): Promise<GearClaimResetResult> {
+}): Promise<AdminGearClaimResetResult> {
   const transactionId = claimTxId(userId, item);
   const resetId = randomUUID();
   const resetTransactionId = `${resetTxPrefix(userId)}${item.kind}:${item.key}:${resetId}`;

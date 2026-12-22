@@ -22,3 +22,15 @@ export type AdminGearClaim = z.infer<typeof adminGearClaimSchema>;
 
 export const adminGearClaimsSchema = z.object({ claims: z.array(adminGearClaimSchema) });
 export type AdminGearClaims = z.infer<typeof adminGearClaimsSchema>;
+
+/** POST /api/admin/users/[userId]/gear-claims/reset. `balance` is the user's balance after the reset. */
+export const adminGearClaimResetResultSchema = z.discriminatedUnion('outcome', [
+  z.object({
+    outcome: z.literal('reset'),
+    was: z.enum(['paid', 'queued']),
+    creditsTakenBack: z.number(),
+    balance: z.number(),
+  }),
+  z.object({ outcome: z.literal('nothing_to_reset') }),
+]);
+export type AdminGearClaimResetResult = z.infer<typeof adminGearClaimResetResultSchema>;
