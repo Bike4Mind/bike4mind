@@ -858,9 +858,23 @@ describe('POST /api/v1/turns', () => {
       expect(invoke.fn).not.toHaveBeenCalled();
     });
 
-    it('admits a project from an API key holding projects:read', async () => {
+    it('refuses a project from an API key without files:read, which could not load its context', async () => {
       db.findUser.mockResolvedValue({ id: USER.id });
       resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT, ApiKeyScope.READ_PROJECTS]));
+
+      const res = await post({ ...VALID_BODY, project_id: PROJECT_ID });
+
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ error: expect.stringContaining('files:read') });
+      expect(projects.shareable.findAccessibleById).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('admits a project from an API key holding projects:read and files:read', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(
+        apiKeyAuth([ApiKeyScope.AI_CHAT, ApiKeyScope.READ_PROJECTS, ApiKeyScope.READ_FILES])
+      );
       projects.shareable.findAccessibleById.mockResolvedValue({ id: PROJECT_ID });
       processQuest.mockResolvedValueOnce(undefined);
 

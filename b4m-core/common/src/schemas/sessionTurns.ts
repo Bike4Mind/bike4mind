@@ -87,7 +87,7 @@ export const SessionTurnRequestSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      'Project to run the turn in: its instructions and files are put in context, as for a turn sent from the project in the web app. When omitted, a signed-in turn without `prompt_mode` uses the project that holds the notebook if exactly one readable project does; an API key must name it. The caller must be able to read the project, and an API key must hold `projects:read`.'
+      'Project to run the turn in: its instructions and files are put in context, as for a turn sent from the project in the web app. When omitted, a signed-in turn without `prompt_mode` uses the project that holds the notebook if exactly one readable project does; an API key must name it. The caller must be able to read the project, and an API key must hold `projects:read` and `files:read`.'
     ),
   // The web send path uses this value as its "unlimited history" slider mark, which the core turns
   // into no window at all. Refused here so a count on the public contract only ever means a count.
