@@ -26,6 +26,7 @@ const coverOf = (overrides: Partial<FloorCoverInput>): ReturnType<typeof floorCo
   floorCover({
     floor: floorAsk('pr-merge'),
     command: 'gh pr merge 12 --squash',
+    parts: [overrides.command ?? 'gh pr merge 12 --squash'],
     irreversible: false,
     savedRules: null,
     turn: { messageId: 'm1', text: 'Merge #12 please.' },
@@ -149,6 +150,7 @@ describe('floorCover', () => {
       codes: ['pr-merge'],
       targets: ['pr-merge:acme/app#12'],
       messageId: 'm1',
+      parts: { commands: [0], call: true },
     });
   });
 
@@ -205,6 +207,7 @@ describe('floorCover', () => {
       by: 'saved-rule',
       codes: ['pr-merge'],
       rule: 'Bash(gh pr merge:*)',
+      parts: { commands: [0], call: true },
     });
     expect(
       coverOf({
@@ -391,5 +394,22 @@ describe('review round: binding and sentence shape', () => {
     ]) {
       expect(instructsMerge(text, '12', PLACE), text).toBe(true);
     }
+  });
+
+  it('counts an assignment alone as a part of the call, so an instruction never covers it', () => {
+    for (const assignment of ['PATH=./bin:$PATH', 'HOME=/tmp/x', 'GH_REPO=other/app', 'GH_HOST=example.test']) {
+      for (const join of ['; ', '\n']) {
+        const command = `${assignment}${join}gh pr merge 12`;
+        expect(coverOf({ command }), command).toBeNull();
+      }
+    }
+  });
+
+  it('asks when a short hedge with no target of its own comes just before the merge', () => {
+    for (const text of ["please don't.\n\nmerge #12", 'No.\n\nmerge #12', 'Stop. Merge #12.', 'wait\n\nmerge #12']) {
+      expect(instructsMerge(text, '12', PLACE), text).toBe(false);
+    }
+    expect(instructsMerge("Don't merge #13. Merge #12.", '12', PLACE)).toBe(true);
+    expect(instructsMerge('Thanks.\n\nmerge #12', '12', PLACE)).toBe(true);
   });
 });

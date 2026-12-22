@@ -161,9 +161,18 @@ export interface DecisionInput {
    * The call's floor ask is one the user plainly asked for in their latest typed turn, or one a saved allow
    * rule names by its action (statedConsent.ts). It settles the `protected` floor effect only: `irreversible`
    * and `refused` stay, as do an ask rule, the repeat-call guard and every other effect of the call.
+   * It settles that effect only on the parts it names; any other part's `protected` still asks.
    */
-  floorCover?: { by: 'instructed' } | { by: 'saved-rule'; rule: string };
+  floorCover?: ({ by: 'instructed' } | { by: 'saved-rule'; rule: string }) & { parts: CoveredParts };
 }
+
+/** The parts a floor cover reaches: command parts by `DecisionPart.index`, and the call part. */
+export type CoveredParts = { commands: readonly number[]; call: boolean };
+
+const reachesPart = (parts: CoveredParts, part: DecisionPart): boolean =>
+  part.kind === 'command'
+    ? part.index !== undefined && parts.commands.includes(part.index)
+    : part.kind === 'call' && parts.call;
 
 export type PartVerdict = 'allow' | 'ask' | 'deny';
 
@@ -204,7 +213,8 @@ function decideEffect(part: DecisionPart, effect: Effect, input: DecisionInput):
   const asksByRule = part.rule?.list === 'ask';
   if (FLOOR.has(effect)) {
     if (effect === 'refused') return { verdict: 'deny', step: 'floor', effect };
-    const covered = effect === 'protected' && input.floorCover && !asksByRule;
+    const covered =
+      effect === 'protected' && input.floorCover && reachesPart(input.floorCover.parts, part) && !asksByRule;
     if (covered && input.mode === 'auto' && input.looping) return { verdict: 'ask', step: 'loop', effect };
     if (covered && input.floorCover?.by === 'saved-rule') {
       return { verdict: 'allow', step: 'floor-rule', effect, rule: input.floorCover.rule };

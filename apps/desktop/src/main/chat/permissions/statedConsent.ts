@@ -1,5 +1,6 @@
 import type { ApprovalReasonCode } from './approvalReasons';
 import { commandWords, gitSubcommandIndex, operands, VALUED_GH_OPTIONS } from './commandWords';
+import type { CoveredParts } from './decide';
 import type { FloorVerdict } from './hardFloor';
 import { nestedScript, shellWords, unreadShellParts } from './shellText';
 
@@ -29,9 +30,10 @@ export type ConsentTarget = (
 export type TypedTurn = { messageId: string; text: string };
 
 /** What decideCall is told about a floor call: whether it runs, and on whose say-so. */
-export type FloorCover =
+export type FloorCover = (
   | { by: 'instructed'; codes: ApprovalReasonCode[]; targets: string[]; messageId: string }
-  | { by: 'saved-rule'; codes: ApprovalReasonCode[]; rule: string };
+  | { by: 'saved-rule'; codes: ApprovalReasonCode[]; rule: string }
+) & { parts: CoveredParts };
 
 /** A short, stable name for a target: what the log records and what a turn spends once. */
 export function targetKey(target: ConsentTarget): string {
@@ -162,7 +164,7 @@ export function consentTargets(command: string): ConsentTarget[] | null {
 
 /** Words that make a sentence something other than a plain go-ahead. */
 const HEDGE =
-  /\b(don'?t|do not|doesn'?t|not|never|no|without|unless|if|when|whenever|once|after|before|until|wait|later|tomorrow|should|shall|maybe|whether|instead)\b|n't\b/i;
+  /\b(don'?t|do not|doesn'?t|not|never|no|without|unless|if|when|whenever|once|after|before|until|wait|stop|cancel|nope|hold|later|tomorrow|should|shall|maybe|whether|instead)\b|n't\b/i;
 /** A request phrased as a question ("can you merge #12?") still asks for the action. */
 const POLITE_REQUEST = /^\s*(please\s+)?(can|could|would|will)\s+you\b/i;
 /**
@@ -229,7 +231,15 @@ function asksToMerge(sentence: string, number: string, place: ChatPlace): boolea
 
 /** Whether the user's text plainly asks to merge this pull request in the chat's repository. */
 export function instructsMerge(text: string, number: string, place: ChatPlace): boolean {
-  return sentences(text).some(sentence => asksToMerge(sentence, number, place));
+  const all = sentences(text);
+  return all.some(
+    (sentence, index) => !(index > 0 && holdsBack(all[index - 1])) && asksToMerge(sentence, number, place)
+  );
+}
+
+/** A short hedge with no target of its own ("No.", "Stop.", "please don't") reads as said of the merge after it. */
+function holdsBack(sentence: string): boolean {
+  return HEDGE.test(sentence) && sentence.split(/\s+/).length <= 4 && !/\d|https?:/i.test(sentence);
 }
 
 /** The verb words a saved rule must spell out to cover a floor code: a rule naming only the program never does. */
@@ -265,11 +275,12 @@ export type FloorCoverInput = {
   floor: FloorVerdict;
   /** The shell command, when the call is one. */
   command: string | undefined;
+  /** The text of each command part the tool scanned, by `DecisionPart.index`. */
+  parts: readonly string[];
   irreversible: boolean;
   /**
-   * When saved allow rules settle the call whole (`PermissionRuleSet.evaluate`): the allow rules the user saved
-   * through the app, one of which must name each always-ask part. Null otherwise. A rule read from a settings file
-   * a repository or the chat can write never counts.
+   * The allow rules the user saved through the app, one of which must name each always-ask action; null when
+   * none may count. A rule read from a settings file a repository or the chat can write never counts.
    */
   savedRules: readonly string[] | null;
   /** The latest turn's typed text; null when the turn was not opened by the user typing here. */
@@ -294,18 +305,26 @@ export function floorCover(input: FloorCoverInput): FloorCover | null {
   if (!targets || targets.length === 0) return null;
   // The floor and this file must agree on what the command does.
   if (!codes.every(code => targets.some(target => target.code === code))) return null;
-  if (input.savedRules) {
-    const covering = targets.map(target => input.savedRules?.find(rule => ruleCovers(rule, target)));
+  const { savedRules } = input;
+  if (savedRules) {
+    const coveringRule = (target: ConsentTarget) => savedRules.find(rule => ruleCovers(rule, target));
+    const covering = targets.map(coveringRule);
     const [first] = covering;
-    if (first !== undefined && covering.every(rule => rule !== undefined))
-      return { by: 'saved-rule', codes, rule: first };
+    if (first !== undefined && covering.every(rule => rule !== undefined)) {
+      // The cover reaches the parts whose own words a rule names; every other part is decided as it would be alone.
+      const commands = input.parts.flatMap((text, index) => {
+        const own = consentTargets(text);
+        return own && own.length > 0 && own.every(target => coveringRule(target) !== undefined) ? [index] : [];
+      });
+      return { by: 'saved-rule', codes, rule: first, parts: { commands, call: true } };
+    }
   }
   return instructedCover(input, targets, codes);
 }
 
-/** How many commands the shell text runs, as the floor reads it. */
+/** How many parts the shell text has, as the floor splits it: an assignment alone counts, as it can change the merge. */
 const commandParts = (command: string): number =>
-  unreadShellParts(command).filter(part => commandWords(shellWords(part)).words.length > 0).length;
+  unreadShellParts(command).filter(part => part.trim().length > 0).length;
 
 /** An instruction covers one PR merge in the chat's repository; a force-push needs a saved rule or the card. */
 function instructedCover(
@@ -323,5 +342,6 @@ function instructedCover(
   const key = targetKey({ code: 'pr-merge', number: target.number, repo: place.repo });
   if (input.spent.has(key)) return null;
   if (!instructsMerge(turn.text, target.number, place)) return null;
-  return { by: 'instructed', codes, targets: [key], messageId: turn.messageId };
+  const parts = { commands: input.parts.map((_, index) => index), call: true };
+  return { by: 'instructed', codes, targets: [key], messageId: turn.messageId, parts };
 }

@@ -12880,9 +12880,9 @@ function allowedBy(decided: CallDecision, prompt: ApprovalPrompt, mode: ChatAppr
   const { decision, parts, verdict, partRules, perPart, standing, namedSite } = decided;
   const steps = new Set(decision.parts.map(part => part.step));
   const { floorCover } = decided;
-  if (floorCover?.by === 'saved-rule' && steps.has('floor-rule') && verdict.decision === 'allow') {
+  if (floorCover?.by === 'saved-rule' && steps.has('floor-rule') && decided.floorRule) {
     return {
-      decidedBy: ruleDecider(decided.floorRule ?? verdict.rule),
+      decidedBy: ruleDecider(decided.floorRule),
       coveredFloor: { by: 'saved-rule', codes: floorCover.codes },
     };
   }

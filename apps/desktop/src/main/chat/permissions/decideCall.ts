@@ -115,7 +115,23 @@ export function decideCall(call: CallToDecide): CallDecision {
     always !== undefined &&
     always.commands.length > 0 &&
     !always.ungranted?.length;
-  const partRules = perPart && rules?.size && allowRules ? rules.shellParts(subject) : null;
+  const appAllowRules = allowRules
+    ? (rules?.rules ?? []).filter(rule => rule.list === 'allow' && savedInApp(rule))
+    : [];
+  const blockedByRule = verdict.decision === 'ask' || verdict.decision === 'deny';
+  const covered = floorCover({
+    floor,
+    command: CLAUDE_CODE_TOOLS.Bash.tools.includes(call.name) ? call.command : undefined,
+    parts: (always?.commands ?? []).map(command => command.text),
+    irreversible: prompt?.irreversible === true,
+    savedRules: blockedByRule ? null : appAllowRules.map(rule => rule.text),
+    turn: mode === 'auto' || mode === 'full' ? (call.turn ?? null) : null,
+    place: call.place ?? { repo: null, trackedPr: null },
+    spent: call.spentTargets ?? new Set(),
+  });
+  // A rule covers the always-ask part of a floor call only; its other parts take their own rules, as they would alone.
+  const byPartRules = perPart || covered?.by === 'saved-rule';
+  const partRules = byPartRules && rules?.size && allowRules ? rules.shellParts(subject) : null;
   const patterns = always && gate ? gate.allowedPatterns(sessionId, always.namespace) : [];
   // A call settled whole is covered by patterns only when every sub-command is, and the scan found no reason to ask.
   const everyCommandAllowed = Boolean(
@@ -150,18 +166,6 @@ export function decideCall(call: CallToDecide): CallDecision {
   // As on the card: the waiver applies only where the signed-in site is the prompt's one reason to ask.
   const namedSite =
     Boolean(prompt?.namedSite) && prompt?.reasonCodes?.length === 1 && prompt.reasonCodes[0] === 'signed-in-site';
-  const appAllowRules = allowRules
-    ? (rules?.rules ?? []).filter(rule => rule.list === 'allow' && savedInApp(rule))
-    : [];
-  const covered = floorCover({
-    floor,
-    command: CLAUDE_CODE_TOOLS.Bash.tools.includes(call.name) ? call.command : undefined,
-    irreversible: prompt?.irreversible === true,
-    savedRules: verdict.decision === 'allow' && !perPart ? appAllowRules.map(rule => rule.text) : null,
-    turn: mode === 'auto' || mode === 'full' ? (call.turn ?? null) : null,
-    place: call.place ?? { repo: null, trackedPr: null },
-    spent: call.spentTargets ?? new Set(),
-  });
   const decision = decide({
     mode,
     parts,
@@ -171,7 +175,12 @@ export function decideCall(call: CallToDecide): CallDecision {
     outsideSandboxRule: outsideSandboxRule?.text,
     outboundWriteRule: outboundWriteRule?.text,
     ...(covered
-      ? { floorCover: covered.by === 'saved-rule' ? { by: 'saved-rule', rule: covered.rule } : { by: 'instructed' } }
+      ? {
+          floorCover:
+            covered.by === 'saved-rule'
+              ? { by: 'saved-rule', rule: covered.rule, parts: covered.parts }
+              : { by: 'instructed', parts: covered.parts },
+        }
       : {}),
   });
   return {

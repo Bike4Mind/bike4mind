@@ -617,18 +617,74 @@ describe('a saved rule naming a merge (statedConsent.ts)', () => {
     }
   });
 
-  it('covers a merge chained with other commands only when rules cover those too', async () => {
-    for (const chained of [
-      'gh pr merge 12 --squash && gh pr view 12 --json state',
-      'gh pr view 12 --json state && gh pr merge 12 --squash',
-    ]) {
-      expect((await mergeIn(rule(DESKTOP_USER_SOURCE_ID), chained))('auto').decision.verdict).toBe('ask');
-      const both = ruleSet(
-        { allow: ['Bash(gh pr merge:*)', 'Bash(gh pr view:*)'], ask: [], deny: [] },
-        { id: DESKTOP_USER_SOURCE_ID, label: DESKTOP_USER_SOURCE_ID }
-      );
-      expect((await mergeIn(both, chained))('auto').decision.verdict, chained).toBe('allow');
+  const merged = (...sets: PermissionRuleSet[]) =>
+    new PermissionRuleSet(
+      sets.flatMap(set => set.rules),
+      [workspace.userData]
+    );
+  const listed = (id: string, lists: Partial<Record<'allow' | 'ask' | 'deny', readonly string[]>>) =>
+    ruleSet({ allow: [], ask: [], deny: [], ...lists }, { id, label: id });
+
+  it('covers the merge part only: every other part is decided as it would be alone', async () => {
+    for (const chained of ['gh pr view 12; gh pr merge 12', 'gh pr merge 12 --squash && gh pr view 12 --json state']) {
+      const decideIn = await mergeIn(rule(DESKTOP_USER_SOURCE_ID), chained);
+      expect(decideIn('auto').decision.verdict, chained).toBe('allow');
+      const asked = askedParts(decideIn('ask').decision);
+      expect(
+        asked.map(part => [part.id, part.step]),
+        chained
+      ).toEqual([[expect.stringContaining('gh pr view'), 'mode']]);
     }
+  });
+
+  it('asks when another part raises a floor stop of its own', async () => {
+    for (const chained of [
+      'gh pr merge 12; echo x > .claude/settings.local.json',
+      'gh pr merge 12; npm publish',
+      'gh pr merge 12 && gh pr merge 13 --admin',
+    ]) {
+      expect((await mergeIn(rule(DESKTOP_USER_SOURCE_ID), chained))('auto').decision.verdict, chained).toBe('ask');
+    }
+  });
+
+  it('lets a deny or ask rule on any part win', async () => {
+    const chained = 'gh pr view 12; gh pr merge 12';
+    const app = rule(DESKTOP_USER_SOURCE_ID);
+    const deny = merged(app, listed(DESKTOP_USER_SOURCE_ID, { deny: ['Bash(gh pr view:*)'] }));
+    expect((await mergeIn(deny, chained))('auto').decision.verdict).toBe('deny');
+    const ask = merged(app, listed(DESKTOP_USER_SOURCE_ID, { ask: ['Bash(gh pr view:*)'] }));
+    expect((await mergeIn(ask, chained))('full').decision.verdict).toBe('ask');
+    const askMerge = merged(app, listed(DESKTOP_USER_SOURCE_ID, { ask: ['Bash(gh pr merge 12)'] }));
+    expect((await mergeIn(askMerge))('full').decision.verdict).toBe('ask');
+  });
+
+  it('asks for a wrapper, an assignment or a variable in the merge part', async () => {
+    for (const command of [
+      'env GH_REPO=acme/other gh pr merge 12',
+      'GH_REPO=acme/other gh pr merge 12',
+      'gh pr merge $PR',
+    ]) {
+      expect((await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto').decision.verdict, command).toBe('ask');
+    }
+  });
+
+  it('never takes the merge cover from a Claude Code settings file, even beside an app rule for another part', async () => {
+    const both = merged(
+      rule(`cc-project:${workspace.main}`),
+      listed(DESKTOP_USER_SOURCE_ID, { allow: ['Bash(gh pr view:*)'] })
+    );
+    expect((await mergeIn(both, 'gh pr view 12; gh pr merge 12'))('auto').decision.verdict).toBe('ask');
+    expect((await mergeIn(both))('full').decision.verdict).toBe('ask');
+  });
+
+  it('covers a force-push, whose floor stop is on the whole call, when an app rule names it', async () => {
+    const command = 'git push --force origin main && echo ok';
+    const push = listed(DESKTOP_USER_SOURCE_ID, { allow: ['Bash(git push --force origin main)'] });
+    expect((await mergeIn(push, command))('auto').decision.verdict).toBe('allow');
+    expect(
+      (await mergeIn(listed(DESKTOP_USER_SOURCE_ID, { allow: ['Bash(git push origin main)'] }), command))('auto')
+        .decision.verdict
+    ).toBe('ask');
   });
 
   it('asks under the same rule read from a Claude Code settings file, and for a form the rule cannot bind', async () => {
