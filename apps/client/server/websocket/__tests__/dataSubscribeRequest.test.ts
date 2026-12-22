@@ -519,7 +519,7 @@ describe('dataSubscribeRequest WS handler - quest field scoping', () => {
     const collection = fakeCollection();
     mockFindModelByCollectionName.mockReturnValue(collection);
 
-    await func(questEvent() as any, {} as any, noopLogger as any);
+    await func(questEvent() as never, {} as never, noopLogger as never);
 
     const [scopedQuery, scopedFields] = collection.find.mock.calls[0];
     expect(scopedQuery.$and[1]).toEqual({ sessionId: { $in: ['sess-1'] } });
@@ -536,7 +536,7 @@ describe('dataSubscribeRequest WS handler - quest field scoping', () => {
     const error = new Error('lookup failed');
     mockSessionFind.mockRejectedValueOnce(error);
 
-    await expect(func(questEvent() as any, {} as any, noopLogger as any)).rejects.toBe(error);
+    await expect(func(questEvent() as never, {} as never, noopLogger as never)).rejects.toBe(error);
 
     expect(sendToConnection).toHaveBeenCalledWith('conn-1', expect.any(String), {
       action: 'data_subscribe_error',
@@ -557,7 +557,7 @@ describe('dataSubscribeRequest WS handler - quest field scoping', () => {
       throw error;
     });
 
-    await expect(func(questEvent() as any, {} as any, noopLogger as any)).rejects.toBe(error);
+    await expect(func(questEvent() as never, {} as never, noopLogger as never)).rejects.toBe(error);
 
     expect(sendToConnection).not.toHaveBeenCalled();
     expect(mockUpsertSubscriber).not.toHaveBeenCalled();
