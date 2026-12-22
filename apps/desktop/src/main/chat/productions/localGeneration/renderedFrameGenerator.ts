@@ -1,9 +1,10 @@
-import { copyFile, mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { STUDIO_OUTPUT_DEFAULT_SIZES } from '@bike4mind/common';
 import type { LocalGenerationRequest, LocalGenerator, LocalGeneratorAvailability } from './LocalGenerator';
 import { fileSlug } from './fileSlug';
+import { markSceneKeyFrame } from './sceneMark';
 import { HYPERFRAMES_NOT_INSTALLED, findHyperframes, runHyperframes } from './hyperframesCli';
 import { SCENE_KEYFRAME_PREFIX, pickSceneTemplate, sceneShot } from './sceneStyle';
 import { SCENE_SNAPSHOT_FRACTION, buildSceneHtml } from './sceneTemplates';
@@ -80,7 +81,7 @@ export interface RenderedFrameDeps {
 
 /**
  * Key frames rendered with HyperFrames from the shot's animated scene (sceneTemplates.ts), snapshotted once it is
- * all on screen; needs no GPU. The file is named with SCENE_KEYFRAME_PREFIX so the clip step renders the scene itself.
+ * all on screen; needs no GPU. The PNG is tagged (sceneMark.ts) so the clip step renders the scene itself.
  */
 export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): LocalGenerator {
   const findCli = deps.findCli ?? findHyperframes;
@@ -134,7 +135,10 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
       });
       const still = (await readdir(outDir).catch(() => [])).find(name => name.toLowerCase().endsWith('.png'));
       const path = join(frameDir, `${SCENE_KEYFRAME_PREFIX}${slug}.png`);
-      if (still) await rename(join(outDir, still), path);
+      if (still) {
+        await rename(join(outDir, still), path);
+        await writeFile(path, markSceneKeyFrame(await readFile(path)));
+      }
       const rendered = still ? await stat(path).catch(() => null) : null;
       if (!rendered?.size) throw new Error('HyperFrames finished without writing the key frame.');
       return { path, mimeType: 'image/png' };

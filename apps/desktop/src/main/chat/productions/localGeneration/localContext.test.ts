@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { localProductionContext } from './localContext';
+import { markSceneKeyFrame } from './sceneMark';
+import { tinyPng } from './tinyPng.testUtil';
 import { isSceneKeyFrame } from './sceneStyle';
 
 const media = vi.hoisted(() => ({
   getFile: vi.fn(),
-  fetchGenerated: vi.fn(async () => ({ bytes: Buffer.from('png') })),
+  fetchGenerated: vi.fn(async (): Promise<{ bytes: Buffer }> => ({ bytes: Buffer.from('png') })),
 }));
 
 vi.mock('../../media/MediaApiClient', () => ({
@@ -40,16 +42,19 @@ afterEach(async () => {
 describe('localProductionContext.download', () => {
   const context = () => localProductionContext({} as never, {} as never, []);
 
-  it('keeps the scene key frame marker so the clip step renders the scene', async () => {
-    media.getFile.mockResolvedValue(file('scene-keyframe-shot-1.png'));
+  it('knows a scene key frame by its bytes, under any file name, so the clip step renders the scene', async () => {
+    const marked = markSceneKeyFrame(tinyPng());
+    media.getFile.mockResolvedValue(file('local_abc.png'));
+    media.fetchGenerated.mockResolvedValueOnce({ bytes: marked });
     const path = await context().download('f-1', workDir);
     expect(basename(path)).toBe('scene-keyframe-input-f1.png');
     expect(isSceneKeyFrame(path)).toBe(true);
-    expect(await readFile(path, 'utf8')).toBe('png');
+    expect((await readFile(path)).equals(marked)).toBe(true);
   });
 
-  it('names any other key frame as an outside image', async () => {
-    media.getFile.mockResolvedValue(file('upload.png'));
+  it('names any other key frame as an outside image, whatever its name says', async () => {
+    media.getFile.mockResolvedValue(file('scene-keyframe-upload.png'));
+    media.fetchGenerated.mockResolvedValueOnce({ bytes: tinyPng() });
     const path = await context().download('f1', workDir);
     expect(basename(path)).toBe('input-f1.png');
     expect(isSceneKeyFrame(path)).toBe(false);

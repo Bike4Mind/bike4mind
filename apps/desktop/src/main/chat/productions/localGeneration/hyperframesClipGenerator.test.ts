@@ -110,16 +110,27 @@ describe('hyperframesClipGenerator', () => {
     expect(await stat(join(projectDir(), 'keyframe.png')).catch(() => null)).toBeNull();
   });
 
-  it('animates a key frame from elsewhere whole, under an animated text layer', async () => {
-    const deps = fakeDeps();
-    await createHyperframesClipGenerator(deps).generate(request());
+  it('animates a key frame from elsewhere whole, without its working title over it', async () => {
+    await createHyperframesClipGenerator(fakeDeps()).generate(request());
     const html = await readHtml();
+    expect(html).toContain('data-layout="image-overlay"');
+    expect(html).not.toContain('class="headline"');
+    expect(html).not.toContain('Run further');
+  });
+
+  it('puts the voice line over a key frame from elsewhere when captions are off', async () => {
+    const deps = fakeDeps();
+    await createHyperframesClipGenerator(deps).generate(
+      request({ options: { title: 'Run further', intent: 'hook', captions: false } })
+    );
+    const html = await readHtml();
+    expect(html).not.toContain('Run further');
     expect(html).toContain('data-layout="image-overlay"');
     expect(html).toContain('src="keyframe.png"');
     expect(html).toContain('object-fit: contain');
     expect(html).toContain('<div class="photo"><img src="keyframe.png" alt="" style="animation: slow-push 4s');
     expect(html).toContain('@keyframes slow-push { from { transform: scale(1); } to { transform: scale(1.04); } }');
-    expect(html).toContain('Run');
+    expect(html).toContain('Every');
     expect(html).toMatch(/class="w[^"]*" style="animation: word-up/);
     expect(await readFile(join(projectDir(), 'keyframe.png'), 'utf8')).toBe('png');
   });

@@ -9,7 +9,7 @@ import type {
   LocalGeneratorAvailability,
 } from './LocalGenerator';
 import { copyBrandLogo, readBrand, sharedKeyFrameBrand, type KeyFrameBrandSource } from './renderedFrameGenerator';
-import { isSceneKeyFrame, pickSceneTemplate, sceneShot } from './sceneStyle';
+import { isSceneKeyFrame, overlayWords, pickSceneTemplate, sceneShot } from './sceneStyle';
 import { SCENE_FPS, buildSceneHtml } from './sceneTemplates';
 
 const SHORT_SIDE_PX = 1080;
@@ -138,7 +138,7 @@ export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGe
       const logoFile = await copyBrandLogo(brand, projectDir);
       const html = buildSceneHtml({
         template: pickSceneTemplate(shot),
-        words: shot.text,
+        words: source.kind === 'image' ? overlayWords(request) : shot.text,
         colors: brand.colors,
         ...(brand.fontFamily && { fontFamily: brand.fontFamily }),
         ...(logoFile && { logoFile }),

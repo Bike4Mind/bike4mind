@@ -405,11 +405,12 @@ describe('production tools', () => {
         composition({ shots: [shot({ prompt: undefined, voiceLine: 'Go' })] }),
         { clips: 'local' }
       );
-      await productionGenerateShotTool.run({ compositionId: ID }, context);
+      const result = JSON.parse(await productionGenerateShotTool.run({ compositionId: ID }, context));
+      expect(result.shots[0].problem).toBeUndefined();
       expect(client.runAction).not.toHaveBeenCalled();
       expect(requests.map(request => request.step)).toEqual(['clips']);
       expect(requests[0]).not.toHaveProperty('inputPath');
-      expect(requests[0]).toMatchObject({ line: 'Go', options: { shotIndex: 0, shotCount: 1 } });
+      expect(requests[0]).toMatchObject({ line: 'Go', options: { shotIndex: 0, shotCount: 1, captions: true } });
       expect(current().shots[0]?.clipFileId).toBeDefined();
     });
 

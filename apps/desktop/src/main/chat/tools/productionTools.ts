@@ -669,7 +669,9 @@ export const productionGenerateShotTool: ToolDefinition = {
       }
 
       for (const shot of plan.selected) {
-        if (!shot.prompt && (plan.retake || !shot.chosenFileId))
+        // A prompt-less shot still gets a local clip rendered from its words, so it is not a problem then.
+        const wordsOnly = plan.animate && runsHere(production, 'clips') && !plan.retake;
+        if (!shot.prompt && (plan.retake || !shot.chosenFileId) && !wordsOnly)
           note(shot.id, { problem: 'no prompt; storyboard it first' });
         if (!needsTakes(shot, plan)) continue;
         context.report?.progress(`Making takes for ${shot.id}...`);

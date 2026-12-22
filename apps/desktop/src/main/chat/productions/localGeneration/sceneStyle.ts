@@ -68,7 +68,8 @@ export interface SceneStat {
   suffix: string;
 }
 
-const STAT = /([$\u20ac\u00a3]?)(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s?(%|x\b|k\b|m\b|\+)?/i;
+// A number standing alone: "24/7" and "B2B" are words, not stats.
+const STAT = /(?<![\w/.-])([$\u20ac\u00a3]?)(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?:\s?(%|x|k|m|\+))?(?![\w/-])/i;
 
 /** The first number worth counting up to in `text`; a bare year is not one. */
 export function sceneStat(text: string): SceneStat | undefined {
@@ -87,8 +88,33 @@ const hash = (text: string): number => {
   return h >>> 0;
 };
 
-const END = /\b(cta|call to action|end ?card|outro|closing|close|sign[- ]?off|offer|shop|buy|sign up|get started)\b/;
-const CONTRAST = /\b(problem|pain|before|vs|versus|contrast|solution|fix|myth)\b/;
+const END = /\b(cta|call to action|end ?card|outro|closing|sign[- ]?off|offer|shop now|buy|sign up|get started)\b/;
+
+const BEFORE_AFTER = /^\s*before[:,-]?\s+(.+?)[\s.,;]+after[:,-]?\s+(.+?)\s*$/i;
+const FROM_TO = /^\s*from\s+(.+?)\s+to\s+(.+?)[.!]?\s*$/i;
+const ARROW = /^\s*(.+?)\s*->\s*(.+?)\s*$/;
+
+/**
+ * The before and after a contrast scene strikes through and resolves, only when one line spells both out
+ * ("From spreadsheets to one dashboard"): a storyboard's title and voice line usually say the same thing.
+ */
+export function sceneContrast(words: SceneWords): { before: string; after: string } | undefined {
+  for (const text of [words.headline, words.body]) {
+    const match = text ? (BEFORE_AFTER.exec(text) ?? FROM_TO.exec(text) ?? ARROW.exec(text)) : null;
+    if (match) return { before: match[1], after: match[2] };
+  }
+  return undefined;
+}
+
+/**
+ * The text over a key frame made elsewhere. The title is a working name ("Hook"), so only the voice line is shown,
+ * and only when Studio's captions are off and so not already showing it.
+ */
+export function overlayWords(request: { line?: string; options?: Record<string, unknown> }): SceneWords {
+  const line = request.line?.trim();
+  return { headline: request.options?.captions === false && line ? line : '' };
+}
+
 const STATS = /\b(stat|stats|number|numbers|proof|result|results|metric|data)\b/;
 const HOOK = /\b(hook|intro|opening|open|title|headline|tease|teaser)\b/;
 const SHOWCASE = /\b(product|reveal|feature|features|benefit|benefits|demo|how|showcase)\b/;
@@ -98,7 +124,7 @@ export function pickSceneTemplate(shot: SceneShot): SceneTemplate {
   const intent = (shot.intent ?? '').toLowerCase();
   const words = `${shot.text.headline} ${shot.text.body ?? ''}`;
   if (END.test(intent)) return 'end-card';
-  if (CONTRAST.test(intent) && shot.text.body) return 'problem-solution';
+  if (sceneContrast(shot.text)) return 'problem-solution';
   if (STATS.test(intent) ? sceneStat(words) : sceneStat(shot.text.headline)) return 'stat-count';
   if (HOOK.test(intent)) return 'kinetic-headline';
   if (SHOWCASE.test(intent)) return 'split-shapes';

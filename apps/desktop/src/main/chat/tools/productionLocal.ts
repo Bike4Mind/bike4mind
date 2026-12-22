@@ -1,4 +1,4 @@
-import { STUDIO_COMPOSITION_LIMITS, type StudioAudioClip, type StudioShot } from '@bike4mind/common';
+import { STUDIO_COMPOSITION_LIMITS, directorStepOn, type StudioAudioClip, type StudioShot } from '@bike4mind/common';
 import { runsLocally } from '@shared/directSteps';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
 import type { LocalGenerationRequest, LocalStepKey } from '../productions/localGeneration/LocalGenerator';
@@ -128,6 +128,7 @@ function sceneOptions(composition: ProductionComposition, shot: StudioShot): Rec
     title: shot.title,
     description: shot.description,
     intent: shot.intent,
+    captions: directorStepOn(composition.directorSteps, 'captions'),
     ...(index >= 0 && { shotIndex: index, shotCount: composition.shots.length }),
   };
 }

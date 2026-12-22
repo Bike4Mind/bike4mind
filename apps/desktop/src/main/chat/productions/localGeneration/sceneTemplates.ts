@@ -1,6 +1,7 @@
 import {
   cssFontStack,
   escapeHtml,
+  sceneContrast,
   scenePalette,
   sceneStat,
   type ScenePalette,
@@ -38,7 +39,7 @@ const statSource = (words: SceneWords) => `${words.headline} ${words.body ?? ''}
 export function sceneLayout(input: Pick<SceneInput, 'template' | 'words' | 'imageFile'>): SceneLayout {
   if (input.imageFile) return 'image-overlay';
   if (input.template === 'stat-count' && !sceneStat(statSource(input.words))) return 'kinetic-headline';
-  if (input.template === 'problem-solution' && !input.words.body) return 'kinetic-headline';
+  if (input.template === 'problem-solution' && !sceneContrast(input.words)) return 'kinetic-headline';
   return input.template;
 }
 
@@ -197,15 +198,16 @@ ${bar(c, 0.2)}
 }
 
 function problemSolution(c: Ctx): string {
-  const { headline, body } = c.words;
-  if (!body) return kineticHeadline(c);
+  const pair = sceneContrast(c.words);
+  if (!pair) return kineticHeadline(c);
+  const { before, after } = pair;
   return `<div class="safe"><div class="stage vs ${c.portrait ? 'col' : 'row'}" style="${exit(c)}">
 <div class="panel before" style="${enter(c, 'slide-in', c.t(0))}">
-<h2 class="struck" style="font-size: ${px(headlinePx(headline, c.short, 0.62))}">${escapeHtml(headline)}<span class="strike-wrap"><span class="strike" style="${enter(c, 'grow-x', c.t(0.5))}"></span></span></h2>
+<h2 class="struck" style="font-size: ${px(headlinePx(before, c.short, 0.62))}">${escapeHtml(before)}<span class="strike-wrap"><span class="strike" style="${enter(c, 'grow-x', c.t(0.5))}"></span></span></h2>
 </div>
 <div class="arrow" style="${enter(c, 'pop', c.t(0.65))}"><div class="chev"></div></div>
 <div class="panel after" style="${enter(c, 'wipe', c.t(0.75))}">
-<h2 style="font-size: ${px(headlinePx(body, c.short, 0.62))}">${escapeHtml(body)}</h2>
+<h2 style="font-size: ${px(headlinePx(after, c.short, 0.62))}">${escapeHtml(after)}</h2>
 </div>
 </div></div>`;
 }
@@ -236,8 +238,7 @@ function imageOverlay(c: Ctx): string {
 <div class="scrim"></div>
 <div class="corner" style="${enter(c, 'slide-in', c.t(0.1))}"></div>
 <div class="safe top"><div class="stage" style="${exit(c)}">
-${bar(c, 0)}
-<h1 class="headline" style="font-size: ${px(headlinePx(headline, c.short, 0.8))}">${kinetic(c, headline, 0.15, 0.7)}</h1>${bodyHtml(c, body, 0.95)}
+${bar(c, 0)}${headline ? `\n<h1 class="headline" style="font-size: ${px(headlinePx(headline, c.short, 0.8))}">${kinetic(c, headline, 0.15, 0.7)}</h1>` : ''}${bodyHtml(c, body, 0.95)}
 </div></div>`;
 }
 

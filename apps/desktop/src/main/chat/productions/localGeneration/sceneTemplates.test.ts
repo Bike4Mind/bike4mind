@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   SCENE_TEMPLATES,
   luminance,
+  overlayWords,
   pickSceneTemplate,
+  sceneContrast,
   scenePalette,
   sceneShot,
   sceneStat,
@@ -26,7 +28,7 @@ const sampleWords: Record<SceneTemplate, SceneInput['words']> = {
   'kinetic-headline': words,
   'stat-count': { headline: '3x faster checkout', body: 'Measured across stores' },
   'split-shapes': words,
-  'problem-solution': { headline: 'Slow checkout', body: 'One tap pay' },
+  'problem-solution': { headline: 'From slow checkout to one tap pay', body: 'Checkout, fixed' },
   'end-card': { headline: 'Acme', body: 'Shop now' },
 };
 
@@ -39,7 +41,6 @@ describe('pickSceneTemplate', () => {
 
   it('picks from the intent first', () => {
     expect(pickSceneTemplate(shot('call to action'))).toBe('end-card');
-    expect(pickSceneTemplate(shot('problem'))).toBe('problem-solution');
     expect(pickSceneTemplate(shot('hook'))).toBe('kinetic-headline');
     expect(pickSceneTemplate(shot('product reveal'))).toBe('split-shapes');
     expect(
@@ -47,8 +48,29 @@ describe('pickSceneTemplate', () => {
     ).toBe('stat-count');
   });
 
-  it('needs a body for a contrast and a number for a stat', () => {
-    expect(pickSceneTemplate({ text: { headline: 'Slow checkout' }, intent: 'problem' })).not.toBe('problem-solution');
+  it('draws a contrast only when the words spell out a before and an after', () => {
+    expect(pickSceneTemplate(shot('introduce the solution', 'Meet Acme'))).not.toBe('problem-solution');
+    expect(
+      pickSceneTemplate({
+        text: { headline: 'Hook', body: 'Your team loses ten hours a week to spreadsheets.' },
+        intent: 'show the problem',
+      })
+    ).not.toBe('problem-solution');
+    expect(pickSceneTemplate(shot(undefined, 'From spreadsheets to one dashboard'))).toBe('problem-solution');
+    expect(sceneContrast({ headline: 'Before: chaos. After: calm' })).toEqual({ before: 'chaos', after: 'calm' });
+    expect(sceneContrast({ headline: 'Hook', body: 'Ten tabs -> one app' })).toEqual({
+      before: 'Ten tabs',
+      after: 'one app',
+    });
+  });
+
+  it('does not take a close-up or a shop mid-video for the end card', () => {
+    expect(pickSceneTemplate(shot('product close-up', 'The sole', { index: 1, count: 4 }))).not.toBe('end-card');
+    expect(pickSceneTemplate(shot('show how the shop works', 'Browse', { index: 1, count: 4 }))).not.toBe('end-card');
+    expect(pickSceneTemplate(shot('shop now'))).toBe('end-card');
+  });
+
+  it('needs a number for a stat', () => {
     expect(pickSceneTemplate(shot(undefined, '3x faster checkout', { index: 2, count: 5 }))).toBe('stat-count');
     expect(pickSceneTemplate(shot(undefined, 'Since 2024', { index: 0 }))).toBe('kinetic-headline');
   });
@@ -79,6 +101,20 @@ describe('scene words and stats', () => {
     expect(sceneStat('40% fewer returns')).toMatchObject({ value: 40, suffix: '%' });
     expect(sceneStat('Since 2024')).toBeUndefined();
     expect(sceneStat('Only 1 step')).toBeUndefined();
+    expect(sceneStat('3x faster checkout')).toMatchObject({ value: 3, suffix: 'x', match: '3x' });
+    expect(sceneStat('Up to 10k users')).toMatchObject({ value: 10, suffix: 'k' });
+    expect(sceneStat('24/7 support')).toBeUndefined();
+    expect(sceneStat('B2B made easy')).toBeUndefined();
+    expect(sceneStat('Set up in 5-10 minutes')).toBeUndefined();
+  });
+
+  it('shows only the voice line over an outside image, and only with captions off', () => {
+    const request = { line: 'Run further.', options: { title: 'Hook' } };
+    expect(overlayWords(request)).toEqual({ headline: '' });
+    expect(overlayWords({ ...request, options: { title: 'Hook', captions: true } })).toEqual({ headline: '' });
+    expect(overlayWords({ ...request, options: { title: 'Hook', captions: false } })).toEqual({
+      headline: 'Run further.',
+    });
   });
 });
 
@@ -164,6 +200,9 @@ describe('buildSceneHtml', () => {
   it('falls back to the headline when the words do not fit the template', () => {
     expect(sceneLayout({ template: 'stat-count', words: { headline: 'No numbers here' } })).toBe('kinetic-headline');
     expect(sceneLayout({ template: 'problem-solution', words: { headline: 'Alone' } })).toBe('kinetic-headline');
+    expect(sceneLayout({ template: 'problem-solution', words: { headline: 'Meet Acme', body: 'It works' } })).toBe(
+      'kinetic-headline'
+    );
   });
 
   it('animates a foreign key frame whole, under a text layer', () => {
@@ -173,5 +212,14 @@ describe('buildSceneHtml', () => {
     expect(html).toContain('object-fit: contain');
     expect(html).toContain('@keyframes slow-push { from { transform: scale(1); } to { transform: scale(1.04); } }');
     expect(html).toMatch(/class="w[^"]*" style="animation: word-up/);
+    const bare = buildSceneHtml(scene({ imageFile: 'keyframe.jpg', words: { headline: '' } }));
+    expect(bare).not.toContain('class="headline"');
+    expect(bare).toContain('src="keyframe.jpg"');
+  });
+
+  it('strikes the before and resolves to the after of a contrast', () => {
+    const html = buildSceneHtml(scene({ template: 'problem-solution', words: sampleWords['problem-solution'] }));
+    expect(html).toMatch(/class="struck"[^>]*>slow checkout</);
+    expect(html).toMatch(/<h2 style="[^"]*">one tap pay<\/h2>/);
   });
 });

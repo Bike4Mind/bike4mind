@@ -221,11 +221,13 @@ async function makeTakes(
   const updated = await updateShots(config, compositionId, current =>
     [...started].reduce((acc, [shotId, jobIds]) => {
       const files = succeededFiles(jobIds, jobs);
-      return patchShot(acc, shotId, shot => ({
-        ...shot,
-        fileIds: files.reduce((fileIds, file) => withFile({ ...shot, fileIds }, file), shot.fileIds),
-        ...(!shot.chosenFileId && files[0] && { chosenFileId: files[0] }),
-      }));
+      return patchShot(acc, shotId, shot => {
+        const fileIds = files.reduce((ids, file) => withFile({ ...shot, fileIds: ids }, file), shot.fileIds);
+        if (shot.chosenFileId || !files[0]) return { ...shot, fileIds };
+        // A clip made before the shot had a pick (a local text clip) does not show this image, so it is dropped.
+        const { clipFileId: _stale, ...rest } = shot;
+        return { ...rest, fileIds, chosenFileId: files[0] };
+      });
     }, current)
   );
   for (const [shotId, jobIds] of started) {
