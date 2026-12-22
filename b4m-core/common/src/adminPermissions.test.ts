@@ -54,6 +54,7 @@ describe('admin permissions', () => {
   it('keeps gears:reset_claims apart from credits:adjust, and grantable like any common permission', () => {
     expect(hasAdminPermission({ adminPermissions: ['credits:adjust'] }, 'gears:reset_claims')).toBe(false);
     expect(HOLDER_GRANTED_ADMIN_PERMISSIONS).not.toContain('gears:reset_claims');
+    expect(canAccessAdmin({ adminPermissions: ['gears:reset_claims'] })).toBe(true);
   });
 
   it('lets logs:read_restricted alone open the admin area and the restricted log reads', () => {
