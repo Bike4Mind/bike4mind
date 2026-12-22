@@ -20,7 +20,9 @@ import SortByAlphaIcon from '@mui/icons-material/SortByAlpha';
 import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import FolderOutlinedIcon from '@mui/icons-material/FolderOutlined';
 import RefreshIcon from '@mui/icons-material/Refresh';
-import { FC, useCallback, useEffect, useMemo, useState } from 'react';
+import { FC, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isAxiosError } from 'axios';
+import { toast } from 'sonner';
 import { useGetProjectSessions } from '@client/app/hooks/data/sessions';
 import { useParams, useNavigate } from '@tanstack/react-router';
 import debounce from 'lodash/debounce';
@@ -48,7 +50,7 @@ import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 const ProjectPage = () => {
   const { id: projectId } = useParams({ strict: false });
   const navigate = useNavigate();
-  const { data: project, isLoading, isError } = useGetProject(projectId!);
+  const { data: project, isLoading, isError, error } = useGetProject(projectId!);
   const {
     data: files = [],
     isLoading: isFilesLoading,
@@ -78,11 +80,21 @@ const ProjectPage = () => {
     )
   );
 
+  // The project id the not-found toast last fired for, so a re-render before the
+  // redirect commits (or StrictMode's double effect) does not stack a second toast.
+  const toastedProjectIdRef = useRef<string | undefined>(undefined);
+
   useEffect(() => {
     if (isError && !project) {
+      // The project GET answers 404 both for a missing project and for one the user cannot read.
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      if ((status === 404 || status === 403) && toastedProjectIdRef.current !== projectId) {
+        toastedProjectIdRef.current = projectId;
+        toast.error('Project not found, or you do not have access to it.');
+      }
       navigate({ to: '/projects' });
     }
-  }, [isError, project, navigate]);
+  }, [isError, project, error, projectId, navigate]);
 
   // Log project view event when the page loads and project data is available
   useEffect(() => {

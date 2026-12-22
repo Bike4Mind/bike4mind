@@ -50,7 +50,6 @@ vi.mock('@client/app/components/profile/ProfileDetailSection', () => ({ default:
 vi.mock('@client/app/components/profile/ChangeEmailCard', () => ({ default: () => null }));
 vi.mock('@client/app/components/subscription/CreditsModal', () => ({ default: () => null }));
 vi.mock('@client/app/components/subscription/SubscriptionModal', () => ({ default: () => null }));
-vi.mock('@client/app/components/SquareSlideToggle', () => ({ default: () => null }));
 vi.mock('@client/app/components/common/StorageBreakdown', () => ({ default: () => null }));
 vi.mock('@client/app/components/ProfileModal/SectionContainer', () => ({
   default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -162,5 +161,13 @@ describe('ProfileDetailTabContent subscription line', () => {
     await userEvent.setup({ delay: null }).click(screen.getByTestId('subscription-corner-btn'));
 
     expect(stripePortalMutate).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProfileDetailTabContent credit usage switch', () => {
+  it('names the switch with the words shown beside it', () => {
+    renderTab();
+
+    expect(screen.getByRole('switch', { name: 'Display credit usage in replies' })).toBeTruthy();
   });
 });

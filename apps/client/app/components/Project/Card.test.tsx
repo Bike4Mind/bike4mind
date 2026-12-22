@@ -111,3 +111,14 @@ describe('ProjectCard keyboard access', () => {
     expect(screen.queryByTestId('project-card-menu-btn')).toBeNull();
   });
 });
+
+describe('ProjectCard updated date', () => {
+  // Half-opacity text.primary on the white card was about 2.3:1; text.tertiary clears 4.5:1 in both modes.
+  it('sets the date in the tertiary text colour at full opacity', () => {
+    render(<ProjectCard project={project('Alpha')} />, { wrapper: TestWrapper });
+
+    const updated = getComputedStyle(screen.getByTestId('project-card-updated'));
+    expect(updated.color).toBe('var(--joy-palette-text-tertiary)');
+    expect(updated.opacity).not.toBe('0.5');
+  });
+});

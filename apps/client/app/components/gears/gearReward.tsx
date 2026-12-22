@@ -134,8 +134,13 @@ export const RewardChip = ({
               gap: '6px',
               '--Chip-minHeight': '24px',
               fontSize: '13px',
-              // The chip's own text colour, as the green and grey chips are
-              // stroked in theirs.
+              // The soft variant's orange ink is under 2:1 on its own fill in light mode.
+              // plainColor (warning 500) only just clears 4.5:1 there and drops under it
+              // on a hovered card, so light mode takes the next step down; the credit
+              // icon follows through currentColor.
+              color:
+                theme.palette.mode === 'dark' ? theme.vars.palette.warning.plainColor : theme.vars.palette.warning[600],
+              // The orange the chip is filled with, so the stroke stays in the chip's hue.
               border: `1px solid ${theme.palette.warning.softColor}`,
             })}
           >
@@ -284,7 +289,7 @@ export const PendingRewardNote = ({ gear }: { gear: GearStatus }) => (
   <Typography
     level="body-xs"
     data-testid={`gear-pending-note-${gear.key}`}
-    sx={{ mt: '16px', fontSize: '13px', color: 'warning.softColor' }}
+    sx={{ mt: '16px', fontSize: '13px', color: 'warning.plainColor' }}
   >
     {gear.pendingReason === 'unverified'
       ? `Verify your email to claim ${creditText(gear)}.`

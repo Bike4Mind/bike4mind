@@ -312,7 +312,7 @@ const ProjectCard: FC<{ project: IProjectDocument }> = ({ project: initialProjec
           <Box data-testid="project-card-owner" sx={{ color: brand[800] }}>
             {data && data.name}
           </Box>
-          <Box data-testid="project-card-updated" sx={{ fontSize: '12px', opacity: 0.5 }}>
+          <Box data-testid="project-card-updated" sx={{ fontSize: '12px', color: 'text.tertiary' }}>
             Updated {dayjs(project.updatedAt).fromNow()}
           </Box>
         </Stack>
