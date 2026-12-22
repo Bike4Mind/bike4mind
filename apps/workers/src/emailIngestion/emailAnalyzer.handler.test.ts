@@ -117,7 +117,7 @@ vi.mock('@bike4mind/llm-adapters', () => ({
       freeToRun: true,
     },
   ]),
-  getLlmByModel: vi.fn(() => ({ complete: m.complete })),
+  getLlmByModel: vi.fn(() => ({ complete: m.complete, supportsSingleAttempt: true })),
 }));
 
 const { dispatch } = await import('./emailAnalyzer');

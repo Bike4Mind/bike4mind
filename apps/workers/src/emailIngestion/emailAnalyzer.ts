@@ -91,8 +91,6 @@ export function meterEmailBackend(
     const { backend, modelInfo: configuredModel } = await deps.resolveBackend();
     const modelInfo = structuredClone(configuredModel);
     const providerRejection = providerRejections.get(modelInfo.backend);
-    if (!providerRejection)
-      throw new EmailAnalysisRecoveryError('Email model does not support single-attempt recovery');
     // The stage receipt and policy can both change after the handler first read them.
     if (!(await deps.canDispatch(stage))) {
       throw new EmailDispatchBlocked('Email inference is disabled or at capacity');
@@ -151,7 +149,7 @@ export function meterEmailBackend(
       !receivedCallback &&
       !hasUsage &&
       !timedOut &&
-      providerRejection.safeParse(failure).success
+      providerRejection?.safeParse(failure).success
     ) {
       await attempts.releaseUnsentClaim(attempt, token);
       throw failure;
@@ -354,6 +352,13 @@ export const dispatch: SQSHandler = dispatchWithLogger(async (event: SQSEvent, c
     if (!modelInfo) throw new Error('Configured email model is unavailable');
     const backend = getLlmByModel(keys, { modelInfo, logger, endUserId: email!.userId });
     if (!backend) throw new Error('Could not initialize email model');
+    if (!backend.supportsSingleAttempt) {
+      logger.error('Configured email adapter does not support single-attempt recovery', {
+        backend: modelInfo.backend,
+        model: modelInfo.id,
+      });
+      throw new EmailDispatchBlocked('Configured email adapter does not support single-attempt recovery');
+    }
     const selection = { backend, modelInfo };
     resolveBackend = async () => selection;
     return selection;

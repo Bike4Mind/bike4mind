@@ -24,6 +24,7 @@ import {
 } from '../../../../packages/database/src/__test__/createMongoServer';
 const h = vi.hoisted(() => ({
   complete: vi.fn(),
+  backend: vi.fn(),
   models: vi.fn(),
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), log: vi.fn(), updateMetadata: vi.fn() },
 }));
@@ -40,7 +41,7 @@ vi.mock('@bike4mind/services', async original => ({
 vi.mock('@bike4mind/llm-adapters', async original => ({
   ...(await original<typeof import('@bike4mind/llm-adapters')>()),
   getAvailableModels: h.models,
-  getLlmByModel: () => ({ complete: h.complete }),
+  getLlmByModel: h.backend,
 }));
 import { dispatch } from './emailAnalyzer';
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -136,6 +137,7 @@ beforeEach(async () => {
   settings = { EnableEmailAnalysis: true, EnableEmailTriage: true, EmailAnalysisModel: model.id };
   vi.spyOn(adminSettingsRepository, 'getSettingsValue').mockImplementation(async name => settings[name] as never);
   h.models.mockResolvedValue([model]);
+  h.backend.mockReturnValue({ complete: h.complete, supportsSingleAttempt: true });
   h.complete.mockImplementation(async (_model, _messages, options, callback) => {
     expect(options.retryMode).toBe('single-attempt');
     expect(options.stream).toBe(false);
@@ -298,6 +300,45 @@ it('does not repeat analysis after its successful projection acknowledgement is 
   expect(stages()).toEqual([2000, 1200]);
   expect(await countEvents()).toBe(2);
 });
+it('projects the saved Gemini analysis after redelivery without calling the configured model again', async () => {
+  const modelId = ChatModels.GEMINI_3_8_FLASH;
+  settings.EmailAnalysisModel = modelId;
+  settings.EnableEmailTriage = false;
+  h.models.mockResolvedValue([{ ...model, id: modelId, backend: ModelBackend.Gemini }]);
+  const projectionError = new Error('injected analysis projection interruption');
+  vi.spyOn(attempts, 'projectAnalysis').mockRejectedValueOnce(projectionError);
+
+  await expect(run()).rejects.toBe(projectionError);
+  expect(await attempts.get(emailId, 'analysis')).toMatchObject({ state: 'outcome_known', accounting: 'recorded' });
+  expect((await IngestedEmailModel.findById(emailId))?.aiAnalysis).toBeUndefined();
+
+  await run();
+
+  expect(h.complete).toHaveBeenCalledExactlyOnceWith(
+    modelId,
+    expect.any(Array),
+    expect.objectContaining({ retryMode: 'single-attempt', stream: false }),
+    expect.any(Function)
+  );
+  expect((await IngestedEmailModel.findById(emailId))?.aiAnalysis).toMatchObject({
+    summary: analysis.summary,
+    model: modelId,
+  });
+  expect(await attempts.get(emailId, 'analysis')).toMatchObject({ state: 'completed' });
+  expect(await events().find({ userId }).toArray()).toMatchObject([{ model: modelId, provider: ModelBackend.Gemini }]);
+});
+it('acknowledges a configured adapter without single-attempt support before claiming dispatch', async () => {
+  h.backend.mockReturnValueOnce({ complete: h.complete });
+
+  await expect(run()).resolves.toBeUndefined();
+
+  expect(h.logger.error).toHaveBeenCalledWith('Configured email adapter does not support single-attempt recovery', {
+    backend: model.backend,
+    model: model.id,
+  });
+  expect(h.complete).not.toHaveBeenCalled();
+  expect(await attempts.get(emailId, 'analysis')).toMatchObject({ state: 'registered' });
+});
 it('keeps provider dispatch unresolved if no outcome could be saved', async () => {
   vi.spyOn(attempts, 'stageOutcome').mockRejectedValueOnce(new Error('outcome storage unavailable'));
   await expect(run()).rejects.toThrow('outcome storage unavailable');
@@ -308,6 +349,23 @@ it('keeps provider dispatch unresolved if no outcome could be saved', async () =
   });
   expect(stages()).toEqual([2000]);
   expect(await countEvents()).toBe(0);
+});
+it('surfaces a stale claim when dispatch ownership was never acknowledged to the worker', async () => {
+  const claim = attempts.claimDispatch.bind(attempts);
+  vi.spyOn(attempts, 'claimDispatch').mockImplementationOnce(async (...args) => {
+    await claim(...args);
+    throw new Error('injected lost claim acknowledgement');
+  });
+
+  await expect(run()).rejects.toThrow('injected lost claim acknowledgement');
+  expect(h.complete).not.toHaveBeenCalled();
+  await EmailAnalysisAttempt.updateOne({ emailId, stage: 'analysis' }, { $set: { dispatchedAt: new Date(0) } });
+
+  await expect(run()).rejects.toThrow('Email dispatch outcome is unresolved');
+  expect(h.logger.error).toHaveBeenCalledWith('Email model stage is stuck with an unresolved dispatch', {
+    stage: 'analysis',
+  });
+  expect(h.complete).not.toHaveBeenCalled();
 });
 it('does not dispatch when the organization cannot be attributed', async () => {
   await Organization.deleteOne({ _id: orgId });

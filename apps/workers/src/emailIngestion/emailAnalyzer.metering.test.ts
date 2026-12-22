@@ -223,6 +223,11 @@ it.each([
     backend: ModelBackend.Bedrock,
     failure: Object.assign(new Error('Provider rejected'), { status: 429 }),
   },
+  {
+    name: 'a Gemini SDK 429 without a confirmed pre-inference classification',
+    backend: ModelBackend.Gemini,
+    failure: Object.assign(new Error('Provider rejected'), { name: 'ApiError', status: 429 }),
+  },
 ])('keeps $name on the durable failure path', async ({ backend, failure }) => {
   h.resolveBackend.mockResolvedValue({ backend: { complete: h.provider }, modelInfo: { ...model, backend } });
   h.provider.mockRejectedValueOnce(failure);
@@ -308,15 +313,6 @@ it('releases only its known unsent claim if the claim operation consumed the rem
   h.remaining.mockReturnValueOnce(120000).mockReturnValueOnce(120000).mockReturnValue(50000);
   await expect(run()).rejects.toThrow('before provider dispatch');
   expect(h.releaseUnsentClaim).toHaveBeenCalledWith(record, 'owned');
-  expect(h.provider).not.toHaveBeenCalled();
-});
-it('rejects unsupported backend retry semantics before dispatch', async () => {
-  h.resolveBackend.mockResolvedValue({
-    backend: { complete: h.provider },
-    modelInfo: { ...model, backend: 'unsupported' },
-  });
-  await expect(run()).rejects.toThrow('single-attempt');
-  expect(h.claimDispatch).not.toHaveBeenCalled();
   expect(h.provider).not.toHaveBeenCalled();
 });
 it('prices using an immutable snapshot even if the catalog object mutates in flight', async () => {
