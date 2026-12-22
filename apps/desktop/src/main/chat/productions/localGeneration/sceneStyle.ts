@@ -1,5 +1,3 @@
-import { basename } from 'node:path';
-
 export const SCENE_TEMPLATES = [
   'kinetic-headline',
   'stat-count',
@@ -9,9 +7,8 @@ export const SCENE_TEMPLATES = [
 ] as const;
 export type SceneTemplate = (typeof SCENE_TEMPLATES)[number];
 
-/** A key frame rendered from a scene is uploaded under this name, so the clip step can render the scene itself. */
+/** The display name for local motion-graphic key frames. */
 export const SCENE_KEYFRAME_PREFIX = 'scene-keyframe-';
-export const isSceneKeyFrame = (path: string): boolean => basename(path).startsWith(SCENE_KEYFRAME_PREFIX);
 
 export interface SceneWords {
   headline: string;
@@ -63,23 +60,26 @@ export interface SceneShot {
 
 export interface SceneStat {
   match: string;
+  index: number;
   value: number;
   prefix: string;
   suffix: string;
 }
 
 // A number standing alone: "24/7" and "B2B" are words, not stats.
-const STAT = /(?<![\w/.-])([$\u20ac\u00a3]?)(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(?:\s?(%|x|k|m|\+))?(?![\w/-])/i;
+const STAT =
+  /(?<![\p{L}\p{N}_/.-]|\d,)([$\u20ac\u00a3]?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?:\s?(%|x|k|m|\+))?(?![\p{L}\p{N}_/-]|[.,]\d)/giu;
 
 /** The first number worth counting up to in `text`; a bare year is not one. */
 export function sceneStat(text: string): SceneStat | undefined {
-  const match = STAT.exec(text);
-  if (!match) return undefined;
-  const [whole, prefix = '', digits, suffix = ''] = match;
-  const value = Number(digits.replace(/,/g, ''));
-  if (!Number.isFinite(value) || value < 2) return undefined;
-  if (!prefix && !suffix && /^(19|20)\d\d$/.test(digits)) return undefined;
-  return { match: whole.trim(), value, prefix, suffix };
+  for (const match of text.matchAll(STAT)) {
+    const [whole, prefix = '', digits, suffix = ''] = match;
+    const value = Number(digits.replace(/,/g, ''));
+    if (!Number.isFinite(value) || value < 2) continue;
+    if (!prefix && !suffix && /^(19|20)\d\d$/.test(digits)) continue;
+    return { match: whole, index: match.index, value, prefix, suffix };
+  }
+  return undefined;
 }
 
 const hash = (text: string): number => {
@@ -122,10 +122,9 @@ const SHOWCASE = /\b(product|reveal|feature|features|benefit|benefits|demo|how|s
 /** Same shot, same template: from the intent first, then the words, then the shot's place in the cut. */
 export function pickSceneTemplate(shot: SceneShot): SceneTemplate {
   const intent = (shot.intent ?? '').toLowerCase();
-  const words = `${shot.text.headline} ${shot.text.body ?? ''}`;
   if (END.test(intent)) return 'end-card';
   if (sceneContrast(shot.text)) return 'problem-solution';
-  if (STATS.test(intent) ? sceneStat(words) : sceneStat(shot.text.headline)) return 'stat-count';
+  if (sceneStat(shot.text.headline) || (STATS.test(intent) && sceneStat(shot.text.body ?? ''))) return 'stat-count';
   if (HOOK.test(intent)) return 'kinetic-headline';
   if (SHOWCASE.test(intent)) return 'split-shapes';
   const index = shot.index ?? 0;

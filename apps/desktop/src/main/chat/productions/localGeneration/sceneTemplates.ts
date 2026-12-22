@@ -33,12 +33,12 @@ export interface SceneInput {
   durationSeconds: number;
 }
 
-const statSource = (words: SceneWords) => `${words.headline} ${words.body ?? ''}`;
+const statInWords = (words: SceneWords) => sceneStat(words.headline) ?? sceneStat(words.body ?? '');
 
 /** The layout actually drawn: a template whose words do not fit it falls back to the kinetic headline. */
 export function sceneLayout(input: Pick<SceneInput, 'template' | 'words' | 'imageFile'>): SceneLayout {
   if (input.imageFile) return 'image-overlay';
-  if (input.template === 'stat-count' && !sceneStat(statSource(input.words))) return 'kinetic-headline';
+  if (input.template === 'stat-count' && !statInWords(input.words)) return 'kinetic-headline';
   if (input.template === 'problem-solution' && !sceneContrast(input.words)) return 'kinetic-headline';
   return input.template;
 }
@@ -122,24 +122,26 @@ function kinetic(c: Ctx, text: string, from: number, to: number, highlight = tru
     .join(' ');
 }
 
-const bodyHtml = (c: Ctx, text: string | undefined, f: number) =>
-  text ? `\n<p class="body" style="${enter(c, 'rise', c.t(f))}">${escapeHtml(text)}</p>` : '';
+const bodyHtml = (c: Ctx, text: string | undefined, f: number, size: number) =>
+  text ? `\n<p class="body" style="font-size: ${px(size)}; ${enter(c, 'rise', c.t(f))}">${escapeHtml(text)}</p>` : '';
 
 const bar = (c: Ctx, f: number) => `<div class="bar" style="${enter(c, 'grow-x', c.t(f))}"></div>`;
 
 function kineticHeadline(c: Ctx): string {
   const { headline, body } = c.words;
+  const type = copySizes(c, headline, body, c.safeW, c.safeH - c.short * 0.09, 1.05);
   return `<div class="safe center"><div class="stage" style="${exit(c)}">
 <div class="ring" style="${enter(c, 'spin-in', c.t(0), c.enterDur * 1.4)}"></div>
 ${bar(c, 0.05)}
-<h1 class="headline" style="font-size: ${px(headlinePx(headline, c.short, 1.05))}">${kinetic(c, headline, 0.15, 0.75)}</h1>${bodyHtml(c, body, 1)}
+<h1 class="headline" style="font-size: ${px(type.heading)}">${kinetic(c, headline, 0.15, 0.75)}</h1>${bodyHtml(c, body, 1, type.body)}
 </div></div>`;
 }
 
 function odometer(c: Ctx, text: string): string {
   const digits = [...text].filter(ch => /\d/.test(ch)).length;
   const rollDur = Math.min(1.4, c.d * 0.3);
-  const step = Math.min(0.05, c.d * 0.02);
+  const staggerBudget = c.d * SCENE_SNAPSHOT_FRACTION - c.t(0) - rollDur;
+  const step = Math.min(0.05, c.d * 0.02, staggerBudget / Math.max(1, digits - 1));
   let column = 0;
   return [...text]
     .map(ch => {
@@ -153,12 +155,11 @@ function odometer(c: Ctx, text: string): string {
 }
 
 function statCount(c: Ctx): string {
-  const stat = sceneStat(statSource(c.words));
+  const headlineStat = sceneStat(c.words.headline);
+  const stat = headlineStat ?? sceneStat(c.words.body ?? '');
   if (!stat) return kineticHeadline(c);
-  const inHeadline = c.words.headline.includes(stat.match);
-  const rest = inHeadline
-    ? c.words.headline
-        .replace(stat.match, ' ')
+  const rest = headlineStat
+    ? `${c.words.headline.slice(0, stat.index)} ${c.words.headline.slice(stat.index + stat.match.length)}`
         .replace(/\s+/g, ' ')
         .replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, '')
     : c.words.headline;
@@ -166,10 +167,11 @@ function statCount(c: Ctx): string {
   const body = rest ? c.words.body : undefined;
   const n = stat.match.length;
   const size = Math.min(c.short * (n <= 3 ? 0.32 : n <= 5 ? 0.26 : 0.2), (c.safeW * 0.9) / (n * 0.62));
+  const type = copySizes(c, label, body, c.safeW, c.safeH - size - c.short * 0.12, 0.7);
   return `<div class="safe center"><div class="stage" style="${exit(c)}">
 <div class="stat" style="font-size: ${px(size)}">${odometer(c, stat.match)}</div>
 <div class="meter"><div class="meter-fill" style="${enter(c, 'grow-x', c.t(0.3), Math.min(1.2, c.d * 0.22))}"></div></div>
-${label ? `<h1 class="headline" style="font-size: ${px(headlinePx(label, c.short, 0.7))}; ${enter(c, 'rise', c.t(0.65))}">${escapeHtml(label)}</h1>` : ''}${bodyHtml(c, body, 1)}
+${label ? `<h1 class="headline" style="font-size: ${px(type.heading)}; ${enter(c, 'rise', c.t(0.65))}">${escapeHtml(label)}</h1>` : ''}${bodyHtml(c, body, 1, type.body)}
 </div></div>`;
 }
 
@@ -183,6 +185,9 @@ function splitShapes(c: Ctx): string {
   const ring = s * 0.96;
   const tile = s * 0.34;
   const { headline, body } = c.words;
+  const copyW = c.portrait ? c.safeW : c.safeW * 0.53;
+  const copyH = c.portrait ? c.safeH * 0.53 : c.safeH;
+  const type = copySizes(c, headline, body, copyW, copyH - c.short * 0.09, c.portrait ? 0.95 : 0.85);
   return `<div class="safe split ${c.portrait ? 'col' : 'row'}">
 <div class="art" style="height: ${px(artH)}; ${exit(c, 0.1)}">
 <div class="shape disc" style="${box(disc, (artW - disc) / 2, (artH - disc) / 2)} ${enter(c, 'pop', c.t(0))}"></div>
@@ -192,7 +197,7 @@ function splitShapes(c: Ctx): string {
 </div>
 <div class="copy" style="${exit(c)}">
 ${bar(c, 0.2)}
-<h1 class="headline" style="font-size: ${px(headlinePx(headline, c.short, c.portrait ? 0.95 : 0.85))}">${kinetic(c, headline, 0.3, 0.75)}</h1>${bodyHtml(c, body, 1)}
+<h1 class="headline" style="font-size: ${px(type.heading)}">${kinetic(c, headline, 0.3, 0.75)}</h1>${bodyHtml(c, body, 1, type.body)}
 </div>
 </div>`;
 }
@@ -208,6 +213,16 @@ export function fitTextPx(text: string, width: number, height: number, cap: numb
   const byArea = Math.sqrt((width * height) / (n * GLYPH_EM * PANEL_LINE)) * 0.82;
   const byWord = width / (longest * GLYPH_EM);
   return Math.floor(Math.max(1, Math.min(cap, byArea, byWord)));
+}
+
+function copySizes(c: Ctx, headline: string, body: string | undefined, width: number, height: number, scale: number) {
+  const headingHeight = body ? height * 0.55 : height;
+  return {
+    heading: fitTextPx(headline, width * 0.95, headingHeight, headlinePx(headline, c.short, scale)),
+    body: body
+      ? fitTextPx(body, Math.min(width, c.short * 1.18) * 0.95, (height - headingHeight) * 0.8, c.short * 0.042)
+      : 0,
+  };
 }
 
 /** Inner text box of one contrast panel; must stay in sync with the .vs, .panel and .arrow rules. */
@@ -239,6 +254,7 @@ function problemSolution(c: Ctx): string {
 
 function endCard(c: Ctx): string {
   const { headline, body } = c.words;
+  const type = copySizes(c, headline, body, c.safeW, c.safeH - c.short * 0.27, 0.9);
   const mark = c.logoFile
     ? `<img class="mark" src="${escapeHtml(c.logoFile)}" alt="" style="${enter(c, 'pop', c.t(0))}" />`
     : `<div class="mark mono" style="${enter(c, 'pop', c.t(0))}">${escapeHtml([...headline][0]?.toUpperCase() ?? '')}</div>`;
@@ -246,24 +262,25 @@ function endCard(c: Ctx): string {
     `<div class="ripple" style="${enter(c, 'ripple', c.t(0.1 + i * 0.2), Math.min(1.6, c.d * 0.35))}"></div>`;
   const cta =
     body && body.length <= 60
-      ? `\n<div class="cta" style="${enter(c, 'pop', c.t(0.95))}">${escapeHtml(body)}</div>`
-      : bodyHtml(c, body, 0.95);
+      ? `\n<div class="cta" style="font-size: ${px(fitTextPx(body, c.safeW * 0.76, c.safeH * 0.16, c.short * 0.048))}; ${enter(c, 'pop', c.t(0.95))}">${escapeHtml(body)}</div>`
+      : bodyHtml(c, body, 0.95, type.body);
   return `<div class="safe center"><div class="stage" style="${exit(c)}">
 ${ripple(0)}${ripple(1)}
 ${mark}
-<h1 class="headline" style="font-size: ${px(headlinePx(headline, c.short, 0.9))}">${kinetic(c, headline, 0.3, 0.7, false)}</h1>${cta}
+<h1 class="headline" style="font-size: ${px(type.heading)}">${kinetic(c, headline, 0.3, 0.7, false)}</h1>${cta}
 </div></div>`;
 }
 
 function imageOverlay(c: Ctx): string {
   const image = escapeHtml(c.imageFile ?? '');
   const { headline, body } = c.words;
+  const type = copySizes(c, headline, body, c.safeW, c.safeH - c.short * 0.09, 0.8);
   return `<div class="photo-bg"><img src="${image}" alt="" style="animation: ${anim('drift-a', c.d, 0, 'both', 'linear')};" /></div>
 <div class="photo"><img src="${image}" alt="" style="animation: ${anim('slow-push', c.d, 0, 'both', 'linear')};" /></div>
 <div class="scrim"></div>
 <div class="corner" style="${enter(c, 'slide-in', c.t(0.1))}"></div>
 <div class="safe top"><div class="stage" style="${exit(c)}">
-${bar(c, 0)}${headline ? `\n<h1 class="headline" style="font-size: ${px(headlinePx(headline, c.short, 0.8))}">${kinetic(c, headline, 0.15, 0.7)}</h1>` : ''}${bodyHtml(c, body, 0.95)}
+${bar(c, 0)}${headline ? `\n<h1 class="headline" style="font-size: ${px(type.heading)}">${kinetic(c, headline, 0.15, 0.7)}</h1>` : ''}${bodyHtml(c, body, 0.95, type.body)}
 </div></div>`;
 }
 
@@ -332,10 +349,10 @@ html, body { width: ${width}px; height: ${height}px; overflow: hidden; backgroun
 .top { align-items: flex-start; }
 .stage { position: relative; width: 100%; display: flex; flex-direction: column; gap: ${px(s * 0.03)}; isolation: isolate; }
 .center .stage { align-items: center; }
-.headline { font-weight: 800; line-height: 1.04; letter-spacing: -0.02em; text-wrap: balance; text-shadow: ${shadow}; overflow-wrap: anywhere; padding-bottom: 0.08em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
-.w { display: inline-block; }
+.headline { font-weight: 800; line-height: 1.04; letter-spacing: -0.02em; text-wrap: balance; text-shadow: ${shadow}; overflow-wrap: anywhere; padding-bottom: 0.08em; max-width: 100%; }
+.w { display: inline-block; max-width: 100%; }
 .hi { background: ${p.accent}; color: ${p.accentInk}; padding: 0 0.16em; border-radius: 0.12em; text-shadow: none; }
-.body { font-size: ${px(s * 0.042)}; font-weight: 500; line-height: 1.3; text-wrap: pretty; max-width: 28em; text-shadow: ${shadow}; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.body { font-weight: 500; line-height: 1.3; text-wrap: pretty; max-width: min(100%, ${px(s * 1.18)}); overflow-wrap: anywhere; text-shadow: ${shadow}; }
 .bar { display: block; width: ${px(s * 0.16)}; height: ${px(s * 0.016)}; border-radius: ${px(s * 0.008)}; background: ${p.accent}; transform-origin: left center; }
 .center .bar { transform-origin: center; }
 .ring { position: absolute; z-index: -1; left: 50%; top: 50%; width: ${px(s * 0.72)}; height: ${px(s * 0.72)}; margin: ${px(-s * 0.36)} 0 0 ${px(-s * 0.36)}; border-radius: 50%; border: ${px(s * 0.02)} solid ${soft}; border-top-color: ${p.accent}; }
@@ -351,7 +368,7 @@ html, body { width: ${width}px; height: ${height}px; overflow: hidden; backgroun
 .split.col { flex-direction: column; }
 .art { position: relative; flex: 0 0 42%; }
 .split.col .art { width: 100%; }
-.copy { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: ${px(s * 0.03)}; }
+.copy { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: ${px(s * 0.03)}; }
 .shape { position: absolute; }
 .disc { border-radius: 50%; background: radial-gradient(circle at 30% 30%, ${p.accent}, ${p.via}); box-shadow: 0 ${px(s * 0.03)} ${px(s * 0.08)} rgba(0, 0, 0, 0.25); }
 .ring2 { border-radius: 50%; border: ${px(s * 0.012)} dashed ${soft}; }
@@ -372,7 +389,7 @@ html, body { width: ${width}px; height: ${height}px; overflow: hidden; backgroun
 .mark { max-width: ${px(s * 0.45)}; max-height: ${px(s * 0.16)}; object-fit: contain; }
 .mono { display: flex; align-items: center; justify-content: center; width: ${px(s * 0.18)}; height: ${px(s * 0.18)}; border-radius: 50%; background: ${ink}; color: ${p.from}; font-size: ${px(s * 0.1)}; font-weight: 800; }
 .ripple { position: absolute; z-index: -1; left: 50%; top: 50%; width: ${px(s * 0.5)}; height: ${px(s * 0.5)}; margin: ${px(-s * 0.25)} 0 0 ${px(-s * 0.25)}; border-radius: 50%; border: ${px(s * 0.01)} solid ${soft}; }
-.cta { padding: 0.5em 1.3em; border-radius: 999px; background: ${p.accent}; color: ${p.accentInk}; font-size: ${px(s * 0.048)}; font-weight: 800; max-width: 90%; box-shadow: 0 ${px(s * 0.02)} ${px(s * 0.06)} rgba(0, 0, 0, 0.25); }
+.cta { padding: 0.5em 1.3em; border-radius: 999px; background: ${p.accent}; color: ${p.accentInk}; font-weight: 800; max-width: 90%; overflow-wrap: anywhere; box-shadow: 0 ${px(s * 0.02)} ${px(s * 0.06)} rgba(0, 0, 0, 0.25); }
 .corner-logo { position: absolute; top: 3.5%; right: 5%; max-width: ${px(s * 0.22)}; max-height: ${px(s * 0.07)}; object-fit: contain; }
 .photo-bg { inset: -8%; }
 .photo-bg img { display: block; width: 100%; height: 100%; object-fit: cover; filter: blur(${px(s * 0.04)}) brightness(0.7) saturate(1.2); }

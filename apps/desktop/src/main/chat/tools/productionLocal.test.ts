@@ -81,7 +81,12 @@ describe('localClip', () => {
     const current = shot({ chosenFileId: 'take-1', fileIds: ['take-1'] });
     const { production, composition, generate, local } = setup(current);
     expect(await localClip(production, composition, current, new AbortController().signal)).toBeUndefined();
-    expect(local.keyFrame).toHaveBeenCalledWith('take-1', '/tmp/work', expect.anything());
+    expect(local.keyFrame).toHaveBeenCalledWith(
+      'take-1',
+      '/tmp/work',
+      { productionId: production.compositionId, shotId: current.id },
+      expect.anything()
+    );
     expect(generate.mock.calls[0][0]).toMatchObject({ step: 'clips', inputPath: '/tmp/work/in.png' });
   });
 

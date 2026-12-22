@@ -106,6 +106,10 @@ describe('scene words and stats', () => {
     expect(sceneStat('24/7 support')).toBeUndefined();
     expect(sceneStat('B2B made easy')).toBeUndefined();
     expect(sceneStat('Set up in 5-10 minutes')).toBeUndefined();
+    expect(sceneStat('Save 2.5GB')).toBeUndefined();
+    expect(sceneStat('Model A1,200')).toBeUndefined();
+    expect(sceneStat('In 2024 we saved 40%')).toMatchObject({ match: '40%', value: 40 });
+    expect(sceneStat('Save $1,200.50')).toMatchObject({ match: '$1,200.50', value: 1200.5 });
   });
 
   it('shows only the voice line over an outside image, and only with captions off', () => {
@@ -169,6 +173,16 @@ describe('buildSceneHtml', () => {
     expect(delays).toHaveLength(4);
     expect(delays).toEqual([...delays].sort((a, b) => a - b));
     expect(new Set(delays).size).toBe(4);
+  });
+
+  it('keeps a model number in the headline when the stat comes from the body', () => {
+    const html = buildSceneHtml(
+      scene({ template: 'stat-count', words: { headline: 'Meet Studio 15Pro', body: '15 minutes saved' } })
+    );
+    expect(html).toMatch(/<h1[^>]*>Meet Studio 15Pro<\/h1>/);
+    expect(
+      buildSceneHtml(scene({ template: 'stat-count', words: { headline: 'Studio 15Pro saves 15 minutes' } }))
+    ).toMatch(/<h1[^>]*>Studio 15Pro saves minutes<\/h1>/);
   });
 
   it.each([3, 4, 6, 10])('finishes every entrance by the snapshot and exits after it, at %ss', seconds => {

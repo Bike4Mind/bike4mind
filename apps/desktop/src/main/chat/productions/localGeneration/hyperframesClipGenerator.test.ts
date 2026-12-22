@@ -10,6 +10,8 @@ import {
 } from './hyperframesClipGenerator';
 import type { LocalGenerationRequest } from './LocalGenerator';
 import { localGenerators, pickLocalGenerator } from './registry';
+import { markSceneKeyFrame } from './sceneMark';
+import { tinyPng } from './tinyPng.testUtil';
 
 let dir: string;
 let keyFrame: string;
@@ -18,9 +20,9 @@ let sceneFrame: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'hf-clip-'));
   keyFrame = join(dir, 'input-abc.png');
-  sceneFrame = join(dir, 'scene-keyframe-s1.png');
+  sceneFrame = join(dir, 'local_abc.png');
   await writeFile(keyFrame, 'png');
-  await writeFile(sceneFrame, 'scene');
+  await writeFile(sceneFrame, markSceneKeyFrame(tinyPng(), request()));
 });
 
 afterEach(async () => {
@@ -76,11 +78,15 @@ describe('frameSize', () => {
 });
 
 describe('clipSource', () => {
-  it('renders the scene for its own key frame or none, and animates any other image', () => {
-    expect(clipSource(undefined)).toEqual({ kind: 'scene' });
-    expect(clipSource('/w/scene-keyframe-s1.png')).toEqual({ kind: 'scene' });
-    expect(clipSource('/w/input-abc.JPG')).toEqual({ kind: 'image', path: '/w/input-abc.JPG', extension: '.jpg' });
-    expect(() => clipSource('/w/a.mp3')).toThrow(/not an image/);
+  it('renders the scene for its own key frame or none, and animates any other image', async () => {
+    await expect(clipSource(request({ inputPath: undefined }))).resolves.toEqual({ kind: 'scene' });
+    await expect(clipSource(request({ inputPath: sceneFrame }))).resolves.toEqual({ kind: 'scene' });
+    await expect(clipSource(request({ inputPath: '/w/input-abc.JPG' }))).resolves.toEqual({
+      kind: 'image',
+      path: '/w/input-abc.JPG',
+      extension: '.jpg',
+    });
+    await expect(clipSource(request({ inputPath: '/w/a.mp3' }))).rejects.toThrow(/not an image/);
   });
 });
 
@@ -116,6 +122,12 @@ describe('hyperframesClipGenerator', () => {
     expect(html).toContain('data-layout="image-overlay"');
     expect(html).not.toContain('class="headline"');
     expect(html).not.toContain('Run further');
+  });
+
+  it('keeps the pixels when a scene key frame is reused in another shot', async () => {
+    await createHyperframesClipGenerator(fakeDeps()).generate(request({ inputPath: sceneFrame, productionId: 'p2' }));
+    expect(await readHtml()).toContain('data-layout="image-overlay"');
+    expect(await readFile(join(projectDir(), 'keyframe.png'))).toEqual(await readFile(sceneFrame));
   });
 
   it('puts the voice line over a key frame from elsewhere when captions are off', async () => {

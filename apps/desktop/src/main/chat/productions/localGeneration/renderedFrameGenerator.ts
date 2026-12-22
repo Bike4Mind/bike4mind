@@ -137,7 +137,7 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
       const path = join(frameDir, `${SCENE_KEYFRAME_PREFIX}${slug}.png`);
       if (still) {
         await rename(join(outDir, still), path);
-        await writeFile(path, markSceneKeyFrame(await readFile(path)));
+        await writeFile(path, markSceneKeyFrame(await readFile(path), request));
       }
       const rendered = still ? await stat(path).catch(() => null) : null;
       if (!rendered?.size) throw new Error('HyperFrames finished without writing the key frame.');

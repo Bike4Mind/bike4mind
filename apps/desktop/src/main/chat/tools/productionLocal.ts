@@ -66,7 +66,7 @@ async function make(
   signal: AbortSignal,
   inputFileId?: string
 ): Promise<{ fileId: string; durationMs?: number; note?: string }> {
-  const { local } = production;
+  const { local, compositionId: productionId } = production;
   const generator = await local.pick(ask.step);
   if (!generator) {
     throw new Error(
@@ -74,18 +74,19 @@ async function make(
     );
   }
   const workDir = await local.makeWorkDir();
+  const origin = { productionId, shotId: ask.shotId };
   try {
-    const input = inputFileId ? await local.keyFrame(inputFileId, workDir, signal) : {};
+    const input = inputFileId ? await local.keyFrame(inputFileId, workDir, origin, signal) : {};
     const result = await generator.generate({
       ...ask,
       ...(input.path ? { inputPath: input.path } : {}),
-      productionId: production.compositionId,
+      productionId,
       aspectRatio: aspectOf(composition),
       workDir,
       signal,
     });
     signal.throwIfAborted();
-    const fileId = await local.upload(result);
+    const fileId = await local.upload(result, origin);
     signal.throwIfAborted();
     return {
       fileId,

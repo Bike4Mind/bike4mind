@@ -1,15 +1,15 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { localProductionContext } from './localContext';
 import { markSceneKeyFrame } from './sceneMark';
 import { tinyPng } from './tinyPng.testUtil';
-import { isSceneKeyFrame } from './sceneStyle';
 
 const media = vi.hoisted(() => ({
   getFile: vi.fn(),
   fetchGenerated: vi.fn(async (): Promise<{ bytes: Buffer }> => ({ bytes: Buffer.from('png') })),
+  uploadFile: vi.fn(async () => ({ id: 'f1' })),
 }));
 
 vi.mock('../../media/MediaApiClient', () => ({
@@ -32,6 +32,7 @@ const file = (fileName: string) => ({
 let workDir: string;
 
 beforeEach(async () => {
+  vi.clearAllMocks();
   workDir = await mkdtemp(join(tmpdir(), 'local-context-'));
 });
 
@@ -41,44 +42,58 @@ afterEach(async () => {
 
 describe('localProductionContext.keyFrame', () => {
   const context = () => localProductionContext({} as never, {} as never, []);
+  const origin = { productionId: 'p1', shotId: 'shot-1' };
+  const uploadScene = async (local: ReturnType<typeof context>) => {
+    const path = join(workDir, 'scene-keyframe-shot-1.png');
+    await writeFile(path, markSceneKeyFrame(tinyPng(), origin));
+    return local.upload({ path, mimeType: 'image/png' }, origin);
+  };
 
-  it('knows a scene key frame by its bytes, under any file name, so the clip step renders the scene', async () => {
-    const marked = markSceneKeyFrame(tinyPng());
+  it('preserves the PNG and its scene marker for the clip generator', async () => {
+    const marked = markSceneKeyFrame(tinyPng(), origin);
     media.getFile.mockResolvedValue(file('local_abc.png'));
     media.fetchGenerated.mockResolvedValueOnce({ bytes: marked });
-    const { path = '' } = await context().keyFrame('f-1', workDir);
-    expect(basename(path)).toBe('scene-keyframe-input-f1.png');
-    expect(isSceneKeyFrame(path)).toBe(true);
+    const { path = '' } = await context().keyFrame('f-1', workDir, origin);
+    expect(basename(path)).toBe('input-f1.png');
     expect((await readFile(path)).equals(marked)).toBe(true);
   });
 
-  it('names any other key frame as an outside image', async () => {
-    media.getFile.mockResolvedValue(file('upload.png'));
+  it('downloads an imported image even when its name resembles a rendered key frame', async () => {
+    media.getFile.mockResolvedValue(file('scene-keyframe-shot-1.png'));
     media.fetchGenerated.mockResolvedValueOnce({ bytes: tinyPng() });
-    const { path = '' } = await context().keyFrame('f1', workDir);
+    const { path = '' } = await context().keyFrame('f1', workDir, origin);
     expect(basename(path)).toBe('input-f1.png');
-    expect(isSceneKeyFrame(path)).toBe(false);
+    expect(await readFile(path)).toEqual(tinyPng());
   });
 
-  it('does not download a scene key frame, even while its scan is pending', async () => {
-    media.getFile.mockReset();
-    media.fetchGenerated.mockClear();
+  it('does not wait for a scene key frame uploaded for this shot during this run', async () => {
+    const local = context();
+    const fileId = await uploadScene(local);
     media.getFile.mockResolvedValue({
       ...file('scene-keyframe-shot-1.png'),
       moderation_status: 'pending',
       download_url: null,
     });
-    expect(await context().keyFrame('f1', workDir)).toEqual({});
+    expect(await local.keyFrame(fileId, workDir, origin)).toEqual({});
     expect(media.getFile).toHaveBeenCalledTimes(1);
     expect(media.fetchGenerated).not.toHaveBeenCalled();
+  });
+
+  it('downloads a recently uploaded still reused for another shot', async () => {
+    const local = context();
+    const fileId = await uploadScene(local);
+    const bytes = markSceneKeyFrame(tinyPng(), origin);
+    media.getFile.mockResolvedValue(file('scene-keyframe-shot-1.png'));
+    media.fetchGenerated.mockResolvedValueOnce({ bytes });
+    const { path = '' } = await local.keyFrame(fileId, workDir, { ...origin, shotId: 'shot-2' });
+    expect(await readFile(path)).toEqual(bytes);
   });
 
   it('falls back to the scene with a note when an outside image stays not downloadable', async () => {
     vi.useFakeTimers();
     try {
-      media.fetchGenerated.mockClear();
       media.getFile.mockResolvedValue({ ...file('upload.png'), moderation_status: 'pending', download_url: null });
-      const pending = context().keyFrame('f1', workDir);
+      const pending = context().keyFrame('f1', workDir, origin);
       await vi.advanceTimersByTimeAsync(61_000);
       const result = await pending;
       expect(result.path).toBeUndefined();
@@ -89,8 +104,15 @@ describe('localProductionContext.keyFrame', () => {
     }
   });
 
-  it('still refuses a blocked key frame', async () => {
-    media.getFile.mockResolvedValue({ ...file('upload.png'), moderation_status: 'blocked', download_url: null });
-    await expect(context().keyFrame('f1', workDir)).rejects.toThrow(/blocked/);
+  it('still refuses a blocked key frame when uploaded for this shot in this run', async () => {
+    const local = context();
+    const fileId = await uploadScene(local);
+    media.getFile.mockResolvedValue({
+      ...file('scene-keyframe-shot-1.png'),
+      moderation_status: 'blocked',
+      download_url: null,
+    });
+    await expect(local.keyFrame(fileId, workDir, origin)).rejects.toThrow(/blocked/);
+    expect(media.fetchGenerated).not.toHaveBeenCalled();
   });
 });

@@ -11,7 +11,8 @@ import {
   sceneSnapshotSeconds,
   setKeyFrameBrandSource,
 } from './renderedFrameGenerator';
-import { isSceneKeyFrame } from './sceneStyle';
+import { hasSceneMark } from './sceneMark';
+import { tinyPng } from './tinyPng.testUtil';
 
 let workDir: string;
 
@@ -41,7 +42,7 @@ const request = (overrides: Partial<LocalGenerationRequest> = {}): LocalGenerati
 const writingRun = vi.fn(async (args: string[]) => {
   const out = args[args.indexOf('--output') + 1];
   await mkdir(out, { recursive: true });
-  await writeFile(join(out, `at-${args[args.indexOf('--at') + 1]}s.png`), 'png');
+  await writeFile(join(out, `at-${args[args.indexOf('--at') + 1]}s.png`), tinyPng());
   return { stdout: '{}', stderr: '' };
 });
 
@@ -116,8 +117,7 @@ describe('rendered frame generator', () => {
       signal,
     });
     expect(result).toEqual({ path: join(frameDir, 'scene-keyframe-shot-1.png'), mimeType: 'image/png' });
-    expect(isSceneKeyFrame(result.path)).toBe(true);
-    expect(await readFile(result.path, 'utf8')).toBe('png');
+    expect(hasSceneMark(await readFile(result.path), request())).toBe(true);
     const html = await readFile(join(frameDir, 'index.html'), 'utf8');
     expect(html).toContain('data-width="1080" data-height="1920" data-duration="5"');
     expect(html).toContain('data-layout="kinetic-headline"');

@@ -1,4 +1,4 @@
-import { copyFile, mkdir, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { findHyperframes, forgetHyperframes, HYPERFRAMES_NOT_INSTALLED, runHyperframes } from './hyperframesCli';
@@ -9,7 +9,8 @@ import type {
   LocalGeneratorAvailability,
 } from './LocalGenerator';
 import { copyBrandLogo, readBrand, sharedKeyFrameBrand, type KeyFrameBrandSource } from './renderedFrameGenerator';
-import { isSceneKeyFrame, overlayWords, pickSceneTemplate, sceneShot } from './sceneStyle';
+import { hasSceneMark } from './sceneMark';
+import { overlayWords, pickSceneTemplate, sceneShot } from './sceneStyle';
 import { SCENE_FPS, buildSceneHtml } from './sceneTemplates';
 
 const SHORT_SIDE_PX = 1080;
@@ -48,11 +49,15 @@ export function frameSize(ratio: string): { width: number; height: number } {
  */
 export type ClipSource = { kind: 'scene' } | { kind: 'image'; path: string; extension: string };
 
-export function clipSource(inputPath: string | undefined): ClipSource {
-  if (!inputPath || isSceneKeyFrame(inputPath)) return { kind: 'scene' };
+export async function clipSource(
+  request: Pick<LocalGenerationRequest, 'inputPath' | 'productionId' | 'shotId' | 'signal'>
+): Promise<ClipSource> {
+  const { inputPath, signal } = request;
+  if (!inputPath) return { kind: 'scene' };
   const extension = extname(inputPath).toLowerCase();
   if (!IMAGE_EXTENSIONS.has(extension))
     throw new Error(`its key frame is not an image (${extension || 'no extension'}).`);
+  if (extension === '.png' && hasSceneMark(await readFile(inputPath, { signal }), request)) return { kind: 'scene' };
   return { kind: 'image', path: inputPath, extension };
 }
 
@@ -117,7 +122,7 @@ export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGe
     signal.throwIfAborted();
     const label = request.shotId ? `Shot ${request.shotId}` : 'Shot';
     try {
-      const source = clipSource(request.inputPath);
+      const source = await clipSource(request);
       const shot = sceneShot(request);
       if (source.kind === 'scene' && !shot.text.headline) throw new Error('it has no title or line to animate.');
       const seconds = request.durationSeconds;
