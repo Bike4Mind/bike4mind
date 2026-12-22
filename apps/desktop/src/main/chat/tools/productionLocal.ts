@@ -12,9 +12,10 @@ import {
 import type { ProductionComposition, ProductionToolContext } from './productionTools';
 
 /**
- * Direct steps run on this computer (localGeneration/LocalGenerator.ts). Each result is uploaded to the user's Files
- * and written onto the shot or the timeline the way the server's production actions write theirs, so
- * production_assemble and the editor read it the same. The audio levels and fades mirror the server's
+ * Direct steps run on this computer (localGeneration/LocalGenerator.ts). Each result is kept in the production's
+ * local media folder (ProductionMediaStore), never uploaded, and its local file id is written onto the shot or the
+ * timeline the way the server's production actions write theirs, so production_assemble and the editor read it the
+ * same. The audio levels and fades mirror the server's
  * production/layout.ts; keep them in sync.
  */
 
@@ -58,7 +59,7 @@ const shotSeconds = (shot: StudioShot): number => (shot.durationMs ?? DEFAULT_SH
 
 type Ask = Omit<LocalGenerationRequest, 'productionId' | 'aspectRatio' | 'workDir' | 'signal'>;
 
-/** One generation in a work dir of its own, removed afterwards; returns the uploaded file and its measured length. */
+/** One generation in a work dir of its own, removed afterwards; returns the kept file and its measured length. */
 async function make(
   production: LocalProduction,
   composition: ProductionComposition,
@@ -85,7 +86,7 @@ async function make(
       signal,
     });
     signal.throwIfAborted();
-    const fileId = await local.upload(result);
+    const fileId = await local.keep(result);
     signal.throwIfAborted();
     return {
       fileId,

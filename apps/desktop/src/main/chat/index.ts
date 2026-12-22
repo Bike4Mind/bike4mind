@@ -126,6 +126,8 @@ import { MediaStore } from './media/MediaStore';
 import { VideoJobScheduler } from './media/VideoJobScheduler';
 import { VideoJobStore } from './media/VideoJobStore';
 import { registerMediaProtocol } from './media/protocol';
+import { ProductionMediaStore } from './productions/ProductionMediaStore';
+import { registerProductionMediaProtocol } from './productions/productionMediaProtocol';
 import type { SessionStore } from './SessionStore';
 import { openLocalHistory } from './LocalHistory';
 import { captureHistoryPage } from './captureHistoryPage';
@@ -402,6 +404,8 @@ export function registerChat(
   configureLinkedFolderStore(join(userData, 'production-linked-folders.json'));
   configureProjectRefsStore(join(userData, 'production-project-refs.json'));
   registerMediaProtocol(media);
+  const productionMedia = new ProductionMediaStore(join(userData, 'production-media'));
+  registerProductionMediaProtocol(productionMedia);
   registerArtifactProtocol();
   registerModelProtocol();
   const artifacts = new ArtifactPublisher(() => auth.getApiClient(), logger);
@@ -652,6 +656,7 @@ export function registerChat(
       bob: hooks.bob,
       videoJobs,
       directModes,
+      productionMedia,
       sidebarSections,
       mcp,
       pullRequests: () => pullRequests,
@@ -745,6 +750,7 @@ export function registerChat(
     ipc: ipcMain,
     sessions: store,
     media,
+    productionMedia,
     auth,
     reveal: path => shell.showItemInFolder(path),
   });

@@ -1,8 +1,10 @@
 import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { isStudioLocalFileId } from '@bike4mind/common';
 import type { DirectStepModes } from '@shared/directSteps';
 import { MediaApiClient } from '../../media/MediaApiClient';
+import type { ProductionMediaStore } from '../ProductionMediaStore';
 import type { LocalGenerationResult, LocalGenerator, LocalStepKey } from './LocalGenerator';
 import { localGenerators, pickLocalGenerator } from './registry';
 import { hasSceneMark } from './sceneMark';
@@ -21,10 +23,14 @@ export interface LocalProductionContext {
   removeWorkDir(dir: string): Promise<void>;
   /** Uploads a generated file to the user's Files and returns its id. */
   upload(result: LocalGenerationResult): Promise<string>;
+  /** Copies a generated file into the production's local media folder and returns its local file id. */
+  keep(result: LocalGenerationResult): Promise<string>;
+  /** The path of a kept local file of this production, or null when it is not on this computer. */
+  locate(fileId: string): Promise<string | null>;
   /**
-   * A shot's chosen take as a clip input, downloaded into `workDir` after waiting out a pending scan. No `path` means
-   * the clip renders the shot's scene instead: for a scene key frame, or an outside image still not downloadable
-   * (said in `note`).
+   * A shot's chosen take as a clip input: a kept local take is read in place, a Library take is downloaded into
+   * `workDir` after waiting out a pending scan. No `path` means the clip renders the shot's scene instead: for a scene
+   * key frame, or a Library image still not downloadable (said in `note`).
    */
   keyFrame(fileId: string, workDir: string, signal?: AbortSignal): Promise<{ path?: string; note?: string }>;
 }
@@ -53,10 +59,18 @@ export function localProductionContext(
   api: ConstructorParameters<typeof MediaApiClient>[0],
   modes: DirectStepModes,
   generators: readonly LocalGenerator[] = localGenerators,
-  voice?: string
+  voice?: string,
+  kept?: { store: Pick<ProductionMediaStore, 'keep' | 'locate'>; productionId: string }
 ): LocalProductionContext {
   const media = new MediaApiClient(api);
   return {
+    async keep(result) {
+      if (!kept) throw new Error('local media cannot be kept on this computer.');
+      return kept.store.keep(kept.productionId, result.path, result.mimeType);
+    },
+    async locate(fileId) {
+      return kept ? ((await kept.store.locate(kept.productionId, fileId))?.path ?? null) : null;
+    },
     modes,
     ...(voice ? { voice } : {}),
     pick: step => pickLocalGenerator(step, generators),
@@ -71,6 +85,12 @@ export function localProductionContext(
       return uploaded.id;
     },
     async keyFrame(fileId, workDir, signal) {
+      if (isStudioLocalFileId(fileId)) {
+        const path = kept ? ((await kept.store.locate(kept.productionId, fileId))?.path ?? null) : null;
+        if (!path) throw new Error('the key frame is only on the computer that made it.');
+        // Kept under a local id, so only its bytes still say it was rendered from the scene (sceneMark.ts).
+        return hasSceneMark(await readFile(path)) ? {} : { path };
+      }
       let file = await media.getFile(fileId);
       // Rendered from the shot's words, so the clip renders the same scene again; its upload may still be scanning.
       if (isSceneKeyFrame(file.file_name)) return {};

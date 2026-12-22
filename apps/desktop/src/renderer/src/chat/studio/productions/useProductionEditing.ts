@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  isStudioLocalFileId,
   randomUuid,
   studioTimelineFileIds,
+  studioTimelineLocalFileIds,
   type ProductionAction,
   type ProductionActionKind,
   type StudioFileMediaKind,
@@ -12,6 +14,12 @@ import type { ProductionAsset, ProductionEditorState, ProductionsEditingApi } fr
 import { call, type ProductionsError } from './useProductions';
 
 const FILE_ID = /^[a-f0-9]{24}$/;
+
+/** Every file a timeline plays: Library files and the ones kept only on this computer. */
+export const timelineMediaFileIds = (timeline: StudioTimeline): string[] => [
+  ...studioTimelineFileIds(timeline),
+  ...studioTimelineLocalFileIds(timeline),
+];
 
 /**
  * The full production the editor works on. `refresh` re-reads it after an AI action; `version` moves only when the
@@ -94,7 +102,9 @@ export function useProductionEditorState(api: Pick<ProductionsEditingApi, 'edito
 export function useProductionAssets(
   api: Pick<ProductionsEditingApi, 'asset'>,
   fileIds: readonly string[],
-  generation = 0
+  generation = 0,
+  /** The production whose kept local files are asked for; local ids are skipped without it. */
+  productionId?: string
 ): ReadonlyMap<string, ProductionAsset> {
   const [assets, setAssets] = useState<ReadonlyMap<string, ProductionAsset>>(new Map());
   const requested = useRef(new Set<string>());
@@ -108,9 +118,10 @@ export function useProductionAssets(
   const key = fileIds.join(',');
   useEffect(() => {
     for (const fileId of key ? key.split(',') : []) {
-      if (!FILE_ID.test(fileId) || requested.current.has(fileId)) continue;
+      const local = isStudioLocalFileId(fileId);
+      if (!(FILE_ID.test(fileId) || (local && productionId)) || requested.current.has(fileId)) continue;
       requested.current.add(fileId);
-      void call(() => api.asset({ fileId })).then(result => {
+      void call(() => api.asset(local ? { fileId, productionId } : { fileId })).then(result => {
         if (!result.ok) {
           requested.current.delete(fileId);
           return;
@@ -118,7 +129,7 @@ export function useProductionAssets(
         if (live.current) setAssets(current => new Map(current).set(fileId, result.value));
       });
     }
-  }, [api, key, generation]);
+  }, [api, key, generation, productionId]);
   return assets;
 }
 
@@ -129,6 +140,8 @@ export type TimelineFile = {
   mediaKind: StudioFileMediaKind;
   /** Absent while the file is still loading, scanning, or cannot be previewed. */
   url: string | undefined;
+  /** Kept only on the computer that made it; with no url, it is not on this one. */
+  localOnly?: boolean;
 };
 
 /**
@@ -137,13 +150,21 @@ export type TimelineFile = {
  */
 export function useTimelineFiles(timeline: StudioTimeline, assets: ReadonlyMap<string, ProductionAsset>) {
   const [durationsMs, setDurationsMs] = useState<ReadonlyMap<string, number>>(new Map());
-  const fileIds = useMemo(() => studioTimelineFileIds(timeline).join(','), [timeline]);
+  const fileIds = useMemo(() => timelineMediaFileIds(timeline).join(','), [timeline]);
 
   const files = useMemo(() => {
     const map = new Map<string, TimelineFile>();
     for (const id of fileIds ? fileIds.split(',') : []) {
       const asset = assets.get(id);
-      if (asset) map.set(id, { id, fileName: asset.fileName, mediaKind: asset.mediaKind, url: asset.url ?? undefined });
+      if (asset) {
+        map.set(id, {
+          id,
+          fileName: asset.fileName,
+          mediaKind: asset.mediaKind,
+          url: asset.url ?? undefined,
+          ...(asset.localOnly ? { localOnly: true } : {}),
+        });
+      }
     }
     return map;
   }, [fileIds, assets]);

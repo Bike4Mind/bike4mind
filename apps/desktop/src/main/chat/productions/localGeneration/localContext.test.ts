@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -92,5 +92,32 @@ describe('localProductionContext.keyFrame', () => {
   it('still refuses a blocked key frame', async () => {
     media.getFile.mockResolvedValue({ ...file('upload.png'), moderation_status: 'blocked', download_url: null });
     await expect(context().keyFrame('f1', workDir)).rejects.toThrow(/blocked/);
+  });
+});
+
+describe('localProductionContext.keyFrame for a kept local take', () => {
+  const LOCAL = `local_${'1'.repeat(32)}.png`;
+  const keptContext = (path: string | null) =>
+    localProductionContext({} as never, {} as never, [], undefined, {
+      store: { keep: vi.fn(), locate: vi.fn(async () => (path ? { path } : null)) } as never,
+      productionId: 'p1',
+    });
+
+  it('reads a kept take in place without touching Files', async () => {
+    media.getFile.mockClear();
+    const path = join(workDir, LOCAL);
+    await writeFile(path, tinyPng());
+    expect(await keptContext(path).keyFrame(LOCAL, workDir)).toEqual({ path });
+    expect(media.getFile).not.toHaveBeenCalled();
+  });
+
+  it('renders the scene for a kept scene key frame', async () => {
+    const path = join(workDir, LOCAL);
+    await writeFile(path, markSceneKeyFrame(tinyPng()));
+    expect(await keptContext(path).keyFrame(LOCAL, workDir)).toEqual({});
+  });
+
+  it('refuses a kept take that is not on this computer', async () => {
+    await expect(keptContext(null).keyFrame(LOCAL, workDir)).rejects.toThrow(/only on the computer that made it/);
   });
 });

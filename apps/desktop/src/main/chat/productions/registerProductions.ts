@@ -1,6 +1,7 @@
 import type { IpcMain } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
 import {
+  productionAssetRefSchema,
   productionCreateSchema,
   productionFileRefSchema,
   productionRefSchema,
@@ -21,6 +22,7 @@ import {
 import type { AuthService } from '../../auth/AuthService';
 import type { SessionStore } from '../SessionStore';
 import type { MediaStore } from '../media/MediaStore';
+import type { ProductionMediaStore } from './ProductionMediaStore';
 import { MediaApiClient } from '../media/MediaApiClient';
 import { pickAndUploadImage } from '../media/uploadPickedImage';
 import { addContextPaths, pickContextPaths } from '../media/uploadPickedContext';
@@ -61,7 +63,7 @@ function registerProductionEditing(ipc: IpcMain, service: ProductionsService): v
     service.variation(productionVariationSchema.parse(raw))
   );
   ipc.handle(IPC_CHANNELS.productionsAsset, (_event, raw: unknown) =>
-    service.asset(productionFileRefSchema.parse(raw))
+    service.asset(productionAssetRefSchema.parse(raw))
   );
   ipc.handle(IPC_CHANNELS.productionsSpeechScript, (_event, raw: unknown) =>
     service.speechScript(productionFileRefSchema.parse(raw))
@@ -73,6 +75,7 @@ export function registerProductions(deps: {
   ipc: IpcMain;
   sessions: SessionStore;
   media: MediaStore;
+  productionMedia?: ProductionMediaStore;
   auth: AuthService;
   reveal?: (path: string) => void;
 }): ProductionsService {
@@ -84,6 +87,7 @@ export function registerProductions(deps: {
       return scope && api ? { scope, productions: new ProductionsClient(api), files: new MediaApiClient(api) } : null;
     },
     media: deps.media,
+    ...(deps.productionMedia ? { productionMedia: deps.productionMedia } : {}),
     ...(deps.reveal ? { reveal: deps.reveal } : {}),
   });
   ipc.handle(IPC_CHANNELS.productionsList, (_event, raw: unknown) =>
