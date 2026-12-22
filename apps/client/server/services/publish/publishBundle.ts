@@ -707,6 +707,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       files: filesWithMeta.map(f => ({ path: f.path, sha256: f.sha256 })),
       previousSha256Index: previous?.sha256Index ?? null,
       previousVisibility: previous?.visibility ?? null,
+      ...(previousOrganization ? { previousOrganizationId: previousOrganization } : {}),
     },
     allowanceActionId: manifest.allowanceActionId,
     page: previous ? { ...previous, visibility: previous.visibility ?? 'private' } : undefined,

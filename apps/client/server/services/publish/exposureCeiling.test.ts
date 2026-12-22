@@ -166,6 +166,29 @@ describe('enforceExposureCeiling', () => {
     ).rejects.toBeInstanceOf(ConflictError);
     expect(repo.create).not.toHaveBeenCalled();
   });
+
+  it('checks the approved state when settings replay no longer widens the audience', async () => {
+    const params = { patch: { visibility: 'organization' } };
+    const replay = {
+      ...key('private'),
+      confirmation: {
+        id: 'c1',
+        operation: 'updateSettings' as const,
+        frozen: { params, before: { organizationId: 'org_a' }, organizationId: 'org_b' },
+      },
+    };
+
+    await expect(
+      enforceExposureCeiling(
+        check({
+          credential: replay,
+          to: undefined,
+          frozen: { params, before: { organizationId: 'org_b' }, organizationId: 'org_b' },
+        })
+      )
+    ).rejects.toMatchObject({ statusCode: 409, additionalInfo: { errorCode: 'confirmation_stale' } });
+    expect(repo.create).not.toHaveBeenCalled();
+  });
 });
 
 describe('enforceExposureCeiling with a standing agent permission', () => {

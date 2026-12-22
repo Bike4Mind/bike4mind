@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createHash } from 'node:crypto';
+import type { McpConfirmation } from '@bike4mind/database';
 import { ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import {
   BadRequestError,
@@ -46,11 +47,14 @@ vi.mock('@bike4mind/database', () => ({
   },
   liveShareTokens: (...a: unknown[]) => m.liveTokens(...a),
   mcpConfirmationRepository: { create: (...a: unknown[]) => m.createConfirmation(...a) },
-  Organization: { findById: () => ({ select: () => ({ lean: async () => ({ name: 'Acme' }) }) }) },
+  Organization: {
+    findById: (id: string) => ({ select: () => ({ lean: async () => ({ name: id === 'org_a' ? 'Atlas' : 'Acme' }) }) }),
+  },
 }));
 const GATED_FIELDS = [
   'ownerId',
   'visibility',
+  'organizationId',
   'commentPolicy',
   'embedOrigins',
   'gatedToGroupId',
@@ -507,6 +511,43 @@ describe('finalizeBundle', () => {
       await run({ credential: key('public') });
       expect(m.createConfirmation).not.toHaveBeenCalled();
       expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it('replays an organization move only while both confirmed organizations still match', async () => {
+      const existing = {
+        publicId: 'pub1',
+        ownerId: 'owner1',
+        visibility: 'organization',
+        organizationId: 'org_a',
+      };
+      setDraft(manifest({ visibility: 'organization', allowanceActionId: 'act-1' }));
+      m.findOne.mockReturnValue(existing);
+
+      await expect(run({ credential: key('private') })).rejects.toMatchObject({ statusCode: 202 });
+      const [pending] = m.createConfirmation.mock.calls[0] as [
+        Pick<McpConfirmation, 'operation' | 'frozen' | 'summary'>,
+      ];
+      expect(pending.summary).toMatchObject({ from_organization: 'Atlas', to_organization: 'Acme' });
+      const { operation, frozen } = pending;
+      const credential = key('private', { confirmation: { id: 'conf-1', operation, frozen } });
+      const stale = { statusCode: 409, additionalInfo: { errorCode: 'confirmation_stale' } };
+
+      m.findOne.mockReturnValueOnce({ ...existing, organizationId: 'org_other' });
+      await expect(run({ credential })).rejects.toMatchObject(stale);
+
+      m.audience.mockResolvedValueOnce({ ok: true, organizationId: 'org_other' });
+      await expect(run({ credential })).rejects.toMatchObject(stale);
+      expect(m.upload).not.toHaveBeenCalled();
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      expect(m.createConfirmation).toHaveBeenCalledTimes(1);
+
+      await run({ credential });
+      expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+      expect(m.findOneAndUpdate).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ $set: expect.objectContaining({ organizationId: 'org_owner' }) }),
+        expect.anything()
+      );
     });
 
     describe('onto a page with a standing agent permission', () => {
