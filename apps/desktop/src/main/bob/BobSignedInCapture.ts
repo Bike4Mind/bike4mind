@@ -3,7 +3,13 @@ import { z } from 'zod';
 import type { BrowserSnapshot } from '@shared/browserPage';
 import { ElectronPage } from '../chat/browser/BrowserManager';
 import { hardenSession } from '../chat/browser/hardenedSession';
+import type { ScrollTarget } from '../chat/browser/pageScripts';
+import { attempt, untilStopped } from './bobAbort';
+import { dismissConsent } from './bobConsent';
+import { CONTENT_SAMPLE, contentSampleSchema, waitForContent, type ContentWait } from './bobContentWait';
 import { BOB_COOKIE_PARTITION } from './BobCookies';
+import { selectLinks } from './bobLinks';
+import { scrollThrough, type ScrollBounds } from './bobScroll';
 
 /** Mirrors the limits of the server's capture upload format; keep the two in step. */
 export const BOB_CAPTURE_LIMITS = {
@@ -18,6 +24,23 @@ export const BOB_CAPTURE_LIMITS = {
 } as const;
 
 export type BobCaptureLimits = { [K in keyof typeof BOB_CAPTURE_LIMITS]: number };
+
+/** How Bob drives each page before reading it. */
+export interface BobCapturePacing {
+  /** The first wait for real content after a load. */
+  settle: ContentWait;
+  /** The wait after dismissing a banner or scrolling. */
+  resettle: ContentWait;
+  scroll: ScrollBounds;
+  consent: { rounds: number; pauseMs: number };
+}
+
+export const BOB_CAPTURE_PACING: BobCapturePacing = {
+  settle: { minMs: 5_000, quietMs: 2_000, capMs: 25_000, pollMs: 250 },
+  resettle: { minMs: 0, quietMs: 2_000, capMs: 10_000, pollMs: 250 },
+  scroll: { maxSteps: 8, pauseMs: 400 },
+  consent: { rounds: 2, pauseMs: 500 },
+};
 
 /** One page as the server's capture upload format holds it. Built field by field: nothing else rides along. */
 export interface BobCapturedPage {
@@ -56,6 +79,8 @@ export interface BobCapturePage {
   settle(timeoutMs: number): Promise<void>;
   snapshot(maxChars: number): Promise<Pick<BrowserSnapshot, 'text' | 'truncated'>>;
   evaluate(expression: string): Promise<unknown>;
+  click(ref: string): Promise<string>;
+  scroll(target: ScrollTarget): Promise<string>;
   screenshot(): Promise<Buffer>;
   screenshotAt(viewport: { width: number; height: number }): Promise<Buffer>;
   stop(): void;
@@ -85,6 +110,7 @@ const NOT_A_PAGE = /\.(pdf|zip|gz|dmg|exe|png|jpe?g|gif|webp|svg|mp4|mp3|csv|xls
 const probeSchema = z.object({
   html: z.string(),
   links: z.array(z.string()),
+  navLinks: z.array(z.string()),
   passwordFields: z.number(),
   textChars: z.number(),
 });
@@ -94,6 +120,7 @@ const probeScript = (htmlChars: number) =>
   `(() => ({
     html: document.documentElement.outerHTML.slice(0, ${htmlChars + 1}),
     links: Array.from(document.querySelectorAll('a[href]'), a => a.href).slice(0, ${MAX_LINKS}),
+    navLinks: Array.from(document.querySelectorAll('nav a[href],header a[href],[role=navigation] a[href]'), a => a.href).slice(0, ${MAX_LINKS}),
     passwordFields: Array.from(document.querySelectorAll('input[type=password]')).filter(el => el.getClientRects().length > 0).length,
     textChars: (document.body ? document.body.innerText : '').trim().length
   }))()`;
@@ -231,24 +258,6 @@ export function bobCaptureSizes(bundle: BobCaptureBundle, screenshots: readonly 
   };
 }
 
-function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    if (signal.aborted) onAbort();
-    else signal.addEventListener('abort', onAbort, { once: true });
-    work.then(
-      value => {
-        signal.removeEventListener('abort', onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(error);
-      }
-    );
-  });
-}
-
 let bobSession: Session | undefined;
 const capturePages = new Map<number, ElectronPage>();
 const pendingRequests = new Map<number, ElectronPage>();
@@ -299,6 +308,8 @@ export function openBobCapturePage(): BobCapturePage {
     onShortcut: ignore,
   });
   capturePages.set(page.contentsId, page);
+  // A page never on screen counts as a background tab, whose throttled timers stall lazy loaders.
+  page.setActive(true);
   return Object.assign(page, {
     hasCookieEcho: async (url: string, fields: readonly string[]) => {
       if (!parse(url) || page.currentUrl() !== url) throw new Error('The page changed during capture.');
@@ -314,12 +325,15 @@ export function openBobCapturePage(): BobCapturePage {
  */
 export class BobSignedInCapture {
   private readonly limits: BobCaptureLimits;
+  private readonly pacing: BobCapturePacing;
 
   constructor(
     private readonly openPage: () => BobCapturePage = openBobCapturePage,
-    limits: Partial<BobCaptureLimits> = {}
+    limits: Partial<BobCaptureLimits> = {},
+    pacing: Partial<BobCapturePacing> = {}
   ) {
     this.limits = { ...BOB_CAPTURE_LIMITS, ...limits };
+    this.pacing = { ...BOB_CAPTURE_PACING, ...pacing };
   }
 
   async capture(rawUrl: string, signal?: AbortSignal): Promise<BobCaptureResult> {
@@ -345,7 +359,12 @@ export class BobSignedInCapture {
       screenshots.push(firstShots);
 
       const visited = new Set([withoutHash(landing), withoutHash(new URL(first.url))]);
-      const attempts = crawlLinks(first.probe.links, landing, visited).slice(0, (limits.pages - 1) * 2);
+      const attempts = selectLinks(
+        first.probe.navLinks,
+        first.probe.links,
+        links => crawlLinks(links, landing, visited),
+        (limits.pages - 1) * 2
+      );
       for (const link of attempts) {
         if (bundle.pages.length >= limits.pages || stop.aborted) break;
         try {
@@ -399,6 +418,9 @@ export class BobSignedInCapture {
     const current = captureUrl(currentUrl, landing);
     if (!current || status === 401 || SIGN_IN_PATH.test(current.pathname)) return SIGN_IN_REQUIRED;
     if (status >= 400) return failed(`The site returned HTTP ${status}.`);
+    await this.drive(page, stop);
+    // A banner click or a scroll must not have taken the page anywhere else.
+    if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
     const probe = probeSchema.parse(await untilStopped(page.evaluate(probeScript(this.limits.htmlChars)), stop));
     if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
     if (probe.passwordFields > 0 && probe.textChars < SIGN_IN_FORM_TEXT_CHARS) return SIGN_IN_REQUIRED;
@@ -406,13 +428,19 @@ export class BobSignedInCapture {
     if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
     const hops = page.hops();
     const markdown = snapshotMarkdown(snapshot.text, currentUrl);
-    const existingFields = bundle.pages.flatMap(captured => [captured.url, ...captured.redirects, captured.markdown, captured.html]);
+    const existingFields = bundle.pages.flatMap(captured => [
+      captured.url,
+      ...captured.redirects,
+      captured.markdown,
+      captured.html,
+    ]);
     const fields = [
       bundle.landingUrl,
       url,
       currentUrl,
       ...hops,
       ...probe.links,
+      ...probe.navLinks,
       probe.html,
       snapshot.text,
       markdown,
@@ -429,6 +457,18 @@ export class BobSignedInCapture {
     if (hasEcho) throw new CapturePrivacyError('The page contains session data and cannot be captured.');
     if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
     return { ok: true, read: { url: currentUrl, hops, probe, markdown, snapshotTruncated: snapshot.truncated } };
+  }
+
+  /** Drives the page as a visitor would before it is read: wait for content, clear consent banners, scroll. */
+  private async drive(page: BobCapturePage, stop: AbortSignal): Promise<void> {
+    const sample = async () => {
+      const parsed = contentSampleSchema.safeParse(await attempt(() => page.evaluate(CONTENT_SAMPLE), stop));
+      return parsed.success ? parsed.data : undefined;
+    };
+    await waitForContent(sample, this.pacing.settle, stop);
+    const dismissed = await dismissConsent(page, this.pacing.consent, stop);
+    const scrolled = await scrollThrough(page, this.pacing.scroll, stop);
+    if (dismissed.length > 0 || scrolled > 0) await waitForContent(sample, this.pacing.resettle, stop);
   }
 
   /** The page, or undefined when its address is too long or it would take the bundle over its size. */

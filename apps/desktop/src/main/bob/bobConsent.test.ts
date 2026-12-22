@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CONSENT_CONTROLS, chooseConsentControl, dismissConsent, type ConsentControl } from './bobConsent';
+
+const inPage = <T>(script: string): T => (0, eval)(script) as T;
+
+const control = (label: string, extra: Partial<ConsentControl> = {}): ConsentControl => ({
+  ref: label,
+  label,
+  submits: false,
+  link: false,
+  ...extra,
+});
+
+describe('CONSENT_CONTROLS', () => {
+  beforeEach(() => {
+    inPage(`
+      document.body.innerHTML =
+        '<nav><button>Menu</button></nav>' +
+        '<div role="dialog" id="cookie-banner"><p>We use cookies.</p>' +
+        '<button>Accept all</button><button>Reject all</button><a href="/privacy">Privacy policy</a>' +
+        '<a href="#">Manage</a></div>' +
+        '<div role="dialog"><p>Sign up for our newsletter</p><button>Subscribe</button></div>' +
+        '<div id="cookie-hidden" role="dialog" hidden><p>Cookies</p><button>Hidden accept</button></div>' +
+        '<form><div role="dialog"><p>Consent</p><button type="submit">Confirm</button></div></form>';
+    `);
+  });
+
+  it('lists the controls of visible cookie or consent overlays only, with refs and kinds', () => {
+    const controls = inPage<ConsentControl[]>(CONSENT_CONTROLS);
+
+    expect(controls.map(c => c.label)).toEqual(['Accept all', 'Reject all', 'Privacy policy', 'Manage', 'Confirm']);
+    expect(controls.find(c => c.label === 'Privacy policy')?.link).toBe(true);
+    expect(controls.find(c => c.label === 'Manage')?.link).toBe(false);
+    expect(controls.find(c => c.label === 'Confirm')?.submits).toBe(true);
+    const reject = controls.find(c => c.label === 'Reject all');
+    expect(inPage<string>(`document.querySelector('[data-b4m-ref="${reject?.ref}"]').textContent`)).toBe('Reject all');
+  });
+
+  it('continues after refs already on the page', () => {
+    inPage(`document.querySelector('nav button').setAttribute('data-b4m-ref', '7')`);
+    const refs = inPage<ConsentControl[]>(CONSENT_CONTROLS).map(c => Number(c.ref));
+
+    expect(Math.min(...refs)).toBe(8);
+  });
+
+  it('finds nothing when there is no banner', () => {
+    inPage(`document.body.innerHTML = '<main><h1>Home</h1><button>Accept invite</button></main>'`);
+
+    expect(inPage<ConsentControl[]>(CONSENT_CONTROLS)).toEqual([]);
+  });
+});
+
+describe('chooseConsentControl', () => {
+  it.each([
+    [['Accept all', 'Reject all'], 'Reject all'],
+    [['Allow all cookies', 'Only necessary'], 'Only necessary'],
+    [['Accept', 'Use necessary cookies only'], 'Use necessary cookies only'],
+    [['I agree', 'Decline'], 'Decline'],
+    [['Accept', 'Close'], 'Close'],
+    [['Got it'], 'Got it'],
+  ])('from %j picks %s', (labels, expected) => {
+    expect(chooseConsentControl(labels.map(label => control(label)))?.label).toBe(expected);
+  });
+
+  it('never accepts when a decline exists but cannot be clicked safely', () => {
+    expect(chooseConsentControl([control('Accept'), control('Decline', { link: true })])).toBeUndefined();
+    expect(chooseConsentControl([control('Accept'), control('Reject all', { submits: true })])).toBeUndefined();
+  });
+
+  it('never picks a submit, a link or an account-changing control', () => {
+    expect(chooseConsentControl([control('Save preferences'), control('Settings')])).toBeUndefined();
+    expect(chooseConsentControl([control('Accept', { submits: true })])).toBeUndefined();
+    expect(chooseConsentControl([])).toBeUndefined();
+  });
+});
+
+describe('dismissConsent', () => {
+  it('clicks round by round until no banner is left, within the bound', async () => {
+    const rounds = [[control('Manage'), control('Accept')], [control('Reject all')], []];
+    let round = 0;
+    const page = {
+      evaluate: vi.fn(async () => rounds[round] ?? []),
+      click: vi.fn(async (ref: string) => {
+        round += 1;
+        return ref;
+      }),
+    };
+
+    expect(await dismissConsent(page, { rounds: 5, pauseMs: 0 }, new AbortController().signal)).toEqual([
+      'Accept',
+      'Reject all',
+    ]);
+  });
+
+  it('stops at the round bound on a banner that never goes away', async () => {
+    const page = { evaluate: vi.fn(async () => [control('Decline')]), click: vi.fn(async (ref: string) => ref) };
+
+    expect(await dismissConsent(page, { rounds: 2, pauseMs: 0 }, new AbortController().signal)).toHaveLength(2);
+    expect(page.click).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up quietly when the page cannot be read or clicked', async () => {
+    const unreadable = { evaluate: vi.fn(async () => 'nope'), click: vi.fn(async (ref: string) => ref) };
+    expect(await dismissConsent(unreadable, { rounds: 2, pauseMs: 0 }, new AbortController().signal)).toEqual([]);
+
+    const unclickable = {
+      evaluate: vi.fn(async () => [control('Decline')]),
+      click: vi.fn(async () => Promise.reject(new Error('gone'))),
+    };
+    expect(await dismissConsent(unclickable, { rounds: 2, pauseMs: 0 }, new AbortController().signal)).toEqual([]);
+  });
+});

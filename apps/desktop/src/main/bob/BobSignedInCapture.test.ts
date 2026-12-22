@@ -5,6 +5,9 @@ vi.mock('electron', () => ({ session: { fromPartition: vi.fn() } }));
 vi.mock('../chat/browser/BrowserManager', () => ({ ElectronPage: class {} }));
 vi.mock('../chat/browser/hardenedSession', () => ({ hardenSession: (s: unknown) => s }));
 
+import type { ScrollTarget } from '../chat/browser/pageScripts';
+import { CONSENT_CONTROLS, type ConsentControl } from './bobConsent';
+import { CONTENT_SAMPLE } from './bobContentWait';
 import {
   BobSignedInCapture,
   bobCaptureSizes,
@@ -27,6 +30,14 @@ interface FakeSite {
   loadError?: boolean;
   /** Never finishes loading. */
   hang?: boolean;
+  /** A consent banner over the page: its controls, and the text shown while it is up. */
+  banner?: { controls: ConsentControl[]; text: string };
+  navLinks?: string[];
+  /** How many page-downs before the end; lazy text appears once the page has been scrolled. */
+  scrollPages?: number;
+  lazyText?: string;
+  /** Where clicking a control navigates to. */
+  clickLandsOn?: string;
 }
 
 const SESSION_COOKIE = 'fixture-session-value';
@@ -39,6 +50,9 @@ class FakePage implements BobCapturePage {
   stops = 0;
   closed = 0;
   shots = 0;
+  readonly clicks: string[] = [];
+  private bannerUp = true;
+  private scrolled = 0;
 
   constructor(private readonly sites: Record<string, FakeSite>) {}
 
@@ -54,6 +68,8 @@ class FakePage implements BobCapturePage {
     if (site.hang) return new Promise(() => undefined);
     this.url = site.landsOn ?? url;
     this.chain = [url, ...(site.hops ?? []), this.url];
+    this.bannerUp = true;
+    this.scrolled = 0;
     return { url: this.url };
   }
   hops = () => [...this.chain];
@@ -64,14 +80,35 @@ class FakePage implements BobCapturePage {
   );
   settle = async () => undefined;
   async snapshot() {
-    return { text: this.site().text ?? `# Page ${this.url}`, truncated: false };
+    const site = this.site();
+    if (site.banner && this.bannerUp) return { text: site.banner.text, truncated: false };
+    const lazy = site.lazyText && this.scrolled > 0 ? `\n${site.lazyText}` : '';
+    return { text: (site.text ?? `# Page ${this.url}`) + lazy, truncated: false };
+  }
+  async click(ref: string) {
+    const site = this.site();
+    const control = site.banner?.controls.find(c => c.ref === ref);
+    if (!control) throw new Error(`No element with ref ${ref}`);
+    this.clicks.push(control.label);
+    if (site.clickLandsOn) this.url = site.clickLandsOn;
+    else this.bannerUp = false;
+    return control.label;
+  }
+  async scroll(target: ScrollTarget) {
+    if ('direction' in target && target.direction === 'top') return 'Scrolled to the top of the page.';
+    if (this.scrolled >= (this.site().scrollPages ?? 0)) return 'Already at the bottom of the page; nothing moved.';
+    this.scrolled += 1;
+    return 'Scrolled down 800px in the page.';
   }
   async evaluate(expression: string): Promise<unknown> {
-    this.evaluated.push(expression);
     const site = this.site();
+    if (expression === CONTENT_SAMPLE) return { textChars: 100, elements: 10 };
+    if (expression === CONSENT_CONTROLS) return site.banner && this.bannerUp ? site.banner.controls : [];
+    this.evaluated.push(expression);
     return {
       html: site.html ?? `<html><body>${this.url}</body></html>`,
       links: site.links ?? [],
+      navLinks: site.navLinks ?? [],
       passwordFields: site.passwordFields ?? 0,
       textChars: site.textChars ?? 5_000,
     };
@@ -94,10 +131,30 @@ class FakePage implements BobCapturePage {
 const LANDING = 'https://app.example.com/';
 const linked = (n: number) => Array.from({ length: n }, (_, i) => `https://app.example.com/p${i + 1}`);
 
+const FAST = { minMs: 0, quietMs: 0, capMs: 50, pollMs: 1 };
+const FAST_PACING = {
+  settle: FAST,
+  resettle: FAST,
+  scroll: { maxSteps: 3, pauseMs: 0 },
+  consent: { rounds: 2, pauseMs: 0 },
+};
+
 function capture(sites: Record<string, FakeSite>, limits = {}) {
   const page = new FakePage(sites);
-  return { page, service: new BobSignedInCapture(() => page, limits) };
+  return { page, service: new BobSignedInCapture(() => page, limits, FAST_PACING) };
 }
+
+const control = (ref: string, label: string, extra: Partial<ConsentControl> = {}): ConsentControl => ({
+  ref,
+  label,
+  submits: false,
+  link: false,
+  ...extra,
+});
+const BANNER = {
+  text: '<dialog>\nCookies\nWe use cookies.\n[1] button "Accept"\n[2] button "Decline"',
+  controls: [control('1', 'Accept'), control('2', 'Decline')],
+};
 
 describe('BobSignedInCapture', () => {
   it('returns text, HTML, both screenshots and the redirect chain of each page', async () => {
@@ -133,6 +190,51 @@ describe('BobSignedInCapture', () => {
     expect(result.screenshots[0].phone.toString()).toBe('phone@390:https://app.example.com/dashboard');
     expect(bobCaptureSizes(result.bundle, result.screenshots).pages).toHaveLength(2);
     expect(page.closed).toBe(1);
+  });
+
+  it('declines a consent banner and captures the page behind it', async () => {
+    const { page, service } = capture({ [LANDING]: { banner: BANNER, text: '# Dashboard\nYour projects' } });
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(page.clicks).toEqual(['Decline']);
+    expect(result.bundle.pages[0].markdown).toBe('# Dashboard\nYour projects');
+  });
+
+  it('discards a page that a banner click navigated away from', async () => {
+    const { page, service } = capture({
+      [LANDING]: { banner: BANNER, clickLandsOn: 'https://app.example.com/privacy' },
+    });
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
+    expect(page.shots).toBe(0);
+  });
+
+  it('scrolls so lazy-loaded content is in the capture', async () => {
+    const { service } = capture({ [LANDING]: { text: '# Home', scrollPages: 2, lazyText: 'Below the fold' } });
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0].markdown).toBe('# Home\nBelow the fold');
+  });
+
+  it('follows primary navigation first, staying on the consented site', async () => {
+    const { page, service } = capture(
+      {
+        [LANDING]: {
+          links: ['https://app.example.com/footer', 'https://other.example.org/nav', 'https://app.example.com/nav'],
+          navLinks: ['https://other.example.org/nav', 'https://app.example.com/nav'],
+        },
+      },
+      { pages: 2 }
+    );
+
+    const result = await service.capture(LANDING);
+
+    expect(result.ok && result.bundle.pages.map(p => p.url)).toEqual([LANDING, 'https://app.example.com/nav']);
+    expect(page.loads).not.toContain('https://other.example.org/nav');
   });
 
   it('stays within the page limit', async () => {
@@ -316,17 +418,20 @@ describe('BobSignedInCapture', () => {
     ['a redirect', { hops: [`${LANDING}redirect?id=${SESSION_COOKIE}`] }],
     ['a candidate link', { links: [`${LANDING}page?id=${SESSION_COOKIE}`] }],
     ['a Markdown label', { text: `[1] link "${SESSION_COOKIE.replace('-', '\\u002d')}" -> /docs` }],
-  ] satisfies Array<[string, FakeSite]>)('refuses a capture when a synthetic marker appears in %s', async (_name, site) => {
-    const { page, service } = capture({ [LANDING]: site });
+  ] satisfies Array<[string, FakeSite]>)(
+    'refuses a capture when a synthetic marker appears in %s',
+    async (_name, site) => {
+      const { page, service } = capture({ [LANDING]: site });
 
-    expect(await service.capture(LANDING)).toEqual({
-      ok: false,
-      kind: 'failed',
-      error: 'The page contains session data and cannot be captured.',
-    });
-    expect(page.shots).toBe(0);
-    expect(page.closed).toBe(1);
-  });
+      expect(await service.capture(LANDING)).toEqual({
+        ok: false,
+        kind: 'failed',
+        error: 'The page contains session data and cannot be captured.',
+      });
+      expect(page.shots).toBe(0);
+      expect(page.closed).toBe(1);
+    }
+  );
 
   it('discards previous captures if a later page detects a marker in the landing address', async () => {
     const landing = `${LANDING}?id=${SESSION_COOKIE}`;
@@ -356,13 +461,16 @@ describe('BobSignedInCapture', () => {
     expect(page.closed).toBe(1);
   });
 
-  it.each(['/settings/sso', '/oauth/authorize'])('refuses an ambiguous sign-in path %s before the echo check', async path => {
-    const { page, service } = capture({ [LANDING]: { landsOn: new URL(path, LANDING).href } });
+  it.each(['/settings/sso', '/oauth/authorize'])(
+    'refuses an ambiguous sign-in path %s before the echo check',
+    async path => {
+      const { page, service } = capture({ [LANDING]: { landsOn: new URL(path, LANDING).href } });
 
-    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
-    expect(page.hasCookieEcho).not.toHaveBeenCalled();
-    expect(page.shots).toBe(0);
-  });
+      expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
+      expect(page.hasCookieEcho).not.toHaveBeenCalled();
+      expect(page.shots).toBe(0);
+    }
+  );
 
   it('refuses an address the server does not read, without opening a page', async () => {
     const open = vi.fn(() => new FakePage({}));
