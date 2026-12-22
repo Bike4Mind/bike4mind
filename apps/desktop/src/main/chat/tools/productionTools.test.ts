@@ -39,7 +39,7 @@ function fakeLocal(modes: DirectStepModes, fail: (request: LocalGenerationReques
     makeWorkDir: vi.fn(async () => '/tmp/work'),
     removeWorkDir: vi.fn(async () => undefined),
     upload: vi.fn(async () => (++uploads).toString(16).padStart(24, '0')),
-    download: vi.fn(async (fileId: string) => `/tmp/work/input-${fileId}`),
+    keyFrame: vi.fn(async (fileId: string) => ({ path: `/tmp/work/input-${fileId}` })),
   };
   return { local, requests };
 }

@@ -6,7 +6,7 @@ import { MediaApiClient } from '../../media/MediaApiClient';
 import type { LocalGenerationResult, LocalGenerator, LocalStepKey } from './LocalGenerator';
 import { localGenerators, pickLocalGenerator } from './registry';
 import { hasSceneMark } from './sceneMark';
-import { SCENE_KEYFRAME_PREFIX } from './sceneStyle';
+import { SCENE_KEYFRAME_PREFIX, isSceneKeyFrame } from './sceneStyle';
 
 /**
  * What the production tools need to run a step locally (productionTools.ts `ProductionToolContext.local`).
@@ -21,8 +21,12 @@ export interface LocalProductionContext {
   removeWorkDir(dir: string): Promise<void>;
   /** Uploads a generated file to the user's Files and returns its id. */
   upload(result: LocalGenerationResult): Promise<string>;
-  /** Downloads one of the user's Files into `workDir` and returns its path; waits out a scan still pending. */
-  download(fileId: string, workDir: string, signal?: AbortSignal): Promise<string>;
+  /**
+   * A shot's chosen take as a clip input, downloaded into `workDir` after waiting out a pending scan. No `path` means
+   * the clip renders the shot's scene instead: for a scene key frame, or an outside image still not downloadable
+   * (said in `note`).
+   */
+  keyFrame(fileId: string, workDir: string, signal?: AbortSignal): Promise<{ path?: string; note?: string }>;
 }
 
 // A file just uploaded is scanned before it can be downloaded; a take made a moment ago is usually clean within seconds.
@@ -66,9 +70,11 @@ export function localProductionContext(
       const uploaded = await media.uploadFile(basename(result.path), result.mimeType, await readFile(result.path));
       return uploaded.id;
     },
-    async download(fileId, workDir, signal) {
-      const deadline = Date.now() + SCAN_WAIT_MS;
+    async keyFrame(fileId, workDir, signal) {
       let file = await media.getFile(fileId);
+      // Rendered from the shot's words, so the clip renders the same scene again; its upload may still be scanning.
+      if (isSceneKeyFrame(file.file_name)) return {};
+      const deadline = Date.now() + SCAN_WAIT_MS;
       while (
         !file.download_url &&
         (file.moderation_status === 'pending' || file.moderation_status === 'scanning') &&
@@ -78,22 +84,19 @@ export function localProductionContext(
         signal?.throwIfAborted();
         file = await media.getFile(fileId);
       }
+      if (file.moderation_status === 'blocked') throw new Error('the key frame was blocked and cannot be animated.');
       if (!file.download_url) {
-        throw new Error(
-          file.moderation_status === 'blocked'
-            ? 'the key frame was blocked and cannot be animated.'
-            : 'the key frame is not downloadable yet; try again shortly.'
-        );
+        return { note: "its key frame is not downloadable yet, so the clip was rendered from the shot's words." };
       }
       const { bytes } = await media.fetchGenerated(file.download_url, 'Downloading the key frame');
-      // The clip step tells a scene key frame from an outside image by this prefix (hyperframesClipGenerator.ts).
+      // A scene key frame uploaded under another name; the clip step knows it by this prefix (hyperframesClipGenerator.ts).
       const marker = hasSceneMark(bytes) ? SCENE_KEYFRAME_PREFIX : '';
       const path = join(
         workDir,
         `${marker}input-${fileId.replace(/[^A-Za-z0-9]/g, '')}${EXTENSIONS[file.mime_type] ?? ''}`
       );
       await writeFile(path, bytes);
-      return path;
+      return { path };
     },
   };
 }

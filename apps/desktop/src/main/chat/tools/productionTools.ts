@@ -724,13 +724,17 @@ export const productionGenerateShotTool: ToolDefinition = {
           context.report?.progress(`Animating ${shot.id}...`);
           if (runsHere(production, 'clips')) {
             const local = production;
+            let fallback: string | undefined;
             await localStep(
               memo.steps,
               `local-clip:${shot.id}:${shot.chosenFileId ?? ''}`,
               context.signal,
-              () => localClip(local, fresh, shot, context.signal),
+              async () => {
+                fallback = await localClip(local, fresh, shot, context.signal);
+              },
               message => note(shot.id, { problem: `clip failed: ${message}` })
             );
+            if (fallback) note(shot.id, { problem: fallback });
             continue;
           }
           const action: ProductionAction = { kind: 'animate_shot', shotId: shot.id };

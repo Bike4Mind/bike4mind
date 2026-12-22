@@ -65,7 +65,7 @@ async function make(
   ask: Ask,
   signal: AbortSignal,
   inputFileId?: string
-): Promise<{ fileId: string; durationMs?: number }> {
+): Promise<{ fileId: string; durationMs?: number; note?: string }> {
   const { local } = production;
   const generator = await local.pick(ask.step);
   if (!generator) {
@@ -75,10 +75,10 @@ async function make(
   }
   const workDir = await local.makeWorkDir();
   try {
-    const inputPath = inputFileId ? await local.download(inputFileId, workDir, signal) : undefined;
+    const input = inputFileId ? await local.keyFrame(inputFileId, workDir, signal) : {};
     const result = await generator.generate({
       ...ask,
-      ...(inputPath ? { inputPath } : {}),
+      ...(input.path ? { inputPath: input.path } : {}),
       productionId: production.compositionId,
       aspectRatio: aspectOf(composition),
       workDir,
@@ -89,6 +89,7 @@ async function make(
     signal.throwIfAborted();
     return {
       fileId,
+      ...(input.note ? { note: input.note } : {}),
       ...(result.durationSeconds && result.durationSeconds > 0
         ? { durationMs: Math.round(result.durationSeconds * 1000) }
         : {}),
@@ -163,14 +164,15 @@ export async function localTake(
   );
 }
 
+/** Returns a note when the clip had to be rendered from the shot's words instead of its chosen take. */
 export async function localClip(
   production: LocalProduction,
   composition: ProductionComposition,
   shot: StudioShot,
   signal: AbortSignal
-): Promise<void> {
+): Promise<string | undefined> {
   // With no chosen take the clip is rendered as a scene from the shot's words and the brand kit.
-  const { fileId } = await make(
+  const { fileId, note } = await make(
     production,
     composition,
     {
@@ -190,6 +192,7 @@ export async function localClip(
     'Saving a local clip',
     signal
   );
+  return note;
 }
 
 const audioClip = (

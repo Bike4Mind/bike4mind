@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { StudioShot } from '@bike4mind/common';
 import type { LocalGenerationRequest, LocalGenerator } from '../productions/localGeneration/LocalGenerator';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
-import { localTake } from './productionLocal';
+import { localClip, localTake } from './productionLocal';
 import type { ProductionComposition, ProductionToolContext } from './productionTools';
 
 const shot = (overrides: Partial<StudioShot> = {}): StudioShot => ({
@@ -17,7 +17,10 @@ const shot = (overrides: Partial<StudioShot> = {}): StudioShot => ({
   ...overrides,
 });
 
-function setup(current: StudioShot) {
+function setup(
+  current: StudioShot,
+  keyFrame: LocalProductionContext['keyFrame'] = async () => ({ path: '/tmp/work/in.png' })
+) {
   const generate = vi.fn(async (request: LocalGenerationRequest) => ({
     path: `${request.workDir}/k.png`,
     mimeType: 'image/png',
@@ -29,7 +32,7 @@ function setup(current: StudioShot) {
     makeWorkDir: async () => '/tmp/work',
     removeWorkDir: async () => undefined,
     upload: async () => 'file-1',
-    download: async () => '/tmp/work/in.png',
+    keyFrame: vi.fn(keyFrame),
   };
   const composition = {
     shots: [current],
@@ -41,7 +44,7 @@ function setup(current: StudioShot) {
     client: { get: async () => composition, updateContent, runAction: vi.fn() },
     local,
   };
-  return { production, composition, generate, updateContent };
+  return { production, composition, generate, updateContent, local };
 }
 
 describe('localTake', () => {
@@ -69,6 +72,26 @@ describe('localTake', () => {
     const request = generate.mock.calls[0][0];
     expect(request).not.toHaveProperty('line');
     expect(request.options).toMatchObject({ title: 'Hook' });
+    expect(updateContent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('localClip', () => {
+  it('animates the chosen take when it downloads', async () => {
+    const current = shot({ chosenFileId: 'take-1', fileIds: ['take-1'] });
+    const { production, composition, generate, local } = setup(current);
+    expect(await localClip(production, composition, current, new AbortController().signal)).toBeUndefined();
+    expect(local.keyFrame).toHaveBeenCalledWith('take-1', '/tmp/work', expect.anything());
+    expect(generate.mock.calls[0][0]).toMatchObject({ step: 'clips', inputPath: '/tmp/work/in.png' });
+  });
+
+  it('renders the scene from the words and says so when the take is not downloadable', async () => {
+    const current = shot({ chosenFileId: 'take-1', fileIds: ['take-1'] });
+    const note = "its key frame is not downloadable yet, so the clip was rendered from the shot's words.";
+    const { production, composition, generate, updateContent } = setup(current, async () => ({ note }));
+    expect(await localClip(production, composition, current, new AbortController().signal)).toBe(note);
+    expect(generate.mock.calls[0][0]).not.toHaveProperty('inputPath');
+    expect(generate.mock.calls[0][0]).toMatchObject({ step: 'clips', options: { title: 'Hook' } });
     expect(updateContent).toHaveBeenCalledTimes(1);
   });
 });
