@@ -22,7 +22,7 @@ describe('CONSENT_CONTROLS', () => {
         '<a href="#">Manage</a></div>' +
         '<div role="dialog"><p>Sign up for our newsletter</p><button>Subscribe</button></div>' +
         '<div id="cookie-hidden" role="dialog" hidden><p>Cookies</p><button>Hidden accept</button></div>' +
-        '<form><div role="dialog"><p>Cookie consent</p><button type="submit">Confirm</button></div></form>';
+        '<form><div role="dialog" class="consent-modal"><p>Cookie consent</p><button type="submit">Confirm</button></div></form>';
     `);
   });
 
@@ -52,6 +52,34 @@ describe('CONSENT_CONTROLS', () => {
     expect(inPage<ConsentControl[]>(CONSENT_CONTROLS).map(c => c.label)).toEqual(['Reject']);
   });
 
+  it('lists a banner named for consent whose copy never says cookie', () => {
+    inPage(
+      `document.body.innerHTML = '<div role="dialog" id="consent-banner"><p>We and our partners use tracking technologies.</p><button>Accept all</button><button>Reject all</button></div>'`
+    );
+
+    expect(inPage<ConsentControl[]>(CONSENT_CONTROLS).map(c => c.label)).toEqual(['Accept all', 'Reject all']);
+  });
+
+  it('lists an unnamed box inside a fixed container named for cookies', () => {
+    inPage(
+      `document.body.innerHTML = '<div id="cookie-root" style="position: fixed"><div><p>Hello</p><button>Reject all</button></div></div>'`
+    );
+
+    expect(inPage<ConsentControl[]>(CONSENT_CONTROLS).map(c => c.label)).toEqual(['Reject all']);
+  });
+
+  it('declines a named cookie banner that also links to the terms', async () => {
+    inPage(
+      `document.body.innerHTML = '<div role="dialog" class="qc-cmp2-container consent"><p>We use cookies. See our Terms of Service.</p><button>Accept all</button><button>Reject all</button></div>'`
+    );
+    const page = {
+      evaluate: async (expression: string) => inPage<unknown>(expression),
+      click: vi.fn(async (ref: string) => ref),
+    };
+
+    expect(await dismissConsent(page, { rounds: 1, pauseMs: 0 }, new AbortController().signal)).toEqual(['Reject all']);
+  });
+
   it.each([
     [
       'a team invite',
@@ -75,6 +103,22 @@ describe('CONSENT_CONTROLS', () => {
       'a GDPR data processing agreement',
       '<p>Data processing agreement (GDPR) for your workspace</p><button>Accept</button><button>Not now</button>',
     ],
+    [
+      'a privacy policy update',
+      '<h2>Our Privacy Policy has changed</h2><p>We updated how we use cookies and similar technologies.</p><button>I agree</button><button>Later</button>',
+    ],
+    [
+      'a GDPR data export prompt',
+      '<p>Under GDPR you can export your account data. Start the export now?</p><button>Allow</button><button>Not now</button>',
+    ],
+    [
+      'a newsletter with a cookie policy link',
+      '<p>Get our newsletter</p><button>OK</button><footer><a href="/cookies">Cookie policy</a></footer>',
+    ],
+    [
+      'an unnamed dialog that says it uses cookies',
+      '<p>We use cookies to improve your experience.</p><button>Accept all</button><button>Reject all</button>',
+    ],
   ])('never clicks in %s, which is not a cookie banner', async (_name, body) => {
     inPage(`document.body.innerHTML = '<div role="dialog">${body}</div>'`);
     const page = {
@@ -84,18 +128,6 @@ describe('CONSENT_CONTROLS', () => {
 
     expect(await dismissConsent(page, { rounds: 3, pauseMs: 0 }, new AbortController().signal)).toEqual([]);
     expect(page.click).not.toHaveBeenCalled();
-  });
-
-  it('still declines a cookie banner found only by its text', async () => {
-    inPage(
-      `document.body.innerHTML = '<div role="dialog"><p>We use cookies to improve your experience.</p><button>Accept all</button><button>Reject all</button></div>'`
-    );
-    const page = {
-      evaluate: async (expression: string) => inPage<unknown>(expression),
-      click: vi.fn(async (ref: string) => ref),
-    };
-
-    expect(await dismissConsent(page, { rounds: 1, pauseMs: 0 }, new AbortController().signal)).toEqual(['Reject all']);
   });
 
   it('finds nothing when there is no banner', () => {
@@ -117,6 +149,9 @@ describe('chooseConsentControl', () => {
     [['Accept essential and analytics cookies', 'Use necessary cookies only'], 'Use necessary cookies only'],
     [['Accept all', 'Manage preferences'], 'Manage preferences'],
     [['Accept recommended settings', 'Manage'], 'Manage'],
+    [['Accept all', 'Manage consent'], 'Manage consent'],
+    [['Accept all', 'Consent preferences'], 'Consent preferences'],
+    [['Accept all', 'Cookie consent settings'], 'Cookie consent settings'],
   ])('from %j picks %s', (labels, expected) => {
     expect(chooseConsentControl(labels.map(label => control(label)))?.label).toBe(expected);
   });

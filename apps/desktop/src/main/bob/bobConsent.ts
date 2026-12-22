@@ -15,32 +15,34 @@ const consentControlsSchema = z.array(consentControlSchema);
 
 /**
  * () => ConsentControl[]. The clickable controls of every visible cookie banner: an overlay (a
- * dialog, or something fixed or sticky on screen) that names cookies in its text, id, class or label.
- * Consent or privacy wording alone is not enough: account dialogs (invites, terms) use it too. Each control gets a `data-b4m-ref` so the browser's own click (CLICK_REF in
- * chat/browser/pageScripts.ts) can press it; refs continue after any the snapshot already stamped.
+ * dialog, or something fixed or sticky on screen) that, or whose ancestor, is named for cookies,
+ * consent or GDPR by id, class or aria-label. Its text never counts: terms, privacy and export
+ * dialogs mention cookies too, and the set of such sentences is open-ended. Each control gets a
+ * `data-b4m-ref` so the browser's own click (CLICK_REF in chat/browser/pageScripts.ts) can press
+ * it; refs continue after any the snapshot already stamped.
  */
 export const CONSENT_CONTROLS = String.raw`(() => {
   ${PAGE_HELPERS}
   var ATTR = 'data-b4m-ref';
-  var COOKIES = /cookie|gdpr/i;
+  var NAMED = /cookie|consent|gdpr/i;
+  var DIALOG = '[role=dialog],[role=alertdialog],[aria-modal=true],dialog';
   var HINT = '[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i],[id*=gdpr i],[class*=gdpr i],' +
     '[aria-label*=cookie i],[aria-label*=consent i],[role=dialog],[role=alertdialog],[aria-modal=true],dialog';
   var CONTROLS = 'button,[role=button],a,input[type=button],input[type=submit]';
   function overlay(el) {
-    if (el.matches('[role=dialog],[role=alertdialog],[aria-modal=true],dialog')) return true;
+    if (el.closest(DIALOG)) return true;
     for (var at = el; at && at !== document.body; at = at.parentElement) {
       var position = window.getComputedStyle(at).position;
       if (position === 'fixed' || position === 'sticky') return true;
     }
     return false;
   }
-  var ACCOUNT = /\b(terms|agreements?|invite|invitation|join)\b/i;
   function aboutCookies(box) {
-    var named = (box.id || '') + ' ' + (box.getAttribute('class') || '') + ' ' + (box.getAttribute('aria-label') || '');
-    if (COOKIES.test(named)) return true;
-    // A terms or invite dialog may mention cookies in passing; only a box named for cookies outranks that.
-    var text = box.textContent || '';
-    return COOKIES.test(text) && !ACCOUNT.test(text);
+    for (var at = box; at && at !== document.body; at = at.parentElement) {
+      var name = (at.id || '') + ' ' + (at.getAttribute('class') || '') + ' ' + (at.getAttribute('aria-label') || '');
+      if (NAMED.test(name)) return true;
+    }
+    return false;
   }
   var next = 1;
   document.querySelectorAll('[' + ATTR + ']').forEach(function (el) {
@@ -78,8 +80,10 @@ const NECESSARY_ONLY =
 const MANAGE = /\b(manage|preferences|settings|customi[sz]e|options|choices)\b/i;
 const DISMISS = /^(close|dismiss|x|\u00d7|\u2715|close (banner|dialog|notice))$/i;
 const ACCEPT = /\b(accept|agree|allow|consent|ok|okay|got\s+it|understood)\b/i;
+// "consent" is left out: it is a noun in settings labels such as "Manage consent".
+const ACCEPTS_ITSELF = /\b(accept|agree|allow|ok|okay|got\s+it|understood)\b/i;
 
-const opensSettings = (label: string) => MANAGE.test(label) && !ACCEPT.test(label);
+const opensSettings = (label: string) => MANAGE.test(label) && !ACCEPTS_ITSELF.test(label);
 const declines = (c: ConsentControl) => REJECT.test(c.label) || NECESSARY_ONLY.test(c.label.trim());
 
 /**
