@@ -126,8 +126,8 @@ describe('auto-accept scope', () => {
     }
   );
 
-  it('auto-accepts a tool the catalog cannot resolve (prompt_default fallback)', () => {
-    expect(runsUnprompted('some_feature_module_tool')).toBe(true);
+  it('still prompts for a tool the catalog cannot resolve', () => {
+    expect(runsUnprompted('some_unregistered_tool')).toBe(false);
   });
 
   it.each([

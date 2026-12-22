@@ -87,3 +87,11 @@ export function splitEnvFlags(args) {
   });
   return { cleaned, envTarget, envFlags, mcpServe, serveLocal };
 }
+
+/**
+ * Whether `--no-<name>` was passed. yargs parses it as `<name>: false`, even when the option is
+ * declared as `no-<name>`; only `--no-<name>=true` sets the declared key.
+ */
+export function isNoFlagSet(argv, name) {
+  return argv[name] === false || argv[`no-${name}`] === true;
+}

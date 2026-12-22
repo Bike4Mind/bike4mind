@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/agents",
-  "version": "1.11.8",
+  "version": "1.11.13",
   "publishConfig": {
     "access": "restricted"
   },

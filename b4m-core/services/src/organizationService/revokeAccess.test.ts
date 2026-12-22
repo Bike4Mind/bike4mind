@@ -117,10 +117,26 @@ describe('organizationService - revokeAccess', () => {
       ],
       adminUserIds: [], // purge normalizes adminUserIds (none appointed here)
       billingManagerUserIds: [],
+      publisherUserIds: [], // purge normalizes publisherUserIds too
     };
 
     expect(result).toEqual(expectedUpdatedOrg);
     expect(mockAdapters.db.organizations.removeMember).toHaveBeenCalledWith('org1', 'user1', { block: true });
+  });
+
+  it('drops the removed member from publisherUserIds', async () => {
+    mockAdapters.db.organizations.findById.mockResolvedValue({
+      ...existingOrganization,
+      publisherUserIds: ['user1', 'user2'],
+    });
+
+    const { organization: result } = await revokeAccess(
+      mockOwnerUser as IUserDocument,
+      { id: 'org1', userId: 'user1' },
+      mockAdapters
+    );
+
+    expect(result.publisherUserIds).toEqual(['user2']);
   });
 
   it('revokes the removed member org-billed API keys, attributed to the removing admin', async () => {

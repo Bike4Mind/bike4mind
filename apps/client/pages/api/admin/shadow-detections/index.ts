@@ -55,8 +55,9 @@ const handler = adminApi({
         items: data,
         burstPeers,
         accounts,
-        onDeviceSpreadError: error =>
-          req.logger.warn('Detection case brief device baseline could not be read; no device links shown', {
+        onEvidenceReadError: (read, error) =>
+          req.logger.warn('Detection case brief evidence could not be read; shown without it', {
+            read,
             errorName: error instanceof Error ? error.name : typeof error,
           }),
       }).catch((error: unknown): CaseBriefs => {

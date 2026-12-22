@@ -38,13 +38,18 @@ import {
   guardSpellingsForDecision,
   protectionFor,
   secretPaths,
+  workingStateConfigFolders,
   type GuardSpellings,
   type SandboxedCommand,
 } from './sandbox';
 import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../permissions/rules';
 import {
+  inWorkingStateFolder,
   isClaudeFolderPath,
   isConfigFolder,
+  isRealFolder,
+  isCreatableWorkingState,
+  fitsSandboxedConfigFolder,
   isProjectSettingsPath,
   placeForm,
   protectedPlaceAt,
@@ -76,6 +81,7 @@ import {
   networkNeed,
   networkReason,
   npmFamilyParts,
+  programOf,
   proxyDeferral,
   rememberNixDaemonCall,
   rememberProxyRoute,
@@ -106,6 +112,7 @@ import { wasDeniedRecently } from './sandboxDenialRecord';
 import type { SandboxRunReport } from './sandboxRunNote';
 import {
   networkHosts as networkHostsOf,
+  unlistedHosts as unlistedHostsOf,
   githubRunReport,
   proxiedRunFallback,
   redactLaunchSecrets,
@@ -480,6 +487,9 @@ function foldersReach(scan: ShellScan, guarded: readonly string[], configRoots: 
   );
 }
 
+/** Programs that create folders or print, so they write only new names or their redirect targets (`scan.writes`). */
+const FOLDER_SAFE_WRITERS: ReadonlySet<string> = new Set(['mkdir', 'echo', 'printf', 'cat']);
+
 /**
  * Whether a scanned command reaches a protected location: the app's own folders, a place of the protected-places
  * table in a Claude config folder, a path the file tools refuse to write (sandbox.ts `protectionFor`), a write
@@ -491,16 +501,47 @@ function reachesProtected(
   scan: ShellScan,
   protectedPaths: readonly string[],
   permissionRoots: readonly ProtectedRoot[],
-  spellings: GuardSpellings
+  spellings: GuardSpellings,
+  seatbeltProfile: boolean
 ): boolean {
-  const named = [...(scan.paths ?? []), ...scan.writes].filter(path => !scan.readOnly || !isProjectSettingsPath(path));
   const { trees, configFolders } = splitRoots(permissionRoots);
   const guarded = [...protectedPaths, ...trees];
   const configs = configFolders.map(placeForm);
+  // A missing `~/.claude/todos` reads as a new file in the config folder, and `mkdir -p` of it also names the config
+  // folder, as its nearest existing parent. Neither is a reason to ask under the full Seatbelt profile, which lets a
+  // working-state folder be created and keeps the config folder itself (sandbox.ts `claudeWorkingStateRules`), when
+  // every writer is one that cannot remove or replace a folder it names. Redirect targets stay in `scan.writes`.
+  // Seatbelt does not let `.claude` itself be created, so a missing config folder releases nothing. Bubblewrap
+  // reopens only the working-state folders that already exist.
+  // The config folder is released only when every path in `scan.paths` below it already has a folder or can get one.
+  const onlyMakesFolders =
+    seatbeltProfile &&
+    scan.commands.every(entry => entry.readOnly || FOLDER_SAFE_WRITERS.has(programOf(entry.text)?.raw ?? ''));
+  const opened = workingStateConfigFolders().map(placeForm);
+  const releasing = onlyMakesFolders ? configs.filter(config => opened.includes(config) && isRealFolder(config)) : [];
+  const forms = (scan.paths ?? []).map(placeForm);
+  // A table entry that names the path still protects it, also when another config folder holds the releasing one.
+  const listed = (form: string): boolean =>
+    configs.some(config => {
+      const place = protectedPlaceAt(config, form);
+      return place !== undefined && !('otherFiles' in place.name);
+    });
+  const madeByMkdir = (path: string): boolean => {
+    const form = placeForm(path);
+    if (listed(form)) return false;
+    return releasing.some(config =>
+      isConfigFolder(config, form)
+        ? forms.some(other => inWorkingStateFolder(config, other)) &&
+          forms.every(other => fitsSandboxedConfigFolder(config, other))
+        : isCreatableWorkingState(config, form) && protectedPlaceAt(config, form) !== undefined
+    );
+  };
+  const paths = (scan.paths ?? []).filter(path => !madeByMkdir(path));
+  const named = [...paths, ...scan.writes].filter(path => !scan.readOnly || !isProjectSettingsPath(path));
   const inConfigFolder = (path: string): boolean =>
     configs.some(config => protectedPlaceAt(config, placeForm(path)) !== undefined);
   // The scan names a `.claude` folder itself when a write reaches it whole (`cp x .claude`, `find . -delete`).
-  const replaced = [...scan.writes, ...scan.writtenTrees, ...(scan.readOnly ? [] : (scan.paths ?? []))];
+  const replaced = [...scan.writes, ...scan.writtenTrees, ...(scan.readOnly ? [] : paths)];
   return (
     named.some(
       path =>
@@ -1118,7 +1159,15 @@ export async function shellApproval(
   const gitProgram = gitRunsConfiguredProgram(scan.commands) ?? scan.gitProgram ?? null;
   const protectedPaths = context.protectedPaths ?? [];
   const spellings = guardSpellingsForDecision();
-  const touchesProtected = reachesProtected(command, scan, protectedPaths, context.uncoverablePaths ?? [], spellings);
+  const seatbeltProfile = sandboxPlanFor(planned) === 'full' && process.platform === 'darwin';
+  const touchesProtected = reachesProtected(
+    command,
+    scan,
+    protectedPaths,
+    context.uncoverablePaths ?? [],
+    spellings,
+    seatbeltProfile
+  );
   const written = [...(scan.writtenPlaces ?? scan.paths ?? []), ...scan.writes, ...scan.writtenTrees];
   // Reading a protected location stops a mode only for a secret (`secret`); what a command may write there stops it.
   const writesProtected =
@@ -1129,7 +1178,8 @@ export async function shellApproval(
         { ...scan, paths: scan.writtenPlaces },
         protectedPaths,
         context.uncoverablePaths ?? [],
-        spellings
+        spellings,
+        seatbeltProfile
       ));
   // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
   const leavesForProtected = writesProtected && !scan.readOnly;
@@ -1308,8 +1358,8 @@ export async function shellApproval(
   // one source: `scriptAsks` and `scriptAsksInFull` are derived from these flags. The file tools refuse
   // the protected writes, and reads of secrets, in every mode, so 'full' stops for those too.
   const reasonList: ShellReason[] = [
-    // Full access stops too: the user turned the sandbox on, and leaving it is the one thing it cannot bound.
-    ...(escape ? [shellReason('sandbox-escape', sandboxEscapeSentence(input), { auto: true, full: true })] : []),
+    // Asks in Ask and Approve for me; Full access runs it (the `escape` effect in permissions/decide.ts).
+    ...(escape ? [shellReason('sandbox-escape', sandboxEscapeSentence(input), { auto: true })] : []),
     ...(scriptCheckFailed
       ? [
           shellReason(
@@ -2063,6 +2113,12 @@ async function runPlanned(
   }
 }
 
+/** The report's `unlistedHosts`, left out when the proxy refused no host for being off the list. */
+function unlistedOf(connections: Parameters<typeof unlistedHostsOf>[0]): Pick<SandboxNetworkReport, 'unlistedHosts'> {
+  const hosts = unlistedHostsOf(connections);
+  return hosts.length > 0 ? { unlistedHosts: hosts } : {};
+}
+
 /**
  * A run under the full profile with network through the sandbox proxy (design 4.6 step 5). Returns the result, or,
  * when the run is not one to keep (sandboxNetwork.ts `proxiedRunFallback`), what it reached and why it falls back:
@@ -2147,6 +2203,7 @@ async function runProxied(
     const connections = call.finish();
     const requests = call.githubRequests();
     const hosts = networkHostsOf(connections);
+    const unlisted = unlistedOf(connections);
     const githubReport: Pick<SandboxNetworkReport, 'github'> = route.read
       ? { github: githubRunReport('read', requests) }
       : {};
@@ -2154,8 +2211,10 @@ async function runProxied(
     const fallback = context.signal.aborted
       ? null
       : proxiedRunFallback({ outcome, connections, denials, install: install !== null, github: requests });
-    if (fallback && !route.sandboxOnly) return { networkHosts: hosts, fallback, ...installReport, ...githubReport };
-    context.reportSandboxNetwork?.({ networkHosts: hosts, ...installReport, ...githubReport });
+    if (fallback && !route.sandboxOnly) {
+      return { networkHosts: hosts, ...unlisted, fallback, ...installReport, ...githubReport };
+    }
+    context.reportSandboxNetwork?.({ networkHosts: hosts, ...unlisted, ...installReport, ...githubReport });
     const result = redactLaunchSecrets(formatOutcome(command, cwd, timeoutMs, outcome), call.launch);
     return capOutputMiddle(fallback ? `${result}\n\nSandbox proxy reported ${fallback}.` : result);
   } finally {

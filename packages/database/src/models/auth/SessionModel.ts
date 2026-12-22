@@ -352,6 +352,7 @@ const SessionSchema = new Schema<ISession, ISessionModel, {}>(
     voiceHoldApiKeyId: { type: String, required: false },
     voiceMinimumCredits: { type: Number, required: false },
     voiceConnectBy: { type: Date, required: false },
+    voiceProviderConversationId: { type: String, required: false },
     ...ShareableDocumentSchema,
   },
   {
@@ -882,6 +883,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           voiceLastActivityAt: 1,
           voiceBilledCredits: 1,
           voiceHoldApiKeyId: 1,
+          voiceProviderConversationId: 1,
         }
       )
       .sort({ voiceSessionStartedAt: 1 })
@@ -895,6 +897,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       voiceConnectedAt: s.voiceConnectedAt ?? null,
       voiceLastActivityAt: s.voiceLastActivityAt ?? null,
       voiceHoldApiKeyId: s.voiceHoldApiKeyId ?? null,
+      voiceProviderConversationId: s.voiceProviderConversationId ?? null,
       realtime: s.voiceBilledCredits != null,
     }));
   }
@@ -952,6 +955,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           voiceMinimumCredits: '',
           voiceConnectBy: '',
           voiceCallSlotId: '',
+          voiceProviderConversationId: '',
         },
       },
       {
@@ -963,6 +967,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           voiceMinimumCredits: 1,
           voiceConnectBy: 1,
           voiceConnectedAt: 1,
+          voiceProviderConversationId: 1,
         },
       }
     );
@@ -975,6 +980,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           connectBy: before.voiceConnectBy ?? undefined,
           // As of the claim, so a connect signal that landed after the settler's own read still counts.
           connectedAt: before.voiceConnectedAt ?? undefined,
+          providerConversationId: before.voiceProviderConversationId ?? undefined,
         }
       : null;
   }
@@ -994,6 +1000,8 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       connectBy?: Date;
       /** The call's lease in the platform call cap, freed when the call ends. */
       callSlotId?: string | null;
+      /** The provider's id for this call's conversation; never changed once the hold is open. */
+      providerConversationId?: string;
     }
   ) {
     // Conditional on the hold the bootstrap read: once it is settled (null) or, if it held no reserve
@@ -1008,6 +1016,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
       ...(hold.minimumCredits ? {} : { voiceMinimumCredits: '' }),
       ...(hold.connectBy ? {} : { voiceConnectBy: '' }),
       ...(hold.callSlotId ? {} : { voiceCallSlotId: '' }),
+      ...(hold.providerConversationId ? {} : { voiceProviderConversationId: '' }),
     };
     const { matchedCount } = await this.sessionModel.updateOne(
       {
@@ -1027,6 +1036,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           voiceHoldUserId: hold.payerId,
           ...(hold.minimumCredits ? { voiceMinimumCredits: hold.minimumCredits } : {}),
           ...(hold.connectBy ? { voiceConnectBy: hold.connectBy } : {}),
+          ...(hold.providerConversationId ? { voiceProviderConversationId: hold.providerConversationId } : {}),
           ...(hold.apiKeyId ? { voiceHoldApiKeyId: hold.apiKeyId } : {}),
           ...(hold.callSlotId ? { voiceCallSlotId: hold.callSlotId } : {}),
           // Realtime holds are billed per response against this marker (server/websocket/voiceSessionEnded.ts).

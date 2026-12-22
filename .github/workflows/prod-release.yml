@@ -42,7 +42,7 @@ env:
 jobs:
   create-release:
     name: Publish Production Release
-    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest' }}
     # The release role trusts this environment, so the job's OIDC subject must name it.
     environment: prod-release
     env:

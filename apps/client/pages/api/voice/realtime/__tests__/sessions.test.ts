@@ -113,7 +113,7 @@ describe('POST /api/voice/realtime/sessions', () => {
     h.admitCall.mockResolvedValue({ slotId: 'slot-1', release: h.releaseSlot });
     h.findSession.mockResolvedValue({ id: SESSION_ID, voiceSessionStartedAt: null });
     h.activeCalls.mockResolvedValue(0);
-    h.mintToken.mockResolvedValue('conv-token');
+    h.mintToken.mockResolvedValue({ token: 'conv-token', conversationId: 'conv_abc' });
     h.assertAgent.mockResolvedValue({ voiceOverride: false, liveVoiceLabels: [] });
     h.reserve.mockResolvedValue(true);
   });
@@ -147,6 +147,22 @@ describe('POST /api/voice/realtime/sessions', () => {
       expect.objectContaining({ reservedCredits: 100, minimumCredits: 20, connectGraceSeconds: 120 })
     );
     expect(h.reserve.mock.calls[0][0]).not.toHaveProperty('connectedFromStart');
+  });
+
+  it("binds the hold to the conversation id from the provider's token response, never the browser's", async () => {
+    const res = await post({ sessionId: SESSION_ID, conversationId: 'conv_forged' });
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ providerConversationId: 'conv_abc' }));
+    expect(res._getJSONData()).not.toHaveProperty('conversationId');
+  });
+
+  it('opens the hold without a conversation id when the token response carries none', async () => {
+    h.mintToken.mockResolvedValue({ token: 'conv-token', conversationId: null });
+
+    await post();
+
+    expect(h.reserve.mock.calls[0][0]).not.toHaveProperty('providerConversationId');
   });
 
   it('tells the browser the agent accepts a caller-chosen voice and which voices it can move to', async () => {

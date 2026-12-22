@@ -31,6 +31,10 @@ const cases = [
     guard: 'readSignupGrantAdminAction',
   },
   {
+    path: 'pages/api/admin/users/[userId]/gear-claims/reset.ts',
+    guard: 'readSignupGrantAdminAction',
+  },
+  {
     path: 'pages/api/admin/held-signup-grants/release.ts',
     guard: 'assertCanActOnAdminTarget',
   },

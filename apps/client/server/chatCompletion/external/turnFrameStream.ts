@@ -36,7 +36,7 @@ export function isTerminalQuestStatus(status: string | null | undefined): status
   return status === 'done' || status === 'stopped';
 }
 
-function isQuestOutcomeErrorCode(code: string | null | undefined): code is QuestOutcomeErrorCode {
+export function isQuestOutcomeErrorCode(code: string | null | undefined): code is QuestOutcomeErrorCode {
   return (QUEST_OUTCOME_ERROR_CODES as readonly string[]).includes(code ?? '');
 }
 

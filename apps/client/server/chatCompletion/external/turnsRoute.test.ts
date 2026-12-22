@@ -18,6 +18,9 @@ const db = vi.hoisted(() => ({
   findUser: vi.fn(),
   findQuest: vi.fn(),
   updateUser: vi.fn().mockResolvedValue(undefined),
+  cacheRepository: {
+    tryIncrementWithinLimitFixedWindow: vi.fn(async () => ({ success: true, expiresAt: new Date() })),
+  },
 }));
 vi.mock('@bike4mind/database', () => ({
   connectDB: vi.fn(),
@@ -30,10 +33,9 @@ vi.mock('@bike4mind/database', () => ({
   spendFreezeRepository: {},
   usageEventRepository: {},
   userRepository: { update: db.updateUser },
-  cacheRepository: {
-    tryIncrementWithinLimitFixedWindow: vi.fn(async () => ({ success: true, expiresAt: new Date() })),
-  },
+  cacheRepository: db.cacheRepository,
 }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: db.cacheRepository }));
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { update: db.updateUser } }));
 vi.mock('@bike4mind/database/models/billing/SpendFreezeModel', () => ({ spendFreezeRepository: {} }));
 vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({ usageEventRepository: {} }));
@@ -46,6 +48,8 @@ const assertKeyMonthlySpendWithinCap = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/services/billing/keyMonthlySpendCap', () => ({ assertKeyMonthlySpendWithinCap }));
 const sessions = vi.hoisted(() => ({ findById: vi.fn(), delete: vi.fn() }));
 vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ sessionRepository: sessions }));
+const projects = vi.hoisted(() => ({ shareable: { findAccessibleById: vi.fn() } }));
+vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ projectRepository: projects }));
 const createSession = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/services/sessionService', () => ({ createSession }));
 
@@ -131,6 +135,7 @@ import {
   HOSTED_MCP_DENIED_TOOL_NAMES,
   MEDIA_GENERATION_TOOL_NAMES,
   NotFoundError,
+  PROJECT_NOT_FOUND_ERROR_CODE,
   SessionTurnStreamEventSchema,
   TooManyRequestsError,
   UnauthorizedError,
@@ -245,6 +250,7 @@ describe('POST /api/v1/turns', () => {
     const res = await post(VALID_BODY);
 
     expect(res.status).toBe(404);
+    expect(await res.json()).not.toHaveProperty('errorCode');
     expect(getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION_ID }));
     expect(invoke.fn).not.toHaveBeenCalled();
   });
@@ -330,15 +336,27 @@ describe('POST /api/v1/turns', () => {
   });
 
   it('settles from the stored quest when invoke refused the turn without dispatching it', async () => {
-    invoke.fn.mockResolvedValue({ id: QUEST_ID });
-    db.findQuest.mockResolvedValue({ status: 'done', reply: 'No credits', errorCode: 'insufficient_credits' });
+    invoke.fn.mockResolvedValue({ id: QUEST_ID, status: 'done', type: 'error', reply: 'No credits' });
+    db.findQuest.mockResolvedValue({
+      status: 'done',
+      type: 'error',
+      reply: 'No credits',
+      errorCode: 'insufficient_credits',
+    });
 
     const res = await post(VALID_BODY);
     const events = parseEvents(await res.text())
       .slice(0, -1)
-      .map(event => JSON.parse(event));
+      .map(event => SessionTurnStreamEventSchema.parse(JSON.parse(event)));
 
     expect(processQuest).not.toHaveBeenCalled();
+    expect(db.findQuest).toHaveBeenCalledTimes(1);
+    expect(events[1]).toEqual({
+      type: 'turn',
+      quest_id: QUEST_ID,
+      session_id: SESSION_ID,
+      refusal: { message: 'No credits', error_code: 'insufficient_credits' },
+    });
     expect(events.at(-1)).toEqual({
       type: 'settled',
       quest_id: QUEST_ID,
@@ -346,6 +364,21 @@ describe('POST /api/v1/turns', () => {
       failed: true,
       error_code: 'insufficient_credits',
     });
+  });
+
+  it('reports an unclassified refusal in the first turn event', async () => {
+    invoke.fn.mockResolvedValue({ id: QUEST_ID, status: 'done', type: 'error', reply: 'Model not available' });
+    db.findQuest.mockResolvedValue({ status: 'done', type: 'error', reply: 'Model not available' });
+
+    const res = await post(VALID_BODY);
+    const events = parseEvents(await res.text());
+    expect(SessionTurnStreamEventSchema.parse(JSON.parse(events[1]!))).toEqual({
+      type: 'turn',
+      quest_id: QUEST_ID,
+      session_id: SESSION_ID,
+      refusal: { message: 'Model not available' },
+    });
+    expect(processQuest).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -758,6 +791,112 @@ describe('POST /api/v1/turns', () => {
     const res = await fetch(`${baseUrl}/api/v1/turns`, { method: 'GET' });
     expect(res.status).toBe(405);
     expect(res.headers.get('allow')).toBe('POST');
+  });
+
+  describe('project_id', () => {
+    const PROJECT_ID = 'e'.repeat(24);
+
+    it('admits a project the caller can read and runs the turn in it', async () => {
+      projects.shareable.findAccessibleById.mockResolvedValue({ id: PROJECT_ID });
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({ ...VALID_BODY, project_id: PROJECT_ID });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      expect(projects.shareable.findAccessibleById).toHaveBeenCalledWith(USER, PROJECT_ID);
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body).toMatchObject({ projectId: PROJECT_ID });
+    });
+
+    it('lets project_id win over a composer projectId, so the checked project is the one used', async () => {
+      projects.shareable.findAccessibleById.mockResolvedValue({ id: PROJECT_ID });
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({ ...VALID_BODY, project_id: PROJECT_ID, composer: { projectId: 'f'.repeat(24) } });
+      await res.text();
+
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body).toMatchObject({ projectId: PROJECT_ID });
+    });
+
+    it.each([
+      ['the caller cannot read', null],
+      ['was deleted', { id: PROJECT_ID, deletedAt: new Date() }],
+    ])('answers a project %s with a JSON 404 before any turn or notebook', async (_case, project) => {
+      projects.shareable.findAccessibleById.mockResolvedValue(project);
+
+      const res = await post({ new_session: true, message: 'hi', model: 'claude-opus-4-8', project_id: PROJECT_ID });
+
+      expect(res.status).toBe(404);
+      expect(res.headers.get('content-type')).toContain('application/json');
+      expect(await res.json()).toMatchObject({ error: expect.any(String), errorCode: PROJECT_NOT_FOUND_ERROR_CODE });
+      expect(createSession).not.toHaveBeenCalled();
+      expect(getOrCreateSession).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('answers a project id that does not exist with the same 404', async () => {
+      // findAccessibleById returns null for a malformed id without a query, as for an unknown one.
+      projects.shareable.findAccessibleById.mockResolvedValue(null);
+
+      const res = await post({ ...VALID_BODY, project_id: 'not-a-project' });
+
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ errorCode: PROJECT_NOT_FOUND_ERROR_CODE });
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('refuses a project from an API key without projects:read with a JSON 403 before any lookup', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT]));
+
+      const res = await post({ ...VALID_BODY, project_id: PROJECT_ID });
+
+      expect(res.status).toBe(403);
+      expect(projects.shareable.findAccessibleById).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('refuses a project from an API key without files:read, which could not load its context', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(apiKeyAuth([ApiKeyScope.AI_CHAT, ApiKeyScope.READ_PROJECTS]));
+
+      const res = await post({ ...VALID_BODY, project_id: PROJECT_ID });
+
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ error: expect.stringContaining('files:read') });
+      expect(projects.shareable.findAccessibleById).not.toHaveBeenCalled();
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
+
+    it('admits a project from an API key holding projects:read and files:read', async () => {
+      db.findUser.mockResolvedValue({ id: USER.id });
+      resolveContractAuth.mockResolvedValue(
+        apiKeyAuth([ApiKeyScope.AI_CHAT, ApiKeyScope.READ_PROJECTS, ApiKeyScope.READ_FILES])
+      );
+      projects.shareable.findAccessibleById.mockResolvedValue({ id: PROJECT_ID });
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post({ ...VALID_BODY, project_id: PROJECT_ID });
+      await res.text();
+
+      expect(res.status).toBe(200);
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body).toMatchObject({ projectId: PROJECT_ID });
+    });
+
+    it('sends no project and looks none up for a turn without project_id', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+
+      const res = await post(VALID_BODY);
+      await res.text();
+
+      expect(res.status).toBe(200);
+      expect(projects.shareable.findAccessibleById).not.toHaveBeenCalled();
+      const { body } = invoke.fn.mock.calls[0][0] as InvokeArgs;
+      expect(body).not.toHaveProperty('projectId');
+    });
   });
 
   describe('session selection', () => {

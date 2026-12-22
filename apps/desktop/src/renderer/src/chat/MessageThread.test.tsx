@@ -2,7 +2,14 @@
 import { CssVarsProvider } from '@mui/joy/styles';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { type ChatAttachment, type ChatMessage, type ChatToolCall, RUN_BUDGET_STOP } from '@shared/chat';
+import {
+  type ChatAttachment,
+  type ChatMessage,
+  type ChatToolCall,
+  MID_TURN_NOTE,
+  RUN_BUDGET_STOP,
+  sentWhileWorking,
+} from '@shared/chat';
 import { formatModelEditNote } from '@shared/modelEdit';
 import type { SkillSource } from '@shared/skills';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +20,9 @@ import { SessionOpenerContext } from './SessionLink';
 import { findShortcut } from './useThreadFind';
 import type { AutoCompaction } from './autoCompaction';
 import { desktopTheme } from '../theme';
+
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 
 // A settled mermaid fence starts drawing on mount; the draw itself is MermaidFence's to test.
 const drawMermaid = vi.hoisted(() => vi.fn((): Promise<unknown> => new Promise(() => {})));
@@ -227,6 +237,29 @@ describe('a point-and-edit turn in the thread', () => {
   it('draws no chip on an ordinary turn', () => {
     render({ id: 'm2', role: 'user', content: 'hello', createdAt: new Date().toISOString() });
     expect(byTestId('chat-message-model-edit-chip')).toBeNull();
+  });
+
+  it('captions a message that reached a turn already running, outside the bubble', () => {
+    render({
+      id: 'm3',
+      role: 'user',
+      content: 'what are you building?',
+      createdAt: new Date().toISOString(),
+      notes: [MID_TURN_NOTE],
+    });
+    expect(byTestId('chat-message-user-midturn')?.textContent).toBe('Sent while working');
+    expect(byTestId('chat-message-user')?.contains(byTestId('chat-message-user-midturn'))).toBe(false);
+    expect(byTestId('chat-message-user')?.textContent).not.toContain('still working');
+  });
+
+  it('never captions a relay, which carries its own note and is not the user typing', () => {
+    expect(sentWhileWorking({ system: true, notes: [MID_TURN_NOTE] })).toBe(false);
+    expect(sentWhileWorking({ notes: [MID_TURN_NOTE] })).toBe(true);
+  });
+
+  it('draws no caption on an ordinary turn', () => {
+    render({ id: 'm4', role: 'user', content: 'hello', createdAt: new Date().toISOString() });
+    expect(byTestId('chat-message-user-midturn')).toBeNull();
   });
 });
 
@@ -1296,5 +1329,96 @@ describe('a mermaid fence in a reply', () => {
 
     render(false);
     expect(one('chat-markdown-mermaid-drawing')).not.toBeNull();
+  });
+});
+
+describe('Context limit on a local Ollama model', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    vi.stubGlobal('b4m', {
+      chat: { getModelSettings: vi.fn().mockResolvedValue(null), onModelsChanged: () => () => undefined },
+    });
+    navigate.mockReset();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  const at = '2026-01-01T00:00:00.000Z';
+  const prompt: ChatMessage = { id: 'p', role: 'user', content: 'long paste', createdAt: at };
+  const full = (model?: string, rounds?: ChatMessage['rounds'], contextLimitModel?: string | null): ChatMessage => ({
+    id: 'a',
+    role: 'assistant',
+    content: '',
+    createdAt: at,
+    stopReason: 'context_limit',
+    model,
+    rounds,
+    contextLimitModel,
+  });
+
+  const render = async (model?: string, rounds?: ChatMessage['rounds'], contextLimitModel?: string | null) => {
+    act(() =>
+      root.render(
+        <CssVarsProvider>
+          <MessageThread
+            messages={[prompt, full(model, rounds, contextLimitModel)]}
+            sessionId="s1"
+            streaming={false}
+            onRespond={() => undefined}
+            onContinue={() => undefined}
+          />
+        </CssVarsProvider>
+      )
+    );
+    await act(async () => {});
+  };
+
+  const row = () => container.querySelector<HTMLElement>('[data-testid="chat-context-limit-row"]');
+  const link = () => row()?.querySelector<HTMLElement>('[data-testid="context-size-link"]') ?? null;
+
+  it("links the stop row to the context size setting for the reply's model", async () => {
+    const local = 'local:ollama:qwen3:8b';
+    await render(local, undefined, local);
+    act(() => link()?.click());
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'models', setting: 'local-context' } });
+  });
+
+  it('leaves the recovery action available when an older reply has no stopping model', async () => {
+    const local = 'local:ollama:qwen3:8b';
+    await render(local, [{ text: '', toolCallIds: [], model: local }]);
+    expect(row()).not.toBeNull();
+    expect(link()).toBeNull();
+  });
+
+  it('uses the stopping model when a continued reply overflows before recording a round', async () => {
+    const local = 'local:ollama:qwen3:8b';
+    const hosted = 'claude-opus-5-5';
+    await render(hosted, [{ text: '', toolCallIds: [], model: hosted }], local);
+    expect(link()).not.toBeNull();
+
+    const earlierRounds = [{ text: '', toolCallIds: [], model: local }];
+    for (const stoppingModel of [hosted, 'local:srv-abc:qwen3:8b', null]) {
+      await render(local, earlierRounds, stoppingModel);
+      expect(row()).not.toBeNull();
+      expect(link()).toBeNull();
+    }
+  });
+
+  it('offers no link for a saved server, a hosted model or an older reply without a model', async () => {
+    for (const model of ['local:srv-abc:qwen3:8b', 'claude-opus-5-5', undefined]) {
+      await render(model, undefined, model);
+      expect(row()).not.toBeNull();
+      expect(link()).toBeNull();
+    }
   });
 });

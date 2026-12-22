@@ -11,14 +11,24 @@ import type { ChatMessage, ChatReplyRound, ChatStreamEvent } from './chat';
 /**
  * Open the reply a 'start' names: a fresh message, or a resumed one keeping its text and rows.
  * A resumed reply drops the error its stop left: with the stop gone, the thread would draw that
- * stale error as a live failure until the run settles.
+ * stale error as a live failure until the run settles. `model` stamps a fresh reply only; a
+ * resumed one keeps the model it was stored with.
  */
-export function startReply(messages: readonly ChatMessage[], messageId: string): ChatMessage[] {
+export function startReply(messages: readonly ChatMessage[], messageId: string, model?: string): ChatMessage[] {
   return messages.some(message => message.id === messageId)
     ? messages.map(message =>
         message.id === messageId ? { ...message, stopReason: undefined, error: undefined } : message
       )
-    : [...messages, { id: messageId, role: 'assistant', content: '', createdAt: new Date().toISOString() }];
+    : [
+        ...messages,
+        {
+          id: messageId,
+          role: 'assistant',
+          content: '',
+          createdAt: new Date().toISOString(),
+          ...(model ? { model } : {}),
+        },
+      ];
 }
 
 /** The events a reply is built from while it streams. */

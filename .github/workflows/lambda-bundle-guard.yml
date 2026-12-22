@@ -50,7 +50,7 @@ concurrency:
 jobs:
   bundle:
     name: Lambda handlers bundle
-    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read

@@ -143,7 +143,12 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/dlq/replay` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 2: `components/admin/DlqTriageRecommendation.tsx`, `hooks/data/dlqManagement.ts` |
 | `/api/admin/dlq/triage` | GET, POST | jwt | - | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/DlqTriageRecommendation.tsx` |
 | `/api/admin/elevenlabs-usage` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useElevenLabsUsage.ts` |
-| `/api/admin/email/assets` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailImageUploadButton.tsx` |
+| `/api/admin/email/assets` | GET, POST | jwt | - | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 2: `components/admin/email/EmailAssetLibraryDialog.tsx`, `components/admin/email/EmailImageUploadButton.tsx` |
+| `/api/admin/email/assets/[id]` | DELETE | jwt | - | DELETE: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
+| `/api/admin/email/assets/[id]/purge` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
+| `/api/admin/email/assets/[id]/restore` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
+| `/api/admin/email/assets/[id]/usage` | GET | jwt | - | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
+| `/api/admin/email/assets/upload` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 0 |
 | `/api/admin/email/attempts/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `components/admin/email/EmailPreviewModal.tsx` |
 | `/api/admin/email/census` | GET | jwt | - | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/image-preflight` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailImagePreflightPanel.tsx` |
@@ -161,6 +166,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/email/jobs/[id]/summary` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/[id]/test-send` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/preview-recipients` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/newsletter/render` | POST | jwt | - | POST: `support:read` or `email:manage` or `email:send` | no | - | 0 |
 | `/api/admin/email/templates` | GET, POST | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/templates/[id]` | GET, PUT, DELETE | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage`; DELETE: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/templates/[id]/clone` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
@@ -247,6 +253,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/organizations/[id]/group-types` | PUT | jwt+key | `admin:*` | PUT: `settings:manage` | no | - | 1: `utils/groupsAPICalls.ts` |
 | `/api/admin/organizations/[id]/members` | POST | jwt | - | POST: `orgs:manage` | no | - | 1: `components/admin/Users/Profile/actions/useAdminUserOrgMembership.ts` |
 | `/api/admin/organizations/[id]/members/[userId]` | PATCH, DELETE | jwt | - | DELETE: `orgs:manage`; PATCH: `orgs:manage` | no | - | 0 |
+| `/api/admin/organizations/[id]/official-publishing` | PUT | jwt | - | PUT: `orgs:manage` | no | - | 1: `utils/organizationAPICalls.tsx` |
 | `/api/admin/organizations/[id]/revoke` | POST | jwt+key | `admin:*` | POST: `credits:adjust` | no | - | 1: `hooks/data/adminOrganizations.ts` |
 | `/api/admin/organizations/[id]/seats` | PATCH | jwt+key | `admin:*` | PATCH: `credits:adjust` | no | - | 1: `hooks/data/adminOrganizations.ts` |
 | `/api/admin/organizations/[id]/segment` | PUT | jwt | - | PUT: `settings:manage` | no | - | 1: `utils/organizationAPICalls.tsx` |
@@ -452,6 +459,8 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/users/[userId]/erasure` | GET, POST | jwt | `admin:*` | GET: `users:delete`; POST: `users:delete` | no | - | 1: `components/admin/Users/Profile/actions/useAdminErasure.ts` |
 | `/api/admin/users/[userId]/erasure/preview` | POST | jwt | `admin:*` | POST: `users:delete` | no | - | 0 |
 | `/api/admin/users/[userId]/file-embedding-window` | POST | jwt | - | POST: `settings:manage` | no | - | 0 |
+| `/api/admin/users/[userId]/gear-claims` | GET | jwt | - | GET: `support:read` or `credits:adjust` or `gears:reset_claims` | no | - | 1: `hooks/data/adminGearClaims.ts` |
+| `/api/admin/users/[userId]/gear-claims/reset` | POST | jwt | - | POST: `gears:reset_claims` | no | - | 0 |
 | `/api/admin/users/[userId]/generate-api-key` | POST | jwt+key | `admin:*` | POST: `keys:revoke` | no | - | 1: `hooks/data/userApiKeys.ts` |
 | `/api/admin/users/[userId]/grant-subscription` | POST | jwt+key | `admin:*` | POST: `credits:adjust` | no | - | 1: `hooks/data/subscriptions.ts` |
 | `/api/admin/users/[userId]/home-organization` | GET, DELETE | jwt | - | GET: `users:moderate`; DELETE: `users:moderate` | no | - | 1: `components/admin/Users/Profile/actions/useAdminUserOrgMembership.ts` |
@@ -865,6 +874,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/email/unsubscribe` | GET, POST | handler | - | - | no | - | 1: `routes/email/unsubscribe.tsx` |
 | `/api/email/verify` | POST | handler | - | - | no | - | 1: `components/VerifyEmail.tsx` |
 | `/api/email/verify-change` | POST | handler | - | - | no | - | 1: `components/VerifyEmailChange.tsx` |
+| `/api/email/view/[token]` | GET | handler | - | - | no | - | 0 |
 
 ### embed
 
@@ -1342,6 +1352,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/organizations/[id]/model-policy` | GET, PUT, DELETE | jwt | - | - | no | - | 1: `hooks/data/useOrgModelPolicy.ts` |
 | `/api/organizations/[id]/my-notification-prefs` | GET, PUT | jwt | - | - | no | - | 1: `hooks/data/organizations.ts` |
 | `/api/organizations/[id]/pendingUsers` | GET | jwt+key | - | - | no | - | 1: `hooks/data/user.ts` |
+| `/api/organizations/[id]/publishers` | PUT | jwt | - | - | no | - | 1: `utils/groupsAPICalls.ts` |
 | `/api/organizations/[id]/retention` | GET, POST, PUT | jwt | - | - | no | - | 1: `components/organizations/OrganizationRetentionSection.tsx` |
 | `/api/organizations/[id]/spaces` | GET | jwt | - | - | no | - | 1: `hooks/data/orgSpaces.ts` |
 | `/api/organizations/[id]/spaces/[spaceId]` | GET | jwt | - | - | no | - | 0 |

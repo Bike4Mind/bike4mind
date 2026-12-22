@@ -22,17 +22,26 @@ const renderButton = (props: React.ComponentProps<typeof CreateAgentButton>) =>
 // phone from a desktop; read the authored rules that target the element instead.
 const authoredDisplayRules = (el: Element): string[] => {
   const found: string[] = [];
+  // Reused jsdom workers can keep global selectors that their selector engine cannot parse.
+  const matches = (selector: string) => {
+    try {
+      return el.matches(selector);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'SyntaxError') return false;
+      throw error;
+    }
+  };
   const visit = (rules: CSSRuleList) => {
-    Array.from(rules).forEach((rule) => {
+    Array.from(rules).forEach(rule => {
       if ('cssRules' in rule && !('selectorText' in rule)) {
         visit((rule as CSSGroupingRule).cssRules);
-      } else if ('selectorText' in rule && el.matches((rule as CSSStyleRule).selectorText)) {
+      } else if ('selectorText' in rule && matches((rule as CSSStyleRule).selectorText)) {
         const display = (rule as CSSStyleRule).style.getPropertyValue('display');
         if (display) found.push(display);
       }
     });
   };
-  Array.from(document.styleSheets).forEach((sheet) => visit(sheet.cssRules));
+  Array.from(document.styleSheets).forEach(sheet => visit(sheet.cssRules));
   return found;
 };
 
@@ -51,9 +60,16 @@ describe('CreateAgentButton', () => {
   });
 
   it('does not hide the empty-state label at the base (phone) breakpoint', () => {
-    renderButton({ variant: 'empty' });
-    const label = screen.getByText('Create your first agent');
-    expect(authoredDisplayRules(label)).toEqual(['block']);
+    const style = document.createElement('style');
+    style.textContent = '::-moz-selection { color: inherit; }';
+    document.head.append(style);
+    try {
+      renderButton({ variant: 'empty' });
+      const label = screen.getByText('Create your first agent');
+      expect(authoredDisplayRules(label)).toEqual(['block']);
+    } finally {
+      style.remove();
+    }
   });
 
   it('keeps the header label hidden at the base (phone) breakpoint', () => {

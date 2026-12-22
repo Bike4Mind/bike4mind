@@ -383,6 +383,7 @@ export const createMockOrganizationRepository = (): MockedObject<IOrganizationRe
     removeMember: vi.fn(),
     clearRemovedMember: vi.fn(),
     setMemberRole: vi.fn(),
+    setOfficialPublishing: vi.fn(),
     setMemberMaxCredits: vi.fn(),
     updateUserDetails: vi.fn(),
     findMembershipOrgIds: vi.fn(),

@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { CATEGORY_COLORS, categoryColor, darken } from './chartStyle';
+import { renderHook } from '@testing-library/react';
+import { afterEach, describe, it, expect } from 'vitest';
+import { CATEGORY_COLORS, categoryColor, darken, useChartStyle } from './chartStyle';
 
 describe('darken', () => {
   // Expected values are d3-color's rgb(c).darker(k).formatHex().
@@ -21,5 +22,21 @@ describe('categoryColor', () => {
   it('cycles through the palette', () => {
     expect(categoryColor(0)).toBe(CATEGORY_COLORS[0]);
     expect(categoryColor(CATEGORY_COLORS.length + 1)).toBe(CATEGORY_COLORS[1]);
+  });
+});
+
+describe('useChartStyle', () => {
+  afterEach(() => {
+    document.documentElement.style.fontSize = '';
+  });
+
+  it('scales its text and axis sizes with the Text size', () => {
+    expect(renderHook(() => useChartStyle()).result.current.tick.fontSize).toBe(11);
+
+    document.documentElement.style.fontSize = '24px';
+    const { result } = renderHook(() => useChartStyle());
+    expect(result.current.tick.fontSize).toBe(17);
+    expect(result.current.axisLabel.fontSize).toBe(17);
+    expect(result.current.px(60)).toBe(90);
   });
 });

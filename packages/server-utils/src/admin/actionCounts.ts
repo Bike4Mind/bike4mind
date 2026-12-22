@@ -101,14 +101,15 @@ export const resetLikelyAbuseCountCacheForTests = (): void => {
 };
 
 async function buildLikelyAbuseTotal(): Promise<number | null> {
-  const { cases, deviceBaselineFailed } = await loadUnreviewedCaseBriefs({
-    onDeviceSpreadError: error =>
-      Logger.warn('[Admin] Detection device baseline unreadable; likely-abuse count unknown', {
+  const { cases, evidenceReadFailed } = await loadUnreviewedCaseBriefs({
+    onEvidenceReadError: (read, error) =>
+      Logger.warn('[Admin] Detection case evidence unreadable; likely-abuse count unknown', {
+        read,
         errorName: error instanceof Error ? error.name : typeof error,
       }),
   });
-  // Without the baseline no brief can conclude likely_abuse, so a 0 here would be a false all-clear.
-  return deviceBaselineFailed ? null : cases.filter(isLikelyAbuse).length;
+  // Without that evidence a brief can miss likely_abuse, so a low count here would be a false all-clear.
+  return evidenceReadFailed ? null : cases.filter(isLikelyAbuse).length;
 }
 
 class CountTimeoutError extends Error {

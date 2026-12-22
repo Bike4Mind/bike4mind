@@ -14,6 +14,11 @@ import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock('./CustomizePanel', () => ({ CustomizeScreen: () => null, useCustomizeAttention: () => undefined }));
+// The context ring reads the same model settings for its context-size link; keep its reads out of these counts.
+vi.mock('./localContextLink', async importOriginal => ({
+  ...(await importOriginal<typeof import('./localContextLink')>()),
+  useLocalContextLink: () => null,
+}));
 // The 3D engine's iframe would make jsdom boot a whole extra window on every mount.
 vi.mock('./model3d/modelEngineFrame', async importOriginal => ({
   ...(await importOriginal<typeof import('./model3d/modelEngineFrame')>()),

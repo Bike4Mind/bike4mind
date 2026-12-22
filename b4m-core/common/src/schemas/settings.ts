@@ -368,6 +368,7 @@ export const SettingKeySchema = z.enum([
   'EnableLattice',
   'EnableLatticeDefault',
   'EnableDataLakes',
+  'EnableExplore',
   'EnableSpaces',
   'SpaceCreationRequiresPaidStanding',
   'SpaceMaxMembers',
@@ -816,6 +817,9 @@ export const SettingKeySchema = z.enum([
 
   // LIBREONCOLOGY SETTINGS
   'EnableLibreOncology',
+
+  // K2 PLUS SETTINGS
+  'EnableK2Plus',
 
   // CONTEXT TELEMETRY SETTINGS
   'EnableContextTelemetry',
@@ -2820,6 +2824,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableBmPiJira', order: 32 },
       { key: 'EnableDeepResearch', order: 40 },
       { key: 'EnableDeepResearchDefault', order: 41 },
+      { key: 'EnableExplore', order: 45 },
       { key: 'EnableLattice', order: 50 },
       { key: 'EnableLatticeDefault', order: 51 },
       { key: 'EnableMementos', order: 60 },
@@ -2829,6 +2834,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableOllamaDefault', order: 71 },
       { key: 'ollamaBackend', order: 72 },
       { key: 'EnableLibreOncology', order: 85 },
+      { key: 'EnableK2Plus', order: 86 },
       { key: 'QuestMasterLegacyShutdownDate', order: 93.5 },
       { key: 'EnableHearth', order: 94 },
       { key: 'EnableHearthDefault', order: 95 },
@@ -3467,6 +3473,16 @@ export const settingsMap = {
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 88,
+  }),
+  EnableExplore: makeBooleanSetting({
+    key: 'EnableExplore',
+    name: 'Enable Explore',
+    defaultValue: false,
+    description:
+      'Shows Explore, the gallery of public pages their owners chose to list, and the "Show in Explore" switch when publishing. Off by default. Turning it off hides Explore without changing any page\'s listing.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 45,
   }),
   EnableDataLakeSlackAdd: makeBooleanSetting({
     key: 'EnableDataLakeSlackAdd',
@@ -9075,6 +9091,18 @@ export const settingsMap = {
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 85,
+  }),
+  // K2 Plus launch gate. When off, the public subscribe endpoint refuses checkout (the generic
+  // plan.availabilityFlag path). Admin comp-grants are unaffected (different route).
+  EnableK2Plus: makeBooleanSetting({
+    key: 'EnableK2Plus',
+    name: 'Enable K2 Plus',
+    defaultValue: false,
+    description:
+      'Enable public K2 Plus subscriptions (checkout). Off = the plan cannot be purchased; existing members are unaffected.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 86,
   }),
   // Context Telemetry Settings
   // Note: These settings are managed in the Context Inspector tab (Admin UI)

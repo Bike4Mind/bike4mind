@@ -254,7 +254,7 @@ const LatticeTableView: React.FC<LatticeTableViewProps> = ({
           <tr>
             <th>Line Item</th>
             {columns.map(col => (
-              <th key={col} style={{ textAlign: 'right', minWidth: 100 }}>
+              <th key={col} style={{ textAlign: 'right', minWidth: '6.25rem' }}>
                 {col}
               </th>
             ))}

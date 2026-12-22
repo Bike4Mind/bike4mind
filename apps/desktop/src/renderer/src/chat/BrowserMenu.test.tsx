@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
-import type { BrowserCookieState } from '@shared/browserCookies';
+import type { BrowserCookieState, ChromeHostsResult } from '@shared/browserCookies';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { desktopTheme } from '../theme';
 import { BrowserMenu } from './BrowserMenu';
@@ -192,4 +192,74 @@ describe('the standing cookie indicator', () => {
     expect(html).toContain('chat-browser-menu');
     expect(html).not.toContain('chat-browser-cookies-indicator');
   });
+});
+
+it('reads Chrome profiles and imports through the pane jar for the open conversation', async () => {
+  const cookies = {
+    listProfiles: vi.fn(async () => ({
+      ok: true as const,
+      profiles: [{ dir: 'Default', name: 'Me', primary: true }],
+    })),
+    listHosts: vi.fn(async () => ({ ok: true as const, hosts: [{ host: 'acme.io', cookies: 3 }] })),
+    import: vi.fn(async () => ({
+      ok: true as const,
+      state: { supported: true, unsupported: '', sites: [{ host: 'acme.io', cookies: 3, profile: 'Me' }] },
+      imported: [{ host: 'acme.io', cookies: 3 }],
+      skipped: [],
+    })),
+  };
+  vi.stubGlobal('b4m', { browser: { cookies } });
+  await openMenu(true);
+
+  await act(async () => find('chat-browser-import-cookies')?.click());
+  expect(cookies.listProfiles).toHaveBeenCalledWith('session-1');
+  expect(cookies.listHosts).toHaveBeenCalledWith('session-1', 'Default');
+
+  await act(async () => find('chat-browser-cookies-confirm')?.click());
+  expect(cookies.import).toHaveBeenCalledWith(
+    { sessionId: 'session-1', retention: 'shared' },
+    { profileDir: 'Default', hosts: ['acme.io'] }
+  );
+  expect(find('chat-browser-cookies-imported')?.textContent).toContain('Imported 3 cookies for 1 site');
+});
+
+it('keeps the chooser on the selected profile when an older host request completes', async () => {
+  let resolveDefaultHosts!: (result: ChromeHostsResult) => void;
+  const defaultHosts = new Promise<ChromeHostsResult>(resolve => {
+    resolveDefaultHosts = resolve;
+  });
+  const cookies = {
+    listProfiles: vi.fn(async () => ({
+      ok: true as const,
+      profiles: [
+        { dir: 'Default', name: 'Personal', primary: true },
+        { dir: 'Profile 1', name: 'Work', primary: false },
+      ],
+    })),
+    listHosts: vi
+      .fn<(sessionId: string, profileDir: string) => Promise<ChromeHostsResult>>()
+      .mockReturnValueOnce(defaultHosts)
+      .mockResolvedValueOnce({ ok: true, hosts: [{ host: 'work.example.test', cookies: 1 }] }),
+  };
+  vi.stubGlobal('b4m', { browser: { cookies } });
+  await openMenu(true);
+  await act(async () => find('chat-browser-import-cookies')?.click());
+  expect(cookies.listHosts).toHaveBeenCalledWith('session-1', 'Default');
+
+  await act(async () => find('chat-browser-cookies-profile')?.click());
+  const work = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    option => option.textContent === 'Work'
+  );
+  await act(async () => work?.click());
+  expect(cookies.listHosts).toHaveBeenCalledWith('session-1', 'Profile 1');
+  await act(async () => find('chat-browser-cookies-toggle-list')?.click());
+  await act(async () => {
+    resolveDefaultHosts({
+      ok: true,
+      hosts: [{ host: 'personal.example.test', cookies: 1 }],
+    });
+  });
+
+  expect(find('chat-browser-cookies-site-work.example.test')).not.toBeNull();
+  expect(find('chat-browser-cookies-site-personal.example.test')).toBeNull();
 });

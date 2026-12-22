@@ -194,22 +194,22 @@ describe('ChatService approval record', () => {
     vi.restoreAllMocks();
   });
 
-  function useTool(stream: PassThrough, id: string, command: string): void {
+  function useTool(stream: PassThrough, id: string, command: string, extra: Record<string, unknown> = {}): void {
     stream.write(
       frame({
         type: 'tool_use',
-        tools: [{ id, name: 'bash_execute', arguments: JSON.stringify({ command, cwd: root }) }],
+        tools: [{ id, name: 'bash_execute', arguments: JSON.stringify({ command, cwd: root, ...extra }) }],
       })
     );
     stream.write(frame('[DONE]'));
   }
 
-  async function run(mode: ChatApprovalMode, command: string): Promise<string> {
+  async function run(mode: ChatApprovalMode, command: string, extra?: Record<string, unknown>): Promise<string> {
     const created = await service.createSession();
     await service.setApprovalMode(created.id, mode);
     await service.send(created.id, 'go');
     await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
-    useTool(streams[0], 'c1', command);
+    useTool(streams[0], 'c1', command, extra);
     return created.id;
   }
 
@@ -250,6 +250,74 @@ describe('ChatService approval record', () => {
       });
       expect(proxyRuns[0]?.proxyFallback).toBeUndefined();
       expect(logged).toHaveLength(1);
+    });
+
+    it('puts the hosts the proxy refused on the settled row of a project chat, for its allow action', async () => {
+      vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
+        context.reportSandboxNetwork?.({
+          networkHosts: [
+            { host: 'api.github.com', allowed: true },
+            { host: 'cdn.example.com', allowed: false },
+            { host: 'xn--bcher-kva.example', allowed: false },
+            { host: '10.0.0.1', allowed: false },
+            // Listed, but its connection failed: adding it again could not help.
+            { host: 'github.com', allowed: false },
+          ],
+          unlistedHosts: ['cdn.example.com', 'xn--bcher-kva.example', '10.0.0.1'],
+        });
+        return 'ok';
+      });
+      const created = await service.createCodeSession({ directory: root, branch: '', workspace: false });
+      if (!created.ok) throw new Error('could not create the session');
+      await service.setApprovalMode(created.session.id, 'auto');
+      await service.send(created.session.id, 'go');
+      await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+      useTool(streams[0], 'c1', 'curl -sf https://cdn.example.com/x');
+
+      const settled = await awaitCall('c1', 'done');
+      expect(settled.refusedHosts).toEqual(['cdn.example.com', 'xn--bcher-kva.example']);
+      // Main checks the host against the stored row, so the field has to survive the save.
+      await vi.waitUntil(() => streams.length === 2, { timeout: 5000, interval: 5 });
+      streams[1].write(frame({ type: 'content', text: 'done', stopReason: 'end_turn' }));
+      streams[1].write(frame('[DONE]'));
+      await vi.waitUntil(() => events.some(event => event.type === 'done'), { timeout: 5000, interval: 10 });
+      const stored = (await store.get(created.session.id))?.messages.flatMap(m => m.toolCalls ?? []);
+      expect(stored?.find(call => call.id === 'c1')?.refusedHosts).toEqual([
+        'cdn.example.com',
+        'xn--bcher-kva.example',
+      ]);
+    });
+
+    it('puts the refused hosts on the row of a call that failed after the proxy refused them', async () => {
+      vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
+        context.reportSandboxNetwork?.({
+          networkHosts: [{ host: 'cdn.example.com', allowed: false }],
+          unlistedHosts: ['cdn.example.com'],
+        });
+        throw new Error('curl failed');
+      });
+      const created = await service.createCodeSession({ directory: root, branch: '', workspace: false });
+      if (!created.ok) throw new Error('could not create the session');
+      await service.setApprovalMode(created.session.id, 'auto');
+      await service.send(created.session.id, 'go');
+      await vi.waitUntil(() => streams.length === 1, { timeout: 5000, interval: 5 });
+      useTool(streams[0], 'c1', 'curl -sf https://cdn.example.com/x');
+
+      const settled = await awaitCall('c1', 'error');
+      expect(settled.refusedHosts).toEqual(['cdn.example.com']);
+    });
+
+    it('offers no allow action on a chat without a project, which has no project list', async () => {
+      vi.spyOn(bashExecute, 'run').mockImplementation(async (_input, context) => {
+        context.reportSandboxNetwork?.({
+          networkHosts: [{ host: 'cdn.example.com', allowed: false }],
+          unlistedHosts: ['cdn.example.com'],
+        });
+        return 'ok';
+      });
+      await run('auto', 'curl -sf https://cdn.example.com/x');
+      const settled = await awaitCall('c1', 'done');
+      expect(settled.refusedHosts).toBeUndefined();
     });
 
     it('logs the read grant with the decision, and each GitHub request with the run', async () => {
@@ -729,6 +797,40 @@ describe('ChatService approval record', () => {
       const done = await awaitCall('c1', 'done');
       expect(done.approval).toMatchObject({ outcome: 'allowed', asked: false });
       expect(calls('c1', 'awaiting-approval')).toHaveLength(0);
+    });
+
+    it('names the ask rule, not the mode, for a call Full access would run', async () => {
+      rules = ruleSet({ ask: ['Bash(ls:*)'] });
+      vi.spyOn(shellScanner, 'scanShell').mockResolvedValue(null);
+      await run('full', 'ls notes.txt');
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.askedFor).toEqual(['ask-rule']);
+      expect(entry.approval.askedBecause).toContain('Asked because of the rule');
+      expect(entry.approval.askedBecause).not.toContain('Asked in Full access because:');
+    });
+
+    it('names only the ask rule for a run outside the sandbox that has another stop code', async () => {
+      vi.spyOn(sandboxDenialRecord, 'wasDeniedRecently').mockReturnValue(true);
+      host.shellSandbox = true;
+      rules = ruleSet({ ask: ['Bash(*)'] });
+      await run('full', 'git frobnicate', { unsandboxed: true });
+      const { card, entry } = await askedAndLogged('c1');
+      expect(card.approvalReasons).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('outside the sandbox'),
+          expect.stringContaining('git frobnicate'),
+        ])
+      );
+      expect(entry.askedFor).toEqual(['ask-rule']);
+      expect(entry.approval.askedBecause).toContain('Asked because of the rule Bash(*)');
+      expect(entry.approval.askedBecause).not.toContain('Asked in Full access because:');
+    });
+
+    it('says the tool asks in every mode when Full access itself asks', async () => {
+      host.sandboxAvailable = false;
+      await run('full', "python3 -c 'print(1)'");
+      const { entry } = await askedAndLogged('c1');
+      expect(entry.approval.askedBecause).toContain('Asked in Full access because: This tool asks in every mode.');
     });
 
     it('adds no Full access reason in ask mode', async () => {

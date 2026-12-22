@@ -1,5 +1,21 @@
 # @bike4mind/sdk
 
+## 7.15.0
+
+### Minor Changes
+
+- [#10928](https://github.com/Bike4Mind/bike4mind/pull/10928) [`49ce1e7`](https://github.com/Bike4Mind/bike4mind/commit/49ce1e7feaba6becc157c4e8e76ab25bc0fa1497) Thanks [@onoya](https://github.com/onoya)! - accept a project on chat turns
+
+## 7.14.0
+
+### Minor Changes
+
+- [#10817](https://github.com/Bike4Mind/bike4mind/pull/10817) [`4159ede`](https://github.com/Bike4Mind/bike4mind/commit/4159ede233e0ff852a74fffb939af28eb75d2316) Thanks [@onoya](https://github.com/onoya)! - plan-minute metrics, alarms and an automatic free-tier pause
+
+### Patch Changes
+
+- [#10574](https://github.com/Bike4Mind/bike4mind/pull/10574) [`7d290a6`](https://github.com/Bike4Mind/bike4mind/commit/7d290a64d0f830f6fc79a93c0753975bf4cffec9) Thanks [@jebie](https://github.com/jebie)! - send chat and Capture messages through /api/v1/turns
+
 ## 7.13.0
 
 ### Minor Changes

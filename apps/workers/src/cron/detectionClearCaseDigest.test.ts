@@ -49,7 +49,7 @@ const brief = (conclusion: 'likely_abuse' | 'needs_review'): DetectionCaseBrief 
       };
 
 const briefs = (...conclusions: Array<'likely_abuse' | 'needs_review'>): UnreviewedCaseBriefs => ({
-  deviceBaselineFailed: false,
+  evidenceReadFailed: false,
   cases: conclusions.map((conclusion, index) => ({
     item: {
       id: String(index),
@@ -129,10 +129,10 @@ describe('runDetectionClearCaseDigest', () => {
     expect(d.postMessage.mock.calls[0][1]).not.toContain('<');
   });
 
-  it('throws instead of reporting a quiet day when the briefs lack the device baseline', async () => {
-    const d = deps({ loadBriefs: vi.fn(async () => ({ ...briefs('needs_review'), deviceBaselineFailed: true })) });
+  it('throws instead of reporting a quiet day when the briefs lack some of their evidence', async () => {
+    const d = deps({ loadBriefs: vi.fn(async () => ({ ...briefs('needs_review'), evidenceReadFailed: true })) });
 
-    await expect(runDetectionClearCaseDigest(d)).rejects.toThrow('device baseline');
+    await expect(runDetectionClearCaseDigest(d)).rejects.toThrow('without all of their evidence');
     expect(d.postMessage).not.toHaveBeenCalled();
   });
 });

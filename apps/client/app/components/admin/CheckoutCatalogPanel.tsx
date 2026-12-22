@@ -63,6 +63,9 @@ const PLAN_COLUMNS: readonly DataColumn<CatalogPlan>[] = [
   { id: 'availability', label: 'Availability', render: plan => plan.availability ?? 'Always' },
 ];
 
+// A plan can be sold at several intervals under one name, and an unset price id is empty.
+const catalogPlanRowId = (plan: { name: string; interval: string }) => `${plan.name}-${plan.interval}`;
+
 /**
  * Read-only view of every credit pack and plan checkout sells, from the constants checkout charges
  * from (see lib/checkoutCatalog). Packs are charged as an ad-hoc amount, so they have no price id.
@@ -93,11 +96,11 @@ export const CheckoutCatalogPanel = ({ teamPlan }: { teamPlan: TeamPlanSettings 
       <DataTable
         rows={listCatalogPlans(teamPlan)}
         columns={PLAN_COLUMNS}
-        getRowId={plan => plan.name}
+        getRowId={catalogPlanRowId}
         label="Plans"
         onRetry={noRetry}
         testId="admin-catalog-plans-table"
-        rowTestId={plan => `admin-catalog-plan-row-${plan.name}`}
+        rowTestId={plan => `admin-catalog-plan-row-${catalogPlanRowId(plan)}`}
       />
     </Stack>
   </Sheet>

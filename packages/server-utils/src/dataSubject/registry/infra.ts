@@ -359,6 +359,14 @@ export const infraHolders = {
     kind: 'holder',
     references: [{ path: 'replayedBy', matchBy: 'userId', action: 'anonymize' }],
   },
+  // Shared library image that sent mail keeps pointing at, so erasure drops only the uploading admin.
+  // `originalName` is the uploaded file's name and is not scanned for the person.
+  EmailAsset: {
+    kind: 'holder',
+    references: [{ path: 'uploadedBy', matchBy: 'userId', action: 'anonymize' }],
+    // How the upload authenticated ('session' or 'apiKey'), not a person.
+    unrelatedPaths: ['actor'],
+  },
   EmailJob: {
     kind: 'holder',
     references: [
@@ -376,6 +384,8 @@ export const infraHolders = {
       'recipientFilter.allSubscribers',
       'recipientFilter.subscriberIds',
     ],
+    // The bearer token, frozen campaign content and the winning recipient's attempt are publication-only.
+    secretPaths: ['webVersionToken', 'webVersionSnapshot', 'webVersionDeliveredAttemptId'],
   },
   EmailPreferences: {
     kind: 'holder',
@@ -402,12 +412,24 @@ export const infraHolders = {
       { path: 'originalRecipient', matchBy: 'email', action: 'deleteDocument' },
       { path: 'sentBy', matchBy: 'userId', action: 'anonymize' },
     ],
-    secretPaths: ['trackingToken'],
+    // Keep the run reference and transport receipt internal. Legacy attempts may hold a candidate
+    // body or link to another recipient's attempt.
+    secretPaths: [
+      'trackingToken',
+      'webVersionCandidateId',
+      'webVersionCandidate',
+      'webVersionSourceAttemptId',
+      'webVersionTransportAcceptedAt',
+    ],
     unrelatedPaths: ['isTestEmail'],
   },
   EmailTemplate: {
     kind: 'holder',
     references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
+  },
+  EmailWebVersionCandidate: {
+    kind: 'noUserData',
+    note: 'Job-owned neutral campaign render inputs. No recipient identifiers, personalized substitutions, or tracking tokens.',
   },
   // Triage of the person's own mail. The draft's recipient is the third-party sender, which goes with the document.
   EmailTriageItem: {
@@ -542,6 +564,7 @@ export const infraHolders = {
       { path: 'users.userId', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'adminUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'billingManagerUserIds', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'publisherUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'removedUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'userDetails.id', matchBy: 'userId', action: 'pullFromArray' },
     ],

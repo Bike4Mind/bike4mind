@@ -1,5 +1,17 @@
 # @bike4mind/infra
 
+## 8.9.0
+
+### Minor Changes
+
+- [#10864](https://github.com/Bike4Mind/bike4mind/pull/10864) [`cec2d9d`](https://github.com/Bike4Mind/bike4mind/commit/cec2d9d6803b57704e8d168d67f291a95184b8c2) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - accept email image uploads from email-campaigns:write API keys
+
+## 8.8.0
+
+### Minor Changes
+
+- [#10817](https://github.com/Bike4Mind/bike4mind/pull/10817) [`4159ede`](https://github.com/Bike4Mind/bike4mind/commit/4159ede233e0ff852a74fffb939af28eb75d2316) Thanks [@onoya](https://github.com/onoya)! - plan-minute metrics, alarms and an automatic free-tier pause
+
 ## 8.7.0
 
 ### Minor Changes

@@ -124,7 +124,7 @@ const ProjectEditModal: FC<ProjectEditModalProps> = ({ project, children, onSucc
                   }}
                 >
                   <span className="project-edit-error-message">{errors.name?.message as string}</span>
-                  <span className="project-edit-character-count" style={{ fontSize: '12px' }}>
+                  <span className="project-edit-character-count" style={{ fontSize: '0.75rem' }}>
                     {watch('name').length}/50
                   </span>
                 </FormHelperText>
@@ -146,7 +146,7 @@ const ProjectEditModal: FC<ProjectEditModalProps> = ({ project, children, onSucc
                   }}
                 >
                   <span className="project-edit-error-message">{errors.description?.message as string}</span>
-                  <span className="project-edit-character-count" style={{ fontSize: '12px' }}>
+                  <span className="project-edit-character-count" style={{ fontSize: '0.75rem' }}>
                     {watch('description').length}/500
                   </span>
                 </FormHelperText>

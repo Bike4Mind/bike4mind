@@ -51,13 +51,20 @@ import { createSessionTurn, runSessionTurnGates, type SessionTurnCaller } from '
 import {
   MCP_KEY_TURN_FLAGS,
   assertMcpKeyOwnsNotebook,
+  assertTurnProjectReadable,
   createTurnNotebook,
   mcpKeyDeniedTools,
 } from '../turns/turnPolicy';
 import { logApiKeyUsageOnResponse } from './apiKeyUsageLog';
 import { desktopDirectoryTool, desktopShellTool, registerDesktopShellResultRoute } from './desktopShellTool';
 import { bodyParserErrorHandler, requestIdFrom, toJsonError } from './preStreamErrors';
-import { TurnReplyDiffer, createTurnFrameTee, type QuestSnapshot } from './turnFrameStream';
+import {
+  TurnReplyDiffer,
+  createTurnFrameTee,
+  isQuestOutcomeErrorCode,
+  isTerminalQuestStatus,
+  type QuestSnapshot,
+} from './turnFrameStream';
 
 /**
  * Public `POST /api/v1/turns` (sessionTurns.contract.ts): adds a turn to a session, or to a new one, through
@@ -127,6 +134,7 @@ function toInvokeBody(body: SessionTurnRequest, composer?: SessionTurnComposerOp
       ...(body.max_tokens !== undefined ? { max_tokens: body.max_tokens } : {}),
       ...(body.thinking ? { thinking: body.thinking } : {}),
     },
+    ...(body.project_id ? { projectId: body.project_id } : {}),
     ...(body.prompt_mode ? { promptMode: body.prompt_mode } : {}),
     ...(body.client_submitted_at !== undefined ? { clientSubmittedAt: body.client_submitted_at } : {}),
   };
@@ -290,6 +298,8 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
 
       const origin = resolveSessionOrigin({ apiKeyInfo, headers: req.headers });
       if (mcpKey && body.session_id) await assertMcpKeyOwnsNotebook(caller, body.session_id);
+      // Before a notebook is opened, so a refused project leaves nothing behind.
+      if (body.project_id) await assertTurnProjectReadable(caller, body.project_id);
       // An MCP key with no tool_mode runs without tools.
       const toolMode = body.tool_mode ?? (mcpKey ? 'fast' : undefined);
       let createdNotebookId: string | undefined;
@@ -358,21 +368,36 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       write(SSE_KEEPALIVE);
       write(buildMetaEvent(requestId));
       heartbeat = setInterval(() => write(SSE_KEEPALIVE), HEARTBEAT_INTERVAL_MS);
-      write({ type: 'turn', quest_id: questId, session_id: sessionId });
-
       const differ = new TurnReplyDiffer(questId);
       // Frames carry no errorCode, so the closing events come from the stored quest, read once the
       // processing has returned. A terminal frame is not used: the cancellation watcher sends its
       // 'stopped' frame from a reload whose replies can predate the final saved text. A failed read
       // leaves the turn unsettled, which the end of the handler reports.
-      const settleFromStore = async () => {
+      const readStoredSnapshot = async () => {
         try {
-          const stored = await storedSnapshot(questId);
-          if (stored) differ.settle(stored).forEach(event => write(event));
+          return await storedSnapshot(questId);
         } catch (error) {
           logger.warn('[TURNS] Settle read failed', { error: serializeError(error) });
+          return null;
         }
       };
+      // A known refusal has already settled and has no worker. Reuse the closing read to include
+      // the persisted error code in the first event. An admitted turn still sends its IDs immediately.
+      const refusedBeforeDispatch = !questStartParams && quest.type === 'error' && isTerminalQuestStatus(quest.status);
+      const refusalSnapshot = refusedBeforeDispatch ? await readStoredSnapshot() : null;
+      const refusalMessage = refusalSnapshot?.reply ?? quest.reply;
+      const refusalCode = refusalSnapshot?.errorCode;
+      write({
+        type: 'turn',
+        quest_id: questId,
+        session_id: sessionId,
+        ...(refusedBeforeDispatch && {
+          refusal: {
+            ...(refusalMessage && { message: refusalMessage }),
+            ...(isQuestOutcomeErrorCode(refusalCode) && { error_code: refusalCode }),
+          },
+        }),
+      });
 
       if (questStartParams) {
         const params = questStartParams;
@@ -402,9 +427,8 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         track(task);
         await task;
       }
-      // When invoke settled the quest itself (an access or credit refusal), nothing was dispatched
-      // and the stored quest already holds the outcome.
-      await settleFromStore();
+      const settled = refusedBeforeDispatch ? refusalSnapshot : await readStoredSnapshot();
+      if (settled) differ.settle(settled).forEach(event => write(event));
 
       if (!differ.isSettled) {
         logger.error('[TURNS] Quest still unfinished after processing returned');

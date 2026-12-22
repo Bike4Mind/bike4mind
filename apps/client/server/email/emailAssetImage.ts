@@ -131,3 +131,68 @@ export function isCompleteEmailImage(buf: Buffer, mime: EmailImageMime): boolean
       return isGifComplete(buf);
   }
 }
+
+/** EXIF Orientation tag (0x0112) from an APP1 segment whose data spans [start, end); null when absent. */
+const exifOrientation = (buf: Buffer, start: number, end: number): number | null => {
+  if (end - start < 14 || buf.toString('latin1', start, start + 6) !== 'Exif\0\0') return null;
+  const tiff = start + 6;
+  const order = buf.toString('latin1', tiff, tiff + 2);
+  if (order !== 'II' && order !== 'MM') return null;
+  const u16 = (o: number) => (order === 'II' ? buf.readUInt16LE(o) : buf.readUInt16BE(o));
+  const ifd = tiff + (order === 'II' ? buf.readUInt32LE(tiff + 4) : buf.readUInt32BE(tiff + 4));
+  if (ifd + 2 > end) return null;
+  const count = u16(ifd);
+  for (let i = 0; i < count; i++) {
+    const entry = ifd + 2 + i * 12;
+    if (entry + 12 > end) return null;
+    if (u16(entry) === 0x0112) return u16(entry + 8);
+  }
+  return null;
+};
+
+// Displayed size: mail clients and browsers apply EXIF orientation, and values 5-8 turn the image a quarter.
+const jpegDimensions = (buf: Buffer): { width: number; height: number } | null => {
+  let offset = 2;
+  let orientation: number | null = null;
+  while (offset + 4 <= buf.length) {
+    if (buf[offset] !== 0xff) return null;
+    const marker = buf[offset + 1];
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2;
+      continue;
+    }
+    const length = buf.readUInt16BE(offset + 2);
+    if (length < 2 || offset + 2 + length > buf.length) return null;
+    if (isSofMarker(marker)) {
+      if (length < 7) return null;
+      const height = buf.readUInt16BE(offset + 5);
+      const width = buf.readUInt16BE(offset + 7);
+      return orientation !== null && orientation >= 5 && orientation <= 8
+        ? { width: height, height: width }
+        : { width, height };
+    }
+    if (marker === 0xe1 && orientation === null) orientation = exifOrientation(buf, offset + 4, offset + 2 + length);
+    if (marker === 0xda) return null;
+    offset += 2 + length;
+  }
+  return null;
+};
+
+/** Pixel size from the header of an image detectEmailImageType identified; null when the header is cut short or zero. */
+export function emailImageDimensions(buf: Buffer, mime: EmailImageMime): { width: number; height: number } | null {
+  let dims: { width: number; height: number } | null = null;
+  if (mime === 'image/png') {
+    if (buf.length >= 24 && buf.toString('latin1', 12, 16) === 'IHDR') {
+      dims = { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    }
+  } else if (mime === 'image/gif') {
+    if (buf.length >= 10) dims = { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+  } else {
+    dims = jpegDimensions(buf);
+  }
+  return dims && dims.width > 0 && dims.height > 0 ? dims : null;
+}

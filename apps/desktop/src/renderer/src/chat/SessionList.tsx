@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -15,6 +16,7 @@ import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Checkbox from '@mui/joy/Checkbox';
 import Chip from '@mui/joy/Chip';
+import Divider from '@mui/joy/Divider';
 import Dropdown from '@mui/joy/Dropdown';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
@@ -58,6 +60,7 @@ import { capRows, raisedRows, setGroupLimit, useGroupLimit } from './groupCap';
 import {
   descendantsOf,
   groupSessions,
+  type DateGroup,
   orderedSessions,
   parentHints,
   type CustomGroup,
@@ -68,6 +71,7 @@ import { SessionListFooter, type SessionListPaging } from './SessionListFooter';
 import { withRows } from './sessionPages';
 import { NO_SESSION_MATCHES, useSessionSearch, type SessionSearchFn } from './useSessionSearch';
 import { useImportedInline } from './importedInline';
+import { useLocalToday } from './useLocalToday';
 import { usePrAttentionSort } from './prAttentionSort';
 import { keepMenuOpen } from './keepMenuOpen';
 import { MenuShortcut, onMenuShortcutKeyDown } from './menuShortcuts';
@@ -1176,11 +1180,45 @@ const SessionRow = memo(function SessionRow({
   );
 });
 
-function SectionLabel({ children }: { children: ReactNode }) {
+function SectionLabel({ children, id }: { children: ReactNode; id?: string }) {
   return (
-    <Typography level="body-xs" textColor="text.tertiary" sx={{ ...GROUP_HEADER_SX, fontWeight: 'lg' }}>
+    <Typography id={id} level="body-xs" textColor="text.tertiary" sx={{ ...GROUP_HEADER_SX, fontWeight: 'lg' }}>
       {children}
     </Typography>
+  );
+}
+
+/**
+ * Chat's unfiled conversations under Today / Yesterday / ... headers. The headers are plain text,
+ * never focusable, so row navigation and Shift+click ranges (which read the drawn rows) run
+ * straight across them. `divided` sets the date groups apart from the user's own groups above.
+ */
+function DateGroupLists({
+  groups,
+  divided,
+  row,
+}: {
+  groups: readonly DateGroup[];
+  divided: boolean;
+  row: (session: ChatSessionSummary) => ReactNode[];
+}) {
+  const idPrefix = useId();
+  if (groups.length === 0) return null;
+  return (
+    <>
+      {divided && <Divider sx={{ my: 1 }} data-testid="sidebar-date-groups-divider" />}
+      {groups.map(group => {
+        const headerId = `${idPrefix}-${group.label.replace(/\s+/g, '-')}`;
+        return (
+          <Box key={group.label} data-testid="sidebar-date-group" data-group={group.label}>
+            <SectionLabel id={headerId}>{group.label}</SectionLabel>
+            <List size="sm" sx={SESSION_LIST_SX} aria-labelledby={headerId}>
+              {group.sessions.flatMap(row)}
+            </List>
+          </Box>
+        );
+      })}
+    </>
   );
 }
 
@@ -1405,7 +1443,7 @@ const OWN_CONTEXT_TARGETS = '[data-testid="chat-session-item"], input, textarea,
 
 /**
  * The sidebar of the Chat and Code places: primary nav, a pinned section, then the sessions for
- * the current mode - Code sessions under a header per project, Chat sessions in one flat list.
+ * the current mode - Code sessions under a header per project, Chat sessions under date headers.
  *
  * Configuration (Customize, Models) and the account live in the rail's avatar menu, not here:
  * this column lists where the user works. New behaves identically in both modes.
@@ -1625,15 +1663,24 @@ export function SessionList({
     setNameRequest({ kind: 'rename', sectionId: section.id, currentName: section.name });
 
   const searching = query.trim() !== '';
+  const today = useLocalToday();
   const sections = useMemo(() => {
     // A search lists matches flat: a tree would hide a match inside a parent that did not match.
     const attentionRank = rankedPrs
       ? (session: ChatSessionSummary) => prAttentionRank(rankedPrs.get(session.id))
       : undefined;
-    const grouped = groupSessions(matching, mode, userSections, importedInline, nested && !searching, attentionRank);
+    const grouped = groupSessions(
+      matching,
+      mode,
+      userSections,
+      importedInline,
+      nested && !searching,
+      attentionRank,
+      today
+    );
     // An empty section under a search is only noise; with no query it stays so it can be found.
     return searching ? { ...grouped, custom: grouped.custom.filter(group => group.sessions.length > 0) } : grouped;
-  }, [matching, mode, userSections, searching, importedInline, nested, rankedPrs]);
+  }, [matching, mode, userSections, searching, importedInline, nested, rankedPrs, today]);
 
   // Strings, not the hint objects, reach the memoised rows, so an unrelated session update leaves them be.
   // No hints with nesting off: the setting brings back the plain flat list.
@@ -2490,20 +2537,26 @@ export function SessionList({
               <HostListPlaceholder key={hostId} hostId={hostId} />
             ))}
 
-            {sections.loose.length > 0 && (
-              <Box>
-                {/* In Code mode these are the sessions with no project yet, and they sit under
+            {sections.dated ? (
+              <DateGroupLists
+                groups={sections.dated}
+                divided={sections.pinned.length > 0 || sections.custom.length > 0}
+                row={row}
+              />
+            ) : (
+              sections.loose.length > 0 && (
+                <Box>
+                  {/* In Code mode these are the sessions with no project yet, and they sit under
                     the project groups - unlabelled they read as belonging to the last one. */}
-                {(refHits.length > 0 ||
-                  sections.pinned.length > 0 ||
-                  sections.custom.length > 0 ||
-                  sections.projects.length > 0) && (
-                  <SectionLabel>{mode === 'code' ? 'No project' : 'Conversations'}</SectionLabel>
-                )}
-                <List size="sm" sx={SESSION_LIST_SX}>
-                  {sections.loose.flatMap(row)}
-                </List>
-              </Box>
+                  {(refHits.length > 0 ||
+                    sections.pinned.length > 0 ||
+                    sections.custom.length > 0 ||
+                    sections.projects.length > 0) && <SectionLabel>No project</SectionLabel>}
+                  <List size="sm" sx={SESSION_LIST_SX}>
+                    {sections.loose.flatMap(row)}
+                  </List>
+                </Box>
+              )
             )}
 
             {/* Shut by default so a first sync of hundreds of transcripts does not bury the

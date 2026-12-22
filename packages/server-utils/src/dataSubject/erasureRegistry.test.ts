@@ -7,11 +7,13 @@ const h = vi.hoisted(() => ({
   executor: vi.fn(),
   purgeAdmissions: vi.fn(async () => undefined),
   purgeSummaries: vi.fn(async () => undefined),
+  purgeEmailAnalysis: vi.fn(async () => undefined),
 }));
 
 vi.mock('@bike4mind/database', async original => ({
   ...(await original<typeof import('@bike4mind/database')>()),
   purgeOrgFeedbackSummaryAttempts: h.purgeSummaries,
+  purgeEmailAnalysisAttempts: h.purgeEmailAnalysis,
 }));
 
 vi.mock('../services/publish/purgeUserPublishedArtifacts', () => ({
@@ -136,4 +138,15 @@ it('fences org-feedback recovery before the registry erases identities and refus
   await erasureRegistry.erase(subject, assertLease, 'beforeDelete');
   expect(h.purgeSummaries).toHaveBeenCalledWith(subject.userId);
   expect(h.purgeSummaries.mock.invocationCallOrder.at(-1)).toBeLessThan(h.run.mock.invocationCallOrder.at(-1)!);
+});
+
+it('fences email recovery before erasing identities and stops when cleanup fails', async () => {
+  h.purgeEmailAnalysis.mockRejectedValueOnce(new Error('email recovery fence unavailable'));
+  await expect(erasureRegistry.erase(subject, assertLease, 'beforeDelete')).rejects.toThrow(
+    'email recovery fence unavailable'
+  );
+  expect(h.run).not.toHaveBeenCalled();
+  await erasureRegistry.erase(subject, assertLease, 'beforeDelete');
+  expect(h.purgeEmailAnalysis).toHaveBeenCalledWith(subject.userId);
+  expect(h.purgeEmailAnalysis.mock.invocationCallOrder.at(-1)).toBeLessThan(h.run.mock.invocationCallOrder.at(-1)!);
 });

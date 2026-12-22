@@ -1,5 +1,11 @@
 import { emailTemplateRepository } from '@bike4mind/database';
-import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE, EMAIL_CAMPAIGNS_READ, EmailCategory } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  EMAIL_CAMPAIGNS_MANAGE,
+  EMAIL_CAMPAIGNS_READ,
+  EmailCategory,
+  PREHEADER_MAX_LENGTH,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
@@ -39,6 +45,7 @@ const handler = adminApi({
       subject,
       htmlContent,
       textContent,
+      preheader,
       category,
       variables = [],
       isActive = true,
@@ -52,6 +59,7 @@ const handler = adminApi({
       subject: string;
       htmlContent: string;
       textContent?: string;
+      preheader?: string;
       category: EmailCategory;
       variables?: string[];
       isActive?: boolean;
@@ -62,6 +70,9 @@ const handler = adminApi({
 
     if (!name || !slug || !subject || !htmlContent || !category) {
       throw new BadRequestError('Name, slug, subject, htmlContent, and category are required');
+    }
+    if (preheader !== undefined && (typeof preheader !== 'string' || preheader.trim().length > PREHEADER_MAX_LENGTH)) {
+      throw new BadRequestError(`preheader must be a string of at most ${PREHEADER_MAX_LENGTH} characters`);
     }
 
     const sender = senderFields({ fromName, fromAddress, replyTo });
@@ -81,6 +92,7 @@ const handler = adminApi({
       subject,
       htmlContent,
       textContent,
+      preheader: preheader?.trim() || undefined,
       category,
       variables,
       isActive,

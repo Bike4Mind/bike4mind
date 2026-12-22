@@ -727,7 +727,7 @@ function sandboxNetworkEntry(): ConfigEntry {
     label: 'Sandbox network',
     summary: 'Hosts a sandboxed command may reach through the local proxy.',
     description:
-      'The hosts a sandboxed command will be able to reach through a local proxy: git hosts and package registries by default, plus the hosts you add. An exact name or a *.suffix (any depth below it, not the name itself). Not enforced yet: this list is stored now and takes effect in a later update.',
+      'The hosts a sandboxed command will be able to reach through a local proxy: git hosts and package registries by default, plus the hosts you add. An exact name or a *.suffix (any depth below it, not the name itself).',
     control: <SandboxNetworkControl />,
   };
 }

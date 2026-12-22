@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { modelSavePatch } from '../utils/performModelSwitch.js';
+import { DEFAULT_SANDBOX_CONFIG } from '../sandbox/types.js';
 import { ConfigStore } from './ConfigStore.js';
 
 const signIn = {
@@ -328,6 +329,79 @@ describe('MCP servers in a config this build cannot validate', () => {
     await new ConfigStore(configPath).removeMcpServer('local');
 
     expect(await readJson()).toEqual({ preferences, mcpServers: after });
+  });
+});
+
+describe('sandbox settings in a config this build cannot validate', () => {
+  const preferences = { theme: 'sepia' };
+  const sandbox = {
+    enabled: true,
+    mode: 'permissions',
+    network: { enabled: true, allowedDomains: ['a.com'] },
+    allowUnsandboxedCommands: false,
+    newerSetting: 1,
+  };
+
+  it.each([
+    [{ mode: 'auto-allow' as const }, { mode: 'auto-allow' }],
+    [
+      { mode: 'disabled' as const, networkEnabled: false },
+      { enabled: false, mode: 'disabled', network: { enabled: false, allowedDomains: ['a.com'] } },
+    ],
+    [{ networkEnabled: false }, { network: { enabled: false, allowedDomains: ['a.com'] } }],
+    [
+      { addAllowedDomains: ['x.com', 'a.com', 'x.com'] },
+      { network: { enabled: true, allowedDomains: ['a.com', 'x.com'] } },
+    ],
+  ])('%j changes only the keys it owns, and a later save keeps them', async (change, owned) => {
+    await writeFile(configPath, JSON.stringify({ preferences, sandbox }), { mode: 0o600 });
+    const store = new ConfigStore(configPath);
+
+    await store.saveSandboxConfig(change);
+    expect(await readJson()).toEqual({ preferences, sandbox: { ...sandbox, ...owned } });
+
+    await store.save({ defaultModel: 'other-model' });
+    expect(await readJson()).toEqual({
+      preferences,
+      sandbox: { ...sandbox, ...owned },
+      defaultModel: 'other-model',
+    });
+  });
+
+  it('writes only the owned keys when the file has no sandbox block', async () => {
+    await writeFile(configPath, JSON.stringify({ preferences }), { mode: 0o600 });
+
+    await new ConfigStore(configPath).saveSandboxConfig({ mode: 'permissions' });
+
+    expect(await readJson()).toEqual({ preferences, sandbox: { enabled: true, mode: 'permissions' } });
+  });
+
+  it('adds a domain to the default list when the file has none', async () => {
+    const defaults = [...DEFAULT_SANDBOX_CONFIG.network.allowedDomains];
+    await writeFile(configPath, JSON.stringify({ preferences }), { mode: 0o600 });
+
+    await new ConfigStore(configPath).saveSandboxConfig({ addAllowedDomains: ['x.com'] });
+
+    expect(await readJson()).toEqual({ preferences, sandbox: { network: { allowedDomains: [...defaults, 'x.com'] } } });
+    expect(DEFAULT_SANDBOX_CONFIG.network.allowedDomains).toEqual(defaults);
+  });
+
+  it.each([
+    ['sandbox', 'on'],
+    ['network', { ...sandbox, network: ['a.com'] }],
+    ['allowedDomains', { ...sandbox, network: { allowedDomains: 'a.com' } }],
+  ])('refuses a %s of the wrong shape, and a later save leaves the block alone', async (_what, saved) => {
+    const contents = JSON.stringify({ preferences, sandbox: saved });
+    await writeFile(configPath, contents, { mode: 0o600 });
+    const store = new ConfigStore(configPath);
+
+    await expect(store.saveSandboxConfig({ networkEnabled: false, addAllowedDomains: ['x.com'] })).rejects.toThrow(
+      `${configPath} failed validation`
+    );
+    expect(await readFile(configPath, 'utf-8')).toBe(contents);
+
+    await store.save({ defaultModel: 'other-model' });
+    expect(await readJson()).toEqual({ preferences, sandbox: saved, defaultModel: 'other-model' });
   });
 });
 

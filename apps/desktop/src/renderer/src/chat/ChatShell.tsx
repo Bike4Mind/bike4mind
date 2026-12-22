@@ -128,6 +128,7 @@ import {
   SESSION_PANEL_SPACE_VAR,
 } from './layout';
 import { ModelPicker } from './ModelPicker';
+import { useModelSwitches } from './modelSources';
 import { modelSwitchCredits } from './modelSwitchCost';
 import { ReasoningEffortPicker } from './ReasoningEffortPicker';
 import { GenerationSettingsPicker } from './GenerationSettingsPicker';
@@ -603,6 +604,14 @@ export function ChatShell({
   }, [capabilities.models, catalog, linkedWebChat, webChatCatalog]);
   const modelServers = useModelServers();
   const savedServers = useMemo(() => modelServers?.filter(server => !server.local), [modelServers]);
+  const switchServers = useMemo(
+    () => (capabilities.models ? (savedServers ?? []) : []),
+    [capabilities.models, savedServers]
+  );
+  const modelSwitches = useModelSwitches(conversation.messages, conversation.session ?? null, {
+    models: pickerCatalog.models,
+    servers: switchServers,
+  });
   const {
     statuses,
     preparing,
@@ -2394,6 +2403,7 @@ export function ChatShell({
                     // after React drops it.
                     key={`thread-${activeId ?? 'none'}`}
                     messages={conversation.messages}
+                    modelSwitches={modelSwitches}
                     findable
                     childSessions={paneSessions}
                     {...(taskOrigin && { seedPrompt: taskOrigin.seedPrompt })}
@@ -2501,6 +2511,7 @@ export function ChatShell({
                           onCancel={conversation.cancelQueued}
                           onSendNow={conversation.sendQueuedNow}
                           canSendNow={turnOpen}
+                          showHint
                         />
                       )
                     }
@@ -3524,6 +3535,7 @@ export function ChatShell({
                     streaming={turnOpen}
                     hasReply={hasReply}
                     usage={composerUsage}
+                    localSettings={activeHost === LOCAL_HOST_ID}
                   />
                 }
                 placeholder={composerPlaceholder}
@@ -3598,6 +3610,7 @@ export function ChatShell({
                             servers={capabilities.models ? savedServers : []}
                             hasHistory={conversation.messages.length > 0}
                             sessionId={activeId}
+                            session={conversation.session ?? null}
                           />
                           {indicators}
                         </>

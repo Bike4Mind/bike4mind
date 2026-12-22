@@ -51,6 +51,7 @@ import { McpServerRequestCard } from './McpServerRequestCard';
 import { CaretDownIcon, CheckIcon, ChevronIcon } from './icons';
 import { MediaAttachments } from './MediaAttachment';
 import { QuestionCard, QuestionSummary } from './QuestionCard';
+import { RefusedHostActions } from './RefusedHostAction';
 import { signedInSiteOf } from '@shared/signedInSite';
 import { VideoJobsForCall } from './VideoJobCard';
 import { PRODUCTION_ASSEMBLE_TOOL_NAME } from './studio/productions/productionNavigation';
@@ -393,8 +394,7 @@ function ApprovalPrompt({
 }) {
   const diffs = call.approvalDiffs ?? (call.approvalDiff ? [call.approvalDiff] : []);
   const diff = diffs[0];
-  // No undo behind it, so the card is red and offers no way to stop being asked. Answering
-  // "always" would be a single click standing in for consent to a later, different deletion.
+  // Irreversible requests always need their own decision. Only deletion cards use deletion wording.
   const irreversible = call.approvalIrreversible === true;
   const noAlways = irreversible || call.approvalOnceOnly === true;
   const desktopWideRules = call.approvalRules?.filter(isDesktopWideShellRule) ?? [];
@@ -406,7 +406,17 @@ function ApprovalPrompt({
   const approvalRequest = `${call.name}: ${approvalText}`.slice(0, 600);
   const generation = isGeneration(call.name);
   const allowInChatByDefault = defaultsToChatApproval(call);
-  const onceLabel = irreversible
+  const appAction = call.approvalAppAction;
+  // Older host replies carry the question in the detail without a separate action heading.
+  const appApproval =
+    !!appAction ||
+    (irreversible && (call.name === 'app_click' || call.name === 'app_press' || call.name === 'app_type'));
+  const appHeading = appApproval ? (appAction ?? 'Approve this app action?') : undefined;
+  const deletion = irreversible && !appApproval;
+  const actionPrefix = appAction ? `${appAction}\n\n` : undefined;
+  const approvalBody =
+    actionPrefix && approvalText.startsWith(actionPrefix) ? approvalText.slice(actionPrefix.length) : approvalText;
+  const onceLabel = deletion
     ? deleteManyQuestion(call)
       ? 'Delete them'
       : 'Delete it'
@@ -419,20 +429,22 @@ function ApprovalPrompt({
   return (
     <Sheet
       variant="soft"
-      color={irreversible ? 'danger' : 'primary'}
+      color={deletion ? 'danger' : 'primary'}
       sx={{ borderRadius: 'sm', px: 1.5, py: 1.25, my: 0.5 }}
       data-testid="chat-tool-approval"
       data-irreversible={irreversible ? 'true' : undefined}
       // An agent driving this app with app_click asks its own user before answering this card
       // (main/chat/app/appPageScripts.ts INSPECT_REF); this is the request it quotes to them.
       data-agent-approval={approvalRequest}
+      data-agent-approval-id={approvalId}
     >
       <Typography level="body-sm" fontWeight="lg">
         {diff
           ? diffs.length > 1
             ? `Apply this patch to ${diffs.length} files?`
             : APPROVAL_QUESTION[diff.operation]
-          : (deleteManyQuestion(call) ??
+          : (appHeading ??
+            deleteManyQuestion(call) ??
             own(HOST_QUESTION, call.name) ??
             own(READ_QUESTION, call.name) ??
             (isGeneration(call.name)
@@ -453,7 +465,9 @@ function ApprovalPrompt({
         </Typography>
       )}
 
-      {call.approvalWhy && <ApprovalWhyLine why={call.approvalWhy} />}
+      {call.approvalWhy && !(appApproval && call.approvalWhy.by === 'floor') && (
+        <ApprovalWhyLine why={call.approvalWhy} />
+      )}
 
       {diff ? (
         <Stack spacing={0.75} sx={{ mt: 0.75 }}>
@@ -469,14 +483,14 @@ function ApprovalPrompt({
           sx={{ mt: 0.75, p: 1, borderRadius: 'sm', bgcolor: 'background.surface', ...revealBlockCopyButtonSx }}
         >
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <ClippedBlock maxHeight={200} measureKey={approvalText} testId="chat-tool-approval-detail-clip">
+            <ClippedBlock maxHeight={200} measureKey={approvalBody} testId="chat-tool-approval-detail-clip">
               <Typography
                 level="body-sm"
                 fontFamily="monospace"
                 sx={{ whiteSpace: 'pre-wrap', wordBreak: 'normal', overflowWrap: 'anywhere' }}
                 data-testid="chat-tool-approval-detail"
               >
-                {approvalText}
+                {approvalBody}
               </Typography>
             </ClippedBlock>
           </Box>
@@ -504,7 +518,7 @@ function ApprovalPrompt({
       ) : (
         <>
           <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
-            <ButtonGroup size="sm" variant="solid" color={irreversible ? 'danger' : 'primary'}>
+            <ButtonGroup size="sm" variant="solid" color={deletion ? 'danger' : 'primary'}>
               <Button
                 onClick={() => onRespond(approvalId, { decision: allowInChatByDefault ? 'always' : 'once' })}
                 data-testid={allowInChatByDefault ? 'chat-tool-approve-always' : 'chat-tool-approve-once'}
@@ -524,6 +538,7 @@ function ApprovalPrompt({
                     size="sm"
                     placement="bottom-start"
                     data-agent-approval={approvalRequest}
+                    data-agent-approval-id={approvalId}
                     data-testid="chat-tool-approval-options-menu"
                     onKeyDown={event => event.stopPropagation()}
                   >
@@ -588,15 +603,17 @@ function ApprovalPrompt({
               onClick={() => onRespond(approvalId, { decision: 'deny' })}
               data-testid="chat-tool-deny"
             >
-              {irreversible
-                ? deleteManyQuestion(call)
-                  ? 'Keep them'
-                  : 'Keep it'
-                : diff
-                  ? "Don't change it"
-                  : generation
-                    ? "Don't generate"
-                    : "Don't run"}
+              {appApproval
+                ? 'Deny'
+                : irreversible
+                  ? deleteManyQuestion(call)
+                    ? 'Keep them'
+                    : 'Keep it'
+                  : diff
+                    ? "Don't change it"
+                    : generation
+                      ? "Don't generate"
+                      : "Don't run"}
             </Button>
           </Stack>
           {(!noAlways || canAlwaysAllow) && <AlwaysScopeLine call={call} noChatAllowance={noAlways} />}
@@ -646,7 +663,7 @@ function hasOwnCard(call: ChatToolCall): boolean {
  * Whether a waiting call can share the batched card. Only a plain yes/no about a command does:
  * an irreversible or hard-floor call keeps its own card so "Allow all" never covers it, a diff
  * does not fit in a row, a choice or a chain's parts need their own controls, an in-app-only call
- * acts as the signed-in user, and a broad-access warning is worth its own card.
+ * may be answered only by its own card, and a broad-access warning is worth its own card.
  */
 function isBatchable(call: ChatToolCall): boolean {
   return (
@@ -1061,6 +1078,18 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
   );
 }
 
+/** Each refused host once per row, on the first call that hit it: two buttons for one host would both stay after one is used. */
+function refusedHostsOffered(calls: readonly ChatToolCall[]): Map<string, string[]> {
+  const seen = new Set<string>();
+  const offered = new Map<string, string[]>();
+  for (const call of calls) {
+    const hosts = (call.refusedHosts ?? []).filter(host => !seen.has(host));
+    hosts.forEach(host => seen.add(host));
+    if (hosts.length > 0) offered.set(call.id, hosts);
+  }
+  return offered;
+}
+
 /**
  * One collapsed line of the transcript, and everything behind it.
  *
@@ -1078,13 +1107,22 @@ function ToolCallEntry({ call, first, onMove }: { call: ChatToolCall; first: boo
  * the only part of a row that runs to hundreds of lines, and so the only part that can actually
  * build the wall the paragraph above is about.
  */
-function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCallToBackground }) {
+function ToolGroupRow({
+  group,
+  onMove,
+  allowHostsIn,
+}: {
+  group: ToolCallGroup;
+  onMove?: MoveCallToBackground;
+  allowHostsIn?: string;
+}) {
   const [open, setOpen] = useState(false);
   useRevealFindTarget(
     target => group.calls.some(call => call.id === target.callId),
     () => setOpen(true)
   );
   const running = group.status === 'running';
+  const offeredHosts = refusedHostsOffered(group.calls);
   const single = group.calls.length === 1;
   const wraps = single && rowLabelWraps(group.calls[0]);
   // On the summary only when there is no ambiguity about which command it would move; a group
@@ -1187,6 +1225,9 @@ function ToolGroupRow({ group, onMove }: { group: ToolCallGroup; onMove?: MoveCa
       {group.calls.map(call => (
         <Box key={call.id}>
           {call.notice && <NoticeBanner notice={call.notice} />}
+          {allowHostsIn && offeredHosts.get(call.id) && (
+            <RefusedHostActions sessionId={allowHostsIn} callId={call.id} hosts={offeredHosts.get(call.id) ?? []} />
+          )}
           {!INLINE_MEDIA_TOOL_NAMES.has(call.name) && (
             <MediaAttachments
               media={call.media ?? []}
@@ -1299,11 +1340,14 @@ export function ToolCallList({
   onRespond,
   onMove,
   sessionId,
+  allowHostsIn,
 }: {
   calls: ChatToolCall[];
   onRespond: RespondToApproval;
   /** The open chat, so an approval card's feedback link can scope the export to it. */
   sessionId?: string;
+  /** The stored chat these calls belong to; a row's "Allow <host> for this project" is drawn only with it. */
+  allowHostsIn?: string;
   /** Absent where there is no conversation to move a command in; the control is then not drawn. */
   onMove?: MoveCallToBackground;
 }) {
@@ -1391,7 +1435,12 @@ export function ToolCallList({
             {...(sessionId ? { sessionId } : {})}
           />
         ) : (
-          <ToolGroupRow key={group.id} group={group} {...(onMove ? { onMove } : {})} />
+          <ToolGroupRow
+            key={group.id}
+            group={group}
+            {...(onMove ? { onMove } : {})}
+            {...(allowHostsIn ? { allowHostsIn } : {})}
+          />
         );
       })}
     </Stack>

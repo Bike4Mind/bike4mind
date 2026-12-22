@@ -138,6 +138,12 @@ describe('organizationService - transferOwnership', () => {
     expect(adapters.db.organizations.update.mock.calls[0][0].billingManagerUserIds).toEqual(['biller1']);
   });
 
+  it('removes the new owner from publisherUserIds and does not add the old owner', async () => {
+    org = freshOrg({ publisherUserIds: ['admin1', 'writer1'] });
+    await run(owner);
+    expect(adapters.db.organizations.update.mock.calls[0][0].publisherUserIds).toEqual(['writer1']);
+  });
+
   it('keeps the other admins and removes only the new owner from adminUserIds', async () => {
     org = freshOrg({ adminUserIds: ['admin1', 'admin2'] });
     await run(owner);
