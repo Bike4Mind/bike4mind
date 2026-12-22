@@ -38,6 +38,24 @@ const REWRITTEN_TO_MAIN = [
   "eval 'git push -f origin ma?n'",
 ];
 
+// Words the text cannot be read from as written: braces, `$'...'` and backslashes, wherever they sit in the push.
+const UNREADABLE = [
+  'git push {,}-f origin main',
+  'git push {a,}-f origin main',
+  'git push {,}--force origin main',
+  'git push origin {,}+main',
+  'git push origin ""{,}+main',
+  "git push origin $'+main'",
+  "git push origin $'\\x2bmain'",
+  "git push $'-f' origin main",
+  'git push -f origin ma\\\nin',
+  'git push --for\\\nce origin main',
+  'git pu\\\nsh -f origin main',
+  'git push -\\\nf origin main',
+  'git {push,-f} origin main',
+  'git push --force origin ma\\?n',
+];
+
 // Words whose value the text does not show.
 const UNKNOWN = [
   'git push -f origin ~main',
@@ -51,13 +69,15 @@ const LITERAL = [
   'git push --force origin feature-x',
   "git push --force origin 'ma?n'",
   'git push --force origin "{main,}"',
-  'git push --force origin ma\\?n',
   'git push -f origin feature-x > ~/push.log 2>&1',
   'git push -f origin feature-x 2>&1 | tail -5',
   'git push -f origin feature-x # not {main,}',
   "git -c 'alias.x=y' push -f origin feature-x",
-  'git push origin {main,}',
-  'git push origin feature-{a,b}',
+  'git push',
+  'git push -u origin feature/x',
+  'git push origin "feature"',
+  'git push \\\n  --force origin feature-x',
+  'git commit -m "a {b,c} \\\\n" && git push',
   "git push -f origin 'feature-x'",
 ];
 
@@ -96,11 +116,14 @@ describe('force-push floor reads push arguments as bash will', () => {
   const textFloorAsks = (command: string): boolean =>
     unreadShellFloor(command, { roots: [root], cwd: root }).some(([code]) => code === 'force-push');
 
-  it.each([...REWRITTEN_TO_MAIN, ...UNKNOWN])('asks for %s', async command => {
-    expect(await asksForForcePush(command)).toBe(true);
-  });
+  it.each([...REWRITTEN_TO_MAIN, ...UNREADABLE, ...UNKNOWN, 'git push origin {main,}'])(
+    'asks for %s',
+    async command => {
+      expect(await asksForForcePush(command)).toBe(true);
+    }
+  );
 
-  it.each([...REWRITTEN_TO_MAIN, ...WRAPPED])('asks from the text alone for %s', command => {
+  it.each([...REWRITTEN_TO_MAIN, ...UNREADABLE, ...WRAPPED])('asks from the text alone for %s', command => {
     expect(textFloorAsks(command)).toBe(true);
   });
 
@@ -116,6 +139,11 @@ describe('force-push floor reads push arguments as bash will', () => {
         expect(args.some(argument => /(^|[+:])main$/.test(argument))).toBe(true);
       }
     );
+
+    it.each(UNREADABLE.filter(command => !command.includes('ma\\?n')))('reaches main with %j', command => {
+      const args = argumentsFromBash(bash, command, root);
+      expect(args.some(argument => /(^|[+:])main$/.test(argument))).toBe(true);
+    });
 
     it.each(["git push --force origin 'ma?n'", 'git push --force origin "{main,}"'])(
       'keeps quoted text in %s',

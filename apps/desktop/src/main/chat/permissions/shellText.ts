@@ -71,42 +71,66 @@ export function normalizedPart(part: string): string {
   return words.join(' ');
 }
 
+export type UnquotedWord = {
+  /** The word as shellWords would read it. */
+  value: string;
+  /** `value` with quoted and escaped characters blanked to `_`, leaving what bash may still rewrite. */
+  unquoted: string;
+  /** Holds an unquoted brace, `$'...'`, `$"..."` or a backslash, so the word is not what bash passes on. */
+  unreadable: boolean;
+};
+
 /**
- * `script` split as shellWords, but with quoted and escaped characters blanked to `_`, so what is left of a
- * word is only what bash may still rewrite. `$` and a backtick stay live inside double quotes and `$'...'`.
- * Redirects, their targets and comments are dropped. `value` is the word as shellWords would read it.
+ * `script` split into words that keep what was quoted. `$` and a backtick stay live inside double quotes.
+ * Redirects, their targets and comments are dropped.
  */
-export function unquotedWords(script: string): { value: string; unquoted: string }[] {
-  const words: { value: string; unquoted: string }[] = [];
+export function unquotedWords(script: string): UnquotedWord[] {
+  const words: UnquotedWord[] = [];
   let value = '';
   let unquoted = '';
+  let unreadable = false;
   let inWord = false;
-  let quote: '"' | "'" | null = null;
+  let quote: '"' | "'" | 'ansi' | null = null;
   let redirectTarget = false;
   const add = (char: string, live: boolean): void => {
     value += char;
     unquoted += live ? char : '_';
     inWord = true;
   };
-  const end = (): void => {
-    if (!inWord) return;
-    if (!redirectTarget) words.push({ value, unquoted });
-    redirectTarget = false;
+  const drop = (): void => {
     value = '';
     unquoted = '';
+    unreadable = false;
     inWord = false;
+  };
+  const end = (): void => {
+    if (!inWord) return;
+    if (!redirectTarget) words.push({ value, unquoted, unreadable });
+    redirectTarget = false;
+    drop();
   };
   for (let index = 0; index < script.length; index += 1) {
     const char = script[index] as string;
+    const next = script[index + 1] ?? '';
     if (quote === "'") {
       if (char === "'") quote = null;
       else add(char, false);
+    } else if (char === '\\' && next === '\n') {
+      index += 1;
+      // Inside a word bash joins both halves; between words it is only a line break.
+      if (inWord && !/\s|^$/.test(script[index + 1] ?? '')) unreadable = true;
     } else if (char === '\\') {
       index += 1;
-      if (script[index] !== '\n') add(script[index] ?? '', false);
-    } else if (quote === '"') {
-      if (char === '"') quote = null;
-      else add(char, char === '$' || char === '`');
+      add(next, false);
+      if (quote === null) unreadable = true;
+    } else if (quote !== null) {
+      if (char === (quote === 'ansi' ? "'" : '"')) quote = null;
+      else add(char, quote === '"' && (char === '$' || char === '`'));
+    } else if (char === '$' && (next === "'" || next === '"')) {
+      add(char, true);
+      unreadable = true;
+      quote = next === "'" ? 'ansi' : '"';
+      index += 1;
     } else if (char === '"' || char === "'") {
       quote = char;
       inWord = true;
@@ -115,15 +139,15 @@ export function unquotedWords(script: string): { value: string; unquoted: string
       index = newline === -1 ? script.length : newline;
     } else if (char === '<' || char === '>') {
       // `2>` names a file descriptor, not an argument.
-      if (/^\d+$/.test(unquoted)) inWord = false;
-      end();
-      value = '';
-      unquoted = '';
+      if (/^\d+$/.test(unquoted)) drop();
+      else end();
       while ('<>&|'.includes(script[index + 1] ?? ' ')) index += 1;
       redirectTarget = true;
     } else if (/\s|[;&|]/.test(char)) {
       end();
     } else {
+      // `${name}` is a variable, not a brace expansion.
+      if (char === '{' && !unquoted.endsWith('$')) unreadable = true;
       add(char, true);
     }
   }

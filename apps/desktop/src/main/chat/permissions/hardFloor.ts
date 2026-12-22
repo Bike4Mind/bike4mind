@@ -11,7 +11,14 @@ import {
 } from './commandWords';
 import type { ApprovalPrompt } from '../tools/types';
 import { WSL_REPORTS, WSL_RUNS } from '../tools/shellScan';
-import { nestedScript, shellWords, unquotedWords, unreadShellParts, withoutQuotes } from './shellText';
+import {
+  nestedScript,
+  shellWords,
+  unquotedWords,
+  unreadShellParts,
+  withoutQuotes,
+  type UnquotedWord,
+} from './shellText';
 import type { ApprovalReasonCode, CodedReason } from './approvalReasons';
 
 /**
@@ -142,6 +149,8 @@ export type ShellFloorFacts = {
     /** A `git push` target the scan read, when this part pushes. */
     push?: { destinations: readonly string[]; force: boolean };
   }[];
+  /** The whole script as written; the parts above may have lost a line continuation inside a word. */
+  script?: string;
   /** `.env` files the script reads. */
   envFiles: readonly string[];
   /** Why the script can send data off this computer; empty when it cannot. */
@@ -171,7 +180,7 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
   if (facts.writes.some(isCredentialFile)) {
     add('credential-write', 'Writes a .env file, which usually holds secrets.');
   }
-  for (const command of facts.commands) {
+  for (const command of [...facts.commands, ...continuedParts(facts.script ?? '')]) {
     // The scan's text is either the source with its quotes or a coverable command's unquoted words joined,
     // so a string is read both split on whitespace and quote-aware (`git -c "x=a b" push`): a false hit only asks.
     const readings =
@@ -207,6 +216,17 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
     }
   }
   return reasons;
+}
+
+/** Stands in for a line continuation while the text is split, which would otherwise break the word it joins. */
+const CONTINUATION = '\u0001';
+
+/** The text parts of a script holding a line continuation, each with its continuations kept. */
+function continuedParts(script: string): ShellFloorFacts['commands'] {
+  if (!/\\\r?\n/.test(script)) return [];
+  return unreadShellParts(script.replace(/\\\r?\n/g, CONTINUATION))
+    .map(part => part.replaceAll(CONTINUATION, '\\\n'))
+    .map(part => ({ words: shellWords(part), source: part }));
 }
 
 /** How many `eval` or `sh -c` layers the floor reads into; a real chain is one or two deep. */
@@ -249,6 +269,7 @@ export function unreadShellFloor(command: string, place: UnreadPlace): CodedReas
   const partWords = parts.map(shellWords);
   const programs = partWords.map(words => commandWords(words).words);
   const reasons = shellFloorReasons({
+    script: command,
     commands: partWords.map((words, index) => ({
       words,
       source: parts[index],
@@ -424,10 +445,6 @@ function deletesRemotely(words: readonly string[]): boolean {
 const SHARED_BRANCHES = /^(main|master|trunk|develop|development|production|release(\/.*)?)$/;
 const FORCE_OPTION = /^(-f|--force|--force-with-lease(=.*)?|--force-if-includes|-[a-z]*f[a-z]*)$/;
 
-/** Whether a brace expansion may make a `+ref` or a force option: `{+main,}`, `{main,-f}`, `-{f,f}`. */
-const bracesMayForce = ({ value, unquoted }: { value: string; unquoted: string }): boolean =>
-  unquoted.includes('{') && (/[{,]\+/.test(value) || (/(^|[{,])-/.test(value) && value.includes('f')));
-
 /**
  * Whether bash may turn a word into other words: braces, a pattern, a leading `~`, `$` or a backtick left
  * unquoted. Deliberately wider than bash (`{}` stays as written): a false hit only asks.
@@ -435,30 +452,44 @@ const bracesMayForce = ({ value, unquoted }: { value: string; unquoted: string }
 const bashMayRewrite = (unquoted: string): boolean => /[{}*?[$`]/.test(unquoted) || /(^\+?|:)~/.test(unquoted);
 
 /**
+ * A `git push` with a word bash does not pass on as written (the `push` word and options included): it
+ * may force a default branch whatever the text shows.
+ */
+function pushesUnreadably(written: readonly UnquotedWord[]): boolean {
+  const program = commandWords(written.map(word => word.value)).words;
+  const subcommand = gitSubcommandIndex(program);
+  if (subcommand < 0) return false;
+  const start = written.length - program.length;
+  const name = written[start + subcommand];
+  return (
+    (name?.value === 'push' || name?.unreadable === true) && written.slice(start + 1).some(word => word.unreadable)
+  );
+}
+
+/**
  * A forced push whose destinations are not all plainly named branches the agent may rewrite: a
  * default-like branch, a pattern, a qualified ref, HEAD, a word filled at run time, or no destination
  * at all (git then picks one the scan cannot see), or any argument bash may rewrite (`source` keeps the
- * quoting that tells). `push` is the target the scan read, when it read one.
+ * quoting that tells). Unforced, only a word that cannot be read as written holds it. `push` is the target
+ * the scan read, when it read one.
  */
 function forcesSharedBranch(
   push: { destinations: readonly string[]; force: boolean } | undefined,
   words: readonly string[],
   source: string
 ): boolean {
+  const written = unquotedWords(source);
+  if (pushesUnreadably(written)) return true;
   const index = gitSubcommandIndex(words);
   if (index < 0 || words[index] !== 'push') return false;
   const rest = words.slice(index + 1);
-  const written = unquotedWords(source);
   const pushAt = written.findIndex(word => word.value === 'push');
   const rewritten = pushAt < 0 ? [] : written.slice(pushAt + 1).filter(word => bashMayRewrite(word.unquoted));
   // `+ref` forces that ref even without a force option.
-  const forced =
-    push?.force === true ||
-    rest.some(word => FORCE_OPTION.test(word) || /^\+[^+]/.test(word)) ||
-    rewritten.some(bracesMayForce);
+  const forced = push?.force === true || rest.some(word => FORCE_OPTION.test(word) || /^\+[^+]/.test(word));
   if (!forced) return false;
   // A rewritten remote counts too: it can become extra refspecs.
-  if (rewritten.some(word => !word.value.startsWith('-') || bracesMayForce(word))) return true;
+  if (rewritten.some(word => !word.value.startsWith('-'))) return true;
   // The words' own refspecs when the scan read no target: `<remote> <src>:<dst>` or `<remote> <branch>`.
   const destinations =
     push?.destinations ??
