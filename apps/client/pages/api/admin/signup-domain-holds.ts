@@ -15,6 +15,7 @@ import {
   DomainIntelligenceModel,
   signupDomainHoldListRepository,
   SignupDomainReviewModel,
+  signupDomainReviewRepository,
   withTransaction,
 } from '@bike4mind/database';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
@@ -115,19 +116,7 @@ const handler = adminApi({
           const released = await SignupDomainReviewModel.findOne({ domain, status: 'released' });
           if (released && !(overrideAutoDecision && released.autoDecision)) return released;
         }
-        const previous = await SignupDomainReviewModel.findOneAndUpdate(
-          {
-            domain,
-            $or: [
-              { status: { $in: ['held_pending_review', 'blocked'] } },
-              // An automated release is open to an admin's Confirm or explicit Release; an admin's is final.
-              { status: 'released', autoDecision: { $exists: true } },
-            ],
-          },
-          // An admin decision supersedes an automated one (signupDomainHoldTriage), so its marker goes.
-          { $set: { status, reviewedBy: req.user.id, reviewedAt: new Date() }, $unset: { autoDecision: 1 } },
-          { returnDocument: 'before' }
-        );
+        const previous = await signupDomainReviewRepository.decideAsAdmin(domain, status, req.user.id, new Date());
         if (!previous) return null;
         await recordAdminActionFromRequest(req, {
           action: action === 'release' ? 'signup_domain_hold.released' : 'signup_domain_hold.confirmed',

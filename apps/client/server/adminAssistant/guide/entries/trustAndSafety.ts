@@ -68,7 +68,7 @@ export const TRUST_AND_SAFETY_GUIDE: readonly AdminGuideEntry[] = [
     ],
     howTo: [
       'Use the Pending, Blocked, Released and All tabs and the Reason filter to find holds. Settled holds older than the visible window are hidden, not deleted; turn on Include older settled holds to see them.',
-      'Confirm keeps pending credits held and gives future signups from the domain none. A confirmed hold can still be released later.',
+      'Confirm keeps pending credits held and gives future signups from the domain none. A confirmed hold can still be released later. Confirm hold on a hold automation already blocked makes the block an admin decision.',
       'Release pays out the held grants and exempts the domain from holds for good; it cannot be re-blocked. If it stops partway, switch to Released and use Retry pending grants.',
       'An advisory verdict may be shown on a hold. Automated rules can confirm some holds (recorded in the Audit log as system actions) but never release one. Full admin access is required.',
     ],
