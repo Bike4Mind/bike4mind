@@ -553,7 +553,8 @@ async function sessionBodyText(path: string): Promise<string | null> {
   if (!handle) return null;
   try {
     const info = await handle.stat();
-    if (!info.isFile() || info.size > SESSION_BODY_LIMIT) return null;
+    // Another name for the same file (a hard link) can be rewritten without naming it.
+    if (!info.isFile() || info.nlink > 1 || info.size > SESSION_BODY_LIMIT) return null;
     const bytes = await handle.readFile();
     if (bytes.length > SESSION_BODY_LIMIT || bytes.includes(0)) return null;
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -577,8 +578,10 @@ async function sessionBodyText(path: string): Promise<string | null> {
  */
 async function sessionBodyReasons(
   script: SessionScriptRun | null,
-  /** Code the call itself may change before it runs: a git program it supplies, or writes the scan cannot place. */
+  /** Code the call itself may change before it runs: it writes, supplies a git program, or writes the scan cannot place. */
   callChangesCode: boolean,
+  /** The call's own lookup again, treating `assumed` as written in this session too. */
+  lookupAgain: (assumed: readonly string[]) => Promise<SessionScriptRun | null>,
   context: ToolContext,
   protectedPaths: readonly string[],
   spellings: GuardSpellings
@@ -591,7 +594,12 @@ async function sessionBodyReasons(
   const checks = (sentence: string): void => add(shellReason('session-code-unchecked', sentence, { auto: true }));
   const unread = SESSION_CODE_UNREAD;
   if (callChangesCode || !script || script.bodies.unlisted) checks(unread);
-  for (const file of script?.bodies.files ?? []) {
+  const files = script?.bodies.files ?? [];
+  // Contents are read before the call runs, so they hold only while nothing the call runs can write before them.
+  const bodyWrites: string[] = [];
+  const writesRunCode = (written: string): boolean =>
+    files.some(file => isWithin(written, file.path)) || /(^|[/\\])(\.git|\.husky)([/\\]|$)/.test(written);
+  for (const file of files) {
     const body = await sessionBodyText(file.path);
     const firstLine = body?.split('\n', 1)[0] ?? '';
     if (body === null || (file.runs === 'direct' && firstLine.startsWith('#!') && !SHELL_SHEBANG.test(firstLine))) {
@@ -613,12 +621,16 @@ async function sessionBodyReasons(
         checks(unread);
         continue;
       }
-      // As for a typed call, what the contents write count as written in this session before the lookup, so a
-      // script that writes a file and runs it is seen running session code. That is not followed further.
-      const plain = gitWritesArePlain(scan.commands, scan);
-      for (const written of scan.writes) await recordSessionWrite(context, written, { plain });
-      for (const tree of scan.writtenTrees) await recordSessionTreeWrite(context, tree);
-      const nested = await sessionScriptRun(body, directory, context.sessionId, scan.writes).catch(() => undefined);
+      const writes = [...scan.writes, ...scan.writtenTrees];
+      bodyWrites.push(...writes);
+      // With more than one file to run, an earlier one may change a later one in ways the scan does not report
+      // (git rewriting the work tree), so each must only read. A file that writes code the call runs is not read.
+      if ((files.length > 1 && !scan.readOnly) || writes.some(writesRunCode)) checks(unread);
+      // What the contents write counts as session-written for this lookup only, so a script that writes a file and
+      // runs it is seen running session code. That is not followed further.
+      const nested = await sessionScriptRun(body, directory, context.sessionId, scan.writes, writes).catch(
+        () => undefined
+      );
       if (nested !== null) checks(unread);
       if (scan.commands.some(entry => entry.deletes)) {
         checks(`Runs ${file.name}, written in this session, which deletes files recursively.`);
@@ -662,6 +674,15 @@ async function sessionBodyReasons(
       if (scan.outbound.length > 0) {
         add(shellReason('outbound', `In ${file.name}: Can send data off this computer (${scan.outbound.join(', ')}).`));
       }
+    }
+  }
+  // A file the contents write that the call then runs, which was not session code before the call.
+  if (bodyWrites.length > 0) {
+    const again = await lookupAgain(bodyWrites).catch(() => undefined);
+    const runs = (found: SessionScriptRun): string[] => [...found.names, ...found.hooks.map(([hook]) => hook)];
+    const known = new Set(script ? runs(script) : []);
+    if (again === undefined || (again && runs(again).some(name => !known.has(name)))) {
+      checks(unread);
     }
   }
   return reasons;
@@ -1156,7 +1177,8 @@ export async function shellApproval(
     sessionCodeOutside && !scriptCheckFailed
       ? await sessionBodyReasons(
           script,
-          ownGitProgram !== null || scanWritesUnread(scan),
+          ownGitProgram !== null || scanWritesUnread(scan) || scan.writes.length > 0 || scan.writtenTrees.length > 0,
+          assumed => sessionScriptRun(command, startDirectory, context.sessionId, scan.writes, assumed),
           context,
           protectedPaths,
           spellings

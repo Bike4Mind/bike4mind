@@ -361,6 +361,7 @@ describe('sessionScriptRun', () => {
     'git stash pop && bash setup.sh',
     'git -C . reset --hard && ./setup.sh',
     'git co main; bash setup.sh',
+    'git --attr-source status checkout HEAD -- setup.sh; bash setup.sh',
     'sh -c "git restore setup.sh"; bash setup.sh',
     // A folder the scan cannot be sure the file runs in.
     'cd .; bash setup.sh',

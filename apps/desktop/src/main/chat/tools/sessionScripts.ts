@@ -592,14 +592,17 @@ export async function sessionScriptRun(
   command: string,
   startDirectory: string,
   sessionId: string | undefined,
-  ownWrites: readonly string[] = []
+  ownWrites: readonly string[] = [],
+  /** Files to treat as written in this session without recording them, such as what a script's contents write. */
+  assumedWrites: readonly string[] = []
 ): Promise<SessionScriptRun | null> {
   const found: FoundRuns = new Map();
   const hooks = new Map<string, number>();
   const hookWrites = new Set<string>();
   const configWrites = new Map<string, number>();
   const own = new Set(await Promise.all(ownWrites.map(path => physicalFrom(startDirectory, path))));
-  const notes = { gitTreeWrite: false, cdUncertain: false };
+  const assumed = new Set(await Promise.all(assumedWrites.map(path => physicalFrom(startDirectory, path))));
+  const notes: ScanNotes = { gitTreeWrite: false, cdUncertain: false, assumed };
   await scanScripts(command, startDirectory, sessionId, found, hooks, own, hookWrites, configWrites, notes);
   if (found.size === 0 && hooks.size === 0 && configWrites.size === 0) return null;
   const stateChanged = await callChangesShellState(command);
@@ -969,7 +972,12 @@ const GIT_KEEPS_WORK_TREE: ReadonlySet<string> = new Set(
 function gitSubcommand(args: readonly string[]): string | null {
   let at = 0;
   while ((args[at] ?? '').startsWith('-')) {
-    at += /^(-C|-c|--git-dir|--work-tree|--namespace)$/.test(args[at] ?? '') ? 2 : 1;
+    const option = args[at];
+    if (/^(-C|-c|--git-dir|--work-tree|--namespace)$/.test(option)) at += 2;
+    else if (/^(--(git-dir|work-tree|namespace)=.*|--no-pager|--no-optional-locks|-p|--paginate|-P)$/.test(option))
+      at++;
+    // Any other global option may take the next word as its value (`--attr-source <tree>`).
+    else return null;
   }
   return args[at] ?? null;
 }
@@ -996,6 +1004,17 @@ async function directoryCertain(node: Node, program: string, args: readonly stri
   );
 }
 
+/**
+ * What one `sessionScriptRun` scan notes beyond the files it finds. `gitTreeWrite`: git in the call may rewrite
+ * work-tree files, which the scan does not report as writes. `cdUncertain`: the call changes directory in a way the
+ * scan cannot be sure of (`directoryCertain`). `assumed`: physical paths to treat as session-written.
+ */
+interface ScanNotes {
+  gitTreeWrite: boolean;
+  cdUncertain: boolean;
+  assumed: ReadonlySet<string>;
+}
+
 /** Adds what `command` runs to `found`, `hooks` and `hookWrites`; a nested `sh -c` string adds to the same maps. */
 async function scanScripts(
   command: string,
@@ -1006,18 +1025,15 @@ async function scanScripts(
   ownWrites: ReadonlySet<string>,
   hookWrites: Set<string>,
   configWrites: Map<string, number>,
-  /**
-   * `gitTreeWrite`: git in the call may rewrite work-tree files, which the scan does not report as writes.
-   * `cdUncertain`: the call changes directory in a way the scan cannot be sure of (`directoryCertain`).
-   */
-  notes: { gitTreeWrite: boolean; cdUncertain: boolean },
+  notes: ScanNotes,
   /** Set when an enclosing call already changes what a shell it starts inherits (`changesShellState`). */
   inherited = false
 ): Promise<void> {
   const stored = sessionId ? await sessionRecord(sessionId) : undefined;
   const record = stored ?? (sessionId && evicted.has(sessionId) ? undefined : null);
   if (record === null) return;
-  const written = record?.files ?? new Map<string, number>();
+  const written = new Map<string, number>(record?.files ?? []);
+  for (const path of notes.assumed) written.set(path, Math.max(0, ...written.values()) + 1);
   const trees = record?.trees ?? new Map<string, number>();
   const overflowed = record?.overflowed ?? true;
   if (written.size === 0 && trees.size === 0 && !overflowed) return;
@@ -1072,20 +1088,22 @@ async function scanScripts(
       return;
     }
     for (const base of new Set(exact ? [directory] : [directory, startDirectory])) {
+      // A file found only from the starting folder may not be the one the run reads, so its contents are not used.
+      const sightingRole = base === directory ? role : 'unknown';
       for (const target of operandTargets(base, text)) {
         const physical = await physicalFrom(base, target);
         if (skip.has(physical)) continue;
         const seen = found.get(physical);
         if (seen) {
           if (seen.hook) Object.assign(seen, { name: text, hook: undefined });
-          seen.roles.add(role);
+          seen.roles.add(sightingRole);
           seen.directories.add(directory);
           continue;
         }
         const own = written.get(physical);
         const inTree = await treeGeneration(physical);
         const generation = own === undefined ? inTree : Math.max(own, inTree ?? own);
-        const sighting = { roles: new Set([role]), directories: new Set([directory]) };
+        const sighting = { roles: new Set([sightingRole]), directories: new Set([directory]) };
         if (generation !== undefined) found.set(physical, { name: text, generation, ...sighting });
         else if (overflowed && (await stat(physical).catch(() => null))?.isFile()) {
           found.set(physical, { name: text, generation: '*', ...sighting });

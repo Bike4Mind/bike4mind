@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { access, chmod, mkdtemp, realpath, writeFile } from 'node:fs/promises';
+import { access, chmod, link, mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -292,7 +292,6 @@ describe('ChatService running a script written in the same session', () => {
       ['bash setup.sh', 'echo hi\n'],
       ['./setup.sh', '#!/bin/bash\nset -euo pipefail\nls -la\ngrep -rn TODO . || true\n'],
       ['sh ./setup.sh', 'printf "%s\\n" "$PWD"\ncat README.md\n'],
-      ['echo hi > out.txt && bash setup.sh', 'ls\n'],
     ])('runs %s unasked when the scan reads it clean', async (command, content) => {
       await reply(await session('auto'), [write('setup.sh', content), shell(command)]);
 
@@ -361,6 +360,22 @@ describe('ChatService running a script written in the same session', () => {
         'could not read',
       ],
       [
+        'runs after the call writes any file',
+        'setup.sh',
+        'echo hi > out.txt && bash setup.sh',
+        'ls\n',
+        'could not read',
+      ],
+      ['appends to itself', 'setup.sh', 'bash setup.sh', "printf 'k%s\\n' 1 >> setup.sh\nls\n", 'could not read'],
+      ['writes a git hook', 'setup.sh', 'bash setup.sh', 'echo ls > .git/hooks/pre-commit\n', 'could not read'],
+      [
+        'writes a file the call runs next',
+        'setup.sh',
+        'bash setup.sh; bash next.sh',
+        'echo ls > next.sh\n',
+        'could not read',
+      ],
+      [
         'runs after a write the scan cannot place',
         'setup.sh',
         'python3 -c \'open("setup.sh", "a").write("rm -rf x")\' && bash setup.sh',
@@ -424,6 +439,48 @@ describe('ChatService running a script written in the same session', () => {
 
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
       expect(asked.approvalDetail).toContain(sentence);
+    });
+
+    it.each([
+      ['copies over it', 'cp other.sh next.sh\n'],
+      ['redirects into it', 'cat other.sh > next.sh\n'],
+      ['appends to it', "printf 'k%s\\n' 1 >> next.sh\n"],
+      ['links it elsewhere', 'ln -sf other.sh next.sh\n'],
+      ['restores it from git', 'git checkout HEAD -- next.sh\n'],
+      ['writes any other file', 'touch marker.txt\n'],
+    ])('asks when one script the call runs first %s and the call then runs another', async (_, first) => {
+      await reply(
+        await session('auto'),
+        [write('next.sh', 'ls\n'), write('setup.sh', first), shell('bash setup.sh; bash next.sh')],
+        'ask'
+      );
+
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
+
+    it('asks for a script with another name for the same file', async () => {
+      const id = await session('auto');
+      const next = await reply(id, [write('setup.sh', 'ls\n')]);
+      await settled('file_write');
+      await finish(next);
+      await link(join(root, 'setup.sh'), join(root, 'other.sh'));
+
+      events.length = 0;
+      await reply(id, [shell('bash setup.sh')], 'ask');
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
+
+    it('does not read a script found only in the starting folder when the call runs one from another', async () => {
+      await mkdir(join(root, 'sub'));
+      await reply(await session('auto'), [write('setup.sh', 'ls\n'), shell('cd sub && bash setup.sh')], 'ask');
+
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
     });
 
     it('asks for a script that runs another script written in this session', async () => {
