@@ -92,6 +92,12 @@ const isAdminReleased = (review: SignupDomainReview) => review.status === 'relea
 const isAutoReleased = (review: SignupDomainReview) => review.status === 'released' && !!review.autoDecision;
 const isAutoBlocked = (review: SignupDomainReview) => review.status === 'blocked' && !!review.autoDecision;
 const canConfirm = (review: SignupDomainReview) => review.status === 'held_pending_review' || !!review.autoDecision;
+// Null means the status never disables Confirm.
+const CONFIRM_SETTLED_HINTS: Record<SignupDomainReview['status'], string | null> = {
+  held_pending_review: null,
+  blocked: 'Already confirmed by an admin',
+  released: 'Already released by an admin',
+};
 type DecisionResult = {
   status: 'blocked' | 'released';
   creditsReleased: number;
@@ -416,8 +422,7 @@ export default function SignupDomainHoldsTab() {
                   Confirm hold
                   {(missingModerate || !canConfirm(review)) && (
                     <Typography level="body-xs" data-testid={`signup-domain-confirm-hint-${review.domain}`}>
-                      {missingModerate ??
-                        `Already ${review.status === 'blocked' ? 'confirmed' : 'released'} by an admin`}
+                      {missingModerate ?? CONFIRM_SETTLED_HINTS[review.status]}
                     </Typography>
                   )}
                 </div>
