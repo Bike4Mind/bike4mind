@@ -1,5 +1,25 @@
 # @bike4mind/services
 
+## 33.14.0
+
+### Minor Changes
+
+- [#10817](https://github.com/Bike4Mind/bike4mind/pull/10817) [`4159ede`](https://github.com/Bike4Mind/bike4mind/commit/4159ede233e0ff852a74fffb939af28eb75d2316) Thanks [@onoya](https://github.com/onoya)! - plan-minute metrics, alarms and an automatic free-tier pause
+
+### Patch Changes
+
+- [#10265](https://github.com/Bike4Mind/bike4mind/pull/10265) [`80c1ad4`](https://github.com/Bike4Mind/bike4mind/commit/80c1ad473d40bb655df4954ccf74aec878cadffd) Thanks [@angelolao](https://github.com/angelolao)! - recover analysis and triage without repeating inference
+
+- Updated dependencies [[`80c1ad4`](https://github.com/Bike4Mind/bike4mind/commit/80c1ad473d40bb655df4954ccf74aec878cadffd), [`7d290a6`](https://github.com/Bike4Mind/bike4mind/commit/7d290a64d0f830f6fc79a93c0753975bf4cffec9), [`3989e54`](https://github.com/Bike4Mind/bike4mind/commit/3989e54250a62294c7db12992614acf7ee5b2221), [`d414bf0`](https://github.com/Bike4Mind/bike4mind/commit/d414bf0f0b34e3cffa42592d93047312471e0f89), [`4159ede`](https://github.com/Bike4Mind/bike4mind/commit/4159ede233e0ff852a74fffb939af28eb75d2316), [`97cbe68`](https://github.com/Bike4Mind/bike4mind/commit/97cbe68b47994759fe06b7e92320303f70d23abb)]:
+  - @bike4mind/llm-adapters@2.15.8
+  - @bike4mind/common@35.15.0
+  - @bike4mind/agents@1.11.9
+  - @bike4mind/utils@13.4.15
+  - @bike4mind/auth@1.5.32
+  - @bike4mind/db-core@1.1.20
+  - @bike4mind/fab-pipeline@4.0.22
+  - @bike4mind/mcp@2.3.22
+
 ## 33.13.0
 
 ### Minor Changes

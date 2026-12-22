@@ -1,5 +1,11 @@
 # @bike4mind/cli
 
+## 5.12.1
+
+### Patch Changes
+
+- [#10875](https://github.com/Bike4Mind/bike4mind/pull/10875) [`a26193e`](https://github.com/Bike4Mind/bike4mind/commit/a26193ea6a5b5cff08d848c5072c31185d8ab655) Thanks [@onoya](https://github.com/onoya)! - /untrust also removes project-local trust and reports which lists it changed
+
 ## 5.12.0
 
 ### Minor Changes
