@@ -313,9 +313,9 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         'The command must run electron or electron-vite, directly or through a package.json script in',
         '`cwd` (`pnpm dev`, `pnpm exec electron-vite dev`, `npx electron .`); the tool adds a debugging',
         'port of its own, so leave any such flag out. It runs like bash_background, outside the shell',
-        'sandbox because the app needs the network, and the user is asked first. Read its output with',
-        'bash_output and stop it with app_close. The call waits until the app answers, then lists its',
-        'windows. You cannot drive any app you did not start with this tool.',
+        "sandbox because the app needs the network. Desktop applies the user's approval settings. Read its",
+        'output with bash_output and stop it with app_close. The call waits until the app answers, then',
+        'lists its windows. You cannot drive any app you did not start with this tool.',
       ].join('\n'),
       parameters: {
         type: 'object',
