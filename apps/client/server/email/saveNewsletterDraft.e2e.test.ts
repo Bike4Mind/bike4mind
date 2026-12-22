@@ -18,6 +18,7 @@ import {
   NewsletterIssueSchema,
   type NewsletterProblem,
 } from '@bike4mind/common';
+import { createResource } from '@bike4mind/resource';
 import { SAMPLE_ISSUE } from '@bike4mind/server-utils/email/newsletter/__fixtures__/sampleIssue';
 import {
   createMongoReplSet,
@@ -27,7 +28,7 @@ import {
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
-const h = vi.hoisted(() => ({ mailFrom: 'news@example.com' }));
+const h = vi.hoisted(() => ({ mailFrom: 'news@example.com' as string | undefined }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({
   Config: {
     get MAIL_FROM() {
@@ -229,6 +230,14 @@ describe('saveNewsletterDraft readiness refusals write nothing', () => {
   it('refuses when no global sender is configured', async () => {
     h.mailFrom = '';
     const { problems } = await refusal(save());
+    expect(problems).toContainEqual(expect.objectContaining({ severity: 'error', code: 'sender_unavailable' }));
+    expect(await stored()).toEqual({ templates: [], jobs: [] });
+  });
+
+  it('refuses when the MAIL_FROM secret was never set on self-host', async () => {
+    h.mailFrom = createResource({}).MAIL_FROM.value;
+    const { status, problems } = await refusal(save());
+    expect(status).toBe(400);
     expect(problems).toContainEqual(expect.objectContaining({ severity: 'error', code: 'sender_unavailable' }));
     expect(await stored()).toEqual({ templates: [], jobs: [] });
   });

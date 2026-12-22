@@ -33,7 +33,11 @@ import { emailAssetPublicUrl } from '@bike4mind/server-utils/utils/emailAssetUrl
 import { EMAIL_ASSETS_PREFIX } from '@bike4mind/server-utils/utils/emailAssetsPrefix';
 import { BadRequestError, ConflictError } from '@bike4mind/server-utils/utils/errors';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
-import { describeCampaignSender, resolveSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
+import {
+  describeCampaignSender,
+  resolveMailSender,
+  resolveSendingPolicy,
+} from '@bike4mind/server-utils/utils/mailer/sender';
 import { preflightEmailImages, type EmailImageFetcher, type EmailImageResult } from './emailImagePreflight';
 
 /** `errorCode` values of the refusals; NEWSLETTER_NOT_READY carries `problems`. */
@@ -148,7 +152,11 @@ const imageProblem = ({ src, reason, status }: EmailImageResult): NewsletterProb
 });
 
 async function senderProblem(sender: Parameters<typeof describeCampaignSender>[0]): Promise<NewsletterProblem[]> {
-  const { from, ignoredReason } = describeCampaignSender(sender, await resolveSendingPolicy());
+  // Self-host reads an unset MAIL_FROM as undefined, which resolveSendingPolicy cannot parse.
+  const noGlobalSender = (await resolveMailSender()).from === undefined;
+  const { from, ignoredReason } = noGlobalSender
+    ? { from: '', ignoredReason: undefined }
+    : describeCampaignSender(sender, await resolveSendingPolicy());
   if (!ignoredReason && from) return [];
   return [
     {
