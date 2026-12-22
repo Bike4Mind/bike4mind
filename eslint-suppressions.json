@@ -2081,11 +2081,6 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/fabfiles/[id]/edit.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "apps/client/pages/api/feedback/[id]/__tests__/update.content.e2e.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
