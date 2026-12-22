@@ -19,7 +19,7 @@ class CaptureWorker(context: Context, parameters: WorkerParameters) : CoroutineW
         val app = applicationContext as B4MApplication
         val graph = app.graph.value ?: return Result.retry()
         graph.session.restore()
-        return when (graph.capture.runPending()) {
+        return when (graph.runPendingCaptures()) {
             CaptureEngine.RunResult.SETTLED -> Result.success()
             CaptureEngine.RunResult.RETRY_LATER -> Result.retry()
         }
