@@ -219,9 +219,8 @@ export async function listGearClaims(
 
   const newestFirst = (a: AdminGearClaim, b: AdminGearClaim) => b.claimedAt.localeCompare(a.claimedAt);
   const live = items.flatMap((item, i) => toClaim(transactionIds[i], item.kind, item.key, false) ?? []);
-  const reset = [
-    ...new Set([...resetPaidRows, ...resetHeldRows].map(row => (row as { transactionId: string }).transactionId)),
-  ]
+  const reset = [...new Set([...paidById.keys(), ...heldById.keys()])]
+    .filter(id => id.startsWith(resetTxPrefix(userId)))
     .flatMap(id => {
       const { kind, key } = parseResetTxId(userId, id);
       return toClaim(id, kind, key, true) ?? [];
