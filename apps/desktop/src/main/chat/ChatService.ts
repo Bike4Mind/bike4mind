@@ -12881,7 +12881,10 @@ function allowedBy(decided: CallDecision, prompt: ApprovalPrompt, mode: ChatAppr
   const steps = new Set(decision.parts.map(part => part.step));
   const { floorCover } = decided;
   if (floorCover?.by === 'saved-rule' && steps.has('floor-rule') && verdict.decision === 'allow') {
-    return { decidedBy: ruleDecider(verdict.rule), coveredFloor: { by: 'saved-rule', codes: floorCover.codes } };
+    return {
+      decidedBy: ruleDecider(decided.floorRule ?? verdict.rule),
+      coveredFloor: { by: 'saved-rule', codes: floorCover.codes },
+    };
   }
   if (floorCover?.by === 'instructed' && steps.has('instructed')) {
     return {

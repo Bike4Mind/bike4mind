@@ -27,7 +27,7 @@ const coverOf = (overrides: Partial<FloorCoverInput>): ReturnType<typeof floorCo
     floor: floorAsk('pr-merge'),
     command: 'gh pr merge 12 --squash',
     irreversible: false,
-    allowRule: null,
+    savedRules: null,
     turn: { messageId: 'm1', text: 'Merge #12 please.' },
     place: PLACE,
     spent: new Set(),
@@ -36,22 +36,22 @@ const coverOf = (overrides: Partial<FloorCoverInput>): ReturnType<typeof floorCo
 
 describe('consentTargets', () => {
   it('binds a PR merge to its number, and its repo when one is named', () => {
-    expect(consentTargets('gh pr merge 12 --squash -d')).toEqual([MERGE_12]);
-    expect(consentTargets('gh pr merge 166 --repo Acme/app --merge --match-head-commit abc123')).toEqual([
+    expect(consentTargets('gh pr merge 12 --squash -d')).toMatchObject([MERGE_12]);
+    expect(consentTargets('gh pr merge 166 --repo Acme/app --merge --match-head-commit abc123')).toMatchObject([
       { code: 'pr-merge', number: '166', repo: 'acme/app' },
     ]);
-    expect(consentTargets('gh pr merge https://github.com/acme/app/pull/7')).toEqual([
+    expect(consentTargets('gh pr merge https://github.com/acme/app/pull/7')).toMatchObject([
       { code: 'pr-merge', number: '7', repo: 'acme/app' },
     ]);
   });
 
   it('binds a force-push to its remote and branch', () => {
-    expect(consentTargets('git push --force origin main')).toEqual([PUSH_MAIN]);
-    expect(consentTargets('git push --force-with-lease origin HEAD:main')).toEqual([PUSH_MAIN]);
+    expect(consentTargets('git push --force origin main')).toMatchObject([PUSH_MAIN]);
+    expect(consentTargets('git push --force-with-lease origin HEAD:main')).toMatchObject([PUSH_MAIN]);
   });
 
   it('reads the other parts of a chain and binds only the floor parts', () => {
-    expect(consentTargets('gh pr merge 12 --squash && gh pr view 12 --json state')).toEqual([MERGE_12]);
+    expect(consentTargets('gh pr merge 12 --squash && gh pr view 12 --json state')).toMatchObject([MERGE_12]);
   });
 
   it('cannot bind a merge with an unlisted flag, a run-time value, a nested script or no target', () => {
@@ -201,7 +201,7 @@ describe('floorCover', () => {
   });
 
   it('covers a floor ask through a saved allow rule that names the action', () => {
-    expect(coverOf({ turn: null, allowRule: 'Bash(gh pr merge:*)' })).toEqual({
+    expect(coverOf({ turn: null, savedRules: ['Bash(gh pr merge:*)'] })).toEqual({
       by: 'saved-rule',
       codes: ['pr-merge'],
       rule: 'Bash(gh pr merge:*)',
@@ -211,27 +211,33 @@ describe('floorCover', () => {
         turn: null,
         floor: floorAsk('force-push'),
         command: 'git push --force origin main',
-        allowRule: 'Bash(git push --force:*)',
+        savedRules: ['Bash(git push --force:*)'],
       })
     ).toMatchObject({ by: 'saved-rule' });
   });
 
   it('asks when the only rule is broader than the action', () => {
     for (const rule of ['Bash(gh:*)', 'Bash(gh pr:*)', 'Bash(*)', 'Bash', 'OutsideSandbox', 'SandboxEscape']) {
-      expect(coverOf({ turn: null, allowRule: rule }), rule).toBeNull();
+      expect(coverOf({ turn: null, savedRules: [rule] }), rule).toBeNull();
     }
     expect(
       coverOf({
         turn: null,
         floor: floorAsk('force-push'),
         command: 'git push --force origin main',
-        allowRule: 'Bash(git push:*)',
+        savedRules: ['Bash(git push:*)'],
       })
     ).toBeNull();
   });
 
+  it('covers only by a rule that names the part itself', () => {
+    expect(coverOf({ turn: null, savedRules: ['Bash(gh pr merge 12 --squash)'] })).toMatchObject({ by: 'saved-rule' });
+    expect(coverOf({ turn: null, savedRules: ['Bash(gh pr merge 13)'] })).toBeNull();
+    expect(coverOf({ turn: null, savedRules: ['Bash(gh pr view:*)', 'Bash(gh:*)'] })).toBeNull();
+  });
+
   it('keeps a rule from covering a form the matcher cannot bind', () => {
-    expect(coverOf({ turn: null, command: 'gh pr merge 12 --admin', allowRule: 'Bash(gh pr merge:*)' })).toBeNull();
+    expect(coverOf({ turn: null, command: 'gh pr merge 12 --admin', savedRules: ['Bash(gh pr merge:*)'] })).toBeNull();
   });
 });
 
@@ -254,7 +260,7 @@ describe('decideCall: a covered floor ask', () => {
   const ruleSet = (allow: string | null, list: 'allow' | 'ask' = 'allow', source = 'desktop-user') =>
     ({
       size: allow ? 1 : 0,
-      rules: [],
+      rules: allow ? [{ text: allow, list, source: { id: source } }] : [],
       evaluate: () =>
         allow ? { decision: list, rule: { text: allow, list, source: { id: source } } } : { decision: null },
       shellParts: () => null,
@@ -344,5 +350,46 @@ describe('decideCall: a covered floor ask', () => {
 
   it('keeps an irreversible call asking', () => {
     expect(run({ prompt: { ...MERGE_PROMPT, irreversible: true } }).decision.verdict).toBe('ask');
+  });
+});
+
+describe('review round: binding and sentence shape', () => {
+  it('covers an instructed merge only when the merge is the whole call', () => {
+    for (const command of [
+      'export GH_REPO=acme/other; gh pr merge 12',
+      'gh repo set-default acme/other && gh pr merge 12',
+      'gh pr merge 12; echo x > .claude/settings.local.json',
+      'gh pr merge 12 && gh pr view 12',
+    ]) {
+      expect(coverOf({ command }), command).toBeNull();
+    }
+    expect(coverOf({ command: 'gh pr merge 12 --squash' })).toMatchObject({ by: 'instructed' });
+  });
+
+  it('reads a line break inside a sentence as part of it', () => {
+    expect(instructsMerge('Do not\nmerge #12', '12', PLACE)).toBe(false);
+    expect(instructsMerge('- merge #12\n- not #13', '12', PLACE)).toBe(false);
+  });
+
+  it('takes only a sentence that is an instruction to merge', () => {
+    for (const text of [
+      'Explain the merge conflict in #12',
+      'Summarise the merge of PR 12',
+      'merge #12 looks scary, hold on',
+      'Hold off. Merge #12 is risky.',
+      'I wonder how you would merge #12',
+      'merge #12 into the release notes draft',
+    ]) {
+      expect(instructsMerge(text, '12', PLACE), text).toBe(false);
+    }
+    for (const text of [
+      'ok, merge #12',
+      'Yes please merge #12 now',
+      'go ahead and squash and merge PR 12 and delete the branch',
+      'LGTM, merge it.',
+      'could you rebase and merge #12?',
+    ]) {
+      expect(instructsMerge(text, '12', PLACE), text).toBe(true);
+    }
   });
 });

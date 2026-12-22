@@ -617,6 +617,20 @@ describe('a saved rule naming a merge (statedConsent.ts)', () => {
     }
   });
 
+  it('covers a merge chained with other commands only when rules cover those too', async () => {
+    for (const chained of [
+      'gh pr merge 12 --squash && gh pr view 12 --json state',
+      'gh pr view 12 --json state && gh pr merge 12 --squash',
+    ]) {
+      expect((await mergeIn(rule(DESKTOP_USER_SOURCE_ID), chained))('auto').decision.verdict).toBe('ask');
+      const both = ruleSet(
+        { allow: ['Bash(gh pr merge:*)', 'Bash(gh pr view:*)'], ask: [], deny: [] },
+        { id: DESKTOP_USER_SOURCE_ID, label: DESKTOP_USER_SOURCE_ID }
+      );
+      expect((await mergeIn(both, chained))('auto').decision.verdict, chained).toBe('allow');
+    }
+  });
+
   it('asks under the same rule read from a Claude Code settings file, and for a form the rule cannot bind', async () => {
     expect((await mergeIn(rule(`cc-project:${workspace.main}`)))('auto').decision.verdict).toBe('ask');
     expect((await mergeIn(rule(DESKTOP_USER_SOURCE_ID), 'gh pr merge 12 --admin'))('auto').decision.verdict).toBe(

@@ -183,14 +183,16 @@ first decider with an answer wins.
    **Floor cover** (`permissions/statedConsent.ts`). A `protected` effect also runs, with no ask rule
    naming the part, when every floor stop of the call is `pr-merge` or `force-push`, each bound to one
    target (no assignment or wrapper before the program, no `cd`, no run-time words, no nested script), and:
-   - a saved allow rule that the user saved in the app (`desktop-user` or `desktop-project:` source)
-     settles the call whole and spells out the action (`gh pr merge`, or `git push` with a force flag),
-     in every mode (step `floor-rule`); or
+   - saved allow rules settle the call whole, and for each always-ask part a rule the user saved in the
+     app (`desktop-user` or `desktop-project:` source) covers that part's own words and spells out the
+     action (`gh pr merge`, or `git push` with a force flag), in every mode (step `floor-rule`); or
    - for a single `pr-merge` only, in Approve for me or Full access, the message that opened the
-     running turn was typed by the user in this chat and has a sentence with a merge verb and exactly
-     one PR number, this one, or "merge it" / "merge this PR" for the PR the app tracks for the chat,
-     with no negation, condition or question (step `instructed`). The call must run in the chat's
-     folder and its github.com repository. Each PR runs once per message. Relay, automatic, loop,
+     running turn was typed by the user in this chat and has a sentence of one fixed shape (an optional
+     lead-in such as "ok" or "can you", the merge verb, one target and an optional short tail such as
+     "now"), where the target is this PR's number or URL, or "it" / "this PR" for the PR the app tracks
+     for the chat, with no negation, condition or question; a single line break does not end a sentence
+     (step `instructed`). The merge must be the whole call, run in the chat's folder and its github.com
+     repository. Each PR runs once per message. Relay, automatic, loop,
      skill and seed turns, earlier turns and sub-agents carry no instruction. A force-push is never
      covered by an instruction.
    The repeat-call guard still asks first, and every other effect of the call is decided as usual.

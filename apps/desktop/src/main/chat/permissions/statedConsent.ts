@@ -18,8 +18,12 @@ export const CONSENTABLE_CODES: ReadonlySet<ApprovalReasonCode> = new Set<Approv
 ]);
 
 /** One always-ask action in a command, bound to the target it acts on. */
-export type ConsentTarget =
-  { code: 'pr-merge'; number: string; repo?: string } | { code: 'force-push'; remote: string; branch: string };
+export type ConsentTarget = (
+  { code: 'pr-merge'; number: string; repo?: string } | { code: 'force-push'; remote: string; branch: string }
+) & {
+  /** The command words of the part that does it, which a saved rule must cover. */
+  words?: readonly string[];
+};
 
 /** The latest turn's typed text, from `currentTurnTypedText` (typedUserText.ts). */
 export type TypedTurn = { messageId: string; text: string };
@@ -151,7 +155,7 @@ export function consentTargets(command: string): ConsentTarget[] | null {
     // The program must be the part's first word: `GH_REPO=x gh ...` and `env gh ...` change what it acts on.
     const target = moved || raw[0] !== words[0] ? null : (prMergeTarget(words) ?? forcePushTarget(words));
     if (!target) return null;
-    targets.push(target);
+    targets.push({ ...target, words });
   }
   return targets;
 }
@@ -161,14 +165,35 @@ const HEDGE =
   /\b(don'?t|do not|doesn'?t|not|never|no|without|unless|if|when|whenever|once|after|before|until|wait|later|tomorrow|should|shall|maybe|whether|instead)\b|n't\b/i;
 /** A request phrased as a question ("can you merge #12?") still asks for the action. */
 const POLITE_REQUEST = /^\s*(please\s+)?(can|could|would|will)\s+you\b/i;
-const MERGE_VERB = /\bmerge\b/i;
-/** "merge it", "merge this PR": the pull request the chat is working on. */
-const MERGE_THE_CHAT_PR = /\bmerge\s+(it|this|that|(this|that|the|my|our)\s+(pr|pull request))\b/i;
-const PR_URLS = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/gi;
-const PR_NUMBERS = /(?:#|\b(?:pr|pull request)\s*#?)(\d+)\b/gi;
+/**
+ * The one shape of sentence taken as an instruction to merge: an optional lead-in, the merge verb, one target
+ * and an optional short tail, all from fixed lists. A sentence that only mentions a merge ("explain the merge
+ * conflict in #12", "merge #12 looks risky") matches nothing and asks.
+ */
+const MERGE_SENTENCE = new RegExp(
+  [
+    '^',
+    '(?:(?:ok(?:ay)?|yes|yep|sure|lgtm|looks good|great|thanks|now|then|and|please|go ahead(?: and)?)[,\\s]+)*',
+    '(?:(?:can|could|would|will) you\\s+(?:please\\s+)?)?',
+    '(?:go ahead and\\s+)?',
+    '(?:(?:squash|rebase)(?:\\s+and)?\\s+)?',
+    'merge\\s+',
+    '(?:',
+    '#(?<hash>\\d+)',
+    '|(?:pr|pull request)\\s*#?(?<pr>\\d+)',
+    '|https?://github\\.com/(?<repo>[\\w.-]+/[\\w.-]+)/pull/(?<url>\\d+)/?',
+    '|it|this|that|(?:this|that|the|my|our)\\s+(?:pr|pull request)',
+    ')',
+    '(?:[,\\s]+(?:now|please|with (?:a )?(?:squash|rebase|merge commit)|and delete (?:the|its) branch))*',
+    '\\s*[.!?]?$',
+  ].join(''),
+  'i'
+);
 
+/** Sentences of the text; a single line break is read as a space, so a wrapped "Do not\nmerge #12" stays whole. */
 function sentences(text: string): string[] {
   return text
+    .replace(/[ \t]*\n(?![ \t]*\n)[ \t]*/g, ' ')
     .split(/(?<=[.!?;])\s+|\n+/)
     .map(sentence => sentence.trim())
     .filter(sentence => sentence.length > 0);
@@ -193,17 +218,13 @@ export type ChatPlace = {
  * one, or, with no number, "merge it" / "merge this PR" for the PR the app tracks for the chat.
  */
 function asksToMerge(sentence: string, number: string, place: ChatPlace): boolean {
-  if (!isGoAhead(sentence) || !MERGE_VERB.test(sentence)) return false;
-  const urls = [...sentence.matchAll(PR_URLS)];
+  if (!isGoAhead(sentence)) return false;
+  const groups = MERGE_SENTENCE.exec(sentence)?.groups;
+  if (!groups) return false;
   // A URL must be of the chat's repository; the merge itself runs there.
-  if (urls.some(([, repo]) => repo.toLowerCase() !== place.repo)) return false;
-  const numbers = new Set([
-    ...urls.map(([, , each]) => each),
-    ...[...sentence.matchAll(PR_NUMBERS)].map(([, each]) => each),
-  ]);
-  if (numbers.size > 1) return false;
-  if (numbers.size === 1) return numbers.has(number);
-  return place.trackedPr === number && MERGE_THE_CHAT_PR.test(sentence);
+  if (groups.repo !== undefined && groups.repo.toLowerCase() !== place.repo) return false;
+  const named = groups.hash ?? groups.pr ?? groups.url;
+  return named !== undefined ? named === number : place.trackedPr === number;
 }
 
 /** Whether the user's text plainly asks to merge this pull request in the chat's repository. */
@@ -218,14 +239,26 @@ const RULE_VERBS: Readonly<Record<'pr-merge' | 'force-push', (words: readonly st
     words[0] === 'git' && words[1] === 'push' && words.slice(2).some(word => PUSH_FORCE.test(word)),
 };
 
-/** The fixed words of a saved `Bash(...)` rule, without its trailing wildcard. */
-function ruleWords(rule: string): string[] | null {
+/** A saved `Bash(...)` rule as its fixed words, and whether a trailing wildcard lets more words follow. */
+function ruleShape(rule: string): { words: string[]; prefix: boolean } | null {
   const match = /^Bash\((.*)\)$/.exec(rule.trim());
   if (!match) return null;
-  return match[1]
+  const prefix = /(:\*|\s\*)$/.test(match[1]);
+  const words = match[1]
     .replace(/(:\*|\s*\*)$/, '')
     .split(/\s+/)
     .filter(word => word.length > 0);
+  return { words, prefix };
+}
+
+/** Whether a saved rule names this target's action and covers the words of the part that does it. */
+function ruleCovers(rule: string, target: ConsentTarget): boolean {
+  const shape = ruleShape(rule);
+  const words = target.words;
+  if (!shape || !words || !RULE_VERBS[target.code](shape.words)) return false;
+  if (shape.words.some(word => word.includes('*'))) return false;
+  const head = shape.words.every((word, index) => words[index] === word);
+  return head && (shape.prefix ? words.length >= shape.words.length : words.length === shape.words.length);
 }
 
 export type FloorCoverInput = {
@@ -234,10 +267,11 @@ export type FloorCoverInput = {
   command: string | undefined;
   irreversible: boolean;
   /**
-   * The saved allow rule that settles the call whole, if any (`PermissionRuleSet.evaluate`), and only when the
-   * user saved it through the app: a rule read from a settings file a repository or the chat can write never counts.
+   * When saved allow rules settle the call whole (`PermissionRuleSet.evaluate`): the allow rules the user saved
+   * through the app, one of which must name each always-ask part. Null otherwise. A rule read from a settings file
+   * a repository or the chat can write never counts.
    */
-  allowRule: string | null;
+  savedRules: readonly string[] | null;
   /** The latest turn's typed text; null when the turn was not opened by the user typing here. */
   turn: TypedTurn | null;
   /** The chat's repository and tracked pull request; an instruction needs the call to run there. */
@@ -260,14 +294,18 @@ export function floorCover(input: FloorCoverInput): FloorCover | null {
   if (!targets || targets.length === 0) return null;
   // The floor and this file must agree on what the command does.
   if (!codes.every(code => targets.some(target => target.code === code))) return null;
-  if (input.allowRule) {
-    const words = ruleWords(input.allowRule);
-    if (words && codes.every(code => RULE_VERBS[code as 'pr-merge' | 'force-push'](words))) {
-      return { by: 'saved-rule', codes, rule: input.allowRule };
-    }
+  if (input.savedRules) {
+    const covering = targets.map(target => input.savedRules?.find(rule => ruleCovers(rule, target)));
+    const [first] = covering;
+    if (first !== undefined && covering.every(rule => rule !== undefined))
+      return { by: 'saved-rule', codes, rule: first };
   }
   return instructedCover(input, targets, codes);
 }
+
+/** How many commands the shell text runs, as the floor reads it. */
+const commandParts = (command: string): number =>
+  unreadShellParts(command).filter(part => commandWords(shellWords(part)).words.length > 0).length;
 
 /** An instruction covers one PR merge in the chat's repository; a force-push needs a saved rule or the card. */
 function instructedCover(
@@ -275,8 +313,11 @@ function instructedCover(
   targets: readonly ConsentTarget[],
   codes: ApprovalReasonCode[]
 ): FloorCover | null {
-  const { turn, place } = input;
-  if (!turn || !place.repo || targets.length !== 1) return null;
+  const { turn, place, command } = input;
+  // The merge must be the whole call: any other part could change which repository it acts on, or do more.
+  if (!turn || !place.repo || targets.length !== 1 || command === undefined || commandParts(command) !== 1) {
+    return null;
+  }
   const [target] = targets;
   if (target.code !== 'pr-merge' || (target.repo !== undefined && target.repo !== place.repo)) return null;
   const key = targetKey({ code: 'pr-merge', number: target.number, repo: place.repo });

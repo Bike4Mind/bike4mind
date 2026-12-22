@@ -81,6 +81,8 @@ export interface CallDecision {
   outboundWriteRule?: CompiledRule;
   /** The floor ask is covered by the user's latest typed turn or by a saved rule naming its action. */
   floorCover: FloorCover | null;
+  /** The saved rule that covered the floor ask, for the record. */
+  floorRule?: CompiledRule;
 }
 
 export function isShellOutboundWrite(name: string, prompt: ApprovalPrompt | undefined): boolean {
@@ -148,11 +150,14 @@ export function decideCall(call: CallToDecide): CallDecision {
   // As on the card: the waiver applies only where the signed-in site is the prompt's one reason to ask.
   const namedSite =
     Boolean(prompt?.namedSite) && prompt?.reasonCodes?.length === 1 && prompt.reasonCodes[0] === 'signed-in-site';
+  const appAllowRules = allowRules
+    ? (rules?.rules ?? []).filter(rule => rule.list === 'allow' && savedInApp(rule))
+    : [];
   const covered = floorCover({
     floor,
     command: CLAUDE_CODE_TOOLS.Bash.tools.includes(call.name) ? call.command : undefined,
     irreversible: prompt?.irreversible === true,
-    allowRule: verdict.decision === 'allow' && !perPart && savedInApp(verdict.rule) ? verdict.rule.text : null,
+    savedRules: verdict.decision === 'allow' && !perPart ? appAllowRules.map(rule => rule.text) : null,
     turn: mode === 'auto' || mode === 'full' ? (call.turn ?? null) : null,
     place: call.place ?? { repo: null, trackedPr: null },
     spent: call.spentTargets ?? new Set(),
@@ -183,6 +188,7 @@ export function decideCall(call: CallToDecide): CallDecision {
     outsideSandboxRule,
     outboundWriteRule,
     floorCover: covered,
+    ...(covered?.by === 'saved-rule' ? { floorRule: appAllowRules.find(rule => rule.text === covered.rule) } : {}),
   };
 }
 
