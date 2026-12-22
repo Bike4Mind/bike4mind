@@ -2771,24 +2771,6 @@ export class ConfigStore {
   }
 
   /**
-   * Save project config to .bike4mind/config.json
-   */
-  async saveProjectConfig(config: ProjectConfig, projectDir?: string): Promise<void> {
-    const targetDir = projectDir || this.projectConfigDir || process.cwd();
-    const configPath = path.join(targetDir, '.bike4mind', 'config.json');
-
-    // Ensure directory exists
-    await fs.mkdir(path.dirname(configPath), { recursive: true });
-
-    // Validate with Zod
-    const validated = ProjectConfigSchema.parse(config);
-
-    // Write config
-    await fs.writeFile(configPath, JSON.stringify(validated, null, 2), 'utf-8');
-    console.log(`✅ Saved project config to: ${configPath}`);
-  }
-
-  /**
    * Save project-local config to .bike4mind/local.json
    */
   async saveProjectLocalConfig(config: ProjectLocalConfig, projectDir?: string): Promise<void> {
