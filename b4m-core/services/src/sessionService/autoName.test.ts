@@ -173,13 +173,16 @@ describe('autoName input', () => {
   });
 
   it('says a file is attached when the caller passes no files adapter', async () => {
-    const adapters = makeAdapters([{ prompt: 'summarize', reply: 'Done', fabFileIds: ['f1'] }]);
+    const adapters = makeAdapters([
+      { prompt: 'summarize', reply: 'Done', fabFileIds: ['f1'] },
+      { prompt: 'thanks', reply: null },
+    ]);
 
     await autoName({ sessionId: 's1' }, adapters as never);
 
     expect(sentPrompt(adapters)).toContain(FILE_NOTE);
     expect(sentPrompt(adapters)).toContain(
-      'Question: summarize\nAttachments: a file (name not available)\nAnswer: Done'
+      '<chat>\nQuestion: summarize\nAttachments: a file (name not available)\nAnswer: Done\n\nRequest: thanks\n</chat>'
     );
   });
 
@@ -194,10 +197,14 @@ describe('autoName input', () => {
   });
 
   it('sends the plain prompt, with no file note or markers, for a chat without files', async () => {
-    const adapters = makeAdapters([
-      { prompt: 'Plan a trip', reply: 'Where to?', fabFileIds: [] },
-      { prompt: 'Kyoto', reply: null },
-    ]);
+    const adapters = makeAdapters(
+      [
+        { prompt: 'Plan a trip', reply: 'Where to?', fabFileIds: [] },
+        { prompt: 'Kyoto', reply: null },
+      ],
+      undefined,
+      { knowledgeIds: [] }
+    );
 
     await autoName({ sessionId: 's1' }, adapters as never);
 
