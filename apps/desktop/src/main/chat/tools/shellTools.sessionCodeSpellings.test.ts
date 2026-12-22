@@ -31,6 +31,15 @@ const STOP = 'session-code-outside';
  */
 const SPELLINGS: readonly string[] = [
   'bash x.sh -c k0',
+  's=x.sh; bash $s -c foo',
+  's=x.sh; bash -e $s -c foo',
+  's=x.sh; sh $s -c foo',
+  "F=-e; bash $F -c 'bash x.sh'",
+  "F=-e; sh $F -c 'bash x.sh'",
+  "bash $UNSET -c 'bash x.sh'",
+  "sh $UNSET -c 'bash x.sh'",
+  "sh `echo` -c 'cd dir && bash y.sh'",
+  's=x.sh; bash $s',
   "bash $FLAGS -c 'bash x.sh'",
   "bash $FLAGS -c 'cd dir && bash y.sh'",
   "bash `echo` -c 'bash x.sh'",

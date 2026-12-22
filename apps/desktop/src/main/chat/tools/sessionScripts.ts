@@ -1184,7 +1184,13 @@ async function scanScripts(
     const body = code === -1 ? undefined : args[code].includes('=') ? args[code] : args[code + 1];
     if (runs) {
       // An interpreter's script is its first operand.
-      const script = interpreted && code === -1 ? args.find(arg => !arg.startsWith('-')) : undefined;
+      // An expansion before `-c` may be the script operand, which makes the `-c` an argument of that script.
+      const script =
+        interpreted && code === -1
+          ? args.find(arg => !arg.startsWith('-'))
+          : inline > 0
+            ? args.slice(0, inline).find(arg => /[$`]/.test(arg))
+            : undefined;
       if (script !== undefined) await consider(script, from, false, new Set(), true);
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
       for (const word of code === -1 ? operands : body === undefined ? [] : [body]) {
