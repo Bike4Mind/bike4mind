@@ -54,7 +54,7 @@ const SessionRenameInput: FC<SessionRenameInputProps> = ({ session, initialValue
     // Enter/blur. This intentionally lets a user passively upgrade a broken stored
     // title to the clean one without retyping - and since the sidebar already
     // displays the cleaned title, there's no visible change, only a better stored value.
-    if (name && name !== session.name) {
+    if (name.trim() && name !== session.name) {
       const updatedSession: ISessionDocument = { ...session, name };
 
       updateSession.mutate(updatedSession, {
