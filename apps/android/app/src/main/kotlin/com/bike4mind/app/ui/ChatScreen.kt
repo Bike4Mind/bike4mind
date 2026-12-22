@@ -1,8 +1,8 @@
 package com.bike4mind.app.ui
 
 import android.Manifest
-import android.content.res.Configuration
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -158,6 +158,13 @@ fun ChatRoute(
         model.startedSession.take(requested = sessionId, created = state.sessionId)?.let(started)
     }
 
+    // Voice replaces the transcript temporarily. Keep its position and row-count effect across that switch.
+    val listState = rememberLazyListState()
+    val rows = state.turns.size + state.failedSends.size
+    LaunchedEffect(rows) {
+        if (rows > 0) listState.animateScrollToItem(rows - 1)
+    }
+
     // Counts openings, so each gets a fresh conversation (VoiceConversationRoute's view model key).
     var voiceOpenings by rememberSaveable { mutableIntStateOf(0) }
     var voiceOpen by rememberSaveable { mutableStateOf(false) }
@@ -248,6 +255,7 @@ fun ChatRoute(
         modifier = modifier,
         showBack = showBack,
         composerFocus = composer,
+        listState = listState,
     )
     offeredScan?.let { (picked, text) ->
         AlertDialog(
@@ -313,11 +321,6 @@ fun ChatScreen(
     composerFocus: FocusRequester = remember { FocusRequester() },
     listState: LazyListState = rememberLazyListState(),
 ) {
-    val rows = state.turns.size + state.failedSends.size
-    LaunchedEffect(rows) {
-        if (rows > 0) listState.animateScrollToItem(rows - 1)
-    }
-
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -531,7 +534,9 @@ private fun ChatPreview(
             onRetryAttachment = {},
             onToggleAgentRun = {},
             onSend = {},
-            attachMenu = { TextButton(onClick = {}) { Text(stringResource(R.string.capture_attach)) } },
+            attachMenu = {
+                TextButton(onClick = {}, enabled = !state.sending) { Text(stringResource(R.string.capture_attach)) }
+            },
         )
     }
 }
