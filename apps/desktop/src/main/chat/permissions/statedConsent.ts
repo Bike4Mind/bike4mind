@@ -203,7 +203,8 @@ function sentences(text: string): string[] {
 
 /** A sentence that is a plain go-ahead: no negation, condition or hedge, and no question unless a polite request. */
 function isGoAhead(sentence: string): boolean {
-  if (HEDGE.test(sentence)) return false;
+  // A typographic apostrophe (what macOS types by default) reads as a plain one.
+  if (HEDGE.test(sentence.replace(/\u2019/g, "'"))) return false;
   return !sentence.includes('?') || (POLITE_REQUEST.test(sentence) && sentence.indexOf('?') === sentence.length - 1);
 }
 
@@ -229,19 +230,18 @@ function asksToMerge(sentence: string, number: string, place: ChatPlace): boolea
   return named !== undefined ? named === number : place.trackedPr === number;
 }
 
-/** Whether the user's text plainly asks to merge this pull request in the chat's repository. */
+/**
+ * Whether the user's text plainly asks to merge this pull request in the chat's repository: the message says only
+ * that, one merge sentence with nothing before or after it but closers ("Thanks.", "LGTM!"). Any other sentence,
+ * wherever it stands, may change what the merge sentence means, so the card stays.
+ */
 export function instructsMerge(text: string, number: string, place: ChatPlace): boolean {
-  const all = sentences(text);
-  return all.some(
-    (sentence, index) =>
-      !(index > 0 && holdsBack(all[index - 1])) &&
-      all.slice(index + 1).every(isCloser) &&
-      asksToMerge(sentence, number, place)
-  );
+  const others = sentences(text).filter(sentence => !isCloser(sentence));
+  return others.length === 1 && asksToMerge(others[0], number, place);
 }
 
 /**
- * What may follow the merge sentence: a closer from this list as written, with only whitespace and `.` `!` `,`
+ * What may stand beside the merge sentence: a closer from this list as written, with only whitespace and `.` `!` `,`
  * around it and one optional emoji from a short list. Any other character (`?`, a digit, another script or emoji)
  * means it is not a closer.
  */
@@ -255,13 +255,7 @@ const CLOSER = new RegExp(
   'iu'
 );
 
-/** Anything else after a go-ahead (a retraction, a condition, more work first) may change it, so the card stays. */
 const isCloser = (sentence: string): boolean => CLOSER.test(sentence);
-
-/** A short hedge with no target of its own ("No.", "Stop.", "Wait.") reads as said of the merge after it. */
-function holdsBack(sentence: string): boolean {
-  return HEDGE.test(sentence) && sentence.split(/\s+/).length <= 4 && !/\d|https?:/i.test(sentence);
-}
 
 /** The verb words a saved rule must spell out to cover a floor code: a rule naming only the program never does. */
 const RULE_VERBS: Readonly<Record<'pr-merge' | 'force-push', (words: readonly string[]) => boolean>> = {

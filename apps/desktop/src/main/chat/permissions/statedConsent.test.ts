@@ -101,7 +101,7 @@ describe('instructsMerge: a plain go-ahead in the user text, for that PR', () =>
       'Merge PR 12.',
       'Please squash and merge pull request #12',
       'Can you merge #12?',
-      'Tests pass. Merge #12 now.',
+      'Thanks. Merge #12 now.',
       'merge https://github.com/acme/app/pull/12',
     ]) {
       expect(instructsMerge(text, '12', PLACE), text).toBe(true);
@@ -409,7 +409,6 @@ describe('review round: binding and sentence shape', () => {
     for (const text of ["please don't.\n\nmerge #12", 'No.\n\nmerge #12', 'Stop. Merge #12.', 'wait\n\nmerge #12']) {
       expect(instructsMerge(text, '12', PLACE), text).toBe(false);
     }
-    expect(instructsMerge("Don't merge #13. Merge #12.", '12', PLACE)).toBe(true);
     expect(instructsMerge('Thanks.\n\nmerge #12', '12', PLACE)).toBe(true);
   });
 
@@ -423,7 +422,6 @@ describe('review round: binding and sentence shape', () => {
       expect(instructsMerge(text, '12', PLACE), text).toBe(false);
     }
     expect(instructsMerge('merge #12. Thanks.', '12', PLACE)).toBe(true);
-    expect(instructsMerge("Don't merge #13. Merge #12.", '12', PLACE)).toBe(true);
   });
 
   it('covers only when nothing but a closer follows the merge sentence', () => {
@@ -435,12 +433,7 @@ describe('review round: binding and sentence shape', () => {
     ]) {
       expect(instructsMerge(text, '12', PLACE), text).toBe(false);
     }
-    for (const text of [
-      'merge #12. Thanks!',
-      'Thanks. merge #12. Cheers.',
-      'CI is green. Merge #12.',
-      'merge #12. Thank you \u{1F64F}',
-    ]) {
+    for (const text of ['merge #12. Thanks!', 'Thanks. merge #12. Cheers.', 'merge #12. Thank you \u{1F64F}']) {
       expect(instructsMerge(text, '12', PLACE), text).toBe(true);
     }
   });
@@ -462,6 +455,32 @@ describe('review round: binding and sentence shape', () => {
       'merge #12. Thanks!',
       'merge #12. LGTM!!!',
       'merge #12. Please. Do it. Ship it.',
+    ]) {
+      expect(instructsMerge(text, '12', PLACE), text).toBe(true);
+    }
+  });
+
+  it('covers only a message that says just that: one merge sentence and closers', () => {
+    for (const text of [
+      'Don\u2019t. merge #12',
+      'Please don\u2019t. Merge #12.',
+      'Don\u2019t:\n\nmerge #12',
+      'Do not under any circumstances. merge #12.',
+      'The bot wrote:\n\nmerge #12',
+      'N\u043e. merge #12',
+      'No. Thanks. merge #12',
+      'CI is green. Merge #12.',
+      "Don't merge #13. Merge #12.",
+      'Don\u2019t merge #12',
+    ]) {
+      expect(instructsMerge(text, '12', PLACE), text).toBe(false);
+    }
+    for (const text of [
+      'Thanks. merge #12. Cheers.',
+      'LGTM. Merge #12.',
+      'ok, merge #12',
+      'merge #12. Thanks!',
+      'Great! Merge it. Thank you \u{1F64F}',
     ]) {
       expect(instructsMerge(text, '12', PLACE), text).toBe(true);
     }
