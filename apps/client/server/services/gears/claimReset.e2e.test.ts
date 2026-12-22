@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterAll, afterEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 import mongoose from 'mongoose';
+import { withTransaction } from '@bike4mind/db-core';
 import { randomUUID } from 'node:crypto';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import {
@@ -375,6 +376,34 @@ describe('resetGearClaim', () => {
     await expect(reset(String(new mongoose.Types.ObjectId()), GEAR)).rejects.toMatchObject({ statusCode: 404 });
   });
 
+  it('waits for a claim in flight for the same user, even with nothing to debit', async () => {
+    await setDailyPool('0');
+    const user = await seedReadyRecipient();
+    await claim(user.id, GEAR);
+    let reached!: () => void;
+    const claimWritten = new Promise<void>(resolve => (reached = resolve));
+    let release!: () => void;
+    const released = new Promise<void>(resolve => (release = resolve));
+    // The write every bonus claim opens its transaction with.
+    const claiming = withTransaction(async () => {
+      await User.updateOne({ _id: user.id }, { $set: { updatedAt: new Date() } });
+      reached();
+      await released;
+    });
+    await claimWritten;
+
+    const resetting = reset(user.id, GEAR);
+    const first = await Promise.race([
+      resetting.then(() => 'reset'),
+      new Promise(resolve => setTimeout(() => resolve('waiting'), 1000)),
+    ]);
+    release();
+    await claiming;
+
+    expect(first).toBe('waiting');
+    expect(await resetting).toMatchObject({ outcome: 'reset', was: 'queued' });
+  });
+
   it('takes the credits back once when two resets run together', async () => {
     await seedPromotion();
     const user = await seedReadyRecipient(1_000);
@@ -533,6 +562,22 @@ describe('listGearClaims', () => {
 
     await reset(user.id, GEAR);
     expect(await list(user.id)).toEqual([expect.objectContaining({ ...isReset, credits: 100 })]);
+  });
+
+  it('shows the latest of several resets, whatever order the rows come back in', async () => {
+    const user = await seedReadyRecipient();
+    for (const room of [100, 200]) {
+      await setBalance(user.id, USER_CREDIT_BALANCE_CAP - room);
+      await claim(user.id, GEAR);
+      await reset(user.id, GEAR);
+    }
+    const datedBy = (credits: number, createdAt: Date) =>
+      CreditTransaction.collection.updateOne({ ownerId: user.id, credits }, { $set: { createdAt } });
+
+    await datedBy(100, new Date(Date.now() - DAY_MS));
+    expect((await list(user.id)).map(c => c.credits)).toEqual([200]);
+    await datedBy(200, new Date(Date.now() - 2 * DAY_MS));
+    expect((await list(user.id)).map(c => c.credits)).toEqual([100]);
   });
 
   it('blocks a paid claim the balance does not cover, and every claim for an admin who may not reset', async () => {

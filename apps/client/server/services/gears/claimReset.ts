@@ -133,7 +133,7 @@ export async function resetGearClaim({
 
     if (item.kind === 'promotion') {
       // A queued bonus was counted in full when claimed, even if the credit cap later let less of it land.
-      const counted = held && (!paid || held.status === 'paid') ? held.credits : debit;
+      const counted = held?.credits ?? debit;
       await releaseReservations(item.key, userId, counted);
     }
 
