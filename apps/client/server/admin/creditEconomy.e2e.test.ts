@@ -96,6 +96,12 @@ describe('credit economy read accounting', () => {
     );
   });
 
+  it('counts a gear claim reset as reversed credits, not an unknown movement', async () => {
+    await CreditTransaction.collection.insertOne(tx('generic_deduct', -500, { reason: 'gear_claim_reset' }));
+    const report = await readEconomyReport(query, now);
+    expect(report.flows.filter(row => row.rows > 0)).toEqual([{ flow: 'reversed', credits: -500, rows: 1 }]);
+  });
+
   it('removes write-offs proportionally, preserves missing funding and does not count reservations as consumption', async () => {
     await CreditTransaction.collection.insertOne(tx('completion_api_usage', -40));
     await UsageEvent.collection.insertMany([

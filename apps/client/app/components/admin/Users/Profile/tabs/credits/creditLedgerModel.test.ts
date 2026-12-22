@@ -40,6 +40,7 @@ describe('creditLedgerModel', () => {
   it('describes adjustments by note and admin, falling back to a readable reason', () => {
     expect(ledgerRowDetail(row({ kind: 'adjustment', note: 'Refund', actorName: 'Sam' }))).toBe('Refund · by Sam');
     expect(ledgerRowDetail(row({ kind: 'adjustment', reason: 'credit_expiry' }))).toBe('Credits expired');
+    expect(ledgerRowDetail(row({ kind: 'adjustment', reason: 'gear_claim_reset' }))).toBe('Gear claim reset');
     expect(ledgerRowDetail(row({ kind: 'adjustment', reason: 'some_new_reason' }))).toBe('Some new reason');
   });
 

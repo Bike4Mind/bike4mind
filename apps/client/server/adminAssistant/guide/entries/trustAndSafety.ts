@@ -365,7 +365,7 @@ export const TRUST_AND_SAFETY_GUIDE: readonly AdminGuideEntry[] = [
     views: ['admin.users'],
     settings: [],
     howTo: [
-      'Permissions: support:read, logs:read_restricted, credits:adjust, users:moderate, users:impersonate, keys:revoke, users:delete, users:export, settings:manage, models:curate, analytics:read, status:manage, orgs:manage and identity:manage.',
+      'Permissions: support:read, logs:read_restricted, credits:adjust, gears:reset_claims, users:moderate, users:impersonate, keys:revoke, users:delete, users:export, settings:manage, models:curate, analytics:read, status:manage, orgs:manage and identity:manage.',
       'status:manage runs the public status page incidents and component states. orgs:manage manages organization rosters and groups and opens Organizations and Spaces.',
       'identity:manage views identity providers, OAuth clients and partner signup rules. It edits an existing relying-party OAuth client and rotates its secret, and edits partner signup rules that grant no credits, subscription, grant package or organization.',
       'Registering clients, changing a first-party client, identity provider edits, granting rules and backfill need full admin access. Deletes and OAuth client roles need settings:manage.',

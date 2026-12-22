@@ -45,6 +45,7 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   manual: 'Manual adjustment',
   credit_expiry: 'Credits expired',
   abuse_clawback: 'Abuse clawback',
+  gear_claim_reset: 'Gear claim reset',
 };
 
 const humanize = (value: string): string => {

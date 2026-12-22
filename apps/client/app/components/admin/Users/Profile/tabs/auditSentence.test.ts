@@ -47,6 +47,17 @@ describe('describeAuditEntry', () => {
     );
   });
 
+  it('words a gear claim reset with the item and the credits taken back', () => {
+    const reset = (details: Record<string, unknown>) =>
+      describeAuditEntry(makeAuditEntry({ action: 'user.gear_claim.reset', details }));
+    expect(reset({ kind: 'gear', key: 'projects', was: 'paid', creditsTakenBack: 1500 })).toBe(
+      'Reset the gear reward claim projects: took back 1,500 credits'
+    );
+    expect(reset({ kind: 'promotion', key: 'voice-dec', was: 'queued', creditsTakenBack: 0 })).toBe(
+      'Reset the campaign bonus claim voice-dec: no credits taken back'
+    );
+  });
+
   it('words the account-deletion actions instead of "Changed deletion"', () => {
     expect(describeAuditEntry(makeAuditEntry({ action: 'user.deletion.scheduled' }))).toBe(
       'Scheduled account deletion'

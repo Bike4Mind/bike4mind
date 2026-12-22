@@ -5,6 +5,7 @@ export const ADMIN_PERMISSIONS = [
   'support:read',
   'logs:read_restricted',
   'credits:adjust',
+  'gears:reset_claims',
   'users:moderate',
   'users:impersonate',
   'keys:revoke',
