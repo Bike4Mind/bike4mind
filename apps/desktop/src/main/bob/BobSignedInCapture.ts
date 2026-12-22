@@ -156,6 +156,8 @@ export function landingUrlOf(raw: string, urlChars: number = BOB_CAPTURE_LIMITS.
 }
 
 const withoutHash = (url: URL) => url.href.replace(/#.*$/, '');
+const sameDocument = (a: string, b: string) => a.replace(/#.*$/, '') === b.replace(/#.*$/, '');
+const LEFT_PAGE = 'The page changed during capture.';
 
 function captureUrl(raw: string, landing: URL): URL | undefined {
   const url = parse(raw);
@@ -412,15 +414,14 @@ export class BobSignedInCapture {
       return failed('The site could not be loaded.');
     }
     await untilStopped(page.settle(SETTLE_MS), stop);
-    const currentUrl = page.currentUrl();
-    const status = page.httpStatus();
-    if (status === undefined || status <= 0) return failed('The site could not be loaded.');
-    const current = captureUrl(currentUrl, landing);
-    if (!current || status === 401 || SIGN_IN_PATH.test(current.pathname)) return SIGN_IN_REQUIRED;
-    if (status >= 400) return failed(`The site returned HTTP ${status}.`);
-    await this.drive(page, stop);
-    // A banner click or a scroll must not have taken the page anywhere else.
-    if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
+    const loaded = this.landed(page, landing);
+    if (!loaded.ok) return loaded;
+    await waitForContent(this.sampler(page, stop), this.pacing.settle, stop);
+    // Client-side redirects (to a sign-in page, or on to a dashboard) often land during that wait.
+    const settled = this.landed(page, landing);
+    if (!settled.ok) return settled;
+    const currentUrl = await this.drive(page, settled.url, stop);
+    if (currentUrl === undefined) return failed(LEFT_PAGE);
     const probe = probeSchema.parse(await untilStopped(page.evaluate(probeScript(this.limits.htmlChars)), stop));
     if (page.currentUrl() !== currentUrl) return failed('The page changed during capture.');
     if (probe.passwordFields > 0 && probe.textChars < SIGN_IN_FORM_TEXT_CHARS) return SIGN_IN_REQUIRED;
@@ -459,16 +460,42 @@ export class BobSignedInCapture {
     return { ok: true, read: { url: currentUrl, hops, probe, markdown, snapshotTruncated: snapshot.truncated } };
   }
 
-  /** Drives the page as a visitor would before it is read: wait for content, clear consent banners, scroll. */
-  private async drive(page: BobCapturePage, stop: AbortSignal): Promise<void> {
-    const sample = async () => {
+  /** The page's address once it has loaded, or why it cannot be read signed in. */
+  private landed(page: BobCapturePage, landing: URL): { ok: true; url: string } | BobCaptureFailure {
+    const url = page.currentUrl();
+    const status = page.httpStatus();
+    if (status === undefined || status <= 0) return failed('The site could not be loaded.');
+    const current = captureUrl(url, landing);
+    if (!current || status === 401 || SIGN_IN_PATH.test(current.pathname)) return SIGN_IN_REQUIRED;
+    if (status >= 400) return failed(`The site returned HTTP ${status}.`);
+    return { ok: true, url };
+  }
+
+  private sampler(page: BobCapturePage, stop: AbortSignal) {
+    return async () => {
       const parsed = contentSampleSchema.safeParse(await attempt(() => page.evaluate(CONTENT_SAMPLE), stop));
       return parsed.success ? parsed.data : undefined;
     };
-    await waitForContent(sample, this.pacing.settle, stop);
-    const dismissed = await dismissConsent(page, this.pacing.consent, stop);
-    const scrolled = await scrollThrough(page, this.pacing.scroll, stop);
-    if (dismissed.length > 0 || scrolled > 0) await waitForContent(sample, this.pacing.resettle, stop);
+  }
+
+  /**
+   * Clears consent banners and scrolls as a visitor would, refusing every action once the page has
+   * left `here` (a hash change is not leaving). Returns the address it ended on, or undefined if it left.
+   */
+  private async drive(page: BobCapturePage, here: string, stop: AbortSignal): Promise<string | undefined> {
+    const onPage = () => sameDocument(page.currentUrl(), here);
+    const guard = <T>(act: () => Promise<T>) => (onPage() ? act() : Promise.reject(new Error(LEFT_PAGE)));
+    const guarded = {
+      evaluate: (expression: string) => guard(() => page.evaluate(expression)),
+      click: (ref: string) => guard(() => page.click(ref)),
+      scroll: (target: ScrollTarget) => guard(() => page.scroll(target)),
+    };
+    const dismissed = await dismissConsent(guarded, this.pacing.consent, stop);
+    const scrolled = await scrollThrough(guarded, this.pacing.scroll, stop);
+    if (!onPage()) return undefined;
+    if (dismissed.length > 0 || scrolled > 0)
+      await waitForContent(this.sampler(page, stop), this.pacing.resettle, stop);
+    return onPage() ? page.currentUrl() : undefined;
   }
 
   /** The page, or undefined when its address is too long or it would take the bundle over its size. */

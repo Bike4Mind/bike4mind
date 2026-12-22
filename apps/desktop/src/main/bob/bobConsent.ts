@@ -13,15 +13,15 @@ export type ConsentControl = z.infer<typeof consentControlSchema>;
 const consentControlsSchema = z.array(consentControlSchema);
 
 /**
- * () => ConsentControl[]. The clickable controls of every visible cookie or consent banner: an
- * overlay (a dialog, or something fixed or sticky on screen) whose text talks about cookies or
- * consent. Each control gets a `data-b4m-ref` so the browser's own click (CLICK_REF in
+ * () => ConsentControl[]. The clickable controls of every visible cookie banner: an overlay (a
+ * dialog, or something fixed or sticky on screen) that names cookies in its text, id, class or label.
+ * Consent or privacy wording alone is not enough: account dialogs (invites, terms) use it too. Each control gets a `data-b4m-ref` so the browser's own click (CLICK_REF in
  * chat/browser/pageScripts.ts) can press it; refs continue after any the snapshot already stamped.
  */
 export const CONSENT_CONTROLS = String.raw`(() => {
   var isJsdom = navigator.userAgent.indexOf('jsdom') !== -1;
   var ATTR = 'data-b4m-ref';
-  var TOPIC = /cookie|consent|gdpr|tracking|your privacy/i;
+  var COOKIES = /cookie|gdpr/i;
   var HINT = '[id*=cookie i],[class*=cookie i],[id*=consent i],[class*=consent i],[id*=gdpr i],[class*=gdpr i],' +
     '[aria-label*=cookie i],[aria-label*=consent i],[role=dialog],[role=alertdialog],[aria-modal=true],dialog';
   var CONTROLS = 'button,[role=button],a,input[type=button],input[type=submit]';
@@ -40,6 +40,10 @@ export const CONSENT_CONTROLS = String.raw`(() => {
     }
     return false;
   }
+  function aboutCookies(box) {
+    var named = (box.id || '') + ' ' + (box.getAttribute('class') || '') + ' ' + (box.getAttribute('aria-label') || '');
+    return COOKIES.test(box.textContent || '') || COOKIES.test(named);
+  }
   var next = 1;
   document.querySelectorAll('[' + ATTR + ']').forEach(function (el) {
     var value = Number(el.getAttribute(ATTR));
@@ -48,7 +52,7 @@ export const CONSENT_CONTROLS = String.raw`(() => {
   var seen = new Set();
   var out = [];
   document.querySelectorAll(HINT).forEach(function (box) {
-    if (!visible(box) || !overlay(box) || !TOPIC.test(box.textContent || '')) return;
+    if (!visible(box) || !overlay(box) || !aboutCookies(box)) return;
     box.querySelectorAll(CONTROLS).forEach(function (el) {
       if (seen.has(el) || out.length >= 40 || !visible(el) || el.disabled) return;
       seen.add(el);
@@ -77,6 +81,7 @@ const MANAGE = /\b(manage|preferences|settings|customi[sz]e|options|choices)\b/i
 const DISMISS = /^(close|dismiss|x|\u00d7|\u2715|close (banner|dialog|notice))$/i;
 const ACCEPT = /\b(accept|agree|allow|consent|ok|okay|got\s+it|understood)\b/i;
 
+const opensSettings = (label: string) => MANAGE.test(label) && !ACCEPT.test(label);
 const declines = (c: ConsentControl) => REJECT.test(c.label) || NECESSARY_ONLY.test(c.label.trim());
 
 /**
@@ -92,7 +97,7 @@ export function chooseConsentControl(
   const fallback = () => {
     if (openedSettings) return undefined;
     return (
-      allowed.find(c => MANAGE.test(c.label)) ??
+      allowed.find(c => opensSettings(c.label)) ??
       (controls.some(declines) ? undefined : allowed.find(c => ACCEPT.test(c.label)))
     );
   };
@@ -123,7 +128,7 @@ export async function dismissConsent(
     const raw = await attempt(() => page.evaluate(CONSENT_CONTROLS), signal);
     const parsed = consentControlsSchema.safeParse(raw);
     if (!parsed.success) break;
-    const openedSettings = clicked.some(label => MANAGE.test(label));
+    const openedSettings = clicked.some(opensSettings);
     const choice = chooseConsentControl(parsed.data, openedSettings);
     if (!choice) break;
     if ((await attempt(() => page.click(choice.ref), signal)) === undefined) break;

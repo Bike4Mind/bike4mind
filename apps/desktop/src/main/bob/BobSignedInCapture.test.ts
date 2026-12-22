@@ -38,6 +38,8 @@ interface FakeSite {
   lazyText?: string;
   /** Where clicking a control navigates to. */
   clickLandsOn?: string;
+  /** Where a script redirects to while Bob waits for content. */
+  movesTo?: string;
 }
 
 const SESSION_COOKIE = 'fixture-session-value';
@@ -51,13 +53,14 @@ class FakePage implements BobCapturePage {
   closed = 0;
   shots = 0;
   readonly clicks: string[] = [];
+  readonly scrolls: ScrollTarget[] = [];
   private bannerUp = true;
   private scrolled = 0;
 
   constructor(private readonly sites: Record<string, FakeSite>) {}
 
   private site(): FakeSite {
-    return this.sites[this.url] ?? {};
+    return this.sites[this.url] ?? this.sites[this.url.replace(/#.*$/, '')] ?? {};
   }
 
   async navigate(url: string): Promise<unknown> {
@@ -95,6 +98,7 @@ class FakePage implements BobCapturePage {
     return control.label;
   }
   async scroll(target: ScrollTarget) {
+    this.scrolls.push(target);
     if ('direction' in target && target.direction === 'top') return 'Scrolled to the top of the page.';
     if (this.scrolled >= (this.site().scrollPages ?? 0)) return 'Already at the bottom of the page; nothing moved.';
     this.scrolled += 1;
@@ -102,7 +106,10 @@ class FakePage implements BobCapturePage {
   }
   async evaluate(expression: string): Promise<unknown> {
     const site = this.site();
-    if (expression === CONTENT_SAMPLE) return { textChars: 100, elements: 10 };
+    if (expression === CONTENT_SAMPLE) {
+      if (site.movesTo) this.url = site.movesTo;
+      return { textChars: 100, elements: 10 };
+    }
     if (expression === CONSENT_CONTROLS) return site.banner && this.bannerUp ? site.banner.controls : [];
     this.evaluated.push(expression);
     return {
@@ -209,6 +216,58 @@ describe('BobSignedInCapture', () => {
 
     expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
     expect(page.shots).toBe(0);
+  });
+
+  it('stops clicking and scrolling once a click has left the site', async () => {
+    const other = 'https://other.example.org/';
+    const { page, service } = capture({
+      [LANDING]: { banner: { text: 'Cookies', controls: [control('1', 'Manage')] }, clickLandsOn: other },
+      [other]: { banner: { text: 'Cookies', controls: [control('1', 'Reject all')] }, scrollPages: 3 },
+    });
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
+    expect(page.clicks).toEqual(['Manage']);
+    expect(page.scrolls).toEqual([]);
+    expect(page.shots).toBe(0);
+  });
+
+  it('neither clicks nor scrolls after a redirect to another site during the first wait', async () => {
+    const other = 'https://other.example.org/';
+    const { page, service } = capture({
+      [LANDING]: { movesTo: other },
+      [other]: { banner: BANNER, scrollPages: 3 },
+    });
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
+    expect(page.clicks).toEqual([]);
+    expect(page.scrolls).toEqual([]);
+  });
+
+  it('gives the not-signed-in result for a late redirect to a sign-in page', async () => {
+    const { service } = capture({ [LANDING]: { movesTo: `${LANDING}login` } });
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
+  });
+
+  it('reads the page a late same-site redirect lands on', async () => {
+    const dashboard = `${LANDING}dashboard`;
+    const { service } = capture({ [LANDING]: { movesTo: dashboard } });
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0].url).toBe(dashboard);
+  });
+
+  it('keeps a page whose banner link only added a hash', async () => {
+    const { page, service } = capture({
+      [LANDING]: { banner: { text: 'Cookies', controls: [control('1', 'Manage')] }, clickLandsOn: `${LANDING}#` },
+    });
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(page.clicks).toEqual(['Manage']);
   });
 
   it('scrolls so lazy-loaded content is in the capture', async () => {
@@ -332,7 +391,7 @@ describe('BobSignedInCapture', () => {
     const evaluate = page.evaluate.bind(page);
     page.evaluate = async expression => {
       const probe = await evaluate(expression);
-      page.url = `${LANDING}login`;
+      if (expression !== CONTENT_SAMPLE && expression !== CONSENT_CONTROLS) page.url = `${LANDING}login`;
       return probe;
     };
 
