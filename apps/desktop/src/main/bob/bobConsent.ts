@@ -68,21 +68,39 @@ export const CONSENT_CONTROLS = String.raw`(() => {
   return out;
 })()`;
 
-const DECLINE =
-  /\b(decline|reject|refuse|deny|disagree|opt[\s-]?out)\b|\bonly\s+(the\s+)?(strictly\s+)?(necessary|essential|required)\b|\b(necessary|essential|required)\s+(cookies\s+)?only\b|\b(use|allow|accept)\s+(only\s+)?(necessary|essential|required)\b|\bdo\s+not\s+(accept|consent|agree|allow)\b|\bdon'?t\s+(accept|allow|agree)\b|\bno,?\s+thanks?\b|\bcontinue\s+without\b/i;
+const REJECT =
+  /\b(decline|reject|refuse|deny|disagree|opt[\s-]?out)\b|\bdo\s+not\s+(accept|consent|agree|allow)\b|\bdon'?t\s+(accept|allow|agree)\b|\bno,?\s+thanks?\b|\bcontinue\s+without\b/i;
+// Anchored at the end so "Accept essential and analytics cookies" is not read as a decline.
+const NECESSARY_ONLY =
+  /\bonly\s+(the\s+)?(strictly\s+)?(necessary|essential|required)\b|\b(necessary|essential|required)\s+(cookies\s+)?only\b|^(use|allow|accept)\s+(only\s+)?(strictly\s+)?(necessary|essential|required)(\s+cookies)?$/i;
+const MANAGE = /\b(manage|preferences|settings|customi[sz]e|options|choices)\b/i;
 const DISMISS = /^(close|dismiss|x|\u00d7|\u2715|close (banner|dialog|notice))$/i;
 const ACCEPT = /\b(accept|agree|allow|consent|ok|okay|got\s+it|understood)\b/i;
 
+const declines = (c: ConsentControl) => REJECT.test(c.label) || NECESSARY_ONLY.test(c.label.trim());
+
 /**
  * The control that clears a consent banner while consenting to as little as possible: a decline
- * choice, else a plain close, else accept only when the banner offers no way to decline.
+ * choice, else a plain close, else the banner's settings (where a decline often hides), else
+ * accept only when the banner offers no way to decline and its settings were never opened.
  */
-export function chooseConsentControl(controls: readonly ConsentControl[]): ConsentControl | undefined {
+export function chooseConsentControl(
+  controls: readonly ConsentControl[],
+  openedSettings = false
+): ConsentControl | undefined {
   const allowed = controls.filter(mayClick);
+  const fallback = () => {
+    if (openedSettings) return undefined;
+    return (
+      allowed.find(c => MANAGE.test(c.label)) ??
+      (controls.some(declines) ? undefined : allowed.find(c => ACCEPT.test(c.label)))
+    );
+  };
   return (
-    allowed.find(c => DECLINE.test(c.label)) ??
+    allowed.find(c => REJECT.test(c.label)) ??
+    allowed.find(c => NECESSARY_ONLY.test(c.label.trim())) ??
     allowed.find(c => DISMISS.test(c.label.trim())) ??
-    (controls.some(c => DECLINE.test(c.label)) ? undefined : allowed.find(c => ACCEPT.test(c.label)))
+    fallback()
   );
 }
 
@@ -105,7 +123,8 @@ export async function dismissConsent(
     const raw = await attempt(() => page.evaluate(CONSENT_CONTROLS), signal);
     const parsed = consentControlsSchema.safeParse(raw);
     if (!parsed.success) break;
-    const choice = chooseConsentControl(parsed.data);
+    const openedSettings = clicked.some(label => MANAGE.test(label));
+    const choice = chooseConsentControl(parsed.data, openedSettings);
     if (!choice) break;
     if ((await attempt(() => page.click(choice.ref), signal)) === undefined) break;
     clicked.push(choice.label);

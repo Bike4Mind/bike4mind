@@ -39,7 +39,7 @@ export const BOB_CAPTURE_PACING: BobCapturePacing = {
   settle: { minMs: 5_000, quietMs: 2_000, capMs: 25_000, pollMs: 250 },
   resettle: { minMs: 0, quietMs: 2_000, capMs: 10_000, pollMs: 250 },
   scroll: { maxSteps: 8, pauseMs: 400 },
-  consent: { rounds: 2, pauseMs: 500 },
+  consent: { rounds: 3, pauseMs: 500 },
 };
 
 /** One page as the server's capture upload format holds it. Built field by field: nothing else rides along. */

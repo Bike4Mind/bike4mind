@@ -59,6 +59,9 @@ describe('chooseConsentControl', () => {
     [['I agree', 'Decline'], 'Decline'],
     [['Accept', 'Close'], 'Close'],
     [['Got it'], 'Got it'],
+    [['Accept essential and analytics cookies', 'Reject all'], 'Reject all'],
+    [['Accept essential and analytics cookies', 'Use necessary cookies only'], 'Use necessary cookies only'],
+    [['Accept all', 'Manage preferences'], 'Manage preferences'],
   ])('from %j picks %s', (labels, expected) => {
     expect(chooseConsentControl(labels.map(label => control(label)))?.label).toBe(expected);
   });
@@ -68,8 +71,14 @@ describe('chooseConsentControl', () => {
     expect(chooseConsentControl([control('Accept'), control('Reject all', { submits: true })])).toBeUndefined();
   });
 
+  it('never accepts once the banner settings were opened', () => {
+    expect(chooseConsentControl([control('Save preferences'), control('Accept all')], true)).toBeUndefined();
+    expect(chooseConsentControl([control('Reject all'), control('Accept all')], true)?.label).toBe('Reject all');
+  });
+
   it('never picks a submit, a link or an account-changing control', () => {
-    expect(chooseConsentControl([control('Save preferences'), control('Settings')])).toBeUndefined();
+    expect(chooseConsentControl([control('Save preferences'), control('Learn more')])).toBeUndefined();
+    expect(chooseConsentControl([control('Settings', { link: true }), control('Save and accept')])).toBeUndefined();
     expect(chooseConsentControl([control('Accept', { submits: true })])).toBeUndefined();
     expect(chooseConsentControl([])).toBeUndefined();
   });
@@ -88,7 +97,7 @@ describe('dismissConsent', () => {
     };
 
     expect(await dismissConsent(page, { rounds: 5, pauseMs: 0 }, new AbortController().signal)).toEqual([
-      'Accept',
+      'Manage',
       'Reject all',
     ]);
   });
