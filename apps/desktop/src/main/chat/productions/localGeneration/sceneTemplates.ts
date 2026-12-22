@@ -197,17 +197,42 @@ ${bar(c, 0.2)}
 </div>`;
 }
 
+// Bold glyphs average ~0.6em wide; the 0.82 margin absorbs ragged balanced lines.
+const GLYPH_EM = 0.6;
+const PANEL_LINE = 1.08;
+
+/** Largest font size (px) at which `text` wraps inside a `width` x `height` box. */
+export function fitTextPx(text: string, width: number, height: number, cap: number): number {
+  const n = Math.max(1, text.length);
+  const longest = Math.max(1, ...text.split(/\s+/).map(word => word.length));
+  const byArea = Math.sqrt((width * height) / (n * GLYPH_EM * PANEL_LINE)) * 0.82;
+  const byWord = width / (longest * GLYPH_EM);
+  return Math.floor(Math.max(1, Math.min(cap, byArea, byWord)));
+}
+
+/** Inner text box of one contrast panel; must stay in sync with the .vs, .panel and .arrow rules. */
+function panelBox(c: Ctx): { width: number; height: number } {
+  const s = c.short;
+  const pad = s * 0.05;
+  const between = s * 0.09 + 2 * s * 0.035;
+  return c.portrait
+    ? { width: c.safeW - 2 * pad, height: (c.safeH - between) / 2 - 2 * pad }
+    : { width: (c.safeW - between) / 2 - 2 * pad, height: c.safeH - 2 * pad };
+}
+
 function problemSolution(c: Ctx): string {
   const pair = sceneContrast(c.words);
   if (!pair) return kineticHeadline(c);
   const { before, after } = pair;
+  const box = panelBox(c);
+  const size = (text: string) => fitTextPx(text, box.width, box.height, headlinePx(text, c.short, 0.62));
   return `<div class="safe"><div class="stage vs ${c.portrait ? 'col' : 'row'}" style="${exit(c)}">
 <div class="panel before" style="${enter(c, 'slide-in', c.t(0))}">
-<h2 class="struck" style="font-size: ${px(headlinePx(before, c.short, 0.62))}">${escapeHtml(before)}<span class="strike-wrap"><span class="strike" style="${enter(c, 'grow-x', c.t(0.5))}"></span></span></h2>
+<h2 class="struck" style="font-size: ${px(size(before))}">${escapeHtml(before)}<span class="strike-wrap"><span class="strike" style="${enter(c, 'grow-x', c.t(0.5))}"></span></span></h2>
 </div>
 <div class="arrow" style="${enter(c, 'pop', c.t(0.65))}"><div class="chev"></div></div>
 <div class="panel after" style="${enter(c, 'wipe', c.t(0.75))}">
-<h2 style="font-size: ${px(headlinePx(after, c.short, 0.62))}">${escapeHtml(after)}</h2>
+<h2 style="font-size: ${px(size(after))}">${escapeHtml(after)}</h2>
 </div>
 </div></div>`;
 }
@@ -335,7 +360,7 @@ html, body { width: ${width}px; height: ${height}px; overflow: hidden; backgroun
 .vs { height: 100%; gap: ${px(s * 0.035)}; align-items: stretch; }
 .vs.row { flex-direction: row; }
 .vs.col { flex-direction: column; }
-.panel { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; padding: ${px(s * 0.05)}; border-radius: ${px(s * 0.03)}; }
+.panel { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; text-align: center; padding: ${px(s * 0.05)}; border-radius: ${px(s * 0.03)}; }
 .panel h2 { font-weight: 800; line-height: 1.08; overflow-wrap: anywhere; text-wrap: balance; }
 .struck { position: relative; max-width: 100%; }
 .before { background: rgba(0, 0, 0, 0.26); color: rgba(255, 255, 255, 0.86); }

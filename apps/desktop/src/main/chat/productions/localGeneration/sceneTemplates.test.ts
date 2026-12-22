@@ -222,4 +222,37 @@ describe('buildSceneHtml', () => {
     expect(html).toMatch(/class="struck"[^>]*>slow checkout</);
     expect(html).toMatch(/<h2 style="[^"]*">one tap pay<\/h2>/);
   });
+
+  it.each([
+    [1080, 1080],
+    [1920, 1080],
+    [1080, 1920],
+  ])('shrinks long contrast copy to fit its panel at %sx%s', (width, height) => {
+    const before =
+      'Before: your team copies numbers between six spreadsheets every Monday, chases three managers for sign-off over email, rebuilds the same pivot table by hand, and still ships a weekly report that is out of date before anyone opens it in the meeting.';
+    const after =
+      'After: one live dashboard updates itself, flags the numbers that moved, and sends the report before the meeting starts.';
+    const words = { headline: 'Reporting', body: `${before} ${after}` };
+    const html = buildSceneHtml(scene({ template: 'problem-solution', words, size: { width, height } }));
+    expect(html).toContain('data-layout="problem-solution"');
+    const sizes = [...html.matchAll(/<h2 (?:class="struck" )?style="font-size: (\d+)px">([^<]*)/g)].map(m => ({
+      size: Number(m[1]),
+      text: m[2],
+    }));
+    expect(sizes).toHaveLength(2);
+    const s = Math.min(width, height);
+    const safeW = width * 0.86;
+    const safeH = height * 0.71;
+    const between = s * 0.09 + 2 * s * 0.035;
+    const pad = s * 0.05;
+    const box =
+      height > width
+        ? { w: safeW - 2 * pad, h: (safeH - between) / 2 - 2 * pad }
+        : { w: (safeW - between) / 2 - 2 * pad, h: safeH - 2 * pad };
+    for (const { size, text } of sizes) {
+      const perLine = Math.floor(box.w / (size * 0.6));
+      const lines = Math.ceil((text.length * 1.15) / perLine);
+      expect(lines * size * 1.08).toBeLessThanOrEqual(box.h);
+    }
+  });
 });
