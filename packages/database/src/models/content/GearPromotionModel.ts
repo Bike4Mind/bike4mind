@@ -83,7 +83,8 @@ export function computePoolMaxCredits(input: {
  * Running totals the claim route reserves against the pool (see reserve), paid and queued bonuses
  * alike. A queued bonus later voided keeps its reservation (and its share of the per-person
  * ceiling in GearPromotionEarning): the release job does not give it back, so a void can only
- * underpay a pool, never overpay it. Only an admin's claim reset gives one back (see release).
+ * underpay a pool, never overpay it. An admin's claim reset gives back a paid or still queued bonus's
+ * reservation (see release), not a voided one's.
  */
 export interface GearPromotionGranted {
   credits: number;

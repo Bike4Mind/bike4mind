@@ -64,7 +64,7 @@ Some pages whose edits need `settings:manage` also open to `settings:manage` alo
 
 ## Credit and subscription access
 
-Credit, grant, and subscription reads accept either `support:read` or `credits:adjust`. Writes require `credits:adjust`. Subscription actions are disabled when you hold only `support:read`. The approvals queue still requires `support:read`; credit permission alone does not open it. The Revenue & payments and Credits tabs need `analytics:read` (see [Analytics access](#analytics-access)).
+Credit, grant, and subscription reads accept either `support:read` or `credits:adjust`. Writes require `credits:adjust`, except resetting a gear reward or campaign bonus claim: that needs `gears:reset_claims`, which also covers taking back the credits the claim paid. Subscription actions are disabled when you hold only `support:read`. The approvals queue still requires `support:read`; credit permission alone does not open it. The Revenue & payments and Credits tabs need `analytics:read` (see [Analytics access](#analytics-access)).
 
 ## Analytics access
 
