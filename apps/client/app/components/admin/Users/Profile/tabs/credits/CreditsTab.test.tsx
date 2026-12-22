@@ -21,6 +21,9 @@ vi.mock('@client/app/hooks/data/adminUserCredits', () => ({
 vi.mock('./SignupGrantPendingCard', () => ({
   SignupGrantPendingCard: () => <div data-testid="user-credits-pending" />,
 }));
+vi.mock('./GearClaimsCard', () => ({
+  GearClaimsCard: () => <div data-testid="user-gear-claims-card" />,
+}));
 vi.mock('sonner', () => ({ toast: { warning: mocks.toastWarning, error: mocks.toastError } }));
 // recharts needs layout jsdom does not have; the stub exposes what the chart was given.
 vi.mock('./SpendChart', () => ({
@@ -113,6 +116,13 @@ describe('CreditsTab', () => {
     vi.clearAllMocks();
     mocks.summary.mockReturnValue(summaryResult());
     mocks.ledger.mockReturnValue(ledgerResult());
+  });
+
+  it('lists gear claims right after the ledger', () => {
+    renderTab();
+    expect(screen.getByTestId('user-credits-ledger').nextElementSibling).toBe(
+      screen.getByTestId('user-gear-claims-card')
+    );
   });
 
   it('summarizes balance, spend, top model and last top-up', () => {

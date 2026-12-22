@@ -1250,6 +1250,16 @@
         "default": "./dist/userService/signupRiskScore.cjs"
       }
     },
+    "./userService/signupGrantBudget": {
+      "import": {
+        "types": "./dist/userService/signupGrantBudget.d.mts",
+        "default": "./dist/userService/signupGrantBudget.mjs"
+      },
+      "require": {
+        "types": "./dist/userService/signupGrantBudget.d.cts",
+        "default": "./dist/userService/signupGrantBudget.cjs"
+      }
+    },
     "./userService/refreshSignupRiskScore": {
       "import": {
         "types": "./dist/userService/refreshSignupRiskScore.d.mts",

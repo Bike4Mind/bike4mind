@@ -294,6 +294,7 @@ export async function addCreditsWithLedgerRow(
           amount: Math.abs(grant.creditsAdded),
           grantType: type,
           stripeRef: ('stripePaymentIntentId' in params ? params.stripePaymentIntentId : undefined) ?? lotRef,
+          creditTransactionId: grant.creditTransactionId && String(grant.creditTransactionId),
           fundingSource: lotFundingSource,
         },
         { db: { creditLots } }
