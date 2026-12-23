@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { lstat, open, readdir, realpath } from 'node:fs/promises';
+import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, join, posix, relative, sep } from 'node:path';
 
 /**
@@ -578,7 +578,7 @@ class FolderReader {
   }
 
   /**
-   * One directory's entries, sorted by name; empty when a rule refuses it or any part of its path is a symlink.
+   * Up to LIST_MAX entries, sorted after reading; empty when a rule refuses the directory or its path uses a symlink.
    * Symlinked entries report neither file nor directory, so they are never followed.
    */
   async list(relativeDir: string): Promise<ListedEntry[]> {
@@ -587,11 +587,13 @@ class FolderReader {
     const path = join(this.root, normalized);
     try {
       if (!(await lstat(path)).isDirectory() || (await realpath(path)) !== path) return [];
-      const entries = await readdir(path, { withFileTypes: true });
-      return entries
-        .map(entry => ({ name: entry.name, file: entry.isFile(), directory: entry.isDirectory() }))
-        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-        .slice(0, LIST_MAX);
+      const entries: ListedEntry[] = [];
+      const directory = await opendir(path);
+      for await (const entry of directory) {
+        entries.push({ name: entry.name, file: entry.isFile(), directory: entry.isDirectory() });
+        if (entries.length === LIST_MAX) break;
+      }
+      return entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     } catch {
       return [];
     }
@@ -613,9 +615,9 @@ async function findLayoutImages(reader: FolderReader): Promise<LayoutImages> {
       directories.push(...PACKAGE_IMAGE_DIRECTORIES.map(sub => posix.join(workspace, pkg.name, sub)));
     }
   }
-  const listings = await Promise.all(directories.map(async dir => ({ dir, entries: await reader.list(dir) })));
   const found: LayoutImages = { logos: [], icons: [], screens: [] };
-  for (const { dir, entries } of listings) {
+  for (const dir of directories) {
+    const entries = await reader.list(dir);
     for (const entry of entries) {
       if (entry.file && isImageName(entry.name)) {
         const path = posix.join(dir, entry.name);

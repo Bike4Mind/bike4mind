@@ -93,6 +93,16 @@ describe('key frame brand source', () => {
     expect(brand).not.toHaveProperty('screenPaths');
   });
 
+  it('checks at most six distinct product screens in kit order', async () => {
+    const productFileIds = ['1', '2', '3', '4', '5', '6', '7', '8'].map(id => id.repeat(24));
+    const getFile = vi.fn(async () => ({ download_url: null, mime_type: 'image/png', file_size: 4 }));
+    const source = createKeyFrameBrandSource(
+      deps({ getBrandKit: async () => kit({ productFileIds: [LOGO, ...productFileIds], logoFileId: LOGO }), getFile })
+    );
+    await source('p1', workDir, new AbortController().signal);
+    expect(getFile.mock.calls).toEqual([LOGO, ...productFileIds.slice(0, 6)].map(id => [id]));
+  });
+
   it('leaves the logo off when the stream outgrows the cap its metadata declared', async () => {
     const oversized = deps({
       openDownload: async () => ({

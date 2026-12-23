@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -225,5 +225,38 @@ describe('rendered frame probe and brand caching', () => {
     await brand('memo-p4', workDir, signal);
     await brand('memo-p4', workDir, signal);
     expect(source).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps separate private brand files for accounts sharing a production', async () => {
+    const signal = new AbortController().signal;
+    const scope: { current: string | null } = { current: 'first-account' };
+    const directories: string[] = [];
+    const source = vi.fn(async (_productionId: string, directory: string) => {
+      directories.push(directory);
+      const logoPath = join(directory, 'brand-logo.png');
+      await writeFile(logoPath, tinyPng());
+      return { colors: [], logoPath };
+    });
+    const brand = memoizeBrandSource(
+      () => source,
+      () => ({ scope: () => scope.current })
+    );
+    try {
+      const first = await brand('shared-production', workDir, signal, 'first-kit');
+      expect(await brand('shared-production', workDir, signal, 'first-kit')).toEqual(first);
+      const updated = await brand('shared-production', workDir, signal, 'updated-kit');
+      expect(updated.logoPath).not.toBe(first.logoPath);
+      scope.current = null;
+      expect(await brand('shared-production', workDir, signal, 'updated-kit')).toEqual({ colors: [] });
+      scope.current = 'second-account';
+      const second = await brand('shared-production', workDir, signal, 'updated-kit');
+      expect(second.logoPath).not.toBe(updated.logoPath);
+      expect(source).toHaveBeenCalledTimes(3);
+      if (process.platform !== 'win32') {
+        for (const directory of directories) expect((await stat(directory)).mode & 0o777).toBe(0o700);
+      }
+    } finally {
+      await Promise.all(directories.map(directory => rm(directory, { recursive: true, force: true })));
+    }
   });
 });

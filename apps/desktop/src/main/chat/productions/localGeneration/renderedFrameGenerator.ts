@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { STUDIO_OUTPUT_DEFAULT_SIZES } from '@bike4mind/common';
@@ -28,7 +28,8 @@ export interface KeyFrameBrand {
 export type KeyFrameBrandSource = (
   productionId: string,
   workDir: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  brandRevision?: string
 ) => Promise<KeyFrameBrand>;
 
 const LOGO_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg']);
@@ -61,10 +62,16 @@ export function keyFrameSnapshotArgs(frameDir: string, outDir: string, atSeconds
 /** The brand kit, or the default palette when there is none or it cannot be read. */
 export async function readBrand(
   source: KeyFrameBrandSource | undefined,
-  request: Pick<LocalGenerationRequest, 'productionId' | 'workDir' | 'signal'>
+  request: Pick<LocalGenerationRequest, 'productionId' | 'workDir' | 'signal' | 'options'>
 ): Promise<KeyFrameBrand> {
   if (!source) return { colors: [] };
-  return source(request.productionId, request.workDir, request.signal).catch(() => ({ colors: [] }));
+  const revision = request.options?.brandRevision;
+  return source(
+    request.productionId,
+    request.workDir,
+    request.signal,
+    typeof revision === 'string' ? revision : undefined
+  ).catch(() => ({ colors: [] }));
 }
 
 /** Copies the brand logo into a composition directory; returns its name there, or nothing when it cannot be used. */
@@ -171,27 +178,56 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
   };
 }
 
+type BrandCacheOptions = { scope?: () => string | null; warn?: (message: string) => void };
+const brandTtl = (brand: KeyFrameBrand) => (brand.pending ? PENDING_BRAND_TTL_MS : BRAND_TTL_MS);
+const brands = createTtlMemo<KeyFrameBrand>(BRAND_TTL_MS, undefined, brandTtl);
 let brandSource: KeyFrameBrandSource | null = null;
-const brands = createTtlMemo<KeyFrameBrand>(BRAND_TTL_MS, undefined, brand =>
-  brand.pending ? PENDING_BRAND_TTL_MS : BRAND_TTL_MS
-);
+let brandCacheOptions: BrandCacheOptions = {};
 
 /** Main sets this once signed-in calls are possible; until then scenes use the default palette. */
-export function setKeyFrameBrandSource(source: KeyFrameBrandSource | null): void {
+export function setKeyFrameBrandSource(source: KeyFrameBrandSource | null, options: BrandCacheOptions = {}): void {
   brandSource = source;
+  brandCacheOptions = options;
   brands.clear();
 }
 
 /**
- * A production's brand is fetched once for a few minutes, not per shot. Each generation's work dir is removed when it
- * ends, so the files go to a folder of the production's own; a cached brand whose files are gone is fetched again.
+ * Keep a production's brand across shots in a private temporary directory for the cache lifetime.
  */
-export function memoizeBrandSource(source: () => KeyFrameBrandSource | null): KeyFrameBrandSource {
-  return async (productionId, _workDir, signal) => {
+export function memoizeBrandSource(
+  source: () => KeyFrameBrandSource | null,
+  options: () => BrandCacheOptions = () => ({})
+): KeyFrameBrandSource {
+  return async (productionId, _workDir, signal, brandRevision) => {
     const current = source();
-    if (!current) return { colors: [] };
-    const workDir = join(tmpdir(), 'b4m-studio-brand', fileSlug(productionId));
-    const brand = await brands.get(productionId, () => current(productionId, workDir, signal));
+    const { scope = () => '', warn } = options();
+    const account = scope();
+    if (!current || account === null) return { colors: [] };
+    const key = JSON.stringify([account, productionId]);
+    const load = async () => {
+      const directory = await mkdtemp(join(tmpdir(), 'b4m-studio-brand-'));
+      const cleanup = () =>
+        rm(directory, { recursive: true, force: true }).catch((error: unknown) => {
+          warn?.(`Could not remove temporary Studio brand images: ${String(error)}`);
+        });
+      try {
+        if (scope() !== account) throw new Error('Account changed while loading Studio brand images.');
+        const loaded = await current(productionId, directory, signal);
+        if (scope() !== account) throw new Error('Account changed while loading Studio brand images.');
+        if (loaded.logoPath || loaded.screenPaths?.length) {
+          setTimeout(() => void cleanup(), brandTtl(loaded)).unref();
+        } else {
+          await cleanup();
+        }
+        return loaded;
+      } catch (error) {
+        await cleanup();
+        throw error;
+      }
+    };
+    const cached = brands.get(key, load, brandRevision);
+    const brand = await cached;
+    if (scope() !== account) return { colors: [] };
     const files = [...(brand.logoPath ? [brand.logoPath] : []), ...(brand.screenPaths ?? [])];
     const present = await Promise.all(
       files.map(path =>
@@ -202,14 +238,18 @@ export function memoizeBrandSource(source: () => KeyFrameBrandSource | null): Ke
       )
     );
     if (present.includes(false)) {
-      brands.delete(productionId);
-      return brands.get(productionId, () => current(productionId, workDir, signal));
+      brands.delete(key, cached);
+      const reloaded = await brands.get(key, load, brandRevision);
+      return scope() === account ? reloaded : { colors: [] };
     }
-    return brand;
+    return scope() === account ? brand : { colors: [] };
   };
 }
 
 /** Shared by the key frame and clip generators, so a production's brand is read once for both steps. */
-export const sharedKeyFrameBrand = memoizeBrandSource(() => brandSource);
+export const sharedKeyFrameBrand = memoizeBrandSource(
+  () => brandSource,
+  () => brandCacheOptions
+);
 
 export const renderedFrameGenerator = createRenderedFrameGenerator({ brand: sharedKeyFrameBrand });

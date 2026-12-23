@@ -134,11 +134,13 @@ async function patchShot(
 /** The words a rendered scene lays out, and the shot's place in the cut that picks its template. */
 function sceneOptions(composition: ProductionComposition, shot: StudioShot): Record<string, unknown> {
   const index = composition.shots.findIndex(entry => entry.id === shot.id);
+  const { colors, fontFamily, logoFileId, productFileIds } = composition.brandKit;
   return {
     title: shot.title,
     description: shot.description,
     intent: shot.intent,
     captions: directorStepOn(composition.directorSteps, 'captions'),
+    brandRevision: JSON.stringify([colors, fontFamily, logoFileId, productFileIds]),
     ...(index >= 0 && { shotIndex: index, shotCount: composition.shots.length }),
   };
 }

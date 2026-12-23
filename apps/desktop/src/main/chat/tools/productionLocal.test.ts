@@ -49,6 +49,7 @@ function setup(
   };
   const composition = {
     supportsLocalMedia: true,
+    brandKit: { colors: [], productFileIds: [], characters: [] },
     shots: [current],
     timeline: { outputs: [{ aspectRatio: '9:16' }] },
   } as unknown as ProductionComposition;

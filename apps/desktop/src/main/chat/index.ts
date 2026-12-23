@@ -791,18 +791,23 @@ export function registerChat(
   });
   localImageEndpoint.useFile(join(userData, 'local-image-endpoint.json'));
   registerLocalImageEndpointIpc(ipcMain, localImageEndpoint);
-  const keyFrameFiles = () => {
-    const api = auth.getSessionBoundApiClient();
-    if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
-    return new MediaApiClient(api);
-  };
   setKeyFrameBrandSource(
-    createKeyFrameBrandSource({
-      getBrandKit: async id => (await directClient().get(id)).brandKit,
-      getFile: id => keyFrameFiles().getFile(id),
-      openDownload: (url, signal) => keyFrameFiles().openVideoDownload(url, signal),
+    async (productionId, workDir, signal) => {
+      const api = auth.getSessionBoundApiClient();
+      if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
+      const files = new MediaApiClient(api);
+      const productions = new ProductionsClient(api);
+      return createKeyFrameBrandSource({
+        getBrandKit: async id => (await productions.get(id)).brandKit,
+        getFile: id => files.getFile(id),
+        openDownload: (url, abort) => files.openVideoDownload(url, abort),
+        warn: line => logger.warn(line),
+      })(productionId, workDir, signal);
+    },
+    {
+      scope: () => (auth.getSessionBoundApiClient() ? accountScopeKey() : null),
       warn: line => logger.warn(line),
-    })
+    }
   );
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;

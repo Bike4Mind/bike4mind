@@ -64,6 +64,7 @@ async function download(
     deps.warn?.(`[studio] brand image ${fileId} left off the local scene: ${reason}`);
     return undefined;
   };
+  signal.throwIfAborted();
   try {
     const file = await deps.getFile(fileId);
     const extension = target.extensions[file.mime_type];
@@ -76,7 +77,7 @@ async function download(
     const opened = await deps.openDownload(file.download_url, signal);
     await mkdir(target.workDir, { recursive: true });
     const path = join(target.workDir, `${target.name}${extension}`);
-    await pipeline(opened.stream, byteLimit(target.maxBytes), createWriteStream(path), { signal });
+    await pipeline(opened.stream, byteLimit(target.maxBytes), createWriteStream(path, { flags: 'wx' }), { signal });
     return { path };
   } catch (error) {
     signal.throwIfAborted();
