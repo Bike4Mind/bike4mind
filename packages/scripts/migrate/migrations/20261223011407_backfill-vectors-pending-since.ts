@@ -31,14 +31,21 @@ const migration: MigrationFile = {
         vectorsPendingSince: null,
         $expr: { $lt: [{ $ifNull: ['$vectorizedChunkCount', 0] }, '$chunkCount'] },
       },
-      { projection: { _id: 1, chunkCount: 1, error: 1 } }
+      { projection: { _id: 1, chunkCount: 1, vectorizedChunkCount: 1, error: 1, vectorizeFailureCause: 1 } }
     );
 
     let pending = 0;
     let complete = 0;
     const startedAt = ctx?.startedAt.getTime() ?? Date.now();
     let outOfTime = false;
-    let batch: Array<{ _id: unknown; chunkCount: number; error?: string | null }> = [];
+    let changed = 0;
+    let batch: Array<{
+      _id: unknown;
+      chunkCount: number;
+      vectorizedChunkCount?: number | null;
+      error?: string | null;
+      vectorizeFailureCause?: string | null;
+    }> = [];
 
     const flush = async () => {
       if (batch.length === 0) return;
@@ -54,7 +61,7 @@ const migration: MigrationFile = {
       ]);
       const byFile = new Map(rows.map(r => [String(r._id), r]));
       const now = new Date();
-      await FabFile.collection.bulkWrite(
+      const { matchedCount } = await FabFile.collection.bulkWrite(
         batch.map(file => {
           // Missing chunk rows count as short too, not only rows without a vector.
           const row = byFile.get(String(file._id));
@@ -70,10 +77,20 @@ const migration: MigrationFile = {
                 ...(cause ? { vectorizeFailureCause: cause } : {}),
               }
             : { vectorized: true, vectorizedChunkCount: file.chunkCount };
-          return { updateOne: { filter: { _id: file._id as never }, update: { $set } } };
+          // A worker can finish, fail or re-chunk the file after the count above; write only if it has not.
+          const filter = {
+            _id: file._id as never,
+            vectorsPendingSince: null,
+            chunkCount: file.chunkCount,
+            vectorizedChunkCount: file.vectorizedChunkCount ?? null,
+            error: file.error ?? null,
+            vectorizeFailureCause: (file.vectorizeFailureCause ?? null) as never,
+          };
+          return { updateOne: { filter, update: { $set } } };
         }),
         { ordered: false }
       );
+      changed += batch.length - matchedCount;
       batch = [];
     };
 
@@ -89,6 +106,8 @@ const migration: MigrationFile = {
       `[backfill-vectors-pending-since] ${pending} file(s) short of vectors, ${complete} recounted as complete`
     );
     if (outOfTime) return { incomplete: true, reason: 'time budget reached; the next run continues' };
+    // A skipped row that is still short stays selected, so the next run recounts it.
+    if (changed > 0) return { incomplete: true, reason: `${changed} file(s) changed during the recount` };
   },
 
   down: async () => {},
