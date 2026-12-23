@@ -104,9 +104,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               src={`https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_IDS[0]}`}
               strategy="afterInteractive"
             />
-            <Script id="google-analytics" strategy="afterInteractive">
-              {gaBootstrapScript(GA_MEASUREMENT_IDS, GA_COOKIE_DOMAIN)}
-            </Script>
+            {/* A plain inline script, not next/script: it is then part of the prebuilt HTML, so the
+                build-time CSP hashes cover it (scripts/injectShellScriptHashes.mjs). It only queues
+                commands; gtag.js above sends them once it loads. */}
+            <script dangerouslySetInnerHTML={{ __html: gaBootstrapScript(GA_MEASUREMENT_IDS, GA_COOKIE_DOMAIN) }} />
           </>
         )}
         <StyleCacheProvider>

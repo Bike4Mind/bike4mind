@@ -26,6 +26,12 @@ vi.mock('next/server', () => {
   return { NextResponse: MockNextResponse };
 });
 
+// What the postbuild step writes over the placeholder (scripts/injectShellScriptHashes.mjs).
+vi.mock('./server/csp/shellScriptHashes', async importOriginal => ({
+  ...(await importOriginal<typeof import('./server/csp/shellScriptHashes')>()),
+  SHELL_SCRIPT_HASHES: 'aGFzaE9uZQ== aGFzaFR3bw==',
+}));
+
 import { proxy } from './proxy';
 import { bypassesServiceWorker } from './app/swRoutes';
 import type { NextRequest } from 'next/server';
@@ -859,5 +865,57 @@ describe('proxy [SECURITY] log lines redact share-link tokens', () => {
     expect(proxy(makeRequest(`https://app.bike4mind.com/a/${token}/%25zz`)).status).toBe(400);
     expect(warned()).toContain('Blocked malformed URL encoding');
     expect(warned()).not.toContain(token);
+  });
+});
+
+describe('proxy report-only shell policy', () => {
+  const REPORT_ONLY = 'Content-Security-Policy-Report-Only';
+  const scriptSrc = (policy: string | null) =>
+    policy
+      ?.split(';')
+      .find(d => d.trim().startsWith('script-src'))
+      ?.trim();
+
+  beforeEach(() => {
+    vi.stubEnv('NODE_ENV', 'production');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('allows the shell scripts by hash instead of unsafe-inline, and reports instead of blocking', () => {
+    const response = proxy(makeRequest('https://app.example.com/notebooks/abc'));
+    const reportOnly = response.headers.get(REPORT_ONLY);
+    expect(scriptSrc(reportOnly)).toBe(
+      "script-src 'self' 'sha256-aGFzaE9uZQ==' 'sha256-aGFzaFR3bw==' 'unsafe-eval' blob: https://accounts.google.com https://js.stripe.com https://apis.google.com https://cdn.jsdelivr.net https://www.googletagmanager.com https://www.redditstatic.com https://connect.facebook.net https://challenges.cloudflare.com"
+    );
+    expect(reportOnly).toContain('report-uri /api/csp-report;');
+    // The enforced policy is unchanged.
+    expect(scriptSrc(response.headers.get('Content-Security-Policy'))).toContain("'unsafe-inline'");
+  });
+
+  it('keeps every other directive the same as the enforced policy', () => {
+    const response = proxy(makeRequest('https://app.example.com/'));
+    const withoutScriptSrc = (policy: string | null) =>
+      (policy ?? '')
+        .split(';')
+        .map(d => d.trim())
+        .filter(d => d && !d.startsWith('script-src') && !d.startsWith('report-uri'));
+    expect(withoutScriptSrc(response.headers.get(REPORT_ONLY))).toEqual(
+      withoutScriptSrc(response.headers.get('Content-Security-Policy'))
+    );
+  });
+
+  it.each(['/status/incidents/abc', '/status/products/abc', '/api/user', '/p/page'])(
+    'is not sent on %s, which does not serve the prebuilt shell',
+    pathname => {
+      expect(proxy(makeRequest(`https://app.example.com${pathname}`)).headers.get(REPORT_ONLY)).toBeNull();
+    }
+  );
+
+  it('is not sent outside a production build, where the hashes are not written', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    expect(proxy(makeRequest('https://app.example.com/')).headers.get(REPORT_ONLY)).toBeNull();
   });
 });

@@ -15,6 +15,7 @@ import { allowsUsercontentRequest } from '@bike4mind/server-utils/utils/usercont
 import { HOP_PARAM } from '@bike4mind/server-utils/lib/hopNames';
 import { CAMPAIGN_WEB_VERSION_PATH } from '@bike4mind/server-utils/email/campaignWebVersion';
 import { redactTokenPath } from './server/middlewares/requestLogUrl';
+import { SHELL_SCRIPT_HASHES, shellScriptHashSources } from './server/csp/shellScriptHashes';
 
 // Blocks path traversal and null-byte injection before reaching the ISR cache layer (#7190)
 const PATH_TRAVERSAL_PATTERN = /(\.\.[/\\])|([/\\]\.\.)|(\.\.%2[fF])|(%2[fF]\.\.)/;
@@ -35,6 +36,10 @@ const isEmailWebVersionPath = (pathname: string) =>
 // sync with ORIGIN_VERIFY_HEADER in infra/router.ts. ORIGIN_VERIFY_SECRET is set only on
 // deployed stages (infra/web.ts), so self-host, local dev and tests are not gated.
 const ORIGIN_VERIFY_HEADER = 'x-b4m-origin-verify';
+const CSP_REPORT_PATH = '/api/csp-report';
+// Pages that render their own HTML per path (link-preview tags), so their inline scripts are not in
+// the build-time hash set of the prebuilt shell.
+const OWN_HTML_PATH = /^\/status\/(incidents|products)\//;
 
 const NEXT_ACTION_HEADER = 'next-action';
 
@@ -183,7 +188,9 @@ export function proxy(request: NextRequest) {
   // www.redditstatic.com, pixel config fetch from pixel-config.reddit.com, and the
   // conversion beacon (rp.gif) to alb.reddit.com — the latter goes in both img-src
   // and connect-src since the pixel may use either transport.
-  const scriptSrcPolicy = `'self' 'unsafe-inline'${wasmUnsafeEval}${devUnsafeEval} blob: https://accounts.google.com https://js.stripe.com https://apis.google.com https://cdn.jsdelivr.net https://www.googletagmanager.com https://www.redditstatic.com https://connect.facebook.net https://challenges.cloudflare.com`;
+  const scriptSrcHosts =
+    'blob: https://accounts.google.com https://js.stripe.com https://apis.google.com https://cdn.jsdelivr.net https://www.googletagmanager.com https://www.redditstatic.com https://connect.facebook.net https://challenges.cloudflare.com';
+  const scriptSrcPolicy = `'self' 'unsafe-inline'${wasmUnsafeEval}${devUnsafeEval} ${scriptSrcHosts}`;
   const styleSrcPolicy = `'self' 'unsafe-inline'`;
 
   // The shared-dev stage's files subdomain, derived from the account-tied SERVER_DOMAIN with
@@ -254,9 +261,10 @@ export function proxy(request: NextRequest) {
   const statusSiteOrigin = resolveStatusSiteOrigin(process.env.NEXT_PUBLIC_STATUS_PAGE_URL);
   const statusSiteHost = statusSiteOrigin ? ` ${statusSiteOrigin}` : '';
 
-  const cspHeader = `
+  const buildCsp = (scriptSrc: string) =>
+    `
     default-src 'self';
-    script-src ${scriptSrcPolicy}${pyodideHost};
+    script-src ${scriptSrc}${pyodideHost};
     style-src ${styleSrcPolicy};
     img-src 'self' blob: data: https://*.amazonaws.com https://www.google.com${gstaticHost} https://*.cloudfront.net${filesHost}${blogHost} https://avatars.githubusercontent.com https://*.google-analytics.com https://alb.reddit.com https://www.facebook.com${newsletterAssetHost}${mapTileHost}${socialImageHosts}${objectStoreHost}${whatsNewUpstreamHost};
     font-src 'self' https://fonts.gstatic.com https://fonts.googleapis.com data:;
@@ -269,8 +277,18 @@ export function proxy(request: NextRequest) {
     form-action 'self';
     worker-src 'self' blob:;
   `
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  const cspHeader = buildCsp(scriptSrcPolicy);
+  // The same policy with the prebuilt shell's inline scripts allowed by hash instead of
+  // 'unsafe-inline' (server/csp/shellScriptHashes.ts), sent report-only: it blocks nothing and
+  // reports what it would block to CSP_REPORT_PATH. It allows 'unsafe-eval' so that it reports only
+  // what dropping 'unsafe-inline' would change: the enforced policy above already blocks eval (a
+  // dependency probes for it on every page load). Only a production build carries the hashes.
+  const shellReportOnlyPolicy =
+    process.env.NODE_ENV === 'production'
+      ? `${buildCsp(`'self' ${shellScriptHashSources(SHELL_SCRIPT_HASHES)} 'unsafe-eval'${wasmUnsafeEval} ${scriptSrcHosts}`)} report-uri ${CSP_REPORT_PATH};`
+      : undefined;
 
   // CSP and HTML-only headers are meaningless on JSON API responses and add ~1KB overhead
   // per call. Browsers do not enforce CSP on non-HTML content types.
@@ -304,6 +322,9 @@ export function proxy(request: NextRequest) {
     !isEmailWebVersionPath(pathname)
   ) {
     response.headers.set('Content-Security-Policy', cspHeader);
+    if (shellReportOnlyPolicy && !OWN_HTML_PATH.test(pathname)) {
+      response.headers.set('Content-Security-Policy-Report-Only', shellReportOnlyPolicy);
+    }
     response.headers.set('X-Frame-Options', 'SAMEORIGIN');
     response.headers.set('X-XSS-Protection', '1; mode=block');
     // HYDRA-007: Restrict browser features. Use `(self)` not `()` for features
