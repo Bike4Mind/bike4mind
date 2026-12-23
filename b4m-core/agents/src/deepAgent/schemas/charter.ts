@@ -35,6 +35,8 @@ export const CharterIdentitySchema = z.object({
    * Absent = a standalone deep agent (the original mode).
    */
   linkedAgentId: z.string().min(1).optional(),
+  /** The mission was created with an API key, so its wakes are admitted as API key calls. Absent = not known. */
+  createdViaApiKey: z.boolean().optional(),
   /** Human-readable name. Public; appears in logs and dashboards. */
   name: z.string().min(1),
   /** Role / archetype, e.g. "paper-repro", "game-designer", "researcher". */
@@ -49,6 +51,7 @@ export type CharterIdentity = {
   agentId: string;
   ownerUserId: string;
   linkedAgentId?: string;
+  createdViaApiKey?: boolean;
   name: string;
   role: string;
   instantiatedAt: string;

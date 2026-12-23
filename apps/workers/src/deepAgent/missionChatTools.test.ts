@@ -22,9 +22,9 @@ vi.mock('@bike4mind/server-utils/deepAgent/wakeMetering', () => ({ assertOwnerCa
 import { insufficientCreditsError } from '@bike4mind/common';
 import { missionChatTools } from './missionChatTools';
 
-const run = (user: { id: string; isAdmin?: boolean; tags?: string[] }) =>
+const run = (user: { id: string; isAdmin?: boolean; tags?: string[] }, authOrigin = 'session') =>
   missionChatTools.create_mission
-    .implementation({ userId: user.id, user } as never)
+    .implementation({ userId: user.id, user, authOrigin } as never)
     .toolFn({ agentName: 'Cerebo', goal: 'Draft copy weekly' });
 
 describe('create_mission chat tool', () => {
@@ -58,6 +58,15 @@ describe('create_mission chat tool', () => {
       expect.anything()
     );
     expect(m.runMissionFirstWake).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['apiKey', true],
+    ['session', false],
+    ['internal', false],
+  ])('enrolls from a turn of origin %s with viaApiKey %s', async (authOrigin, viaApiKey) => {
+    await run({ id: 'u1', tags: ['Developer'] }, authOrigin);
+    expect(m.enrollMissionForAgent).toHaveBeenCalledWith(expect.objectContaining({ viaApiKey }), expect.anything());
   });
 
   it('discards the just-enrolled mission and surfaces the error when the first wake fails', async () => {

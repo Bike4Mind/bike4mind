@@ -184,6 +184,15 @@ describe('POST /api/agents/[id]/missions', () => {
     );
   });
 
+  it.each([
+    ['an API key', { apiKeyInfo: { scopes: [ApiKeyScope.WRITE_AGENTS] } }, true],
+    ['a session', {}, false],
+  ])('records whether %s created the mission', async (_label, extra, viaApiKey) => {
+    enrollMissionForAgent.mockRejectedValue(new Error('no agent x'));
+    await invoke('POST', developer, { id: 'a1' }, extra).run();
+    expect(enrollMissionForAgent).toHaveBeenCalledWith(expect.objectContaining({ viaApiKey }), expect.anything());
+  });
+
   it('asserts the agents:write scope with the request', async () => {
     enrollMissionForAgent.mockRejectedValue(new Error('no agent x'));
     const { req, run } = invoke('POST', developer);

@@ -60,6 +60,13 @@ describe('CharterSchema defaults', () => {
     expect(CharterSchema.parse(minimalCharterInput()).identity.linkedAgentId).toBeUndefined();
   });
 
+  it('keeps the API key origin, and parses a charter stored without it', () => {
+    const { identity } = minimalCharterInput();
+    const keyed = CharterSchema.parse({ ...minimalCharterInput(), identity: { ...identity, createdViaApiKey: true } });
+    expect(keyed.identity.createdViaApiKey).toBe(true);
+    expect(CharterSchema.parse(minimalCharterInput()).identity.createdViaApiKey).toBeUndefined();
+  });
+
   it('accepts an optional mission-log sessionId', () => {
     const withLog = CharterSchema.parse({ ...minimalCharterInput(), sessionId: 'session-42' });
     expect(withLog.sessionId).toBe('session-42');

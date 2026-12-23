@@ -22,6 +22,8 @@ export interface ICharterIdentity {
   ownerUserId: string;
   /** Mission linkage: the B4M AgentModel this charter belongs to (optional). */
   linkedAgentId?: string;
+  /** Created with an API key; absent on charters stored before the field existed. */
+  createdViaApiKey?: boolean;
   name: string;
   role: string;
   instantiatedAt: Date;
@@ -80,6 +82,7 @@ const IdentitySchema = new Schema<ICharterIdentity>(
     agentId: { type: String, required: true },
     ownerUserId: { type: String, required: true },
     linkedAgentId: { type: String },
+    createdViaApiKey: { type: Boolean },
     name: { type: String, required: true },
     role: { type: String, required: true },
     instantiatedAt: { type: Date, required: true },

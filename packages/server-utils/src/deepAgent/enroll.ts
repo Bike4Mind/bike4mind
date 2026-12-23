@@ -26,6 +26,8 @@ export interface EnrollDeepAgentInput {
   ownerUserId: string;
   /** Mission linkage: the B4M AgentModel this mission belongs to (optional). */
   linkedAgentId?: string;
+  /** Whether an API key asked for it. Derive from the server's own auth result, never from request input. */
+  viaApiKey?: boolean;
   name: string;
   /** Archetype; selects the toolbelt profile (e.g. 'paper-repro'). */
   role: string;
@@ -71,6 +73,7 @@ export async function enrollDeepAgent(
       agentId,
       ownerUserId: input.ownerUserId,
       ...(input.linkedAgentId ? { linkedAgentId: input.linkedAgentId } : {}),
+      ...(input.viaApiKey ? { createdViaApiKey: true } : {}),
       name: input.name,
       role: input.role,
       instantiatedAt: nowIso,

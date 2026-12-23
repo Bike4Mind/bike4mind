@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeepAgentStore } from '@bike4mind/agents';
-import { ForbiddenError, spendFrozenError, type ModelInfo } from '@bike4mind/common';
+import { ForbiddenError, spendFrozenError, type FreeTierFeatureAccess, type ModelInfo } from '@bike4mind/common';
 import { AI_ACCESS_PENDING_REVIEW_MESSAGE } from '@bike4mind/services/userService/accountState';
 import { Logger } from '@bike4mind/observability';
 
-const state = vi.hoisted(() => ({ disabled: false, restricted: false, failure: undefined as Error | undefined }));
+const state = vi.hoisted(() => ({
+  disabled: false,
+  restricted: false,
+  failure: undefined as Error | undefined,
+  featureRules: undefined as FreeTierFeatureAccess | undefined,
+}));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: {},
   userRepository: { findById: async () => ({ id: 'owner', tags: [] }) },
@@ -15,16 +20,22 @@ vi.mock('../billing/meterPlatformCompletion', async () => {
     assertOwnerCanAfford: vi.fn(),
     completionCeilingUsd: vi.fn(),
     isCreditsEnforced: vi.fn(),
-    createCompletionMeter: () => async (model: ModelInfo) => {
-      if (state.failure) throw state.failure;
-      const admission = createModelAdmission({
-        user: { tags: [] },
-        models: [{ ...model, disabled: state.disabled }],
-        configs: state.restricted ? [{ ...model, enabled: true, allowedUserTags: ['vip'] }] : [],
-      });
-      await admission.assert(model.id);
-      return { refund: async () => {}, settle: async () => 0 };
-    },
+    createCompletionMeter:
+      (_owner: unknown, _logger: unknown, _label: string, opts?: { viaApiKey?: boolean }) =>
+      async (model: ModelInfo) => {
+        if (state.failure) throw state.failure;
+        const admission = createModelAdmission({
+          user: { tags: [] },
+          models: [{ ...model, disabled: state.disabled }],
+          configs: state.restricted ? [{ ...model, enabled: true, allowedUserTags: ['vip'] }] : [],
+          ...(state.featureRules && {
+            freeTierAllowedModels: Object.assign(new Set([model.id]), { featureRules: state.featureRules }),
+          }),
+          call: { feature: 'chat', viaApiKey: opts?.viaApiKey },
+        });
+        await admission.assert(model.id);
+        return { refund: async () => {}, settle: async () => 0 };
+      },
   };
 });
 
@@ -39,6 +50,32 @@ beforeEach(() => {
   state.disabled = false;
   state.restricted = false;
   state.failure = undefined;
+  state.featureRules = undefined;
+});
+
+describe('missionWakeMeter API key signal', () => {
+  const wake = async (identity: { createdViaApiKey?: boolean }) => {
+    const missionStore = {
+      loadCharter: async () => ({ identity: { ownerUserId: 'owner', ...identity } }),
+    } as unknown as DeepAgentStore;
+    const meter = await missionWakeMeter(missionStore, 'mission', new Logger());
+    return meter(model, [], 100);
+  };
+
+  it('admits the wakes of a mission created with an API key as API key calls', async () => {
+    state.featureRules = { chat: { allowApiKey: false } };
+    await expect(wake({ createdViaApiKey: true })).rejects.toBeInstanceOf(MissionModelRefusedError);
+  });
+
+  it('admits a mission stored before the field existed as before', async () => {
+    state.featureRules = { chat: { allowApiKey: false } };
+    await expect(wake({})).resolves.toBeDefined();
+  });
+
+  it('changes nothing for a mission created with an API key while there are no rules', async () => {
+    state.featureRules = {};
+    await expect(wake({ createdViaApiKey: true })).resolves.toBeDefined();
+  });
 });
 
 describe('missionWakeMeter admission refusals', () => {

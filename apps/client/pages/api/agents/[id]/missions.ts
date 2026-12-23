@@ -123,6 +123,7 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
           b4mAgentId,
           callerUserId: userId,
           callerIsAdmin: req.user?.isAdmin,
+          viaApiKey: Boolean(req.apiKeyInfo),
           goal: input.goal,
           role: input.role,
           successCriteria: input.successCriteria,

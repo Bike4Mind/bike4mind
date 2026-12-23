@@ -4,6 +4,7 @@ import DeepAgentCharterModel, { deepAgentCharterRepository, type IDeepAgentChart
 import DeepAgentHandoffModel, { deepAgentHandoffRepository } from '../DeepAgentHandoffModel';
 import DeepAgentEpisodeModel, { deepAgentEpisodeRepository } from '../DeepAgentEpisodeModel';
 import { IDriveVector } from '../deepAgentTypes';
+import { deserializeCharter, serializeCharter } from '../deepAgentMappers';
 
 const DRIVES: IDriveVector = {
   curiosity: 0.5,
@@ -51,6 +52,18 @@ describe('deep agent persistence', () => {
   });
 
   describe('DeepAgentCharterRepository', () => {
+    it('keeps the API key origin across wake saves, and leaves it absent on a charter stored without it', async () => {
+      const origins: Record<string, boolean | undefined> = {};
+      for (const [agentId, origin] of Object.entries({ keyed: { createdViaApiKey: true }, older: {} })) {
+        const input = charterInput(agentId);
+        await deepAgentCharterRepository.saveVersioned({ ...input, identity: { ...input.identity, ...origin } });
+        const loaded = serializeCharter((await deepAgentCharterRepository.findByAgentId(agentId))!);
+        await deepAgentCharterRepository.saveVersioned(deserializeCharter({ ...loaded, version: 1 }));
+        origins[agentId] = (await deepAgentCharterRepository.findByAgentId(agentId))!.identity.createdViaApiKey;
+      }
+      expect(origins).toEqual({ keyed: true, older: undefined });
+    });
+
     it('creates and finds a charter by agentId', async () => {
       await deepAgentCharterRepository.create(charterInput('agent-charter-1'));
       const found = await deepAgentCharterRepository.findByAgentId('agent-charter-1');

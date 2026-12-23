@@ -85,6 +85,14 @@ describe('enrollDeepAgent', () => {
     expect(standalone.charter.identity.linkedAgentId).toBeUndefined();
   });
 
+  it('records an API key creation on the identity, and nothing otherwise', async () => {
+    const { d } = deps();
+    const viaKey = await enrollDeepAgent({ ...baseInput, viaApiKey: true }, d);
+    expect(viaKey.charter.identity.createdViaApiKey).toBe(true);
+    const viaSession = await enrollDeepAgent({ ...baseInput, viaApiKey: false }, d);
+    expect(viaSession.charter.identity).not.toHaveProperty('createdViaApiKey');
+  });
+
   it('rejects a malformed enrollment (empty name) before saving', async () => {
     const { d, saved, enqueued } = deps();
     await expect(enrollDeepAgent({ ...baseInput, name: '' }, d)).rejects.toThrow();
