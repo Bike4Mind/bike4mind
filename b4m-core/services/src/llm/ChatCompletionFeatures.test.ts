@@ -6654,6 +6654,7 @@ describe('ProjectFeature system prompts as instructions', () => {
     chunked?: boolean;
     derived?: string[];
     readable?: string[];
+    notebookAuthor?: string;
   }) => {
     const fabFilesToMessages = vi.fn(async (ids: string[]) => {
       if (ids.length === 1 && opts.texts[ids[0]] !== undefined) {
@@ -6684,7 +6685,11 @@ describe('ProjectFeature system prompts as instructions', () => {
       sessionId: 'session1',
       user: { id: opts.requesterId ?? INVOKER },
       db: {
-        sessions: { findAllByIds: vi.fn(async () => [{ id: 's1', knowledgeIds: opts.derived ?? [] }]) },
+        sessions: {
+          findAllByIds: vi.fn(async () => [
+            { id: 's1', userId: opts.notebookAuthor ?? OWNER, knowledgeIds: opts.derived ?? [] },
+          ]),
+        },
         fabfiles: { find: vi.fn(async () => []), shareable: { findAllAccessibleByIds } },
         projects: { pullFileReferences: vi.fn(async () => undefined) },
       },
@@ -6815,7 +6820,23 @@ describe('ProjectFeature system prompts as instructions', () => {
     expect(fabFilesToMessages.mock.calls.at(-1)?.[0]).toEqual(['data1', 'n1']);
   });
 
-  it("leaves the owner's notebook files alone, with no readability lookup", async () => {
+  it("drops another member's unreadable notebook files on the owner's turn too", async () => {
+    const { feature, fabFilesToMessages } = wire({
+      prompts: [],
+      authors: {},
+      texts: {},
+      requesterId: OWNER,
+      notebookAuthor: MEMBER,
+      derived: ['n1', 'n2'],
+      readable: ['n2'],
+    });
+
+    await run(feature);
+
+    expect(fabFilesToMessages.mock.calls.at(-1)?.[0]).toEqual(['data1', 'n2']);
+  });
+
+  it("keeps the caller's own notebook attachments so a missing one is still reported", async () => {
     const { feature, fabFilesToMessages, findAllAccessibleByIds } = wire({
       prompts: [],
       authors: {},
