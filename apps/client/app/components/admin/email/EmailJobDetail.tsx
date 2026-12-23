@@ -692,21 +692,23 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   const canSendMeTest = Boolean(formData.name && formData.templateId);
   const sendBlockedHint = !formData.recipientType
     ? 'Pick an audience to send.'
-    : !currentPreview && !hasNoSpecificEmails
-      ? currentPreviewError
-        ? `Could not count this audience: ${currentPreviewError}`
-        : 'Counting the audience.'
-      : !currentPreview?.eligibleCount
-        ? 'This audience has no eligible recipients.'
-        : !canSave
-          ? 'Fill in the required campaign fields to send.'
-          : isEditing && hasUnsavedChanges
-            ? 'Save the campaign, then check its preview to send.'
-            : !previewReady
-              ? 'Waiting for the preview of the saved campaign.'
-              : unresolvedBonusTokens.length > 0
-                ? `Add a bonus for ${unresolvedBonusTokens.join(', ')} in Reward, or remove the token, to send.`
-                : null;
+    : !selectedTemplate && !isLoadingTemplates
+      ? 'Pick a template from the list to send.'
+      : !currentPreview && !hasNoSpecificEmails
+        ? currentPreviewError
+          ? `Could not count this audience: ${currentPreviewError}`
+          : 'Counting the audience.'
+        : !currentPreview?.eligibleCount
+          ? 'This audience has no eligible recipients.'
+          : !canSave
+            ? 'Fill in the required campaign fields to send.'
+            : isEditing && hasUnsavedChanges
+              ? 'Save the campaign, then check its preview to send.'
+              : !previewReady
+                ? 'Waiting for the preview of the saved campaign.'
+                : unresolvedBonusTokens.length > 0
+                  ? `Add a bonus for ${unresolvedBonusTokens.join(', ')} in Reward, or remove the token, to send.`
+                  : null;
 
   // Every send and schedule, saved or not, is confirmed in a dialog. A send outside the staff domains also
   // carries the confirmed count, typed from TYPED_CONFIRM_RECIPIENT_THRESHOLD recipients up; the server

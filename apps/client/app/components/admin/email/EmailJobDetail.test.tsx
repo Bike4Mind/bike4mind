@@ -1111,6 +1111,25 @@ describe('EmailJobDetail', () => {
         expect(audienceCount('logged_in_users')).toHaveTextContent('812 recipients');
       });
 
+      it('asks for a template instead of counting forever when none is picked', () => {
+        m.job = undefined;
+        renderDetail();
+        pickAudience('all_users');
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Pick a template from the list to send.');
+      });
+
+      it('asks for a template when the saved one is not in the list, but not while the list loads', () => {
+        m.job = { ...draftJob(), templateId: 'gone' };
+        m.templatesLoading = true;
+        const { unmount } = renderDetail('job1');
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Counting the audience.');
+        unmount();
+
+        m.templatesLoading = false;
+        renderDetail('job1');
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Pick a template from the list to send.');
+      });
+
       it("never shows or sends the previous audience's count while a new one loads", async () => {
         const calls = deferredPreviews();
         renderDetail('job1');
