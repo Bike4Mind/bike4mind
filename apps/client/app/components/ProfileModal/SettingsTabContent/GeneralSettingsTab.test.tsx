@@ -185,6 +185,9 @@ describe('GeneralSettingsTab switch names', () => {
       expect(input.value).toBe(String(value));
       expect(getComputedStyle(input).minWidth).toBe('5ch');
       expect(getComputedStyle(input.parentElement!).width).toBe('auto');
+      const text = screen.getByTestId('settings-max-visible-lines-text');
+      expect(getComputedStyle(text).flexBasis).toBe('12rem');
+      expect(getComputedStyle(text.parentElement!).flexWrap).toBe('wrap');
     } finally {
       delete userSettings.autoCollapseContent;
       delete userSettings.maxVisibleLines;
