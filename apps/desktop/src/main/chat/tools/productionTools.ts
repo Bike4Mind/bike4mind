@@ -4,10 +4,10 @@ import {
   STUDIO_COMPOSITION_LIMITS,
   STUDIO_TIMELINE_LIMITS,
   directorStepOn,
+  isStudioLocalFileId,
   withDirectorProduct,
   type DirectorOptionalStep,
   type ProductionAction,
-  type StudioCompositionResponse,
   type StudioCompositionUpdateInput,
   type StudioShot,
 } from '@bike4mind/common';
@@ -22,6 +22,7 @@ import {
   shotPicture,
   withDirectorTracks,
 } from './productionLayout';
+import type { ProductionRead } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
 import { localAudio, localClip, localStep, localTake, runsHere } from './productionLocal';
 import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
@@ -36,7 +37,7 @@ import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
  * approval, the way the media tools do.
  */
 
-export type ProductionComposition = StudioCompositionResponse;
+export type ProductionComposition = ProductionRead;
 
 /** What the production tools reach the server through; bound to the directed session's production. */
 export interface ProductionToolContext {
@@ -567,14 +568,35 @@ async function planShots(input: Record<string, unknown>, production: ProductionT
 const needsTakes = (shot: StudioShot, plan: Pick<ShotPlan, 'retake'>) =>
   !!shot.prompt && (plan.retake || !shot.chosenFileId);
 
+// Credits animation runs on the server, which cannot read a take kept on this computer.
+const LOCAL_TAKE_ON_CREDITS =
+  'clip not started: the chosen take is only on this computer, so it cannot be animated with credits. ' +
+  'Set Animated clips to Generate locally, or make the take with credits.';
+
+// A local retake can fail and leave the shot's current take in place, so only a take already known to be local
+// is left out of the credit count.
+const localStillOnly = (shot: StudioShot, plan: ShotPlan, production: ProductionToolContext): boolean => {
+  if (needsTakes(shot, plan) && !runsHere(production, 'images')) return false;
+  const take = plan.chosen.find(entry => entry.shotId === shot.id)?.fileId ?? shot.chosenFileId;
+  return take ? isStudioLocalFileId(take) : runsHere(production, 'images');
+};
+
 function cloudShotWork(plan: ShotPlan, production: ProductionToolContext): { takes: number; clips: number } {
   const takes = runsHere(production, 'images') ? 0 : plan.selected.filter(shot => needsTakes(shot, plan)).length;
   // A new pick or a retake drops the shot's clip before the animation pass, so that shot is animated again.
   const willAnimate = (shot: StudioShot) =>
     plan.reanimate || !shot.clipFileId || plan.chosen.some(entry => entry.shotId === shot.id) || needsTakes(shot, plan);
-  const clips = plan.animate && !runsHere(production, 'clips') ? plan.selected.filter(willAnimate).length : 0;
+  const clips =
+    plan.animate && !runsHere(production, 'clips')
+      ? plan.selected.filter(shot => willAnimate(shot) && !localStillOnly(shot, plan, production)).length
+      : 0;
   return { takes, clips };
 }
+
+// The runner gives each call its own context. A refresh may discover paid work even after the
+// approval check found none, so that call must still run only free steps.
+const freeShotCalls = new WeakSet<ToolContext>();
+const SHOT_CREDITS_NEED_APPROVAL = 'The shot changed. Run this step again to approve credits.';
 
 export const productionGenerateShotTool: ToolDefinition = {
   schema: {
@@ -614,10 +636,13 @@ export const productionGenerateShotTool: ToolDefinition = {
 
   async needsApproval(input, context) {
     const production = context.production;
+    freeShotCalls.delete(context);
     if (!production?.local) return true;
     try {
       const { takes, clips } = cloudShotWork(await planShots(input, requireProduction(input, context)), production);
-      return takes > 0 || clips > 0;
+      if (takes > 0 || clips > 0) return true;
+      freeShotCalls.add(context);
+      return false;
     } catch {
       return true;
     }
@@ -640,6 +665,7 @@ export const productionGenerateShotTool: ToolDefinition = {
     waitingOnJobs(context, async () => {
       const production = requireProduction(input, context);
       const { client, compositionId } = production;
+      const freeOnly = freeShotCalls.delete(context);
       const plan = await planShots(input, production);
       const deadline = Date.now() + (production.waitMs ?? DEFAULT_WAIT_MS);
       const sessionId = context.sessionId ?? '';
@@ -684,6 +710,10 @@ export const productionGenerateShotTool: ToolDefinition = {
             () => localTake(local, plan.composition, shot, context.signal),
             message => note(shot.id, { problem: `take failed: ${message}` })
           );
+          continue;
+        }
+        if (freeOnly) {
+          note(shot.id, { problem: SHOT_CREDITS_NEED_APPROVAL });
           continue;
         }
         const action: ProductionAction = { kind: 'regenerate_shot', shotId: shot.id };
@@ -745,6 +775,14 @@ export const productionGenerateShotTool: ToolDefinition = {
               message => note(shot.id, { problem: `clip failed: ${message}` })
             );
             if (fallback) note(shot.id, { problem: fallback });
+            continue;
+          }
+          if (shot.chosenFileId && isStudioLocalFileId(shot.chosenFileId)) {
+            note(shot.id, { problem: LOCAL_TAKE_ON_CREDITS });
+            continue;
+          }
+          if (freeOnly) {
+            note(shot.id, { problem: SHOT_CREDITS_NEED_APPROVAL });
             continue;
           }
           const action: ProductionAction = { kind: 'animate_shot', shotId: shot.id };

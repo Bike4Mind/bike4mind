@@ -51,6 +51,7 @@ import { createSessionTurn, runSessionTurnGates, type SessionTurnCaller } from '
 import {
   MCP_KEY_TURN_FLAGS,
   assertMcpKeyOwnsNotebook,
+  assertTurnProjectReadable,
   createTurnNotebook,
   mcpKeyDeniedTools,
 } from '../turns/turnPolicy';
@@ -133,6 +134,7 @@ function toInvokeBody(body: SessionTurnRequest, composer?: SessionTurnComposerOp
       ...(body.max_tokens !== undefined ? { max_tokens: body.max_tokens } : {}),
       ...(body.thinking ? { thinking: body.thinking } : {}),
     },
+    ...(body.project_id ? { projectId: body.project_id } : {}),
     ...(body.prompt_mode ? { promptMode: body.prompt_mode } : {}),
     ...(body.client_submitted_at !== undefined ? { clientSubmittedAt: body.client_submitted_at } : {}),
   };
@@ -296,6 +298,8 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
 
       const origin = resolveSessionOrigin({ apiKeyInfo, headers: req.headers });
       if (mcpKey && body.session_id) await assertMcpKeyOwnsNotebook(caller, body.session_id);
+      // Before a notebook is opened, so a refused project leaves nothing behind.
+      if (body.project_id) await assertTurnProjectReadable(caller, body.project_id);
       // An MCP key with no tool_mode runs without tools.
       const toolMode = body.tool_mode ?? (mcpKey ? 'fast' : undefined);
       let createdNotebookId: string | undefined;

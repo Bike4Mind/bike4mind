@@ -1,5 +1,6 @@
 import {
   detectionCaseBriefSchema,
+  type AccountCampaignLink,
   type DetectionCaseAccount,
   type DetectionCaseAction,
   type DetectionCaseBrief,
@@ -9,18 +10,29 @@ import {
   type DetectionCaseReasonKey,
   type DetectionCaseShape,
 } from '@bike4mind/common';
+import {
+  CAMPAIGN_MIN_ACCOUNTS,
+  campaignFacts,
+  sharedUsernamePattern,
+  type CampaignAccount,
+  type CampaignFacts,
+} from '../campaignFacts/campaignFacts';
+import { matchedSetupGroup } from '../campaignFacts/matchedSetupGroup';
 
 /**
  * The deterministic case brief for one detection (contract: b4m-core/common/src/schemas/detectionCaseBrief.ts).
- * Pure: the loader (loadCaseBriefs.ts) reads the accounts. Conservative by design, precision over recall:
- * - likely_abuse needs 2+ accounts on one uncommon device (IP or carrier alone never counts) AND a
- *   farming marker on those accounts: a disposable or alias domain, or shape markers (random plus-tags,
- *   dotted Gmail, generated local parts, keyboard-mash usernames) on 2+ of them or on the newest while a
- *   sibling drained its grant. A device is only a link when it is uncommon: the same spread-across-
+ * Pure: the loader (loadCaseBriefs.ts) reads the accounts. Conservative by design, precision over recall.
+ * likely_abuse has two routes, and IP or carrier alone is never one:
+ * - Device: 2+ accounts on one uncommon device AND a farming marker on those accounts: a disposable or
+ *   alias domain, or shape markers (random plus-tags, dotted Gmail, generated local parts, keyboard-mash
+ *   usernames) on 2+ of them or on the newest while a sibling drained its grant. A device is only a link when it is uncommon: the same spread-across-
  *   networks guard as the ban-evasion rule (b4m-core/services/src/userService/deviceLinkage.ts), since a
  *   mainstream profile (one managed laptop model on one browser build) is shared by strangers.
- * - A suspend recommendation names only the linked accounts that carry a marker or drained a grant;
- *   every other active account in the case is listed with the reason it was left out.
+ *   It recommends suspending only the linked accounts that carry a marker or drained a grant.
+ * - Throwaway domain: 3+ accounts on one throwaway mail domain AND, among them, one username pattern on
+ *   3+, one group of 3+ that all matched each other's setup steps, or a member suspended for abuse. It
+ *   recommends suspending every active account on that domain. A shared company domain is never enough: colleagues share one too.
+ * Every other active account in the case is listed with the reason it was left out.
  * - likely_legitimate needs the same name across accounts, no marker at all and little spend.
  * - Everything else needs a human look.
  * Spend is always usage-event spend: a balance of 0 can be a withheld grant, never proof of spend.
@@ -45,6 +57,8 @@ export type CaseBriefAccountInput = {
   signupAsn: number | null;
   /** Whether the signup network is hosting (datacenter or anonymous IP); null when unknown. */
   hostingNetwork: boolean | null;
+  /** What campaignFacts.ts compares; null when the account has no user record. */
+  campaign: CampaignAccount | null;
 };
 
 export type CaseBriefOptions = {
@@ -53,6 +67,8 @@ export type CaseBriefOptions = {
    * the baseline network spread and answers true for every key when the spread could not be read.
    */
   isCommonDevice: (deviceKey: string) => boolean;
+  /** The pair links the detection recorded; matching setup steps are read from them. */
+  links?: readonly AccountCampaignLink[];
 };
 
 type Reasons = DetectionCaseReason[];
@@ -117,9 +133,12 @@ const MARKER_REASONS: readonly { flag: keyof DetectionCaseShape; key: DetectionC
 const hasShapeMarker = (shape: DetectionCaseShape) => SHAPE_MARKERS.some(flag => shape[flag]);
 const hasAnyMarker = (shape: DetectionCaseShape) => MARKER_REASONS.some(({ flag }) => shape[flag]);
 
-function markerReasons(scope: readonly CaseBriefAccountInput[]): Reasons {
+/** `onListedDomain` are the accounts the throwaway-domain line already covers. */
+function markerReasons(scope: readonly CaseBriefAccountInput[], onListedDomain: ReadonlySet<string>): Reasons {
   return MARKER_REASONS.flatMap(({ flag, key, label }) => {
-    const marked = scope.filter(input => input.account.shape[flag]);
+    const marked = scope.filter(
+      input => input.account.shape[flag] && !(flag === 'disposableDomain' && onListedDomain.has(input.account.userId))
+    );
     if (marked.length === 0) return [];
     const domains = [...new Set(marked.flatMap(input => input.emailDomain ?? []))];
     const where = flag === 'disposableDomain' && domains.length > 0 ? ` (${domains.join(', ')})` : '';
@@ -144,8 +163,11 @@ function drainedSibling(scope: readonly CaseBriefAccountInput[], newest: CaseBri
 
 type FarmingEvidence = { farming: boolean; reasons: Reasons };
 
-function farmingEvidence(scope: readonly CaseBriefAccountInput[]): FarmingEvidence {
-  const reasons = markerReasons(scope);
+function farmingEvidence(
+  scope: readonly CaseBriefAccountInput[],
+  onListedDomain: ReadonlySet<string>
+): FarmingEvidence {
+  const reasons = markerReasons(scope, onListedDomain);
   const domainMarker = scope.some(input => input.account.shape.disposableDomain || input.account.shape.aliasDomain);
   const shapeMarked = scope.filter(input => hasShapeMarker(input.account.shape));
   const newest = newestOf(scope);
@@ -201,6 +223,71 @@ const NAME_TEXT = {
   distinct_names: 'Different names on the accounts',
 } as const;
 
+const throwawayGroups = (facts: CampaignFacts) =>
+  facts.throwawayDomains.filter(group => group.userIds.size >= CAMPAIGN_MIN_ACCOUNTS);
+
+const intersection = (ids: ReadonlySet<string>, others: ReadonlySet<string>) =>
+  new Set([...ids].filter(id => others.has(id)));
+
+/** One line per campaign fact that holds, over the whole case. */
+function campaignReasons(facts: CampaignFacts): Reasons {
+  const reasons: Reasons = [];
+  const groups = throwawayGroups(facts);
+  if (groups.length > 0) {
+    const count = groups.reduce((sum, group) => sum + group.userIds.size, 0);
+    const where = groups.length === 1 ? 'one throwaway domain' : `${groups.length} throwaway domains`;
+    reasons.push({
+      key: 'throwaway_domain_group',
+      text: `${plural(count, 'account')} on ${where} (${groups.map(group => group.domain).join(', ')})`,
+    });
+  }
+  if (facts.usernamePattern.size >= CAMPAIGN_MIN_ACCOUNTS) {
+    reasons.push({ key: 'username_pattern', text: `${facts.usernamePattern.size} usernames follow the same pattern` });
+  }
+  const suspended = facts.suspendedForAbuse.size;
+  if (suspended > 0) {
+    reasons.push({
+      key: 'suspended_for_abuse',
+      text: `${plural(suspended, 'account')} in this group ${suspended === 1 ? 'is' : 'are'} already suspended for abuse`,
+    });
+  }
+  return reasons;
+}
+
+type ThrowawayRoute = { userIds: ReadonlySet<string>; reasons: Reasons; matchingSetup: Reasons };
+
+/**
+ * The accounts on every throwaway domain that meets the second route; null when none does. Each domain
+ * has to meet it with its own accounts, so evidence elsewhere in the case never reaches them.
+ */
+function throwawayRoute(
+  accounts: readonly CampaignAccount[],
+  facts: CampaignFacts,
+  links: readonly AccountCampaignLink[] | undefined
+): ThrowawayRoute | null {
+  const domains = throwawayGroups(facts).map(({ userIds }) => ({
+    userIds,
+    sameSetup: matchedSetupGroup(links, userIds).length,
+  }));
+  const qualifying = domains.filter(
+    ({ userIds, sameSetup }) =>
+      sharedUsernamePattern(accounts.filter(account => userIds.has(account.userId))).size >= CAMPAIGN_MIN_ACCOUNTS ||
+      sameSetup >= CAMPAIGN_MIN_ACCOUNTS ||
+      intersection(userIds, facts.suspendedForAbuse).size > 0
+  );
+  if (qualifying.length === 0) return null;
+  const userIds = new Set(qualifying.flatMap(group => [...group.userIds]));
+  // The largest single group: groups on different domains never add up.
+  const sameSetup = Math.max(...qualifying.map(domain => domain.sameSetup));
+  const setupReasons: Reasons =
+    sameSetup >= CAMPAIGN_MIN_ACCOUNTS
+      ? [{ key: 'matching_setup_steps', text: `${sameSetup} accounts ran the same setup steps at matching times` }]
+      : [];
+  // Read over the route's own accounts, so the headline never cites evidence held by others in the case.
+  const own = campaignReasons(campaignFacts(accounts.filter(account => userIds.has(account.userId))));
+  return { userIds, reasons: [...own, ...setupReasons], matchingSetup: setupReasons };
+}
+
 function abuseAction(scope: readonly CaseBriefAccountInput[]): DetectionCaseAction {
   const domains = new Set(scope.map(input => input.emailDomain));
   const [domain] = domains;
@@ -221,11 +308,33 @@ function abuseAction(scope: readonly CaseBriefAccountInput[]): DetectionCaseActi
   return suspend.length > 0 ? { kind: 'suspend', userIds: suspend } : { kind: 'none' };
 }
 
+/** Adds every active account of the throwaway route to the device route's action. */
+function withThrowawayAccounts(
+  accounts: readonly CaseBriefAccountInput[],
+  deviceAction: DetectionCaseAction,
+  route: ThrowawayRoute | null
+): DetectionCaseAction {
+  if (!route) return deviceAction;
+  const covered = new Set(deviceAction.kind === 'none' ? [] : deviceAction.userIds);
+  const userIds = accounts
+    .filter(({ account }) => account.status === 'active')
+    .map(({ account }) => account.userId)
+    .filter(id => covered.has(id) || route.userIds.has(id));
+  // A domain block stays while every account to cover is on that domain: it suspends them and stops the next.
+  const domains = new Map(accounts.map(input => [input.account.userId, input.emailDomain]));
+  if (deviceAction.kind === 'block_domain' && userIds.every(id => domains.get(id) === deviceAction.domain)) {
+    return { ...deviceAction, userIds };
+  }
+  if (userIds.length === covered.size) return deviceAction;
+  return { kind: 'suspend', userIds };
+}
+
 /** The active accounts in the case that `action` leaves out, each with why. */
 function actionExclusions(
   accounts: readonly CaseBriefAccountInput[],
   linked: readonly CaseBriefAccountInput[],
-  action: DetectionCaseAction
+  action: DetectionCaseAction,
+  offScope: (userId: string) => DetectionCaseExclusion['reason']
 ): DetectionCaseExclusion[] {
   const covered = new Set(action.kind === 'none' ? [] : action.userIds);
   const linkedIds = new Set(linked.map(input => input.account.userId));
@@ -233,7 +342,7 @@ function actionExclusions(
     .filter(input => input.account.status === 'active' && !covered.has(input.account.userId))
     .map(({ account }) => ({
       userId: account.userId,
-      reason: linkedIds.has(account.userId) ? 'no_own_evidence' : 'not_device_linked',
+      reason: linkedIds.has(account.userId) ? 'no_own_evidence' : offScope(account.userId),
     }));
 }
 
@@ -259,7 +368,7 @@ export function buildDetectionCaseBrief(
   if (accounts.length < 2) {
     const reasons: Reasons = [
       { key: 'single_account', text: 'Only one account in this case, so there is nothing to compare' },
-      ...markerReasons(accounts),
+      ...markerReasons(accounts, new Set()),
       spendReason(accounts).reason,
     ];
     return parse({ conclusion: 'needs_review', headline: 'One account; needs a look', reasons, members });
@@ -269,30 +378,48 @@ export function buildDetectionCaseBrief(
   const hosting = accounts.some(input => input.hostingNetwork !== false);
   const device = deviceReason(linked.length, commonOnly, sharesNetwork(accounts), hosting);
   const spend = spendReason(accounts);
-  const names = nameMatch(accounts);
+  const campaignAccounts = accounts.flatMap(input => input.campaign ?? []);
+  const facts = campaignFacts(campaignAccounts);
+  const campaign = campaignReasons(facts);
+  const onListedDomain = new Set(throwawayGroups(facts).flatMap(group => [...group.userIds]));
+  const match = nameMatch(accounts);
+  // Different names say little once the usernames are visibly one series.
+  const names = match === 'distinct_names' && campaign.some(reason => reason.key === 'username_pattern') ? null : match;
   const close = closeSignupReason(members);
   const context = [close, names ? { key: names, text: NAME_TEXT[names] } : null].filter(
     (reason): reason is DetectionCaseReason => reason !== null
   );
 
-  if (linked.length >= 2) {
-    const evidence = farmingEvidence(linked);
-    if (evidence.farming) {
-      const marker = evidence.reasons[0]?.text.toLowerCase() ?? 'farming markers';
-      const action = abuseAction(linked);
-      return parse({
-        conclusion: 'likely_abuse',
-        headline: `${plural(linked.length, 'account')} on one device; ${marker}`,
-        // A name match is a same-person signal; listed under abuse it would read as evidence for it.
-        reasons: [device, ...evidence.reasons, ...(close ? [close] : []), spend.reason],
-        members,
-        recommendedAction: action,
-        excludedFromAction: actionExclusions(accounts, linked, action),
-      });
-    }
+  const evidence = linked.length >= 2 ? farmingEvidence(linked, onListedDomain) : null;
+  const deviceEvidence = evidence?.farming ? evidence : null;
+  const route = throwawayRoute(campaignAccounts, facts, options.links);
+  if (deviceEvidence || route) {
+    const onDevice = deviceEvidence ? linked : [];
+    const action = withThrowawayAccounts(accounts, abuseAction(onDevice), route);
+    const setup = route?.matchingSetup ?? [];
+    const marker = (deviceEvidence?.reasons[0] ?? campaign[0])?.text.toLowerCase() ?? 'farming markers';
+    const markers = deviceEvidence?.reasons ?? markerReasons(accounts, onListedDomain);
+    // A name match is a same-person signal; listed under abuse it would read as evidence for it.
+    const shared = [...campaign, ...setup, ...markers, ...(close ? [close] : []), spend.reason];
+    return parse({
+      conclusion: 'likely_abuse',
+      headline: route
+        ? route.reasons
+            .slice(0, 2)
+            .map(reason => reason.text)
+            .join('; ')
+        : `${plural(linked.length, 'account')} on one device; ${marker}`,
+      reasons: deviceEvidence ? [device, ...shared] : [...shared, device],
+      members,
+      recommendedAction: action,
+      excludedFromAction: actionExclusions(accounts, onDevice, action, userId => {
+        if (!route) return 'not_device_linked';
+        return onListedDomain.has(userId) ? 'throwaway_domain_only' : 'not_on_throwaway_domain';
+      }),
+    });
   }
 
-  const markers = markerReasons(accounts);
+  const markers = [...campaign, ...markerReasons(accounts, onListedDomain)];
   const samePerson = names === 'same_name' || names === 'same_first_name';
   if (samePerson && markers.length === 0 && spend.little) {
     return parse({

@@ -4,7 +4,11 @@ import type { UnreviewedCaseBriefs } from '@bike4mind/server-utils/security/dete
 
 const m = vi.hoisted(() => ({ loadUnreviewedCaseBriefs: vi.fn() }));
 
-vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {}, connectDB: vi.fn() }));
+vi.mock('@bike4mind/database', () => ({
+  adminSettingsRepository: {},
+  connectDB: vi.fn(),
+  shadowDetectionRepository: { findConfirmedStillActive: async () => ({ userIds: [], cases: [], kept: [] }) },
+}));
 vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs', async importOriginal => ({
   ...(await importOriginal<object>()),
   loadUnreviewedCaseBriefs: m.loadUnreviewedCaseBriefs,
@@ -49,7 +53,7 @@ const brief = (conclusion: 'likely_abuse' | 'needs_review'): DetectionCaseBrief 
       };
 
 const briefs = (...conclusions: Array<'likely_abuse' | 'needs_review'>): UnreviewedCaseBriefs => ({
-  deviceBaselineFailed: false,
+  evidenceReadFailed: false,
   cases: conclusions.map((conclusion, index) => ({
     item: {
       id: String(index),
@@ -78,6 +82,7 @@ function deps(overrides: Partial<ClearCaseDigestDeps> = {}) {
   return {
     readWebhookUrl: vi.fn(async () => ' https://hooks.slack.test/x '),
     loadBriefs: vi.fn(async () => briefs('likely_abuse', 'needs_review')),
+    countStillActive: vi.fn(async () => 0),
     postMessage: vi.fn(async () => true),
     appUrl: 'https://app.example.test',
     now: () => NOW,
@@ -91,7 +96,7 @@ describe('runDetectionClearCaseDigest', () => {
 
     const result = await runDetectionClearCaseDigest(d);
 
-    expect(result).toEqual({ status: 'posted', scanned: 2, clear: 1 });
+    expect(result).toEqual({ status: 'posted', scanned: 2, clear: 1, stillActive: 0 });
     expect(d.loadBriefs).toHaveBeenCalledWith(new Date(NOW.getTime() - DIGEST_WINDOW_HOURS * 60 * 60_000), NOW);
     expect(d.postMessage).toHaveBeenCalledWith(
       'https://hooks.slack.test/x',
@@ -115,6 +120,20 @@ describe('runDetectionClearCaseDigest', () => {
     expect(d.postMessage).not.toHaveBeenCalled();
   });
 
+  it('posts on a day with no clear case while accounts in confirmed cases are still active', async () => {
+    const d = deps({ loadBriefs: vi.fn(async () => briefs('needs_review')), countStillActive: vi.fn(async () => 4) });
+
+    expect(await runDetectionClearCaseDigest(d)).toEqual({ status: 'posted', scanned: 1, clear: 0, stillActive: 4 });
+    expect(d.postMessage.mock.calls[0][1]).toContain('4 accounts in confirmed abuse cases are still active');
+  });
+
+  it('throws when the still-active accounts cannot be counted, so the run reaches the DLQ', async () => {
+    const d = deps({ countStillActive: vi.fn(async () => Promise.reject(new Error('db down'))) });
+
+    await expect(runDetectionClearCaseDigest(d)).rejects.toThrow('db down');
+    expect(d.postMessage).not.toHaveBeenCalled();
+  });
+
   it('throws when Slack does not take the post, so the run reaches the DLQ', async () => {
     const d = deps({ postMessage: vi.fn(async () => false) });
 
@@ -129,10 +148,10 @@ describe('runDetectionClearCaseDigest', () => {
     expect(d.postMessage.mock.calls[0][1]).not.toContain('<');
   });
 
-  it('throws instead of reporting a quiet day when the briefs lack the device baseline', async () => {
-    const d = deps({ loadBriefs: vi.fn(async () => ({ ...briefs('needs_review'), deviceBaselineFailed: true })) });
+  it('throws instead of reporting a quiet day when the briefs lack some of their evidence', async () => {
+    const d = deps({ loadBriefs: vi.fn(async () => ({ ...briefs('needs_review'), evidenceReadFailed: true })) });
 
-    await expect(runDetectionClearCaseDigest(d)).rejects.toThrow('device baseline');
+    await expect(runDetectionClearCaseDigest(d)).rejects.toThrow('without all of their evidence');
     expect(d.postMessage).not.toHaveBeenCalled();
   });
 });

@@ -303,6 +303,8 @@ describe('POST /api/admin/shadow-detections/assessment-replay', () => {
     await h.handlers.replay.post(req, res);
 
     expect(h.findById).toHaveBeenCalledTimes(2);
+    const replayed = detection({ verdict: 'confirmed_abuse' });
+    expect(h.summarize).toHaveBeenCalledWith(replayed, expect.anything(), { suspendedBefore: replayed.detectedAt });
     expect(h.replay).toHaveBeenCalledWith({
       examples: [{ id: DETECTION_ID, label: 'confirmed_abuse', summary: { summarized: true } }],
       models: ['test-decisions'],

@@ -39,14 +39,17 @@ function fakeLocal(modes: DirectStepModes, fail: (request: LocalGenerationReques
     pick: async step => generator(step),
     makeWorkDir: vi.fn(async () => '/tmp/work'),
     removeWorkDir: vi.fn(async () => undefined),
-    upload: vi.fn(async (_result, _origin, options?: { standIn?: boolean }) => {
-      const id = (++uploads).toString(16).padStart(24, '0');
+    upload: vi.fn(async () => (++uploads).toString(16).padStart(24, '0')),
+    keep: vi.fn(async ({ mimeType }, options?: { standIn?: boolean }) => {
+      const extension = mimeType === 'image/png' ? 'png' : mimeType === 'video/mp4' ? 'mp4' : 'wav';
+      const id = `local_${(++uploads).toString(16).padStart(32, '0')}.${extension}`;
       if (options?.standIn) standIns.add(id);
       return id;
     }),
+    locate: vi.fn(async (fileId: string) => `/data/production-media/${fileId}`),
     isStandIn: vi.fn(async (fileId: string) => standIns.has(fileId)),
     keyFrame: vi.fn(async (fileId: string): Promise<{ path?: string; note?: string }> => ({
-      path: `/tmp/work/input-${fileId}`,
+      path: fileId.startsWith('local_') ? `/data/production-media/${fileId}` : `/tmp/work/input-${fileId}`,
     })),
   };
   return { local, requests };
@@ -58,6 +61,7 @@ const CLIP = 'c'.repeat(24);
 
 function composition(overrides: Partial<ProductionComposition> = {}): ProductionComposition {
   return {
+    supportsLocalMedia: true,
     id: ID,
     title: 'Launch',
     template: 'ad_campaign',
@@ -392,9 +396,17 @@ describe('production tools', () => {
       expect(requests.map(request => request.step)).toEqual(['images', 'clips']);
       expect(requests[1]).toMatchObject({
         shotId: 'shot-1',
-        inputPath: expect.stringContaining('input-'),
+        // The take was kept locally, so the clip reads it from the store rather than downloading it.
+        inputPath: expect.stringContaining('production-media'),
         durationSeconds: 4,
       });
+      expect(local.keyFrame).toHaveBeenCalledWith(
+        current().shots[0]!.chosenFileId,
+        '/tmp/work',
+        expect.anything(),
+        expect.anything()
+      );
+      expect(local.upload).not.toHaveBeenCalled();
       expect(requests[0]?.signal).toBe(context.signal);
       expect(local.removeWorkDir).toHaveBeenCalledTimes(2);
       const made = current().shots[0]!;
@@ -458,6 +470,53 @@ describe('production tools', () => {
       expect(prompt?.detail).toMatch(/^Make takes for 1 shot\(s\) for this production/);
       await productionGenerateShotTool.run({ compositionId: ID }, context);
       expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual(['regenerate_shot']);
+    });
+
+    it('makes takes locally but never sends a local take to the server to animate with credits', async () => {
+      const { client, context, current } = withLocal(composition({ shots: [shot()] }), { images: 'local' });
+      expect(await productionGenerateShotTool.needsApproval?.({ compositionId: ID }, context)).toBe(false);
+      const result = JSON.parse(await productionGenerateShotTool.run({ compositionId: ID }, context));
+      expect(client.runAction).not.toHaveBeenCalled();
+      expect(current().shots[0]?.chosenFileId).toMatch(/^local_/);
+      expect(result.shots[0].problem).toMatch(/cannot be animated with credits/);
+    });
+
+    it('keeps a free Direct call free after a concurrent edit', async () => {
+      const localTake = `local_${'1'.repeat(32)}.png`;
+      const { client, context } = withLocal(
+        composition({ shots: [shot({ fileIds: [localTake], chosenFileId: localTake })] }),
+        { images: 'local' }
+      );
+      const input = { compositionId: ID };
+      expect(await productionGenerateShotTool.needsApproval?.(input, context)).toBe(false);
+      client.get.mockResolvedValue(composition({ shots: [shot({ fileIds: [TAKE], chosenFileId: TAKE })] }));
+      const result = JSON.parse(await productionGenerateShotTool.run(input, context));
+      expect(client.runAction).not.toHaveBeenCalled();
+      expect(result.shots[0].problem).toMatch(/Run this step again to approve credits/);
+    });
+
+    it('asks before animating a credits take picked over a local one', async () => {
+      const localTake = `local_${'1'.repeat(32)}.png`;
+      const { client, context } = withLocal(
+        composition({ shots: [shot({ fileIds: [localTake, TAKE], chosenFileId: localTake })] }),
+        { images: 'local' }
+      );
+      const input = { compositionId: ID, chosenTakes: [{ shotId: 'shot-1', fileId: TAKE }] };
+      expect(await productionGenerateShotTool.needsApproval?.(input, context)).toBe(true);
+      await productionGenerateShotTool.run(input, context);
+      expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual(['animate_shot']);
+    });
+
+    it('asks before a local retake, since a failed one leaves the credits take to animate', async () => {
+      const { client, context } = withLocal(
+        composition({ shots: [shot({ fileIds: [TAKE], chosenFileId: TAKE })] }),
+        { images: 'local' },
+        request => request.step === 'images'
+      );
+      const input = { compositionId: ID, retake: true };
+      expect(await productionGenerateShotTool.needsApproval?.(input, context)).toBe(true);
+      await productionGenerateShotTool.run(input, context);
+      expect(client.runAction.mock.calls.map(([, request]) => request.action.kind)).toEqual(['animate_shot']);
     });
 
     it('reports a failed local shot and carries on with the others', async () => {
@@ -577,15 +636,15 @@ describe('production tools', () => {
       ['take', { images: 'local' }, productionGenerateShotTool, { compositionId: ID, animate: false }],
       ['voiceover', { voiceover: 'local' }, productionAddAudioTool, { compositionId: ID }],
     ] as const)(
-      'leaves the production untouched when Stop lands while the %s upload is pending',
+      'leaves the production untouched when Stop lands while the %s is being kept',
       async (_label, modes, tool, input) => {
         const controller = new AbortController();
         const { client, context, local } = withLocal(composition({ shots: [shot({ voiceLine: 'Go' })] }), modes);
         let finishUpload: (id: string) => void = () => undefined;
-        vi.mocked(local.upload).mockImplementationOnce(() => new Promise<string>(resolve => (finishUpload = resolve)));
+        vi.mocked(local.keep).mockImplementationOnce(() => new Promise<string>(resolve => (finishUpload = resolve)));
         const stopped = { ...context, signal: controller.signal } as ToolContext;
         const run = tool.run(input, stopped);
-        await vi.waitFor(() => expect(local.upload).toHaveBeenCalled());
+        await vi.waitFor(() => expect(local.keep).toHaveBeenCalled());
         controller.abort();
         finishUpload(TAKE);
         await expect(run).rejects.toThrow();

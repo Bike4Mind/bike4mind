@@ -677,3 +677,30 @@ describe('AdminAuditLogRepository.sumCreditsGrantedToOrganization', () => {
     await expect(adminAuditLogRepository.sumCreditsGrantedToOrganization('nobody', since)).resolves.toBe(0);
   });
 });
+
+describe('AdminAuditLogRepository.latestByUsers', () => {
+  setupMongoTest();
+
+  it('returns the newest matching entry per user and leaves out users with none', async () => {
+    const other = new Types.ObjectId().toHexString();
+    const at = (day: number) => new Date(`2026-01-0${day}T00:00:00Z`);
+    const target = (id: string) => ({ kind: 'user' as const, id, displayName: 'x' });
+    await adminAuditLogRepository.append(entry({ action: 'user.suspended', reason: 'first' }, at(1)));
+    await adminAuditLogRepository.append(entry({ action: 'user.bulk.suspended', reason: 'second' }, at(3)));
+    await adminAuditLogRepository.append(entry({ action: 'user.unsuspended' }, at(4)));
+    await adminAuditLogRepository.append(entry({ action: 'user.suspended', target: target(other) }, at(2)));
+
+    const latest = await adminAuditLogRepository.latestByUsers(
+      [USER_ID, other, 'nobody'],
+      ['user.suspended', 'user.bulk.suspended']
+    );
+
+    expect(latest).toEqual(
+      new Map([
+        [USER_ID, { action: 'user.bulk.suspended', reason: 'second', actorKind: 'user', occurredAt: at(3) }],
+        [other, { action: 'user.suspended', reason: null, actorKind: 'user', occurredAt: at(2) }],
+      ])
+    );
+    expect(await adminAuditLogRepository.latestByUsers([], ['user.suspended'])).toEqual(new Map());
+  });
+});

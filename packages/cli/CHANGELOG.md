@@ -1,5 +1,13 @@
 # @bike4mind/cli
 
+## 5.12.3
+
+### Patch Changes
+
+- [#10949](https://github.com/Bike4Mind/bike4mind/pull/10949) [`e47c457`](https://github.com/Bike4Mind/bike4mind/commit/e47c45718c8f26749ae29e547a4c3a5a77bd289e) Thanks [@julsanchez](https://github.com/julsanchez)! - save only the setting a sandbox command changes to the global config
+
+- [#10959](https://github.com/Bike4Mind/bike4mind/pull/10959) [`cbcdbdd`](https://github.com/Bike4Mind/bike4mind/commit/cbcdbdd1a09182d36a8d068a8f14b559311fb6e7) Thanks [@julsanchez](https://github.com/julsanchez)! - offer only project-local and global in /trust, and honor --no- flags
+
 ## 5.12.2
 
 ### Patch Changes

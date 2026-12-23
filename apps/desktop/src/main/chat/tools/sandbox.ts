@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
 import {
   CLAUDE_FOLDER_NAME,
+  CLAUDE_WORKING_STATE_FOLDERS,
   configFolderPlaces,
   configFolders,
   homePlaces,
@@ -192,25 +193,20 @@ function protectedPlaceRules(reads: boolean, engine = false): string[] {
 }
 
 /**
- * The folders of a Claude config folder that hold only an agent's working state, which a command may write. A
- * name is added only when nothing loads it as code, settings or instructions; every other folder of the config
- * folder, listed in the protected-places table or not, keeps the ordinary rules. The table's denies come after
- * these allowances, so a name that is later added to the table is refused.
- *
- * - `orchestrations`: not read by the agent CLI at all; only the user's own tooling reads it, as notes.
- * - `todos`: state the agent CLI writes and clears itself, and does not load back as instructions.
+ * The config folders whose working-state folders both profiles open: none that is the home folder or holds it. The
+ * shell check releases a missing working-state folder in these only (shellTools.ts `reachesProtected`).
  */
-export const CLAUDE_WORKING_STATE_FOLDERS: readonly string[] = ['orchestrations', 'todos'];
+export function workingStateConfigFolders(): string[] {
+  const home = homedir();
+  return configFolders(home).filter(folder => !isInside(folder, home));
+}
 
 /**
  * Allowances for the working-state folders in each config folder, matched on the name with any letter case, as
- * the file system compares it. A config folder that is the home folder or holds it is left out. The config folder
- * itself is not matched: it may not be renamed onto or replaced.
+ * the file system compares it. The config folder itself is not matched: it may not be renamed onto or replaced.
  */
 function claudeWorkingStateRules(): string[] {
-  const home = homedir();
-  return configFolders(home)
-    .filter(folder => !isInside(folder, home))
+  return workingStateConfigFolders()
     .flatMap(withRealPath)
     .flatMap(folder =>
       CLAUDE_WORKING_STATE_FOLDERS.map(
@@ -730,10 +726,7 @@ function gitControlMounts(git: GitDirectories, nested: readonly string[]): strin
  * CLI keeps there in normal operation and every name the table does not protect.
  */
 function configFolderMounts(engine: boolean): { readOnly: string[]; reopened: string[] } {
-  const home = homedir();
-  const configs = configFolders(home)
-    .filter(folder => !isInside(folder, home))
-    .flatMap(withRealPath);
+  const configs = workingStateConfigFolders().flatMap(withRealPath);
   const reopened = configs.flatMap(folder => CLAUDE_WORKING_STATE_FOLDERS.map(name => join(folder, name)));
   if (engine) {
     for (const folder of configs) {

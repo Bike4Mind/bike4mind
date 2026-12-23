@@ -136,8 +136,7 @@ const NAVIGATION_KEYS = new Set([
 /** The keys that put text in, or take it out of, the focused field. */
 const EDITING_KEYS = new Set(['Space', 'Backspace', 'Delete']);
 
-const LAUNCH_ESCAPE_REASON =
-  'Runs outside the shell sandbox, because the app needs the network, so it is asked every time, in every mode.';
+const LAUNCH_ESCAPE_REASON = 'Runs outside the shell sandbox, because the app needs the network.';
 
 function windowLine(target: CdpTarget): string {
   const drivable = isDrivableUrl(target.url) ? '' : " (view only: not the app's own page)";
@@ -314,9 +313,9 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         'The command must run electron or electron-vite, directly or through a package.json script in',
         '`cwd` (`pnpm dev`, `pnpm exec electron-vite dev`, `npx electron .`); the tool adds a debugging',
         'port of its own, so leave any such flag out. It runs like bash_background, outside the shell',
-        'sandbox because the app needs the network, and the user is asked first. Read its output with',
-        'bash_output and stop it with app_close. The call waits until the app answers, then lists its',
-        'windows. You cannot drive any app you did not start with this tool.',
+        "sandbox because the app needs the network. Desktop applies the user's approval settings. Read its",
+        'output with bash_output and stop it with app_close. The call waits until the app answers, then',
+        'lists its windows. You cannot drive any app you did not start with this tool.',
       ].join('\n'),
       parameters: {
         type: 'object',
@@ -360,16 +359,16 @@ export function createAppTools(deps: AppDriverDeps = DEFAULT_DEPS): ToolDefiniti
         ...(described ? { summary: described } : {}),
         key: launchKey(cwd, command, plan.script),
         launch: { directory: cwd, command, ...(plan.script ? { script: plan.script } : {}) },
-        // As an unsandboxed bash_background: leaving the sandbox stops Full access too, and the
-        // 'sandbox-escape' code keeps an allow rule from covering it (ChatService's rule check).
+        // As an unsandboxed bash_background: the `escape` effect asks in Ask and Approve for me, runs in
+        // Full access, and is covered by no ordinary allow rule (MODE_TABLE and COVER in permissions/decide.ts).
         reasons: [LAUNCH_ESCAPE_REASON],
         reasonCodes: ['sandbox-escape'],
-        stopCodes: { auto: ['sandbox-escape'], full: ['sandbox-escape'] },
+        stopCodes: { auto: ['sandbox-escape'], full: [] },
         effects: ['escape'],
         askInAuto: true,
-        askInFull: true,
         sandboxed: false,
-        // Each launch hands over a new app's windows, so no answer stands for the next one.
+        // Each launch hands over a new app's windows, so no "Allow in this chat" covers the next one;
+        // only "Allow in this project" does (`launch` above).
         allowOnce: true,
       };
     },

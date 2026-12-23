@@ -193,6 +193,8 @@ Select **Filters** to show:
 
 The campaign editor shows five numbered steps on one side (**Template**, **Content**, **Preview**, **Audience** and **Send**) and an email preview on the other. While a campaign is sending, editing is disabled.
 
+On a saved campaign, select **Copy link** next to **Save** to copy a link that opens the campaign. The link works for admins only.
+
 #### Template
 
 | Field | Description |

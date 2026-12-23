@@ -1,8 +1,10 @@
 import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { isStudioLocalFileId } from '@bike4mind/common';
 import type { DirectStepModes } from '@shared/directSteps';
 import { MediaApiClient } from '../../media/MediaApiClient';
+import type { ProductionMediaStore } from '../ProductionMediaStore';
 import type { LocalGenerationResult, LocalGenerator, LocalStepKey } from './LocalGenerator';
 import { localGenerators, pickLocalGenerator } from './registry';
 import { hasSceneMark, type SceneOrigin } from './sceneMark';
@@ -19,13 +21,20 @@ export interface LocalProductionContext {
   makeWorkDir(): Promise<string>;
   removeWorkDir(dir: string): Promise<void>;
   /** Uploads a generated file to the user's Files and returns its id. */
-  upload(result: LocalGenerationResult, origin: SceneOrigin, options?: { standIn?: boolean }): Promise<string>;
-  /** True for a clip uploaded as a stand-in, which a later run replaces once the shot's chosen image downloads. */
+  upload(result: LocalGenerationResult): Promise<string>;
+  /**
+   * Copies a generated file into the production's local media folder and returns its local file id. A stand-in is a
+   * clip rendered from the shot's words because its chosen image was not downloadable; a later run replaces it.
+   */
+  keep(result: LocalGenerationResult, options?: { standIn?: boolean }): Promise<string>;
+  /** The path of a kept local file of this production, or null when it is not on this computer. */
+  locate(fileId: string): Promise<string | null>;
+  /** True for a clip kept as a stand-in. */
   isStandIn(fileId: string): Promise<boolean>;
   /**
-   * A shot's chosen take as a clip input, downloaded into `workDir` after waiting out a pending scan. No `path` means
-   * the clip renders the shot's scene instead: for a scene key frame, or an outside image still not downloadable
-   * (said in `note`).
+   * A shot's chosen take as a clip input: a kept local take is read in place, a Library take is downloaded into
+   * `workDir` after waiting out a pending scan. No `path` means the clip renders the shot's scene instead: for a scene
+   * key frame of this shot, or a Library image still not downloadable (said in `note`).
    */
   keyFrame(
     fileId: string,
@@ -35,10 +44,7 @@ export interface LocalProductionContext {
   ): Promise<{ path?: string; note?: string }>;
 }
 
-/** Upload name prefix of a clip rendered from the shot's words because its chosen image was not downloadable. */
-export const STAND_IN_CLIP_PREFIX = 'standin-clip-';
-
-// A file just uploaded is scanned before it can be downloaded; a take made a moment ago is usually clean within seconds.
+// A file just uploaded is scanned before it can be downloaded; a Library image is usually clean within seconds.
 const SCAN_WAIT_MS = 60_000;
 const SCAN_POLL_MS = 1_000;
 
@@ -62,42 +68,42 @@ export function localProductionContext(
   api: ConstructorParameters<typeof MediaApiClient>[0],
   modes: DirectStepModes,
   generators: readonly LocalGenerator[] = localGenerators,
-  voice?: string
+  voice?: string,
+  kept?: { store: Pick<ProductionMediaStore, 'keep' | 'locate' | 'isStandIn'>; productionId: string }
 ): LocalProductionContext {
   const media = new MediaApiClient(api);
-  const uploadedScenes = new Map<string, SceneOrigin>();
+  const locate = async (fileId: string): Promise<string | null> =>
+    kept ? ((await kept.store.locate(kept.productionId, fileId))?.path ?? null) : null;
   return {
+    async keep(result, options) {
+      if (!kept) throw new Error('local media cannot be kept on this computer.');
+      return kept.store.keep(kept.productionId, result.path, result.mimeType, options);
+    },
+    locate,
+    async isStandIn(fileId) {
+      return kept ? kept.store.isStandIn(kept.productionId, fileId) : false;
+    },
     modes,
     ...(voice ? { voice } : {}),
     pick: step => pickLocalGenerator(step, generators),
     makeWorkDir: () => mkdtemp(join(tmpdir(), 'b4m-direct-')),
     removeWorkDir: dir => rm(dir, { recursive: true, force: true }),
-    async upload(result, origin, options) {
+    async upload(result) {
       const info = await lstat(result.path);
       if (!info.isFile() || info.size < 1 || info.size > MAX_UPLOAD_BYTES) {
         throw new Error('the local generator produced no usable file.');
       }
-      const bytes = await readFile(result.path);
-      const name = `${options?.standIn ? STAND_IN_CLIP_PREFIX : ''}${basename(result.path)}`;
-      const uploaded = await media.uploadFile(name, result.mimeType, bytes);
-      if (result.mimeType === 'image/png' && hasSceneMark(bytes, origin)) uploadedScenes.set(uploaded.id, origin);
+      const uploaded = await media.uploadFile(basename(result.path), result.mimeType, await readFile(result.path));
       return uploaded.id;
     },
-    async isStandIn(fileId) {
-      const file = await media.getFile(fileId).catch(() => null);
-      return !!file?.file_name.startsWith(STAND_IN_CLIP_PREFIX);
-    },
     async keyFrame(fileId, workDir, origin, signal) {
-      let file = await media.getFile(fileId);
-      // A scene uploaded for this shot in this run can be rendered again without waiting for its PNG.
-      const uploaded = uploadedScenes.get(fileId);
-      if (
-        file.moderation_status !== 'blocked' &&
-        uploaded?.productionId === origin.productionId &&
-        uploaded.shotId === origin.shotId
-      ) {
-        return {};
+      if (isStudioLocalFileId(fileId)) {
+        const path = await locate(fileId);
+        if (!path) throw new Error('the key frame is only on the computer that made it.');
+        // Rendered from this shot's words (sceneMark.ts), so the clip renders the same scene again.
+        return hasSceneMark(await readFile(path), origin) ? {} : { path };
       }
+      let file = await media.getFile(fileId);
       const deadline = Date.now() + SCAN_WAIT_MS;
       while (
         !file.download_url &&

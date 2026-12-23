@@ -1,6 +1,7 @@
 /**
  * `/untrust <tool>` removes the tool from both trusted-tools lists the CLI can
- * write: the global config and the project's `.bike4mind/local.json`. Uses real
+ * write: the global config and the project's `.bike4mind/local.json`. Also checks
+ * that a trust saved to either list lasts across a restart. Uses real
  * project discovery (a `.git` marker in a temp dir) like ConfigStore.trust.test.ts.
  */
 
@@ -77,6 +78,26 @@ describe('ConfigStore.untrustTool', () => {
   async function trustedFolder(): Promise<string[]> {
     return [await fs.realpath(projectDir)];
   }
+
+  it('keeps a project-local trust across a restart', async () => {
+    await writeGlobal([], await trustedFolder());
+    expect(await promptsOnRestart(TOOL)).toBe(true);
+
+    const store = new ConfigStore(globalConfigPath);
+    await store.load();
+    await store.saveProjectLocalConfig({ trustedTools: [TOOL] });
+
+    expect(await promptsOnRestart(TOOL)).toBe(false);
+  });
+
+  it('keeps a global trust across a restart', async () => {
+    await writeGlobal([], await trustedFolder());
+    expect(await promptsOnRestart(TOOL)).toBe(true);
+
+    await new ConfigStore(globalConfigPath).trustTool(TOOL);
+
+    expect(await promptsOnRestart(TOOL)).toBe(false);
+  });
 
   it('removes a tool trusted only globally from the global list', async () => {
     await writeGlobal([TOOL, OTHER], await trustedFolder());

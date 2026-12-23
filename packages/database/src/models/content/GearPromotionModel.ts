@@ -83,7 +83,8 @@ export function computePoolMaxCredits(input: {
  * Running totals the claim route reserves against the pool (see reserve), paid and queued bonuses
  * alike. A queued bonus later voided keeps its reservation (and its share of the per-person
  * ceiling in GearPromotionEarning): the release job does not give it back, so a void can only
- * underpay a pool, never overpay it.
+ * underpay a pool, never overpay it. An admin's claim reset gives back a paid or still queued bonus's
+ * reservation (see release), not a voided one's.
  */
 export interface GearPromotionGranted {
   credits: number;
@@ -327,6 +328,31 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
       { returnDocument: 'after', projection: { _id: 1 }, runValidators: true }
     );
     return updated !== null;
+  }
+
+  /**
+   * Gives back one claim worth `credits`, the reverse of reserve(), flooring both counters at 0. Applies in
+   * any status and after claim-by, so an ended promotion's totals still drop. Returns false when no such
+   * promotion exists. Run it inside the reset's transaction.
+   */
+  async release(id: string, credits: number): Promise<boolean> {
+    const lowered = (counter: string, by: number) => ({
+      $max: [0, { $subtract: [{ $ifNull: [counter, 0] }, by] }],
+    });
+    // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; $max keeps both counters at their min of 0
+    const result = await this.model.updateOne(
+      { _id: id },
+      [
+        {
+          $set: {
+            'granted.credits': lowered('$granted.credits', credits),
+            'granted.claims': lowered('$granted.claims', 1),
+          },
+        },
+      ],
+      { updatePipeline: true }
+    );
+    return result.matchedCount === 1;
   }
 }
 
