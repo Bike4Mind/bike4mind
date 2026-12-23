@@ -1,5 +1,7 @@
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
+import { Organization } from '@bike4mind/database/models/infra/admin/OrganizationModel';
+import type { PublishedAs } from '@bike4mind/common';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 
@@ -50,8 +52,45 @@ export async function loadLiveOwner(ownerId: string): Promise<LiveOwner | null> 
   };
 }
 
+// The Mongo form of "this org's official posts are served"; soft-deleted orgs drop out (softDeletePlugin).
+const LIVE_OFFICIAL_ORG_QUERY = { 'officialPublishing.enabled': true, personal: { $ne: true } } as const;
+
 /**
- * The listing counterpart of loadLiveOwner: a clause that drops rows whose owner is not live, so the
+ * Who a page is served on behalf of, or null when it must not be served. A personal page asks its owner
+ * (loadLiveOwner). An official post asks its organization only, so it stays up when the author leaves, is
+ * suspended or deletes their account, and goes dark when official publishing is off or the org is gone.
+ */
+export async function loadLivePublisher(page: {
+  ownerId: string;
+  scopeId: string;
+  publishedAs: PublishedAs | null | undefined;
+}): Promise<LiveOwner | null> {
+  if (page.publishedAs !== 'organization') return loadLiveOwner(page.ownerId);
+  if (!OwnerIdSchema.safeParse(page.scopeId).success) return null;
+  const org = await Organization.findOne({ _id: page.scopeId, ...LIVE_OFFICIAL_ORG_QUERY })
+    .select('name')
+    .lean<{ name?: string } | null>();
+  // No referral code: an official post never carries its author's share link.
+  return org ? { name: org.name, referralCode: null, canRefer: false } : null;
+}
+
+/** The scope ids in `filter` whose official posts must not be listed. */
+async function nonLiveOfficialScopes(filter: Record<string, unknown>): Promise<string[]> {
+  const scopeIds: unknown[] = await PublishedArtifact.distinct('scopeId', {
+    $and: [filter, { publishedAs: 'organization' }],
+  });
+  const ids = scopeIds.map(String);
+  const valid = ids.filter(id => OwnerIdSchema.safeParse(id).success);
+  if (valid.length === 0) return ids;
+  const live = await Organization.find({ _id: { $in: valid }, ...LIVE_OFFICIAL_ORG_QUERY })
+    .select('_id')
+    .lean<Array<{ _id: unknown }>>();
+  const liveIds = new Set(live.map(org => String(org._id)));
+  return ids.filter(id => !liveIds.has(id));
+}
+
+/**
+ * The listing counterpart of loadLivePublisher: a clause that drops rows whose publisher is not live, so the
  * browse listing (GET /api/publish/artifacts) agrees with serve and the metadata GET. Looks up only
  * the owners of rows in `filter` other than `callerId`, whose own rows always list. Null when every
  * owner is live. Like loadLiveOwner, a missing owner counts as not live and DB errors propagate.
@@ -59,15 +98,29 @@ export async function loadLiveOwner(ownerId: string): Promise<LiveOwner | null> 
 export async function excludeNonLiveOwners(
   filter: Record<string, unknown>,
   callerId: string
-): Promise<{ ownerId: { $nin: unknown[] } } | null> {
+): Promise<Record<string, unknown> | null> {
+  const [hiddenOwners, hiddenScopes] = await Promise.all([
+    nonLivePersonalOwners(filter, callerId),
+    nonLiveOfficialScopes(filter),
+  ]);
+  if (hiddenOwners.length === 0 && hiddenScopes.length === 0) return null;
+  return {
+    $or: [
+      { publishedAs: { $ne: 'organization' }, ownerId: { $nin: hiddenOwners } },
+      { publishedAs: 'organization', scopeId: { $nin: hiddenScopes } },
+    ],
+  };
+}
+
+async function nonLivePersonalOwners(filter: Record<string, unknown>, callerId: string): Promise<unknown[]> {
   const ownerIds: unknown[] = await PublishedArtifact.distinct('ownerId', {
-    $and: [filter, { ownerId: { $ne: callerId } }],
+    $and: [filter, { ownerId: { $ne: callerId }, publishedAs: { $ne: 'organization' } }],
   });
   const caller = OwnerIdSchema.safeParse(callerId);
   const owners = ownerIds
     .map(value => ({ value, parsed: OwnerIdSchema.safeParse(value) }))
     .filter(owner => !caller.success || !owner.parsed.success || owner.parsed.data !== caller.data);
-  if (owners.length === 0) return null;
+  if (owners.length === 0) return [];
 
   const canonicalOwnerIds = owners.flatMap(owner => (owner.parsed.success ? [owner.parsed.data] : []));
   const live = await User.find({ _id: { $in: canonicalOwnerIds }, ...LIVE_OWNER_QUERY })
@@ -75,8 +128,5 @@ export async function excludeNonLiveOwners(
     .lean<Array<{ _id: unknown }>>();
   const liveIds = new Set(live.map(owner => String(owner._id).toLowerCase()));
   // This clause is used in a raw aggregation: preserve BSON values instead of stringifying them.
-  const hidden = owners
-    .filter(owner => !owner.parsed.success || !liveIds.has(owner.parsed.data))
-    .map(owner => owner.value);
-  return hidden.length > 0 ? { ownerId: { $nin: hidden } } : null;
+  return owners.filter(owner => !owner.parsed.success || !liveIds.has(owner.parsed.data)).map(owner => owner.value);
 }

@@ -35,6 +35,10 @@ vi.mock('@bike4mind/database', () => ({
   },
   withTransaction: (fn: () => Promise<unknown>) => fn(),
 }));
+const mockInvalidateOfficialPostsCdn = vi.fn();
+vi.mock('@bike4mind/server-utils/services/publish/invalidateOfficialPostsCdn', () => ({
+  invalidateOfficialPostsCdn: (...args: unknown[]) => mockInvalidateOfficialPostsCdn(...args),
+}));
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/utils/adminAudit')>()),
   recordAdminActionFromRequest: vi.fn().mockResolvedValue(null),
@@ -51,7 +55,7 @@ const DELEGATE = { id: 'delegate', isAdmin: false, adminPermissions: ['orgs:mana
 
 const call = async (body: unknown, user: Record<string, unknown> = ADMIN) => {
   const { req, res } = createMocks({ method: 'PUT', query: { id: 'org-1' }, body });
-  Object.assign(req, { user });
+  Object.assign(req, { user, logger: { info: vi.fn(), warn: vi.fn() } });
   await (handler as HandlerFn)(req, res);
   return { req, res };
 };
@@ -220,6 +224,11 @@ describe('PUT /api/admin/organizations/[id]/official-publishing', () => {
     const off = await call({ enabled: false, reason: REASON });
     expect(mockSetOfficialPublishing).toHaveBeenCalledWith('org-1', { enabled: false, slug: 'acme', verifiedAt });
     expect(off.res._getJSONData()).toMatchObject({ slug: 'acme', officialPublishing: { enabled: false } });
+    expect(mockInvalidateOfficialPostsCdn).toHaveBeenCalledWith('org-1', off.req.logger);
+    expect(mockSetOfficialPublishing.mock.invocationCallOrder[0]).toBeLessThan(
+      mockInvalidateOfficialPostsCdn.mock.invocationCallOrder[0]
+    );
+    mockInvalidateOfficialPostsCdn.mockClear();
 
     mockFindById.mockResolvedValue({
       id: 'org-1',
@@ -230,6 +239,7 @@ describe('PUT /api/admin/organizations/[id]/official-publishing', () => {
     });
     mockFind.mockResolvedValue([{ id: 'org-1' }]);
     const on = await call({ enabled: true, slug: 'acme', reason: REASON });
+    expect(mockInvalidateOfficialPostsCdn).not.toHaveBeenCalled();
     expect(mockSetOfficialPublishing).toHaveBeenLastCalledWith(
       'org-1',
       expect.objectContaining({ enabled: true, slug: 'acme' })

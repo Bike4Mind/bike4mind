@@ -56,6 +56,7 @@ export function pageRowProjection({ withSearchTerms }: { withSearchTerms: boolea
     // Trimmed to topSearchTerms by finishPageRow. Only the owner's own listing and admins read it.
     ...(withSearchTerms ? { searchTerms: 1 } : {}),
     ownerId: 1,
+    publishedAs: 1,
     previousVersionMeta: 1,
     versionsCount: 1,
     // The gate KIND only: the hash must not leave the server even via an aggregate.

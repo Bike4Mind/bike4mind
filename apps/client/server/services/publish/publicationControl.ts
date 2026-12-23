@@ -1,8 +1,11 @@
 import {
+  canPublishAsOrganization,
   hasOrgPermission,
   isFullAdmin,
   organizationMemberRole,
+  type OfficialPublishingSubject,
   type OrgRoleSubject,
+  type PublishedAs,
   type PublishScopeTier,
 } from '@bike4mind/common';
 
@@ -11,7 +14,12 @@ export interface ControlledPublication {
   ownerId: string;
   tier: PublishScopeTier;
   scopeId: string;
+  /** A required key, so a caller whose projection leaves it out fails to compile instead of reading as personal. */
+  publishedAs: PublishedAs | null | undefined;
 }
+
+export const isOfficialPost = (artifact: Pick<ControlledPublication, 'publishedAs'>): boolean =>
+  artifact.publishedAs === 'organization';
 
 export interface PublicationActor {
   id: string;
@@ -25,21 +33,39 @@ interface OrgRosterLean {
   users?: Array<{ userId?: unknown }> | null;
   adminUserIds?: unknown[] | null;
   billingManagerUserIds?: unknown[] | null;
+  publisherUserIds?: unknown[] | null;
+  officialPublishing?: { enabled?: boolean | null } | null;
+  personal?: boolean | null;
+  deletedAt?: Date | null;
 }
 
-async function loadOrgRoster(orgId: string): Promise<OrgRoleSubject | null> {
+const ROSTER_FIELDS =
+  'userId users.userId adminUserIds billingManagerUserIds publisherUserIds officialPublishing personal deletedAt';
+
+type OrgRoster = OrgRoleSubject & OfficialPublishingSubject;
+
+const toOrgRoster = (org: OrgRosterLean): OrgRoster => ({
+  userId: String(org.userId ?? ''),
+  users: (org.users ?? []).map(member => ({ userId: String(member.userId ?? '') })),
+  adminUserIds: (org.adminUserIds ?? []).map(String),
+  billingManagerUserIds: (org.billingManagerUserIds ?? []).map(String),
+  publisherUserIds: (org.publisherUserIds ?? []).map(String),
+  officialPublishing: org.officialPublishing,
+  personal: org.personal,
+  deletedAt: org.deletedAt,
+});
+
+async function loadOrgRoster(orgId: string): Promise<OrgRoster | null> {
   if (!OBJECT_ID.test(orgId)) return null;
   const { Organization } = await import('@bike4mind/database');
-  const org = await Organization.findById(orgId)
-    .select('userId users.userId adminUserIds billingManagerUserIds')
-    .lean<OrgRosterLean | null>();
-  if (!org) return null;
-  return {
-    userId: String(org.userId ?? ''),
-    users: (org.users ?? []).map(member => ({ userId: String(member.userId ?? '') })),
-    adminUserIds: (org.adminUserIds ?? []).map(String),
-    billingManagerUserIds: (org.billingManagerUserIds ?? []).map(String),
-  };
+  const org = await Organization.findById(orgId).select(ROSTER_FIELDS).lean<OrgRosterLean | null>();
+  return org ? toOrgRoster(org) : null;
+}
+
+/** May this user publish as the organization right now? Platform admins get no arm (canPublishAsOrganization). */
+export async function mayPublishAsOrganization(organizationId: string, userId: string): Promise<boolean> {
+  const org = await loadOrgRoster(organizationId);
+  return !!org && canPublishAsOrganization(org, userId);
 }
 
 /**
@@ -47,12 +73,17 @@ async function loadOrgRoster(orgId: string): Promise<OrgRoleSubject | null> {
  * for the organization tier only while they are still a member of that org. A departure does not
  * rewrite `ownerId` (see organizationService.purgeOrgMembershipArtifacts), so this is the check that
  * ends an ex-member's control of the pages they published into the org.
+ *
+ * An official post belongs to the org, so its author holds it only while they may publish as the org.
  */
 export async function ownerHoldsPublication(artifact: ControlledPublication, userId: string): Promise<boolean> {
   if (artifact.ownerId !== userId) return false;
   if (artifact.tier !== 'organization') return true;
   const org = await loadOrgRoster(artifact.scopeId);
-  return !!org && organizationMemberRole(org, userId) !== null;
+  if (!org) return false;
+  return isOfficialPost(artifact)
+    ? canPublishAsOrganization(org, userId)
+    : organizationMemberRole(org, userId) !== null;
 }
 
 /**
@@ -63,24 +94,37 @@ export async function ownerHoldsPublication(artifact: ControlledPublication, use
 export async function heldPublicationsFilter(userId: string): Promise<Record<string, unknown>> {
   const { Organization } = await import('@bike4mind/database');
   const orgs = await Organization.find({ $or: [{ userId }, { 'users.userId': userId }] })
-    .select('_id')
-    .lean<Array<{ _id: unknown }>>();
-  return { $or: [{ tier: { $ne: 'organization' } }, { scopeId: { $in: orgs.map(org => String(org._id)) } }] };
+    .select(`_id ${ROSTER_FIELDS}`)
+    .lean<Array<OrgRosterLean & { _id: unknown }>>();
+  const publishable = orgs.filter(org => canPublishAsOrganization(toOrgRoster(org), userId));
+  return {
+    $or: [
+      { tier: { $ne: 'organization' } },
+      { publishedAs: { $ne: 'organization' }, scopeId: { $in: orgs.map(org => String(org._id)) } },
+      { publishedAs: 'organization', scopeId: { $in: publishable.map(org => String(org._id)) } },
+    ],
+  };
 }
 
 /**
- * The owner's live pages: not deleted and still held. Shared by the Live Artifacts list
- * (listPublishedPages, owner-scoped) and the artifact library's live state (artifactListReaders),
- * so the two agree on what "live" means.
+ * The owner's own live pages: not deleted, still held, and not official posts, which are the organization's.
+ * Shared by the by-source lookups (listPublishedPages), the artifact library's live state (artifactListReaders)
+ * and unpublishArtifactPages, so they agree on what "live" means and Unpublish takes down all of it.
  */
 export async function ownerLivePublicationsFilter(userId: string): Promise<Record<string, unknown>> {
-  return { ownerId: userId, deletedAt: null, ...(await heldPublicationsFilter(userId)) };
+  return {
+    ownerId: userId,
+    deletedAt: null,
+    publishedAs: { $ne: 'organization' },
+    ...(await heldPublicationsFilter(userId)),
+  };
 }
 
 /**
  * May this actor manage (edit, revise, restore, delete, share, republish) the publication? A platform
  * admin, the owner while they hold it, or, on the organization tier, anyone the org grants
- * `manageContent`, so the org can reclaim a page whose owner has left.
+ * `manageContent`, so the org can reclaim a page whose owner has left. An official post is managed only by
+ * those who may publish as the org: neither authorship nor `manageContent` is enough.
  *
  * Full admin only, on purpose: no delegated admin permission covers managing someone's published
  * pages, so this keeps the owner-or-admin rule the publish routes had (adminRawIsAdminGate.test.ts).
@@ -91,6 +135,22 @@ export async function mayManagePublication(artifact: ControlledPublication, user
   if (artifact.tier !== 'organization') return artifact.ownerId === userId;
   const org = await loadOrgRoster(artifact.scopeId);
   if (!org) return false;
+  if (isOfficialPost(artifact)) return canPublishAsOrganization(org, userId);
   if (artifact.ownerId === userId && organizationMemberRole(org, userId) !== null) return true;
   return hasOrgPermission({ id: userId }, org, 'manageContent');
+}
+
+/**
+ * May this actor take the publication down? The manage rule, plus, for an official post, anyone the org grants
+ * `manageContent`: the org's owner and managers can always pull a post made in its name, even with official
+ * publishing switched off.
+ */
+export async function mayUnpublishPublication(
+  artifact: ControlledPublication,
+  user: PublicationActor
+): Promise<boolean> {
+  if (await mayManagePublication(artifact, user)) return true;
+  if (!isOfficialPost(artifact)) return false;
+  const org = await loadOrgRoster(artifact.scopeId);
+  return !!org && hasOrgPermission({ id: String(user.id) }, org, 'manageContent');
 }

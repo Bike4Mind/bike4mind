@@ -94,6 +94,17 @@ export async function invalidatePublishCdn(target: PublishCacheTarget, logger?: 
   if (wild.length) await sendInvalidation(distributionId, `${target.publicId}-variants`, wild, logger);
 }
 
+/**
+ * Invalidate every bundle page an organization has published, official or not. Two wildcards however many
+ * pages there are, where invalidatePublishCdnMany would spend four per page. Never throws.
+ */
+export async function invalidateOrganizationPagesCdn(organizationId: string, logger?: MinimalLogger): Promise<void> {
+  const distributionId = getRouterDistributionId(logger);
+  if (!distributionId) return;
+  const paths = [`/p/o/${organizationId}/*`, `/uc/o/${organizationId}/*`];
+  await sendInvalidation(distributionId, `organization-${organizationId}`, paths, logger);
+}
+
 // CloudFront allows only ~15 wildcard paths in flight per distribution (versus thousands of plain
 // paths), shared with every concurrent single-page purge. This budgets the reply/file variant
 // wildcards for one invalidatePublishCdnMany call: the bundle wildcards sent by that call are

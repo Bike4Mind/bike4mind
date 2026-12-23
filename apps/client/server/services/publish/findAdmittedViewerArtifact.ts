@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import type { PublishScopeTier, PublishVisibility } from '@bike4mind/common';
+import type { PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import { PublishedArtifact, shareTokenFilter } from '@bike4mind/database/models/content/PublishedArtifactModel';
 import { requestHasGateProof } from '@bike4mind/server-utils/services/publish/publishGateToken';
 import { checkShareGrant } from './checkShareGrant';
@@ -12,11 +12,13 @@ export type AdmittedViewerArtifact = {
   ownerId: string;
   tier: PublishScopeTier;
   scopeId: string;
+  publishedAs: PublishedAs | null | undefined;
   visibility: PublishVisibility;
   accessGate?: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
 };
 
-const ADMISSION_FIELDS = 'publicId ownerId tier scopeId visibility accessGate.kind accessGate.allowedDomains';
+const ADMISSION_FIELDS =
+  'publicId ownerId tier scopeId publishedAs visibility accessGate.kind accessGate.allowedDomains';
 
 /**
  * Resolve a viewer page path (/p/..., /uc/..., /a/<token>) to its live artifact and re-run the

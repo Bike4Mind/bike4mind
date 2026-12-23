@@ -4,6 +4,7 @@ import { adminApi } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { organizationRepository, withTransaction } from '@bike4mind/database';
+import { invalidateOfficialPostsCdn } from '@bike4mind/server-utils/services/publish/invalidateOfficialPostsCdn';
 import { parseAdminActionReason, recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 
 const bodySchema = z.discriminatedUnion('enabled', [
@@ -101,6 +102,9 @@ const handler = adminApi({ auth: 'jwtOnly', adminPermissions: { PUT: 'orgs:manag
       });
       return { slug: body.slug, officialPublishing: { enabled: true, verifiedAt: verifiedNow } };
     });
+
+    // Also on a repeated "off", so a purge that failed the first time can be retried.
+    if (!body.enabled) await invalidateOfficialPostsCdn(organizationId, req.logger);
 
     res.status(200).json(result);
   })

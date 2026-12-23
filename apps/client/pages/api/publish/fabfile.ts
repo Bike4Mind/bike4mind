@@ -10,6 +10,7 @@ import {
 } from '@bike4mind/common';
 import { resolveVisibility, checkScopePermission, type PublishUser } from '@server/services/publish';
 import { settlePublication } from '@server/services/publish/settlePublication';
+import { assertMayPublishAsOrganization, assertOfficialShape } from '@server/services/publish/officialPublication';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 
 /**
@@ -143,14 +144,18 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
     isAdmin: req.user.isAdmin,
     organizationId: req.user.organizationId ? String(req.user.organizationId) : null,
   };
-  const perm = await checkScopePermission({ user: publishUser, tier, scopeId });
-  if (!perm.ok) {
-    return res.status(perm.status).json({ error: perm.error });
+  if (!body.publishedAs) {
+    const perm = await checkScopePermission({ user: publishUser, tier, scopeId });
+    if (!perm.ok) {
+      return res.status(perm.status).json({ error: perm.error });
+    }
   }
   const viz = resolveVisibility(tier, body.visibility);
   if (!viz.ok) {
     return res.status(400).json({ error: viz.error, code: viz.code });
   }
+  assertOfficialShape({ publishedAs: body.publishedAs, tier, scopeId, visibility: viz.visibility });
+  if (body.publishedAs) await assertMayPublishAsOrganization(scopeId, userId);
   if (viz.visibility === 'public')
     await assertPublicationPublicLink({ tier, scopeId, source: { fabFileId: body.fabFileId } });
 
@@ -171,6 +176,7 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
     source: { kind: 'fabfile', fabFileId: body.fabFileId },
     tier,
     scopeId,
+    publishedAs: body.publishedAs,
     visibility: viz.visibility,
     title: body.title?.trim() || file.fileName || 'Shared file',
     renderedBody: sourced.body,

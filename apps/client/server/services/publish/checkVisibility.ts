@@ -1,4 +1,4 @@
-import type { PublishScopeTier, PublishVisibility } from '@bike4mind/common';
+import type { PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import type { PublishUser } from './checkScopePermission';
 import { ownerHoldsPublication } from './publicationControl';
@@ -28,6 +28,7 @@ export interface VisibilityCheckArtifact {
   /** Required for the same reason as `accessGate`: the owner arm depends on it for org-tier pages. */
   tier: PublishScopeTier;
   scopeId: string;
+  publishedAs: PublishedAs | null | undefined;
   /**
    * Gate on top of `public` - passphrase or verified-email-domain.
    * REQUIRED (explicit `null` when absent), NOT optional: an optional field let

@@ -7,7 +7,7 @@ import { PublishedArtifact, shareTokenFilter } from '@bike4mind/database';
 import { parsePublishPath, segmentsFromViewerPathname } from '@server/services/publish/parsePublishPath';
 import { setGateProofCookie } from '@bike4mind/server-utils/services/publish/publishGateToken';
 import { ownerHoldsPublication } from '@server/services/publish/publicationControl';
-import type { PublishScopeTier } from '@bike4mind/common';
+import type { PublishedAs, PublishScopeTier } from '@bike4mind/common';
 
 /**
  * POST /api/publish/gate/owner - mint the passphrase proof cookie for a viewer the gate would
@@ -38,6 +38,7 @@ type GatedLean = {
   ownerId: string;
   tier: PublishScopeTier;
   scopeId: string;
+  publishedAs: PublishedAs | null | undefined;
   accessGate?: { kind: 'passphrase' | 'domain' } | null;
 } | null;
 
@@ -80,7 +81,7 @@ const handler = baseApi({ auth: false })
     // Only the gate KIND is needed - never the hash. This route does not compare a passphrase,
     // so it has no business loading one (passphraseHash stays select:false and unread here).
     const artifact = await PublishedArtifact.findOne(query)
-      .select('publicId ownerId tier scopeId accessGate.kind')
+      .select('publicId ownerId tier scopeId publishedAs accessGate.kind')
       .lean<GatedLean>();
 
     // Terse, and identical in shape to the anonymous route: an unknown or ungated artifact is
@@ -90,7 +91,12 @@ const handler = baseApi({ auth: false })
     }
 
     const isOwner = await ownerHoldsPublication(
-      { ownerId: String(artifact.ownerId), tier: artifact.tier, scopeId: String(artifact.scopeId) },
+      {
+        ownerId: String(artifact.ownerId),
+        tier: artifact.tier,
+        scopeId: String(artifact.scopeId),
+        publishedAs: artifact.publishedAs,
+      },
       String(principal.id)
     );
     if (!isOwner && !principal.isAdmin) {

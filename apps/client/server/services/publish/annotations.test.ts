@@ -22,7 +22,7 @@ const db = vi.hoisted(() => ({
   findOne: vi.fn(),
   count: vi.fn(),
   create: vi.fn(),
-  loadLiveOwner: vi.fn(),
+  loadLivePublisher: vi.fn(),
   checkVisibility: vi.fn(),
   createConfirmation: vi.fn(),
 }));
@@ -63,7 +63,7 @@ vi.mock('@bike4mind/database', () => ({
 }));
 vi.mock('@server/services/publish', () => ({
   checkVisibility: db.checkVisibility,
-  loadLiveOwner: db.loadLiveOwner,
+  loadLivePublisher: db.loadLivePublisher,
 }));
 
 const owner: PublishUser = { id: 'u-owner', username: 'owner', isAdmin: false, organizationId: null };
@@ -253,7 +253,7 @@ describe('annotation services', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     db.artifact.mockResolvedValue(artifactDoc);
-    db.loadLiveOwner.mockResolvedValue({});
+    db.loadLivePublisher.mockResolvedValue({});
     db.checkVisibility.mockResolvedValue({ ok: true });
     db.annotationRows.mockResolvedValue([]);
     db.count.mockResolvedValue(0);
@@ -323,7 +323,7 @@ describe('annotation services', () => {
   });
 
   it('throws 404 not_found when the artifact or its owner is gone', async () => {
-    db.loadLiveOwner.mockResolvedValue(null);
+    db.loadLivePublisher.mockResolvedValue(null);
     expect(await rejection(listAnnotations({ publicId: 'pub1' }))).toMatchObject({
       statusCode: 404,
       additionalInfo: { errorCode: 'not_found' },

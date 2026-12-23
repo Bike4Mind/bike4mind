@@ -30,6 +30,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@bike4mind/database', () => ({
+  PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   FabFile: { findById: () => ({ select: () => ({ lean: mocks.fileLean }) }) },
   fabFileRepository: { findById: () => mocks.fileLean() },
   PublishedArtifact: {
