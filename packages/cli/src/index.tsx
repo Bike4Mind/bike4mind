@@ -39,7 +39,7 @@ import {
   buildGlobalConfigPatch,
   PENDING_ASSISTANT_CONTENT,
 } from './storage';
-import type { Session, Message, CliConfig, ProjectConfig, ProjectLocalConfig, SessionHandoff } from './storage';
+import type { Session, Message, CliConfig, ProjectLocalConfig, SessionHandoff } from './storage';
 import { CheckpointStore } from './storage/CheckpointStore.js';
 import { ImageStore } from './storage/ImageStore.js';
 import { CustomCommandStore } from './storage/CustomCommandStore.js';
@@ -50,7 +50,9 @@ import {
   wrapTools,
   type PermissionPromptKind,
   type PermissionPromptOptions,
+  type WrapToolDeps,
 } from './tools/gateway/index.js';
+import { gateFeatureTools, reloadFeatureTools } from './features/gateFeatureTools.js';
 import { buildSystemPrompt } from './core/prompts';
 import { getPlanModeFilePath } from './utils/planMode.js';
 import { whoamiReport } from './utils/whoami.js';
@@ -158,6 +160,7 @@ import { isAxiosError } from 'axios';
 import { logger } from './utils/Logger';
 import { sanitizeTerminalText } from './utils/sanitizeTerminalText.js';
 import { startPeonNotifier, emitPeonSessionEnd } from './utils/peonNotifier';
+import { untrustToolMessage } from './utils/untrustToolMessage';
 import packageJson from '../package.json';
 import type { ICreditTransactionResponse, ModelInfo } from '@bike4mind/common';
 import { CREDIT_DEDUCT_TRANSACTION_TYPES, tokenEstimateMultiplier } from '@bike4mind/common';
@@ -226,6 +229,11 @@ import {
   signInStart,
 } from './bootstrap/startupTrustGates.js';
 import { dispatch as dispatchCommand } from './commands/registry.js';
+import {
+  handleSandboxDisableCommand,
+  handleSandboxEnableCommand,
+  handleSandboxModeCommand,
+} from './commands/sandboxModeCommands.js';
 import { handleSandboxNetworkCommand } from './commands/sandboxNetworkCommand.js';
 import { handleSandboxTrustDomainCommand } from './commands/sandboxTrustDomainCommand.js';
 import { SESSION_RELEASE_TIMEOUT_MS, restartAfterSignIn } from './session/restartAfterSignIn.js';
@@ -264,7 +272,7 @@ interface PermissionPromptState {
 
 interface TrustLocationSelectorState {
   toolName: string;
-  resolve: (location: 'local' | 'project' | 'global' | null) => void;
+  resolve: (location: 'local' | 'global' | null) => void;
 }
 
 interface RewindSelectorState {
@@ -317,6 +325,10 @@ interface CliState {
   checkpointStore: CheckpointStore | null; // File change checkpointing for undo/restore
   additionalDirectories: string[]; // Additional directories for file access (from --add-dir or /add-dir)
   featureRegistry: FeatureModuleRegistry | null; // Opt-in feature module registry
+  /** Gateway deps the feature-module tools are wrapped with; the /config hot-reload reuses them. */
+  featureToolWrapDeps: WrapToolDeps | null;
+  /** Names of the feature tools the gateway installed; the /config hot-reload removes only these. */
+  featureToolNames: ReadonlySet<string>;
   pluginDescriptors: PluginDescriptor[]; // Installed plugins discovered at bootstrap (installs need a restart)
   /** This session started signed out and chats with local models only. */
   signedOutLocal: boolean;
@@ -375,6 +387,8 @@ function CliApp() {
     checkpointStore: null,
     additionalDirectories: [],
     featureRegistry: null,
+    featureToolWrapDeps: null,
+    featureToolNames: new Set(),
     pluginDescriptors: [],
     signedOutLocal: false,
   });
@@ -536,8 +550,8 @@ function CliApp() {
   useInput((input, key) => {
     // Check for ESC key - abort current operation or clear paste
     if (key.escape) {
-      // The sign-in screens handle their own Esc; this one must not also abort the turn or clear the paste.
-      if (state.showLoginFlow || state.showEnvironmentPicker) return;
+      // These screens handle their own Esc; this one must not also abort the turn or clear the paste.
+      if (state.showLoginFlow || state.showEnvironmentPicker || state.trustLocationSelector) return;
       const store = useCliStore.getState();
       if (store.pastedContent) {
         store.clearPaste();
@@ -1131,7 +1145,7 @@ function CliApp() {
       // Deps for routing the CLI-built tools through the ONE permission wrapper,
       // exactly like the B4M and MCP tools. `additionalDirectories` is the same live
       // allow-list reference threaded into generateCliTools, so runtime grants apply here too.
-      const cliWrapDeps = {
+      const cliWrapDeps: WrapToolDeps = {
         permissionManager,
         showPermissionPrompt: promptFn,
         agentContext,
@@ -1237,7 +1251,7 @@ function CliApp() {
         featureRegistry.registerAllWsHandlers(wsManager);
       }
 
-      const featureTools = featureRegistry.getAllTools();
+      const featureTools = gateFeatureTools(featureRegistry, cliWrapDeps);
       const allTools = [...loadedB4mTools, ...cliTools, ...featureTools];
 
       startupLog.push(`📂 Working directory: ${process.cwd()}`);
@@ -1332,6 +1346,8 @@ function CliApp() {
         checkpointStore, // File change checkpointing for undo/restore
         additionalDirectories, // Store additional directories for file access
         featureRegistry, // Feature module registry for opt-in modules
+        featureToolWrapDeps: cliWrapDeps,
+        featureToolNames: new Set(featureTools.map(tool => tool.toolSchema.name)),
         pluginDescriptors, // Reused by /config hot-reload and the config editor
         signedOutLocal: apiClient.signedOut,
       }));
@@ -2848,8 +2864,7 @@ function CliApp() {
         }
 
         // Check if tool can be trusted
-        const canTrust = state.permissionManager.trustTool(toolToTrust);
-        if (!canTrust) {
+        if (!state.permissionManager.canBeTrusted(toolToTrust)) {
           if (state.permissionManager.isDenied(toolToTrust)) {
             console.log(`❌ Tool '${toolToTrust}' is denied by project configuration and cannot be trusted`);
           } else {
@@ -2858,11 +2873,8 @@ function CliApp() {
           return;
         }
 
-        // Remove from permission manager (we'll save to config instead)
-        state.permissionManager.untrustTool(toolToTrust);
-
         // Show interactive location selector
-        const handleLocationSelect = async (location: 'local' | 'project' | 'global' | null) => {
+        const handleLocationSelect = async (location: 'local' | 'global' | null) => {
           setState(prev => ({ ...prev, trustLocationSelector: null }));
 
           if (!location) {
@@ -2905,42 +2917,6 @@ function CliApp() {
                 console.log(`   Saved in: ${projectDir}/.bike4mind/local.json`);
               } catch (error) {
                 console.error(`❌ Failed to save project-local config:`, error);
-              }
-              break;
-            }
-
-            case 'project': {
-              if (!projectDir) {
-                console.log('❌ No project found. Use "global" to save to ~/.bike4mind/config.json');
-                return;
-              }
-              // Worse than local: this writes committable TEAM config into a repo
-              // the user declined to trust, and it would not apply this session
-              // either. Refuse until the folder is trusted.
-              if (!state.configStore.isProjectTrusted()) {
-                console.log('❌ This folder is not trusted, so a team-project trust would not take effect.');
-                console.log(`   Run /trust folder first, or choose "global" to trust '${toolToTrust}' everywhere.`);
-                return;
-              }
-
-              try {
-                // Load existing project config or create new
-                const existingProject = (await state.configStore.loadRawProjectConfig()) || {};
-                const updatedProject: ProjectConfig = {
-                  ...existingProject,
-                  tools: {
-                    ...existingProject.tools,
-                    enabled: [...new Set([...(existingProject.tools?.enabled || []), toolToTrust])],
-                  },
-                };
-
-                await state.configStore.saveProjectConfig(updatedProject);
-                state.permissionManager?.trustTool(toolToTrust);
-                console.log(`✅ Tool '${toolToTrust}' trusted for entire team`);
-                console.log(`   Saved in: ${projectDir}/.bike4mind/config.json`);
-                console.log('   ⚠️  Remember to commit this file to share with your team!');
-              } catch (error) {
-                console.error(`❌ Failed to save project config:`, error);
               }
               break;
             }
@@ -2990,9 +2966,11 @@ function CliApp() {
           console.log('Usage: /untrust <tool-name>');
           return;
         }
-        state.permissionManager.untrustTool(toolToUntrust);
-        await state.configStore.untrustTool(toolToUntrust);
-        console.log(`✅ Tool '${toolToUntrust}' removed from trusted list`);
+        const { permissionManager } = state;
+        const wasTrusted = permissionManager.isTrusted(toolToUntrust);
+        permissionManager.untrustTool(toolToUntrust);
+        const untrustResult = await state.configStore.untrustTool(toolToUntrust);
+        console.log(untrustToolMessage(toolToUntrust, untrustResult, { wasTrusted, permissionManager }));
         break;
       }
 
@@ -3763,69 +3741,38 @@ function CliApp() {
       }
 
       case 'sandbox:enable': {
-        if (!state.sandboxOrchestrator) {
-          console.log('Sandbox not initialized');
-          break;
-        }
-        if (!state.sandboxOrchestrator.isAvailable()) {
-          console.log('Sandbox runtime not available on this platform');
-          break;
-        }
-        state.sandboxOrchestrator.setMode('auto-allow');
-        state.permissionManager?.setSandboxState('auto-allow', state.sandboxOrchestrator.isActive());
-        // Start the network proxy through the single lifecycle owner so it fails
-        // closed (no runtime network-on without a running proxy) if enabled.
-        const sandboxCfg = state.sandboxOrchestrator.getConfig();
-        if (sandboxCfg.network.enabled) {
-          const on = await state.sandboxOrchestrator.setNetworkEnabled(true);
-          const pm = state.sandboxOrchestrator.getProxyManager();
-          if (on && pm?.isRunning()) {
-            console.log(`🌐 Network proxy started on port ${pm.getPort()}`);
-          } else {
-            console.log('⚠️  Network filtering requested but the proxy failed to start; egress disabled');
-          }
-        }
-        // Persist ONLY the sandbox field. Spreading the merged effective config
-        // would launder repo-sourced preferences/tools/defaultModel into global.
-        await state.configStore.saveSandboxConfig(state.sandboxOrchestrator.getConfig());
-        console.log('Sandbox enabled (auto-allow mode)');
+        console.log(
+          await handleSandboxEnableCommand({
+            orchestrator: state.sandboxOrchestrator,
+            configStore: state.configStore,
+            permissionManager: state.permissionManager,
+          })
+        );
         break;
       }
 
       case 'sandbox:disable': {
-        if (!state.sandboxOrchestrator) {
-          console.log('Sandbox not initialized');
-          break;
-        }
-        // Route through the single lifecycle owner so the persisted state stays
-        // honest: this clears config.network.enabled and tears the proxy down,
-        // rather than leaving network.enabled: true on disk for a later boot to load.
-        await state.sandboxOrchestrator.setNetworkEnabled(false);
-        state.sandboxOrchestrator.setMode('disabled');
-        state.permissionManager?.setSandboxState('disabled', false);
-        await state.configStore.saveSandboxConfig(state.sandboxOrchestrator.getConfig());
-        console.log('Sandbox disabled');
+        console.log(
+          await handleSandboxDisableCommand({
+            orchestrator: state.sandboxOrchestrator,
+            configStore: state.configStore,
+            permissionManager: state.permissionManager,
+          })
+        );
         break;
       }
 
       case 'sandbox:mode': {
-        if (!state.sandboxOrchestrator) {
-          console.log('Sandbox not initialized');
-          break;
-        }
-        const modeArg = args[0];
-        if (modeArg !== 'auto-allow' && modeArg !== 'permissions') {
-          console.log('Usage: /sandbox:mode <auto-allow|permissions>');
-          break;
-        }
-        if (!state.sandboxOrchestrator.isAvailable()) {
-          console.log('Sandbox runtime not available on this platform');
-          break;
-        }
-        state.sandboxOrchestrator.setMode(modeArg);
-        state.permissionManager?.setSandboxState(modeArg, state.sandboxOrchestrator.isActive());
-        await state.configStore.saveSandboxConfig(state.sandboxOrchestrator.getConfig());
-        console.log(`Sandbox mode set to: ${modeArg}`);
+        console.log(
+          await handleSandboxModeCommand(
+            {
+              orchestrator: state.sandboxOrchestrator,
+              configStore: state.configStore,
+              permissionManager: state.permissionManager,
+            },
+            args[0]
+          )
+        );
         break;
       }
 
@@ -4102,7 +4049,12 @@ function CliApp() {
 
     // Hot-reload feature modules if features changed
     let newFeatureRegistry = state.featureRegistry;
+    let newFeatureToolNames = state.featureToolNames;
     if (featuresChanged && state.agent) {
+      const featureToolWrapDeps = state.featureToolWrapDeps;
+      if (!featureToolWrapDeps) {
+        throw new Error('Feature tools cannot be reloaded before the session wires the permission gateway');
+      }
       // Dispose old registry (unsubscribes WS handlers)
       state.featureRegistry?.disposeAll();
 
@@ -4113,7 +4065,9 @@ function CliApp() {
         : new ApiClient(requireApiUrl(updatedConfig.apiConfig), state.configStore);
       // The agent's non-feature tools (core + B4M + tool_search) are reserved so
       // a hot-reloaded plugin can't claim a name that would 400 completions.
-      const oldFeatureToolNames = new Set(state.featureRegistry?.getAllToolNames() ?? []);
+      // Only the tools the gateway installed: a declined module tool never replaced the tool
+      // that already owned its name, so that tool stays.
+      const oldFeatureToolNames = state.featureToolNames;
       const baseTools = state.agent.getTools().filter(t => !oldFeatureToolNames.has(t.toolSchema.name));
       const rebuilt = await buildFeatureRegistry({
         builtins: createBuiltinModules(updatedConfig, apiClient),
@@ -4150,12 +4104,14 @@ function CliApp() {
       }
 
       // Hot-swap agent tools: remove old feature tools, add new ones
-      const newFeatureTools = newFeatureRegistry.getAllTools();
       // A peer toggle or deferred tool search may have changed this array during registry loading.
       // Publish from the current live list and retain its identity for tool_search.
-      const liveTools = state.agent.getTools();
-      const currentBaseTools = liveTools.filter(tool => !oldFeatureToolNames.has(tool.toolSchema.name));
-      liveTools.splice(0, liveTools.length, ...currentBaseTools, ...newFeatureTools);
+      newFeatureToolNames = reloadFeatureTools(
+        newFeatureRegistry,
+        featureToolWrapDeps,
+        state.agent.getTools(),
+        oldFeatureToolNames
+      );
 
       // Rebuild system prompt with new feature module sections
       const newFeaturePrompts = newFeatureRegistry.getSystemPromptSections();
@@ -4192,6 +4148,7 @@ function CliApp() {
 
       if (featuresChanged) {
         updates.featureRegistry = newFeatureRegistry;
+        updates.featureToolNames = newFeatureToolNames;
       }
 
       return { ...prev, ...updates };

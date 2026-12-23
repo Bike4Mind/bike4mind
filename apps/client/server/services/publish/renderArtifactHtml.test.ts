@@ -124,3 +124,38 @@ describe('renderArtifactIndexHtml', () => {
     expect(() => renderArtifactIndexHtml('react', '<App/>', title)).toThrow(/transpiled/);
   });
 });
+
+describe('renderArtifactIndexHtml on a flex-row body', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  const FLEX_ROW_DOC =
+    '<!doctype html><html><head><style>html,body{margin:0;height:100%;display:flex;align-items:center;justify-content:center}</style></head><body><div class="card">Status</div></body></html>';
+  const WRAP_STYLE = '<style id="b4m-share-card-css">body{flex-wrap:wrap}';
+
+  async function loadRenderer() {
+    vi.resetModules();
+    for (const [key, value] of Object.entries(BRAND_ENV)) vi.stubEnv(key, value);
+    return (await import('./renderArtifactHtml')).renderArtifactIndexHtml;
+  }
+
+  it('injects the wrap style directly in front of the card in a full document', async () => {
+    const render = await loadRenderer();
+    const out = render('html', FLEX_ROW_DOC, TITLE);
+    expect(out).toContain(`<div class="card">Status</div>${WRAP_STYLE}`);
+    expect(out.indexOf(WRAP_STYLE)).toBeLessThan(out.indexOf('utm_medium=share-footer'));
+    expect(out.endsWith('</div></body></html>')).toBe(true);
+  });
+
+  it('injects it for a fragment that styles the body as a flex row', async () => {
+    const render = await loadRenderer();
+    expect(render('html', '<style>body{display:flex}</style><p>x</p>', TITLE)).toContain(WRAP_STYLE);
+  });
+
+  it('leaves code views alone even when their source mentions a flex body', async () => {
+    const render = await loadRenderer();
+    expect(render('code', '<style>body{display:flex}</style>', TITLE)).not.toContain(WRAP_STYLE);
+  });
+});

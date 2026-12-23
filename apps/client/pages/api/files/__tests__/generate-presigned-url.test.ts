@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { getSettingsMap, invalidateScopedSettingsCache, invalidateSettingsCache } from '@bike4mind/utils';
 import { settingsMap } from '@bike4mind/common';
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
 
 const h = vi.hoisted(() => ({
   createFabFile: vi.fn(),
@@ -227,6 +228,20 @@ describe('POST /api/files/generate-presigned-url - data-lake tags', () => {
     });
 
     expect(h.createFabFile).toHaveBeenCalled();
+  });
+
+  it('refuses an MCP key a tagged or batched upload, and still presigns an untagged one', async () => {
+    const mcp = { apiKeyInfo: { keyId: 'k', scopes: ['files:write', 'datalake:write'], exposureCeiling: 'private' } };
+    await expect(run(body({ tags: [{ name: 'acme:legal', strength: 1 }] }), makeRes().res, mcp)).rejects.toMatchObject({
+      statusCode: 403,
+      message: MCP_KEY_LAKE_JOIN_REFUSED,
+    });
+    await expect(run(body({ batchId: 'b1' }), makeRes().res, mcp)).rejects.toMatchObject({ statusCode: 403 });
+    expect(h.createFabFile).not.toHaveBeenCalled();
+    expect(h.batchFindById).not.toHaveBeenCalled();
+
+    await run(body(), makeRes().res, mcp);
+    expect(h.createFabFile).toHaveBeenCalledTimes(1);
   });
 
   it('does not gate a tag matching no lake the caller owns', async () => {

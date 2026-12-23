@@ -133,6 +133,15 @@ describe('networkNeed corpus', () => {
     );
   });
 
+  it('allows unresolved paths but excludes unread programs from a sandbox-only proxy route', () => {
+    const pack = ['npm pack left-pad'];
+    expect(networkNeed(scanOf(pack, { unread: true }), undefined, true)).toBe('proxyable');
+    expect(networkNeed(scanOf(pack, { unreadCode: true }), undefined, true)).toBe('not-proxyable');
+    expect(networkNeed(scanOf(pack, { outbound: ['eval'] }), undefined, true)).toBe('not-proxyable');
+    expect(networkNeed(scanOf(pack, { startupCode: true }), undefined, true)).toBe('not-proxyable');
+    expect(networkNeed(scanOf(pack, { programPathUnplaced: true }), undefined, true)).toBe('not-proxyable');
+  });
+
   it('never classifies a call with a nested script it cannot follow as proxyable', async () => {
     const command = 'cd x && bash -c "$X" && pnpm install';
     const scan = await scanShell(command, process.cwd(), [process.cwd()]);
@@ -355,6 +364,7 @@ describe('githubLoginAllowed', () => {
     ['function gh { echo x; }; gh pr list', false],
     ["alias gh='./x'; gh pr list", false],
     ['gh api user && printenv GH_TOKEN', false],
+    // Text filters beside gh get the login only through the read grant (sandboxRouting.githubLogin.test.ts).
     ['gh api user && echo done', false],
     ['gh pr list --json number && jq .', false],
     ['gh api -f t=$GH_TOKEN user', false],

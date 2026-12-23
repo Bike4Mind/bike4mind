@@ -1,13 +1,17 @@
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
+import Dropdown from '@mui/joy/Dropdown';
+import Menu from '@mui/joy/Menu';
+import MenuButton from '@mui/joy/MenuButton';
+import MenuItem from '@mui/joy/MenuItem';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
 import Stack from '@mui/joy/Stack';
 import Textarea from '@mui/joy/Textarea';
 import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
-import type { ProductionAction, StudioShot, StudioTimeline } from '@bike4mind/common';
+import { isStudioLocalFileId, type ProductionAction, type StudioShot, type StudioTimeline } from '@bike4mind/common';
 import type { ProductionAsset } from '@shared/productions';
 import { ArrowUpIcon, CloseIcon, PlusIcon, SparkIcon, SpeakerIcon, TrashIcon, VideoIcon } from '../../icons';
 import { studioColor, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
@@ -19,6 +23,7 @@ import {
   removeTake,
   sendShotsToTimeline,
   shotTimelineFileId,
+  takeFromFile,
   updateShot,
   type StudioShotPatch,
 } from './shotListEdits';
@@ -118,6 +123,19 @@ function TakeView({ asset, testId }: { asset: ProductionAsset | undefined; testI
       </Box>
     );
   }
+  if (asset?.localOnly) {
+    return (
+      <Box
+        sx={{ ...frame, flexDirection: 'column', gap: 0.5, p: 1, textAlign: 'center' }}
+        data-testid={`${testId}-local-missing`}
+      >
+        <VideoIcon />
+        <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
+          Only on the computer that made it
+        </Typography>
+      </Box>
+    );
+  }
   return (
     <Box sx={frame} data-testid={`${testId}-placeholder`}>
       <VideoIcon />
@@ -133,9 +151,13 @@ type ShotRowProps = {
   disabled: boolean;
   actionsBlocked: string | undefined;
   running: ProductionAction | null;
+  /** Project screenshots (Files ids), best first. */
+  screens: readonly string[];
   onEdit: ShotsChange;
   onAction: (action: ProductionAction) => void;
 };
+
+const screenLabel = (index: number) => (index === 0 ? 'Project page, top' : `Project page, section ${index + 1}`);
 
 const ShotRow = memo(function ShotRow({
   shot,
@@ -145,6 +167,7 @@ const ShotRow = memo(function ShotRow({
   disabled,
   actionsBlocked,
   running,
+  screens,
   onEdit,
   onAction,
 }: ShotRowProps) {
@@ -158,6 +181,7 @@ const ShotRow = memo(function ShotRow({
   const isRunning = (kind: ProductionAction['kind']) =>
     running !== null && running.kind === kind && 'shotId' in running && running.shotId === shot.id;
   const actionDisabled = disabled || running !== null || actionsBlocked !== undefined;
+  const localTake = !!shot.chosenFileId && isStudioLocalFileId(shot.chosenFileId);
 
   return (
     <Stack
@@ -308,13 +332,44 @@ const ShotRow = memo(function ShotRow({
             color="neutral"
             startDecorator={<SparkIcon />}
             loading={isRunning('animate_shot')}
-            disabled={actionDisabled || !shot.chosenFileId}
-            title={shot.chosenFileId ? actionsBlocked : 'Choose a take first'}
+            disabled={actionDisabled || !shot.chosenFileId || localTake}
+            title={
+              !shot.chosenFileId
+                ? 'Choose a take first'
+                : localTake
+                  ? 'This take is only on this computer, so Animate (credits) cannot read it. Use Direct with Animated clips set to Generate locally.'
+                  : actionsBlocked
+            }
             onClick={() => onAction({ kind: 'animate_shot', shotId: shot.id })}
             data-testid={`${testId}-animate-btn`}
           >
             {shot.clipFileId ? 'Animate again' : 'Animate'}
           </Button>
+          {screens.length > 0 && (
+            <Dropdown>
+              <MenuButton
+                size="sm"
+                variant="soft"
+                color="neutral"
+                disabled={disabled}
+                data-testid={`${testId}-use-screen-btn`}
+              >
+                Use a project screenshot
+              </MenuButton>
+              <Menu placement="bottom-start">
+                {screens.map((fileId, screenIndex) => (
+                  <MenuItem
+                    key={fileId}
+                    selected={shot.chosenFileId === fileId}
+                    onClick={() => onEdit(shots => takeFromFile(shots, shot.id, fileId))}
+                    data-testid={`${testId}-use-screen-${screenIndex}-btn`}
+                  >
+                    {screenLabel(screenIndex)}
+                  </MenuItem>
+                ))}
+              </Menu>
+            </Dropdown>
+          )}
         </Stack>
       </Stack>
     </Stack>
@@ -334,7 +389,10 @@ export function ShotsBoard({
   actionsBlocked,
   onShotsChange,
   onTimelineChange,
+  screens = [],
 }: {
+  /** Project screenshots a shot can use as its take, best first. */
+  screens?: readonly string[];
   shots: StudioShot[];
   timeline: StudioTimeline;
   assets: ReadonlyMap<string, ProductionAsset>;
@@ -427,16 +485,21 @@ export function ShotsBoard({
       ) : (
         shots.map((shot, index) => {
           const fileId = shotTimelineFileId(shot);
+          const shown = fileId ? assets.get(fileId) : undefined;
+          // A clip that is not on this computer falls back to the shot's key frame when that one is.
+          const keyFrame = shot.chosenFileId ? assets.get(shot.chosenFileId) : undefined;
+          const asset = shown?.localOnly && !shown.url && keyFrame?.url ? keyFrame : shown;
           return (
             <ShotRow
               key={shot.id}
               shot={shot}
               index={index}
               count={shots.length}
-              asset={fileId ? assets.get(fileId) : undefined}
+              asset={asset}
               disabled={disabled}
               actionsBlocked={actionsBlocked}
               running={actions.running}
+              screens={screens}
               onEdit={edit}
               onAction={run}
             />

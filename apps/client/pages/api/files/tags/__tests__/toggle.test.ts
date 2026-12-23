@@ -116,6 +116,7 @@ vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({
   })),
 }));
 
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
 import handler from '../toggle';
 
 const makeRes = () => {
@@ -125,7 +126,7 @@ const makeRes = () => {
 const req = (
   body: unknown,
   user: Record<string, unknown> = { id: 'u1', isAdmin: false },
-  apiKeyInfo?: { keyId: string; scopes?: string[] }
+  apiKeyInfo?: { keyId: string; scopes?: string[]; exposureCeiling?: string }
 ) => ({ method: 'POST', body, user, apiKeyInfo }) as never;
 const call = (r: unknown, res: unknown) => (handler as (req: unknown, res: unknown) => Promise<void>)(r, res);
 
@@ -214,6 +215,17 @@ describe('POST /api/files/tags/toggle', () => {
     await expect(call(req({ ids: ['f1'], tags: ['datalake:someone-elses'] }), res)).rejects.toThrow(
       /only the creator/i
     );
+    expect(h.toggleTags).not.toHaveBeenCalled();
+  });
+
+  it('refuses an MCP key before the lake gate or any toggle', async () => {
+    const { res } = makeRes();
+    const mcpKey = { keyId: 'k', scopes: ['files:write', 'datalake:write'], exposureCeiling: 'private' };
+
+    await expect(
+      call(req({ ids: ['f1'], tags: ['acme:legal'] }, { id: 'u1', isAdmin: false }, mcpKey), res)
+    ).rejects.toMatchObject({ statusCode: 403, message: MCP_KEY_LAKE_JOIN_REFUSED });
+    expect(h.assertCanWriteDataLakeTags).not.toHaveBeenCalled();
     expect(h.toggleTags).not.toHaveBeenCalled();
   });
 

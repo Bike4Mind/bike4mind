@@ -43,6 +43,8 @@ import type { CompletionStreamEvent } from '../streamEvents';
 import type { MemoryStore } from '../project/memory';
 import type { BranchReservation } from '../project/workspace';
 import type { MediaApiClient } from '../media/MediaApiClient';
+import type { BobApiClient } from '../../bob/BobApiClient';
+import type { BillingPayer } from '@shared/account';
 import type { MediaStore } from '../media/MediaStore';
 import type { VideoJobScheduler } from '../media/VideoJobScheduler';
 import type { ApprovalReasonCode } from '../permissions/approvalReasons';
@@ -50,6 +52,7 @@ import type { Effect } from '../permissions/decide';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
 import type { ForegroundCommandRegistry } from './ForegroundCommandRegistry';
 import type { WebSearchTurn } from './webSearchLimits';
+import type { TurnSourceCounter } from '@shared/webSearch';
 import type { ProtectedRoot } from '../permissions/protectedPlaces';
 import type { ProductionToolContext } from './productionTools';
 
@@ -71,6 +74,20 @@ export interface MediaContext {
   listVideoModels(): Promise<VideoModel[]>;
   /** Records and follows a created video job. Absent where nothing can follow one. */
   videoJobs?: Pick<VideoJobScheduler, 'track'>;
+  /**
+   * An image the user attached in THIS conversation, by the stored path its attached-image-file
+   * note gives, its id or its name; null when the conversation holds none. Absent where there is
+   * no attachment store.
+   */
+  attachedImage?(reference: string): Promise<AttachedImage | null>;
+}
+
+/** An attached image as the attachment store holds it: the stored file has no extension, so the type comes from its record. */
+export interface AttachedImage {
+  name: string;
+  path: string;
+  mediaType: string;
+  size: number;
 }
 
 /**
@@ -114,8 +131,22 @@ export interface WebContext {
   fetch(body: { url: string; offset?: number }, signal: AbortSignal): Promise<string>;
   /** The turn's budget, slots and cache; see webSearchLimits.ts. Absent, every search is sent. */
   searches?: WebSearchTurn;
+  /** The turn's source numbers, shared by every search and page read in it. */
+  sources?: TurnSourceCounter;
   /** The main-process log, for the raw reason behind a failure the tool result words plainly. */
   log?: (line: string) => void;
+}
+
+/**
+ * The Bob tools' door to the server: the app's Bob client over the signed-in session, the account
+ * a start would bill, and the base URL their report links hang from. `sleep` is injectable so a
+ * poll can be driven without waiting.
+ */
+export interface BobContext {
+  client: BobApiClient;
+  baseUrl: string;
+  payer(): Promise<BillingPayer>;
+  sleep(ms: number, signal: AbortSignal): Promise<void>;
 }
 
 /**
@@ -423,6 +454,7 @@ export interface ToolContext {
    * A shell scan counts them as inside the shared folders for a command that only reads.
    */
   linkedRoots?: readonly string[];
+  checkedSkillHelper?: { command: string; program: string };
   /**
    * Where this session's work happens: a Code session's resolved working directory, which is
    * its worktree when the workspace toggle is on. Commands default to running here and
@@ -491,6 +523,8 @@ export interface ToolContext {
   explore?: ExploreContext;
   /** Absent when signed out; web_search and web_fetch are then not declared, and refuse if called. */
   web?: WebContext;
+  /** Absent when signed out or when this server has no Bob; the Bob tools are then not declared at all. */
+  bob?: BobContext;
   /** Absent outside a Code session; the browser tools are then not declared at all. */
   browser?: BrowserContext;
   /** Absent in a build without desktopCapturer; screen_capture is then not declared at all. */
@@ -530,6 +564,12 @@ export interface ToolContext {
    * outside the chat loop. See TurnClock in ../turnClock.
    */
   pauseTurnClock?: () => () => void;
+  /**
+   * Aborted once the user queues a message this turn will take between rounds, so a pure wait
+   * (bash_output's wait_seconds) can end early and let it in. Not a stop: the call still returns
+   * normally. Absent outside the chat loop. See ArrivalBell.
+   */
+  messageArrived?: AbortSignal;
   /**
    * The approval key this call was let through under, whether the user answered the card, a
    * standing answer covered it, or the mode did. Absent for a call that was never gated. Set by
@@ -813,6 +853,7 @@ export interface SpawnSuggestionHost {
 
 /** What the user is asked to allow before a tool runs, for tools that declare `approval`. */
 export interface ApprovalPrompt {
+  appAction?: string;
   /** Shown to the user verbatim. */
   detail: string;
   /** Effects that hold for the call as a whole, not for one sub-command. */

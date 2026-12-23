@@ -3,8 +3,9 @@ import type { ChatModelOption } from '@shared/chat';
 import { isLocalModel, parseLocalModelId } from '@shared/chat';
 import { LOCAL_SERVER_ID, LOCAL_SERVER_NAME } from '@shared/modelServers';
 
+/** Where a built-in row runs. A model source may add its own location keys (see ModelSource.filter). */
 export type ModelLocation = 'hosted' | 'local';
-export type LocationFilter = 'all' | ModelLocation;
+export type LocationFilter = 'all' | ModelLocation | (string & {});
 
 export interface ModelPickerFilters {
   location: LocationFilter;
@@ -42,11 +43,14 @@ export interface FilterOptions {
   servers: ServerRef[];
   hasHosted: boolean;
   hasLocal: boolean;
+  /** Every location with at least one row, built-in or from a model source. */
+  locations: string[];
 }
 
 export function filterOptions(
   models: readonly ChatModelOption[],
-  savedServers: readonly ServerRef[] = []
+  savedServers: readonly ServerRef[] = [],
+  locationOf: (model: ChatModelOption) => string = modelLocation
 ): FilterOptions {
   const providers = new Set<string>();
   const servers = new Map<string, ServerRef>([[LOCAL_SERVER_ID, { id: LOCAL_SERVER_ID, name: LOCAL_SERVER_NAME }]]);
@@ -57,11 +61,13 @@ export function filterOptions(
     const server = modelServer(model);
     if (server && !servers.has(server.id)) servers.set(server.id, server);
   }
+  const locations = [...new Set(models.map(locationOf))];
   return {
     providers: [...providers].sort((a, b) => a.localeCompare(b)),
     servers: [...servers.values()],
-    hasHosted: models.some(model => modelLocation(model) === 'hosted'),
-    hasLocal: models.some(model => modelLocation(model) === 'local'),
+    hasHosted: locations.includes('hosted'),
+    hasLocal: locations.includes('local'),
+    locations,
   };
 }
 
@@ -71,9 +77,9 @@ export function visibleControls(
   options: FilterOptions
 ): { location: boolean; providers: boolean; servers: boolean } {
   return {
-    location: options.hasHosted && (options.hasLocal || options.servers.length > 1),
-    providers: filters.location !== 'local' && options.providers.length > 1,
-    servers: filters.location !== 'hosted' && options.servers.length > 1,
+    location: options.locations.length > 1 || (options.hasHosted && options.servers.length > 1),
+    providers: (filters.location === 'all' || filters.location === 'hosted') && options.providers.length > 1,
+    servers: (filters.location === 'all' || filters.location === 'local') && options.servers.length > 1,
   };
 }
 
@@ -83,8 +89,7 @@ export function visibleControls(
  * hide models with no visible way to undo it. Storage keeps the remembered choice.
  */
 export function effectiveFilters(filters: ModelPickerFilters, options: FilterOptions): ModelPickerFilters {
-  const sideHasModels =
-    filters.location === 'all' || (filters.location === 'hosted' ? options.hasHosted : options.hasLocal);
+  const sideHasModels = filters.location === 'all' || options.locations.includes(filters.location);
   const location = visibleControls(filters, options).location && sideHasModels ? filters.location : ('all' as const);
   const shown = visibleControls({ ...filters, location }, options);
   return {
@@ -98,19 +103,23 @@ export function effectiveFilters(filters: ModelPickerFilters, options: FilterOpt
   };
 }
 
-/** A provider only exists among hosted models and a server only among local ones, so each choice clears the other. */
+/** A provider only exists among hosted models and a server only among local ones, so each choice clears the other. Any other location clears both. */
 export function changeFilters(filters: ModelPickerFilters, change: Partial<ModelPickerFilters>): ModelPickerFilters {
   const next = { ...filters, ...change };
   if (change.location === 'all') next.provider = next.server = null;
   if (change.provider) next.server = null;
   if (change.server) next.provider = null;
-  if (next.location === 'local') next.provider = null;
-  if (next.location === 'hosted') next.server = null;
+  if (next.location !== 'all' && next.location !== 'hosted') next.provider = null;
+  if (next.location !== 'all' && next.location !== 'local') next.server = null;
   return next;
 }
 
-export function matchesFilters(model: ChatModelOption, filters: ModelPickerFilters): boolean {
-  if (filters.location !== 'all' && modelLocation(model) !== filters.location) return false;
+export function matchesFilters(
+  model: ChatModelOption,
+  filters: ModelPickerFilters,
+  location: string = modelLocation(model)
+): boolean {
+  if (filters.location !== 'all' && location !== filters.location) return false;
   if (filters.provider && modelProvider(model) !== filters.provider) return false;
   if (filters.server && modelServer(model)?.id !== filters.server) return false;
   return true;
@@ -125,10 +134,15 @@ export function filtersActive(filters: ModelPickerFilters): boolean {
  * of it starting a word somewhere in them ("haiku bedrock", "qwen gpu"). The texts are what the row
  * shows plus its provider, its server and "hosted" or "local"; never the hidden model id.
  */
-export function matchesQuery(model: ChatModelOption, query: string, detail?: string): boolean {
+export function matchesQuery(
+  model: ChatModelOption,
+  query: string,
+  detail?: string,
+  location: string = modelLocation(model)
+): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  const texts = [model.name, detail, modelProvider(model), modelServer(model)?.name, modelLocation(model)]
+  const texts = [model.name, detail, modelProvider(model), modelServer(model)?.name, location]
     .filter((text): text is string => !!text)
     .map(text => text.toLowerCase());
   if (texts.some(text => text.includes(needle))) return true;
@@ -137,23 +151,20 @@ export function matchesQuery(model: ChatModelOption, query: string, detail?: str
 }
 
 /**
- * Whether picking `target` should first be confirmed: the conversation has run on a local or
- * self-hosted model, and the next message on a hosted one sends all of it to Bike4Mind.
+ * Whether the conversation has run on a local or self-hosted model, so picking a model in a group
+ * that takes it off this device (ModelGroup.leavesDevice) is confirmed first, and that group's
+ * heading warns.
  */
-export function needsHostedSwitchConfirm(
-  currentModelId: string | null,
-  target: Pick<ChatModelOption, 'id'>,
-  hasHistory: boolean
-): boolean {
-  if (!hasHistory || !currentModelId || !parseLocalModelId(currentModelId)) return false;
-  return modelLocation(target) === 'hosted';
+export function holdsLocalHistory(currentModelId: string | null, hasHistory: boolean): boolean {
+  return hasHistory && !!currentModelId && !!parseLocalModelId(currentModelId);
 }
 
 /** Per-machine UI chrome, so localStorage, like the session panel's flags (sessionPanelState.ts). */
 const FILTERS_KEY = 'b4m.modelPicker.filters';
 
+/** Any key: one a model source no longer offers is dropped by effectiveFilters, not here. */
 function isLocationFilter(value: unknown): value is LocationFilter {
-  return value === 'all' || value === 'hosted' || value === 'local';
+  return typeof value === 'string' && value.length > 0;
 }
 
 export function readModelPickerFilters(): ModelPickerFilters {

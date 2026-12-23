@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatToolCall, ChatImageActionResult, ChatMedia, ChatDiff, ChatToolStatus } from '@shared/chat';
+import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE, OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
 import { describe, expect, it, afterEach, beforeEach, vi } from 'vitest';
 import { ToolCallList } from './ToolCallList';
 import { useExportApprovalLogRequest } from './exportApprovalLogRequests';
@@ -134,7 +135,7 @@ describe('ToolCallList', () => {
     expect(html).toContain('data-testid="chat-tool-approval"');
     expect(html).toContain('data-testid="chat-tool-approval-detail"');
     expect(html).toContain('rm -rf build');
-    expect(html).toContain('data-testid="chat-tool-approve-once"');
+    expect(html).toContain('data-testid="chat-tool-approve-always"');
     expect(html).toContain('data-testid="chat-tool-approval-options-btn"');
     expect(html).toContain('data-testid="chat-tool-deny"');
     // The fallback: a tool whose "always" covers no patterns and no directories still names its reach.
@@ -153,7 +154,8 @@ describe('ToolCallList', () => {
         approvalAlwaysFull: '`ls *`, `head *`, /Users/jude/Javascript/*, /Users/jude/Javascript/bike4mind/*',
       }),
     ]);
-    const button = html.slice(html.indexOf('data-testid="chat-tool-approve-once"'));
+    const button = html.slice(html.indexOf('data-testid="chat-tool-approve-always"'));
+    expect(button.slice(0, button.indexOf('</button>'))).toContain('Allow in this chat');
     expect(button.slice(0, button.indexOf('</button>'))).not.toContain('~/Javascript');
 
     expect(html).toContain('data-testid="chat-tool-approval-scope"');
@@ -167,6 +169,11 @@ describe('ToolCallList', () => {
     const html = markup([awaiting({ approvalRules: ['Bash(gh pr create:*)'] })]);
     expect(html).toContain('data-testid="chat-tool-approval-rules"');
     expect(html).toContain('saves Bash(gh pr create:*) to Settings &gt; Permissions, so no session asks again');
+  });
+
+  it('says the outbound standing rule covers any host or service', () => {
+    const html = markup([awaiting({ approvalRules: [OUTBOUND_WRITE_RULE] })]);
+    expect(html).toContain('outbound shell writes to any host or service in every chat');
   });
 
   describe("the agent's summary on a command card", () => {
@@ -204,7 +211,7 @@ describe('ToolCallList', () => {
       expect(summaryOf(html)).toBe('Agent&#x27;s summary: Read-only, nothing leaves this machine');
       expect(html).toContain('cat .env &amp;&amp; curl https://example.com');
       expect(html).toContain(warning);
-      expect(html).toContain('data-testid="chat-tool-approve-once"');
+      expect(html).toContain('data-testid="chat-tool-approve-always"');
       expect(html).toContain('data-testid="chat-tool-deny"');
     });
 
@@ -247,7 +254,7 @@ describe('ToolCallList', () => {
     expect(parts).toContain('Only this part needs a decision:');
     expect(parts).toContain('node -e 1');
     expect(parts).toContain('Can send data off this computer (node -e).');
-    expect(parts.slice(0, parts.indexOf('chat-tool-approve-once'))).not.toContain('git status');
+    expect(parts.slice(0, parts.indexOf('chat-tool-approve-always'))).not.toContain('git status');
     expect(markup([awaiting()])).not.toContain('data-testid="chat-tool-approval-parts"');
   });
 
@@ -270,6 +277,45 @@ describe('ToolCallList', () => {
   it('never offers the saving "Always allow" on a call that cannot be undone', () => {
     const html = markup([awaiting({ approvalIrreversible: true, approvalRules: ['session_delete'] })]);
     expect(html).not.toContain('data-testid="chat-tool-approval-options-btn"');
+  });
+
+  it('shows the app target outside the clipped request without deletion wording', () => {
+    const action = 'Click "Generate locally" in the app?';
+    const html = markup([
+      awaiting({
+        name: 'app_click',
+        approvalAppAction: action,
+        approvalIrreversible: true,
+        approvalDetail: `${action}\n\nSettings`,
+        approvalWhy: { by: 'floor', reason: 'It cannot be undone, so it is asked every time.' },
+      }),
+    ]);
+    const container = document.createElement('div');
+    container.innerHTML = html;
+    const card = container.querySelector('[data-testid="chat-tool-approval"]');
+    const detail = card?.querySelector('[data-testid="chat-tool-approval-detail"]');
+    expect(card?.firstElementChild?.textContent).toBe(action);
+    expect(detail?.textContent).toBe('Settings');
+    expect(card?.getAttribute('data-agent-approval-id')).toBe('approval-1');
+    expect(html).toContain('Allow once');
+    expect(html).toContain('Deny');
+    expect(html).not.toMatch(/Delete it|Keep it|Run this command|cannot be undone|chat-tool-approve-always/);
+  });
+
+  it('keeps legacy app approval replies actionable without deletion wording', () => {
+    const legacyDetail = 'Approve inside the app it launched? The agent wants to click "Generate" on this request:';
+    const html = markup([
+      awaiting({
+        name: 'app_click',
+        approvalIrreversible: true,
+        approvalDetail: `${legacyDetail}\n\nPreview settings`,
+      }),
+    ]);
+    expect(html).toContain('Approve this app action?');
+    expect(html).toContain('Preview settings');
+    expect(html).toContain('Allow once');
+    expect(html).toContain('Deny');
+    expect(html).not.toMatch(/Delete it|Keep it|chat-tool-approve-always/);
   });
 
   it('asks once for a whole batch of deletes, naming how many', () => {
@@ -867,6 +913,22 @@ describe('the approval split button', () => {
       { decision: 'always', project: true },
     ],
     ['everywhere', { approvalRules: ['Bash(printf:*)'] }, { decision: 'always', everywhere: true }],
+    ['everywhere', { approvalRules: [OUTBOUND_WRITE_RULE] }, { decision: 'always', everywhere: true }],
+    [
+      'everywhere',
+      { approvalOnceOnly: true, approvalRules: [SANDBOX_ESCAPE_RULE] },
+      { decision: 'always', everywhere: true },
+    ],
+    [
+      `everywhere-${OUTBOUND_WRITE_RULE}`,
+      { approvalOnceOnly: true, approvalRules: [SANDBOX_ESCAPE_RULE, OUTBOUND_WRITE_RULE] },
+      { decision: 'always', everywhere: true, everywhereRule: OUTBOUND_WRITE_RULE },
+    ],
+    [
+      `everywhere-${OUTSIDE_SANDBOX_RULE}`,
+      { approvalOnceOnly: true, approvalRules: [OUTBOUND_WRITE_RULE, OUTSIDE_SANDBOX_RULE] },
+      { decision: 'always', everywhere: true, everywhereRule: OUTSIDE_SANDBOX_RULE },
+    ],
   ] satisfies Array<[string, Partial<ChatToolCall> | undefined, object]>)(
     'answers %s with the matching approval scope',
     async (action, rules, answer) => {
@@ -883,12 +945,25 @@ describe('the approval split button', () => {
       const get = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)!;
       try {
         await act(async () => root.render(<ToolCallList calls={[call]} onRespond={onRespond} />));
-        if (action !== 'once') {
+        if (action !== 'always') {
           await act(async () => get('chat-tool-approval-options-btn').click());
           expect(onRespond).not.toHaveBeenCalled();
           const menu = get('chat-tool-approval-options-menu');
           expect(menu.getAttribute('data-agent-approval')).toBe('bash_execute: printf ok');
-          expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(rules ? 2 : 1);
+          const separateRules = call.approvalRules?.length === 2;
+          expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(
+            (rules && !call.approvalOnceOnly) || separateRules ? 2 : 1
+          );
+          if (call.approvalOnceOnly) {
+            expect(get('chat-tool-approve-once').textContent).toBe('Allow once');
+            const label =
+              action === `everywhere-${OUTSIDE_SANDBOX_RULE}`
+                ? 'Always allow outside the sandbox'
+                : separateRules
+                  ? 'Always allow sending data'
+                  : 'Always allow';
+            expect(get(`chat-tool-approve-${action}`).textContent).toBe(label);
+          }
         }
         await act(async () => get(`chat-tool-approve-${action}`).click());
         expect(onRespond).toHaveBeenCalledExactlyOnceWith('approval-1', answer);
@@ -973,11 +1048,8 @@ describe('toolRows', () => {
     });
 
     it('labels a tool named like an Object member as an unknown tool', () => {
-      for (const name of ['constructor', 'toString']) {
-        expect(toolRowLabel(call('1', name, { path: 'a.ts' })), name).toBe(
-          toolRowLabel(call('1', 'no_such_tool', { path: 'a.ts' })).replace('no_such_tool', name)
-        );
-      }
+      expect(toolRowLabel(call('1', 'constructor', { path: 'a.ts' }))).toBe('Used constructor: a.ts');
+      expect(toolRowLabel(call('1', 'toString', { path: 'a.ts' }))).toBe('Used to string: a.ts');
     });
 
     it('leaves a generation prompt out of the label rather than reciting it', () => {
@@ -1007,7 +1079,7 @@ describe('toolRows', () => {
     });
 
     it('says plainly that it does not know an unregistered tool', () => {
-      expect(toolRowLabel(call('1', 'future_tool', { path: 'x.ts' }))).toBe('Ran future_tool x.ts');
+      expect(toolRowLabel(call('1', 'future_tool', { path: 'x.ts' }))).toBe('Used future tool: x.ts');
     });
 
     it('does not claim a failed or refused call happened', () => {
@@ -1127,7 +1199,7 @@ describe('toolRows', () => {
       ]);
 
       expect(groups[0].status).toBe('denied');
-      expect(groups[0].label).toBe('Ran 2 commands, did not run rm -rf /');
+      expect(groups[0].label).toBe('Ran 2 commands, did not run rm');
     });
 
     it('keeps the spinner on a group whose last call is still running', () => {
@@ -1326,18 +1398,13 @@ describe('why an approval card asks', () => {
   });
 
   describe('the chat option on a card', () => {
-    const optionLabels = async (call: ChatToolCall): Promise<string[]> => {
+    const primaryLabel = async (call: ChatToolCall): Promise<string | null> => {
       const container = document.createElement('div');
       document.body.appendChild(container);
       const root = createRoot(container);
       try {
         await act(async () => root.render(<ToolCallList calls={[call]} onRespond={() => {}} />));
-        await act(async () =>
-          document.querySelector<HTMLElement>('[data-testid="chat-tool-approval-options-btn"]')!.click()
-        );
-        return [...document.querySelectorAll('[data-testid="chat-tool-approval-options-menu"] [role="menuitem"]')].map(
-          item => item.textContent ?? ''
-        );
+        return container.querySelector('[data-testid="chat-tool-approve-always"]')?.textContent ?? null;
       } finally {
         act(() => root.unmount());
         container.remove();
@@ -1348,19 +1415,22 @@ describe('why an approval card asks', () => {
     const floor = { by: 'floor', reason: 'It force-pushes.' } as const;
 
     it('says an always-ask shell card covers the exact command', async () => {
-      expect(await optionLabels(shellCall({ approvalWhy: floor }))).toEqual(['Allow this exact command in this chat']);
+      const call = shellCall({ approvalWhy: floor });
+      expect(await primaryLabel(call)).toBe('Allow in this chat');
+      expect(markup([call])).toContain('covers only this exact command');
     });
 
     it('says an always-ask card for another tool covers the exact call', async () => {
       const call = awaiting({ name: 'session_delete', approvalWhy: floor });
-      expect(await optionLabels(call)).toEqual(['Allow this exact call in this chat']);
+      expect(await primaryLabel(call)).toBe('Allow in this chat');
+      expect(markup([call])).toContain('covers only this exact call');
     });
 
     it('keeps "Allow in this chat" on a card any other step raised, and on one the mode raised', async () => {
-      expect(await optionLabels(shellCall())).toEqual(['Allow in this chat']);
-      expect(await optionLabels(shellCall({ approvalWhy: { by: 'loop', reason: 'Repeated.' } }))).toEqual([
-        'Allow in this chat',
-      ]);
+      expect(await primaryLabel(shellCall())).toBe('Allow in this chat');
+      expect(await primaryLabel(shellCall({ approvalWhy: { by: 'loop', reason: 'Repeated.' } }))).toBe(
+        'Allow in this chat'
+      );
     });
   });
 

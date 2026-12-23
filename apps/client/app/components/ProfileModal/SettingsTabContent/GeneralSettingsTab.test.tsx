@@ -16,8 +16,9 @@ const deleteOptions: { sessions?: { onSuccess?: () => unknown }; files?: { onSuc
 
 vi.mock('@tanstack/react-router', () => ({ useSearch: () => ({}), useNavigate: () => vi.fn() }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+const userSettings: Record<string, unknown> = {};
 vi.mock('@client/app/contexts/UserSettingsContext', () => ({
-  useUserSettings: () => ({ settings: {}, updatePreferences: vi.fn() }),
+  useUserSettings: () => ({ settings: userSettings, updatePreferences: vi.fn() }),
 }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('@client/app/hooks/data/settings', () => ({
@@ -50,6 +51,7 @@ vi.mock('./VoicePreferenceSection', () => ({ default: () => null }));
 vi.mock('./DocxTemplateSection', () => ({ default: () => null }));
 vi.mock('./WorkspaceVisibilitySection', () => ({ default: () => null }));
 vi.mock('./LakeDigestSection', () => ({ default: () => null }));
+vi.mock('./EmailPreferencesSection', () => ({ default: () => null }));
 vi.mock('./DownloadAccountDataRow', () => ({ default: () => <div data-testid="download-account-data-stub" /> }));
 vi.mock('../ExperimentalFeatureToggle', () => ({ default: () => null }));
 
@@ -152,5 +154,24 @@ describe('GeneralSettingsTab delete account', () => {
     expect(screen.queryByTestId('download-account-data-stub')).toBeNull();
     expect(screen.getByTestId('settings-delete-all-notebooks-btn')).toBeTruthy();
     expect(screen.getByTestId('settings-danger-zone').textContent).not.toContain('Download your data');
+  });
+});
+
+describe('GeneralSettingsTab switch names', () => {
+  it('names the splash cards and auto-collapse switches after their titles', () => {
+    renderTab();
+    expect(screen.getByRole('switch', { name: 'Splash Screen Cards' })).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Auto-collapse Long Content' })).toBeTruthy();
+  });
+
+  it('names the max visible lines and scrollbar width inputs after their titles', () => {
+    userSettings.autoCollapseContent = true;
+    try {
+      renderTab();
+      expect(screen.getByRole('spinbutton', { name: 'Max Visible Lines' })).toBeTruthy();
+      expect(screen.getByRole('spinbutton', { name: 'Scrollbar Width' })).toBeTruthy();
+    } finally {
+      delete userSettings.autoCollapseContent;
+    }
   });
 });

@@ -21,6 +21,8 @@ const addContextDirectory = vi.fn();
 const copyDraftAttachments = vi.fn();
 const discardDraftAttachments = vi.fn();
 const deleteSession = vi.fn();
+const leaveTemporarySession = vi.fn();
+const commitTemporaryDeletion = vi.fn();
 const moveSession = vi.fn();
 const defaultsForNewSession = vi.fn();
 const setApprovalMode = vi.fn();
@@ -42,6 +44,8 @@ beforeEach(async () => {
   copyDraftAttachments.mockResolvedValue(undefined);
   discardDraftAttachments.mockResolvedValue(undefined);
   deleteSession.mockResolvedValue(undefined);
+  leaveTemporarySession.mockResolvedValue(true);
+  commitTemporaryDeletion.mockResolvedValue(undefined);
   defaultsForNewSession.mockResolvedValue({
     model: 'default-model',
     approvalMode: 'auto',
@@ -65,6 +69,8 @@ beforeEach(async () => {
         copyDraftAttachments,
         discardDraftAttachments,
         deleteSession,
+        leaveTemporarySession,
+        commitTemporaryDeletion,
         setApprovalMode,
         setSessionReasoningEffort,
         setSessionGeneration: saved,
@@ -544,6 +550,44 @@ describe('renderer-only session drafts', () => {
         await controller().send('Hello');
       });
       expect(createSession).toHaveBeenCalledExactlyOnceWith({});
+    });
+  });
+
+  describe('a temporary draft', () => {
+    async function sendWhileLeaving(temporary: boolean) {
+      let accept!: (result: { ok: true; messageId: string }) => void;
+      sendMessage.mockReturnValueOnce(
+        new Promise(done => {
+          accept = done;
+        })
+      );
+      createSession.mockResolvedValueOnce({ session: { id: 'created', ...(temporary ? { temporary: true } : {}) } });
+      await act(async () => {
+        draft.start('chat');
+      });
+      if (temporary) await act(async () => draft.setTemporary(true));
+      let sent!: Promise<boolean>;
+      await act(async () => {
+        sent = controller().send('Hello');
+      });
+      await act(async () => draft.discard());
+      await act(async () => accept({ ok: true, messageId: 'message' }));
+      await act(async () => {
+        await sent;
+      });
+    }
+
+    it('is removed when its first send is accepted after the user moved on', async () => {
+      await sendWhileLeaving(true);
+      expect(opened).not.toHaveBeenCalled();
+      expect(leaveTemporarySession).toHaveBeenCalledExactlyOnceWith('created');
+      expect(commitTemporaryDeletion).toHaveBeenCalledExactlyOnceWith('created');
+    });
+
+    it('leaves an ordinary chat alone when its first send is accepted after the user moved on', async () => {
+      await sendWhileLeaving(false);
+      expect(leaveTemporarySession).not.toHaveBeenCalled();
+      expect(commitTemporaryDeletion).not.toHaveBeenCalled();
     });
   });
 });

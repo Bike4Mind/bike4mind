@@ -17,12 +17,14 @@ Pick a mode from the mode pill in the composer:
 | Mode | What it does |
 | --- | --- |
 | **Ask for approval** | Always ask before running a command or changing a file. |
-| **Approve for me** | Runs everything except the always-ask list, repeated calls, leaving the sandbox, a signed-in site (once per site), and what your ask rules name. |
+| **Approve for me** | Runs commands and edits with prompts for the always-ask list, repeated calls, leaving the sandbox without a standing allow, a signed-in site (once per site), and what your ask rules name. |
 | **Full access** | Runs commands and edits without asking, except deletes that cannot be undone and the other actions that always ask, such as changes to protected settings. Commands can read any file on this computer and reach the internet. |
 
 Things to know about the modes:
 
-- **Approve for me** always asks before actions such as deleting outside your folders, `git clean`, publishing a package, a force-push, deleting a branch or tag on the remote, sending credentials off this computer, writing a `.env` file, printing the whole environment, merging a pull request, and deleting container volumes. It also asks about the same call made three times in a row, a command that needs to run outside the sandbox, and the first time a chat opens a site you are signed in to. The mode pill lists all of these.
+- **Approve for me** always asks before actions such as deleting outside your folders, `git clean`, publishing a package, a force-push (unless you saved a rule for it), deleting a branch or tag on the remote, sending credentials off this computer, writing a `.env` file, printing the whole environment, merging a pull request (unless you asked for it or saved a rule for it, as below), and deleting container volumes. It also asks about the same call made three times in a row, a command that needs to run outside the sandbox, and the first time a chat opens a site you are signed in to. The mode pill lists all of these.
+- In **Approve for me** and **Full access**, merging a pull request runs without asking when the message that started the reply says only that: "merge #12", or "merge it" for the pull request shown in the conversation, with nothing else but a short "thanks" or "LGTM". It covers one pull request in the conversation's repository, once, when the merge is the only command Claude runs in that step and `gh` would act on the repository's `origin`. Deleting the branch as well needs the message to ask for it ("merge #12 and delete the branch"). A message with a condition, a "don't" or a second pull request number, a pull request the conversation started tracking after your message, a remote or `gh` default changed after it, and text from a file, web page, tool result or another conversation still lead to a card.
+- A permission rule you saved in the app that names the action itself, such as `Bash(gh pr merge:*)` or `Bash(git push --force:*)`, lets that action run without asking, in every mode. Other commands in the same call are decided as they would be on their own. A broader rule, such as `Bash(gh:*)`, and rules read from Claude Code settings files do not.
 - Commands run as you and are not confined to the folders you have shared; file edits are.
 - Your own permission rules apply in every mode: deny rules block and ask rules ask.
 - When an agent deletes conversations, it always asks, in every mode, because that cannot be undone. No **Always allow** answer covers it.
@@ -33,13 +35,16 @@ Things to know about the modes:
 
 When a call needs your approval, a card shows what the agent wants to do.
 
-- **Allow once** runs this call. **Don't run** refuses it. On some cards the pair reads differently: **Apply this change** and **Don't change it** for a file edit, **Generate it** and **Don't generate**, or **Delete it** and **Keep it** (**Delete them** and **Keep them** for several) for a delete that cannot be undone.
-- The menu beside **Allow once** has more choices:
-  - **Allow in this chat** covers the same kind of call for the rest of this conversation. It is kept with the conversation when you restart Desktop. On a card held by the always-ask list it reads **Allow this exact command in this chat** (or **Allow this exact call in this chat**) and covers only that call.
+- **Allow in this chat** is the primary action on standard approval cards. Choose **Allow once** from the menu to run just this call, or **Don't run** to refuse it. Once-only calls, file edits, generations, and irreversible deletes have a one-time primary action.
+- The menu beside the primary action shows the choices available for that call:
+  - **Allow in this chat** covers the same kind of call for the rest of this conversation. It is kept with the conversation when you restart Desktop. On a card held by the always-ask list, it covers only the exact command or call shown.
   - **Allow in this project** saves the rule for every session in this project. It appears only on calls that can be saved that way.
-  - **Always allow** saves the rule shown on the card to **Settings > Permissions**, so no session asks again.
+  - **Always allow** saves the rule shown on the card to **Settings > Permissions** for use in any session.
 - For a site you are signed in to, **Always allow** reads **Always allow this site** and saves a `BrowserSite(domain:<host>)` rule for that one site.
-- An action that cannot be undone has no menu: it can only be allowed once. The menu is also missing on a call that Desktop asks about every time, such as a shell command that runs outside the sandbox.
+- **Always allow** on a card for a run outside the sandbox saves `OutsideSandbox` across chats and projects. It also covers code a chat set up that such a run loads, such as scripts, configuration files a tool reads, and Git hooks. Remove it in **Settings > Permissions > Desktop rules** to restore sandbox approval prompts.
+- When an approval card shows an outbound shell write, **Always allow** can save `OutboundWrite` for outbound shell writes to any host or service, in every chat and project. **Approve for me** already allows routine outbound shell writes. Manage the saved rule in **Settings > Permissions > Desktop rules**.
+- Other effects in a command still follow the chat's approval mode and may require approval.
+- An irreversible action can only be allowed once.
 
 To keep a record, choose **Help > Export approval log...**.
 

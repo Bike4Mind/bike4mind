@@ -15,7 +15,7 @@ import kotlin.jvm.JvmInline
 /** The protocol revision this file was generated from. */
 object HostProtocolInfo {
     const val MAJOR = 1
-    const val MINOR = 6
+    const val MINOR = 7
 }
 
 /** Every capability name the host protocol defines. A client declares none (see [HostMethod.requirement]). */

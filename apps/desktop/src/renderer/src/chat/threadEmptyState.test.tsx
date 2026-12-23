@@ -9,6 +9,7 @@ import { clampWindow, extendWindow, initialWindow, unitsOf, WINDOW_STEP, type Th
 import {
   collectMatches,
   describeCount,
+  drawnRoundText,
   findPattern,
   messageScope,
   roundScope,
@@ -270,6 +271,26 @@ describe('threadFind', () => {
       expect(segments.map(segment => [segment.scope, segment.text])).toEqual([
         [toolScope('c2', 'output'), 'boom needle'],
       ]);
+    });
+
+    it("strips a synced web reply's citation markers, as the thread draws it, and keeps them elsewhere", () => {
+      const reply = (id: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+        id,
+        role: 'assistant',
+        content: '',
+        createdAt: at,
+        rounds: [{ text: 'see item [2] here, `arr[2]` stays', toolCallIds: [] }],
+        ...extra,
+      });
+      const texts = threadSegments([reply('bw-q1-r'), reply('a3', { web: { questId: 'q1' } }), reply('a4')]).map(
+        segment => segment.text
+      );
+      expect(texts).toEqual([
+        'see item here, `arr[2]` stays',
+        'see item here, `arr[2]` stays',
+        'see item [2] here, `arr[2]` stays',
+      ]);
+      expect(drawnRoundText(reply('bw-q1-r'), 'a [1]')).toBe('a');
     });
   });
 

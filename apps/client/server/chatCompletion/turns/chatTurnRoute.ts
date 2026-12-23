@@ -2,7 +2,6 @@ import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationA
 import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import type { ChatCompletionFeature, featureNames } from '@bike4mind/services/llm';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
-import { createSession } from '@bike4mind/services/sessionService';
 import { PipelineTimer } from '@bike4mind/llm-adapters/PipelineTimer';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { resolveUserRateLimitPerMin } from '@bike4mind/server-utils/utils/userRateTier';
@@ -14,22 +13,13 @@ import {
   resolveDefaultChatModel,
 } from '@bike4mind/server-utils/utils/chatCompletionDefaults';
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
-import { agentRepository } from '@bike4mind/database/models/ai/AgentModel';
-import { fabFileRepository } from '@bike4mind/database/models/content/FabFileModel';
-import { projectRepository } from '@bike4mind/database/models/content/ProjectModel';
 import { questRepository } from '@bike4mind/database/models/content/QuestModel';
 import { Session, sessionRepository } from '@bike4mind/database/models/auth/SessionModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import {
   B4MLLMTools,
-  B4MLLMToolsList,
   BadGatewayError,
   BadRequestError,
-  ForbiddenError,
-  ApiKeyScope,
-  HOSTED_MCP_DENIED_TOOL_NAMES,
-  MEDIA_GENERATION_TOOL_NAMES,
-  NOTEBOOK_NOT_OWNED_ERROR_CODE,
   NotFoundError,
   UnprocessableEntityError,
   chatContract,
@@ -47,11 +37,20 @@ import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
 import { isInProcessDispatch } from '@server/mcp/hosted/dispatchMarker';
 import { isMcpKey } from '@server/mcp/hosted/credential';
-import { holdsApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import type { Request, Response } from 'express';
 import { dispatchQuest } from '@server/utils/dispatchQuest';
-import { createSessionTurn, runSessionTurnGates } from '@server/chatCompletion/turns/sessionTurnCore';
+import {
+  createSessionTurn,
+  runSessionTurnGates,
+  type SessionTurnCaller,
+} from '@server/chatCompletion/turns/sessionTurnCore';
+import {
+  MCP_KEY_TURN_FLAGS,
+  assertMcpKeyOwnsNotebook,
+  createTurnNotebook,
+  mcpKeyDeniedTools,
+} from '@server/chatCompletion/turns/turnPolicy';
 import { premiumLlmTools } from '@bike4mind/server-utils/premium-generated/premiumLlmTools.generated';
 import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames';
 import '@bike4mind/server-utils/navigation/registerContributedViews';
@@ -233,17 +232,10 @@ async function handleChat(
   apiTimer.phase('session');
   // An MCP key acts for its owner from outside the app, hosted or over stdio, so it may write only to their own notebook.
   const mcpKey = isInProcessDispatch(req) || isMcpKey(req.apiKeyInfo);
-  if (mcpKey && simplifiedRequest.sessionId) {
-    const target = await sessionRepository.findById(simplifiedRequest.sessionId);
-    if (target?.userId !== req.user.id) {
-      throw new ForbiddenError('This notebook is not yours. Omit the notebook to start a new one.', {
-        errorCode: NOTEBOOK_NOT_OWNED_ERROR_CODE,
-      });
-    }
-  }
-  const { sessionId, createdNotebook } = await resolveChatSessionId(req, simplifiedRequest);
+  if (mcpKey && simplifiedRequest.sessionId) await assertMcpKeyOwnsNotebook(caller, simplifiedRequest.sessionId);
+  const { sessionId, createdNotebook } = await resolveChatSessionId(req, caller, simplifiedRequest);
   const deniedTools = mcpKey
-    ? mcpKeyDeniedTools(req, simplifiedRequest.toolMode === 'fast')
+    ? mcpKeyDeniedTools(caller, simplifiedRequest.toolMode === 'fast')
     : apiKeyToolsDeniedFor(req);
 
   // Transform to internal format. The resolved organizationId (already a validated hex string,
@@ -259,7 +251,7 @@ async function handleChat(
     ),
     // Both ride the quest body, so they hold on the queued (wait=false) path as well as inline. No auto-offered
     // tools, and no user MCP servers, connectors or agent delegation.
-    ...(mcpKey ? { skipAutoOffers: true, disableUserIntegrations: true } : {}),
+    ...(mcpKey ? MCP_KEY_TURN_FLAGS : {}),
   };
 
   // Read off internalRequest.tools rather than recomputing, so what is reported cannot drift
@@ -337,6 +329,7 @@ async function handleChat(
           processService.process({
             body: {
               ...internalRequest,
+              projectId: invokeService.resolvedProjectId,
               ...(invokeService.autoNameDispatched ? { autoNameDispatched: true } : {}),
               questId: quest.id,
               userId: req.user.id,
@@ -591,6 +584,7 @@ async function loadInlinePipeline() {
  */
 async function resolveChatSessionId(
   req: Request,
+  caller: SessionTurnCaller,
   request: SimplifiedChatRequest
 ): Promise<{ sessionId: string; createdNotebook: boolean }> {
   if (request.sessionId && request.newConversation) {
@@ -602,23 +596,7 @@ async function resolveChatSessionId(
   }
 
   if (request.newConversation || isApiKeyAuth(req)) {
-    // The generated name is also the auto-name placeholder: the auto-naming worker skips a session
-    // renamed in the last 10s unless its name is a placeholder, and a fast async turn lands inside that window.
-    const name = newNotebookName(req);
-    const session = await createSession(
-      req.user,
-      { name, autoNamePlaceholder: name },
-      {
-        db: {
-          sessions: sessionRepository,
-          projects: projectRepository,
-          fabFiles: fabFileRepository,
-          agents: agentRepository,
-        },
-        logger: req.logger,
-      },
-      { origin: resolveSessionOrigin(req) }
-    );
+    const session = await createTurnNotebook(caller, resolveSessionOrigin(req));
     req.logger.info(
       `POST /api/chat created notebook ${session.id} for ${isApiKeyAuth(req) ? 'API key' : 'new conversation'}`
     );
@@ -638,30 +616,6 @@ async function resolveChatSessionId(
   }
 
   throw new NotFoundError('No notebook found. Please create a notebook first using POST /api/v1/sessions');
-}
-
-/**
- * The tools a turn made with an MCP key is denied: the key's own scope gaps, the open-world set, and media generation
- * unless the key also holds ai:generate.
- */
-function mcpKeyDeniedTools(req: Request, toolsOff: boolean): string[] {
-  return [
-    ...apiKeyToolsDeniedFor(req),
-    // Fast MCP turns also veto notebook-forced tools, including contributed tools.
-    ...(toolsOff ? [...B4MLLMToolsList, ...premiumLlmToolNames] : []),
-    ...HOSTED_MCP_DENIED_TOOL_NAMES,
-    ...(holdsApiKeyScope(req, [ApiKeyScope.AI_GENERATE]) ? [] : MEDIA_GENERATION_TOOL_NAMES),
-  ];
-}
-
-/**
- * Notebook name for a session this endpoint creates on the caller's behalf. The `API` prefix is
- * what makes an API-created notebook identifiable to a human scanning the notebook list; a JWT
- * caller's `newConversation` is labelled as an ordinary new chat instead. ASCII only, UTC-stamped.
- */
-function newNotebookName(req: Request): string {
-  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-  return `${isApiKeyAuth(req) ? 'API chat' : 'New chat'} - ${stamp} UTC`;
 }
 
 function transformToInternalFormat(

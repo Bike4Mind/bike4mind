@@ -1,11 +1,14 @@
 from fnmatch import fnmatchcase
 import json
 from pathlib import Path
+import re
 import unittest
 
 import yaml
 
 from desktop_affected import affected
+from desktop_release_version import DESKTOP_CLIENT_PATHS
+from desktop_whats_new import NO_USER_FACING_CHANGES
 import test_desktop_release_version as version_tests
 
 
@@ -253,6 +256,22 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
                 with self.subTest(event=event, excluded=path):
                     self.assertFalse(any(fnmatchcase(path, pattern) for pattern in paths))
         self.assertIn('workflow_dispatch', workflow['on'])
+
+    def test_model_hub_client_paths_are_push_triggers(self):
+        workflow_path = Path(__file__).resolve().parents[1] / '.github/workflows/desktop-release.yml'
+        paths = yaml.load(workflow_path.read_text(), Loader=yaml.BaseLoader)['on']['push']['paths']
+        for client_path in DESKTOP_CLIENT_PATHS:
+            if client_path.startswith(('b4m-core/client-auth/', 'packages/design-tokens/')):
+                continue
+            probe = client_path + 'probe.ts' if client_path.endswith('/') else client_path
+            with self.subTest(path=client_path):
+                self.assertTrue(any(fnmatchcase(probe, pattern) for pattern in paths))
+
+    def test_placeholder_matches_the_app(self):
+        source = (Path(__file__).resolve().parents[1] / 'apps/desktop/src/shared/whatsNewNotes.ts').read_text()
+        match = re.search(r"export const NO_USER_FACING_CHANGES = '([^']*)';", source)
+        self.assertIsNotNone(match)
+        self.assertEqual(match[1], NO_USER_FACING_CHANGES)
 
 
 if __name__ == '__main__':

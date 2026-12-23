@@ -28,8 +28,9 @@ import {
   type OrchestrationResult,
 } from './orchestrationEvaluation/suite';
 
+// The fixture projects are plain folders, where the project file listing falls back to a walk anyway.
 vi.mock('../git/hostGitArgs', async importOriginal =>
-  (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
+  (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal(), ['ls-files'])
 );
 
 const worker = {
@@ -40,6 +41,8 @@ const worker = {
 };
 const premium = { ...worker, id: ChatModels.CLAUDE_5_5_OPUS, name: 'Premium fixture', backend: 'anthropic' };
 const DELEGATION_MARKER = 'do not create or edit the fixture files yourself';
+// The quiet window still bridges the disk reads between a child settling and its parent waking.
+const SETTLE = { quietMs: 5, pollMs: 5 };
 const frame = (value: unknown) => `data: ${typeof value === 'string' ? value : JSON.stringify(value)}\n\n`;
 
 type Wire = { model: string; sessionId: string; messages: unknown[]; evaluation: { requestId: string } };
@@ -149,7 +152,7 @@ function scriptedServer(cells: readonly Cell[], options: ServerOptions = {}) {
       receipts.push(receipt(body.evaluation.requestId, body.model));
       const text = JSON.stringify(body.messages);
       const stream = new PassThrough();
-      const delay = options.delayMs?.(body) ?? 5;
+      const delay = options.delayMs?.(body) ?? 0;
       setTimeout(() => {
         const directory = text.match(/Working directory[^\n]*?([^\s"\\]+\/project)/i)?.[1];
         if (directory && !directories.includes(directory)) directories.push(directory);
@@ -251,7 +254,7 @@ async function runArm(
   let cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
   if (before) cells = await before(root, config, cells);
   const { auth, completions } = scriptedServer(cells, server);
-  await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+  await runOrchestrationEvaluation(auth, root, config, SETTLE);
   const saved = JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
   expect(saved.status, JSON.stringify(saved).slice(0, 2000)).toBe('complete');
   const [result] = saved.results.map((r: unknown) => orchestrationResultSchema.parse(r)) as OrchestrationResult[];
@@ -276,7 +279,7 @@ describe('orchestration evaluation on scripted responses', () => {
     const { auth, completions } = scriptedServer(evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks), {
       obeyBrief: true,
     });
-    await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    await runOrchestrationEvaluation(auth, root, config, SETTLE);
     const saved = JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8'));
     expect(saved.status, JSON.stringify(saved).slice(0, 2000)).toBe('complete');
     const results: OrchestrationResult[] = saved.results.map((result: unknown) =>
@@ -348,7 +351,7 @@ describe('orchestration evaluation on scripted responses', () => {
       });
       const cells = evaluationCells(config.orchestration!, ORCHESTRATION_SUITE_V1.tasks);
       const { auth, completions } = scriptedServer(cells, { spawn: 1 });
-      await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+      await runOrchestrationEvaluation(auth, root, config, SETTLE);
       const saved = JSON.parse(
         await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8')
       );
@@ -563,13 +566,13 @@ describe('orchestration evaluation on scripted responses', () => {
       expect(saved.status).toBe('complete');
       return orchestrationResultSchema.parse(saved.results[0]);
     };
-    await runOrchestrationEvaluation(scriptedServer(cells, { obeyBrief: true }).auth, root, config, { quietMs: 50 });
+    await runOrchestrationEvaluation(scriptedServer(cells, { obeyBrief: true }).auth, root, config, SETTLE);
     const first = await read();
     expect(first.attempts.length).toBeGreaterThan(0);
     await rename(join(root, files.checkpoint), join(root, 'checkpoint-orchestration.earlier.json'));
     await rename(results, join(root, 'results-orchestration.earlier.json'));
     const rerun = scriptedServer(cells, { obeyBrief: true });
-    await runOrchestrationEvaluation(rerun.auth, root, config, { quietMs: 50 });
+    await runOrchestrationEvaluation(rerun.auth, root, config, SETTLE);
     const second = await read();
     // One ledger row per completion this run sent, none carried over from the earlier run.
     expect(second.attempts).toHaveLength(rerun.completions.length);
@@ -606,7 +609,7 @@ describe('orchestration evaluation on scripted responses', () => {
       throw new Error('Fixture send failed.');
     });
     try {
-      await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+      await runOrchestrationEvaluation(auth, root, config, SETTLE);
     } finally {
       spy.mockRestore();
     }
@@ -637,7 +640,7 @@ describe('orchestration evaluation on scripted responses', () => {
     }
     await writeFile(checkpointPath, JSON.stringify(checkpoint));
     const before = completions.length;
-    await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    await runOrchestrationEvaluation(auth, root, config, SETTLE);
     const resumed = await saved();
     expect(resumed.status).toBe('complete');
     const result = orchestrationResultSchema.parse(resumed.results[0]);
@@ -782,11 +785,11 @@ describe('orchestration evaluation on scripted responses', () => {
       );
       return (saved.results[0] as OrchestrationResult).attempts.map(attempt => attempt.providerUsd);
     };
-    await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    await runOrchestrationEvaluation(auth, root, config, SETTLE);
     expect(await costs()).toContain(null);
     // The receipts turn final while no process runs; the next start has no cell of its own to collect.
     settled = true;
-    await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    await runOrchestrationEvaluation(auth, root, config, SETTLE);
     const filled = await costs();
     expect(filled).toEqual(filled.map(() => 0.001));
   }, 120_000);
@@ -901,7 +904,7 @@ describe('orchestration evaluation on scripted responses', () => {
           });
         },
         // The worker's reply after its report is slow, so its turn is still running when the request shows.
-        delayMs: body => (asked.has(body.sessionId) && body.model === worker.id ? 500 : 5),
+        delayMs: body => (asked.has(body.sessionId) && body.model === worker.id ? 200 : 0),
       },
       { maxEscalationsPerTask: 1 }
     );
@@ -933,7 +936,7 @@ describe('orchestration evaluation on scripted responses', () => {
         ORCHESTRATION_SUITE_V1.tasks.filter(task => tasks.includes(task.id))
       );
       const { auth } = scriptedServer(cells, { obeyBrief: true });
-      expect(await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 })).toEqual({ status: 'complete' });
+      expect(await runOrchestrationEvaluation(auth, root, config, SETTLE)).toEqual({ status: 'complete' });
       saved.push(JSON.parse(await readFile(join(root, orchestrationRunFiles(config.orchestration!).results), 'utf8')));
     }
     // Each run's request share comes from its own two cells, not from the whole suite across three arms.
@@ -987,7 +990,7 @@ describe('orchestration evaluation admission refusals', () => {
         errorCode: 'evaluation_not_enabled',
       })
     );
-    const outcome = await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    const outcome = await runOrchestrationEvaluation(auth, root, config, SETTLE);
     expect(outcome).toEqual({
       status: 'server-administrative-authorization-required',
       reason: expect.stringContaining('Controlled Evaluation: Allowed User IDs'),
@@ -1010,7 +1013,7 @@ describe('orchestration evaluation admission refusals', () => {
         )
       );
     });
-    const outcome = await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    const outcome = await runOrchestrationEvaluation(auth, root, config, SETTLE);
     expect(completions).toHaveLength(1);
     expect(outcome).toEqual({
       status: 'server-administrative-authorization-required',
@@ -1051,7 +1054,7 @@ describe('orchestration evaluation admission refusals', () => {
         )
       );
     });
-    const outcome = await runOrchestrationEvaluation(auth, root, config, { quietMs: 50 });
+    const outcome = await runOrchestrationEvaluation(auth, root, config, SETTLE);
     expect(outcome).toEqual({
       status: 'stopped-evaluation-budget-exhausted',
       reason: expect.stringContaining('evaluation budget is exhausted'),

@@ -10,13 +10,16 @@ import ModalDialog from '@mui/joy/ModalDialog';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { LibraryApi, LibraryItem } from '@shared/library';
-import { GridIcon, ImageIcon, PanelLeftIcon, ReloadIcon, VideoIcon } from '../icons';
+import { FolderIcon, GridIcon, ImageIcon, PanelLeftIcon, ReloadIcon, VideoIcon } from '../icons';
 import { thinScrollbarSx } from '../layout';
 import { NavItem } from '../SessionList';
 import type { LibraryFilter } from '../library/libraryFeed';
 import { useLibraryFeed } from '../library/useLibraryFeed';
 import { useLibraryMedia } from '../library/useLibraryMedia';
 import { ReplyMarkdown } from '../markdown/ReplyMarkdown';
+
+/** What the place shows: the account's files, or one generated-media filter. */
+export type LibraryView = 'files' | LibraryFilter;
 
 const FILTERS: readonly { filter: LibraryFilter; label: string; icon: ReactNode }[] = [
   { filter: 'all', label: 'All', icon: <GridIcon /> },
@@ -32,7 +35,7 @@ const formatDate = (iso: string) => {
   return Number.isNaN(parsed.getTime()) ? '' : dateFormat.format(parsed);
 };
 
-/** The Library place's sidebar: the medium filter. */
+/** The Files place's sidebar: All files, then the generated-media filters. */
 export function LibrarySidebar({
   width,
   filter,
@@ -40,8 +43,8 @@ export function LibrarySidebar({
   onToggleCollapsed,
 }: {
   width: number;
-  filter: LibraryFilter;
-  onSelectFilter: (filter: LibraryFilter) => void;
+  filter: LibraryView;
+  onSelectFilter: (filter: LibraryView) => void;
   onToggleCollapsed: () => void;
 }) {
   return (
@@ -58,7 +61,7 @@ export function LibrarySidebar({
     >
       <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5, px: 1.5, pt: 1.5, pb: 1 }}>
         <Typography level="title-sm" sx={{ flex: 1, pl: 0.5 }} data-testid="sidebar-place-title">
-          Library
+          Files
         </Typography>
         <IconButton
           size="sm"
@@ -71,7 +74,18 @@ export function LibrarySidebar({
           <PanelLeftIcon />
         </IconButton>
       </Stack>
-      <Stack spacing={0.25} sx={{ px: 1, pb: 1, overflowY: 'auto', ...thinScrollbarSx }}>
+      <Stack spacing={0.25} sx={{ px: 1, pb: 1, flex: 1, overflowY: 'auto', ...thinScrollbarSx }}>
+        <Box
+          sx={{ borderRadius: 'sm', bgcolor: filter === 'files' ? 'neutral.softBg' : undefined }}
+          aria-current={filter === 'files' ? 'true' : undefined}
+        >
+          <NavItem
+            icon={<FolderIcon />}
+            label="All files"
+            onClick={() => onSelectFilter('files')}
+            testId="library-filter-files-btn"
+          />
+        </Box>
         <Typography level="body-xs" textColor="text.tertiary" sx={{ px: 1, pt: 0.5, pb: 0.25 }}>
           Generated media
         </Typography>
@@ -90,6 +104,14 @@ export function LibrarySidebar({
           </Box>
         ))}
       </Stack>
+      <Typography
+        level="body-xs"
+        textColor="text.tertiary"
+        sx={{ px: 2, py: 1.5 }}
+        data-testid="library-sidebar-footer"
+      >
+        Your files from Files Manager on the web. Files shared with you are only on the web for now.
+      </Typography>
     </Stack>
   );
 }
@@ -339,9 +361,9 @@ function LibraryViewer({
 }
 
 /**
- * The Library place's main pane: the account's finished image and video generations, newest
- * first, in a grid. Opening one shows it full size, with a jump to the desktop session a Studio
- * Create saved it into when there is one.
+ * The Files place's Generated media pane: the account's finished image and video generations,
+ * newest first, in a grid. Opening one shows it full size, with a jump to the desktop session a
+ * Studio Create saved it into when there is one.
  */
 export function LibraryMain({
   filter,
@@ -368,7 +390,7 @@ export function LibraryMain({
   if (feed.items.length === 0 && feed.error) {
     content = (
       <CenteredState
-        title="Could not load your Library"
+        title="Couldn't load your generated media"
         body={feed.error}
         action={
           <Button size="sm" variant="outlined" color="neutral" onClick={feed.retry} data-testid="library-retry-btn">

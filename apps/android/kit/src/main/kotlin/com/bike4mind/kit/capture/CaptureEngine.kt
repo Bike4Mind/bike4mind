@@ -22,7 +22,13 @@ class IncomingFile(val name: String, val mimeType: String, val open: () -> Input
 
 /** Sends a chat turn; `ChatSendWire.send` in the app. */
 fun interface TurnSender {
-    suspend fun send(message: String, sessionId: String?, fileIds: List<String>): ChatReceipt
+    suspend fun send(
+        message: String,
+        sessionId: String?,
+        fileIds: List<String>,
+        beforeSessionRequest: suspend () -> Unit,
+        onTurnRequest: suspend (sessionId: String) -> Unit,
+    ): ChatReceipt
 }
 
 /**
@@ -33,8 +39,6 @@ fun interface TurnSender {
  */
 class CaptureEngine(
     private val store: CaptureJobStore,
-    private val api: CaptureApi,
-    private val sender: TurnSender,
     private val now: () -> Long = System::currentTimeMillis,
     private val pollIntervalMs: Long = 2_000,
     /** Scan polls per pass; a file still scanning waits for the next pass. */
@@ -61,7 +65,12 @@ class CaptureEngine(
     suspend fun load() = stored { refresh() }
 
     /** Copies [files] into a new job; nothing leaves the device until [runPending]. */
-    suspend fun enqueue(destination: CaptureDestination, message: String, files: List<IncomingFile>): CaptureJob {
+    suspend fun enqueue(
+        destination: CaptureDestination,
+        message: String,
+        files: List<IncomingFile>,
+        isCurrentLogin: () -> Boolean = { true },
+    ): CaptureJob {
         // A fresh id: nothing else touches this payload directory, so the copy needs no lock.
         val id = UUID.randomUUID().toString()
         val staged = withContext(io) {
@@ -81,6 +90,10 @@ class CaptureEngine(
         }
         val job = CaptureJob(id, destination, message.trim(), staged, createdAtMs = now(), updatedAtMs = now())
         stored {
+            if (!isCurrentLogin()) {
+                store.discardPayload(id)
+                throw ApiException(401)
+            }
             store.save(job)
             refresh()
         }
@@ -91,13 +104,20 @@ class CaptureEngine(
      * Pushes every pending job as far as it goes, including jobs queued while the run is under way.
      * [RunResult.RETRY_LATER] while any is still pending.
      */
-    suspend fun runPending(): RunResult = passLock.withLock {
+    suspend fun runPending(
+        api: CaptureApi,
+        sender: TurnSender,
+        isCurrentLogin: () -> Boolean,
+    ): RunResult = passLock.withLock {
         stored { prune() }
         val attempted = mutableSetOf<String>()
         while (true) {
-            val next = stored { store.loadAll() }.firstOrNull { it.stage == CaptureStage.PENDING && it.id !in attempted } ?: break
+            val next = stored {
+                if (!isCurrentLogin()) return@stored null
+                store.loadAll().firstOrNull { it.stage == CaptureStage.PENDING && it.id !in attempted }
+            } ?: break
             attempted += next.id
-            advance(next)
+            advance(next, api, sender, isCurrentLogin)
         }
         stored {
             refresh()
@@ -127,28 +147,35 @@ class CaptureEngine(
     }
 
     /** Sign-out: shares belong to the account that made them. */
-    suspend fun discardAll() = stored {
-        store.removeAll()
+    suspend fun discardAll(shouldDiscard: () -> Boolean = { true }): Boolean = stored {
+        if (!shouldDiscard()) return@stored false
+        val removed = store.removeAll()
         refresh()
+        removed
     }
 
-    private suspend fun advance(initial: CaptureJob) {
+    private suspend fun advance(
+        initial: CaptureJob,
+        api: CaptureApi,
+        sender: TurnSender,
+        isCurrentLogin: () -> Boolean,
+    ) {
         var job = initial
         try {
-            job = upload(job)
-            job = awaitClean(job) ?: return
-            job = sendTurn(job)
+            job = upload(job, api)
+            job = awaitClean(job, api) ?: return
+            job = sendTurn(job, api, sender)
             stored { store.discardPayload(job.id) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (discarded: DiscardedException) {
             return
         } catch (error: Exception) {
-            fail(job, error)
+            if (isCurrentLogin()) fail(job, error)
         }
     }
 
-    private suspend fun upload(initial: CaptureJob): CaptureJob {
+    private suspend fun upload(initial: CaptureJob, api: CaptureApi): CaptureJob {
         var job = initial
         for ((index, file) in job.files.withIndex()) {
             if (file.uploaded) continue
@@ -163,12 +190,12 @@ class CaptureEngine(
     }
 
     /** Null when a file is still scanning; the job then waits for the next pass. */
-    private suspend fun awaitClean(initial: CaptureJob): CaptureJob? {
+    private suspend fun awaitClean(initial: CaptureJob, api: CaptureApi): CaptureJob? {
         var job = initial
         for ((index, file) in job.files.withIndex()) {
             if (file.clean) continue
             val fileId = file.fileId ?: throw PermanentFailure(CaptureFailure.PayloadMissing)
-            if (!scanClean(fileId)) {
+            if (!scanClean(fileId, api)) {
                 fail(job, ComposerAttachments.StillScanningException())
                 return null
             }
@@ -177,7 +204,7 @@ class CaptureEngine(
         return job
     }
 
-    private suspend fun scanClean(fileId: String): Boolean {
+    private suspend fun scanClean(fileId: String, api: CaptureApi): Boolean {
         repeat(maxPollsPerPass) { poll ->
             when (api.fileStatus(fileId)) {
                 RemoteFileStatus.CLEAN, RemoteFileStatus.UNSCANNED -> return true
@@ -188,29 +215,48 @@ class CaptureEngine(
         return false
     }
 
-    private suspend fun sendTurn(initial: CaptureJob): CaptureJob {
+    private suspend fun sendTurn(initial: CaptureJob, api: CaptureApi, sender: TurnSender): CaptureJob {
         var job = initial
-        val sessionId = (job.destination as? CaptureDestination.Session)?.id
+        // A new chat's session exists once the first send created it; later attempts go into it.
+        val target = (job.destination as? CaptureDestination.Session)?.id ?: job.sessionId
         if (job.sendAttemptedAtMs != null) {
-            // An earlier attempt went out and its answer was lost. A new chat cannot be looked up.
-            if (sessionId == null) throw PermanentFailure(CaptureFailure.DeliveryUnknown)
-            when (api.findSentTurn(sessionId, job.message)) {
-                is SentTurnLookup.Found -> return save(job.copy(stage = CaptureStage.DONE, lastFailure = null, sessionId = sessionId))
+            // An earlier attempt went out and its answer was lost. Jobs saved before a new chat's session was
+            // recorded have nowhere to look.
+            if (target == null) throw PermanentFailure(CaptureFailure.DeliveryUnknown)
+            when (api.findSentTurn(target, job.message)) {
+                is SentTurnLookup.Found -> return save(job.copy(stage = CaptureStage.DONE, lastFailure = null, sessionId = target))
                 SentTurnLookup.Inconclusive -> throw PermanentFailure(CaptureFailure.DeliveryUnknown)
                 SentTurnLookup.NotFound -> Unit
             }
         }
-        job = save(job.copy(sendAttemptedAtMs = now()))
-        return when (val receipt = sender.send(job.message, sessionId, job.files.mapNotNull { it.fileId })) {
+        var requested = false
+        val receipt = try {
+            sender.send(job.message, target, job.files.mapNotNull { it.fileId }, {
+                stored { if (store.load(job.id) == null) throw DiscardedException() }
+            }) { sessionId ->
+                requested = true
+                job = save(job.copy(sendAttemptedAtMs = now(), sessionId = sessionId))
+            }
+        } catch (error: ApiException) {
+            // The server refused the turn, so nothing was posted. The recorded session is dropped too: it may be
+            // gone (404), and keeping it would fail every retry the same way.
+            if (requested && job.destination is CaptureDestination.NewChat && error.status in 400..499) {
+                throw SendRefused(error)
+            }
+            throw error
+        }
+        return when (receipt) {
             is ChatReceipt.Accepted -> save(
-                job.copy(stage = CaptureStage.DONE, lastFailure = null, sessionId = receipt.sessionId ?: sessionId),
+                job.copy(stage = CaptureStage.DONE, lastFailure = null, sessionId = receipt.sessionId ?: target),
             )
             // Refused up front, so nothing was posted: the next attempt need not reconcile.
             is ChatReceipt.Refused -> throw PermanentFailure(CaptureFailure.Rejected(receipt.message), clearSend = true)
         }
     }
 
-    private suspend fun fail(stale: CaptureJob, error: Exception) = stored {
+    private suspend fun fail(stale: CaptureJob, thrown: Exception) = stored {
+        val refused = thrown as? SendRefused
+        val error = refused?.original ?: thrown
         // The saved record, not the caller's copy: a send recorded just before the error must not be forgotten.
         // No record means the job was discarded meanwhile, and it stays gone.
         val job = store.load(stale.id) ?: return@stored
@@ -223,7 +269,8 @@ class CaptureEngine(
                 stage = stage,
                 failures = failures,
                 lastFailure = failure,
-                sendAttemptedAtMs = if (permanent?.clearSend == true) null else job.sendAttemptedAtMs,
+                sendAttemptedAtMs = if (permanent?.clearSend == true || refused != null) null else job.sendAttemptedAtMs,
+                sessionId = if (refused != null) null else job.sessionId,
                 updatedAtMs = now(),
             ),
         )
@@ -255,6 +302,9 @@ class CaptureEngine(
         copy(files = files.toMutableList().also { it[index] = file })
 
     private class DiscardedException : Exception("The job was discarded during the run")
+
+    /** A 4xx from the turn itself: [original] is classified as usual, and the send and session it recorded are forgotten. */
+    private class SendRefused(val original: ApiException) : Exception(original.message)
 
     private class PermanentFailure(val failure: CaptureFailure, val clearSend: Boolean = false) : Exception(failure.toString())
 

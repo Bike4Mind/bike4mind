@@ -60,6 +60,8 @@ export type ConnectorGrant = {
   grantCreatedAt?: Date;
   /** The ceiling the user picked at consent; a grant from before consent stored one is private. */
   exposureCeiling: ApiKeyExposureCeiling;
+  /** Consent was given to a dynamically registered client off the redirect allowlist (register.ts). */
+  clientUnverified: boolean;
 };
 
 export type ConnectorTokenRefusal = 'malformed' | 'unknown' | 'expired' | 'revoked';
@@ -112,6 +114,7 @@ export async function resolveConnectorAccessToken(token: string): Promise<Connec
       grantId: grant.id,
       grantCreatedAt: grant.createdAt,
       exposureCeiling: grant.exposureCeiling ?? 'private',
+      clientUnverified: grant.clientUnverified === true,
     },
   };
 }

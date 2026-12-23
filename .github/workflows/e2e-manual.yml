@@ -83,7 +83,7 @@ jobs:
 
   prep:
     if: github.event_name == 'schedule' || inputs.pr_number == ''
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     outputs:
       playwright_args:    ${{ steps.resolve.outputs.playwright_args }}
       suite_name:         ${{ steps.resolve.outputs.suite_name }}

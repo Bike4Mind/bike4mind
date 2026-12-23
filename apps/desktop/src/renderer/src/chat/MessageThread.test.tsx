@@ -2,7 +2,14 @@
 import { CssVarsProvider } from '@mui/joy/styles';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { type ChatAttachment, type ChatMessage, type ChatToolCall, RUN_BUDGET_STOP } from '@shared/chat';
+import {
+  type ChatAttachment,
+  type ChatMessage,
+  type ChatToolCall,
+  MID_TURN_NOTE,
+  RUN_BUDGET_STOP,
+  sentWhileWorking,
+} from '@shared/chat';
 import { formatModelEditNote } from '@shared/modelEdit';
 import type { SkillSource } from '@shared/skills';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +20,16 @@ import { SessionOpenerContext } from './SessionLink';
 import { findShortcut } from './useThreadFind';
 import type { AutoCompaction } from './autoCompaction';
 import { desktopTheme } from '../theme';
+
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
+
+// A settled mermaid fence starts drawing on mount; the draw itself is MermaidFence's to test.
+const drawMermaid = vi.hoisted(() => vi.fn((): Promise<unknown> => new Promise(() => {})));
+vi.mock('./mermaidDiagram', async importOriginal => ({
+  ...(await importOriginal<typeof import('./mermaidDiagram')>()),
+  renderMermaidDiagram: () => drawMermaid(),
+}));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -220,6 +237,29 @@ describe('a point-and-edit turn in the thread', () => {
   it('draws no chip on an ordinary turn', () => {
     render({ id: 'm2', role: 'user', content: 'hello', createdAt: new Date().toISOString() });
     expect(byTestId('chat-message-model-edit-chip')).toBeNull();
+  });
+
+  it('captions a message that reached a turn already running, outside the bubble', () => {
+    render({
+      id: 'm3',
+      role: 'user',
+      content: 'what are you building?',
+      createdAt: new Date().toISOString(),
+      notes: [MID_TURN_NOTE],
+    });
+    expect(byTestId('chat-message-user-midturn')?.textContent).toBe('Sent while working');
+    expect(byTestId('chat-message-user')?.contains(byTestId('chat-message-user-midturn'))).toBe(false);
+    expect(byTestId('chat-message-user')?.textContent).not.toContain('still working');
+  });
+
+  it('never captions a relay, which carries its own note and is not the user typing', () => {
+    expect(sentWhileWorking({ system: true, notes: [MID_TURN_NOTE] })).toBe(false);
+    expect(sentWhileWorking({ notes: [MID_TURN_NOTE] })).toBe(true);
+  });
+
+  it('draws no caption on an ordinary turn', () => {
+    render({ id: 'm4', role: 'user', content: 'hello', createdAt: new Date().toISOString() });
+    expect(byTestId('chat-message-user-midturn')).toBeNull();
   });
 });
 
@@ -632,6 +672,92 @@ describe('find', () => {
       expect(toolRow().open).toBe(false);
     });
 
+    it("counts a synced web reply's text as drawn, without the citation markers it hides", () => {
+      const prompt = 'Reply with exactly this sentence and nothing else: see item [2] here';
+      render(true, [
+        { id: 'bw-q1-p', role: 'user', content: prompt, createdAt: at },
+        {
+          id: 'bw-q1-r',
+          role: 'assistant',
+          content: 'see item [2] here',
+          createdAt: at,
+          rounds: [{ text: 'see item [2] here', toolCallIds: [] }],
+        },
+      ]);
+      expect(one('chat-message-round')?.textContent).toContain('see item here');
+      chord('f');
+      type('item [2]');
+      expect(one('chat-find-count')?.textContent).toBe('1 of 1');
+    });
+
+    it('opens a drawn fence source for its match once per move, and leaves a refold alone', async () => {
+      drawMermaid.mockResolvedValueOnce({ ok: true, svg: '<svg />' });
+      const at = '2026-11-25T00:00:00.000Z';
+      await act(async () =>
+        render(true, [
+          { id: 'u', role: 'user', content: 'Draw it', createdAt: at },
+          {
+            id: 'a',
+            role: 'assistant',
+            content: 'Here.\n\n```mermaid\nflowchart TD\n  Source --> B\n```\n\nIts Source is above.',
+            createdAt: at,
+          },
+        ])
+      );
+      const source = () => one('chat-markdown-mermaid-source') as HTMLDetailsElement;
+      const frames = () => act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      chord('f');
+      type('source');
+      await frames();
+      expect(one('chat-find-count')?.textContent).toBe('2 of 2');
+      expect(source().open).toBe(false);
+
+      inInput('Enter', { shiftKey: true });
+      await frames();
+      expect(one('chat-find-count')?.textContent).toBe('1 of 2');
+      expect(source().open).toBe(true);
+
+      act(() => {
+        source().open = false;
+      });
+      await frames();
+      expect(source().open).toBe(false);
+
+      inInput('Enter', { shiftKey: true });
+      inInput('Enter', { shiftKey: true });
+      await frames();
+      expect(one('chat-find-count')?.textContent).toBe('1 of 2');
+      expect(source().open).toBe(true);
+    });
+
+    it('opens a fence source whose match the bar reached while the diagram was still drawing', async () => {
+      let draw: (result: unknown) => void = () => undefined;
+      drawMermaid.mockReturnValueOnce(new Promise(resolve => (draw = resolve)));
+      const at = '2026-11-25T00:00:00.000Z';
+      await act(async () =>
+        render(true, [
+          { id: 'u', role: 'user', content: 'Draw it', createdAt: at },
+          {
+            id: 'a',
+            role: 'assistant',
+            content: 'Here.\n\n```mermaid\nflowchart TD\n  Source --> B\n```\n\nIts Source is above.',
+            createdAt: at,
+          },
+        ])
+      );
+      const frames = () => act(() => new Promise(resolve => setTimeout(resolve, 50)));
+      chord('f');
+      type('source');
+      inInput('Enter', { shiftKey: true });
+      await frames();
+      expect(one('chat-find-count')?.textContent).toBe('1 of 2');
+      expect(one('chat-markdown-mermaid-drawing')).not.toBeNull();
+
+      await act(async () => draw({ ok: true, svg: '<svg />' }));
+      await frames();
+      expect((one('chat-markdown-mermaid-source') as HTMLDetailsElement).open).toBe(true);
+    });
+
     it('cycles with Enter, Shift+Enter and Mod+G, opening the tool row and expanding its clipped output', () => {
       render();
       chord('f');
@@ -848,6 +974,73 @@ describe('rewind', () => {
       expect(one('chat-message-assistant-regenerate-confirm')?.textContent).toContain(REGENERATE_WARNING_TEXT);
       click(one('chat-message-assistant-regenerate-confirm-btn'));
       expect(onRegenerate).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('export a reply in the thread', () => {
+    let container: HTMLDivElement;
+    let root: Root;
+    const onExportReply = vi.fn<(messageId: string) => void>();
+
+    beforeEach(() => {
+      Element.prototype.scrollIntoView = () => undefined;
+      onExportReply.mockReset();
+      container = document.createElement('div');
+      document.body.append(container);
+      root = createRoot(container);
+    });
+
+    afterEach(() => {
+      act(() => root.unmount());
+      container.remove();
+    });
+
+    const render = (messages: ChatMessage[], { streaming = false, exportable = true } = {}) =>
+      act(() =>
+        root.render(
+          <CssVarsProvider>
+            <MessageThread
+              messages={messages}
+              sessionId="s1"
+              streaming={streaming}
+              onRespond={() => undefined}
+              onRegenerate={() => undefined}
+              {...(exportable ? { onExportReply } : {})}
+            />
+          </CssVarsProvider>
+        )
+      );
+
+    const all = (testId: string) => [...container.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)];
+
+    it('offers Export on every finished reply, between Copy and Regenerate, for that reply', () => {
+      render([user('u1'), reply('a1'), user('u2'), reply('a2')]);
+      const exports = all('chat-message-assistant-export-btn');
+      expect(exports).toHaveLength(2);
+      const row = exports[1].closest('span')!.parentElement!;
+      expect([...row.querySelectorAll('[data-testid]')].map(node => node.getAttribute('data-testid'))).toEqual([
+        'chat-message-assistant-copy-btn',
+        'chat-message-assistant-copy-btn-status',
+        'chat-message-assistant-export-btn',
+        'chat-message-assistant-regenerate-btn',
+      ]);
+      act(() => exports[0].click());
+      expect(onExportReply).toHaveBeenCalledWith('a1');
+    });
+
+    it('offers no Export on a prompt, an empty reply, a failed reply, a streaming reply, or without a handler', () => {
+      render([user('u1'), { ...reply('a1'), content: '  ' }]);
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), reply('a1')], { streaming: true });
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), { ...reply('a1'), error: 'Something failed.' }]);
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
+
+      render([user('u1'), reply('a1')], { exportable: false });
+      expect(all('chat-message-assistant-copy-btn')).toHaveLength(1);
+      expect(all('chat-message-assistant-export-btn')).toHaveLength(0);
     });
   });
 });
@@ -1096,5 +1289,136 @@ describe('an automatic compaction in the thread', () => {
     const stored: ChatMessage = { ...prompt, id: 'stored-u1' };
     render([stored, reply], { status: 'failed', error: 'boom', afterMessageId: 'optimistic-gone' });
     expect(follows(one('chat-message-assistant'), one('chat-compact-failed'))).toBe(true);
+  });
+});
+
+describe('a mermaid fence in a reply', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  const at = '2026-11-25T00:00:00.000Z';
+  const messages: ChatMessage[] = [
+    { id: 'u', role: 'user', content: 'Draw it', createdAt: at },
+    { id: 'a', role: 'assistant', content: 'Here:\n\n```mermaid\nflowchart TD\n  A --> B\n```', createdAt: at },
+  ];
+  const render = (streaming: boolean) =>
+    act(() =>
+      root.render(
+        <CssVarsProvider>
+          <MessageThread messages={messages} sessionId="s1" streaming={streaming} onRespond={() => undefined} />
+        </CssVarsProvider>
+      )
+    );
+  const one = (testId: string) => container.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+
+  it('stays code while its round streams, and starts drawing once the thread settles', () => {
+    render(true);
+    expect(one('chat-markdown-code-block')?.getAttribute('data-language')).toBe('mermaid');
+    expect(one('chat-markdown-mermaid-drawing')).toBeNull();
+
+    render(false);
+    expect(one('chat-markdown-mermaid-drawing')).not.toBeNull();
+  });
+});
+
+describe('Context limit on a local Ollama model', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => undefined;
+    vi.stubGlobal('b4m', {
+      chat: { getModelSettings: vi.fn().mockResolvedValue(null), onModelsChanged: () => () => undefined },
+    });
+    navigate.mockReset();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  const at = '2026-01-01T00:00:00.000Z';
+  const prompt: ChatMessage = { id: 'p', role: 'user', content: 'long paste', createdAt: at };
+  const full = (model?: string, rounds?: ChatMessage['rounds'], contextLimitModel?: string | null): ChatMessage => ({
+    id: 'a',
+    role: 'assistant',
+    content: '',
+    createdAt: at,
+    stopReason: 'context_limit',
+    model,
+    rounds,
+    contextLimitModel,
+  });
+
+  const render = async (model?: string, rounds?: ChatMessage['rounds'], contextLimitModel?: string | null) => {
+    act(() =>
+      root.render(
+        <CssVarsProvider>
+          <MessageThread
+            messages={[prompt, full(model, rounds, contextLimitModel)]}
+            sessionId="s1"
+            streaming={false}
+            onRespond={() => undefined}
+            onContinue={() => undefined}
+          />
+        </CssVarsProvider>
+      )
+    );
+    await act(async () => {});
+  };
+
+  const row = () => container.querySelector<HTMLElement>('[data-testid="chat-context-limit-row"]');
+  const link = () => row()?.querySelector<HTMLElement>('[data-testid="context-size-link"]') ?? null;
+
+  it("links the stop row to the context size setting for the reply's model", async () => {
+    const local = 'local:ollama:qwen3:8b';
+    await render(local, undefined, local);
+    act(() => link()?.click());
+    expect(navigate).toHaveBeenCalledWith({ to: '/settings', search: { section: 'models', setting: 'local-context' } });
+  });
+
+  it('leaves the recovery action available when an older reply has no stopping model', async () => {
+    const local = 'local:ollama:qwen3:8b';
+    await render(local, [{ text: '', toolCallIds: [], model: local }]);
+    expect(row()).not.toBeNull();
+    expect(link()).toBeNull();
+  });
+
+  it('uses the stopping model when a continued reply overflows before recording a round', async () => {
+    const local = 'local:ollama:qwen3:8b';
+    const hosted = 'claude-opus-5-5';
+    await render(hosted, [{ text: '', toolCallIds: [], model: hosted }], local);
+    expect(link()).not.toBeNull();
+
+    const earlierRounds = [{ text: '', toolCallIds: [], model: local }];
+    for (const stoppingModel of [hosted, 'local:srv-abc:qwen3:8b', null]) {
+      await render(local, earlierRounds, stoppingModel);
+      expect(row()).not.toBeNull();
+      expect(link()).toBeNull();
+    }
+  });
+
+  it('offers no link for a saved server, a hosted model or an older reply without a model', async () => {
+    for (const model of ['local:srv-abc:qwen3:8b', 'claude-opus-5-5', undefined]) {
+      await render(model, undefined, model);
+      expect(row()).not.toBeNull();
+      expect(link()).toBeNull();
+    }
   });
 });

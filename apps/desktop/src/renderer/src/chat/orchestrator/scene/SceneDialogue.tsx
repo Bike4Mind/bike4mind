@@ -3,6 +3,7 @@ import Box from '@mui/joy/Box';
 import type { ChatApprovalAnswer } from '@shared/chat';
 import { spawnPathOf, type PendingDecision } from '@shared/pendingDecisions';
 import { hostChat } from '../../../host/hostChat';
+import { CHAT_ALLOW_LABEL } from '../../approvalModes';
 import { DecisionBody } from '../DecisionCard';
 import { viaLine } from '../decisionTree';
 import type { AgentView } from '../roster';
@@ -164,6 +165,7 @@ export function SceneDialogue({
           ? `${front.call.name}: ${front.call.approvalDetail ?? ''}`.slice(0, 600)
           : `${name} needs you (${front.kind})`
       }
+      data-agent-approval-id={front.kind === 'approval' ? front.approvalId : undefined}
       data-testid="scene-dialogue"
       data-kind={front.kind}
       onKeyDown={event => {
@@ -535,6 +537,9 @@ function CommandAsk({
 
   const run = (action: DialogueKeyAction): boolean => {
     switch (action) {
+      case 'approve':
+        if (!sending) void respond({ decision: command.chatByDefault ? 'always' : 'once' });
+        return true;
       case 'once':
         if (!sending) void respond({ decision: 'once' });
         return true;
@@ -633,16 +638,6 @@ function CommandAsk({
         </Box>
       )}
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.4em', mt: '0.5em' }}>
-        <Box
-          component="button"
-          type="button"
-          disabled={sending}
-          onClick={() => run('once')}
-          data-testid="scene-dialogue-allow-once"
-          sx={choiceSx(colors, 'primary')}
-        >
-          Allow once <Key colors={colors}>A</Key>
-        </Box>
         {command.allowInChat && (
           <Box
             component="button"
@@ -650,11 +645,21 @@ function CommandAsk({
             disabled={sending}
             onClick={() => run('chat')}
             data-testid="scene-dialogue-allow-chat"
-            sx={choiceSx(colors)}
+            sx={choiceSx(colors, command.chatByDefault ? 'primary' : undefined)}
           >
-            {command.allowLabel} <Key colors={colors}>C</Key>
+            {CHAT_ALLOW_LABEL} <Key colors={colors}>{command.chatByDefault ? 'A' : 'C'}</Key>
           </Box>
         )}
+        <Box
+          component="button"
+          type="button"
+          disabled={sending}
+          onClick={() => run('once')}
+          data-testid="scene-dialogue-allow-once"
+          sx={choiceSx(colors, command.chatByDefault ? undefined : 'primary')}
+        >
+          Allow once <Key colors={colors}>{command.chatByDefault ? '1' : 'A'}</Key>
+        </Box>
         <Box
           component="button"
           type="button"
@@ -675,8 +680,8 @@ function CommandAsk({
           sx={{ mt: '0.35em', fontSize: '0.8em', color: colors.muted, overflowWrap: 'anywhere' }}
         >
           {command.scope
-            ? `"${command.allowLabel}" covers ${command.scope} for the rest of this agent's conversation.`
-            : `"${command.allowLabel}" applies for the rest of this agent's conversation.`}
+            ? `"${CHAT_ALLOW_LABEL}" covers ${command.scope} for the rest of this agent's conversation.`
+            : `"${CHAT_ALLOW_LABEL}" applies for the rest of this agent's conversation.`}
           {command.moreInDetails && ' More choices in Open session.'}
         </Box>
       )}

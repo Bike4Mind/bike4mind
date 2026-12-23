@@ -32,6 +32,10 @@ export interface ManagedArtifact {
   commentPolicy?: CommentPolicy;
   /** Owner opt-in to search-engine indexing; absent/false means the page is served noindex. */
   discoverable?: boolean;
+  /** Owner opt-in to the in-app Explore gallery; the server keeps it only while the page is public and ungated. */
+  listedInExplore?: boolean;
+  /** Present on the owner's own rows and for admins; other owners' rows omit it. */
+  ownerId?: string;
   source: { kind: 'bundle' | 'reply' | 'fabfile'; artifactId?: string; reactSiblings?: string[] };
   size?: { totalBytes: number; fileCount: number };
   viewCount?: number;
@@ -375,6 +379,15 @@ export async function updatePublishedDiscoverable(publicId: string, discoverable
 }
 
 /**
+ * Show a published item in, or remove it from, the Explore gallery. Only the signed-in owner can turn
+ * it on (the card shows their name and avatar); anyone who can manage it can turn it off. The server
+ * refuses to keep it on a page that is not public and ungated.
+ */
+export async function updatePublishedListedInExplore(publicId: string, listedInExplore: boolean): Promise<void> {
+  await api.patch(`/api/publish/artifacts/${publicId}`, { listedInExplore });
+}
+
+/**
  * Access gate layered on top of a share surface - see issue #383. Applies to BOTH
  * surfaces that enforce it: `visibility: 'public'` (/p/*, via checkVisibility) and an
  * active share token (/a/<token>, via checkShareGrant, at any visibility).
@@ -426,6 +439,9 @@ export interface PublishedManageState {
   embedOrigins: string[];
   commentPolicy: CommentPolicy;
   discoverable: boolean;
+  listedInExplore: boolean;
+  /** Who owns the page: only they can turn the Explore listing on. Null when the record did not say. */
+  ownerId: string | null;
   agentUpdatePermission: { visibility: string } | null;
 }
 
@@ -440,6 +456,8 @@ export async function getPublishedManageState(publicId: string): Promise<Publish
     // Absent on rows predating the field -> false. Matches the server default: an
     // artifact is not search-discoverable until its owner says so.
     discoverable: a.discoverable ?? false,
+    listedInExplore: a.listedInExplore ?? false,
+    ownerId: a.ownerId ?? null,
     agentUpdatePermission: a.agentUpdatePermission ?? null,
   };
 }

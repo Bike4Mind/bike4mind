@@ -52,6 +52,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   },
   'user.credits.grant_blocked': { category: 'credits', severity: 'notice', write: 'strict' },
   'user.credits.grant_unblocked': { category: 'credits', severity: 'notice', write: 'strict' },
+  'user.gear_claim.reset': { category: 'credits', severity: 'critical', write: 'strict' },
   'user.credits.denied': { category: 'credits', severity: 'critical', write: 'bestEffort' },
   'user.subscription.denied': { category: 'credits', severity: 'critical', write: 'bestEffort' },
   'spend.freeze.applied': { category: 'credits', severity: 'critical', write: 'strict' },
@@ -132,6 +133,8 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'org.group_types.updated': { category: 'org', severity: 'info', write: 'strict' },
   'org.segment.changed': { category: 'org', severity: 'notice', write: 'strict' },
   'org.admins.updated': { category: 'org', severity: 'notice', write: 'bestEffort' },
+  'org.official_publishing.changed': { category: 'org', severity: 'notice', write: 'strict' },
+  'org.publishers.updated': { category: 'org', severity: 'notice', write: 'bestEffort' },
   'org.owner.transferred': { category: 'org', severity: 'notice', write: 'strict' },
   'org.group_member.assigned': { category: 'org', severity: 'info', write: 'bestEffort' },
   'org.group_member.unassigned': { category: 'org', severity: 'info', write: 'bestEffort' },
@@ -184,6 +187,19 @@ export const ADMIN_AUDIT_CATALOGUE = {
 
   'settings.admin_settings.updated': { category: 'settings', severity: 'notice', write: 'strict' },
   'settings.admin_settings.denied': { category: 'settings', severity: 'critical', write: 'bestEffort' },
+  // Campaign bonuses (gear promotions). Activation commits spend, so it fails closed.
+  'settings.gear_promotion.created': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.gear_promotion.updated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.gear_promotion.removed': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.gear_promotion.activated': { category: 'settings', severity: 'critical', write: 'strict' },
+  // Raising a running bonus's max spend commits credits past what activation confirmed.
+  'settings.gear_promotion.max_spend_raised': { category: 'settings', severity: 'critical', write: 'strict' },
+  // Re-counting a running bonus can set its max spend above what was confirmed before.
+  'settings.gear_promotion.max_spend_recounted': { category: 'settings', severity: 'critical', write: 'strict' },
+  'settings.gear_promotion.paused': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.gear_promotion.resumed': { category: 'settings', severity: 'notice', write: 'strict' },
+  'settings.gear_promotion.ended': { category: 'settings', severity: 'notice', write: 'bestEffort' },
+  'settings.gear_promotion_campaign.updated': { category: 'settings', severity: 'notice', write: 'bestEffort' },
   'settings.whats_new.updated': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.whats_new.synced': { category: 'settings', severity: 'info', write: 'bestEffort' },
   'settings.whats_new.generation_triggered': { category: 'settings', severity: 'info', write: 'bestEffort' },
@@ -219,6 +235,9 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'user.email.verification_resent': { category: 'identity', severity: 'info', write: 'bestEffort' },
   'user.email.change_resent': { category: 'identity', severity: 'info', write: 'bestEffort' },
   'user.email.change_cancelled': { category: 'identity', severity: 'info', write: 'bestEffort' },
+  // Campaign email preferences (apps/client/pages/api/admin/users/[userId]/email-preferences.ts).
+  'user.email_preferences.reset': { category: 'account', severity: 'info', write: 'bestEffort' },
+  'user.email_preferences.restored': { category: 'account', severity: 'info', write: 'bestEffort' },
   'user.sessions.revoked': { category: 'identity', severity: 'notice', write: 'bestEffort' },
   'user.session.revoked': { category: 'identity', severity: 'notice', write: 'bestEffort' },
   // Bulk abuse response (apps/client/pages/api/admin/abuse/bulk-*.ts): one strict entry per user and
@@ -295,6 +314,10 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'email.job.cloned': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.job.scheduled': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.job.cancelled': { category: 'support', severity: 'notice', write: 'bestEffort' },
+  'email.asset.uploaded': { category: 'support', severity: 'notice', write: 'bestEffort' },
+  'email.asset.hidden': { category: 'support', severity: 'notice', write: 'bestEffort' },
+  'email.asset.restored': { category: 'support', severity: 'notice', write: 'bestEffort' },
+  'email.asset.purged': { category: 'support', severity: 'critical', write: 'strict' },
   'email.template.created': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.template.updated': { category: 'support', severity: 'notice', write: 'bestEffort' },
   'email.template.deleted': { category: 'support', severity: 'notice', write: 'bestEffort' },
@@ -451,6 +474,9 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'security.blocked_ip.auto_added': { category: 'access', severity: 'notice', write: 'strict' },
   // bestEffort: the verdict history on the ShadowDetection record is the source of truth; grading never acts.
   'security.detection.reviewed': { category: 'access', severity: 'info', write: 'bestEffort' },
+  // strict: the entry holds the admin's reason for leaving an account in a confirmed case active.
+  'security.detection.account_kept_active': { category: 'access', severity: 'notice', write: 'strict' },
+  'security.detection.account_kept_active_undone': { category: 'access', severity: 'info', write: 'strict' },
   'security.watch.created': { category: 'support', severity: 'info', write: 'strict' },
   'security.watch.updated': { category: 'support', severity: 'info', write: 'strict' },
   // bestEffort: the AbuseAssessment record is the source of truth; an advisory assessment never acts.

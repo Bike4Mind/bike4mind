@@ -62,7 +62,13 @@ export const leverInput = {
   review_domains: domains.optional().describe('Ask me: results from these sites always go to review.'),
   blocked_domains: domains.optional().describe('Never use: results from these sites are dropped.'),
   unlisted_sources: z.enum(RESEARCH_UNLISTED_SOURCES).optional().describe('Sites on no list: review or drop.'),
-  auto_admit_trusted: z.boolean().optional().describe('Admit trusted-site results with no reviewer.'),
+  auto_admit_trusted: z
+    .boolean()
+    .optional()
+    .describe(
+      'Admit trusted-site results with no reviewer. This key cannot turn it on, and on a config that has it on ' +
+        'may only rename, pause or turn it off; the owner does the rest in the app.'
+    ),
   max_auto_admits: z.number().int().min(1).max(RESEARCH_MAX_AUTO_ADMITS_LIMIT).optional(),
   min_relevance: z.number().min(0).max(1).optional().describe('A fraction from 0 to 1, not a percent: 0.6, never 60.'),
   cost_ceiling_micro_usd: z

@@ -67,6 +67,7 @@ type ToolRoundResult = { tool: IChoiceEndToolUse['tool']; result: string };
  * @see https://platform.kimi.ai/docs/api/chat
  */
 export class KimiBackend implements ICompletionBackend {
+  readonly supportsSingleAttempt = true;
   private _baseUrl = 'https://api.moonshot.ai/v1';
   private _api: OpenAI;
   private logger: Logger;
@@ -206,7 +207,7 @@ export class KimiBackend implements ICompletionBackend {
     callback: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
-    const retrySignal = getAbortAwareRetrySignal(options);
+    const retrySignal = getAbortAwareRetrySignal(options, this.supportsSingleAttempt);
     this.currentModel = model;
 
     const toolCallCount = options._internal?.toolCallCount ?? 0;
@@ -314,7 +315,11 @@ export class KimiBackend implements ICompletionBackend {
         signal: options.abortSignal,
         ...(retrySignal ? { maxRetries: 0 } : {}),
       });
-    const response = retrySignal ? await retryAbortAware(create, retrySignal) : await create();
+    const response = retrySignal
+      ? await retryAbortAware(create, retrySignal, {
+          ...(options.retryMode === 'single-attempt' ? { maxAttempts: 1 } : {}),
+        })
+      : await create();
     let inputTokens = 0;
     let outputTokens = 0;
 

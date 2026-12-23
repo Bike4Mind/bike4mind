@@ -70,7 +70,7 @@ fun LakeListRoute(
 
     openLakeId?.let { id ->
         BackHandler { onOpenLake(null) }
-        LakeDetailScreen(graph = graph, lakeId = id, onBack = { onOpenLake(null) })
+        LakeDetailRoute(graph = graph, lakeId = id, onBack = { onOpenLake(null) })
         return
     }
     // Loaded only once the list itself shows, so a lake link does not also fetch every lake behind it.

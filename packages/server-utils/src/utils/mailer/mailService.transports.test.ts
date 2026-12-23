@@ -157,6 +157,86 @@ describe.each(cases)('MailService over $kind', ({ kind, make, resolveSend, rejec
     expect(sentFrom()).toEqual(['noreply@example.com', 'noreply@example.com']);
   });
 
+  it('passes a campaign From, Reply-To, text part and one-click headers through to the transport', async () => {
+    resolveSend('<msg-c>');
+    const mailer = await createMailService();
+    const headers = {
+      'List-Unsubscribe': '<https://app.example.com/api/email/one-click-unsubscribe?token=t>',
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    };
+
+    await mailer.sendEmail('user@test.com', {
+      subject: 'News',
+      html: '<p>Hi</p>',
+      text: 'Hi',
+      headers,
+      from: '"News" <news@example.com>',
+      replyTo: 'hello@partner.test',
+    });
+
+    if (kind === 'smtp') {
+      expect(mockSendMail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          from: '"News" <news@example.com>',
+          replyTo: 'hello@partner.test',
+          html: '<p>Hi</p>',
+          text: 'Hi',
+          headers,
+        })
+      );
+      return;
+    }
+    const input = sesMock.commandCalls(SendEmailCommand)[0].args[0].input;
+    expect(input.FromEmailAddress).toBe('"News" <news@example.com>');
+    expect(input.ReplyToAddresses).toEqual(['hello@partner.test']);
+    expect(input.Content?.Simple?.Body).toEqual({
+      Text: { Data: 'Hi', Charset: 'UTF-8' },
+      Html: { Data: '<p>Hi</p>', Charset: 'UTF-8' },
+    });
+    expect(input.Content?.Simple?.Headers).toEqual([
+      { Name: 'List-Unsubscribe', Value: headers['List-Unsubscribe'] },
+      { Name: 'List-Unsubscribe-Post', Value: 'List-Unsubscribe=One-Click' },
+    ]);
+  });
+
+  it('sends from the global sender when a requested From is off the sending domain', async () => {
+    resolveSend('<msg-d>');
+    const mailer = await createMailService();
+
+    await mailer.sendEmail('user@test.com', { subject: 'News', html: '<p>Hi</p>', from: 'ceo@attacker.test' });
+
+    expect(sentFrom()).toEqual(['noreply@example.com']);
+    expect(sentRecipients()).toEqual(['user@test.com']);
+  });
+
+  it('keeps a requested From on a configured sending domain and drops one on a blocked domain', async () => {
+    resolveSend('<msg-e>');
+    const lists: Record<string, string[]> = {
+      campaignSenderDomains: ['example.org', 'example.net'],
+      campaignBlockedSenderDomains: ['example.net'],
+    };
+    findSetting.mockImplementation(async ({ settingName }: { settingName: string }) =>
+      lists[settingName] ? { settingName, settingValue: lists[settingName] } : null
+    );
+    const mailer = await createMailService();
+
+    await mailer.sendEmail('user@test.com', { subject: 'News', html: '<p>Hi</p>', from: 'news@example.org' });
+    await mailer.sendEmail('user@test.com', { subject: 'News', html: '<p>Hi</p>', from: 'news@example.net' });
+
+    expect(sentFrom()).toEqual(['news@example.org', 'noreply@example.com']);
+  });
+
+  it('reads only the global sender when no From is requested', async () => {
+    resolveSend('<msg-f>');
+    findSetting.mockResolvedValue(null);
+    const mailer = await createMailService();
+
+    await mailer.sendEmail('user@test.com', { subject: 'Your code', html: '<p>123</p>' });
+
+    expect(sentFrom()).toEqual(['noreply@example.com']);
+    expect(findSetting.mock.calls.map(([query]) => query)).toEqual([{ settingName: 'mailFrom' }]);
+  });
+
   it('joins array recipients', async () => {
     resolveSend('<msg-2>');
     const mailer = await createMailService();

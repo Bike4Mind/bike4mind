@@ -6,7 +6,7 @@ import type { HostEnvironment, HostEventSink } from '../ports';
 import type { HostServer } from '../server';
 import type { HostRuntime } from '../HostRuntime';
 import { join } from 'node:path';
-import { LocalHistory } from '../../main/chat/LocalHistory';
+import { openLocalHistory } from '../../main/chat/LocalHistory';
 import { sessionScopeKeyForChat } from '../../main/chat/sessionScope';
 import { composeHost } from '../composeHost';
 import { loadHostId } from '../hostIdentity';
@@ -125,11 +125,14 @@ export async function composeHeadlessHost(options: HeadlessHostOptions): Promise
     models: { local: { models: async () => [] } },
     events: noWindowSink,
     optional: {
-      history: changed =>
-        new LocalHistory(
+      history: (changed, messagesEnabled) =>
+        openLocalHistory(
           join(dataDirectory, 'local-history.sqlite'),
           () => sessionScopeKeyForChat(auth.getState()),
-          changed
+          changed,
+          messagesEnabled,
+          reason =>
+            logger.warn(`CHAT: local history file was unreadable (${reason}); set it aside and started a new one`)
         ),
     },
   });

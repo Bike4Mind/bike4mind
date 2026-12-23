@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
+import { OUTBOUND_WRITE_RULE, SANDBOX_ESCAPE_RULE, OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
+import type { ApprovalPrompt } from '../tools/types';
 import {
   askedParts,
   COVER,
@@ -10,6 +12,7 @@ import {
   EFFECTS,
   MODE_TABLE,
 } from './decide';
+import { isOutsideSandboxShell } from './decideCall';
 
 const MODES: readonly ChatApprovalMode[] = ['ask', 'auto', 'full'];
 
@@ -54,6 +57,56 @@ describe('the mode table', () => {
 });
 
 describe('the decider order', () => {
+  it('lets a saved outbound rule cover only the outbound effect', () => {
+    const outbound = part(['remote-write']);
+    expect(run([outbound], { mode: 'ask' }).verdict).toBe('ask');
+    expect(run([outbound]).verdict).toBe('allow');
+    expect(run([outbound], { mode: 'full' }).verdict).toBe('allow');
+    const permission = { mode: 'ask' as const, outboundWriteRule: OUTBOUND_WRITE_RULE };
+    expect(run([outbound], permission).verdict).toBe('allow');
+    expect(run([outbound, part(['escape'])], permission).verdict).toBe('ask');
+    expect(run([outbound, part(['protected'])], permission).verdict).toBe('ask');
+    expect(run([part(['remote-write'], { rule: { list: 'ask', text: 'Bash(gh:*)' } })], permission).verdict).toBe(
+      'ask'
+    );
+  });
+  it('lets the sandbox rule settle a sandbox escape only, never code written in this session', () => {
+    const permission = { sandboxEscapeRule: SANDBOX_ESCAPE_RULE };
+    for (const mode of MODES) {
+      expect(run([part(['escape'])], { ...permission, mode }).verdict).toBe('allow');
+    }
+    expect(run([part(['session-code-outside'])], permission).verdict).toBe('ask');
+    expect(run([part(['escape', 'session-code-outside'])], permission).verdict).toBe('ask');
+  });
+
+  it('lets the outside-sandbox rule cover session code and the sandbox exit while enforcing other decisions', () => {
+    const script = part(['session-code-outside', 'escape']);
+    const permission = { outsideSandboxRule: OUTSIDE_SANDBOX_RULE };
+    expect(run([script], permission).verdict).toBe('allow');
+    expect(run([script, part(['protected'])], permission).verdict).toBe('ask');
+    expect(run([script, part(['write'])], { ...permission, mode: 'ask' }).verdict).toBe('ask');
+    expect(run([part(script.effects, { rule: { list: 'ask', text: 'Bash(bash:*)' } })], permission).verdict).toBe(
+      'ask'
+    );
+  });
+
+  it('offers the sandbox rule only on an escape whose script check did not fail', () => {
+    const prompt = (effects: Effect[], reasonCodes: string[] = []) =>
+      ({ effects, reasonCodes }) as unknown as ApprovalPrompt;
+    expect(isOutsideSandboxShell('bash_execute', prompt(['escape']))).toBe(true);
+    expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside']))).toBe(true);
+    expect(isOutsideSandboxShell('bash_execute', prompt(['session-code-outside'], ['script-unchecked']))).toBe(false);
+    expect(isOutsideSandboxShell('bash_execute', prompt(['escape'], ['script-unchecked']))).toBe(false);
+  });
+
+  it('offers the outside-sandbox rule on session code whenever the call did not run sandboxed', () => {
+    const prompt = (sandboxed?: boolean) =>
+      ({ effects: ['session-code-outside'], reasonCodes: [], sandboxed }) as unknown as ApprovalPrompt;
+    expect(isOutsideSandboxShell('bash_execute', prompt(undefined))).toBe(true);
+    expect(isOutsideSandboxShell('bash_execute', prompt(false))).toBe(true);
+    expect(isOutsideSandboxShell('bash_execute', prompt(true))).toBe(false);
+  });
+
   it('lets a deny rule beat everything, an ungated call included', () => {
     const deny = { list: 'deny', text: 'Bash(rm:*)' } as const;
     for (const effects of [[], ['read'], ['protected'], ['refused']] as Effect[][]) {
@@ -258,5 +311,48 @@ describe('combining parts', () => {
     expect(asked.verdict).toBe('ask');
     expect(askedParts(asked).map(each => each.effect)).toEqual(['protected']);
     expect(run([part(['read']), part(['refused'])]).verdict).toBe('deny');
+  });
+});
+
+describe('a floor cover (statedConsent.ts)', () => {
+  const first = { commands: [0], call: false } as const;
+  const merge = (effects: readonly Effect[], extra: Partial<DecisionPart> = {}) =>
+    part(effects, { index: 0, ...extra });
+
+  it('lets the protected floor effect through, named by what covered it', () => {
+    expect(
+      run([merge(['write', 'protected'])], { floorCover: { by: 'instructed', parts: first } }).parts[0]
+    ).toMatchObject({
+      verdict: 'allow',
+      step: 'instructed',
+    });
+    const rule = { by: 'saved-rule', rule: 'Bash(gh pr merge:*)', parts: first } as const;
+    expect(run([merge(['protected'])], { mode: 'ask', floorCover: rule }).parts[0]).toMatchObject({
+      verdict: 'allow',
+      step: 'floor-rule',
+      rule: 'Bash(gh pr merge:*)',
+    });
+  });
+
+  it('reaches only the parts it names', () => {
+    const cover = { floorCover: { by: 'saved-rule', rule: 'Bash(gh pr merge:*)', parts: first } } as const;
+    const other = part(['write', 'protected'], { index: 1 });
+    const call = part(['protected'], { kind: 'call' });
+    expect(run([merge(['write', 'protected']), other], cover).parts.map(each => each.verdict)).toEqual([
+      'allow',
+      'ask',
+    ]);
+    expect(run([merge(['write', 'protected']), call], cover).verdict).toBe('ask');
+    const withCall = { floorCover: { ...cover.floorCover, parts: { commands: [], call: true } } } as const;
+    expect(run([part(['write'], { index: 0 }), call], withCall).verdict).toBe('allow');
+  });
+
+  it('never settles irreversible or refused, an ask rule, a repeated call or another effect', () => {
+    const cover = { floorCover: { by: 'instructed', parts: first } } as const;
+    expect(run([merge(['protected', 'irreversible'])], cover).verdict).toBe('ask');
+    expect(run([merge(['protected', 'refused'])], cover).verdict).toBe('deny');
+    expect(run([merge(['protected'], { rule: { list: 'ask', text: 'Bash(gh:*)' } })], cover).verdict).toBe('ask');
+    expect(run([merge(['protected'])], { ...cover, looping: true }).parts[0].step).toBe('loop');
+    expect(run([merge(['protected', 'session-code-outside'])], cover).parts[0].effect).toBe('session-code-outside');
   });
 });

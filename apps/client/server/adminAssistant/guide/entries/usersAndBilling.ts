@@ -62,7 +62,8 @@ export const USERS_AND_BILLING_GUIDE: readonly AdminGuideEntry[] = [
     settings: [],
     howTo: [
       'The tabs are Overview, Activity, Credits, API keys, Sign-ins and Admin log (the audit trail of admin changes).',
-      'The Credits tab shows the credit ledger for the account.',
+      'The Credits tab shows the credit ledger for the account, and a "Gear rewards and bonuses" card with the gear rewards and campaign bonuses the user claimed.',
+      'To let a user claim one again, open its row menu on that card, pick "Reset claim" and give a reason. Credits the claim paid are taken back, except any that already expired; a queued claim is cancelled. This needs the gears:reset_claims permission.',
       'Header buttons: "Adjust credits" and "Suspend". The "More actions" menu has Edit profile, Log in as user, Send message, Grant subscription, Change role, Manage product access and Compliance record.',
       'More actions also has Restrict, Move to limited tier, Schedule deletion, Cancel scheduled deletion and Delete user. Schedule deletion starts a grace period before erasure and can be cancelled.',
       'After any required approval, Delete user locks the account and requests asynchronous permanent erasure; records covered by retention rules remain.',

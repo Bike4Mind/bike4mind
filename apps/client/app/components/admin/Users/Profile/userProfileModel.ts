@@ -147,6 +147,10 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
     description: 'View model log content, moderation incident images and restricted dead-letter bodies.',
   },
   'credits:adjust': { label: 'Adjust credits', description: 'Grant or deduct credits.' },
+  'gears:reset_claims': {
+    label: 'Reset gear claims',
+    description: "Reset a user's claimed gear reward or campaign bonus, taking back the credits it paid.",
+  },
   'users:moderate': { label: 'Moderate users', description: 'Suspend, restrict and reinstate accounts.' },
   'users:impersonate': { label: 'Impersonate', description: 'Sign in as another user.' },
   'keys:revoke': { label: 'Revoke keys', description: 'Revoke API and embed keys.' },
@@ -175,5 +179,14 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
   'credits:approve_self_grant': {
     label: 'Approve self-grants',
     description: 'Approve credits another admin adds to their own account. Super Admins hold it.',
+  },
+  'email:manage': {
+    label: 'Manage email campaigns',
+    description:
+      'Create and edit email templates and campaigns, preview audiences, send tests and send to internal staff. An email campaigns API key acts with this permission.',
+  },
+  'email:send': {
+    label: 'Send email campaigns',
+    description: 'Send email campaigns to any audience, after typing the recipient count to confirm.',
   },
 };

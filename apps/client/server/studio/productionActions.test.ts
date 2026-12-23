@@ -45,6 +45,14 @@ describe('toolCallFor', () => {
     expect(call.args).toEqual({ compositionId: ID, shotIds: ['shot-1'], animate: true, reanimate: true });
   });
 
+  it('refuses to animate a take kept only on the desktop that made it', () => {
+    const local = `local_${'1'.repeat(32)}.png`;
+    const animated = composition([shot({ fileIds: [local], chosenFileId: local })]);
+    expect(() => toolCallFor({ kind: 'animate_shot', shotId: 'shot-1' }, animated)).toThrow(
+      'only on the computer that made it'
+    );
+  });
+
   it('refuses to animate a shot with no chosen take', () => {
     expect(() => toolCallFor({ kind: 'animate_shot', shotId: 'shot-1' }, composition([shot()]))).toThrow(
       'Choose a take'

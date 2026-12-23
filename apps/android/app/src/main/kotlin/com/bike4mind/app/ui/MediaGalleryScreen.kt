@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -53,6 +54,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -60,7 +62,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
 import com.bike4mind.app.capture.PickedFile
-import com.bike4mind.app.media.MediaImageLoader
 import com.bike4mind.kit.media.LineageController
 import com.bike4mind.kit.media.MediaDetailController
 import com.bike4mind.kit.media.MediaError
@@ -68,11 +69,14 @@ import com.bike4mind.kit.media.MediaExportController
 import com.bike4mind.kit.media.MediaGalleryState
 import com.bike4mind.kit.media.MediaItem
 import com.bike4mind.kit.media.MediaKind
+import com.bike4mind.kit.studio.GenerationHandle
 import com.bike4mind.kit.studio.GenerationKind
+import com.bike4mind.kit.studio.GenerationPhase
 import com.bike4mind.kit.studio.PhotoUploadException
 import com.bike4mind.kit.studio.RegionEditController
 import com.bike4mind.kit.studio.SceneComposerController
 import com.bike4mind.kit.studio.SceneDraft
+import com.bike4mind.kit.studio.StudioCreateState
 import com.bike4mind.kit.studio.StudioInput
 import com.bike4mind.kit.studio.StudioSeed
 import com.bike4mind.kit.studio.TrackedGeneration
@@ -271,10 +275,12 @@ class MediaDetailSession(
  * The Studio gallery (code name: media): a grid of the user's generated images, video and audio, filterable by
  * kind, newest first, drawn stale-first from the last page seen, with the create bar at the bottom and what is being
  * made above the grid. Twin of apps/ios Features/Media/MediaGalleryView.swift and Features/Studio.
+ *
+ * Owns the view model, the files and editors opened over the grid, the photo snackbar and the settings sheet;
+ * [MediaGalleryScreen] draws the grid itself.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
+fun MediaGalleryRoute(graph: AppGraph, onBack: () -> Unit, modifier: Modifier = Modifier) {
     // Scoped by AppRoot's ScreenScope: a sign-out clears it with everything else the account saw.
     val model = viewModel { MediaGalleryViewModel(graph) }
     val controller = model.controller
@@ -311,7 +317,7 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
     regionEdit?.let { edit ->
         BackHandler(onBack = model::closeRegionEdit)
         key(edit) {
-            RegionEditScreen(
+            RegionEditRoute(
                 graph = graph,
                 controller = edit.controller,
                 imageUrl = edit.imageUrl,
@@ -325,7 +331,7 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
     scene?.let { composing ->
         BackHandler(onBack = model::closeScene)
         key(composing) {
-            SceneComposerScreen(
+            SceneComposerRoute(
                 graph = graph,
                 controller = composing.controller,
                 onClose = model::closeScene,
@@ -339,7 +345,7 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
         BackHandler(onBack = model::close)
         // Keyed so a file opened over another starts with fresh screen state.
         key(session) {
-            MediaDetailScreen(
+            MediaDetailRoute(
                 graph = graph,
                 session = session,
                 onBack = model::close,
@@ -360,14 +366,24 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
         return
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { TopBarTitle(stringResource(R.string.media_title)) },
-                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-back-btn")) },
-            )
-        },
-        bottomBar = {
+    if (showsSettings) {
+        StudioSettingsSheet(create, onSet = model.create::setParam, onReset = model.create::resetParams, onDismiss = { showsSettings = false })
+    }
+    MediaGalleryScreen(
+        state = state,
+        generations = generations,
+        onBack = onBack,
+        onSelectKind = controller::select,
+        onRefresh = controller::refresh,
+        onLoadMore = controller::loadMore,
+        onNear = controller::loadMoreIfNeeded,
+        onOpen = model::open,
+        onOpenResult = model::openResult,
+        onUseSettings = model.create::useSettings,
+        onCancel = model::cancel,
+        onDismissGeneration = { model.generations.dismiss(it.id) },
+        thumbnail = graph.mediaImages::thumbnail,
+        createBar = {
             StudioCreateBar(
                 state = create,
                 onKind = model.create::selectKind,
@@ -386,22 +402,62 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
                 inputThumbnail = graph.mediaImages::thumbnail,
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        modifier = modifier,
+        cancelFailed = cancelFailed,
+        gridState = gridState,
+        snackbarHostState = snackbar,
+    )
+}
+
+/**
+ * The gallery grid with the kind filter, the generations in progress above it and [createBar] at the bottom.
+ * Stateless: [MediaGalleryRoute] supplies the state and handles every callback. [thumbnail] loads an image
+ * tile's preview, and a finished image generation's through the same loader.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MediaGalleryScreen(
+    state: MediaGalleryState,
+    generations: List<TrackedGeneration>,
+    onBack: () -> Unit,
+    onSelectKind: (MediaKind?) -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onNear: (Int) -> Unit,
+    onOpen: (MediaItem) -> Unit,
+    onOpenResult: (TrackedGeneration) -> Unit,
+    onUseSettings: (GenerationHandle) -> Unit,
+    onCancel: (TrackedGeneration) -> Unit,
+    onDismissGeneration: (TrackedGeneration) -> Unit,
+    thumbnail: suspend (MediaItem) -> Bitmap?,
+    createBar: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    cancelFailed: Boolean = false,
+    gridState: LazyGridState = rememberLazyGridState(),
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+) {
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = { TopBarTitle(stringResource(R.string.media_title)) },
+                navigationIcon = { TopBarBackButton(onClick = onBack, modifier = Modifier.testTag("media-back-btn")) },
+            )
+        },
+        bottomBar = createBar,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        if (showsSettings) {
-            StudioSettingsSheet(create, onSet = model.create::setParam, onReset = model.create::resetParams, onDismiss = { showsSettings = false })
-        }
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            KindFilter(selected = state.kind, onSelect = controller::select)
+            KindFilter(selected = state.kind, onSelect = onSelectKind)
             if (generations.isNotEmpty()) {
                 GenerationTiles(
                     generations = generations,
-                    onOpen = model::openResult,
-                    onUseSettings = model.create::useSettings,
-                    onCancel = model::cancel,
-                    onDismiss = { model.generations.dismiss(it.id) },
+                    onOpen = onOpenResult,
+                    onUseSettings = onUseSettings,
+                    onCancel = onCancel,
+                    onDismiss = onDismissGeneration,
                     cancelFailed = cancelFailed,
-                    thumbnail = { generation -> resultThumbnail(graph.mediaImages, generation) },
+                    thumbnail = { generation -> resultThumbnail(thumbnail, generation) },
                 )
             }
             Box(modifier = Modifier.fillMaxSize()) {
@@ -419,7 +475,7 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
                             body = error?.let { errorMessage(it) },
                             tag = "media-error",
                             liveRegion = LiveRegionMode.Assertive,
-                            action = if (error?.isRetryable == true) stringResource(R.string.action_try_again) to controller::refresh else null,
+                            action = if (error?.isRetryable == true) stringResource(R.string.action_try_again) to onRefresh else null,
                             actionTag = "media-retry-btn",
                         )
                     }
@@ -427,15 +483,15 @@ fun MediaGalleryScreen(graph: AppGraph, onBack: () -> Unit) {
                         title = stringResource(R.string.media_empty_title),
                         body = emptyMessage(state.kind),
                         tag = "media-empty",
-                        action = stringResource(R.string.action_refresh) to controller::refresh,
+                        action = stringResource(R.string.action_refresh) to onRefresh,
                         actionTag = "media-empty-refresh-btn",
                     )
                     else -> PullToRefreshBox(
                         isRefreshing = state.refreshing,
-                        onRefresh = rememberRefreshHaptic(state.refreshing, state.error != null, controller::refresh),
+                        onRefresh = rememberRefreshHaptic(state.refreshing, state.error != null, onRefresh),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        Grid(state, gridState, graph.mediaImages, onOpen = model::open, onRetry = controller::refresh, onLoadMore = controller::loadMore, onNear = controller::loadMoreIfNeeded)
+                        Grid(state, gridState, thumbnail, onOpen = onOpen, onRetry = onRefresh, onLoadMore = onLoadMore, onNear = onNear)
                     }
                 }
             }
@@ -463,7 +519,7 @@ private fun KindFilter(selected: MediaKind?, onSelect: (MediaKind?) -> Unit) {
 private fun Grid(
     state: MediaGalleryState,
     gridState: LazyGridState,
-    images: MediaImageLoader,
+    thumbnail: suspend (MediaItem) -> Bitmap?,
     onOpen: (MediaItem) -> Unit,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
@@ -483,7 +539,7 @@ private fun Grid(
         }
         itemsIndexed(state.items, key = { _, item -> item.id }) { index, item ->
             LaunchedEffect(item.id) { onNear(index) }
-            Tile(item, images, onOpen)
+            Tile(item, thumbnail, onOpen)
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             when {
@@ -497,7 +553,7 @@ private fun Grid(
 }
 
 @Composable
-private fun Tile(item: MediaItem, images: MediaImageLoader, onOpen: (MediaItem) -> Unit) {
+private fun Tile(item: MediaItem, thumbnail: suspend (MediaItem) -> Bitmap?, onOpen: (MediaItem) -> Unit) {
     val kindName = kindName(item.kind)
     val description = stringResource(R.string.media_tile_description, kindName, item.displayTitle ?: kindName)
     Box(
@@ -511,8 +567,8 @@ private fun Tile(item: MediaItem, images: MediaImageLoader, onOpen: (MediaItem) 
     ) {
         if (item.kind == MediaKind.IMAGE) {
             // Keyed on the URL too, so a tile that failed on a lapsed URL tries again once a refresh re-signs it.
-            val thumbnail by produceState<Bitmap?>(null, item.id, item.url) { value = images.thumbnail(item) }
-            val bitmap = thumbnail
+            val preview by produceState<Bitmap?>(null, item.id, item.url) { value = thumbnail(item) }
+            val bitmap = preview
             if (bitmap != null) {
                 Image(bitmap.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
@@ -572,7 +628,7 @@ private val TILE_MIN_SIZE = Spacing.xxl * 2 + Spacing.m
 private val TILE_GAP = Spacing.xs / 2
 
 /** A finished image's preview, loaded like a gallery tile; null for anything else. */
-private suspend fun resultThumbnail(images: MediaImageLoader, generation: TrackedGeneration): Bitmap? {
+private suspend fun resultThumbnail(thumbnail: suspend (MediaItem) -> Bitmap?, generation: TrackedGeneration): Bitmap? {
     val url = generation.resultUrl ?: return null
     val item = MediaItem(
         id = generation.resultFileId ?: generation.id,
@@ -582,6 +638,107 @@ private suspend fun resultThumbnail(images: MediaImageLoader, generation: Tracke
         createdAt = Instant.ofEpochMilli(generation.handle.startedAt),
         url = url,
     )
-    return images.thumbnail(item)
+    return thumbnail(item)
 }
 
+
+// A gray square for image tiles, so the previews show the grid without a network.
+private const val PREVIEW_IMAGE_PX = 64
+
+private val PREVIEW_ITEMS = listOf(
+    MediaItem("m1", MediaKind.IMAGE, "Harbor at dawn.png", "image/png", Instant.EPOCH, url = "https://example.com/m1"),
+    MediaItem("m2", MediaKind.VIDEO, "Waves at dusk.mp4", "video/mp4", Instant.EPOCH),
+    MediaItem("m3", MediaKind.AUDIO, "Rain theme.mp3", "audio/mpeg", Instant.EPOCH),
+    MediaItem("m4", MediaKind.IMAGE, "Lighthouse.png", "image/png", Instant.EPOCH, url = "https://example.com/m4"),
+)
+
+@Composable
+private fun MediaGalleryPreview(state: MediaGalleryState, generations: List<TrackedGeneration> = emptyList()) {
+    B4MTheme {
+        MediaGalleryScreen(
+            state = state,
+            generations = generations,
+            onBack = {},
+            onSelectKind = {},
+            onRefresh = {},
+            onLoadMore = {},
+            onNear = {},
+            onOpen = {},
+            onOpenResult = {},
+            onUseSettings = {},
+            onCancel = {},
+            onDismissGeneration = {},
+            thumbnail = { item ->
+                if (item.kind == MediaKind.IMAGE) {
+                    Bitmap.createBitmap(PREVIEW_IMAGE_PX, PREVIEW_IMAGE_PX, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.GRAY) }
+                } else {
+                    null
+                }
+            },
+            createBar = {
+                StudioCreateBar(StudioCreateState(), onKind = {}, onModel = {}, onPrompt = {}, onSubmit = {}, onSettings = {})
+            },
+        )
+    }
+}
+
+@Preview(name = "Loaded", showBackground = true)
+@Preview(name = "Loaded, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun MediaGalleryLoadedPreview() {
+    MediaGalleryPreview(MediaGalleryState(items = PREVIEW_ITEMS, loading = false))
+}
+
+@Preview(name = "Making a video", showBackground = true)
+@Composable
+private fun MediaGalleryGeneratingPreview() {
+    MediaGalleryPreview(
+        MediaGalleryState(items = PREVIEW_ITEMS, loading = false),
+        generations = listOf(
+            TrackedGeneration(GenerationHandle(GenerationKind.VIDEO, "j1", "Waves at dusk", 0, "veo-4"), GenerationPhase.Running(0.4)),
+        ),
+    )
+}
+
+@Preview(name = "Loading", showBackground = true)
+@Composable
+private fun MediaGalleryLoadingPreview() {
+    MediaGalleryPreview(MediaGalleryState())
+}
+
+@Preview(name = "Empty", showBackground = true)
+@Preview(name = "Empty, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun MediaGalleryEmptyPreview() {
+    MediaGalleryPreview(MediaGalleryState(loading = false))
+}
+
+@Preview(name = "No video yet", showBackground = true)
+@Composable
+private fun MediaGalleryEmptyVideoPreview() {
+    MediaGalleryPreview(MediaGalleryState(kind = MediaKind.VIDEO, loading = false))
+}
+
+@Preview(name = "Load failed", showBackground = true)
+@Composable
+private fun MediaGalleryFailedPreview() {
+    MediaGalleryPreview(MediaGalleryState(loading = false, error = MediaError.Offline))
+}
+
+@Preview(name = "Refresh failed", showBackground = true)
+@Composable
+private fun MediaGalleryRefreshFailedPreview() {
+    MediaGalleryPreview(MediaGalleryState(items = PREVIEW_ITEMS, loading = false, error = MediaError.Offline))
+}
+
+@Preview(name = "Loading more", showBackground = true)
+@Composable
+private fun MediaGalleryLoadingMorePreview() {
+    MediaGalleryPreview(MediaGalleryState(items = PREVIEW_ITEMS, loading = false, hasMore = true, loadingMore = true))
+}
+
+@Preview(name = "Next page failed", showBackground = true)
+@Composable
+private fun MediaGalleryNextPageFailedPreview() {
+    MediaGalleryPreview(MediaGalleryState(items = PREVIEW_ITEMS, loading = false, hasMore = true, loadMoreError = MediaError.RateLimited))
+}

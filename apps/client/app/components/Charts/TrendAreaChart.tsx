@@ -70,7 +70,7 @@ export const TrendAreaChart: React.FC<TrendAreaChartProps> = ({
             interval={0}
             angle={-45}
             textAnchor="end"
-            height={70}
+            height={style.px(70)}
             tick={style.tick}
             tickLine={style.tickLine}
             tickSize={5}
@@ -80,7 +80,7 @@ export const TrendAreaChart: React.FC<TrendAreaChartProps> = ({
           />
           <YAxis
             domain={['auto', 'auto']}
-            width={yAxisWidth}
+            width={style.px(yAxisWidth)}
             tick={style.tick}
             tickLine={style.tickLine}
             tickSize={5}

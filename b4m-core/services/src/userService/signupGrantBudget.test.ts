@@ -4,6 +4,7 @@ import {
   alertDripCapDefault,
   drawnInRefundScope,
   refundBudgetOnFailure,
+  refundSignupGrantDraw,
   reserveSignupGrantBudget,
   resolvePoolBudget,
 } from './signupGrantBudget';
@@ -223,5 +224,39 @@ describe('alertDripCapDefault', () => {
     expect(notify).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ pool: 'trickle', day: DAY, threshold: 'drip_cap_default', budget: 0 })
     );
+  });
+});
+
+describe('refundSignupGrantDraw', () => {
+  const draw = (drawnAt: string, amount = 10) =>
+    ({ pool: 'trickle', transactionId: 'tx-1', amount, drawnAt: new Date(drawnAt) }) as const;
+
+  it('refunds the pool counter of the day the payout was drawn, not today', async () => {
+    const { repository, adapters } = buildAdapters();
+    await refundSignupGrantDraw(adapters, draw('2026-03-04T12:00:00Z'));
+    expect(repository.refund).toHaveBeenCalledExactlyOnceWith('trickle:2026-03-04', 'tx-1', 10);
+  });
+
+  it('also tries the previous day when the ledger row landed just after UTC midnight', async () => {
+    const { repository, adapters } = buildAdapters();
+    await refundSignupGrantDraw(adapters, draw('2026-03-05T00:02:00Z'));
+    expect(repository.refund.mock.calls.map(([key]) => key).sort()).toEqual([
+      'trickle:2026-03-04',
+      'trickle:2026-03-05',
+    ]);
+  });
+
+  it('swallows a failed refund and still tries the other day', async () => {
+    const { repository, adapters } = buildAdapters();
+    repository.refund.mockRejectedValueOnce(new Error('counter down'));
+    await expect(refundSignupGrantDraw(adapters, draw('2026-03-05T00:02:00Z'))).resolves.toBeUndefined();
+    expect(repository.refund).toHaveBeenCalledTimes(2);
+  });
+
+  it('does nothing for a zero amount or when no budget is wired', async () => {
+    const { repository, adapters } = buildAdapters();
+    await refundSignupGrantDraw(adapters, draw('2026-03-04T12:00:00Z', 0));
+    expect(repository.refund).not.toHaveBeenCalled();
+    await expect(refundSignupGrantDraw({}, draw('2026-03-04T12:00:00Z'))).resolves.toBeUndefined();
   });
 });

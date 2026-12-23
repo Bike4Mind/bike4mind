@@ -67,6 +67,7 @@ describe('ChatCompletionInvoke.invoke - session access', () => {
       recordLimitEvent: vi.fn().mockResolvedValue(undefined),
       sessions: { findById: vi.fn().mockResolvedValue(session), update: vi.fn() },
       organizations: { findById: vi.fn() },
+      projects: { findAccessibleReferencing: vi.fn().mockResolvedValue([]) },
       quests: { findById: vi.fn(), create: vi.fn(), update: vi.fn() },
       adminSettings: { getSettingsValue: vi.fn() },
     };
@@ -602,6 +603,7 @@ describe('ChatCompletionInvoke.invoke - deprecated model redirect', () => {
         update: vi.fn().mockResolvedValue(undefined),
       },
       organizations: { findById: vi.fn() },
+      projects: { findAccessibleReferencing: vi.fn().mockResolvedValue([]) },
       quests: {
         findById: vi.fn(),
         create: vi.fn().mockResolvedValue({ id: 'quest-1', promptMeta: {} }),
@@ -1047,6 +1049,7 @@ describe('ChatCompletionInvoke.invoke - model modality', () => {
       recordLimitEvent: vi.fn().mockResolvedValue(undefined),
       sessions: { findById: vi.fn().mockResolvedValue(session), update: vi.fn().mockResolvedValue(undefined) },
       organizations: { findById: vi.fn() },
+      projects: { findAccessibleReferencing: vi.fn().mockResolvedValue([]) },
       // Echo the created document back so questStartParams carries the promptMeta actually written,
       // rather than a fixed stub - the point of the assertions below.
       quests: {
@@ -1122,5 +1125,136 @@ describe('ChatCompletionInvoke.invoke - model modality', () => {
     const withoutMode = makeInvoke();
     await withoutMode.invoke({ body: bodyFor('some-model'), userId: OWNER_ID, authOrigin: 'session' });
     expect((withoutMode as any).questStartParams?.promptMeta).not.toHaveProperty('toolMode');
+  });
+});
+
+describe('ChatCompletionInvoke.invoke - project of the notebook', () => {
+  const OWNER_ID = 'owner-1';
+  const owner = { id: OWNER_ID, tags: [], groups: ['group-1'] };
+  const body = {
+    sessionId: 'session-1',
+    historyCount: 1,
+    fabFileIds: [],
+    message: 'hello',
+    messageFileIds: [],
+    params: { model: 'some-model' },
+    queryComplexity: 'simple',
+    promptMeta: {},
+  };
+  const findAccessibleReferencing = vi.fn();
+  const createQuest = vi.fn();
+  const invokeLambda = vi.fn();
+
+  beforeEach(() => {
+    mockedGetAvailableModels
+      .mockReset()
+      .mockResolvedValue([
+        { id: 'some-model', type: 'text', name: 'some-model', max_tokens: 100, contextWindow: 1000, pricing: {} },
+      ] as never);
+    findAccessibleReferencing.mockReset().mockResolvedValue([]);
+    createQuest.mockReset().mockImplementation(async (quest: object) => ({ id: 'quest-1', ...quest }));
+    invokeLambda.mockReset();
+  });
+
+  const makeInvoke = (user: object = owner) =>
+    new ChatCompletionInvoke({
+      db: {
+        recordLimitEvent: vi.fn().mockResolvedValue(undefined),
+        sessions: {
+          findById: vi.fn().mockResolvedValue({ id: 'session-1', userId: OWNER_ID, users: [], agentIds: [] }),
+          update: vi.fn().mockResolvedValue(undefined),
+        },
+        organizations: { findById: vi.fn() },
+        projects: { findAccessibleReferencing },
+        quests: { findById: vi.fn(), create: createQuest, update: vi.fn() },
+        adminSettings: { getSettingsValue: vi.fn().mockResolvedValue('text-embedding-ada-002') },
+      },
+      logger: { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      user,
+      invokeLambda,
+    } as unknown as ConstructorParameters<typeof ChatCompletionInvoke>[0]);
+
+  const expectProject = (invoke: ChatCompletionInvoke, projectId: string | undefined) => {
+    expect(invokeLambda).toHaveBeenCalledOnce();
+    expect(invokeLambda.mock.calls[0][0].projectId).toBe(projectId);
+    expect(createQuest.mock.calls[0][0].promptMeta.session.projectId).toBe(projectId);
+    expect(invoke.resolvedProjectId).toBe(projectId);
+  };
+
+  it('runs a signed-in turn in the one readable project that holds the notebook', async () => {
+    findAccessibleReferencing.mockResolvedValue([{ id: 'project-1' }]);
+    const invoke = makeInvoke();
+    await invoke.invoke({ body, userId: OWNER_ID, authOrigin: 'session', contributedToolNames: new Set() });
+
+    expect(findAccessibleReferencing).toHaveBeenCalledExactlyOnceWith(owner, { sessionId: 'session-1' });
+    expectProject(invoke, 'project-1');
+  });
+
+  it.each([
+    ['no readable project', []],
+    ['two readable projects', [{ id: 'project-1' }, { id: 'project-2' }]],
+  ])('adds no project for a notebook in %s', async (_, projects) => {
+    findAccessibleReferencing.mockResolvedValue(projects);
+    const invoke = makeInvoke();
+    await invoke.invoke({ body, userId: OWNER_ID, authOrigin: 'session', contributedToolNames: new Set() });
+
+    expect(findAccessibleReferencing).toHaveBeenCalledOnce();
+    expectProject(invoke, undefined);
+  });
+
+  it('uses a named project as is, without a lookup', async () => {
+    findAccessibleReferencing.mockResolvedValue([{ id: 'project-1' }]);
+    const invoke = makeInvoke();
+    await invoke.invoke({
+      body: { ...body, projectId: 'named-project' },
+      userId: OWNER_ID,
+      authOrigin: 'session',
+      contributedToolNames: new Set(),
+    });
+
+    expect(findAccessibleReferencing).not.toHaveBeenCalled();
+    expectProject(invoke, 'named-project');
+  });
+
+  it.each([
+    ['an API key turn', { auth: { authOrigin: 'apiKey' as const, apiKeyId: 'key-1' } }],
+    ['an internal turn', { auth: { authOrigin: 'internal' as const } }],
+    ['a promptMode turn', { extraBody: { promptMode: 'raw' as const } }],
+    ['an acting user other than the caller', { user: { ...owner, id: 'someone-else' } }],
+  ])(
+    'looks no project up for %s',
+    async (
+      _,
+      {
+        auth,
+        extraBody,
+        user,
+      }: {
+        auth?: { authOrigin: 'apiKey' | 'internal'; apiKeyId?: string };
+        extraBody?: { promptMode: 'raw' };
+        user?: object;
+      }
+    ) => {
+      findAccessibleReferencing.mockResolvedValue([{ id: 'project-1' }]);
+      const invoke = makeInvoke(user);
+      await invoke.invoke({
+        body: { ...body, ...extraBody },
+        userId: OWNER_ID,
+        contributedToolNames: new Set(),
+        ...(auth ?? { authOrigin: 'session' }),
+      });
+
+      expect(findAccessibleReferencing).not.toHaveBeenCalled();
+      expectProject(invoke, undefined);
+    }
+  );
+
+  it('fails the turn before creating a quest when the lookup fails', async () => {
+    findAccessibleReferencing.mockRejectedValue(new Error('project read failed'));
+    await expect(
+      makeInvoke().invoke({ body, userId: OWNER_ID, authOrigin: 'session', contributedToolNames: new Set() })
+    ).rejects.toThrow('project read failed');
+
+    expect(createQuest).not.toHaveBeenCalled();
   });
 });

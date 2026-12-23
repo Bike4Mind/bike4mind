@@ -1,30 +1,31 @@
 import React from 'react';
-import { Box, Text } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import SelectInput from 'ink-select-input';
 
 interface TrustLocationSelectorProps {
   inProject: boolean;
-  onSelect: (location: 'local' | 'project' | 'global') => void;
+  onSelect: (location: 'local' | 'global') => void;
   onCancel: () => void;
 }
 
 type TrustLocationItem = {
   label: string;
-  value: 'local' | 'project' | 'global';
+  value: 'local' | 'global';
 };
 
 export function TrustLocationSelector({ inProject, onSelect, onCancel }: TrustLocationSelectorProps) {
+  useInput((_input, key) => {
+    if (key.escape) {
+      onCancel();
+    }
+  });
+
   const items: TrustLocationItem[] = [];
 
   if (inProject) {
     items.push({
       label: 'Project settings (local) - Saved in .bike4mind/local.json (not committed)',
       value: 'local',
-    });
-
-    items.push({
-      label: 'Project settings (team-wide) - Checked in at .bike4mind/config.json',
-      value: 'project',
     });
   }
 
@@ -57,7 +58,7 @@ export function TrustLocationSelector({ inProject, onSelect, onCancel }: TrustLo
       />
 
       <Box marginTop={1}>
-        <Text dimColor>Use ↑↓ arrows to navigate, Enter to select, Ctrl+C to cancel</Text>
+        <Text dimColor>Use ↑↓ arrows to navigate, Enter to select, Esc to cancel</Text>
       </Box>
     </Box>
   );

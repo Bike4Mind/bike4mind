@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
 export const ACTIVITY_INSIGHTS_MAX_SUBJECTS = 5000;
+export const ACTIVITY_INSIGHTS_METRICS_MAX_TIME_MS = 120_000;
+// Leave time for the server to send its response after enforcing the query limit.
+export const ACTIVITY_INSIGHTS_SOCKET_TIMEOUT_MS = ACTIVITY_INSIGHTS_METRICS_MAX_TIME_MS + 30_000;
 
 // Counter logs also contain service principals; only person IDs participate in retention admission.
 export const ACTIVITY_INSIGHTS_PERSON_ID_PATTERN = /^[a-f\d]{24}$/i;

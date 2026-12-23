@@ -89,6 +89,7 @@ export const APPROVAL_MODE_FOOTNOTES: readonly string[] = [
   'Commands run as you and are not confined to the folders you have shared; file edits are.',
   '"Approve for me" runs every other command and edit without asking, including builds, installs, downloads, programs Desktop cannot follow, and commands that write outside your folders, as you.',
   `"Approve for me" asks before ${Object.values(APPROVAL_ALWAYS_ASK).join('; ')}; the same call made three times in a row; a run outside the sandbox; the first open of a signed-in site in a chat; and anything your ask rules name.`,
+  'A pull request merge or a force-push runs without asking, in every mode, when a rule you saved in the app names it. In "Approve for me" and "Full access", a merge also runs when your message says only to merge that pull request.',
   'Your own permission rules still apply in every mode: deny rules block and ask rules ask.',
   'Deleting a conversation always asks, in every mode, because it cannot be undone.',
   'File edits into this app\'s own data folder or your credential folders such as ~/.ssh are refused in every mode. A command that writes one asks in "Approve for me".',
@@ -107,9 +108,19 @@ export function approvalModeLabel(mode: ChatApprovalMode): string {
   return approvalModeOption(mode).label;
 }
 
-/** A card held by the always-ask list remembers only the exact call, and its chat option says so. */
-export function chatAllowLabel(call: Pick<ChatToolCall, 'name' | 'approvalWhy'>): string {
-  if (call.approvalWhy?.by !== 'floor') return 'Allow in this chat';
+export const CHAT_ALLOW_LABEL = 'Allow in this chat';
+
+export function chatApprovalScope(call: ChatToolCall): string | undefined {
+  if (call.approvalWhy?.by !== 'floor') return call.approvalAlways;
   const shell = call.name === 'bash_execute' || call.name === 'bash_background';
-  return `Allow this exact ${shell ? 'command' : 'call'} in this chat`;
+  return `only this exact ${shell ? 'command' : 'call'}`;
+}
+
+export function defaultsToChatApproval(call: ChatToolCall): boolean {
+  return (
+    !call.approvalIrreversible &&
+    !call.approvalOnceOnly &&
+    !(call.approvalDiffs ?? (call.approvalDiff ? [call.approvalDiff] : [])).length &&
+    !call.name.startsWith('generate_')
+  );
 }

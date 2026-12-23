@@ -1,5 +1,5 @@
 import { adminApi } from '@server/middlewares/adminApi';
-import { adminSettingsRepository, usageEventRepository, userRepository } from '@bike4mind/database';
+import { adminSettingsRepository, sessionRepository, usageEventRepository, userRepository } from '@bike4mind/database';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import {
   ApiKeyScope,
@@ -8,14 +8,18 @@ import {
   ELEVENLABS_MAX_CYCLES_BACK,
   elevenLabsBillingCycle,
   summarizeElevenLabsPlanUsage,
-  type ElevenLabsPlanUsage,
+  voicePlanMinuteStatus,
+  type ElevenLabsUsageResponse,
 } from '@bike4mind/common';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
+import { VOICE_CALL_SLOT_SECONDS } from '@bike4mind/server-utils/voice/voiceCallCapacity';
 
 const PLAN_SETTINGS = [
   'elevenLabsPlanCycleStartDay',
   'elevenLabsPlanMonthlyCredits',
   'elevenLabsPlanAgentMinutes',
+  'elevenLabsMinutesWarnPercent',
+  'elevenLabsFreeTierPausePercent',
 ] as const;
 type PlanSetting = (typeof PLAN_SETTINGS)[number];
 
@@ -38,6 +42,9 @@ const parseCyclesBack = (raw: unknown): number => {
  * ElevenLabs plan consumption for one billing cycle, in the vendor's own credits, against the allowance set in the
  * elevenLabsPlan* admin settings. GET ?cyclesBack=0 (the current cycle; 1 is the previous one, and so on).
  * Credits are estimates from our usage records; see b4m-core/common/src/elevenLabsPlanUsage.ts for the rates.
+ * `voice` adds the agent minutes against the warning and free-tier pause thresholds (the same figures the
+ * free-tier pause acts on, packages/server-utils/src/voice/voicePlanUsage.ts) and, for the current cycle,
+ * the calls in progress.
  *
  * Gated by analytics:read; session-only (jwtOnly), like revenue.ts.
  */
@@ -64,11 +71,28 @@ const handler = adminApi({
     agentMinutes: planSetting('elevenLabsPlanAgentMinutes', settings),
   });
 
-  const users = await userRepository.findByIds(summary.byUser.map(u => u.userId));
+  const currentCycle = cyclesBack === 0;
+  const [users, activeCalls] = await Promise.all([
+    userRepository.findByIds(summary.byUser.map(u => u.userId)),
+    // Holds within a call slot's window, as voiceHoldSweep.ts publishes ActiveCalls; a longer realtime hold is not counted.
+    currentCycle
+      ? sessionRepository.countOpenVoiceHolds(new Date(Date.now() - VOICE_CALL_SLOT_SECONDS * 1000))
+      : Promise.resolve(null),
+  ]);
   const labelById = new Map(users.map(u => [String(u.id), u.name || u.username || u.email]));
-  const body: ElevenLabsPlanUsage = {
+  const body: ElevenLabsUsageResponse = {
     ...summary,
     byUser: summary.byUser.map(u => ({ ...u, userLabel: labelById.get(u.userId) ?? u.userId })),
+    voice: {
+      minutes: voicePlanMinuteStatus({
+        usedMinutes: summary.platform.agentMinutes,
+        planMinutes: planSetting('elevenLabsPlanAgentMinutes', settings),
+        warnPercent: planSetting('elevenLabsMinutesWarnPercent', settings),
+        pausePercent: planSetting('elevenLabsFreeTierPausePercent', settings),
+      }),
+      activeCalls,
+      currentCycle,
+    },
   };
   return res.json(body);
 });

@@ -21,6 +21,7 @@ The table gives examples of current route coverage. A permission does not automa
 | `support:read` | Read admin reporting, audit, approval, security, and settings pages, and internal notes (see [Support reads](#support-reads)) |
 | `logs:read_restricted` | Open a model log's full content, view a moderation incident's image (step-up verification required), and read the bodies of dead-letter messages on restricted queues (the dead-letter page itself also needs `support:read`). Also lets you browse the model log list and the moderation incident list and summary. Marked Sensitive |
 | `credits:adjust` | Manage signup grants, credit grants, organization credits and seats, and subscriptions, including Stripe cancel and resume; reset a data lake's embedding spend meter |
+| `gears:reset_claims` | Reset a user's claimed gear reward or campaign bonus so it can be claimed again. A paid claim's credits are taken back; a queued one is cancelled. Not included in `credits:adjust` |
 | `users:moderate` | Suspend, restrict, and limit regular accounts; edit a regular account's name and username (changing its email also needs `users:impersonate`), and sign it out of a single session; manage abuse response, email verification, signup risk, published pages, and internal notes |
 | `users:impersonate` | Start Login as User (MFA required), change a regular account's email together with `users:moderate`, and view a user's support access history. Marked Sensitive |
 | `keys:revoke` | Revoke or restore a user's API keys, revoke all of them, and change API key trust. Rotating a key or generating one for a user also needs `users:impersonate`, because the response is a working secret. API keys with admin-provisioned scopes can only be generated or rotated, or such a scope granted on an existing key, by a full administrator |
@@ -63,7 +64,7 @@ Some pages whose edits need `settings:manage` also open to `settings:manage` alo
 
 ## Credit and subscription access
 
-Credit, grant, and subscription reads accept either `support:read` or `credits:adjust`. Writes require `credits:adjust`. Subscription actions are disabled when you hold only `support:read`. The approvals queue still requires `support:read`; credit permission alone does not open it. The Revenue & payments and Credits tabs need `analytics:read` (see [Analytics access](#analytics-access)).
+Credit, grant, and subscription reads accept either `support:read` or `credits:adjust`. Writes require `credits:adjust`, except resetting a gear reward or campaign bonus claim: that needs `gears:reset_claims`, which also covers taking back the credits the claim paid. Subscription actions are disabled when you hold only `support:read`. The approvals queue still requires `support:read`; credit permission alone does not open it. The Revenue & payments and Credits tabs need `analytics:read` (see [Analytics access](#analytics-access)).
 
 ## Analytics access
 

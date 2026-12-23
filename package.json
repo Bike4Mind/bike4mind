@@ -85,7 +85,7 @@
     "markdownlint-cli": "^0.49.1",
     "mongodb": "^7.8.0",
     "prettier": "^3.9.6",
-    "semver": "^7.8.5",
+    "semver": "^7.8.6",
     "ts-morph": "^28.0.0",
     "turbo": "^2.10.13",
     "typescript": "^6.0.3",

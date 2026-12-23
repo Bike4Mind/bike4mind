@@ -22,6 +22,7 @@ import type { ReasoningEffortSetting } from '@bike4mind/local-models/model-setti
 import type { ChildOutcome } from './agentOutcome';
 import type { ChatImportOrigin } from './claudeImport';
 import type { CatalogSampling, GenerationSettings, ModelControls } from './generation';
+import type { ApprovalReasonCode } from './approvalReasons';
 import type { RememberedLaunch } from './permissions';
 import type { ChatQuestionAnswer } from './questions';
 import type { SkillSource } from './skills';
@@ -209,6 +210,7 @@ export interface ChatToolCall {
    * against it however the user answered an earlier identical call.
    */
   approvalIrreversible?: boolean;
+  approvalAppAction?: string;
   /**
    * Set with `approvalId` when the gate gave reasons for asking (a shell call that runs a script
    * written in this session, reaches a protected location, reads a secret, ...). Each is already a
@@ -224,8 +226,8 @@ export interface ChatToolCall {
    */
   approvalWhy?: { by: ChatApprovalWhyBy; reason: string };
   /**
-   * Set with `approvalId` when the gate asks about this call in every mode because it acts as the
-   * signed-in user (`askInFull`). Only the full app card may answer it, never the menu bar.
+   * Set with `approvalId` when the call runs outside the sandbox (the `escape` effect) or its prompt has
+   * `askInFull`. Only its own full app card may answer it, never the menu bar or a batched "Allow all".
    */
   approvalInAppOnly?: boolean;
   /**
@@ -324,6 +326,13 @@ export interface ChatToolCall {
    * approval gate and absent on one that never needed approval. Absent on older sessions too.
    */
   approval?: ChatToolApproval;
+  /**
+   * Hosts the sandbox proxy refused during this call on an HTTPS tunnel for not being on the list
+   * (`SandboxNetworkReport.unlistedHosts`), in ASCII (punycode for an internationalized name), set
+   * only by the main process from the proxy's own log. The row offers "Allow <host> for this project"
+   * for each, and main adds a host only if it is listed here (main/chat/refusedHostAction.ts).
+   */
+  refusedHosts?: string[];
 }
 
 /** Why a call settled without anyone deciding it: the card was closed out from under it. */
@@ -361,6 +370,11 @@ export type ChatApprovalDecidedBy =
   | { kind: 'mode'; mode: ChatApprovalMode }
   /** Approve for me opened a signed-in site the user's own messages name, so the usual card was not shown. */
   | { kind: 'named-site'; host: string }
+  /**
+   * An always-ask call the user plainly asked for, naming its target, in the message that opened the turn
+   * (main/chat/permissions/statedConsent.ts). `targets` are its short names (`pr-merge:#12`); never the text.
+   */
+  | { kind: 'instructed'; targets: string[]; messageId: string }
   /** Refused before any card by the hard floor (main/chat/permissions/hardFloor.ts); `reason` says why. */
   | { kind: 'floor'; reason: string }
   /** Read-only kind: renders a `judge` entry already in the approval log, with its verdict. Nothing writes it. */
@@ -399,6 +413,11 @@ export interface ChatToolApproval {
    * this chat" covered in `chat`, one the approval mode covered in `mode`.
    */
   coveredParts?: { rule: number[]; chat: number[]; mode: number[] };
+  /**
+   * An always-ask (hard-floor) reason this call ran without a card through: the user's instruction in the
+   * turn (`instructed`) or a saved allow rule naming the action (`saved-rule`); `codes` are the reasons covered.
+   */
+  coveredFloor?: { by: 'instructed' | 'saved-rule'; codes: ApprovalReasonCode[] };
 }
 
 /** Sum over a sub-loop's rounds: how many requests it made and where its time went. */
@@ -490,6 +509,8 @@ export interface ChatApprovalAnswer {
    * every later session. Main saves the rules it derived itself; this only says yes to them.
    */
   everywhere?: boolean;
+  /** The rule chosen when a card offers more than one user-wide permission. */
+  everywhereRule?: string;
   /** With decision 'always': also save the card's `approvalProjectRules` for its project. */
   project?: boolean;
   /** With decision 'once' on a card that offers `approvalLaunch`: also remember that launch for its project. */
@@ -1066,7 +1087,7 @@ export interface ChatChildReport {
 export interface ChatChildWaiting {
   sessionId: string;
   reason?: 'approval' | 'decision' | 'message';
-  /** The parked call, e.g. "bash gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
+  /** The parked call, e.g. "Run gh pr merge 12". Withheld when a device-local child reports to a hosted parent. */
   summary?: string;
 }
 
@@ -1119,6 +1140,8 @@ export interface ChatMessage {
    * `isTurnBudgetStop` covers mean the agent loop's own budget ran out mid-task.
    */
   stopReason?: string;
+  /** The model that hit the context limit, even when the request produced no round. Null for a CLI engine. */
+  contextLimitModel?: string | null;
   /** Set instead of a reply when the turn failed; the message is kept so the thread shows why. */
   error?: string;
   /**
@@ -1512,6 +1535,8 @@ export interface ChatModelOption {
   supportsTools?: boolean;
   /** A saved model server's model, grouped under it in the picker. Absent for hosted models and this computer's. */
   server?: { id: string; name: string };
+  /** The engine a turn on this row runs on, when the model source that lists it names one. Absent, the id decides (see sessionEngineOf). */
+  engine?: string;
   /** A LoRA adapter's base model on the same server, shown with it in the picker. */
   baseModel?: string;
   /** `contextWindow` is set by the server (vLLM --max-model-len), so Desktop cannot grow it to fit its tools. */
@@ -1832,7 +1857,7 @@ export interface ChatSessionOrigin {
   kind?: 'side-chat';
 }
 
-interface ChatSessionMeta {
+export interface ChatSessionMeta {
   /** The runtime engine of the session's last turn (see sessionEngineOf). Unset for hosted models and older sessions, so debug info falls back to the model's provider. */
   engine?: string;
   orchestrationPolicy?: RootPolicy;
@@ -1928,8 +1953,13 @@ interface ChatSessionMeta {
    * which is what separates it from delete.
    */
   archived?: boolean;
-  /** Explicit consent to copy this session and its pages into the rebuildable local index. */
+  /** Explicit consent to copy the pages this session visits into the rebuildable local index. */
   historyEnabled?: boolean;
+  /**
+   * A Chat session started as temporary: it is never listed, synced with the web or indexed, and is
+   * deleted once the user leaves it (and on the next launch or quit). Write-once, at creation.
+   */
+  temporary?: true;
   /**
    * The Studio production this session directs (the Direct button). Every turn offers the production tools and
    * carries the director context, as a web notebook with productionCompositionId does. Write-once, at creation.
@@ -1999,12 +2029,41 @@ export interface ChatSession extends ChatSessionMeta {
   eventCursor?: EventCursor;
 }
 
+/** The formats a conversation can be exported as, in the order the Export menu lists them. */
+export const CHAT_SESSION_EXPORT_FORMATS = ['docx', 'html', 'md', 'txt', 'json'] as const;
+export type ChatSessionExportFormat = (typeof CHAT_SESSION_EXPORT_FORMATS)[number];
+
+/** The name of each format in the Export menu. */
+export const CHAT_SESSION_EXPORT_FORMAT_LABELS: Record<ChatSessionExportFormat, string> = {
+  docx: 'Word',
+  html: 'HTML',
+  md: 'Markdown',
+  txt: 'Plain text',
+  json: 'JSON',
+};
+
+/** The format as it reads mid-sentence, as in the failure message. */
+export const CHAT_SESSION_EXPORT_FORMAT_NOUNS: Record<ChatSessionExportFormat, string> = {
+  ...CHAT_SESSION_EXPORT_FORMAT_LABELS,
+  txt: 'plain text',
+};
+
 /** What exporting a conversation did; `saved` is false when the user dismissed the save dialog. */
 export interface ChatSessionExportResult {
   saved: boolean;
   path?: string;
   /** Items left out of a local data export. */
   warnings?: string[];
+}
+
+/** The formats one assistant reply can be exported as; the save dialog lists them in this order. */
+export type ChatReplyExportFormat = 'md' | 'docx';
+
+/** What exporting one reply did; `failed` names the format when conversion or the write threw. */
+export interface ChatReplyExportResult {
+  saved: boolean;
+  path?: string;
+  failed?: ChatReplyExportFormat;
 }
 
 /** A worktree being cut ahead of a session's first turn. `since` is epoch ms. */
@@ -2080,6 +2139,8 @@ type ChatStreamEventBody =
        * than keeping a total of its own.
        */
       baseUsage?: ChatUsage;
+      /** The model this run answers on, so a live reply records it before `done`; see ChatMessage.model. */
+      model?: string;
     }
   | { type: 'delta'; sessionId: string; messageId: string; text: string }
   | { type: 'tool-start'; sessionId: string; messageId: string; call: ChatToolCall }
@@ -2103,6 +2164,8 @@ type ChatStreamEventBody =
       /** The model the reply ran on, which can differ from the session's selected model; see ChatMessage.model. */
       model?: string;
       stopReason?: string;
+      /** See ChatMessage.contextLimitModel. */
+      contextLimitModel?: string | null;
       usage?: ChatUsage;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;
       toolCalls?: ChatToolCall[];
@@ -2120,6 +2183,8 @@ type ChatStreamEventBody =
       sessionId: string;
       messageId: string;
       message: string;
+      /** The model the failed reply ran on, as `done` carries it. */
+      model?: string;
       stopReason?: string;
       contextSnapshot?: import('./contextBreakdown').ContextSnapshot;
       /** What was measured before it failed; absent when the reply was already stored whole. */
@@ -2293,6 +2358,12 @@ export interface ChatQueuedMessage {
   /** Descriptors whose bytes are already on disk; they are held back from pruning while queued. */
   attachments?: ChatAttachment[];
   queuedAt: string;
+  /**
+   * The text of each send merged into this entry, in order, when there is more than one. Display
+   * only: `text` is still what is sent. Kept as a list because one send can hold line breaks, so
+   * `text` cannot be split back into its sends.
+   */
+  sends?: string[];
   /** The composer's own words in this entry, when every line of it came from the composer. */
   typedText?: string;
   /**
@@ -2815,4 +2886,16 @@ export function isResumableStop(reason?: string): boolean {
     reason === RUN_BUDGET_STOP ||
     reason === HOST_STOPPED_STOP
   );
+}
+
+/**
+ * Rides in `notes` with a message typed while the turn ran, so the model answers it without
+ * dropping the task. Written by ChatService.takeArrivals; the thread reads it to caption the bubble.
+ */
+export const MID_TURN_NOTE =
+  'The user sent this while you were still working. Answer or act on it now, then carry on with the task unless it changes what they want.';
+
+/** A message the user typed that reached a turn already running, rather than starting one. */
+export function sentWhileWorking(message: Pick<ChatMessage, 'system' | 'notes'>): boolean {
+  return !message.system && (message.notes ?? []).includes(MID_TURN_NOTE);
 }

@@ -1,6 +1,7 @@
 import type { IpcMain } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
 import {
+  productionAssetRefSchema,
   productionCreateSchema,
   productionFileRefSchema,
   productionRefSchema,
@@ -21,14 +22,29 @@ import {
 import type { AuthService } from '../../auth/AuthService';
 import type { SessionStore } from '../SessionStore';
 import type { MediaStore } from '../media/MediaStore';
+import type { ProductionMediaForScope } from './ProductionMediaStore';
 import { MediaApiClient } from '../media/MediaApiClient';
 import { pickAndUploadImage } from '../media/uploadPickedImage';
 import { addContextPaths, pickContextPaths } from '../media/uploadPickedContext';
 import { getLinkedFolder, setLinkedFolder } from './linkedFolder';
-import { productionContextRequestSchema } from '@shared/productions';
-import type { ProductionContextAdded, ProductionUploadedImage, ProductionsResult } from '@shared/productions';
+import { productionContextRequestSchema, productionProjectImportSchema } from '@shared/productions';
+import type {
+  ProductionContextAdded,
+  ProductionProjectImported,
+  ProductionProjectScan,
+  ProductionUploadedImage,
+  ProductionsResult,
+} from '@shared/productions';
 import { ProductionsClient } from './ProductionsClient';
-import { ProductionsService } from './ProductionsService';
+import { ProductionsService, toDetail } from './ProductionsService';
+import { captureProjectPage } from './projectCapture';
+import { importProject, projectScanFor } from './projectImport';
+import { getProjectRefs } from './projectRefs';
+
+const failed = (error: unknown) => ({
+  ok: false as const,
+  error: { kind: 'failed' as const, message: error instanceof Error ? error.message : String(error) },
+});
 
 /* --- Shots board and timeline editing --- */
 
@@ -47,7 +63,7 @@ function registerProductionEditing(ipc: IpcMain, service: ProductionsService): v
     service.variation(productionVariationSchema.parse(raw))
   );
   ipc.handle(IPC_CHANNELS.productionsAsset, (_event, raw: unknown) =>
-    service.asset(productionFileRefSchema.parse(raw))
+    service.asset(productionAssetRefSchema.parse(raw))
   );
   ipc.handle(IPC_CHANNELS.productionsSpeechScript, (_event, raw: unknown) =>
     service.speechScript(productionFileRefSchema.parse(raw))
@@ -59,6 +75,9 @@ export function registerProductions(deps: {
   ipc: IpcMain;
   sessions: SessionStore;
   media: MediaStore;
+  productionMedia?: ProductionMediaForScope;
+  productionMediaScope?: () => string | null;
+  warn?: (message: string) => void;
   auth: AuthService;
   reveal?: (path: string) => void;
 }): ProductionsService {
@@ -70,6 +89,9 @@ export function registerProductions(deps: {
       return scope && api ? { scope, productions: new ProductionsClient(api), files: new MediaApiClient(api) } : null;
     },
     media: deps.media,
+    productionMedia: deps.productionMedia,
+    productionMediaScope: deps.productionMediaScope,
+    warn: deps.warn,
     ...(deps.reveal ? { reveal: deps.reveal } : {}),
   });
   ipc.handle(IPC_CHANNELS.productionsList, (_event, raw: unknown) =>
@@ -169,6 +191,48 @@ export function registerProductions(deps: {
     ok: true,
     value: getLinkedFolder(productionRefSchema.parse(raw).id),
   }));
+  ipc.handle(
+    IPC_CHANNELS.productionsProjectScan,
+    async (_event, raw: unknown): Promise<ProductionsResult<ProductionProjectScan | null>> => {
+      const { id } = productionRefSchema.parse(raw);
+      try {
+        return { ok: true, value: await projectScanFor(id) };
+      } catch (error) {
+        return failed(error);
+      }
+    }
+  );
+  ipc.handle(IPC_CHANNELS.productionsProjectScreens, (_event, raw: unknown): ProductionsResult<string[]> => ({
+    ok: true,
+    value: getProjectRefs(productionRefSchema.parse(raw).id).screens,
+  }));
+  ipc.handle(
+    IPC_CHANNELS.productionsImportProject,
+    async (_event, raw: unknown): Promise<ProductionsResult<ProductionProjectImported>> => {
+      const parsed = productionProjectImportSchema.safeParse(raw);
+      if (!parsed.success) {
+        return { ok: false, error: { kind: 'failed', message: parsed.error.issues[0]?.message ?? 'Invalid request.' } };
+      }
+      const scope = sessions.scopeKey();
+      const api = auth.getSessionBoundApiClient();
+      if (!scope || !api) return { ok: false, error: { kind: 'signed-out', message: 'Sign in to use the project.' } };
+      try {
+        const { composition, refs, skipped } = await importProject(parsed.data, {
+          api,
+          productions: new ProductionsClient(api),
+          capture: captureProjectPage,
+          stillCurrent: () => scope === sessions.scopeKey(),
+        });
+        service.forgetPoster(parsed.data.id);
+        return {
+          ok: true,
+          value: { screenFileIds: refs.screens, logoFileId: refs.logo, skipped, detail: toDetail(composition) },
+        };
+      } catch (error) {
+        return failed(error);
+      }
+    }
+  );
   registerProductionEditing(ipc, service);
   return service;
 }

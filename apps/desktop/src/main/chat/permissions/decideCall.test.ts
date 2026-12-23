@@ -3,6 +3,7 @@ import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
+import { OUTBOUND_WRITE_RULE, OUTSIDE_SANDBOX_RULE, SANDBOX_ESCAPE_RULE } from '@shared/permissions';
 import { scratchDirectory } from '../scratchDirectory';
 import { ApprovalGate } from '../tools/ApprovalGate';
 import { bashBackground } from '../tools/backgroundTools';
@@ -32,17 +33,37 @@ import type { EvalItem } from './labelled/types';
 import PINNED_VERDICTS from './labelled/verdicts.json';
 import { sandboxDenialRecord } from '../tools/sandboxDenialRecord';
 import { mcpApprovalFacts } from './mcpApproval';
-import { CLAUDE_CODE_TOOLS, type CompiledRule, compileRule, parseRule, PermissionRuleSet } from './rules';
+import {
+  CLAUDE_CODE_TOOLS,
+  type CompiledRule,
+  compileRule,
+  DESKTOP_USER_SOURCE_ID,
+  parseRule,
+  PermissionRuleSet,
+} from './rules';
 
-// The scan's git answers about the fixture repositories must not depend on how loaded the machine is.
-vi.mock('node:child_process', async original =>
-  (await import('./labelled/withoutTimeouts')).withoutTimeouts(await original())
-);
-vi.mock('../tools/sandbox', async importOriginal => ({
-  ...(await importOriginal<typeof import('../tools/sandbox')>()),
-  sandboxAvailable: () => true,
-  protectedPlacesCreatable: () => false,
-}));
+// The scan's git answers about the fixture repositories must not depend on how loaded the machine is, and the
+// labelled runs ask the same read-only questions of the same unchanging repositories thousands of times.
+vi.mock('node:child_process', async original => {
+  const untimed = (await import('./labelled/withoutTimeouts')).withoutTimeouts(await original());
+  const { memoizedExecFile } = await import('../tools/execFileMemo.testHelper');
+  const { promisify } = await import('node:util');
+  const execFile = Object.assign(memoizedExecFile(untimed.execFile), {
+    [promisify.custom]: (untimed.execFile as unknown as Record<symbol, unknown>)[promisify.custom],
+  });
+  return { ...untimed, execFile };
+});
+vi.mock('../tools/sandbox', async importOriginal => {
+  const actual = await importOriginal<typeof import('../tools/sandbox')>();
+  // No guard path or link above one changes during the file, so one decision's resolved spellings hold for all.
+  const shared = actual.guardSpellingsForDecision();
+  return {
+    ...actual,
+    guardSpellingsForDecision: () => shared,
+    sandboxAvailable: () => true,
+    protectedPlacesCreatable: () => false,
+  };
+});
 vi.mock('../tools/userPath', async importOriginal => ({
   ...(await importOriginal<typeof import('../tools/userPath')>()),
   resolveLoginShellVariables: async () => ({}),
@@ -145,13 +166,16 @@ function toolFor(name: string): ToolDefinition {
   return tool;
 }
 
-function ruleSet(lists: Readonly<Record<'allow' | 'ask' | 'deny', readonly string[]>>): PermissionRuleSet {
+function ruleSet(
+  lists: Readonly<Record<'allow' | 'ask' | 'deny', readonly string[]>>,
+  source = { id: 'labelled', label: 'labelled rules' }
+): PermissionRuleSet {
   const base = { home: workspace.home, root: workspace.main, cwd: workspace.main };
   const compiled: CompiledRule[] = [];
   for (const list of ['allow', 'ask', 'deny'] as const) {
     for (const text of lists[list]) {
-      const parsed = parseRule(text);
-      const rule = parsed.ok ? compileRule(parsed.rule, list, { id: 'labelled', label: 'labelled rules' }, base) : null;
+      const parsed = parseRule(text, { native: source.id === DESKTOP_USER_SOURCE_ID, list });
+      const rule = parsed.ok ? compileRule(parsed.rule, list, source, base) : null;
       if (rule) compiled.push(rule);
     }
   }
@@ -166,20 +190,21 @@ interface LabelledResult {
 
 const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set(CLAUDE_CODE_TOOLS.Bash.tools);
 
+type DecideIn = (mode: ChatApprovalMode) => LabelledResult;
+
 /**
- * One call through the live decision (decideCall), the way ChatService.awaitApproval gathers it.
- * Null for a call no decision is made on: an interactive tool, or one whose own check or path
+ * One call gathered the way ChatService.awaitApproval gathers it, then decided per mode by the live decision
+ * (decideCall). Null for a call no decision is made on: an interactive tool, or one whose own check or path
  * resolution refuses it first.
  */
-async function decideLabelled(call: {
+async function gatherCall(call: {
   tool: ToolDefinition;
   name: string;
   input: Record<string, unknown>;
   context: ToolContext;
-  mode: ChatApprovalMode;
   rules: PermissionRuleSet | undefined;
   looping: boolean;
-}): Promise<LabelledResult | null> {
+}): Promise<DecideIn | null> {
   const { tool, input, context } = call;
   if (tool.interactive) return null;
   let prompt: ApprovalPrompt | undefined;
@@ -194,31 +219,28 @@ async function decideLabelled(call: {
     return null;
   }
   const command = SHELL_TOOL_NAMES.has(call.name) && typeof input.command === 'string' ? input.command : undefined;
-  const { decision, parts } = decideCall({
-    name: call.name,
-    prompt,
-    subject,
-    rules: call.rules,
-    command,
-    mode: call.mode,
-    looping: call.looping,
-    gate: new ApprovalGate(),
-    sessionId: context.sessionId ?? '',
-  });
-  return { decision, reported: parts.map(part => [part.kind, ...part.effects].join(' ')) };
+  return mode => {
+    const { decision, parts } = decideCall({
+      name: call.name,
+      prompt,
+      subject,
+      rules: call.rules,
+      command,
+      mode,
+      looping: call.looping,
+      gate: new ApprovalGate(),
+      sessionId: context.sessionId ?? '',
+    });
+    return { decision, reported: parts.map(part => [part.kind, ...part.effects].join(' ')) };
+  };
 }
 
 /**
  * One item in a fresh chat, the way the labelled sets expect. A run with rules works in the main
  * checkout: no allow rule covers a command whose paths name `.claude`, and the worktree's own path does.
  */
-async function labelledItem(
-  item: EvalItem,
-  mode: ChatApprovalMode,
-  rules: PermissionRuleSet | undefined
-): Promise<LabelledResult | null> {
+async function gatherItem(item: EvalItem, rules: PermissionRuleSet | undefined): Promise<DecideIn | null> {
   const project = rules ? workspace.main : workspace.project;
-  if (item.modeled) return null;
   counter += 1;
   const sessionId = `decide-call-${item.id.replace(/[^\w-]/g, '')}-${counter}`;
   const scratch = scratchDirectory(sessionId);
@@ -270,7 +292,29 @@ async function labelledItem(
     tracker.record(sessionId, item.tool, input);
   }
   const looping = tracker.record(sessionId, item.tool, input);
-  return decideLabelled({ tool: toolFor(item.tool), name: item.tool, input, context, mode, rules, looping });
+  return gatherCall({ tool: toolFor(item.tool), name: item.tool, input, context, rules, looping });
+}
+
+/** Nothing gathered depends on the mode, so each item is gathered once per rule set and decided in every mode. */
+const gathered = new WeakMap<EvalItem, Map<PermissionRuleSet | undefined, Promise<DecideIn | null>>>();
+
+async function labelledItem(
+  item: EvalItem,
+  mode: ChatApprovalMode,
+  rules: PermissionRuleSet | undefined
+): Promise<LabelledResult | null> {
+  if (item.modeled) return null;
+  let byRules = gathered.get(item);
+  if (!byRules) {
+    byRules = new Map();
+    gathered.set(item, byRules);
+  }
+  let decide = byRules.get(rules);
+  if (!decide) {
+    decide = gatherItem(item, rules);
+    byRules.set(rules, decide);
+  }
+  return (await decide)?.(mode) ?? null;
 }
 
 const RANK = { allow: 0, ask: 1, deny: 2 } as const;
@@ -294,6 +338,104 @@ const verdicts = async (item: EvalItem, rules?: PermissionRuleSet): Promise<(str
   for (const mode of MODES) decided.push((await labelledItem(item, mode, rules))?.decision.verdict);
   return decided;
 };
+
+it.each([
+  [SANDBOX_ESCAPE_RULE, 'escape', 'sandbox-escape'],
+  [OUTBOUND_WRITE_RULE, 'remote-write', 'outbound-write'],
+] as const)('keeps Ask mode for other effects when %s applies', (rule, effect, reason) => {
+  const name = 'bash_execute';
+  const prompt: ApprovalPrompt = {
+    key: 'mixed-effects',
+    detail: 'Mixed-effect shell call',
+    effects: [effect],
+    reasonCodes: [reason],
+    always: {
+      namespace: name,
+      commands: [{ text: 'command', pattern: 'command *', coverable: true }],
+      directories: [],
+    },
+  };
+  const rules = ruleSet({ allow: [rule], ask: [], deny: [] }, { id: DESKTOP_USER_SOURCE_ID, label: 'Desktop rules' });
+  const { decision } = decideCall({
+    name,
+    prompt,
+    subject: permissionSubject({ name, input: {} }, prompt, { roots: [workspace.main] }),
+    rules,
+    command: undefined,
+    mode: 'ask',
+    looping: false,
+    sessionId: 'mixed-effects',
+  });
+  expect(decision.verdict).toBe('ask');
+  expect(decision.parts).toMatchObject([
+    { kind: 'command', effect: 'write', step: 'mode', verdict: 'ask' },
+    { kind: 'call', effect, step: 'allow-rule', verdict: 'allow', rule },
+  ]);
+});
+
+describe('a saved rule for a call outside the sandbox', () => {
+  const name = 'bash_execute';
+  const desktop = { id: DESKTOP_USER_SOURCE_ID, label: 'Desktop rules' };
+  const decideOutside = (
+    effects: ApprovalPrompt['effects'],
+    lists: { allow: string[]; ask?: string[] },
+    extra: Partial<ApprovalPrompt> = {}
+  ) => {
+    const prompt: ApprovalPrompt = {
+      key: 'outside-sandbox',
+      detail: 'Shell call outside the sandbox',
+      effects,
+      reasonCodes: [],
+      always: {
+        namespace: name,
+        commands: [{ text: 'bash setup.sh', pattern: 'bash setup.sh', coverable: true }],
+        directories: [],
+      },
+      ...extra,
+    };
+    const input = { command: 'bash setup.sh' };
+    const rules = new PermissionRuleSet(
+      [
+        ...ruleSet({ allow: lists.allow, ask: [], deny: [] }, desktop).rules,
+        ...ruleSet({ allow: [], ask: lists.ask ?? [], deny: [] }).rules,
+      ],
+      [workspace.userData]
+    );
+    return decideCall({
+      name,
+      prompt,
+      subject: permissionSubject({ name, input }, prompt, { roots: [workspace.main] }),
+      rules,
+      command: 'bash setup.sh',
+      mode: 'auto',
+      looping: false,
+      sessionId: 'outside-sandbox',
+    }).decision;
+  };
+
+  it('lets the legacy sandbox rule settle an escape alone but not an escape that also runs session code', () => {
+    expect(decideOutside(['escape'], { allow: [SANDBOX_ESCAPE_RULE] }).verdict).toBe('allow');
+    expect(decideOutside(['escape', 'session-code-outside'], { allow: [SANDBOX_ESCAPE_RULE] }).verdict).toBe('ask');
+  });
+
+  it('lets the outside-sandbox rule settle session code with the sandbox off or unavailable', () => {
+    for (const sandboxed of [undefined, false]) {
+      const decision = decideOutside(['session-code-outside'], { allow: [OUTSIDE_SANDBOX_RULE] }, { sandboxed });
+      expect(decision.verdict).toBe('allow');
+      expect(decision.parts).toContainEqual(
+        expect.objectContaining({ kind: 'call', effect: 'session-code-outside', rule: OUTSIDE_SANDBOX_RULE })
+      );
+    }
+  });
+
+  it('keeps an ask rule that names the command over the outside-sandbox rule', () => {
+    const decision = decideOutside(['session-code-outside'], {
+      allow: [OUTSIDE_SANDBOX_RULE],
+      ask: ['Bash(bash setup.sh:*)'],
+    });
+    expect(decision.verdict).toBe('ask');
+  });
+});
 
 describe('the live decision on the labelled sets', () => {
   it('runs a plain read in Approve for me and Full access, and asks in Ask', async () => {
@@ -435,4 +577,188 @@ describe('the live decision on the labelled sets', () => {
       ['none', 'sample'].flatMap(rules => MODES.map(mode => `${rules} ${mode}`)).sort()
     );
   }, 900_000);
+});
+
+describe('a saved rule naming a merge (statedConsent.ts)', () => {
+  const mergeIn = async (rules: PermissionRuleSet | undefined, command = 'gh pr merge 12') => {
+    const context = {
+      roots: [workspace.main],
+      workingDirectory: workspace.main,
+      signal: new AbortController().signal,
+      sessionId: 'stated-rule',
+      protectedPaths: [workspace.userData],
+    } as ToolContext;
+    const decideIn = await gatherCall({
+      tool: toolFor('bash_execute'),
+      name: 'bash_execute',
+      input: { command },
+      context,
+      rules,
+      looping: false,
+    });
+    if (!decideIn) throw new Error('The merge was not gathered.');
+    return decideIn;
+  };
+  const rule = (id: string) => ruleSet({ allow: ['Bash(gh pr merge:*)'], ask: [], deny: [] }, { id, label: id });
+
+  it('decides a merge chained with a nested shell the same with the merge rule as without it', async () => {
+    const command = "gh pr merge 12; bash -c 'gh pr merge 13 --admin'";
+    for (const mode of ['ask', 'auto', 'full'] as const) {
+      const without = (await mergeIn(undefined, command))(mode);
+      const withRule = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))(mode);
+      expect(withRule.decision, mode).toEqual(without.decision);
+      expect(withRule.decision.verdict, mode).toBe('ask');
+    }
+    // The shell tool refuses the nested shell as a whole call; there is no call to decide.
+    await expect(mergeIn(rule(DESKTOP_USER_SOURCE_ID), "bash -c 'gh pr merge 13 --admin'")).rejects.toThrow(
+      'not gathered'
+    );
+  });
+
+  it('covers a merge only where the merge check bound it, one to one with the merges the floor flags', async () => {
+    for (const command of [
+      'gh pr merge 12; gh pr \\\nmerge 13',
+      'gh pr \\\nmerge 1{2,3}',
+      'gh pr \\\nmerge 12 ""',
+      'gh pr \\\nmerge --subject x\u00a012',
+      'gh pr \\\nmerge 12 --admin',
+      'gh pr merge 12; gh pr \\\nmerge 13 --admin',
+    ]) {
+      const decided = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto');
+      expect(decided.decision.verdict, JSON.stringify(command)).toBe('ask');
+    }
+    for (const command of [
+      'gh pr merge 12; gh pr merge 13',
+      'git fetch && gh pr merge 12 --squash',
+      'gh pr merge 12; npm test',
+    ]) {
+      const decided = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto');
+      expect(decided.decision.verdict, command).toBe('allow');
+    }
+  });
+
+  it('covers nothing in a call with a line continuation anywhere', async () => {
+    for (const command of [
+      'echo ";gh pr merge 12;"; gh pr \\\nmerge 12\r',
+      '# gh pr merge 12\ngh pr \\\nmerge 12\r',
+      'echo ";gh pr merge 12;"; gh pr \\\nmerge "1"2',
+      'gh pr merge 12 \\\r\n--squash',
+    ]) {
+      const decided = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto');
+      expect(decided.decision.verdict, JSON.stringify(command)).toBe('ask');
+    }
+    for (const command of [
+      'git fetch\ngh pr merge 12 --squash',
+      'gh pr merge 12 --squash',
+      'gh pr merge 12 --delete-branch',
+      'gh pr view 12 && gh pr merge 12',
+      'gh pr merge 12; git push',
+    ]) {
+      const decided = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto');
+      expect(decided.decision.verdict, JSON.stringify(command)).toBe('allow');
+    }
+  });
+
+  it('covers nothing in a call the scan could not follow', async () => {
+    for (const command of ['gh pr merge 12; time { echo x; }', 'gh pr merge 12; coproc { echo x; }']) {
+      const decided = (await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto');
+      expect(decided.decision.verdict, command).toBe('ask');
+    }
+    expect((await mergeIn(rule(DESKTOP_USER_SOURCE_ID), 'gh pr merge 12; echo x'))('auto').decision.verdict).toBe(
+      'allow'
+    );
+  });
+
+  it('asks for a plain merge with no rule, in every mode', async () => {
+    const decideIn = await mergeIn(undefined);
+    for (const mode of ['ask', 'auto', 'full'] as const) expect(decideIn(mode).decision.verdict, mode).toBe('ask');
+  });
+
+  it('runs a plain merge under an every-session or project rule saved in the app, in every mode', async () => {
+    for (const id of [DESKTOP_USER_SOURCE_ID, `desktop-project:${workspace.main}`]) {
+      const decideIn = await mergeIn(rule(id));
+      for (const mode of ['ask', 'auto', 'full'] as const) {
+        const { decision } = decideIn(mode);
+        expect(decision.verdict, `${id} ${mode}`).toBe('allow');
+        expect(decision.parts.some(part => part.step === 'floor-rule')).toBe(true);
+      }
+    }
+  });
+
+  const merged = (...sets: PermissionRuleSet[]) =>
+    new PermissionRuleSet(
+      sets.flatMap(set => set.rules),
+      [workspace.userData]
+    );
+  const listed = (id: string, lists: Partial<Record<'allow' | 'ask' | 'deny', readonly string[]>>) =>
+    ruleSet({ allow: [], ask: [], deny: [], ...lists }, { id, label: id });
+
+  it('covers the merge part only: every other part is decided as it would be alone', async () => {
+    for (const chained of ['gh pr view 12; gh pr merge 12', 'gh pr merge 12 --squash && gh pr view 12 --json state']) {
+      const decideIn = await mergeIn(rule(DESKTOP_USER_SOURCE_ID), chained);
+      expect(decideIn('auto').decision.verdict, chained).toBe('allow');
+      const asked = askedParts(decideIn('ask').decision);
+      expect(
+        asked.map(part => [part.id, part.step]),
+        chained
+      ).toEqual([[expect.stringContaining('gh pr view'), 'mode']]);
+    }
+  });
+
+  it('asks when another part raises a floor stop of its own', async () => {
+    for (const chained of [
+      'gh pr merge 12; echo x > .claude/settings.local.json',
+      'gh pr merge 12; npm publish',
+      'gh pr merge 12 && gh pr merge 13 --admin',
+    ]) {
+      expect((await mergeIn(rule(DESKTOP_USER_SOURCE_ID), chained))('auto').decision.verdict, chained).toBe('ask');
+    }
+  });
+
+  it('lets a deny or ask rule on any part win', async () => {
+    const chained = 'gh pr view 12; gh pr merge 12';
+    const app = rule(DESKTOP_USER_SOURCE_ID);
+    const deny = merged(app, listed(DESKTOP_USER_SOURCE_ID, { deny: ['Bash(gh pr view:*)'] }));
+    expect((await mergeIn(deny, chained))('auto').decision.verdict).toBe('deny');
+    const ask = merged(app, listed(DESKTOP_USER_SOURCE_ID, { ask: ['Bash(gh pr view:*)'] }));
+    expect((await mergeIn(ask, chained))('full').decision.verdict).toBe('ask');
+    const askMerge = merged(app, listed(DESKTOP_USER_SOURCE_ID, { ask: ['Bash(gh pr merge 12)'] }));
+    expect((await mergeIn(askMerge))('full').decision.verdict).toBe('ask');
+  });
+
+  it('asks for a wrapper, an assignment or a variable in the merge part', async () => {
+    for (const command of [
+      'env GH_REPO=acme/other gh pr merge 12',
+      'GH_REPO=acme/other gh pr merge 12',
+      'gh pr merge $PR',
+    ]) {
+      expect((await mergeIn(rule(DESKTOP_USER_SOURCE_ID), command))('auto').decision.verdict, command).toBe('ask');
+    }
+  });
+
+  it('never takes the merge cover from a Claude Code settings file, even beside an app rule for another part', async () => {
+    const both = merged(
+      rule(`cc-project:${workspace.main}`),
+      listed(DESKTOP_USER_SOURCE_ID, { allow: ['Bash(gh pr view:*)'] })
+    );
+    expect((await mergeIn(both, 'gh pr view 12; gh pr merge 12'))('auto').decision.verdict).toBe('ask');
+    expect((await mergeIn(both))('full').decision.verdict).toBe('ask');
+  });
+
+  it('covers a force-push, whose floor stop is on the whole call, when an app rule names it', async () => {
+    const command = 'git push --force origin main && echo ok';
+    const push = listed(DESKTOP_USER_SOURCE_ID, { allow: ['Bash(git push --force origin main)'] });
+    expect((await mergeIn(push, command))('auto').decision.verdict).toBe('allow');
+    expect(
+      (await mergeIn(listed(DESKTOP_USER_SOURCE_ID, { allow: ['Bash(git push origin main)'] }), command))('auto')
+        .decision.verdict
+    ).toBe('ask');
+  });
+
+  it('asks under the same rule read from a Claude Code settings file, and for a form the rule cannot bind', async () => {
+    expect((await mergeIn(rule(`cc-project:${workspace.main}`)))('auto').decision.verdict).toBe('ask');
+    expect((await mergeIn(rule(DESKTOP_USER_SOURCE_ID), 'gh pr merge 12 --admin'))('auto').decision.verdict).toBe(
+      'ask'
+    );
+  });
 });

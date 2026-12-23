@@ -7,7 +7,7 @@ import { SessionStore } from '../chat/SessionStore';
 import { sessionScopeKey, type SessionScope } from '../chat/sessionScope';
 import { importScopeTag } from './ClaudeCodeSync';
 import { ClaudeImportService, type LiveApi } from './ClaudeImportService';
-import type { LiveSocket } from './WebLiveSocket';
+import { backoffDelay, type LiveSocket } from './WebLiveSocket';
 import { webSessionId } from './WebSessionSync';
 
 type Quest = {
@@ -223,7 +223,14 @@ describe('ClaudeImportService live updates', () => {
     web.quests.push({ id: 'q2', prompt: 'Missed?', reply: 'Caught up', status: 'done' });
     web.touch();
     const reads = web.get.mock.calls.filter(([url]) => url === '/api/sessions/nb1').length;
+    // Only the retry timer is faked, so the reconnect skips its real backoff.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     sockets[0].onclose?.({});
+    await vi.advanceTimersByTimeAsync(backoffDelay(1, () => 1));
+    vi.useRealTimers();
     await vi.waitFor(() => expect(sockets).toHaveLength(2), { timeout: 3000 });
     sockets[1].open();
     await vi.waitFor(async () =>

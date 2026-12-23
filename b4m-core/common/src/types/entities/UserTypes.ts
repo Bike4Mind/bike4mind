@@ -6,6 +6,7 @@ import { IOrganizationDocument } from './OrganizationTypes';
 import { ICounters } from './CounterTypes';
 import type { InterruptionFeedback, PushNotificationPreferences } from '../../schemas/pushNotification';
 import type { BriefSchedule } from '../../schemas/brief';
+import type { TextSize } from '../../textSize';
 import { IMementoDocument } from './MementoTypes';
 import {
   ICreditHolder,
@@ -270,6 +271,8 @@ export interface IUserPreferences {
   desktopPromoDismissed?: boolean;
   /** Prompt-cache lifetime for web chats that haven't picked their own, on models that support both. Default: '5m'. */
   promptCacheTtl?: '5m' | '1h';
+  /** Whole-UI text size percentage, one of TEXT_SIZES (textSize.ts). Default: 100. */
+  textSize?: TextSize;
   /** Per-category push opt-outs for first-party native clients; a missing key means on (see isPushCategoryEnabled). */
   pushNotifications?: PushNotificationPreferences;
   /**
@@ -989,6 +992,12 @@ export interface IUser extends ICreditHolder {
    * unset, the agent's own configured voice is used.
    */
   voiceOverrideId?: string | null;
+
+  /** ElevenLabs voice id for realtime calls; null is the agent's own voice. */
+  preferredRealtimeVoice?: string | null;
+
+  /** What the user calls the assistant on a live call; null is no name. */
+  assistantName?: string | null;
 
   /**
    * Per-user system prompt override. Applied on top of the active voice agent

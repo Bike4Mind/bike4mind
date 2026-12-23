@@ -209,6 +209,23 @@ export function resolveRequestClient(headers: Record<string, string | undefined>
 export const MCP_CLIENT_NAME = /^[A-Za-z0-9._-]{1,32}$/;
 export const MCP_UNKNOWN_CLIENT = 'unknown';
 
+/** How a hosted MCP call ended, stamped on its ApiKeyUsageLog row (pages/api/mcp/index.ts). */
+export const MCP_CALL_OUTCOMES = ['ok', 'needs_confirmation', 'pending', 'tool_error', 'protocol_error'] as const;
+export type McpCallOutcome = (typeof MCP_CALL_OUTCOMES)[number];
+
+/** Why a hosted MCP call failed; `tool_refusal` is a tool error with no failing route behind it. */
+export const MCP_ERROR_CAUSES = [
+  'missing_scope',
+  'unauthorized',
+  'not_found',
+  'conflict',
+  'invalid',
+  'rate_limited',
+  'upstream',
+  'tool_refusal',
+] as const;
+export type McpErrorCause = (typeof MCP_ERROR_CAUSES)[number];
+
 const MCP_USER_AGENT = /^b4m-mcp\/([^/]*)(?:\/(\S*))?$/i;
 
 /**

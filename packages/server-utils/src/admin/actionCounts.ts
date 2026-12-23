@@ -12,6 +12,7 @@ import {
   imageModerationIncidentRepository,
   modelDiscoveryStateRepository,
   publishedArtifactRepository,
+  shadowDetectionRepository,
   signupDomainHoldListRepository,
   signupGrantReleaseRepository,
   sreErrorTrackingRepository,
@@ -101,14 +102,18 @@ export const resetLikelyAbuseCountCacheForTests = (): void => {
 };
 
 async function buildLikelyAbuseTotal(): Promise<number | null> {
-  const { cases, deviceBaselineFailed } = await loadUnreviewedCaseBriefs({
-    onDeviceSpreadError: error =>
-      Logger.warn('[Admin] Detection device baseline unreadable; likely-abuse count unknown', {
-        errorName: error instanceof Error ? error.name : typeof error,
-      }),
-  });
-  // Without the baseline no brief can conclude likely_abuse, so a 0 here would be a false all-clear.
-  return deviceBaselineFailed ? null : cases.filter(isLikelyAbuse).length;
+  const [{ cases, evidenceReadFailed }, stillActive] = await Promise.all([
+    loadUnreviewedCaseBriefs({
+      onEvidenceReadError: (read, error) =>
+        Logger.warn('[Admin] Detection case evidence unreadable; likely-abuse count unknown', {
+          read,
+          errorName: error instanceof Error ? error.name : typeof error,
+        }),
+    }),
+    shadowDetectionRepository.findConfirmedStillActive(),
+  ]);
+  // Without that evidence a brief can miss likely_abuse, so a low count here would be a false all-clear.
+  return evidenceReadFailed ? null : cases.filter(isLikelyAbuse).length + stillActive.userIds.length;
 }
 
 class CountTimeoutError extends Error {
@@ -137,7 +142,8 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 /**
- * Ungraded detections whose case brief concludes likely_abuse. A brief takes a handful of batched reads
+ * Ungraded detections whose case brief concludes likely_abuse, plus the accounts still active in confirmed
+ * abuse cases (the Detections page notice). A brief takes a handful of batched reads
  * over the whole Detections window, so one result per instance (or one failure) serves every admin's
  * poll for a minute, and a slow build gives up rather than delay every other badge.
  */

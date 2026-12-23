@@ -8,7 +8,7 @@ import re
 import subprocess
 from contextlib import contextmanager
 from desktop_affected import affected, commit_affected
-from desktop_whats_new import history_json, notes_markdown, version_notes
+from desktop_whats_new import NO_USER_FACING_CHANGES, history_json, notes_markdown, version_notes
 
 
 VERSION = re.compile(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)')
@@ -109,20 +109,51 @@ def shared_note_inputs(ref):
         return reachable
 
 
-def note_relevant(sha, shared):
+# Commit types that never change what users get, even when they touch app files.
+NON_SHIPPING = re.compile(r'(?:docs|test|ci|style|chore\(release\))(?:\(|:|!)')
+# Shared paths whose changes Desktop users see or run: sign-in and chat transport, styling, and the
+# model hub (the last three are also push triggers in .github/workflows/desktop-release.yml; keep
+# them in sync). Server-heavy shared packages are left out: their changes ship with the next release.
+DESKTOP_CLIENT_PATHS = ('b4m-core/client-auth/', 'packages/design-tokens/', 'b4m-core/local-models/',
+                        'catalog/model-hub/', 'b4m-core/common/src/schemas/modelHub.ts')
+
+
+def shipped_paths(sha):
+    """Paths the commit changed, minus docs, tests and fixtures."""
     parents = git('rev-list', '--parents', '-n', '1', sha).split()
     paths = git('diff-tree', '--root', '--no-commit-id', '--name-only', '-r', '--no-renames',
                 *([parents[1], sha] if len(parents) > 1 else [sha])).splitlines()
-    for path in paths:
-        if (path.endswith(('.md', '.mdx', '.test.ts', '.test.tsx', '.spec.ts', '.spec.tsx'))
-                or '/__tests__/' in path or '/__fixtures__/' in path
-                or (posixpath.basename(path) == 'package.json' and path != 'apps/desktop/package.json')):
-            continue
-        if path.startswith(('apps/desktop/src/', 'apps/desktop/resources/')) or path in shared:
-            return True
-        if path.startswith('apps/desktop/') and not posixpath.basename(path).startswith(('test_', 'test.', 'vitest.')):
-            return True
-    return False
+    return [path for path in paths
+            if not (path.endswith(('.md', '.mdx', '.test.ts', '.test.tsx', '.spec.ts', '.spec.tsx'))
+                    or '/__tests__/' in path or '/__fixtures__/' in path
+                    or (posixpath.basename(path) == 'package.json' and path != 'apps/desktop/package.json'))]
+
+
+def app_path(path):
+    return (path.startswith(('apps/desktop/src/', 'apps/desktop/resources/', *DESKTOP_CLIENT_PATHS))
+            or (path.startswith('apps/desktop/')
+                and not posixpath.basename(path).startswith(('test_', 'test.', 'vitest.'))))
+
+
+def note_relevant(sha, shared):
+    return any(app_path(path) or path in shared for path in shipped_paths(sha))
+
+
+def desktop_change(sha, subject):
+    """A change Desktop users get: Desktop-scoped, or touching the app or DESKTOP_CLIENT_PATHS.
+
+    The rule both for announcing a commit in What's new and for letting it start a release or a
+    minor bump; any other commit that affects Desktop rides along as at most a patch.
+    """
+    if NON_SHIPPING.match(subject):
+        return False
+    return bool(re.match(r'[a-z]+\(desktop\)', subject)) or any(app_path(path) for path in shipped_paths(sha))
+
+
+def release_level(message, is_desktop_change):
+    """bump_level, capped at a patch for a commit desktop_change rejects."""
+    level = bump_level(message)
+    return level if is_desktop_change else min(level, 1)
 
 
 def release_changes(previous, ref):
@@ -132,24 +163,24 @@ def release_changes(previous, ref):
     for sha in revisions.splitlines():
         if commit_affected(sha):
             message = git('show', '-s', '--format=%B', sha)
-            changes.append((sha, message.splitlines()[0], bump_level(message)))
+            subject = message.splitlines()[0]
+            changes.append((sha, subject, release_level(message, desktop_change(sha, subject))))
     return changes
 
 
 def visible_commits(changes, shared):
     return [(sha, subject) for sha, subject, _ in changes
-            if not re.match(r'(?:docs|test|ci|style|chore\(release\))(?:\(|:|!)', subject)
+            if not NON_SHIPPING.match(subject)
             and note_relevant(sha, shared)]
 
 
 def note_subjects(visible):
-    """Subjects for What's new: Desktop-scoped, or changing apps/desktop itself.
+    """Subjects for What's new: the commits desktop_change accepts.
 
     A change that reaches Desktop only through shared code (a server feature in b4m-core) stays
     in the Commits list but is not announced to Desktop users.
     """
-    return [subject for sha, subject in visible
-            if re.match(r'[a-z]+\(desktop\)', subject) or note_relevant(sha, frozenset())]
+    return [subject for sha, subject in visible if desktop_change(sha, subject)]
 
 
 def release_notes(version, previous, repository, destination):
@@ -166,7 +197,7 @@ def release_notes(version, previous, repository, destination):
     visible = visible_commits(changes, shared)
     # PR labels are not looked up yet; user_entry accepts them for a future `release-note: skip`.
     entries = version_notes(version, '', note_subjects(visible))['entries']
-    lines.extend(["## What's new", '', notes_markdown(entries) or 'No user-facing changes in this version.', ''])
+    lines.extend(["## What's new", '', notes_markdown(entries) or NO_USER_FACING_CHANGES, ''])
     if visible:
         lines.extend(['<details><summary>Commits</summary>', ''])
         lines.extend(f'- {subject} ([`{sha[:7]}`](https://github.com/{repository}/commit/{sha}))'
@@ -225,8 +256,12 @@ def split_orphans(releases, head):
     return kept, orphans
 
 
-def select_version(releases, baseline, preview='', title='', run=''):
-    """Return (version, publish, previous, reclaim); reclaim is the commit an orphaned reservation of this version holds."""
+def select_version(releases, baseline, preview='', title='', run='', require_desktop_change=False):
+    """Return (version, publish, previous, reclaim); reclaim is the commit an orphaned reservation of this version holds.
+
+    With require_desktop_change (automatic runs on main), commits since the last release that only
+    reach Desktop through shared code do not publish on their own; they ship with the next release.
+    """
     if not VERSION.fullmatch(baseline) or not baseline.startswith('0.'):
         raise ValueError('Desktop baseline must be beta SemVer (0.minor.patch)')
     head = git('rev-parse', 'HEAD')
@@ -261,11 +296,18 @@ def select_version(releases, baseline, preview='', title='', run=''):
         revision_range = 'HEAD'
 
     level = 0
+    desktop_changed = False
     if candidates:
         for sha in git('rev-list', '--first-parent', revision_range).splitlines():
             if commit_affected(sha):
                 message = title if preview and sha == head else git('show', '-s', '--format=%B', sha)
-                level = max(level, bump_level(message))
+                is_desktop_change = desktop_change(sha, message.splitlines()[0] if message else '')
+                desktop_changed = desktop_changed or is_desktop_change
+                level = max(level, release_level(message, is_desktop_change))
+        if require_desktop_change and not preview and not desktop_changed:
+            print('Only shared code changed since the last release; it ships with the next Desktop '
+                  'release, or run this workflow manually to publish it now.')
+            return '.'.join(map(str, parts)), False, previous, ''
         major, minor, patch = parts
         if level >= 2:
             parts = (major, minor + 1, 0)
@@ -342,9 +384,11 @@ def main():
             releases.append(release)
     releases = with_reservations(releases, source_tags)
     baseline = json.loads(Path('apps/desktop/package.json').read_text())['version']
+    # A manual workflow_dispatch run publishes shared-only changes too; automatic pushes wait.
     version, publish, previous, reclaim = select_version(
         releases, baseline, os.environ.get('PR_NUMBER', ''),
         os.environ.get('PR_TITLE', ''), os.environ.get('GITHUB_RUN_NUMBER', ''),
+        require_desktop_change=os.environ.get('GITHUB_EVENT_NAME') == 'push',
     )
     result = f'version={version}\nrelease={str(publish).lower()}\nprevious={previous}\nreclaim={reclaim}\n'
     Path('desktop-release-notes.md').write_text(

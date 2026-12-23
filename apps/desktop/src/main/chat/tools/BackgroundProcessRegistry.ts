@@ -378,6 +378,12 @@ export class BackgroundProcessRegistry {
     return newest ? { running, label: backgroundJobLabel(newest.command) } : undefined;
   }
 
+  /** Whether this process's exit reaches the session on its own: started to wake it, and not a server. */
+  wakesOnExit(id: string, sessionId: string): boolean {
+    const tracked = this.processes.get(id);
+    return !!tracked && tracked.info.sessionId === sessionId && tracked.wakeOnExit && !tracked.longRunning;
+  }
+
   list(sessionId: string): BackgroundProcessInfo[] {
     return [...this.processes.values()]
       .filter(tracked => tracked.info.sessionId === sessionId)

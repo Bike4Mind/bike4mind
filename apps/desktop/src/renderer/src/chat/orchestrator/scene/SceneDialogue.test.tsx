@@ -148,14 +148,14 @@ describe('SceneDialogue', () => {
     expect(el('scene-dialogue-position').textContent).toBe('1 of 2');
   });
 
-  it('answers by key: A once, C for the chat, D deny', async () => {
+  it('answers by key: A for the chat and 1 for a one-time approval', async () => {
     await render();
     await press('a');
-    expect(chat.respondToApproval).toHaveBeenLastCalledWith('p1', { decision: 'once' });
+    expect(chat.respondToApproval).toHaveBeenLastCalledWith('p1', { decision: 'always' });
     // The answered request leaves at once and the next comes forward.
     expect(el('scene-dialogue-code').textContent).toContain('echo p2');
-    await press('c');
-    expect(chat.respondToApproval).toHaveBeenLastCalledWith('p2', { decision: 'always' });
+    await press('1');
+    expect(chat.respondToApproval).toHaveBeenLastCalledWith('p2', { decision: 'once' });
   });
 
   it('denies by key', async () => {
@@ -177,7 +177,7 @@ describe('SceneDialogue', () => {
     expect(button('scene-dialogue-allow-once').disabled).toBe(false);
     expect(button('scene-dialogue-allow-chat').disabled).toBe(false);
     expect(el('scene-dialogue').textContent).not.toContain('Read to the end');
-    await press('a');
+    await press('1');
     expect(chat.respondToApproval).toHaveBeenCalledWith('p1', { decision: 'once' });
   });
 
@@ -205,8 +205,8 @@ describe('SceneDialogue', () => {
       ['a', [approval('a', 'p1', { approvalWhy: { by: 'floor', reason: 'It force-pushes.' } })]],
     ]);
     await render();
-    expect(query('scene-dialogue-allow-chat')?.textContent).toContain('Allow this exact');
-    expect(query('scene-dialogue-scope')?.textContent).toContain('"Allow this exact');
+    expect(query('scene-dialogue-allow-chat')?.textContent).toContain('Allow in this chat');
+    expect(query('scene-dialogue-scope')?.textContent).toContain('covers only this exact command');
   });
 
   it('hides Allow in this chat for a once-only approval', async () => {
@@ -215,6 +215,8 @@ describe('SceneDialogue', () => {
     expect(query('scene-dialogue-allow-chat')).toBeNull();
     await press('c');
     expect(chat.respondToApproval).not.toHaveBeenCalled();
+    await press('a');
+    expect(chat.respondToApproval).toHaveBeenCalledWith('p1', { decision: 'once' });
   });
 
   it('keeps the full card for an approval it does not restyle', async () => {
@@ -235,7 +237,7 @@ describe('SceneDialogue', () => {
       trigger.focus();
       trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     });
-    expect(document.activeElement).toBe(el('chat-tool-approve-always'));
+    expect(document.activeElement).toBe(el('chat-tool-approve-once'));
     await act(async () => {
       document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
@@ -244,8 +246,8 @@ describe('SceneDialogue', () => {
     expect(query('scene-dialogue')).not.toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(chat.respondToApproval).not.toHaveBeenCalled();
-    await act(async () => button('chat-tool-approve-once').click());
-    expect(chat.respondToApproval).toHaveBeenCalledExactlyOnceWith('p1', { decision: 'once' });
+    await act(async () => button('chat-tool-approve-always').click());
+    expect(chat.respondToApproval).toHaveBeenCalledExactlyOnceWith('p1', { decision: 'always' });
   });
 
   it('opens the session and minimizes by key', async () => {

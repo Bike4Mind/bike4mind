@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { defineEndpoint } from '../defineEndpoint';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import { EXAMPLE_SESSION_ID } from '../exampleIds';
@@ -15,6 +16,8 @@ import {
   CreateVoiceSessionResponseSchema,
   EndVoiceSessionResponseSchema,
   ListVoicesResponseSchema,
+  VOICE_START_FORBIDDEN_ERROR_CODES,
+  VOICE_START_UNAVAILABLE_ERROR_CODES,
   VoiceSessionIdParamSchema,
 } from '../../schemas/voiceApi';
 
@@ -32,6 +35,14 @@ const PROVIDER_NOT_CONFIGURED = {
   description: 'This deployment has no ElevenLabs server API key configured (`errorCode: "provider_not_configured"`).',
   schema: ProviderNotConfiguredErrorSchema,
 } as const;
+
+const VoiceStartForbiddenErrorSchema = MeteredForbiddenErrorSchema.extend({
+  errorCode: z.enum(VOICE_START_FORBIDDEN_ERROR_CODES).optional(),
+});
+
+const VoiceStartUnavailableErrorSchema = ApiErrorSchema.extend({
+  errorCode: z.enum(VOICE_START_UNAVAILABLE_ERROR_CODES).optional(),
+});
 
 export const listVoicesContract = defineEndpoint({
   method: 'get',
@@ -121,8 +132,11 @@ export const createVoiceSessionContract = defineEndpoint({
     403: {
       description:
         `The API key does not hold \`ai:generate\`, ${FEATURE_DISABLED}, or the caller already has the ` +
-        `maximum number of concurrent voice sessions open (end one first). ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
-      schema: MeteredForbiddenErrorSchema,
+        'maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). ' +
+        'Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts ' +
+        "until the voice plan's minutes reset; paid accounts are not affected. " +
+        SPEND_FROZEN_FORBIDDEN_NOTE,
+      schema: VoiceStartForbiddenErrorSchema,
     },
     404: {
       description: 'The `sessionId` does not exist or is not owned by the caller (a malformed id is also a 404).',
@@ -147,11 +161,15 @@ export const createVoiceSessionContract = defineEndpoint({
       schema: ApiErrorSchema,
       headers: { 'Retry-After': 'Seconds to wait before retrying.' },
     },
-    502: {
-      description: 'ElevenLabs failed to provision the conversation; any reserved credits are refunded.',
-      schema: ApiErrorSchema,
+    503: {
+      description:
+        'No ElevenLabs server API key is configured (`errorCode: "provider_not_configured"`); every voice ' +
+        'call slot on this deployment is in use (`errorCode: "voice_capacity_reached"`); or ElevenLabs ' +
+        'failed to provision the conversation or its agent cannot take calls ' +
+        '(`errorCode: "voice_provider_unavailable"`). Nothing is reserved or charged; retry after `Retry-After`.',
+      schema: VoiceStartUnavailableErrorSchema,
+      headers: { 'Retry-After': 'Seconds to wait before retrying (busy refusals only).' },
     },
-    503: PROVIDER_NOT_CONFIGURED,
   },
   // Served by baseApi, so apiKeyRateLimit sets the windowed X-RateLimit-* headers.
   emitsRateLimitHeaders: true,

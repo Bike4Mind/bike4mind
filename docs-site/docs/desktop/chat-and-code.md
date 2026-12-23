@@ -50,15 +50,16 @@ Type `/` in the composer to see the commands.
 
 ## Working in a conversation
 
-- **Queue a follow-up:** send while a reply is still streaming, and your message waits for the turn to finish.
+- **Queue a follow-up:** send while a reply is still streaming, and your message goes in at the next step, or when the reply ends.
 - **Edit and resend** a prompt, or **Regenerate reply**, once the reply finishes.
 - **Drafts are kept:** an unsent prompt survives quitting the app.
 - **Find in conversation:** press Cmd/Ctrl+F.
 - **Attach files,** including PDFs.
+- **Dictate a message:** click the mic right of **+**, speak, then click **Insert text**. Your words go into the message box where the cursor is, and nothing is sent until you send it. Press Esc to cancel.
 
 ### Context and credits
 
-The ring beside the composer shows how full the conversation's context is. Its tooltip shows your personal credit balance against your monthly plan allowance (an account without a monthly allowance sees the balance with no percentage) and, for models whose prompts Desktop caches, how long the cache stays warm. For an Ollama model, it says whether the model is loaded. A second ring for credits appears when your balance runs low.
+The ring beside the composer shows how full the conversation's context is. Its tooltip shows your personal credit balance against your monthly plan allowance (an account without a monthly allowance sees the balance with no percentage) and, for models whose prompts Desktop caches, how long the cache stays warm. For an Ollama model, it says whether the model is loaded. For a model on this computer's Ollama that has no context size of its own, **Change context size** in the tooltip opens [Memory for local models](./local-models.md#memory-for-local-models). A second ring for credits appears when your balance runs low.
 
 ### Images
 
@@ -84,9 +85,11 @@ Open panes from the **Panes** menu in the conversation header, so you and the ag
 - **3D model:** listed in Code sessions that have a project folder.
 - **Studio**.
 
+An artifact in a reply opens beside the chat from its card's **Open beside the chat** button, or from the conversation's **...** menu. The artifact pane and the file pane take turns: opening one closes the other.
+
 ## Local history
 
-Turn on **Local history** for a conversation from the browser pane's **...** menu (**Browser options**) to index its messages and the pages it visits on this computer. To clear the index for the current account, open **Settings > Data and privacy > Keep history on this device** and select **Clear local history**. This does not delete your conversations. Turning **Local history** off for a conversation removes it from the index.
+Turn on **Settings > Data and privacy > Search message text** to index the messages of every chat on this computer, so sidebar search also finds words inside replies. It is off by default. Turning it off removes the indexed messages. To keep the pages a conversation visits in search too, turn on **Keep visited pages in search** in the browser pane's **...** menu (**Browser options**). To clear the index for the current account, select **Clear local history** in the same Settings section. This does not delete your conversations.
 
 ## Agents and orchestration
 

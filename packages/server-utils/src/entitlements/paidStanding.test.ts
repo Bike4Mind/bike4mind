@@ -6,6 +6,7 @@ vi.mock('../lib/userSubscriptions/constants', () => ({
   SUBSCRIPTION_PLANS_MAP: {
     price_basic: { tier: 1 },
     price_standalone: {},
+    price_side: { excludedFromPaidStanding: true },
   },
   TEAM_PLAN: { priceId: 'price_team', tier: 2 },
 }));
@@ -15,6 +16,7 @@ import {
   hasPaidSubscription,
   hasPurchasedCredits,
   holdsPaidStanding,
+  isPayingAccount,
   priceAffectsEntitlements,
   resolvePaidStanding,
 } from './paidStanding';
@@ -55,6 +57,28 @@ describe('holdsPaidStanding', () => {
   it('does not hold without a purchase or a paid row', () => {
     expect(holdsPaidStanding({}, [])).toBe(false);
     expect(holdsPaidStanding({ lastCreditsPurchasedAt: null }, [{ priceId: 'price_unknown' }])).toBe(false);
+  });
+});
+
+describe('a plan excluded from paid standing', () => {
+  const side = { priceId: 'price_side' };
+
+  it('confers no standing and no subscriber keys, but still counts as paying', () => {
+    expect(resolvePaidStanding({}, [side])).toEqual({ holdsPaidStanding: false, subscriberKeys: [] });
+    expect(isPayingAccount({}, [side])).toBe(true);
+  });
+
+  it('takes nothing away from another plan or a credit purchase', () => {
+    expect(holdsPaidStanding({}, [side, { priceId: 'price_basic' }])).toBe(true);
+    expect(holdsPaidStanding({ lastCreditsPurchasedAt: PURCHASED }, [side])).toBe(true);
+  });
+});
+
+describe('isPayingAccount', () => {
+  it('is true for any known plan or a credit purchase, and false otherwise', () => {
+    expect(isPayingAccount({}, [{ priceId: 'price_basic' }])).toBe(true);
+    expect(isPayingAccount({ lastCreditsPurchasedAt: PURCHASED }, [])).toBe(true);
+    expect(isPayingAccount({}, [{ priceId: 'price_unknown' }, { priceId: '' }])).toBe(false);
   });
 });
 

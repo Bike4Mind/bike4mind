@@ -195,7 +195,6 @@ export interface ContentProps {
 const MessageContent: React.FC<ContentProps> = memo(
   ({
     messageData,
-    index,
     onDelete,
     onPinToggle,
     onSendMessage,
@@ -889,9 +888,6 @@ const MessageContent: React.FC<ContentProps> = memo(
           gap: 2,
           width: '100%',
           maxWidth: '100%',
-          // The rule that used to separate messages carried the space as well as the line;
-          // the virtualized row around this adds none of its own.
-          ...(index !== 0 && { mt: 6 }),
           px: isMobile ? '0px' : '20px',
           overflow: 'visible',
           // The footer belongs to the reply, and stays out of the way until the pointer is

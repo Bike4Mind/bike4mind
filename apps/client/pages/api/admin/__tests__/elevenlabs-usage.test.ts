@@ -27,7 +27,9 @@ vi.mock('@server/middlewares/baseApi', () => ({
 const mockBreakdown = vi.fn();
 const mockFindByIds = vi.fn();
 const mockSettings = vi.fn();
+const mockCountOpenVoiceHolds = vi.fn();
 vi.mock('@bike4mind/database', () => ({
+  sessionRepository: { countOpenVoiceHolds: (...a: unknown[]) => mockCountOpenVoiceHolds(...a) },
   usageEventRepository: { providerUnitsBreakdown: (...a: unknown[]) => mockBreakdown(...a) },
   userRepository: { findByIds: (...a: unknown[]) => mockFindByIds(...a) },
   adminSettingsRepository: {},
@@ -67,6 +69,7 @@ describe('GET /api/admin/elevenlabs-usage', () => {
     vi.setSystemTime(new Date('2026-03-20T12:00:00Z'));
     mockBreakdown.mockResolvedValue([row]);
     mockFindByIds.mockResolvedValue([{ id: 'u1', name: 'Ada' }]);
+    mockCountOpenVoiceHolds.mockResolvedValue(4);
     mockSettings.mockResolvedValue({
       elevenLabsPlanCycleStartDay: '15',
       elevenLabsPlanMonthlyCredits: '100000',
@@ -102,6 +105,33 @@ describe('GET /api/admin/elevenlabs-usage', () => {
     expect(body.plan).toEqual({ monthlyCredits: 100000, agentMinutes: null });
     expect(body.platform).toMatchObject({ requests: 2, credits: 500 });
     expect(body.byUser).toEqual([expect.objectContaining({ userId: 'u1', userLabel: 'Ada', credits: 500 })]);
+  });
+
+  it('adds the agent minutes against the voice thresholds and the calls in progress', async () => {
+    mockBreakdown.mockResolvedValue([{ ...row, feature: 'voice', model: 'voice-agent', units: 150 * 60 }]);
+    mockSettings.mockResolvedValue({
+      elevenLabsPlanCycleStartDay: '15',
+      elevenLabsPlanMonthlyCredits: '100000',
+      elevenLabsPlanAgentMinutes: '200',
+      elevenLabsMinutesWarnPercent: '70',
+      elevenLabsFreeTierPausePercent: '90',
+    });
+    const { res, run } = call();
+    await run();
+
+    expect(res._getJSONData().voice).toEqual({
+      minutes: expect.objectContaining({ usedMinutes: 150, usedPercent: 75, overWarn: true, freeVoicePaused: false }),
+      activeCalls: 4,
+      currentCycle: true,
+    });
+  });
+
+  it('reports no calls in progress for an earlier cycle', async () => {
+    const { res, run } = call({ query: { cyclesBack: '1' } });
+    await run();
+
+    expect(mockCountOpenVoiceHolds).not.toHaveBeenCalled();
+    expect(res._getJSONData().voice).toMatchObject({ activeCalls: null, currentCycle: false });
   });
 
   it('reads an earlier cycle', async () => {

@@ -208,7 +208,7 @@ fun AppRoot(
             // Keyed like the screen so its saved composer text starts over too.
             key(chat, chatLaunch) {
                 BackHandler { showChat(null) }
-                ChatScreen(
+                ChatRoute(
                     graph = graph,
                     sessionId = chat.takeUnless { it == NEW_CHAT },
                     onBack = { showChat(null) },
@@ -224,18 +224,18 @@ fun AppRoot(
 
         val shownChat = openChat
         when {
-            upgrade != null -> UpgradeScreen(minimumVersion = upgrade?.minimumVersion, recheck = graph::recheckUpgrade)
+            upgrade != null -> UpgradeRoute(minimumVersion = upgrade?.minimumVersion, recheck = graph::recheckUpgrade)
             !restored -> Unit
             !signedIn && !onboardingCompleted -> OnboardingScreen(onFinish = app.onboarding::complete)
             !signedIn -> ScreenScope(key = Screen.SignIn(graph)) {
-                SignInScreen(app = app, graph = graph, signInError = signInError)
+                SignInRoute(app = app, graph = graph, signInError = signInError)
             }
             deletion != null -> ScreenScope(key = Screen.Restore(graph)) {
-                AccountRestoreScreen(graph = graph, scheduledFor = deletion?.scheduledFor)
+                AccountRestoreRoute(graph = graph, scheduledFor = deletion?.scheduledFor)
             }
             openSettings == DELETE_ACCOUNT -> ScreenScope(key = Screen.DeleteAccount(graph)) {
                 BackHandler { openSettings = SETTINGS }
-                DeleteAccountScreen(graph = graph, onBack = { openSettings = SETTINGS })
+                DeleteAccountRoute(graph = graph, onBack = { openSettings = SETTINGS })
             }
             openSettings == SETTINGS -> ScreenScope(key = Screen.Settings(graph)) {
                 BackHandler { openSettings = null }
@@ -243,7 +243,7 @@ fun AppRoot(
             }
             openBrief != null -> ScreenScope(key = Screen.Brief(graph, openBrief)) {
                 BackHandler { openBrief = null }
-                BriefScreen(
+                BriefRoute(
                     graph = graph,
                     briefId = openBrief.takeUnless { it == LATEST_BRIEF },
                     onBack = { openBrief = null },
@@ -269,7 +269,7 @@ fun AppRoot(
             }
             openStudio -> ScreenScope(key = Screen.Studio(graph)) {
                 BackHandler { openStudio = false }
-                MediaGalleryScreen(graph = graph, onBack = { openStudio = false })
+                MediaGalleryRoute(graph = graph, onBack = { openStudio = false })
             }
             else -> panes.Panes {
                 ListDetailLayout(twoPane = twoPane, list = { Sessions() }, detail = shownChat?.let { chat -> { Chat(chat) } })

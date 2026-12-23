@@ -17,6 +17,7 @@ const SUPPORT_READ_WRITES = new Map<string, string>([
   ['admin/approvals/[id]/approve.ts', 'the service also requires the approval own permission, and step-up'],
   ['admin/approvals/[id]/reject.ts', 'the service also requires the approval own permission, or the requester'],
   ['admin/audit-log/reviews.ts', 'assertCanReview requires a full admin for POST and DELETE'],
+  ['admin/email/newsletter/render.ts', 'read-only: POST only so the issue JSON fits in the body; nothing is stored'],
   ['admin/users/signup-verdicts.ts', 'read-only: POST only so a full page of user ids fits in the body'],
 ]);
 
@@ -38,9 +39,17 @@ const SUPPORT_READ_CONSTANTS = new Set([
   'ANALYTICS_PAGE_READ',
   'CREDITS_ANALYTICS_READ',
   'STATUS_PAGE_READ',
+  'EMAIL_CAMPAIGNS_READ',
 ]);
-// ADMIN_USERS_BULK_ROUTE_PERMISSIONS is the union of the bulk action permissions and holds no support:read.
-const KNOWN_PERMISSION_CONSTANTS = new Set([...SUPPORT_READ_CONSTANTS, 'ADMIN_USERS_BULK_ROUTE_PERMISSIONS']);
+// ADMIN_USERS_BULK_ROUTE_PERMISSIONS is the union of the bulk action permissions and holds no support:read;
+// nor do the email campaign write and send lists.
+const KNOWN_PERMISSION_CONSTANTS = new Set([
+  ...SUPPORT_READ_CONSTANTS,
+  'ADMIN_USERS_BULK_ROUTE_PERMISSIONS',
+  'EMAIL_CAMPAIGNS_MANAGE',
+  'EMAIL_CAMPAIGNS_SEND',
+  'EMAIL_CAMPAIGNS_BROAD_SEND',
+]);
 
 /** The methods a route's `adminApi` declarations put on support:read, alone or in an any-of list. */
 const supportReadMethods = (source: string): string[] =>

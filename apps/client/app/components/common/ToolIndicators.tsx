@@ -1,4 +1,5 @@
 import { Box } from '@mui/joy';
+import { useTheme } from '@mui/joy/styles';
 import ImageIcon from '@mui/icons-material/Image';
 import WebFetchIcon from '@mui/icons-material/Language';
 import AtlassianIcon from '@mui/icons-material/HdrAuto';
@@ -32,7 +33,7 @@ interface ToolIndicatorsProps {
   enabledMcpServers?: string[] | null;
   /** List of MCP servers available in the database (e.g., ['github', 'atlassian']). Defaults to all servers. */
   availableMcpServers?: string[];
-  /** Custom color for active tools (default: green[800]) */
+  /** Custom color for active tools (default: green[800]; the "+N" count's text takes green[950] in light mode) */
   activeColor?: string;
   /** Size of the tool icons (default: '16px') */
   iconSize?: string;
@@ -79,11 +80,16 @@ const ToolIndicators = ({
   otherActiveToolsCount,
   enabledMcpServers = null,
   availableMcpServers = ICONED_MCP_SERVERS, // Default to the servers that have icons
-  activeColor = green[800],
+  activeColor: activeColorProp,
   iconSize = '16px',
   gap = '8px',
   iconMargins = {},
 }: ToolIndicatorsProps) => {
+  const theme = useTheme();
+  const activeColor = activeColorProp ?? green[800];
+  // green[800] text on its own 15% fill is about 2.2:1 on the light body; the darker
+  // step of the same green clears 4.5:1 there (as rewardGreen does for the gear chips).
+  const countColor = activeColorProp ?? (theme.palette.mode === 'dark' ? green[800] : green[950]);
   const indicators = [];
 
   const shouldShowMcpServer = (serverName: string) =>
@@ -181,7 +187,7 @@ const ToolIndicators = ({
         key="count"
         prefix="+"
         count={otherActiveToolsCount}
-        color={activeColor}
+        color={countColor}
         margin={iconMargins.counter || '0px 0px 0 0px'}
         sx={{ width: 'auto', minWidth: 'auto', px: '6px' }}
       />

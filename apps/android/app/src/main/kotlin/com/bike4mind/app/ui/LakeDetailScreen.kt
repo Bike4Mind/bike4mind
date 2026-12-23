@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import android.content.res.Configuration
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
@@ -42,28 +43,35 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
+import com.bike4mind.kit.lakes.Lake
 import com.bike4mind.kit.lakes.LakeDetailState
+import com.bike4mind.kit.lakes.LakeError
 import com.bike4mind.kit.lakes.LakeFile
 import com.bike4mind.kit.lakes.LakeFileKind
+import java.time.Instant
 
 class LakeDetailViewModel(graph: AppGraph, lakeId: String) : ViewModel() {
     val controller = graph.lakeDetail(lakeId, viewModelScope).also { it.load() }
 }
 
-/** One data lake: its name and size, then its files, paged by cursor as the list nears its end. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * One data lake: its name and size, then its files, paged by cursor as the list nears its end. Owns the controller
+ * and which file is open; [LakeDetailScreen] draws the rest.
+ */
 @Composable
-fun LakeDetailScreen(graph: AppGraph, lakeId: String, onBack: () -> Unit) {
+fun LakeDetailRoute(graph: AppGraph, lakeId: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
     // Keyed per lake inside the Lakes screen's store, so rotation keeps the pages already loaded.
     val model = viewModel(key = "lake-$lakeId") { LakeDetailViewModel(graph, lakeId) }
     val controller = model.controller
     val state by controller.state.collectAsStateWithLifecycle()
+    // Above the early return below, so the scroll position survives opening a file and coming back.
     val listState = rememberLazyListState()
     var openFileId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -74,11 +82,37 @@ fun LakeDetailScreen(graph: AppGraph, lakeId: String, onBack: () -> Unit) {
     }
     openFileId?.let { id -> state.files.firstOrNull { it.id == id } }?.let { file ->
         BackHandler { openFileId = null }
-        LakeFileViewerScreen(graph = graph, lakeId = lakeId, file = file, onBack = { openFileId = null })
+        LakeFileViewerRoute(graph = graph, lakeId = lakeId, file = file, onBack = { openFileId = null })
         return
     }
 
+    LakeDetailScreen(
+        state = state,
+        onBack = onBack,
+        onRefresh = controller::refresh,
+        onLoadMore = controller::loadMore,
+        onRetryLoadMore = controller::retryLoadMore,
+        onOpenFile = { openFileId = it.id },
+        modifier = modifier,
+        listState = listState,
+    )
+}
+
+/** The lake with its top bar, drawn from [state] alone. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LakeDetailScreen(
+    state: LakeDetailState,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onRetryLoadMore: () -> Unit,
+    onOpenFile: (LakeFile) -> Unit,
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
+) {
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
                 title = { TopBarTitle(state.lake?.name ?: stringResource(R.string.lakes_title)) },
@@ -88,10 +122,10 @@ fun LakeDetailScreen(graph: AppGraph, lakeId: String, onBack: () -> Unit) {
     ) { padding ->
         LakeDetailContent(
             state = state,
-            onRefresh = controller::refresh,
-            onLoadMore = controller::loadMore,
-            onRetryLoadMore = controller::retryLoadMore,
-            onOpen = { openFileId = it.id },
+            onRefresh = onRefresh,
+            onLoadMore = onLoadMore,
+            onRetryLoadMore = onRetryLoadMore,
+            onOpen = onOpenFile,
             listState = listState,
             modifier = Modifier.padding(padding),
         )
@@ -222,3 +256,66 @@ internal fun kindIcon(kind: LakeFileKind): Int = when (kind) {
 /** [openFileId] if the loaded first page holds that file, else null. */
 internal fun openFileAfterFirstPage(openFileId: String?, files: List<LakeFile>): String? =
     openFileId?.takeIf { id -> files.any { it.id == id } }
+
+private val PREVIEW_LAKE = Lake(
+    id = "l1", name = "Product docs", builtIn = false, fileCount = 3, totalSizeBytes = 2_464_000, isPublic = false, canManage = true,
+)
+
+private val PREVIEW_FILES = listOf(
+    LakeFile("f1", "Onboarding guide.md", "text/markdown", 18_400, null, null, Instant.parse("2026-11-02T09:00:00Z")),
+    LakeFile("f2", "Pricing sheet.pdf", "application/pdf", 2_400_000, null, null, Instant.parse("2026-10-14T09:00:00Z")),
+    LakeFile("f3", "Release photo.png", "image/png", 45_600, null, null, null),
+)
+
+@Composable
+private fun LakeDetailPreview(state: LakeDetailState) {
+    B4MTheme {
+        LakeDetailScreen(state = state, onBack = {}, onRefresh = {}, onLoadMore = {}, onRetryLoadMore = {}, onOpenFile = {})
+    }
+}
+
+@Preview(name = "Loaded", showBackground = true)
+@Preview(name = "Loaded, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun LakeDetailLoadedPreview() {
+    LakeDetailPreview(LakeDetailState(lake = PREVIEW_LAKE, files = PREVIEW_FILES, loaded = true))
+}
+
+@Preview(name = "Loading more", showBackground = true)
+@Composable
+private fun LakeDetailLoadingMorePreview() {
+    LakeDetailPreview(LakeDetailState(lake = PREVIEW_LAKE, files = PREVIEW_FILES, nextCursor = "c1", loaded = true, loadingMore = true))
+}
+
+@Preview(name = "Next page failed", showBackground = true)
+@Composable
+private fun LakeDetailNextPageFailedPreview() {
+    LakeDetailPreview(LakeDetailState(lake = PREVIEW_LAKE, files = PREVIEW_FILES, nextCursor = "c1", loaded = true, moreError = LakeError.Offline))
+}
+
+@Preview(name = "Refresh failed", showBackground = true)
+@Composable
+private fun LakeDetailRefreshFailedPreview() {
+    LakeDetailPreview(LakeDetailState(lake = PREVIEW_LAKE, files = PREVIEW_FILES, loaded = true, error = LakeError.Offline))
+}
+
+@Preview(name = "Loading", showBackground = true)
+@Preview(name = "Loading, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun LakeDetailLoadingPreview() {
+    LakeDetailPreview(LakeDetailState(loading = true))
+}
+
+@Preview(name = "Empty", showBackground = true)
+@Preview(name = "Empty, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun LakeDetailEmptyPreview() {
+    LakeDetailPreview(LakeDetailState(lake = PREVIEW_LAKE.copy(fileCount = 0, totalSizeBytes = 0), loaded = true))
+}
+
+@Preview(name = "Load failed", showBackground = true)
+@Preview(name = "Load failed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun LakeDetailFailedPreview() {
+    LakeDetailPreview(LakeDetailState(loaded = true, error = LakeError.NotFound))
+}

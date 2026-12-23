@@ -1,7 +1,7 @@
 {
   "name": "@bike4mind/services-core",
   "description": "This packages contains all the core business logic",
-  "version": "33.10.0",
+  "version": "33.16.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -398,6 +398,16 @@
       "require": {
         "types": "./dist/llm/modelAdmission.d.cts",
         "default": "./dist/llm/modelAdmission.cjs"
+      }
+    },
+    "./llm/mementoGating": {
+      "import": {
+        "types": "./dist/llm/mementoGating.d.mts",
+        "default": "./dist/llm/mementoGating.mjs"
+      },
+      "require": {
+        "types": "./dist/llm/mementoGating.d.cts",
+        "default": "./dist/llm/mementoGating.cjs"
       }
     },
     "./llm/shadowTier": {
@@ -1238,6 +1248,16 @@
       "require": {
         "types": "./dist/userService/signupRiskScore.d.cts",
         "default": "./dist/userService/signupRiskScore.cjs"
+      }
+    },
+    "./userService/signupGrantBudget": {
+      "import": {
+        "types": "./dist/userService/signupGrantBudget.d.mts",
+        "default": "./dist/userService/signupGrantBudget.mjs"
+      },
+      "require": {
+        "types": "./dist/userService/signupGrantBudget.d.cts",
+        "default": "./dist/userService/signupGrantBudget.cjs"
       }
     },
     "./userService/refreshSignupRiskScore": {

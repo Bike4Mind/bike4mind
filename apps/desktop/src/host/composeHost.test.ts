@@ -156,6 +156,7 @@ describe('composeHost with headless dependencies', () => {
     expect(keys(options.collaborators)).toEqual([
       'attachments',
       'history',
+      'messageSearch',
       'models',
       'permissions',
       'shareableUnderProtected',

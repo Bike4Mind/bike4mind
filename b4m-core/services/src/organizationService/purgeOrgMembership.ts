@@ -33,6 +33,7 @@ export interface PurgeOrgMembershipAdapters extends LapseDepartedMemberLakeAcces
 export interface PurgedOrgMembershipFields {
   adminUserIds: string[];
   billingManagerUserIds: string[];
+  publisherUserIds: string[];
   /** Keys billed to this org that the purge disabled; the member's personal keys are never touched. */
   revokedOrgBilledApiKeyIds: string[];
   /** Pages in the org's namespace that passed to the successor. */
@@ -56,7 +57,7 @@ export const ORG_MEMBERSHIP_ENDED_REVOKE_REASON = 'org-membership-ended';
  *   - pass the pages they published into the org's namespace to `pageSuccessorUserId` (the billing
  *     owner unless the caller names a current member), since page management is authorized by
  *     `ownerId` alone (a real DB write), AND
- *   - compute `adminUserIds` and `billingManagerUserIds` with the member removed and RETURN them.
+ *   - compute `adminUserIds`, `billingManagerUserIds` and `publisherUserIds` with the member removed and RETURN them.
  *
  * Neither `user.groups[]` nor `adminUserIds` carries an org qualifier, so a member who keeps them
  * after removal retains both group-shared data access and org-admin authority. (`assertCanManageOrgGroups`
@@ -92,7 +93,11 @@ export const ORG_MEMBERSHIP_ENDED_REVOKE_REASON = 'org-membership-ended';
  */
 export async function purgeOrgMembershipArtifacts(
   targetUserId: string,
-  organization: LapsingOrganization & { adminUserIds?: string[]; billingManagerUserIds?: string[] },
+  organization: LapsingOrganization & {
+    adminUserIds?: string[];
+    billingManagerUserIds?: string[];
+    publisherUserIds?: string[];
+  },
   triggeredBy: LakeAccessLapseTrigger,
   adapters: PurgeOrgMembershipAdapters,
   pageSuccessorUserId: string = organization.userId
@@ -121,6 +126,7 @@ export async function purgeOrgMembershipArtifacts(
   return {
     adminUserIds: (organization.adminUserIds ?? []).filter(id => id !== targetUserId),
     billingManagerUserIds: (organization.billingManagerUserIds ?? []).filter(id => id !== targetUserId),
+    publisherUserIds: (organization.publisherUserIds ?? []).filter(id => id !== targetUserId),
     revokedOrgBilledApiKeyIds,
     transferredPageCount,
   };

@@ -1,5 +1,164 @@
 # @bike4mind/services
 
+## 33.16.0
+
+### Minor Changes
+
+- [#10921](https://github.com/Bike4Mind/bike4mind/pull/10921) [`99196f5`](https://github.com/Bike4Mind/bike4mind/commit/99196f5001df97a5ed3a16c3bda89f2a5b5a4aa9) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - reset a user's claimed gear reward or campaign bonus
+
+- [#10928](https://github.com/Bike4Mind/bike4mind/pull/10928) [`49ce1e7`](https://github.com/Bike4Mind/bike4mind/commit/49ce1e7feaba6becc157c4e8e76ab25bc0fa1497) Thanks [@onoya](https://github.com/onoya)! - accept a project on chat turns
+
+### Patch Changes
+
+- Updated dependencies [[`99196f5`](https://github.com/Bike4Mind/bike4mind/commit/99196f5001df97a5ed3a16c3bda89f2a5b5a4aa9), [`8c15a7a`](https://github.com/Bike4Mind/bike4mind/commit/8c15a7ad2e806cdd7981ed6e3b1cc82fae12bb6d), [`49ce1e7`](https://github.com/Bike4Mind/bike4mind/commit/49ce1e7feaba6becc157c4e8e76ab25bc0fa1497), [`6c4a2e1`](https://github.com/Bike4Mind/bike4mind/commit/6c4a2e1916d8c8460241c282f1f585cf090bb4a3), [`bb45895`](https://github.com/Bike4Mind/bike4mind/commit/bb4589544d72bcb0377427552dd4ff191c559307)]:
+  - @bike4mind/common@35.18.0
+  - @bike4mind/agents@1.11.13
+  - @bike4mind/auth@1.5.35
+  - @bike4mind/db-core@1.1.23
+  - @bike4mind/fab-pipeline@4.0.25
+  - @bike4mind/llm-adapters@2.15.12
+  - @bike4mind/mcp@2.3.25
+  - @bike4mind/utils@13.4.19
+
+## 33.15.1
+
+### Patch Changes
+
+- Updated dependencies [[`2638ef5`](https://github.com/Bike4Mind/bike4mind/commit/2638ef52422d4dea02ce07c406b55652dc9917bf)]:
+  - @bike4mind/llm-adapters@2.15.11
+  - @bike4mind/agents@1.11.12
+  - @bike4mind/utils@13.4.18
+
+## 33.15.0
+
+### Minor Changes
+
+- [#10762](https://github.com/Bike4Mind/bike4mind/pull/10762) [`5bf0b97`](https://github.com/Bike4Mind/bike4mind/commit/5bf0b97a3f6c743453bba3cb71f0e5e8e62b9ed3) Thanks [@onoya](https://github.com/onoya)! - let admins turn on official publishing and owners pick publishers
+
+### Patch Changes
+
+- [#10912](https://github.com/Bike4Mind/bike4mind/pull/10912) [`f2262ba`](https://github.com/Bike4Mind/bike4mind/commit/f2262ba8792b17fc29a4475e07dcea81a27fb774) Thanks [@julsanchez](https://github.com/julsanchez)! - title a chat about an attached file by its topic
+
+- Updated dependencies [[`5bf0b97`](https://github.com/Bike4Mind/bike4mind/commit/5bf0b97a3f6c743453bba3cb71f0e5e8e62b9ed3), [`e70d530`](https://github.com/Bike4Mind/bike4mind/commit/e70d5301dc1de22c566782666b99d0f010b0f8c9)]:
+  - @bike4mind/common@35.17.0
+  - @bike4mind/agents@1.11.11
+  - @bike4mind/auth@1.5.34
+  - @bike4mind/db-core@1.1.22
+  - @bike4mind/fab-pipeline@4.0.24
+  - @bike4mind/llm-adapters@2.15.10
+  - @bike4mind/mcp@2.3.24
+  - @bike4mind/utils@13.4.17
+
+## 33.14.1
+
+### Patch Changes
+
+- Updated dependencies [[`5ff27d6`](https://github.com/Bike4Mind/bike4mind/commit/5ff27d62bc75db9cb44012b204b48f536904815c)]:
+  - @bike4mind/common@35.16.0
+  - @bike4mind/agents@1.11.10
+  - @bike4mind/auth@1.5.33
+  - @bike4mind/db-core@1.1.21
+  - @bike4mind/fab-pipeline@4.0.23
+  - @bike4mind/llm-adapters@2.15.9
+  - @bike4mind/mcp@2.3.23
+  - @bike4mind/utils@13.4.16
+
+## 33.14.0
+
+### Minor Changes
+
+- [#10817](https://github.com/Bike4Mind/bike4mind/pull/10817) [`4159ede`](https://github.com/Bike4Mind/bike4mind/commit/4159ede233e0ff852a74fffb939af28eb75d2316) Thanks [@onoya](https://github.com/onoya)! - plan-minute metrics, alarms and an automatic free-tier pause
+
+### Patch Changes
+
+- [#10265](https://github.com/Bike4Mind/bike4mind/pull/10265) [`80c1ad4`](https://github.com/Bike4Mind/bike4mind/commit/80c1ad473d40bb655df4954ccf74aec878cadffd) Thanks [@angelolao](https://github.com/angelolao)! - recover analysis and triage without repeating inference
+
+- Updated dependencies [[`80c1ad4`](https://github.com/Bike4Mind/bike4mind/commit/80c1ad473d40bb655df4954ccf74aec878cadffd), [`7d290a6`](https://github.com/Bike4Mind/bike4mind/commit/7d290a64d0f830f6fc79a93c0753975bf4cffec9), [`3989e54`](https://github.com/Bike4Mind/bike4mind/commit/3989e54250a62294c7db12992614acf7ee5b2221), [`d414bf0`](https://github.com/Bike4Mind/bike4mind/commit/d414bf0f0b34e3cffa42592d93047312471e0f89), [`4159ede`](https://github.com/Bike4Mind/bike4mind/commit/4159ede233e0ff852a74fffb939af28eb75d2316), [`97cbe68`](https://github.com/Bike4Mind/bike4mind/commit/97cbe68b47994759fe06b7e92320303f70d23abb)]:
+  - @bike4mind/llm-adapters@2.15.8
+  - @bike4mind/common@35.15.0
+  - @bike4mind/agents@1.11.9
+  - @bike4mind/utils@13.4.15
+  - @bike4mind/auth@1.5.32
+  - @bike4mind/db-core@1.1.20
+  - @bike4mind/fab-pipeline@4.0.22
+  - @bike4mind/mcp@2.3.22
+
+## 33.13.0
+
+### Minor Changes
+
+- [#10730](https://github.com/Bike4Mind/bike4mind/pull/10730) [`6cc4ea9`](https://github.com/Bike4Mind/bike4mind/commit/6cc4ea971b72bde377228a052b908a409ce2a4e0) Thanks [@biletskiy6](https://github.com/biletskiy6)! - caller data access for realtime calls
+
+- [#10781](https://github.com/Bike4Mind/bike4mind/pull/10781) [`263ede2`](https://github.com/Bike4Mind/bike4mind/commit/263ede2fa7ccf4690a87c127efd869e320ac1e11) Thanks [@ktdejesus](https://github.com/ktdejesus)! - saved live call voice, voice samples in settings and an assistant name
+
+- [#10824](https://github.com/Bike4Mind/bike4mind/pull/10824) [`76f600d`](https://github.com/Bike4Mind/bike4mind/commit/76f600ddaca349d870bb0fa7f64b1f3a6c7f676f) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - scan uploaded email images and drop WebP
+
+### Patch Changes
+
+- Updated dependencies [[`2811dc4`](https://github.com/Bike4Mind/bike4mind/commit/2811dc4e6b5fe785e1ec538c8db5293198664e0b), [`982e318`](https://github.com/Bike4Mind/bike4mind/commit/982e3182eaa893bcb6ec1c14346660deb7ad4a6a), [`dfce0b5`](https://github.com/Bike4Mind/bike4mind/commit/dfce0b563f040b6f807f7cc468ad6b150fd60c52), [`14e0a20`](https://github.com/Bike4Mind/bike4mind/commit/14e0a20786fc41c08c25e7419ef01468c1096e94), [`263ede2`](https://github.com/Bike4Mind/bike4mind/commit/263ede2fa7ccf4690a87c127efd869e320ac1e11), [`f147abf`](https://github.com/Bike4Mind/bike4mind/commit/f147abfa71324ce01467be67d964ab937ba5ffa0), [`78febda`](https://github.com/Bike4Mind/bike4mind/commit/78febda0a3cedc5d2a18bd12b4d94e02bfe041f9), [`84fb4d5`](https://github.com/Bike4Mind/bike4mind/commit/84fb4d571b1989496f60c0a1896798c30d4136e8), [`ccaa300`](https://github.com/Bike4Mind/bike4mind/commit/ccaa3006436a05d3b8f22dabd6abfc43f73d0a7d), [`7a21efe`](https://github.com/Bike4Mind/bike4mind/commit/7a21efe9ea011640e86f1eff74afce5f9118b051), [`227d2b4`](https://github.com/Bike4Mind/bike4mind/commit/227d2b4803ec9e7ced5a9d674d1856a5013ebb51)]:
+  - @bike4mind/common@35.14.0
+  - @bike4mind/agents@1.11.8
+  - @bike4mind/auth@1.5.31
+  - @bike4mind/db-core@1.1.19
+  - @bike4mind/fab-pipeline@4.0.21
+  - @bike4mind/llm-adapters@2.15.7
+  - @bike4mind/mcp@2.3.21
+  - @bike4mind/utils@13.4.14
+
+## 33.12.0
+
+### Minor Changes
+
+- [#10742](https://github.com/Bike4Mind/bike4mind/pull/10742) [`1902600`](https://github.com/Bike4Mind/bike4mind/commit/1902600866e91865bf232c2b848aa92d96c94e31) Thanks [@onoya](https://github.com/onoya)! - add gear promotions engine for campaign recipient bonuses
+
+### Patch Changes
+
+- Updated dependencies [[`c93e57b`](https://github.com/Bike4Mind/bike4mind/commit/c93e57b3189752ced926b46450fdc3e2bf81ec63), [`7132441`](https://github.com/Bike4Mind/bike4mind/commit/7132441e74b56af517b5cb24c42cd95e491edc8a), [`c5a69f2`](https://github.com/Bike4Mind/bike4mind/commit/c5a69f25c837d66853f5baf7b6914d9c0f1e5ca7), [`aea6069`](https://github.com/Bike4Mind/bike4mind/commit/aea6069a0fcfa304e48cfe9e271693222c21bb9d), [`181b3aa`](https://github.com/Bike4Mind/bike4mind/commit/181b3aa9a548c451cfc93100949794845753b99d), [`dcc1e7e`](https://github.com/Bike4Mind/bike4mind/commit/dcc1e7ed9476e5554ce0327519c359c4ce4b2432)]:
+  - @bike4mind/common@35.13.0
+  - @bike4mind/agents@1.11.7
+  - @bike4mind/auth@1.5.30
+  - @bike4mind/db-core@1.1.18
+  - @bike4mind/fab-pipeline@4.0.20
+  - @bike4mind/llm-adapters@2.15.6
+  - @bike4mind/mcp@2.3.20
+  - @bike4mind/utils@13.4.13
+
+## 33.11.1
+
+### Patch Changes
+
+- Updated dependencies [[`ab61841`](https://github.com/Bike4Mind/bike4mind/commit/ab61841a311ff097f09df4a33ca86fcca870efff), [`3fc2808`](https://github.com/Bike4Mind/bike4mind/commit/3fc2808931c431527e51b934fc772988ef67a3ae), [`9dbd306`](https://github.com/Bike4Mind/bike4mind/commit/9dbd306e982e9703c58ac7b63909ca149c16c3f8), [`3f76124`](https://github.com/Bike4Mind/bike4mind/commit/3f761244c0698379ea8e6dbe615df0987c37f378), [`8cf8724`](https://github.com/Bike4Mind/bike4mind/commit/8cf8724ec4b10816642ebcd85c991b47edd0e040), [`ce686e7`](https://github.com/Bike4Mind/bike4mind/commit/ce686e776fa651beea1765aaf731b1af4e54bd70), [`2796a8a`](https://github.com/Bike4Mind/bike4mind/commit/2796a8a97c4dbef1de8693c598c90edc07c6aacd), [`d79ba1d`](https://github.com/Bike4Mind/bike4mind/commit/d79ba1d09951ecbe277b884ec5f61155904c5be6), [`68d6c7d`](https://github.com/Bike4Mind/bike4mind/commit/68d6c7d09037f1370aca035208fcd3fdd108fc76), [`28e916a`](https://github.com/Bike4Mind/bike4mind/commit/28e916a934ea37a811add1561de069f09b574d7c)]:
+  - @bike4mind/common@35.12.0
+  - @bike4mind/agents@1.11.6
+  - @bike4mind/auth@1.5.29
+  - @bike4mind/db-core@1.1.17
+  - @bike4mind/fab-pipeline@4.0.19
+  - @bike4mind/llm-adapters@2.15.5
+  - @bike4mind/mcp@2.3.19
+  - @bike4mind/utils@13.4.12
+
+## 33.11.0
+
+### Minor Changes
+
+- [#10621](https://github.com/Bike4Mind/bike4mind/pull/10621) [`1eac81a`](https://github.com/Bike4Mind/bike4mind/commit/1eac81a325b85ca1634eada313bbc286b38d5f85) Thanks [@onoya](https://github.com/onoya)! - add a Text size setting that scales the whole UI
+
+- [#10637](https://github.com/Bike4Mind/bike4mind/pull/10637) [`43b9e71`](https://github.com/Bike4Mind/bike4mind/commit/43b9e71dc936fd508c66459729f35c170a247474) Thanks [@ken-b4m](https://github.com/ken-b4m)! - serve the lake feed on the public API and MCP
+
+### Patch Changes
+
+- [#10627](https://github.com/Bike4Mind/bike4mind/pull/10627) [`83d0b1c`](https://github.com/Bike4Mind/bike4mind/commit/83d0b1caf1fe40258cfa88845b42039b1e28d475) Thanks [@onoya](https://github.com/onoya)! - offer only video and music models the caller's model access admits
+
+- Updated dependencies [[`7800bfb`](https://github.com/Bike4Mind/bike4mind/commit/7800bfbcf3b66901503a78074278e40e633d1fdc), [`1eac81a`](https://github.com/Bike4Mind/bike4mind/commit/1eac81a325b85ca1634eada313bbc286b38d5f85), [`43b9e71`](https://github.com/Bike4Mind/bike4mind/commit/43b9e71dc936fd508c66459729f35c170a247474), [`85e2c17`](https://github.com/Bike4Mind/bike4mind/commit/85e2c17a260bd2addd14cfdaeee75a81c7a611ce)]:
+  - @bike4mind/common@35.11.0
+  - @bike4mind/agents@1.11.5
+  - @bike4mind/auth@1.5.28
+  - @bike4mind/db-core@1.1.16
+  - @bike4mind/fab-pipeline@4.0.18
+  - @bike4mind/llm-adapters@2.15.4
+  - @bike4mind/mcp@2.3.18
+  - @bike4mind/utils@13.4.11
+
 ## 33.10.0
 
 ### Minor Changes

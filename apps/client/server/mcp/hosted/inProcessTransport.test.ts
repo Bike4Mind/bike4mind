@@ -90,7 +90,7 @@ vi.mock('@bike4mind/server-utils/entitlements/index', () => ({
 import { API_KEY_RATE_LIMIT_HEADER_NAMES, ApiKeyScope, MCP_API_KEY_SCOPES } from '@bike4mind/common';
 import { baseApi } from '@server/middlewares/baseApi';
 import { createInProcessTransport, dispatchUserAgent } from './inProcessTransport';
-import { OPERATION_HANDLERS, OPTIONAL_ROUTE } from './operationHandlers';
+import { OPERATION_HANDLERS, OPTIONAL_ROUTE, STDIO_ONLY } from './operationHandlers';
 
 const USER_ID = '65a000000000000000000001';
 const outer = {
@@ -181,6 +181,12 @@ describe('createInProcessTransport through real routes', () => {
       params: { id: 'x' },
     });
     expect(res.status).toBe(501);
+    expect(mockValidate).not.toHaveBeenCalled();
+  });
+
+  it('answers a stdio-only operation with 501 and never dispatches it', async () => {
+    const res = await transport({ createSessionTurn: STDIO_ONLY }).call('createSessionTurn', { body: {} });
+    expect(res).toMatchObject({ status: 501, json: { error: 'createSessionTurn is not available on this server.' } });
     expect(mockValidate).not.toHaveBeenCalled();
   });
 });
@@ -304,6 +310,28 @@ describe('createInProcessTransport dispatch mechanics', () => {
         })
       );
     }
+  });
+
+  it('hands onDispatch each request with its answer, and null before rethrowing a throw', async () => {
+    const onDispatch = vi.fn();
+    const answering = (status: number) =>
+      route((_req: never, res: { status: (n: number) => { json: (b: unknown) => void } }) =>
+        res.status(status).json({ status })
+      );
+    const controller = new AbortController();
+    const traced = (handlers: Options['handlers']) =>
+      createInProcessTransport({ outer, signal: controller.signal, handlers, onDispatch });
+
+    for (const status of [200, 202, 403, 503]) {
+      const request = { params: { public_id: 'p_1' } };
+      await traced({ getPublishedPage: answering(status) }).call('getPublishedPage', request);
+      expect(onDispatch).toHaveBeenLastCalledWith(request, expect.objectContaining({ status, json: { status } }));
+    }
+
+    controller.abort(new Error('budget spent'));
+    await expect(traced({ getMe: answering(200) }).call('getMe')).rejects.toThrow('budget spent');
+    expect(onDispatch).toHaveBeenLastCalledWith({}, null);
+    expect(onDispatch).toHaveBeenCalledTimes(5);
   });
 
   it('refuses a path param that could reach another route before any route runs', async () => {

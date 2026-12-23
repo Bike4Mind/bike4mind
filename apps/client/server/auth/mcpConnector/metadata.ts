@@ -14,14 +14,16 @@ export function getMcpProtectedResourceMetadata() {
 }
 
 /**
- * RFC 8414 authorization-server metadata: the OIDC discovery document plus what a connector needs. It advertises Client
- * ID Metadata Documents and no `registration_endpoint`, since dynamic registration is not offered.
+ * RFC 8414 authorization-server metadata: the OIDC discovery document plus what a connector needs. A connector is
+ * identified by a Client ID Metadata Document, or registers itself at `registration_endpoint` (RFC 7591,
+ * pages/api/oauth/register.ts).
  */
 export function getAuthorizationServerMetadata() {
   const discovery = getOidcDiscovery();
   return {
     ...discovery,
     scopes_supported: [...new Set([...discovery.scopes_supported, ...MCP_CONNECTOR_REQUESTABLE_SCOPES])],
+    registration_endpoint: `${discovery.issuer}/api/oauth/register`,
     client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
   };

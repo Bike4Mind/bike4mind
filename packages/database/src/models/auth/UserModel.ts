@@ -9,6 +9,7 @@ import {
   canonicalizeEmail,
   DEFAULT_STORAGE_LIMIT_MB,
   USER_ACCOUNT_SEGMENTS,
+  TEXT_SIZES,
   type UserAccountSegment,
   type BriefSchedule,
   type InterruptionFeedback,
@@ -211,6 +212,7 @@ const UserPreferencesSchema = new Schema(
     showSplashCards: { type: Boolean },
     desktopPromoDismissed: { type: Boolean },
     promptCacheTtl: { type: String, enum: ['5m', '1h'] },
+    textSize: { type: Number, enum: [...TEXT_SIZES] },
     // Must stay in sync with PUSH_NOTIFICATION_CATEGORIES (@bike4mind/common). No defaults: absent means on.
     pushNotifications: {
       type: new Schema(
@@ -617,6 +619,25 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       deletedAt: { $exists: false },
     };
     return (await this.model.exists(filter)) !== null;
+  }
+
+  /**
+   * Up to `limit` suspended accounts on the domain or its subdomains, with the category their suspension
+   * recorded. Soft-deleted accounts count. isBanned's partial index keeps the scan to suspended accounts.
+   */
+  async findSuspendedOnEmailDomain(
+    domain: string,
+    limit: number
+  ): Promise<{ userId: string; category: string | null }[]> {
+    const normalized = domain.trim().toLowerCase();
+    if (!normalized) return [];
+    const docs = await this.model
+      .find({ isBanned: true, email: { $regex: `[@.]${escapeRegExp(normalized)}\\s*$`, $options: 'i' } })
+      .select('suspensionReasonCategory')
+      .limit(limit)
+      .maxTimeMS(2000)
+      .lean<{ _id: mongoose.Types.ObjectId; suspensionReasonCategory?: string | null }[]>();
+    return docs.map(doc => ({ userId: String(doc._id), category: doc.suspensionReasonCategory ?? null }));
   }
 
   // An anchored case-insensitive regex instead of .collation(), which DocumentDB lacked; collapsing
@@ -2938,6 +2959,8 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
     },
     preferredVoice: { type: String, default: null },
     voiceOverrideId: { type: String, default: null },
+    preferredRealtimeVoice: { type: String, default: null },
+    assistantName: { type: String, default: null },
     voiceSystemPromptOverride: { type: String, default: null },
     preferredReasoningEffort: {
       type: String,

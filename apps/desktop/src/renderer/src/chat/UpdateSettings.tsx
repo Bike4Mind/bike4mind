@@ -6,13 +6,9 @@ import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import { describeBusy, type UpdateBusyReport } from '@shared/update';
 import { CopyMessageButton } from './CopyMessageButton';
+import { UpdateCheckStatus, useCheckRun } from './UpdateCheckStatus';
 import type { AppUpdateController } from './useAppUpdate';
 import { WhatsNewSection } from './WhatsNewSection';
-
-function lastChecked(at: number | null): string {
-  if (at === null) return 'Not checked yet';
-  return `Last checked ${new Date(at).toLocaleString()}`;
-}
 
 /**
  * The version, and whatever can be done about it.
@@ -28,6 +24,8 @@ function lastChecked(at: number | null): string {
  */
 export function UpdateSettings({ controller }: { controller: AppUpdateController }) {
   const { state, blockedBy, check, download, install, dismissBlock } = controller;
+  const { run, start } = useCheckRun(state, check);
+  const scanning = run.phase === 'scanning';
 
   const body = (() => {
     switch (state.status) {
@@ -61,7 +59,9 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
     }
   })();
 
-  const busy = state.status === 'checking' || state.status === 'downloading';
+  // A staged download is past anything a check can change (main skips the check outright), so
+  // the button would be a no-op that looks broken; restarting is the only next step there.
+  const canCheck = state.status !== 'unsupported' && state.status !== 'ready' && !blockedBy;
   const releaseUrl = state.releaseUrl;
 
   return (
@@ -87,11 +87,7 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
           alwaysVisible
         />
       </Stack>
-      {state.status !== 'unsupported' && (
-        <Typography level="body-xs" textColor="text.tertiary" data-testid="update-last-checked">
-          {lastChecked(state.checkedAt)}
-        </Typography>
-      )}
+      {state.status !== 'unsupported' && <UpdateCheckStatus run={run} checkedAt={state.checkedAt} />}
 
       <div data-testid="update-body">{body}</div>
 
@@ -100,17 +96,16 @@ export function UpdateSettings({ controller }: { controller: AppUpdateController
       )}
 
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ justifyContent: 'flex-end' }}>
-        {state.status !== 'unsupported' && !blockedBy && (
+        {canCheck && (
           <Button
             size="sm"
             variant="outlined"
             color="neutral"
-            loading={state.status === 'checking'}
-            disabled={busy}
-            onClick={check}
+            disabled={scanning || state.status === 'downloading'}
+            onClick={start}
             data-testid="update-check-btn"
           >
-            {state.status === 'unreachable' ? 'Try again' : 'Check again'}
+            {scanning ? 'Checking...' : state.status === 'unreachable' ? 'Try again' : 'Check again'}
           </Button>
         )}
 

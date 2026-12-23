@@ -10,6 +10,12 @@ export interface LocalHistoryResult {
   capturedAt: string;
 }
 
+/** A message search hit: the chat's mode and archive state ride along for the sidebar. */
+export interface LocalMessageSearchResult extends LocalHistoryResult {
+  mode: string;
+  archived: boolean;
+}
+
 export interface LocalHistoryState {
   entries: number;
 }

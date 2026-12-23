@@ -129,6 +129,10 @@ export class OllamaBackend implements ICompletionBackend {
   private _agent: Agent;
   private _fetch?: typeof globalThis.fetch;
   private _requestSettings?: OllamaRequestSettingsReader;
+
+  get supportsSingleAttempt(): boolean {
+    return !this._requestSettings;
+  }
   private _settingsWarning: (message: string) => void;
   public currentModel: string = '';
 
@@ -391,7 +395,7 @@ export class OllamaBackend implements ICompletionBackend {
     model: string,
     options: Partial<ICompletionOptions>
   ): Promise<Pick<ChatRequest, 'options' | 'keep_alive' | 'think'>> {
-    const retrySignal = getAbortAwareRetrySignal(options);
+    const retrySignal = getAbortAwareRetrySignal(options, this.supportsSingleAttempt);
     const details = retrySignal
       ? (this._successfulModelDetails.get(model) ??
         (await this.getModelDetails(model, this.createClient(retrySignal), retrySignal)))
@@ -424,7 +428,7 @@ export class OllamaBackend implements ICompletionBackend {
     options: Partial<ICompletionOptions>,
     callback: (text: (string | null | undefined)[], completionInfo?: CompletionInfo) => Promise<void>
   ): Promise<void> {
-    const retrySignal = getAbortAwareRetrySignal(options);
+    const retrySignal = getAbortAwareRetrySignal(options, this.supportsSingleAttempt);
     if (retrySignal && this._requestSettings) {
       throw new Error('Abort-aware completion retries do not support custom Ollama request settings');
     }
@@ -774,7 +778,7 @@ export class OllamaBackend implements ICompletionBackend {
         }
       }
     } else {
-      const retrySignal = getAbortAwareRetrySignal(options);
+      const retrySignal = getAbortAwareRetrySignal(options, this.supportsSingleAttempt);
       const response = await api.chat({ ...baseRequest, stream: false as const });
       if (retrySignal?.aborted) {
         const stopReason = normalizeOllamaDoneReason(response.done_reason);

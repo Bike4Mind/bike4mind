@@ -1,7 +1,7 @@
 import { ModalModel } from '@bike4mind/database';
 import { modalImageAppUrl } from '@client/server/tools/modalImageUrls';
 import { usableObjectIds } from '@bike4mind/db-core';
-import { ApiKeyScope, IModalDocument } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_READ, IModalDocument } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { assertDateInRange } from '@server/utils/dateParam';
 import { escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
@@ -16,8 +16,8 @@ import { MODAL_SAFE_DEFAULT_KEY } from '@bike4mind/services';
  * - ids: comma-separated list of specific modal IDs to fetch (overrides days filter)
  */
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 }).get(async (req, res) => {
   const { days = '7', ids, limit: limitParam = '1' } = req.query as { days?: string; ids?: string; limit?: string };
 

@@ -42,6 +42,11 @@ export interface ShareFooterOptions {
   brandName?: string;
   /** Render only the report link (no brand card); used when the sign-up gate is the page's CTA. */
   hideCta?: boolean;
+  /**
+   * The page lays its `<body>` out as a flex row (see hasFlexRowBody). The card then carries a
+   * style that lets the body wrap and gives the card its own full-width row below the content.
+   */
+  flexRowBody?: boolean;
 }
 
 /**
@@ -358,6 +363,61 @@ export function holdShareFooterCtaBeforeGate(html: string): string {
     : html;
 }
 
+function stripCssComments(css: string): string {
+  let out = '';
+  let from = 0;
+  for (let at = css.indexOf('/*'); at !== -1; at = css.indexOf('/*', from)) {
+    out += css.slice(from, at);
+    const end = css.indexOf('*/', at + 2);
+    if (end === -1) return out;
+    from = end + 2;
+  }
+  return out + css.slice(from);
+}
+
+// A selector whose subject is the body element (`body`, `html body`, `body.dark`), not `.body` or `tbody`.
+const BODY_SUBJECT = /(?:^|[\s>+~])body(?![\w-])[^\s>+~]*$/i;
+
+/**
+ * Whether the page's own CSS makes `<body>` a flex row, where the card appended to the body would
+ * sit beside the content instead of below it. Reads only `<style>` blocks and the body's style
+ * attribute, and answers false when any body rule sets a column direction: wrapping a column body
+ * of fixed height can move its own content into a second column.
+ */
+export function hasFlexRowBody(html: string): boolean {
+  const declarations: string[] = [];
+  // indexOf scans rather than regex searches keep this linear on any page an author uploads.
+  const lower = html.toLowerCase();
+  for (let at = lower.indexOf('<style'); at !== -1; at = lower.indexOf('<style', at + 1)) {
+    const open = lower.indexOf('>', at);
+    const close = open === -1 ? -1 : lower.indexOf('</style>', open);
+    if (close === -1) break;
+    const css = stripCssComments(html.slice(open + 1, close));
+    // Each `}` ends a rule; inside @media the text after the last `{` is the block, before it the selectors.
+    for (const rule of css.split('}')) {
+      const parts = rule.split('{');
+      if (parts.length < 2) continue;
+      const block = parts[parts.length - 1];
+      const selectors = parts[parts.length - 2];
+      if (selectors.split(',').some(selector => BODY_SUBJECT.test(selector.trim()))) declarations.push(block);
+    }
+    at = close;
+  }
+  const bodyAt = lower.search(/<body[\s>]/);
+  const bodyTag = bodyAt === -1 ? '' : html.slice(bodyAt, html.indexOf('>', bodyAt) + 1 || undefined);
+  const inline = /\sstyle\s*=\s*(["'])([^"']*)\1/i.exec(bodyTag);
+  if (inline) declarations.push(inline[2]);
+  const css = declarations.join(';');
+  return (
+    /(?:^|[;\s])display\s*:\s*(?:inline-)?flex\b/i.test(css) && !/flex-(?:direction|flow)\s*:[^;]*column/i.test(css)
+  );
+}
+
+// Precedes the card (whose bytes stay as SHARE_FOOTER_CARD_OPEN) and reaches it as the next sibling,
+// which is also the holder holdShareFooterCtaBeforeGate wraps it in.
+const SHARE_FOOTER_LAYOUT_ID = 'b4m-share-card-css';
+const SHARE_FOOTER_FLEX_ROW_STYLE = `<style id="${SHARE_FOOTER_LAYOUT_ID}">body{flex-wrap:wrap}body>#${SHARE_FOOTER_LAYOUT_ID}+div{box-sizing:border-box;flex:0 1 100%;align-self:flex-start;padding:0 1rem}</style>`;
+
 /** Returns the footer as an HTML string ready to inject before `</body>`. */
 export function buildShareFooterHtml(opts: ShareFooterOptions = {}): string {
   // The footer is a brand lead-gen card (inlined brand wordmark + a CTA to the marketing
@@ -387,7 +447,7 @@ export function buildShareFooterHtml(opts: ShareFooterOptions = {}): string {
 
   // Self-contained navy card (inline styles only) so it renders consistently on
   // any host page, light or dark.
-  return `${SHARE_FOOTER_CARD_OPEN}
+  return `${opts.flexRowBody ? SHARE_FOOTER_FLEX_ROW_STYLE : ''}${SHARE_FOOTER_CARD_OPEN}
   <a href="${href}" target="_blank" rel="noopener noreferrer"
      style="display:flex;align-items:center;gap:16px;max-width:600px;width:100%;padding:14px 18px;
             border:1px solid rgba(255,255,255,.14);border-radius:14px;text-decoration:none;

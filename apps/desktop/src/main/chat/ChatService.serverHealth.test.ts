@@ -387,7 +387,14 @@ describe('a turn on a saved server that is still listing', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
 
     await harness.start();
-    await vi.advanceTimersByTimeAsync(PICKER_LIST_WAIT_MS);
+    // The picker wait starts only after the turn's real file I/O, so step the clock until the turn ends.
+    await vi.waitUntil(
+      async () => {
+        await vi.advanceTimersByTimeAsync(PICKER_LIST_WAIT_MS);
+        return !harness.busy();
+      },
+      { interval: 5, timeout: 5_000 }
+    );
     expect((await harness.finish())?.thinking).toBe(false);
     other.release();
   });

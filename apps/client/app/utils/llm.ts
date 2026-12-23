@@ -339,7 +339,12 @@ export async function createOptimisticQuest(
       // A finished quest gets no further frame and the quest read omits creditsUsed, so the credits chip
       // would wait for a reload. This only takes effect when the real list already exists (the
       // session.created migration ran first); otherwise migrateQuests refetches it after seeding.
-      if (isSettledQuest(data.quest)) {
+      // A late read can still say running when the turn is over: its terminal frame was dropped while the
+      // view was on the optimistic id, but that frame closed the streaming entry marked before the post.
+      const turnEnded =
+        isSettledQuest(data.quest) ||
+        (!!data.streamingStarted && useStreamingState.getState().getStreamingStatus(data.session.id) !== 'streaming');
+      if (turnEnded) {
         void queryClient.invalidateQueries({ queryKey: ['quests', 'session', data.session.id], exact: true });
       }
     }

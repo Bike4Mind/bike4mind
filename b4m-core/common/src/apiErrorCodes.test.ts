@@ -10,6 +10,7 @@ import {
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
   NOTEBOOK_NOT_OWNED_ERROR_CODE,
+  PROJECT_NOT_FOUND_ERROR_CODE,
   REQUEST_TIMEOUT_ERROR_CODE,
   ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
   API_KEY_TRUST_REQUIRED_ERROR_CODE,
@@ -47,6 +48,7 @@ import { SKILL_MARKET_IMPORT_ERROR_CODES, SKILL_MARKET_SUBMIT_ERROR_CODES } from
 import { PENDING_ACTION_ERROR_CODES } from './schemas/pendingActions';
 import { BRIEF_DECISION_ERROR_CODES, BRIEF_REPLY_ERROR_CODES } from './schemas/brief';
 import { SLACK_MESSAGE_ERROR_CODES } from './schemas/slackMessagesApi';
+import { VOICE_START_FORBIDDEN_ERROR_CODES, VOICE_START_UNAVAILABLE_ERROR_CODES } from './schemas/voiceApi';
 
 /**
  * The `satisfies readonly ApiErrorCode[]` on each narrowing tuple is what actually
@@ -91,6 +93,8 @@ describe('API_ERROR_CODES', () => {
       PENDING_ACTION_ERROR_CODES,
       BRIEF_REPLY_ERROR_CODES,
       BRIEF_DECISION_ERROR_CODES,
+      VOICE_START_FORBIDDEN_ERROR_CODES,
+      VOICE_START_UNAVAILABLE_ERROR_CODES,
     ];
     // API_KEY_USER_CAP_ERROR_CODE has no narrowing tuple; its emission is proven by userApiKeyService/__tests__/create.test.ts (the additionalInfo assertion).
     // AGENT_LIMIT_REACHED_ERROR_CODE likewise; proven by apps/client/server/agents/createAgent.test.ts.
@@ -113,6 +117,7 @@ describe('API_ERROR_CODES', () => {
     // ORG_MODEL_NOT_ALLOWED_ERROR_CODE likewise; proven by services/src/llm/modelAdmission.test.ts.
     // ORG_TOOL_NOT_ALLOWED_ERROR_CODE likewise; proven by the ChatCompletionInvoke org tool policy test.
     // NOTEBOOK_NOT_OWNED_ERROR_CODE likewise; proven by apps/client/pages/api/__tests__/chat.integration.test.ts.
+    // PROJECT_NOT_FOUND_ERROR_CODE likewise; proven by apps/client/server/chatCompletion/external/turnsRoute.test.ts.
     // RUN_BUDGET_EXHAUSTED_ERROR_CODE likewise; proven by apps/client/server/billing/completionCreditHolds.test.ts.
     // RUN_BUDGET_NOT_RAISED_ERROR_CODE likewise; proven by apps/client/pages/api/v1/completion-runs/[runId]/__tests__/budget.test.ts.
     // 'input_file_not_found' likewise; proven by services/src/sceneJobs/sceneJobHandler.test.ts.
@@ -147,6 +152,7 @@ describe('API_ERROR_CODES', () => {
       ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
       ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
       NOTEBOOK_NOT_OWNED_ERROR_CODE,
+      PROJECT_NOT_FOUND_ERROR_CODE,
       RUN_BUDGET_EXHAUSTED_ERROR_CODE,
       RUN_BUDGET_NOT_RAISED_ERROR_CODE,
       'input_file_not_found',

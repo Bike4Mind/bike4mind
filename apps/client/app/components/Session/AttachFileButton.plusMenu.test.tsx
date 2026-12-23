@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -153,5 +153,58 @@ describe('AttachFileButton plus menu (desktop)', () => {
     hoisted.llm.tools = ['dice_roll'];
     openMenu();
     expect(screen.getByTestId('attach-menu-roll-dice-btn')).toBeInTheDocument();
+  });
+});
+
+describe('AttachFileButton plus menu by available room', () => {
+  let buttonLeftEdge = 60;
+
+  const setLayout = (viewportWidth: number, textSize: number) => {
+    document.documentElement.style.fontSize = `${(16 * textSize) / 100}px`;
+    vi.stubGlobal('innerWidth', viewportWidth);
+  };
+
+  beforeEach(() => {
+    hoisted.features.clear();
+    hoisted.features.add('enableBriefcase');
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      () => ({ left: buttonLeftEdge, right: buttonLeftEdge, top: 0, bottom: 0 }) as unknown as DOMRect
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    document.documentElement.style.fontSize = '';
+    buttonLeftEdge = 60;
+  });
+
+  it.each([
+    { viewportWidth: 768, textSize: 100, left: 60 },
+    // Beside the open sidebar, where a full-width panel would end 6px past the viewport.
+    { viewportWidth: 1024, textSize: 100, left: 366 },
+    { viewportWidth: 1280, textSize: 150, left: 60 },
+  ])('keeps the dropdown and side panel at $viewportWidth px and $textSize% text', layout => {
+    buttonLeftEdge = layout.left;
+    setLayout(layout.viewportWidth, layout.textSize);
+    openMenu();
+    expect(screen.queryByTestId('attach-menu-sheet')).toBeNull();
+    fireEvent.click(screen.getByTestId('attach-menu-prompt-catalog-btn'));
+    expect(screen.getByTestId('attach-menu-flyout')).toBeInTheDocument();
+  });
+
+  it('uses the sheet when the side panel would not fit, without the phone-only rows', async () => {
+    setLayout(768, 150);
+    openMenu();
+    const sheet = await screen.findByTestId('attach-menu-sheet');
+    expect(sheet).toContainElement(screen.getByTestId('upload-from-device-btn'));
+    expect(screen.getByText('Upload from Computer')).toBeInTheDocument();
+    expect(screen.queryByTestId('attach-menu-tools-btn')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('attach-menu-prompt-catalog-btn'));
+    expect(screen.queryByTestId('attach-menu-flyout')).toBeNull();
+    expect(sheet).toContainElement(screen.getByTestId('briefcase-panel'));
+    fireEvent.click(screen.getByTestId('attach-menu-back-btn'));
+    expect(screen.getByTestId('upload-from-device-btn')).toBeInTheDocument();
   });
 });

@@ -122,10 +122,11 @@ describe('OrchestratorStage', () => {
       });
       const empty = el('orchestrator-empty-state');
       expect(empty.querySelector('[data-testid="orchestrator-tavern"]')).not.toBeNull();
-      expect(empty.textContent).toContain('Every quest is done and its agent archived.');
-      const toggle = el('orchestrator-archived-agents');
-      expect(toggle.textContent).toBe('2 archived agents');
-      // One line under the stage, whatever the count: the titles stay in a menu until it is opened.
+      // No row under the scene: the count rides in the header, and the titles stay in its menu.
+      expect(empty.textContent).not.toContain('archived');
+      const toggle = el('orchestrator-header-archived-agents');
+      expect(empty.contains(toggle)).toBe(false);
+      expect(toggle.textContent).toBe('2 archived');
       expect(document.querySelectorAll('[data-testid="orchestrator-archived-agent-open-btn"]')).toHaveLength(0);
       act(() => toggle.click());
       // The menu portals to document.body.
@@ -144,16 +145,14 @@ describe('OrchestratorStage', () => {
 
     it('lists no archived agent titles while presenting', async () => {
       await renderEmpty('tavern', { archivedAgents: [{ id: 'a1', title: 'Secret task' }], presenting: true });
-      expect(el('orchestrator-archived-agents').textContent).toBe('1 archived agent');
-      expect(el('orchestrator-empty-state').textContent).not.toContain('Secret task');
+      expect(el('orchestrator-header-archived-agents').textContent).toBe('1 archived');
+      expect(document.body.textContent).not.toContain('Secret task');
     });
 
-    it("says the Office's own archived line once every agent is archived", async () => {
+    it('leaves the Office scene unprompted once every agent is archived, the count in the header', async () => {
       await renderEmpty('office', { archivedAgents: [{ id: 'a1', title: 'Write the docs' }] });
-      expect(el('orchestrator-empty-state').textContent).toContain(
-        'Every task is done and its agent archived. Describe more work and the Manager will hand it out.'
-      );
-      expect(el('orchestrator-archived-agents').textContent).toContain('1 archived agent');
+      expect(el('orchestrator-empty-state').textContent).toBe('');
+      expect(el('orchestrator-header-archived-agents').textContent).toBe('1 archived');
     });
 
     it('renders the Office scene with zero agents and no prompt below it', async () => {
@@ -168,7 +167,6 @@ describe('OrchestratorStage', () => {
       await renderStage(FIXTURE, { archivedAgents: [{ id: 'a1', title: 'Write the docs' }] });
       const toggle = el('orchestrator-header-archived-agents');
       expect(toggle.textContent).toBe('1 archived');
-      expect(query('orchestrator-archived-agents')).toBeNull();
       act(() => toggle.click());
       const item = document.querySelector<HTMLElement>('[data-testid="orchestrator-archived-agent-open-btn"]');
       expect(item?.textContent).toBe('Write the docs');
@@ -183,6 +181,20 @@ describe('OrchestratorStage', () => {
       });
       expect(el('orchestrator-header-archived-agents').textContent).toBe('1 archived');
       expect(document.body.textContent).not.toContain('Secret task');
+    });
+
+    it('keeps the archived menu in the settled status line', async () => {
+      await renderStage(FIXTURE, {
+        archivedAgents: [{ id: 'a1', title: 'Write the docs' }],
+        ambient: { settled: true, wake: vi.fn(), on: true, onToggle: vi.fn() },
+      });
+      expect(query('orchestrator-ambient-status')).not.toBeNull();
+      const toggle = el('orchestrator-header-archived-agents');
+      expect(toggle.textContent).toBe('1 archived');
+      act(() => toggle.click());
+      const item = document.querySelector<HTMLElement>('[data-testid="orchestrator-archived-agent-open-btn"]');
+      act(() => item?.click());
+      expect(actions.open).toHaveBeenCalledWith('a1');
     });
 
     it('leaves the archived menu out when nothing was archived', async () => {
@@ -661,8 +673,8 @@ describe('OrchestratorStage', () => {
       expect(card.hasAttribute('data-ambient-quiet')).toBe(true);
       expect(card.textContent).toContain('rm -rf build');
 
-      await act(async () => el('chat-tool-approve-once').click());
-      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-1', { decision: 'once' });
+      await act(async () => el('chat-tool-approve-always').click());
+      expect(chat.respondToApproval).toHaveBeenCalledWith('ap-1', { decision: 'always' });
       expect(wake).not.toHaveBeenCalled();
     });
 

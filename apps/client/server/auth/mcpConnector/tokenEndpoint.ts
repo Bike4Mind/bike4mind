@@ -9,6 +9,7 @@ import { randomBytes } from 'crypto';
 import { authSessionService } from '@bike4mind/services';
 import {
   oauthAuthorizationCodeRepository,
+  oauthClientRepository,
   oauthGrantRepository,
   oauthRefreshTokenRepository,
   userRepository,
@@ -95,6 +96,11 @@ export async function exchangeConnectorCode(
       .status(400)
       .json({ error: 'invalid_grant', error_description: 'code_verifier does not match code_challenge' });
   }
+
+  // An unused dynamic registration is deleted when its TTL passes, which would orphan these tokens. Clearing the expiry
+  // before the code is spent means a failed write fails the exchange with the code still usable. A row the TTL reaped
+  // after the client lookup matches nothing and is not detected here. A no-op for any other client.
+  await oauthClientRepository.markRegistrationUsed(client_id);
 
   const consumed = await oauthAuthorizationCodeRepository.consumeValidCode(code);
   if (!consumed) {

@@ -12,12 +12,24 @@ export const NewActionIcon = () => (
   </Box>
 );
 
+const tagInset = (SIDENAV.rowHeight - SIDENAV.tagHeight) / 2;
+
 const trailingSlotSx = {
   ml: 'auto',
-  mr: `${(SIDENAV.rowHeight - SIDENAV.tagHeight) / 2 - SIDENAV.rowPadX}px`,
+  mr: `${tagInset - SIDENAV.rowPadX}px`,
   display: 'flex',
-  flexShrink: 0,
+  // Shrinks only on a line of its own, where the tag (navTagSx) then ellipsizes inside the row.
+  minWidth: 0,
   '&:empty': { display: 'none' },
+} as const;
+
+// A tag that does not fit beside the label (large text on a phone) wraps under it rather than
+// squeezing the label; the padding keeps a one-line row at SIDENAV.rowHeight.
+const taggedRowSx = {
+  flexWrap: 'wrap',
+  height: 'auto',
+  py: `${tagInset}px`,
+  rowGap: `${tagInset}px`,
 } as const;
 
 export type SidenavNavRowProps = {
@@ -77,6 +89,7 @@ export const SidenavNavRow = ({
       sx={[
         theme => ({
           ...navRowSx(theme, active),
+          ...(trailing ? taggedRowSx : undefined),
           ...(disabled && { opacity: 0.5, pointerEvents: 'none' }),
         }),
         ...(Array.isArray(sx) ? sx : [sx]),

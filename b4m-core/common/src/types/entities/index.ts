@@ -95,6 +95,7 @@ export * from './IngestedEmailTypes';
 export * from './InternalTeamMemberTypes';
 export * from './SlackDevWorkspaceTypes';
 export * from './EmailTypes';
+export * from './EmailAssetTypes';
 export * from './LatticeTypes';
 export * from './SoftwareSchedulerTypes';
 export * from './SystemSecretsTypes';

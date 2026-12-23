@@ -17,6 +17,7 @@ import {
   ProductionActionSchema,
   STUDIO_COMPOSITION_LIMITS,
   StudioCompositionCreateInputSchema,
+  StudioLocalFileIdSchema,
   StudioShotSchema,
   StudioTimelineSchema,
   type ProductionActionResponse,
@@ -24,7 +25,7 @@ import {
   type StudioCompositionResponse,
   type StudioFileMediaKind,
 } from '@bike4mind/common';
-import type { DirectPricing } from './directSteps';
+import type { DirectLocalSteps, DirectPricing, DirectStepModes } from './directSteps';
 
 /**
  * The Studio place's Productions tab: the account's Studio compositions, read and edited over
@@ -91,12 +92,26 @@ export const productionReorderSchema = z
 export type ProductionReorder = z.infer<typeof productionReorderSchema>;
 
 export const productionRenderRequestSchema = z
-  .object({ id: productionIdSchema, outputIds: z.array(timelineIdSchema).min(1).max(8) })
+  .object({
+    id: productionIdSchema,
+    outputIds: z.array(timelineIdSchema).min(1).max(8),
+    // Leave out the clips kept only on this computer instead of refusing the export.
+    skipLocalMedia: z.boolean().optional(),
+  })
   .strict();
 export type ProductionRenderRequest = z.infer<typeof productionRenderRequestSchema>;
 
 export const productionFileRefSchema = z.object({ fileId: productionIdSchema }).strict();
 export type ProductionFileRef = z.infer<typeof productionFileRefSchema>;
+
+/** A take or clip source to preview: a Library file, or a local file of `productionId` (StudioLocalFileIdSchema). */
+export const productionAssetRefSchema = z
+  .object({
+    fileId: z.union([productionIdSchema, StudioLocalFileIdSchema]),
+    productionId: productionIdSchema.optional(),
+  })
+  .strict();
+export type ProductionAssetRef = z.infer<typeof productionAssetRefSchema>;
 
 export interface ProductionSummary {
   id: string;
@@ -118,6 +133,8 @@ export interface ProductionClip {
   label: string;
   startMs: number;
   durationMs: number;
+  /** Kept only on the computer that made it; an export leaves it out. */
+  localOnly?: boolean;
 }
 
 export interface ProductionVideoTrack {
@@ -140,6 +157,8 @@ export interface ProductionDetail extends ProductionSummary {
   videoTracks: ProductionVideoTrack[];
   /** Voice, music, sfx and caption clips, which this tab shows only as a count. */
   otherClipCount: number;
+  /** Labels of the enabled clips kept only on the computer that made them; an export leaves them out. */
+  localOnlyClips: string[];
   brief: StudioCompositionBrief;
   brandKit: StudioBrandKit;
 }
@@ -204,12 +223,30 @@ export const isRenderInFlight = (job: Pick<ProductionRenderJob, 'state'>): boole
   RENDER_IN_FLIGHT_STATES.includes(job.state);
 
 // Direct (the AI director); see DirectButton.tsx and main/chat/productions/registerDirect.ts.
+const directStepModeSchema = z.enum(['local', 'cloud']).optional();
+export const directStepModesSchema = z
+  .object({
+    images: directStepModeSchema,
+    clips: directStepModeSchema,
+    voiceover: directStepModeSchema,
+    music: directStepModeSchema,
+    soundEffects: directStepModeSchema,
+  })
+  .strict();
+
 export const productionDirectRequestSchema = z
   .object({
     id: productionIdSchema,
     brief: z.string().trim().min(1).max(1000),
     steps: DirectorStepsSchema.optional(),
     productFileId: productionIdSchema.optional(),
+    /** Saved on this computer for the production; absent leaves the saved choice alone. */
+    modes: directStepModesSchema.optional(),
+    /** The Kokoro voice for a local voiceover, saved on this computer for the production. */
+    voice: z
+      .string()
+      .regex(/^[a-z]{2}_[a-z0-9]+$/)
+      .optional(),
     productFileIds: z.array(productionIdSchema).max(20).optional(),
     contextFileIds: z.array(productionIdSchema).max(50).optional(),
   })
@@ -231,6 +268,14 @@ export interface ProductionDirectState {
   /** The saved step choices; an unset step is on. */
   steps: DirectorSteps;
   pricing: DirectPricing;
+  /** How the dialog names the key-frame backend local mode would use; null or absent when none is usable. */
+  localImageBackend?: string | null;
+  /** The saved local/cloud choice per step; an unset step runs in the cloud. */
+  modes?: DirectStepModes;
+  /** The saved Kokoro voice for a local voiceover. */
+  voice?: string;
+  /** Which steps can run on this computer; absent when the build cannot tell, which offers no local choice. */
+  local?: DirectLocalSteps;
 }
 
 export interface ProductionDirectStart {
@@ -288,6 +333,45 @@ export interface ProductionsPlanningApi {
   clearLinkedFolder?(ref: ProductionRef): Promise<ProductionsResult<null>>;
   /** The production's linked folder, or null. */
   linkedFolder?(ref: ProductionRef): Promise<ProductionsResult<string | null>>;
+  /** What the local scan of the linked folder found, for the user to review; null when no folder is linked. */
+  projectScan?(ref: ProductionRef): Promise<ProductionsResult<ProductionProjectScan | null>>;
+  /** Saves the reviewed scan into the brand kit, uploading the logo and page screenshots it asks for. */
+  importProject?(request: ProductionProjectImport): Promise<ProductionsResult<ProductionProjectImported>>;
+  /** The project screenshots uploaded for this production, best first. */
+  projectScreens?(ref: ProductionRef): Promise<ProductionsResult<string[]>>;
+}
+
+export interface ProductionProjectScan {
+  name?: string;
+  tagline?: string;
+  summary?: string;
+  copy: string[];
+  /** #RRGGBB. */
+  colors: string[];
+  fontFamily?: string;
+  /** The logo's file name, when the folder has one. */
+  logoName?: string;
+  /** Whether a static page was found to screenshot. */
+  hasPage: boolean;
+}
+
+export const productionProjectImportSchema = z
+  .object({
+    id: productionIdSchema,
+    colors: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).max(STUDIO_COMPOSITION_LIMITS.brandColorsMax),
+    fontFamily: z.string().trim().min(1).max(100).optional(),
+    logo: z.boolean(),
+    screenshots: z.boolean(),
+  })
+  .strict();
+export type ProductionProjectImport = z.infer<typeof productionProjectImportSchema>;
+
+export interface ProductionProjectImported {
+  screenFileIds: string[];
+  logoFileId: string | null;
+  /** Why a screenshot or the logo was left out, one line each. */
+  skipped: string[];
+  detail: ProductionDetail;
 }
 
 export const productionContextRequestSchema = z
@@ -327,7 +411,13 @@ export const productionActionRequestSchema = z
   .strict();
 export type ProductionActionCall = z.infer<typeof productionActionRequestSchema>;
 
-export const productionVariationSchema = z.object({ body: StudioCompositionCreateInputSchema }).strict();
+export const productionVariationSchema = z
+  .object({
+    body: StudioCompositionCreateInputSchema,
+    // The production copied from, so the copy gets its own copies of the source's local files.
+    fromId: productionIdSchema.optional(),
+  })
+  .strict();
 export type ProductionVariation = z.input<typeof productionVariationSchema>;
 
 /** The full production the editor works on; dates as ISO 8601 so it crosses IPC as plain data. */
@@ -341,8 +431,13 @@ export interface ProductionAsset {
   fileName: string;
   mimeType: string;
   mediaKind: StudioFileMediaKind;
-  /** A `b4m-media:` URL, or null when it cannot be previewed: blocked, not a playable type, or over the size cap. */
+  /**
+   * A `b4m-media:` or `b4m-production-media:` URL, or null when it cannot be previewed: blocked, not a playable
+   * type, over the size cap, or a local file that is not on this computer.
+   */
   url: string | null;
+  /** Kept only on the computer that generated it, never uploaded. */
+  localOnly?: boolean;
 }
 
 export interface ProductionSpeechScript {
@@ -362,7 +457,7 @@ export interface ProductionsEditingApi {
   /** Creates the hook-variation copy and answers with it. */
   variation(request: ProductionVariation): Promise<ProductionsResult<ProductionDetail>>;
   /** A Library file a clip or take uses, cached locally for preview (for the app run). */
-  asset(ref: ProductionFileRef): Promise<ProductionsResult<ProductionAsset>>;
+  asset(ref: ProductionAssetRef): Promise<ProductionsResult<ProductionAsset>>;
   speechScript(ref: ProductionFileRef): Promise<ProductionsResult<ProductionSpeechScript | null>>;
   /** A director tool call changed a production outside the editor; returns the unsubscribe. */
   onChanged?(listener: (event: ProductionChangedEvent) => void): () => void;
