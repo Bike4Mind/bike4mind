@@ -2511,9 +2511,6 @@ export const FileContent = ({
   const [content, setContent] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
   const { fileUrl: signedUrl, waiting: waitingForUrl } = useFileUrlWhenReady(file, initialSignedUrl);
-  // A fresh upload has no link until its scan is done; hold the spinner until the link arrives or the
-  // hook stops asking, rather than reporting the content as missing.
-  const readyToShow = !!signedUrl || !waitingForUrl;
   // The passage a citation click asked us to mark (#3038), narrowed to THIS file. The anchor is a
   // single store slot shared by every open tab, so without the id guard a citation into one
   // document would mark whatever text happens to collide in the others.
@@ -2524,11 +2521,16 @@ export const FileContent = ({
     const fetchContent = async () => {
       if (!file?.mimeType) return;
 
-      // The PDF branch below renders PdfViewer straight off `signedUrl` and never reads
-      // `content`; fetching it here would re-download the file and extract its text on the
-      // main thread through the lazily-loaded unpdf (and its ~1.6 MB pdf.js bundle) for nothing.
-      // Audio and video play straight off the URL too; their bytes are never text.
-      if (file.mimeType === SupportedFabFileMimeTypes.PDF || isMediaOnlyMimeType(file.mimeType)) {
+      // These viewers load their own bytes. For text, wait for the URL hook so a separate
+      // metadata request cannot keep the viewer loading after the polling window ends.
+      if (
+        !signedUrl ||
+        file.mimeType === SupportedFabFileMimeTypes.PDF ||
+        file.mimeType === SupportedFabFileMimeTypes.DOCX ||
+        file.mimeType === SupportedFabFileMimeTypes.XLS ||
+        file.mimeType === SupportedFabFileMimeTypes.XLSX ||
+        isMediaOnlyMimeType(file.mimeType)
+      ) {
         setContent('');
         setIsLoading(false);
         return;
@@ -2538,10 +2540,7 @@ export const FileContent = ({
         setIsLoading(true);
 
         // If the signed URL is expired or about to expire (within 5 minutes), refresh it
-        if (
-          !signedUrl ||
-          (file.fileUrlExpireAt && new Date(file.fileUrlExpireAt).getTime() - Date.now() < 5 * 60 * 1000)
-        ) {
+        if (file.fileUrlExpireAt && new Date(file.fileUrlExpireAt).getTime() - Date.now() < 5 * 60 * 1000) {
           const refreshedFile = await getFabFileByIdFromServer(file.id);
           if (refreshedFile.fileUrl) {
             const fetchedContent = await getContentFromFabfile({
@@ -2555,7 +2554,7 @@ export const FileContent = ({
         }
 
         const fetchedContent = await getContentFromFabfile({
-          fileUrl: signedUrl || file.fileUrl,
+          fileUrl: signedUrl,
           mimeType: file.mimeType,
           bustCache,
         });
@@ -2570,19 +2569,19 @@ export const FileContent = ({
     };
 
     fetchContent();
-  }, [file?.id, file?.mimeType, file?.fileUrlExpireAt, file?.fileUrl, signedUrl, bustCache]); // specific file properties, not the whole file object
+  }, [file?.id, file?.mimeType, file?.fileUrlExpireAt, signedUrl, bustCache]); // specific file properties, not the whole file object
 
   // The player re-signs its own URL, so it does not wait for the file's link below.
   if (file && !fetching && isMediaOnlyMimeType(file.mimeType)) {
     return (
       <Stack spacing={2} sx={{ p: 2, height: '100%', overflow: 'auto' }}>
-        <MediaPlayer file={{ ...file, fileUrl: signedUrl || file.fileUrl }} />
+        <MediaPlayer file={{ ...file, fileUrl: signedUrl }} />
         <GenerationDetails file={file} />
       </Stack>
     );
   }
 
-  if (!file || fetching || isLoading || !readyToShow) {
+  if (!file || fetching || isLoading || waitingForUrl) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
         <CircularProgress />
@@ -2686,7 +2685,7 @@ export const FileContent = ({
     case SupportedFabFileMimeTypes.JSON:
       return <JSONViewer content={content} />;
     case SupportedFabFileMimeTypes.TXT_PLAIN:
-      if (!signedUrl && readyToShow)
+      if (!signedUrl)
         return (
           <Stack display={'flex'} justifyContent={'center'} alignItems={'center'}>
             <Typography level="h1" color="danger">

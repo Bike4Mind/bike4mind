@@ -30,41 +30,44 @@ export function useFileUrlWhenReady(
     setSettled(undefined);
     if (!fileId || fileUrl || blocked) return;
 
-    let cancelled = false;
-    let timeoutId: ReturnType<typeof setTimeout>;
-    const giveUpAt = Date.now() + FILE_URL_POLL_WINDOW_MS;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let nextPoll: ReturnType<typeof setTimeout>;
+    const deadline = setTimeout(() => {
+      clearTimeout(nextPoll);
+      controller.abort();
+      setSettled({ fileId });
+    }, FILE_URL_POLL_WINDOW_MS);
+
     const poll = async () => {
       try {
-        const fresh = await getFabFileByIdFromServer(fileId);
-        if (cancelled) return;
-        if (fresh.fileUrl) {
-          setSettled({ fileId, url: fresh.fileUrl });
-          return;
-        }
-        // Only a 'clean' file gets a link (see isImageServeable), so a blocked file, or a clean one the
-        // server still sends without a link (nothing stored), will never get one.
-        if (fresh.moderationStatus === 'blocked' || fresh.moderationStatus === 'clean') {
-          setSettled({ fileId });
+        const fresh = await getFabFileByIdFromServer(fileId, signal);
+        if (signal.aborted) return;
+        // The server only issues a link for clean files. A blocked file, or a clean file
+        // with no stored content, has no link to wait for.
+        if (fresh.moderationStatus === 'blocked' || fresh.moderationStatus === 'clean' || fresh.fileUrl) {
+          clearTimeout(deadline);
+          setSettled({ fileId, url: fresh.moderationStatus === 'blocked' ? undefined : fresh.fileUrl });
           return;
         }
       } catch (error) {
+        if (signal.aborted) return;
         console.warn('File link check failed; will retry:', error);
       }
-      if (cancelled) return;
-      if (Date.now() < giveUpAt) timeoutId = setTimeout(poll, FILE_URL_POLL_INTERVAL_MS);
-      else setSettled({ fileId });
+      nextPoll = setTimeout(poll, FILE_URL_POLL_INTERVAL_MS);
     };
-    timeoutId = setTimeout(poll, FILE_URL_POLL_INTERVAL_MS);
+    nextPoll = setTimeout(poll, FILE_URL_POLL_INTERVAL_MS);
 
     return () => {
-      cancelled = true;
-      clearTimeout(timeoutId);
+      controller.abort();
+      clearTimeout(deadline);
+      clearTimeout(nextPoll);
     };
   }, [fileId, fileUrl, blocked]);
 
   const mine = settled?.fileId === fileId ? settled : undefined;
   return {
-    fileUrl: fileUrl || mine?.url,
+    fileUrl: blocked ? undefined : fileUrl || mine?.url,
     waiting: !!fileId && !fileUrl && !blocked && !mine,
   };
 }

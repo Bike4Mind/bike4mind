@@ -99,7 +99,9 @@ vi.mock('./DOCXViewer', () => ({
 }));
 vi.mock('./CSVViewer', () => ({ default: () => null }));
 vi.mock('./JSONViewer', () => ({ default: () => null }));
-vi.mock('./XLSXViewer', () => ({ default: () => null }));
+vi.mock('./XLSXViewer', () => ({
+  default: ({ fileUrl }: { fileUrl: string }) => <div data-testid="xlsx-url">{fileUrl}</div>,
+}));
 vi.mock('../Charts/MermaidChart', () => ({ default: () => null }));
 vi.mock('../Charts/RechartsRenderer', () => ({ default: () => null }));
 vi.mock('../Chess/ChessBoard', () => ({ default: () => null }));
@@ -116,6 +118,7 @@ const docx = (fileUrl: string) =>
     fileName: 'notes.docx',
     mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     fileSize: 10,
+    moderationStatus: 'clean',
     fileUrl,
   }) as unknown as IFabFileDocument;
 
@@ -244,6 +247,22 @@ describe('KnowledgeViewer after an AI edit that moves the file', () => {
       expect(screen.getByTestId('docx-url').textContent).toBe(NEW_URL);
     });
 
+    it('ends the wait when a metadata request stalls past the deadline', async () => {
+      h.fetchFile.mockResolvedValue(held('pending'));
+      await applyEdit();
+      const response = Promise.withResolvers<IFabFileDocument>();
+      h.fetchFile.mockReturnValue(response.promise);
+
+      await wait(59_000);
+      expect(screen.getByRole('progressbar')).toBeTruthy();
+      await wait(1_000);
+
+      expect(screen.getByText('Error: DOCX content not available')).toBeTruthy();
+      expect(screen.queryByRole('progressbar')).toBeNull();
+      await act(async () => response.resolve(docx(NEW_URL)));
+      expect(screen.queryByTestId('docx-url')).toBeNull();
+    });
+
     it.each([
       ['the scan blocks the file', 'blocked', 5_000],
       ['the file is clean but has no stored content', 'clean', 2_000],
@@ -284,9 +303,9 @@ describe('KnowledgeViewer opening a freshly uploaded file', () => {
   });
 
   it.each([
-    ['DOCX', docx(NEW_URL)],
-    ['Excel', xlsx],
-  ])('keeps loading a %s file until its scan is done, then shows it', async (kind, file) => {
+    ['DOCX', docx(NEW_URL), 'docx-url'],
+    ['Excel', xlsx, 'xlsx-url'],
+  ])('keeps loading a %s file until its scan is done, then shows it', async (kind, file, viewerTestId) => {
     h.fetchFile.mockReset().mockResolvedValue(scanning(file));
     useSessionLayout.setState({
       layout: 'vertical',
@@ -302,11 +321,13 @@ describe('KnowledgeViewer opening a freshly uploaded file', () => {
       </CssVarsProvider>
     );
     await wait(20_000);
+    expect(screen.queryByTestId(viewerTestId)).toBeNull();
     expect(screen.queryByText(`Error: ${kind} content not available`)).toBeNull();
     expect(screen.getByRole('progressbar')).toBeTruthy();
 
     h.fetchFile.mockResolvedValue(file);
     await wait(1_000);
+    expect(screen.getByTestId(viewerTestId).textContent).toBe(NEW_URL);
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.queryByText(`Error: ${kind} content not available`)).toBeNull();
   });
