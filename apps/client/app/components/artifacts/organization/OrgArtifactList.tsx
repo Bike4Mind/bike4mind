@@ -5,7 +5,6 @@ import { toast } from 'sonner';
 import type { OrgArtifactSummary } from '@bike4mind/common';
 import { useOrgArtifactList, useOrgArtifactMutations } from '@client/app/hooks/data/orgArtifacts';
 import { formatRelativeDate } from '@client/app/components/artifacts/library/artifactLibraryFormat';
-import { apiErrorMessage } from '@client/app/components/artifacts/library/ArtifactManageAccessModal';
 
 /** The library's Organization segment: copies the caller can open, and the deleted ones they can restore. */
 export function OrgArtifactList() {
@@ -15,10 +14,7 @@ export function OrgArtifactList() {
   const { restore } = useOrgArtifactMutations();
 
   const onRestore = (item: OrgArtifactSummary) =>
-    restore.mutate(item.id, {
-      onSuccess: () => toast.success(`Restored "${item.title}"`),
-      onError: failure => toast.error(apiErrorMessage(failure, 'Could not restore this artifact')),
-    });
+    restore.mutate(item.id, { onSuccess: () => toast.success(`Restored "${item.title}"`) });
 
   const renderItems = () => {
     if (isPending) return <ListSkeleton />;

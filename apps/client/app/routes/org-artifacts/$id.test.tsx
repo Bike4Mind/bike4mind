@@ -58,14 +58,17 @@ const notFound = Object.assign(new Error('Not found'), { isAxiosError: true, res
 
 const renderPage = () => {
   const client = new QueryClient();
-  render(
+  const { unmount } = render(
     <QueryClientProvider client={client}>
       <CssVarsProvider theme={appTheme}>
         <OrgArtifactPage />
       </CssVarsProvider>
     </QueryClientProvider>
   );
-  return { reload: () => act(() => client.invalidateQueries({ queryKey: ['org-artifact', 'copy-1'] })) };
+  return {
+    unmount,
+    reload: () => act(() => client.invalidateQueries({ queryKey: ['org-artifact', 'copy-1'] })),
+  };
 };
 
 describe('the organization artifact page', () => {
@@ -150,10 +153,33 @@ describe('the organization artifact page', () => {
     );
   });
 
-  it('deletes after confirming, leaves the page and offers Undo', async () => {
+  it('does not call an update shown when the new version could not load', async () => {
+    h.get.mockResolvedValue(copy(1));
+    renderPage();
+    fireEvent.click(await screen.findByTestId('org-artifact-update-btn'));
+    h.get.mockRejectedValue(Object.assign(new Error('refused'), { isAxiosError: true, response: { status: 400 } }));
+    fireEvent.click(screen.getByTestId('fake-update'));
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith("Couldn't load the latest version. Try again."));
+    expect(screen.queryByTestId('org-artifact-updated-notice')).not.toBeInTheDocument();
+  });
+
+  it('closes the access dialog when managers lower their own access', async () => {
+    const access = { data: { everyoneRole: null, members: [] } };
+    const serve = (page: unknown) =>
+      h.get.mockImplementation(async (url: string) => (url.endsWith('/access') ? access : page));
+    serve(copy(1));
+    const { reload } = renderPage();
+    fireEvent.click(await screen.findByTestId('org-artifact-access-btn'));
+    expect(await screen.findByTestId('org-artifact-access-dialog')).toBeInTheDocument();
+    serve(copy(1, { role: 'view' }));
+    await reload();
+    await waitFor(() => expect(screen.queryByTestId('org-artifact-access-dialog')).not.toBeInTheDocument());
+  });
+
+  const deleteAndLeave = async () => {
     h.get.mockResolvedValue(copy(1));
     h.delete.mockResolvedValue({});
-    renderPage();
+    const { unmount } = renderPage();
     fireEvent.click(await screen.findByTestId('org-artifact-more-btn'));
     fireEvent.click(await screen.findByTestId('org-artifact-menu-delete'));
     expect(h.delete).not.toHaveBeenCalled();
@@ -163,8 +189,27 @@ describe('the organization artifact page', () => {
       expect(h.navigate).toHaveBeenCalledWith({ to: '/artifacts', search: { show: 'organization' } })
     );
     expect(h.delete).toHaveBeenCalledWith('/api/org-artifacts/copy-1');
+    // As in the app: the toast with Undo outlives the page.
+    unmount();
+    h.navigate.mockReset();
+    return () => act(async () => h.toastSuccess.mock.calls[0][1].action.onClick());
+  };
+
+  it('deletes after confirming, leaves the page and offers Undo', async () => {
+    const pressUndo = await deleteAndLeave();
     h.post.mockResolvedValue({});
-    await act(async () => h.toastSuccess.mock.calls[0][1].action.onClick());
+    await pressUndo();
     expect(h.post).toHaveBeenCalledWith('/api/org-artifacts/copy-1/restore');
+    await waitFor(() =>
+      expect(h.navigate).toHaveBeenCalledWith({ to: '/org-artifacts/$id', params: { id: 'copy-1' } })
+    );
+  });
+
+  it('says so when Undo fails after the page is gone', async () => {
+    const pressUndo = await deleteAndLeave();
+    h.post.mockRejectedValue(notFound);
+    await pressUndo();
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith('Could not restore this artifact'));
+    expect(h.navigate).not.toHaveBeenCalled();
   });
 });

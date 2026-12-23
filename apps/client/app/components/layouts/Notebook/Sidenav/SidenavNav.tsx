@@ -368,7 +368,10 @@ const SidenavNav = ({ section = 'all' }: { section?: 'pinned' | 'scroll' | 'all'
           <WidgetsOutlinedIcon sx={{ fontSize: '18px' }} />
         </NavIcon>
       ),
-      isActive: location.pathname === '/artifacts' || location.pathname.startsWith('/artifacts/'),
+      isActive:
+        location.pathname === '/artifacts' ||
+        location.pathname.startsWith('/artifacts/') ||
+        location.pathname.startsWith('/org-artifacts/'),
       onClick: () => {
         closeOnMobile();
         navigate({ to: '/artifacts' });

@@ -20,11 +20,12 @@ const CONTENT = {
 };
 
 const renderFrame = () => {
-  render(
+  const withDocument = (document: typeof CONTENT) => (
     <CssVarsProvider theme={appTheme}>
-      <OrgArtifactFrame title="Plan" document={CONTENT} />
+      <OrgArtifactFrame title="Plan" document={document} />
     </CssVarsProvider>
   );
+  const { rerender } = render(withDocument(CONTENT));
   const frame = screen.getByTestId<HTMLIFrameElement>('org-artifact-frame');
   const frameWindow = frame.contentWindow as Window;
   const post = vi.spyOn(frameWindow, 'postMessage').mockImplementation(() => undefined);
@@ -32,7 +33,7 @@ const renderFrame = () => {
     act(() => {
       window.dispatchEvent(new MessageEvent('message', { data, source }));
     });
-  return { frame, post, send };
+  return { frame, post, send, show: (document: typeof CONTENT) => rerender(withDocument(document)) };
 };
 const click = (target: string, index: number) => ({ type: 'b4m-org-artifact-click', target, index });
 
@@ -51,6 +52,15 @@ describe('OrgArtifactFrame', () => {
     expect(post).not.toHaveBeenCalled();
     send({ type: 'b4m-org-artifact-ready' });
     expect(post).toHaveBeenCalledWith({ type: 'b4m-org-artifact-document', html: CONTENT.html }, '*');
+  });
+
+  it('hands over a newer page, and the same one again when the frame reloads', () => {
+    const { post, send, show } = renderFrame();
+    send({ type: 'b4m-org-artifact-ready' });
+    show({ html: '<p>Newer</p>', links: [] });
+    send({ type: 'b4m-org-artifact-ready' });
+    const newer = [{ type: 'b4m-org-artifact-document', html: '<p>Newer</p>' }, '*'];
+    expect(post.mock.calls.slice(1)).toEqual([newer, newer]);
   });
 
   it('opens web and email links by number, and nothing else', () => {
