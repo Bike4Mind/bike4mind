@@ -1420,6 +1420,12 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/preview-sleep` | GET, POST | jwt | - | - | no | - | 1: `components/PreviewSleepBanner.tsx` |
 
+### print-sandbox
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/print-sandbox` | GET | handler | - | - | no | - | 1: `utils/printToPdf.ts` |
+
 ### projects
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
