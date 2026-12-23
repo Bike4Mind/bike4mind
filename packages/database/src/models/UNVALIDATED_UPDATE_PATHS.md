@@ -226,6 +226,7 @@ The table below remains the literal-update inventory, not proof that all databas
 | EmailJob | `status` | enum | `infra/email/EmailJobModel.ts#EmailJobRepository.claimForStart` | route-schema | `apps/client/pages/api/admin/email/jobs/[id]/start.ts#claimForStart` | Writer sets QUEUED constant; sole caller spreads only startedBy |
 | EmailJob | `status` | enum | `infra/email/EmailJobModel.ts#EmailJobRepository.claimScheduledForQueue` | schema | `runValidators` | Writer sets QUEUED constant and startedBy scheduler |
 | EmailJob | `status` | enum | `infra/email/EmailJobModel.ts#EmailJobRepository.completeRun` | schema | `runValidators` | Writer sets constant EmailJobStatus.COMPLETED |
+| EmailJob | `status` | enum | `infra/email/EmailJobModel.ts#EmailJobRepository.failRefusedSchedule` | schema | `runValidators` | Writer sets constant EmailJobStatus.FAILED |
 | EmailJob | `status` | enum | `infra/email/EmailJobModel.ts#EmailJobRepository.transitionStatus` | schema | `runValidators` | Caller passes EmailJobStatus constants for from and to |
 | EmailPreferences | `suppressionReason` | enum | `infra/email/EmailPreferencesModel.ts#EmailPreferencesRepository.suppress` | schema | `runValidators` | Reason comes from the SES feedback handler |
 | EmailPreferences | `unsubscribedCategories` | enum | `infra/email/EmailPreferencesModel.ts#EmailPreferencesRepository.suppress` | schema | `runValidators` | Inserts an empty list on upsert |
