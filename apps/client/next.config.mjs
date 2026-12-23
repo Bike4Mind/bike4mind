@@ -36,16 +36,21 @@ const HELP_EMBEDDINGS = ['./app/generated/help-embeddings.json', './app/generate
 
 const selfHostResolveAlias = process.env.B4M_SELF_HOST === 'true' ? { sst: '@bike4mind/resource' } : {};
 
-// Kept in step with app/(spa)/isStaticAssetPath.ts: a missing asset-shaped path must stay a 404
-// rather than get the app shell. server/__tests__/appShellFallbackRouting.test.ts checks they agree.
-const STATIC_ASSET_EXTENSIONS = 'js|mjs|cjs|wasm|json|css|map|jpe?g|png|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot';
+// The same list as app/(spa)/isStaticAssetPath.ts: a missing asset-shaped path must stay a 404
+// rather than get the app shell. server/__tests__/appShellFallbackRouting.test.ts fails if they differ.
+export const STATIC_ASSET_EXTENSIONS =
+  'js|mjs|cjs|wasm|json|css|map|jpe?g|png|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot';
 
-// Serves every client route the one prebuilt `/` page, so all of them get the same HTML bytes. A
-// fallback rewrite runs only after every page, route handler, public file and afterFiles rewrite has
-// failed to match, so none of those needs listing here. Matching is case-insensitive, like the asset
-// check. The QA test pages take arbitrary keys that can look like file names.
+// OpenNext matches rewrite sources case-sensitively and `next start` case-insensitively, so every
+// letter is spelled as a two-case class to mean the same under both (`.PNG` is an asset either way).
+// Only for letters outside escapes: the pattern below has none.
+const anyCase = pattern => pattern.replace(/[a-z]/g, letter => `[${letter}${letter.toUpperCase()}]`);
+
+// Serves every client route the one prebuilt `/` page. A fallback rewrite runs only after every page,
+// route handler, public file, afterFiles rewrite and dynamic route has failed to match, so none of
+// those needs listing here. The QA test pages take arbitrary keys that can look like file names.
 const APP_SHELL_FALLBACK_REWRITE = {
-  source: `/:path((?!_next/)(?:(?:admin/qa/tests|status/tests)/.*|(?!.*\\.(?:${STATIC_ASSET_EXTENSIONS})$).+))`,
+  source: `/:path(${anyCase(`(?!_next/)(?:(?:admin/qa/tests|status/tests)/.*|(?!.*\\.(?:${STATIC_ASSET_EXTENSIONS})$).+)`)})`,
   destination: '/',
 };
 
