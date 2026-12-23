@@ -134,6 +134,12 @@ describe('shellApproval per part', () => {
       '[[ (-v BASH_VERSINFO[PATH=0]) ]]; ls',
       `[[ x =~ ^(a|"$[PATH$'='0]")$ ]]; ls`,
       '[ -n\n PATH=0\n ]; ls',
+      '[ -f x || ./other ]; ls',
+      '[ -n x || PATH=/e || y ]; ls',
+      '[ -n x | ./other ]; ls',
+      '[ -n x & ./other ]; ls',
+      '[ $n > 5 ]; ls',
+      '[ a >> f ]; ls',
     ])('needs its own approval when it changes shell state: %s', async command => {
       const { prompt, byRule, byChat, offered } = await cover(command);
       expect(prompt.repeatSafe).toBeUndefined();
@@ -157,6 +163,7 @@ describe('shellApproval per part', () => {
     ])('leaves the commands it only chooses between covered: %s', async shape => {
       const test = await cover(shape.replace('@', 'npm test'));
       expect({ byRule: test.byRule, byChat: test.byChat }).toEqual({ byRule: true, byChat: true });
+      expect(test.prompt.byPart).toBe(true);
       expect((await cover(shape.replace('@', 'ls'))).prompt.repeatSafe).toBe(true);
     });
 

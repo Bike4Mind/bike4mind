@@ -170,6 +170,15 @@ describe('scanShell', () => {
       '[ -n "${K[0]^=x}" ]',
       '[ -n "${b[9],,=x}" ]',
       '[ "${x:?$((N=1))}" = 1 ]',
+      '[[ -n ${b[b[0]-N++]} ]]',
+      '((1,$@=1))',
+      '((1,$*=1))',
+      '[ -f x || ls ]',
+      '[ -n x | ls ]',
+      '[ -n x & ls ]',
+      '[ -f x&&ls ]',
+      '[ $n > 5 ]',
+      '[ a >> f ]',
     ])('counts what the form assigns: %s', async form => {
       expect((await scan(`${form}; ls`)).unlistedForms).toEqual([{ text: form, changesState: true }]);
     });
@@ -213,6 +222,17 @@ describe('scanShell', () => {
       '[[ ${s^^a=b} == Y ]]',
       '[[ -f a &&\n  -f b ]]',
       '[[ ${s@Q} == x ]]',
+      '[ "${a[0]#*=}" = x ]',
+      '[ -f "$(dirname "$(pwd)")/a=b" ]',
+      '[ "${s?a=b}" = 1 ]',
+      '[[ 1+$((2))+N -eq 3 ]]',
+      '[ "$a" = "x|y" ]',
+      '[ "$a" = "x>y" ]',
+      "[ x = '>' ]",
+      String.raw`[ x = \> ]`,
+      '[ -f a -o -f b ]',
+      '[ "$(ls | wc -l)" -gt 0 ]',
+      '[[ a > b && -n x || y ]]',
       '[[ -n ${!x*} ]]',
       '[ "${x:?a=b}" = 1 ]',
       '[[ ${#files[@]} -gt ${MAX:?set MAX, e.g. MAX=10} ]]',
@@ -243,10 +263,20 @@ describe('scanShell', () => {
       expect(await changes('case x in a) echo "$(ls)";; b) ls;; esac')).toEqual([false]);
     });
 
-    it('lists a `(( ))` that parses as a command as a part, not a form', async () => {
-      const result = await scan('((N=1)); ls');
+    it.each([
+      ['((N=1)); ls', '((N=1))'],
+      ['! unset FOO; ls', 'unset FOO'],
+    ])('lists a form that parses as a command as a part: %s', async (command, part) => {
+      const result = await scan(command);
       expect(result).not.toHaveProperty('unlistedForms');
-      expect(result.commands.map(entry => entry.text)).toEqual(['((N=1))', 'ls']);
+      expect(result.commands.map(entry => entry.text)).toEqual([part, 'ls']);
+    });
+
+    it('reads each of two tests joined by an operator on its own', async () => {
+      expect((await scan('[ -f a ] || [ -f b ]')).unlistedForms).toEqual([
+        { text: '[ -f a ]', changesState: false },
+        { text: '[ -f b ]', changesState: false },
+      ]);
     });
 
     it('carries the forms of a nested script up', async () => {

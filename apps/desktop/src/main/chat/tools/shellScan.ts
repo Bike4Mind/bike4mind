@@ -211,9 +211,10 @@ export interface ShellScan {
   /** Set when the script exports or rebinds an environment variable every later part inherits, so its parts are not decided one by one. */
   setsEnvironment?: true;
   /**
-   * Each `unset`, `[ ]`, `[[ ]]`, `(( ))` and `case` in the script, which `commands` need not list. A `(( ))` that
-   * parses as a command, such as `((N=1))`, is in `commands` instead. A consumer that needs the call to be made only of
-   * `commands` refuses any of them; one that asks whether a later part may run differently reads `changesState`.
+   * Each `unset`, `[ ]`, `[[ ]]`, `(( ))` and `case` in the script, which `commands` need not list. A `(( ))` or
+   * `unset` that parses as a command, such as `((N=1))` or `! unset N`, is in `commands` instead. A consumer that needs
+   * the call to be made only of `commands` refuses any of them; one that asks whether a later part may run differently
+   * reads `changesState`.
    */
   unlistedForms?: UnlistedForm[];
   /** A `git config` key the script sets that makes git run a program, such as `core.fsmonitor`. */
@@ -230,7 +231,10 @@ export interface ShellScan {
 export interface UnlistedForm {
   /** As written; for `case`, the header before its first pattern. */
   text: string;
-  /** It unsets or assigns a variable, which later parts then run with. */
+  /**
+   * It unsets or assigns a variable, which later parts then run with, or it is a `[` that holds more than its operands:
+   * a command of its own or a redirect that may write a file.
+   */
   changesState: boolean;
 }
 
@@ -1621,12 +1625,15 @@ function descriptorVariable(node: Node): string | null {
   return touching ? name : null;
 }
 
-/** Most `(( ))` parse as a `test_command` too; the rest, such as `((N=1))`, parse as commands and are listed so. */
+/**
+ * Most `(( ))` parse as a `test_command` too. The rest, such as `((N=1))`, and an `unset` after `!`, `time` or a
+ * redirect parse as commands and are listed so.
+ */
 const UNLISTED_FORMS: ReadonlySet<string> = new Set(['unset_command', 'test_command', 'case_statement']);
 
 /** An assignment, `++` or `--` in arithmetic text whose quoting is removed, whichever variable it names. */
 const ASSIGNS_ANY = new RegExp(
-  String.raw`(?:\b[A-Za-z_]\w*|\$\w+|[\])}])\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*[$(A-Za-z_]`
+  String.raw`(?:\b[A-Za-z_]\w*|\$(?:\w+|[@*])|[\])}])\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*[$(A-Za-z_]`
 );
 
 /** The parameter a `${ }` names, with the `#` or `!` before it. */
@@ -1639,14 +1646,15 @@ const MAX_EXPANSION_DEPTH = 100;
  * Reads the source of a test, a `case` word or its patterns as bash does, from the text alone: the parse splits some
  * expansions and leaves others as plain words. `assigns` is whether an expansion in it assigns a variable; one that is
  * unbalanced or not recognised counts. `words` are its words with the quoting removed, each expansion as a
- * placeholder, or as `{word}` for the default or replacement word it may give. `splitsLine` is whether it holds
- * an unquoted newline. With `arithmetic`, the whole text is read as one arithmetic expression.
+ * placeholder, or as `{word}` for the default or replacement word it may give. `endsTest` is whether it holds
+ * an unquoted newline, `|`, `&` or `>`, which a `[` does not take as an operand. With `arithmetic`, the
+ * whole text is read as one arithmetic expression.
  */
-function readFormText(text: string, arithmetic = false): { assigns: boolean; words: string[]; splitsLine: boolean } {
+function readFormText(text: string, arithmetic = false): { assigns: boolean; words: string[]; endsTest: boolean } {
   let at = 0;
   let depth = 0;
   let assigns = false;
-  let splitsLine = false;
+  let endsTest = false;
   // Above zero inside a command substitution, which runs in a subshell.
   let apart = 0;
 
@@ -1692,8 +1700,11 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
         // Only a space that ends a word of the form itself splits it.
         if (closers === '' && /\s/.test(char)) {
           out += '\0';
-          if (char === '\n') splitsLine = true;
-        } else if (char !== "'") out += char;
+          if (char === '\n') endsTest = true;
+        } else if (char !== "'") {
+          if (closers === '' && /[|&>]/.test(char)) endsTest = true;
+          out += char;
+        }
         at++;
       }
     }
@@ -1775,7 +1786,7 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
     .split('\0')
     .filter(word => word !== '');
   if (arithmetic) evaluate(words.join(' '));
-  return { assigns, words, splitsLine };
+  return { assigns, words, endsTest };
 }
 
 /**
@@ -1793,11 +1804,11 @@ function arithmeticAssigns(expression: string): boolean {
 /** Whether evaluating a test itself, apart from the substitutions in it, assigns a variable. */
 function testAssigns(source: string): boolean {
   if (source.startsWith('((')) return readFormText(source.slice(2, -2), true).assigns;
-  const { assigns, words, splitsLine } = readFormText(source);
+  const { assigns, words, endsTest } = readFormText(source);
   return (
     assigns ||
-    // A newline ends a `[`, so what follows is a command of its own that the parse took for an operand.
-    (splitsLine && !source.startsWith('[[')) ||
+    // What follows is a command of its own, or a file to write, that the parse took for an operand.
+    (endsTest && !source.startsWith('[[')) ||
     words.some((word, index) => {
       // `-v 'a[N=1]'` evaluates the subscript. The `-v` may be glued to what is before it: `(-v`, `x&&-v`.
       if (/(?:^|[(&|])-v$/.test(words[index - 1] ?? ''))
