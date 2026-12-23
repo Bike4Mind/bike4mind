@@ -42,27 +42,45 @@ export interface KeyFrameBrandDeps {
   getBrandKit(productionId: string): Promise<StudioBrandKit>;
   getFile(fileId: string): Promise<Pick<FileResponse, 'download_url' | 'mime_type' | 'file_size'>>;
   openDownload(url: string, signal: AbortSignal): Promise<{ stream: Readable; contentType: string }>;
+  /** Says why a brand image was left off; never given the download URL. */
+  warn?: (message: string) => void;
 }
 
-/** Downloads one Files image into `workDir/<name><ext>`; undefined when it is not a usable image or fails. */
+type Downloaded = { path: string } | { pending: true } | undefined;
+
+const withoutUrls = (text: string) => text.replace(/\b(?:https?|b4m-media):\/\/\S+/gi, '<url>');
+
+/**
+ * Downloads one Files image into `workDir/<name><ext>`. `pending` when Files does not serve it yet (a file is held
+ * until its upload is confirmed and scanned), undefined when it is not a usable image or fails.
+ */
 async function download(
   deps: KeyFrameBrandDeps,
   fileId: string,
   target: { workDir: string; name: string; extensions: Record<string, string>; maxBytes: number },
   signal: AbortSignal
-): Promise<string | undefined> {
+): Promise<Downloaded> {
+  const skip = (reason: string): undefined => {
+    deps.warn?.(`[studio] brand image ${fileId} left off the local scene: ${reason}`);
+    return undefined;
+  };
   try {
     const file = await deps.getFile(fileId);
     const extension = target.extensions[file.mime_type];
-    if (!file.download_url || !extension || file.file_size > target.maxBytes) return undefined;
+    if (!extension) return skip(`${file.mime_type || 'an unknown type'} is not a supported image`);
+    if (file.file_size > target.maxBytes) return skip(`${file.file_size} bytes is over the ${target.maxBytes} cap`);
+    if (!file.download_url) {
+      deps.warn?.(`[studio] brand image ${fileId} is not downloadable yet (upload or scan still pending)`);
+      return { pending: true };
+    }
     const opened = await deps.openDownload(file.download_url, signal);
     await mkdir(target.workDir, { recursive: true });
     const path = join(target.workDir, `${target.name}${extension}`);
     await pipeline(opened.stream, byteLimit(target.maxBytes), createWriteStream(path), { signal });
-    return path;
-  } catch {
+    return { path };
+  } catch (error) {
     signal.throwIfAborted();
-    return undefined;
+    return skip(withoutUrls(error instanceof Error ? error.message : String(error)));
   }
 }
 
@@ -74,26 +92,40 @@ export function createKeyFrameBrandSource(deps: KeyFrameBrandDeps): KeyFrameBran
   return async (productionId, workDir, signal) => {
     const kit = await deps.getBrandKit(productionId);
     const brand: KeyFrameBrand = { colors: kit.colors, ...(kit.fontFamily && { fontFamily: kit.fontFamily }) };
+    let pending = false;
+    const pathOf = (result: Downloaded): string | undefined => {
+      if (result && 'pending' in result) pending = true;
+      return result && 'path' in result ? result.path : undefined;
+    };
     const logoPath = kit.logoFileId
-      ? await download(
-          deps,
-          kit.logoFileId,
-          { workDir, name: 'brand-logo', extensions: LOGO_EXTENSION, maxBytes: MAX_LOGO_BYTES },
-          signal
+      ? pathOf(
+          await download(
+            deps,
+            kit.logoFileId,
+            { workDir, name: 'brand-logo', extensions: LOGO_EXTENSION, maxBytes: MAX_LOGO_BYTES },
+            signal
+          )
         )
       : undefined;
     // A project import also lists its logo among the product images; it is not a screen.
     const screenIds = [...new Set(kit.productFileIds ?? [])].filter(id => id !== kit.logoFileId).slice(0, MAX_SCREENS);
     const screenPaths: string[] = [];
     for (const [index, id] of screenIds.entries()) {
-      const path = await download(
-        deps,
-        id,
-        { workDir, name: `brand-screen-${index + 1}`, extensions: SCREEN_EXTENSION, maxBytes: MAX_SCREEN_BYTES },
-        signal
+      const path = pathOf(
+        await download(
+          deps,
+          id,
+          { workDir, name: `brand-screen-${index + 1}`, extensions: SCREEN_EXTENSION, maxBytes: MAX_SCREEN_BYTES },
+          signal
+        )
       );
       if (path) screenPaths.push(path);
     }
-    return { ...brand, ...(logoPath && { logoPath }), ...(screenPaths.length && { screenPaths }) };
+    return {
+      ...brand,
+      ...(logoPath && { logoPath }),
+      ...(screenPaths.length && { screenPaths }),
+      ...(pending ? { pending: true } : {}),
+    };
   };
 }

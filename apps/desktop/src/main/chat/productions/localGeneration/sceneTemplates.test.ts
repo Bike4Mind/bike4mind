@@ -9,6 +9,7 @@ import {
   sceneShot,
   sceneStat,
   sceneWords,
+  punchyPhrase,
   screenIndex,
   type SceneTemplate,
 } from './sceneStyle';
@@ -124,12 +125,28 @@ describe('scene words and stats', () => {
     };
     expect(sceneWords(captioned)).toEqual({ headline: 'Meet the shoe' });
     expect(sceneWords({ line: 'Run further.', options: { title: 'CTA', captions: true } })).toEqual({
-      headline: 'CTA',
+      headline: 'Run further.',
     });
     expect(sceneWords({ options: { title: 'CTA', description: 'Start free today' } })).toEqual({
       headline: 'Start free today',
     });
     expect(sceneWords({ options: { title: 'CTA' } })).toEqual({ headline: 'CTA' });
+  });
+
+  it('never shows the shot title over a captioned, description-less shot with a voice line', () => {
+    const shot = {
+      line: 'Five AI tools. One studio that turns your brief into a finished ad.',
+      options: { title: 'Studio timeline', intent: 'Showcase', captions: true },
+    };
+    expect(sceneWords(shot)).toEqual({ headline: 'Five AI tools.', kicker: 'Showcase' });
+    expect(punchyPhrase('Drop in your files, and Bike4Mind writes every shot for you')).toBe('Drop in your files');
+    expect(punchyPhrase('Every file you upload lives in one searchable library.')).toBe(
+      'Every file you upload lives in one searchable library.'
+    );
+    expect(punchyPhrase('Every single file you upload today lives in one place for good')).toBe(
+      'Every single file you upload today'
+    );
+    expect(punchyPhrase('All of your files and all of the chats live together forever')).toBe('All of your files');
   });
 
   it('finds a number worth counting, but not a year or a one', () => {

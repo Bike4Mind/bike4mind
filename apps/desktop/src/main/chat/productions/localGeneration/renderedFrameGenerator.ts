@@ -20,6 +20,8 @@ export interface KeyFrameBrand {
   logoPath?: string;
   /** Local copies of the product images (screenshots), in brand kit order. */
   screenPaths?: readonly string[];
+  /** Some brand image was not served yet, so the brand is read again soon instead of cached. */
+  pending?: boolean;
 }
 
 /** Reads the production's brand kit; may write the logo into `workDir`. */
@@ -38,6 +40,7 @@ const MAX_SCENE_SECONDS = 30;
 const PROBE_TTL_MS = 30_000;
 const VERSION_CHECK_TIMEOUT_MS = 30_000;
 const BRAND_TTL_MS = 5 * 60_000;
+const PENDING_BRAND_TTL_MS = 15_000;
 
 export function keyFrameSize(aspectRatio: string): { width: number; height: number } {
   const sizes: Record<string, { width: number; height: number }> = STUDIO_OUTPUT_DEFAULT_SIZES;
@@ -169,7 +172,9 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
 }
 
 let brandSource: KeyFrameBrandSource | null = null;
-const brands = createTtlMemo<KeyFrameBrand>(BRAND_TTL_MS);
+const brands = createTtlMemo<KeyFrameBrand>(BRAND_TTL_MS, undefined, brand =>
+  brand.pending ? PENDING_BRAND_TTL_MS : BRAND_TTL_MS
+);
 
 /** Main sets this once signed-in calls are possible; until then scenes use the default palette. */
 export function setKeyFrameBrandSource(source: KeyFrameBrandSource | null): void {

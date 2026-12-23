@@ -34,6 +34,14 @@ import { studioColor } from '../design/studioTokens';
 import { KokoroVoiceSelect } from './KokoroVoiceSelect';
 import { ProductContextField, type ContextFile } from './ProductContextField';
 
+/** The typed brief with the project's text added after it, once; an empty brief takes the project text. */
+export function withProjectBrief(brief: string, project: string): string {
+  const typed = brief.trim();
+  if (!typed) return project.slice(0, DIRECT_BRIEF_MAX_LENGTH);
+  if (typed.includes(project)) return brief;
+  return `${typed}\n\n${project}`.slice(0, DIRECT_BRIEF_MAX_LENGTH);
+}
+
 /** Opens a directed session beside the editor; `prompt` is its first turn, absent when continuing one. */
 export type OnDirected = (sessionId: string, prompt?: string) => void | Promise<void>;
 
@@ -357,9 +365,10 @@ export function useDirectLauncher({
                       productionId={productionId}
                       api={library}
                       disabled={starting}
+                      files={contextFiles}
                       onChange={setContextFiles}
                       onBusyChange={setPhotoBusy}
-                      onProjectBrief={setBrief}
+                      onProjectBrief={project => setBrief(current => withProjectBrief(current, project))}
                       {...(onProjectImported ? { onProjectImported } : {})}
                     />
                     <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
