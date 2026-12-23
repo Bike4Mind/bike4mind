@@ -177,6 +177,18 @@ const NOT_THIS_RULE: { pattern: RegExp; reason: string }[] = [
       'WRITES the state this rule later reads; it is not a retrieval gate.',
   },
   {
+    pattern: /\$gte:\s*\[vectorizedChunkCount,\s*'\$chunkCount'\]/,
+    reason:
+      'advanceVectorizeProgress deriving the `vectorized` flag as it stores a new count. It WRITES ' +
+      'completion state; it is not a retrieval gate.',
+  },
+  {
+    pattern: /vectorized:\s*true,\s*vectorizedChunkCount:\s*file\.chunkCount/,
+    reason:
+      'The pending-vectors backfill recording a file it has just counted as fully covered. A write, ' +
+      'only visible to `bindsBothCounters` because the object literal names both counters.',
+  },
+  {
     pattern: /vectorizedChunkCount\s*===\s*null/,
     reason:
       'Lake-health P3 (b4m-core/common/src/constants/lakeHealth.ts) asking whether indexing has ' +
