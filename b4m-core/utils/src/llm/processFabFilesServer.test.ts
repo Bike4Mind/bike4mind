@@ -531,6 +531,47 @@ describe('processFabFilesServer file notices', () => {
     });
   });
 
+  it.each([
+    ['an ingestion error', { error: 'provider down' }],
+    ['chunks still awaiting vectors', { chunkCount: 3, vectorizedChunkCount: 1 }],
+  ])('leaves the error field alone on the raw path for a file with %s', async (_label, fields) => {
+    const dependencies = deps();
+
+    await processFabFilesServer(
+      embeddingFactory,
+      [{ ...textFile('held'), ...fields }],
+      'prompt',
+      4000,
+      modelInfo,
+      async () => {},
+      dependencies
+    );
+
+    expect(dependencies.db.fabfiles.update).not.toHaveBeenCalled();
+  });
+
+  it('searches the chunks of a partly vectorized attachment instead of sending it raw', async () => {
+    const statuses: string[] = [];
+    const partial = {
+      ...textFile('partial'),
+      embeddingModel: embeddingFactory.defaultModel,
+      chunkCount: 3,
+      vectorizedChunkCount: 1,
+    };
+
+    await processFabFilesServer(
+      embeddingFactory,
+      [partial],
+      'prompt',
+      4000,
+      modelInfo,
+      async status => void statuses.push(status),
+      deps()
+    );
+
+    expect(statuses).toContain('Now doing retrieval augmented search');
+  });
+
   it('still logs an unrelated read error at error level', async () => {
     mockGetFileContent.mockRejectedValue(new Error('Cannot transfer object of unsupported type.'));
 
