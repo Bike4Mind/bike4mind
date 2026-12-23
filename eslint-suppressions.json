@@ -1470,6 +1470,11 @@
       "count": 1
     }
   },
+  "apps/client/pages/api/admin/email/templates/index.ts": {
+    "b4m/no-raw-entity-response": {
+      "count": 1
+    }
+  },
   "apps/client/pages/api/admin/event-metrics.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
