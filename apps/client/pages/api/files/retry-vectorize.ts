@@ -35,12 +35,12 @@ const handler = baseApi({ auth: 'jwtOnly', requiredScopes: FILES_WRITE_SCOPES })
     const queueUrl = getSourceQueueUrl('fabFileChunkQueue');
     if (!queueUrl) throw new Error('Chunk queue URL not found');
 
-    await consumeFileUploadBudget(req, 1);
-
     const previous = await fabFileRepository.claimVectorizeRetry(fabFileId);
-    if (!previous) throw new BadRequestError('FabFile is already being retried');
+    if (!previous) throw new BadRequestError('FabFile has nothing to retry yet or is already being retried');
 
     try {
+      // Spent after the claim, so a refused click does not use up an hourly slot.
+      await consumeFileUploadBudget(req, 1);
       const messageId = await sendToQueue(queueUrl, {
         fabFileId,
         // The owner, not the caller, so chunk policy and spend attribution do not change.
