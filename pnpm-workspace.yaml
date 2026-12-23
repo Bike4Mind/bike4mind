@@ -79,6 +79,7 @@ overrides:
   "ws@>=8.0.0 <8.23.0": "^8.23.0"
   "mongodb@>=7.0.0 <7.8.0": "^7.8.0"
   "papaparse@>=5.0.0 <5.7.1": "^5.7.1"
+  "es-toolkit@>=1.0.0 <1.53.1": "^1.53.1"
 
 ignoredBuiltDependencies:
   - "aws-sdk"
