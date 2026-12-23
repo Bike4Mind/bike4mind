@@ -79,6 +79,7 @@ import {
   getSharedTokenizer,
   publishModerationEscalation,
   publishTelemetryAlertCallback,
+  runDecideToolSeam,
 } from '@bike4mind/server-utils/utils/chatCompletionDefaults';
 import { recallMementosV2 } from '@bike4mind/server-utils/memory/recallMementosV2';
 import { recallLakeMemoryForSession } from '@bike4mind/server-utils/memory/lakeMemoryRecall';
@@ -244,6 +245,8 @@ export const getStaticOptions = () => {
     contextSummarizeSession: contextSummarizeSession,
     getMcpClient: getMcpClientAdapter,
     customMcp: functionAndConnectorToolHost('chat'),
+    // Not spread from getDefaultChatCompletionOptions, so without this web chat never offers `decide`.
+    decide: runDecideToolSeam,
     logEvent: logEvent,
     cacheRepository: cacheRepository,
     publishTelemetryAlert: publishTelemetryAlertCallback,
