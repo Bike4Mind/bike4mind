@@ -338,6 +338,7 @@ describe('shellFloorReasons: jq filters as the shell passes them on', () => {
     `'. | 'env`,
     String.raw`"\"x \(env)\""`,
     String.raw`"\"x \(\$ENV)\""`,
+    String.raw`'"\((1) | env)"'`,
     'e\\\nnv',
     '"e\\\nnv"',
     `'. | 'e\\\nnv`,
