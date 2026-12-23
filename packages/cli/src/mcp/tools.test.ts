@@ -895,7 +895,7 @@ describe('registerTools', () => {
     expect(result.structuredContent).toEqual({ projects: [], hasMore: false });
   });
 
-  it('maps a no-credential failure to a structured isError naming B4M_API_KEY and b4m login', async () => {
+  it('maps a no-credential failure to a structured isError naming B4M_API_KEY and /login', async () => {
     const tools = collectTools(
       mockClient({ listProjects: vi.fn().mockRejectedValue(new NotAuthenticatedError('Authentication failed')) })
     );
@@ -906,7 +906,7 @@ describe('registerTools', () => {
     expect(result.content[0]).toMatchObject({ type: 'text' });
     const text = (result.content[0] as { type: 'text'; text: string }).text;
     expect(text).toContain('B4M_API_KEY');
-    expect(text).toContain('b4m login');
+    expect(text).toContain('run `/login` in a `b4m` session');
     expect(text).not.toContain('expired');
   });
 
@@ -1068,7 +1068,7 @@ describe('registerTools', () => {
     } as AxiosResponse);
 
   it.each(['provider_not_configured', 'provider_rejected'])(
-    'text_to_speech maps a 401 %s to a provider-key hint rather than b4m login',
+    'text_to_speech maps a 401 %s to a provider-key hint rather than /login',
     async errorCode => {
       const failure = ttsFailure(401, { error: 'No usable TTS provider', errorCode });
       const tools = collectTools(mockClient({ synthesizeSpeech: vi.fn().mockRejectedValue(failure) }));
@@ -1080,7 +1080,7 @@ describe('registerTools', () => {
       const text = first.type === 'text' ? first.text : '';
       expect(text).toContain('No usable TTS provider');
       expect(text).toContain('provider API key');
-      expect(text).not.toContain('b4m login');
+      expect(text).not.toContain('/login');
     }
   );
 

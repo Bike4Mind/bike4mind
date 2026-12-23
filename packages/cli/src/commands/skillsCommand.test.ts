@@ -396,7 +396,7 @@ describe('pushSkill', () => {
 
   it('reports a failed current-user lookup without touching skills', async () => {
     const { api, deps } = makeDeps();
-    api.getCurrentUser.mockRejectedValue(new Error('Authentication expired. Please run `b4m login` again.'));
+    api.getCurrentUser.mockRejectedValue(new Error('Authentication expired. Please run `/login` in a `b4m` session.'));
     await expect(pushSkill(file(), deps)).rejects.toThrow('Authentication expired');
     expect(api.get).not.toHaveBeenCalled();
     expect(api.post).not.toHaveBeenCalled();
@@ -421,7 +421,7 @@ describe('pushSkill', () => {
   it('fails with the login hint when there is no current user', async () => {
     const { api, deps } = makeDeps();
     api.getCurrentUser.mockResolvedValue(null);
-    await expect(pushSkill(file(), deps)).rejects.toThrow('b4m /login');
+    await expect(pushSkill(file(), deps)).rejects.toThrow('Run `/login` in a `b4m` session');
     expect(api.get).not.toHaveBeenCalled();
   });
 
@@ -457,7 +457,7 @@ describe('handleSkillsCommand', () => {
 
   it('fails with the login hint and no API call when there are no tokens', async () => {
     handlerMocks.tokens = null;
-    await expect(handleSkillsCommand('push', ARGS)).rejects.toThrow('b4m /login');
+    await expect(handleSkillsCommand('push', ARGS)).rejects.toThrow('Run `/login` in a `b4m` session');
     expect(handlerMocks.api.getCurrentUser).not.toHaveBeenCalled();
   });
 

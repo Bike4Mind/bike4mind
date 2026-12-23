@@ -842,7 +842,7 @@ function CliApp() {
         if (endpoint.status === 'configured' && endpoint.source === 'dev-default') {
           console.log(
             `🔧 No endpoint configured; defaulting to the local dev server (${endpoint.url}).\n` +
-              '   Use `b4m --prod` or `b4m --api-url <url>` to target a different backend.\n'
+              '   Use `b4m --api-url <url>` to target a different backend.\n'
           );
         }
 

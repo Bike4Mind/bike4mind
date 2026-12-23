@@ -5,6 +5,7 @@
 
 import { ConfigStore, McpToggleRefusedError, type McpToggleOverride } from '../storage/ConfigStore.js';
 import type { CliConfig } from '../storage/types.js';
+import { mcpServerTarget } from '../utils/mcpServerTarget.js';
 import packageJson from '../../package.json';
 
 interface McpCommandArgs {
@@ -78,7 +79,7 @@ export async function handleMcpCommand(subcommand: string, argv: McpCommandArgs)
         console.error('❌ Usage: b4m mcp remove <name>');
         process.exit(1);
       }
-      await handleRemove(config, argv.name, configStore);
+      await handleRemove(argv.name, configStore);
       break;
 
     case 'enable':
@@ -148,10 +149,10 @@ async function handleList(config: CliConfig): Promise<void> {
 
   for (const server of config.mcpServers) {
     const status = server.enabled ? '✅ Enabled' : '⏸️  Disabled';
-    const commandInfo = server.command ? `${server.command} ${(server.args || []).join(' ')}` : '(internal)';
+    const target = mcpServerTarget(server);
 
     console.log(`• ${server.name} - ${status}`);
-    console.log(`  Command: ${commandInfo}`);
+    console.log(`  ${target.label}: ${target.value}`);
 
     if (Object.keys(server.env).length > 0) {
       const envKeys = Object.keys(server.env).join(', ');
@@ -217,20 +218,26 @@ async function handleAdd(
 /**
  * Remove an MCP server
  */
-async function handleRemove(config: CliConfig, name: string, configStore: ConfigStore): Promise<void> {
-  const index = config.mcpServers.findIndex(s => s.name === name);
-
-  if (index === -1) {
-    console.error(`❌ MCP server "${name}" not found.`);
-    process.exit(1);
-  }
-
+async function handleRemove(name: string, configStore: ConfigStore): Promise<void> {
   try {
+    if (!(await configStore.findMcpServer(name))) {
+      console.error(`\u274C MCP server "${name}" not found.`);
+      process.exit(1);
+    }
+
     await configStore.removeMcpServer(name);
     console.log(`✅ Removed MCP server "${name}"`);
     console.log('');
     console.log('Configuration saved to: ~/.bike4mind/config.json');
+
+    // The saved entry may have been hiding, or hidden by, another source's server of the same name.
+    const remaining = await configStore.findMcpServer(name).catch((error: unknown) => error);
+    if (remaining instanceof McpToggleRefusedError) {
+      console.log('');
+      console.log(`Another definition remains: ${remaining.message}`);
+    }
   } catch (error) {
+    exitOnToggleRefusal(error);
     console.error(`❌ Failed to save configuration:`, error instanceof Error ? error.message : String(error));
     process.exit(1);
   }
