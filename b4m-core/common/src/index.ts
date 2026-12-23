@@ -221,6 +221,7 @@ export * from './utils/requestId';
 export * from './utils/randomUuid';
 export * from './apiKeyRateLimitHeaders';
 export * from './freeTierDailyCreditHeaders';
+export * from './freeTierFeatureAccess';
 export * from './utils/inviteToken';
 export * from './utils/artifactPublishSlug';
 export * from './utils/anonymousSessionId';

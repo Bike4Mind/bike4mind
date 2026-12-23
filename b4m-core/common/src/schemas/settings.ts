@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
+import { FreeTierFeatureAccessSchema } from '../freeTierFeatureAccess';
 import { CustomMcpPrivateCidrSchema, McpHostPatternListSchema } from './customMcpHosts';
 // The leaf module, not the api-contract barrel, which pulls in every contract.
 import { MinimumClientVersionsSchema } from '../api-contract/clientVersion';
@@ -858,6 +859,7 @@ export const SettingKeySchema = z.enum([
   'freeTierModelGateEnabled',
   'freeTierModelGateScope',
   'freeTierAllowedModels',
+  'freeTierFeatureAccess',
 
   // OAUTH SIGN-UP ABUSE CONTROLS
   'oauthAbuseAutoBlockEnabled',
@@ -3132,6 +3134,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'freeTierModelGateEnabled', order: 1 },
       { key: 'freeTierModelGateScope', order: 2 },
       { key: 'freeTierAllowedModels', order: 3 },
+      { key: 'freeTierFeatureAccess', order: 4 },
     ],
   },
   THINKING_VISIBILITY: {
@@ -5868,6 +5871,19 @@ export const settingsMap = {
     order: 3,
     dependsOn: 'freeTierModelGateEnabled',
     schema: z.array(z.string()),
+  }),
+  freeTierFeatureAccess: makeObjectSetting({
+    key: 'freeTierFeatureAccess',
+    name: 'Free Tier by Feature',
+    defaultValue: {},
+    description:
+      'Per-feature exceptions to the free-tier model allowlist while the Free-Tier Model Gate is on, keyed by feature (chat, voiceConversation, tts, soundEffects, music, image, video). models: "inherit" (the default) uses Free-Tier Allowed Models and the gate scope; a list of model IDs makes only those free for that feature. allowApiKey: false makes API key calls to that feature paid-only. A feature or field left out keeps the platform-wide behavior.',
+    category: 'SecOps',
+    group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
+    order: 4,
+    dependsOn: 'freeTierModelGateEnabled',
+    hideFromSettingsList: true, // no admin editor
+    schema: FreeTierFeatureAccessSchema,
   }),
   // Tiers resolve in b4m-core/services/src/thinkingVisibility.ts. Multi-turn tool replay is
   // unaffected: provider thinking blocks still go back to the provider whatever the level.
