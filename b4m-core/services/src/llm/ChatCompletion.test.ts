@@ -10702,12 +10702,7 @@ describe('ChatCompletionProcess', () => {
         : vi.fn().mockResolvedValue(opts.files ?? []);
       mockDb.fabfiles = {
         getAccessibleFiles,
-        ...(opts.projectSummaryLookup
-          ? {
-              find: opts.projectSummaryLookup,
-              shareable: { findAllAccessibleByIds: vi.fn(async (_user, ids: string[]) => ids.map(id => ({ id }))) },
-            }
-          : {}),
+        ...(opts.projectSummaryLookup ? { find: opts.projectSummaryLookup } : {}),
       };
       (service as any).user.isAdmin = opts.userIsAdmin;
       if (opts.countGateExcludedLakesImpl || opts.lakesByTag) {
@@ -10907,7 +10902,7 @@ describe('ChatCompletionProcess', () => {
       async allowed => {
         const findNotebooks = vi
           .fn()
-          .mockResolvedValue([{ id: 'other-notebook', userId: mockUser.id, knowledgeIds: ['project-pinned-canary'] }]);
+          .mockResolvedValue([{ id: 'other-notebook', knowledgeIds: ['project-pinned-canary'] }]);
         const findSummaries = vi.fn().mockResolvedValue([{ id: 'summary-canary' }]);
         mockDb.sessions.findAllByIds = findNotebooks;
         mockDb.projects.shareable = {
@@ -11558,7 +11553,7 @@ describe('ChatCompletionProcess', () => {
   describe('fabFilesToMessages surfaces undelivered attachments to the model', () => {
     const modelInfo = { id: 'gpt-4', backend: ModelBackend.OpenAI, supportsVision: false } as any;
 
-    const callReal = (fabFileIds: string[]) =>
+    const callReal = (fabFileIds: string[], quietIfUnreadable?: Set<string>) =>
       (ChatCompletionProcess.prototype as any).fabFilesToMessages.call(
         service,
         fabFileIds,
@@ -11566,11 +11561,27 @@ describe('ChatCompletionProcess', () => {
         {} as any,
         'what does the attachment say?',
         4000,
-        modelInfo
+        modelInfo,
+        quietIfUnreadable
       );
 
     beforeEach(() => {
       (service as any).getScopeFilter = vi.fn().mockReturnValue({});
+    });
+
+    it('raises no unresolved notice for an id the caller asked to skip quietly', async () => {
+      mockedFetchAndConvertFabFiles.mockResolvedValue({ files: [], missingIds: ['quiet1', 'loud1'] });
+      mockedProcessFabFilesServer.mockResolvedValue({
+        userMessages: [],
+        deliveredFileIds: [],
+        fullyDeliveredFileIds: [],
+        fileNotices: [],
+      });
+
+      const result = await callReal(['quiet1', 'loud1'], new Set(['quiet1']));
+
+      expect(result.fileNotices.map((notice: { fabFileId: string }) => notice.fabFileId)).toEqual(['loud1']);
+      expect(JSON.stringify(result.promptMessages)).not.toContain('quiet1');
     });
 
     /**
