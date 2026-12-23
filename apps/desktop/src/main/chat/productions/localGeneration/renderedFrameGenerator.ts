@@ -26,6 +26,8 @@ export interface KeyFrameBrand {
   screenPaths?: readonly string[];
   /** What each of `screenPaths` shows (its original file name, README alt text), where that is known. */
   screenLabels?: readonly (string | undefined)[];
+  /** `screenPaths` are captures of the project's own page, not screenshot files. */
+  screensArePage?: boolean;
   /** Some brand image was not served yet, so the brand is read again soon instead of cached. */
   pending?: boolean;
 }
@@ -206,6 +208,7 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
         ...(logoFile && { logoFile }),
         ...(screenFile && { screenFile }),
         ...screen,
+        ...(brand.screensArePage && { screenIsPage: true }),
         size: keyFrameSize(request.aspectRatio),
         durationSeconds: seconds,
       });

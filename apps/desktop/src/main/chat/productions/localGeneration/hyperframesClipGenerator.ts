@@ -166,6 +166,7 @@ export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGe
         ...(imageFile && { imageFile }),
         ...(screenFile && { screenFile }),
         ...screen,
+        ...(brand.screensArePage && { screenIsPage: true }),
         size,
         durationSeconds: seconds,
       });

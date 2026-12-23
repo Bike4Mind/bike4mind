@@ -338,6 +338,29 @@ describe('buildSceneHtml', () => {
     expect((14 * scale! * imageWidth!) / cssWidth).toBeGreaterThanOrEqual(22);
   });
 
+  it.each([
+    [1080, 1920, 720, 1280],
+    [1080, 1920, 1440, 2560],
+    [1080, 1350, 1440, 1800],
+    [1080, 1080, 1440, 1440],
+    [1920, 1080, 2560, 1440],
+  ])('at %sx%s moves in on a %sx%s capture of the project page by its real layout width', (width, height, sw, sh) => {
+    const html = buildSceneHtml(
+      scene({
+        template: 'product-screen',
+        words: sampleWords['product-screen'],
+        screenSize: { width: sw, height: sh },
+        screenIsPage: true,
+        size: { width, height },
+      })
+    );
+    const [, scale] = /56%, 100% \{ transform: translate\([^)]*\) scale\(([\d.]+)\)/.exec(html)!.map(Number);
+    const [, imageWidth] = /class="viewport"><img [^>]*style="width: (\d+)px/.exec(html)!.map(Number);
+    const text = (14 * scale! * imageWidth!) / ((width * 2) / 3);
+    expect(text).toBeGreaterThanOrEqual(22);
+    expect(text).toBeLessThan(28);
+  });
+
   it('shrinks long copy to stay clear of the logo above it in a wide frame', () => {
     const heading = (headline: string, logoFile?: string) => {
       const html = buildSceneHtml(

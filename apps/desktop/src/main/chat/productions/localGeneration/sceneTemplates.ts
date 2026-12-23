@@ -6,6 +6,7 @@ import {
   sceneContrast,
   scenePalette,
   sceneStat,
+  PAGE_VIEWPORT_SCALE,
   type ScenePalette,
   type SceneTemplate,
   type SceneWords,
@@ -38,6 +39,8 @@ export interface SceneInput {
   screenFile?: string;
   /** The screenshot's own size, so the window first shows it whole. */
   screenSize?: { width: number; height: number };
+  /** The screenshot is a capture of the project's own page, whose layout width is known. */
+  screenIsPage?: boolean;
   /** The screenshot decoded small, to find the area worth moving in on. */
   screenPixels?: ScreenPixels;
   size: { width: number; height: number };
@@ -303,7 +306,7 @@ function screenCssWidth(size: { width: number; height: number }): number {
   return size.width >= 2000 ? size.width / 2 : size.width;
 }
 
-function showcaseLayout(c: Ctx, input: Pick<SceneInput, 'screenSize' | 'screenPixels'>): Showcase {
+function showcaseLayout(c: Ctx, input: Pick<SceneInput, 'screenSize' | 'screenIsPage' | 'screenPixels'>): Showcase {
   const stacked = c.h >= c.w * 0.9;
   const top = stacked ? SAFE_TOP : SHOWCASE_SIDE;
   const gap = c.short * 0.04;
@@ -320,7 +323,11 @@ function showcaseLayout(c: Ctx, input: Pick<SceneInput, 'screenSize' | 'screenPi
   const imageWidth = Math.min(view.width, view.height * aspect);
   const image = { width: imageWidth, height: imageWidth / aspect };
   const readable = ((stacked ? READABLE_SCALE.stacked : READABLE_SCALE.wide) * c.short) / 1080;
-  const scale = Math.min(MAX_MOVE, Math.max(MIN_MOVE, (readable * screenCssWidth(size)) / image.width));
+  // A page capture's pixels follow the display's scale, so its width comes from the viewport's short side instead.
+  const cssWidth = input.screenIsPage
+    ? (c.short * PAGE_VIEWPORT_SCALE * size.width) / Math.min(size.width, size.height)
+    : screenCssWidth(size);
+  const scale = Math.min(MAX_MOVE, Math.max(MIN_MOVE, (readable * cssWidth) / image.width));
   const seen = {
     width: Math.min(view.width, image.width * scale),
     height: Math.min(view.height, image.height * scale),

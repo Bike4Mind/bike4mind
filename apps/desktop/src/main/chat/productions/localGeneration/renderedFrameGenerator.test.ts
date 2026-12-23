@@ -148,6 +148,21 @@ describe('rendered frame generator', () => {
     expect(await readFile(join(frameDir, 'screen.webp'), 'utf8')).toBe('two');
   });
 
+  it('moves in on a page capture by its real layout width', async () => {
+    const screen = join(workDir, 'project-page-1.png');
+    const page = tinyPng();
+    page.writeUInt32BE(720, 16);
+    page.writeUInt32BE(1280, 20);
+    await writeFile(screen, page);
+    const options = { title: 'Features', description: 'Plan it all', intent: 'feature', shotIndex: 1, shotCount: 4 };
+    const html = async (screensArePage: boolean) => {
+      const brand = async () => ({ colors: ['#123456'], screenPaths: [screen], screensArePage });
+      await createRenderedFrameGenerator({ runCli: writingRun, brand }).generate(request({ options }));
+      return readFile(join(workDir, 'keyframe-shot-1', 'index.html'), 'utf8');
+    };
+    expect(await html(true)).not.toBe(await html(false));
+  });
+
   describe('with several product screens', () => {
     const storyboard = [
       { title: 'Hook', intent: 'hook', line: 'Every model in one workspace.' },

@@ -137,7 +137,9 @@ async function projectBrand(
       const { bytes, mime } = await readProjectImage(scan.folder, source, what);
       return save(`${name}${SCREEN_EXTENSION[mime]}`, bytes);
     });
-  const readScreens = async (scan: ProjectScan): Promise<Screen[]> => {
+  const readScreens = async (
+    scan: ProjectScan
+  ): Promise<Pick<KeyFrameBrand, 'screenPaths' | 'screenLabels' | 'screensArePage'>> => {
     const { pagePath } = scan;
     const { capture } = deps;
     const screens: Screen[] = [];
@@ -148,12 +150,12 @@ async function projectBrand(
         if (path) screens.push({ path });
       }
     }
-    if (screens.length > 0) return screens;
+    if (screens.length > 0) return { ...screenFields(screens), screensArePage: true };
     for (const [index, source] of (scan.screenPaths ?? []).slice(0, MAX_SCREENS).entries()) {
       const path = await copy(scan, source, `project-screen-${index + 1}`, 'screenshot');
       if (path) screens.push({ path, label: `${basename(source)} ${scan.screenAlts?.[source] ?? ''}`.trim() });
     }
-    return screens;
+    return screenFields(screens);
   };
 
   const scan = await attempt('folder', async () => {
@@ -163,12 +165,12 @@ async function projectBrand(
   if (!scan) return {};
   const logoPath =
     lacking.has('logoPath') && scan.logoPath ? await copy(scan, scan.logoPath, 'project-logo', 'logo') : undefined;
-  const screens = lacking.has('screenPaths') ? await readScreens(scan) : [];
+  const screens = lacking.has('screenPaths') ? await readScreens(scan) : {};
   return {
     ...(lacking.has('colors') && { colors: scan.colors }),
     ...(lacking.has('fontFamily') && scan.fontFamily && { fontFamily: scan.fontFamily }),
     ...(logoPath && { logoPath }),
-    ...screenFields(screens),
+    ...screens,
   };
 }
 

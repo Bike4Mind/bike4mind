@@ -174,6 +174,12 @@ export function pickSceneTemplate(shot: SceneShot, options: { screens?: boolean 
   return (hash(shot.text.headline) + index) % 2 === 0 ? 'statement' : 'kinetic-headline';
 }
 
+/**
+ * The project page is captured (projectCapture.ts) in a viewport this much of the output size: the layout matches the
+ * aspect while each still stays small to upload.
+ */
+export const PAGE_VIEWPORT_SCALE = 2 / 3;
+
 /** The screenshot a shot shows, spread across shots by storyboard position. */
 export function screenIndex(shot: Pick<SceneShot, 'index'>, screenCount: number): number {
   return screenCount > 0 ? (shot.index ?? 0) % screenCount : 0;

@@ -125,6 +125,7 @@ describe('a linked project folder', () => {
       deps({ getBrandKit: async () => kit(), getLinkedFolder: () => folder, capture, warn })
     )('p1', join(workDir, 'brand'), new AbortController().signal);
     expect(brand.screenPaths).toEqual([join(workDir, 'brand', 'project-screen-1.png')]);
+    expect(brand).not.toHaveProperty('screensArePage');
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('too slow'));
   });
 
@@ -141,6 +142,7 @@ describe('a linked project folder', () => {
     try {
       expect(capture).toHaveBeenCalledTimes(1);
       expect(new Set(shots.map(brand => brand.screenPaths?.[0])).size).toBe(1);
+      expect(shots[0]!.screensArePage).toBe(true);
     } finally {
       await rm(dirname(shots[0]!.screenPaths![0]!), { recursive: true, force: true });
     }
