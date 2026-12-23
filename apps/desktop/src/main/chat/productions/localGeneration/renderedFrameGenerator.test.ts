@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HyperframesExitError } from './hyperframesCli';
 import type { LocalGenerationRequest } from './LocalGenerator';
 import {
   createRenderedFrameGenerator,
@@ -145,6 +146,92 @@ describe('rendered frame generator', () => {
     expect(html).toContain('data-layout="product-screen"');
     expect(html).toContain('<img src="screen.webp"');
     expect(await readFile(join(frameDir, 'screen.webp'), 'utf8')).toBe('two');
+  });
+
+  describe('with several product screens', () => {
+    const storyboard = [
+      { title: 'Hook', intent: 'hook', line: 'Every model in one workspace.' },
+      { title: 'Chat', intent: 'feature', line: 'Chat, write and create in one place.' },
+      { title: 'Studio', intent: 'feature', line: 'Make images, video and music in Studio.' },
+      { title: 'CTA', intent: 'call to action', line: 'Try it today.' },
+    ];
+
+    /** The screen each feature shot shows, by its content. */
+    async function shown(labels: (string | undefined)[], shots = storyboard, withStoryboard = true) {
+      const screenPaths = labels.map((_, index) => join(workDir, `brand-screen-${index + 1}.png`));
+      for (const [index, path] of screenPaths.entries()) await writeFile(path, `screen ${index + 1}`);
+      const generator = createRenderedFrameGenerator({
+        runCli: writingRun,
+        brand: async () => ({ colors: ['#123456'], screenPaths, screenLabels: labels }),
+      });
+      const result: string[] = [];
+      for (const [shotIndex, { title, intent, line }] of shots.entries()) {
+        if (intent !== 'feature') continue;
+        const options = { title, intent, captions: true, shotIndex, shotCount: shots.length };
+        await generator.generate(
+          request({ prompt: undefined, line, options: { ...options, ...(withStoryboard && { storyboard: shots }) } })
+        );
+        result.push(await readFile(join(workDir, 'keyframe-shot-1', 'screen.png'), 'utf8'));
+      }
+      return result;
+    }
+
+    it('shows the screen whose name matches the shot, over its position', async () => {
+      expect(await shown(['chat-screen', 'studio-create-screen'])).toEqual(['screen 1', 'screen 2']);
+      expect(await shown(['studio-create-screen', 'chat-screen'])).toEqual(['screen 2', 'screen 1']);
+      expect(await shown(['chat-screen', 'studio-create-screen'], storyboard, false)).toEqual(['screen 1', 'screen 2']);
+    });
+
+    it('repeats no screen while an unused one remains', async () => {
+      const shots = [
+        { title: 'Hook', intent: 'hook', line: 'Start here.' },
+        { title: 'Chat', intent: 'feature', line: 'Ask anything.' },
+        { title: 'More chat', intent: 'feature', line: 'Chat again.' },
+        { title: 'Extra', intent: 'feature', line: 'And the rest.' },
+        { title: 'CTA', intent: 'call to action', line: 'Go.' },
+      ];
+      const screens = await shown(['settings', 'chat', 'library'], shots);
+      expect(screens[0]).toBe('screen 2');
+      expect(new Set(screens).size).toBe(3);
+    });
+
+    it('keeps the position order when no screen has a usable name', async () => {
+      expect(await shown([undefined, 'IMG_2041'])).toEqual(['screen 2', 'screen 1']);
+      expect(await shown([undefined, 'project-screen-2'])).toEqual(['screen 2', 'screen 1']);
+    });
+  });
+
+  describe('when the snapshot fails', () => {
+    it('tries once more after the CLI exits by itself, and logs why', async () => {
+      const warn = vi.fn();
+      const runCli = vi
+        .fn((args: string[]) => writingRun(args))
+        .mockRejectedValueOnce(new HyperframesExitError('exited with code 1: boom'));
+      const result = await createRenderedFrameGenerator({ runCli, warn }).generate(request());
+      expect(result.mimeType).toBe('image/png');
+      expect(runCli).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('boom'));
+    });
+
+    it('gives up after the second failure', async () => {
+      const runCli = vi.fn(async () => Promise.reject(new HyperframesExitError('exited with code 1: boom')));
+      await expect(createRenderedFrameGenerator({ runCli }).generate(request())).rejects.toThrow('boom');
+      expect(runCli).toHaveBeenCalledTimes(2);
+    });
+
+    it('never retries an abort, a timeout or a missing CLI', async () => {
+      const other = vi.fn(async () => Promise.reject(new Error('hyperframes snapshot timed out')));
+      await expect(createRenderedFrameGenerator({ runCli: other }).generate(request())).rejects.toThrow('timed out');
+      expect(other).toHaveBeenCalledTimes(1);
+      const controller = new AbortController();
+      const aborted = vi.fn(async () => {
+        controller.abort(new Error('stopped'));
+        throw new HyperframesExitError('exited with code 1');
+      });
+      const generator = createRenderedFrameGenerator({ runCli: aborted });
+      await expect(generator.generate(request({ signal: controller.signal }))).rejects.toThrow();
+      expect(aborted).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('takes the background from the shot screen when the brand has no colours', async () => {
