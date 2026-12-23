@@ -1007,4 +1007,55 @@ describe('shadowDetectionRepository', () => {
       expect([...flagged]).toEqual(['u2']);
     });
   });
+
+  describe('findLinkDetectors', () => {
+    const SIGNED_UP = new Date('2026-10-01T00:00:00Z');
+    const minutesAfter = (minutes: number) => new Date(SIGNED_UP.getTime() + minutes * 60_000);
+    const links = (signupIp: string | null = '203.0.113.7') =>
+      shadowDetectionRepository.findLinkDetectors({ userId: 'u1', signupIp, signedUpAt: SIGNED_UP });
+    const campaign = (membership: 'direct' | 'transitive') =>
+      ShadowDetectionModel.collection.insertOne({
+        ...detection({ detector: 'accountCampaign', network: null }),
+        // Only the fields the lookup reads.
+        group: { members: [{ userId: 'u1', membership }] },
+        verdict: null,
+        verdicts: [],
+        revision: 0,
+      } as never);
+
+    it.each(['signupNetworkBurst', 'signupIpLinkedToBlocked', 'deviceLinkedToBlocked'] as const)(
+      'finds a %s record naming the user',
+      async detector => {
+        await shadowDetectionRepository.record(detection({ detector, network: null }));
+        await expect(links()).resolves.toEqual([detector]);
+      }
+    );
+
+    it('finds a campaign only when the user is a direct member', async () => {
+      await campaign('transitive');
+      await expect(links()).resolves.toEqual([]);
+      await campaign('direct');
+      await expect(links()).resolves.toEqual(['accountCampaign']);
+    });
+
+    it('finds a burst from the signup IP whose window holds the signup', async () => {
+      await shadowDetectionRepository.record(detection({ userIds: ['u2'], detectedAt: minutesAfter(180) }));
+      await expect(links()).resolves.toEqual(['signupNetworkBurst']);
+      await expect(links('198.51.100.1')).resolves.toEqual([]);
+      await expect(links(null)).resolves.toEqual([]);
+    });
+
+    it.each([181, -1])('ignores a burst detected %s minutes after the signup', async minutes => {
+      await shadowDetectionRepository.record(detection({ userIds: ['u2'], detectedAt: minutesAfter(minutes) }));
+      await expect(links()).resolves.toEqual([]);
+    });
+
+    it('ignores records graded legitimate and detectors that are not account links', async () => {
+      const id = await shadowDetectionRepository.record(detection());
+      await grade(id, 0, 'legitimate_human');
+      await shadowDetectionRepository.record(detection({ detector: 'completionSynchrony' }));
+      await shadowDetectionRepository.record(detection({ detector: 'apiProbe' }));
+      await expect(links()).resolves.toEqual([]);
+    });
+  });
 });

@@ -1381,6 +1381,45 @@ describe('UsageEventRepository.creditsSpentByUsers', () => {
   });
 });
 
+describe('UsageEventRepository API and non-API usage', () => {
+  const at = async (createdAt: string, overrides: Partial<IUsageEventInput> = {}) => {
+    const doc = await record(overrides);
+    await UsageEvent.collection.updateOne({ _id: doc!._id }, { $set: { createdAt: new Date(createdAt) } });
+  };
+
+  it('buckets usage per minute, splitting API from other events and not re-adding write-offs', async () => {
+    await at('2026-12-01T10:05:50Z', { apiKeyId: 'key-1', creditsCharged: 20, writtenOffCredits: 5 });
+    await at('2026-12-01T10:05:10Z', { creditsCharged: 10 });
+    await at('2026-12-01T10:03:00Z', { apiKeyId: 'key-1', creditsCharged: 1 });
+    await at('2026-12-01T09:59:59Z', { creditsCharged: 100 });
+    await at('2026-12-01T11:00:00Z', { creditsCharged: 100 });
+    await at('2026-12-01T10:04:00Z', { userId: 'someone-else' });
+
+    await expect(
+      usageEventRepository.usageTimelineByUser(
+        'user-1',
+        new Date('2026-12-01T10:00:00Z'),
+        new Date('2026-12-01T11:00:00Z')
+      )
+    ).resolves.toEqual([
+      { at: new Date('2026-12-01T10:03:00Z'), credits: 1, apiEvents: 1, nonApiEvents: 0 },
+      { at: new Date('2026-12-01T10:05:00Z'), credits: 30, apiEvents: 1, nonApiEvents: 1 },
+    ]);
+  });
+
+  it('counts non-API events per user with the newest time, leaving out users with none', async () => {
+    await at('2026-12-01T10:00:00Z');
+    await at('2026-12-03T10:00:00Z');
+    await at('2026-12-04T10:00:00Z', { apiKeyId: 'key-1' });
+    await at('2026-12-04T10:00:00Z', { userId: 'user-2', apiKeyId: 'key-2' });
+
+    await expect(usageEventRepository.nonApiUsageByUsers(['user-1', 'user-2'])).resolves.toEqual({
+      'user-1': { events: 2, lastAt: new Date('2026-12-03T10:00:00Z') },
+    });
+    await expect(usageEventRepository.nonApiUsageByUsers([])).resolves.toEqual({});
+  });
+});
+
 describe('UsageEventRepository.largestSettlementOverHold', () => {
   const since = new Date(Date.now() - 60 * 60 * 1000);
 
