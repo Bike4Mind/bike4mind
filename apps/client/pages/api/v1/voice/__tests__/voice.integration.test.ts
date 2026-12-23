@@ -37,6 +37,8 @@ const mocks = vi.hoisted(() => ({
   tryAcquireLease: vi.fn(),
   releaseLease: vi.fn(),
   assertCallLengthCapped: vi.fn(),
+  findCallUsage: vi.fn(),
+  findOpenAgentHolds: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
@@ -158,6 +160,7 @@ vi.mock('@bike4mind/database', async orig => {
       openVoiceHold: (...a: unknown[]) => mocks.openVoiceHold(...a),
       findByIdAndUserId: (...a: unknown[]) => mocks.findByIdAndUserId(...a),
       claimVoiceHold: (...a: unknown[]) => mocks.claimVoiceHold(...a),
+      findOpenAgentVoiceHoldsByUserId: (...a: unknown[]) => mocks.findOpenAgentHolds(...a),
     },
     userRepository: {
       ...(actual.userRepository as object),
@@ -217,6 +220,7 @@ vi.mock('@bike4mind/database/models/auth/SessionModel', async orig => {
       openVoiceHold: (...a: unknown[]) => mocks.openVoiceHold(...a),
       findByIdAndUserId: (...a: unknown[]) => mocks.findByIdAndUserId(...a),
       claimVoiceHold: (...a: unknown[]) => mocks.claimVoiceHold(...a),
+      findOpenAgentVoiceHoldsByUserId: (...a: unknown[]) => mocks.findOpenAgentHolds(...a),
     },
   };
 });
@@ -237,7 +241,10 @@ vi.mock('@bike4mind/db-core', async orig => ({
 // The finished-call row is written inside the settlement transaction, so an unmocked write fails it.
 vi.mock('@bike4mind/database/models/billing/VoiceCallModel', async orig => ({
   ...(await orig<Record<string, unknown>>()),
-  voiceCallRepository: { recordEnded: async () => undefined },
+  voiceCallRepository: {
+    recordEnded: async () => undefined,
+    findUsageSince: (...a: unknown[]) => mocks.findCallUsage(...a),
+  },
 }));
 
 const JWT_USER = { id: 'user-1', _id: 'user-1', isBanned: false, disputePending: false, currentCredits: 1000 };
@@ -326,6 +333,8 @@ beforeEach(() => {
   validateWithScopes([ApiKeyScope.AI_GENERATE]);
   mocks.fetchVoices.mockResolvedValue([{ id: 'v1', name: 'Rachel', labels: { accent: 'american' } }]);
   mocks.createTransportSession.mockResolvedValue(undefined);
+  mocks.findCallUsage.mockResolvedValue([]);
+  mocks.findOpenAgentHolds.mockResolvedValue([]);
   mocks.findDefaultVoiceAgent.mockResolvedValue({ type: 'voice', elevenLabsAgentId: 'agent_123' });
   mocks.listPublicVoiceAgents.mockResolvedValue([]);
   mocks.countActiveVoiceSessions.mockResolvedValue(0);
@@ -477,6 +486,7 @@ describe('POST /api/v1/voice/sessions', () => {
             'elevenLabsServerApiKey',
             'voicePlatformMaxConcurrentCalls',
             'voicePaidReservedCalls',
+            'freeTierDailyVoiceMinutes',
           ],
           skipCache: true,
         },

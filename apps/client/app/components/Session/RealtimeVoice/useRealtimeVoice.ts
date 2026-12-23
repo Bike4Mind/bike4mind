@@ -23,7 +23,7 @@ import {
 } from './realtimeVoices';
 import { lookUpUserData } from './userDataLookup';
 import { executeVoiceTool } from '../VoiceSessionModal/voiceToolExecutor';
-import { formatVoiceStartError } from './voiceStartError';
+import { formatVoiceStartError, voiceStartErrorCode } from './voiceStartError';
 
 interface SessionsResponse {
   sessionId: string;
@@ -63,6 +63,8 @@ interface RealtimeCallState {
   /** The notebook the dropped call was writing to; the drop belongs to it. */
   droppedSessionId: string | null;
   errorMessage: string | null;
+  /** The server's code for `errorMessage`, when it refused the start with one. */
+  errorCode: string | null;
   /** The start request is out; another start is ignored until it is answered. */
   requesting: boolean;
 }
@@ -112,6 +114,7 @@ const NO_CALL = {
   dropped: false,
   droppedSessionId: null,
   errorMessage: null,
+  errorCode: null,
 } satisfies Partial<RealtimeCallState>;
 
 const START_GRACE_MS = 3_000;
@@ -276,7 +279,12 @@ export const useRealtimeVoiceStore = create<RealtimeVoiceState>((set, get) => ({
     } catch (err) {
       if (stale()) return;
       endConnectProbe();
-      set({ phase: 'error', errorMessage: formatVoiceStartError(err), requesting: false });
+      set({
+        phase: 'error',
+        errorMessage: formatVoiceStartError(err),
+        errorCode: voiceStartErrorCode(err),
+        requesting: false,
+      });
       return;
     }
     // Hung up while the request was out: the hold it opened still has to be settled.

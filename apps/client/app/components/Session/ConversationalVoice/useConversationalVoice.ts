@@ -3,7 +3,10 @@ import { Conversation } from '@elevenlabs/client';
 import type { Mode } from '@elevenlabs/client';
 import { api } from '@client/app/contexts/ApiContext';
 import { settleHoldAsPageCloses } from '@client/app/components/Session/RealtimeVoice/callHold';
-import { formatVoiceStartError } from '@client/app/components/Session/RealtimeVoice/voiceStartError';
+import {
+  formatVoiceStartError,
+  voiceStartErrorCode,
+} from '@client/app/components/Session/RealtimeVoice/voiceStartError';
 
 export interface ConversationalClientBootstrap {
   transport: 'elevenlabs-conversational';
@@ -46,6 +49,8 @@ export interface StartVoiceOptions {
 interface ConversationalVoiceState {
   phase: Phase;
   errorMessage: string | null;
+  /** The server's code for `errorMessage`, when it refused the start with one. */
+  errorCode: string | null;
   /** Server-confirmed reasoning model for the active session. */
   reasoningModelId: string | null;
   /** Whether the agent is currently speaking or listening (standby). */
@@ -299,6 +304,7 @@ async function establishConnection(
     set({
       phase: 'error',
       errorMessage: formatVoiceStartError(err),
+      errorCode: voiceStartErrorCode(err),
     });
     void queueSettle(sid);
     return;
@@ -359,7 +365,7 @@ async function establishConnection(
         reconnectAttempts = 0;
         clearReconnectTimer();
         startHeartbeat(activeSessionId, bootstrap.clientBootstrap.sessionToken);
-        set({ phase: 'connected', errorMessage: null });
+        set({ phase: 'connected', errorMessage: null, errorCode: null });
       },
       onDisconnect: details => {
         if (isStale()) return;
@@ -440,6 +446,7 @@ export const getCallFrequencyData = (source: 'input' | 'output'): Uint8Array | n
 export const useConversationalVoiceStore = create<ConversationalVoiceState>(set => ({
   phase: 'idle',
   errorMessage: null,
+  errorCode: null,
   reasoningModelId: null,
   mode: null,
   lastUserMessage: null,
@@ -450,7 +457,7 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>(set 
     reconnectAttempts = 0;
     const myGen = ++startGen;
     liveStart = { sessionId, bootstrapped: false };
-    set({ phase: 'requesting-session', errorMessage: null, mode: null, lastUserMessage: null });
+    set({ phase: 'requesting-session', errorMessage: null, errorCode: null, mode: null, lastUserMessage: null });
     try {
       await ensureMicrophone();
     } catch (err) {
