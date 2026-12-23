@@ -6653,10 +6653,21 @@ describe('ProjectFeature system prompts as instructions', () => {
     ownerAsObjectId?: boolean;
     chunked?: boolean;
     derived?: string[];
-    readable?: string[];
     notebookAuthor?: string;
+    systemFlagged?: boolean;
   }) => {
-    const fabFilesToMessages = vi.fn(async (ids: string[]) => {
+    const fabFilesToMessages = vi.fn(async (ids: string[], ..._rest: unknown[]) => {
+      if (opts.systemFlagged && ids[0] === 'sp1') {
+        return {
+          promptMessages: [
+            { role: 'system' as const, content: 'ATTACHMENT NOTICE' },
+            { role: 'system' as const, content: opts.texts.sp1 },
+          ],
+          convertedFabFiles: [{ id: 'sp1', userId: opts.authors.sp1, system: true }],
+          deliveredFileIds: ['sp1'],
+          fileNotices: [],
+        };
+      }
       if (ids.length === 1 && opts.texts[ids[0]] !== undefined) {
         return {
           promptMessages: [
@@ -6668,18 +6679,17 @@ describe('ProjectFeature system prompts as instructions', () => {
             },
           ],
           convertedFabFiles: [{ id: ids[0], userId: opts.authors[ids[0]] }],
+          deliveredFileIds: [ids[0]],
           fileNotices: [],
         };
       }
       return {
         promptMessages: ids.length ? [{ role: 'user' as const, content: `DATA:${ids.join(',')}` }] : [],
         convertedFabFiles: [],
+        deliveredFileIds: [],
         fileNotices: [],
       };
     });
-    const findAllAccessibleByIds = vi.fn(async (_user: unknown, ids: string[]) =>
-      ids.filter(id => (opts.readable ?? []).includes(id)).map(id => ({ id }))
-    );
     const chatCompletion = {
       logger: { info: vi.fn(), warn: vi.fn() },
       sessionId: 'session1',
@@ -6690,7 +6700,7 @@ describe('ProjectFeature system prompts as instructions', () => {
             { id: 's1', userId: opts.notebookAuthor ?? OWNER, knowledgeIds: opts.derived ?? [] },
           ]),
         },
-        fabfiles: { find: vi.fn(async () => []), shareable: { findAllAccessibleByIds } },
+        fabfiles: { find: vi.fn(async () => []) },
         projects: { pullFileReferences: vi.fn(async () => undefined) },
       },
       fabFilesToMessages,
@@ -6703,7 +6713,7 @@ describe('ProjectFeature system prompts as instructions', () => {
       fileIds: opts.fileIds ?? ['data1'],
       systemPrompts: opts.prompts,
     } as unknown as IProjectDocument;
-    return { feature: new ProjectFeature(chatCompletion, project), fabFilesToMessages, findAllAccessibleByIds };
+    return { feature: new ProjectFeature(chatCompletion, project), fabFilesToMessages };
   };
 
   const run = (feature: ProjectFeature) =>
@@ -6728,17 +6738,16 @@ describe('ProjectFeature system prompts as instructions', () => {
     expect(fabFilesToMessages.mock.calls.at(-1)?.[0]).toEqual(['data1']);
   });
 
-  it('skips disabled prompts and never sends them as data either', async () => {
-    const { feature } = wire({
+  it('does not fetch or send a disabled prompt', async () => {
+    const { feature, fabFilesToMessages } = wire({
       prompts: [{ fileId: 'sp1', enabled: false }],
       authors: { sp1: INVOKER },
       texts: { sp1: 'SECRET' },
-      fileIds: ['sp1', 'data1'],
     });
 
     const messages = await run(feature);
 
-    expect(messages.some(m => String(m.content).includes('SECRET'))).toBe(false);
+    expect(fabFilesToMessages.mock.calls.flatMap(call => call[0])).toEqual(['data1']);
     expect(messages.filter(m => m.role === 'system')).toHaveLength(0);
   });
 
@@ -6805,51 +6814,64 @@ describe('ProjectFeature system prompts as instructions', () => {
     expect(dataBudget).toBeGreaterThan(0);
   });
 
-  it("drops a member's unreadable notebook files before the fetch, so no missing-file notice is raised", async () => {
-    const { feature, fabFilesToMessages } = wire({
-      prompts: [],
-      authors: {},
-      texts: {},
-      requesterId: MEMBER,
-      derived: ['n1', 'n2'],
-      readable: ['n1'],
-    });
-
-    await run(feature);
-
-    expect(fabFilesToMessages.mock.calls.at(-1)?.[0]).toEqual(['data1', 'n1']);
-  });
-
-  it("drops another member's unreadable notebook files on the owner's turn too", async () => {
+  it("asks for another user's notebook files quietly, so an unreadable one raises no notice", async () => {
     const { feature, fabFilesToMessages } = wire({
       prompts: [],
       authors: {},
       texts: {},
       requesterId: OWNER,
       notebookAuthor: MEMBER,
-      derived: ['n1', 'n2'],
-      readable: ['n2'],
+      derived: ['n1', 'data1'],
     });
 
     await run(feature);
 
-    expect(fabFilesToMessages.mock.calls.at(-1)?.[0]).toEqual(['data1', 'n2']);
+    const call = fabFilesToMessages.mock.calls.at(-1);
+    expect(call?.[0]).toEqual(['data1', 'n1']);
+    // data1 is a project file too, so a missing one is still reported
+    expect(call?.[6]).toEqual(new Set(['n1']));
   });
 
-  it("keeps the caller's own notebook attachments so a missing one is still reported", async () => {
-    const { feature, fabFilesToMessages, findAllAccessibleByIds } = wire({
+  it("still reports the caller's own missing notebook attachments", async () => {
+    const { feature, fabFilesToMessages } = wire({
       prompts: [],
       authors: {},
       texts: {},
       requesterId: OWNER,
       derived: ['n1', 'n2'],
-      readable: [],
     });
 
     await run(feature);
 
-    expect(fabFilesToMessages.mock.calls.at(-1)?.[0]).toEqual(['data1', 'n1', 'n2']);
-    expect(findAllAccessibleByIds).not.toHaveBeenCalled();
+    expect(fabFilesToMessages.mock.calls.at(-1)?.[6]).toEqual(new Set());
+  });
+
+  it('sends a prompt file flagged as system knowledge, without the notice in front of it', async () => {
+    const { feature } = wire({
+      prompts: [{ fileId: 'sp1', enabled: true }],
+      authors: { sp1: INVOKER },
+      texts: { sp1: 'Always end with PINEAPPLE.' },
+      systemFlagged: true,
+    });
+
+    const [first] = await run(feature);
+
+    expect(first.role).toBe('system');
+    expect(first.content).toContain('[Project Instructions - Acme]');
+    expect(first.content).toContain('Always end with PINEAPPLE.');
+    expect(first.content).not.toContain('ATTACHMENT NOTICE');
+  });
+
+  it('keeps a "For context:" line the author wrote in an unchunked prompt', async () => {
+    const { feature } = wire({
+      prompts: [{ fileId: 'sp1', enabled: true }],
+      authors: { sp1: INVOKER },
+      texts: { sp1: 'For context: we sell shoes.' },
+    });
+
+    const [first] = await run(feature);
+
+    expect(first.content).toContain('For context: we sell shoes.');
   });
 
   it("treats the owner's prompt as trusted for a member when the project's userId is an ObjectId", async () => {
