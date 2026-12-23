@@ -196,6 +196,21 @@ describe('trimming', () => {
     expect(levelTo(tone(1, 0), -18, -1).samples[0]).toBe(0);
   });
 
+  it('loops a bed that fades out before its ending, so a long cut has no silent gap', async () => {
+    const fading = tone(3);
+    fading.samples.fill(0, 2 * RATE);
+    const bytes = encodeWav(fading);
+    files['bed-fading'] = bytes;
+    const manifest = parseAudioManifest({
+      version: 1,
+      assets: [asset('bed-fading', bytes, { kind: 'music', moods: ['calm'], durationSeconds: 3, loopEndSeconds: 2 })],
+    });
+    const result = await createMusicGenerator(makeLibrary(manifest)).generate(request({ durationSeconds: 7 }));
+    const out = decodeWav(await readFile(result.path));
+    expect(durationOf(out)).toBe(7);
+    expect(Math.min(...out.samples)).toBeGreaterThan(0);
+  });
+
   it('rejects extensible and 24-bit WAV with a clear error', () => {
     const extensible = encodeWav(tone(0.1));
     new DataView(extensible.buffer).setUint16(20, 0xfffe, true);

@@ -40,7 +40,13 @@ export function createMusicGenerator(library: AudioLibrary = audioLibrary): Loca
       if (!asset) throw new Error('No music track is available in the local library.');
       const source = await library.ensureAsset(asset, request.signal);
       request.signal.throwIfAborted();
-      const trimmed = trimWithFadeOut(decodeWav(await readFile(source)), request.durationSeconds, {
+      const decoded = decodeWav(await readFile(source));
+      const loopEnd = asset.kind === 'music' ? asset.loopEndSeconds : undefined;
+      const bed =
+        loopEnd !== undefined && request.durationSeconds > loopEnd
+          ? trimWithFadeOut(decoded, loopEnd, { fadeOutSeconds: 0, loop: false })
+          : decoded;
+      const trimmed = trimWithFadeOut(bed, request.durationSeconds, {
         fadeOutSeconds: 0,
         loopCrossfadeSeconds: LOOP_CROSSFADE_SECONDS,
         loop: true,

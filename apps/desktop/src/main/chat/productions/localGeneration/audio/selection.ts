@@ -31,10 +31,10 @@ function wordTable<Group extends string>(groups: Partial<Record<Group, string>>)
 // Words that name a sound. They win over SCENE_WORDS, which only describe the picture.
 const SOUND_WORDS = wordTable<SfxKind>({
   whoosh: 'whoosh swoosh swish whip',
-  click: 'click tap tick switch toggle snap',
+  click: 'click tap tick switch toggle snap shutter',
   pop: 'pop drop plop bubble blip pluck',
-  hit: 'hit impact thud thump boom slam punch knock bang clink clang clank',
-  chime: 'chime bell ding ting jingle sparkle shimmer twinkle',
+  hit: 'hit impact thud thump boom slam punch knock bang clink clang clank rumble',
+  chime: 'chime bell ding ting ping jingle sparkle shimmer twinkle',
   riser: 'riser swell buildup uplifter crescendo',
   keyboard: 'keyboard keystroke keypress typewriter typing',
 });
@@ -46,7 +46,8 @@ const SCENE_WORDS = wordTable<SfxKind>({
   hit: 'lands landed metal wood stomp door drum heavy bold stamp',
   chime: 'logo success complete confirm win magic glass reward checkmark celebrate',
   riser: 'build rise reveal anticipation tension suspense countdown launch unveil',
-  keyboard: 'type code laptop write',
+  // Not "type" or "code": "a new type of shoe" and "a promo code" are not typing.
+  keyboard: 'typed coding laptop write',
 });
 
 const NEIGHBOURS: Record<SfxKind, readonly SfxKind[]> = {
@@ -80,7 +81,7 @@ function bandOf(bpm: number): 'slow' | 'medium' | 'fast' {
 
 /** The word and its likely base forms, e.g. "popping" also gives "pop". */
 function baseForms(word: string): string[] {
-  const forms = [word, word.replace(/s$/, ''), word.replace(/es$/, '')];
+  const forms = [word, word.replace(/s$/, ''), word.replace(/(s|x|z|ch|sh)es$/, '$1')];
   const root = word.replace(/(?:ing|ed)$/, '');
   if (root !== word) forms.push(root, `${root}e`, root.replace(/(.)\1$/, '$1'));
   return forms;

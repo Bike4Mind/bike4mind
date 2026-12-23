@@ -11,6 +11,7 @@
       "sourceUrl": "https://opengameart.org/content/moonlit-clouds",
       "author": "Tsorthan Grove",
       "durationSeconds": 75.12,
+      "loopEndSeconds": 64.87,
       "moods": ["calm", "minimal"],
       "tempoBpm": 70
     },
@@ -24,6 +25,7 @@
       "sourceUrl": "https://opengameart.org/content/beautiful-forest-orchestra",
       "author": "nene",
       "durationSeconds": 70.0,
+      "loopEndSeconds": 61.58,
       "moods": ["warm", "orchestral"],
       "tempoBpm": 80
     },
@@ -37,6 +39,7 @@
       "sourceUrl": "https://opengameart.org/content/montage",
       "author": "wipics",
       "durationSeconds": 44.58,
+      "loopEndSeconds": 34.91,
       "moods": ["upbeat", "corporate"],
       "tempoBpm": 110
     },
@@ -76,6 +79,7 @@
       "sourceUrl": "https://opengameart.org/content/storm-chasers",
       "author": "Eldritch Grim",
       "durationSeconds": 84.85,
+      "loopEndSeconds": 80.69,
       "moods": ["cinematic", "orchestral"]
     },
     {

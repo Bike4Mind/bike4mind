@@ -18,6 +18,10 @@ describe('bundled audio manifest', () => {
     expect(new Set(beds.map(bed => bed.moods[0])).size).toBeGreaterThanOrEqual(5);
   });
 
+  it('loops each bed inside its own length', () => {
+    for (const bed of beds) expect(bed.loopEndSeconds ?? 0, bed.id).toBeLessThan(bed.durationSeconds);
+  });
+
   it('records a redistributable licence and source for every asset', () => {
     for (const asset of assets) {
       expect(['CC0-1.0', 'Public-Domain']).toContain(asset.license);

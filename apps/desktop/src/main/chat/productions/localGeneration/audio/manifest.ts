@@ -23,6 +23,8 @@ const musicAsset = z.object({
   moods: z.array(z.string().min(1)).min(1),
   tempoBpm: z.number().positive().optional(),
   cuePointsSeconds: z.array(z.number().nonnegative()).optional(),
+  /** Where a longer cut loops back to the start, for a bed whose ending fades out. */
+  loopEndSeconds: z.number().positive().optional(),
 });
 
 const sfxAsset = z.object({

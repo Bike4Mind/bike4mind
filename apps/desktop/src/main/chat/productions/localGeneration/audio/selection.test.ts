@@ -61,6 +61,10 @@ describe('sound effect variety', () => {
   ])('reads "%s" as a %s', (prompt, kind) => {
     expect(sfx(prompt).sfxKind).toBe(kind);
   });
+
+  it.each(['a new type of running shoe', 'a promo code on screen'])('does not read "%s" as typing', prompt => {
+    for (let shot = 0; shot < 10; shot++) expect(sfx(prompt, { seed: `shot-${shot}` }).sfxKind).not.toBe('keyboard');
+  });
 });
 
 describe('music variety', () => {
