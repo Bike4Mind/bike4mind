@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setLinkedFolder } from './linkedFolder';
 import { configureProjectRefsStore, setProjectRefs } from './projectRefs';
-import { PROJECT_GROUNDING_RULE, buildProjectKit, loadProjectKit } from './projectKit';
+import { LOCAL_SCENE_GROUNDING_RULE, PROJECT_GROUNDING_RULE, buildProjectKit, loadProjectKit } from './projectKit';
 import { clearProjectScanCache } from './projectScan';
 
 const ID = 'b'.repeat(24);
@@ -32,6 +32,20 @@ describe('project kit', () => {
     expect(kit).toContain('- Font: Inter');
     expect(kit).not.toContain('trailmap-src');
     expect(kit.endsWith(PROJECT_GROUNDING_RULE)).toBe(true);
+  });
+
+  it('lists the real screens for local shots, or says there are none', () => {
+    const scan = { folder: '/p', copy: [], colors: [] };
+    const withScreens = buildProjectKit(
+      { ...scan, screenPaths: ['/p/docs/editor.png', '/p/docs/files.png'] },
+      [],
+      true
+    );
+    expect(withScreens).toContain('- Screens for local shots: editor.png, files.png');
+    expect(withScreens.endsWith(LOCAL_SCENE_GROUNDING_RULE)).toBe(true);
+    expect(withScreens).not.toContain('mood, people');
+    expect(buildProjectKit(scan, [], true)).toContain('- Screens for local shots: none in the folder');
+    expect(buildProjectKit(scan)).not.toContain('Screens for local shots');
   });
 
   it('fences folder text as data it cannot close', () => {

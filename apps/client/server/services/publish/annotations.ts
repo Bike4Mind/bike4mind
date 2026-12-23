@@ -133,6 +133,7 @@ interface ArtifactGateLean {
   // Required (explicit null) to match VisibilityCheckArtifact - the gate is enforced off this
   // field, so normalizing it here means no caller can pass a shape that silently bypasses it.
   accessGate: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
+  organizationId: string | null;
   shareTokens?: Parameters<typeof pageAudience>[0]['shareTokens'];
   agentUpdatePermission?: { visibility: string } | null;
 }
@@ -140,12 +141,17 @@ interface ArtifactGateLean {
 async function loadArtifact(publicId: string): Promise<ArtifactGateLean | null> {
   const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
     .select(
-      'publicId visibility ownerId tier scopeId publishedAs commentPolicy sha256Index accessGate shareTokens agentUpdatePermission'
+      'publicId visibility ownerId tier scopeId organizationId publishedAs commentPolicy sha256Index accessGate shareTokens agentUpdatePermission'
     )
-    .lean<Omit<ArtifactGateLean, 'accessGate'> & { accessGate?: ArtifactGateLean['accessGate'] }>();
+    .lean<
+      Omit<ArtifactGateLean, 'accessGate' | 'organizationId'> & {
+        accessGate?: ArtifactGateLean['accessGate'];
+        organizationId?: string | null;
+      }
+    >();
   // Same owner check as the serve route: an artifact whose page 404s must not list or take comments.
   if (!doc || !(await loadLivePublisher(doc))) return null;
-  return { ...doc, accessGate: doc.accessGate ?? null };
+  return { ...doc, accessGate: doc.accessGate ?? null, organizationId: doc.organizationId ?? null };
 }
 
 /** A passphrase gate is satisfied by the per-artifact proof the viewer holds from unlocking the page. */

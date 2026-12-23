@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConflictError } from '@bike4mind/server-utils/utils/errors';
 
-const repo = vi.hoisted(() => ({ create: vi.fn() }));
+const repo = vi.hoisted(() => ({ create: vi.fn(), orgFindById: vi.fn() }));
 vi.mock('@bike4mind/database', () => ({
   mcpConfirmationRepository: repo,
+  Organization: { findById: (id: string) => ({ select: () => ({ lean: async () => repo.orgFindById(id) }) }) },
   liveShareTokens: (page: { shareTokens?: Array<{ revokedAt?: Date | null }> }) =>
     (page.shareTokens ?? []).filter(t => !t.revokedAt),
 }));
@@ -37,6 +38,42 @@ const check = (overrides: Partial<ExposureCheck>): ExposureCheck => ({
 
 beforeEach(() => {
   repo.create.mockReset().mockImplementation(async () => ({ _id: 'c1', expiresAt: EXPIRES }));
+});
+
+describe('enforceExposureCeiling - organizations', () => {
+  const NAMES: Record<string, string> = { orgA: 'Acme', orgB: 'Globex' };
+  beforeEach(() => {
+    repo.orgFindById.mockReset().mockImplementation(async (id: string) => (NAMES[id] ? { name: NAMES[id] } : null));
+  });
+  const summaryOf = async (organizations: ExposureCheck['organizations']) => {
+    await expect(
+      enforceExposureCeiling(check({ to: 'organization', summary: { from: 'organization' }, organizations }))
+    ).rejects.toBeInstanceOf(ConfirmationRequiredError);
+    return repo.create.mock.calls[0][0].summary;
+  };
+
+  it('names the organization the page would be shared with', async () => {
+    expect(await summaryOf({ from: null, to: 'orgA' })).toEqual({
+      from: 'organization',
+      to: 'organization',
+      to_organization: 'Acme',
+    });
+  });
+
+  it('names both organizations on a move between them', async () => {
+    expect(await summaryOf({ from: 'orgA', to: 'orgB' })).toMatchObject({
+      to_organization: 'Globex',
+      from_organization: 'Acme',
+    });
+  });
+
+  it('falls back to the id for an organization with no name, and looks nothing up without one', async () => {
+    expect((await summaryOf({ to: 'orgZ' })).to_organization).toBe('orgZ');
+    repo.create.mockClear();
+    repo.orgFindById.mockClear();
+    expect(await summaryOf(undefined)).not.toHaveProperty('to_organization');
+    expect(repo.orgFindById).not.toHaveBeenCalled();
+  });
 });
 
 describe('exceedsExposureCeiling', () => {
@@ -127,6 +164,29 @@ describe('enforceExposureCeiling', () => {
     await expect(
       enforceExposureCeiling(check({ credential: replay, operation: 'createShareLink', frozen }))
     ).rejects.toBeInstanceOf(ConflictError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('checks the approved state when settings replay no longer widens the audience', async () => {
+    const params = { patch: { visibility: 'organization' } };
+    const replay = {
+      ...key('private'),
+      confirmation: {
+        id: 'c1',
+        operation: 'updateSettings' as const,
+        frozen: { params, before: { organizationId: 'org_a' }, organizationId: 'org_b' },
+      },
+    };
+
+    await expect(
+      enforceExposureCeiling(
+        check({
+          credential: replay,
+          to: undefined,
+          frozen: { params, before: { organizationId: 'org_b' }, organizationId: 'org_b' },
+        })
+      )
+    ).rejects.toMatchObject({ statusCode: 409, additionalInfo: { errorCode: 'confirmation_stale' } });
     expect(repo.create).not.toHaveBeenCalled();
   });
 });

@@ -296,7 +296,7 @@ export interface ToolContext {
    */
   authOrigin: AuthOrigin;
   /**
-   * The `b4m_live_` key that authenticated the turn, when one did (`/api/chat`, `/api/ai/llm`).
+   * The `b4m_live_` key that authenticated the turn, when one did (`/api/chat`, `/api/v1/turns`).
    * Server-derived from `req.apiKeyInfo`, never from a request body. Attribution only: a lake
    * write the tool drives is audited under the key (see buildToolAccessContext), while
    * authorization still runs as `userId`. Present exactly when `authOrigin` is `apiKey`.

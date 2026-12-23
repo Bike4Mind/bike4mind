@@ -1,5 +1,6 @@
 import { STUDIO_COMPOSITION_LIMITS, directorStepOn, type StudioAudioClip, type StudioShot } from '@bike4mind/common';
 import { runsLocally } from '@shared/directSteps';
+import { getLinkedFolder } from '../productions/linkedFolder';
 import { requireLocalMediaSupport } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
 import type { LocalGenerationRequest, LocalStepKey } from '../productions/localGeneration/LocalGenerator';
@@ -16,7 +17,7 @@ import type { ProductionComposition, ProductionToolContext } from './productionT
  * Direct steps run on this computer (localGeneration/LocalGenerator.ts). Each result is kept in the production's
  * local media folder (ProductionMediaStore), never uploaded, and its local file id is written onto the shot or the
  * timeline the way the server's production actions write theirs, so production_assemble and the editor read it the
- * same. The audio levels and fades mirror the server's
+ * same. The music levels and fades mirror the server's
  * production/layout.ts; keep them in sync.
  */
 
@@ -24,8 +25,11 @@ const MUSIC_FADE_IN_MS = 300;
 const MUSIC_FADE_OUT_MS = 1000;
 const MUSIC_VOLUME_UNDER_VOICE = 0.35;
 const MUSIC_VOLUME_ALONE = 0.8;
-// production_add_audio caps each sound effect at this length.
-const SFX_MAX_MS = 5000;
+// A local effect is an accent: it plays at its own length, and never past half of its shot.
+const SFX_MAX_MS = 2000;
+const SFX_FADE_OUT_MS = 200;
+const SFX_VOLUME_UNDER_VOICE = 0.6;
+const SFX_VOLUME_ALONE = 0.9;
 
 type LocalProduction = ProductionToolContext & { local: LocalProductionContext };
 
@@ -70,7 +74,7 @@ async function make(
   ask: Ask,
   signal: AbortSignal,
   inputFile?: { fileId: string; required?: boolean }
-): Promise<{ fileId: string; durationMs?: number; note?: string }> {
+): Promise<{ fileId: string; durationMs?: number; note?: string; assetId?: string }> {
   requireLocalMediaSupport(composition);
   const { local, compositionId: productionId } = production;
   const generator = await local.pick(ask.step);
@@ -98,6 +102,7 @@ async function make(
     return {
       fileId,
       ...(input.note ? { note: input.note } : {}),
+      ...(result.assetId ? { assetId: result.assetId } : {}),
       ...(result.durationSeconds && result.durationSeconds > 0
         ? { durationMs: Math.round(result.durationSeconds * 1000) }
         : {}),
@@ -140,8 +145,24 @@ function sceneOptions(composition: ProductionComposition, shot: StudioShot): Rec
     description: shot.description,
     intent: shot.intent,
     captions: directorStepOn(composition.directorSteps, 'captions'),
-    brandRevision: JSON.stringify([colors, fontFamily, logoFileId, productFileIds]),
+    // The linked folder fills what the kit lacks, and its page is captured at the output's aspect ratio.
+    brandRevision: JSON.stringify([
+      colors,
+      fontFamily,
+      logoFileId,
+      productFileIds,
+      getLinkedFolder(composition.id),
+      aspectOf(composition),
+    ]),
     ...(index >= 0 && { shotIndex: index, shotCount: composition.shots.length }),
+    // Every shot's words, so product screens are shared out across the cut (screenChoice.ts).
+    storyboard: composition.shots.map(({ title, intent, description, prompt, voiceLine }) => ({
+      title,
+      intent,
+      description,
+      prompt,
+      line: voiceLine,
+    })),
   };
 }
 
@@ -325,6 +346,9 @@ async function localSoundEffects(
   const failures: string[] = [];
   const clips: StudioAudioClip[] = [];
   const seen = new Set<string>();
+  const usedAssetIds: string[] = [];
+  const { timeline } = await production.client.get(production.compositionId);
+  const volume = directorClips(timeline, 'voice').length > 0 ? SFX_VOLUME_UNDER_VOICE : SFX_VOLUME_ALONE;
   for (const effect of readEffects(input)) {
     const slot = slots.find(candidate => candidate.shot.id === effect.shotId);
     if (!slot || seen.has(effect.shotId)) {
@@ -332,16 +356,27 @@ async function localSoundEffects(
       continue;
     }
     seen.add(effect.shotId);
-    const maxMs = Math.min(SFX_MAX_MS, slot.durationMs);
+    const maxMs = Math.min(SFX_MAX_MS, slot.durationMs / 2);
     try {
       const result = await make(
         production,
         composition,
-        { step: 'soundEffects', shotId: effect.shotId, prompt: effect.prompt, durationSeconds: maxMs / 1000 },
+        {
+          step: 'soundEffects',
+          shotId: effect.shotId,
+          prompt: effect.prompt,
+          options: { usedAssetIds: [...usedAssetIds] },
+          durationSeconds: maxMs / 1000,
+        },
         signal
       );
+      if (result.assetId) usedAssetIds.push(result.assetId);
+      const lengthMs = result.durationMs ?? maxMs;
       clips.push(
-        audioClip(`${effect.shotId}-sfx`, result.fileId, slot.startMs, Math.min(result.durationMs ?? maxMs, maxMs))
+        audioClip(`${effect.shotId}-sfx`, result.fileId, slot.startMs, Math.min(lengthMs, maxMs), {
+          volume,
+          fadeOutMs: lengthMs > maxMs ? Math.min(SFX_FADE_OUT_MS, Math.floor(maxMs / 2)) : 0,
+        })
       );
     } catch (error) {
       if (signal.aborted) throw error;

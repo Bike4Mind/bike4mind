@@ -110,7 +110,7 @@ describe('hyperframesClipGenerator', () => {
     const html = await readHtml();
     expect(html).toContain('data-width="1080" data-height="1920" data-duration="4"');
     expect(html).toContain('data-layout="kinetic-headline"');
-    expect(html).toContain('linear-gradient(135deg, #ff5500 0%, #0066ff 55%');
+    expect(html).toContain('background: #ff5500; }');
     expect(html).toMatch(/word-up/);
     expect(html).not.toContain('<img');
     expect(await stat(join(projectDir(), 'keyframe.png')).catch(() => null)).toBeNull();
@@ -164,6 +164,18 @@ describe('hyperframesClipGenerator', () => {
     expect(await readFile(join(projectDir(), 'logo.png'), 'utf8')).toBe('logo');
   });
 
+  it('moves in on a page capture by its real layout width', async () => {
+    const screen = join(dir, 'project-page-1.png');
+    await writeFile(screen, tinyPng());
+    const options = { title: 'Demo', description: 'Plan routes together', intent: 'demo', shotIndex: 1, shotCount: 3 };
+    const html = async (screensArePage: boolean) => {
+      const deps = { ...fakeDeps(), brand: async () => ({ colors: [], screenPaths: [screen], screensArePage }) };
+      await createHyperframesClipGenerator(deps).generate(request({ inputPath: undefined, options }));
+      return readHtml();
+    };
+    expect(await html(true)).not.toBe(await html(false));
+  });
+
   it('shows a product screen in a scene clip, but not over a key frame from elsewhere', async () => {
     const screen = join(dir, 'brand-screen-1.png');
     await writeFile(screen, tinyPng());
@@ -182,10 +194,12 @@ describe('hyperframesClipGenerator', () => {
     expect(await stat(join(projectDir(), 'screen.png')).catch(() => null)).toBeNull();
   });
 
-  it('uses the default palette when the brand cannot be read', async () => {
+  it('uses a plain surface when the brand cannot be read', async () => {
     const deps = { ...fakeDeps(), brand: async () => Promise.reject(new Error('signed out')) };
     await createHyperframesClipGenerator(deps).generate(request({ inputPath: undefined }));
-    expect(await readHtml()).toContain('#5b2bff');
+    const html = await readHtml();
+    expect(html).toContain('background: #f5f5f5; }');
+    expect(html).not.toMatch(/5b2bff|ff3d81|ffb703/i);
   });
 
   it('reports a failed render for that shot only', async () => {

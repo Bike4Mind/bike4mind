@@ -73,6 +73,21 @@ export function encodeWav(audio: PcmAudio): Uint8Array {
   return out;
 }
 
+const amplitude = (db: number): number => 10 ** (db / 20) * 32768;
+
+/** Scales `audio` to `rmsDb` (dBFS), or less where that would push its peak over `peakDb`. Returns a new buffer. */
+export function levelTo(audio: PcmAudio, rmsDb: number, peakDb: number): PcmAudio {
+  let peak = 0;
+  let sum = 0;
+  for (const sample of audio.samples) {
+    peak = Math.max(peak, Math.abs(sample));
+    sum += sample * sample;
+  }
+  if (peak === 0) return audio;
+  const gain = Math.min(amplitude(rmsDb) / Math.sqrt(sum / audio.samples.length), amplitude(peakDb) / peak);
+  return { ...audio, samples: audio.samples.map(sample => Math.round(sample * gain)) };
+}
+
 /**
  * Cut `audio` to exactly `seconds`, looping it when it is shorter and `loop` is set, then fade the
  * last `fadeOutSeconds` to silence. Returns a new buffer; the input is not modified.

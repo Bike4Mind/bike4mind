@@ -1650,18 +1650,17 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       >
         <Box
           sx={{
-            display: 'grid',
-            // On phones the toolbar has too many icon buttons to fit beside the file
-            // selector, so stack them (selector on top, controls below) and let the
-            // controls row wrap - otherwise download/close overflow off-screen (#457).
-            // The selector's floor: globals.css `min-width: 0` lets the controls take every pixel of a
-            // narrow panel and squeeze it to a sliver; with it they wrap instead.
-            gridTemplateColumns: isMobile ? '1fr' : 'minmax(160px, 1fr) auto',
+            // The controls sit beside the selector while their widest button group fits there, else
+            // on a row of their own below it (always on phones, where the icon buttons would overflow).
+            display: 'flex',
+            flexWrap: 'wrap',
             gap: '1rem',
             width: '100%',
+            // Lets the button groups below cap their width at 100cqi.
+            containerType: 'inline-size',
           }}
         >
-          <Grid sm xs={12}>
+          <Box sx={{ flex: isMobile ? '1 1 100%' : '1 1 160px' }}>
             <Select
               className="knowledge-viewer-select"
               size="sm"
@@ -1685,15 +1684,29 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                 </Option>
               ))}
             </Select>
-          </Grid>
+          </Box>
 
           <Grid
             sx={(theme: Theme) => ({
+              // The huge grow hands the free space to the controls first, up to max-content; the
+              // selector takes what is left. The min-content floor (globals.css sets `min-width: 0`)
+              // is the widest button group, so the row wraps instead of squeezing a group.
+              flex: '1000000 1 0px',
+              minWidth: 'min-content',
+              maxWidth: 'max-content',
+              ml: isMobile ? 0 : 'auto',
               display: 'flex',
               flexWrap: 'wrap',
               rowGap: '8px',
               gap: '8px',
               justifyContent: isMobile ? 'flex-start' : 'flex-end',
+              // A group never shrinks below its buttons (the Tooltip spans would collapse and stack
+              // them on top of each other); one wider than the whole toolbar wraps its own buttons.
+              '& > .MuiButtonGroup-root': {
+                flexWrap: 'wrap',
+                width: 'max-content',
+                maxWidth: '100cqi',
+              },
               '& .MuiSvgIcon-root, .lucide-picture-in-picture, .lucide-x': {
                 height: '16px',
                 width: '16px',
@@ -1702,7 +1715,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                 backgroundColor: theme.palette.neutral.softHoverBg,
               },
             })}
-            xs
           >
             <Tooltip title={showLineNumbers ? 'Hide Line Numbers' : 'Show Line Numbers'} disableInteractive>
               <IconButton

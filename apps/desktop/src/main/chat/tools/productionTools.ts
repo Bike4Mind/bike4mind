@@ -406,7 +406,9 @@ export const productionStoryboardTool: ToolDefinition = {
               intent: { type: 'string', description: 'What the shot is for, e.g. "product reveal".' },
               prompt: {
                 type: 'string',
-                description: 'Image prompt for a new shot: subject, setting, light, camera, product.',
+                description:
+                  'Image prompt for a new shot: subject, setting, light, camera, product. When the system context says ' +
+                  'shots are drawn as motion graphics, the real screen and copy it shows instead.',
               },
               durationSeconds: { type: 'number', minimum: 1, maximum: 30, description: 'Length in the cut.' },
               voiceLine: { type: 'string', description: 'Voiceover and caption, about 2 words per second.' },
@@ -868,7 +870,8 @@ async function planAudio(input: Record<string, unknown>, production: ProductionT
   const effects = Array.isArray(input.soundEffects) ? input.soundEffects.length : 0;
   if (effects > 0 && wants('soundEffects', directorClips(timeline, 'sfx')) && allowed('soundEffects')) {
     parts.push({ part: 'soundEffects', action: { kind: 'add_sound_effects' } });
-    notes.push("Sound effects are made for every shot from the shots' own descriptions.");
+    if (!runsHere(production, 'soundEffects'))
+      notes.push("Sound effects are made for every shot from the shots' own descriptions.");
   }
   const music = input.music;
   if (
@@ -878,7 +881,7 @@ async function planAudio(input: Record<string, unknown>, production: ProductionT
     allowed('music')
   ) {
     parts.push({ part: 'music', action: { kind: 'change_music' } });
-    notes.push("The music bed is made from the production's brief and tone.");
+    if (!runsHere(production, 'music')) notes.push("The music bed is made from the production's brief and tone.");
   }
   return { composition, parts, notes };
 }
@@ -899,7 +902,8 @@ export const productionAddAudioTool: ToolDefinition = {
           type: 'object',
           properties: { prompt: { type: 'string' } },
           description:
-            'An instrumental bed for the whole cut: genre, mood, tempo. Never name a real artist. Omit for none.',
+            'An instrumental bed for the whole cut: genre, mood, tempo. Never name a real artist. Omit for none. On ' +
+            'this computer it is the closest library bed: calm, warm, corporate, upbeat, electronic, energetic or cinematic.',
         },
         voiceover: { type: 'boolean', description: "Speak each shot's voiceLine over that shot. Default true." },
         soundEffects: {
@@ -909,7 +913,11 @@ export const productionAddAudioTool: ToolDefinition = {
             properties: { shotId: { type: 'string' }, prompt: { type: 'string' } },
             required: ['shotId', 'prompt'],
           },
-          description: 'At most one short effect per shot, played as the shot starts.',
+          description:
+            'At most one short effect per shot, played as the shot starts. Name the sound, not the picture. When this ' +
+            'step runs on this computer it plays a library effect only on the shots listed, so list a few key moments ' +
+            'rather than every shot; the library has whoosh, click, pop, impact, chime, riser and keyboard sounds. ' +
+            "Bike4Mind credits generate an effect for every shot from the shots' descriptions instead.",
         },
         replace: {
           type: 'array',

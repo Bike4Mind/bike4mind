@@ -70,6 +70,10 @@ All paths are under `apps/desktop/src/main/chat/`.
 - The full profile keeps writes to the roots, their git folders and temp, and keeps the guarded
   folders unreadable (`~/.ssh`, `~/.aws`, `~/.config/gcloud`, keychains, Claude credentials and
   settings, the app's data folder).
+- The full profile also keeps login token files unreadable: gh's config folder (`~/.config/gh`,
+  `$XDG_CONFIG_HOME/gh`, `$GH_CONFIG_DIR`), `~/.git-credentials`, `~/.netrc` and
+  `~/.docker/config.json`. On macOS, when the user has a gh config folder, the call gets an empty one of its
+  own as `GH_CONFIG_DIR`. The approval check and the protected-locations profile do not use this list.
 
 ## 3. Measurement
 
@@ -149,8 +153,13 @@ Defaults, shipped in code and shown read-only in Settings:
 - Registries: `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`, `files.pythonhosted.org`,
   `crates.io`, `index.crates.io`, `static.crates.io`, `proxy.golang.org`, `sum.golang.org`,
   `rubygems.org`, `formulae.brew.sh`.
-- The host of each git remote of the project, read by the main process from the project's git
-  config at session start (https or ssh form).
+- The host of each git remote of the project (https or ssh form), read by the main process from the
+  project's git config once, before the first turn in the project runs any tool, and kept in
+  `sandbox-network.json` (`fixRemoteHosts`). Chats, restarts, worktrees and subfolders of the same
+  repository share that record. A remote added later on a listed host needs nothing. One on another
+  host does not change the list: `git fetch <name>` keeps its route outside the sandbox, and a call
+  the proxy refuses offers the "Allow <host> for this project" action below. If the config cannot be
+  read, no hosts are recorded.
 
 Additions:
 
@@ -235,6 +244,7 @@ Not proxyable:
 - Tools whose credentials live in guarded folders: `aws`, `gcloud`, `gsutil`, `az`, and
   `terraform`, `tofu`, `pulumi` (provider credentials), `kubectl`, `helm`.
 - JVM tools that ignore the proxy variables: `gradle`, `gradlew`, `mvn`.
+- Clients that log in from `~/.netrc` unasked, while that file exists: `wget`, `http`, `https`, `xh`.
 - Git over ssh to a host the rewrite in 4.5 does not cover.
 
 Everything else in `NETWORK_PROGRAMS` and `NETWORK_SUBCOMMANDS` becomes proxyable, including `gh`,
@@ -242,8 +252,8 @@ Everything else in `NETWORK_PROGRAMS` and `NETWORK_SUBCOMMANDS` becomes proxyabl
 
 ### 4.7 Credentials
 
-The full profile keeps the keychains, `~/.ssh`, `~/.aws` and `~/.config/gcloud` unreadable. The
-network commands that run inside get only what they need:
+The full profile keeps the keychains, `~/.ssh`, `~/.aws`, `~/.config/gcloud` and the login token files
+(section 2) unreadable. The network commands that run inside get only what they need:
 
 | Need | Grant |
 |---|---|

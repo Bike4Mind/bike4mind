@@ -99,6 +99,8 @@ vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => {
   };
 });
 vi.mock('@bike4mind/database', () => ({ organizationRepository, userRepository, agentRepository }));
+const validateEmbedDataSources = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('@server/embed/embedDataSources', () => ({ validateEmbedDataSources }));
 
 import { ConflictError, CreditHolderType } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
@@ -506,5 +508,52 @@ describe('PATCH /api/user-api-keys/[id] - analytics is best effort', () => {
     await mockRefs.patchHandler!(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect(logEventSafe).toHaveBeenCalledWith(expect.anything(), expect.anything(), req.logger);
+  });
+});
+
+describe('PATCH /api/user-api-keys/[id] - data sources', () => {
+  const stored = { id: 'key-1', userId: 'u1', organizationId: 'org-1', scopes: ['embed:chat'] };
+
+  beforeEach(() => {
+    updateEmbedKey.mockClear();
+    logEventSafe.mockClear();
+    validateEmbedDataSources.mockReset().mockResolvedValue(undefined);
+    userApiKeyRepository.findByUserIdAndId.mockResolvedValue(stored);
+  });
+
+  it('checks the list against the stored key, forwards it, and logs the field', async () => {
+    const { req, res } = patch('key-1', { dataSources: ['c1'] });
+    await mockRefs.patchHandler!(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(validateEmbedDataSources).toHaveBeenCalledWith({
+      callerId: 'u1',
+      apiKey: expect.objectContaining({ userId: 'u1', organizationId: 'org-1' }),
+      ids: ['c1'],
+    });
+    expect(updateEmbedKey).toHaveBeenCalledWith(
+      'u1',
+      expect.objectContaining({ dataSources: ['c1'] }),
+      expect.anything()
+    );
+    expect(logEventSafe).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ updatedFields: ['dataSources'] }) }),
+      expect.anything(),
+      expect.anything()
+    );
+  });
+
+  it('a refused list never reaches the service', async () => {
+    validateEmbedDataSources.mockRejectedValue(new Error("Only the key's creator can choose its data sources"));
+    const { req, res } = patch('key-1', { dataSources: ['c1'] });
+    await expect(mockRefs.patchHandler!(req, res)).rejects.toThrow(/creator/);
+    expect(updateEmbedKey).not.toHaveBeenCalled();
+  });
+
+  it('clearing the list skips the checks', async () => {
+    const { req, res } = patch('key-1', { dataSources: [] });
+    await mockRefs.patchHandler!(req, res);
+    expect(validateEmbedDataSources).not.toHaveBeenCalled();
+    expect(updateEmbedKey).toHaveBeenCalledWith('u1', expect.objectContaining({ dataSources: [] }), expect.anything());
   });
 });

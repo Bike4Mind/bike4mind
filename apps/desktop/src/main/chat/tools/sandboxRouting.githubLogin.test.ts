@@ -286,6 +286,9 @@ describe('githubReadGrant: text filters beside gh', () => {
     'gh pr view 12 --json title --jq="e"nv',
     "gh pr view 12 --json title | jq 'e'nv",
     "gh pr view 12 --json title | jq -r '$E'NV",
+    String.raw`gh pr view 12 --json title --jq "\"x \(\$ENV)\""`,
+    "gh pr view 12 --json title --jq '. | 'e\\\nnv",
+    'gh pr view 12 --json title | jq "e\\\nnv"',
   ])('refuses a filter that reads the environment, split by quotes: %s', async command => {
     expect(await grant(command)).toBe(false);
   });

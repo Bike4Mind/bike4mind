@@ -52,6 +52,8 @@ In the share dialog these appear as **Private**, **Team** (organization, offered
 
 Defaults depend on where you publish (your **user** space defaults to _private_; an **organization** space defaults to _organization_). You can change an item's visibility any time from the **Live** filter on the **Artifacts** page - making a private item public, or taking a public one back to private.
 
+A page in your **user** space or a project can also be set to **organization** through the API or the MCP tools. It is then shared with your active organization at the time you set it, and stays shared with that organization while you remain a member, even if you switch to another one. You need to belong to an organization to choose it.
+
 On an **organization** space, you manage the pages you publish there (edit, share, restore, delete) only while you are a member of that organization, and the organization's owner and managers can manage them too. If you leave the organization, you lose control of the pages you published into it.
 
 :::tip

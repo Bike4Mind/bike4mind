@@ -3,11 +3,15 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { STUDIO_OUTPUT_DEFAULT_SIZES } from '@bike4mind/common';
 import type { LocalGenerationRequest, LocalGenerator, LocalGeneratorAvailability } from './LocalGenerator';
+import { imageSize } from '../../media/imageFile';
 import { fileSlug } from './fileSlug';
+import { readImageColor, shotImageColor, type ImageColorReader } from './imageColor';
 import { markSceneKeyFrame } from './sceneMark';
-import { HYPERFRAMES_NOT_INSTALLED, findHyperframes, runHyperframes } from './hyperframesCli';
-import { SCENE_KEYFRAME_PREFIX, pickSceneTemplate, sceneShot, screenIndex, type SceneShot } from './sceneStyle';
+import { HYPERFRAMES_NOT_INSTALLED, HyperframesExitError, findHyperframes, runHyperframes } from './hyperframesCli';
+import { SCENE_KEYFRAME_PREFIX, pickSceneTemplate, sceneShot } from './sceneStyle';
 import { SCENE_SNAPSHOT_FRACTION, buildSceneHtml } from './sceneTemplates';
+import { chooseScreen } from './screenChoice';
+import { readScreenPixels, type ScreenPixels, type ScreenPixelsReader } from './screenFocus';
 import { createTtlMemo } from './ttlMemo';
 
 export const RENDERED_FRAMES_ID = 'rendered-frames';
@@ -20,6 +24,10 @@ export interface KeyFrameBrand {
   logoPath?: string;
   /** Local copies of the product images (screenshots), in brand kit order. */
   screenPaths?: readonly string[];
+  /** What each of `screenPaths` shows (its original file name, README alt text), where that is known. */
+  screenLabels?: readonly (string | undefined)[];
+  /** `screenPaths` are captures of the project's own page, not screenshot files. */
+  screensArePage?: boolean;
   /** Some brand image was not served yet, so the brand is read again soon instead of cached. */
   pending?: boolean;
 }
@@ -59,7 +67,7 @@ export function keyFrameSnapshotArgs(frameDir: string, outDir: string, atSeconds
   return ['snapshot', frameDir, '--at', String(atSeconds), '--no-end', '--keep', '--output', outDir, '--json'];
 }
 
-/** The brand kit, or the default palette when there is none or it cannot be read. */
+/** The production's brand, or one with no colours when there is none or it cannot be read. */
 export async function readBrand(
   source: KeyFrameBrandSource | undefined,
   request: Pick<LocalGenerationRequest, 'productionId' | 'workDir' | 'signal' | 'options'>
@@ -88,11 +96,17 @@ export async function copyBrandLogo(brand: KeyFrameBrand, dir: string): Promise<
 /** Copies the product screen this shot shows into a composition directory; its name there, or nothing. */
 export async function copyBrandScreen(
   brand: KeyFrameBrand,
-  shot: Pick<SceneShot, 'index'>,
+  request: Pick<LocalGenerationRequest, 'prompt' | 'line' | 'options'>,
   dir: string
 ): Promise<string | undefined> {
   const screens = brand.screenPaths ?? [];
-  const path = screens[screenIndex(shot, screens.length)];
+  const path =
+    screens[
+      chooseScreen(
+        request,
+        screens.map((_, index) => brand.screenLabels?.[index])
+      )
+    ];
   const extension = path ? extname(path).toLowerCase() : '';
   if (!path || !SCREEN_EXTENSIONS.has(extension)) return undefined;
   const screenFile = `screen${extension}`;
@@ -102,8 +116,26 @@ export async function copyBrandScreen(
   );
 }
 
+/** The copied screen's size and a small decoded copy; what cannot be read is left out. */
+export async function readScreen(
+  dir: string,
+  screenFile: string | undefined,
+  readPixels: ScreenPixelsReader | undefined
+): Promise<{ screenSize?: { width: number; height: number }; screenPixels?: ScreenPixels }> {
+  if (!screenFile) return {};
+  const path = join(dir, screenFile);
+  const size = await readFile(path)
+    .then(imageSize)
+    .catch(() => undefined);
+  const pixels = await readPixels?.(path).catch(() => undefined);
+  return { ...(size?.width && size.height && { screenSize: size }), ...(pixels && { screenPixels: pixels }) };
+}
+
 export interface RenderedFrameDeps {
   brand?: KeyFrameBrandSource;
+  imageColor?: ImageColorReader;
+  screenPixels?: ScreenPixelsReader;
+  warn?: (message: string) => void;
   findCli?: typeof findHyperframes;
   runCli?: typeof runHyperframes;
   now?: () => number;
@@ -117,6 +149,21 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
   const findCli = deps.findCli ?? findHyperframes;
   const runCli = deps.runCli ?? runHyperframes;
   const probes = createTtlMemo<LocalGeneratorAvailability>(PROBE_TTL_MS, deps.now);
+
+  /** `hyperframes snapshot` sometimes exits 1 and then succeeds unchanged, so one such failure is tried again. */
+  async function snapshot(frameDir: string, outDir: string, atSeconds: number, signal: AbortSignal): Promise<void> {
+    const run = () => runCli(keyFrameSnapshotArgs(frameDir, outDir, atSeconds), { cwd: frameDir, signal });
+    try {
+      await run();
+    } catch (error) {
+      if (signal.aborted || !(error instanceof HyperframesExitError)) throw error;
+      deps.warn?.(`[studio] retrying a failed key frame snapshot: ${error.message}`);
+      await rm(outDir, { recursive: true, force: true });
+      await mkdir(outDir, { recursive: true });
+      await run();
+    }
+  }
+
   return {
     id: RENDERED_FRAMES_ID,
     step: 'images',
@@ -148,23 +195,25 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
       const brand = await readBrand(deps.brand, request);
       request.signal.throwIfAborted();
       const logoFile = await copyBrandLogo(brand, frameDir);
-      const screenFile = await copyBrandScreen(brand, shot, frameDir);
+      const screenFile = await copyBrandScreen(brand, request, frameDir);
+      const screen = await readScreen(frameDir, screenFile, deps.screenPixels);
+      const imageColor = await shotImageColor(brand.colors, screenFile && join(frameDir, screenFile), deps.imageColor);
       const seconds = sceneSeconds(request.durationSeconds);
       const html = buildSceneHtml({
         template: pickSceneTemplate(shot, { screens: !!screenFile }),
         words: shot.text,
         colors: brand.colors,
+        ...(imageColor && { imageColor }),
         ...(brand.fontFamily && { fontFamily: brand.fontFamily }),
         ...(logoFile && { logoFile }),
         ...(screenFile && { screenFile }),
+        ...screen,
+        ...(brand.screensArePage && { screenIsPage: true }),
         size: keyFrameSize(request.aspectRatio),
         durationSeconds: seconds,
       });
       await writeFile(join(frameDir, 'index.html'), html, 'utf8');
-      await runCli(keyFrameSnapshotArgs(frameDir, outDir, sceneSnapshotSeconds(seconds)), {
-        cwd: frameDir,
-        signal: request.signal,
-      });
+      await snapshot(frameDir, outDir, sceneSnapshotSeconds(seconds), request.signal);
       const still = (await readdir(outDir).catch(() => [])).find(name => name.toLowerCase().endsWith('.png'));
       const path = join(frameDir, `${SCENE_KEYFRAME_PREFIX}${slug}.png`);
       if (still) {
@@ -184,7 +233,7 @@ const brands = createTtlMemo<KeyFrameBrand>(BRAND_TTL_MS, undefined, brandTtl);
 let brandSource: KeyFrameBrandSource | null = null;
 let brandCacheOptions: BrandCacheOptions = {};
 
-/** Main sets this once signed-in calls are possible; until then scenes use the default palette. */
+/** Main sets this once signed-in calls are possible; until then scenes have no brand. */
 export function setKeyFrameBrandSource(source: KeyFrameBrandSource | null, options: BrandCacheOptions = {}): void {
   brandSource = source;
   brandCacheOptions = options;
@@ -252,4 +301,9 @@ export const sharedKeyFrameBrand = memoizeBrandSource(
   () => brandCacheOptions
 );
 
-export const renderedFrameGenerator = createRenderedFrameGenerator({ brand: sharedKeyFrameBrand });
+export const renderedFrameGenerator = createRenderedFrameGenerator({
+  brand: sharedKeyFrameBrand,
+  imageColor: readImageColor,
+  screenPixels: readScreenPixels,
+  warn: message => brandCacheOptions.warn?.(message),
+});

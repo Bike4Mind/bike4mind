@@ -9,7 +9,7 @@ It is a measurement, not a gate: the live run never fails on its pass rate and n
 The driver does what the admin page does, over HTTP, as a throwaway **admin** user:
 
 1. `POST /api/sessions/create` with `surface: 'admin-assistant'`, one fresh session per turn.
-2. `POST /api/ai/llm` with the `/admin` view context message (the nudge that makes the model call `navigate_view`).
+2. `POST /api/v1/turns` with the `/admin` view context message (the nudge that makes the model call `navigate_view`).
 3. Poll `GET /api/v1/quests/{id}` for the reply and `promptMeta.functionCalls` (the owner sees them unredacted).
 
 The gate, prompt, view-registry summary and tools all run server-side, unmodified. The public `/api/chat` is not used: its schema has no `extraContextMessages`, so the `/admin` nudge never fires.

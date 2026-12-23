@@ -20,6 +20,8 @@ import { probeLocalSteps } from './productions/localGeneration/registry';
 import { changedProductionId, isProductionTool } from './productions/productionChanged';
 import { localImageEndpoint } from './productions/localGeneration/LocalImageEndpointPreference';
 import { registerLocalImageEndpointIpc } from './productions/localGeneration/localImageEndpointIpc';
+import { getLinkedFolder } from './productions/linkedFolder';
+import { captureProjectPage } from './productions/projectCapture';
 import { createKeyFrameBrandSource } from './productions/localGeneration/keyFrameBrand';
 import { setKeyFrameBrandSource } from './productions/localGeneration/renderedFrameGenerator';
 import { localImageBackendLabel } from './productions/localGeneration/keyFrameBackend';
@@ -814,6 +816,11 @@ export function registerChat(
         getBrandKit: async id => (await productions.get(id)).brandKit,
         getFile: id => files.getFile(id),
         openDownload: (url, abort) => files.openVideoDownload(url, abort),
+        getLinkedFolder,
+        capture: async page => {
+          const { timeline } = await productions.get(productionId);
+          return captureProjectPage({ ...page, aspectRatio: timeline.outputs[0]?.aspectRatio ?? '16:9' });
+        },
         warn: line => logger.warn(line),
       })(productionId, workDir, signal);
     },

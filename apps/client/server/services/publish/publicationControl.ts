@@ -68,6 +68,12 @@ export async function mayPublishAsOrganization(organizationId: string, userId: s
   return !!org && canPublishAsOrganization(org, userId);
 }
 
+/** Whether the user is a member (owner, admin, billing manager or member) of the organization. */
+export async function isOrganizationMember(orgId: string, userId: string): Promise<boolean> {
+  const org = await loadOrgRoster(orgId);
+  return !!org && organizationMemberRole(org, userId) !== null;
+}
+
 /**
  * The owner holds a publication while it is theirs to hold: always for user and project tiers, and
  * for the organization tier only while they are still a member of that org. A departure does not

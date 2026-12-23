@@ -4,6 +4,7 @@ import {
   publishedContentSnapshotFilter,
 } from '@bike4mind/server-utils/services/publish/currentIndex';
 import { assertPublicationPublicLink, type PublicationCredential } from '@server/services/publish/organizationPolicy';
+import { organizationAudience } from '@server/services/publish/organizationAudience';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
@@ -559,7 +560,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     deletedAt: null,
   })
     .select(
-      'publicId publishedAt ownerId publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission'
+      'publicId publishedAt ownerId publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission'
     )
     .lean<{
       publicId: string;
@@ -573,6 +574,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       versions?: Array<{ sha256Index: string; indexBytes?: number }>;
       accessGate?: unknown;
       visibility?: string;
+      organizationId?: string | null;
       shareTokens?: PublishedArtifactShareToken[];
       source?: { artifactId?: string };
       v1ArtifactId?: string;
@@ -590,6 +592,14 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   // with live share links is publicly reachable whatever its visibility, so it is checked too.
   if (manifest.visibility === 'public' || (previous?.shareTokens?.length && liveShareTokens(previous).length > 0))
     await assertPublicationPublicLink({ ...manifest, ownerId: previous?.ownerId ?? user.id, credential });
+  const previousOrganization = previous?.visibility === 'organization' ? (previous.organizationId ?? null) : null;
+  const audience = await organizationAudience({
+    tier: manifest.tier,
+    visibility: viz.visibility,
+    ownerId: previous?.ownerId ?? user.id,
+    current: previousOrganization,
+  });
+  if (!audience.ok) throw new BadRequestError(audience.error, { errorCode: audience.code });
 
   // 3a. The prior canonical index.html, archived at step 6 before this overwrite so its bytes
   // survive in version history (served later via ?v={sha}). Read here because what it archives
@@ -718,25 +728,30 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     // A live share link keeps a republished page reachable by anyone holding it, whatever its visibility.
     to: () => (previous && liveShareTokens(previous).length > 0 ? 'public' : manifest.visibility),
     summary: { title: manifest.title, from: previous?.visibility as PublishVisibility | undefined },
+    organizations: { from: previousOrganization, to: audience.organizationId },
     frozen: {
       params: { draftId },
       visibility: manifest.visibility,
+      ...(audience.organizationId ? { organizationId: audience.organizationId } : {}),
       files: filesWithMeta.map(f => ({ path: f.path, sha256: f.sha256 })),
       previousSha256Index: previous?.sha256Index ?? null,
       previousVisibility: previous?.visibility ?? null,
+      ...(previousOrganization ? { previousOrganizationId: previousOrganization } : {}),
     },
     allowanceActionId: manifest.allowanceActionId,
     page: previous ? { ...previous, visibility: previous.visibility ?? 'private' } : undefined,
     // Raw origins against the stored normalized list: a spelling difference reads as new, which only confirms.
     // A raised stored visibility counts too: a live share link already reads as `public` in `to`, so the
-    // audience comparison alone cannot see it, and the raise outlives the link.
+    // audience comparison alone cannot see it, and the raise outlives the link. So does a move to another
+    // organization, which keeps the `organization` label.
     widensOtherwise:
       !!previous &&
       (VISIBILITY_ORDER.indexOf(manifest.visibility) >
         VISIBILITY_ORDER.indexOf((previous.visibility ?? 'private') as PublishVisibility) ||
         opensComments(previous.commentPolicy, manifest.commentPolicy ?? previous.commentPolicy) ||
         (manifest.embedOrigins ?? []).some(origin => !(previous.embedOrigins ?? []).includes(origin)) ||
-        (manifest.gatedToGroupId !== undefined && manifest.gatedToGroupId !== previous.gatedToGroupId)),
+        (manifest.gatedToGroupId !== undefined && manifest.gatedToGroupId !== previous.gatedToGroupId) ||
+        (audience.organizationId !== null && audience.organizationId !== previousOrganization)),
   });
 
   // 5. Locate index.html (required)
@@ -878,6 +893,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       // Same add-only rule as tags: a re-publish that omits it keeps the stored image; PATCH clears it.
       ...(shareImageUrl ? { shareImageUrl } : {}),
       visibility: manifest.visibility,
+      organizationId: audience.organizationId,
       // Same de-arm as PATCH: a later public re-publish must not re-list the page on its own.
       ...(manifest.visibility !== 'public' && { listedInExplore: false }),
       gatedToGroupId: manifest.gatedToGroupId,

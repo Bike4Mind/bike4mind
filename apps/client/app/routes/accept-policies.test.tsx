@@ -1,6 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { ExternalLinks } from '@client/app/utils/externalLinks';
@@ -54,11 +55,13 @@ vi.mock('next/image', () => ({ default: () => null }));
 import AcceptPoliciesPage from './accept-policies';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const renderPage = () =>
+const renderPage = (queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) =>
   render(
-    <CssVarsProvider theme={appTheme}>
-      <AcceptPoliciesPage />
-    </CssVarsProvider>
+    <QueryClientProvider client={queryClient}>
+      <CssVarsProvider theme={appTheme}>
+        <AcceptPoliciesPage />
+      </CssVarsProvider>
+    </QueryClientProvider>
   );
 
 // MUI Joy's Checkbox puts the actual <input> (and its onChange, and its disabled state)
@@ -219,6 +222,31 @@ describe('AcceptPoliciesPage', () => {
     expect(checkboxInput('accept-policies-checkbox')).toBeDisabled();
     expect(checkboxInput('accept-age-checkbox')).toBeDisabled();
     expect(screen.getByTestId('accept-policies-submit-btn')).toBeDisabled();
+  });
+
+  it('refetches queries that failed behind the consent gate once acceptance is recorded', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const blockedFn = vi
+      .fn()
+      .mockRejectedValueOnce(makeAxiosError(403, 'Policy acceptance required.'))
+      .mockResolvedValue({ websocket_url: 'wss://example.test' });
+    const okFn = vi.fn().mockResolvedValue('ok');
+    // Active observers, like the app-root WebsocketConfigProvider's client-config query.
+    const unsubscribers = [
+      new QueryObserver(queryClient, { queryKey: ['blocked'], queryFn: blockedFn }).subscribe(() => {}),
+      new QueryObserver(queryClient, { queryKey: ['ok'], queryFn: okFn, staleTime: Infinity }).subscribe(() => {}),
+    ];
+    await waitFor(() => expect(queryClient.getQueryState(['blocked'])?.status).toBe('error'));
+    await waitFor(() => expect(queryClient.getQueryState(['ok'])?.status).toBe('success'));
+    mockApiPost.mockResolvedValue({ data: { user: { id: 'u1', aupAcceptedVersion: 'v1' } } });
+
+    renderPage(queryClient);
+    acceptForm();
+
+    await waitFor(() => expect(queryClient.getQueryState(['blocked'])?.status).toBe('success'));
+    expect(blockedFn).toHaveBeenCalledTimes(2);
+    expect(okFn).toHaveBeenCalledTimes(1);
+    unsubscribers.forEach(unsubscribe => unsubscribe());
   });
 
   // A first-attempt 401 (the interceptor's own refresh attempt itself failed, not yet retried)

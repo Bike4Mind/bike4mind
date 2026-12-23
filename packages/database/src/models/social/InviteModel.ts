@@ -478,16 +478,15 @@ export class InviteRepository extends BaseRepository<IInviteDocument> implements
 
       pipeline.push(
         ...[
-          // Skip and limit for pagination
+          // Sort before paging so page 1 holds the newest; _id breaks ties between pages
+          {
+            $sort: { createdAt: -1, _id: -1 },
+          },
           {
             $skip: skip,
           },
           {
             $limit: limit,
-          },
-          // Sort by most recent first
-          {
-            $sort: { createdAt: -1 },
           },
         ]
       );
