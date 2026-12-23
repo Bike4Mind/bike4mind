@@ -1,11 +1,11 @@
 import React, { useCallback, useRef } from 'react';
 import { toast } from 'sonner';
-import { IFabFileDocument, ISessionDocument, isImageAttachment } from '@bike4mind/common';
-import { QueryClient } from '@tanstack/react-query';
+import { ISessionDocument, isImageAttachment } from '@bike4mind/common';
 import { generateSmartFileName } from '@client/app/utils/generateSmartFileName';
 import { detectContentType } from '@client/app/utils/contentTypes';
 import { LexicalChatInputRef } from '@client/app/components/Session/LexicalChatInput';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
+import { invalidateFabFileQueries } from '@client/app/hooks/data/invalidateFabFileQueries';
 import {
   ComposerUploadContext,
   uploadComposerFile,
@@ -20,29 +20,6 @@ interface UseChatPasteDeps extends ComposerUploadContext {
 }
 
 /**
- * Optimistically add a newly created FabFile to the file browser cache.
- */
-function addToFileBrowserCache(queryClient: QueryClient, fabFile: IFabFileDocument) {
-  queryClient.setQueriesData({ queryKey: fabFileKeys.all }, (oldData: unknown) => {
-    const data = oldData as { pages?: { data: IFabFileDocument[]; total: number }[] } | undefined;
-    if (!data?.pages?.[0]?.data) return oldData;
-    return {
-      ...data,
-      pages: data.pages.map((page, index) => {
-        if (index === 0) {
-          return {
-            ...page,
-            data: [fabFile, ...page.data],
-            total: page.total + 1,
-          };
-        }
-        return page;
-      }),
-    };
-  });
-}
-
-/**
  * Upload a pasted file through the same pipeline as dropped/picked files, so it gets a
  * composer thumbnail, moderation state and attach scope.
  */
@@ -51,8 +28,8 @@ async function uploadPastedFile(file: File, fileName: Promise<string>, deps: Use
   try {
     // The tile goes up before the smart name (an LLM round trip) resolves, so the paste shows at once
     // and the pending upload blocks sending in the meantime.
-    const fabFile = await uploadComposerFile(file, deps, { fileName });
-    addToFileBrowserCache(queryClient, fabFile);
+    await uploadComposerFile(file, deps, { fileName });
+    void invalidateFabFileQueries(queryClient, fabFileKeys.own);
   } catch {
     // The failure is shown on the file's tile (uploadComposerFile marks it errored).
     queryClient.invalidateQueries({ queryKey: fabFileKeys.all });

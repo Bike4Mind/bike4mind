@@ -13,6 +13,7 @@ import {
   Typography,
   Stack,
 } from '@mui/joy';
+import { useQueryClient } from '@tanstack/react-query';
 import truncate from 'lodash/truncate';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
@@ -25,6 +26,7 @@ import {
   useToggleSystemPrompt,
   useRemoveSystemPromptsFromProject,
 } from '@client/app/hooks/data/projects';
+import { invalidateFabFileQueries } from '@client/app/hooks/data/invalidateFabFileQueries';
 import { useGetFabFile } from '@client/app/hooks/data/fabFiles';
 import { useConfirmation } from '@client/app/hooks/useConfirmation';
 import { useKnowledgeModal } from '../Knowledge/KnowledgeModal';
@@ -142,6 +144,7 @@ const ProjectSystemPromptsModal: FC<ProjectSystemPromptsModalProps> = ({ project
 
 // Tab panel variant
 export const SystemPrompts: FC<{ project: IProjectDocument }> = ({ project }) => {
+  const queryClient = useQueryClient();
   const { mutate: addSystemPrompts, isPending } = useAddSystemPromptsToProject();
   const { mutateAsync: removeSystemPrompts } = useRemoveSystemPromptsFromProject();
   const { t } = useTranslation();
@@ -158,6 +161,7 @@ export const SystemPrompts: FC<{ project: IProjectDocument }> = ({ project }) =>
           fileSize: file.size,
         };
         const newFile = await createFabFileOnServerWithUpload(data, file);
+        void invalidateFabFileQueries(queryClient);
         addSystemPrompts({
           projectId: project.id,
           fileIds: [newFile.id],

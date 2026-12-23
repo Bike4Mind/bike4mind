@@ -676,11 +676,6 @@
       "count": 1
     }
   },
-  "apps/client/app/components/Session/AttachFileButton.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "apps/client/app/components/Session/CodeBlockPlugin.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
