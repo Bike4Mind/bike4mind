@@ -39,6 +39,7 @@ import {
 import { enqueueTaxonomyAnalysisIfWanted } from '@bike4mind/server-utils/dataLakes/dataLakeBatchProgress';
 import { runChunkRescueSweep } from '@workers/s3/chunkRescueSweep';
 import { runModerationRescueSweep } from '@workers/s3/moderationRescueSweep';
+import { runVectorRepairSweep } from '@workers/s3/vectorRepairSweep';
 import {
   buildStrandedVectorizeScanFilter,
   CHUNK_CLAIM_STALE_MS,
@@ -56,6 +57,8 @@ const logger = new Logger({ metadata: { service: 'dataLakeBatchReconcile' } });
 const MAX_PER_RUN = 500;
 /** Cap per daily run for the un-chunked rescue sweep; a large backlog drains gradually. */
 const CHUNK_RESCUE_MAX_PER_RUN = 500;
+/** Cap per daily run for the missing-vector repair sweep. */
+const VECTOR_REPAIR_MAX_PER_RUN = 500;
 /** Cap per daily run for the moderation rescue sweep; stranded files are rare so this is a safety net. */
 const MODERATION_RESCUE_MAX_PER_RUN = 200;
 
@@ -64,8 +67,8 @@ const MODERATION_RESCUE_MAX_PER_RUN = 200;
  * and driveLakeResyncPoll already use. sendToQueue builds a fresh SQSClient per call
  * (server-utils/utils/sqs), so its retry token bucket never throttles down across the loop and every
  * failed send pays its full attempt budget with no back-off. Run one-at-a-time against a degraded
- * queue, CHUNK_RESCUE_MAX_PER_RUN of those is a wall-clock cost this handler cannot absorb - it is
- * the LAST of three sweeps in one 10-minute Lambda, so the tail is what gets cut off.
+ * queue, CHUNK_RESCUE_MAX_PER_RUN of those is a wall-clock cost this handler cannot absorb - it shares
+ * one 10-minute Lambda with the sweeps after it, so their tail is what gets cut off.
  */
 const ENQUEUE_CONCURRENCY = 10;
 
@@ -109,6 +112,7 @@ async function rescueStrandedVectorizeFiles(): Promise<number> {
       await sendToQueue(queueUrl, {
         fabFileId: String(file._id),
         userId: String(file.userId),
+        repair: true,
       });
       sent += 1;
     } catch (err) {
@@ -195,6 +199,11 @@ export async function handler() {
     return 0;
   });
 
+  const repairedVectorFiles = await runVectorRepairSweep({ limit: VECTOR_REPAIR_MAX_PER_RUN, logger }).catch(err => {
+    logger.error(`[DataLakeBatchReconcile] vector repair sweep failed: ${err}`);
+    return 0;
+  });
+
   // Isolated like the sweeps above: re-scan FabFiles whose moderation scan never completed (a
   // transient import-scan failure, or an upload whose objectCreated scan exhausted its retries),
   // so a stranded 'pending' file does not stay unservable forever.
@@ -224,6 +233,7 @@ export async function handler() {
     taxonomyForced: forcedTaxonomy.length,
     rescuedChunkFiles,
     rescuedVectorizeFiles,
+    repairedVectorFiles,
     rescueFailures,
     rescueOutcome,
     rescannedModerationFiles,
@@ -237,6 +247,7 @@ export async function handler() {
       taxonomyForced: forcedTaxonomy.length,
       rescuedChunkFiles,
       rescuedVectorizeFiles,
+      repairedVectorFiles,
       rescueFailures,
       rescueOutcome,
       rescannedModerationFiles,
