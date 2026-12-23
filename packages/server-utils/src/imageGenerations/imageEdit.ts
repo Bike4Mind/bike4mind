@@ -24,14 +24,12 @@ import { ImageEditService } from '@bike4mind/services/llm/ImageEdit';
 import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/index';
 import { saveGeneratedAssetToFiles } from '../utils/saveGeneratedAssetToFiles';
 import { fabFilesService } from '@bike4mind/services';
-import imageLogger from '../utils/imageLogger';
 import { getSourceQueueUrl } from '../utils/dlqRegistry';
 import { createAttachmentLakeAccess } from '../dataLakes/attachmentLakeAccess';
 import type { IUserDocument } from '@bike4mind/common';
 import { Resource } from 'sst';
 import { imageModerationIncidents } from '../moderation/imageModerationIncidents';
 import { imageCreditHolds } from '../billing/imageCreditHolds';
-import { checkFreeTierFeatureDailyLimit } from '../billing/freeTierFeatureDailyLimit';
 
 let _imageEdit: ImageEditService | undefined;
 export const getImageEdit = (): ImageEditService => {
@@ -64,8 +62,6 @@ export const getImageEdit = (): ImageEditService => {
       resolveLakeAccess: (user: IUserDocument, logger: Logger) => createAttachmentLakeAccess(user, logger)(),
       creditHolds: imageCreditHolds,
       assertModelAdmission: mediaModelAdmissionFor('image').assert,
-      assertDailyLimit: (user, billingOrganizationId) =>
-        checkFreeTierFeatureDailyLimit({ user, feature: 'image', billingOrganizationId, logger: imageLogger }),
       startImageEditProcess: async body => {
         const queue = new SQSService();
         const queueUrl = getSourceQueueUrl('imageEditQueue');

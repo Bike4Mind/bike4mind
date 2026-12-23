@@ -30,7 +30,6 @@ import type { IUserDocument } from '@bike4mind/common';
 import { Resource } from 'sst';
 import { imageModerationIncidents } from '../moderation/imageModerationIncidents';
 import { imageCreditHolds } from '../billing/imageCreditHolds';
-import { checkFreeTierFeatureDailyLimit } from '../billing/freeTierFeatureDailyLimit';
 
 let _imageGeneration: ImageGenerationService | undefined;
 export const getImageGeneration = (): ImageGenerationService => {
@@ -62,8 +61,6 @@ export const getImageGeneration = (): ImageGenerationService => {
       resolveLakeAccess: (user: IUserDocument, logger: Logger) => createAttachmentLakeAccess(user, logger)(),
       creditHolds: imageCreditHolds,
       assertModelAdmission: mediaModelAdmissionFor('image').assert,
-      assertDailyLimit: (user, billingOrganizationId) =>
-        checkFreeTierFeatureDailyLimit({ user, feature: 'image', billingOrganizationId, logger: imageLogger }),
       startImageGenerationProcess: async body => {
         const queueUrl = getSourceQueueUrl('imageGenerationQueue');
         imageLogger.log('Queueing image generation', {
