@@ -59,6 +59,7 @@ import {
   type SessionTurnDesktopDirectoryEvent,
   type SessionTurnDesktopShellEvent,
   type SessionTurnDesktopToolEvent,
+  PROJECT_NOT_FOUND_ERROR_CODE,
 } from '@bike4mind/common';
 import { localRunSettlement, type RunSpend } from '@shared/runSpend';
 import { readReplyStats } from '@shared/replyStats';
@@ -276,6 +277,7 @@ import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { localProductionContext } from './productions/localGeneration/localContext';
 import type { ProductionMediaForScope } from './productions/ProductionMediaStore';
+import { rendersLocalScenes } from './productions/localGeneration/keyFrameBackend';
 import { usableLocalModes } from './productions/localGeneration/registry';
 import { localDirectSteps } from '@shared/directSteps';
 import { normalizeProductionId } from './SessionStore';
@@ -781,6 +783,13 @@ export interface ChatServiceDeps {
   attachments?: AttachmentStore;
   /** Uploads a synced web chat's attachments to the web files store. Replaced in tests. */
   uploadWebFile?: typeof uploadWebFile;
+  /**
+   * The Bike4Mind project a web notebook is in (ProjectCatalog), sent with each of its turns so
+   * the reply gets the project's files and instructions. Absent sends none.
+   */
+  webProjectIdFor?: (notebookId: string) => string | undefined;
+  /** The server could not find the project a turn named: re-read the project list so membership catches up. */
+  onWebProjectMissing?: () => void;
   deleteWebFile?: typeof deleteWebFile;
   /** Unsent composer text; a deleted conversation's draft goes with it. Absent in tests. */
   composerDrafts?: Pick<ComposerDraftStore, 'forget'>;
@@ -4557,6 +4566,7 @@ export class ChatService {
       if (!posted || questId !== null) stream.abort();
     });
 
+    const projectId = sourceId ? this.deps.webProjectIdFor?.(sourceId) : undefined;
     try {
       if (!sourceId) throw new Error('This chat is not linked to a web session.');
       const { endpoint } = await this.resolveServerConfig(api);
@@ -4583,6 +4593,7 @@ export class ChatService {
           ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
           ...(localToolsAvailable ? { desktop_shell: true as const, desktop_directory: true as const } : {}),
           client_submitted_at: Date.parse(promptAt),
+          ...(projectId ? { project_id: projectId } : {}),
         },
         event => {
           applying = applying.then(async () => {
@@ -4694,7 +4705,7 @@ export class ChatService {
           err instanceof SessionTurnRequestError && (err.status === 400 || err.status === 403 || err.status === 422)
             ? await this.unofferedWebChatModel(session.model)
             : null;
-        report({ kind: 'refused', error: refusedModel ?? reason });
+        report({ kind: 'refused', error: refusedModel ?? this.projectRefusal(err, projectId) ?? reason });
         return 'failed';
       }
       // A quest that started and never settled keeps running on the server after the stream is
@@ -4703,6 +4714,18 @@ export class ChatService {
       this.emit({ type: 'error', sessionId, messageId: replyId, message: reason, model: session.model });
       return 'failed';
     }
+  }
+
+  /**
+   * Words for a turn the server refused because it cannot find or read the chat's project. Only the
+   * `project_not_found` code counts: the turns route also answers 404 for a session the caller cannot
+   * write. The project list is re-read so membership catches up; nothing is removed on the server.
+   */
+  private projectRefusal(err: unknown, projectId: string | undefined): string | null {
+    if (!projectId || !(err instanceof SessionTurnRequestError) || err.errorCode !== PROJECT_NOT_FOUND_ERROR_CODE)
+      return null;
+    this.deps.onWebProjectMissing?.();
+    return "This chat's project is no longer available to you, so the message was not sent. Send it again to continue without the project.";
   }
 
   private async runLinkedDesktopTool(
@@ -4956,6 +4979,11 @@ export class ChatService {
     return catalog && !catalog.error ? webChatModelRefusal(model, catalog.models) : null;
   }
 
+  /** Awaited wherever a turn or a worktree install starts, so the record predates anything the session can run. */
+  private async fixRemoteHosts(session: Pick<ChatSession, 'project'>): Promise<void> {
+    if (session.project?.directory) await this.deps.sandboxNetwork?.fixRemoteHosts?.(session.project.directory);
+  }
+
   /** The rest of acceptTurn, run with the session claimed so nothing else starts a turn in it. */
   private async startAcceptedTurn(
     sessionId: string,
@@ -4992,6 +5020,7 @@ export class ChatService {
     // The GitHub read grant's scope is the project's repositories as they are now, before any tool of this chat runs
     // in this run of the app (tools/sandboxNetwork.ts `fixChatScope`); a later turn changes nothing.
     if (existing.project?.directory) this.deps.sandboxNetwork?.fixChatScope?.(sessionId, existing.project.directory);
+    await this.fixRemoteHosts(existing);
     // First turns only: they are where a session start spends its time.
     const timer = existing.messages.length === 0 ? new PhaseTimer() : undefined;
 
@@ -5243,6 +5272,7 @@ export class ChatService {
     if (!last || last.role !== 'assistant' || !isResumableStop(last.stopReason)) {
       return { ok: false, error: 'There is nothing to continue here.' };
     }
+    await this.fixRemoteHosts(session);
 
     const unready = await this.resumeWorker(sessionId, session);
     if (unready) return { ok: false, error: unready };
@@ -5383,6 +5413,7 @@ export class ChatService {
       if (expectedReplyId !== undefined && reply.id !== expectedReplyId) {
         return { ok: false, error: 'That reply is no longer the last one in this conversation.' };
       }
+      await this.fixRemoteHosts(session);
       const unready = await this.resumeWorker(sessionId, session);
       if (unready) return { ok: false, error: unready };
       // Before the truncation, so quitting never drops a reply it then does not regenerate.
@@ -6081,6 +6112,7 @@ export class ChatService {
               })
           : {};
       const localSteps = localDirectSteps(directModes);
+      const localScenes = await rendersLocalScenes(localSteps);
       const directVoice =
         productionId && localSteps.includes('voiceover') && this.deps.directModes?.readVoice
           ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
@@ -6113,7 +6145,7 @@ export class ChatService {
       const [directorBriefing, projectKit] = production
         ? await Promise.all([
             loadDirectorBriefing(production, line => this.deps.logger.warn(line)),
-            loadProjectKit(production.compositionId, line => this.deps.logger.warn(line)),
+            loadProjectKit(production.compositionId, line => this.deps.logger.warn(line), localScenes),
           ])
         : [undefined, undefined];
       // Set by a paid tool the run's budget refused. The round still records every call's
@@ -6442,7 +6474,8 @@ export class ChatService {
           directorBriefing,
           localSteps,
           production && toolsSupported ? getLinkedFolder(production.compositionId) : null,
-          projectKit
+          projectKit,
+          localScenes
         );
       wire.unshift(
         deferred
@@ -6452,7 +6485,8 @@ export class ChatService {
               directorBriefing,
               localSteps,
               production ? getLinkedFolder(production.compositionId) : null,
-              projectKit
+              projectKit,
+              localScenes
             )
           : systemMessage()
       );
@@ -9316,6 +9350,7 @@ export class ChatService {
     try {
       let text = seed;
       if (worktree) {
+        await this.fixRemoteHosts(child);
         const unprepared = await this.ensureWorkspace(child, seed, timer);
         if (unprepared) failure = `The worktree could not be created: ${unprepared.error}`;
         else {

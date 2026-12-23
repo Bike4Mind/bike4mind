@@ -11,13 +11,13 @@ permissions.
 
 ## Who can do what
 
-| Caller                                       | Draft, preview, test | Send to internal staff | Send to anyone else |
-| -------------------------------------------- | -------------------- | ---------------------- | ------------------- |
-| Signed-in admin with `email:manage`          | yes                  | yes                    | no                  |
-| Signed-in admin with `email:send` only       | no (reads only)      | yes                    | yes, typed count    |
-| Signed-in admin with `settings:manage`, or a full admin | yes       | yes                    | yes, typed count    |
-| API key with `email-campaigns:write`         | yes                  | yes                    | no: `403`           |
-| API key with `admin:*`                       | yes                  | yes                    | no: `403`           |
+| Caller                                                  | Draft, preview, test | Send to internal staff | Send to anyone else |
+| ------------------------------------------------------- | -------------------- | ---------------------- | ------------------- |
+| Signed-in admin with `email:manage`                     | yes                  | yes                    | no                  |
+| Signed-in admin with `email:send` only                  | no (reads only)      | yes                    | yes, typed count    |
+| Signed-in admin with `settings:manage`, or a full admin | yes                  | yes                    | yes, typed count    |
+| API key with `email-campaigns:write`                    | yes                  | yes                    | no: `403`           |
+| API key with `admin:*`                                  | yes                  | yes                    | no: `403`           |
 
 - **`email:manage`** (admin permission): create and edit templates and campaigns, preview audiences, send tests,
   and send to an internal-only audience.
@@ -44,13 +44,13 @@ origin and `$KEY` for the key.
 
 Errors share one shape: `{ "error": "<message>", ...details }`.
 
-| Status | When                                                                                         |
-| ------ | -------------------------------------------------------------------------------------------- |
-| 400    | Invalid body; audience with no eligible recipients; typed count missing or wrong              |
-| 401    | Missing, invalid or expired key                                                              |
+| Status | When                                                                                                                                                                                                                                                                                                                                                                |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | Invalid body; audience with no eligible recipients; typed count missing or wrong                                                                                                                                                                                                                                                                                    |
+| 401    | Missing, invalid or expired key                                                                                                                                                                                                                                                                                                                                     |
 | 403    | Key lacks the scope (`required_scopes`); owner lacks `email:manage` (`required_any_of`); key send to a non-internal audience (`errorCode: "internal_only_for_agents"`); session user without `email:send` sending to a non-internal audience; changing the content of a scheduled or sending campaign without `email:send` (`errorCode: "campaign_content_locked"`) |
-| 404    | Template or campaign not found                                                               |
-| 409    | The campaign already delivered to real recipients; clone it to send again; the campaign changed while a send was being checked (try again) |
+| 404    | Template or campaign not found                                                                                                                                                                                                                                                                                                                                      |
+| 409    | The campaign already delivered to real recipients; clone it to send again; the campaign changed while a send was being checked (try again); a newsletter draft that can no longer be saved (step 8)                                                                                                                                                                 |
 
 ## The flow
 
@@ -159,9 +159,62 @@ and `deduped`. Put `url` in the template's `htmlContent`.
 - `429`: the daily image-scan allowance is used up; retry tomorrow.
 - `503`: the image could not be checked now; retry shortly.
 
+### 8. Save a newsletter issue as a draft
+
+`POST /api/admin/email/newsletter/draft` renders an authored issue (the JSON that
+`POST /api/admin/email/newsletter/render` takes) and saves it as one template and one draft campaign. It sends nothing.
+
+```bash
+curl -sS "$APP_URL/api/admin/email/newsletter/draft" -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' -d '{
+  "issue": {
+    "id": "2026-week-51",
+    "layout": "dispatch",
+    "subject": "This week at Example",
+    "title": "A new release",
+    "intro": ["The introductory offer ends {{offerEndsAt}}."],
+    "cta": { "label": "See the release", "url": "https://example.com/releases" },
+    "footer": { "entity": "Example Co", "postalAddress": "1 Example Street" }
+  },
+  "segment": "internal_staff",
+  "offerEndsInHours": 72
+}'
+```
+
+- `issue.id` (required, up to 300 characters) identifies the issue. Posting the same id again updates the same
+  template and campaign, so a retry never makes a second one.
+- `segment` (required) is the audience. Other recipient filters are not accepted here.
+- `offerEndsInHours` (optional, 1 to 8760) fills `{{offerEndsAt}}` with the send start plus that many hours. An issue
+  that uses the token needs it.
+
+The sender name comes from the caller (for a key, its owner) as `<name> at <app name>`, with replies going to the
+caller's account address. The From address comes from the global sender unless the existing template already has
+an allowed override. The issue is signed with the caller's name, and a supplied sign-off name must match the
+account. A name or reply-to address that cannot be used falls back to the global sender, with a warning.
+
+The response has `templateId`, `campaignId`, `status`, `audienceCount` (a count, never addresses), `adminUrl` (opens
+the campaign in the admin console) and `warnings`. `status` stays `completed` after a test send, or
+`failed` after a test send that failed or a scheduled send that the send checks refused before it started. The
+campaign can still be saved again. A rewrite cancels unclaimed test attempts for the previous content and
+preserves past attempts. Wait for any test email already being processed to finish before saving again.
+
+- `201`: a new campaign. `200`: the existing one was updated.
+- `400`: an invalid body (`issues` lists the fields), or `errorCode: "newsletter_not_ready"` with every reason in
+  `problems`: unfilled copy, unknown merge values, an image that does not load over https from the app's own hosts, a
+  sign-off that does not match the sender, or no usable sender. Nothing is saved.
+- `409` with an `errorCode`, and nothing is changed:
+  - `campaign_not_draft`: the campaign is scheduled, sending or cancelled, or it has any send to real recipients, even
+    a failed one; or another campaign on the same template is scheduled, sending or has such a send. The message
+    names which. Test sends do not count. Use a new issue id.
+  - `issue_id_taken`: another admin already uses this issue id. Choose a different one.
+  - `slug_taken`: another template already uses the slug this issue id needs. Change that template's slug or use a new
+    issue id; saving again does not help.
+  - `campaign_changed`: the campaign or its template changed during the save. Save again.
+
 ## Runbook: a weekly newsletter
 
-1. **Compose** the copy, upload its images (step 7), and create or update the template (step 1). Use merge values, not names. A template
+1. **Compose** the copy, upload its images (step 7), and create or update the template (step 1). For an
+   authored newsletter issue, step 8 makes both the template and the draft campaign. Use merge values, not names. A template
    that a scheduled or sending campaign still uses is locked; create a new one for this week instead.
 2. **Draft** the campaign with no audience, or with the real one for a person to review (step 2).
 3. **Test to yourself** (step 4) and read it in your inbox: subject, links, unsubscribe footer, sender.

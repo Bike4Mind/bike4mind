@@ -71,6 +71,7 @@ const ADMIN_OR_EMAIL_CAMPAIGNS_WRITE = new Set<string>([
   'email/jobs/[id]/test-send.ts',
   'email/jobs/index.ts',
   'email/jobs/preview-recipients.ts',
+  'email/newsletter/draft.ts',
   'email/templates/[id].ts',
   'email/templates/[id]/clone.ts',
   'email/templates/index.ts',

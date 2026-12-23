@@ -20,6 +20,8 @@ import { probeLocalSteps } from './productions/localGeneration/registry';
 import { changedProductionId, isProductionTool } from './productions/productionChanged';
 import { localImageEndpoint } from './productions/localGeneration/LocalImageEndpointPreference';
 import { registerLocalImageEndpointIpc } from './productions/localGeneration/localImageEndpointIpc';
+import { getLinkedFolder } from './productions/linkedFolder';
+import { captureProjectPage } from './productions/projectCapture';
 import { createKeyFrameBrandSource } from './productions/localGeneration/keyFrameBrand';
 import { setKeyFrameBrandSource } from './productions/localGeneration/renderedFrameGenerator';
 import { localImageBackendLabel } from './productions/localGeneration/keyFrameBackend';
@@ -99,6 +101,9 @@ import { registerSessionExportIpc } from './sessionExportIpc';
 import { registerLocalDataExportIpc } from './localDataExportIpc';
 import { confirmArchiveFromIpc } from './sessionArchive';
 import { registerSessionCreateIpc } from './sessionCreateIpc';
+import { ProjectCatalog } from './ProjectCatalog';
+import { registerWebProjectsIpc } from './webProjectsIpc';
+import { openProjectOnWeb } from '../handoff';
 import { registerTemporarySessionIpc } from './temporarySessionIpc';
 import { registerSessionOrchestrateIpc } from './sessionOrchestrateIpc';
 import { placeNewSession, registerSidebarIpc } from './sidebarIpc';
@@ -497,6 +502,14 @@ export function registerChat(
 
   const historyScopeKey = () => sessionScopeKeyForChat(auth.getState());
 
+  const projectCatalog = new ProjectCatalog({
+    api: () => auth.getApiClient(),
+    scopeKey: accountScopeKey,
+    publish: state => send(IPC_CHANNELS.webProjectsChanged, state),
+    logger,
+  });
+  onAuthStateChanged(() => projectCatalog.syncScope());
+
   // Windows get stream events from the host protocol (HostServer); this is main's own reaction to them.
   const observeStreamEvent = (event: ChatStreamEvent) => {
     logDownstream('session/event', event);
@@ -664,6 +677,8 @@ export function registerChat(
       artifacts,
       modelServerNames: async () => new Map((await modelServers.views()).map(server => [server.id, server.name])),
       discardUnsentWebNotebook: notebookId => claudeImport.discardUnsentWebNotebook(notebookId),
+      webProjectIdFor: notebookId => projectCatalog.projectIdForNotebook(notebookId),
+      onWebProjectMissing: () => void projectCatalog.refresh(),
     },
     hooks: {
       sessionClosed: hooks.sessionClosed,
@@ -791,17 +806,28 @@ export function registerChat(
   });
   localImageEndpoint.useFile(join(userData, 'local-image-endpoint.json'));
   registerLocalImageEndpointIpc(ipcMain, localImageEndpoint);
-  const keyFrameFiles = () => {
-    const api = auth.getSessionBoundApiClient();
-    if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
-    return new MediaApiClient(api);
-  };
   setKeyFrameBrandSource(
-    createKeyFrameBrandSource({
-      getBrandKit: async id => (await directClient().get(id)).brandKit,
-      getFile: id => keyFrameFiles().getFile(id),
-      openDownload: (url, signal) => keyFrameFiles().openVideoDownload(url, signal),
-    })
+    async (productionId, workDir, signal) => {
+      const api = auth.getSessionBoundApiClient();
+      if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
+      const files = new MediaApiClient(api);
+      const productions = new ProductionsClient(api);
+      return createKeyFrameBrandSource({
+        getBrandKit: async id => (await productions.get(id)).brandKit,
+        getFile: id => files.getFile(id),
+        openDownload: (url, abort) => files.openVideoDownload(url, abort),
+        getLinkedFolder,
+        capture: async page => {
+          const { timeline } = await productions.get(productionId);
+          return captureProjectPage({ ...page, aspectRatio: timeline.outputs[0]?.aspectRatio ?? '16:9' });
+        },
+        warn: line => logger.warn(line),
+      })(productionId, workDir, signal);
+    },
+    {
+      scope: () => (auth.getSessionBoundApiClient() ? accountScopeKey() : null),
+      warn: line => logger.warn(line),
+    }
   );
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;
@@ -1031,15 +1057,33 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.capabilitiesGetState, () => capabilityIpc.getState());
   ipcMain.handle(IPC_CHANNELS.capabilitiesRevoke, (_event, grantId: unknown) => capabilityIpc.revoke(grantId));
   registerTemporarySessionIpc(ipcMain, service);
+  registerWebProjectsIpc(ipcMain, {
+    catalog: projectCatalog,
+    getSession: sessionId => store.get(sessionId),
+    openProjectOnWeb: projectId => openProjectOnWeb(auth, projectId),
+    logger,
+  });
   registerSessionCreateIpc(ipcMain, {
     createSession: (mode, options) => runtime.createSession(mode, options),
     createWebSession: async request => {
+      let created: Awaited<ReturnType<typeof claudeImport.createWebChat>>;
       try {
-        return (await service.firstSendStaysLocal(request)) ? null : await claudeImport.createWebChat(request);
+        created = (await service.firstSendStaysLocal(request)) ? null : await claudeImport.createWebChat(request);
       } catch (error) {
         logger.warn(`CHAT: starting a local chat, as a web chat could not start: ${String(error)}`);
         return null;
       }
+      // "New chat in project": in the project before its first turn, so that turn carries it. A
+      // failed add leaves an ordinary web chat, which the sidebar then draws outside the project.
+      const notebookId = created?.importOrigin?.sourceId;
+      if (created && request.projectId && notebookId) {
+        await projectCatalog
+          .add(request.projectId, notebookId)
+          .catch((error: unknown) =>
+            logger.warn(`PROJECTS: could not add a new chat to its project: ${String(error)}`)
+          );
+      }
+      return created;
     },
     place: (sessionId, sectionId) =>
       placeNewSession(sidebarSections, sessionId, sectionId, error =>
@@ -1503,6 +1547,7 @@ export function registerChat(
     },
     send,
     logger,
+    onWebSyncPass: () => void projectCatalog.refresh(),
     webApi: () => auth.getApiClient(),
     notebookApi: () => auth.getApiClient(),
     isReplying: sessionId => service.isReplying(sessionId),

@@ -4,8 +4,16 @@ import {
   publishedContentSnapshotFilter,
 } from '@bike4mind/server-utils/services/publish/currentIndex';
 import { assertPublicationPublicLink, type PublicationCredential } from '@server/services/publish/organizationPolicy';
+import { organizationAudience } from '@server/services/publish/organizationAudience';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import {
+  assertMayPublishAsOrganization,
+  assertOfficialShape,
+  assertSamePublisher,
+  officialScopeId,
+  recordOfficialPostChange,
+} from './officialPublication';
 import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { isDuplicateKeyError } from '@bike4mind/server-utils/utils/isDuplicateKeyError';
 import { isNoSuchKeyError } from '@bike4mind/server-utils/s3/noSuchKeyError';
@@ -25,6 +33,7 @@ import {
   ALLOWED_MIME_PREFIXES,
   ALLOWED_MIME_EXACT,
   ArtifactTypeSchema,
+  PublishedAsSchema,
   SLUG_OWNED_BY_OTHER,
   PUBLIC_SHARING_BLOCKED_ERROR_CODE,
   EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
@@ -35,6 +44,8 @@ import {
   VISIBILITY_ORDER,
   type ArtifactFile,
   type PublishResult,
+  type PublishedAs,
+  type PublishScopeTier,
   type PublishVisibility,
   type UploadUrlRequest,
   type UploadUrlResponse,
@@ -245,6 +256,26 @@ function assertVisibility(tier: UploadUrlRequest['tier'], visibility: string | u
   return viz;
 }
 
+/**
+ * May `user` write this address? An existing page asks the manage rule and keeps whose name it is under; a new
+ * official post asks for the right to publish as the org. A new personal page is covered by assertScope.
+ */
+async function assertMayWriteAddress(
+  existing: { ownerId: string; publishedAs?: PublishedAs | null } | null,
+  target: { tier: PublishScopeTier; scopeId: string; publishedAs?: PublishedAs | null },
+  user: PublishUser
+): Promise<void> {
+  if (!existing) {
+    if (target.publishedAs === 'organization') await assertMayPublishAsOrganization(target.scopeId, user.id);
+    return;
+  }
+  const { ownerId, publishedAs } = existing;
+  if (!(await mayRepublishSlug({ ownerId, publishedAs, tier: target.tier, scopeId: target.scopeId }, user))) {
+    throw slugOwnedByOther("You don't have permission to manage this page", ForbiddenError);
+  }
+  assertSamePublisher(existing, target);
+}
+
 export interface CreateBundleUploadInput extends UploadUrlRequest {
   user: BundlePublisher;
   logger: PublishLogger;
@@ -264,7 +295,8 @@ export interface CreateBundleUploadInput extends UploadUrlRequest {
  * uploaded file. `keep` and `fileSources` entries get no upload target; finalize fills them in.
  */
 export async function createBundleUpload(input: CreateBundleUploadInput): Promise<UploadUrlResponse> {
-  const { user, logger, credential, keep = [], baseSha256Index, createOnly, fileSources, ...body } = input;
+  const { user, logger, credential, keep = [], baseSha256Index, createOnly, fileSources, ...request } = input;
+  const body = { ...request, scopeId: officialScopeId(request) };
   const sources = fileSources?.entries ?? [];
   const allPaths = [...body.files, ...sources, ...keep].map(f => f.path);
 
@@ -285,8 +317,10 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     });
   }
 
-  await assertScope(user, body.tier, body.scopeId);
+  const official = body.publishedAs === 'organization';
+  if (!official) await assertScope(user, body.tier, body.scopeId);
   const viz = assertVisibility(body.tier, body.visibility);
+  assertOfficialShape({ ...body, visibility: viz.visibility });
 
   const existing = await PublishedArtifact.findOne({
     tier: body.tier,
@@ -294,20 +328,16 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     slug: body.slug,
     deletedAt: null,
   })
-    .select('ownerId sha256Index versions manifest')
+    .select('ownerId publishedAs sha256Index versions manifest')
     .lean<{
       ownerId: string;
+      publishedAs?: PublishedAs | null;
       sha256Index?: string;
       versions?: Array<{ sha256Index: string; indexBytes?: number }>;
       manifest?: ArtifactFile[];
     } | null>();
   if (existing && createOnly) throw slugTaken();
-  if (
-    existing &&
-    !(await mayRepublishSlug({ ownerId: existing.ownerId, tier: body.tier, scopeId: body.scopeId }, user))
-  ) {
-    throw slugOwnedByOther("You don't have permission to manage this page", ForbiddenError);
-  }
+  await assertMayWriteAddress(existing, body, user);
   if (viz.visibility === 'public')
     await assertPublicationPublicLink({ ...body, ownerId: existing?.ownerId ?? user.id, credential });
 
@@ -342,6 +372,7 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
   const quota = await checkPublishQuota({
     ownerId: user.id,
     orgScopeId: body.tier === 'organization' ? body.scopeId : null,
+    publishedAs: body.publishedAs,
     isAdmin: user.isAdmin,
     incoming: {
       bytes: totalBytes,
@@ -375,6 +406,7 @@ export async function createBundleUpload(input: CreateBundleUploadInput): Promis
     tier: body.tier,
     scopeId: body.scopeId,
     slug: body.slug,
+    publishedAs: body.publishedAs,
     title: body.title,
     description: body.description,
     shareImageUrl: body.shareImageUrl ? (parseShareImageUrl(body.shareImageUrl) ?? undefined) : undefined,
@@ -435,6 +467,7 @@ const DraftManifestSchema = z.object({
   tier: z.enum(['user', 'project', 'organization']),
   scopeId: z.string(),
   slug: z.string(),
+  publishedAs: PublishedAsSchema.optional(),
   title: z.string(),
   description: z.string().optional(),
   shareImageUrl: z.string().optional(),
@@ -496,7 +529,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     const buf = await storage.download(`${draftPrefix}_manifest.json`);
     const m = DraftManifestSchema.safeParse(JSON.parse(buf.toString('utf-8')));
     if (!m.success) throw draftNotFound();
-    manifest = m.data;
+    manifest = { ...m.data, scopeId: officialScopeId(m.data) };
   } catch {
     throw draftNotFound();
   }
@@ -510,7 +543,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       errorCode: PUBLISH_BUNDLE_ERROR_CODES.draftFromTemporarySession,
     });
   }
-  await assertScope(user, manifest.tier, manifest.scopeId);
+  if (manifest.publishedAs !== 'organization') await assertScope(user, manifest.tier, manifest.scopeId);
+  assertOfficialShape(manifest);
   const viz = resolveVisibility(manifest.tier, manifest.visibility);
   if (!viz.ok || viz.visibility !== manifest.visibility) {
     throw new BadRequestError('Draft visibility is no longer valid for this scope', {
@@ -526,12 +560,13 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     deletedAt: null,
   })
     .select(
-      'publicId publishedAt ownerId lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission'
+      'publicId publishedAt ownerId publishedAs lastPublishedBy size sha256Index indexObjectPath versions accessGate visibility organizationId shareTokens source.artifactId v1ArtifactId manifest commentPolicy embedOrigins gatedToGroupId agentUpdatePermission'
     )
     .lean<{
       publicId: string;
       publishedAt: Date;
       ownerId: string;
+      publishedAs?: PublishedAs | null;
       lastPublishedBy?: string;
       size: { totalBytes: number; fileCount: number };
       sha256Index?: string;
@@ -539,6 +574,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       versions?: Array<{ sha256Index: string; indexBytes?: number }>;
       accessGate?: unknown;
       visibility?: string;
+      organizationId?: string | null;
       shareTokens?: PublishedArtifactShareToken[];
       source?: { artifactId?: string };
       v1ArtifactId?: string;
@@ -551,16 +587,19 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
 
   // Checked again here: another publish may have taken the address since the upload.
   if (previous && manifest.createOnly) throw slugTaken();
-  if (
-    previous &&
-    !(await mayRepublishSlug({ ownerId: previous.ownerId, tier: manifest.tier, scopeId: manifest.scopeId }, user))
-  ) {
-    throw slugOwnedByOther("You don't have permission to manage this page", ForbiddenError);
-  }
+  await assertMayWriteAddress(previous, manifest, user);
   // Checked against the page's owner, who keeps it when an admin republishes (ownerId below). A page
   // with live share links is publicly reachable whatever its visibility, so it is checked too.
   if (manifest.visibility === 'public' || (previous?.shareTokens?.length && liveShareTokens(previous).length > 0))
     await assertPublicationPublicLink({ ...manifest, ownerId: previous?.ownerId ?? user.id, credential });
+  const previousOrganization = previous?.visibility === 'organization' ? (previous.organizationId ?? null) : null;
+  const audience = await organizationAudience({
+    tier: manifest.tier,
+    visibility: viz.visibility,
+    ownerId: previous?.ownerId ?? user.id,
+    current: previousOrganization,
+  });
+  if (!audience.ok) throw new BadRequestError(audience.error, { errorCode: audience.code });
 
   // 3a. The prior canonical index.html, archived at step 6 before this overwrite so its bytes
   // survive in version history (served later via ?v={sha}). Read here because what it archives
@@ -689,25 +728,30 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     // A live share link keeps a republished page reachable by anyone holding it, whatever its visibility.
     to: () => (previous && liveShareTokens(previous).length > 0 ? 'public' : manifest.visibility),
     summary: { title: manifest.title, from: previous?.visibility as PublishVisibility | undefined },
+    organizations: { from: previousOrganization, to: audience.organizationId },
     frozen: {
       params: { draftId },
       visibility: manifest.visibility,
+      ...(audience.organizationId ? { organizationId: audience.organizationId } : {}),
       files: filesWithMeta.map(f => ({ path: f.path, sha256: f.sha256 })),
       previousSha256Index: previous?.sha256Index ?? null,
       previousVisibility: previous?.visibility ?? null,
+      ...(previousOrganization ? { previousOrganizationId: previousOrganization } : {}),
     },
     allowanceActionId: manifest.allowanceActionId,
     page: previous ? { ...previous, visibility: previous.visibility ?? 'private' } : undefined,
     // Raw origins against the stored normalized list: a spelling difference reads as new, which only confirms.
     // A raised stored visibility counts too: a live share link already reads as `public` in `to`, so the
-    // audience comparison alone cannot see it, and the raise outlives the link.
+    // audience comparison alone cannot see it, and the raise outlives the link. So does a move to another
+    // organization, which keeps the `organization` label.
     widensOtherwise:
       !!previous &&
       (VISIBILITY_ORDER.indexOf(manifest.visibility) >
         VISIBILITY_ORDER.indexOf((previous.visibility ?? 'private') as PublishVisibility) ||
         opensComments(previous.commentPolicy, manifest.commentPolicy ?? previous.commentPolicy) ||
         (manifest.embedOrigins ?? []).some(origin => !(previous.embedOrigins ?? []).includes(origin)) ||
-        (manifest.gatedToGroupId !== undefined && manifest.gatedToGroupId !== previous.gatedToGroupId)),
+        (manifest.gatedToGroupId !== undefined && manifest.gatedToGroupId !== previous.gatedToGroupId) ||
+        (audience.organizationId !== null && audience.organizationId !== previousOrganization)),
   });
 
   // 5. Locate index.html (required)
@@ -794,6 +838,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     quota: {
       ownerId: user.id,
       orgScopeId: manifest.tier === 'organization' ? manifest.scopeId : null,
+      publishedAs: manifest.publishedAs,
       isAdmin: user.isAdmin,
       replacing: { tier: manifest.tier, scopeId: manifest.scopeId, slug: manifest.slug },
     },
@@ -848,6 +893,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       // Same add-only rule as tags: a re-publish that omits it keeps the stored image; PATCH clears it.
       ...(shareImageUrl ? { shareImageUrl } : {}),
       visibility: manifest.visibility,
+      organizationId: audience.organizationId,
       // Same de-arm as PATCH: a later public re-publish must not re-list the page on its own.
       ...(manifest.visibility !== 'public' && { listedInExplore: false }),
       gatedToGroupId: manifest.gatedToGroupId,
@@ -857,6 +903,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       // NON-EMPTY validated list so a plain re-publish can only ADD grants, never clobber to [].
       ...(embed.value.length > 0 ? { embedOrigins: embed.value } : {}),
       ownerId,
+      ...(manifest.publishedAs ? { publishedAs: manifest.publishedAs } : {}),
       lastPublishedBy: user.id,
       source: manifest.source,
       storageKeyPrefix: canonicalPrefix,
@@ -899,6 +946,8 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     if (previous && (manifest.baseSha256Index !== undefined || manifest.keep?.length)) throw baseVersionMismatch();
     throw slugOwnedByOther('This slug was published by another request', ConflictError);
   }
+
+  await recordOfficialPostChange(previous ? 'updated' : 'published', saved, user.id);
 
   if (previous && archivedPrevious) {
     await deleteRetiredPublishedIndex({ ...previous, storageKeyPrefix: canonicalPrefix }, storage, error =>

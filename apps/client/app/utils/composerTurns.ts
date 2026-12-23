@@ -10,21 +10,6 @@ import type {
 } from '@bike4mind/common';
 import { AxiosError, AxiosHeaders } from 'axios';
 
-/**
- * Composer turns go through POST /api/v1/turns by default. Set to 'false' to fall back to the legacy
- * POST /api/ai/llm path in this browser.
- */
-export const COMPOSER_VIA_TURNS_STORAGE_KEY = 'b4m.composerViaTurns';
-
-export const isComposerViaTurnsEnabled = (): boolean => {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.localStorage.getItem(COMPOSER_VIA_TURNS_STORAGE_KEY) !== 'false';
-  } catch {
-    return true;
-  }
-};
-
 // Same-origin only: hosted serves this path via the CloudFront router, local and self-host via the
 // next.config rewrite to pages/api/turns-proxy.ts.
 const TURNS_PATH = '/api/v1/turns';
@@ -173,7 +158,7 @@ export type ComposerTurnResult = {
 };
 
 /**
- * The turns-endpoint equivalent of POST /api/ai/llm for the composer: creates the session first when
+ * Sends a composer turn through POST /api/v1/turns: creates the session first when
  * there is none (agents, retention mode and project are session-creation inputs), then sends the turn
  * and resolves the session and quest documents the composer's optimistic flow expects. `timeoutMs` is one
  * budget for the whole sequence. The quest is the read document, or a running stub when that read fails.
@@ -188,10 +173,14 @@ export async function sendComposerTurn(
   let session = currentSession ?? undefined;
   let createdSessionId: string | undefined;
   if (!session?.id) {
+    // The workbench is seeded at create, as the legacy /api/ai/llm path does: a turn on an existing
+    // session never pins fabFileIds, so a file left out here drops out of the chat after this turn.
+    const knowledgeIds = [...new Set(payload.fabFileIds ?? [])];
     const created = await api.post<ISessionDocument>(
       '/api/sessions/create',
       {
         name: NEW_SESSION_NAME,
+        ...(knowledgeIds.length ? { knowledgeIds } : {}),
         ...(payload.agentIds?.length ? { agentIds: payload.agentIds } : {}),
         ...(payload.retentionMode ? { retentionMode: payload.retentionMode } : {}),
         ...(payload.projectId ? { projectId: payload.projectId } : {}),
@@ -212,7 +201,7 @@ export async function sendComposerTurn(
     started = await postTurn(buildComposerTurnBody(payload, session.id), remainingMs());
   } catch (error) {
     streaming.resetStreaming(session.id);
-    // A 4xx is a refusal from before the turn was created, and /api/ai/llm creates the session only
+    // A 4xx is a refusal from before the turn was created, and the session is created only
     // after its gates pass, so drop the empty one rather than leave it in the sidebar. A 5xx, timeout or
     // network error may follow a quest that already exists, so those keep the session.
     const status = error instanceof AxiosError ? error.response?.status : undefined;

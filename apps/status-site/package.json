@@ -21,7 +21,7 @@
     "@bike4mind/tsgo": "workspace:*",
     "@bike4mind/typescript-config": "workspace:*",
     "@types/node": "^24.0.0",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
     "typescript": "^5.9.3",

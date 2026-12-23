@@ -122,14 +122,19 @@ export function resetDroppedOverrideWarnings(): void {
 /**
  * Resolves the switches, the policies and the network options for one user. Org policies come from
  * the user's actual memberships (`findMembershipOrgIds`), never from the selected-org pointer, so a
- * member cannot pick a laxer org to escape a stricter one.
+ * member cannot pick a laxer org to escape a stricter one. `organizationIds` replaces the
+ * memberships for a caller acting for one org it already verified (an embed key applies only its
+ * own org's policy).
  */
-export async function resolveCustomMcpContext(userId: string): Promise<CustomMcpContext> {
+export async function resolveCustomMcpContext(
+  userId: string,
+  options: { organizationIds?: string[] } = {}
+): Promise<CustomMcpContext> {
   const db = { adminSettings: adminSettingsRepository, scopedSettings: scopedSettingsRepository };
   const [mcpEnabled, customEnabled, orgIds, platform] = await Promise.all([
     isFeatureEnabled('EnableMCPServer'),
     isFeatureEnabled('EnableCustomMcpConnectors'),
-    organizationRepository.findMembershipOrgIds(userId),
+    options.organizationIds ?? organizationRepository.findMembershipOrgIds(userId),
     scopedSettingsService.resolveScopedSettingEntries(CUSTOM_MCP_HOST_SETTING_KEYS, policyScope(userId), db, {
       readFailureMode: 'throw',
     }),

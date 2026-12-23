@@ -423,6 +423,23 @@ describe('useRealtimeVoiceStore', () => {
     expect(postsTo(endUrl('nb-1'))).toHaveLength(0);
   });
 
+  it("keeps the refusal's code with its message, and clears both on the next start", async () => {
+    h.post.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 429, data: { error: 'Daily minutes used', errorCode: 'voice_free_daily_limit' } },
+    });
+    const seen: [string | null, string | null][] = [];
+    const unsubscribe = store.subscribe(s => seen.push([s.errorMessage, s.errorCode]));
+
+    await store.getState().start('nb-1');
+    expect(seen.filter(([message]) => message)).toEqual([['Daily minutes used', 'voice_free_daily_limit']]);
+    unsubscribe();
+
+    void store.getState().start('nb-1');
+    expect(store.getState()).toMatchObject({ phase: 'connecting', errorMessage: null, errorCode: null });
+    store.getState().end();
+  });
+
   it('settles the hold and names the microphone when the browser refuses it', async () => {
     h.startSession.mockRejectedValueOnce(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
 

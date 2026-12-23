@@ -14,9 +14,11 @@ import {
   Tab,
   TabPanel,
   Chip,
+  Tooltip,
   CircularProgress,
   Alert,
 } from '@mui/joy';
+import { chipClasses } from '@mui/joy/Chip';
 import { Check, X, Eye, GitCompare, AlertCircle } from 'lucide-react';
 import { Theme } from '@mui/joy/styles';
 
@@ -190,25 +192,56 @@ const DiffPreview: React.FC<DiffPreviewProps> = ({
     <Modal open={open} onClose={onClose}>
       <ModalDialog size="lg" sx={{ width: '90%', maxWidth: 1200, height: '90vh', maxHeight: 800 }}>
         <ModalClose />
-        <DialogTitle>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <GitCompare size={20} />
-              Diff Preview - {fileName}
-            </Box>
-            <Box sx={{ display: 'flex', gap: 1 }}>
-              <Chip color="success" size="sm">
-                +{diff.additions}
-              </Chip>
-              <Chip color="danger" size="sm">
-                -{diff.deletions}
-              </Chip>
-              <Chip color="neutral" size="sm">
-                ~{diff.changes} changes
-              </Chip>
-            </Box>
+        {/* Reserve space for the absolutely positioned close button. */}
+        <Box
+          sx={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            rowGap: 1,
+            columnGap: 2,
+            pr: 5,
+          }}
+        >
+          <DialogTitle sx={{ gap: 1, minWidth: 0 }} data-testid="diff-preview-title">
+            <GitCompare aria-hidden="true" size={20} style={{ flexShrink: 0 }} />
+            <Tooltip
+              describeChild
+              title={fileName}
+              sx={{ maxWidth: 'min(20rem, calc(100vw - 2rem))', overflowWrap: 'anywhere' }}
+            >
+              <Box
+                component="span"
+                tabIndex={0}
+                sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              >
+                Diff Preview - {fileName}
+              </Box>
+            </Tooltip>
+          </DialogTitle>
+          <Box
+            sx={{
+              display: 'flex',
+              flexShrink: 0,
+              flexWrap: 'wrap',
+              maxWidth: '100%',
+              gap: 1,
+              [`& .${chipClasses.label}`]: { whiteSpace: 'normal', overflowWrap: 'anywhere' },
+            }}
+            data-testid="diff-preview-counters"
+          >
+            <Chip color="success" size="sm">
+              +{diff.additions}
+            </Chip>
+            <Chip color="danger" size="sm">
+              -{diff.deletions}
+            </Chip>
+            <Chip color="neutral" size="sm">
+              ~{diff.changes} changes
+            </Chip>
           </Box>
-        </DialogTitle>
+        </Box>
 
         <DialogContent sx={{ p: 0 }}>
           <Tabs value={viewMode} onChange={(_, value) => setViewMode(value as ViewMode)}>

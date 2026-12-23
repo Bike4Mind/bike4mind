@@ -6,7 +6,7 @@ const NPX_CHECK_TIMEOUT_MS = 30_000;
 /** A missing CLI is looked for again after this, so installing one does not need an app restart. */
 const NOT_FOUND_RETRY_MS = 5 * 60_000;
 const MAX_BUFFER = 16 * 1024 * 1024;
-const STDERR_TAIL_CHARS = 2_000;
+const OUTPUT_TAIL_CHARS = 2_000;
 
 export const HYPERFRAMES_NOT_INSTALLED =
   'The HyperFrames CLI is not installed (install it with `npm install -g hyperframes`).';
@@ -68,7 +68,32 @@ export function resetHyperframesLookupForTests(): void {
 
 function tail(text: string): string {
   const trimmed = text.trim();
-  return trimmed.length > STDERR_TAIL_CHARS ? trimmed.slice(-STDERR_TAIL_CHARS) : trimmed;
+  return trimmed.length > OUTPUT_TAIL_CHARS ? trimmed.slice(-OUTPUT_TAIL_CHARS) : trimmed;
+}
+
+/** The CLI ran and exited non-zero by itself: not missing, timed out or aborted. */
+export class HyperframesExitError extends Error {}
+
+/** The error a `--json` run printed, else the end of its output. */
+function stdoutDetail(stdout: string): string {
+  try {
+    const report = JSON.parse(stdout) as { error?: unknown; message?: unknown } | null;
+    const error = report?.error;
+    const nested = typeof error === 'object' && error !== null ? (error as { message?: unknown }).message : error;
+    const message = nested ?? report?.message;
+    if (typeof message === 'string' && message.trim()) return tail(message);
+  } catch {
+    // Not JSON: the text itself is the detail.
+  }
+  return tail(stdout);
+}
+
+/** With --json the real error can be on stdout while stderr holds only warnings, so both are kept. */
+function failureDetail(stdout: string, stderr: string): string {
+  const errors = tail(stderr);
+  const output = stdoutDetail(stdout);
+  if (!errors || !output || errors.includes(output)) return errors || output;
+  return `${errors}\nstdout: ${output}`;
 }
 
 /**
@@ -102,14 +127,15 @@ export async function runHyperframes(
         if (!error) return resolve({ stdout, stderr });
         if (opts.signal.aborted) return reject(opts.signal.reason ?? error);
         if (error.code === 'ENOENT') found = undefined;
-        const detail = tail(stderr) || tail(stdout) || error.message;
+        const detail = failureDetail(stdout, stderr) || error.message;
         const how =
           error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
             ? 'printed too much output'
             : error.killed
               ? 'timed out'
               : `exited with code ${String(error.code)}`;
-        reject(new Error(`hyperframes ${args[0] ?? ''} ${how}: ${detail}`));
+        const Failure = typeof error.code === 'number' && !error.killed ? HyperframesExitError : Error;
+        reject(new Failure(`hyperframes ${args[0] ?? ''} ${how}: ${detail}`));
       }
     );
   });

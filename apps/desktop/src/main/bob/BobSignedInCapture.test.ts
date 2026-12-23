@@ -1,4 +1,5 @@
 import { runInNewContext } from 'node:vm';
+import { JSDOM } from 'jsdom';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ session: { fromPartition: vi.fn() } }));
@@ -11,7 +12,9 @@ import {
   BobSignedInCapture,
   bobCaptureSizes,
   crawlLinks,
+  includesCookieValue,
   landingUrlOf,
+  redactCookieValues,
   snapshotMarkdown,
   type BobCapturePage,
 } from './BobSignedInCapture';
@@ -76,8 +79,12 @@ class FakePage implements BobCapturePage {
   hops = () => [...this.chain];
   currentUrl = () => this.url;
   httpStatus = () => this.site().status ?? 200;
+  cookies = [SESSION_COOKIE];
+  redactCookies = vi.fn(async (_url: string, htmls: readonly string[]) =>
+    htmls.map(html => redactCookieValues(html, this.cookies))
+  );
   hasCookieEcho = vi.fn(async (_url: string, fields: readonly string[]) =>
-    fields.some(field => field.includes(SESSION_COOKIE))
+    this.cookies.some(value => includesCookieValue(fields, value))
   );
   settle = async () => undefined;
   async snapshot() {
@@ -105,6 +112,7 @@ class FakePage implements BobCapturePage {
     }
     if (expression.includes('document.documentElement')) this.evaluated.push(expression);
     return {
+      text: site.text ?? '',
       html: site.html ?? `<html><body>${this.url}</body></html>`,
       links: site.links ?? [],
       navLinks: site.navLinks ?? [],
@@ -518,7 +526,6 @@ describe('BobSignedInCapture', () => {
 
   it.each([
     ['visible text', { text: `# Home\n${SESSION_COOKIE}` }],
-    ['HTML', { html: `<main data-value="${SESSION_COOKIE}"></main>` }],
     ['a resolved address', { landsOn: `${LANDING}page?id=${SESSION_COOKIE}` }],
     ['a redirect', { hops: [`${LANDING}redirect?id=${SESSION_COOKIE}`] }],
     ['a candidate link', { links: [`${LANDING}page?id=${SESSION_COOKIE}`] }],
@@ -550,6 +557,183 @@ describe('BobSignedInCapture', () => {
     expect(JSON.stringify(result)).not.toContain(SESSION_COOKIE);
     expect(page.loads).toEqual([landing, next]);
     expect(page.shots).toBe(1);
+    expect(page.closed).toBe(1);
+  });
+
+  const FORMS_VALUE = 'fixture <a&"b> value';
+
+  it.each([
+    ['raw', FORMS_VALUE],
+    ['URL-encoded', encodeURIComponent(FORMS_VALUE)],
+    ['HTML-escaped text', 'fixture &lt;a&amp;"b&gt; value'],
+    ['HTML-escaped attribute', 'fixture &lt;a&amp;&quot;b&gt; value'],
+  ])('stores HTML with a %s cookie value redacted', async (_name, form) => {
+    const { page, service } = capture({ [LANDING]: { html: `<main data-a="${form}">${form}</main>` } });
+    page.cookies = [FORMS_VALUE];
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0].html).toBe('<main data-a="[redacted]">[redacted]</main>');
+    expect(result.bundle.pages[0].truncated).toBe(false);
+  });
+
+  it.each([
+    ['URL-decoded', 'fixture%2Fa%26b', 'fixture/a&b'],
+    ['lowercase percent-encoded', 'fixture/a&b', 'fixture%2fa%26b'],
+    ['JSON-escaped quote', 'fixture"a"b', String.raw`fixture\"a\"b`],
+    ['JSON-escaped slash', 'fixture/a/b', String.raw`fixture\/a\/b`],
+    ['JSON unicode-escaped', 'fixture<a&b', String.raw`fixture\u003ca\u0026b`],
+    ['JSON uppercase unicode-escaped', 'fixture<a&b', String.raw`fixture\u003Ca\u0026b`],
+    ['JSON unicode- and slash-escaped', 'fixture/a&b', String.raw`fixture\/a\u0026b`],
+    ['JSON-escaped URL-decoded', 'fixture%2Fa%26b', String.raw`fixture\/a\u0026b`],
+  ])('covers a %s cookie value in the redaction and the check', (_name, value, form) => {
+    expect(includesCookieValue([`<i>${form}</i>`], value)).toBe(true);
+    expect(redactCookieValues(`<i>${form}</i>`, [value])).toBe('<i>[redacted]</i>');
+  });
+
+  it('keeps a value whose URL-decoded form is too short, and accepts one that cannot be decoded', () => {
+    expect(redactCookieValues('<i>a/b/c</i>', ['a%2Fb%2Fc'])).toBe('<i>a/b/c</i>');
+    expect(redactCookieValues('<i>fixture-100%</i>', ['fixture-100%'])).toBe('<i>[redacted]</i>');
+  });
+
+  it.each([
+    ['a value inside another', ['fixture-inner', 'outer-fixture-inner-end'], '<i>outer-fixture-inner-end</i>'],
+    ['values that share characters', ['fixture-left-mid', 'left-mid-fixture'], '<i>fixture-left-mid-fixture</i>'],
+  ])('leaves no remainder of %s', async (_name, cookies, html) => {
+    const { page, service } = capture({ [LANDING]: { html } });
+    page.cookies = cookies;
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0].html).toBe('<i>[redacted]</i>');
+  });
+
+  it('redacts a value the HTML limit cut short and still marks the page truncated', async () => {
+    const { service } = capture({ [LANDING]: { html: `<i>${SESSION_COOKIE.slice(0, 12)}` } }, { htmlChars: 14 });
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0]).toMatchObject({ html: '<i>[redacted]', truncated: true });
+  });
+
+  it('redacts an earlier page when its value becomes a cookie later', async () => {
+    const later = 'fixture-later-value';
+    const [next] = linked(1);
+    const { page, service } = capture({ [LANDING]: { html: `<i>${later}</i>`, links: [next] } });
+    const navigate = page.navigate.bind(page);
+    page.navigate = async url => {
+      if (url === next) page.cookies = [later];
+      return navigate(url);
+    };
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages).toHaveLength(2);
+    expect(JSON.stringify(result.bundle)).not.toContain(later);
+  });
+
+  it('refuses a value in visible text the snapshot does not hold', async () => {
+    const { page, service } = capture({});
+    const evaluate = page.evaluate.bind(page);
+    page.evaluate = async expression => {
+      const probe = (await evaluate(expression)) as object;
+      return { ...probe, text: SESSION_COOKIE };
+    };
+
+    expect(await service.capture(LANDING)).toMatchObject({
+      ok: false,
+      error: 'The page contains session data and cannot be captured.',
+    });
+    expect(page.shots).toBe(0);
+  });
+
+  it.each([
+    ['value', { value: SESSION_COOKIE, placeholder: '' }],
+    ['placeholder', { value: '', placeholder: SESSION_COOKIE }],
+  ])('refuses a value shown as a form field %s', async (_name, field) => {
+    const { page, service } = capture({});
+    const document = {
+      documentElement: { outerHTML: '<html></html>' },
+      body: { innerText: 'Fixture' },
+      querySelectorAll: (selector: string) =>
+        selector.includes('textarea') ? [{ ...field, getClientRects: () => [{}] }] : [],
+    };
+    page.evaluate = async expression => runInNewContext(expression, { document }) as unknown;
+
+    expect(await service.capture(LANDING)).toMatchObject({
+      ok: false,
+      error: 'The page contains session data and cannot be captured.',
+    });
+    expect(page.shots).toBe(0);
+  });
+
+  it.each([
+    ['checkbox', true],
+    ['radio', true],
+    ['text', false],
+  ])('reads a page whose %s input holds a cookie value: %s', async (type, readable) => {
+    const { page, service } = capture({});
+    const input = `<input type="${type}" value="${SESSION_COOKIE}">`;
+    const dom = new JSDOM(input).window.document;
+    // jsdom has no layout or innerText, so it only matches the selectors.
+    const document = {
+      documentElement: { outerHTML: `<html>${input}</html>` },
+      body: { innerText: 'Fixture' },
+      querySelectorAll: (selector: string) =>
+        Array.from(dom.querySelectorAll(selector), () => ({ value: SESSION_COOKIE, getClientRects: () => [{}] })),
+    };
+    page.evaluate = async expression => runInNewContext(expression, { document }) as unknown;
+
+    const result = await service.capture(LANDING);
+
+    expect(result.ok).toBe(readable);
+    expect(JSON.stringify(result)).not.toContain(SESSION_COOKIE);
+  });
+
+  it('refuses a value visible on an earlier page once it becomes a cookie', async () => {
+    const later = 'fixture-later-value';
+    const [next] = linked(1);
+    const { page, service } = capture({ [LANDING]: { links: [next] } });
+    const evaluate = page.evaluate.bind(page);
+    page.evaluate = async expression => {
+      const probe = (await evaluate(expression)) as object;
+      return page.url === LANDING ? { ...probe, text: later } : probe;
+    };
+    const navigate = page.navigate.bind(page);
+    page.navigate = async url => {
+      if (url === next) page.cookies = [later];
+      return navigate(url);
+    };
+
+    expect(await service.capture(LANDING)).toMatchObject({
+      ok: false,
+      error: 'The page contains session data and cannot be captured.',
+    });
+  });
+
+  it('keeps short cookie values', async () => {
+    const { page, service } = capture({ [LANDING]: { html: '<html lang="en-US"></html>' } });
+    page.cookies = ['en-US'];
+
+    const result = await service.capture(LANDING);
+
+    expect(result.ok && result.bundle.pages[0].html).toBe('<html lang="en-US"></html>');
+  });
+
+  it('fails safely when cookies cannot be read for redaction', async () => {
+    const { page, service } = capture({});
+    page.redactCookies.mockRejectedValueOnce(new Error(SESSION_COOKIE));
+
+    expect(await service.capture(LANDING)).toEqual({
+      ok: false,
+      kind: 'failed',
+      error: 'The page could not be checked for session data.',
+    });
+    expect(page.shots).toBe(0);
     expect(page.closed).toBe(1);
   });
 

@@ -80,10 +80,6 @@ export const CacheKeys = {
 
   modelStats: () => `model-stats:v${PAYLOAD_VERSIONS.modelStats}`,
 
-  userInvites: (userId: string, limit: number, page: number) => {
-    return `userInvites:${userId}:${limit}:${page}`;
-  },
-
   modelList: (userId: string) => `model-list:${userId}`,
 
   userTags: () => 'admin-user-tags',

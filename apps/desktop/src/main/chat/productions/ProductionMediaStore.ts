@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { copyFile, lstat, mkdir, realpath, rm, stat } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { STUDIO_LOCAL_FILE_TYPES, isStudioLocalFileId, studioLocalFileMedia } from '@bike4mind/common';
@@ -22,6 +22,9 @@ const MAX_KEPT_BYTES = 500 * 1024 * 1024;
 const EXTENSION_BY_MIME: Record<string, string> = Object.fromEntries(
   Object.entries(STUDIO_LOCAL_FILE_TYPES).map(([extension, mimeType]) => [mimeType, extension])
 );
+
+// An empty file beside a kept clip marks it as a stand-in (localGeneration/localContext.ts `keep`).
+const STAND_IN_SUFFIX = '.standin';
 
 export interface LocatedProductionMedia {
   path: string;
@@ -67,7 +70,12 @@ export class ProductionMediaStore {
   }
 
   /** Copies a generated file into the production's folder; the source is left for its caller to remove. */
-  async keep(productionId: string, sourcePath: string, mimeType: string): Promise<string> {
+  async keep(
+    productionId: string,
+    sourcePath: string,
+    mimeType: string,
+    options?: { standIn?: boolean }
+  ): Promise<string> {
     if (!valid(productionId)) throw new Error('the production id is not valid.');
     const extension = EXTENSION_BY_MIME[mimeType.split(';')[0].trim().toLowerCase()];
     if (!extension) throw new Error(`the local generator produced a ${mimeType} file, which cannot be kept.`);
@@ -78,7 +86,18 @@ export class ProductionMediaStore {
     const directory = await this.directory(productionId, true);
     const fileId = `local_${randomBytes(16).toString('hex')}.${extension}`;
     await copyFile(sourcePath, join(directory, fileId), constants.COPYFILE_EXCL);
+    if (options?.standIn) await writeFile(join(directory, `${fileId}${STAND_IN_SUFFIX}`), '', { flag: 'wx' });
     return fileId;
+  }
+
+  async isStandIn(productionId: string, fileId: string): Promise<boolean> {
+    if (!valid(productionId, fileId)) return false;
+    try {
+      const marker = await lstat(join(await this.directory(productionId), `${fileId}${STAND_IN_SUFFIX}`));
+      return marker.isFile() && (await this.locate(productionId, fileId)) !== null;
+    } catch {
+      return false;
+    }
   }
 
   /** The kept file, or null when the id is malformed, the file is gone, or it resolves outside the folder. */
@@ -134,6 +153,13 @@ export class ProductionMediaStore {
           await copyFile(source.path, join(target, fileId), constants.COPYFILE_EXCL);
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        }
+        if (await this.isStandIn(fromProductionId, fileId)) {
+          try {
+            await writeFile(join(target, `${fileId}${STAND_IN_SUFFIX}`), '', { flag: 'wx' });
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+          }
         }
       })
     );

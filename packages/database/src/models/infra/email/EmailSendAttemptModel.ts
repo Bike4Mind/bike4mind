@@ -173,6 +173,37 @@ export class EmailSendAttemptRepository
     return delivered !== null;
   }
 
+  /** Whether any of the jobs has a non-test attempt, whatever its status. */
+  async hasRealAttempts(jobIds: readonly string[]): Promise<boolean> {
+    if (jobIds.length === 0) return false;
+    return (await this.model.exists({ jobId: { $in: jobIds }, isTestEmail: { $ne: true } })) !== null;
+  }
+
+  /** In the rewrite transaction, retire test attempts that have not been claimed for delivery. */
+  async cancelPendingTests(jobIds: readonly string[]): Promise<boolean> {
+    if (jobIds.length === 0) return true;
+    const tests = { jobId: { $in: jobIds }, isTestEmail: true };
+    // A claimed test may already have reached the mailer. Let the original batch record its outcome.
+    if (await this.model.exists({ ...tests, status: EmailSendStatus.PROCESSING })) return false;
+    await this.model.updateMany(
+      { ...tests, status: EmailSendStatus.PENDING },
+      { $set: { status: EmailSendStatus.CANCELLED } },
+      { runValidators: true }
+    );
+    return true;
+  }
+
+  /**
+   * Whether the job has any real and any test attempt, whatever their status. Stricter than
+   * hasDeliveredToRealRecipients: a real run that is pending, failed or cancelled counts too.
+   */
+  async getRunHistory(jobId: string): Promise<{ hasReal: boolean; hasTest: boolean }> {
+    // One at a time: a transaction's session does not support parallel operations.
+    const real = await this.model.exists({ jobId, isTestEmail: { $ne: true } });
+    const test = await this.model.exists({ jobId, isTestEmail: true });
+    return { hasReal: real !== null, hasTest: test !== null };
+  }
+
   /**
    * Whether the job's real (non-test) email reached this signed-in user: left the transport and
    * did not bounce. Gear promotions use it to pay only the campaign's recipients.

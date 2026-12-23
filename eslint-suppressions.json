@@ -921,11 +921,6 @@
       "count": 2
     }
   },
-  "apps/client/app/components/artifacts/ArtifactEditor.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "apps/client/app/components/artifacts/ArtifactGallery.test.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 7
@@ -2920,7 +2915,7 @@
   },
   "apps/client/pages/api/users/[id]/__tests__/userInvites.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 8
+      "count": 6
     }
   },
   "apps/client/pages/api/users/[id]/collections/__tests__/index.test.ts": {
@@ -3892,7 +3887,7 @@
   },
   "b4m-core/services/src/llm/ChatCompletion.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 619
+      "count": 615
     }
   },
   "b4m-core/services/src/llm/ChatCompletionInvoke.test.ts": {

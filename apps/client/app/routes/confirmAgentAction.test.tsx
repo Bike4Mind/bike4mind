@@ -209,6 +209,37 @@ describe('ConfirmAgentActionPage', () => {
     expect(screen.getByText(/an API key always needs your approval to use them/)).toBeTruthy();
   });
 
+  it('names the organization a page would be shared with', () => {
+    m.query = {
+      isPending: false,
+      isError: false,
+      data: action({ summary: { title: 'x', from: 'private', to: 'organization', to_organization: 'Acme' } }),
+    };
+    renderPage();
+    expect(screen.getByTestId('confirm-agent-action-audience').textContent).toContain('Team: Acme');
+  });
+
+  it('shows a move between organizations as a change, under the same visibility', () => {
+    m.query = {
+      isPending: false,
+      isError: false,
+      data: action({
+        summary: {
+          title: 'x',
+          from: 'organization',
+          to: 'organization',
+          from_organization: 'Acme',
+          to_organization: 'Globex',
+        },
+      }),
+    };
+    renderPage();
+    const audience = screen.getByTestId('confirm-agent-action-audience').textContent;
+    expect(audience).toContain('Team: Acme');
+    expect(audience).toContain('Team: Globex');
+    expect(screen.getByLabelText('becomes')).toBeTruthy();
+  });
+
   it('shows no arrow when the audience does not change', () => {
     m.query = {
       isPending: false,

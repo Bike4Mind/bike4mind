@@ -13,6 +13,7 @@ import type { ApprovalPrompt } from '../tools/types';
 import { WSL_REPORTS, WSL_RUNS } from '../tools/shellScan';
 import {
   nestedScript,
+  quotedShellParts,
   shellWords,
   unquotedWords,
   unreadShellParts,
@@ -160,6 +161,8 @@ export type ShellFloorFacts = {
   writes: readonly string[];
 };
 
+const ENVIRONMENT_DUMP_REASON = 'Prints the whole environment, secrets included.';
+
 /**
  * The shell-only floor items, as reasons the shell reports as stopping every mode. Each part is
  * read on its own words, so `npm test && npm publish` is held for the publish.
@@ -204,8 +207,8 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
       if (forcesRef || forcesSharedBranch(command.push, words, source)) {
         add('force-push', 'Force-pushes to a default or unnamed branch, which can overwrite work others share.');
       }
-      if (dumpsEnvironment(words, wrapped, invoked[0] === words[0] ? literal.slice(1) : words.slice(1)))
-        add('environment-dump', 'Prints the whole environment, secrets included.');
+      if (dumpsEnvironment(words, wrapped, invoked[0] === words[0] ? literal.slice(1) : words.slice(1), source))
+        add('environment-dump', ENVIRONMENT_DUMP_REASON);
       if (mergesPullRequest(words) || apiActions.some(action => action.kind === 'pr-merge'))
         add('pr-merge', 'Merges a pull request into a branch others share.');
       if (apiActions.some(action => action.kind === 'unread')) {
@@ -227,6 +230,7 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
       }
     }
   }
+  if (filterReadsEnvironment(facts.script ?? '')) add('environment-dump', ENVIRONMENT_DUMP_REASON);
   return reasons;
 }
 
@@ -236,7 +240,10 @@ const CONTINUATION = '\u0001';
 /** The text parts of a script holding a line continuation, each with its continuations kept. */
 function continuedParts(script: string): ShellFloorFacts['commands'] {
   if (!/\\\r?\n/.test(script)) return [];
-  return unreadShellParts(script.replace(/\\\r?\n/g, CONTINUATION))
+  const text = script.replace(/\\\r?\n/g, CONTINUATION);
+  // The scan loses a word joined across lines, so that word is also read with its quoted separators kept.
+  const joinsWord = /\S\\\r?\n\S/.test(script);
+  return [...unreadShellParts(text), ...(joinsWord ? quotedShellParts(text) : [])]
     .map(part => part.replaceAll(CONTINUATION, '\\\n'))
     .map(part => ({ words: shellWords(part), source: part }));
 }
@@ -547,7 +554,8 @@ function mayBeSharedBranch(destination: string): boolean {
 function dumpsEnvironment(
   words: readonly string[],
   wrapped: readonly string[],
-  literalArgs: readonly string[]
+  literalArgs: readonly string[],
+  source: string
 ): boolean {
   if (words.length === 0) return wrapped.some(word => basename(word) === 'env');
   const [program, ...args] = words;
@@ -555,9 +563,31 @@ function dumpsEnvironment(
   if (program === 'env' || program === 'printenv') return optionsOnly;
   if (program === 'export' || program === 'declare' || program === 'typeset') return optionsOnly;
   if (program === 'set') return args.length === 0;
-  if (program === 'jq') return jqFilterWords(literalArgs).some(readsEnvironment);
-  if (program === 'gh') return ghJqFilters(literalArgs).some(readsEnvironment);
-  return false;
+  if (program !== 'jq' && program !== 'gh') return false;
+  const filters = program === 'jq' ? jqFilterWords : ghJqFilters;
+  return [literalArgs, decodedArgs(source)].some(list => filters(list).some(readsEnvironment));
+}
+
+/**
+ * Whether a jq or gh filter in `script` reads the environment, with its quotes read from the text itself. Only
+ * filters are read this way: a comment or heredoc line is a part here too, and must not count as a command.
+ */
+function filterReadsEnvironment(script: string): boolean {
+  return quotedShellParts(script.replace(/\\\r?\n/g, '\\\n')).some(part => {
+    const { words, wrapped, invoked, literal } = commandWords(shellWords(part));
+    if (words[0] !== 'jq' && words[0] !== 'gh') return false;
+    return dumpsEnvironment(words, wrapped, invoked[0] === words[0] ? literal.slice(1) : words.slice(1), part);
+  });
+}
+
+/**
+ * The arguments of `source` with each word holding `$'...'` or `$"..."` marked by a trailing `$'`, which
+ * `readsEnvironment` holds; empty when no word has one.
+ */
+function decodedArgs(source: string): string[] {
+  const written = unquotedWords(source);
+  if (!written.some(word => word.decoded)) return [];
+  return commandWords(written.map(({ value, decoded }) => (decoded ? `${value}$'` : value))).words.slice(1);
 }
 
 /** jq's `env` builtin or `$ENV`, as a filter word; a `.env` field or an object key is not one. */
@@ -572,30 +602,43 @@ function readsEnvironment(filter: string): boolean {
 }
 
 /**
- * A filter with the text of its simple string literals blanked, so `.name == "the env file"` is a comparison and
- * not a read of the environment. Only a string with no backslash is blanked. A filter with a backslash in any
- * string (escapes and `\( ... )` interpolations hold code), a `#` outside a string (a comment may hide a quote),
- * or a string never closed is returned as written, which can only hold more. The filter is read as the shell
- * passes it on or as written with one wrapping pair of single quotes; the other reading is matched separately.
+ * A filter with the text of its string literals blanked, so `.name == "the env file"` is a comparison and not a
+ * read of the environment. The code of a `\( ... )` interpolation is kept. A filter with a `#` outside a string (a
+ * comment may hide a quote), or a string never closed, is returned as written, which can only hold more. The filter
+ * is read as the shell passes it on or as written with one wrapping pair of single quotes; the other reading is
+ * matched separately.
  */
 function withoutJqStrings(filter: string): string {
   const code = filter.length > 1 && filter.startsWith("'") && filter.endsWith("'") ? filter.slice(1, -1) : filter;
   let result = '';
-  let index = 0;
-  while (index < code.length) {
+  let inString = false;
+  // For each interpolation being read, how many of its own parentheses are open.
+  const interpolations: number[] = [];
+  for (let index = 0; index < code.length; index += 1) {
     const char = code[index] as string;
-    if (char === '#') return filter;
-    if (char !== '"') {
-      result += char;
+    if (inString && char === '\\') {
       index += 1;
-      continue;
+      if (code[index] !== '(') continue;
+      interpolations.push(0);
+      inString = false;
+      result += '(';
+    } else if (char === '"') {
+      inString = !inString;
+      result += char;
+    } else if (!inString) {
+      if (char === '#') return filter;
+      result += char;
+      const last = interpolations.length - 1;
+      if (last < 0) continue;
+      if (char === '(') interpolations[last] += 1;
+      else if (char === ')' && interpolations[last] > 0) interpolations[last] -= 1;
+      else if (char === ')') {
+        interpolations.pop();
+        inString = true;
+      }
     }
-    const end = code.indexOf('"', index + 1);
-    if (end === -1 || code.slice(index, end).includes('\\')) return filter;
-    result += '""';
-    index = end + 1;
   }
-  return result;
+  return inString || interpolations.length > 0 ? filter : result;
 }
 
 const JQ_FLAGS = new Set(

@@ -47,6 +47,8 @@ export type AppCollaborators = Pick<
   | 'artifacts'
   | 'spareWorktrees'
   | 'discardUnsentWebNotebook'
+  | 'webProjectIdFor'
+  | 'onWebProjectMissing'
   | 'pullRequests'
   | 'modelServerNames'
 >;

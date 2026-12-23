@@ -172,6 +172,7 @@ const ConversationalVoiceButton: React.FC<ConversationalVoiceButtonProps> = ({
   const phase = useConversationalVoiceStore(s => s.phase);
   const mode = useConversationalVoiceStore(s => s.mode);
   const errorMessage = useConversationalVoiceStore(s => s.errorMessage);
+  const errorCode = useConversationalVoiceStore(s => s.errorCode);
   const start = useConversationalVoiceStore(s => s.start);
   const end = useConversationalVoiceStore(s => s.end);
   const enforceCredits = !!useGetSettingsValue('enforceCredits');
@@ -189,11 +190,11 @@ const ConversationalVoiceButton: React.FC<ConversationalVoiceButtonProps> = ({
   useEffect(() => {
     if (errorMessage && errorMessage !== lastErrorRef.current) {
       lastErrorRef.current = errorMessage;
-      showError(errorMessage);
+      showError(errorMessage, errorCode);
     } else if (!errorMessage) {
       lastErrorRef.current = null;
     }
-  }, [errorMessage, showError]);
+  }, [errorMessage, errorCode, showError]);
 
   if (!enabled) return null;
 

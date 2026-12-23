@@ -9,7 +9,7 @@ import { createMusicGenerator } from './MusicGenerator';
 import { parsePromptTags, selectAsset } from './selection';
 import { createSoundEffectsGenerator } from './SoundEffectsGenerator';
 import { pickLocalGenerator, probeLocalSteps } from '../registry';
-import { decodeWav, durationOf, encodeWav, trimWithFadeOut, type PcmAudio } from './wav';
+import { decodeWav, durationOf, encodeWav, levelTo, trimWithFadeOut, type PcmAudio } from './wav';
 
 const RATE = 1000;
 
@@ -112,16 +112,18 @@ describe('tag selection', () => {
     expect(selectAsset(assets, 'music', parsePromptTags('mood:energetic tempo:fast'))?.id).toBe('bed-upbeat');
   });
 
-  it('breaks ties by cue alignment, then by id', () => {
+  it('breaks ties by cue alignment, then by seed', () => {
     const { assets } = makeManifest();
-    expect(selectAsset(assets, 'music', parsePromptTags(''), [1.1, 2])?.id).toBe('bed-upbeat');
-    expect(selectAsset(assets, 'music', parsePromptTags(''))?.id).toBe('bed-calm');
+    expect(selectAsset(assets, 'music', parsePromptTags(''), { cuts: [1.1, 2] })?.id).toBe('bed-upbeat');
+    const pick = (seed: string) => selectAsset(assets, 'music', parsePromptTags(''), { seed })?.id;
+    expect(pick('p1')).toBe(pick('p1'));
+    expect(new Set(Array.from({ length: 20 }, (_, i) => pick(`p${i}`))).size).toBe(2);
   });
 
-  it('treats a requested effect kind as a requirement', () => {
+  it('gives a requested effect kind, or its neighbour when the library has none', () => {
     const { assets } = makeManifest();
     expect(selectAsset(assets, 'sfx', parsePromptTags('kind:hit'))?.id).toBe('fx-hit');
-    expect(selectAsset(assets, 'sfx', parsePromptTags('kind:riser'))).toBeUndefined();
+    expect(selectAsset(assets, 'sfx', parsePromptTags('kind:riser'))?.id).toBe('fx-whoosh');
   });
 
   it('matches plain keywords against effect kinds and tags', () => {
@@ -180,7 +182,33 @@ describe('trimming', () => {
       request({ prompt: 'mood:calm', durationSeconds: 2 })
     );
     const out = decodeWav(await readFile(result.path));
-    expect(out.samples[out.samples.length - 1]).toBe(5000);
+    expect(out.samples[out.samples.length - 1]).toBe(out.samples[0]);
+  });
+
+  it('levels a loud and a quiet bed alike, without pushing a peak over the ceiling', () => {
+    const rms = 32768 * 10 ** (-18 / 20);
+    for (const value of [300, 30000]) {
+      expect(Math.abs(levelTo(tone(1, value), -18, -1).samples[0] - rms)).toBeLessThan(2);
+    }
+    const spiky = tone(1, 100);
+    spiky.samples[10] = 20000;
+    expect(Math.max(...levelTo(spiky, -18, -1).samples)).toBeLessThanOrEqual(Math.ceil(32768 * 10 ** (-1 / 20)));
+    expect(levelTo(tone(1, 0), -18, -1).samples[0]).toBe(0);
+  });
+
+  it('loops a bed that fades out before its ending, so a long cut has no silent gap', async () => {
+    const fading = tone(3);
+    fading.samples.fill(0, 2 * RATE);
+    const bytes = encodeWav(fading);
+    files['bed-fading'] = bytes;
+    const manifest = parseAudioManifest({
+      version: 1,
+      assets: [asset('bed-fading', bytes, { kind: 'music', moods: ['calm'], durationSeconds: 3, loopEndSeconds: 2 })],
+    });
+    const result = await createMusicGenerator(makeLibrary(manifest)).generate(request({ durationSeconds: 7 }));
+    const out = decodeWav(await readFile(result.path));
+    expect(durationOf(out)).toBe(7);
+    expect(Math.min(...out.samples)).toBeGreaterThan(0);
   });
 
   it('rejects extensible and 24-bit WAV with a clear error', () => {
@@ -331,6 +359,22 @@ describe('library downloads', () => {
     });
     await expect(library.ensureAsset(calmAsset())).rejects.toThrow(/larger than expected/);
     expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('reads an effect without a url from the app itself, and refuses a changed one', async () => {
+    const manifest = parseAudioManifest({
+      version: 1,
+      assets: [asset('fx-hit', hitBytes, { kind: 'sfx', sfxKind: 'hit', url: undefined })],
+    });
+    const open = () =>
+      createAudioLibrary({ manifest, bundledDir: () => dir, resolveDir: async () => workDir, fetchImpl: fakeFetch });
+    await expect(open().ensureAsset(manifest.assets[0])).rejects.toThrow(/missing/);
+    await writeFile(join(dir, 'fx-hit.wav'), hitBytes);
+    expect(await open().ensureAsset(manifest.assets[0])).toBe(join(dir, 'fx-hit.wav'));
+    expect(await open().isPresent('sfx')).toBe(true);
+    await writeFile(join(dir, 'fx-hit.wav'), new Uint8Array([1]));
+    await expect(open().ensureAsset(manifest.assets[0])).rejects.toThrow(/checksum/);
+    expect(downloads).toEqual([]);
   });
 
   it('re-downloads a corrupt cached file', async () => {

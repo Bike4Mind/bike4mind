@@ -108,6 +108,71 @@ describe('processFabFilesServer attached-content budget', () => {
     expect(emittedChars(userMessages)).toBeLessThanOrEqual(budget * CHARS_PER_TOKEN + 4 * FRAMING_ALLOWANCE_PER_FILE);
   });
 
+  it('shares the extraction budget and collects only selected project instruction text', async () => {
+    const laterText = 'For context: Always end with pineapple.';
+    mockGetFileContent.mockImplementation(async (file: IFabFileDocument) => {
+      if (file.id === 'first') return 'Sample sentence. '.repeat(2000);
+      return file.id === 'later' ? laterText : 'The project color is green.';
+    });
+    const collected = new Map<string, string>();
+    const budget = 600;
+    const { userMessages, fileNotices, deliveredFileIds } = await processFabFilesServer(
+      embeddingFactory,
+      [textFile('first'), { ...textFile('later'), system: true }, { ...textFile('data'), system: true }],
+      'hello',
+      budget,
+      modelInfo,
+      async () => {},
+      {
+        ...deps(),
+        takeProjectInstructionText: (file, content) => {
+          if (file.id === 'data') return false;
+          collected.set(file.id, content);
+          return true;
+        },
+      }
+    );
+
+    expect(collected.get('later')).toBe(laterText);
+    expect(collected.get('first')?.length).toBeLessThanOrEqual(
+      (budget / 3) * CHARS_PER_TOKEN + FRAMING_ALLOWANCE_PER_FILE
+    );
+    expect(userMessages).toEqual([{ role: 'user', content: expect.stringContaining('The project color is green.') }]);
+    expect(deliveredFileIds).toEqual(expect.arrayContaining(['first', 'later', 'data']));
+    expect(fileNotices).toContainEqual(expect.objectContaining({ fabFileId: 'first', band: 'truncated' }));
+  });
+
+  it('collects vectorized prompt text without changing an authored For context line', async () => {
+    const dependencies = deps();
+    const authoredText = 'Start with banana.\nFor context: Bananas are yellow.';
+    dependencies.db.fabfilechunks.findVectorsByFabFileIds
+      .mockResolvedValueOnce([
+        {
+          id: 'chunk1',
+          fabFileId: 'prompt1',
+          text: authoredText,
+          vector: [0.1, 0.2],
+          embeddingModel: 'text-embedding-3-small',
+        },
+      ])
+      .mockResolvedValue([]);
+    dependencies.db.fabfilechunks.countByFabFileId.mockResolvedValue(1);
+    const takeProjectInstructionText = vi.fn(() => true);
+
+    const { userMessages } = await processFabFilesServer(
+      embeddingFactory,
+      [vectorizedTextFile('prompt1', 'text-embedding-3-small')],
+      'hello',
+      600,
+      modelInfo,
+      async () => {},
+      { ...dependencies, takeProjectInstructionText }
+    );
+
+    expect(takeProjectInstructionText).toHaveBeenCalledWith(expect.objectContaining({ id: 'prompt1' }), authoredText);
+    expect(userMessages).toEqual([]);
+  });
+
   it.each([1, 2])('closes %s raw file(s) that have no trailing newline', async fileCount => {
     mockGetFileContent.mockResolvedValue('every 1,000 miles.');
     const { userMessages } = await processFabFilesServer(
@@ -531,6 +596,47 @@ describe('processFabFilesServer file notices', () => {
     });
   });
 
+  it.each([
+    ['an ingestion error', { error: 'provider down' }],
+    ['chunks still awaiting vectors', { chunkCount: 3, vectorizedChunkCount: 1 }],
+  ])('leaves the error field alone on the raw path for a file with %s', async (_label, fields) => {
+    const dependencies = deps();
+
+    await processFabFilesServer(
+      embeddingFactory,
+      [{ ...textFile('held'), ...fields }],
+      'prompt',
+      4000,
+      modelInfo,
+      async () => {},
+      dependencies
+    );
+
+    expect(dependencies.db.fabfiles.update).not.toHaveBeenCalled();
+  });
+
+  it('searches the chunks of a partly vectorized attachment instead of sending it raw', async () => {
+    const statuses: string[] = [];
+    const partial = {
+      ...textFile('partial'),
+      embeddingModel: embeddingFactory.defaultModel,
+      chunkCount: 3,
+      vectorizedChunkCount: 1,
+    };
+
+    await processFabFilesServer(
+      embeddingFactory,
+      [partial],
+      'prompt',
+      4000,
+      modelInfo,
+      async status => void statuses.push(status),
+      deps()
+    );
+
+    expect(statuses).toContain('Now doing retrieval augmented search');
+  });
+
   it('still logs an unrelated read error at error level', async () => {
     mockGetFileContent.mockRejectedValue(new Error('Cannot transfer object of unsupported type.'));
 
@@ -608,6 +714,7 @@ describe('processFabFilesServer file notices', () => {
     { id: 'us.amazon.nova-pro-v1:0' },
     { id: 'vendor.catalog-only-vision', adapterFamily: 'bedrock-converse' as const },
   ])('delivers image attachments to Converse model $id', async dispatch => {
+    const takeProjectInstructionText = vi.fn(() => true);
     const imageBytes = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1kAAAAASUVORK5CYII=',
       'base64'
@@ -627,6 +734,7 @@ describe('processFabFilesServer file notices', () => {
       async () => {},
       {
         ...dependencies,
+        takeProjectInstructionText,
         storage: storage as unknown as typeof dependencies.storage,
         db: {
           ...dependencies.db,
@@ -635,6 +743,7 @@ describe('processFabFilesServer file notices', () => {
       }
     );
 
+    expect(takeProjectInstructionText).not.toHaveBeenCalled();
     expect(storage.download).toHaveBeenCalledWith('uploads/img.png');
     expect(deliveredFileIds).toEqual(['img']);
     expect(fileNotices).toEqual([]);

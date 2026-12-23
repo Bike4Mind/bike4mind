@@ -24,7 +24,7 @@ const navQuest = {
   },
 };
 
-function server(quests: Record<string, unknown>[], opts: { llmStatus?: number } = {}) {
+function server(quests: Record<string, unknown>[], opts: { llmStatus?: number; streamError?: boolean } = {}) {
   const sent: Sent[] = [];
   let session = 0;
   let quest = 0;
@@ -34,8 +34,14 @@ function server(quests: Record<string, unknown>[], opts: { llmStatus?: number } 
     sent.push({ method: init.method ?? 'GET', path: url.pathname, body });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
     if (url.pathname === '/api/sessions/create') return json({ id: `s${++session}` }, 201);
-    if (url.pathname === '/api/ai/llm') {
-      return opts.llmStatus ? json({ error: 'no' }, opts.llmStatus) : json({ quest: { id: `q${++quest}` } });
+    if (url.pathname === '/api/v1/turns') {
+      if (opts.llmStatus) return json({ error: 'no' }, opts.llmStatus);
+      if (opts.streamError) {
+        const error = { type: 'error', error: { type: 'api_error', message: 'model down' } };
+        return new Response(`data: ${JSON.stringify(error)}\n\n`, { status: 200 });
+      }
+      const turn = { type: 'turn', quest_id: `q${++quest}`, session_id: 's' };
+      return new Response(`data: ${JSON.stringify(turn)}\n\ndata: [DONE]\n\n`, { status: 200 });
     }
     const id = Number(url.pathname.split('/').pop()!.slice(1));
     return json(quests[id - 1]);
@@ -62,16 +68,16 @@ describe('runAdminEval', () => {
     const sessions = sent.filter(s => s.path === '/api/sessions/create');
     expect(sessions).toHaveLength(2);
     expect(sessions[0].body).toMatchObject({ surface: 'admin-assistant' });
-    const chats = sent.filter(s => s.path === '/api/ai/llm');
+    const chats = sent.filter(s => s.path === '/api/v1/turns');
     expect(chats[0].body).toMatchObject({
-      sessionId: 's1',
+      session_id: 's1',
       message: 'Where is the audit log?',
-      params: { model: 'm1' },
+      model: 'm1',
     });
-    expect(chats[0].body?.extraContextMessages).toEqual([
+    expect((chats[0].body?.composer as Record<string, unknown>).extraContextMessages).toEqual([
       expect.objectContaining({ perTurn: true, content: expect.stringContaining('Path: /admin') }),
     ]);
-    expect(chats[1].body).toMatchObject({ sessionId: 's2', message: 'Credits for x-e2e@test.com?' });
+    expect(chats[1].body).toMatchObject({ session_id: 's2', message: 'Credits for x-e2e@test.com?' });
   });
 
   it('polls the quest until it is terminal', async () => {
@@ -151,6 +157,12 @@ describe('runAdminEval', () => {
     const { api } = server([], { llmStatus: 500 });
     const turns = await runAdminEval(api, [rows[0]], { model: 'm' });
     expect(turns[0].grade.reason).toMatch(/turn failed: .*500/);
+  });
+
+  it('records an error event on the turns stream with its message', async () => {
+    const { api } = server([], { streamError: true });
+    const turns = await runAdminEval(api, [rows[0]], { model: 'm' });
+    expect(turns[0].grade.reason).toMatch(/turn failed: .*model down/);
   });
 
   it('aborts on a 401', async () => {

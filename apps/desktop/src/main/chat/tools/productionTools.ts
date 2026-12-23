@@ -406,7 +406,9 @@ export const productionStoryboardTool: ToolDefinition = {
               intent: { type: 'string', description: 'What the shot is for, e.g. "product reveal".' },
               prompt: {
                 type: 'string',
-                description: 'Image prompt for a new shot: subject, setting, light, camera, product.',
+                description:
+                  'Image prompt for a new shot: subject, setting, light, camera, product. When the system context says ' +
+                  'shots are drawn as motion graphics, the real screen and copy it shows instead.',
               },
               durationSeconds: { type: 'number', minimum: 1, maximum: 30, description: 'Length in the cut.' },
               voiceLine: { type: 'string', description: 'Voiceover and caption, about 2 words per second.' },
@@ -695,7 +697,9 @@ export const productionGenerateShotTool: ToolDefinition = {
       }
 
       for (const shot of plan.selected) {
-        if (!shot.prompt && (plan.retake || !shot.chosenFileId))
+        // A prompt-less shot still gets a local clip rendered from its words, so it is not a problem then.
+        const wordsOnly = plan.animate && runsHere(production, 'clips') && !plan.retake;
+        if (!shot.prompt && (plan.retake || !shot.chosenFileId) && !wordsOnly)
           note(shot.id, { problem: 'no prompt; storyboard it first' });
         if (!needsTakes(shot, plan)) continue;
         context.report?.progress(`Making takes for ${shot.id}...`);
@@ -741,24 +745,43 @@ export const productionGenerateShotTool: ToolDefinition = {
       }
       if (plan.animate) {
         const fresh = await client.get(compositionId);
+        const selected = (shot: { id: string }) => plan.selected.some(entry => entry.id === shot.id);
+        // A stand-in clip is replaced on a later call once the chosen image downloads.
+        const standIns = new Set<string>();
+        if (runsHere(production, 'clips') && !plan.reanimate) {
+          for (const shot of fresh.shots) {
+            if (selected(shot) && shot.chosenFileId && shot.clipFileId) {
+              if (await production.local.isStandIn(shot.clipFileId)) standIns.add(shot.id);
+            }
+          }
+        }
         const toAnimate = fresh.shots.filter(
           shot =>
-            plan.selected.some(selected => selected.id === shot.id) &&
-            shot.chosenFileId &&
-            (plan.reanimate || !shot.clipFileId) &&
+            selected(shot) &&
+            (!!shot.chosenFileId || runsHere(production, 'clips')) &&
+            (plan.reanimate || !shot.clipFileId || standIns.has(shot.id)) &&
             !reports.get(shot.id)?.pending
         );
         for (const shot of toAnimate) {
           context.report?.progress(`Animating ${shot.id}...`);
           if (runsHere(production, 'clips')) {
             const local = production;
+            const clipStepKey = `local-clip:${shot.id}:${shot.chosenFileId ?? ''}:${shot.clipFileId ?? ''}`;
+            let fallback: string | undefined;
             await localStep(
               memo.steps,
-              `local-clip:${shot.id}:${shot.chosenFileId ?? ''}`,
+              clipStepKey,
               context.signal,
-              () => localClip(local, fresh, shot, context.signal),
+              async () => {
+                fallback = await localClip(local, fresh, shot, context.signal, standIns.has(shot.id));
+              },
               message => note(shot.id, { problem: `clip failed: ${message}` })
             );
+            if (fallback) {
+              // A pending job on another shot can keep this call's memo alive across retries.
+              memo.steps.delete(clipStepKey);
+              note(shot.id, { problem: fallback });
+            }
             continue;
           }
           if (shot.chosenFileId && isStudioLocalFileId(shot.chosenFileId)) {
@@ -847,7 +870,8 @@ async function planAudio(input: Record<string, unknown>, production: ProductionT
   const effects = Array.isArray(input.soundEffects) ? input.soundEffects.length : 0;
   if (effects > 0 && wants('soundEffects', directorClips(timeline, 'sfx')) && allowed('soundEffects')) {
     parts.push({ part: 'soundEffects', action: { kind: 'add_sound_effects' } });
-    notes.push("Sound effects are made for every shot from the shots' own descriptions.");
+    if (!runsHere(production, 'soundEffects'))
+      notes.push("Sound effects are made for every shot from the shots' own descriptions.");
   }
   const music = input.music;
   if (
@@ -857,7 +881,7 @@ async function planAudio(input: Record<string, unknown>, production: ProductionT
     allowed('music')
   ) {
     parts.push({ part: 'music', action: { kind: 'change_music' } });
-    notes.push("The music bed is made from the production's brief and tone.");
+    if (!runsHere(production, 'music')) notes.push("The music bed is made from the production's brief and tone.");
   }
   return { composition, parts, notes };
 }
@@ -878,7 +902,8 @@ export const productionAddAudioTool: ToolDefinition = {
           type: 'object',
           properties: { prompt: { type: 'string' } },
           description:
-            'An instrumental bed for the whole cut: genre, mood, tempo. Never name a real artist. Omit for none.',
+            'An instrumental bed for the whole cut: genre, mood, tempo. Never name a real artist. Omit for none. On ' +
+            'this computer it is the closest library bed: calm, warm, corporate, upbeat, electronic, energetic or cinematic.',
         },
         voiceover: { type: 'boolean', description: "Speak each shot's voiceLine over that shot. Default true." },
         soundEffects: {
@@ -888,7 +913,11 @@ export const productionAddAudioTool: ToolDefinition = {
             properties: { shotId: { type: 'string' }, prompt: { type: 'string' } },
             required: ['shotId', 'prompt'],
           },
-          description: 'At most one short effect per shot, played as the shot starts.',
+          description:
+            'At most one short effect per shot, played as the shot starts. Name the sound, not the picture. When this ' +
+            'step runs on this computer it plays a library effect only on the shots listed, so list a few key moments ' +
+            'rather than every shot; the library has whoosh, click, pop, impact, chime, riser and keyboard sounds. ' +
+            "Bike4Mind credits generate an effect for every shot from the shots' descriptions instead.",
         },
         replace: {
           type: 'array',

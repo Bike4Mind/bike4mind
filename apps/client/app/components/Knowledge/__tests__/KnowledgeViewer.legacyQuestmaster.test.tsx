@@ -104,10 +104,9 @@ describe('KnowledgeViewer legacy QuestMaster plan tab', () => {
     // The tab selector shows the legacy item under its fixed label.
     expect(screen.getByRole('combobox').textContent).toBe('Quest Plan');
 
-    // Joy's Tooltip exposes a string title as the child's aria-label, so the label is the tooltip text.
-    // The copy button has no test id; its tooltip wrapper is the only stable handle on it.
-    const copyWrapper = screen.getByLabelText('Nothing to copy');
-    expect(copyWrapper.querySelector('button')).toBeDisabled();
+    const copyButton = screen.getByRole('button', { name: 'Copy content' });
+    expect(copyButton).toBeDisabled();
+    expect(screen.getByLabelText('Nothing to copy')).toContainElement(copyButton);
     const downloadBtn = screen.getByTestId('knowledgeviewer-download-btn');
     expect(downloadBtn).toBeDisabled();
     expect(downloadBtn.getAttribute('aria-label')).toBe('Nothing to download');

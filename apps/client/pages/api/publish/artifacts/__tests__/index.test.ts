@@ -88,7 +88,11 @@ const USER = 'user-1';
 const MINE_SCOPE = {
   deletedAt: null,
   ownerId: USER,
-  $or: [{ tier: { $ne: 'organization' } }, { scopeId: { $in: ['org-1'] } }],
+  $or: [
+    { tier: { $ne: 'organization' } },
+    { scopeId: { $in: ['org-1'] }, publishedAs: { $ne: 'organization' } },
+    { scopeId: { $in: [] }, publishedAs: 'organization' },
+  ],
 };
 type TestUser = { id: string; isAdmin?: boolean; organizationId?: string } | null;
 
@@ -220,7 +224,11 @@ describe('GET /api/publish/artifacts — ?sourceArtifactId gating', () => {
   ])('%s drops every org-tier page for a member who left the org', async (_label, query) => {
     orgFind.mockReturnValueOnce({ select: () => ({ lean: () => Promise.resolve([]) }) });
     await run(query);
-    expect(matchStage().$or).toEqual([{ tier: { $ne: 'organization' } }, { scopeId: { $in: [] } }]);
+    expect(matchStage().$or).toEqual([
+      { tier: { $ne: 'organization' } },
+      { scopeId: { $in: [] }, publishedAs: { $ne: 'organization' } },
+      { scopeId: { $in: [] }, publishedAs: 'organization' },
+    ]);
   });
 
   it('ignores a non-string sourceMessageId (NoSQL-injection guard)', async () => {
