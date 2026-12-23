@@ -198,6 +198,9 @@ describe('rendered frame generator', () => {
     it('keeps the position order when no screen has a usable name', async () => {
       expect(await shown([undefined, 'IMG_2041'])).toEqual(['screen 2', 'screen 1']);
       expect(await shown([undefined, 'project-screen-2'])).toEqual(['screen 2', 'screen 1']);
+      const shots = storyboard.map(shot => ({ ...shot, line: 'This shot says it all.' }));
+      expect(await shown(['Screen Shot 1.png', 'Screen Shot 2.png'], shots)).toEqual(['screen 2', 'screen 1']);
+      expect(await shown(['this.png', 'that.png'], shots)).toEqual(['screen 2', 'screen 1']);
     });
   });
 
