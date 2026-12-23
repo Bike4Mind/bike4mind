@@ -2699,6 +2699,39 @@ describe('PublishShareModal - Show in Explore', () => {
     await waitFor(() => listedPatch(false));
   });
 
+  it('keeps a page published as new unlisted when the choice is made as soon as the listing shows', async () => {
+    const loadExisting = listedExisting();
+    const lookup = Promise.withResolvers<Awaited<ReturnType<typeof loadExisting>>>();
+    renderModal({ resolveExisting: () => lookup.promise });
+
+    // act() flushes passive effects before returning, which hides the gap this test needs: a click
+    // that lands after React commits the listed switch but before its passive effects run.
+    const env = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previousActEnvironment = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    const clicked = Promise.withResolvers<void>();
+    const observer = new MutationObserver(() => {
+      const publishAsNew = radio('new');
+      if (!publishAsNew || !exploreToggle().checked) return;
+      observer.disconnect();
+      publishAsNew.click();
+      clicked.resolve();
+    });
+    try {
+      observer.observe(document.body, { subtree: true, childList: true, attributes: true });
+      lookup.resolve(await loadExisting());
+      await clicked.promise;
+      // Let every queued render and effect settle; a late one would turn the switch back on.
+      await new Promise(resolve => setTimeout(resolve, 100));
+    } finally {
+      observer.disconnect();
+      env.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+    }
+
+    expect((radio('new') as HTMLInputElement).checked).toBe(true);
+    expect(exploreToggle().checked).toBe(false);
+  });
+
   it('starts a page published as new unlisted, even when the earlier page is listed', async () => {
     renderModal({ resolveExisting: listedExisting() });
     await waitFor(() => expect(exploreToggle().checked).toBe(true));
