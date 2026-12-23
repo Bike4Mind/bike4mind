@@ -39,7 +39,7 @@ ID, with the registry version, the client (`resolveClientSurface`, the same
 classifier as the per-user client stamp), the attempt count and the final outcome.
 
 - An attempt is recorded when an operation is admitted for processing: a chat turn
-  from `POST /api/ai/llm` or `POST /api/chat`, an image request from the in-app
+  from `POST /api/v1/turns` or `POST /api/chat`, an image request from the in-app
   `POST /api/image-jobs`, or `POST /api/v1/image-generations` / `image-edits`.
   Requests refused before a quest exists (validation, credits, access) are not
   attempts. A retry of the same quest increments the attempt count and clears the

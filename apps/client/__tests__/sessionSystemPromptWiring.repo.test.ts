@@ -11,7 +11,7 @@ import { join, relative } from 'node:path';
  * so the session ends up with neither, silently.
  *
  * Not hypothetical: the resolver first shipped as an inline lambda inside `chatCompletionDefaults`,
- * so only routes spreading THAT factory had it. Every `/api/ai/llm` quest goes to the always-on
+ * so only routes spreading THAT factory had it. Every turns-route quest goes to the always-on
  * ChatCompletion worker, whose `getStaticOptions()` is a separate hand-maintained object - the
  * feature was inert on the path the SPA actually uses while looking correct in review.
  *
