@@ -68,7 +68,7 @@ import {
 
 /**
  * Public `POST /api/v1/turns` (sessionTurns.contract.ts): adds a turn to a session, or to a new one, through
- * the web composer's pipeline (the same gates as /api/ai/llm, then ChatCompletionInvoke) and runs the
+ * the web composer's pipeline (the shared turn gates, then ChatCompletionInvoke) and runs the
  * quest in this process, teeing its websocket frames into an SSE stream for the caller. The web app
  * and other devices still get every frame over the websocket.
  *
@@ -94,7 +94,7 @@ async function loadKeyOwner(apiKeyInfo: ApiKeyInfo): Promise<IUserDocument> {
 }
 
 /**
- * The per-user tier limit /api/ai/llm applies through its rateLimit middleware: same resolver, same
+ * The per-user tier limit, applied the way the rateLimit middleware does: same resolver, same
  * one-minute window and `rate-limit:<userId>:<path>` bucket. Throws its TooManyRequestsError, with
  * `Retry-After` already set on the response.
  */
@@ -281,7 +281,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       logger.updateMetadata({ userId: user.id, model: body.model, apiKeyId: apiKeyInfo?.keyId });
       await applyUserTierRateLimit(req, res, user);
 
-      // The same gates, in the same order, as the web composer's /api/ai/llm.
+      // The web composer's gates, in order.
       // An admin naming an organization is audited from this request, which `caller` alone cannot supply.
       const billingOrganizationId = await resolveRequestBillingOrgId(
         Object.assign(Object.create(req), caller),

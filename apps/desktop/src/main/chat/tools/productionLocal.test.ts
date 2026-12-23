@@ -206,7 +206,12 @@ describe('localTake', () => {
       aspectRatio: '9:16',
       prompt: 'cinematic wide shot of a runner at dawn, 35mm',
       line: 'Every mile starts here.',
-      options: { title: 'Hook', description: 'A runner laces up at dawn', intent: 'hook' },
+      options: {
+        title: 'Hook',
+        description: 'A runner laces up at dawn',
+        intent: 'hook',
+        storyboard: [{ title: 'Hook', intent: 'hook', line: 'Every mile starts here.' }],
+      },
       durationSeconds: 4,
     });
   });

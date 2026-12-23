@@ -7,16 +7,21 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
  * reaching the request body, or starts riding `params` instead of the top level.
  */
 
-const { post, get, updateOptimisticQuest } = vi.hoisted(() => ({
+const { post, get, sendComposerTurn, updateOptimisticQuest } = vi.hoisted(() => ({
   post: vi.fn(),
+  sendComposerTurn: vi.fn(),
   get: vi.fn(),
   updateOptimisticQuest: vi.fn((_qc: unknown, _q: unknown, _s: unknown, _d: unknown, cb: () => unknown) => cb()),
 }));
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post, get } }));
+vi.mock('@client/app/utils/composerTurns', async importActual => ({
+  ...(await importActual<typeof import('@client/app/utils/composerTurns')>()),
+  sendComposerTurn,
+}));
 
 // The optimistic-cache wrappers just bracket the network call; run the callback straight through
-// so the payload assertion sees the real post.
+// so the payload assertion sees the real send.
 vi.mock('@client/app/utils/llm', () => ({
   createOptimisticQuest: (_qc: unknown, _sid: unknown, _prompt: unknown, cb: () => unknown) => cb(),
   updateOptimisticQuest,
@@ -44,18 +49,15 @@ const baseArgs = (): HandlerArgs =>
   }) as unknown as HandlerArgs;
 
 const llmRequestBody = () => {
-  const call = post.mock.calls.find(c => c[0] === '/api/ai/llm');
-  if (!call) throw new Error('no POST to /api/ai/llm was made');
-  return call[1] as Record<string, unknown> & { params?: Record<string, unknown> };
+  const call = sendComposerTurn.mock.calls[0];
+  if (!call) throw new Error('no composer turn was sent');
+  return call[0] as Record<string, unknown> & { params?: Record<string, unknown> };
 };
-
-// The composer defaults to turns; these suites cover the legacy /api/ai/llm path unless a block opts back in.
-beforeEach(() => localStorage.setItem('b4m.composerViaTurns', 'false'));
 
 describe('handleLLMCommand - skipAutoOffers on the wire', () => {
   beforeEach(() => {
-    post.mockReset();
-    post.mockResolvedValue({ data: { quest: { id: 'quest-1' }, session: { id: 'session-1' } } });
+    sendComposerTurn.mockReset();
+    sendComposerTurn.mockResolvedValue({ quest: { id: 'quest-1' }, session: { id: 'session-1' } });
   });
 
   it('sends skipAutoOffers: true at the top level when the toggle is on', async () => {
@@ -90,7 +92,9 @@ describe('handleLLMCommand - skipAutoOffers on the wire', () => {
 describe('handleCommand("/llm") - composer preferences on the wire', () => {
   beforeEach(() => {
     post.mockReset();
-    post.mockResolvedValue({ data: { quest: { id: 'quest-1' }, session: { id: 'session-1' } } });
+    post.mockResolvedValue({ data: { success: true } });
+    sendComposerTurn.mockReset();
+    sendComposerTurn.mockResolvedValue({ quest: { id: 'quest-1' }, session: { id: 'session-1' } });
   });
 
   it('carries agentMode and researchMode to the top level of the request body', async () => {
@@ -113,8 +117,8 @@ describe('handleCommand("/llm") - composer preferences on the wire', () => {
 
 describe('handleLLMCommand - custom MCP connectors switched off in the Tools menu', () => {
   beforeEach(() => {
-    post.mockReset();
-    post.mockResolvedValue({ data: { quest: { id: 'quest-1' }, session: { id: 'session-1' } } });
+    sendComposerTurn.mockReset();
+    sendComposerTurn.mockResolvedValue({ quest: { id: 'quest-1' }, session: { id: 'session-1' } });
   });
 
   it('sends the opt-out list at the top level, through the /llm command map too', async () => {
@@ -143,7 +147,7 @@ describe('handleLLMCommand - custom MCP connectors switched off in the Tools men
     expect(body.enabledPlatformMcpConnections).toEqual(['p1']);
     expect(body.params).not.toHaveProperty('enabledPlatformMcpConnections');
 
-    post.mockClear();
+    sendComposerTurn.mockClear();
     await handleLLMCommand({ ...baseArgs(), enabledPlatformMcpConnections: [] });
     expect(llmRequestBody()).not.toHaveProperty('enabledPlatformMcpConnections');
   });
@@ -154,8 +158,8 @@ describe('handleLLMCommand - custom MCP connectors switched off in the Tools men
 // session-creation inputs, so they must be top-level and must NOT also nest inside `params`.
 describe('handleLLMCommand - workbench agentIds on a new-session turn (GH #2600)', () => {
   beforeEach(() => {
-    post.mockReset();
-    post.mockResolvedValue({ data: { quest: { id: 'quest-1' }, session: { id: 'session-1' } } });
+    sendComposerTurn.mockReset();
+    sendComposerTurn.mockResolvedValue({ quest: { id: 'quest-1' }, session: { id: 'session-1' } });
   });
 
   it('sends agentIds at the top level when there is no current session', async () => {
@@ -177,7 +181,7 @@ describe('handleLLMCommand - workbench agentIds on a new-session turn (GH #2600)
     expect(llmRequestBody().retentionMode).toBe('temporary');
     expect(llmRequestBody().params).not.toHaveProperty('retentionMode');
 
-    post.mockClear();
+    sendComposerTurn.mockClear();
     await handleLLMCommand({ ...baseArgs(), currentSession: { id: 'session-1' }, retentionMode: 'temporary' });
     expect(llmRequestBody()).not.toHaveProperty('retentionMode');
   });
@@ -212,8 +216,8 @@ describe('handleLLMCommand - per-send systemContext', () => {
     );
 
   beforeEach(() => {
-    post.mockReset();
-    post.mockResolvedValue({ data: { quest: { id: 'quest-1' }, session: { id: 'session-1' } } });
+    sendComposerTurn.mockReset();
+    sendComposerTurn.mockResolvedValue({ quest: { id: 'quest-1' }, session: { id: 'session-1' } });
   });
 
   it('appends systemContext as a system message in extraContextMessages', async () => {
@@ -242,7 +246,7 @@ describe('handleLLMCommand - per-send systemContext', () => {
     await handleLLMCommand(baseArgs());
     const without = llmRequestBody().extraContextMessages;
 
-    post.mockClear();
+    sendComposerTurn.mockClear();
     await handleLLMCommand({ ...baseArgs(), systemContext: 'Extra instructions for this send.' });
     const withIt = llmRequestBody().extraContextMessages as unknown[];
 
@@ -262,8 +266,8 @@ describe('handleLLMCommand - per-turn context placement', () => {
   let unregister: (() => void) | undefined;
 
   beforeEach(() => {
-    post.mockReset();
-    post.mockResolvedValue({ data: { quest: { id: 'quest-1' }, session: { id: 'session-1' } } });
+    sendComposerTurn.mockReset();
+    sendComposerTurn.mockResolvedValue({ quest: { id: 'quest-1' }, session: { id: 'session-1' } });
   });
 
   afterEach(() => {
@@ -296,9 +300,9 @@ describe('handleLLMCommand - per-turn context placement', () => {
 
 describe('handleLLMCommand - retrying a legacy QuestMaster turn', () => {
   beforeEach(() => {
-    post.mockReset();
+    sendComposerTurn.mockReset();
     updateOptimisticQuest.mockClear();
-    post.mockResolvedValue({ data: { quest: { id: 'quest-1' }, session: { id: 'session-1' } } });
+    sendComposerTurn.mockResolvedValue({ quest: { id: 'quest-1' }, session: { id: 'session-1' } });
   });
 
   it('clears the plan fields in the optimistic retry write so the new reply renders', async () => {
@@ -326,7 +330,12 @@ describe('handleLLMCommand - composer fields on the turns path', () => {
         new Response('data: {"type":"turn","quest_id":"quest-1","session_id":"session-1"}\n\n', { status: 200 })
     );
     vi.stubGlobal('fetch', fetchMock);
-    localStorage.setItem('b4m.composerViaTurns', 'true');
+    sendComposerTurn.mockImplementation(
+      async (...args: Parameters<typeof import('@client/app/utils/composerTurns').sendComposerTurn>) =>
+        (
+          await vi.importActual<typeof import('@client/app/utils/composerTurns')>('@client/app/utils/composerTurns')
+        ).sendComposerTurn(...args)
+    );
   });
 
   afterEach(() => {
@@ -336,10 +345,9 @@ describe('handleLLMCommand - composer fields on the turns path', () => {
 
   const turnBody = () => JSON.parse(fetchMock.mock.calls[0][1].body);
 
-  it('never posts to /api/ai/llm and carries composer-only fields under composer', async () => {
+  it('carries composer-only fields under composer', async () => {
     await handleLLMCommand({ ...baseArgs(), skipAutoOffers: true, enableMementos: true });
 
-    expect(post.mock.calls.find(c => c[0] === '/api/ai/llm')).toBeUndefined();
     const body = turnBody();
     expect(body).toMatchObject({ session_id: 'session-1', message: 'hello world', model: 'claude-sonnet-5' });
     expect(body.composer).toMatchObject({ skipAutoOffers: true, enableMementos: true });

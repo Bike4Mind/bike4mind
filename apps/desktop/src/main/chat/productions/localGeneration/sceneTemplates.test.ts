@@ -272,7 +272,7 @@ describe('buildSceneHtml', () => {
         if (name === 'scene-out') {
           expect(Number(delay)).toBeGreaterThanOrEqual(seconds * SCENE_SNAPSHOT_FRACTION);
           expect(Number(delay) + Number(dur)).toBeLessThanOrEqual(seconds);
-        } else if (!/^(drift-|slow-push|ui-pan)/.test(name)) {
+        } else if (!/^(drift-|slow-push|window-grow|ui-focus)/.test(name)) {
           expect(Number(delay) + Number(dur)).toBeLessThanOrEqual(seconds * SCENE_SNAPSHOT_FRACTION + 1e-6);
         }
       }
@@ -301,32 +301,94 @@ describe('buildSceneHtml', () => {
       })
     );
     expect(html).toContain('data-layout="product-screen"');
-    expect(html).toMatch(/<div class="viewport"><img src="screen\.png" alt="" style="animation: ui-pan 4s linear 0s/);
+    expect(html).toMatch(
+      /<div class="viewport"><img src="screen\.png" alt="" style="[^"]*animation: ui-focus 4s linear 0s/
+    );
     expect(html).toMatch(/class="device" style="animation: device-in /);
     expect(html).toContain(`showcase ${width > height ? 'row' : 'col'}`);
     expect(html).toMatch(/<h1 class="headline"/);
     const [, w, h] = /class="device-wrap" style="width: (\d+)px; height: (\d+)px;/.exec(html) ?? [];
-    expect(Number(w)).toBeLessThanOrEqual(width * 0.86 + 1);
-    expect(Number(h)).toBeLessThanOrEqual(height * 0.71 + 1);
+    expect(Number(w)).toBeLessThanOrEqual(width * 0.92 + 1);
+    expect(Number(h)).toBeLessThanOrEqual(height * 0.74 + 1);
     expect(html).not.toMatch(/<script|https?:|infinite|url\(/);
   });
 
-  it.each([1.6, 1.2])(
-    'shapes the app window to a %s screenshot in a tall frame, so it is not cropped',
-    screenAspect => {
+  it.each([
+    [1920, 1080, 2850, 1852],
+    [1080, 1920, 2850, 1852],
+    [1080, 1920, 1200, 1000],
+    [1080, 1080, 1440, 900],
+  ])('at %sx%s shows a whole %sx%s screenshot, then moves in until its text is readable', (width, height, sw, sh) => {
+    const html = buildSceneHtml(
+      scene({
+        template: 'product-screen',
+        words: sampleWords['product-screen'],
+        screenSize: { width: sw, height: sh },
+        size: { width, height },
+      })
+    );
+    const box = 'left: [\\d.-]+px; top: [\\d.-]+px; width: ([\\d.]+)px; height: ([\\d.]+)px;';
+    const [, w, h] = new RegExp(`window-grow \\{ 0%, 34% \\{ ${box}`).exec(html)!.map(Number);
+    // Less the 3 px borders and 39 px title bar.
+    expect((w! - 6) / (h! - 45)).toBeCloseTo(sw / sh, 1);
+    const [, scale] = /56%, 100% \{ transform: translate\([^)]*\) scale\(([\d.]+)\)/.exec(html)!.map(Number);
+    const [, imageWidth] = /class="viewport"><img [^>]*style="width: (\d+)px/.exec(html)!.map(Number);
+    const cssWidth = sw >= 2000 ? sw / 2 : sw;
+    // 14 px interface text drawn at 22 px or more.
+    expect((14 * scale! * imageWidth!) / cssWidth).toBeGreaterThanOrEqual(22);
+  });
+
+  it.each([
+    [1080, 1920, 720, 1280],
+    [1080, 1920, 1440, 2560],
+    [1080, 1350, 1440, 1800],
+    [1080, 1080, 1440, 1440],
+    [1920, 1080, 2560, 1440],
+  ])('at %sx%s moves in on a %sx%s capture of the project page by its real layout width', (width, height, sw, sh) => {
+    const html = buildSceneHtml(
+      scene({
+        template: 'product-screen',
+        words: sampleWords['product-screen'],
+        screenSize: { width: sw, height: sh },
+        screenIsPage: true,
+        size: { width, height },
+      })
+    );
+    const [, scale] = /56%, 100% \{ transform: translate\([^)]*\) scale\(([\d.]+)\)/.exec(html)!.map(Number);
+    const [, imageWidth] = /class="viewport"><img [^>]*style="width: (\d+)px/.exec(html)!.map(Number);
+    const text = (14 * scale! * imageWidth!) / ((width * 2) / 3);
+    expect(text).toBeGreaterThanOrEqual(22);
+    expect(text).toBeLessThan(28);
+  });
+
+  it('shrinks long copy to stay clear of the logo above it in a wide frame', () => {
+    const heading = (headline: string, logoFile?: string) => {
       const html = buildSceneHtml(
-        scene({
-          template: 'product-screen',
-          words: sampleWords['product-screen'],
-          screenAspect,
-          size: { width: 1080, height: 1920 },
-        })
+        scene({ template: 'product-screen', words: { headline, body: headline }, ...(logoFile && { logoFile }) })
       );
-      const [, w, h] = /class="device-wrap" style="width: (\d+)px; height: (\d+)px;/.exec(html) ?? [];
-      // Less the window's border and title bar.
-      expect((Number(w) - 1080 * 0.016) / (Number(h) - 1080 * 0.04)).toBeCloseTo(screenAspect, 1);
-    }
-  );
+      return Number(/<h1 class="headline" style="font-size: (\d+)px/.exec(html)![1]);
+    };
+    const long = 'Plan every hike in one place '.repeat(9).trim();
+    expect(heading(long, 'logo.png')).toBeLessThan(heading(long));
+    expect(heading('Plan every hike', 'logo.png')).toBe(heading('Plan every hike'));
+  });
+
+  it('crops rather than stretches a screenshot whose size could not be read', () => {
+    const html = buildSceneHtml(scene({ template: 'product-screen', words: sampleWords['product-screen'] }));
+    expect(html).toMatch(/\.viewport img \{[^}]*object-fit: cover; object-position: top left;/);
+  });
+
+  it('gives the product most of a wide frame', () => {
+    const html = buildSceneHtml(
+      scene({
+        template: 'product-screen',
+        words: sampleWords['product-screen'],
+        screenSize: { width: 2850, height: 1852 },
+      })
+    );
+    const [, w] = /class="device-wrap" style="width: (\d+)px/.exec(html)!.map(Number);
+    expect(w!).toBeGreaterThan(1920 * 0.62);
+  });
 
   it('escapes the screen file name and falls back to plain text without one', () => {
     expect(buildSceneHtml(scene({ template: 'product-screen', screenFile: 'a"b.png' }))).toContain(

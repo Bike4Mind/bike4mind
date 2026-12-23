@@ -28,6 +28,8 @@ export interface ProjectScan {
   pagePath?: string;
   /** Image files that look like product screenshots, real paths inside `folder`, for a folder with no page. */
   screenPaths?: string[];
+  /** The README's alt text for those of `screenPaths` it shows, by path. */
+  screenAlts?: Record<string, string>;
 }
 
 const MAX_TEXT_BYTES = 256 * 1024;
@@ -514,10 +516,16 @@ export function parseThemeModules(sources: readonly string[]): { colors: string[
 }
 
 /** Local images a README shows, as written. */
-export function readmeImages(text: string): string[] {
-  const markdown = [...text.matchAll(/!\[[^[\]\n]{0,200}\]\(\s{0,20}([^)\s]{1,300})/g)].map(match => match[1]!);
-  const html = (text.match(/<img\b[^<>]*>/gi) ?? []).map(tag => attribute(tag, 'src'));
-  return [...markdown, ...html].filter((source): source is string => !!source);
+export function readmeImages(text: string): { source: string; alt?: string }[] {
+  const markdown = [...text.matchAll(/!\[([^[\]\n]{0,200})\]\(\s{0,20}([^)\s]{1,300})/g)].map(match => ({
+    source: match[2],
+    alt: match[1],
+  }));
+  const html = (text.match(/<img\b[^<>]*>/gi) ?? []).map(tag => ({
+    source: attribute(tag, 'src'),
+    alt: attribute(tag, 'alt'),
+  }));
+  return [...markdown, ...html].flatMap(({ source, alt }) => (source ? [{ source, ...(alt && { alt }) }] : []));
 }
 
 /**
@@ -895,8 +903,21 @@ export async function scanProjectFolder(folder: string): Promise<ProjectScan> {
   const layout = await findLayoutImages(reader);
   const logoPath = await findLogo(reader, page?.name, pageFacts, layout);
   const pagePath = page && pageHasContent(page.text) ? ((await reader.locate(page.name)) ?? undefined) : undefined;
-  const shown = readme ? readmeImages(readme.text).flatMap(source => pageReference(readme.name, source)) : [];
-  const screenPaths = await findScreens(reader, [...shown, ...layout.screens], logoPath);
+  const shown = readme
+    ? readmeImages(readme.text).flatMap(({ source, alt }) =>
+        pageReference(readme.name, source).map(candidate => ({ candidate, alt }))
+      )
+    : [];
+  const screenPaths = await findScreens(
+    reader,
+    [...shown.map(({ candidate }) => candidate), ...layout.screens],
+    logoPath
+  );
+  const screenAlts: Record<string, string> = {};
+  for (const { candidate, alt } of shown) {
+    const path = alt && screenPaths.length ? await reader.locate(candidate) : null;
+    if (path && alt && screenPaths.includes(path)) screenAlts[path] ??= alt;
+  }
 
   return {
     folder: reader.root,
@@ -909,6 +930,7 @@ export async function scanProjectFolder(folder: string): Promise<ProjectScan> {
     ...(logoPath ? { logoPath } : {}),
     ...(pagePath ? { pagePath } : {}),
     ...(screenPaths.length ? { screenPaths } : {}),
+    ...(Object.keys(screenAlts).length ? { screenAlts } : {}),
   };
 }
 

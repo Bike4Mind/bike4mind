@@ -164,6 +164,18 @@ describe('hyperframesClipGenerator', () => {
     expect(await readFile(join(projectDir(), 'logo.png'), 'utf8')).toBe('logo');
   });
 
+  it('moves in on a page capture by its real layout width', async () => {
+    const screen = join(dir, 'project-page-1.png');
+    await writeFile(screen, tinyPng());
+    const options = { title: 'Demo', description: 'Plan routes together', intent: 'demo', shotIndex: 1, shotCount: 3 };
+    const html = async (screensArePage: boolean) => {
+      const deps = { ...fakeDeps(), brand: async () => ({ colors: [], screenPaths: [screen], screensArePage }) };
+      await createHyperframesClipGenerator(deps).generate(request({ inputPath: undefined, options }));
+      return readHtml();
+    };
+    expect(await html(true)).not.toBe(await html(false));
+  });
+
   it('shows a product screen in a scene clip, but not over a key frame from elsewhere', async () => {
     const screen = join(dir, 'brand-screen-1.png');
     await writeFile(screen, tinyPng());

@@ -155,6 +155,14 @@ function sceneOptions(composition: ProductionComposition, shot: StudioShot): Rec
       aspectOf(composition),
     ]),
     ...(index >= 0 && { shotIndex: index, shotCount: composition.shots.length }),
+    // Every shot's words, so product screens are shared out across the cut (screenChoice.ts).
+    storyboard: composition.shots.map(({ title, intent, description, prompt, voiceLine }) => ({
+      title,
+      intent,
+      description,
+      prompt,
+      line: voiceLine,
+    })),
   };
 }
 
