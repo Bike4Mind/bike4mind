@@ -640,6 +640,20 @@ describe('retrieve_knowledge_content zero-chunk wording for inlined attachments 
     expect(out).not.toContain('already provided earlier in this conversation');
   });
 
+  it('a file awaiting a passage rebuild reads as still indexing, never as its old passages', async () => {
+    const ctx = makeContext({ retrievalFilter: undefined });
+    (ctx.db as { fabfilechunks: unknown }).fabfilechunks = pagedTextChunkRepo([{ id: 'c1', text: 'OLD passage text' }]);
+    (ctx.db.fabfiles!.findByIdAndUserId as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeFile({ fileName: 'Report.pdf', chunkRebuildRequestedAt: new Date() })
+    );
+
+    const out = await runById(ctx);
+
+    expect(out).toContain('indexing may still be in progress');
+    expect(out).not.toContain('OLD passage text');
+    expect(ctx.db.fabfilechunks!.findTextsByFabFileId).not.toHaveBeenCalled();
+  });
+
   it('two zero-chunk matches: only the inlined one is named as already-available', async () => {
     const ctx = makeContext({ retrievalFilter: undefined, inlinedAttachmentIds: ['inlined-file'] });
     (ctx.db as { fabfilechunks: unknown }).fabfilechunks = zeroChunkRepo();

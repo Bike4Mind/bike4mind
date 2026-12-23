@@ -288,6 +288,37 @@ describe('processFabFilesServer attached-content budget', () => {
     expect(emittedChars(userMessages)).toBeGreaterThan(0);
   });
 
+  it('reads the raw file, not its stored passages, while a passage rebuild is pending', async () => {
+    const d = deps();
+    d.db.fabfilechunks.findVectorsByFabFileIds
+      .mockResolvedValueOnce([
+        {
+          id: 'c1',
+          fabFileId: 'edited',
+          text: 'OLD passage text',
+          vector: [0.1, 0.2],
+          embeddingModel: 'text-embedding-3-small',
+        },
+      ])
+      .mockResolvedValue([]);
+    d.db.fabfilechunks.countByFabFileId.mockResolvedValue(1);
+    mockGetFileContent.mockResolvedValue('NEW file text');
+
+    const { userMessages } = await processFabFilesServer(
+      embeddingFactory,
+      [{ ...vectorizedTextFile('edited', 'text-embedding-3-small'), chunkRebuildRequestedAt: new Date() }],
+      'prompt',
+      4000,
+      modelInfo,
+      async () => {},
+      d
+    );
+
+    const content = userMessages.map(message => message.content).join('');
+    expect(content).toContain('NEW file text');
+    expect(content).not.toContain('OLD passage text');
+  });
+
   it('does not restore the flat per-file cap when the budget is zero', async () => {
     // The trap: the char caps read a non-positive budget as "no budget supplied" and
     // fall back to MAX_FILE_SIZE *per file*. With three files that is 18k characters,

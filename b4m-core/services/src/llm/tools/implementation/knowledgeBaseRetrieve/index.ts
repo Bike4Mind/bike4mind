@@ -6,6 +6,7 @@ import {
   CitableSource,
   DEFAULT_KB_MAX_RETRIEVES,
   IFabFileDocument,
+  isChunkRebuildPending,
   resolveKbToolLimit,
   SupportedFabFileMimeTypes,
 } from '@bike4mind/common';
@@ -452,6 +453,12 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
 
           for (const file of files) {
             if (totalCharsUsed >= charBudget) break;
+
+            // The stored passages may predate the file's current text, so report it as still indexing.
+            if (isChunkRebuildPending(file.chunkRebuildRequestedAt)) {
+              zeroChunkFiles.push(file);
+              continue;
+            }
 
             const remainingBudget = charBudget - totalCharsUsed;
 

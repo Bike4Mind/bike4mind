@@ -26,6 +26,7 @@ import {
   IFabFileRepository,
   IMessage,
   isAudioMimeType,
+  isChunkRebuildPending,
   isMediaOnlyMimeType,
   isGeminiModelId,
   isImageAttachment,
@@ -2107,7 +2108,14 @@ export async function processFabFilesServer(
         // A vectorized file with no usable query vector (the query embedding failed above, or the
         // file was stored under a different embedding model than this turn's default) must NOT be
         // dropped - fall through to the raw-content path so the attachment still reaches the model.
-        const canCosineSearch = file.vectorized && !!userVector && userVector.length > 0;
+        //
+        // A pending rebuild means the stored passages predate the file's current text, and a late
+        // vectorize message for them can set `vectorized` again, so that flag alone is not enough.
+        const canCosineSearch =
+          file.vectorized &&
+          !isChunkRebuildPending(file.chunkRebuildRequestedAt) &&
+          !!userVector &&
+          userVector.length > 0;
 
         // Whether the cosine path actually put content in front of the model. It can select nothing
         // even on a vectorized file - every chunk embedded under another model, say - and an attachment
