@@ -25,7 +25,11 @@ const detection = (overrides: Partial<RecordShadowDetectionInput> = {}): RecordS
   ...overrides,
 });
 
-const grade = (id: string, expectedRevision: number, verdict: 'confirmed_abuse' | 'legitimate_human') =>
+const grade = (
+  id: string,
+  expectedRevision: number,
+  verdict: 'confirmed_abuse' | 'legitimate_human' | 'legitimate_automation'
+) =>
   shadowDetectionRepository.addVerdict({
     id,
     expectedRevision,
@@ -1013,11 +1017,11 @@ describe('shadowDetectionRepository', () => {
     const minutesAfter = (minutes: number) => new Date(SIGNED_UP.getTime() + minutes * 60_000);
     const links = (signupIp: string | null = '203.0.113.7') =>
       shadowDetectionRepository.findLinkDetectors({ userId: 'u1', signupIp, signedUpAt: SIGNED_UP });
-    const campaign = (membership: 'direct' | 'transitive') =>
+    const campaign = (membership: 'direct' | 'transitive', others: { userId: string; membership: string }[] = []) =>
       ShadowDetectionModel.collection.insertOne({
         ...detection({ detector: 'accountCampaign', network: null }),
         // Only the fields the lookup reads.
-        group: { members: [{ userId: 'u1', membership }] },
+        group: { members: [{ userId: 'u1', membership }, ...others] },
         verdict: null,
         verdicts: [],
         revision: 0,
@@ -1032,7 +1036,7 @@ describe('shadowDetectionRepository', () => {
     );
 
     it('finds a campaign only when the user is a direct member', async () => {
-      await campaign('transitive');
+      await campaign('transitive', [{ userId: 'u2', membership: 'direct' }]);
       await expect(links()).resolves.toEqual([]);
       await campaign('direct');
       await expect(links()).resolves.toEqual(['accountCampaign']);
@@ -1050,9 +1054,16 @@ describe('shadowDetectionRepository', () => {
       await expect(links()).resolves.toEqual([]);
     });
 
-    it('ignores records graded legitimate and detectors that are not account links', async () => {
-      const id = await shadowDetectionRepository.record(detection());
-      await grade(id, 0, 'legitimate_human');
+    it.each([
+      ['legitimate_human', []],
+      ['legitimate_automation', []],
+      ['confirmed_abuse', ['signupNetworkBurst']],
+    ] as const)('reads a record graded %s as links %j', async (verdict, expected) => {
+      await grade(await shadowDetectionRepository.record(detection()), 0, verdict);
+      await expect(links()).resolves.toEqual(expected);
+    });
+
+    it('ignores detectors that are not account links', async () => {
       await shadowDetectionRepository.record(detection({ detector: 'completionSynchrony' }));
       await shadowDetectionRepository.record(detection({ detector: 'apiProbe' }));
       await expect(links()).resolves.toEqual([]);
