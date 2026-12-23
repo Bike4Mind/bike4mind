@@ -86,6 +86,15 @@ describe('retry-vectorize handler', () => {
 
     await expect(run()).rejects.toThrow(BadRequestError);
     expect(h.sendToQueue).not.toHaveBeenCalled();
+    expect(h.consumeFileUploadBudget).not.toHaveBeenCalled();
+  });
+
+  it('restores the failure state when the hourly budget is spent', async () => {
+    h.consumeFileUploadBudget.mockRejectedValueOnce(new Error('limit reached'));
+
+    await expect(run()).rejects.toThrow('limit reached');
+    expect(h.sendToQueue).not.toHaveBeenCalled();
+    expect(h.restoreVectorizeRetry).toHaveBeenCalledWith('f1', expect.objectContaining({ vectorizeRepairAttempts: 3 }));
   });
 
   it('restores the failure state when the send fails', async () => {
