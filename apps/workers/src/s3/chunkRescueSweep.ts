@@ -211,6 +211,7 @@ export async function runStrandedVectorizeRescue(runLogger: Logger): Promise<num
       await sendToQueue(queueUrl, {
         fabFileId: String(file._id),
         userId: String(file.userId),
+        repair: true,
       });
       sent += 1;
     } catch (err) {
