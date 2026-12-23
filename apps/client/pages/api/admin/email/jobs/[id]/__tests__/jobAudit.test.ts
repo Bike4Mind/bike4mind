@@ -302,6 +302,14 @@ describe('POST /api/admin/email/jobs/:id/clone', () => {
 
     expect(h.create.mock.calls[0][0]).not.toHaveProperty('webVersionToken');
   });
+
+  it('leaves the newsletter issue behind, so the issue keeps saving into the source campaign', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, newsletter: { issueId: 'issue-1' } });
+
+    await call(cloneHandler, 'POST');
+
+    expect(h.create.mock.calls[0][0]).not.toHaveProperty('newsletter');
+  });
 });
 
 describe('POST /api/admin/email/jobs/:id/schedule', () => {

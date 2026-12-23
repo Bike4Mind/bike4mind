@@ -12,6 +12,7 @@ import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/admi
 import {
   campaignSenderSaveProblem,
   describeCampaignSender,
+  resolveMailSender,
   resolveSendingPolicy,
 } from '@bike4mind/server-utils/utils/mailer/sender';
 
@@ -39,7 +40,8 @@ const handler = adminApi({
       category,
     });
 
-    if (result.data.length === 0) return res.json(result);
+    // Self-host reads an unset MAIL_FROM as undefined, which resolveSendingPolicy cannot parse.
+    if (result.data.length === 0 || (await resolveMailSender()).from === undefined) return res.json(result);
 
     const policy = await resolveSendingPolicy();
     return res.json({

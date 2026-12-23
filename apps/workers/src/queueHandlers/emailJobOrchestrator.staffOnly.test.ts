@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   findJob: vi.fn(),
   updateJob: vi.fn(),
+  markOrchestrationProcessing: vi.fn(),
+  failOrchestration: vi.fn(),
   ensureToken: vi.fn(),
   createCandidate: vi.fn(),
   findTemplate: vi.fn(),
@@ -16,6 +18,8 @@ vi.mock('@bike4mind/database', () => ({
   emailJobRepository: {
     findById: h.findJob,
     update: h.updateJob,
+    markOrchestrationProcessing: h.markOrchestrationProcessing,
+    failOrchestration: h.failOrchestration,
     ensureWebVersionToken: h.ensureToken,
     createWebVersionCandidate: h.createCandidate,
   },
@@ -67,6 +71,7 @@ beforeEach(() => {
     ...input,
   }));
   h.createCandidate.mockResolvedValue('candidate-1');
+  h.markOrchestrationProcessing.mockResolvedValue(true);
   h.sqsSend.mockResolvedValue({});
 });
 
@@ -78,7 +83,7 @@ describe('emailJobOrchestrator staff-only restriction', () => {
 
     expect(h.createAttempt).not.toHaveBeenCalled();
     expect(h.sqsSend).not.toHaveBeenCalled();
-    expect(h.updateJob).toHaveBeenLastCalledWith({ id: 'job-1', status: 'failed', overallStatus: 'failed' });
+    expect(h.failOrchestration).toHaveBeenLastCalledWith('job-1', undefined, false);
   });
 
   it('gives a job without a web version token one before any attempt is created', async () => {
@@ -101,6 +106,42 @@ describe('emailJobOrchestrator staff-only restriction', () => {
     await run({ staffOnly: true });
 
     expect(h.ensureToken).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('records whether a refused run was a test (%s)', async testMode => {
+    h.resolveFromFilter.mockResolvedValue([recipient('bob@outside.example')]);
+
+    await run({ staffOnly: true, testMode });
+
+    expect(h.failOrchestration).toHaveBeenLastCalledWith('job-1', undefined, testMode);
+  });
+
+  it.each([true, false])('records whether a run that threw was a test (%s)', async testMode => {
+    h.resolveFromFilter.mockRejectedValue(new Error('no staff domains'));
+
+    await expect(run({ testMode })).rejects.toThrow('no staff domains');
+
+    expect(h.failOrchestration).toHaveBeenLastCalledWith('job-1', undefined, testMode);
+  });
+
+  it('skips a test message from before the newsletter was rewritten', async () => {
+    h.findJob.mockResolvedValue({ id: 'job-1', templateId: 'tpl-1', newsletterRevision: 'newer' });
+
+    await run({ testMode: true });
+
+    expect(h.markOrchestrationProcessing).not.toHaveBeenCalled();
+    expect(h.createAttempt).not.toHaveBeenCalled();
+    expect(h.sqsSend).not.toHaveBeenCalled();
+  });
+
+  it('skips a message if the newsletter is rewritten while the template is loading', async () => {
+    h.markOrchestrationProcessing.mockResolvedValueOnce(false);
+
+    await run({ testMode: true });
+
+    expect(h.markOrchestrationProcessing).toHaveBeenCalledWith('job-1', undefined);
+    expect(h.createAttempt).not.toHaveBeenCalled();
+    expect(h.sqsSend).not.toHaveBeenCalled();
   });
 
   it('sends when every final recipient is on a staff domain', async () => {

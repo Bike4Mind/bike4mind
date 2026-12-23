@@ -51,8 +51,10 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: vi.fn(),
   definedKeys: (data: Record<string, unknown>) => Object.keys(data).filter(key => data[key] !== undefined),
 }));
+import { Config } from '@bike4mind/server-utils/utils/config';
 import indexHandler from '../index';
 import idHandler from '../[id]';
+import cloneHandler from '../[id]/clone';
 
 const call = async (handler: unknown, method: 'POST' | 'PUT', body: Record<string, unknown>) => {
   const { req, res } = createMocks({ method, query: { id: 'tpl-1' }, body });
@@ -277,5 +279,31 @@ describe('template list GET resolved senders', () => {
   it('returns an empty page without reading the policy', async () => {
     expect((await list([])).data).toEqual([]);
     expect(h.settingReads).toEqual([]);
+  });
+
+  it('still lists templates when no global sender is configured at all', async () => {
+    h.settings = {};
+    const mail = vi.spyOn(Config, 'MAIL_FROM', 'get').mockReturnValue(undefined as unknown as string);
+
+    expect((await list([{ id: 'a' }])).data).toEqual([{ id: 'a' }]);
+    mail.mockRestore();
+  });
+});
+
+describe('template clone sender', () => {
+  const SENDER = { fromName: 'Jane Roe at Acme', replyTo: 'jane@example.com' };
+
+  it.each([
+    ['keeps the sender of a newsletter with a reply-to', { newsletterIssueId: 'issue-1', ...SENDER }, SENDER.fromName],
+    [
+      'drops a newsletter sender name that has no reply-to',
+      { newsletterIssueId: 'issue-1', fromName: 'Jane Roe' },
+      undefined,
+    ],
+    ['keeps a sender name alone on any other template', { fromName: 'Product team' }, 'Product team'],
+  ])('%s', async (_case, stored, fromName) => {
+    h.findById.mockResolvedValue({ ...newTemplate, id: 'tpl-1', ...stored });
+    await call(cloneHandler, 'POST', {});
+    expect(h.create.mock.calls[0][0].fromName).toBe(fromName);
   });
 });
