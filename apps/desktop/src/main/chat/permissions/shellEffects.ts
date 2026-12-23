@@ -2,12 +2,12 @@ import type { ApprovalReasonCode, CodedReason } from './approvalReasons';
 import {
   commandWords,
   CONTAINER_CLIS,
-  ghApiMethod,
   gitSubcommandIndex,
   operands,
   runnerCall,
   VALUED_GH_OPTIONS,
 } from './commandWords';
+import { ghApiMethod } from './ghApi';
 
 /**
  * Effects of a shell command that the approval card can report. The floor (hardFloor.ts) holds

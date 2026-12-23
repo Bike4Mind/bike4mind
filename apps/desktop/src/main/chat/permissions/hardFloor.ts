@@ -3,12 +3,12 @@ import { basename, isAbsolute, relative, resolve } from 'node:path';
 import {
   commandWords,
   CONTAINER_CLIS,
-  ghApiMethod,
   gitSubcommandIndex,
   operands,
   VALUED_GH_OPTIONS,
   VALUED_PACKAGE_OPTIONS,
 } from './commandWords';
+import { ghApiActions } from './ghApi';
 import type { ApprovalPrompt } from '../tools/types';
 import { WSL_REPORTS, WSL_RUNS } from '../tools/shellScan';
 import {
@@ -188,17 +188,24 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
         ? [commandWords(command.words), commandWords(shellWords(command.words))]
         : [commandWords(command.words)];
     for (const { words, wrapped, invoked, literal } of readings) {
+      const apiActions = ghApiActions(words);
       if (isGitClean(words)) add('git-clean', 'Runs git clean, which deletes untracked files for good.');
-      if (publishes(words)) add('publish', 'Publishes a package or a release, which others can install at once.');
-      if (deletesRemotely(words))
+      if (publishes(words) || apiActions.some(action => action.kind === 'publish')) {
+        add('publish', 'Publishes a package or a release, which others can install at once.');
+      }
+      if (deletesRemotely(words) || apiActions.some(action => action.kind === 'remote-delete'))
         add('remote-delete', 'Deletes something on a remote service, which cannot be undone.');
       const source = command.source ?? (typeof command.words === 'string' ? command.words : '');
-      if (forcesSharedBranch(command.push, words, source)) {
+      const forcesRef = apiActions.some(
+        action => action.kind === 'force-ref' && (action.branch === null || mayBeSharedBranch(action.branch))
+      );
+      if (forcesRef || forcesSharedBranch(command.push, words, source)) {
         add('force-push', 'Force-pushes to a default or unnamed branch, which can overwrite work others share.');
       }
       if (dumpsEnvironment(words, wrapped, invoked[0] === words[0] ? literal.slice(1) : words.slice(1)))
         add('environment-dump', 'Prints the whole environment, secrets included.');
-      if (mergesPullRequest(words)) add('pr-merge', 'Merges a pull request into a branch others share.');
+      if (mergesPullRequest(words) || apiActions.some(action => action.kind === 'pr-merge'))
+        add('pr-merge', 'Merges a pull request into a branch others share.');
       if (deletesContainerData(words)) {
         add('volume-delete', 'Deletes container volumes, whose data cannot be brought back.');
       }
@@ -408,7 +415,6 @@ function deletesRemotely(words: readonly string[]): boolean {
   const args = operands(words, VALUED_CLOUD_OPTIONS[program]);
   switch (program) {
     case 'gh':
-      if (args[0] === 'api') return ghApiMethod(words) === 'DELETE';
       return args[1] === 'delete' && ['repo', 'release', 'secret', 'variable', 'environment'].includes(args[0] ?? '');
     case 'git': {
       const index = gitSubcommandIndex(words);
