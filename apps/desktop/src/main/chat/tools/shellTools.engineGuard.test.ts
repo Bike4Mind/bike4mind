@@ -197,6 +197,7 @@ describe('agentCliOnly', () => {
   it.each([
     ['unset PATH; claude -p x', false],
     ['((1,N=0)); claude -p x', false],
+    [String.raw`[[ 1 -eq PATH\=0 ]]; claude -p x`, false],
     ['[ -f a ] && claude -p x', true],
   ])('reads the shell forms beside the CLI: %s is %s', async (script, expected) => {
     const scan = await scanShell(script, project, [project]);

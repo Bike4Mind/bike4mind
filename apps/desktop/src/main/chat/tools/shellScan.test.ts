@@ -69,11 +69,63 @@ describe('scanShell', () => {
       ['case x in x) ls;; esac', [{ text: 'case x in', changesState: false }]],
       ['case $((N=1)) in 1) ls;; esac', [{ text: 'case $((N=1)) in', changesState: true }]],
       ['case x in ${N:=x}) ls;; esac', [{ text: 'case x in', changesState: true }]],
+      ['case x in a|${N:=x}) ls;; esac', [{ text: 'case x in', changesState: true }]],
     ])('records %s beside the commands', async (command, forms) => {
       const result = await scan(command);
       expect(result.unlistedForms).toEqual(forms);
       expect(result.commands.map(entry => entry.text)).toEqual(['ls']);
       expect(result.readOnly).toBe(!forms.some(form => form.changesState));
+    });
+
+    it.each([
+      String.raw`[[ 1 -eq N\=0 ]]`,
+      `[[ 1 -eq N'='0 ]]`,
+      '[[ 1 -eq N"="0 ]]',
+      `[[ 1 -eq N$'='0 ]]`,
+      String.raw`[[ 1 -eq N\+\+ ]]`,
+      String.raw`[[ 1 -eq N\+=1 ]]`,
+      '[[ 1 -eq "$N"=1 ]]',
+      String.raw`((1,N\=0))`,
+      '((1,a[b[0]]=1))',
+      String.raw`[ -v a\[N=0\] ]`,
+      `[ -v $'a[N\\x3d0]' ]`,
+      '[[ -v a[N=0] ]]',
+      '[[ a[N=1] -eq 1 ]]',
+      '[[ ${a[N=1]} == x ]]',
+      '[[ $s == *${a[N=1]}* ]]',
+      '[[ $s == a$((N=1))* ]]',
+      '[[ $s == a$((${N:=1}))* ]]',
+      '[[ $s =~ ^${a[N=1]}$ ]]',
+      '[[ $s =~ a${N:=1} ]]',
+      '[[ $s =~ $[N=1] ]]',
+      '[ "${N:(P++)}" ]',
+      '[ "${N:0:(P=1)}" ]',
+      '[[ $s =~ a${N:(P=1)} ]]',
+    ])('counts what the form assigns: %s', async form => {
+      expect((await scan(`${form}; ls`)).unlistedForms).toEqual([{ text: form, changesState: true }]);
+    });
+
+    it.each([
+      '[[ "$l" == *"opts[key=value]"* ]]',
+      '[[ $s == key[a-z=]* ]]',
+      '[[ $s = key[a-z=]* ]]',
+      '[[ $s != key[a=b] ]]',
+      '[[ $s =~ key[a=b] ]]',
+      '[[ $s =~ ^${a}[x=y] ]]',
+      '[[ $s =~ ^${a:-x=y}$ ]]',
+      '[[ -n "a[b=c]" ]]',
+      '[ "$s" = "N=1" ]',
+      '[[ ${s#*=} -gt 3 ]]',
+      '[[ "$a" -le "$b" ]]',
+      '[ "${s:0:3}" = "a=b" ]',
+      '[ "${s: -1}" = x ]',
+      '[ "${s:-a=b}" = x ]',
+      '[ -f <(LC_ALL=C sort a) ]',
+      '[ -f <(sort $((N=1))) ]',
+      '[ "$(sort $((N=1)))" = x ]',
+    ])('counts no assignment in text the form only compares: %s', async form => {
+      const result = await scan(form);
+      expect(result.unlistedForms).toEqual([{ text: form, changesState: false }]);
     });
 
     it('leaves what a substitution or a case branch assigns to the parts inside it', async () => {

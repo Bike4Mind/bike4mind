@@ -1438,7 +1438,7 @@ export async function shellApproval(
             ...(partEffectList.length > 0 ? { effects: partEffectList } : {}),
           };
         }),
-        // After the scan's own parts, since the lists above are indexed by them. No rule can allow one.
+        // After the scan's own parts, since the lists above are indexed by them. Only an exact rule allows one.
         ...(scan.unlistedForms ?? [])
           .filter(form => form.changesState)
           .map(({ text }) => ({ text, pattern: text, coverable: false, words: text })),

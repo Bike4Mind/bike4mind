@@ -120,6 +120,11 @@ describe('shellApproval per part', () => {
       'unset PATH; ls',
       '((1,N=0)); ls',
       '[[ 1 -eq "N=0" ]]; ls',
+      String.raw`[[ 1 -eq N\=0 ]]; ls`,
+      `[[ 1 -eq N'='0 ]]; ls`,
+      String.raw`[[ 1 -eq N\+\+ ]]; ls`,
+      String.raw`((1,N\=0)); ls`,
+      '[ "${N:(P++)}" ]; ls',
       "[ -v 'a[N=0]' ]; ls",
       'case $((N=1)) in 1) ls;; esac',
     ])('needs its own approval when it changes shell state: %s', async command => {
@@ -132,6 +137,7 @@ describe('shellApproval per part', () => {
     it.each([
       '[ -f a ] && @',
       '[[ -f a ]] && @',
+      '[[ "$l" == *"opts[key=value]"* ]] && @',
       'if [ -f a ]; then @; fi',
       'while [ -f a ]; do @; done',
       'case a in a) @;; esac',
@@ -139,6 +145,13 @@ describe('shellApproval per part', () => {
       const test = await cover(shape.replace('@', 'npm test'));
       expect({ byRule: test.byRule, byChat: test.byChat }).toEqual({ byRule: true, byChat: true });
       expect((await cover(shape.replace('@', 'ls'))).prompt.repeatSafe).toBe(true);
+    });
+
+    it('lets an exact rule, not a prefix, allow an unset', async () => {
+      const command = 'unset X; ls';
+      const subject = permissionSubject({ name: 'bash_execute', input: { command } }, await approve(command), context);
+      expect(rules(['Bash(ls:*)', 'Bash(unset X)']).evaluate(subject).decision).toBe('allow');
+      expect(rules(['Bash(ls:*)', 'Bash(unset:*)']).evaluate(subject).decision).not.toBe('allow');
     });
 
     it('lets a deny rule name an unset', async () => {

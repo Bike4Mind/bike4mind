@@ -1623,26 +1623,73 @@ function descriptorVariable(node: Node): string | null {
 const UNLISTED_FORMS: ReadonlySet<string> = new Set(['unset_command', 'test_command', 'case_statement']);
 
 /**
+ * An assignment, `++` or `--` in arithmetic text whose quoting is removed, whichever variable it names. The operator
+ * needs a target beside it, so a trim such as `${x#*=}` is not one.
+ */
+const ASSIGNS_ANY = new RegExp(
+  String.raw`(?:\b[A-Za-z_]\w*|\$\w+|[\])}])\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*[$(A-Za-z_]`
+);
+
+/** Bash drops quoting before it evaluates; what an ANSI-C quote spells is not read, so one counts as assigning. */
+function arithmeticAssigns(text: string): boolean {
+  return /\$'/.test(text) || ASSIGNS_ANY.test(text.replace(/\\\n?|['"]/g, ''));
+}
+
+/** The subscript of each `-v` operand in a test, with the quoting removed, one nested subscript deep. */
+const VARIABLE_TEST_SUBSCRIPT = /(?:^|\s)-v\s+[^\s[]*\[((?:[^[\]]|\[[^\]]*\])*)\]/g;
+
+/** `${N=x}` and `${N:=x}` at the start of an expansion, for patterns the parser keeps as one piece of text. */
+const PATTERN_ASSIGNS = /\$\{!?\w+(?:\[[^\]]*\])?:?=/;
+
+/** The subscript and offset of a `${ }`, and the text from a `$[` or `$((` on, in such a pattern. */
+const PATTERN_ARITHMETIC = /\$\{!?\w+(?:\[([^\]]*)\])?(?::(?![-+?=])([^}]*))?|\$(?:\[|\(\()(.*)/gs;
+
+/** Whether `node` runs apart from the form. In a pattern the parser reads `$((N=1))` as a substitution holding a subshell. */
+function runsApart(node: Node): boolean {
+  return node.type === 'process_substitution' || (node.type === 'command_substitution' && !node.text.startsWith('$(('));
+}
+
+/** Whether `node` itself assigns a variable, by `${N:=x}` or in text bash reads as arithmetic. */
+function assignsAt(node: Node): boolean {
+  if (node.type === 'expansion') {
+    const operator = node.children.find(child => child !== null && /^:?=?$/.test(child.type));
+    if (!operator) return false;
+    return operator.type !== ':' || arithmeticAssigns(node.text.slice(operator.endIndex - node.startIndex, -1));
+  }
+  if (node.type === 'regex' || node.type === 'extglob_pattern') {
+    if (PATTERN_ASSIGNS.test(node.text)) return true;
+    return [...node.text.matchAll(PATTERN_ARITHMETIC)].some(match => arithmeticAssigns(match.slice(1).join(';')));
+  }
+  if (node.type === 'command_substitution') return arithmeticAssigns(node.text);
+  if (node.type === 'test_command' && !node.text.startsWith('((')) {
+    const source = arithmeticSource(node);
+    const text = source.replace(/\\\n?|['"]/g, '');
+    if (/\s-v\s/.test(text) && /\$'/.test(source)) return true;
+    return [...text.matchAll(VARIABLE_TEST_SUBSCRIPT)].some(match => arithmeticAssigns(match[1] ?? ''));
+  }
+  const arithmetic = arithmeticText(node);
+  return arithmetic !== null && arithmeticAssigns(arithmetic);
+}
+
+/**
  * `node` as an unlisted form. The branches of a `case` are parts of their own and a substitution runs in a subshell,
  * so what either assigns is not the form's.
  */
-function unlistedForm(node: Node, set: readonly VariableSet[]): UnlistedForm {
-  const items = node.type === 'case_statement' ? node.namedChildren.filter(child => child?.type === 'case_item') : [];
+function unlistedForm(node: Node): UnlistedForm {
+  const children = node.namedChildren.filter(child => child !== null);
+  const items = node.type === 'case_statement' ? children.filter(child => child.type === 'case_item') : [];
   const text = node.text.slice(0, (items[0]?.startIndex ?? node.endIndex) - node.startIndex).trim();
   if (node.type === 'unset_command') return { text, changesState: true };
-  const inside = set.filter(({ startIndex }) => startIndex >= node.startIndex && startIndex < node.endIndex);
-  if (inside.length === 0) return { text, changesState: false };
-  const apart = [
-    ...items.map(item => ({ from: item?.childrenForFieldName('value').at(-1)?.endIndex, to: item?.endIndex })),
-    ...node
-      .descendantsOfType(['command_substitution', 'process_substitution'])
-      .map(inner => ({ from: inner?.startIndex, to: inner?.endIndex })),
-  ];
-  const own = inside.filter(
-    ({ startIndex }) =>
-      !apart.some(({ from, to }) => from !== undefined && to !== undefined && startIndex >= from && startIndex < to)
-  );
-  return { text, changesState: own.length > 0 };
+  const rest =
+    node.type === 'case_statement'
+      ? children.flatMap(child => (child.type === 'case_item' ? child.childrenForFieldName('value') : [child]))
+      : [node];
+  for (let each = rest.pop(); each !== undefined; each = rest.pop()) {
+    if (each === null || runsApart(each)) continue;
+    if (assignsAt(each)) return { text, changesState: true };
+    rest.push(...each.namedChildren);
+  }
+  return { text, changesState: false };
 }
 
 export function scriptVariables(root: Node): ScriptVariables {
@@ -11786,7 +11833,7 @@ export async function scanShell(
 
     const visit = async (node: Node): Promise<void> => {
       if (expired) return;
-      if (UNLISTED_FORMS.has(node.type)) unlistedForms.push(unlistedForm(node, variables.set));
+      if (UNLISTED_FORMS.has(node.type)) unlistedForms.push(unlistedForm(node));
       if (braceExpandedWords(node).some(braceScanDiffers)) unreadOperands++;
       // A loop or function body may run a git call again after a later one in it moved a ref.
       if (REPEATS.has(node.type) && /\bgit\b/.test(node.text)) gitScript.refsMoved = true;
