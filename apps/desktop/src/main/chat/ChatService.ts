@@ -4978,6 +4978,11 @@ export class ChatService {
     return catalog && !catalog.error ? webChatModelRefusal(model, catalog.models) : null;
   }
 
+  /** Awaited wherever a turn or a worktree install starts, so the record predates anything the session can run. */
+  private async fixRemoteHosts(session: Pick<ChatSession, 'project'>): Promise<void> {
+    if (session.project?.directory) await this.deps.sandboxNetwork?.fixRemoteHosts?.(session.project.directory);
+  }
+
   /** The rest of acceptTurn, run with the session claimed so nothing else starts a turn in it. */
   private async startAcceptedTurn(
     sessionId: string,
@@ -5014,6 +5019,7 @@ export class ChatService {
     // The GitHub read grant's scope is the project's repositories as they are now, before any tool of this chat runs
     // in this run of the app (tools/sandboxNetwork.ts `fixChatScope`); a later turn changes nothing.
     if (existing.project?.directory) this.deps.sandboxNetwork?.fixChatScope?.(sessionId, existing.project.directory);
+    await this.fixRemoteHosts(existing);
     // First turns only: they are where a session start spends its time.
     const timer = existing.messages.length === 0 ? new PhaseTimer() : undefined;
 
@@ -5265,6 +5271,7 @@ export class ChatService {
     if (!last || last.role !== 'assistant' || !isResumableStop(last.stopReason)) {
       return { ok: false, error: 'There is nothing to continue here.' };
     }
+    await this.fixRemoteHosts(session);
 
     const unready = await this.resumeWorker(sessionId, session);
     if (unready) return { ok: false, error: unready };
@@ -5405,6 +5412,7 @@ export class ChatService {
       if (expectedReplyId !== undefined && reply.id !== expectedReplyId) {
         return { ok: false, error: 'That reply is no longer the last one in this conversation.' };
       }
+      await this.fixRemoteHosts(session);
       const unready = await this.resumeWorker(sessionId, session);
       if (unready) return { ok: false, error: unready };
       // Before the truncation, so quitting never drops a reply it then does not regenerate.
@@ -9338,6 +9346,7 @@ export class ChatService {
     try {
       let text = seed;
       if (worktree) {
+        await this.fixRemoteHosts(child);
         const unprepared = await this.ensureWorkspace(child, seed, timer);
         if (unprepared) failure = `The worktree could not be created: ${unprepared.error}`;
         else {

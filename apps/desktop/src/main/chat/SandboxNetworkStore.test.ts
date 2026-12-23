@@ -44,6 +44,7 @@ describe('SandboxNetworkStore', () => {
   it('applies the user list to every project, with the project remotes on top of the defaults', async () => {
     const store = make(false, ['git.corp.example']);
     await store.add('user', 'cdn.example.com');
+    await store.fixRemoteHosts('/work/a');
     const hosts = await hostsOf(store, '/work/a');
     expect(hosts).toEqual(expect.arrayContaining(['github.com', 'git.corp.example', 'cdn.example.com']));
     expect(await hostsOf(store)).not.toContain('git.corp.example');
@@ -143,6 +144,70 @@ describe('SandboxNetworkStore', () => {
     await Promise.all([store.add('user', 'a.example.com'), store.settings()]);
     await store.add('user', 'b.example.com');
     expect((await make().settings()).user).toEqual(['a.example.com', 'b.example.com']);
+  });
+
+  describe('the recorded remote hosts', () => {
+    let remotes: string[];
+    const recording = (path = file) =>
+      new SandboxNetworkStore(
+        path,
+        false,
+        async () => remotes,
+        async () => null
+      );
+    beforeEach(() => {
+      remotes = ['git.corp.example'];
+    });
+
+    it('keep a project with no remotes at none, across launches and list changes', async () => {
+      remotes = [];
+      await recording().fixRemoteHosts('/work/a');
+      remotes = ['later.example.com'];
+      const store = recording();
+      await store.add('user', 'cdn.example.com');
+      await store.fixRemoteHosts('/work/a/');
+      expect(await hostsOf(store, '/work/a')).not.toContain('later.example.com');
+      expect(await hostsOf(store, '/work/a')).toContain('cdn.example.com');
+    });
+
+    it('are kept per project, and are not listed as project additions', async () => {
+      const store = recording();
+      await store.fixRemoteHosts('/work/a');
+      remotes = ['b.example.com'];
+      await store.fixRemoteHosts('/work/b');
+      expect(await hostsOf(store, '/work/a')).not.toContain('b.example.com');
+      expect(await hostsOf(store, '/work/b')).toContain('b.example.com');
+      expect((await store.settings()).projects).toEqual([]);
+    });
+
+    it('are those recorded first when two chats start at once', async () => {
+      const reads = [Promise.withResolvers<string[]>(), Promise.withResolvers<string[]>()];
+      let read = 0;
+      const store = new SandboxNetworkStore(
+        file,
+        false,
+        () => reads[read++].promise,
+        async () => null
+      );
+      const first = store.fixRemoteHosts('/work/a');
+      const second = store.fixRemoteHosts('/work/a');
+      reads[0].resolve(['git.corp.example']);
+      await first;
+      reads[1].resolve(['later.example.com']);
+      await second;
+      expect(await hostsOf(store, '/work/a')).toContain('git.corp.example');
+      expect(await hostsOf(store, '/work/a')).not.toContain('later.example.com');
+    });
+
+    it('hold for the launch when they cannot be saved', async () => {
+      await writeFile(join(directory, 'blocker'), '');
+      const store = recording(join(directory, 'blocker', 'sandbox-network.json'));
+      await expect(store.fixRemoteHosts('/work/a')).rejects.toThrow();
+      remotes = ['later.example.com'];
+      await store.fixRemoteHosts('/work/a');
+      expect(await hostsOf(store, '/work/a')).toContain('git.corp.example');
+      expect(await hostsOf(store, '/work/a')).not.toContain('later.example.com');
+    });
   });
 
   describe('the sandboxNetwork preference', () => {
