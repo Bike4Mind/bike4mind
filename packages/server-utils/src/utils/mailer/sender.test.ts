@@ -372,6 +372,7 @@ describe('enforceSendingDomain', () => {
 
   it('refuses the fallback when there is no global sender, but keeps an allowed From', () => {
     const noGlobal = buildSendingPolicy('', { allowed: ['example.org'] });
+    expect(() => enforceSendingDomain(undefined, noGlobal)).toThrow('No global sender is configured');
     expect(() => enforceSendingDomain('news@example.net', noGlobal)).toThrow('No global sender is configured');
     expect(enforceSendingDomain('news@example.org', noGlobal)).toBe('news@example.org');
   });
@@ -423,8 +424,8 @@ describe('resolveSendingPolicy', () => {
     expect(policy.blockedDomains.size).toBe(0);
   });
 
-  it('reads an unset MAIL_FROM as no global sender', async () => {
-    configValues.MAIL_FROM = undefined;
+  it.each([undefined, '  ', 'not-configured'])('reads MAIL_FROM %s as no global sender', async value => {
+    configValues.MAIL_FROM = value;
     storeSettings({ campaignSenderDomains: ['example.org'] });
     const policy = await resolveSendingPolicy();
     expect(policy.sendingFrom).toBe('');

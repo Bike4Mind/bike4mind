@@ -105,6 +105,7 @@ export class MailService {
       await this.transport.verify();
 
       const { from } = await resolveMailSender();
+      if (!from) throw new Error('No global sender is configured');
       const result = await this.transport.send({
         from,
         to,
@@ -174,18 +175,13 @@ export class MailService {
       const { from: requestedFrom, ...content } = (typeof data === 'object' && data !== null ? data : {}) as {
         from?: unknown;
       } & Record<string, unknown>;
-      const result = await this.transport.send(
-        {
-          ...content,
-          // Only a requested From needs the domain lists; every other send keeps the one settings read.
-          from:
-            typeof requestedFrom === 'string'
-              ? enforceSendingDomain(requestedFrom, await resolveSendingPolicy())
-              : (await resolveMailSender()).from,
-          to: recipient,
-        },
-        { category }
-      );
+      // Only a requested From needs the domain lists; every other send keeps the one settings read.
+      const from =
+        typeof requestedFrom === 'string'
+          ? enforceSendingDomain(requestedFrom, await resolveSendingPolicy())
+          : (await resolveMailSender()).from;
+      if (!from) throw new Error('No global sender is configured');
+      const result = await this.transport.send({ ...content, from, to: recipient }, { category });
 
       Logger.info(`Email sent successfully to ${loggedRecipient} (messageId: ${result.messageId})`);
 

@@ -570,6 +570,24 @@ describe('EmailJobDetail', () => {
     const confirmAction = async () =>
       fireEvent.click(await screen.findByTestId('email-job-send-confirm-dialog-confirm-btn'));
 
+    const withScheduleClock = async (zone: string, now: string, check: () => Promise<void>) => {
+      const originalTz = process.env.TZ;
+      process.env.TZ = zone;
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(now));
+      try {
+        m.schedule.mockResolvedValue({});
+        renderDetail('job1');
+        await screen.findByRole('button', { name: 'View All 30 Recipients' });
+        fireEvent.click(scheduleButton()!);
+        await check();
+      } finally {
+        vi.useRealTimers();
+        if (originalTz === undefined) delete process.env.TZ;
+        else process.env.TZ = originalTz;
+      }
+    };
+
     // An internal-only audience, so these cover the actions without the typed-count step.
     beforeEach(() => {
       m.preview.mockResolvedValue(previewResult({ internalOnly: true }));
@@ -595,34 +613,61 @@ describe('EmailJobDetail', () => {
 
     // TZ is pinned ahead of and behind UTC: in UTC (the CI default) local time and toISOString() agree.
     it.each([
-      ['Asia/Singapore', '2026-11-06T02:00:00.000Z'],
-      ['America/New_York', '2026-11-06T15:00:00.000Z'],
-    ])('defaults Send At to the next full hour in the admin local time in %s', async (zone, instant) => {
-      const originalTz = process.env.TZ;
-      process.env.TZ = zone;
-      vi.useFakeTimers({ toFake: ['Date'] });
-      vi.setSystemTime(new Date(2026, 10, 6, 9, 20));
-      try {
-        m.schedule.mockResolvedValue({});
-        renderDetail('job1');
-        await screen.findByRole('button', { name: 'View All 30 Recipients' });
-
-        fireEvent.click(scheduleButton()!);
-        expect(screen.getByLabelText('Send At')).toHaveValue('2026-11-06T10:00');
-        expect(screen.getByLabelText('Send At')).toHaveAttribute('min', '2026-11-06T09:20');
+      ['Asia/Singapore', '2026-11-06T09:20', '2026-11-06T10:00', '2026-11-06T02:00:00.000Z'],
+      ['America/New_York', '2026-11-06T09:20', '2026-11-06T10:00', '2026-11-06T15:00:00.000Z'],
+      ['America/New_York', '2026-03-08T01:50', '2026-03-08T03:00', '2026-03-08T07:00:00.000Z'],
+      ['Australia/Lord_Howe', '2026-10-04T01:50', '2026-10-04T03:00', '2026-10-03T16:00:00.000Z'],
+    ])('defaults Send At to the next full local hour in %s at %s', async (zone, now, wallTime, instant) => {
+      await withScheduleClock(zone, now, async () => {
+        expect(screen.getByLabelText('Send At')).toHaveValue(wallTime);
+        expect(screen.getByLabelText('Send At')).toHaveAttribute('min', now);
         const [, submit] = screen.getAllByRole('button', { name: 'Schedule' });
         expect(submit).toBeEnabled();
         fireEvent.click(submit);
         await confirmAction();
 
-        await waitFor(() => expect(m.schedule).toHaveBeenCalledOnce());
-        expect(m.schedule.mock.calls[0][0].scheduledAt.toISOString()).toBe(instant);
+        expect(m.schedule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scheduledAt: new Date(instant) }));
         await waitFor(() => expect(screen.queryByLabelText('Send At')).toBeNull());
-      } finally {
-        vi.useRealTimers();
-        if (originalTz === undefined) delete process.env.TZ;
-        else process.env.TZ = originalTz;
-      }
+      });
+    });
+
+    it('rejects a nonexistent spring-forward time instead of scheduling it an hour later', async () => {
+      await withScheduleClock('America/New_York', '2026-03-08T01:50', async () => {
+        fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2026-03-08T02:30' } });
+
+        expect(screen.getByText('This time does not exist in your time zone. Choose another time.')).toBeVisible();
+        expect(screen.getAllByRole('button', { name: 'Schedule' })[1]).toBeDisabled();
+        expect(m.schedule).not.toHaveBeenCalled();
+      });
+    });
+
+    it('confirms the later occurrence of a repeated time that is still in the future', async () => {
+      await withScheduleClock('America/New_York', '2026-11-01T05:50:00Z', async () => {
+        const input = screen.getByLabelText('Send At');
+        expect(input).not.toHaveAttribute('min');
+        fireEvent.change(input, { target: { value: '2026-11-01T01:30' } });
+
+        const [, submit] = screen.getAllByRole('button', { name: 'Schedule' });
+        expect(submit).toBeEnabled();
+        fireEvent.click(submit);
+        expect(await screen.findByText(/1:30 AM your time \(GMT-5\)/)).toBeVisible();
+        await confirmAction();
+
+        expect(m.schedule).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ scheduledAt: new Date('2026-11-01T06:30:00Z') })
+        );
+      });
+    });
+
+    it('refuses a time that expires while its confirmation is open', async () => {
+      await withScheduleClock('Asia/Singapore', '2026-11-06T09:20', async () => {
+        fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
+        vi.setSystemTime(new Date('2026-11-06T10:01'));
+        await confirmAction();
+
+        expect(await screen.findByText('Choose a future send time.')).toBeVisible();
+        expect(m.schedule).not.toHaveBeenCalled();
+      });
     });
 
     it('shows a rejected schedule inline, keeps the form open, and clears the error on cancel', async () => {
