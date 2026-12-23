@@ -1246,6 +1246,7 @@ const stripAttachmentFraming = (text: string): string =>
       /^(?:Here is the content from the attached file "[^\n]*" for context:|Data for [^\n]*:)\n\(Digits in the file name[^\n]*\)\n+/,
       ''
     )
+    .replace(/^For context: /gm, '')
     .replace(/\s*--- End of attached file content ---\s*$/, '')
     .trim();
 
