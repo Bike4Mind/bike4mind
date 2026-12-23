@@ -2,6 +2,25 @@
  * GitHub API helpers for release management
  */
 
+import {
+  calculateRetryDelay,
+  limitConcurrency,
+  parseRateLimitHeaders,
+  resolveRetryAfterDelayMs,
+  type RateLimitInfo,
+} from '@bike4mind/common';
+
+/** GitHub refuses pull request commit reads (429) when too many run at once for one repository. */
+export const MAX_CONCURRENT_PR_READS = 4;
+export const MAX_RATE_LIMIT_RETRIES = 5;
+/** Longest single wait (ms). A longer one, such as an hourly quota reset, fails the run instead of stalling it. */
+const MAX_RETRY_WAIT_MS = 120_000;
+const RETRY_BASE_DELAY_MS = 2_000;
+/** GitHub asks for at least a minute after a secondary rate limit that names no wait. */
+const SECONDARY_LIMIT_DELAY_MS = 60_000;
+
+const limitPRReads = limitConcurrency(MAX_CONCURRENT_PR_READS);
+
 export interface GitHubCommit {
   sha: string;
   message: string;
@@ -54,33 +73,65 @@ function getGitHubToken(): string {
   return token;
 }
 
+/** GitHub reports rate limits as 429, or as 403 with rate-limit headers or a "secondary rate limit" message. */
+function isRateLimited(status: number, body: string, info: RateLimitInfo): boolean {
+  if (status === 429) return true;
+  return status === 403 && (info.retryAfterMs !== null || info.remaining === 0 || /secondary rate limit/i.test(body));
+}
+
+function getRetryDelayMs(status: number, info: RateLimitInfo, retry: number): number {
+  const backoffMs = calculateRetryDelay(retry, RETRY_BASE_DELAY_MS, MAX_RETRY_WAIT_MS, 0.1);
+  const untilResetMs = info.remaining === 0 && info.resetAt ? info.resetAt.getTime() - Date.now() : 0;
+  const defaultMs = status === 403 ? Math.max(backoffMs, SECONDARY_LIMIT_DELAY_MS) : backoffMs;
+  return resolveRetryAfterDelayMs(info, untilResetMs > 0 ? untilResetMs : defaultMs);
+}
+
 /**
- * Make a GitHub API request
+ * Make a GitHub API request, waiting and retrying when GitHub rate-limits it. Every method is safe to
+ * retry here because a rate-limited request was refused, not processed.
  */
 async function githubRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const token = getGitHubToken();
   const url = `https://api.github.com${endpoint}`;
 
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      ...options.headers,
-    },
-  });
+  for (let retry = 0; ; retry++) {
+    const response = await fetch(url, {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        ...options.headers,
+      },
+    });
 
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`GitHub API error (${response.status}): ${error}`);
+    if (response.ok) return response.json() as Promise<T>;
+
+    const body = await response.text();
+    const message = `GitHub API error (${response.status}): ${body}`;
+    const rateLimit = parseRateLimitHeaders(response.headers);
+    if (!isRateLimited(response.status, body, rateLimit)) throw new Error(message);
+
+    if (retry >= MAX_RATE_LIMIT_RETRIES) {
+      throw new Error(`Still rate limited after ${retry + 1} attempts at ${endpoint}. ${message}`);
+    }
+    const delayMs = getRetryDelayMs(response.status, rateLimit, retry);
+    const delaySeconds = Math.ceil(delayMs / 1000);
+    if (delayMs > MAX_RETRY_WAIT_MS) {
+      throw new Error(
+        `Rate limited at ${endpoint}: GitHub asks to wait ${delaySeconds}s, over the ${MAX_RETRY_WAIT_MS / 1000}s limit. ${message}`
+      );
+    }
+    console.warn(
+      `GitHub rate limit (${response.status}) at ${endpoint}: retry ${retry + 1}/${MAX_RATE_LIMIT_RETRIES} in ${delaySeconds}s`
+    );
+    await new Promise(resolve => setTimeout(resolve, delayMs));
   }
-
-  return response.json() as Promise<T>;
 }
 
 /**
- * Get the latest production release
+ * Get the latest production release. Pages until a tag matches: package releases share the list and can
+ * push the last production release off the first page.
  * @param tagPattern - Optional pattern to filter tags (e.g., 'v*')
  * @returns Latest release or null if none exists
  */
@@ -88,17 +139,14 @@ export async function getLatestRelease(tagPattern?: RegExp): Promise<GitHubRelea
   const { owner, repo } = getRepoInfo();
 
   try {
-    const releases = await githubRequest<GitHubRelease[]>(`/repos/${owner}/${repo}/releases?per_page=100`);
-
-    if (releases.length === 0) return null;
-
-    // Filter by pattern if provided
-    if (tagPattern) {
-      const filtered = releases.filter(r => tagPattern.test(r.tag_name));
-      return filtered[0] || null;
+    for (let page = 1; ; page++) {
+      const releases = await githubRequest<GitHubRelease[]>(
+        `/repos/${owner}/${repo}/releases?per_page=100&page=${page}`
+      );
+      const match = tagPattern ? releases.find(r => tagPattern.test(r.tag_name)) : releases[0];
+      if (match) return match;
+      if (releases.length < 100) return null;
     }
-
-    return releases[0];
   } catch (error) {
     // No releases yet
     if ((error as Error).message.includes('404')) {
@@ -263,7 +311,8 @@ export async function getPRTitle(prNumber: number): Promise<string | null> {
 }
 
 /**
- * Get PR details with all commits
+ * Get PR details with all commits. Calls beyond MAX_CONCURRENT_PR_READS queue, so callers can map over
+ * any number of PRs.
  */
 export async function getPRWithCommits(prNumber: number): Promise<{
   title: string;
@@ -273,10 +322,12 @@ export async function getPRWithCommits(prNumber: number): Promise<{
 
   try {
     // Fetch PR details and commits in parallel
-    const [pr, commits] = await Promise.all([
-      githubRequest<{ title: string }>(`/repos/${owner}/${repo}/pulls/${prNumber}`),
-      githubRequest<Array<{ sha: string }>>(`/repos/${owner}/${repo}/pulls/${prNumber}/commits?per_page=100`),
-    ]);
+    const [pr, commits] = await limitPRReads(() =>
+      Promise.all([
+        githubRequest<{ title: string }>(`/repos/${owner}/${repo}/pulls/${prNumber}`),
+        githubRequest<Array<{ sha: string }>>(`/repos/${owner}/${repo}/pulls/${prNumber}/commits?per_page=100`),
+      ])
+    );
 
     return {
       title: pr.title,
