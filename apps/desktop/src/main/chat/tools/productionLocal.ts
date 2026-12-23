@@ -1,5 +1,6 @@
 import { STUDIO_COMPOSITION_LIMITS, directorStepOn, type StudioAudioClip, type StudioShot } from '@bike4mind/common';
 import { runsLocally } from '@shared/directSteps';
+import { getLinkedFolder } from '../productions/linkedFolder';
 import { requireLocalMediaSupport } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
 import type { LocalGenerationRequest, LocalStepKey } from '../productions/localGeneration/LocalGenerator';
@@ -140,7 +141,15 @@ function sceneOptions(composition: ProductionComposition, shot: StudioShot): Rec
     description: shot.description,
     intent: shot.intent,
     captions: directorStepOn(composition.directorSteps, 'captions'),
-    brandRevision: JSON.stringify([colors, fontFamily, logoFileId, productFileIds]),
+    // The linked folder fills what the kit lacks, and its page is captured at the output's aspect ratio.
+    brandRevision: JSON.stringify([
+      colors,
+      fontFamily,
+      logoFileId,
+      productFileIds,
+      getLinkedFolder(composition.id),
+      aspectOf(composition),
+    ]),
     ...(index >= 0 && { shotIndex: index, shotCount: composition.shots.length }),
   };
 }

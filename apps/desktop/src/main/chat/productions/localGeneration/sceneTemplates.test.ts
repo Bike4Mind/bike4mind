@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   SCENE_TEMPLATES,
-  luminance,
   overlayWords,
   pickSceneTemplate,
   sceneContrast,
@@ -30,7 +29,7 @@ const scene = (overrides: Partial<SceneInput> = {}): SceneInput => ({
 const sampleWords: Record<SceneTemplate, SceneInput['words']> = {
   'kinetic-headline': words,
   'stat-count': { headline: '3x faster checkout', body: 'Measured across stores' },
-  'split-shapes': words,
+  statement: words,
   'problem-solution': { headline: 'From slow checkout to one tap pay', body: 'Checkout, fixed' },
   'end-card': { headline: 'Acme', body: 'Shop now' },
   'product-screen': { headline: 'Plan every hike in one place', body: 'Routes, gear and friends' },
@@ -46,7 +45,7 @@ describe('pickSceneTemplate', () => {
   it('picks from the intent first', () => {
     expect(pickSceneTemplate(shot('call to action'))).toBe('end-card');
     expect(pickSceneTemplate(shot('hook'))).toBe('kinetic-headline');
-    expect(pickSceneTemplate(shot('product reveal'))).toBe('split-shapes');
+    expect(pickSceneTemplate(shot('product reveal'))).toBe('statement');
     expect(
       pickSceneTemplate(shot('proof', 'Loved by teams', { text: { headline: 'Loved', body: '40% fewer returns' } }))
     ).toBe('stat-count');
@@ -88,7 +87,7 @@ describe('pickSceneTemplate', () => {
     expect(pickSceneTemplate(shot(undefined, '3x faster', { index: 1, count: 4 }), screens)).toBe('product-screen');
     expect(pickSceneTemplate(shot(undefined, 'Start', { index: 0, count: 4 }), screens)).toBe('kinetic-headline');
     expect(pickSceneTemplate(shot(undefined, 'Bye', { index: 3, count: 4 }), screens)).toBe('end-card');
-    expect(pickSceneTemplate(shot('product reveal'))).toBe('split-shapes');
+    expect(pickSceneTemplate(shot('product reveal'))).toBe('statement');
   });
 
   it('spreads screens across shots by position', () => {
@@ -101,7 +100,7 @@ describe('pickSceneTemplate', () => {
     expect(pickSceneTemplate(shot(undefined, 'Hello', { index: 0, count: 4 }))).toBe('kinetic-headline');
     expect(pickSceneTemplate(shot(undefined, 'Bye', { index: 3, count: 4 }))).toBe('end-card');
     const middle = shot(undefined, 'Made for the city', { index: 1, count: 4 });
-    expect(['split-shapes', 'kinetic-headline']).toContain(pickSceneTemplate(middle));
+    expect(['statement', 'kinetic-headline']).toContain(pickSceneTemplate(middle));
     expect(pickSceneTemplate(middle)).toBe(pickSceneTemplate({ ...middle }));
   });
 });
@@ -176,11 +175,25 @@ describe('scene words and stats', () => {
 });
 
 describe('scenePalette', () => {
-  it('uses the brand colours as the gradient and lifts near-black ones', () => {
-    expect(scenePalette(['#ff5500', '#0066ff'])).toMatchObject({ from: '#ff5500', via: '#0066ff' });
-    const dark = scenePalette(['#000000', 'not-a-colour']);
-    expect(luminance(dark.from)).toBeGreaterThanOrEqual(0.08);
-    expect(scenePalette([]).from).toBe('#5b2bff');
+  it("reads as the product's own background, text and accent", () => {
+    expect(scenePalette(['#0b6bcb', '#0e1214', '#d1e4f4'])).toEqual({
+      background: '#0e1214',
+      ink: '#d1e4f4',
+      accent: '#0b6bcb',
+      accentInk: '#ffffff',
+    });
+    expect(scenePalette(['#FF5500', 'not-a-colour'])).toMatchObject({ background: '#ff5500', ink: '#111111' });
+  });
+
+  it('takes the background from the shot image only without brand colours, else a plain surface', () => {
+    expect(scenePalette([], '#102030')).toMatchObject({ background: '#102030', ink: '#ffffff', accent: '#ffffff' });
+    expect(scenePalette(['#0b6bcb'], '#102030').background).toBe('#0b6bcb');
+    expect(scenePalette([])).toEqual({
+      background: '#f5f5f5',
+      ink: '#111111',
+      accent: '#111111',
+      accentInk: '#ffffff',
+    });
   });
 });
 
@@ -206,11 +219,21 @@ describe('buildSceneHtml', () => {
     }
   });
 
-  it('paints a brand gradient with the brand font and escapes the words', () => {
+  it.each([[[]], [['#0b6bcb', '#0e1214']]])('draws a flat background with no built-in palette for %j', colors => {
+    for (const template of SCENE_TEMPLATES) {
+      const html = buildSceneHtml(scene({ template, words: sampleWords[template], colors }));
+      expect(html).not.toMatch(/5b2bff|ff3d81|ffb703|gradient|class="(blob|glow|sheen|bg)/i);
+      expect(html).toContain(`background: ${colors.length ? '#0e1214' : '#f5f5f5'}; }`);
+    }
+    const overlay = buildSceneHtml(scene({ imageFile: 'keyframe.jpg', colors }));
+    expect(overlay).not.toMatch(/5b2bff|ff3d81|ffb703/i);
+  });
+
+  it('paints the brand background with the brand font and escapes the words', () => {
     const html = buildSceneHtml(
       scene({ words: { headline: '<b>Hi</b> & "you"', body: '<i>x</i>' }, fontFamily: 'Inter"; x' })
     );
-    expect(html).toContain('linear-gradient(135deg, #ff5500 0%, #0066ff 55%');
+    expect(html).toContain('background: #ff5500; }');
     expect(html).toContain('"Inter x"');
     expect(html).toContain('&lt;b&gt;Hi&lt;/b&gt;');
     expect(html).toContain('&amp;');
@@ -280,7 +303,6 @@ describe('buildSceneHtml', () => {
     expect(html).toContain('data-layout="product-screen"');
     expect(html).toMatch(/<div class="viewport"><img src="screen\.png" alt="" style="animation: ui-pan 4s linear 0s/);
     expect(html).toMatch(/class="device" style="animation: device-in /);
-    expect(html).toMatch(/class="glow" style="animation: glow-in /);
     expect(html).toContain(`showcase ${width > height ? 'row' : 'col'}`);
     expect(html).toMatch(/<h1 class="headline"/);
     const [, w, h] = /class="device-wrap" style="width: (\d+)px; height: (\d+)px;/.exec(html) ?? [];
@@ -289,11 +311,28 @@ describe('buildSceneHtml', () => {
     expect(html).not.toMatch(/<script|https?:|infinite|url\(/);
   });
 
-  it('escapes the screen file name and falls back to shapes without one', () => {
+  it.each([1.6, 1.2])(
+    'shapes the app window to a %s screenshot in a tall frame, so it is not cropped',
+    screenAspect => {
+      const html = buildSceneHtml(
+        scene({
+          template: 'product-screen',
+          words: sampleWords['product-screen'],
+          screenAspect,
+          size: { width: 1080, height: 1920 },
+        })
+      );
+      const [, w, h] = /class="device-wrap" style="width: (\d+)px; height: (\d+)px;/.exec(html) ?? [];
+      // Less the window's border and title bar.
+      expect((Number(w) - 1080 * 0.016) / (Number(h) - 1080 * 0.04)).toBeCloseTo(screenAspect, 1);
+    }
+  );
+
+  it('escapes the screen file name and falls back to plain text without one', () => {
     expect(buildSceneHtml(scene({ template: 'product-screen', screenFile: 'a"b.png' }))).toContain(
       'src="a&quot;b.png"'
     );
-    expect(sceneLayout({ template: 'product-screen', words })).toBe('split-shapes');
+    expect(sceneLayout({ template: 'product-screen', words })).toBe('statement');
   });
 
   it('falls back to the headline when the words do not fit the template', () => {

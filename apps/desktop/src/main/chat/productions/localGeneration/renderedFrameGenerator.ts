@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { STUDIO_OUTPUT_DEFAULT_SIZES } from '@bike4mind/common';
 import type { LocalGenerationRequest, LocalGenerator, LocalGeneratorAvailability } from './LocalGenerator';
+import { imageSize } from '../../media/imageFile';
 import { fileSlug } from './fileSlug';
+import { readImageColor, shotImageColor, type ImageColorReader } from './imageColor';
 import { markSceneKeyFrame } from './sceneMark';
 import { HYPERFRAMES_NOT_INSTALLED, findHyperframes, runHyperframes } from './hyperframesCli';
 import { SCENE_KEYFRAME_PREFIX, pickSceneTemplate, sceneShot, screenIndex, type SceneShot } from './sceneStyle';
@@ -59,7 +61,7 @@ export function keyFrameSnapshotArgs(frameDir: string, outDir: string, atSeconds
   return ['snapshot', frameDir, '--at', String(atSeconds), '--no-end', '--keep', '--output', outDir, '--json'];
 }
 
-/** The brand kit, or the default palette when there is none or it cannot be read. */
+/** The production's brand, or one with no colours when there is none or it cannot be read. */
 export async function readBrand(
   source: KeyFrameBrandSource | undefined,
   request: Pick<LocalGenerationRequest, 'productionId' | 'workDir' | 'signal' | 'options'>
@@ -102,8 +104,18 @@ export async function copyBrandScreen(
   );
 }
 
+/** The copied screen's width over its height; undefined when there is none or its size cannot be read. */
+export async function readScreenAspect(dir: string, screenFile: string | undefined): Promise<number | undefined> {
+  if (!screenFile) return undefined;
+  const size = await readFile(join(dir, screenFile))
+    .then(imageSize)
+    .catch(() => undefined);
+  return size?.width && size.height ? size.width / size.height : undefined;
+}
+
 export interface RenderedFrameDeps {
   brand?: KeyFrameBrandSource;
+  imageColor?: ImageColorReader;
   findCli?: typeof findHyperframes;
   runCli?: typeof runHyperframes;
   now?: () => number;
@@ -149,14 +161,18 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
       request.signal.throwIfAborted();
       const logoFile = await copyBrandLogo(brand, frameDir);
       const screenFile = await copyBrandScreen(brand, shot, frameDir);
+      const screenAspect = await readScreenAspect(frameDir, screenFile);
+      const imageColor = await shotImageColor(brand.colors, screenFile && join(frameDir, screenFile), deps.imageColor);
       const seconds = sceneSeconds(request.durationSeconds);
       const html = buildSceneHtml({
         template: pickSceneTemplate(shot, { screens: !!screenFile }),
         words: shot.text,
         colors: brand.colors,
+        ...(imageColor && { imageColor }),
         ...(brand.fontFamily && { fontFamily: brand.fontFamily }),
         ...(logoFile && { logoFile }),
         ...(screenFile && { screenFile }),
+        ...(screenAspect && { screenAspect }),
         size: keyFrameSize(request.aspectRatio),
         durationSeconds: seconds,
       });
@@ -184,7 +200,7 @@ const brands = createTtlMemo<KeyFrameBrand>(BRAND_TTL_MS, undefined, brandTtl);
 let brandSource: KeyFrameBrandSource | null = null;
 let brandCacheOptions: BrandCacheOptions = {};
 
-/** Main sets this once signed-in calls are possible; until then scenes use the default palette. */
+/** Main sets this once signed-in calls are possible; until then scenes have no brand. */
 export function setKeyFrameBrandSource(source: KeyFrameBrandSource | null, options: BrandCacheOptions = {}): void {
   brandSource = source;
   brandCacheOptions = options;
@@ -252,4 +268,7 @@ export const sharedKeyFrameBrand = memoizeBrandSource(
   () => brandCacheOptions
 );
 
-export const renderedFrameGenerator = createRenderedFrameGenerator({ brand: sharedKeyFrameBrand });
+export const renderedFrameGenerator = createRenderedFrameGenerator({
+  brand: sharedKeyFrameBrand,
+  imageColor: readImageColor,
+});
