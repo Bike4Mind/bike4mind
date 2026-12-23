@@ -322,6 +322,7 @@ describe('runStrandedVectorizeRescue (self-host stranded-vectorize pass)', () =>
     expect(h.sendToQueue).toHaveBeenCalledWith('http://elasticmq/fabFileChunkQueue', {
       fabFileId: 'ff9',
       userId: 'u9',
+      repair: true,
     });
   });
 
@@ -336,7 +337,7 @@ describe('runStrandedVectorizeRescue (self-host stranded-vectorize pass)', () =>
     expect(limitSpy).toHaveBeenCalledWith(50);
   });
 
-  it('sends every file unstamped, batch or not', async () => {
+  it('sends every file unstamped and as a repair, batch or not', async () => {
     // Unlike the un-chunked sweep, these files are already chunked: the handler's halt branch runs
     // above the already-chunked resume, so a stamped message would route a healthy file into a
     // paused-marker write over its own committed passages. Must match the hosted twin.
@@ -350,10 +351,12 @@ describe('runStrandedVectorizeRescue (self-host stranded-vectorize pass)', () =>
     expect(h.sendToQueue).toHaveBeenCalledWith('http://elasticmq/fabFileChunkQueue', {
       fabFileId: 'ff1',
       userId: 'u1',
+      repair: true,
     });
     expect(h.sendToQueue).toHaveBeenCalledWith('http://elasticmq/fabFileChunkQueue', {
       fabFileId: 'ff2',
       userId: 'u2',
+      repair: true,
     });
   });
 
