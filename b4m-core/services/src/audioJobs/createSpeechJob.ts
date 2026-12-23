@@ -73,7 +73,8 @@ export async function createSpeechJob(
     request.model ?? TTS_DEFAULT_MODEL[vendor],
     input.user.adminRoleWithheld,
     input.user.organizationId,
-    resolveAudioVendorBackend(vendor)
+    resolveAudioVendorBackend(vendor),
+    Boolean(input.apiKeyId)
   );
 
   const candidates = await usableCandidates(input, request, deps);
@@ -168,7 +169,8 @@ async function usableCandidates(
         TTS_DEFAULT_MODEL[vendor],
         adminRoleWithheld,
         organizationId,
-        resolveAudioVendorBackend(vendor)
+        resolveAudioVendorBackend(vendor),
+        Boolean(input.apiKeyId)
       )
     );
   });

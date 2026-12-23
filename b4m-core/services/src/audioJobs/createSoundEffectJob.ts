@@ -67,7 +67,8 @@ export async function createSoundEffectJob(
     DEFAULT_SOUND_MODEL_ID,
     input.user.adminRoleWithheld,
     input.user.organizationId,
-    resolveAudioVendorBackend(provider)
+    resolveAudioVendorBackend(provider),
+    Boolean(input.apiKeyId)
   );
   if (!isUsableApiKey(await deps.resolveApiKey(provider, input.user.id))) {
     return { ok: false, status: 422, code: 'model_unavailable', message: `No ${provider} API key configured` };

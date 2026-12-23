@@ -195,7 +195,9 @@ export async function generateAgentAvatar(
     user,
     imageModelId,
     !user.isAdmin,
-    resolveRequestBillingOrgId(billingRequest ?? { user }, undefined)
+    resolveRequestBillingOrgId(billingRequest ?? { user }, undefined),
+    undefined,
+    { feature: 'image', viaApiKey: Boolean(billingRequest?.apiKeyInfo) }
   );
 
   const userPrompt = buildAgentVisualPrompt(agent);

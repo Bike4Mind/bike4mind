@@ -40,7 +40,7 @@ import {
   testSoundEffectProvider,
   testSpeechProvider,
 } from '@bike4mind/utils/audioProviders';
-import { assertMediaModelAdmission, isMediaModelAdmitted } from '../billing/assertMediaModelAdmission';
+import { mediaModelAdmissionFor } from '../billing/assertMediaModelAdmission';
 import { checkFreeTierDailySpendCap, isFreeTierDailyCapError } from '../billing/freeTierDailyCapGate';
 import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendCapWithAlert';
 import { recordInsufficientCredits } from '../billing/userLimitEvents';
@@ -264,10 +264,13 @@ export const getSoundEffectJobDeps = (): SoundEffectJobDeps => {
   return soundEffectJobDeps;
 };
 
+const ttsAdmission = mediaModelAdmissionFor('tts');
+const soundEffectAdmission = mediaModelAdmissionFor('soundEffects');
+
 export const getCreateSpeechJobDeps = (): CreateSpeechJobDeps => ({
   ...getSpeechJobDeps(),
-  assertModelAdmission: assertMediaModelAdmission,
-  isModelAdmitted: isMediaModelAdmitted,
+  assertModelAdmission: ttsAdmission.assert,
+  isModelAdmitted: ttsAdmission.isAdmitted,
   checkDailySpendCap,
   engine: getGenerationJobEngine(),
   checkStorageFor,
@@ -275,7 +278,7 @@ export const getCreateSpeechJobDeps = (): CreateSpeechJobDeps => ({
 
 export const getCreateSoundEffectJobDeps = (): CreateSoundEffectJobDeps => ({
   ...getSoundEffectJobDeps(),
-  assertModelAdmission: assertMediaModelAdmission,
+  assertModelAdmission: soundEffectAdmission.assert,
   checkDailySpendCap,
   engine: getGenerationJobEngine(),
   checkStorageFor,

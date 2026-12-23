@@ -1,0 +1,100 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { FREE_TIER_FEATURES, MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE, type FreeTierFeature } from '@bike4mind/common';
+
+const mocks = vi.hoisted(() => ({ settings: vi.fn(), imageServices: {} as Record<string, unknown> }));
+
+vi.mock('sst', () => {
+  const stub: object = new Proxy({}, { get: (_, key) => (key === 'then' ? undefined : `mock-${String(key)}`) });
+  return { Resource: new Proxy({}, { get: () => stub }) };
+});
+vi.mock('../utils/storage/index', () => ({ getFilesStorage: vi.fn(), getGeneratedImageStorage: vi.fn() }));
+vi.mock('@bike4mind/services/llm/ImageGeneration', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/services/llm/ImageGeneration')>()),
+  ImageGenerationService: class {
+    constructor(options: { assertModelAdmission: unknown }) {
+      mocks.imageServices.generation = options.assertModelAdmission;
+    }
+  },
+}));
+vi.mock('@bike4mind/services/llm/ImageEdit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/services/llm/ImageEdit')>()),
+  ImageEditService: class {
+    constructor(options: { assertModelAdmission: unknown }) {
+      mocks.imageServices.edit = options.assertModelAdmission;
+    }
+  },
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/auth/UserModel')>()),
+  userRepository: { findById: async () => ({ id: 'user-1' }) },
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/database/models/infra/ops/AdminSettingsModel')>()),
+  adminSettingsRepository: { findOne: async () => null },
+}));
+vi.mock('../billing/userLimitEvents', async importOriginal => ({
+  ...(await importOriginal<typeof import('../billing/userLimitEvents')>()),
+  recordPaidPlanRefusal: vi.fn(),
+}));
+vi.mock('@bike4mind/utils/settings', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/utils/settings')>()),
+  getSettingsMap: mocks.settings,
+}));
+vi.mock('../entitlements/index', () => ({ getUserEntitlements: async () => ['base'] }));
+
+import { getImageEdit } from '../imageGenerations/imageEdit';
+import { getImageGeneration } from '../imageGenerations/imageGeneration';
+import { getCreateSoundEffectJobDeps, getCreateSpeechJobDeps } from './audioJobWiring';
+import { getCreateImageJobsDeps, getCreateMusicJobDeps, getCreateVideoJobDeps } from './wiring';
+
+type Assert = ReturnType<typeof getCreateSpeechJobDeps>['assertModelAdmission'];
+
+const wired: [string, FreeTierFeature, () => Assert][] = [
+  ['speech jobs', 'tts', () => getCreateSpeechJobDeps().assertModelAdmission],
+  ['sound effect jobs', 'soundEffects', () => getCreateSoundEffectJobDeps().assertModelAdmission],
+  ['music jobs', 'music', () => getCreateMusicJobDeps().assertModelAdmission],
+  ['video jobs', 'video', () => getCreateVideoJobDeps().assertModelAdmission],
+  ['image jobs', 'image', () => getCreateImageJobsDeps().assertModelAdmission],
+  ['image generation', 'image', () => (getImageGeneration(), mocks.imageServices.generation as Assert)],
+  ['image edits', 'image', () => (getImageEdit(), mocks.imageServices.edit as Assert)],
+];
+const refused = { statusCode: 403, additionalInfo: { errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE } };
+const store = (rules: object) =>
+  mocks.settings.mockResolvedValue({
+    freeTierModelGateEnabled: 'true',
+    freeTierAllowedModels: '["listed"]',
+    freeTierFeatureAccess: JSON.stringify(rules),
+  });
+
+describe('free-tier feature bound to each media service', () => {
+  beforeEach(() => {
+    store(Object.fromEntries(FREE_TIER_FEATURES.map(f => [f, { models: [`only-${f}`], allowApiKey: false }])));
+  });
+
+  it.each(wired)('%s follow the %s rule and no other', async (_name, feature, getAssert) => {
+    const assert = getAssert();
+    await expect(assert('user-1', `only-${feature}`)).resolves.toBeUndefined();
+    for (const other of FREE_TIER_FEATURES.filter(f => f !== feature)) {
+      await expect(assert('user-1', `only-${other}`)).rejects.toMatchObject(refused);
+    }
+    await expect(assert('user-1', `only-${feature}`, false, null, undefined, true)).rejects.toMatchObject(refused);
+  });
+
+  it.each(wired)('%s keep the platform allowlist without rules', async (_name, _feature, getAssert) => {
+    store({});
+    await expect(getAssert()('user-1', 'listed', false, null, undefined, true)).resolves.toBeUndefined();
+    await expect(getAssert()('user-1', 'unlisted')).rejects.toMatchObject(refused);
+  });
+
+  it('judges an alternate speech vendor under the tts rule', async () => {
+    const { isModelAdmitted } = getCreateSpeechJobDeps();
+    await expect(isModelAdmitted('user-1', 'only-tts')).resolves.toBe(true);
+    await expect(isModelAdmitted('user-1', 'only-tts', false, null, undefined, true)).resolves.toBe(false);
+    await expect(isModelAdmitted('user-1', 'only-soundEffects')).resolves.toBe(false);
+  });
+
+  it('refuses speech while only the voice rule opens the vendor', async () => {
+    store({ voiceConversation: { models: ['elevenlabs'], allowApiKey: false } });
+    await expect(getCreateSpeechJobDeps().assertModelAdmission('user-1', 'elevenlabs')).rejects.toMatchObject(refused);
+  });
+});

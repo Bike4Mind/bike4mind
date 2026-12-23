@@ -96,6 +96,15 @@ describe('createMusicJob', () => {
     vi.mocked(holdCredits).mockImplementation(async params => fakeHold(params));
   });
 
+  it('tells admission that an API key made the call', async () => {
+    const { deps } = makeDeps();
+    await createMusicJob(
+      { user, request: { model: 'test-music', prompt: 'a song' }, source: 'api', apiKeyId: 'key-1' },
+      deps
+    );
+    expect(vi.mocked(deps.assertModelAdmission).mock.lastCall?.[5]).toBe(true);
+  });
+
   it('refuses a paid-only model before holding credits or enqueuing work', async () => {
     const { deps } = makeDeps();
     const refusal = new Error('paid plan required');
@@ -110,7 +119,7 @@ describe('createMusicJob', () => {
         deps
       )
     ).rejects.toBe(refusal);
-    expect(deps.assertModelAdmission).toHaveBeenCalledWith(user.id, 'test-music', true, null);
+    expect(deps.assertModelAdmission).toHaveBeenCalledWith(user.id, 'test-music', true, null, undefined, false);
     expect(holdCredits).not.toHaveBeenCalled();
     expect(deps.enqueue).not.toHaveBeenCalled();
   });
@@ -252,7 +261,14 @@ describe('createMusicJob', () => {
       { user: { id: 'u1', organizationId: 'org1' }, request: validRequest, source: 'api' },
       deps
     );
-    expect(deps.assertModelAdmission).toHaveBeenCalledWith('u1', expect.any(String), undefined, 'org1');
+    expect(deps.assertModelAdmission).toHaveBeenCalledWith(
+      'u1',
+      expect.any(String),
+      undefined,
+      'org1',
+      undefined,
+      false
+    );
     expect(result).toMatchObject({ ok: true, job: { ownerType: CreditHolderType.Organization, ownerId: 'org1' } });
   });
 

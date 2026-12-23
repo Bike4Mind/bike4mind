@@ -588,19 +588,25 @@ describe('image_generation expected provider failures become the tool result, lo
 });
 
 describe('imageGeneration model admission', () => {
-  it('refuses before provider execution and admits the selected model', async () => {
-    const refusal = new Error('paid plan required');
-    const assertAdmission = vi.fn(async (_modelId: string) => {
-      throw refusal;
-    });
-    vi.mocked(createToolModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => false });
-    const context = createFakeContext();
-    const { toolFn } = imageGenerationTool.implementation(context, {
-      model: ImageModels.GPT_IMAGE_2,
-      editModel: ImageModels.GPT_IMAGE_2,
-    });
-    await expect(toolFn({ prompt: 'an image', image: 'data:image/png;base64,AAAA' })).rejects.toBe(refusal);
-    expect(createToolModelAdmission).toHaveBeenLastCalledWith(context);
-    expect(assertAdmission).toHaveBeenCalledWith(ImageModels.GPT_IMAGE_2);
-  });
+  it.each([
+    ['session', undefined, false],
+    ['apiKey', 'key-1', true],
+  ] as const)(
+    'refuses before provider execution and admits the selected model for a %s turn',
+    async (authOrigin, apiKeyId, viaApiKey) => {
+      const refusal = new Error('paid plan required');
+      const assertAdmission = vi.fn(async (_modelId: string) => {
+        throw refusal;
+      });
+      vi.mocked(createToolModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => false });
+      const context = { ...createFakeContext(), authOrigin, apiKeyId };
+      const { toolFn } = imageGenerationTool.implementation(context, {
+        model: ImageModels.GPT_IMAGE_2,
+        editModel: ImageModels.GPT_IMAGE_2,
+      });
+      await expect(toolFn({ prompt: 'an image', image: 'data:image/png;base64,AAAA' })).rejects.toBe(refusal);
+      expect(createToolModelAdmission).toHaveBeenLastCalledWith(context);
+      expect(assertAdmission).toHaveBeenCalledWith(ImageModels.GPT_IMAGE_2, { feature: 'image', viaApiKey });
+    }
+  );
 });
