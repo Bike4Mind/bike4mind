@@ -15,6 +15,7 @@ const NEW_URL = 'https://f.test/v2';
 const h = vi.hoisted(() => ({
   sessionId: { current: 'session-A' as string | null },
   fetchFile: vi.fn(),
+  readText: vi.fn(),
   post: vi.fn(),
 }));
 
@@ -73,7 +74,7 @@ vi.mock('@client/app/hooks/useAdminTools', () => ({ useAdminTools: () => ({ canU
 vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
 vi.mock('@client/app/hooks/data/artifacts', () => ({ useArtifact: () => ({ data: undefined }) }));
 vi.mock('@client/app/hooks/useArtifactPersistence', () => ({ useArtifactPersistence: () => ({ isPersisted: false }) }));
-vi.mock('@client/app/utils/fabFileUtils', () => ({ getContentFromFabfile: vi.fn().mockResolvedValue('') }));
+vi.mock('@client/app/utils/fabFileUtils', () => ({ getContentFromFabfile: h.readText }));
 vi.mock('@client/app/utils/filesAPICalls', () => ({ getFabFileByIdFromServer: h.fetchFile }));
 
 vi.mock('./EditFileDialog', () => ({
@@ -106,7 +107,11 @@ vi.mock('../Charts/MermaidChart', () => ({ default: () => null }));
 vi.mock('../Charts/RechartsRenderer', () => ({ default: () => null }));
 vi.mock('../Chess/ChessBoard', () => ({ default: () => null }));
 vi.mock('../Chess/InteractiveChessBoard', () => ({ default: () => null }));
-vi.mock('../common/DownloadMenu', () => ({ default: () => null, downloadFile: vi.fn(), copyToClipboard: vi.fn() }));
+vi.mock('../common/DownloadMenu', () => ({
+  default: ({ content }: { content: string }) => <div data-testid="markdown-download">{content}</div>,
+  downloadFile: vi.fn(),
+  copyToClipboard: vi.fn(),
+}));
 
 import KnowledgeViewer, { setKnowledgeViewer } from './KnowledgeViewer';
 import { useWorkBenchActions } from '@client/app/contexts/SessionsContext';
@@ -167,6 +172,7 @@ describe('KnowledgeViewer after an AI edit that moves the file', () => {
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     h.post.mockReset().mockResolvedValue({ data: { modified: 'new text' } });
     h.fetchFile.mockReset().mockResolvedValue(docx(NEW_URL));
+    h.readText.mockReset().mockResolvedValue('');
     seedWorkBench('session-A', []);
     seedWorkBench('', []);
     setKnowledgeViewer({ selectedTabIndex: 0, showLineNumbers: false });
@@ -181,6 +187,27 @@ describe('KnowledgeViewer after an AI edit that moves the file', () => {
   });
 
   afterEach(() => cleanup());
+
+  it('updates the Markdown download while the saved file stays open in the same tab', async () => {
+    const markdown = { ...docx(OLD_URL), fileName: 'notes.md', mimeType: 'text/markdown' };
+    h.readText.mockImplementation(async ({ fileUrl }: { fileUrl: string }) =>
+      fileUrl === OLD_URL ? 'old download' : 'new download'
+    );
+    h.sessionId.current = 'session-A';
+    useSessionLayout.setState({ previewFile: markdown });
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <QueryClientProvider client={client}>
+          <KnowledgeViewer />
+        </QueryClientProvider>
+      </CssVarsProvider>
+    );
+    expect(await screen.findByText('old download')).toBeTruthy();
+
+    act(() => useSessionLayout.setState({ previewFile: { ...markdown, fileUrl: NEW_URL } }));
+
+    expect(await screen.findByText('new download')).toBeTruthy();
+  });
 
   it.each(SOURCES)('shows the new version of a %s file once changes are applied', async (_, sessionId, seed) => {
     h.sessionId.current = sessionId;

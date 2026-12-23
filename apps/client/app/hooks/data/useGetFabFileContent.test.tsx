@@ -47,4 +47,17 @@ describe('useGetFabFileContent link lookup', () => {
     await waitFor(() => expect(result.current.data).toBe('text at https://files.test/live'));
     expect(h.byId).not.toHaveBeenCalled();
   });
+
+  it('refreshes the file when the signed link became stale after lookup', async () => {
+    h.get.mockResolvedValue({ data: { urls: ['https://files.test/retired'] } });
+    h.byId.mockResolvedValue({ id: 'f1', mimeType: 'text/markdown', fileUrl: 'https://files.test/new' });
+    h.content.mockRejectedValueOnce(
+      Object.assign(new Error('Retired URL'), { isAxiosError: true, response: { status: 404 } })
+    );
+
+    const { result } = read();
+
+    await waitFor(() => expect(result.current.data).toBe('text at https://files.test/new'));
+    expect(h.byId).toHaveBeenCalledExactlyOnceWith('f1');
+  });
 });

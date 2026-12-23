@@ -153,7 +153,7 @@ export const updateFabFile = async (
 
   const contentChanges: Partial<IFabFileDocument> = {};
   let freshFileUrl: string | undefined;
-  let replacedObject: Pick<IFabFileDocument, 'id' | 'filePath'> | undefined;
+  let replacedObject: Pick<IFabFileDocument, 'id' | 'filePath' | 'moderationStatus' | 'blockReason'> | undefined;
   // Measured up front so a joining tag write can be quota-gated against the bytes this rewrite will
   // charge, before anything is uploaded or persisted. Refreshed from storage metadata after upload.
   const rewrite =
@@ -230,10 +230,16 @@ export const updateFabFile = async (
     fabFile.filePath = filePath;
     const committed = await commitContentRewrite({ fabFileId: fabFile.id, newSize: fileSize, set: { filePath } }, db);
     if (!committed) {
-      // The row vanished (soft-deleted) after it was read: the bytes are uploaded but nothing was charged.
-      Logger.globalInstance.warn(`Content rewrite of FabFile ${fabFile.id} matched no live row; storage not charged`);
-    } else if (replacedPath && !versions?.some(v => v.filePath === replacedPath)) {
-      replacedObject = { id: fabFile.id, filePath: replacedPath };
+      // The row vanished after it was read. A signed URL for the staged bytes would claim a save that never landed.
+      throw new NotFoundError('Invalid ID');
+    }
+    if (replacedPath && !versions?.some(v => v.filePath === replacedPath)) {
+      replacedObject = {
+        id: fabFile.id,
+        filePath: replacedPath,
+        moderationStatus: fabFile.moderationStatus,
+        blockReason: fabFile.blockReason,
+      };
     }
 
     freshFileUrl = await storage.generateSignedUrl(filePath, EXPIRE_IN_SECONDS);

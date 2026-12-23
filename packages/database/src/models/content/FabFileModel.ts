@@ -3282,6 +3282,8 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
             { chunked: true },
             { isChunking: true },
             { chunkCount: { $gt: 0 } },
+            { vectorized: true },
+            { vectorizedChunkCount: { $gt: 0 } },
             { chunkRebuildRequestedAt: { $ne: null } },
             // Halted between its reset and its rebuild: chunkCount is 0 but the old rows still exist.
             { chunkStallReason: 'rechunkPaused' as const },

@@ -1,4 +1,9 @@
-import { resolveAiEditVersionRetention, type IFabFile, type IFabFileVersion } from '@bike4mind/common';
+import {
+  isModerationEvidenceHold,
+  resolveAiEditVersionRetention,
+  type IFabFile,
+  type IFabFileVersion,
+} from '@bike4mind/common';
 import { adminSettingsRepository } from '@bike4mind/database';
 import { getSettingsByNames } from '@bike4mind/utils';
 import { Logger } from '@bike4mind/observability';
@@ -38,8 +43,10 @@ export async function deleteDroppedVersions(dropped: Pick<IFabFileVersion, 'file
  * `file` is the row as read BEFORE the edit. Call only after the repoint has committed. A key that
  * `versions[]` still lists is kept. The manual save does the same in fabFileService/update.ts.
  */
-export async function deleteReplacedObject(file: Pick<IFabFile, 'filePath' | 'versions'>): Promise<void> {
+export async function deleteReplacedObject(
+  file: Pick<IFabFile, 'filePath' | 'versions' | 'moderationStatus' | 'blockReason'>
+): Promise<void> {
   const { filePath, versions } = file;
-  if (!filePath || versions?.some(v => v.filePath === filePath)) return;
+  if (!filePath || isModerationEvidenceHold(file) || versions?.some(v => v.filePath === filePath)) return;
   await deleteDroppedVersions([{ filePath }]);
 }

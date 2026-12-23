@@ -1238,9 +1238,11 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       // the rescue sweep never re-enqueues a file that deterministically chunks to zero. Its own
       // field rather than prose in `notes` (#2016), which is the owner's text.
       const stampNoExtractableText = () =>
-        FabFile.updateOne({ _id: fabFileId }, { $set: { noExtractableTextAt: new Date() } }).catch(err =>
-          logger.error(`Failed to flag zero-chunk fabFile ${fabFileId}: ${err}`)
-        );
+        // An edit can replace the claim after the zero-chunk commit. This stamp belongs to those bytes only.
+        FabFile.updateOne(
+          { _id: fabFileId, chunkClaimedAt: claimedAt },
+          { $set: { noExtractableTextAt: new Date() } }
+        ).catch(err => logger.error(`Failed to flag zero-chunk fabFile ${fabFileId}: ${err}`));
       // No reader for this format: tell the user rather than completing it silently, and count it as
       // failed so the batch shows why. Stamped only once the failure is recorded, since the stamp
       // makes a redelivery skip the file.

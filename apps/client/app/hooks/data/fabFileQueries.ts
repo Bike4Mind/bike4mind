@@ -7,7 +7,7 @@
 import type { IFabFileDocument } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { getFabFileByIdFromServer, getFabFileNameByIdFromServer } from '@client/app/utils/filesAPICalls';
-import { getContentFromFabfile as getContentFromFabfileInString } from '@client/app/utils/fabFileUtils';
+import { readFabFileText } from '@client/app/utils/readFabFileText';
 import { isOptimisticId } from '@client/app/utils/llm';
 import { useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { fabFileKeys, type FabFileListFilters } from '@client/app/hooks/data/fabFileKeys';
@@ -204,11 +204,13 @@ export function useGetFabFileContent(fabFile: IFabFileDocument | null | undefine
         }
       }
 
-      return getContentFromFabfileInString({
-        mimeType: fabFile.mimeType,
-        fileUrl,
-        strict,
-      });
+      try {
+        return await readFabFileText({ id: fabFile.id, mimeType: fabFile.mimeType, fileUrl });
+      } catch (error) {
+        if (strict) throw error;
+        console.error('Failed to read fab file content', error);
+        return '';
+      }
     },
     enabled: !!fabFile,
     // Article content is static - cache aggressively to avoid redundant S3 fetches

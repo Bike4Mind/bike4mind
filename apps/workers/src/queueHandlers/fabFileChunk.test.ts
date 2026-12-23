@@ -446,13 +446,13 @@ describe('fabFileChunk handler - idempotency guard against re-chunking (human re
   // agree: Mongoose `strict` silently drops a $set on a misspelt field, and `buildFabFileChunkScanFilter`
   // then matches `noExtractableTextAt: null` forever, so the rescue sweep re-enqueues the file on every
   // pass. A field-name drift here is invisible in both directions without this.
-  it('stamps noExtractableTextAt (and nothing else) on a file that chunks to zero', async () => {
+  it('stamps noExtractableTextAt only while the worker still owns the zero-chunk result', async () => {
     h.findAccessibleById.mockResolvedValue({ id: 'ff1', batchId: 'batch-1', chunked: false });
     h.getSettingsValue.mockResolvedValue('text-embedding-3-small');
     h.chunkFabfile.mockResolvedValue([]);
     await dispatch(makeEvent(payload), {} as never, mockLogger);
     expect(h.fabFileUpdateOne).toHaveBeenCalledWith(
-      { _id: 'ff1' },
+      { _id: 'ff1', chunkClaimedAt: expect.any(Date) },
       { $set: { noExtractableTextAt: expect.any(Date) } }
     );
     // The owner's own note is never named by a pipeline write (#2016).
@@ -1896,7 +1896,10 @@ describe('fabFileChunk handler - unsupported file format', () => {
   it('leaves the file unstamped for redelivery when recording the failure throws', async () => {
     h.findAccessibleById.mockResolvedValue({ id: 'ff1', batchId: 'batch-1', mimeType: 'application/x-cfb' });
     h.markFailedIfNotAlready.mockRejectedValueOnce(new Error('mongo blip'));
-    const stamp = [{ _id: 'ff1' }, { $set: { noExtractableTextAt: expect.any(Date) } }];
+    const stamp = [
+      { _id: 'ff1', chunkClaimedAt: expect.any(Date) },
+      { $set: { noExtractableTextAt: expect.any(Date) } },
+    ];
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow('mongo blip');
     expect(h.fabFileUpdateOne).not.toHaveBeenCalledWith(...stamp);

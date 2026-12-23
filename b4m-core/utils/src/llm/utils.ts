@@ -2333,10 +2333,10 @@ export async function processFabFilesServer(
               file.error === UNREADABLE_FILE_ERROR ||
               file.error === PASSWORD_PROTECTED_PDF_MESSAGE;
             const awaitingVectors = (file.vectorizedChunkCount ?? 0) < (file.chunkCount ?? 0);
-            if (ownsError && !awaitingVectors) {
-              // A truncation note must not be stored mid-rebuild: search and the chunk rescue sweep both
-              // read a non-empty `error` as "the rebuild stopped", and search would rank the old passages.
-              await db.fabfiles.update({ id: file.id, error: rebuildPending ? null : errorMsg });
+            // A pending rebuild owns the error field until it settles. Even clearing the field here
+            // could overwrite a failure the worker recorded after this turn loaded the file.
+            if (ownsError && !awaitingVectors && !rebuildPending) {
+              await db.fabfiles.update({ id: file.id, error: errorMsg });
             }
           } catch (e) {
             // Don't throw an error for unsupported file types

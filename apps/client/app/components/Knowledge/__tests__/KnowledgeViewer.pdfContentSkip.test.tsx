@@ -6,11 +6,13 @@ import type { IFabFileDocument } from '@bike4mind/common';
 
 const h = vi.hoisted(() => ({
   getContentFromFabfile: vi.fn(() => Promise.resolve('fetched content')),
+  getFabFileByIdFromServer: vi.fn(),
 }));
 
 vi.mock('@client/app/utils/fabFileUtils', () => ({
   getContentFromFabfile: h.getContentFromFabfile,
 }));
+vi.mock('@client/app/utils/filesAPICalls', () => ({ getFabFileByIdFromServer: h.getFabFileByIdFromServer }));
 
 vi.mock('@client/app/hooks/useSessionLayout', () => ({
   default: (selector?: (s: { citedPassage: unknown }) => unknown) =>
@@ -23,7 +25,7 @@ vi.mock('next/dynamic', () => ({ default: () => () => null }));
 vi.mock('react-syntax-highlighter', () => ({ Prism: () => null }));
 vi.mock('react-syntax-highlighter/dist/esm/styles/prism', () => ({ oneDark: {} }));
 vi.mock('../MarkdownViewer', () => ({
-  default: () => <div data-testid="markdown-viewer" />,
+  default: ({ content }: { content: string }) => <div data-testid="markdown-viewer">{content}</div>,
   UnmarkedCitedPassage: () => null,
 }));
 vi.mock('@client/app/components/Charts/MermaidChart', () => ({ default: () => null }));
@@ -119,5 +121,38 @@ describe('FileContent plays media without fetching it as text', () => {
     expect(screen.getByTestId(testId).getAttribute('src')).toBe('https://files.example.test/media');
     expect(screen.getByTestId('generation-details')).toBeTruthy();
     expect(h.getContentFromFabfile).not.toHaveBeenCalled();
+  });
+});
+
+describe('FileContent follows a Markdown save', () => {
+  const saved = { ...markdownFile, fileUrl: 'https://files.example.test/saved.md' };
+  const missing = Object.assign(new Error('Retired file URL'), { isAxiosError: true, response: { status: 404 } });
+
+  afterEach(() => {
+    cleanup();
+    vi.resetAllMocks();
+  });
+
+  it('ignores a retired link response that arrives after the new text', async () => {
+    const oldRead = Promise.withResolvers<string>();
+    h.getContentFromFabfile.mockImplementationOnce(() => oldRead.promise).mockResolvedValueOnce('new text');
+    h.getFabFileByIdFromServer.mockResolvedValue(markdownFile);
+    const { rerender } = render(<FileContent file={markdownFile} signedUrl={markdownFile.fileUrl} fetching={false} />);
+
+    rerender(<FileContent file={saved} signedUrl={saved.fileUrl} fetching={false} />);
+    expect(await screen.findByText('new text')).toBeTruthy();
+
+    await act(async () => oldRead.reject(missing));
+    expect(screen.getByText('new text')).toBeTruthy();
+  });
+
+  it('loads fresh text when the open copy still has a retired link', async () => {
+    h.getContentFromFabfile.mockRejectedValueOnce(missing).mockResolvedValueOnce('new text');
+    h.getFabFileByIdFromServer.mockResolvedValue(saved);
+
+    await renderFile(markdownFile);
+
+    expect(await screen.findByText('new text')).toBeTruthy();
+    expect(h.getFabFileByIdFromServer).toHaveBeenCalledExactlyOnceWith(markdownFile.id);
   });
 });

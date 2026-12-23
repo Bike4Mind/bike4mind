@@ -798,14 +798,28 @@ describe('updateFabFile (narrowed write pins)', () => {
       expect(mockAdapters.storage.delete).not.toHaveBeenCalled();
     });
 
-    it('deletes nothing when the row is gone', async () => {
-      const warn = vi.spyOn(Logger.globalInstance, 'warn').mockImplementation(() => undefined);
-      mockAdapters.db.fabFiles.commitContentRewrite.mockResolvedValue(null);
+    it.each([
+      ['explicit', false],
+      ['unsupported_format', true],
+    ])('applies the storage keep rule to a file blocked for %s', async (blockReason, deletesOldObject) => {
+      findUpdateAccessById.mockResolvedValue(textFile({ moderationStatus: 'blocked', blockReason }));
+      afterCommit.length = 0;
+      Object.assign(mockAdapters, { session: {} });
 
       await run();
 
+      expect(afterCommit).toHaveLength(1);
+      await afterCommit[0]();
+      expect(mockAdapters.storage.delete).toHaveBeenCalledTimes(deletesOldObject ? 1 : 0);
+    });
+
+    it('refuses the save and deletes nothing when the row is gone', async () => {
+      mockAdapters.db.fabFiles.commitContentRewrite.mockResolvedValue(null);
+
+      await expect(run()).rejects.toThrow('Invalid ID');
+
+      expect(mockAdapters.storage.generateSignedUrl).not.toHaveBeenCalled();
       expect(mockAdapters.storage.delete).not.toHaveBeenCalled();
-      warn.mockRestore();
     });
   });
 
@@ -840,16 +854,13 @@ describe('updateFabFile (narrowed write pins)', () => {
       );
     });
 
-    it('warns and charges nothing when the row is gone by the time the rewrite commits', async () => {
-      const warn = vi.spyOn(Logger.globalInstance, 'warn').mockImplementation(() => undefined);
+    it('charges nothing when the row is gone by the time the rewrite commits', async () => {
       mockAdapters.db.fabFiles.commitContentRewrite.mockResolvedValue(null);
       findUpdateAccessById.mockResolvedValue(textFile({ fileSize: 3, storageChargedAt: NOW }));
 
-      await run();
+      await expect(run()).rejects.toThrow('Invalid ID');
 
       expect(mockAdapters.db.users.incrementCurrentStorage).not.toHaveBeenCalled();
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('matched no live row'));
-      warn.mockRestore();
     });
 
     it('mints a filePath, with nothing to delete, on the first content write', async () => {

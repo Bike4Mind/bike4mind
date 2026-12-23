@@ -320,9 +320,9 @@ describe('processFabFilesServer attached-content budget', () => {
   });
 
   it.each([
-    ['stores the truncation note on a settled file', null, expect.stringContaining('which exceeds the')],
-    ['stores no truncation note while a passage rebuild is pending', new Date(), null],
-  ])('%s', async (_label, chunkRebuildRequestedAt, error) => {
+    ['stores the truncation note on a settled file', null],
+    ['does not write indexing state while a passage rebuild is pending', new Date()],
+  ])('%s', async (_label, chunkRebuildRequestedAt) => {
     const d = deps();
     mockGetFileContent.mockResolvedValue('x'.repeat(50_000));
 
@@ -336,7 +336,15 @@ describe('processFabFilesServer attached-content budget', () => {
       d
     );
 
-    expect(d.db.fabfiles.update).toHaveBeenLastCalledWith({ id: 'large', error });
+    if (chunkRebuildRequestedAt) {
+      expect(d.db.fabfiles.update).not.toHaveBeenCalledWith(expect.objectContaining({ error: expect.anything() }));
+      expect(d.db.fabfiles.update).not.toHaveBeenCalledWith(expect.objectContaining({ error: null }));
+    } else {
+      expect(d.db.fabfiles.update).toHaveBeenLastCalledWith({
+        id: 'large',
+        error: expect.stringContaining('which exceeds the'),
+      });
+    }
   });
 
   it('does not restore the flat per-file cap when the budget is zero', async () => {

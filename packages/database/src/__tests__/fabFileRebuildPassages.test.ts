@@ -471,6 +471,8 @@ describe('FabFileRepository.resetChunkStateByIds', () => {
 
     it.each([
       ['has a passage count but no chunked flag', { chunked: false, chunkCount: 2 }],
+      ['has a legacy vectorized flag but no passage count', { chunked: false, vectorized: true }],
+      ['has a vectorized count but no passage count', { chunked: false, vectorizedChunkCount: 2 }],
       ['had its rebuild paused', { chunked: false, chunkCount: 0, chunkStallReason: 'rechunkPaused' as const }],
     ])('resets a file that %s', async (_label, state) => {
       const [f] = await FabFile.create([makeFile(state)]);

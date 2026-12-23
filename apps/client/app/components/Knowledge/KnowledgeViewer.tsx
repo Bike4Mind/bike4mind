@@ -14,7 +14,6 @@ import {
   useWorkBenchFiles,
   useWorkBenchStore,
   useSystemPromptFiles,
-  useWorkBenchActions,
 } from '@client/app/contexts/SessionsContext';
 import { useWebsocket } from '@client/app/contexts/WebsocketContext';
 import { useLLM } from '@client/app/contexts/LLMContext';
@@ -64,7 +63,6 @@ import {
   clearRecentArtifacts,
   clearSessionScopedViewerState,
   saveOpenArtifactContent,
-  setPendingMessageFiles,
 } from '@client/app/hooks/useSessionLayout';
 import { getContentFromFabfile } from '@client/app/utils/fabFileUtils';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
@@ -89,6 +87,8 @@ import ChessBoard from '../Chess/ChessBoard';
 import InteractiveChessBoard from '../Chess/InteractiveChessBoard';
 import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
 import { useFileUrlWhenReady } from '@client/app/hooks/useFileUrlWhenReady';
+import { useApplySavedFabFile } from '@client/app/hooks/useApplySavedFabFile';
+import { readFabFileText } from '@client/app/utils/readFabFileText';
 import { StreamedChatCompletionAction, type IMessageDataToClient } from '@bike4mind/common';
 import { z } from 'zod';
 import XLSXViewer from './XLSXViewer';
@@ -480,7 +480,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const workBenchHydrated = useWorkBenchStore(state => state.sessionStates[currentSessionId ?? '']?.hydrated ?? false);
   const { systemFiles, isLoading: systemFilesLoading } = useSystemPromptFiles();
   const { subscribeToAction } = useWebsocket();
-  const { setWorkBenchFiles } = useWorkBenchActions();
+  const applySavedFile = useApplySavedFabFile(currentSessionId);
 
   // Files attached to individual messages
   const messageFiles = useMessageFiles(currentSessionId);
@@ -533,7 +533,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const { selectedTabIndex, showLineNumbers } = useKnowledgeViewer();
   const layout = useSessionLayout(s => s.layout);
   const layoutRestoredOnLoad = useSessionLayout(s => s.layoutRestoredOnLoad);
-  const [markdownContent, setMarkdownContent] = useState<string | null>(null);
+  const [markdownDownload, setMarkdownDownload] = useState<{ fileUrl: string; content: string }>();
   const [migratedArtifactIds] = useState<Set<string>>(new Set());
 
   // Track previous session ID to detect actual session changes
@@ -1080,29 +1080,23 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   useRefreshArtifactOnNewVersion(restoreOpenArtifact);
   useOpenArtifactFollowsReplies({ sessionId: currentSessionId, shownItemId: currentItem?.id, subscribeToAction });
 
-  // Keyed on primitive item props so it does not depend on the whole array.
+  const markdownFile = currentItem?.type === 'file' && isMarkdownFile(currentItem) ? currentItem.content : undefined;
+  const { id: markdownFileId, fileUrl: markdownFileUrl, mimeType: markdownMimeType } = markdownFile ?? {};
   useEffect(() => {
-    if (!currentItem?.id || currentItem.type !== 'file') {
-      setMarkdownContent(null);
-      return;
-    }
+    if (!markdownFileId || !markdownFileUrl) return;
 
-    const fileContent = currentItem.content;
-    const isMarkdown = isMarkdownFile(currentItem);
-
-    if (!isMarkdown || !fileContent.fileUrl) {
-      setMarkdownContent(null);
-      return;
-    }
-
-    getContentFromFabfile({
-      fileUrl: fileContent.fileUrl,
-      mimeType: fileContent.mimeType,
-    }).then(fetchedContent => {
-      setMarkdownContent(fetchedContent || '');
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentItem?.id, currentItem?.type]);
+    let active = true;
+    void readFabFileText({ id: markdownFileId, fileUrl: markdownFileUrl, mimeType: markdownMimeType })
+      .then(content => {
+        if (active) setMarkdownDownload({ fileUrl: markdownFileUrl, content });
+      })
+      .catch(error => {
+        if (active) console.error('Error loading Markdown for download:', error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [markdownFileId, markdownFileUrl, markdownMimeType]);
 
   const handleTabChange = (event: React.SyntheticEvent<Element, Event> | null, newValue: string | number | null) => {
     if (newValue === null) return;
@@ -1121,23 +1115,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   // the fresh file replaces it in each source knowledgeItems reads. A new chat's files sit under ''.
   const refreshEditedFile = async (fileId: string) => {
     const refreshedFile = await getFabFileByIdFromServer(fileId);
-    const swap = (files: IFabFileDocument[]) => files.map(f => (f.id === fileId ? refreshedFile : f));
-
-    setWorkBenchFiles(currentSessionId ?? '', swap);
-    queryClient.setQueryData<IFabFileDocument[]>(
-      fabFileKeys.ownBySession(currentSessionId ?? ''),
-      files => files && swap(files)
-    );
-    queryClient.setQueriesData<IFabFileDocument[]>(
-      { queryKey: ['system-prompt-files'] },
-      files => files && swap(files)
-    );
-    setPendingMessageFiles(items =>
-      items.map(item => (item.fabFile.id === fileId ? { ...item, fabFile: refreshedFile } : item))
-    );
-    if (useSessionLayout.getState().previewFile?.id === fileId) {
-      setSessionLayout({ previewFile: refreshedFile });
-    }
+    applySavedFile(refreshedFile);
     // SessionsContext rebuilds a notebook's files from the cached file list, which still holds the dead link.
     queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
     setFileRefreshKey(prev => prev + 1);
@@ -1452,21 +1430,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
             return;
           }
           openInNewTab(currentItem.content.fileUrl);
-        } else if (currentItem.content.mimeType === 'text/markdown') {
-          try {
-            if (!currentItem.content.fileUrl) {
-              toast.error('No file URL available');
-              return;
-            }
-            const fetchedContent = await getContentFromFabfile({
-              fileUrl: currentItem.content.fileUrl,
-              mimeType: currentItem.content.mimeType,
-            });
-            setMarkdownContent(fetchedContent || '');
-          } catch (error) {
-            console.error('Error fetching file content:', error);
-            toast.error('Failed to fetch file content');
-          }
         } else {
           const isHtmlFile = currentItem.content.mimeType === 'text/html';
           try {
@@ -1881,7 +1844,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
               </Tooltip>
               {isMarkdownFile(knowledgeItems[selectedTabIndex]) ? (
                 <DownloadMenu
-                  content={markdownContent || ''}
+                  content={markdownDownload?.fileUrl === markdownFileUrl ? (markdownDownload?.content ?? '') : ''}
                   fileName={
                     knowledgeItems[selectedTabIndex].type === 'file'
                       ? knowledgeItems[selectedTabIndex].content.fileName
@@ -2533,6 +2496,7 @@ export const FileContent = ({
   const citedPassage = citedPassageForFile(citedAnchor, file?.id);
 
   useEffect(() => {
+    let active = true;
     const fetchContent = async () => {
       if (!file?.mimeType) return;
 
@@ -2554,36 +2518,30 @@ export const FileContent = ({
       try {
         setIsLoading(true);
 
-        // If the signed URL is expired or about to expire (within 5 minutes), refresh it
-        if (file.fileUrlExpireAt && new Date(file.fileUrlExpireAt).getTime() - Date.now() < 5 * 60 * 1000) {
-          const refreshedFile = await getFabFileByIdFromServer(file.id);
-          if (refreshedFile.fileUrl) {
-            const fetchedContent = await getContentFromFabfile({
-              fileUrl: refreshedFile.fileUrl,
-              mimeType: file.mimeType,
-              bustCache,
-            });
-            setContent(fetchedContent || '');
-            return;
-          }
-        }
-
-        const fetchedContent = await getContentFromFabfile({
-          fileUrl: signedUrl,
+        const expiresSoon =
+          file.fileUrlExpireAt && new Date(file.fileUrlExpireAt).getTime() - Date.now() < 5 * 60 * 1000;
+        const currentUrl = expiresSoon ? (await getFabFileByIdFromServer(file.id)).fileUrl : signedUrl;
+        if (!active) return;
+        const fetchedContent = await readFabFileText({
+          id: file.id,
+          fileUrl: currentUrl,
           mimeType: file.mimeType,
           bustCache,
         });
-
-        setContent(fetchedContent || '');
+        if (active) setContent(fetchedContent || '');
       } catch (error) {
+        if (!active) return;
         console.error('Error fetching file content:', error);
         setContent('');
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
 
     fetchContent();
+    return () => {
+      active = false;
+    };
   }, [file?.id, file?.mimeType, file?.fileUrlExpireAt, signedUrl, bustCache]); // specific file properties, not the whole file object
 
   // The player re-signs its own URL, so it does not wait for the file's link below.
