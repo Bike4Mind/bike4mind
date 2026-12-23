@@ -509,14 +509,21 @@ const ContentPreviewModal: React.FC<ContentPreviewModalProps> = ({
                   <>
                     <Input
                       type="datetime-local"
-                      value={publishedAt ? dayjs(publishedAt).format('YYYY-MM-DDTHH:mm') : ''}
+                      value={publishedAt === undefined ? '' : dayjs(publishedAt).format('YYYY-MM-DDTHH:mm')}
                       onChange={e => {
                         const dateValue = e.target.value;
-                        if (dateValue) {
-                          setPublishedAt(new Date(dateValue).getTime());
-                        } else {
+                        if (!dateValue) {
                           setPublishedAt(undefined);
+                          return;
                         }
+
+                        const timestamp = Date.parse(dateValue);
+                        if (Number.isNaN(timestamp)) {
+                          toast.error('Choose a valid publish date');
+                          return;
+                        }
+
+                        setPublishedAt(timestamp);
                       }}
                       data-testid="preview-publish-date-input"
                     />
@@ -526,7 +533,7 @@ const ContentPreviewModal: React.FC<ContentPreviewModalProps> = ({
                   </>
                 ) : (
                   <Typography level="body-md" sx={{ mt: 1 }}>
-                    {publishedAt ? new Date(publishedAt).toLocaleDateString() : 'Will be set to current time'}
+                    {publishedAt === undefined ? 'Will be set to current time' : new Date(publishedAt).toLocaleDateString()}
                   </Typography>
                 )}
               </FormControl>

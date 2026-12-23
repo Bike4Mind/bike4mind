@@ -38,9 +38,9 @@ const pick = (value: string) => fireEvent.change(dateInput(), { target: { value 
 
 // CI runs in UTC, where local time and UTC look the same, so each case runs ahead of and behind UTC.
 describe.each([
-  ['Asia/Singapore', '2026-12-24T02:00:00.000Z'],
-  ['America/New_York', '2026-12-24T15:00:00.000Z'],
-])('ContentPreviewModal publish date in %s', (timeZone, expectedInstant) => {
+  ['Asia/Singapore', '2026-12-24T02:00:00.000Z', '1970-01-01T07:30'],
+  ['America/New_York', '2026-12-24T15:00:00.000Z', '1969-12-31T19:00'],
+])('ContentPreviewModal publish date in %s', (timeZone, expectedInstant, localEpoch) => {
   const originalTz = process.env.TZ;
 
   beforeEach(() => {
@@ -76,6 +76,28 @@ describe.each([
     expect(dateInput().value).toBe('0002-12-23T10:00');
   });
 
+  it('displays and publishes the Unix epoch', () => {
+    renderModal();
+    pick(localEpoch);
+    expect(dateInput()).toHaveValue(localEpoch);
+
+    fireEvent.click(screen.getByTestId('done-editing-btn'));
+    expect(screen.getByText(new Date(0).toLocaleDateString())).toBeVisible();
+
+    fireEvent.click(screen.getByTestId('publish-btn'));
+    expect(mutate).toHaveBeenCalledWith(expect.objectContaining({ publishedAt: 0 }));
+  });
+
+  it('keeps the previous date when the input exceeds the timestamp range', () => {
+    renderModal();
+    pick('2026-12-24T10:00');
+    pick('275761-01-01T00:00');
+    expect(dateInput()).toHaveValue('2026-12-24T10:00');
+
+    fireEvent.click(screen.getByTestId('publish-btn'));
+    expect(mutate).toHaveBeenCalledWith(expect.objectContaining({ publishedAt: Date.parse(expectedInstant) }));
+  });
+
   it('stays empty and sends no date when none is picked', () => {
     renderModal();
     expect(dateInput().value).toBe('');
@@ -83,5 +105,15 @@ describe.each([
     fireEvent.click(screen.getByTestId('publish-btn'));
     expect(mutate).toHaveBeenCalledTimes(1);
     expect(mutate.mock.calls[0][0].publishedAt).toBeUndefined();
+  });
+
+  it('sends no date after the field is cleared', () => {
+    renderModal();
+    pick('2026-12-24T10:00');
+    pick('');
+    expect(dateInput()).toHaveValue('');
+
+    fireEvent.click(screen.getByTestId('publish-btn'));
+    expect(mutate).toHaveBeenCalledWith(expect.objectContaining({ publishedAt: undefined }));
   });
 });
