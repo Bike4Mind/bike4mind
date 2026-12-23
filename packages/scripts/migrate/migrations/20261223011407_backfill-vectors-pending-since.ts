@@ -7,19 +7,23 @@ const TIME_BUDGET_MS = 5 * 60_000;
 // Every stored refusal that means "never paid": see creditService's hold and new-account cap copy.
 const CREDIT_REFUSAL =
   /enough credits|insufficient credits|member credit limit has been reached|new accounts can spend/i;
+// The per-user file indexing window's stored refusals.
+const WINDOW_REFUSAL = /^File indexing was not run:/;
+const ownerCause = (error: string) =>
+  CREDIT_REFUSAL.test(error) ? 'credits' : WINDOW_REFUSAL.test(error) ? 'access' : null;
 
 /**
  * `vectorized` was stamped when chunks were saved, so files whose vectorize failed still read true.
  * Recount from the chunks (the stored count can be stale): fully covered files get their count
- * fixed, the rest read false and are handed to the repair sweep. Files whose failure was a lack of
- * credits are marked so the sweep leaves them for their owner.
+ * fixed, the rest read false and are handed to the repair sweep. Files refused for credits or an
+ * indexing limit are marked so the sweep leaves them for their owner.
  */
 const migration: MigrationFile = {
   id: 20261223011407,
   name: 'backfill-vectors-pending-since',
   rerunSafe: 'Every row it updates leaves the selection, by vectorsPendingSince or by a complete count.',
 
-  up: async () => {
+  up: async ctx => {
     const candidates = FabFile.collection.find(
       {
         chunkCount: { $gt: 0 },
@@ -32,7 +36,7 @@ const migration: MigrationFile = {
 
     let pending = 0;
     let complete = 0;
-    const startedAt = Date.now();
+    const startedAt = ctx?.startedAt.getTime() ?? Date.now();
     let outOfTime = false;
     let batch: Array<{ _id: unknown; chunkCount: number; error?: string | null }> = [];
 
@@ -55,6 +59,7 @@ const migration: MigrationFile = {
           // Missing chunk rows count as short too, not only rows without a vector.
           const row = byFile.get(String(file._id));
           const isShort = !row || row.covered < row.total || row.total < file.chunkCount;
+          const cause = ownerCause(file.error ?? '');
           if (isShort) pending++;
           else complete++;
           const $set = isShort
@@ -62,7 +67,7 @@ const migration: MigrationFile = {
                 vectorized: false,
                 vectorsPendingSince: now,
                 vectorizeRepairAttempts: 0,
-                ...(CREDIT_REFUSAL.test(file.error ?? '') ? { vectorizeFailureCause: 'credits' } : {}),
+                ...(cause ? { vectorizeFailureCause: cause } : {}),
               }
             : { vectorized: true, vectorizedChunkCount: file.chunkCount };
           return { updateOne: { filter: { _id: file._id as never }, update: { $set } } };
@@ -74,11 +79,10 @@ const migration: MigrationFile = {
 
     for await (const file of candidates) {
       batch.push(file as unknown as (typeof batch)[number]);
-      if (batch.length >= BATCH_SIZE) {
-        await flush();
-        outOfTime = Date.now() - startedAt > TIME_BUDGET_MS;
-        if (outOfTime) break;
-      }
+      if (batch.length >= BATCH_SIZE) await flush();
+      // Checked per row, so a sparse selection that rarely fills a batch still stops in time.
+      outOfTime = Date.now() - startedAt > TIME_BUDGET_MS;
+      if (outOfTime) break;
     }
     await flush();
     console.log(
