@@ -20,6 +20,7 @@ import {
   type SessionQuestCursor,
 } from '@bike4mind/common';
 import { softDeletePlugin } from '../../utils/mongo';
+import { applyQuestToolRetention } from '../../utils/turnScopedToolRetention';
 import BaseRepository, { convertId } from '@bike4mind/db-core';
 
 export interface IChatHistoryItemModel extends Model<IChatHistoryItemDocument> {}
@@ -2045,6 +2046,8 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
 function initializeQuestModel() {
   try {
     ChatHistoryItemSchema.plugin(softDeletePlugin);
+    // Stored tool calls never keep turn-scoped tool output.
+    applyQuestToolRetention(ChatHistoryItemSchema);
 
     // Optimized indexes for common query patterns
 

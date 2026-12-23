@@ -229,6 +229,7 @@ export * from './utils/sanitizeTelemetryError';
 export * from './utils/sessionRedaction';
 export * from './utils/withoutNonOwnerSessionAuthoring';
 export * from './utils/promptMetaRedaction';
+export * from './utils/toolOutputRetention';
 export * from './utils/agentStepRedaction';
 export * from './utils/promptMetaSessionBinding';
 export * from './utils/toolPayloads';
