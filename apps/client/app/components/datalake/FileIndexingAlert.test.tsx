@@ -43,4 +43,13 @@ describe('FileIndexingAlert', () => {
       "This file isn't searchable. Its owner can retry it."
     );
   });
+
+  it('renders nothing for a searchable file that still holds an old error', () => {
+    const { container } = render(
+      <TestWrapper>
+        <FileIndexingAlert file={{ id: 'f4', userId: 'me', vectorized: true, error: 'old' }} />
+      </TestWrapper>
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
 });
