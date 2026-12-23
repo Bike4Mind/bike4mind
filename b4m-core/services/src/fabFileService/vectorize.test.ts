@@ -50,7 +50,7 @@ describe('vectorizeFabFileChunk', () => {
     await vectorizeFabFileChunk(mockUser, { fabFileId: 'file-1', chunkId: 'chunk-1' }, mockAdapter as never);
 
     const payload = mockAdapter.db.fabFiles.update.mock.calls[0][0] as Record<string, unknown>;
-    expect(payload).toEqual({ id: 'file-1', vectorized: true, vectorizedChunkCount: 2 });
+    expect(payload).toEqual({ id: 'file-1', vectorizedChunkCount: 2 });
     expect(payload).not.toHaveProperty('isVectorizing');
   });
 
@@ -76,7 +76,7 @@ describe('vectorizeFabFileChunk', () => {
     await vectorizeFabFileChunk(mockUser, { fabFileId: 'file-1', chunkId: 'chunk-1' }, mockAdapter as never);
 
     const payload = mockAdapter.db.fabFiles.update.mock.calls[0][0] as Record<string, unknown>;
-    expect(payload).toEqual({ id: 'file-1', vectorized: true, vectorizedChunkCount: 3, isVectorizing: false });
+    expect(payload).toEqual({ id: 'file-1', vectorizedChunkCount: 3, isVectorizing: false });
   });
 
   it('accumulates the count correctly from an undefined starting value', async () => {
@@ -102,7 +102,6 @@ describe('vectorizeFabFileChunk', () => {
       mockAdapter as never
     );
 
-    expect(result.vectorized).toBe(true);
     expect(result.vectorizedChunkCount).toBe(2);
   });
 
