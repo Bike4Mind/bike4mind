@@ -19,6 +19,28 @@ const WITHOUT_FEATURE: Record<string, number> = {
   'apps/client/server/utils/callerModelList.ts': 1,
 };
 
+/** The feature each admission names, by file, in source order. A new call site is added here with its feature. */
+const FEATURES: Record<string, string[]> = {
+  'apps/client/pages/api/ai/music.ts': ['music'],
+  'apps/client/pages/api/ai/test-realtime-voice.ts': ['tts'],
+  'apps/client/pages/api/ai/voice-sessions/index.ts': ['voiceConversation'],
+  'apps/client/pages/api/blog/generate-featured-image.ts': ['image'],
+  'apps/client/pages/api/data-lakes/rlm-answer.ts': ['chat'],
+  'apps/client/pages/api/fabfiles/[id]/edit.ts': ['chat'],
+  'apps/client/pages/api/help/chat.ts': ['chat'],
+  'apps/client/pages/api/lattice/chat.ts': ['chat'],
+  'apps/client/pages/api/transforms/batch.ts': ['chat'],
+  'apps/client/pages/api/v1/voice/sessions/index.ts': ['voiceConversation'],
+  'apps/client/pages/api/voice/realtime/sessions.ts': ['voiceConversation'],
+  'apps/workers/src/queueHandlers/agentExecutor.ts': ['chat', 'chat'],
+  'b4m-core/services/src/cliCompletions.ts': ['chat'],
+  'b4m-core/services/src/llm/ChatCompletionInvoke.ts': ['chat'],
+  'b4m-core/services/src/llm/ChatCompletionProcess.ts': ['chat'],
+  'packages/server-utils/src/billing/meterPlatformCompletion.ts': ['chat', 'chat'],
+  // Passes on what its callers name.
+  'packages/server-utils/src/billing/modelAdmission.ts': ['opts.feature'],
+};
+
 /** The argument list of every `createModelAdmission(` in the source, to its balanced closing parenthesis. */
 function admissionCalls(source: string): string[] {
   return [...source.matchAll(/\bcreate(?:Shared)?ModelAdmission\(/g)].map(match => {
@@ -35,10 +57,13 @@ function admissionCalls(source: string): string[] {
 }
 
 const isSystemModel = (args: string) => /,\s*true\s*$/.test(args);
-const namesCall = (args: string) => /\bfeature:/.test(args) && /\bviaApiKey:/.test(args);
+const namedFeature = (args: string) => args.match(/\bfeature:\s*'?([\w.]+)/)?.[1];
+/** A literal is no signal: the value has to come from how the call was authenticated. */
+const namesCall = (args: string) =>
+  namedFeature(args) !== undefined && /\bviaApiKey:\s*(?!(?:true|false|undefined)\b)\S/.test(args);
 
 describe('free-tier feature of model admissions', () => {
-  it('is named, with the API key signal, wherever a user-chosen model is admitted', () => {
+  it('is the expected one, with the API key signal, wherever a user-chosen model is admitted', () => {
     const files = execFileSync(
       'git',
       [
@@ -58,11 +83,15 @@ describe('free-tier feature of model admissions', () => {
       .split('\n');
 
     const unnamed: Record<string, number> = {};
+    const features: Record<string, string[]> = {};
     for (const file of files) {
       const calls = admissionCalls(readFileSync(join(root, file), 'utf8'));
       const count = calls.filter(args => !isSystemModel(args) && !namesCall(args)).length;
       if (count > 0) unnamed[file] = count;
+      const named = calls.flatMap(args => namedFeature(args) ?? []);
+      if (named.length > 0) features[file] = named;
     }
     expect(unnamed).toEqual(WITHOUT_FEATURE);
+    expect(features).toEqual(FEATURES);
   });
 });

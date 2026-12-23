@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   findSession: vi.fn(),
   activeCalls: vi.fn(),
   createSession: vi.fn(),
+  createAdmission: vi.fn(),
   admissionAssert: vi.fn(),
   mintToken: vi.fn(),
   assertAgent: vi.fn(),
@@ -73,7 +74,7 @@ vi.mock('@bike4mind/voice', () => ({
   estimateElevenLabsConversationalCost: () => ({ creditsToReserve: 100 }),
 }));
 vi.mock('@bike4mind/server-utils/billing/modelAdmission', () => ({
-  createModelAdmission: vi.fn(async () => ({ assert: h.admissionAssert })),
+  createModelAdmission: h.createAdmission.mockImplementation(async () => ({ assert: h.admissionAssert })),
 }));
 vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
   reserveVoiceHold: h.reserve,
@@ -149,6 +150,17 @@ describe('POST /api/voice/realtime/sessions', () => {
     expect(h.reserve).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'user-1', sessionId: SESSION_ID, reservedCredits: 100, realtime: false })
     );
+  });
+
+  it('admits the call as conversational voice, not through an API key', async () => {
+    await post();
+    expect(h.createAdmission).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: 'user-1' }),
+      undefined,
+      false,
+      { feature: 'voiceConversation', viaApiKey: false }
+    );
+    expect(h.admissionAssert).toHaveBeenCalledExactlyOnceWith('elevenlabs');
   });
 
   it('opens the hold not yet connected, at no less than a minute of the reserve once it connects', async () => {
