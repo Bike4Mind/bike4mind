@@ -333,7 +333,7 @@ const recordMusicUsage: MusicJobDeps['recordUsage'] = async ({
       latencyMs: Date.now() - (job.createdAt?.getTime() ?? Date.now()),
     });
   } catch (error) {
-    // Analytics only, never billing: a lost row must not fail the job.
+    // Credits are already settled. Free-tier daily limits sum these rows, but a lost one must not fail the job.
     logger.warn('failed to record music usage event', { jobId: job.id, error });
   }
 };
@@ -359,7 +359,7 @@ const recordUsage: VideoJobDeps['recordUsage'] = async ({ job, creditsCharged, c
       latencyMs: Date.now() - (job.createdAt?.getTime() ?? Date.now()),
     });
   } catch (error) {
-    // Analytics only, never billing: a lost row must not fail the job.
+    // Credits are already settled. Free-tier daily limits sum these rows, but a lost one must not fail the job.
     logger.warn('failed to record video usage event', { jobId: job.id, error });
   }
 };
@@ -386,7 +386,7 @@ export const recordImageUsage: ImageJobDeps['recordUsage'] = async ({ job, credi
       latencyMs: Date.now() - (job.createdAt?.getTime() ?? Date.now()),
     });
   } catch (error) {
-    // Analytics only, never billing: a lost row must not fail the job.
+    // Credits are already settled. Free-tier daily limits sum these rows, but a lost one must not fail the job.
     logger.warn('failed to record image usage event', { jobId: job.id, error });
   }
 };
