@@ -102,6 +102,11 @@ vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', async importOrig
   ...(await importOriginal<typeof import('@bike4mind/server-utils/billing/freeTierDailyCapGate')>()),
   checkFreeTierDailySpendCap: mockCapCheck,
 }));
+const mockFeatureLimit = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit')>()),
+  checkFreeTierFeatureDailyLimit: mockFeatureLimit,
+}));
 
 vi.mock('@bike4mind/server-utils/videoGenerations/buildVideoToolConfig', () => ({
   buildVideoToolConfig: vi.fn(async () => ({ usableModels: ['test-video'], createJob: vi.fn() })),
@@ -372,6 +377,9 @@ describe('processQuest', () => {
       );
 
       expect(mockCapCheck).toHaveBeenLastCalledWith(expect.objectContaining({ billingOrganizationId: organizationId }));
+      expect(mockFeatureLimit).toHaveBeenLastCalledWith(
+        expect.objectContaining({ feature: 'chat', billingOrganizationId: organizationId })
+      );
       expect(mockProcess).toHaveBeenLastCalledWith(
         expect.objectContaining({ body: expect.objectContaining({ organizationId }) })
       );
@@ -379,34 +387,41 @@ describe('processQuest', () => {
     120_000
   );
 
-  it('settles a capped quest with the limit message instead of throwing or calling the model', async () => {
-    const { DAILY_FREE_LIMIT_REACHED_ERROR_CODE, TooManyRequestsError } = await import('@bike4mind/common');
-    const { questRepository } = await import('@bike4mind/database');
-    const settle = vi.spyOn(questRepository, 'settleIfUnfinished').mockResolvedValue(true);
-    const capError = new TooManyRequestsError('Daily free-tier credit limit reached. Try again tomorrow.', {
-      errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
-    });
-    mockCapCheck.mockRejectedValueOnce(capError);
-    mockProcess.mockClear();
-    const { processQuest } = await import('./questProcessor');
-    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), updateMetadata: vi.fn() };
+  it.each([
+    ['overall', mockCapCheck],
+    ['chat', mockFeatureLimit],
+  ])(
+    'settles a quest over the %s daily limit with the message instead of throwing or calling the model',
+    async (_name, check) => {
+      const { DAILY_FREE_LIMIT_REACHED_ERROR_CODE, TooManyRequestsError } = await import('@bike4mind/common');
+      const { questRepository } = await import('@bike4mind/database');
+      const settle = vi.spyOn(questRepository, 'settleIfUnfinished').mockResolvedValue(true);
+      const capError = new TooManyRequestsError('Daily free-tier credit limit reached. Try again tomorrow.', {
+        errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+      });
+      check.mockRejectedValueOnce(capError);
+      mockProcess.mockClear();
+      const { processQuest } = await import('./questProcessor');
+      const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), updateMetadata: vi.fn() };
 
-    await expect(
-      processQuest(
-        { userId: 'user-1', sessionId: 'session-1', questId: 'quest-1', params: {} } as never,
-        logger as never
-      )
-    ).resolves.toBeUndefined();
+      await expect(
+        processQuest(
+          { userId: 'user-1', sessionId: 'session-1', questId: 'quest-1', params: {} } as never,
+          logger as never
+        )
+      ).resolves.toBeUndefined();
 
-    expect(settle).toHaveBeenCalledWith('quest-1', {
-      status: 'stopped',
-      type: 'error',
-      reply: capError.message,
-      replies: [capError.message],
-    });
-    expect(mockProcess).not.toHaveBeenCalled();
-    settle.mockRestore();
-  }, 120_000);
+      expect(settle).toHaveBeenCalledWith('quest-1', {
+        status: 'stopped',
+        type: 'error',
+        reply: capError.message,
+        replies: [capError.message],
+      });
+      expect(mockProcess).not.toHaveBeenCalled();
+      settle.mockRestore();
+    },
+    120_000
+  );
 
   describe('spend freeze', () => {
     const frozenRecord = { scopeType: 'User', frozenAt: new Date('2026-11-16T00:00:00.000Z'), reason: 'internal' };

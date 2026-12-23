@@ -379,9 +379,9 @@ export async function processQuest(
 
   let user: typeof storedUser;
   try {
-    // Every quest-creating surface (web app, public chat API, Slack, voice proxy) lands here, so this
-    // is the cap's backstop. A capped turn is the user's limit, not a processing failure: settle the
-    // quest with the reason instead of throwing into the route's generic-failure reply and metric.
+    // Web app and public chat API turns land here, so this is the caps' backstop for them. A capped turn is
+    // the user's limit, not a processing failure: settle the quest with the reason instead of throwing into
+    // the route's generic-failure reply and metric.
     try {
       // Ahead of the cap and the turn: a frozen subject is refused before any context is assembled.
       await assertSpendNotFrozen(
