@@ -28,7 +28,7 @@ packages:
 overrides:
   "esbuild": "0.28.1"
   "esbuild-wasm": "0.28.1"
-  "axios@<1.20.0": "1.20.0"
+  "axios@<1.21.0": "1.21.0"
   "minimatch@<3.1.3": "3.1.5"
   "minimatch@>=10.0.0 <11.0.8": "^11.0.8"
   "tar@<8.0.2": "^8.0.2"
@@ -79,6 +79,7 @@ overrides:
   "ws@>=8.0.0 <8.23.0": "^8.23.0"
   "mongodb@>=7.0.0 <7.8.0": "^7.8.0"
   "papaparse@>=5.0.0 <5.7.1": "^5.7.1"
+  "es-toolkit@>=1.0.0 <1.53.1": "^1.53.1"
 
 ignoredBuiltDependencies:
   - "aws-sdk"
@@ -105,4 +106,4 @@ patchedDependencies:
   "@serwist/turbopack@9.5.3": "patches/@serwist__turbopack@9.5.3.patch"
   # Next sends body-parse errors (bad JSON, oversize body) as plain text; this makes them the
   # shared JSON error envelope. See b4m-core/common/src/api-contract/CONVENTIONS.md.
-  "next@16.5.1": "patches/next@16.5.1.patch"
+  "next@16.5.3": "patches/next@16.5.3.patch"

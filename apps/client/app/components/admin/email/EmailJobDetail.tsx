@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode, useMemo, useRef } from 'react';
+import { useState, useEffect, type ReactNode, useId, useMemo, useRef } from 'react';
 import isEqual from 'lodash/isEqual';
 import {
   Box,
@@ -14,6 +14,7 @@ import {
   CircularProgress,
   Sheet,
   Chip,
+  Skeleton,
   Alert,
   Radio,
   RadioGroup,
@@ -26,6 +27,7 @@ import {
 } from '@mui/joy';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import LinkIcon from '@mui/icons-material/Link';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import SaveIcon from '@mui/icons-material/Save';
 import SendIcon from '@mui/icons-material/Send';
 import ScheduleIcon from '@mui/icons-material/Schedule';
@@ -85,6 +87,7 @@ import { ActionDialog } from '../shared/ActionDialog';
 import { AdminDialog } from '../shared/AdminDialog';
 import { DataTable, type DataColumn } from '../shared/DataTable';
 import { EmptyState } from '../shared/EmptyState';
+import { adminFocus } from '../shared/adminStyles';
 
 // Email attempt for Activity History
 interface EmailAttempt {
@@ -171,6 +174,28 @@ const recipientColumns: DataColumn<RecipientPreview>[] = [
 ];
 const recipientsLabel = (count: number) => `${count} ${count === 1 ? 'recipient' : 'recipients'}`;
 
+const audienceCountLabel = (count: number) =>
+  `${count.toLocaleString('en-US')} ${count === 1 ? 'recipient' : 'recipients'}`;
+
+const COUNT_UNAVAILABLE = 'Count unavailable';
+
+const PREVIEW_STATUS_TEXT = {
+  checked: 'The preview shows the saved campaign as your chosen recipient will get it.',
+  unsaved: 'Save the campaign to preview it.',
+  loading: 'Loading the preview of the saved campaign...',
+};
+
+// The page lays out by its own width in rem, so it follows the Text size setting as well as the window.
+const PAGE_WIDE = '@container (min-width: 40rem)';
+// The two columns also need a 900px window (56.25rem): the root is this named container only from there up.
+const PAGE_SPLIT = '@container split (min-width: 40rem)';
+const PAGE_NARROWEST = '@container (max-width: 16rem)';
+const CARDS_NARROWEST = '@container (max-width: 15rem)';
+
+/** Identifies the audience a recipient preview counted, so an outdated count can be told from a current one. */
+const audienceKeyOf = (recipientFilter?: EmailRecipientFilter, category?: string) =>
+  recipientFilter && category ? JSON.stringify({ recipientFilter, category }) : null;
+
 const getRecipientId = (r: RecipientPreview) => r.email;
 
 /** Maps a stored filter back to the picker; null when it holds no audience the picker offers. */
@@ -210,7 +235,7 @@ interface EmailJobDetailProps {
 export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJobDetailProps) {
   const isEditing = !!jobId;
   const { data: job, isLoading: isLoadingJob } = useEmailJob(jobId || '');
-  const { data: templates } = useEmailTemplates({ limit: 100 });
+  const { data: templates, isLoading: isLoadingTemplates } = useEmailTemplates({ limit: 100 });
 
   const createMutation = useCreateEmailJob();
   const updateMutation = useUpdateEmailJob();
@@ -223,6 +248,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
   const [formData, setFormData] = useState<JobFormData>(initialFormData);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [openedJobId, setOpenedJobId] = useState<string | null>(null);
   // The Reward section keeps its own forms; the page's Save commits them after the campaign.
   const rewardRef = useRef<RewardSectionHandle>(null);
   const [rewardDirty, setRewardDirty] = useState(false);
@@ -246,6 +272,12 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   const [previewReady, setPreviewReady] = useState(false);
   const [unresolvedBonusTokens, setUnresolvedBonusTokens] = useState<string[]>([]);
   const [recipientPreviewError, setRecipientPreviewError] = useState<string | null>(null);
+  // The audience the preview data or error above belongs to.
+  const [previewedAudience, setPreviewedAudience] = useState<string | null>(null);
+  // Only the latest preview request may write its result; bumping this drops the ones in flight.
+  const previewRequestRef = useRef(0);
+  const audienceDescriptionId = useId();
+  const audienceLockHintId = useId();
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   // One key per unsaved form: the server returns the job an earlier create with it made, never a second one.
   const [draftKey] = useState(() => randomUuid());
@@ -256,9 +288,9 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   // Set synchronously on click, before any mutation is pending, so a double click cannot start two sends.
   const sendInFlightRef = useRef(false);
   // Send saves the form first, so its confirmation shows the form's template sender.
-  const { data: selectedTemplateData } = useEmailTemplate(formData.templateId);
+  const { data: selectedTemplateData, isLoading: isTemplateLoading } = useEmailTemplate(formData.templateId);
   // Schedule sends the saved job, so its confirmation shows the saved template's sender.
-  const { data: savedTemplateData } = useEmailTemplate(job?.templateId ?? '');
+  const { data: savedTemplateData, isLoading: isSavedTemplateLoading } = useEmailTemplate(job?.templateId ?? '');
 
   // Recipients list state
   const [viewUsersSearch, setViewUsersSearch] = useState('');
@@ -311,6 +343,18 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     }
   }, [job]);
 
+  // The sender lines sit above the audience cards and their height depends on the sender, so a saved campaign
+  // opens only once either template query has it, or both have settled.
+  const savedSender =
+    savedTemplateData?.resolvedSender ?? templates?.data?.find(t => t.id === job?.templateId)?.resolvedSender;
+  const isSavedSenderPending = !savedSender && (isLoadingTemplates || isSavedTemplateLoading);
+
+  // Runs with the fill above, so the form first shows already filled. It never closes again: a later template
+  // refetch would unmount the Reward section and lose its unsaved edits.
+  useEffect(() => {
+    if (job && !isSavedSenderPending) setOpenedJobId(job.id);
+  }, [job, isSavedSenderPending]);
+
   // Auto-fetch recipients when template and recipient type are set
   useEffect(() => {
     // No audience yet: nothing to preview, and the picker offers no way back to "none" once one is picked.
@@ -324,7 +368,10 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         handlePreviewRecipients();
       } else {
         // Clear preview when no valid emails
+        previewRequestRef.current += 1;
         setRecipientPreviewData(null);
+        setRecipientPreviewError(null);
+        setPreviewedAudience(null);
         setPreviewRecipient(null);
       }
     } else {
@@ -363,6 +410,16 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         return undefined;
     }
   };
+
+  // Null until both an audience and a listed template are picked.
+  const audienceKey = audienceKeyOf(buildRecipientFilter(), selectedTemplate?.category);
+  const isPreviewOfAudience = audienceKey !== null && previewedAudience === audienceKey;
+  // recipientPreviewData can still hold the previous audience while a new one loads, which keeps the recipients
+  // table in place; the selected card, Send and Schedule read these instead.
+  const currentPreview = isPreviewOfAudience ? recipientPreviewData : null;
+  const currentPreviewError = isPreviewOfAudience ? recipientPreviewError : null;
+  const hasNoSpecificEmails =
+    formData.recipientType === 'specific_emails' && parseEmailList(formData.specificEmails).length === 0;
 
   const parseTestEmails = () => parseTestEmailAddresses(formData.testEmailAddresses);
 
@@ -413,14 +470,21 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     const category = selectedTemplate?.category;
     if (!recipientFilter || !category) return;
 
+    const requestedAudience = audienceKeyOf(recipientFilter, category);
+    previewRequestRef.current += 1;
+    const requestId = previewRequestRef.current;
+    setRecipientPreviewError(null);
     try {
       const result = await previewRecipientsMutation.mutateAsync({ recipientFilter, category });
+      if (requestId !== previewRequestRef.current) return;
       setRecipientPreviewData(result);
-      setRecipientPreviewError(null);
+      setPreviewedAudience(requestedAudience);
     } catch (error) {
+      if (requestId !== previewRequestRef.current) return;
       // Drop the last audience's numbers so Send never offers a count this audience did not produce.
       setRecipientPreviewData(null);
       setRecipientPreviewError(getErrorMessage(error));
+      setPreviewedAudience(requestedAudience);
       console.error('Failed to preview recipients:', error);
     }
   };
@@ -611,40 +675,52 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   const previewCurrent = Boolean(!isEditing || (!hasUnsavedChanges && previewReady));
   // What the Preview step shows; a new campaign passes the send gate above without having been previewed.
   const previewChecked = Boolean(isEditing && !hasUnsavedChanges && previewReady);
+  const previewStatus: keyof typeof PREVIEW_STATUS_TEXT = previewChecked
+    ? 'checked'
+    : !isEditing || hasUnsavedChanges
+      ? 'unsaved'
+      : 'loading';
   const canSend = Boolean(
     canSave &&
     formData.recipientType &&
-    recipientPreviewData?.eligibleCount &&
+    currentPreview?.eligibleCount &&
     previewCurrent &&
     unresolvedBonusTokens.length === 0
   );
   // Must name a reason for every way canSend can be false, or Send sits disabled with no explanation.
   // The audience-free test needs only a name and a template.
   const canSendMeTest = Boolean(formData.name && formData.templateId);
+  const missingTemplateHint = !templates
+    ? 'Could not load the templates. Reload the page to send.'
+    : canEditAudience
+      ? 'Pick a template from the list to send.'
+      : "This campaign's template is not in the list, so its audience cannot be counted.";
   const sendBlockedHint = !formData.recipientType
     ? 'Pick an audience to send.'
-    : !recipientPreviewData
-      ? recipientPreviewError
-        ? `Could not count this audience: ${recipientPreviewError}`
-        : 'Counting the audience.'
-      : recipientPreviewData.eligibleCount === 0
-        ? 'This audience has no eligible recipients.'
-        : !canSave
-          ? 'Fill in the required campaign fields to send.'
-          : isEditing && hasUnsavedChanges
-            ? 'Save the campaign, then check its preview to send.'
-            : !previewReady
-              ? 'Waiting for the preview of the saved campaign.'
-              : unresolvedBonusTokens.length > 0
-                ? `Add a bonus for ${unresolvedBonusTokens.join(', ')} in Reward, or remove the token, to send.`
-                : null;
+    : !selectedTemplate && !isLoadingTemplates
+      ? missingTemplateHint
+      : !currentPreview && !hasNoSpecificEmails
+        ? currentPreviewError
+          ? `Could not count this audience: ${currentPreviewError}`
+          : 'Counting the audience.'
+        : !currentPreview?.eligibleCount
+          ? 'This audience has no eligible recipients.'
+          : !canSave
+            ? 'Fill in the required campaign fields to send.'
+            : isEditing && hasUnsavedChanges
+              ? 'Save the campaign, then check its preview to send.'
+              : !previewReady
+                ? 'Waiting for the preview of the saved campaign.'
+                : unresolvedBonusTokens.length > 0
+                  ? `Add a bonus for ${unresolvedBonusTokens.join(', ')} in Reward, or remove the token, to send.`
+                  : null;
 
   // Every send and schedule, saved or not, is confirmed in a dialog. A send outside the staff domains also
   // carries the confirmed count, typed from TYPED_CONFIRM_RECIPIENT_THRESHOLD recipients up; the server
   // enforces that rule (campaignSendSafeguards). Test sends go only to the test addresses.
   const requestConfirmed = (kind: ConfirmAction['kind']) => {
     // Both buttons wait for the preview, so the count to type is always the resolved one.
-    if (!recipientPreviewData || isSendBusy || sendInFlightRef.current) return;
+    if (!currentPreview || isSendBusy || sendInFlightRef.current) return;
     // Schedule sends the saved job, so its test mode is the stored one; Send saves the form first.
     const testMode = kind === 'schedule' ? Boolean(job?.isTestMode) : formData.isTestMode;
     if (testMode) {
@@ -654,8 +730,8 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     }
     setConfirmAction({
       kind,
-      recipientCount: recipientPreviewData.eligibleCount,
-      audience: recipientPreviewData.internalOnly ? 'team' : 'external',
+      recipientCount: currentPreview.eligibleCount,
+      audience: currentPreview.internalOnly ? 'team' : 'external',
     });
   };
 
@@ -663,14 +739,63 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     internal_staff: useAudienceSegmentCount('internal_staff', selectedTemplate?.category),
     logged_in_users: useAudienceSegmentCount('logged_in_users', selectedTemplate?.category),
   };
-  const recipientTypeLabel = (value: RecipientType, label: string) => {
-    if (value !== 'internal_staff' && value !== 'logged_in_users') return label;
+  const selectedAudienceCount = hasNoSpecificEmails ? 0 : (currentPreview?.eligibleCount ?? null);
+  /** A card's count as text; null while it loads and for a card that has none. */
+  const audienceCountText = (value: RecipientType) => {
+    if (value === formData.recipientType) {
+      if (selectedAudienceCount !== null) return audienceCountLabel(selectedAudienceCount);
+      return currentPreviewError ? COUNT_UNAVAILABLE : null;
+    }
+    if (value !== 'internal_staff' && value !== 'logged_in_users') return null;
     const count = segmentCounts[value];
-    if (count.isError) return `${label} (unavailable)`;
-    return count.data ? `${label} (${count.data.eligibleCount})` : label;
+    if (count.isError) return COUNT_UNAVAILABLE;
+    return count.data ? audienceCountLabel(count.data.eligibleCount) : null;
   };
 
-  if (isEditing && isLoadingJob) {
+  const renderAudienceCount = (value: RecipientType) => {
+    const isSelected = value === formData.recipientType;
+    const text = audienceCountText(value);
+    if (text !== null) {
+      const isUnavailable = text === COUNT_UNAVAILABLE;
+      return (
+        <>
+          <Typography
+            level={isUnavailable ? 'body-xs' : 'body-sm'}
+            {...(isUnavailable ? { color: 'danger' } : { textColor: 'text.primary' })}
+            sx={{ lineHeight: '1.25rem' }}
+          >
+            {text}
+          </Typography>
+          {isSelected && isUnavailable && (
+            <IconButton
+              size="sm"
+              variant="plain"
+              color="neutral"
+              onClick={handlePreviewRecipients}
+              title="Refresh recipients"
+              data-testid="email-job-audience-count-retry-btn"
+              // Sits above the radio's overlay, which covers the whole card.
+              sx={{ '--IconButton-size': '1.25rem', '--Icon-fontSize': '1rem', position: 'relative', zIndex: 2 }}
+            >
+              <RefreshIcon />
+            </IconButton>
+          )}
+        </>
+      );
+    }
+    if (!isSelected || (!selectedTemplate && !(formData.templateId && isLoadingTemplates))) return null;
+    return (
+      <Skeleton
+        variant="rectangular"
+        width="3rem"
+        height="0.875rem"
+        sx={{ borderRadius: 'xs' }}
+        data-testid="email-job-audience-count-skeleton"
+      />
+    );
+  };
+
+  if (isEditing && (isLoadingJob || (job && openedJobId !== job.id))) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', p: 4 }}>
         <CircularProgress />
@@ -706,14 +831,16 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
   // Scrolling layout - no nested scroll areas
   return (
-    <Box sx={{ pb: 4 }}>
+    <Box
+      data-testid="email-job-detail"
+      sx={{ pb: 4, containerType: 'inline-size', '@media (min-width: 56.25rem)': { containerName: 'split' } }}
+    >
       {/* Header */}
       <Box
         data-testid="email-job-detail-header"
         sx={{
           display: 'flex',
           flexWrap: 'wrap',
-          justifyContent: 'space-between',
           alignItems: 'center',
           gap: 1,
           p: 2,
@@ -726,56 +853,69 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           Back to Campaigns
         </Button>
 
-        {/* Below sm the title gets its own row under Back and Save, so neither squeezes the other.
-            From sm up its minimum width wraps the actions to a second row before words break. */}
+        {/* The chips and the Save label change after the form shows, and a taller header would move the audience
+            cards. So the title shares its row with neither, and both rows have a fixed height. */}
         <Stack
           data-testid="email-job-detail-title"
-          direction="row"
-          alignItems="center"
-          useFlexGap
-          sx={{
-            flexWrap: 'wrap',
-            gap: 1,
-            minWidth: { xs: 0, sm: '9rem' },
-            flex: { xs: '1 1 100%', sm: '1 1 0%' },
-            order: { xs: 1, sm: 0 },
-            justifyContent: { xs: 'flex-start', sm: 'center' },
-            '& .MuiChip-root': { flexShrink: 0 },
-          }}
+          sx={{ gap: 0.5, minWidth: 0, flexBasis: '100%', [PAGE_WIDE]: { order: 1 } }}
         >
-          <Typography level="h4" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-            {isEditing ? job?.name || 'Edit Campaign' : 'Create Campaign'}
+          <Typography level="h4" sx={{ overflowWrap: 'anywhere' }}>
+            {isEditing ? formData.name.trim() || 'Edit Campaign' : 'Create Campaign'}
           </Typography>
-          {job?.overallStatus && job.overallStatus !== EmailJobOverallStatus.DRAFT && (
-            <Chip
-              size="sm"
-              variant="soft"
-              color={
-                job.overallStatus === EmailJobOverallStatus.SENDING
-                  ? 'warning'
-                  : job.overallStatus === EmailJobOverallStatus.COMPLETE
-                    ? 'success'
-                    : job.overallStatus === EmailJobOverallStatus.PARTIAL
-                      ? 'primary'
-                      : 'danger'
-              }
-            >
-              {job.overallStatus}
-            </Chip>
-          )}
-          {job?.isTestMode && (
-            <Chip size="sm" variant="soft" color="warning">
-              TEST
-            </Chip>
-          )}
-          {(hasUnsavedChanges || rewardDirty) && (
-            <Chip size="sm" color="warning">
-              Unsaved
-            </Chip>
-          )}
+          <Stack
+            direction="row"
+            sx={{ gap: 0.5, flexWrap: 'wrap', height: '1.5rem', [PAGE_NARROWEST]: { height: '3rem' } }}
+          >
+            {job?.overallStatus && job.overallStatus !== EmailJobOverallStatus.DRAFT && (
+              <Chip
+                size="sm"
+                variant="soft"
+                color={
+                  job.overallStatus === EmailJobOverallStatus.SENDING
+                    ? 'warning'
+                    : job.overallStatus === EmailJobOverallStatus.COMPLETE
+                      ? 'success'
+                      : job.overallStatus === EmailJobOverallStatus.PARTIAL
+                        ? 'primary'
+                        : 'danger'
+                }
+              >
+                {job.overallStatus}
+              </Chip>
+            )}
+            {job?.isTestMode && (
+              <Chip size="sm" variant="soft" color="warning">
+                TEST
+              </Chip>
+            )}
+            {(hasUnsavedChanges || rewardDirty) && (
+              <Chip size="sm" color="warning" data-testid="email-job-unsaved-chip">
+                Unsaved
+              </Chip>
+            )}
+          </Stack>
         </Stack>
 
-        <Stack data-testid="email-job-detail-actions" direction="row" spacing={1} sx={{ flexShrink: 0, ml: 'auto' }}>
+        <Stack
+          data-testid="email-job-detail-actions"
+          direction="row"
+          useFlexGap
+          spacing={1}
+          sx={{
+            flexBasis: '100%',
+            // Room for the long Save label on two lines, or on three under the copy button.
+            minHeight: '3rem',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            [PAGE_NARROWEST]: {
+              flexDirection: 'column',
+              alignItems: 'flex-end',
+              justifyContent: 'flex-start',
+              minHeight: '6.75rem',
+            },
+            [PAGE_WIDE]: { flexBasis: 'auto', minHeight: 0, ml: 'auto' },
+          }}
+        >
           {isEditing && jobId && (
             <Tooltip title="Copy a link to this campaign (admins only)">
               <Button
@@ -792,12 +932,12 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                   )
                 }
                 // The gap is the icon's right margin, which would push it off-center once the label is hidden.
-                sx={theme => ({ [theme.breakpoints.down('sm')]: { '--Button-gap': '0px' } })}
+                sx={{ '&&&': { '--Button-gap': '0rem', [PAGE_WIDE]: { '--Button-gap': '0.375rem' } } }}
               >
                 <Box
                   component="span"
                   data-testid="email-job-detail-copy-link-label"
-                  sx={{ display: { xs: 'none', sm: 'inline' } }}
+                  sx={{ display: 'none', [PAGE_WIDE]: { display: 'inline' } }}
                 >
                   Copy link
                 </Box>
@@ -813,6 +953,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
               onClick={handleSave}
               loading={isSaving}
               disabled={!canSave}
+              sx={{ lineHeight: 1.25, [PAGE_NARROWEST]: { '& .MuiButton-startDecorator': { display: 'none' } } }}
             >
               {raisedMaxSpend === null ? 'Save' : `Save (max spend ${raisedMaxSpend.toLocaleString('en-US')} credits)`}
             </Button>
@@ -820,12 +961,13 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         </Stack>
       </Box>
 
-      {/* Main Content - two columns from md up, stacked below so the editor never scrolls sideways */}
+      {/* Main Content - two columns when split, stacked below that so the editor never scrolls sideways */}
       <Box
         data-testid="email-job-detail-columns"
         sx={{
           display: 'flex',
-          flexDirection: { xs: 'column', md: 'row' },
+          flexDirection: 'column',
+          [PAGE_SPLIT]: { flexDirection: 'row' },
           alignItems: 'stretch',
           borderBottom: '1px solid',
           borderColor: 'divider',
@@ -835,11 +977,17 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         <Box
           data-testid="email-job-detail-form-column"
           sx={{
-            width: { xs: '100%', md: '50%' },
+            width: '100%',
             minWidth: 0,
-            p: { xs: 2, md: 3 },
-            borderRight: { xs: 'none', md: '1px solid' },
-            borderBottom: { xs: '1px solid', md: 'none' },
+            p: 2,
+            borderBottom: '1px solid',
+            [PAGE_SPLIT]: {
+              width: '50%',
+              p: 3,
+              borderBottom: 'none',
+              borderRight: '1px solid',
+              borderColor: 'divider',
+            },
             borderColor: 'divider',
           }}
         >
@@ -891,7 +1039,11 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                   </Select>
                 </FormControl>
 
-                <EmailCampaignSenderSummary resolvedSender={selectedTemplateData?.resolvedSender} />
+                {/* The list already carries the sender, so the lines appear with the pick instead of after the fetch. */}
+                <EmailCampaignSenderSummary
+                  resolvedSender={selectedTemplateData?.resolvedSender ?? selectedTemplate?.resolvedSender}
+                  loading={Boolean(formData.templateId) && isTemplateLoading}
+                />
               </Stack>
             </EmailComposeStep>
 
@@ -933,13 +1085,19 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
               }
             >
               <Stack spacing={1.5} sx={{ pt: 1 }}>
-                <Typography level="body-sm" data-testid="email-compose-preview-status">
-                  {previewChecked
-                    ? 'The preview shows the saved campaign as your chosen recipient will get it.'
-                    : !isEditing || hasUnsavedChanges
-                      ? 'Save the campaign to preview it.'
-                      : 'Loading the preview of the saved campaign...'}
-                </Typography>
+                {/* Every status shares one grid cell, so the tallest sets the height and a change moves nothing below. */}
+                <Box sx={{ display: 'grid' }} data-testid="email-compose-preview-status">
+                  {Object.entries(PREVIEW_STATUS_TEXT).map(([status, text]) => (
+                    <Typography
+                      key={status}
+                      level="body-sm"
+                      data-testid={`email-compose-preview-status-${status}`}
+                      sx={{ gridArea: '1 / 1', visibility: status === previewStatus ? 'visible' : 'hidden' }}
+                    >
+                      {text}
+                    </Typography>
+                  ))}
+                </Box>
                 <Button
                   size="sm"
                   variant="outlined"
@@ -957,54 +1115,128 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
             <EmailComposeStep id="audience">
               <Stack spacing={3} sx={{ pt: 1 }}>
-                {audienceLocked && (
-                  <Typography level="body-sm" data-testid="email-job-audience-locked-hint">
-                    The template, recipients and test mode are locked while the campaign is scheduled or queued. Cancel
-                    the schedule to change them.
-                  </Typography>
-                )}
-
+                {/* Always shown and only recolored by the lock, which comes and goes, so the cards below stay put. */}
+                <Alert
+                  id={audienceLockHintId}
+                  role="note"
+                  size="sm"
+                  variant={canEditAudience ? 'plain' : 'soft'}
+                  color={canEditAudience ? 'neutral' : 'warning'}
+                  startDecorator={<LockOutlinedIcon />}
+                  data-testid="email-job-audience-lock-hint"
+                >
+                  The template, recipients and test mode are locked while the campaign is scheduled, queued or sending.
+                  To change them once it is scheduled, cancel the schedule.
+                </Alert>
                 <RadioGroup
+                  aria-describedby={canEditAudience ? undefined : audienceLockHintId}
                   value={formData.recipientType ?? ''}
                   data-testid="email-job-audience-picker"
+                  // The cards lay out by the picker's width: the form is only half of a wide page.
+                  sx={{ containerType: 'inline-size' }}
                   onChange={e => {
                     if (!canEditAudience) return;
                     setFormData({ ...formData, recipientType: e.target.value as RecipientType });
                     setHasUnsavedChanges(true);
                   }}
                 >
-                  {Object.entries(RECIPIENT_TYPE_INFO).map(([value, { label, description, icon }]) => (
-                    <Sheet
-                      key={value}
-                      data-testid={`email-job-audience-${value}`}
-                      variant={formData.recipientType === value ? 'soft' : 'outlined'}
-                      sx={{
-                        p: 2,
-                        borderRadius: 'md',
-                        mb: 1,
-                        cursor: canEditAudience ? 'pointer' : 'default',
-                        opacity: canEditAudience ? 1 : 0.7,
-                        '&:hover': canEditAudience ? { bgcolor: 'background.level1' } : {},
-                      }}
-                      onClick={() => {
-                        if (canEditAudience) {
-                          setFormData({ ...formData, recipientType: value as RecipientType });
-                          setHasUnsavedChanges(true);
-                        }
-                      }}
-                    >
-                      <Stack direction="row" spacing={2} alignItems="flex-start">
-                        <Radio value={value} sx={{ mt: 0.5 }} disabled={!canEditAudience} />
-                        <Box sx={{ color: 'primary.500', mt: 0.5 }}>{icon}</Box>
-                        <Box>
-                          <Typography level="title-sm">{recipientTypeLabel(value as RecipientType, label)}</Typography>
-                          <Typography level="body-xs" sx={{ color: 'neutral.500' }}>
-                            {description}
-                          </Typography>
-                        </Box>
-                      </Stack>
-                    </Sheet>
-                  ))}
+                  {Object.entries(RECIPIENT_TYPE_INFO).map(([value, { label, description, icon }]) => {
+                    const isSelected = formData.recipientType === value;
+                    const countText = audienceCountText(value as RecipientType);
+                    const descriptionId = `${audienceDescriptionId}-${value}`;
+                    return (
+                      <Sheet
+                        key={value}
+                        data-testid={`email-job-audience-${value}`}
+                        variant={isSelected ? 'soft' : 'outlined'}
+                        sx={{
+                          p: 2,
+                          borderRadius: 'md',
+                          mb: 1,
+                          // The soft variant has no border; without one the card shrinks when picked.
+                          ...(isSelected && { border: '1px solid transparent' }),
+                          opacity: canEditAudience ? 1 : 0.7,
+                          '&:hover': canEditAudience ? { bgcolor: 'background.level1' } : {},
+                        }}
+                      >
+                        <Stack
+                          direction="row"
+                          useFlexGap
+                          spacing={2}
+                          alignItems="flex-start"
+                          sx={{ [CARDS_NARROWEST]: { flexDirection: 'column', alignItems: 'stretch', gap: 0.5 } }}
+                        >
+                          {/* overlay stretches the input over the whole card, so a click anywhere on it selects. */}
+                          <Radio
+                            overlay
+                            value={value}
+                            disabled={!canEditAudience}
+                            slotProps={{
+                              // globals.css hides Joy's radio focus ring app-wide.
+                              action: { sx: adminFocus },
+                              input: {
+                                'aria-label': countText ? `${label}, ${countText}` : label,
+                                'aria-describedby': descriptionId,
+                                // globals.css rounds every radio input, which would leave the card's corners dead.
+                                sx: {
+                                  '&&': {
+                                    borderRadius: '0 !important',
+                                    cursor: `${canEditAudience ? 'pointer' : 'default'} !important`,
+                                  },
+                                },
+                              },
+                            }}
+                          />
+                          <Box sx={{ color: 'primary.500', [CARDS_NARROWEST]: { display: 'none' } }}>{icon}</Box>
+                          <Box
+                            sx={{
+                              flex: 1,
+                              minWidth: 0,
+                              display: 'grid',
+                              gridTemplateColumns: 'minmax(0, 1fr)',
+                              gridTemplateAreas: '"title" "description" "count"',
+                              '@container (min-width: 30rem)': {
+                                gridTemplateColumns: 'minmax(0, 1fr) 8.5rem',
+                                gridTemplateAreas: '"title count" "description description"',
+                              },
+                            }}
+                          >
+                            <Typography level="title-sm" sx={{ gridArea: 'title' }}>
+                              {label}
+                            </Typography>
+                            <Typography
+                              id={descriptionId}
+                              level="body-xs"
+                              sx={{ gridArea: 'description', color: 'neutral.500' }}
+                            >
+                              {description}
+                            </Typography>
+                            {/* Every card keeps this fixed-height slot, so a count can load or fail without resizing it. */}
+                            <Box
+                              data-testid={`email-job-audience-${value}-count`}
+                              sx={{
+                                gridArea: 'count',
+                                height: '1.25rem',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 0.5,
+                                whiteSpace: 'nowrap',
+                                '@container (min-width: 30rem)': { justifyContent: 'flex-end' },
+                                [CARDS_NARROWEST]: {
+                                  height: '3.75rem',
+                                  flexWrap: 'wrap',
+                                  alignContent: 'flex-start',
+                                  whiteSpace: 'normal',
+                                },
+                              }}
+                            >
+                              {renderAudienceCount(value as RecipientType)}
+                            </Box>
+                          </Box>
+                        </Stack>
+                      </Sheet>
+                    );
+                  })}
                 </RadioGroup>
 
                 {formData.recipientType === 'specific_emails' && (
@@ -1189,10 +1421,9 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                     </FormControl>
 
                     <Alert color="warning" variant="soft">
-                      Test Mode is enabled.{' '}
-                      {Math.min(recipientPreviewData?.eligibleCount || 0, parseTestEmails().length)} test email(s) will
-                      be sent (one per test address below), composed using real recipient data for a personalization
-                      preview.
+                      Test Mode is enabled. {Math.min(currentPreview?.eligibleCount || 0, parseTestEmails().length)}{' '}
+                      test email(s) will be sent (one per test address below), composed using real recipient data for a
+                      personalization preview.
                     </Alert>
                   </>
                 )}
@@ -1359,11 +1590,11 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                 )}
 
                 {/* Recipient count reminder */}
-                {recipientPreviewData && (
+                {currentPreview && (
                   <Alert color="primary" variant="soft">
                     {formData.isTestMode
-                      ? `Will send ${Math.min(recipientPreviewData.eligibleCount, parseTestEmails().length)} test email(s) (one per test address)`
-                      : `Will send to ${recipientsLabel(recipientPreviewData.eligibleCount)}`}
+                      ? `Will send ${Math.min(currentPreview.eligibleCount, parseTestEmails().length)} test email(s) (one per test address)`
+                      : `Will send to ${recipientsLabel(currentPreview.eligibleCount)}`}
                   </Alert>
                 )}
 
@@ -1400,7 +1631,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                             !canSend ||
                             !scheduleDate ||
                             new Date(scheduleDate) <= new Date() ||
-                            !recipientPreviewData ||
+                            !currentPreview ||
                             previewRecipientsMutation.isPending
                           }
                         >
@@ -1429,7 +1660,8 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         <Box
           data-testid="email-job-detail-preview-column"
           sx={{
-            width: { xs: '100%', md: '50%' },
+            width: '100%',
+            [PAGE_SPLIT]: { width: '50%' },
             minWidth: 0,
             display: 'flex',
             flexDirection: 'column',

@@ -699,6 +699,11 @@ export interface IUserApiKey {
    */
   identifiedOnly?: boolean;
   /**
+   * Custom MCP connection ids (at most 3, all owned by the key's user) the embed bubble may read
+   * from. Only reviewed, read-only, never-ask tools are offered; see server/embed/embedDataSources.ts.
+   */
+  dataSources?: string[];
+  /**
    * Lake ids this key is bound to for the manage-but-not-member session admission (see
    * `preauthorizedLakeIds` on the session, and its containment check at
    * pages/api/v1/sessions/index.ts). Admin-minted only; a key's presence in this list is not itself

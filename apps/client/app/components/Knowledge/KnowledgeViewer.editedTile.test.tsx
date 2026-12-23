@@ -139,7 +139,10 @@ const expectTileText = (text: string) =>
 describe('KnowledgeViewer: the attached file tile after an AI edit', () => {
   beforeEach(() => {
     h.post.mockReset().mockResolvedValue({ data: { original: OLD_TEXT, modified: NEW_TEXT } });
-    h.refetch.mockReset().mockResolvedValue({ id: 'file-1', fileUrl: 'https://f.test/n' });
+    h.refetch.mockReset().mockImplementation(async () => ({
+      ...useSessionLayout.getState().pendingMessageFiles[0].fabFile,
+      fileUrl: 'https://f.test/n',
+    }));
     setKnowledgeViewer({ selectedTabIndex: 0, showLineNumbers: false });
     useSessionLayout.setState({
       layout: 'vertical',

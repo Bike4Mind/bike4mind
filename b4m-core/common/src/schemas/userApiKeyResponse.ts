@@ -44,6 +44,7 @@ const USER_API_KEY_RESPONSE_FIELDS = {
   allowedOrigins: true,
   identifiedClientIds: true,
   identifiedOnly: true,
+  dataSources: true,
   preauthorizedLakeIds: true,
   orgOwned: true,
   explicitScopeOnly: true,

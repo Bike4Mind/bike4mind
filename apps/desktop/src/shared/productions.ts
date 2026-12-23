@@ -353,6 +353,8 @@ export interface ProductionProjectScan {
   logoName?: string;
   /** Whether a static page was found to screenshot. */
   hasPage: boolean;
+  /** Screenshot images found in the folder, used when there is no page to capture. */
+  screenNames?: string[];
 }
 
 export const productionProjectImportSchema = z

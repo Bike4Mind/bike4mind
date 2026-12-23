@@ -772,6 +772,7 @@ export const SettingKeySchema = z.enum([
   'voicePaidReservedCalls',
   'elevenLabsMinutesWarnPercent',
   'elevenLabsFreeTierPausePercent',
+  'freeTierDailyVoiceMinutes',
   'voiceSessionAiVoice',
   'voiceSessionTranscriptionModel',
   'voiceSessionVadType',
@@ -2658,6 +2659,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'voicePaidReservedCalls', order: 17 },
       { key: 'elevenLabsMinutesWarnPercent', order: 18 },
       { key: 'elevenLabsFreeTierPausePercent', order: 19 },
+      { key: 'freeTierDailyVoiceMinutes', order: 20 },
     ],
   },
   XAI: {
@@ -8793,6 +8795,19 @@ export const settingsMap = {
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 20,
+  }),
+  freeTierDailyVoiceMinutes: makeNumberSetting({
+    key: 'freeTierDailyVoiceMinutes',
+    name: 'Free daily voice minutes',
+    defaultValue: 10,
+    min: 0,
+    max: 1440,
+    int: true,
+    description:
+      'Minutes of ElevenLabs voice calls (realtime and Voice v2) a free account can use per UTC day. A call in progress is never cut off. 0 turns the limit off.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 21,
   }),
   voiceSessionAiVoice: makeStringSetting({
     key: 'voiceSessionAiVoice',

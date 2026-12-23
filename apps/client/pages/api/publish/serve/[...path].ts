@@ -26,7 +26,7 @@ import {
   checkVisibility,
   collectInlineAssets,
   defaultShareImage,
-  loadLiveOwner,
+  loadLivePublisher,
   prepareShareMeta,
   prepareShareTokenMeta,
   recordGatedView,
@@ -124,7 +124,7 @@ import {
 import { B4M_HORIZONTAL_LOGO_SVG } from '@client/app/utils/b4mLogo';
 import { getBrandName } from '@client/config/general';
 import { publishedAuthorShareLink, publishMarketingUrl, type ShareLinkVia } from '@server/referrals/shareLink';
-import type { PublishScopeTier, PublishVisibility } from '@bike4mind/common';
+import type { PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 
 /**
  * A reply's `renderedBody`, with any `b4m_cards` fence stripped, for every surface below that
@@ -462,10 +462,11 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   ) {
     return res.status(404).json({ error: 'Not found' });
   }
-  // Nothing is served on behalf of a deleted, banned or suspended account - the same plain 404,
+  // Nothing is served on behalf of a deleted, banned or suspended account, or of an organization that no
+  // longer publishes officially - the same plain 404,
   // so the cases stay indistinguishable. Backstop for account removal paths that skip
   // purgeUserPublishedArtifacts; also supplies the "Shared by" name for the viewer page.
-  const owner = await loadLiveOwner(artifact.ownerId);
+  const owner = await loadLivePublisher(artifact);
   if (!owner) {
     return sendLinkNotFound(req, res);
   }
@@ -565,7 +566,11 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   // Normalize accessGate to explicit null (a lean read of a pre-gate doc may omit
   // it) - VisibilityCheckArtifact now REQUIRES the field so a missing projection
   // can't silently bypass the gate.
-  const gateArtifact = { ...artifact, accessGate: artifact.accessGate ?? null };
+  const gateArtifact = {
+    ...artifact,
+    accessGate: artifact.accessGate ?? null,
+    organizationId: artifact.organizationId ?? null,
+  };
   const access = isShare
     ? await checkShareGrant(gateArtifact, { user: req.user as PublishUser | undefined, passphraseVerified })
     : await checkVisibility(gateArtifact, req.user as PublishUser | undefined, { passphraseVerified });
@@ -1730,6 +1735,7 @@ interface PublishedArtifactLean {
   tier: PublishScopeTier;
   scopeId: string;
   slug: string;
+  publishedAs: PublishedAs | null | undefined;
   title: string;
   description?: string;
   /** Publisher's link-card image (see shareImageFor). */
@@ -1738,6 +1744,8 @@ interface PublishedArtifactLean {
   /** Optional gate on top of `public` (issue #383). passphraseHash is select:false
    *  on the schema, so it never appears in this lean read. */
   accessGate?: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
+  /** The org an organization-visible user or project page is shared with (organizationAudience.ts). */
+  organizationId?: string | null;
   /** External https origins allowed to frame this artifact (open-public only).
    *  Appended to frame-ancestors on both the wrapper and the isolated bundle. */
   embedOrigins?: string[];

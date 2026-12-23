@@ -23,6 +23,7 @@ import {
   reasoningChannelOf,
   CreditHolderType,
   isSpendFrozenError,
+  CUSTOM_MCP_DATA_NOTICE,
   type IMessage,
   type ModelInfo,
   readOrgModelPolicy,
@@ -88,6 +89,8 @@ import { resolveEmbedTools } from './embedToolResolver';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { emitProcessingFailed } from '../processingFailedMetric';
 import { logEmbedEvent } from '@server/embed/embedEvents';
+import { buildEmbedDataSourceTools } from '@server/embed/embedDataSources';
+import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import { z } from 'zod';
 import {
   EMBED_PAGE_CONTEXT_MAX_CHARS,
@@ -217,6 +220,8 @@ interface EmbedContext {
   identifiedClientIds?: string[];
   /** Signed-in only key: an anonymous turn is refused (see session.ts, which refuses the mint). */
   identifiedOnly?: boolean;
+  /** Custom MCP connections of the key's user offered as read-only tools (see embedDataSources.ts). */
+  dataSources?: string[];
   /** The key lacks the admin scope, so its owner acts without their admin role. */
   adminRoleWithheld: boolean;
 }
@@ -240,6 +245,7 @@ function toContext(
     currentSpend: info.currentSpend,
     identifiedClientIds: info.identifiedClientIds,
     identifiedOnly: info.identifiedOnly,
+    dataSources: info.dataSources,
     adminRoleWithheld: adminRoleWithheldFor(info),
     ...(session && { sessionId: session.sessionId }),
     ...(session?.endUserId && { endUserId: session.endUserId, oauthClientId: session.oauthClientId }),
@@ -745,7 +751,22 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
       if (orgFiltered && orgFiltered.stripped.length > 0) {
         logger.info('[OrgToolPolicy] stripped tools the organization does not allow', { tools: orgFiltered.stripped });
       }
-      const serverTools = orgFiltered && orgFiltered.tools.length > 0 ? orgFiltered.tools : undefined;
+      // Run as the key's user, who owns the connections, even for an identified reader; kept out of
+      // buildSharedTools so their results never unlock URLs for web_fetch.
+      const clientIp = getClientIp(req);
+      const dataSourceTools = ctx.dataSources?.length
+        ? await buildEmbedDataSourceTools({
+            keyId: ctx.keyId,
+            ownerId: ctx.userId,
+            organizationId: ctx.organizationId,
+            sessionId: ctx.sessionId,
+            clientIp: clientIp === 'unknown' ? undefined : clientIp,
+            dataSources: ctx.dataSources,
+            logger,
+          })
+        : [];
+      const allServerTools = [...(orgFiltered?.tools ?? []), ...dataSourceTools];
+      const serverTools = allServerTools.length > 0 ? allServerTools : undefined;
 
       // --- All gates passed: open the SSE stream ---
       res.setHeader('Content-Type', 'text/event-stream');
@@ -780,16 +801,13 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
         mode: ctx.endUserId ? 'identified' : 'anonymous',
         pageContext: pageCtx ? 'used' : body.pageContext ? 'dropped' : 'none',
       });
-      const messages: IMessage[] = [
-        { role: 'system', content: hydrated.systemPrompt },
-        ...priorTurns,
-        latestUserTurn as IMessage,
-      ];
+      const persona =
+        dataSourceTools.length > 0 ? `${hydrated.systemPrompt}\n\n${CUSTOM_MCP_DATA_NOTICE}` : hydrated.systemPrompt;
+      const messages: IMessage[] = [{ role: 'system', content: persona }, ...priorTurns, latestUserTurn as IMessage];
       // Seeded before the page block is added: page text is untrusted, so its URLs (and the page
       // URL itself) must not become fetchable by a URL tool.
       urlProvenance.recordMessages(messages);
-      if (pageCtx)
-        messages[0] = { role: 'system', content: `${hydrated.systemPrompt}\n\n${buildPageContextBlock(pageCtx)}` };
+      if (pageCtx) messages[0] = { role: 'system', content: `${persona}\n\n${buildPageContextBlock(pageCtx)}` };
       let replyText = '';
 
       try {

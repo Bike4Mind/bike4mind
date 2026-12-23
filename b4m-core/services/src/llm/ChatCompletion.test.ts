@@ -131,6 +131,7 @@ vi.mock('../userService/moderationPolicy', async importOriginal => {
     moderationThrottleKey: vi.fn(),
     // Real: the alert decision is pure, and these tests assert which hits raise one.
     moderationEscalationAlert: actual.moderationEscalationAlert,
+    isModerationBlock: actual.isModerationBlock,
     isModerationStrike: actual.isModerationStrike,
     moderationStrikeWarning: actual.moderationStrikeWarning,
   };
@@ -2349,10 +2350,9 @@ describe('ChatCompletionProcess', () => {
       expect(unfiltered.deferredKnowledgeIds).toContain('marked');
     });
 
-    it('excludes an unflagged doc under retrievalVectorizedOnly, which the chunk-count gate misses', async () => {
-      // `vectorizedOnly` reads the `vectorized` BOOLEAN; the retrievability gate reads the chunk
-      // counts. A doc with complete counts but the flag unset passes one and fails the other, so
-      // this is the arm the chunk-count check does NOT subsume.
+    it('keeps a doc with chunks under retrievalVectorizedOnly even when its vectorized flag is false', async () => {
+      // `vectorized` means "every chunk", so the filter counts any chunked file as searchable - the
+      // same rule the tool's own query applies, which keeps the two lists from diverging.
       const files = [...lakeFiles(39), ...lakeFiles(1, 'datalake:corpus', { id: 'unflagged', vectorized: false })];
       const plan = await runPlan({
         files,
@@ -2361,8 +2361,8 @@ describe('ChatCompletionProcess', () => {
         attachedFileTokenBudget: 4000,
         retrievalFilter: { vectorizedOnly: true },
       });
-      expect(plan.retrievableCount).toBe(39);
-      expect(plan.deferredKnowledgeIds).not.toContain('unflagged');
+      expect(plan.retrievableCount).toBe(40);
+      expect(plan.deferredKnowledgeIds).toContain('unflagged');
     });
 
     it('excludes soft-deleted and archived docs, which the tool also refuses to return', async () => {
@@ -4998,7 +4998,7 @@ describe('ChatCompletionProcess', () => {
 
         // The route half of this chain: dataLakeToolsDeniedFor (apps/client dataLakeScopes.ts) returns
         // DATA_LAKE_TOOL_NAMES for a datalake:read-less key and DATA_LAKE_WRITE_TOOL_NAMES for a
-        // datalake:read key, and /api/chat + /api/ai/llm pass it through as body.deniedTools
+        // datalake:read key, and /api/chat + /api/v1/turns pass it through as body.deniedTools
         // (dataLakeScopes.test.ts, chat.integration.test.ts, llm.integration.test.ts).
         it('withholds list_my_data_lakes on list intent for a datalake:read-less key', async () => {
           mockTextModel();
@@ -10908,6 +10908,7 @@ describe('ChatCompletionProcess', () => {
         mockDb.projects.shareable = {
           findAccessibleById: vi.fn().mockResolvedValue({
             id: 'project1',
+            userId: mockUser.id,
             sessionIds: ['session1', 'other-notebook'],
             systemPrompts: [],
             fileIds: [],
@@ -11550,21 +11551,76 @@ describe('ChatCompletionProcess', () => {
    * directly because the suite's beforeEach spies the instance one out.
    */
   describe('fabFilesToMessages surfaces undelivered attachments to the model', () => {
-    const modelInfo = { id: 'gpt-4', backend: ModelBackend.OpenAI, supportsVision: false } as any;
+    const modelInfo = { id: 'gpt-4', backend: ModelBackend.OpenAI, supportsVision: false } as ModelInfo;
 
-    const callReal = (fabFileIds: string[]) =>
-      (ChatCompletionProcess.prototype as any).fabFilesToMessages.call(
+    const callReal = (
+      fabFileIds: string[],
+      projectContext?: Parameters<ChatCompletionProcess['fabFilesToMessages']>[6]
+    ) =>
+      ChatCompletionProcess.prototype.fabFilesToMessages.call(
         service,
         fabFileIds,
-        { id: 'quest1' } as any,
-        {} as any,
+        { id: 'quest1' } as Parameters<ChatCompletionProcess['fabFilesToMessages']>[1],
+        {} as Parameters<ChatCompletionProcess['fabFilesToMessages']>[2],
         'what does the attachment say?',
         4000,
-        modelInfo
+        modelInfo,
+        projectContext
       );
 
     beforeEach(() => {
       (service as any).getScopeFilter = vi.fn().mockReturnValue({});
+    });
+
+    it('raises no unresolved notice for an id the caller asked to skip quietly', async () => {
+      mockedFetchAndConvertFabFiles.mockResolvedValue({ files: [], missingIds: ['quiet1', 'loud1'] });
+      mockedProcessFabFilesServer.mockResolvedValue({
+        userMessages: [],
+        deliveredFileIds: [],
+        fullyDeliveredFileIds: [],
+        fileNotices: [],
+      });
+
+      const result = await callReal(['quiet1', 'loud1'], {
+        instructionFileIds: new Set(),
+        quietIfUnreadable: new Set(['quiet1']),
+      });
+
+      expect(result.fileNotices.map((notice: { fabFileId: string }) => notice.fabFileId)).toEqual(['loud1']);
+      expect(JSON.stringify(result.promptMessages)).not.toContain('quiet1');
+    });
+
+    it('looks up project files by canonical ID and collects text only from the configured prompt', async () => {
+      const id = '507f1f77bcf86cd7994391aa';
+      const missing = '507f1f77bcf86cd7994391bb';
+      const ordinary = '507f1f77bcf86cd7994391cc';
+      type File = Awaited<ReturnType<typeof fetchAndConvertFabFiles>>['files'][number];
+      const prompt = { id, userId: 'project-owner', mimeType: 'text/plain' } as File;
+      const data = { ...prompt, id: ordinary };
+      mockedFetchAndConvertFabFiles.mockResolvedValue({ files: [data, prompt], missingIds: [missing] });
+      mockedProcessFabFilesServer.mockImplementationOnce(
+        async (_factory, _files, _message, _budget, _model, _status, deps) => {
+          expect(deps.takeProjectInstructionText?.(data, 'Bananas are yellow.')).toBe(false);
+          expect(deps.takeProjectInstructionText?.(prompt, 'Start with banana.')).toBe(true);
+          return {
+            userMessages: [],
+            deliveredFileIds: [ordinary, id],
+            fullyDeliveredFileIds: [ordinary, id],
+            fileNotices: [],
+          };
+        }
+      );
+
+      const result = await callReal([id.toUpperCase(), ordinary, missing.toUpperCase()], {
+        instructionFileIds: new Set([id, missing]),
+        quietIfUnreadable: new Set(),
+      });
+
+      expect(mockedFetchAndConvertFabFiles.mock.lastCall?.[0]).toEqual([id, ordinary, missing]);
+      expect(result.instructionTexts).toEqual(
+        new Map([[id, { authorId: 'project-owner', text: 'Start with banana.' }]])
+      );
+      expect(result.fileNotices.map(notice => notice.fabFileId)).toEqual([missing.toUpperCase()]);
     });
 
     /**
@@ -16686,6 +16742,23 @@ describe('prompt moderation', () => {
       }
     );
 
+    it('continues a key turn whose openai flag is below the block floor without looking up the exception', async () => {
+      const completeModel = wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+      enableAdminFlags('ModerationEnabled');
+      vi.mocked(OpenaiModerationsService).mockImplementation(function (this: { checkPrompt: unknown }) {
+        this.checkPrompt = vi
+          .fn()
+          .mockRejectedValue(new FlaggedContentError('blocked', ['violence'], { violence: 0.3 }));
+      } as never);
+      const find = keyWith(['violence']);
+
+      await service.process({ body: keyTurn, logger: mockLogger });
+
+      expect(completeModel).toHaveBeenCalledOnce();
+      expect(find).not.toHaveBeenCalled();
+      expect(applyModerationHit).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['one flagged category is outside the exception', ['violence', 'hate'], () => keyWith(['violence'])],
       [
@@ -16770,6 +16843,34 @@ describe('prompt moderation', () => {
       expect.objectContaining({ hit: expect.objectContaining({ categories: ['self-harm'], strike: false }) })
     );
     expect((await service.db.quests.findById('q1'))?.reply).toBe('refusal text');
+  });
+
+  it.each([
+    ['continues a turn whose flag is below the block floor', 0.3, false],
+    ['blocks a turn whose flag reaches the block floor', 0.9, true],
+  ] as const)('%s', async (_label, score, blocks) => {
+    const completeModel = wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+    enableAdminFlags('ModerationEnabled');
+    vi.mocked(OpenaiModerationsService).mockImplementation(function (this: { checkPrompt: unknown }) {
+      this.checkPrompt = vi
+        .fn()
+        .mockRejectedValue(new FlaggedContentError('blocked', ['violence'], { violence: score }));
+    } as never);
+
+    await service.process({ body: startParams, logger: mockLogger });
+
+    if (blocks) {
+      expect(completeModel).not.toHaveBeenCalled();
+      expect(applyModerationHit).toHaveBeenCalledTimes(1);
+      expect(await service.db.quests.findById('q1')).toMatchObject({ type: 'error', errorCode: 'content_blocked' });
+    } else {
+      expect(completeModel).toHaveBeenCalledTimes(1);
+      expect(applyModerationHit).not.toHaveBeenCalled();
+      expect(mockLogger.info).toHaveBeenCalledWith(
+        expect.stringContaining('below the block floor'),
+        { provider: 'openai', categories: ['violence'] }
+      );
+    }
   });
 
   it.each([

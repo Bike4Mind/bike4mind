@@ -7787,6 +7787,10 @@ export interface components {
         subject?: string;
         from?: string;
         to: string;
+        /** @description With `to: organization` on a page: the name of the organization the page is shared with. */
+        to_organization?: string;
+        /** @description With `to_organization`: the organization the page was shared with before, when it changes. */
+        from_organization?: string;
       };
       expires_at: string;
       /** @description With `approved`: what the action produced. */
@@ -7812,6 +7816,10 @@ export interface components {
         subject?: string;
         from?: string;
         to: string;
+        /** @description With `to: organization` on a page: the name of the organization the page is shared with. */
+        to_organization?: string;
+        /** @description With `to_organization`: the organization the page was shared with before, when it changes. */
+        from_organization?: string;
       };
       expires_at: string;
       /** @description With `approved`: what the action produced. */
@@ -7848,6 +7856,10 @@ export interface components {
         subject?: string;
         from?: string;
         to: string;
+        /** @description With `to: organization` on a page: the name of the organization the page is shared with. */
+        to_organization?: string;
+        /** @description With `to_organization`: the organization the page was shared with before, when it changes. */
+        from_organization?: string;
       };
       expires_at: string;
       /** @description With `approved`: what the action produced. */
@@ -7884,6 +7896,10 @@ export interface components {
         subject?: string;
         from?: string;
         to: string;
+        /** @description With `to: organization` on a page: the name of the organization the page is shared with. */
+        to_organization?: string;
+        /** @description With `to_organization`: the organization the page was shared with before, when it changes. */
+        from_organization?: string;
       };
       expires_at: string;
       /** @description With `approved`: what the action produced. */
@@ -12501,6 +12517,10 @@ export interface components {
       embeddingModel?: unknown;
       chunkEmbeddingModelStampedAt?: unknown;
       vectorizeEnqueueFailedAt?: unknown;
+      vectorsPendingSince?: unknown;
+      vectorizeRepairAttempts?: unknown;
+      vectorizeRepairAttemptedAt?: unknown;
+      vectorizeFailureCause?: unknown;
       system?: unknown;
       systemPriority?: unknown;
       tags?: unknown;
@@ -46269,7 +46289,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description Another call on the same session was provisioned concurrently and holds its reservation; this request's reservation is refunded. Retry. */
+      /** @description Another call on the same session was provisioned concurrently and holds its reservation; this request's reservation is refunded. Or a free account's previous start is still being set up, and nothing was reserved. A reconnect can also conflict if its call ended during setup. Retry. */
       409: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -46338,7 +46358,7 @@ export interface operations {
           'application/json': components['schemas']['UpgradeRequiredResponse'];
         };
       };
-      /** @description Rate limit exceeded, or the account used up its tokens-per-minute allowance (`errorCode: "token_rate_limit_exceeded"`; `Retry-After` says when the window drains). */
+      /** @description Rate limit exceeded, or the account used up its tokens-per-minute allowance (`errorCode: "token_rate_limit_exceeded"`; `Retry-After` says when the window drains). Also `429` (`errorCode: "voice_free_daily_limit"`) for a free account that has used its voice minutes for the UTC day; `Retry-After` is the next UTC midnight. Paid accounts are not affected, nor is a reconnect (`isReconnect`) within five minutes of the call starting, unless the call was already ended. */
       429: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */

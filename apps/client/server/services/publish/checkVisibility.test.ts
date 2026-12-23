@@ -30,6 +30,7 @@ const artifact = (over: Partial<VisibilityCheckArtifact> = {}): VisibilityCheckA
   ownerId: 'owner1',
   tier: 'user',
   scopeId: 'scope1',
+  organizationId: null,
   accessGate: null,
   ...over,
 });
@@ -61,7 +62,7 @@ describe('checkVisibility', () => {
   describe('organization visibility (org-tier stores org id as scopeId)', () => {
     it('allows a same-org member (viewer org matches scopeId)', async () => {
       const r = await checkVisibility(
-        artifact({ visibility: 'organization', scopeId: 'org_42', ownerId: 'someone-else' }),
+        artifact({ visibility: 'organization', tier: 'organization', scopeId: 'org_42', ownerId: 'someone-else' }),
         user({ organizationId: 'org_42' })
       );
       expect(r).toEqual({ ok: true });
@@ -69,7 +70,7 @@ describe('checkVisibility', () => {
 
     it('403s a viewer whose org does not match the scopeId', async () => {
       const r = await checkVisibility(
-        artifact({ visibility: 'organization', scopeId: 'org_42', ownerId: 'someone-else' }),
+        artifact({ visibility: 'organization', tier: 'organization', scopeId: 'org_42', ownerId: 'someone-else' }),
         user({ organizationId: 'org_99' })
       );
       expect(r).toMatchObject({ ok: false, status: 403 });
@@ -77,7 +78,7 @@ describe('checkVisibility', () => {
 
     it('403s a viewer with no org', async () => {
       const r = await checkVisibility(
-        artifact({ visibility: 'organization', scopeId: 'org_42', ownerId: 'someone-else' }),
+        artifact({ visibility: 'organization', tier: 'organization', scopeId: 'org_42', ownerId: 'someone-else' }),
         user({ organizationId: null })
       );
       expect(r).toMatchObject({ ok: false, status: 403 });
@@ -92,6 +93,38 @@ describe('checkVisibility', () => {
         user({ id: 'viewer1', organizationId: 'org_42' })
       );
       expect(r).toMatchObject({ ok: false, status: 403 });
+    });
+  });
+
+  describe('organization visibility on a user or project page (recorded organizationId)', () => {
+    it.each(['user', 'project'] as const)('admits a member of the recorded org on a %s page', async tier => {
+      const page = artifact({ visibility: 'organization', tier, scopeId: 'scope1', organizationId: 'org_42' });
+      expect(await checkVisibility(page, user({ organizationId: 'org_42' }))).toEqual({ ok: true });
+    });
+
+    it('403s a viewer whose org is not the recorded one', async () => {
+      const page = artifact({ visibility: 'organization', organizationId: 'org_42' });
+      expect(await checkVisibility(page, user({ organizationId: 'org_99' }))).toMatchObject({ ok: false, status: 403 });
+    });
+
+    it('403s a viewer with no org', async () => {
+      const page = artifact({ visibility: 'organization', organizationId: 'org_42' });
+      expect(await checkVisibility(page, user({ organizationId: null }))).toMatchObject({ ok: false, status: 403 });
+    });
+
+    it('admits nobody else to a private page that still carries an org', async () => {
+      const page = artifact({ visibility: 'private', organizationId: 'org_42' });
+      expect(await checkVisibility(page, user({ organizationId: 'org_42' }))).toMatchObject({ ok: false, status: 403 });
+    });
+
+    it('reads only scopeId on an organization-tier page', async () => {
+      const page = artifact({
+        visibility: 'organization',
+        tier: 'organization',
+        scopeId: 'org_42',
+        organizationId: 'org_99',
+      });
+      expect(await checkVisibility(page, user({ organizationId: 'org_99' }))).toMatchObject({ ok: false, status: 403 });
     });
   });
 

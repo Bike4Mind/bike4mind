@@ -22,6 +22,9 @@ import {
   type LakeSupersession,
   DocumentDateSource,
   FabFileSourceType,
+  VECTORIZE_FAILURE_CAUSES,
+  OWNER_ACTION_VECTORIZE_CAUSES,
+  type VectorizeFailureCause,
   GENERATED_ASSET_LINEAGE_ROLES,
   KnowledgeType,
   countTagPathsByTagSet,
@@ -481,6 +484,11 @@ export class FabFileChunkRepository extends BaseRepository<IFabFileChunkDocument
       { $project: { _id: 0, terminalChunkCount: 1, embeddedChunkCount: 1, embeddedCharCount: 1 } },
     ]);
     return agg ?? { terminalChunkCount: 0, embeddedChunkCount: 0, embeddedCharCount: 0 };
+  }
+
+  async findAnyChunkId(fabFileId: string): Promise<string | null> {
+    const doc = await this.fabFileChunkModel.findOne({ fabFileId }).select({ _id: 1 }).lean();
+    return doc ? String(doc._id) : null;
   }
 
   async findVectorlessChunkIds(fabFileId: string): Promise<string[]> {
@@ -2064,6 +2072,62 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     return previous?.error ?? null;
   }
 
+  /** Records a failure for the current chunk set, returning true only for its first error. */
+  async recordVectorizeFailure(
+    fabFileId: string,
+    cause: VectorizeFailureCause,
+    error: string,
+    vectorsPendingSince: Date | null
+  ): Promise<boolean> {
+    // update-validators-off: the pipeline preserves the stored error and accepts only a typed cause.
+    const previous = await this.fabFileModel.findOneAndUpdate(
+      {
+        _id: fabFileId,
+        chunkCount: { $gt: 0 },
+        deletedAt: null,
+        vectorsPendingSince,
+        $or: [
+          { vectorized: { $ne: true } },
+          { $expr: { $lt: [{ $ifNull: ['$vectorizedChunkCount', 0] }, '$chunkCount'] } },
+        ],
+      },
+      [
+        {
+          $set: {
+            isVectorizing: false,
+            error: {
+              $cond: [{ $eq: [{ $ifNull: ['$error', ''] }, ''] }, { $literal: error }, '$error'],
+            },
+            // A sibling's retryable failure must not erase an owner-only refusal.
+            vectorizeFailureCause: OWNER_ACTION_VECTORIZE_CAUSES.includes(cause)
+              ? cause
+              : {
+                  $cond: [
+                    { $in: ['$vectorizeFailureCause', OWNER_ACTION_VECTORIZE_CAUSES] },
+                    '$vectorizeFailureCause',
+                    cause,
+                  ],
+                },
+          },
+        },
+      ],
+      { returnDocument: 'before', updatePipeline: true }
+    );
+    return previous !== null && !previous.error;
+  }
+
+  async updateVectorizeGeneration(
+    fabFileId: string,
+    vectorsPendingSince: Date | null,
+    fields: Partial<IFabFileDocument>
+  ): Promise<boolean> {
+    const result = await this._plainUpdate(
+      { _id: fabFileId, chunkCount: { $gt: 0 }, vectorsPendingSince, deletedAt: null },
+      fields
+    );
+    return result !== null;
+  }
+
   /**
    * Advance a file's partial vectorize progress WITHOUT ever regressing it or reopening a
    * settled file. A file's chunks fan out across several vectorize messages, each of which
@@ -2077,14 +2141,12 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
    * be settled: either `chunkEmbeddingModelStampedAt` is still unset, or the stamp is there but
    * the stored count is still short of `chunkCount` - a file only a stale terminal write could
    * have left in, and one a later message must still be able to repair. The stamp (not
-   * `vectorized`/`isVectorizing`) is the terminal marker because `vectorized: true` +
-   * `isVectorizing: false` is also the state chunking leaves behind at count 0 (see
-   * fabFileService/chunk.ts), and re-chunking clears the stamp for the next round.
+   * `vectorized`/`isVectorizing`) is the terminal marker: rows written before `vectorized` meant
+   * "every chunk" can read true while short, and re-chunking clears the stamp for the next round.
    *
    * The lake-health rollups move with the count, so they ride the same guarded write.
    *
-   * Sets `vectorized: true` when it advances, and derives `isVectorizing` from whether the new
-   * count is still short of `chunkCount`; the terminal state itself is stamped by
+   * Derives `vectorized` and `isVectorizing` from whether the new count has reached `chunkCount`; the terminal state itself is stamped by
    * stampChunkEmbeddingModel.
    *
    * Returns true if this call advanced the file.
@@ -2092,11 +2154,13 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   async advanceVectorizeProgress(
     fabFileId: string,
     vectorizedChunkCount: number,
-    rollup?: { embeddedChunkCount: number; embeddedCharCount: number }
+    rollup?: { embeddedChunkCount: number; embeddedCharCount: number },
+    vectorsPendingSince?: Date | null
   ): Promise<boolean> {
     const result = await this.fabFileModel.findOneAndUpdate(
       {
         _id: fabFileId,
+        ...(vectorsPendingSince === undefined ? {} : { chunkCount: { $gt: 0 }, vectorsPendingSince }),
         $and: [
           {
             $or: [
@@ -2114,7 +2178,9 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
       [
         {
           $set: {
-            vectorized: true,
+            vectorized: {
+              $and: [{ $gt: [{ $ifNull: ['$chunkCount', 0] }, 0] }, { $gte: [vectorizedChunkCount, '$chunkCount'] }],
+            },
             vectorizedChunkCount,
             // Derived, not a literal true: a repair landing the count exactly on chunkCount would
             // otherwise leave a settled file flagged as vectorizing, which the guard above then
@@ -3222,6 +3288,10 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
                 // every pass until it finishes chunking again, duplicating the wave's own send and
                 // spending a CHUNK_RESCUE_MAX_PER_RUN slot each time.
                 vectorizeEnqueueFailedAt: null,
+                vectorsPendingSince: null,
+                vectorizeRepairAttempts: 0,
+                vectorizeRepairAttemptedAt: null,
+                vectorizeFailureCause: null,
                 // The two machine-written pipeline markers, and NOT `notes` (#2016). `notes` is the
                 // owner's own text: blanking it here silently deleted whatever they had typed on
                 // every "Rebuild passages" wave and every per-file reprocess. Clearing these two is
@@ -4152,6 +4222,10 @@ const FabFileSchema = new Schema<IFabFileDocument, IFabFileModel>(
     embeddingModel: { type: String, required: false },
     chunkEmbeddingModelStampedAt: { type: Date, required: false },
     vectorizeEnqueueFailedAt: { type: Date, required: false, default: null },
+    vectorsPendingSince: { type: Date, required: false, default: null },
+    vectorizeRepairAttempts: { type: Number, required: false, default: 0 },
+    vectorizeRepairAttemptedAt: { type: Date, required: false, default: null },
+    vectorizeFailureCause: { type: String, enum: [...VECTORIZE_FAILURE_CAUSES, null], required: false, default: null },
 
     system: { type: Boolean, default: false },
     systemPriority: { type: Number, default: 999 },
@@ -4434,6 +4508,13 @@ FabFileSchema.index({ status: 1, chunkCount: 1, deletedAt: 1, createdAt: 1 });
 FabFileSchema.index(
   { vectorizeEnqueueFailedAt: 1 },
   { partialFilterExpression: { vectorizeEnqueueFailedAt: { $type: 'date' } } }
+);
+
+// Vector repair sweep (buildVectorRepairScanFilter). Partial: only files still short of vectors
+// carry the date.
+FabFileSchema.index(
+  { vectorsPendingSince: 1 },
+  { partialFilterExpression: { vectorsPendingSince: { $type: 'date' } } }
 );
 
 // Batch file queries

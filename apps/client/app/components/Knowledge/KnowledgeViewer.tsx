@@ -65,6 +65,7 @@ import {
   clearSessionScopedViewerState,
   replacePendingFileText,
   saveOpenArtifactContent,
+  setPendingMessageFiles,
 } from '@client/app/hooks/useSessionLayout';
 import { getContentFromFabfile } from '@client/app/utils/fabFileUtils';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
@@ -88,6 +89,7 @@ import {
 import ChessBoard from '../Chess/ChessBoard';
 import InteractiveChessBoard from '../Chess/InteractiveChessBoard';
 import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
+import { useFileUrlWhenReady } from '@client/app/hooks/useFileUrlWhenReady';
 import { StreamedChatCompletionAction, type IMessageDataToClient } from '@bike4mind/common';
 import { z } from 'zod';
 import XLSXViewer from './XLSXViewer';
@@ -1121,6 +1123,32 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     if (!isAiEditableOfficeFile(item)) replacePendingFileText(fileId, text);
   };
 
+  // An Office edit moves the file to a new storage path, which kills the link every open copy holds, so
+  // the fresh file replaces it in each source knowledgeItems reads. A new chat's files sit under ''.
+  const refreshEditedFile = async (fileId: string) => {
+    const refreshedFile = await getFabFileByIdFromServer(fileId);
+    const swap = (files: IFabFileDocument[]) => files.map(f => (f.id === fileId ? refreshedFile : f));
+
+    setWorkBenchFiles(currentSessionId ?? '', swap);
+    queryClient.setQueryData<IFabFileDocument[]>(
+      fabFileKeys.ownBySession(currentSessionId ?? ''),
+      files => files && swap(files)
+    );
+    queryClient.setQueriesData<IFabFileDocument[]>(
+      { queryKey: ['system-prompt-files'] },
+      files => files && swap(files)
+    );
+    setPendingMessageFiles(items =>
+      items.map(item => (item.fabFile.id === fileId ? { ...item, fabFile: refreshedFile } : item))
+    );
+    if (useSessionLayout.getState().previewFile?.id === fileId) {
+      setSessionLayout({ previewFile: refreshedFile });
+    }
+    // SessionsContext rebuilds a notebook's files from the cached file list, which still holds the dead link.
+    queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
+    setFileRefreshKey(prev => prev + 1);
+  };
+
   const handleEditSubmit = async (instruction: string, options: EditOptions) => {
     const currentItem = knowledgeItems[selectedTabIndex];
     if (!currentItem || currentItem.type !== 'file') return;
@@ -1140,15 +1168,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       if (options.applyImmediately) {
         updateAttachedTile(currentItem, fileId, response.data.modified);
         toast.success('Edit applied successfully');
-        // Refetch to get a fresh signed URL and bypass the cache.
-        const refreshedFile = await getFabFileByIdFromServer(fileId);
-        if (currentSessionId) {
-          setWorkBenchFiles(
-            currentSessionId,
-            workBenchFiles.map(f => (f.id === fileId ? refreshedFile : f))
-          );
-        }
-        setFileRefreshKey(prev => prev + 1);
+        await refreshEditedFile(fileId);
       } else if (options.returnDiff) {
         setEditResult(response.data);
         setIsDiffPreviewOpen(true);
@@ -1181,15 +1201,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       setIsDiffPreviewOpen(false);
       setEditResult(null);
 
-      // Refetch to get a fresh signed URL and bypass the cache.
-      const refreshedFile = await getFabFileByIdFromServer(fileId);
-      if (currentSessionId) {
-        setWorkBenchFiles(
-          currentSessionId,
-          workBenchFiles.map(f => (f.id === fileId ? refreshedFile : f))
-        );
-      }
-      setFileRefreshKey(prev => prev + 1);
+      await refreshEditedFile(fileId);
     } catch (error) {
       console.error('Apply edit failed:', error);
       toast.error(serverStorageLimitMessage(error) ?? 'Failed to apply changes');
@@ -1646,18 +1658,17 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       >
         <Box
           sx={{
-            display: 'grid',
-            // On phones the toolbar has too many icon buttons to fit beside the file
-            // selector, so stack them (selector on top, controls below) and let the
-            // controls row wrap - otherwise download/close overflow off-screen (#457).
-            // The selector's floor: globals.css `min-width: 0` lets the controls take every pixel of a
-            // narrow panel and squeeze it to a sliver; with it they wrap instead.
-            gridTemplateColumns: isMobile ? '1fr' : 'minmax(160px, 1fr) auto',
+            // The controls sit beside the selector while their widest button group fits there, else
+            // on a row of their own below it (always on phones, where the icon buttons would overflow).
+            display: 'flex',
+            flexWrap: 'wrap',
             gap: '1rem',
             width: '100%',
+            // Lets the button groups below cap their width at 100cqi.
+            containerType: 'inline-size',
           }}
         >
-          <Grid sm xs={12}>
+          <Box sx={{ flex: isMobile ? '1 1 100%' : '1 1 160px' }}>
             <Select
               className="knowledge-viewer-select"
               size="sm"
@@ -1681,15 +1692,29 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                 </Option>
               ))}
             </Select>
-          </Grid>
+          </Box>
 
           <Grid
             sx={(theme: Theme) => ({
+              // The huge grow hands the free space to the controls first, up to max-content; the
+              // selector takes what is left. The min-content floor (globals.css sets `min-width: 0`)
+              // is the widest button group, so the row wraps instead of squeezing a group.
+              flex: '1000000 1 0px',
+              minWidth: 'min-content',
+              maxWidth: 'max-content',
+              ml: isMobile ? 0 : 'auto',
               display: 'flex',
               flexWrap: 'wrap',
               rowGap: '8px',
               gap: '8px',
               justifyContent: isMobile ? 'flex-start' : 'flex-end',
+              // A group never shrinks below its buttons (the Tooltip spans would collapse and stack
+              // them on top of each other); one wider than the whole toolbar wraps its own buttons.
+              '& > .MuiButtonGroup-root': {
+                flexWrap: 'wrap',
+                width: 'max-content',
+                maxWidth: '100cqi',
+              },
               '& .MuiSvgIcon-root, .lucide-picture-in-picture, .lucide-x': {
                 height: '16px',
                 width: '16px',
@@ -1698,7 +1723,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                 backgroundColor: theme.palette.neutral.softHoverBg,
               },
             })}
-            xs
           >
             <Tooltip title={showLineNumbers ? 'Hide Line Numbers' : 'Show Line Numbers'} disableInteractive>
               <IconButton
@@ -1811,6 +1835,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                         !isWithinSizeLimit(knowledgeItems[selectedTabIndex])
                       }
                       data-testid="knowledgeviewer-ai-edit-btn"
+                      aria-label="Edit with AI"
                     >
                       <EditOutlinedIcon />
                     </IconButton>
@@ -1855,6 +1880,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                         },
                       }),
                     })}
+                    data-testid="knowledgeviewer-copy-btn"
+                    aria-label="Copy content"
                   >
                     {isCopying ? <CheckIcon sx={{ fontSize: 16 }} /> : <ContentCopyIcon sx={{ fontSize: 16 }} />}
                   </IconButton>
@@ -2493,7 +2520,7 @@ const KnowledgeContent: React.FC<{
  */
 export const FileContent = ({
   file,
-  signedUrl,
+  signedUrl: initialSignedUrl,
   fetching,
   bustCache = false,
   showLineNumbers = false,
@@ -2506,36 +2533,27 @@ export const FileContent = ({
 }) => {
   const [content, setContent] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
-  const [readyToShow, setReadyToShow] = useState(false);
+  const { fileUrl: signedUrl, waiting: waitingForUrl } = useFileUrlWhenReady(file, initialSignedUrl);
   // The passage a citation click asked us to mark (#3038), narrowed to THIS file. The anchor is a
   // single store slot shared by every open tab, so without the id guard a citation into one
   // document would mark whatever text happens to collide in the others.
   const citedAnchor = useSessionLayout(s => s.citedPassage);
   const citedPassage = citedPassageForFile(citedAnchor, file?.id);
 
-  // The signed URL takes a while to be ready; wait for it before showing content.
-  useEffect(() => {
-    setReadyToShow(false);
-    let timeoutId: NodeJS.Timeout | null = null;
-    if (signedUrl) {
-      setReadyToShow(true);
-      return;
-    }
-    timeoutId = setTimeout(() => setReadyToShow(true), 10000);
-    return () => {
-      if (timeoutId) clearTimeout(timeoutId);
-    };
-  }, [file?.id, signedUrl]);
-
   useEffect(() => {
     const fetchContent = async () => {
       if (!file?.mimeType) return;
 
-      // The PDF branch below renders PdfViewer straight off `signedUrl` and never reads
-      // `content`; fetching it here would re-download the file and extract its text on the
-      // main thread through the lazily-loaded unpdf (and its ~1.6 MB pdf.js bundle) for nothing.
-      // Audio and video play straight off the URL too; their bytes are never text.
-      if (file.mimeType === SupportedFabFileMimeTypes.PDF || isMediaOnlyMimeType(file.mimeType)) {
+      // These viewers load their own bytes. For text, wait for the URL hook so a separate
+      // metadata request cannot keep the viewer loading after the polling window ends.
+      if (
+        !signedUrl ||
+        file.mimeType === SupportedFabFileMimeTypes.PDF ||
+        file.mimeType === SupportedFabFileMimeTypes.DOCX ||
+        file.mimeType === SupportedFabFileMimeTypes.XLS ||
+        file.mimeType === SupportedFabFileMimeTypes.XLSX ||
+        isMediaOnlyMimeType(file.mimeType)
+      ) {
         setContent('');
         setIsLoading(false);
         return;
@@ -2545,10 +2563,7 @@ export const FileContent = ({
         setIsLoading(true);
 
         // If the signed URL is expired or about to expire (within 5 minutes), refresh it
-        if (
-          !signedUrl ||
-          (file.fileUrlExpireAt && new Date(file.fileUrlExpireAt).getTime() - Date.now() < 5 * 60 * 1000)
-        ) {
+        if (file.fileUrlExpireAt && new Date(file.fileUrlExpireAt).getTime() - Date.now() < 5 * 60 * 1000) {
           const refreshedFile = await getFabFileByIdFromServer(file.id);
           if (refreshedFile.fileUrl) {
             const fetchedContent = await getContentFromFabfile({
@@ -2562,7 +2577,7 @@ export const FileContent = ({
         }
 
         const fetchedContent = await getContentFromFabfile({
-          fileUrl: signedUrl || file.fileUrl,
+          fileUrl: signedUrl,
           mimeType: file.mimeType,
           bustCache,
         });
@@ -2577,19 +2592,19 @@ export const FileContent = ({
     };
 
     fetchContent();
-  }, [file?.id, file?.mimeType, file?.fileUrlExpireAt, file?.fileUrl, signedUrl, bustCache]); // specific file properties, not the whole file object
+  }, [file?.id, file?.mimeType, file?.fileUrlExpireAt, signedUrl, bustCache]); // specific file properties, not the whole file object
 
-  // The player re-signs its own URL, so it does not wait for the signed-URL grace period below.
+  // The player re-signs its own URL, so it does not wait for the file's link below.
   if (file && !fetching && isMediaOnlyMimeType(file.mimeType)) {
     return (
       <Stack spacing={2} sx={{ p: 2, height: '100%', overflow: 'auto' }}>
-        <MediaPlayer file={{ ...file, fileUrl: signedUrl || file.fileUrl }} />
+        <MediaPlayer file={{ ...file, fileUrl: signedUrl }} />
         <GenerationDetails file={file} />
       </Stack>
     );
   }
 
-  if (!file || fetching || isLoading || !readyToShow) {
+  if (!file || fetching || isLoading || waitingForUrl) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
         <CircularProgress />
@@ -2693,7 +2708,7 @@ export const FileContent = ({
     case SupportedFabFileMimeTypes.JSON:
       return <JSONViewer content={content} />;
     case SupportedFabFileMimeTypes.TXT_PLAIN:
-      if (!signedUrl && readyToShow)
+      if (!signedUrl)
         return (
           <Stack display={'flex'} justifyContent={'center'} alignItems={'center'}>
             <Typography level="h1" color="danger">

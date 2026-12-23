@@ -81,7 +81,14 @@ export function retryAfterMs(res: Response, text: string, attempt: number, nowMs
   return DEFAULT_429_WAIT_MS * 2 ** attempt;
 }
 
-export async function call(api: LakeRagApi, method: string, path: string, body?: unknown): Promise<Json> {
+export async function call(
+  api: LakeRagApi,
+  method: string,
+  path: string,
+  body?: unknown,
+  /** Reads a 2xx body that is not plain JSON, such as a server-sent event stream. */
+  parse: (text: string) => Json = text => (text ? (JSON.parse(text) as Json) : {})
+): Promise<Json> {
   const url = lakeRagUrl(api.baseUrl, path);
   const { fetch: fetchImpl, sleep, now } = resolved(api);
   const send = (authorization: string) =>
@@ -120,7 +127,7 @@ export async function call(api: LakeRagApi, method: string, path: string, body?:
       }
     }
     if (!res.ok) throw new LakeRagHttpError(`${method} ${path} -> ${res.status}: ${bodyExcerpt(text)}`, res.status);
-    return text ? (JSON.parse(text) as Json) : {};
+    return parse(text);
   }
 }
 

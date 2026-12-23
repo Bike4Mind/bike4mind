@@ -863,6 +863,29 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
     });
   }
 
+  async findOpenAgentVoiceHoldsByUserId(userId: string, startedAfter: Date) {
+    // Deleting the notebook does not end its call, so a hold counts whatever its session's state.
+    const sessions = await this.sessionModel
+      .find(
+        {
+          userId,
+          voiceSessionStartedAt: { $gt: startedAfter },
+          voiceReservedCredits: { $gt: 0 },
+          voiceBilledCredits: { $exists: false },
+        },
+        { voiceSessionStartedAt: 1, voiceConnectedAt: 1, voiceLastActivityAt: 1, voiceProviderConversationId: 1 }
+      )
+      .setOptions({ includeDeleted: true, [INCLUDE_TEMPORARY_SESSIONS_OPTION]: true })
+      .lean();
+    return sessions.map(s => ({
+      sessionId: String(s._id),
+      voiceSessionStartedAt: s.voiceSessionStartedAt as Date,
+      voiceConnectedAt: s.voiceConnectedAt ?? null,
+      voiceLastActivityAt: s.voiceLastActivityAt ?? null,
+      voiceProviderConversationId: s.voiceProviderConversationId ?? null,
+    }));
+  }
+
   async findStaleVoiceHolds(startedBefore: Date, realtimeStartedBefore: Date, limit: number) {
     // Served by the partial voiceSessionStartedAt_1_openVoiceHold index; keep the top-level
     // `voiceReservedCredits: { $gt: 0 }`, which is what lets the planner use it.
@@ -967,6 +990,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           voiceMinimumCredits: 1,
           voiceConnectBy: 1,
           voiceConnectedAt: 1,
+          voiceLastActivityAt: 1,
           voiceProviderConversationId: 1,
         },
       }
@@ -980,6 +1004,7 @@ export class SessionRepository extends BaseRepository<ISessionDocument> implemen
           connectBy: before.voiceConnectBy ?? undefined,
           // As of the claim, so a connect signal that landed after the settler's own read still counts.
           connectedAt: before.voiceConnectedAt ?? undefined,
+          lastActivityAt: before.voiceLastActivityAt ?? undefined,
           providerConversationId: before.voiceProviderConversationId ?? undefined,
         }
       : null;

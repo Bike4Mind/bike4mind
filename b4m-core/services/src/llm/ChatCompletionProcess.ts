@@ -85,6 +85,7 @@ import {
   readOrgModelPolicy,
   createMutex,
   ModerationThrottleError,
+  hasChunkContent,
 } from '@bike4mind/common';
 import { fallbackThinkingVisibility } from '../thinkingVisibility';
 import { resolveUsageProject } from './usageProject';
@@ -135,6 +136,7 @@ import {
 } from './llmErrorPredicates';
 import { TurnTimingRecorder } from './turnTiming';
 import type { FabFileNotice } from '@bike4mind/utils';
+import { canonicalId } from '../utils/objectIds';
 import { buildAttachmentNoticePrompt, toAttachmentNoticeStrings } from './attachmentNotices';
 import { buildPromptMetaModel } from './buildPromptMetaModel';
 import { chatReasoningOptionsFor } from './chatReasoningOptions';
@@ -263,6 +265,7 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import type { ImageToolConfig } from './tools/implementation/imageGeneration';
 import {
   applyModerationHit,
+  isModerationBlock,
   isModerationStrike,
   MODERATION_POLICY,
   moderationEscalationAlert,
@@ -970,9 +973,7 @@ export function shouldDeferCorpusToRetrieval(input: {
 
 /**
  * Whether an attached file's chunk TEXT is actually readable by the knowledge tools right now.
- * `vectorized` is set true at CHUNKING completion, not embedding completion (see
- * fabFileService/chunk.ts: `vectorized = chunks.length > 0`, written in the same update as
- * `chunkCount`), and `retrieve_knowledge_content`'s zero-result path is a chunk-TEXT read
+ * Chunk content is enough: `retrieve_knowledge_content`'s zero-result path is a chunk-TEXT read
  * (findTextsByFabFileId) with no embedding dependency. So this is deliberately looser than
  * `resolveCorpusInlinePlan`'s fully-vectorized-and-same-embedding-space bar, which gates semantic
  * RANKING quality, not whether the tool has any text to hand back at all. Do not tighten this to
@@ -984,7 +985,7 @@ export function shouldDeferCorpusToRetrieval(input: {
 export function attachmentHasIndexedContent(
   file: Pick<IFabFileDocument, 'vectorized' | 'chunkCount' | 'deletedAt' | 'archivedAt'>
 ): boolean {
-  return !file.deletedAt && !file.archivedAt && (Boolean(file.vectorized) || (file.chunkCount ?? 0) > 0);
+  return !file.deletedAt && !file.archivedAt && hasChunkContent(file);
 }
 
 /**
@@ -3252,11 +3253,19 @@ export class ChatCompletionProcess {
             await new OpenaiModerationsService(moderationOpenaiKey, logger).checkPrompt(message);
           } catch (moderationError) {
             if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
-            // On a flag, record a per-user moderation hit and auto-escalate (throttle to
-            // suspend_pending) BEFORE rethrowing to block this prompt. Recording
+            // A flag below the block floor (see isModerationBlock) is only logged and the turn
+            // continues. A blocking flag records a per-user moderation hit and auto-escalates
+            // (throttle to suspend_pending) BEFORE rethrowing to block this prompt. Recording
             // must never mask the block, so its own failure is swallowed with a warning.
             // A flag the turn's key is excepted from does neither: the turn continues.
-            if (!(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))) {
+            if (!isModerationBlock(moderationError)) {
+              logger.info('[Moderation] Prompt flag below the block floor; turn continued', {
+                provider: 'openai',
+                categories: moderationError.categories,
+              });
+            } else if (
+              !(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))
+            ) {
               throw await this.recordPromptModerationHit('openai', moderationError, questId, logger);
             }
           }
@@ -3273,6 +3282,9 @@ export class ChatCompletionProcess {
               await this.getBedrockGuardrailsService(guardrailId, guardrailVersion, logger).checkPrompt(message);
             } catch (moderationError) {
               if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
+              // No isModerationBlock gate, unlike the OpenAI branch above: Bedrock reports no
+              // per-category scores, so every Bedrock flag is already a strike and the gate
+              // would be a no-op. Add one here if Bedrock ever starts reporting confidence.
               if (!(await this.keyModerationExceptionApplies('bedrock', moderationError.categories, questId, logger))) {
                 throw await this.recordPromptModerationHit('bedrock', moderationError, questId, logger);
               }
@@ -4603,7 +4615,7 @@ export class ChatCompletionProcess {
         }),
         urls: urlMessages,
         attachedFiles: fabMessages,
-        // Caller-supplied systemPrompt, reachable from both POST /api/chat and /api/ai/llm.
+        // Caller-supplied systemPrompt, reachable from both POST /api/chat and /api/v1/turns.
         // Appended last so it sits at the tail of the stack - after even the caller's own
         // attached files/URLs above. Note this is assembly order only: in the retention table
         // it outranks lake grounding, so it defers by prose, not by budget priority.
@@ -8624,15 +8636,22 @@ export class ChatCompletionProcess {
     embeddingFactory: EmbeddingRuntime,
     message: string,
     attachedFileTokenBudget: number,
-    modelInfo: ModelInfo
+    modelInfo: ModelInfo,
+    projectContext?: {
+      instructionFileIds: ReadonlySet<string>;
+      quietIfUnreadable: ReadonlySet<string>;
+    }
   ) {
     const scope = this.getScopeFilter(this.user, Permission.read, 'FabFile');
     const lakeAccess = await this.attachmentLakeAccess();
+    // Resolve legacy hex IDs by their canonical spelling, while keeping the stored spelling for cleanup.
+    const projectIds = projectContext && new Map(fabFileIds.map(id => [canonicalId(id), id]));
     const { files: convertedFabFiles, missingIds } = await fetchAndConvertFabFiles(
-      fabFileIds,
+      projectIds ? [...projectIds.keys()] : fabFileIds,
       { scope, lakeAccess },
       { db: this.db, storage: this.storage, logger: this.logger }
     );
+    const instructionTexts = new Map<string, { authorId: string; text: string }>();
     const {
       userMessages: promptMessages,
       deliveredFileIds,
@@ -8652,6 +8671,13 @@ export class ChatCompletionProcess {
         logger: this.logger,
         storage: this.storage,
         resizeImageForModel: ensureImageWithinDimensionLimit,
+        takeProjectInstructionText: projectContext
+          ? (file, text) => {
+              if (!projectContext.instructionFileIds.has(file.id)) return false;
+              instructionTexts.set(file.id, { authorId: file.userId, text });
+              return true;
+            }
+          : undefined,
       }
     );
 
@@ -8682,13 +8708,16 @@ When using tools that require file IDs (like edit_image), use the ID shown above
     // it can only be reported here. The file name is unknown by definition - the id is what the user
     // and an operator can match against the attachment.
     const allNotices: FabFileNotice[] = [
-      ...missingIds.map(id => ({
-        fabFileId: id,
-        fileName: id,
-        band: 'unresolved' as const,
-        message: `An attached file (id ${id}) could not be found or is no longer accessible, so its content was not sent.`,
-        delivered: false,
-      })),
+      ...missingIds
+        .filter(id => !projectContext?.quietIfUnreadable.has(id))
+        .map(id => projectIds?.get(id) ?? id)
+        .map(id => ({
+          fabFileId: id,
+          fileName: id,
+          band: 'unresolved' as const,
+          message: `An attached file (id ${id}) could not be found or is no longer accessible, so its content was not sent.`,
+          delivered: false,
+        })),
       ...fileNotices,
     ];
 
@@ -8704,6 +8733,7 @@ When using tools that require file IDs (like edit_image), use the ID shown above
       convertedFabFiles,
       deliveredFileIds,
       fullyDeliveredFileIds,
+      instructionTexts,
       fileNotices: allNotices,
     };
     return result;

@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   create: vi.fn(),
   claimForSending: vi.fn(),
   claimForStart: vi.fn(),
+  transitionStatus: vi.fn(),
   cancelPendingAttempts: vi.fn(),
   sendToQueue: vi.fn(),
   reconcile: vi.fn(),
@@ -43,6 +44,7 @@ vi.mock('@bike4mind/database', () => ({
     create: h.create,
     claimForSending: h.claimForSending,
     claimForStart: h.claimForStart,
+    transitionStatus: h.transitionStatus,
   },
   emailSendAttemptRepository: { cancelPendingAttempts: h.cancelPendingAttempts },
   emailTemplateRepository: { findById: h.findTemplate },
@@ -106,6 +108,7 @@ beforeEach(() => {
   h.create.mockImplementation(async (input: Record<string, unknown>) => ({ id: 'job-2', ...input }));
   h.claimForSending.mockResolvedValue(draftJob);
   h.claimForStart.mockResolvedValue(draftJob);
+  h.transitionStatus.mockResolvedValue(true);
   h.cancelPendingAttempts.mockResolvedValue(3);
   h.sendToQueue.mockResolvedValue(undefined);
 });
@@ -302,6 +305,14 @@ describe('POST /api/admin/email/jobs/:id/clone', () => {
 
     expect(h.create.mock.calls[0][0]).not.toHaveProperty('webVersionToken');
   });
+
+  it('leaves the newsletter issue behind, so the issue keeps saving into the source campaign', async () => {
+    h.findById.mockResolvedValue({ ...draftJob, newsletter: { issueId: 'issue-1' } });
+
+    await call(cloneHandler, 'POST');
+
+    expect(h.create.mock.calls[0][0]).not.toHaveProperty('newsletter');
+  });
 });
 
 describe('POST /api/admin/email/jobs/:id/schedule', () => {
@@ -338,6 +349,102 @@ describe('POST /api/admin/email/jobs/:id/cancel', () => {
     expect(h.update.mock.calls[0][0]).not.toHaveProperty('cancelledCount');
     expect(h.reconcile).toHaveBeenCalledWith('job-1');
     expect(h.update.mock.invocationCallOrder[0]).toBeLessThan(h.reconcile.mock.invocationCallOrder[0]);
+  });
+
+  const scheduledJob = {
+    ...draftJob,
+    status: 'scheduled',
+    overallStatus: 'draft',
+    updatedAt: new Date('2030-01-01T00:00:00Z'),
+  };
+
+  const expectInFlightCancel = () => {
+    expect(h.update).toHaveBeenCalledExactlyOnceWith({ id: 'job-1', status: 'cancelled', overallStatus: 'partial' });
+    expect(h.reconcile).toHaveBeenCalledExactlyOnceWith('job-1');
+    expect(h.update.mock.invocationCallOrder[0]).toBeLessThan(h.reconcile.mock.invocationCallOrder[0]);
+    expect(h.audit).toHaveBeenCalledTimes(1);
+  };
+
+  const expectNothingCancelled = () => {
+    expect(h.update).not.toHaveBeenCalled();
+    expect(h.cancelPendingAttempts).not.toHaveBeenCalled();
+    expect(h.reconcile).not.toHaveBeenCalled();
+    expect(h.audit).not.toHaveBeenCalled();
+  };
+
+  it('returns a scheduled campaign that never started to draft', async () => {
+    h.findById.mockResolvedValue(scheduledJob);
+
+    const { res } = await call(cancelHandler, 'POST');
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toMatchObject({
+      success: true,
+      message: 'Cancelled the schedule and returned the campaign to draft',
+      cancelledCount: 0,
+    });
+    expect(h.transitionStatus).toHaveBeenCalledExactlyOnceWith('job-1', 'scheduled', 'draft', scheduledJob.updatedAt, [
+      'scheduledAt',
+      'confirmedRecipientCount',
+    ]);
+    expect(h.update).not.toHaveBeenCalled();
+    expect(h.cancelPendingAttempts).not.toHaveBeenCalled();
+    expect(h.reconcile).not.toHaveBeenCalled();
+    expect(h.audit).toHaveBeenCalledTimes(1);
+    expect(h.audit.mock.calls[0][1]).toMatchObject({
+      action: 'email.job.cancelled',
+      summary: `cancelled the schedule of email job ${scheduledJob.name}`,
+      details: { cancelledCount: 0, wholeJob: true, returnedToDraft: true },
+    });
+  });
+
+  it.each([
+    ['the scheduler queues the campaign', { status: 'queued' }],
+    ['a manual send claims the campaign', { overallStatus: 'sending' }],
+  ])('stops the send when %s first', async (_label, state) => {
+    h.transitionStatus.mockResolvedValue(false);
+    h.findById.mockResolvedValueOnce(scheduledJob).mockResolvedValueOnce({ ...scheduledJob, ...state });
+
+    const { res } = await call(cancelHandler, 'POST');
+
+    expect(res._getStatusCode()).toBe(200);
+    expectInFlightCancel();
+  });
+
+  it.each([
+    ['409 when the campaign was edited but is still scheduled', scheduledJob, 409],
+    ['400 when the schedule was already cancelled', { ...scheduledJob, status: 'draft' }, 400],
+    ['404 when the campaign was deleted', null, 404],
+  ])('answers %s, without cancelling anything', async (_label, reread, statusCode) => {
+    h.transitionStatus.mockResolvedValue(false);
+    h.findById.mockResolvedValueOnce(scheduledJob).mockResolvedValueOnce(reread);
+
+    await expect(call(cancelHandler, 'POST')).rejects.toMatchObject({ statusCode });
+
+    expectNothingCancelled();
+  });
+
+  it.each([
+    ['a scheduled campaign with a send under way', { status: 'scheduled', overallStatus: 'sending' }],
+    ['a processing campaign', { status: 'processing', overallStatus: 'draft' }],
+  ])('marks %s cancelled and partial', async (_label, state) => {
+    h.findById.mockResolvedValue({ ...scheduledJob, ...state });
+
+    await call(cancelHandler, 'POST');
+
+    expect(h.transitionStatus).not.toHaveBeenCalled();
+    expectInFlightCancel();
+  });
+
+  it('leaves the status alone when cancelling chosen recipients', async () => {
+    h.findById.mockResolvedValue(scheduledJob);
+
+    await call(cancelHandler, 'POST', { recipientIds: ['r1'] });
+
+    expect(h.cancelPendingAttempts).toHaveBeenCalledWith('job-1', ['r1']);
+    expect(h.transitionStatus).not.toHaveBeenCalled();
+    expect(h.update).not.toHaveBeenCalled();
+    expect(h.reconcile).toHaveBeenCalledWith('job-1');
   });
 });
 

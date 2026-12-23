@@ -18,6 +18,7 @@ import type { DirectStepModes } from '@shared/directSteps';
 
 function fakeLocal(modes: DirectStepModes, fail: (request: LocalGenerationRequest) => boolean = () => false) {
   const requests: LocalGenerationRequest[] = [];
+  const standIns = new Set<string>();
   let uploads = 0;
   const generator = (step: LocalGenerator['step']): LocalGenerator => ({
     id: `fake-${step}`,
@@ -39,12 +40,17 @@ function fakeLocal(modes: DirectStepModes, fail: (request: LocalGenerationReques
     makeWorkDir: vi.fn(async () => '/tmp/work'),
     removeWorkDir: vi.fn(async () => undefined),
     upload: vi.fn(async () => (++uploads).toString(16).padStart(24, '0')),
-    keep: vi.fn(async ({ mimeType }) => {
+    keep: vi.fn(async ({ mimeType }, options?: { standIn?: boolean }) => {
       const extension = mimeType === 'image/png' ? 'png' : mimeType === 'video/mp4' ? 'mp4' : 'wav';
-      return `local_${(++uploads).toString(16).padStart(32, '0')}.${extension}`;
+      const id = `local_${(++uploads).toString(16).padStart(32, '0')}.${extension}`;
+      if (options?.standIn) standIns.add(id);
+      return id;
     }),
     locate: vi.fn(async (fileId: string) => `/data/production-media/${fileId}`),
-    download: vi.fn(async (fileId: string) => `/tmp/work/input-${fileId}`),
+    isStandIn: vi.fn(async (fileId: string) => standIns.has(fileId)),
+    keyFrame: vi.fn(async (fileId: string): Promise<{ path?: string; note?: string }> => ({
+      path: fileId.startsWith('local_') ? `/data/production-media/${fileId}` : `/tmp/work/input-${fileId}`,
+    })),
   };
   return { local, requests };
 }
@@ -394,7 +400,12 @@ describe('production tools', () => {
         inputPath: expect.stringContaining('production-media'),
         durationSeconds: 4,
       });
-      expect(local.download).not.toHaveBeenCalled();
+      expect(local.keyFrame).toHaveBeenCalledWith(
+        current().shots[0]!.chosenFileId,
+        '/tmp/work',
+        expect.anything(),
+        expect.anything()
+      );
       expect(local.upload).not.toHaveBeenCalled();
       expect(requests[0]?.signal).toBe(context.signal);
       expect(local.removeWorkDir).toHaveBeenCalledTimes(2);
@@ -407,6 +418,76 @@ describe('production tools', () => {
       expect(cut).toMatchObject({ clips: 1 });
       const video = current().timeline.tracks.find(track => track.id === 'director-video');
       expect(video?.clips[0]).toMatchObject({ fileId: made.clipFileId });
+    });
+
+    it('renders a local clip from the words for a shot with no chosen take', async () => {
+      const { client, context, current, requests } = withLocal(
+        composition({ shots: [shot({ prompt: undefined, voiceLine: 'Go' })] }),
+        { clips: 'local' }
+      );
+      const result = JSON.parse(await productionGenerateShotTool.run({ compositionId: ID }, context));
+      expect(result.shots[0].problem).toBeUndefined();
+      expect(client.runAction).not.toHaveBeenCalled();
+      expect(requests.map(request => request.step)).toEqual(['clips']);
+      expect(requests[0]).not.toHaveProperty('inputPath');
+      expect(requests[0]).toMatchObject({ line: 'Go', options: { shotIndex: 0, shotCount: 1, captions: true } });
+      expect(current().shots[0]?.clipFileId).toBeDefined();
+    });
+
+    it('replaces a stand-in clip on a later call once the chosen image downloads', async () => {
+      const { context, current, requests, local } = withLocal(
+        composition({ shots: [shot({ fileIds: [TAKE], chosenFileId: TAKE })] }),
+        { clips: 'local' }
+      );
+      const note = 'its chosen image is not downloadable yet.';
+      vi.mocked(local.keyFrame).mockResolvedValueOnce({ note });
+      const first = JSON.parse(await productionGenerateShotTool.run({ compositionId: ID }, context));
+      expect(first.shots[0].problem).toBe(note);
+      const standIn = current().shots[0]!.clipFileId;
+      expect(standIn).toBeDefined();
+
+      vi.mocked(local.keyFrame).mockResolvedValueOnce({ note });
+      await productionGenerateShotTool.run({ compositionId: ID }, context);
+      expect(requests).toHaveLength(1);
+      expect(current().shots[0]!.clipFileId).toBe(standIn);
+
+      const third = JSON.parse(await productionGenerateShotTool.run({ compositionId: ID }, context));
+      expect(third.shots[0].problem).toBeUndefined();
+      expect(requests).toHaveLength(2);
+      expect(requests[1]).toMatchObject({ inputPath: `/tmp/work/input-${TAKE}` });
+      const replaced = current().shots[0]!.clipFileId;
+      expect(replaced).not.toBe(standIn);
+
+      await productionGenerateShotTool.run({ compositionId: ID }, context);
+      expect(requests).toHaveLength(2);
+      expect(current().shots[0]!.clipFileId).toBe(replaced);
+    });
+
+    it('retries a stand-in while another shot keeps the same Director call pending', async () => {
+      const { client, context, current, local, requests } = withLocal(
+        composition({
+          shots: [shot({ fileIds: [TAKE], chosenFileId: TAKE }), shot({ id: 'shot-2' })],
+        }),
+        { clips: 'local' }
+      );
+      const active = { ...context, sessionId: 'stand-in-with-pending-take' };
+      const input = { compositionId: ID };
+      const note = 'its chosen image is not downloadable yet.';
+      vi.mocked(local.keyFrame).mockResolvedValueOnce({ note }).mockResolvedValueOnce({ note });
+      client.runAction.mockResolvedValueOnce({ status: 'pending' }).mockResolvedValueOnce({ status: 'pending' });
+
+      expect(JSON.parse(await productionGenerateShotTool.run(input, active)).pending).toBe(true);
+      const standIn = current().shots[0]!.clipFileId;
+      expect(standIn).toBeDefined();
+      expect(JSON.parse(await productionGenerateShotTool.run(input, active)).pending).toBe(true);
+      expect(current().shots[0]!.clipFileId).toBe(standIn);
+
+      await productionGenerateShotTool.run(input, active);
+      expect(current().shots[0]!.clipFileId).not.toBe(standIn);
+      expect(requests.filter(request => request.shotId === 'shot-1')).toMatchObject([
+        { shotId: 'shot-1' },
+        { inputPath: `/tmp/work/input-${TAKE}` },
+      ]);
     });
 
     it('still asks for the steps left on the cloud, and names only those', async () => {
@@ -542,7 +623,7 @@ describe('production tools', () => {
       expect(under?.clips).toEqual([expect.objectContaining({ id: 'music-bed', volume: 0.35 })]);
     });
 
-    it('places a local sound effect at its shot start, capped at five seconds', async () => {
+    it('places a local sound effect at its shot start as a short accent', async () => {
       const { context, current, requests } = withLocal(composition({ shots: [shot({ durationMs: 8000 })] }), {
         soundEffects: 'local',
       });
@@ -550,9 +631,9 @@ describe('production tools', () => {
         { compositionId: ID, voiceover: false, soundEffects: [{ shotId: 'shot-1', prompt: 'whoosh' }] },
         context
       );
-      expect(requests).toEqual([expect.objectContaining({ step: 'soundEffects', durationSeconds: 5 })]);
+      expect(requests).toEqual([expect.objectContaining({ step: 'soundEffects', durationSeconds: 2 })]);
       const sfx = current().timeline.tracks.find(track => track.id === 'director-sfx');
-      expect(sfx?.clips).toEqual([expect.objectContaining({ id: 'shot-1-sfx', startMs: 0, durationMs: 5000 })]);
+      expect(sfx?.clips).toEqual([expect.objectContaining({ id: 'shot-1-sfx', startMs: 0, durationMs: 2000 })]);
     });
 
     it('asks for credits only for the audio left on the cloud, and runs only that in the cloud', async () => {

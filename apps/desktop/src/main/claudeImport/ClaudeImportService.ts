@@ -107,6 +107,8 @@ export interface ClaudeImportServiceDeps {
   logger: ClaudeImportLogger;
   /** The signed-in account's API client, or null while signed out. */
   webApi?: () => WebApi | null;
+  /** Each web sync pass that runs (signed in, sync on), so caches beside the chats refresh with them. */
+  onWebSyncPass?: () => void;
   /** The same client, for starting a web notebook from Desktop and discarding one never used. */
   notebookApi?: () => WebNotebookApi | null;
   /** True while Desktop runs a turn in that session (ChatService). */
@@ -670,6 +672,7 @@ export class ClaudeImportService {
     const api = this.deps.webApi?.() ?? null;
     if (!scopeKey || !api || this.disposed) return;
     if (!(await this.states.readSettings()).web.enabled) return;
+    this.deps.onWebSyncPass?.();
     const started = Date.now();
     const scope = await this.states.scope(scopeKey);
     const reconcile =

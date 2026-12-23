@@ -43,6 +43,14 @@ export function PlusIcon() {
   );
 }
 
+export function MinusIcon() {
+  return (
+    <Glyph>
+      <path d="M3.5 8h9" />
+    </Glyph>
+  );
+}
+
 export function SearchIcon() {
   return (
     <Glyph>
@@ -324,6 +332,15 @@ export function ContrastIcon() {
     <Glyph>
       <circle cx="8" cy="8" r="5.5" />
       <path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none" />
+    </Glyph>
+  );
+}
+
+/** Text size: a small T beside a large one. */
+export function TextSizeIcon() {
+  return (
+    <Glyph>
+      <path d="M1.5 7h5M4 7v6M7.5 3h7M11 3v10" />
     </Glyph>
   );
 }
