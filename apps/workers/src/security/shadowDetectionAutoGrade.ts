@@ -22,8 +22,9 @@ import { loadFastKeyCorroboration } from './fastKeyCorroboration';
  * automation, unless a named account was suspended or reinstated, another detector names it, or the
  * latest assessment says abuse, or says legitimate automation when a named account has spent credits. A
  * fast-key detection also stays ungraded while the account is corroborated now
- * (evaluateFastKeyCorroboration). A person grading in between wins. The rule is also stated in ShadowDetectionsTab.tsx and the description of
- * shadowDetectionAutoGradeAfterDays (common/src/schemas/settings.ts); keep them in sync.
+ * (evaluateFastKeyCorroboration). A person grading in between wins. The rule is also stated in
+ * ShadowDetectionsTab.tsx and the description of shadowDetectionAutoGradeAfterDays
+ * (common/src/schemas/settings.ts); keep them in sync.
  */
 
 export const AUTO_GRADED_DETECTORS = ['signupNetworkBurst', 'fastKeyFarming'] as const satisfies ShadowDetector[];
