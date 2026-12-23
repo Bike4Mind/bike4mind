@@ -277,12 +277,42 @@ function redirectsOf(hops: readonly string[], url: string, landing: URL, limits:
     .slice(-limits.redirects);
 }
 
+function urlDecoded(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** JSON string contents, with the optional escapes serializers add for `/` and for `&`, `<` and `>`. */
+function jsonForms(value: string): string[] {
+  const json = JSON.stringify(value).slice(1, -1);
+  return [json, json.replaceAll('/', '\\/')].flatMap(form => [
+    form,
+    form.replace(/[&<>]/g, char => `\\u00${char.charCodeAt(0).toString(16)}`),
+  ]);
+}
+
 /** The spellings of a cookie value a page can echo; none for a value too short to tell from ordinary text. */
 function cookieValueForms(value: string): string[] {
-  if (value.length < MIN_SECRET_CHARS) return [];
-  const urlValue = encodeURIComponent(value);
-  const htmlValue = value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-  return [...new Set([value, urlValue, htmlValue, htmlValue.replaceAll('"', '&quot;')])];
+  const forms = [value, urlDecoded(value)]
+    .filter(plain => plain.length >= MIN_SECRET_CHARS)
+    .flatMap(plain => {
+      const htmlValue = plain.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+      return [plain, encodeURIComponent(plain), htmlValue, htmlValue.replaceAll('"', '&quot;'), ...jsonForms(plain)];
+    });
+  // Hex digits in an escape may be written in either letter case.
+  const hexEscape = /(?<=%)[0-9a-f]{2}|(?<=\\u)[0-9a-f]{4}/gi;
+  return [
+    ...new Set(
+      forms.flatMap(form => [
+        form,
+        form.replace(hexEscape, hex => hex.toLowerCase()),
+        form.replace(hexEscape, hex => hex.toUpperCase()),
+      ])
+    ),
+  ];
 }
 
 export function includesCookieValue(fields: readonly string[], value: string): boolean {

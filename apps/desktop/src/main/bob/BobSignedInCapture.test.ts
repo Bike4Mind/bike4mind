@@ -578,6 +578,25 @@ describe('BobSignedInCapture', () => {
   });
 
   it.each([
+    ['URL-decoded', 'fixture%2Fa%26b', 'fixture/a&b'],
+    ['lowercase percent-encoded', 'fixture/a&b', 'fixture%2fa%26b'],
+    ['JSON-escaped quote', 'fixture"a"b', String.raw`fixture\"a\"b`],
+    ['JSON-escaped slash', 'fixture/a/b', String.raw`fixture\/a\/b`],
+    ['JSON unicode-escaped', 'fixture<a&b', String.raw`fixture\u003ca\u0026b`],
+    ['JSON uppercase unicode-escaped', 'fixture<a&b', String.raw`fixture\u003Ca\u0026b`],
+    ['JSON unicode- and slash-escaped', 'fixture/a&b', String.raw`fixture\/a\u0026b`],
+    ['JSON-escaped URL-decoded', 'fixture%2Fa%26b', String.raw`fixture\/a\u0026b`],
+  ])('covers a %s cookie value in the redaction and the check', (_name, value, form) => {
+    expect(includesCookieValue([`<i>${form}</i>`], value)).toBe(true);
+    expect(redactCookieValues(`<i>${form}</i>`, [value])).toBe('<i>[redacted]</i>');
+  });
+
+  it('keeps a value whose URL-decoded form is too short, and accepts one that cannot be decoded', () => {
+    expect(redactCookieValues('<i>a/b/c</i>', ['a%2Fb%2Fc'])).toBe('<i>a/b/c</i>');
+    expect(redactCookieValues('<i>fixture-100%</i>', ['fixture-100%'])).toBe('<i>[redacted]</i>');
+  });
+
+  it.each([
     ['a value inside another', ['fixture-inner', 'outer-fixture-inner-end'], '<i>outer-fixture-inner-end</i>'],
     ['values that share characters', ['fixture-left-mid', 'left-mid-fixture'], '<i>fixture-left-mid-fixture</i>'],
   ])('leaves no remainder of %s', async (_name, cookies, html) => {
