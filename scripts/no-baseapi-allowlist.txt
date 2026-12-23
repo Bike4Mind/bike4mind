@@ -11,6 +11,8 @@
 # Public endpoints — intentionally unauthenticated, no user data exposed
 apps/client/pages/api/documentation/docusaurus-meta.ts  # Public docs metadata endpoint
 apps/client/pages/api/sky-greeting/index.ts             # Public moon-phase widget
+apps/client/pages/api/csp-report.ts                     # Browser CSP violation reports; requires no auth (browsers send no auth header); logs only, no DB
+apps/client/pages/api/__tests__/csp-report.test.ts      # Test file for csp-report.ts (script greps by path, not export)
 apps/client/pages/api/artifact-sandbox.ts               # Static HTML iframe target for client-rendered artifacts; no user data, no DB
 apps/client/pages/api/__tests__/artifact-sandbox.test.ts # Test file for the handler above (script greps by path, not export)
 apps/client/pages/api/__tests__/artifact-sandbox.height.test.ts # Test file for the handler above (script greps by path, not export)
