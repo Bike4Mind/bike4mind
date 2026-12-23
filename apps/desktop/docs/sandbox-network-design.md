@@ -70,6 +70,10 @@ All paths are under `apps/desktop/src/main/chat/`.
 - The full profile keeps writes to the roots, their git folders and temp, and keeps the guarded
   folders unreadable (`~/.ssh`, `~/.aws`, `~/.config/gcloud`, keychains, Claude credentials and
   settings, the app's data folder).
+- The full profile also keeps login token files unreadable: gh's config folder (`~/.config/gh`,
+  `$XDG_CONFIG_HOME/gh`, `$GH_CONFIG_DIR`), `~/.git-credentials`, `~/.netrc` and
+  `~/.docker/config.json`. On macOS, when the user has a gh config folder, the call gets an empty one of its
+  own as `GH_CONFIG_DIR`. The approval check and the protected-locations profile do not use this list.
 
 ## 3. Measurement
 
@@ -235,6 +239,7 @@ Not proxyable:
 - Tools whose credentials live in guarded folders: `aws`, `gcloud`, `gsutil`, `az`, and
   `terraform`, `tofu`, `pulumi` (provider credentials), `kubectl`, `helm`.
 - JVM tools that ignore the proxy variables: `gradle`, `gradlew`, `mvn`.
+- Clients that log in from `~/.netrc` unasked, while that file exists: `wget`, `http`, `https`, `xh`.
 - Git over ssh to a host the rewrite in 4.5 does not cover.
 
 Everything else in `NETWORK_PROGRAMS` and `NETWORK_SUBCOMMANDS` becomes proxyable, including `gh`,
@@ -242,8 +247,8 @@ Everything else in `NETWORK_PROGRAMS` and `NETWORK_SUBCOMMANDS` becomes proxyabl
 
 ### 4.7 Credentials
 
-The full profile keeps the keychains, `~/.ssh`, `~/.aws` and `~/.config/gcloud` unreadable. The
-network commands that run inside get only what they need:
+The full profile keeps the keychains, `~/.ssh`, `~/.aws`, `~/.config/gcloud` and the login token files
+(section 2) unreadable. The network commands that run inside get only what they need:
 
 | Need | Grant |
 |---|---|

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { wslLocation } from '../../wsl/wslPath';
@@ -251,6 +252,12 @@ const NOT_PROXYABLE_PROGRAMS = new Set([
   'whois',
 ]);
 
+/**
+ * Clients that log in from `~/.netrc` unasked, which the full profile makes unreadable (sandbox.ts). HTTPie exits 0 on
+ * a 401, so no fallback would follow: with that file present they keep the outside route.
+ */
+const NETRC_PROGRAMS = new Set(['http', 'https', 'wget', 'xh']);
+
 /** `gh run` forms whose bodies come from per-run storage hosts that no exact allowlist entry covers. */
 const GH_RUN_LOG_FLAGS = new Set(['--log', '--log-failed']);
 
@@ -354,6 +361,7 @@ export type GitRemoteUrls = ReadonlyMap<ShellCommand, readonly string[]>;
 /** Whether one simple command's network use can go through the proxy; only called for a network part. */
 function commandProxyable(program: string, args: readonly string[]): boolean {
   if (NOT_PROXYABLE_PROGRAMS.has(program)) return false;
+  if (NETRC_PROGRAMS.has(program) && existsSync(join(homedir(), '.netrc'))) return false;
   // A remote not spelled as a URL (a remote name) may be ssh, and other ssh remotes have no https login to use.
   if (program === 'git') return isGitRemoteProxyable(args);
   if (program === 'gh') {
