@@ -80,6 +80,9 @@ export const useCreateProject = (callback?: {
   });
 };
 
+// The server skips (page - 1) * limit, so every page must ask for the same limit.
+const PROJECTS_PAGE_SIZE = 8;
+
 export const useSearchProjects = (
   search: string,
   filters: { favorite?: boolean },
@@ -98,16 +101,13 @@ export const useSearchProjects = (
     queryFn: async params => {
       const { page = 1 } = params.pageParam || {};
       try {
-        // Progressive loading: smaller first batch for faster initial render
-        const limit = page === 1 ? 4 : 8;
-
         const response = await api.get<{ data: IProjectDocument[]; hasMore: boolean }>('/api/projects', {
           params: {
             search,
             filters,
             pagination: {
               page,
-              limit,
+              limit: PROJECTS_PAGE_SIZE,
             },
             orderBy,
           },

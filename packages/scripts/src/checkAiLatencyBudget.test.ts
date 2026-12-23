@@ -799,15 +799,18 @@ describe('completion correlation', () => {
     return t;
   };
 
-  it('parses a completion response into all three ids', () => {
+  const stream = (turn: Record<string, unknown>) =>
+    `data: {"type":"meta"}\n\ndata: ${JSON.stringify({ type: 'turn', ...turn })}\n\ndata: [DONE]\n\n`;
+
+  it('parses a turns stream into all three ids', () => {
     expect(
-      parseCompletionResponse({ quest: { id: 'q1' }, session: { id: 's1' } }, { 'x-request-id': 'r1' }, 'T')
+      parseCompletionResponse(stream({ quest_id: 'q1', session_id: 's1' }), { 'x-request-id': 'r1' }, 'T')
     ).toEqual({ questId: 'q1', sessionId: 's1', requestId: 'r1', receivedAt: 'T' });
   });
 
   it('ignores a non-string session id and a missing request id, and keeps the bearer out', () => {
     const parsed = parseCompletionResponse(
-      { quest: { id: 'q' }, session: { id: 5 } },
+      stream({ quest_id: 'q', session_id: 5 }),
       { authorization: 'Bearer secret' },
       'T'
     );
@@ -815,13 +818,13 @@ describe('completion correlation', () => {
     expect(JSON.stringify(parsed)).not.toContain('secret');
   });
 
-  it('returns null for a non-object body', () => {
-    expect(parseCompletionResponse('str', {}, 'T')).toBeNull();
+  it('returns null for a body that is not a stream', () => {
+    expect(parseCompletionResponse({ quest_id: 'q' }, {}, 'T')).toBeNull();
     expect(parseCompletionResponse([], {}, 'T')).toBeNull();
   });
 
-  it('returns null, not a guessed id, for a body without a string quest id', () => {
-    for (const body of [null, {}, { error: 'nope' }, { quest: {} }, { quest: { id: 7 } }, { quest: { id: '' } }]) {
+  it('returns null, not a guessed id, for a stream without a string quest id', () => {
+    for (const body of [null, '', '{"error":"nope"}', stream({}), stream({ quest_id: 7 }), stream({ quest_id: '' })]) {
       expect(parseCompletionResponse(body, {}, 'T')).toBeNull();
     }
   });
@@ -913,7 +916,7 @@ describe('completion correlation', () => {
 
   it('wires the recorder into the send helpers and the persisted run identity', () => {
     const chatPage = fs.readFileSync(CHAT_PAGE, 'utf8');
-    expect(chatPage).toContain("pathname.endsWith('/api/ai/llm')");
+    expect(chatPage).toContain("pathname.endsWith('/api/v1/turns')");
     // The listener must attach before Enter, or a fast response is missed and the row reads missing.
     expect(chatPage).toMatch(/captureCompletions\(recorder\);\s*try \{\s*await this\.page\.keyboard\.press\('Enter'\)/);
     expect(chatPage).toMatch(/captureCompletions\(recorder\);\s*try \{\s*return await this\.sendAndWait/);

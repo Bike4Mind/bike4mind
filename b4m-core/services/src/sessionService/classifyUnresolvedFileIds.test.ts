@@ -31,6 +31,18 @@ describe('classifyUnresolvedFileIds', () => {
     expect(result).toEqual({ gone: [GONE], softDeleted: [DELETED] });
   });
 
+  it('compares stored uppercase references to the canonical IDs returned by the database', async () => {
+    const references = [GONE, DELETED, LIVE].map(id => id.toUpperCase());
+
+    const result = await classifyUnresolvedFileIds(
+      references,
+      references.map(unresolved),
+      fabFiles([DELETED, LIVE], [LIVE])
+    );
+
+    expect(result).toEqual({ gone: [references[0]], softDeleted: [references[1]] });
+  });
+
   it('ignores notices from every other band, and ids the turn did not reference', async () => {
     const files = fabFiles([], []);
     const result = await classifyUnresolvedFileIds(

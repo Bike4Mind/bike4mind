@@ -81,7 +81,13 @@ function renderJob(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function setup(options: { connected?: boolean; payer?: BillingPayer } = {}) {
+function setup(
+  options: {
+    connected?: boolean;
+    payer?: BillingPayer;
+    productionMedia?: ReturnType<NonNullable<ConstructorParameters<typeof ProductionsService>[0]['productionMedia']>>;
+  } = {}
+) {
   const account = { scope: 'acct' };
   const patch = vi.fn(async (_url: string, body: unknown) => ({
     data: { composition: composition(body as Record<string, unknown>) },
@@ -122,6 +128,7 @@ function setup(options: { connected?: boolean; payer?: BillingPayer } = {}) {
     locate: vi.fn(async () => ({ path: '/cache/x.mp4', size: 10, mimeType: 'video/mp4' })),
   };
   const reveal = vi.fn();
+  const { productionMedia } = options;
   const service = new ProductionsService({
     reveal,
     connection: () =>
@@ -136,9 +143,21 @@ function setup(options: { connected?: boolean; payer?: BillingPayer } = {}) {
             files: files as unknown as MediaApiClient,
           },
     media: media as never,
+    productionMedia: productionMedia ? () => productionMedia : undefined,
+    productionMediaScope: () => account.scope,
   });
   return { service, api, patch, files, media, account, reveal };
 }
+
+describe('ProductionsClient.get', () => {
+  it.each([true, undefined])('reads a production when local-media support is %s', async supportsLocalMedia => {
+    const { api } = setup();
+    api.get.mockResolvedValue({ composition: composition(), supportsLocalMedia });
+    const client = new ProductionsClient(api as unknown as AuthenticatedApiClient);
+    await expect(client.get(ID)).resolves.toMatchObject({ id: ID });
+    expect((await client.get(ID)).supportsLocalMedia).toBe(supportsLocalMedia);
+  });
+});
 
 describe('toProductionsError', () => {
   it('reads the rollout gate as not-enabled on any route', () => {
@@ -464,6 +483,103 @@ describe('ProductionsService', () => {
     expect(files.getFile).toHaveBeenCalledTimes(1);
     expect(files.openVideoDownload).not.toHaveBeenCalled();
     expect(media.saveStream).not.toHaveBeenCalled();
+  });
+});
+
+describe('local media', () => {
+  const LOCAL = `local_${'1'.repeat(32)}.mp4`;
+  const store = (located: boolean) => ({
+    locate: vi.fn(async () => (located ? { path: '/p/x.mp4', size: 1, mimeType: 'video/mp4' } : null)),
+    url: vi.fn((productionId: string, fileId: string) => `b4m-production-media://media/${productionId}/${fileId}`),
+    removeProduction: vi.fn(async () => undefined),
+    copy: vi.fn(async () => undefined),
+  });
+
+  it('plays a kept local file from its own scheme without asking the server', async () => {
+    const productionMedia = store(true);
+    const { service, files } = setup({ productionMedia });
+    const result = await service.asset({ fileId: LOCAL, productionId: ID });
+    expect(result).toEqual({
+      ok: true,
+      value: expect.objectContaining({
+        mediaKind: 'video',
+        localOnly: true,
+        url: `b4m-production-media://media/${ID}/${LOCAL}`,
+      }),
+    });
+    expect(files.getFile).not.toHaveBeenCalled();
+  });
+
+  it('answers a local file that is not on this computer with no url, so the views fall back', async () => {
+    const { service } = setup({ productionMedia: store(false) });
+    const result = await service.asset({ fileId: LOCAL, productionId: ID });
+    expect(result).toEqual({ ok: true, value: expect.objectContaining({ url: null, localOnly: true }) });
+  });
+
+  it('removes the kept files when the production is deleted', async () => {
+    const productionMedia = store(true);
+    const { service } = setup({ productionMedia });
+    expect(await service.remove({ id: ID })).toEqual({ ok: true, value: { id: ID } });
+    expect(productionMedia.removeProduction).toHaveBeenCalledWith(ID);
+  });
+
+  it('retains the bytes when a shots save no longer references a local file', async () => {
+    const productionMedia = store(true);
+    const { service } = setup({ productionMedia });
+    const saved = await service.saveShots({ id: ID, shots: [{ id: 's1', title: 'Hero', fileIds: [] }] });
+    expect(saved.ok).toBe(true);
+    expect(productionMedia.removeProduction).not.toHaveBeenCalled();
+    expect(await service.asset({ fileId: LOCAL, productionId: ID })).toMatchObject({
+      ok: true,
+      value: { url: expect.stringContaining(LOCAL) },
+    });
+  });
+
+  it('asks the server to leave local clips out of an export', async () => {
+    const { service, api } = setup();
+    await service.render({ id: ID, outputIds: ['o1'], skipLocalMedia: true });
+    expect(api.post).toHaveBeenCalledWith(
+      expect.stringContaining('/renders'),
+      expect.objectContaining({ skipLocalMedia: true }),
+      expect.anything()
+    );
+  });
+
+  it('shows a local key frame as the list poster from its own scheme', async () => {
+    const take = `local_${'2'.repeat(32)}.png`;
+    const productionMedia = store(true);
+    const { service, api, files } = setup({ productionMedia });
+    api.get.mockResolvedValue({
+      composition: composition({ shots: [{ id: 's1', title: 'Hero', fileIds: [take], chosenFileId: take }] }),
+    });
+    const result = await service.poster({ id: ID });
+    expect(result).toEqual({
+      ok: true,
+      value: { url: `b4m-production-media://media/${ID}/${take}`, mimeType: 'image/png' },
+    });
+    expect(files.getFile).not.toHaveBeenCalled();
+  });
+
+  it('lists the enabled local-only clips by shot title', () => {
+    const detail = toDetail(
+      StudioCompositionResponseSchema.parse(
+        composition({
+          shots: [{ id: 's1', title: 'Hero shot', fileIds: [LOCAL], clipFileId: LOCAL }],
+          timeline: {
+            ...defaultStudioTimeline('blank'),
+            tracks: [
+              {
+                id: 'v1',
+                kind: 'video',
+                enabled: true,
+                clips: [{ id: 'a', startMs: 0, durationMs: 1000, fileId: LOCAL }],
+              },
+            ],
+          },
+        })
+      )
+    );
+    expect(detail.localOnlyClips).toEqual(['Hero shot']);
   });
 });
 

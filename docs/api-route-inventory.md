@@ -166,6 +166,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/email/jobs/[id]/summary` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/[id]/test-send` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/jobs/preview-recipients` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/newsletter/draft` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 0 |
 | `/api/admin/email/newsletter/render` | POST | jwt | - | POST: `support:read` or `email:manage` or `email:send` | no | - | 0 |
 | `/api/admin/email/templates` | GET, POST | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
 | `/api/admin/email/templates/[id]` | GET, PUT, DELETE | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage`; DELETE: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
@@ -336,6 +337,8 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/shadow-detections/eval-sets/[id]` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/verdictEvalSets.ts` |
 | `/api/admin/shadow-detections/eval-sets/[id]/runs` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 1: `hooks/data/verdictEvalSets.ts` |
 | `/api/admin/shadow-detections/eval-sets/[id]/verdict` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 1: `hooks/data/verdictEvalSets.ts` |
+| `/api/admin/shadow-detections/keep-active` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 1: `hooks/data/shadowDetections.ts` |
+| `/api/admin/shadow-detections/still-active` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/shadowDetections.ts` |
 | `/api/admin/shadow-detections/verdict` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 1: `hooks/data/shadowDetections.ts` |
 | `/api/admin/shadow-detections/verdict-eval` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/shadowDetections.ts` |
 | `/api/admin/side-apps` | GET | jwt | - | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useSideApps.ts` |
@@ -558,7 +561,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/ai/elevenlabs-voices` | GET | jwt | - | - | no | - | 1: `hooks/data/ttsVoices.ts` |
 | `/api/ai/generate-image` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/image-generations` | 0 |
 | `/api/ai/generate-video` | any | handler | - | - | no | - | 0 |
-| `/api/ai/llm` | POST | jwt+key | `ai:chat` | - | no | - | 1: `components/commands/LLMCommand.tsx` |
+| `/api/ai/llm` | POST | jwt+key | `ai:chat` | - | no | - | 0 |
 | `/api/ai/music` | POST | jwt+key | `ai:generate` | - | yes | - | 0 |
 | `/api/ai/optimize-input` | POST | jwt | - | - | no | - | 1: `components/Session/RephraseButton.tsx` |
 | `/api/ai/rapid-reply` | POST | jwt | - | - | no | - | 1: `components/commands/LLMCommand.tsx` |
@@ -614,12 +617,12 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/artifacts` | GET, POST | jwt+key | `admin:*`, `notebooks:read`, `notebooks:write` | - | no | - | 6: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactCreator.tsx`, `components/artifacts/ArtifactGallery.tsx` +3 more |
-| `/api/artifacts/[id]` | GET, PUT, DELETE | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 7: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactEditor.tsx`, `components/artifacts/ArtifactGallery.tsx` +4 more |
+| `/api/artifacts/[id]` | GET, PUT, DELETE | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 6: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactGallery.tsx`, `components/artifacts/library/useArtifactActions.tsx` +3 more |
 | `/api/artifacts/[id]/versions` | GET, POST | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 1: `hooks/data/artifacts.ts` |
 | `/api/artifacts/[id]/versions/[version]` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 3: `components/Knowledge/PythonArtifactViewer.tsx`, `components/Knowledge/ReactArtifactViewer.tsx`, `hooks/data/artifacts.ts` |
 | `/api/artifacts/by-identifier` | GET | jwt | - | - | no | - | 1: `utils/artifactPersistence.ts` |
 | `/api/artifacts/search` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 0 |
-| `/api/artifacts/types` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 3: `components/artifacts/ArtifactCreator.tsx`, `components/artifacts/ArtifactEditor.tsx`, `components/artifacts/ArtifactGallery.tsx` |
+| `/api/artifacts/types` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 2: `components/artifacts/ArtifactCreator.tsx`, `components/artifacts/ArtifactGallery.tsx` |
 
 ### auth
 
@@ -1418,6 +1421,12 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/preview-sleep` | GET, POST | jwt | - | - | no | - | 1: `components/PreviewSleepBanner.tsx` |
 
+### print-sandbox
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/print-sandbox` | GET | handler | - | - | no | - | 1: `utils/printToPdf.ts` |
+
 ### projects
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
@@ -1647,6 +1656,7 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/slack/commands` | any | handler | - | - | no | - | 0 |
+| `/api/slack/connection-status` | GET | jwt | - | - | no | - | 0 |
 | `/api/slack/events` | POST | handler | - | - | no | - | 0 |
 | `/api/slack/export/async` | GET, POST | jwt+key | `admin:*` | POST: `settings:manage`; GET: `settings:manage` | no | - | 1: `components/admin/SlackWorkspacesTab.tsx` |
 | `/api/slack/export/channel` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/SlackWorkspacesTab.tsx` |

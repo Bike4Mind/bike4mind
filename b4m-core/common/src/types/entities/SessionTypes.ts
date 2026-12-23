@@ -1480,6 +1480,23 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
   countOpenVoiceHolds: (startedAfter: Date) => Promise<number>;
 
   /**
+   * The user's open ElevenLabs voice holds that started after `startedAfter`, deleted notebooks
+   * included. Leaves out realtime holds (billed per response) and holds that reserved no credits.
+   */
+  findOpenAgentVoiceHoldsByUserId: (
+    userId: string,
+    startedAfter: Date
+  ) => Promise<
+    Array<{
+      sessionId: string;
+      voiceSessionStartedAt: Date;
+      voiceConnectedAt: Date | null;
+      voiceLastActivityAt: Date | null;
+      voiceProviderConversationId: string | null;
+    }>
+  >;
+
+  /**
    * Add `credits` to the billed total of the voice hold that started at `startedAt`. Resolves the
    * total billed before this charge, or null when that hold is no longer open.
    */

@@ -64,6 +64,10 @@ export interface McpConfirmationSummary {
   subject?: string;
   from?: string;
   to: string;
+  /** The organization an `organization`-visible page is shared with after the action, by name. */
+  to_organization?: string;
+  /** With `to_organization`: the organization it was shared with before, when that differs. */
+  from_organization?: string;
 }
 
 export interface McpConfirmation {

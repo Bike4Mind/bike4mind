@@ -9,6 +9,7 @@ import { logEventSafe } from '@bike4mind/server-utils/utils/analyticsLog';
 import { ApiKeyScope, IEmbedBranding, UserApiKeyEvents } from '@bike4mind/common';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
+import { validateEmbedDataSources } from '@server/embed/embedDataSources';
 
 interface UpdateEmbedKeyRequest {
   /** Embed key configuration (epic #41 Phase E). Only provided fields change. */
@@ -19,6 +20,8 @@ interface UpdateEmbedKeyRequest {
   identifiedClientIds?: string[];
   /** Signed-in only: refuse anonymous (owner-paid) sessions on this key. */
   identifiedOnly?: boolean;
+  /** Custom MCP connection ids the bubble may read from (key creator only); `[]` clears. */
+  dataSources?: string[];
 }
 
 // Neither method is admin-gated at the route: the services resolve the key by
@@ -33,7 +36,7 @@ const handler = baseApi({
       const userId = req.user?.id;
       assertNotOrgServiceAccount(req.user);
       const keyId = req.query.id;
-      const { agentId, allowedOrigins, branding, identifiedClientIds, identifiedOnly } = req.body;
+      const { agentId, allowedOrigins, branding, identifiedClientIds, identifiedOnly, dataSources } = req.body;
 
       if (!keyId) throw new BadRequestError('Invalid key ID');
       if (
@@ -41,7 +44,8 @@ const handler = baseApi({
         allowedOrigins === undefined &&
         branding === undefined &&
         identifiedClientIds === undefined &&
-        identifiedOnly === undefined
+        identifiedOnly === undefined &&
+        dataSources === undefined
       ) {
         throw new BadRequestError('Nothing to update');
       }
@@ -92,6 +96,15 @@ const handler = baseApi({
           : { ...brandingCheck.value, hideBranding: false };
       }
 
+      // Ownership and policy need the connection store, so they are checked here; the service
+      // re-validates the shape. Clearing (`[]`) stays open to anyone who can configure the key.
+      if (Array.isArray(dataSources) && dataSources.length > 0) {
+        const existing = await userApiKeyService.resolveOwnedApiKey(userId, keyId, {
+          db: { userApiKeys: userApiKeyRepository, organizations: organizationRepository },
+        });
+        if (existing) await validateEmbedDataSources({ callerId: userId, apiKey: existing, ids: dataSources });
+      }
+
       const updated = await userApiKeyService.updateEmbedKey(
         userId,
         {
@@ -101,6 +114,7 @@ const handler = baseApi({
           branding: gatedBranding,
           identifiedClientIds,
           identifiedOnly,
+          dataSources,
         },
         { db: { userApiKeys: userApiKeyRepository, organizations: organizationRepository, agents: agentRepository } }
       );
@@ -118,6 +132,7 @@ const handler = baseApi({
               ...(branding !== undefined ? ['branding'] : []),
               ...(identifiedClientIds !== undefined ? ['identifiedClientIds'] : []),
               ...(identifiedOnly !== undefined ? ['identifiedOnly'] : []),
+              ...(dataSources !== undefined ? ['dataSources'] : []),
             ],
           },
         },

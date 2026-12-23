@@ -20,6 +20,7 @@ const m = vi.hoisted(() => ({
   loggerError: vi.fn(),
   loggerWarn: vi.fn(),
   loadUnreviewedCaseBriefs: vi.fn(),
+  findConfirmedStillActive: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -39,6 +40,7 @@ vi.mock('@bike4mind/database', () => ({
   sreErrorTrackingRepository: { countFailed: m.countFailed },
   countNewFeedback: m.countNewFeedback,
   oldestNewFeedbackAt: vi.fn(),
+  shadowDetectionRepository: { findConfirmedStillActive: m.findConfirmedStillActive },
 }));
 vi.mock('@bike4mind/observability', () => ({ Logger: { error: m.loggerError, warn: m.loggerWarn } }));
 vi.mock('../utils/dlqRegistry', () => ({
@@ -66,6 +68,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetDeadLetterCountCacheForTests();
   resetLikelyAbuseCountCacheForTests();
+  m.findConfirmedStillActive.mockResolvedValue({ userIds: [], cases: [], kept: [] });
   for (const fn of [
     m.countWaiting,
     m.countPendingReview,
@@ -326,6 +329,20 @@ describe('likelyAbuseDetections count', () => {
 
     expect(counts.likelyAbuseDetections).toBe(2);
     expect(m.loadUnreviewedCaseBriefs).toHaveBeenCalledWith(expect.not.objectContaining({ since: expect.anything() }));
+  });
+
+  it('adds the accounts still active in confirmed cases, each once', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(briefs([brief('likely_abuse')]));
+    m.findConfirmedStillActive.mockResolvedValue({ userIds: ['u1', 'u2', 'u3'], cases: [], kept: [] });
+
+    expect((await computeAdminActionCounts(moderator, 'r', NOW)).likelyAbuseDetections).toBe(4);
+  });
+
+  it('is unknown, not partial, when the still-active accounts cannot be read', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValue(briefs([brief('likely_abuse')]));
+    m.findConfirmedStillActive.mockRejectedValue(new Error('db down'));
+
+    expect((await computeAdminActionCounts(moderator, 'r', NOW)).likelyAbuseDetections).toBeNull();
   });
 
   it('builds the briefs at most once a minute per instance and caps the count', async () => {

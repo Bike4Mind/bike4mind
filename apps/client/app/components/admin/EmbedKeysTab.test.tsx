@@ -101,6 +101,11 @@ vi.mock('@client/app/hooks/useCopyToClipboard', () => ({
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
+const mcp = vi.hoisted(() => ({ connections: [] as Record<string, unknown>[] }));
+vi.mock('@client/app/hooks/data/mcpConnections', () => ({
+  useMcpConnections: () => ({ data: mcp.connections }),
+}));
+
 // The Create-form toggle gates on the CURRENT USER's own held entitlements with
 // NO admin/developer bypass (the prospective owner is the minter) - so this mock
 // stands in for /api/entitlements. The Configure-form toggle instead gates on
@@ -643,5 +648,97 @@ describe('EmbedKeysTab', () => {
     renderTab();
     expect(screen.getByTestId('embed-key-row-key-8')).toBeInTheDocument();
     expect(screen.queryByTestId('embed-key-row-model-warning-key-8')).not.toBeInTheDocument();
+  });
+});
+
+describe('EmbedKeysTab - data sources', () => {
+  const tool = (overrides: Record<string, unknown> = {}) => ({
+    name: 'search',
+    enabled: true,
+    state: 'active',
+    approval: 'default',
+    annotations: { readOnlyHint: true },
+    ...overrides,
+  });
+
+  const openConfigure = (id: string) => {
+    fireEvent.click(screen.getByTestId(`embed-key-row-actions-${id}`));
+    fireEvent.click(screen.getByTestId(`embed-key-configure-${id}`));
+  };
+
+  beforeEach(() => {
+    h.isAdmin = false;
+    h.isLoading = false;
+    h.error = null;
+    h.updateMutate.mockClear();
+    mcp.connections = [
+      {
+        id: 'c1',
+        ownerType: 'user',
+        displayName: 'News data',
+        auth: { kind: 'none' },
+        tools: [tool(), tool({ name: 'new', state: 'pending_review', enabled: false })],
+      },
+      {
+        id: 'c2',
+        ownerType: 'user',
+        displayName: 'Writes only',
+        auth: { kind: 'api_key' },
+        tools: [tool({ annotations: {} })],
+      },
+      { id: 'c3', ownerType: 'user', displayName: 'Signs in', auth: { kind: 'oauth' }, tools: [tool()] },
+      { id: 'p1', ownerType: 'platform', displayName: 'Platform one', auth: { kind: 'none' }, tools: [tool()] },
+    ];
+  });
+
+  it("lets the key's creator pick their own connectors and sends only the data sources", () => {
+    h.keys = [{ ...embedKey, userId: 'u1' }];
+    renderTab();
+    openConfigure('key-1');
+
+    expect(screen.getByText('1 read-only tool')).toBeInTheDocument();
+    expect(screen.getByText('Needs review')).toBeInTheDocument();
+    expect(screen.queryByText('Platform one')).not.toBeInTheDocument();
+    // A connector with no tool a visitor may trigger cannot be picked.
+    expect(screen.getByTestId('embed-key-data-source-c2')).toBeDisabled();
+    // Visitors would run on the owner's sign-in grant, so OAuth connectors cannot be picked either.
+    expect(screen.getByTestId('embed-key-data-source-c3')).toBeDisabled();
+    expect(screen.getByText('Sign-in connectors cannot be data sources')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('embed-key-data-source-c1'));
+    fireEvent.click(screen.getByTestId('embed-key-save-btn'));
+    expect(h.updateMutate).toHaveBeenCalledWith({ keyId: 'key-1', dataSources: ['c1'] });
+  });
+
+  it('shows a stored id that no longer exists so it can be removed', () => {
+    h.keys = [{ ...embedKey, userId: 'u1', dataSources: ['gone'] }];
+    renderTab();
+    openConfigure('key-1');
+    fireEvent.click(screen.getByTestId('embed-key-data-source-gone'));
+    fireEvent.click(screen.getByTestId('embed-key-save-btn'));
+    expect(h.updateMutate).toHaveBeenCalledWith({ keyId: 'key-1', dataSources: [] });
+  });
+
+  it('cannot pick a fourth data source once three are picked', () => {
+    mcp.connections.push({
+      id: 'c4',
+      ownerType: 'user',
+      displayName: 'More news',
+      auth: { kind: 'none' },
+      tools: [tool()],
+    });
+    h.keys = [{ ...embedKey, userId: 'u1', dataSources: ['c1', 'gone1', 'gone2'] }];
+    renderTab();
+    openConfigure('key-1');
+    expect(screen.getByTestId('embed-key-data-source-c4')).toBeDisabled();
+    expect(screen.getByTestId('embed-key-data-source-c1')).not.toBeDisabled();
+  });
+
+  it('shows anyone else a read-only count', () => {
+    h.keys = [{ ...embedKey, userId: 'someone-else', dataSources: ['c1', 'c2'] }];
+    renderTab();
+    openConfigure('key-1');
+    expect(screen.getByTestId('embed-key-data-sources-readonly')).toHaveTextContent('2 connected');
+    expect(screen.queryByTestId('embed-key-data-source-c1')).not.toBeInTheDocument();
   });
 });

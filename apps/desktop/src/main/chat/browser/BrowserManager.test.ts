@@ -196,11 +196,14 @@ vi.mock('electron', () => {
             contents.protocols.set(scheme, handler);
           },
         },
-        webRequest: name === 'bob-signed-in' ? contents.bobRequests : {
-          onBeforeRequest: () => undefined,
-          onCompleted: () => undefined,
-          onErrorOccurred: () => undefined,
-        },
+        webRequest:
+          name === 'bob-signed-in'
+            ? contents.bobRequests
+            : {
+                onBeforeRequest: () => undefined,
+                onCompleted: () => undefined,
+                onErrorOccurred: () => undefined,
+              },
       })),
     },
   };
@@ -221,6 +224,34 @@ const { resolveAddress } = await import('@shared/browserUrl');
 const never = <T>() => new Promise<T>(() => undefined);
 
 describe('Bob capture request tracking', () => {
+  it('distinguishes main-document navigation from in-page and subframe navigation', async () => {
+    const page = openBobCapturePage();
+    const own = contents.made.at(-1)!;
+    const url = 'https://example.com/';
+    const initialDocument = page.mainDocumentGeneration;
+    const initialFrames = page.navigationGeneration;
+    try {
+      own.fire('did-start-navigation', { url, isMainFrame: false, isSameDocument: false });
+      own.fire('did-frame-navigate', {}, url, 200, 'OK', false, 1, 2);
+      own.fire('did-start-navigation', { url: `${url}#details`, isMainFrame: true, isSameDocument: true });
+      own.fire('did-navigate-in-page', {}, `${url}#details`, true, 1, 1);
+      expect(page.mainDocumentGeneration).toBe(initialDocument);
+      expect(page.navigationGeneration).toBeGreaterThan(initialFrames);
+
+      own.fire('did-start-navigation', { url, isMainFrame: true, isSameDocument: false });
+      const started = page.mainDocumentGeneration;
+      expect(started).toBeGreaterThan(initialDocument);
+      own.fire('did-navigate', {}, url, 200);
+      expect(page.mainDocumentGeneration).toBeGreaterThan(started);
+
+      const committed = page.mainDocumentGeneration;
+      own.fire('did-start-navigation', {}, url, false, true);
+      expect(page.mainDocumentGeneration).toBeGreaterThan(committed);
+    } finally {
+      await page.close();
+    }
+  });
+
   it('tracks only its own pages and waits for completion or failure and a quiet period', async () => {
     vi.useFakeTimers();
     const first = openBobCapturePage();
@@ -312,8 +343,39 @@ describe('Bob capture echo check', () => {
       expect(await page.hasCookieEcho(fixtureUrl, ['fixture-a&amp;b&quot;test'])).toBe(true);
       expect(getCookies.mock.calls).toEqual(Array.from({ length: 4 }, () => [{ url: fixtureUrl }]));
 
-      await expect(page.hasCookieEcho(`${fixtureUrl}other`, [marker])).rejects.toThrow('The page changed during capture.');
+      await expect(page.hasCookieEcho(`${fixtureUrl}other`, [marker])).rejects.toThrow(
+        'The page changed during capture.'
+      );
       expect(getCookies).toHaveBeenCalledTimes(4);
+    } finally {
+      getCookies.mockReset();
+      contents.url = previousUrl;
+      await page.close();
+    }
+  });
+});
+
+describe('Bob capture HTML redaction', () => {
+  it('redacts the current cookies from each HTML in order and rejects once the address changed', async () => {
+    const previousUrl = contents.url;
+    const page = openBobCapturePage();
+    const fixtureUrl = 'https://fixture.example.test/';
+    contents.url = fixtureUrl;
+    const getCookies = contents.bobCookies.get.mockResolvedValue([{ value: 'en' }, { value: 'fixture-a&b' }]);
+    try {
+      expect(
+        await page.redactCookies(fixtureUrl, [
+          '<i lang="en">fixture-a&amp;b</i>',
+          '<b>plain</b>',
+          '<u>fixture-a%26b</u>',
+        ])
+      ).toEqual(['<i lang="en">[redacted]</i>', '<b>plain</b>', '<u>[redacted]</u>']);
+      expect(getCookies.mock.calls).toEqual([[{ url: fixtureUrl }]]);
+
+      await expect(page.redactCookies(`${fixtureUrl}other`, ['<b>plain</b>'])).rejects.toThrow(
+        'The page changed during capture.'
+      );
+      expect(getCookies).toHaveBeenCalledTimes(1);
     } finally {
       getCookies.mockReset();
       contents.url = previousUrl;

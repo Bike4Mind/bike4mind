@@ -6,6 +6,7 @@ import type { ShadowDetectionSummaryRow } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type {
   CampaignGroupRow,
+  ConfirmedStillActiveResponse,
   ShadowDetectionListResponse,
   ShadowDetectionRow,
 } from '@client/app/hooks/data/shadowDetections';
@@ -25,12 +26,17 @@ const m = vi.hoisted(() => ({
   bulkPending: false,
   bulkDetectionGrade: undefined as { graded: number; notGraded: number; failed?: boolean } | undefined,
   bulkDialogProps: vi.fn(),
+  stillActive: { data: undefined, isError: false } as { data?: ConfirmedStillActiveResponse; isError: boolean },
+  refetchStillActive: vi.fn(),
+  keepActive: vi.fn(),
 }));
 vi.mock('@client/app/hooks/data/aiAdvisory', () => ({ useAiAdvisory: () => m.advisory }));
 vi.mock('@client/app/hooks/data/shadowDetections', () => ({
   useShadowDetections: m.useShadowDetections,
   useShadowDetectionVerdict: () => ({ mutateAsync: m.mutateAsync, isPending: false, error: m.verdictError }),
   useShadowDetectionBulkVerdict: () => ({ mutateAsync: m.bulkMutateAsync, isPending: false, error: null }),
+  useConfirmedStillActive: () => ({ ...m.stillActive, refetch: m.refetchStillActive }),
+  useKeepDetectionAccountActive: () => ({ mutate: m.keepActive, mutateAsync: m.keepActive, isPending: false }),
   useAbuseAssessments: () => ({ data: m.assessments, isPending: false, error: null }),
   useRequestAbuseAssessment: () => ({ mutateAsync: vi.fn(), isPending: false, error: null }),
   useVerdictEval: () => ({ data: undefined, isPending: true, error: null, refetch: vi.fn() }),
@@ -65,6 +71,8 @@ import ShadowDetectionsTab, {
   relatedCountLabel,
   relatedUnreviewed,
 } from './ShadowDetectionsTab';
+import { ADMIN_USERS_BULK_MAX } from '@bike4mind/server-utils/app/utils/adminUsersBulk';
+import { stillActiveSuspendPlan } from './ConfirmedStillActive';
 import { caseBriefReason } from './DetectionCaseBrief';
 vi.mock('./CampaignWatches/CampaignWatchesPanel', () => ({ CampaignWatchesPanel: () => null }));
 vi.mock('./CampaignWatches/WatchAccountsButton', async importOriginal => {
@@ -205,7 +213,164 @@ describe('ShadowDetectionsTab', () => {
     m.realWatch = false;
     m.advisory = { data: undefined };
     m.assessments = [];
+    m.stillActive = { data: undefined, isError: false };
     m.useShadowDetections.mockReturnValue(queryResult(list()));
+  });
+
+  describe('accounts still active in confirmed cases', () => {
+    const [FIRST, SECOND] = ['bbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccc'];
+    const TRANSITIVE = 'eeeeeeeeeeeeeeeeeeeeeeee';
+    const stillActive = (over: Partial<ConfirmedStillActiveResponse> = {}) => {
+      m.stillActive = {
+        isError: false,
+        data: {
+          userIds: [FIRST, SECOND],
+          cases: [{ detectionId: DETECTION_ID, detector: 'signupNetworkBurst', userIds: [FIRST, SECOND] }],
+          kept: [],
+          ...over,
+        },
+      };
+    };
+    const showConfirmed = (over: Partial<ShadowDetectionRow> = {}) =>
+      m.useShadowDetections.mockReturnValue(
+        queryResult(list({ data: [detection({ verdict: 'confirmed_abuse', ...over })] }))
+      );
+    const alert = () => screen.queryByTestId('shadow-detection-still-active-alert');
+
+    it('shows nothing while the count is unknown or zero', () => {
+      const { unmount } = renderTab();
+      expect(alert()).toBeNull();
+      unmount();
+      stillActive({ userIds: [], cases: [] });
+      renderTab();
+      expect(alert()).toBeNull();
+    });
+
+    it('announces the count and opens the bulk suspend for those accounts, grading nothing', () => {
+      stillActive();
+      renderTab();
+      expect(alert()).toHaveAttribute('role', 'status');
+      expect(alert()).toHaveTextContent('2 accounts in confirmed abuse cases are still active');
+      expect(alert()).toHaveTextContent('Grading a case does not suspend its accounts.');
+
+      fireEvent.click(screen.getByTestId('shadow-detection-still-active-review-btn'));
+      expect(m.bulkDialogProps).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByTestId('bulk-dialog-stub-suspend'));
+
+      expect(m.bulkDialogProps).toHaveBeenCalledWith({
+        type: 'suspend',
+        target: { kind: 'ids', userIds: [FIRST, SECOND] },
+        initialReason: { preset: null, note: 'Multiple accounts to obtain free credits' },
+        initialSetCreditsToZero: true,
+        detectionGrade: undefined,
+      });
+      expect(m.refetchStillActive).toHaveBeenCalled();
+    });
+
+    it('passes at most one bulk batch of accounts', () => {
+      const userIds = Array.from({ length: ADMIN_USERS_BULK_MAX + 3 }, (_, index) => `user-${index}`);
+      expect(stillActiveSuspendPlan({ userIds, cases: [], kept: [] }).userIds).toHaveLength(ADMIN_USERS_BULK_MAX);
+    });
+
+    it('shows the count without the button to an admin who cannot suspend', () => {
+      m.currentUser = { isAdmin: false, adminPermissions: ['support:read'] };
+      stillActive();
+      renderTab();
+      expect(alert()).toBeInTheDocument();
+      expect(screen.queryByTestId('shadow-detection-still-active-review-btn')).toBeNull();
+    });
+
+    it('says when the check failed and retries it', () => {
+      m.stillActive = { isError: true };
+      renderTab();
+      expect(screen.getByTestId('shadow-detection-still-active-error')).toHaveTextContent(
+        'Could not check for accounts still active. Retry'
+      );
+      fireEvent.click(screen.getByTestId('shadow-detection-still-active-retry-btn'));
+      expect(m.refetchStillActive).toHaveBeenCalled();
+    });
+
+    it('marks a confirmed row with how many of its accounts are active', () => {
+      showConfirmed();
+      stillActive({ cases: [{ detectionId: DETECTION_ID, detector: 'signupNetworkBurst', userIds: [FIRST] }] });
+      renderTab();
+      expect(screen.getByTestId(`shadow-detection-still-active-${DETECTION_ID}`)).toHaveTextContent('1 still active');
+    });
+
+    it('keeps an account active with a reason, without recording a verdict', async () => {
+      m.keepActive.mockResolvedValue({ changed: true });
+      showConfirmed();
+      stillActive();
+      renderTab();
+      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+      fireEvent.click(await screen.findByTestId(`shadow-detection-keep-active-btn-${FIRST}`));
+      const reason = await screen.findByTestId('shadow-detection-keep-active-dialog-reason-input');
+      expect(reason).toHaveAttribute('placeholder', 'Why is this account fine? Recorded in the audit log.');
+      fireEvent.change(reason, { target: { value: 'Known partner account' } });
+      fireEvent.click(screen.getByTestId('shadow-detection-keep-active-dialog-confirm-btn'));
+
+      await waitFor(() =>
+        expect(m.keepActive).toHaveBeenCalledWith({ action: 'keep', userId: FIRST, reason: 'Known partner account' })
+      );
+      await waitFor(() => expect(screen.queryByTestId('shadow-detection-keep-active-dialog')).toBeNull());
+      expect(screen.getByTestId('shadow-detection-verdict-dialog')).toBeInTheDocument();
+      expect(m.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('names who kept an account active and undoes it', async () => {
+      showConfirmed();
+      stillActive({
+        userIds: [SECOND],
+        cases: [{ detectionId: DETECTION_ID, detector: 'signupNetworkBurst', userIds: [SECOND] }],
+        kept: [{ userId: FIRST, keptByName: 'Sample Admin', keptAt: '2026-12-01T00:00:00.000Z' }],
+      });
+      renderTab();
+      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+      expect(await screen.findByTestId(`shadow-detection-kept-active-${FIRST}`)).toHaveTextContent(
+        'Kept active by Sample Admin Undo'
+      );
+      fireEvent.click(screen.getByTestId(`shadow-detection-keep-active-undo-btn-${FIRST}`));
+      expect(m.keepActive).toHaveBeenCalledWith({ action: 'undo', userId: FIRST }, expect.anything());
+      expect(m.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('offers no control on a transitive campaign member or on an unconfirmed detection', async () => {
+      const member = (userId: string, membership: 'direct' | 'transitive') => ({
+        userId,
+        membership,
+        linkCount: 1,
+        signedUpAt: '2026-10-30T00:00:00.000Z',
+      });
+      const group: CampaignGroupRow = {
+        policyVersion: 1,
+        window: { from: '2026-10-28T00:00:00.000Z', to: '2026-10-30T00:00:00.000Z' },
+        firstObservedAt: '2026-10-30T00:00:00.000Z',
+        lastObservedAt: '2026-10-30T00:00:00.000Z',
+        members: [member(FIRST, 'direct'), member(TRANSITIVE, 'transitive')],
+        links: [],
+        evidence: [],
+        ignored: [],
+        unknown: { fingerprint: 0, network: 0 },
+        truncated: false,
+        totals: { direct: 1, transitive: 1, links: 1 },
+      };
+      showConfirmed({ detector: 'accountCampaign', userIds: [FIRST, TRANSITIVE], group });
+      // The transitive id is listed on purpose: the dialog must not offer it even then.
+      stillActive({
+        cases: [{ detectionId: DETECTION_ID, detector: 'accountCampaign', userIds: [FIRST, TRANSITIVE] }],
+      });
+      const { unmount } = renderTab();
+      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+      expect(await screen.findByTestId(`shadow-detection-keep-active-btn-${FIRST}`)).toBeInTheDocument();
+      expect(screen.queryByTestId(`shadow-detection-keep-active-btn-${TRANSITIVE}`)).toBeNull();
+      unmount();
+
+      showConfirmed({ verdict: null });
+      renderTab();
+      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+      await screen.findByTestId('shadow-detection-verdict-dialog');
+      expect(screen.queryByTestId(`shadow-detection-keep-active-btn-${FIRST}`)).toBeNull();
+    });
   });
 
   describe('AI advisory suggestion', () => {
@@ -569,7 +734,11 @@ describe('ShadowDetectionsTab', () => {
     expect(within(strip).getByText('of 12 conclusive')).toBeTruthy();
     expect(within(strip).getByText('15')).toBeTruthy();
     expect(within(strip).getByText('2 human, 1 automation')).toBeTruthy();
-    expect(screen.getByTestId('shadow-detection-precision-note')).toBeTruthy();
+    const note = screen.getByTestId('shadow-detection-precision-note').textContent;
+    expect(note).toContain(
+      'Automation grades a stale signup burst as insufficient evidence unless the signup that triggered it was suspended, reinstated or flagged by another detector, or the latest AI advisory says abuse, or says legitimate automation when that signup has spent credits.'
+    );
+    expect(note).not.toContain('corroborated');
   });
 
   it('lists would-not-act records without counting them as unreviewed', () => {
@@ -2592,7 +2761,7 @@ describe('ShadowDetectionsTab bulk selection and automation verdicts', () => {
     verdicts: [
       {
         verdict: 'insufficient_evidence',
-        reason: 'No suspension, reinstatement, other detector or conclusive assessment within 7 days',
+        reason: 'No suspension, reinstatement or other detector within 7 days, and no abuse in the latest assessment',
         reviewerId: 'automation',
         reviewedAt: '2026-11-08T09:00:00.000Z',
         source: 'automation',

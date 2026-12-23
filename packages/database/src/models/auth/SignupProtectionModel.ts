@@ -256,6 +256,19 @@ export const signupDomainReviewRepository = {
       .lean();
     return new Set(rows.map(row => row.domain));
   },
+  /** Which of `domains` an automated policy blocked and no admin has decided since. */
+  async findAutoBlockedDomains(domains: readonly string[]): Promise<Set<string>> {
+    if (domains.length === 0) return new Set();
+    const rows = await SignupDomainReviewModel.find({
+      domain: { $in: [...domains] },
+      status: 'blocked',
+      autoDecision: { $exists: true },
+    })
+      .select('domain')
+      .maxTimeMS(20_000)
+      .lean();
+    return new Set(rows.map(row => row.domain));
+  },
   /**
    * Settles a hold as an admin and clears any automated marker, so it counts as an admin decision. Matches
    * pending and automated holds; an admin's own release is final, and an admin's own block can only be released.

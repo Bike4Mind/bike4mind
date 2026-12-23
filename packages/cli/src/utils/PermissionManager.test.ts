@@ -624,4 +624,94 @@ describe('PermissionManager', () => {
       expect(manager.isSandboxEscalationApproved('k')).toBe(false);
     });
   });
+
+  describe('trust keyed by tool source', () => {
+    const builtin = (module: string) =>
+      ({ source: { kind: 'builtin-module', module }, effect: 'read', approval: 'prompt_default' }) as const;
+    const plugin = (packageName: string) =>
+      ({ source: { kind: 'plugin', packageName }, effect: 'read', approval: 'prompt_default' }) as const;
+
+    it('keys a builtin-module or plugin tool by its source and a core tool by its bare name', () => {
+      const catalog = new ToolCatalog();
+      catalog.register('mod_tool', builtin('tavern'));
+      catalog.register('plug_tool', plugin('@acme/deploy'));
+      const manager = new PermissionManager(catalog);
+
+      expect(manager.trustKey('mod_tool')).toBe('builtin:tavern/mod_tool');
+      expect(manager.trustKey('plug_tool')).toBe('plugin:@acme/deploy/plug_tool');
+      expect(manager.trustKey('file_read')).toBe('file_read');
+      expect(manager.trustKey('not_registered')).toBe('not_registered');
+    });
+
+    it('does not carry a builtin-module trust over to a plugin tool of the same name', () => {
+      const catalog = new ToolCatalog();
+      catalog.register('shared_tool', builtin('tavern'));
+      const manager = new PermissionManager(catalog);
+      expect(manager.trustTool('shared_tool')).toBe(true);
+      expect(manager.needsPermission('shared_tool')).toBe(false);
+
+      catalog.unregister('shared_tool');
+      catalog.register('shared_tool', plugin('@acme/other'));
+      expect(manager.needsPermission('shared_tool')).toBe(true);
+    });
+
+    it("does not carry one plugin's trust over to another plugin's tool of the same name", () => {
+      const catalog = new ToolCatalog();
+      catalog.register('deploy_preview', plugin('plugin-a'));
+      const manager = new PermissionManager(catalog);
+      manager.trustTool('deploy_preview');
+      expect(manager.needsPermission('deploy_preview')).toBe(false);
+
+      catalog.unregister('deploy_preview');
+      catalog.register('deploy_preview', plugin('plugin-b'));
+      expect(manager.needsPermission('deploy_preview')).toBe(true);
+    });
+
+    it('honours a saved source-keyed trust', () => {
+      const catalog = new ToolCatalog();
+      catalog.register('deploy_preview', plugin('plugin-a'));
+      const manager = new PermissionManager(catalog, ['plugin:plugin-a/deploy_preview']);
+      expect(manager.needsPermission('deploy_preview')).toBe(false);
+      expect(manager.isTrusted('deploy_preview')).toBe(true);
+    });
+
+    it('honours a legacy bare-name trust for core, CLI and builtin-module tools', () => {
+      const catalog = new ToolCatalog();
+      catalog.register('mod_tool', builtin('tavern'));
+      const manager = new PermissionManager(catalog, ['mod_tool', 'file_read']);
+      expect(manager.needsPermission('mod_tool')).toBe(false);
+      expect(manager.needsPermission('file_read')).toBe(false);
+      expect(manager.isTrusted('mod_tool')).toBe(true);
+    });
+
+    it('ignores a legacy bare-name trust for a plugin tool', () => {
+      const catalog = new ToolCatalog();
+      catalog.register('deploy_preview', plugin('plugin-a'));
+      const manager = new PermissionManager(catalog, ['deploy_preview']);
+      expect(manager.needsPermission('deploy_preview')).toBe(true);
+      expect(manager.isTrusted('deploy_preview')).toBe(false);
+    });
+
+    it('untrustTool removes both the keyed entry and a legacy bare entry', () => {
+      const catalog = new ToolCatalog();
+      catalog.register('mod_tool', builtin('tavern'));
+      const manager = new PermissionManager(catalog, ['mod_tool', 'builtin:tavern/mod_tool']);
+      manager.untrustTool('mod_tool');
+      expect(manager.needsPermission('mod_tool')).toBe(true);
+      expect(manager.getTrustedTools()).toEqual([]);
+    });
+
+    it('keys session trust by source too', () => {
+      const catalog = new ToolCatalog();
+      catalog.register('deploy_preview', plugin('plugin-a'));
+      const manager = new PermissionManager(catalog);
+      manager.trustToolForSession('deploy_preview');
+      expect(manager.isSessionTrusted('deploy_preview')).toBe(true);
+
+      catalog.unregister('deploy_preview');
+      catalog.register('deploy_preview', plugin('plugin-b'));
+      expect(manager.isSessionTrusted('deploy_preview')).toBe(false);
+      expect(manager.needsPermission('deploy_preview')).toBe(true);
+    });
+  });
 });

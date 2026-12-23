@@ -147,7 +147,7 @@ async function storedSecrets(connectionId: string, owner: McpConnectionOwner): P
 
 /**
  * Chat lists a platform connector only on a composer turn that names it, and gives API-key turns and agent
- * runs none (`pages/api/ai/llm.ts`, `apps/workers/src/utils/loadAgentMcpTools.ts`). Here the function's
+ * runs none (`apps/client/server/chatCompletion/turns/sessionTurnCore.ts`, `apps/workers/src/utils/loadAgentMcpTools.ts`). Here the function's
  * declaration of the host stands in for that switch on every surface; the settings, policy, state and slug
  * conditions are chat's (`listReachableMcpConnections`).
  */

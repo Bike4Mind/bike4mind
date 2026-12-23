@@ -106,6 +106,18 @@ describe('resolveOwnHosts', () => {
 });
 
 describe('resolveCustomMcpContext', () => {
+  it("with organizationIds, applies only those orgs' policies instead of every membership", async () => {
+    state.flags = { EnableMCPServer: true, EnableCustomMcpConnectors: true };
+    state.orgIds = ['org-a', 'org-b'];
+    state.orgPolicies = { 'org-a': { mode: 'presets_only' }, 'org-b': { mode: 'any' } };
+    const narrowed = await resolveCustomMcpContext('u1', { organizationIds: ['org-b'] });
+    expect(narrowed.organizationIds).toEqual(['org-b']);
+    expect(narrowed.policies.map(policy => policy.mode)).toEqual(['any']);
+
+    const all = await resolveCustomMcpContext('u1');
+    expect(all.organizationIds).toEqual(['org-a', 'org-b']);
+  });
+
   describe('dropped stored override', () => {
     let warn: ReturnType<typeof vi.spyOn>;
     beforeEach(() => {

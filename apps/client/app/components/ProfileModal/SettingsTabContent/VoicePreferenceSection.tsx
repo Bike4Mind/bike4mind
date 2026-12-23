@@ -378,6 +378,7 @@ const VoicePreferenceSection = () => {
                 <Select
                   value={selectedVoice}
                   onChange={handleVoiceChange}
+                  slotProps={{ button: { 'aria-label': 'Assistant Voice' } }}
                   placeholder="Use system default"
                   disabled={isLoading}
                   size="md"

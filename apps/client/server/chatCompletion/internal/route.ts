@@ -198,7 +198,7 @@ export function registerInternalRoutes(app: Express, track: (p: Promise<void>) =
       },
     });
 
-    // ACK immediately - the browser is waiting on the /api/ai/llm response, not on us.
+    // ACK immediately - the browser is waiting on the API response, not on us.
     // Results stream to the client over WebSocket as processQuest runs.
     res.status(202).json({ accepted: true, questId: params.questId });
 

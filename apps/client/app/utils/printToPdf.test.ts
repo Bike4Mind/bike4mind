@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { buildPrintDocument, printHtmlForPdf } from './printToPdf';
+import { buildPrintDocument, printHtmlForPdf, PRINT_SANDBOX_PATH } from './printToPdf';
 
 describe('buildPrintDocument', () => {
   it('injects the print trigger just before </body>', () => {
@@ -37,7 +37,7 @@ describe('printHtmlForPdf', () => {
 
   const frame = () => document.querySelector('iframe');
 
-  it('mounts an opaque-origin sandboxed frame carrying the print document', () => {
+  it('mounts an opaque-origin sandboxed frame on the print route, with no content in the URL', () => {
     printHtmlForPdf('<html><body>doc</body></html>');
     const f = frame();
     expect(f).not.toBeNull();
@@ -46,8 +46,32 @@ describe('printHtmlForPdf', () => {
     expect(sandbox).toContain('allow-modals');
     // No allow-same-origin: the frame cannot reach app cookies/DOM.
     expect(sandbox).not.toContain('allow-same-origin');
-    expect(f!.getAttribute('srcdoc')).toContain('doc');
-    expect(f!.getAttribute('srcdoc')).toContain('window.print()');
+    expect(f!.getAttribute('src')).toBe(PRINT_SANDBOX_PATH);
+    expect(f!.hasAttribute('srcdoc')).toBe(false);
+  });
+
+  it('posts the print document to the frame once it reports ready, and only once', () => {
+    printHtmlForPdf('<html><body>doc</body></html>');
+    const f = frame()!;
+    const post = vi.spyOn(f.contentWindow!, 'postMessage');
+
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'b4m-print-ready' }, source: f.contentWindow }));
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'b4m-print-ready' }, source: f.contentWindow }));
+
+    expect(post).toHaveBeenCalledTimes(1);
+    const [message, targetOrigin] = post.mock.calls[0] as [{ type: string; html: string }, string];
+    expect(message.type).toBe('b4m-print-document');
+    expect(message.html).toContain('doc');
+    expect(message.html).toContain('window.print()');
+    expect(targetOrigin).toBe('*');
+  });
+
+  it('does not send the document to a window other than its own frame', () => {
+    printHtmlForPdf('<html><body>doc</body></html>');
+    const f = frame()!;
+    const post = vi.spyOn(f.contentWindow!, 'postMessage');
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'b4m-print-ready' }, source: window }));
+    expect(post).not.toHaveBeenCalled();
   });
 
   it('removes the frame when it reports completion from its own window', () => {

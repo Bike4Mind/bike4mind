@@ -151,6 +151,7 @@ const handler = adminApi({
   try {
     await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
       jobId: id,
+      ...(job.newsletterRevision && { newsletterRevision: job.newsletterRevision }),
       // Send options
       userIds,
       testMode: testMode || false,

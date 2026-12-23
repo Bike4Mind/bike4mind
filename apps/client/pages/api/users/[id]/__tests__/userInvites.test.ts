@@ -10,7 +10,6 @@ import { createMocks } from 'node-mocks-http';
 // `any` below is deliberate test-mock plumbing: typing the full next-connect /
 // node-mocks-http chain adds no coverage value (matches the repo's handler-test convention).
 const mockRefs = vi.hoisted(() => ({
-  cacheKeyArgs: undefined as unknown[] | undefined,
   getHandler: null as null | ((req: any, res: any) => unknown),
 }));
 
@@ -31,28 +30,25 @@ vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   isFeatureEnabled: vi.fn(async (name: string) => (name === 'EnableSpaces' ? flags.spaces : false)),
 }));
 vi.mock('@bike4mind/services/sharingService', () => ({ listOwnPendingInvites }));
-// Cache is a pass-through in tests: run the factory directly.
-vi.mock('@bike4mind/services/cacheService/getCachedData', () => ({
-  getCachedData: (_key: string, factory: () => unknown) => factory(),
-}));
-// inviteRepository/cacheRepository for the handler + FabFile.. for inviteManager's load.
+// inviteRepository for the handler + FabFile.. for inviteManager's load.
 vi.mock('@bike4mind/database/models/social/InviteModel', () => ({ inviteRepository: {} }));
-vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: {} }));
+// Working cache, so a route that caches this list again fails the freshness tests below.
+const cacheStore = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: {
+    findByKey: async (key: string) => cacheStore.get(key) ?? null,
+    createOrUpdate: async (entry: { key: string }) => cacheStore.set(entry.key, entry),
+  },
+}));
 vi.mock('@bike4mind/database/models/content/FabFileModel', () => ({ FabFile: {} }));
 vi.mock('@bike4mind/database/models/social/GroupModel', () => ({ Group: {} }));
 vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({ Organization: {} }));
 vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({ Session: {} }));
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ User: {} }));
-vi.mock('@server/utils/cacheKeys', () => ({
-  CacheKeys: {
-    userInvites: (...args: unknown[]) => {
-      mockRefs.cacheKeyArgs = args;
-      return `userInvites:${args.join(':')}`;
-    },
-  },
-}));
 
 import '@pages/api/users/[id]/userInvites';
+
+beforeEach(() => cacheStore.clear());
 
 describe('GET /api/users/[id]/userInvites - inbox recipient filtering', () => {
   beforeEach(() => listOwnPendingInvites.mockClear());
@@ -111,31 +107,49 @@ describe('GET /api/users/[id]/userInvites - Space invites behind EnableSpaces', 
   });
 });
 
-describe('GET /api/users/[id]/userInvites - cache key identity', () => {
-  beforeEach(() => {
-    listOwnPendingInvites.mockClear();
-    mockRefs.cacheKeyArgs = undefined;
-    listOwnPendingInvites.mockResolvedValue({ data: [], total: 0 });
-  });
+describe('GET /api/users/[id]/userInvites - freshness', () => {
+  beforeEach(() => listOwnPendingInvites.mockReset());
 
-  it('keys the cache on the caller, not the route target', async () => {
-    // listOwnPendingInvites always reads `currentUser`. Keying on the route param meant an
-    // admin's request for another user's invites cached the ADMIN's invites under the
-    // TARGET's key, and the target read them back for the next 60s.
-    const { req, res } = createMocks({ method: 'GET', query: { id: 'target-user' } });
-    (req as any).user = { id: 'admin-user', email: 'admin@x.com', isAdmin: true };
-    await mockRefs.getHandler!(req, res);
-
-    expect(mockRefs.cacheKeyArgs?.[0]).toBe('admin-user');
-    expect(mockRefs.cacheKeyArgs?.[0]).not.toBe('target-user');
-  });
-
-  it('keys a self request on that same self id', async () => {
+  const invite = { id: 'i1', type: 'Project', recipients: { pending: ['me@x.com'], accepted: [], refused: [] } };
+  const getInbox = async () => {
     const { req, res } = createMocks({ method: 'GET', query: { id: 'me' } });
-    (req as any).user = { id: 'me', email: 'me@x.com', isAdmin: false };
+    Object.assign(req, { user: { id: 'me', email: 'me@x.com', isAdmin: false } });
+    await mockRefs.getHandler!(req, res);
+    return res._getJSONData();
+  };
+
+  it('drops an invite answered since the previous request', async () => {
+    listOwnPendingInvites
+      .mockResolvedValueOnce({ data: [invite], total: 1 })
+      .mockResolvedValueOnce({ data: [], total: 0 });
+
+    expect((await getInbox()).data).toHaveLength(1);
+    const second = await getInbox();
+    expect(second.data).toEqual([]);
+    expect(second.pagination.total).toBe(0);
+  });
+
+  it('shows an invite sent since the previous request', async () => {
+    listOwnPendingInvites
+      .mockResolvedValueOnce({ data: [], total: 0 })
+      .mockResolvedValueOnce({ data: [invite], total: 1 });
+
+    expect((await getInbox()).data).toEqual([]);
+    const second = await getInbox();
+    expect(second.data.map((row: { id: string }) => row.id)).toEqual(['i1']);
+    expect(second.pagination.total).toBe(1);
+  });
+});
+
+describe('GET /api/users/[id]/userInvites - admin request for another user', () => {
+  it('lists the invites of the caller, not the route target', async () => {
+    listOwnPendingInvites.mockReset().mockResolvedValue({ data: [], total: 0 });
+    const user = { id: 'admin-user', email: 'admin@x.com', isAdmin: true };
+    const { req, res } = createMocks({ method: 'GET', query: { id: 'target-user' } });
+    Object.assign(req, { user });
     await mockRefs.getHandler!(req, res);
 
-    expect(mockRefs.cacheKeyArgs?.[0]).toBe('me');
+    expect(listOwnPendingInvites).toHaveBeenCalledWith(user, { limit: 20, page: 1 }, expect.anything());
   });
 });
 

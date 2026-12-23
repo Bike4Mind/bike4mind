@@ -310,6 +310,15 @@ describe('resolveCampaignSender', () => {
     });
   });
 
+  it('uses the global sender in place of an erased reply-to', () => {
+    const erased = { replyTo: 'deleted-user@deleted.invalid' };
+    expect(resolveCampaignSender(erased, sendingFrom)).toEqual({});
+    expect(describeCampaignSender(erased, sendingFrom)).toEqual({
+      from: 'Example <noreply@example.com>',
+      source: 'global',
+    });
+  });
+
   it('sets only Reply-To when only reply-to is set', () => {
     expect(resolveCampaignSender({ replyTo: 'hello@example.com' }, sendingFrom)).toEqual({
       replyTo: 'hello@example.com',

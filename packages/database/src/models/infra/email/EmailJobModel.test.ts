@@ -373,3 +373,163 @@ describe('EmailJob web version token', () => {
     expect(await emailJobRepository.findByWebVersionToken('ZZZZZZZZZZZZZZZZZZZZZZ')).toBeNull();
   });
 });
+
+describe('EmailJobRepository newsletter drafts', () => {
+  const PAST = new Date('2026-01-01T00:00:00Z');
+  const updates = {
+    name: 'Second subject',
+    templateId: 'tpl-1',
+    category: EmailCategory.NEWSLETTER,
+    recipientFilter: { segment: 'internal_staff' as const },
+    variables: {},
+    computedVariables: [],
+  };
+
+  const newsletterJob = async (status = EmailJobStatus.DRAFT, extra: Record<string, unknown> = {}) => {
+    const job = await EmailJob.create({
+      name: 'First subject',
+      templateId: 'tpl-1',
+      category: EmailCategory.NEWSLETTER,
+      status,
+      createdBy: 'admin-1',
+      ...extra,
+    });
+    await EmailJob.updateOne({ _id: job.id }, { $set: { updatedAt: PAST } }, { timestamps: false });
+    return (await emailJobRepository.findById(job.id))!;
+  };
+
+  it('finds the campaign by issue id and leaves the reference unset on any other', async () => {
+    const other = await newsletterJob();
+    const job = await newsletterJob(EmailJobStatus.DRAFT, { newsletter: { issueId: 'issue-1' } });
+
+    expect((await emailJobRepository.findByNewsletterIssueId('issue-1'))?.id).toBe(job.id);
+    expect(await emailJobRepository.findByNewsletterIssueId('issue-2')).toBeNull();
+    expect(other.newsletter).toBeUndefined();
+  });
+
+  it('writes the update, clears unset fields and defeats a schedule claim made on the earlier read', async () => {
+    const job = await newsletterJob(EmailJobStatus.DRAFT, { subject: 'Override' });
+
+    const saved = await emailJobRepository.updateIfCurrent(job, updates, ['subject']);
+    expect(saved).toMatchObject({ name: 'Second subject', recipientFilter: { segment: 'internal_staff' } });
+    expect(saved?.subject).toBeUndefined();
+    expect(await emailJobRepository.claimForSchedule(job.id, job.updatedAt, {})).toBeNull();
+  });
+
+  it('advances updatedAt when nothing else differs', async () => {
+    const job = await newsletterJob(EmailJobStatus.DRAFT, updates);
+    const saved = await emailJobRepository.updateIfCurrent(job, updates);
+    expect(saved!.updatedAt.getTime()).toBeGreaterThan(PAST.getTime());
+  });
+
+  it.each([
+    ['scheduled since the read', { status: EmailJobStatus.SCHEDULED }],
+    ['sending', { overallStatus: EmailJobOverallStatus.SENDING }],
+    ['written since the read', { updatedAt: new Date('2026-01-02T00:00:00Z') }],
+  ])('refuses a campaign that is %s', async (_case, change) => {
+    const job = await newsletterJob();
+    await EmailJob.updateOne({ _id: job.id }, { $set: change }, { timestamps: false });
+
+    expect(await emailJobRepository.updateIfCurrent(job, updates)).toBeNull();
+    expect((await emailJobRepository.findById(job.id))?.name).toBe('First subject');
+  });
+
+  it('touches the other campaigns on the template only', async () => {
+    const self = await newsletterJob();
+    const sibling = await newsletterJob();
+    const elsewhere = await newsletterJob(EmailJobStatus.DRAFT, { templateId: 'tpl-2' });
+
+    await emailJobRepository.touchOthersOnTemplate('tpl-1', self.id, 'newer');
+
+    const at = async (id: string) => (await emailJobRepository.findById(id))!.updatedAt.getTime();
+    expect(await at(self.id)).toBe(PAST.getTime());
+    expect(await at(elsewhere.id)).toBe(PAST.getTime());
+    expect(await at(sibling.id)).toBeGreaterThan(PAST.getTime());
+    expect((await emailJobRepository.findById(sibling.id))?.newsletterRevision).toBe('newer');
+    expect(await emailJobRepository.claimForSchedule(sibling.id, sibling.updatedAt, {})).toBeNull();
+  });
+
+  it('refuses an obsolete worker and preserves a failed real run on any current worker failure', async () => {
+    const job = await newsletterJob(EmailJobStatus.FAILED, {
+      newsletterRevision: 'newer',
+      onlyTestRunsFailed: false,
+    });
+
+    expect(await emailJobRepository.markOrchestrationProcessing(job.id, undefined)).toBe(false);
+    expect(await emailJobRepository.markOrchestrationProcessing(job.id, 'newer')).toBe(true);
+    await emailJobRepository.failOrchestration(job.id, undefined, true);
+    expect((await emailJobRepository.findById(job.id))?.status).toBe(EmailJobStatus.PROCESSING);
+    await emailJobRepository.failOrchestration(job.id, 'newer', true);
+
+    expect(await emailJobRepository.findById(job.id)).toMatchObject({
+      status: EmailJobStatus.FAILED,
+      overallStatus: EmailJobOverallStatus.FAILED,
+      onlyTestRunsFailed: false,
+    });
+  });
+
+  it('lists the campaigns on a template, leaving one out', async () => {
+    const self = await newsletterJob();
+    const sibling = await newsletterJob(EmailJobStatus.COMPLETED);
+    await newsletterJob(EmailJobStatus.DRAFT, { templateId: 'tpl-2' });
+
+    expect(await emailJobRepository.idsOnTemplate('tpl-1', self.id)).toEqual([sibling.id]);
+    expect((await emailJobRepository.idsOnTemplate('tpl-1')).sort()).toEqual([self.id, sibling.id].sort());
+  });
+
+  it.each([
+    [EmailJobStatus.FAILED, false, true],
+    [EmailJobStatus.COMPLETED, false, true],
+    [EmailJobStatus.FAILED, undefined, true],
+    [EmailJobStatus.FAILED, true, false],
+    [EmailJobStatus.COMPLETED, undefined, false],
+  ])('reads a %s campaign with onlyTestRunsFailed %s as a failed real run: %s', async (status, marker, expected) => {
+    const job = await newsletterJob(status, { onlyTestRunsFailed: marker });
+    expect(await emailJobRepository.hasFailedRealRunOnTemplate('tpl-1')).toBe(expected);
+    expect(await emailJobRepository.hasFailedRealRunOnTemplate('tpl-1', job.id)).toBe(false);
+    expect(await emailJobRepository.hasFailedRealRunOnTemplate('tpl-2')).toBe(false);
+  });
+
+  it.each([
+    ['no run', undefined, true],
+    ['only failed test runs', true, true],
+    ['a failed real run', false, false],
+  ])('fails a refused schedule after %s with onlyTestRunsFailed %s -> %s', async (_case, before, after) => {
+    const job = await newsletterJob(EmailJobStatus.SCHEDULED, { onlyTestRunsFailed: before });
+
+    expect(await emailJobRepository.failRefusedSchedule(job)).toBe(true);
+
+    expect(await emailJobRepository.findById(job.id)).toMatchObject({
+      status: EmailJobStatus.FAILED,
+      onlyTestRunsFailed: after,
+    });
+    expect(await emailJobRepository.hasFailedRealRunOnTemplate('tpl-1')).toBe(!after);
+  });
+
+  it('leaves a job alone when its refused schedule was cancelled or rewritten since the read', async () => {
+    const cancelled = await newsletterJob(EmailJobStatus.CANCELLED);
+    const rewritten = await newsletterJob(EmailJobStatus.SCHEDULED);
+    await EmailJob.updateOne({ _id: rewritten.id }, { $set: { name: 'Edited' } });
+
+    expect(await emailJobRepository.failRefusedSchedule(cancelled)).toBe(false);
+    expect(await emailJobRepository.failRefusedSchedule(rewritten)).toBe(false);
+    expect((await emailJobRepository.findById(rewritten.id))?.status).toBe(EmailJobStatus.SCHEDULED);
+  });
+
+  it('does not fail a scheduled campaign already claimed by a manual send', async () => {
+    const job = await newsletterJob(EmailJobStatus.SCHEDULED, { overallStatus: EmailJobOverallStatus.SENDING });
+    expect(await emailJobRepository.failRefusedSchedule(job)).toBe(false);
+    expect(await emailJobRepository.findById(job.id)).toMatchObject({
+      status: EmailJobStatus.SCHEDULED,
+      overallStatus: EmailJobOverallStatus.SENDING,
+    });
+  });
+
+  it('can leave one campaign out of the live check', async () => {
+    const live = await newsletterJob(EmailJobStatus.SCHEDULED);
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(true);
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1', live.id)).toBe(false);
+    await newsletterJob(EmailJobStatus.QUEUED);
+    expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1', live.id)).toBe(true);
+  });
+});

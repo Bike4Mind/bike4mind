@@ -22,6 +22,7 @@ import type { ReasoningEffortSetting } from '@bike4mind/local-models/model-setti
 import type { ChildOutcome } from './agentOutcome';
 import type { ChatImportOrigin } from './claudeImport';
 import type { CatalogSampling, GenerationSettings, ModelControls } from './generation';
+import type { ApprovalReasonCode } from './approvalReasons';
 import type { RememberedLaunch } from './permissions';
 import type { ChatQuestionAnswer } from './questions';
 import type { SkillSource } from './skills';
@@ -369,6 +370,11 @@ export type ChatApprovalDecidedBy =
   | { kind: 'mode'; mode: ChatApprovalMode }
   /** Approve for me opened a signed-in site the user's own messages name, so the usual card was not shown. */
   | { kind: 'named-site'; host: string }
+  /**
+   * An always-ask call the user plainly asked for, naming its target, in the message that opened the turn
+   * (main/chat/permissions/statedConsent.ts). `targets` are its short names (`pr-merge:#12`); never the text.
+   */
+  | { kind: 'instructed'; targets: string[]; messageId: string }
   /** Refused before any card by the hard floor (main/chat/permissions/hardFloor.ts); `reason` says why. */
   | { kind: 'floor'; reason: string }
   /** Read-only kind: renders a `judge` entry already in the approval log, with its verdict. Nothing writes it. */
@@ -407,6 +413,11 @@ export interface ChatToolApproval {
    * this chat" covered in `chat`, one the approval mode covered in `mode`.
    */
   coveredParts?: { rule: number[]; chat: number[]; mode: number[] };
+  /**
+   * An always-ask (hard-floor) reason this call ran without a card through: the user's instruction in the
+   * turn (`instructed`) or a saved allow rule naming the action (`saved-rule`); `codes` are the reasons covered.
+   */
+  coveredFloor?: { by: 'instructed' | 'saved-rule'; codes: ApprovalReasonCode[] };
 }
 
 /** Sum over a sub-loop's rounds: how many requests it made and where its time went. */

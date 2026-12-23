@@ -1,14 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AbuseAssessmentResult, ShadowDetectionItem } from '@bike4mind/common';
 
+const { creditsSpentByUsers } = vi.hoisted(() => ({ creditsSpentByUsers: vi.fn() }));
+
 vi.mock('@bike4mind/database', () => ({
   abuseAssessmentRepository: {},
   AdminAuditLogModel: {},
   shadowDetectionRepository: {},
+  usageEventRepository: { creditsSpentByUsers },
   User: {},
 }));
 
-import { autoGradeReason, gradeStaleSignupBursts, type StaleDetectionGradeDeps } from './shadowDetectionAutoGrade';
+import {
+  autoGradeReason,
+  gradeStaleSignupBursts,
+  liveStaleDetectionGradeDeps,
+  type StaleDetectionGradeDeps,
+} from './shadowDetectionAutoGrade';
 
 const NOW = new Date('2026-11-10T12:00:00Z');
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -44,6 +52,7 @@ const makeDeps = (
     statusChanges?: [string, Date][];
     flagged?: string[];
     assessments?: [string, AbuseAssessmentResult][];
+    spenders?: string[];
   } = {}
 ) => {
   const ordered = [...stale].sort(
@@ -64,6 +73,7 @@ const makeDeps = (
     latestStatusChanges: vi.fn(async () => new Map(facts.statusChanges ?? [])),
     flaggedByOtherDetectors: vi.fn(async () => new Set(facts.flagged ?? [])),
     latestAssessments: vi.fn(async () => new Map(facts.assessments ?? [])),
+    usersWithSpend: vi.fn(async (userIds: string[]) => new Set(userIds.filter(id => facts.spenders?.includes(id)))),
     grade: vi.fn(async (input: { id: string; verdict: ShadowDetectionItem['verdict']; expectedRevision: number }) => ({
       ...stale.find(item => item.id === input.id)!,
       verdict: input.verdict,
@@ -143,6 +153,51 @@ describe('gradeStaleSignupBursts', () => {
     expect((await run(deps)).graded).toBe(1);
   });
 
+  it('grades a burst assessed legitimate automation when no account in it has spent', async () => {
+    const deps = makeDeps([detection('d1', ['u1', 'u2']), detection('d2', ['u3'])], {
+      assessments: [['d1', 'legitimate_automation']],
+    });
+
+    const report = await run(deps);
+
+    expect(deps.usersWithSpend).toHaveBeenCalledExactlyOnceWith(['u1', 'u2']);
+    expect(deps.grade).toHaveBeenCalledWith(expect.objectContaining({ id: 'd1', verdict: 'insufficient_evidence' }));
+    expect(report).toMatchObject({ graded: 2, skipped: { assessment: 0, spend: 0 } });
+  });
+
+  it('judges spend per burst when a page has several assessed legitimate automation', async () => {
+    const deps = makeDeps([detection('d1', ['u1']), detection('d2', ['u2'])], {
+      assessments: [
+        ['d1', 'legitimate_automation'],
+        ['d2', 'legitimate_automation'],
+      ],
+      spenders: ['u2'],
+    });
+
+    const report = await run(deps);
+
+    expect(deps.grade).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'd1' }));
+    expect(report).toMatchObject({ graded: 1, skipped: { spend: 1 } });
+  });
+
+  it('does not read spend for a page without a legitimate automation assessment', async () => {
+    const deps = makeDeps([detection('d1', ['u1']), detection('d2', ['u2'])], {
+      assessments: [['d2', 'insufficient_evidence']],
+      spenders: ['u1', 'u2'],
+    });
+
+    expect((await run(deps)).graded).toBe(2);
+    expect(deps.usersWithSpend).not.toHaveBeenCalled();
+  });
+
+  it('grades nothing when the spend read fails', async () => {
+    const deps = makeDeps([detection('d1', ['u1'])], { assessments: [['d1', 'legitimate_automation']] });
+    deps.usersWithSpend.mockRejectedValue(new Error('read failed'));
+
+    await expect(run(deps)).rejects.toThrow('read failed');
+    expect(deps.grade).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['an account in it is suspended now', { suspended: ['u2'] }, 'accountActioned'],
     [
@@ -157,8 +212,24 @@ describe('gradeStaleSignupBursts', () => {
       'assessment',
     ],
     [
-      'the latest assessment judged legitimate automation',
-      { assessments: [['d1', 'legitimate_automation']] as [string, AbuseAssessmentResult][] },
+      'the latest assessment judged legitimate automation but an account in it has spent',
+      { assessments: [['d1', 'legitimate_automation']] as [string, AbuseAssessmentResult][], spenders: ['u2'] },
+      'spend',
+    ],
+    [
+      'the latest assessment judged legitimate automation but an account in it is suspended',
+      { assessments: [['d1', 'legitimate_automation']] as [string, AbuseAssessmentResult][], suspended: ['u2'] },
+      'accountActioned',
+    ],
+    [
+      'the latest assessment judged legitimate automation but another detector flagged an account in it',
+      { assessments: [['d1', 'legitimate_automation']] as [string, AbuseAssessmentResult][], flagged: ['u1'] },
+      'otherDetector',
+    ],
+    [
+      'the latest assessment has a value the grader does not know',
+      // Cast: stands in for a judgment added to the schema later.
+      { assessments: [['d1', 'future_judgment' as AbuseAssessmentResult]] as [string, AbuseAssessmentResult][] },
       'assessment',
     ],
   ] as const)('leaves the detection for a person when %s', async (_label, facts, reason) => {
@@ -215,5 +286,22 @@ describe('gradeStaleSignupBursts', () => {
     expect(deps.latestStatusChanges).toHaveBeenCalledTimes(1);
     expect(deps.latestStatusChanges).toHaveBeenCalledWith(['u1', 'u2', 'u3'], older);
     expect(deps.latestAssessments).toHaveBeenCalledWith(['d1', 'd2']);
+  });
+});
+
+describe('liveStaleDetectionGradeDeps', () => {
+  it('counts only accounts with a credit total above zero as having spent', async () => {
+    creditsSpentByUsers.mockResolvedValue({ u1: 0, u2: 5 });
+    const deps = liveStaleDetectionGradeDeps({ writeAudit: vi.fn(), logger: { error: vi.fn() } });
+
+    await expect(deps.usersWithSpend(['u1', 'u2', 'u3'])).resolves.toEqual(new Set(['u2']));
+    expect(creditsSpentByUsers).toHaveBeenCalledWith(['u1', 'u2', 'u3']);
+  });
+
+  it('rejects when the spend read fails, so a failure never reads as zero spend', async () => {
+    creditsSpentByUsers.mockRejectedValue(new Error('read failed'));
+    const deps = liveStaleDetectionGradeDeps({ writeAudit: vi.fn(), logger: { error: vi.fn() } });
+
+    await expect(deps.usersWithSpend(['u1'])).rejects.toThrow('read failed');
   });
 });

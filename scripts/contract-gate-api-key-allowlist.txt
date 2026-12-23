@@ -68,6 +68,7 @@ apps/client/pages/api/admin/email/jobs/[id]/summary.ts
 apps/client/pages/api/admin/email/jobs/[id]/test-send.ts # Admin campaign test send beside send.ts: same admin:* key access as the rest of the admin email routes, which are admin-only and not on the contract system
 apps/client/pages/api/admin/email/jobs/index.ts
 apps/client/pages/api/admin/email/jobs/preview-recipients.ts
+apps/client/pages/api/admin/email/newsletter/draft.ts # Saves a newsletter issue as a draft campaign for email-campaigns:write keys, like the other admin email routes; that scope is confined and not on the contract system
 apps/client/pages/api/admin/email/templates/[id].ts
 apps/client/pages/api/admin/email/templates/[id]/clone.ts
 apps/client/pages/api/admin/email/templates/[id]/test.ts
@@ -595,6 +596,7 @@ apps/client/pages/api/overwatch/v1/hops.ts  # confined Overwatch ingest scope, l
 apps/client/pages/api/partners/rewards/grant.ts  # confined, admin-provisioned partner scope (rewards:grant) kept out of the public OpenAPI; server-to-server only, session callers refused in the handler
 apps/client/pages/api/personas/redeem.ts  # deliberately unauthenticated (auth: false): the single-use login code minted by POST /api/v1/personas is the credential; persona accounts only, 5-minute expiry, consumed atomically, rate limited
 apps/client/pages/api/ping.ts
+apps/client/pages/api/print-sandbox.ts # Static print page for Save as PDF, like artifact-sandbox: no user data or DB, the document arrives by postMessage
 apps/client/pages/api/projects/[id]/files.ts
 apps/client/pages/api/projects/[id]/index.ts
 apps/client/pages/api/projects/[id]/invites.ts

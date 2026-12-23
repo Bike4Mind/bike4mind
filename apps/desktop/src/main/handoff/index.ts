@@ -14,7 +14,7 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
  * (production, staging, a preview or a custom server) is the origin to open. Plain http is allowed
  * only for a loopback dev server.
  */
-export function webAppUrlFor(environmentUrl: string): string | null {
+export function webAppUrlFor(environmentUrl: string, path: string = WEB_LANDING_PATH): string | null {
   let base: URL;
   try {
     base = new URL(environmentUrl);
@@ -25,7 +25,7 @@ export function webAppUrlFor(environmentUrl: string): string | null {
   const loopbackDev = base.protocol === 'http:' && LOOPBACK_HOSTS.has(base.hostname);
   if (!secure && !loopbackDev) return null;
   // Built from the origin alone, so a path, query or userinfo in the configured url never reaches the browser.
-  return new URL(WEB_LANDING_PATH, base.origin).href;
+  return new URL(path, base.origin).href;
 }
 
 // Earlier builds opened the web app in an embedded window whose storage partition
@@ -70,4 +70,13 @@ export function registerSessionHandoff(auth: AuthService, userDataDir: string): 
     }
     await shell.openExternal(url);
   });
+}
+
+/** A Bike4Mind project's page on web, where its files, members and instructions are managed. */
+export async function openProjectOnWeb(auth: Pick<AuthService, 'getState'>, projectId: string): Promise<void> {
+  const state = auth.getState();
+  if (state.status !== 'signed-in') return;
+  const url = webAppUrlFor(state.environment.url, `/projects/${encodeURIComponent(projectId)}`);
+  if (!url) return;
+  await shell.openExternal(url);
 }

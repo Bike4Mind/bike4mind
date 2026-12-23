@@ -4,8 +4,11 @@ import {
   STUDIO_OUTPUT_DEFAULT_SIZES,
   STUDIO_TIMELINE_VERSION,
   StudioFileIdSchema,
+  StudioMediaRefSchema,
   StudioTimelineSchema,
+  isStudioLocalFileId,
   studioTimelineFileIds,
+  studioTimelineLocalFileIds,
   type StudioOutputAspectRatio,
   type StudioTimeline,
   type StudioTimelineTrack,
@@ -102,15 +105,16 @@ export const StudioShotSchema = z.object({
   title: z.string().trim().min(1).max(limits.shotTitleMaxLength),
   description: z.string().trim().max(limits.shotDescriptionMaxLength).optional(),
   durationMs: z.number().int().positive().optional(),
-  fileIds: z.array(StudioFileIdSchema).max(limits.shotFilesMax).default([]),
+  // Library file ids, or local file ids for takes kept on the desktop that made them (./timeline).
+  fileIds: z.array(StudioMediaRefSchema).max(limits.shotFilesMax).default([]),
   // The generation prompt for the shot's takes.
   prompt: z.string().trim().max(limits.shotPromptMaxLength).optional(),
   // The shot's job in the cut, e.g. "hook", "product reveal" or "call to action".
   intent: z.string().trim().max(limits.shotIntentMaxLength).optional(),
   // Must be one of `fileIds` (validateStudioComposition).
-  chosenFileId: StudioFileIdSchema.optional(),
+  chosenFileId: StudioMediaRefSchema.optional(),
   // A video animated from the chosen take; sent to the timeline in its place when present.
-  clipFileId: StudioFileIdSchema.optional(),
+  clipFileId: StudioMediaRefSchema.optional(),
   // The voiceover or caption line spoken over this shot.
   voiceLine: z.string().trim().max(limits.shotVoiceLineMaxLength).optional(),
   // Brand kit character ids, in the order their references are passed; an id no longer in the kit is ignored.
@@ -340,19 +344,32 @@ export const defaultStudioShots = (template: StudioCompositionTemplate): StudioS
 /** The content fields that reference Library files. */
 export type StudioCompositionReferences = Pick<StudioCompositionContent, 'brief' | 'brandKit' | 'shots' | 'timeline'>;
 
-/** Every FabFile id the composition references (brief, brand kit, shots, timeline), deduplicated. */
+const shotMediaIds = (shots: readonly StudioShot[]): string[] =>
+  shots.flatMap(shot => [
+    ...shot.fileIds,
+    ...(shot.chosenFileId ? [shot.chosenFileId] : []),
+    ...(shot.clipFileId ? [shot.clipFileId] : []),
+  ]);
+
+/** Every FabFile id the composition references (brief, brand kit, shots, timeline), deduplicated; no local files. */
 export const studioCompositionFileIds = (content: StudioCompositionReferences): string[] => {
   const ids = [
     ...(content.brief.productFileId ? [content.brief.productFileId] : []),
     ...(content.brandKit.logoFileId ? [content.brandKit.logoFileId] : []),
     ...content.brandKit.productFileIds,
     ...content.brandKit.characters.map(character => character.fileId),
-    ...content.shots.flatMap(shot => [
-      ...shot.fileIds,
-      ...(shot.chosenFileId ? [shot.chosenFileId] : []),
-      ...(shot.clipFileId ? [shot.clipFileId] : []),
-    ]),
+    ...shotMediaIds(content.shots).filter(id => !isStudioLocalFileId(id)),
     ...studioTimelineFileIds(content.timeline),
   ];
   return [...new Set(ids)];
 };
+
+/** Every local file id the shots and timeline reference, deduplicated. */
+export const studioCompositionLocalFileIds = (
+  content: Pick<StudioCompositionContent, 'shots' | 'timeline'>
+): string[] => [
+  ...new Set([
+    ...shotMediaIds(content.shots).filter(isStudioLocalFileId),
+    ...studioTimelineLocalFileIds(content.timeline),
+  ]),
+];

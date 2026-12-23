@@ -1,0 +1,8 @@
+Sound effects for local Studio productions.
+
+Every file here was cut from a recording its author released under CC0 1.0
+(https://creativecommons.org/publicdomain/zero/1.0/). The author, source page and source file of each one are in
+src/main/chat/productions/localGeneration/audio/manifest.json.
+
+The recordings were trimmed, some were filtered, re-pitched or reversed, and all were mixed to mono 44.1 kHz 16-bit WAV
+and levelled: the loudest 100 ms sits at or below -20 dBFS RMS, with peaks at or below -6 dBFS.
