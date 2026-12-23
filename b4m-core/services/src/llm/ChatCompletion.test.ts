@@ -2349,10 +2349,9 @@ describe('ChatCompletionProcess', () => {
       expect(unfiltered.deferredKnowledgeIds).toContain('marked');
     });
 
-    it('excludes an unflagged doc under retrievalVectorizedOnly, which the chunk-count gate misses', async () => {
-      // `vectorizedOnly` reads the `vectorized` BOOLEAN; the retrievability gate reads the chunk
-      // counts. A doc with complete counts but the flag unset passes one and fails the other, so
-      // this is the arm the chunk-count check does NOT subsume.
+    it('keeps a doc with chunks under retrievalVectorizedOnly even when its vectorized flag is false', async () => {
+      // `vectorized` means "every chunk", so the filter counts any chunked file as searchable - the
+      // same rule the tool's own query applies, which keeps the two lists from diverging.
       const files = [...lakeFiles(39), ...lakeFiles(1, 'datalake:corpus', { id: 'unflagged', vectorized: false })];
       const plan = await runPlan({
         files,
@@ -2361,8 +2360,8 @@ describe('ChatCompletionProcess', () => {
         attachedFileTokenBudget: 4000,
         retrievalFilter: { vectorizedOnly: true },
       });
-      expect(plan.retrievableCount).toBe(39);
-      expect(plan.deferredKnowledgeIds).not.toContain('unflagged');
+      expect(plan.retrievableCount).toBe(40);
+      expect(plan.deferredKnowledgeIds).toContain('unflagged');
     });
 
     it('excludes soft-deleted and archived docs, which the tool also refuses to return', async () => {
