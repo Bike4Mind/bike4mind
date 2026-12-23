@@ -72,6 +72,30 @@ describe('ProjectCatalog', () => {
     expect(catalog.projectIdForNotebook('nb1')).toBeUndefined();
   });
 
+  it('re-reads a list that was in flight when the server acknowledged a membership change', async () => {
+    const { catalog, client } = setup();
+    await catalog.refresh();
+    const releases: Array<(value: unknown) => void> = [];
+    vi.mocked(client.get).mockImplementation(() => new Promise(resolve => releases.push(resolve)));
+    const added = catalog.refresh();
+    await catalog.add('p1', 'nb2');
+    releases.shift()?.({ data: [resource('p1', 'Launch', ['nb1'])], next_cursor: null });
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    expect(catalog.projectIdForNotebook('nb2')).toBe('p1');
+    releases.shift()?.({ data: [resource('p1', 'Launch', ['nb1', 'nb2'])], next_cursor: null });
+    await added;
+    expect(catalog.projectIdForNotebook('nb2')).toBe('p1');
+
+    const removed = catalog.refresh();
+    await catalog.remove('p1', 'nb2');
+    releases.shift()?.({ data: [resource('p1', 'Launch', ['nb1', 'nb2'])], next_cursor: null });
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    expect(catalog.projectIdForNotebook('nb2')).toBeUndefined();
+    releases.shift()?.({ data: [resource('p1', 'Launch', ['nb1'])], next_cursor: null });
+    await removed;
+    expect(catalog.projectIdForNotebook('nb2')).toBeUndefined();
+  });
+
   it('adds, removes and creates through the public routes, updating membership', async () => {
     const { catalog, client } = setup();
     await catalog.refresh();

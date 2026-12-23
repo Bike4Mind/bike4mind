@@ -47,6 +47,8 @@ export class ProjectCatalog {
   private scope: string | null = null;
   private running: Promise<void> | null = null;
   private rerun = false;
+  /** Bumped when the server acknowledges an add, remove or create; see load(). */
+  private mutations = 0;
 
   constructor(private readonly deps: ProjectCatalogDeps) {}
 
@@ -109,6 +111,7 @@ export class ProjectCatalog {
   async remove(projectId: string, notebookId: string): Promise<void> {
     const { api, scope } = this.signedIn();
     await api.delete(`/api/v1/projects/${encode(projectId)}/sessions/${encode(notebookId)}`);
+    this.mutations++;
     if (this.scope !== scope || this.state.status !== 'ready') return;
     this.set({
       status: 'ready',
@@ -129,6 +132,7 @@ export class ProjectCatalog {
 
   /** Puts a project the server just returned into the list, replacing the stale copy. */
   private merge(scope: string, project: WebProject): void {
+    this.mutations++;
     if (this.scope !== scope || this.state.status !== 'ready') return;
     const others = this.state.projects.filter(entry => entry.id !== project.id);
     this.set({ status: 'ready', projects: [...others, project] });
@@ -139,6 +143,7 @@ export class ProjectCatalog {
     const api = this.deps.api();
     const scope = this.scope;
     if (!api || !scope) return;
+    const mutationsAtStart = this.mutations;
     // A refresh over a list already shown keeps showing it; only the first load says loading.
     if (this.state.status !== 'ready') this.set({ status: 'loading' });
     try {
@@ -154,6 +159,12 @@ export class ProjectCatalog {
         if (!cursor) break;
       }
       if (this.deps.scopeKey() !== scope) return;
+      // The server acknowledged a membership change while these pages were in flight, so they may
+      // predate it; publishing them would undo it. Read the list again instead.
+      if (this.mutations !== mutationsAtStart) {
+        this.rerun = true;
+        return;
+      }
       this.set({ status: 'ready', projects });
     } catch (error: unknown) {
       this.deps.logger.warn(
