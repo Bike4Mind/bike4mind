@@ -365,6 +365,7 @@ describe('githubLoginAllowed: shell forms beside gh', () => {
     '[ -f x ]; gh pr view 1',
     'if [ -f x ]; then gh pr view 1; fi',
     'case x in x) gh pr view 1;; esac',
+    "bash -c 'unset X; ls'; gh pr view 1",
   ])('keeps the route without the login: %s', async command => {
     expect(await allowed(command)).toBe(false);
   });

@@ -1558,18 +1558,20 @@ function arithmeticAssignments(text: string): string[] {
 const ARITHMETIC_TEST = /^-(eq|ne|lt|le|gt|ge)$/;
 
 /**
- * `node`'s text with each command or process substitution in it read as `${}`, since its words are commands; the
- * `}` keeps a substitution used as a target name visible to COMPUTED_TARGET.
+ * `node`'s text (or its text from `start` to `end`) with each command or process substitution in it read as `${}`,
+ * since its words are commands; the `}` keeps a substitution used as a target name visible to COMPUTED_TARGET. In a
+ * pattern the parser reads `$((N=1))` as a substitution holding a subshell: `keepArithmetic` leaves that as written.
  */
-function arithmeticSource(node: Node): string {
+function arithmeticSource(node: Node, keepArithmetic = false, start = node.startIndex, end = node.endIndex): string {
   let text = '';
-  let at = node.startIndex;
+  let at = start;
   for (const inner of node.descendantsOfType(['command_substitution', 'process_substitution'])) {
-    if (inner === null || inner.startIndex < at) continue;
+    if (inner === null || inner.startIndex < at || inner.endIndex > end) continue;
+    if (keepArithmetic && inner.text.startsWith('$((')) continue;
     text += node.text.slice(at - node.startIndex, inner.startIndex - node.startIndex) + '${}';
     at = inner.endIndex;
   }
-  return text + node.text.slice(at - node.startIndex);
+  return text + node.text.slice(at - node.startIndex, end - node.startIndex);
 }
 
 /** The subscripts of the `-v` operands (`-v 'arr[A=1]'`, quoted or not) in the text of a `test` or `[`. */
@@ -1622,53 +1624,174 @@ function descriptorVariable(node: Node): string | null {
 /** `(( ))` parses as a `test_command` too. */
 const UNLISTED_FORMS: ReadonlySet<string> = new Set(['unset_command', 'test_command', 'case_statement']);
 
-/**
- * An assignment, `++` or `--` in arithmetic text whose quoting is removed, whichever variable it names. The operator
- * needs a target beside it, so a trim such as `${x#*=}` is not one.
- */
+/** An assignment, `++` or `--` in arithmetic text whose quoting is removed, whichever variable it names. */
 const ASSIGNS_ANY = new RegExp(
   String.raw`(?:\b[A-Za-z_]\w*|\$\w+|[\])}])\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*[$(A-Za-z_]`
 );
 
-/** Bash drops quoting before it evaluates; what an ANSI-C quote spells is not read, so one counts as assigning. */
-function arithmeticAssigns(text: string): boolean {
-  return /\$'/.test(text) || ASSIGNS_ANY.test(text.replace(/\\\n?|['"]/g, ''));
+/** The parameter a `${ }` names, with the `#` or `!` before it. */
+const EXPANDED_PARAMETER = /(?:[#!](?=[\w@*#?$!-]))?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])/y;
+
+/** Nesting past this counts as assigning, so a long script cannot exhaust the stack. */
+const MAX_EXPANSION_DEPTH = 100;
+
+/**
+ * Reads the source of a test, a `case` word or its patterns as bash does, from the text alone: the parse splits some
+ * expansions and leaves others as plain words. `assigns` is whether an expansion in it assigns a variable; one that is
+ * unbalanced or not recognised counts. `words` are its words with the quoting removed, each expansion as a
+ * placeholder, or as `{word}` for the default or replacement word it may give. With `arithmetic`, the whole text is
+ * read as one arithmetic expression.
+ */
+function readFormText(text: string, arithmetic = false): { assigns: boolean; words: string[] } {
+  let at = 0;
+  let depth = 0;
+  let assigns = false;
+  // Above zero inside a command substitution, which runs in a subshell.
+  let apart = 0;
+
+  const count = (found: boolean): void => {
+    if (found && apart === 0) assigns = true;
+  };
+
+  const evaluate = (expression: string): void => count(!assigns && apart === 0 && arithmeticAssigns(expression));
+
+  /** Reads past the first of `closers` that stands on its own. In double quotes (`quoted`) a `'` is a plain character. */
+  const read = (closers: string, quoted: boolean, open = ''): string => {
+    let out = '';
+    let nested = 0;
+    if (++depth > MAX_EXPANSION_DEPTH) assigns = true;
+    while (at < text.length && !assigns) {
+      const char = text[at] as string;
+      if (closers.includes(char) && nested === 0) {
+        at++;
+        depth--;
+        return out;
+      }
+      if (char === '\\') {
+        out += text[at + 1] === '\n' ? '' : (text[at + 1] ?? '');
+        at += 2;
+      } else if (char === "'" && !quoted) {
+        const end = text.indexOf("'", at + 1);
+        count(end === -1);
+        const stop = end === -1 ? text.length : end;
+        out += text.slice(at + 1, stop);
+        at = stop + 1;
+      } else if (char === '"') {
+        at++;
+        out += read('"', true);
+      } else if (char === '`') {
+        for (at++; at < text.length && text[at] !== '`'; at++) if (text[at] === '\\') at++;
+        count(at++ >= text.length);
+        out += '$v';
+      } else if (char === '$') {
+        out += expansion(quoted);
+      } else {
+        if (char === open) nested++;
+        else if (closers.includes(char)) nested--;
+        // Only a space that ends a word of the form itself splits it.
+        if (char !== "'") out += closers === '' && !quoted && /\s/.test(char) ? '\0' : char;
+        at++;
+      }
+    }
+    depth--;
+    count(closers !== '');
+    return out;
+  };
+
+  const expansion = (quoted: boolean): string => {
+    at++;
+    const next = text[at] ?? '';
+    if (next === '{') return parameter(quoted);
+    if (next === '[') {
+      at++;
+      evaluate(read(']', true, '['));
+      return '$v';
+    }
+    if (next === '(') {
+      const from = ++at;
+      apart++;
+      read(')', false, '(');
+      apart--;
+      const end = at;
+      count(text[end - 1] !== ')');
+      if (apart === 0 && text[from] === '(' && text[end - 2] === ')') {
+        at = from + 1;
+        const expression = read(')', true, '(');
+        // Otherwise `$( (a); (b))`, a substitution.
+        if (at === end - 1) evaluate(expression);
+        at = end;
+      }
+      return '$v';
+    }
+    if (next === "'" && !quoted) {
+      for (at++; at < text.length && text[at] !== "'"; at++) if (text[at] === '\\') at++;
+      count(at++ >= text.length);
+      return "$'";
+    }
+    return '$';
+  };
+
+  const parameter = (quoted: boolean): string => {
+    at++;
+    // `arithmeticSource` writes a substitution so.
+    if (text[at] === '}') {
+      at++;
+      return '$v';
+    }
+    EXPANDED_PARAMETER.lastIndex = at;
+    const name = EXPANDED_PARAMETER.exec(text)?.[0];
+    count(name === undefined);
+    at += name?.length ?? 0;
+    if (text[at] === '[') {
+      at++;
+      evaluate(read(']', true, '['));
+    }
+    const operator = /^(?::?[-+?=]|[:}@*]|[#%^,]|\/[/#%]?)/.exec(text.slice(at, at + 2))?.[0];
+    count(operator === undefined || operator.endsWith('='));
+    at += operator?.length ?? 0;
+    if (operator === '}') return '$v';
+    if (operator === ':') evaluate(read('}', true));
+    else if (operator?.startsWith('/')) {
+      read('/}', false);
+      return text[at - 1] === '/' ? `{${read('}', quoted)}}` : '$v';
+    } else if (operator && /[-+?]$/.test(operator)) return `{${read('}', quoted)}}`;
+    // A trim's pattern is compared, not evaluated.
+    else read('}', false);
+    return '$v';
+  };
+
+  const words = read('', arithmetic).split('\0');
+  if (arithmetic) evaluate(words.join(' '));
+  return { assigns, words };
 }
 
-/** The subscript of each `-v` operand in a test, with the quoting removed, one nested subscript deep. */
-const VARIABLE_TEST_SUBSCRIPT = /(?:^|\s)-v\s+[^\s[]*\[((?:[^[\]]|\[[^\]]*\])*)\]/g;
-
-/** `${N=x}` and `${N:=x}` at the start of an expansion, for patterns the parser keeps as one piece of text. */
-const PATTERN_ASSIGNS = /\$\{!?\w+(?:\[[^\]]*\])?:?=/;
-
-/** The subscript and offset of a `${ }`, and the text from a `$[` or `$((` on, in such a pattern. */
-const PATTERN_ARITHMETIC = /\$\{!?\w+(?:\[([^\]]*)\])?(?::(?![-+?=])([^}]*))?|\$(?:\[|\(\()(.*)/gs;
-
-/** Whether `node` runs apart from the form. In a pattern the parser reads `$((N=1))` as a substitution holding a subshell. */
-function runsApart(node: Node): boolean {
-  return node.type === 'process_substitution' || (node.type === 'command_substitution' && !node.text.startsWith('$(('));
+/**
+ * Whether bash assigns a variable when it evaluates `expression`, given as `readFormText` returns it. What an ANSI-C
+ * quote spells is not read, so one counts. An expansion still in the text was quoted, and is expanded only here.
+ */
+function arithmeticAssigns(expression: string): boolean {
+  if (expression.includes("$'") || ASSIGNS_ANY.test(expression)) return true;
+  // A default or replacement word joins the text around it: `N${u:-=1}`.
+  if (ASSIGNS_ANY.test(expression.replace(/[{}]/g, ''))) return true;
+  return /\$(?:\{|\[|\(\()/.test(expression) && readFormText(expression, true).assigns;
 }
 
-/** Whether `node` itself assigns a variable, by `${N:=x}` or in text bash reads as arithmetic. */
-function assignsAt(node: Node): boolean {
-  if (node.type === 'expansion') {
-    const operator = node.children.find(child => child !== null && /^:?=?$/.test(child.type));
-    if (!operator) return false;
-    return operator.type !== ':' || arithmeticAssigns(node.text.slice(operator.endIndex - node.startIndex, -1));
-  }
-  if (node.type === 'regex' || node.type === 'extglob_pattern') {
-    if (PATTERN_ASSIGNS.test(node.text)) return true;
-    return [...node.text.matchAll(PATTERN_ARITHMETIC)].some(match => arithmeticAssigns(match.slice(1).join(';')));
-  }
-  if (node.type === 'command_substitution') return arithmeticAssigns(node.text);
-  if (node.type === 'test_command' && !node.text.startsWith('((')) {
-    const source = arithmeticSource(node);
-    const text = source.replace(/\\\n?|['"]/g, '');
-    if (/\s-v\s/.test(text) && /\$'/.test(source)) return true;
-    return [...text.matchAll(VARIABLE_TEST_SUBSCRIPT)].some(match => arithmeticAssigns(match[1] ?? ''));
-  }
-  const arithmetic = arithmeticText(node);
-  return arithmetic !== null && arithmeticAssigns(arithmetic);
+/** Whether evaluating a test itself, apart from the substitutions in it, assigns a variable. */
+function testAssigns(source: string): boolean {
+  if (source.startsWith('((')) return readFormText(source.slice(2, -2), true).assigns;
+  const { assigns, words } = readFormText(source);
+  return (
+    assigns ||
+    words.some((word, index) => {
+      // `-v 'a[N=1]'` evaluates the subscript.
+      if (words[index - 1] === '-v') return /\[|\$'/.test(word) && arithmeticAssigns(word.slice(word.indexOf('[') + 1));
+      // `[ ]` takes only plain numbers here.
+      if (!source.startsWith('[[')) return false;
+      return (
+        [words[index - 1], words[index + 1]].some(near => ARITHMETIC_TEST.test(near ?? '')) && arithmeticAssigns(word)
+      );
+    })
+  );
 }
 
 /**
@@ -1680,16 +1803,14 @@ function unlistedForm(node: Node): UnlistedForm {
   const items = node.type === 'case_statement' ? children.filter(child => child.type === 'case_item') : [];
   const text = node.text.slice(0, (items[0]?.startIndex ?? node.endIndex) - node.startIndex).trim();
   if (node.type === 'unset_command') return { text, changesState: true };
-  const rest =
-    node.type === 'case_statement'
-      ? children.flatMap(child => (child.type === 'case_item' ? child.childrenForFieldName('value') : [child]))
-      : [node];
-  for (let each = rest.pop(); each !== undefined; each = rest.pop()) {
-    if (each === null || runsApart(each)) continue;
-    if (assignsAt(each)) return { text, changesState: true };
-    rest.push(...each.namedChildren);
-  }
-  return { text, changesState: false };
+  if (node.type === 'test_command') return { text, changesState: testAssigns(arithmeticSource(node, true)) };
+  // The patterns of a branch are read together, since the parse may split one at a `|` inside an expansion.
+  const read = [node, ...items].map(each => {
+    const values = each.childrenForFieldName('value').filter(child => child !== null);
+    const [first, last] = [values[0], values.at(-1)];
+    return first && last ? arithmeticSource(each, true, first.startIndex, last.endIndex) : '';
+  });
+  return { text, changesState: read.some(source => readFormText(source).assigns) };
 }
 
 export function scriptVariables(root: Node): ScriptVariables {
@@ -10166,7 +10287,7 @@ export async function scanShell(
       }
       const nested = nestedShellScript(run, runArgs);
       const { folded: nestedScan, words: nestedWords } =
-        nested === undefined ? { folded: null, words: [] } : await foldNestedScript(nested, node);
+        nested === undefined ? { folded: null, words: [] } : await foldNestedScript(nested, node, run === 'eval');
       const nestedWrites = nestedScan !== null && !nestedScan.readOnly;
       if (
         nested === undefined &&
@@ -11373,7 +11494,8 @@ export async function scanShell(
      */
     const foldNestedScript = async (
       script: string | null,
-      node: Node
+      node: Node,
+      inThisShell: boolean
     ): Promise<{ folded: ShellScan | null; words: string[] }> => {
       const inner = script === null ? null : await scanShell(script, state.cwd, grantedRoots, undefined, readOnlyRoots);
       if (inner?.argumentsAfterRedirect) nestedArgumentsAfterRedirect = true;
@@ -11400,7 +11522,10 @@ export async function scanShell(
       }
       if (inner.unreadCode) unreadCode = true;
       if (inner.startupCode) startupCode = true;
-      unlistedForms.push(...(inner.unlistedForms ?? []));
+      // Only `eval` runs in this shell; what a child shell sets ends with it.
+      unlistedForms.push(
+        ...(inner.unlistedForms ?? []).map(form => (inThisShell ? form : { ...form, changesState: false }))
+      );
       for (const path of inner.paths ?? []) addPath(path);
       for (const path of inner.writes) writes.add(path);
       for (const path of inner.writtenTrees) writtenTrees.add(path);

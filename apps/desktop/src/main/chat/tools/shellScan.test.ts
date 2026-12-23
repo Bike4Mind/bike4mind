@@ -70,6 +70,8 @@ describe('scanShell', () => {
       ['case $((N=1)) in 1) ls;; esac', [{ text: 'case $((N=1)) in', changesState: true }]],
       ['case x in ${N:=x}) ls;; esac', [{ text: 'case x in', changesState: true }]],
       ['case x in a|${N:=x}) ls;; esac', [{ text: 'case x in', changesState: true }]],
+      ['case x in ${N:=x}|b) ls;; esac', [{ text: 'case x in', changesState: true }]],
+      ['case x in a*$[P|=8]) ls;; esac', [{ text: 'case x in', changesState: true }]],
     ])('records %s beside the commands', async (command, forms) => {
       const result = await scan(command);
       expect(result.unlistedForms).toEqual(forms);
@@ -101,6 +103,30 @@ describe('scanShell', () => {
       '[ "${N:(P++)}" ]',
       '[ "${N:0:(P=1)}" ]',
       '[[ $s =~ a${N:(P=1)} ]]',
+      '[[ abc =~ ${#BASH_VERSINFO[PATH=0]} ]]',
+      '[[ abc =~ ${#b[P=0]} ]]',
+      '[[ abc =~ ${b[P -= 5]} ]]',
+      '[[ abc =~ ${s:${P}-5:P=0} ]]',
+      '[[ x =~ ^(a|${b[${#b[@]}]:=x})$ ]]',
+      '[ "${u:-$[PATH=0]}" ]',
+      `[ "\${u:-'\${N:=x}'}" ]`,
+      '[[ ${s//b/$[N=1]} ]]',
+      '[ $((N=1)) -eq 1 ]',
+      '[ "${N:=1}" -eq 1 ]',
+      '[[ ${x#${N:=1}} -gt 1 ]]',
+      '[[ ${x#$((N=1))} -gt 1 ]]',
+      '[[ "N=1" -eq 1 ]]',
+      '[[ N${u:-=1} -eq 1 ]]',
+      '[[ 1 -eq ++N ]]',
+      '[[ 1 -eq --N ]]',
+      '[[ 1 -eq N-- ]]',
+      '[ "${N=1}" ]',
+      '[[ $s =~ ${N=1} ]]',
+      '[[ $s == a$[N=1] ]]',
+      "[ -v 'a[a[0]=1]' ]",
+      "[ -v 'b[${N:=1}]' ]",
+      "[ -v 'b[b[b[1]]+(N=1)]' ]",
+      "[[ 1 -eq 'BASH_VERSINFO[${N:=1}]' ]]",
     ])('counts what the form assigns: %s', async form => {
       expect((await scan(`${form}; ls`)).unlistedForms).toEqual([{ text: form, changesState: true }]);
     });
@@ -123,6 +149,16 @@ describe('scanShell', () => {
       '[ -f <(LC_ALL=C sort a) ]',
       '[ -f <(sort $((N=1))) ]',
       '[ "$(sort $((N=1)))" = x ]',
+      '[ "${1#--port=}" -ge 1024 ]',
+      '[ "$1" = --help -o $# -eq 0 ]',
+      '[ "$x" = "a=b" -a "$n" -eq 1 ]',
+      '[[ ${arg#--depth=} -gt 3 ]]',
+      '[[ ${line#*count=} -gt 1 ]]',
+      '[[ ${kv%=*} -gt 1 ]]',
+      '[[ -n "-v a[N=1]" ]]',
+      `[ "$s" = '\${N:=1}' ]`,
+      '[[ "${s//\'"\'/}" == x ]]',
+      '[ ${#a[@]} -gt "${!n}" ]',
     ])('counts no assignment in text the form only compares: %s', async form => {
       const result = await scan(form);
       expect(result.unlistedForms).toEqual([{ text: form, changesState: false }]);
@@ -132,15 +168,21 @@ describe('scanShell', () => {
       expect((await scan('[ "$(LC_ALL=C sort a)" = x ]')).unlistedForms).toEqual([
         { text: '[ "$(LC_ALL=C sort a)" = x ]', changesState: false },
       ]);
-      expect((await scan('case x in x) N=1;; esac')).unlistedForms).toEqual([
+      expect((await scan('case x in x) echo $((N=1));; esac')).unlistedForms).toEqual([
         { text: 'case x in', changesState: false },
       ]);
     });
 
     it('carries the forms of a nested script up', async () => {
       const result = await scan("bash -c 'unset PATH; ls'");
-      expect(result.unlistedForms).toEqual([{ text: 'unset PATH', changesState: true }]);
+      expect(result.unlistedForms).toEqual([{ text: 'unset PATH', changesState: false }]);
       expect(result.readOnly).toBe(false);
+      expect((await scan("eval 'unset X'; ls")).unlistedForms).toEqual([{ text: 'unset X', changesState: true }]);
+    });
+
+    it('counts a form nested too deep to read', async () => {
+      const deep = `[ "${'${u:-'.repeat(200)}x${'}'.repeat(200)}" ]`;
+      expect((await scan(`${deep}; ls`)).unlistedForms).toEqual([{ text: deep, changesState: true }]);
     });
 
     it('records none for a script without them', async () => {

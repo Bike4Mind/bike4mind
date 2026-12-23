@@ -127,6 +127,8 @@ describe('shellApproval per part', () => {
       '[ "${N:(P++)}" ]; ls',
       "[ -v 'a[N=0]' ]; ls",
       'case $((N=1)) in 1) ls;; esac',
+      '[[ abc =~ ${#BASH_VERSINFO[PATH=0]} ]]; ls',
+      '[ "${u:-$[PATH=0]}" ]; ls',
     ])('needs its own approval when it changes shell state: %s', async command => {
       const { prompt, byRule, byChat, offered } = await cover(command);
       expect(prompt.repeatSafe).toBeUndefined();
@@ -138,6 +140,11 @@ describe('shellApproval per part', () => {
       '[ -f a ] && @',
       '[[ -f a ]] && @',
       '[[ "$l" == *"opts[key=value]"* ]] && @',
+      '[ "${1#--port=}" -ge 1024 ] && @',
+      '[ "$1" = --help -o $# -eq 0 ] && @',
+      '[ "$x" = "a=b" -a "$n" -eq 1 ] && @',
+      '[[ ${arg#--depth=} -gt 3 ]] && @',
+      '[[ ${line#*count=} -gt 1 ]] && @',
       'if [ -f a ]; then @; fi',
       'while [ -f a ]; do @; done',
       'case a in a) @;; esac',
@@ -152,6 +159,13 @@ describe('shellApproval per part', () => {
       const subject = permissionSubject({ name: 'bash_execute', input: { command } }, await approve(command), context);
       expect(rules(['Bash(ls:*)', 'Bash(unset X)']).evaluate(subject).decision).toBe('allow');
       expect(rules(['Bash(ls:*)', 'Bash(unset:*)']).evaluate(subject).decision).not.toBe('allow');
+    });
+
+    it('lets an exact rule cover a nested script that unsets a variable', async () => {
+      const command = "git status && bash -c 'unset X; ls'";
+      const subject = permissionSubject({ name: 'bash_execute', input: { command } }, await approve(command), context);
+      const saved = rules(['Bash(git status:*)', "Bash(bash -c 'unset X; ls')"]);
+      expect(saved.evaluate(subject).decision).toBe('allow');
     });
 
     it('lets a deny rule name an unset', async () => {
