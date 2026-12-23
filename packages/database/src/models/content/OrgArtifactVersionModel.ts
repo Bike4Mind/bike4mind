@@ -30,6 +30,8 @@ const OrgArtifactVersionSchema = new Schema<IOrgArtifactVersion>(
 
 OrgArtifactVersionSchema.index({ orgArtifactId: 1, version: 1 }, { unique: true });
 OrgArtifactVersionSchema.index({ organizationId: 1 });
+// Account erasure looks this up by person.
+OrgArtifactVersionSchema.index({ createdBy: 1 });
 OrgArtifactVersionSchema.index({ createdAt: 1 });
 
 export const OrgArtifactVersionModel: Model<IOrgArtifactVersion> =

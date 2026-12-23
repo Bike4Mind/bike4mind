@@ -4,9 +4,14 @@ import { orgArtifactRoleAtLeast, resolveOrgArtifactRole, type OrgArtifactRoleInp
 const organization = {
   id: 'org1',
   userId: 'owner',
-  adminUserIds: ['manager', 'removed-manager'],
+  adminUserIds: ['manager', 'removed-manager', 'no-permissions'],
   billingManagerUserIds: ['billing'],
-  users: [{ userId: 'manager' }, { userId: 'billing' }, { userId: 'member' }],
+  users: [
+    { userId: 'manager', permissions: ['read'] },
+    { userId: 'billing', permissions: ['read'] },
+    { userId: 'member', permissions: ['read'] },
+    { userId: 'no-permissions', permissions: [] },
+  ],
 };
 
 const resolve = (userId: string, overrides: Partial<OrgArtifactRoleInput> = {}) =>
@@ -36,11 +41,14 @@ describe('resolveOrgArtifactRole', () => {
     expect(resolve('member', { memberRole, artifact: { organizationId: 'org1', everyoneRole } })).toBe(expected);
   });
 
-  it.each(['outsider', 'removed-manager'])('refuses %s, who is not on the roster, whatever rows are left', userId => {
-    expect(resolve(userId, { memberRole: 'manage', artifact: { organizationId: 'org1', everyoneRole: 'edit' } })).toBe(
-      null
-    );
-  });
+  it.each(['outsider', 'removed-manager', 'no-permissions'])(
+    'refuses %s, who is not a member, whatever rows are left',
+    userId => {
+      expect(
+        resolve(userId, { memberRole: 'manage', artifact: { organizationId: 'org1', everyoneRole: 'edit' } })
+      ).toBe(null);
+    }
+  );
 
   it('gives a platform admin who is not a member nothing', () => {
     const user = { id: 'platform-admin', isAccountActive: true, isAdmin: true };

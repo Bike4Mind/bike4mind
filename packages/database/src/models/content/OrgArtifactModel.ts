@@ -37,6 +37,9 @@ const OrgArtifactSchema = new Schema<IOrgArtifact>(
 );
 
 OrgArtifactSchema.index({ organizationId: 1, deletedAt: 1, updatedAt: -1 });
+// Account erasure looks these up by person.
+OrgArtifactSchema.index({ createdBy: 1 });
+OrgArtifactSchema.index({ deletedBy: 1 });
 OrgArtifactSchema.index({ deletedAt: 1 }, { partialFilterExpression: { deletedAt: { $type: 'date' } } });
 
 export const OrgArtifactModel: Model<IOrgArtifact> =

@@ -1,3 +1,4 @@
+import { isOrgMember } from './organization';
 import { organizationMemberRole, type OrgRoleSubject } from './orgRoles';
 
 /** Roles on an artifact an organization owns, lowest first. */
@@ -12,7 +13,14 @@ export type OrgArtifactRoleInput = {
   /** `isAccountActive`: not suspended, banned, disputed or pending deletion. */
   user: { id: string; isAccountActive: boolean };
   /** The owning organization as stored now, never the one the caller has selected. */
-  organization: (OrgRoleSubject & { id: string; personal?: boolean | null; deletedAt?: Date | string | null }) | null;
+  organization:
+    | (Omit<OrgRoleSubject, 'users'> & {
+        id: string;
+        users?: ReadonlyArray<{ userId: string; permissions?: readonly string[] | null }> | null;
+        personal?: boolean | null;
+        deletedAt?: Date | string | null;
+      })
+    | null;
   artifact: { organizationId: string; everyoneRole?: OrgArtifactEveryoneRole | null; deletedAt?: Date | string | null };
   /** The caller's own role row on this artifact. */
   memberRole?: OrgArtifactRole | null;
@@ -27,8 +35,8 @@ const highestRole = (roles: ReadonlyArray<OrgArtifactRole | null | undefined>): 
 
 /**
  * The one decision on what a person may do with an organization's artifact; null means no access, and
- * callers answer that as "not found". There is deliberately no platform-admin arm, so do not combine
- * this with `isOrgMember` or `hasOrgPermission`, which have one.
+ * callers answer that as "not found". There is deliberately no platform-admin arm: `isOrgMember` is asked
+ * by id alone, and `hasOrgPermission` must not be combined with this.
  *
  * A deleted artifact resolves only for managers, who can restore it.
  */
@@ -42,9 +50,9 @@ export function resolveOrgArtifactRole({
   if (!organization || organization.deletedAt || organization.personal) return null;
   if (organization.id !== artifact.organizationId) return null;
 
-  const teamRole = organizationMemberRole(organization, user.id);
-  if (!teamRole) return null;
+  if (!isOrgMember({ id: user.id }, organization)) return null;
 
+  const teamRole = organizationMemberRole(organization, user.id);
   const role =
     teamRole === 'owner' || teamRole === 'manager' ? 'manage' : highestRole([memberRole, artifact.everyoneRole]);
   if (artifact.deletedAt && role !== 'manage') return null;

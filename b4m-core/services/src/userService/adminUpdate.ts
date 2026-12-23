@@ -383,7 +383,10 @@ export async function adminUpdateUser(
       billingManagerUserIds: without(currentOrg.billingManagerUserIds),
       publisherUserIds: without(currentOrg.publisherUserIds),
     });
-    await db.orgArtifactRoles.deleteForDepartedMember(String(currentOrg.id), user.id);
+    // Naming the organization the user is already in also lands here, and re-adds them below: not a departure.
+    if (String(currentOrg.id) !== params.organizationId) {
+      await db.orgArtifactRoles.deleteForDepartedMember(String(currentOrg.id), user.id);
+    }
   }
 
   if (newOrg) {

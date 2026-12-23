@@ -253,6 +253,21 @@ describe('adminUpdateUser — audited credit adjustments', () => {
     expect(adapters.db.orgArtifactRoles.deleteForDepartedMember.mock.calls).toEqual([['org-old', TARGET_ID]]);
   });
 
+  it('keeps the roles of a user whose update names the organization they are already in', async () => {
+    const { adapters, target } = makeAdapters(100);
+    // The stored pointer is an ObjectId, so it never strictly equals the id in the request.
+    target.organizationId = { toString: () => 'org-same' } as unknown as string;
+    adapters.db.organizations.findById.mockImplementation(async (id: unknown) => ({
+      id: String(id),
+      userId: 'owner',
+      users: [],
+    }));
+
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, organizationId: 'org-same' }, adapters);
+
+    expect(adapters.db.orgArtifactRoles.deleteForDepartedMember).not.toHaveBeenCalled();
+  });
+
   it('rejects an unknown organizationId before the ledger commits any balance', async () => {
     const { adapters, createTransaction, incrementCredits, update, target } = makeAdapters(100);
     target.organizationId = 'org-old';

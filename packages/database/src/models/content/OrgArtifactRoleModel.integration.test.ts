@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
-import { withTransaction } from '@bike4mind/db-core';
+import { outsideTransaction, withTransaction } from '@bike4mind/db-core';
 import { createMongoReplSet, MONGO_TEST_TIMEOUT_MS } from '../../__test__/createMongoServer';
 import { Organization, organizationRepository } from '../infra/admin/OrganizationModel';
 import { OrgArtifactModel } from './OrgArtifactModel';
@@ -44,6 +44,9 @@ const seed = async () => {
   return { organizationId, orgArtifactId: String(artifact._id), ownerId, memberId };
 };
 
+const grantRole = (input: Parameters<typeof orgArtifactRoleRepository.setForMember>[0]) =>
+  withTransaction(session => orgArtifactRoleRepository.setForMember(input, session));
+
 /** What `leave` and `revokeAccess` do to these two collections. */
 const endMembership = (organizationId: string, userId: string) =>
   withTransaction(async () => {
@@ -56,8 +59,8 @@ describe('orgArtifactRoleRepository.setForMember', () => {
     const { organizationId, orgArtifactId, memberId } = await seed();
     const grant = { organizationId, orgArtifactId, userId: memberId };
 
-    expect(await orgArtifactRoleRepository.setForMember({ ...grant, role: 'view' })).toBe(true);
-    expect(await orgArtifactRoleRepository.setForMember({ ...grant, role: 'manage' })).toBe(true);
+    expect(await grantRole({ ...grant, role: 'view' })).toBe(true);
+    expect(await grantRole({ ...grant, role: 'manage' })).toBe(true);
 
     expect(await orgArtifactRoleRepository.findRole(orgArtifactId, memberId)).toBe('manage');
     expect(await OrgArtifactRoleModel.countDocuments({})).toBe(1);
@@ -67,7 +70,7 @@ describe('orgArtifactRoleRepository.setForMember', () => {
     const { organizationId, orgArtifactId } = await seed();
     const grant = { organizationId, orgArtifactId, userId: newId(), role: 'view' as const };
 
-    expect(await orgArtifactRoleRepository.setForMember(grant)).toBe(false);
+    expect(await grantRole(grant)).toBe(false);
     expect(await OrgArtifactRoleModel.countDocuments({})).toBe(0);
   });
 
@@ -81,8 +84,39 @@ describe('orgArtifactRoleRepository.setForMember', () => {
       role: 'view' as const,
     };
 
-    expect(await orgArtifactRoleRepository.setForMember(grant)).toBe(false);
+    expect(await grantRole(grant)).toBe(false);
     expect(await OrgArtifactRoleModel.countDocuments({})).toBe(0);
+  });
+});
+
+describe('orgArtifactRoleRepository.setForMember in a larger save', () => {
+  it('sees an artifact created in the same transaction, and rolls back with it', async () => {
+    const { organizationId, memberId } = await seed();
+    const share = (fail: boolean) =>
+      withTransaction(async session => {
+        const [artifact] = await OrgArtifactModel.create(
+          [{ organizationId, title: 'New', type: 'html', createdBy: memberId }],
+          { session }
+        );
+        const orgArtifactId = String(artifact._id);
+        const input = { organizationId, orgArtifactId, userId: memberId, role: 'manage' as const };
+        expect(await orgArtifactRoleRepository.setForMember(input, session)).toBe(true);
+        if (fail) throw new Error('later step failed');
+      });
+
+    await expect(share(true)).rejects.toThrow('later step failed');
+    expect(await OrgArtifactRoleModel.countDocuments({})).toBe(0);
+    await share(false);
+    expect(await OrgArtifactRoleModel.countDocuments({})).toBe(1);
+  });
+
+  it('keeps one row when the artifact id is spelled in another case', async () => {
+    const { organizationId, orgArtifactId, memberId } = await seed();
+    const grant = { organizationId, userId: memberId, role: 'view' as const };
+    await grantRole({ ...grant, orgArtifactId });
+    await grantRole({ ...grant, orgArtifactId: orgArtifactId.toUpperCase() });
+
+    expect(await OrgArtifactRoleModel.countDocuments({})).toBe(1);
   });
 });
 
@@ -111,13 +145,11 @@ describe('ending a membership', () => {
       attempts += 1;
       await orgArtifactRoleRepository.deleteForDepartedMember(organizationId, memberId);
       if (attempts === 1) {
-        // Raw driver writes skip the ambient session, so these commit while the removal is still open.
-        await mongoose.connection
-          .collection('organizations')
-          .updateOne({ _id: new mongoose.Types.ObjectId(organizationId) }, { $set: { updatedAt: new Date() } });
-        await mongoose.connection
-          .collection('org_artifact_roles')
-          .insertOne({ organizationId, orgArtifactId, userId: memberId, role: 'manage' });
+        // Commits on its own while the removal is still open.
+        const granted = await outsideTransaction(() =>
+          grantRole({ organizationId, orgArtifactId, userId: memberId, role: 'manage' })
+        );
+        expect(granted).toBe(true);
       }
       await organizationRepository.removeMember(organizationId, memberId);
     });
@@ -130,7 +162,7 @@ describe('ending a membership', () => {
     for (let round = 0; round < 10; round += 1) {
       const { organizationId, orgArtifactId, memberId } = await seed();
       await Promise.all([
-        orgArtifactRoleRepository.setForMember({ organizationId, orgArtifactId, userId: memberId, role: 'manage' }),
+        grantRole({ organizationId, orgArtifactId, userId: memberId, role: 'manage' }),
         endMembership(organizationId, memberId),
       ]);
       expect(await OrgArtifactRoleModel.countDocuments({ orgArtifactId })).toBe(0);
