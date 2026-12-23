@@ -158,7 +158,7 @@ function refusingContracts(): common.EndpointContract[] {
   return [...found];
 }
 
-/** Direct calls of the media admission helpers, by file, with the feature each names. Lists name none: they admit no call. */
+/** Direct calls of the media admission helpers, by file, with the feature each names with its API key signal. Lists name none. */
 const MEDIA_ADMISSION_CALLS: Record<string, (string | undefined)[]> = {
   'apps/client/pages/api/v1/music-models.ts': [undefined],
   'apps/client/pages/api/v1/video-models.ts': [undefined],
@@ -175,7 +175,9 @@ describe('API key signal of media admissions', () => {
     for (const file of grepFiles(helpers, 'apps/**/*.ts', 'packages/**/*.ts')) {
       if (file === 'packages/server-utils/src/billing/assertMediaModelAdmission.ts') continue;
       const source = readFileSync(join(root, file), 'utf8');
-      calls[file] = callArguments(source, new RegExp(`\\b${helpers}`, 'g')).map(namedFeature);
+      calls[file] = callArguments(source, new RegExp(`\\b${helpers}`, 'g')).map(args =>
+        namesCall(args) ? namedFeature(args) : undefined
+      );
     }
     expect(calls).toEqual(MEDIA_ADMISSION_CALLS);
   });
@@ -195,14 +197,22 @@ describe('API key signal of media admissions', () => {
   });
 
   it('comes from how the request was authenticated, never from its input', () => {
-    const values = grepFiles('viaApiKey: ', 'apps/client/pages/**/*.ts', 'apps/client/server/**/*.ts').flatMap(file =>
-      readFileSync(join(root, file), 'utf8')
-        .split('\n')
-        .filter(line => /\bviaApiKey: (?!boolean\b)/.test(line))
-        .map(line => `${file}: ${line.trim()}`)
-    );
+    // The queue message viewer passes a flag of the same name on to its own access check.
+    const unrelated = [
+      'apps/client/pages/api/admin/dlq/all-messages.ts',
+      'apps/client/server/utils/restrictedDlqBodies.ts',
+    ];
+    const values = grepFiles('viaApiKey', 'apps/client/pages/**/*.ts', 'apps/client/server/**/*.ts')
+      .filter(file => !unrelated.includes(file))
+      .flatMap(file =>
+        readFileSync(join(root, file), 'utf8')
+          .split('\n')
+          .filter(line => /\bviaApiKey\b/.test(line))
+          .map(line => `${file}: ${line.trim()}`)
+      );
     expect(values.length).toBeGreaterThan(0);
-    const fromAuth = /viaApiKey: Boolean\((?:\w+\??\.)?apiKeyInfo\)|\(req\.apiKeyInfo && \{ viaApiKey: true \}\)/;
+    const fromAuth =
+      /viaApiKey: Boolean\((?:req\.|billingRequest\?\.)?apiKeyInfo\)|\(req\.apiKeyInfo && \{ viaApiKey: true \}\)/;
     expect(values.filter(value => !fromAuth.test(value))).toEqual([]);
   });
 });
