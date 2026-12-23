@@ -37,6 +37,7 @@ export default function PromptCacheDefaultCard() {
             if (isPromptCacheTtl(value)) updatePreferences({ promptCacheTtl: value });
           }}
           size="md"
+          slotProps={{ button: { 'aria-label': 'Prompt Cache' } }}
           sx={{ minWidth: '140px' }}
         >
           <Option value="5m" data-testid="settings-prompt-cache-option-5m">
