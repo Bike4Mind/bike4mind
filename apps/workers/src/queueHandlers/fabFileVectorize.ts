@@ -1032,7 +1032,8 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     const { isFirstFailure, batch } = existingFabFile.batchId
       ? await withTransaction(writeFailure)
       : await writeFailure();
-    if (isFirstFailure) {
+    // A Retry keeps the old error but clears the cause, so its failure is news to the client too.
+    if (isFirstFailure || !existingFabFile.vectorizeFailureCause) {
       // Best-effort, mirrors the vectorize-complete push above: FilesSection's
       // update_file_chunk_vector_status subscriber needs this to reconcile a stuck row, and unlike
       // the data_lake_batch_progress push below this one applies to a non-batch (single-file
