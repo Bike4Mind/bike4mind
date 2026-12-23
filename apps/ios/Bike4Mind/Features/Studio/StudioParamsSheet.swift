@@ -18,12 +18,14 @@ struct StudioParamsSheet: View {
         } footer: {
           if let footer = footer(for: control) { Text(footer) }
         }
+        .listRowBackground(Tokens.Palette.groupedBackground)
       }
       if let credits = model.estimatedCredits {
         Section {
           LabeledContent("Estimated cost") { Text("\(credits) credits").monospacedDigit() }
             .accessibilityIdentifier("studio-params-cost")
         }
+        .listRowBackground(Tokens.Palette.groupedBackground)
       }
     }
     .brandedListChrome()
