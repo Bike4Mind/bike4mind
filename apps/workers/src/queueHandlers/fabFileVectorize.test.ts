@@ -72,6 +72,7 @@ const h = vi.hoisted(() => ({
   releaseOwnerEmbeddingSpend: vi.fn(async () => undefined),
   fileWindowRelease: vi.fn(async () => undefined),
   enforceFileEmbeddingSpendWindow: vi.fn(),
+  assertFileEmbeddingNotPaused: vi.fn(async () => undefined),
   FileEmbeddingSpendDeniedError: class FileEmbeddingSpendDeniedError extends Error {
     constructor(message: string) {
       super(message);
@@ -170,6 +171,7 @@ vi.mock('@bike4mind/services', () => ({
   fileEmbeddingService: {
     enforceFileEmbeddingSpendWindow: h.enforceFileEmbeddingSpendWindow,
     FileEmbeddingSpendDeniedError: h.FileEmbeddingSpendDeniedError,
+    assertFileEmbeddingNotPaused: h.assertFileEmbeddingNotPaused,
     FileEmbeddingLimitResolutionError: class FileEmbeddingLimitResolutionError extends Error {},
   },
   scopedSettingsService: { resolveScopedSetting: vi.fn(), scopeForLake: vi.fn() },
@@ -1806,6 +1808,19 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
     expect(h.getVector).not.toHaveBeenCalled();
     expect(h.deferFailureIfRetryable).not.toHaveBeenCalled();
     expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'file indexing limit reached');
+    // Owner-only, so the free repair sweep never retries a file the window refused.
+    expect(h.recordVectorizeFailure).toHaveBeenCalledWith('ff1', 'access');
+  });
+
+  it('refuses a repair while indexing is paused, without embedding', async () => {
+    h.assertFileEmbeddingNotPaused.mockRejectedValueOnce(new h.FileEmbeddingSpendDeniedError('indexing is paused'));
+    h.markFailedIfNotAlready.mockResolvedValue(true);
+
+    await expect(dispatch(makeEvent({ ...payload, repair: true }), {} as never, mockLogger)).resolves.toBeUndefined();
+
+    expect(h.getVector).not.toHaveBeenCalled();
+    expect(h.enforceFileEmbeddingSpendWindow).not.toHaveBeenCalled();
+    expect(h.recordVectorizeFailure).toHaveBeenCalledWith('ff1', 'access');
   });
 
   it('does not apply the file window to data-lake work', async () => {
