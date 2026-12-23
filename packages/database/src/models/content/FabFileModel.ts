@@ -2132,6 +2132,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
       vectorizeFailureCause: previous.vectorizeFailureCause ?? null,
       vectorizeRepairAttempts: previous.vectorizeRepairAttempts ?? 0,
       vectorizeRepairAttemptedAt: previous.vectorizeRepairAttemptedAt ?? null,
+      chunkStallReason: previous.chunkStallReason ?? null,
     };
   }
 
