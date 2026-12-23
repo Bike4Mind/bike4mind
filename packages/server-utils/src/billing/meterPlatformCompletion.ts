@@ -330,6 +330,8 @@ export function createRequestCompletionMeter(
     const organizationId = opts.systemModel ? null : resolveRequestBillingOrgId(req, opts.organizationId);
     await (
       await createModelAdmission(req.user!, models ?? [modelInfo], opts.systemModel, {
+        feature: 'chat',
+        viaApiKey: Boolean(req.apiKeyInfo || opts.apiKeyId),
         organizationId,
         orgModelPolicy: opts.orgModelPolicy,
       })
@@ -372,7 +374,11 @@ async function recordOnlyMeterEntry(
 ): Promise<Awaited<ReturnType<CompletionMeter>>> {
   const user = req.user!;
   await (
-    await createModelAdmission(user, models ?? [modelInfo], opts.systemModel, { organizationId: null })
+    await createModelAdmission(user, models ?? [modelInfo], opts.systemModel, {
+      feature: 'chat',
+      viaApiKey: Boolean(req.apiKeyInfo || opts.apiKeyId),
+      organizationId: null,
+    })
   ).assert(modelInfo.id);
   const ceilingUsd = completionCeilingUsd(modelInfo, messages, maxTokens, false, tools);
   return {

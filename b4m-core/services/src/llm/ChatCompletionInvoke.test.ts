@@ -710,6 +710,24 @@ describe('ChatCompletionInvoke.invoke - deprecated model redirect', () => {
     );
   });
 
+  it.each([
+    ['session', undefined, true],
+    ['apiKey', 'key-1', false],
+  ] as const)('applies the chat rule to a %s turn', async (authOrigin, apiKeyId, admitted) => {
+    mockedGetAvailableModels.mockResolvedValue([successor] as never);
+    gate.loadFreeTierAllowedModels.mockResolvedValue(
+      Object.assign(new Set(['some-free-model']), {
+        featureRules: { chat: { models: [SUCCESSOR_ID], allowApiKey: false } },
+      })
+    );
+
+    const invoke = makeInvoke({ getEntitlements: vi.fn().mockResolvedValue(['base']) });
+    await invoke.invoke({ body: bodyFor(SUCCESSOR_ID), userId: OWNER_ID, authOrigin, apiKeyId });
+
+    if (admitted) expect((invoke as unknown as { questStartParams: unknown }).questStartParams).not.toBeNull();
+    else expectErrorWithoutPin('with an API key requires a paid plan');
+  });
+
   it('admits the same model once the caller holds the paid-plan entitlement', async () => {
     mockedGetAvailableModels.mockResolvedValue([successor] as any);
     gate.loadFreeTierAllowedModels.mockResolvedValue(new Set(['some-free-model']));

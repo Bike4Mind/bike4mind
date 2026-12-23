@@ -3036,6 +3036,7 @@ export class ChatCompletionProcess {
         models,
         enforceCredits: getSettingsValue('enforceCredits', defaultAdminSettings) === true,
         freeTierAllowedModels: await loadFreeTierAllowedModels(this.db.adminSettings),
+        call: { feature: 'chat', viaApiKey: parsedBody.authOrigin === 'apiKey' || Boolean(this.turnApiKeyId) },
         orgModelPolicy,
       });
       // Always the final id, remapped or not: /api/chat admits the requested model in

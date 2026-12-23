@@ -688,6 +688,8 @@ describe('POST /api/data-lakes/rlm-answer - completion quotas', () => {
     };
     await (handler as unknown as (request: unknown, response: unknown) => Promise<unknown>)(orgKeyRequest, res);
     expect(meter.admissionArgs).toHaveBeenCalledWith(expect.anything(), expect.anything(), false, {
+      feature: 'chat',
+      viaApiKey: true,
       organizationId: 'org-1',
     });
   });

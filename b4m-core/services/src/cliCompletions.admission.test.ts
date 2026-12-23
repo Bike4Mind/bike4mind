@@ -172,6 +172,32 @@ describe('executeCompletion model admission', () => {
       expect(h.complete).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['no key', {}, true],
+      ['a key', { apiKeyInfo: { keyId: 'k1', keyName: 'key' } }, false],
+      ['a key whose record is gone', { viaApiKey: true }, false],
+    ])('applies the chat rule to a call with %s', async (_label, auth, admitted) => {
+      gate.loadFreeTierAllowedModels.mockResolvedValue(
+        Object.assign(new Set(['some-free-model']), {
+          featureRules: { chat: { models: ['gated-model'], allowApiKey: false } },
+        })
+      );
+      const call = executeCompletion({
+        userId: 'user1',
+        model: 'gated-model',
+        messages: [{ role: 'user', content: 'hi' }],
+        onChunk: vi.fn().mockResolvedValue(undefined),
+        db: buildDb([]),
+        getEntitlements: async () => ['base'],
+        ...auth,
+      });
+
+      if (admitted) await expect(call).resolves.toBeUndefined();
+      else {
+        await expect(call).rejects.toMatchObject({ additionalInfo: { errorCode: 'model_requires_subscription' } });
+      }
+    });
+
     it('runs the same model for a caller holding the paid-plan entitlement', async () => {
       await run(async () => ['base', 'plan:paid'], []);
 

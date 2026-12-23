@@ -867,6 +867,27 @@ describe('createModelAdmission', () => {
       expect(error).toMatchObject({ statusCode: 403, additionalInfo: { errorCode: 'model_requires_subscription' } });
     });
 
+    it.each([
+      ['a request without a key', () => createRequestCompletionMeter(req(), 'f'), true],
+      ['a request with a key', () => createRequestCompletionMeter(req({ keyId: 'k1' }), 'f'), false],
+      ['queued work', () => createCompletionMeter(user(), logger as never, 'f'), true],
+      ['queued work of a key', () => createCompletionMeter(user(), logger as never, 'f', { apiKeyId: 'k1' }), false],
+      [
+        'a platform-chosen model',
+        () => createRequestCompletionMeter(req({ keyId: 'k1' }), 'f', { systemModel: true }),
+        true,
+      ],
+    ])('meters %s under the chat rule', async (_label, meter, admitted) => {
+      m.loadFreeTierAllowedModels.mockResolvedValue(
+        Object.assign(new Set(['free-model']), { featureRules: { chat: { models: ['sonnet'], allowApiKey: false } } })
+      );
+      m.enforceCredits = false;
+      const call = meter()(model, [], 10);
+
+      if (admitted) await expect(call).resolves.toBeDefined();
+      else await expect(call).rejects.toMatchObject({ additionalInfo: { errorCode: 'model_requires_subscription' } });
+    });
+
     it('admits a platform-chosen model without consulting the free-tier loader', async () => {
       const system = await createModelAdmission(user(), [gatedModel], true);
 
