@@ -10702,7 +10702,12 @@ describe('ChatCompletionProcess', () => {
         : vi.fn().mockResolvedValue(opts.files ?? []);
       mockDb.fabfiles = {
         getAccessibleFiles,
-        ...(opts.projectSummaryLookup ? { find: opts.projectSummaryLookup } : {}),
+        ...(opts.projectSummaryLookup
+          ? {
+              find: opts.projectSummaryLookup,
+              shareable: { findAllAccessibleByIds: vi.fn(async (_user, ids: string[]) => ids.map(id => ({ id }))) },
+            }
+          : {}),
       };
       (service as any).user.isAdmin = opts.userIsAdmin;
       if (opts.countGateExcludedLakesImpl || opts.lakesByTag) {
@@ -10902,7 +10907,7 @@ describe('ChatCompletionProcess', () => {
       async allowed => {
         const findNotebooks = vi
           .fn()
-          .mockResolvedValue([{ id: 'other-notebook', knowledgeIds: ['project-pinned-canary'] }]);
+          .mockResolvedValue([{ id: 'other-notebook', userId: mockUser.id, knowledgeIds: ['project-pinned-canary'] }]);
         const findSummaries = vi.fn().mockResolvedValue([{ id: 'summary-canary' }]);
         mockDb.sessions.findAllByIds = findNotebooks;
         mockDb.projects.shareable = {
