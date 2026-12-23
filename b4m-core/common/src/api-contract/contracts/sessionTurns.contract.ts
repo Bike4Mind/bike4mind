@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { defineEndpoint } from '../defineEndpoint';
 import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import { FREE_TIER_DAILY_CREDIT_HEADERS } from '../../freeTierDailyCreditHeaders';
@@ -11,7 +12,14 @@ import {
   SPEND_FROZEN_FORBIDDEN_NOTE,
   SessionTurnNotFoundErrorSchema,
 } from '../../schemas/chat';
+import { NOTEBOOK_NOT_OWNED_ERROR_CODE } from '../../apiErrorCodes';
 import { EXAMPLE_RESOURCE_ID } from '../exampleIds';
+
+const SessionTurnForbiddenErrorSchema = ModelPolicyForbiddenErrorSchema.extend({
+  errorCode: z
+    .enum([...ModelPolicyForbiddenErrorSchema.shape.errorCode.unwrap().options, NOTEBOOK_NOT_OWNED_ERROR_CODE])
+    .optional(),
+});
 
 /**
  * Contract for POST /api/v1/turns - add a turn to a session, or start one, and stream it back. Served
@@ -93,7 +101,7 @@ export const createSessionTurnContract = defineEndpoint({
         'turn in the stream), or the caller named an `organization_id` it cannot ' +
         `bill (\`errorCode: "billing_organization_mismatch"\` for an organization-billed key), or an MCP key ` +
         `named a \`session_id\` it does not own (\`errorCode: "notebook_not_owned"\`). ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
-      schema: ModelPolicyForbiddenErrorSchema,
+      schema: SessionTurnForbiddenErrorSchema,
     },
     404: {
       description:

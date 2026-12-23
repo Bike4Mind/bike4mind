@@ -74,7 +74,7 @@ export async function createSpeechJob(
     input.user.adminRoleWithheld,
     input.user.organizationId,
     resolveAudioVendorBackend(vendor),
-    Boolean(input.apiKeyId)
+    Boolean(input.apiKeyId || input.viaApiKey)
   );
 
   const candidates = await usableCandidates(input, request, deps);
@@ -170,7 +170,7 @@ async function usableCandidates(
         adminRoleWithheld,
         organizationId,
         resolveAudioVendorBackend(vendor),
-        Boolean(input.apiKeyId)
+        Boolean(input.apiKeyId || input.viaApiKey)
       )
     );
   });

@@ -1,5 +1,6 @@
 import { createToolModelAdmission } from '../../helpers/modelAdmission';
 import { toolModelRefusal } from '../../helpers/toolModelRefusal';
+import { isApiKeyCall } from '../../helpers/toolAccessContext';
 import { Logger } from '@bike4mind/observability';
 import { ToolContext, ToolDefinition } from '../../base/types';
 import type { ImageToolCostInput, ImageToolFinishData } from '../../imageToolBilling';
@@ -290,7 +291,7 @@ export const imageGenerationTool: ToolDefinition = {
         await createToolModelAdmission(context),
         model,
         'image_generation',
-        { feature: 'image', viaApiKey: context.authOrigin === 'apiKey' }
+        { feature: 'image', viaApiKey: isApiKeyCall(context) }
       );
       if (refusal) return refusal;
 

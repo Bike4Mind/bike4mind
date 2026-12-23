@@ -5,6 +5,7 @@ import {
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   type FreeTierCall,
+  type FreeTierFeature,
   type FreeTierFeatureAccess,
   type FreeTierModelSet,
   type ReadOrgModelPolicy,
@@ -152,9 +153,38 @@ export { isFreeTierExempt };
 export function isFreeTierModel(
   modelId: string,
   allowedModels: FreeTierAllowedModels,
-  model?: Pick<ModelInfo, 'type'>
+  model?: { type: string }
 ): boolean {
   return allowedModels.has(modelId) || (Boolean(allowedModels.textModelsOpen) && model?.type === 'text');
+}
+
+/** isFreeTierModel under the rule for what the call is for. */
+function isFreeTierModelForCall(
+  modelId: string,
+  allowedModels: FreeTierAllowedModels,
+  call: FreeTierCall,
+  model?: { type: string }
+): boolean {
+  return isFreeTierModel(modelId, resolveFreeTierModels(allowedModels, allowedModels.featureRules, call), model);
+}
+
+/** The feature a model is called for, by catalog type; a type without one keeps the platform allowlist. */
+const FEATURE_OF_MODEL_TYPE: ReadonlyMap<string, FreeTierFeature> = new Map([
+  ['text', 'chat'],
+  ['image', 'image'],
+  ['video', 'video'],
+  ['tts', 'tts'],
+  ['realtime-voice', 'voiceConversation'],
+]);
+
+/** The admission's free-tier rule for a model list, where each model's type names the feature. */
+export function isFreeTierListedModel(
+  model: { id: string; type: string },
+  allowedModels: FreeTierAllowedModels,
+  viaApiKey?: boolean
+): boolean {
+  const feature = FEATURE_OF_MODEL_TYPE.get(model.type);
+  return isFreeTierModelForCall(model.id, allowedModels, { feature, viaApiKey }, model);
 }
 
 /** A text model with no usable per-token price settles at $0, so it cannot run while credits are enforced. */
@@ -207,8 +237,7 @@ export function createModelAdmission({
     const useKeyRole = featureAdminRoleWithheld && viaApiKey && (keysRefused || Array.isArray(rule?.models));
     if (isFreeTierExempt(useKeyRole ? { tags: user.tags } : user)) return null;
 
-    const openModels = resolveFreeTierModels(freeTierAllowedModels, featureRules, { feature, viaApiKey });
-    if (isFreeTierModel(modelId, openModels, model)) return null;
+    if (isFreeTierModelForCall(modelId, freeTierAllowedModels, { feature, viaApiKey }, model)) return null;
     if (holdsPaidPlan(await resolveEntitlements())) return null;
     return keysRefused ? 'apiKey' : 'model';
   };

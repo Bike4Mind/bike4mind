@@ -1369,7 +1369,6 @@
             "enum": [
               "account_suspended",
               "billing_organization_mismatch",
-              "model_requires_subscription",
               "org_model_not_allowed",
               "org_tool_not_allowed",
               "account_trust_required"
@@ -1415,10 +1414,6 @@
               "type": "string"
             },
             "description": "API key scopes this route also requires. Every one must be held, on top of `required_scopes`."
-          },
-          "reason": {
-            "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
           },
           "trustReason": {
             "type": "string",
@@ -4628,7 +4623,8 @@
               "billing_organization_mismatch",
               "model_requires_subscription",
               "org_model_not_allowed",
-              "spend_frozen"
+              "spend_frozen",
+              "notebook_not_owned"
             ]
           },
           "suspension": {
@@ -62705,7 +62701,7 @@
             }
           },
           "403": {
-            "description": "The API key lacks the `ai:generate` scope (`required_scopes` names it), or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted.",
+            "description": "The API key lacks the `ai:generate` scope (`required_scopes` names it), or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: \"api_key_requires_subscription\"` only a paid plan helps. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted.",
             "content": {
               "application/json": {
                 "schema": {
@@ -64454,7 +64450,7 @@
             }
           },
           "403": {
-            "description": "The API key lacks the `ai:generate` scope (`required_scopes` names it), or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted.",
+            "description": "The API key lacks the `ai:generate` scope (`required_scopes` names it), or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: \"api_key_requires_subscription\"` only a paid plan helps. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted.",
             "content": {
               "application/json": {
                 "schema": {
@@ -76287,7 +76283,7 @@
             }
           },
           "403": {
-            "description": "The API key lacks the `ai:generate` scope, or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Naming a billing organization other than the account the `run` bills is also a `403` with that errorCode.",
+            "description": "The API key lacks the `ai:generate` scope, or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Naming a billing organization other than the account the `run` bills is also a `403` with that errorCode. Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: \"api_key_requires_subscription\"` only a paid plan helps.",
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
@@ -76799,7 +76795,7 @@
             }
           },
           "403": {
-            "description": "The API key lacks the `ai:generate` scope, or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Naming a billing organization other than the account the `run` bills is also a `403` with that errorCode.",
+            "description": "The API key lacks the `ai:generate` scope, or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Naming a billing organization other than the account the `run` bills is also a `403` with that errorCode. Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: \"api_key_requires_subscription\"` only a paid plan helps.",
             "headers": {
               "X-Request-ID": {
                 "description": "Correlation id for this request; safe to log and quote in support requests.",
@@ -77269,7 +77265,7 @@
             }
           },
           "403": {
-            "description": "The API key lacks the `ai:generate` scope, the model is not allowed for you or your organization, or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`).",
+            "description": "The API key lacks the `ai:generate` scope, the model is not allowed for you or your organization, or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: \"api_key_requires_subscription\"` only a paid plan helps.",
             "content": {
               "application/json": {
                 "schema": {
@@ -102842,6 +102838,60 @@
               }
             }
           },
+          "400": {
+            "description": "The API key can no longer bill its organization.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation id for this request; safe to log and quote in support requests.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-RateLimit-Limit-Minute": {
+                "description": "Request quota per minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Minute": {
+                "description": "Requests remaining in the current minute.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Minute": {
+                "description": "Unix epoch (seconds) when the minute window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Limit-Day": {
+                "description": "Request quota per day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Remaining-Day": {
+                "description": "Requests remaining in the current day.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "X-RateLimit-Reset-Day": {
+                "description": "Unix epoch (seconds) when the day window resets.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Missing or invalid credentials.",
             "content": {
@@ -103640,7 +103690,7 @@
             }
           },
           "403": {
-            "description": "The API key lacks the `ai:generate` scope, or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted.",
+            "description": "The API key lacks the `ai:generate` scope, or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: \"api_key_requires_subscription\"` only a paid plan helps. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted.",
             "content": {
               "application/json": {
                 "schema": {
@@ -105698,7 +105748,7 @@
             }
           },
           "403": {
-            "description": "The API key lacks the `ai:generate` scope, or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted.",
+            "description": "The API key lacks the `ai:generate` scope, or the billing organization names one you do not belong to (or is not a valid id), or an organization-billed API key names any organization but its own (`errorCode: billing_organization_mismatch`). Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: \"api_key_requires_subscription\"` only a paid plan helps. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted.",
             "content": {
               "application/json": {
                 "schema": {

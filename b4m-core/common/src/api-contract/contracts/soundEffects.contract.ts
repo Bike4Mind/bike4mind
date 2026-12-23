@@ -7,6 +7,7 @@ import { soundEffectsRequestSchema } from '../../soundGeneration';
 import {
   ApiErrorSchema,
   InsufficientCreditsErrorSchema,
+  FREE_TIER_FORBIDDEN_NOTE,
   MeteredBillingOrganizationForbiddenErrorSchema,
   SPEND_FROZEN_FORBIDDEN_NOTE,
 } from '../../schemas/chat';
@@ -93,7 +94,7 @@ export const generateSoundEffectContract = defineEndpoint({
     403: {
       description:
         'The API key lacks the `ai:generate` scope (`required_scopes` names it), or ' +
-        `${BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION} ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
+        `${BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION} ${FREE_TIER_FORBIDDEN_NOTE} ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
       schema: MeteredBillingOrganizationForbiddenErrorSchema,
     },
     404: {

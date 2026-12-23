@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FREE_TIER_FEATURES, MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE, type FreeTierFeature } from '@bike4mind/common';
 
-const mocks = vi.hoisted(() => ({ settings: vi.fn(), imageServices: {} as Record<string, unknown> }));
+const mocks = vi.hoisted(() => ({
+  settings: vi.fn(),
+  user: vi.fn(),
+  imageServices: {} as Record<string, unknown>,
+}));
 
 vi.mock('sst', () => {
   const stub: object = new Proxy({}, { get: (_, key) => (key === 'then' ? undefined : `mock-${String(key)}`) });
@@ -26,7 +30,7 @@ vi.mock('@bike4mind/services/llm/ImageEdit', async importOriginal => ({
 }));
 vi.mock('@bike4mind/database/models/auth/UserModel', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/database/models/auth/UserModel')>()),
-  userRepository: { findById: async () => ({ id: 'user-1' }) },
+  userRepository: { findById: mocks.user },
 }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/database/models/infra/ops/AdminSettingsModel')>()),
@@ -68,6 +72,7 @@ const store = (rules: object) =>
 
 describe('free-tier feature bound to each media service', () => {
   beforeEach(() => {
+    mocks.user.mockResolvedValue({ id: 'user-1' });
     store(Object.fromEntries(FREE_TIER_FEATURES.map(f => [f, { models: [`only-${f}`], allowApiKey: false }])));
   });
 
@@ -91,6 +96,22 @@ describe('free-tier feature bound to each media service', () => {
     await expect(isModelAdmitted('user-1', 'only-tts')).resolves.toBe(true);
     await expect(isModelAdmitted('user-1', 'only-tts', false, null, undefined, true)).resolves.toBe(false);
     await expect(isModelAdmitted('user-1', 'only-soundEffects')).resolves.toBe(false);
+  });
+
+  it('applies the scoped key rule to audio jobs and speech fallback models for a promoted mission owner', async () => {
+    mocks.user.mockResolvedValue({ id: 'user-1', isAdmin: true });
+    const speech = getCreateSpeechJobDeps(true);
+    const sound = getCreateSoundEffectJobDeps(true);
+    await expect(speech.assertModelAdmission('user-1', 'only-tts', false, null, undefined, true)).rejects.toMatchObject(
+      refused
+    );
+    await expect(speech.isModelAdmitted('user-1', 'only-tts', false, null, undefined, true)).resolves.toBe(false);
+    await expect(
+      sound.assertModelAdmission('user-1', 'only-soundEffects', false, null, undefined, true)
+    ).rejects.toMatchObject(refused);
+    await expect(
+      getCreateSpeechJobDeps(false).assertModelAdmission('user-1', 'only-tts', false, null, undefined, true)
+    ).resolves.toBeUndefined();
   });
 
   it('refuses speech while only the voice rule opens the vendor', async () => {

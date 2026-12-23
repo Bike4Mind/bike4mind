@@ -47,7 +47,7 @@ import {
   type ApiKeyTable,
   type BackendGateContext,
 } from '@bike4mind/llm-adapters';
-import { isFreeTierModel, isUnpricedTextModel, type FreeTierAllowedModels } from '../llm/modelAdmission';
+import { isFreeTierListedModel, isUnpricedTextModel, type FreeTierAllowedModels } from '../llm/modelAdmission';
 import {
   AWAITING_APPROVAL_REASON,
   AWAITING_PRICE_REASON,
@@ -576,7 +576,7 @@ export async function buildAdminModelRows(input: AdminModelListInput): Promise<A
       adminsOnly: !!entry && entryEnabled && allowedUserTags.length === 0 && allowedEntitlements.length === 0,
       freeTierLocked:
         input.freeTierAllowedModels !== undefined &&
-        !isFreeTierModel(id, input.freeTierAllowedModels, { type: display.type as ModelInfo['type'] }),
+        !isFreeTierListedModel({ id, type: display.type }, input.freeTierAllowedModels),
     };
 
     const deprecationDays = daysUntil(lifecycle.deprecationDate, now);

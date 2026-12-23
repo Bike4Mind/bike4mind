@@ -31,6 +31,7 @@ import {
   ILakeConfigChangeEventRepository,
   ILakeMembershipChangeEventRepository,
   ModelInfo,
+  type ApiKeyModelAdmission,
   type AuthOrigin,
   type CitableSource,
   type DecisionResponse,
@@ -302,6 +303,10 @@ export interface ToolContext {
    * authorization still runs as `userId`. Present exactly when `authOrigin` is `apiKey`.
    */
   apiKeyId?: string;
+  /**
+   * Model admission context from the key that enrolled a mission. Wake permissions and billing use the owner.
+   */
+  apiKeyModelAdmission?: ApiKeyModelAdmission;
   /**
    * Generic retrieval-exclusion filter for the knowledge tools (search + retrieve arms),
    * resolved from the session and threaded down via the tool-builder deps (mirrors

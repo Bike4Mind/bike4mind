@@ -4,7 +4,7 @@ import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 // Specific files, not the barrel (`../../schemas`) - see the note in tools.contract.ts
 // (the barrel drags in @bike4mind/hearth, unbuilt in the CI openapi job).
 import { GenerateImageRequestBodySchema } from '../../llm';
-import { ApiErrorSchema, BillingOrganizationForbiddenErrorSchema } from '../../schemas/chat';
+import { ApiErrorSchema, BillingOrganizationForbiddenErrorSchema, FREE_TIER_FORBIDDEN_NOTE } from '../../schemas/chat';
 import {
   BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION,
   BILLING_ORGANIZATION_STALE_KEY_DESCRIPTION,
@@ -108,7 +108,7 @@ export const generateImageContract = defineEndpoint({
     403: {
       description:
         `The API key lacks the \`ai:generate\` scope, or ${BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION} ` +
-        'Naming a billing organization other than the account the `run` bills is also a `403` with that errorCode.',
+        `Naming a billing organization other than the account the \`run\` bills is also a \`403\` with that errorCode. ${FREE_TIER_FORBIDDEN_NOTE}`,
       schema: BillingOrganizationForbiddenErrorSchema,
     },
     404: {

@@ -106,6 +106,10 @@ export type FreeTierModelSet = ReadonlySet<string> & { readonly textModelsOpen?:
 /** What a free-tier check is for. Derive `viaApiKey` from the server's own auth result, never from request input. */
 export type FreeTierCall = { feature?: FreeTierFeature; viaApiKey?: boolean };
 
+/** Admission context for work an API key started that later runs without that key. */
+export const ApiKeyModelAdmissionSchema = z.object({ adminRoleWithheld: z.boolean() });
+export type ApiKeyModelAdmission = z.infer<typeof ApiKeyModelAdmissionSchema>;
+
 /**
  * The models a free account may use for one call. Without a feature, or without a rule for it, this is
  * `platformModels` itself. A custom list is exhaustive, so it also drops `textModelsOpen`.

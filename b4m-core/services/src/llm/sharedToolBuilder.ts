@@ -73,6 +73,8 @@ export interface ToolBuilderDeps {
   authOrigin: ToolContext['authOrigin'];
   /** The authenticating API key, forwarded to the tool context (see ToolContext.apiKeyId). */
   apiKeyId?: ToolContext['apiKeyId'];
+  /** See ToolContext.apiKeyModelAdmission. */
+  apiKeyModelAdmission?: ToolContext['apiKeyModelAdmission'];
   /** Generic retrieval-exclusion filter, forwarded to the tool context (see ToolContext.retrievalFilter). */
   retrievalFilter?: ToolContext['retrievalFilter'];
   /** Agent-scoped KB restriction, forwarded to the tool context (see ToolContext.kbScope). */
@@ -434,6 +436,7 @@ export function buildSharedTools(
     organizationId,
     authOrigin,
     apiKeyId,
+    apiKeyModelAdmission,
   } = deps;
 
   // Merge built-in tools with any external tool definitions (e.g., Slack tools)
@@ -464,6 +467,7 @@ export function buildSharedTools(
       governingOrgModelPolicy: options.orgToolPolicy,
       authOrigin,
       apiKeyId,
+      apiKeyModelAdmission,
       questId: callbacks.questId,
       requestConfirmation: callbacks.onPendingAction,
       urlProvenance: deps.urlProvenance,

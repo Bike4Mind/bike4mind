@@ -13,13 +13,17 @@ import { NeedsConfirmationResponseSchema } from '../../schemas/mcpConfirmations'
 import {
   ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
   BILLING_ORGANIZATION_MISMATCH_ERROR_CODE,
+  MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
   ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
 } from '../../apiErrorCodes';
 
-const AgentExecutionStartForbiddenErrorSchema = BillingOrganizationForbiddenErrorSchema.extend({
+/** The start route admits no model: a model the plan does not cover fails the run, so its refusal is not declared. */
+const AgentExecutionStartForbiddenErrorSchema = BillingOrganizationForbiddenErrorSchema.omit({ reason: true }).extend({
   errorCode: z
     .enum([
-      ...BillingOrganizationForbiddenErrorSchema.shape.errorCode.unwrap().options,
+      ...BillingOrganizationForbiddenErrorSchema.shape.errorCode
+        .unwrap()
+        .exclude([MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE]).options,
       ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
     ])
     .optional(),

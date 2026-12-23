@@ -8,6 +8,7 @@ import {
   type VideoProviderId,
 } from '@bike4mind/common';
 import { createVideoProviderRegistry, TestVideoProvider, type VideoProvider } from '@bike4mind/utils/videoProviders';
+import { EXPIRED_API_KEY } from '@bike4mind/auth/apiKeyService';
 vi.mock('../billing/assertMediaModelAdmission', () => ({ isMediaModelAdmitted: vi.fn() }));
 
 import { isMediaModelAdmitted } from '../billing/assertMediaModelAdmission';
@@ -78,6 +79,7 @@ describe('listUsableVideoModels', () => {
     ]);
     expect(await listUsableVideoModels('u1', deps({ enabled: { 'gemini-omni-1.1-flash': false } }))).toEqual([]);
     expect(await listUsableVideoModels('u1', deps({ keys: { 'gemini-omni': null } }))).toEqual([]);
+    expect(await listUsableVideoModels('u1', deps({ keys: { 'gemini-omni': EXPIRED_API_KEY } }))).toEqual([]);
     expect(
       (await listUsableVideoModels('u1', deps({ withTest: true, keys: { 'gemini-omni': null } }))).map(m => m.id)
     ).toEqual(['test-video']);
@@ -114,7 +116,9 @@ describe('listUsableVideoModels model access', () => {
     vi.mocked(isMediaModelAdmitted).mockImplementation(async (_user, modelId) => modelId !== 'gemini-omni-1.1-flash');
     const models = await listUsableVideoModels('u1', deps({ withTest: true }), { organizationId: 'org-1' });
     expect(models.map(m => m.id)).toEqual(['test-video']);
-    expect(isMediaModelAdmitted).toHaveBeenCalledWith('u1', 'test-video', undefined, 'org-1');
+    expect(isMediaModelAdmitted).toHaveBeenCalledWith('u1', 'test-video', undefined, 'org-1', undefined, {
+      feature: 'video',
+    });
   });
 
   it('lists nothing when the caller is refused every model', async () => {

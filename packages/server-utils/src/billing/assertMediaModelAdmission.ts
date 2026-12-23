@@ -9,6 +9,8 @@ import {
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { createModelAdmission } from './modelAdmission';
 
+type MediaModelCall = FreeTierCall & { featureAdminRoleWithheld?: boolean };
+
 /** Shared by media services so API, tool and queue callers enforce the same admission rule. */
 export async function assertMediaModelAdmission(
   user: string | IUserDocument,
@@ -16,7 +18,7 @@ export async function assertMediaModelAdmission(
   adminRoleWithheld?: boolean,
   organizationId?: string | null,
   orgModelBackend?: ModelBackend | null,
-  call?: FreeTierCall
+  call?: MediaModelCall
 ): Promise<void> {
   const loaded = typeof user === 'string' ? await userRepository.findById(user) : user;
   if (!loaded) throw new NotFoundError('User not found');
@@ -39,7 +41,7 @@ export async function isMediaModelAdmitted(
   adminRoleWithheld?: boolean,
   organizationId?: string | null,
   orgModelBackend?: ModelBackend | null,
-  call?: FreeTierCall
+  call?: MediaModelCall
 ): Promise<boolean> {
   const loaded = await userRepository.findById(userId);
   if (!loaded) return false;
@@ -64,7 +66,12 @@ export async function filterAdmittedMediaModels<Model extends { id: string }>(
 }
 
 /** assertMediaModelAdmission and isMediaModelAdmitted under one feature's free-tier rule, for service wiring. */
-export function mediaModelAdmissionFor(feature: FreeTierFeature) {
+export function mediaModelAdmissionFor(feature: FreeTierFeature, featureAdminRoleWithheld?: boolean) {
+  const call = (viaApiKey?: boolean): MediaModelCall => ({
+    feature,
+    viaApiKey,
+    ...(featureAdminRoleWithheld && { featureAdminRoleWithheld }),
+  });
   return {
     assert: (
       user: string | IUserDocument,
@@ -74,10 +81,7 @@ export function mediaModelAdmissionFor(feature: FreeTierFeature) {
       orgModelBackend?: ModelBackend | null,
       viaApiKey?: boolean
     ): Promise<void> =>
-      assertMediaModelAdmission(user, modelId, adminRoleWithheld, organizationId, orgModelBackend, {
-        feature,
-        viaApiKey,
-      }),
+      assertMediaModelAdmission(user, modelId, adminRoleWithheld, organizationId, orgModelBackend, call(viaApiKey)),
     isAdmitted: (
       userId: string,
       modelId: string,
@@ -86,9 +90,6 @@ export function mediaModelAdmissionFor(feature: FreeTierFeature) {
       orgModelBackend?: ModelBackend | null,
       viaApiKey?: boolean
     ): Promise<boolean> =>
-      isMediaModelAdmitted(userId, modelId, adminRoleWithheld, organizationId, orgModelBackend, {
-        feature,
-        viaApiKey,
-      }),
+      isMediaModelAdmitted(userId, modelId, adminRoleWithheld, organizationId, orgModelBackend, call(viaApiKey)),
   };
 }

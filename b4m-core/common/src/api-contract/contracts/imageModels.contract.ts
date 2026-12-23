@@ -21,6 +21,7 @@ export const listImageModelsContract = defineEndpoint({
   scopes: [ApiKeyScope.AI_GENERATE],
   responses: {
     200: { description: 'The usable models, best first.', schema: ListImageModelsResponseSchema },
+    400: { description: 'The API key can no longer bill its organization.', schema: ApiErrorSchema },
     403: { description: 'The API key lacks the `ai:generate` scope.', schema: ScopeForbiddenErrorSchema },
     429: { description: 'Per-user rate limit exceeded.', schema: ApiErrorSchema },
   },
