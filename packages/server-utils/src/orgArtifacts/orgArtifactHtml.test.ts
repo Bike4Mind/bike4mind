@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { cleanOrgArtifactHtml, prepareOrgArtifactFrame } from './orgArtifactHtml';
+import { OrgArtifactTooComplexError, cleanOrgArtifactHtml, prepareOrgArtifactFrame } from './orgArtifactHtml';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 const clean = (html: string) => cleanOrgArtifactHtml(html).html;
@@ -60,7 +60,7 @@ describe('cleanOrgArtifactHtml', () => {
     '<table background="https://x.test/a"><tr><td background="https://x.test/b">x</td></tr></table>',
     '<svg><image href="https://x.test/a"/><use href="https://x.test/a#b"/><use xlink:href="https://x.test/c#b"/></svg>',
     '<svg><foreignObject><img src="https://x.test/a"></foreignObject></svg>',
-    '<svg><a href="https://x.test"><text>x</text></a><animate attributeName="href" to="https://x.test"/></svg>',
+    '<svg><a><animate attributeName="href" to="https://x.test"/><text>x</text></a></svg>',
     '<svg><rect fill="url(https://x.test/a#b)"/><rect fill="u\\72l(https://x.test/a)"/></svg>',
     '<svg><style>@import "https://x.test/a.css";</style></svg>',
     '<style>@import url(https://x.test/a.css); .a{background:url("https://x.test/b")}</style>',
@@ -78,7 +78,54 @@ describe('cleanOrgArtifactHtml', () => {
   });
 
   it('keeps the words of an element it does not allow', () => {
-    expect(bodyOf('<form><my-card><p>Budget</p></my-card></form>').innerHTML).toBe('<p>Budget</p>');
+    expect(bodyOf('<form><my-card><p>Budget</p></my-card></form>').innerHTML).toBe('<div><p>Budget</p></div>');
+  });
+
+  it.each([
+    ['a stylesheet inside a drawing', '<svg><style>.n{fill:red}</style><rect class="n"></rect></svg>'],
+    [
+      'labels a drawing chooses between',
+      '<svg><switch><foreignObject><div>Label</div></foreignObject><text>Label</text></switch></svg>',
+    ],
+    ['a picture inside a drawing', `<svg><image width="4" href="${PNG}"></image></svg>`],
+    ['a link inside a drawing', '<svg><a href="https://a.test/"><text>docs</text></a></svg>'],
+    ['a shape reused by a name in another script', '<svg><use href="#\u7DDA"></use></svg>'],
+    ['a formula', '<math display="block"><mfrac><mi>a</mi><mn>2</mn></mfrac></math>'],
+    [
+      'form labels and groups',
+      '<fieldset class="f"><legend>L</legend><label for="a">Name</label><output>5</output></fieldset>',
+    ],
+    ['tick boxes', '<input type="checkbox" checked="" disabled=""> done'],
+    ['content that starts closed', '<dialog><p>Later</p></dialog><div popover="" id="m">Menu</div>'],
+    ['an old-style anchor', '<a name="legacy">L</a>'],
+    ['line breaks at the start of a code block', '<pre>\n\n\nfoo</pre>'],
+  ])('keeps %s', (_, source) => {
+    expect(clean(source)).toBe(`<html><head></head><body>${source}</body></html>`);
+    expect(cleanOrgArtifactHtml(source).notes).toEqual({ interactive: false, missingImages: 0, missingStyles: 0 });
+  });
+
+  it.each([
+    '<textarea>notes</textarea>',
+    '<select><option>1</option></select>',
+    '<input value="x">',
+    '<video></video>',
+    '<canvas></canvas>',
+  ])('says something will not work when it takes out %s', source => {
+    expect(cleanOrgArtifactHtml(source)).toMatchObject({
+      html: '<html><head></head><body></body></html>',
+      notes: { interactive: true },
+    });
+  });
+
+  it('says styles are missing when a script would have written them', () => {
+    expect(cleanOrgArtifactHtml('<script src="https://cdn.tailwindcss.com"></script>').notes.missingStyles).toBe(1);
+  });
+
+  it('counts an outside picture in a drawing, and ignores an image with no address', () => {
+    expect(cleanOrgArtifactHtml('<svg><image href="https://x.test/a"/></svg><img alt="">')).toEqual({
+      html: '<html><head></head><body><svg></svg></body></html>',
+      notes: { interactive: false, missingImages: 1, missingStyles: 0 },
+    });
   });
 
   it('keeps web and email links and places in the page, and no other address', () => {
@@ -124,19 +171,42 @@ describe('cleanOrgArtifactHtml', () => {
     expect(body.querySelector('svg .label')?.textContent).toBe('Launch');
   });
 
-  it('changes nothing when run again, so cleaning on show is safe', () => {
-    const once = clean(
-      `<style>.a{background:url(https://x.test/a);color:red}</style><p style="color:red;background:url(//x.test)">x</p>
-       <a href="https://a.test">a</a><img src="https://x.test"><img src="${PNG}"><svg><path d="M0 0"/></svg>`
-    );
+  it.each([
+    `<style>.a{background:url(https://x.test/a);color:red}</style><p style="color:red;background:url(//x.test)">x</p>
+     <a href="https://a.test">a</a><img src="https://x.test"><img src="${PNG}"><svg><path d="M0 0"/></svg>`,
+    '<div><p>one<marquee><div>two</div></marquee></p></div>',
+    '<ul><li>a<form><li>b</li></form></li></ul>',
+    '<a href="https://a.test"><marquee><a href="https://b.test">x</a></marquee></a>',
+    '<table><tr><td><form><tr><td>x</td></tr></form></td></tr></table>',
+  ])('changes nothing when run again, so cleaning on show is safe: %s', source => {
+    const once = clean(source);
     expect(cleanOrgArtifactHtml(once)).toEqual({
       html: once,
       notes: { interactive: false, missingImages: 0, missingStyles: 0 },
     });
   });
 
-  it('survives nesting far deeper than a real page', () => {
-    expect(() => clean('<div>'.repeat(20_000) + '<script>1</script>')).not.toThrow();
+  it.each([
+    ['nesting', '<div>'.repeat(5_000) + 'x'],
+    ['tags', '<!---->'.repeat(100_000)],
+    ['attributes', `<p ${Array.from({ length: 100_000 }, (_, index) => `a${index}`).join(' ')}>`],
+  ])('refuses a page with far too much %s, and does so quickly', (_, source) => {
+    const started = performance.now();
+    expect(() => clean(source)).toThrow(OrgArtifactTooComplexError);
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
+  it('does not count embedded pictures toward the size limits', () => {
+    expect(clean(`<img src="data:image/png;base64,${'A'.repeat(1_000_000)}">`)).toContain('AAAA');
+  });
+
+  it('survives styling nested far deeper than a real page', () => {
+    const deep = 'f('.repeat(5_000);
+    expect(() =>
+      clean(
+        `<p style="a:${deep}">x</p><svg><path fill="${deep}"/></svg><style>${'@media screen{'.repeat(5_000)}</style>`
+      )
+    ).not.toThrow();
   });
 });
 
@@ -150,11 +220,17 @@ describe('prepareOrgArtifactFrame', () => {
     expect(links).toEqual(['https://a.test/one', 'mailto:a@b.test']);
     expect(html).not.toMatch(/a\.test|b\.test/);
     expect([...document.querySelectorAll('a')].map(a => [a.getAttribute('href'), a.dataset.b4mLink])).toEqual([
-      [null, '0'],
+      ['#b4m-link-0', '0'],
       ['#top', undefined],
-      [null, '1'],
+      ['#b4m-link-1', '1'],
     ]);
     expect([...document.querySelectorAll('img')].map(img => img.dataset.b4mImage)).toEqual([undefined, '0']);
+  });
+
+  it('numbers a link inside a drawing', () => {
+    const { html, links } = prepareOrgArtifactFrame('<svg><a xlink:href="https://a.test/"><text>x</text></a></svg>');
+    expect(links).toEqual(['https://a.test/']);
+    expect(html).toContain('data-b4m-link="0"');
   });
 
   it('ignores numbers the page brought itself', () => {

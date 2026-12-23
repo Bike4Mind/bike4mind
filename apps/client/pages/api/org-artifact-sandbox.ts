@@ -55,9 +55,14 @@ const FRAME_SCRIPT = `(function () {
 
   window.addEventListener('message', show);
   document.addEventListener('click', activate, true);
-  document.addEventListener('auxclick', activate, true);
+  // Middle click opens a link; the right button only opens the browser's menu.
+  document.addEventListener('auxclick', function (event) {
+    if (event.button === 1) activate(event);
+  }, true);
+  // Links and buttons turn these keys into a click by themselves; an image does not.
   document.addEventListener('keydown', function (event) {
-    if (event.key === 'Enter') activate(event);
+    var onImage = event.target instanceof Element && event.target.hasAttribute('data-b4m-image');
+    if (onImage && (event.key === 'Enter' || event.key === ' ')) activate(event);
   }, true);
   window.parent.postMessage({ type: 'b4m-org-artifact-ready' }, '*');
 })();`;

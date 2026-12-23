@@ -21,6 +21,12 @@ const ADDRESS_FUNCTIONS = new Set([
   '-webkit-cross-fade',
 ]);
 
+/** Functions whose result is only known in the browser, so an address could arrive through them. */
+const LATE_VALUE_FUNCTION = /^(?:var|attr|env|if|inherit|--.*)$/i;
+
+/** The parser recurses once per bracket. No real stylesheet comes near this. */
+const MAX_NESTING = 64;
+
 const REMOVED_AT_RULES = new Set(['import', 'namespace', 'charset', 'document', '-moz-document']);
 
 /** Text the parser could not read. It is kept only when it cannot name an address or hide one in an escape. */
@@ -31,6 +37,8 @@ const isUnsafeRawText = (value: string): boolean => /url|src|image|cross-fade|@|
  * remote fonts. Anything the parser cannot make sense of is dropped if it might hold an address.
  */
 export function sanitizeCss(source: string, context: 'stylesheet' | 'declarationList'): SanitizedCss {
+  if (nestingOf(source) > MAX_NESTING) return { css: '', outsideReferences: 1 };
+
   let outsideReferences = 0;
   const ast = csstree.parse(source, { context, parseCustomProperty: true });
 
@@ -74,7 +82,24 @@ function namesHiddenAddress(declaration: csstree.Declaration): boolean {
       if (node.type !== 'Function') return false;
       if (node.name.includes('\\')) return true;
       if (!ADDRESS_FUNCTIONS.has(node.name.toLowerCase())) return false;
-      return csstree.find(node, child => child.type === 'String' && !KEPT_URL.test(child.value.trim())) !== null;
+      return (
+        csstree.find(
+          node,
+          child =>
+            (child.type === 'String' && !KEPT_URL.test(child.value.trim())) ||
+            (child.type === 'Function' && LATE_VALUE_FUNCTION.test(child.name))
+        ) !== null
+      );
     }) !== null
   );
+}
+
+function nestingOf(css: string): number {
+  let depth = 0;
+  let deepest = 0;
+  for (const character of css) {
+    if ('({['.includes(character)) deepest = Math.max(deepest, (depth += 1));
+    else if (')}]'.includes(character)) depth = Math.max(0, depth - 1);
+  }
+  return deepest;
 }

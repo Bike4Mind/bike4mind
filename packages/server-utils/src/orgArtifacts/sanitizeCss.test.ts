@@ -30,6 +30,7 @@ describe('sanitizeCss', () => {
     '.a{background:image-set("//x.test/a" 1x)}',
     '.a{background:-webkit-image-set(url(//x.test/a) 1x)}',
     '.a{background:src("//x.test/a")}',
+    '.a{background:image-set(attr(data-u) 1x, "//x.test/a" 2x)}',
     '.a{--bg:url(//x.test/a);background:var(--bg)}',
     '.a{--bg:{background:url(//x.test/a)}}',
     '@font-face{font-family:A;src:url(//x.test/a) format("woff2"),local(B)}',
@@ -47,6 +48,12 @@ describe('sanitizeCss', () => {
       css: '.a{background:#fff url(data:,)no-repeat;color:red}',
       outsideReferences: 1,
     });
+  });
+
+  it('takes out a picture whose address is only known in the browser', () => {
+    expect(sheet('.a{--u:"//x.test/a";background:image-set(var(--u) 1x);color:red}').css).toBe(
+      '.a{--u:"//x.test/a";color:red}'
+    );
   });
 
   it('cannot close the style element it is put back into', () => {
