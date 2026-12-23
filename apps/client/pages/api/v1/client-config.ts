@@ -19,6 +19,7 @@ import { adminSettingsRepository } from '@bike4mind/database';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
+import { resolveDefaultChatModel } from '@bike4mind/server-utils/utils/chatCompletionDefaults';
 import { getCallerModelList, resolveCallerDefaultModel } from '@server/utils/callerModelList';
 import { CLIENT_CONFIG_FEATURE_SETTINGS, RETIRED_CLIENT_CONFIG_FEATURES } from '@server/utils/clientConfigFeatures';
 import { callablePublicModels, toPublicModelWithReasoning } from '@server/utils/publicModels';
@@ -78,12 +79,17 @@ const handler = nextRouteForContract(getClientConfigContract, {
   const availableIds = new Set(available.map(model => model.id));
   const configuredDefault = readSetting('DefaultAPIModel', settings);
   // Clients need this response to start, so a failed read keeps the configured default.
-  const defaultId = await resolveCallerDefaultModel(configuredDefault, req.user, req.logger, callerOptions).catch(
-    error => {
-      req.logger.warn('client-config: could not resolve the default model for the caller', error);
-      return configuredDefault;
-    }
-  );
+  let defaultId = configuredDefault;
+  try {
+    const { model } = await resolveDefaultChatModel({
+      configuredModel: configuredDefault,
+      userId: req.user.id,
+      logger: req.logger,
+    });
+    defaultId = await resolveCallerDefaultModel(model, req.user, req.logger, callerOptions);
+  } catch (error) {
+    req.logger.warn('client-config: could not resolve the default model for the caller', error);
+  }
 
   const body: ClientConfigResponse = {
     server: {

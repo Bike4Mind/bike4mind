@@ -14,6 +14,7 @@ export async function createToolModelAdmission(context: ToolContext) {
     user: context.user,
     configs,
     freeTierAllowedModels,
+    featureAdminRoleWithheld: context.apiKeyModelAdmission?.adminRoleWithheld,
     orgModelPolicy:
       context.governingOrgModelPolicy === undefined
         ? readOrgModelPolicy(organization?.modelPolicy)

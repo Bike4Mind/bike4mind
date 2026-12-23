@@ -264,25 +264,27 @@ export const getSoundEffectJobDeps = (): SoundEffectJobDeps => {
   return soundEffectJobDeps;
 };
 
-const ttsAdmission = mediaModelAdmissionFor('tts');
-const soundEffectAdmission = mediaModelAdmissionFor('soundEffects');
+export function getCreateSpeechJobDeps(featureAdminRoleWithheld?: boolean): CreateSpeechJobDeps {
+  const admission = mediaModelAdmissionFor('tts', featureAdminRoleWithheld);
+  return {
+    ...getSpeechJobDeps(),
+    assertModelAdmission: admission.assert,
+    isModelAdmitted: admission.isAdmitted,
+    checkDailySpendCap,
+    engine: getGenerationJobEngine(),
+    checkStorageFor,
+  };
+}
 
-export const getCreateSpeechJobDeps = (): CreateSpeechJobDeps => ({
-  ...getSpeechJobDeps(),
-  assertModelAdmission: ttsAdmission.assert,
-  isModelAdmitted: ttsAdmission.isAdmitted,
-  checkDailySpendCap,
-  engine: getGenerationJobEngine(),
-  checkStorageFor,
-});
-
-export const getCreateSoundEffectJobDeps = (): CreateSoundEffectJobDeps => ({
-  ...getSoundEffectJobDeps(),
-  assertModelAdmission: soundEffectAdmission.assert,
-  checkDailySpendCap,
-  engine: getGenerationJobEngine(),
-  checkStorageFor,
-});
+export function getCreateSoundEffectJobDeps(featureAdminRoleWithheld?: boolean): CreateSoundEffectJobDeps {
+  return {
+    ...getSoundEffectJobDeps(),
+    assertModelAdmission: mediaModelAdmissionFor('soundEffects', featureAdminRoleWithheld).assert,
+    checkDailySpendCap,
+    engine: getGenerationJobEngine(),
+    checkStorageFor,
+  };
+}
 
 /**
  * Steps a just-created speech or sound-effect job in this process and waits for it to end (see runJobInline), for a
@@ -314,9 +316,9 @@ export const readAudioJobOutput = (output: AudioJobOutput): Promise<Buffer> =>
     : getGeneratedImageStorage().download(output.s3Key);
 
 /** The audio_generation tool's job functions (ChatCompletionProcess `audioToolJobs`, agent tool config). */
-export const buildAudioToolJobs = (): AudioToolJobs => ({
-  createSpeechJob: input => createSpeechJob(input, getCreateSpeechJobDeps()),
-  createSoundEffectJob: input => createSoundEffectJob(input, getCreateSoundEffectJobDeps()),
+export const buildAudioToolJobs = (featureAdminRoleWithheld?: boolean): AudioToolJobs => ({
+  createSpeechJob: input => createSpeechJob(input, getCreateSpeechJobDeps(featureAdminRoleWithheld)),
+  createSoundEffectJob: input => createSoundEffectJob(input, getCreateSoundEffectJobDeps(featureAdminRoleWithheld)),
   runInline: runAudioJobInline,
   readOutput: readAudioJobOutput,
   cancel: cancelAudioJobById,

@@ -1,18 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DeepAgentStore } from '@bike4mind/agents';
+import type { Charter, DeepAgentStore } from '@bike4mind/agents';
 import { ForbiddenError, spendFrozenError, type FreeTierFeatureAccess, type ModelInfo } from '@bike4mind/common';
 import { AI_ACCESS_PENDING_REVIEW_MESSAGE } from '@bike4mind/services/userService/accountState';
 import { Logger } from '@bike4mind/observability';
 
 const state = vi.hoisted(() => ({
   disabled: false,
+  ownerIsAdmin: false,
   restricted: false,
   failure: undefined as Error | undefined,
   featureRules: undefined as FreeTierFeatureAccess | undefined,
 }));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: {},
-  userRepository: { findById: async () => ({ id: 'owner', tags: [] }) },
+  userRepository: { findById: async () => ({ id: 'owner', tags: [], isAdmin: state.ownerIsAdmin }) },
 }));
 vi.mock('../billing/meterPlatformCompletion', async () => {
   const { createModelAdmission } = await import('@bike4mind/services/llm/modelAdmission');
@@ -21,17 +22,23 @@ vi.mock('../billing/meterPlatformCompletion', async () => {
     completionCeilingUsd: vi.fn(),
     isCreditsEnforced: vi.fn(),
     createCompletionMeter:
-      (_owner: unknown, _logger: unknown, _label: string, opts?: { viaApiKey?: boolean }) =>
+      (
+        owner: { tags: string[]; isAdmin: boolean },
+        _logger: unknown,
+        _label: string,
+        opts?: { viaApiKey?: boolean; featureAdminRoleWithheld?: boolean }
+      ) =>
       async (model: ModelInfo) => {
         if (state.failure) throw state.failure;
         const admission = createModelAdmission({
-          user: { tags: [] },
+          user: owner,
           models: [{ ...model, disabled: state.disabled }],
           configs: state.restricted ? [{ ...model, enabled: true, allowedUserTags: ['vip'] }] : [],
           ...(state.featureRules && {
             freeTierAllowedModels: Object.assign(new Set([model.id]), { featureRules: state.featureRules }),
           }),
           call: { feature: 'chat', viaApiKey: opts?.viaApiKey },
+          featureAdminRoleWithheld: opts?.featureAdminRoleWithheld,
         });
         await admission.assert(model.id);
         return { refund: async () => {}, settle: async () => 0 };
@@ -48,15 +55,16 @@ const model = { id: 'mission-model' } as unknown as ModelInfo;
 
 beforeEach(() => {
   state.disabled = false;
+  state.ownerIsAdmin = false;
   state.restricted = false;
   state.failure = undefined;
   state.featureRules = undefined;
 });
 
 describe('missionWakeMeter API key signal', () => {
-  const wake = async (identity: { createdViaApiKey?: boolean }) => {
+  const wake = async (apiKeyModelAdmission?: Charter['apiKeyModelAdmission']) => {
     const missionStore = {
-      loadCharter: async () => ({ identity: { ownerUserId: 'owner', ...identity } }),
+      loadCharter: async () => ({ identity: { ownerUserId: 'owner' }, apiKeyModelAdmission }),
     } as unknown as DeepAgentStore;
     const meter = await missionWakeMeter(missionStore, 'mission', new Logger());
     return meter(model, [], 100);
@@ -64,17 +72,24 @@ describe('missionWakeMeter API key signal', () => {
 
   it('admits the wakes of a mission created with an API key as API key calls', async () => {
     state.featureRules = { chat: { allowApiKey: false } };
-    await expect(wake({ createdViaApiKey: true })).rejects.toBeInstanceOf(MissionModelRefusedError);
+    await expect(wake({ adminRoleWithheld: true })).rejects.toBeInstanceOf(MissionModelRefusedError);
   });
 
   it('admits a mission stored before the field existed as before', async () => {
     state.featureRules = { chat: { allowApiKey: false } };
-    await expect(wake({})).resolves.toBeDefined();
+    await expect(wake()).resolves.toBeDefined();
+  });
+
+  it('applies a scoped key feature rule using the original scope when the owner is now an admin', async () => {
+    state.featureRules = { chat: { allowApiKey: false } };
+    state.ownerIsAdmin = true;
+    await expect(wake({ adminRoleWithheld: true })).rejects.toBeInstanceOf(MissionModelRefusedError);
+    await expect(wake({ adminRoleWithheld: false })).resolves.toBeDefined();
   });
 
   it('changes nothing for a mission created with an API key while there are no rules', async () => {
     state.featureRules = {};
-    await expect(wake({ createdViaApiKey: true })).resolves.toBeDefined();
+    await expect(wake({ adminRoleWithheld: true })).resolves.toBeDefined();
   });
 });
 

@@ -62,7 +62,7 @@ vi.mock('@server/agents/agentScopes', async importOriginal => {
 });
 
 import '@pages/api/agents/[id]/missions';
-import { ApiKeyScope, spendFrozenError } from '@bike4mind/common';
+import { ApiKeyScope, MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE, spendFrozenError } from '@bike4mind/common';
 import { ForbiddenError } from '@bike4mind/utils';
 import { AI_ACCESS_PENDING_REVIEW_MESSAGE } from '@bike4mind/services/userService/accountState';
 import { assertAgentsReadScope, assertAgentsWriteScope } from '@server/agents/agentScopes';
@@ -185,12 +185,20 @@ describe('POST /api/agents/[id]/missions', () => {
   });
 
   it.each([
-    ['an API key', { apiKeyInfo: { scopes: [ApiKeyScope.WRITE_AGENTS] } }, true],
-    ['a session', {}, false],
-  ])('records whether %s created the mission', async (_label, extra, viaApiKey) => {
+    ['a scoped key', { apiKeyInfo: { scopes: [ApiKeyScope.WRITE_AGENTS] } }, { adminRoleWithheld: true }],
+    [
+      'an admin key',
+      { apiKeyInfo: { scopes: [ApiKeyScope.ADMIN, ApiKeyScope.WRITE_AGENTS] } },
+      { adminRoleWithheld: false },
+    ],
+    ['a session', {}, undefined],
+  ])('records the model admission context of %s', async (_label, extra, apiKeyModelAdmission) => {
     enrollMissionForAgent.mockRejectedValue(new Error('no agent x'));
     await invoke('POST', developer, { id: 'a1' }, extra).run();
-    expect(enrollMissionForAgent).toHaveBeenCalledWith(expect.objectContaining({ viaApiKey }), expect.anything());
+    expect(enrollMissionForAgent).toHaveBeenCalledWith(
+      expect.objectContaining({ apiKeyModelAdmission }),
+      expect.anything()
+    );
   });
 
   it('asserts the agents:write scope with the request', async () => {
@@ -235,6 +243,20 @@ describe('POST /api/agents/[id]/missions', () => {
     );
     const { run } = invoke('POST', developer);
     await expect(run()).rejects.toMatchObject({ statusCode: 403, additionalInfo: { errorCode: 'spend_frozen' } });
+    expect(discardEnrolledMission).toHaveBeenCalledWith('m1');
+  });
+
+  it('passes a first-wake subscription refusal to the shared handler after discarding the mission', async () => {
+    enrollMissionForAgent.mockResolvedValue({ missionId: 'm1' });
+    discardEnrolledMission.mockResolvedValue(undefined);
+    const error = new ForbiddenError('Plan required for this model', {
+      errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+      reason: 'api_key_requires_subscription',
+    });
+    runMissionFirstWake.mockRejectedValue(error);
+
+    const { run } = invoke('POST', developer);
+    await expect(run()).rejects.toBe(error);
     expect(discardEnrolledMission).toHaveBeenCalledWith('m1');
   });
 

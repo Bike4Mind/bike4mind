@@ -132,7 +132,12 @@ describe('audio_generation tool', () => {
   });
 
   it('passes on that an API key set up the work, naming no key', async () => {
-    const wake = { ...context, apiKeyId: undefined, authOrigin: 'internal', createdViaApiKey: true };
+    const wake = {
+      ...context,
+      apiKeyId: undefined,
+      authOrigin: 'internal',
+      apiKeyModelAdmission: { adminRoleWithheld: true },
+    };
     await run(wake as unknown as FakeContext, { kind: 'sound_effect', text: 'a door slams' }, { jobs });
     expect(jobs.createSoundEffectJob.mock.calls[0][0]).toMatchObject({ viaApiKey: true, apiKeyId: undefined });
   });

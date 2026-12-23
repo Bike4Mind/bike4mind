@@ -61,13 +61,19 @@ describe('create_mission chat tool', () => {
   });
 
   it.each([
-    ['apiKey', true],
-    ['session', false],
-    ['internal', false],
-  ])('enrolls from a turn of origin %s with viaApiKey %s', async (authOrigin, viaApiKey) => {
-    await run({ id: 'u1', tags: ['Developer'] }, authOrigin);
-    expect(m.enrollMissionForAgent).toHaveBeenCalledWith(expect.objectContaining({ viaApiKey }), expect.anything());
-  });
+    ['apiKey', { adminRoleWithheld: true }],
+    ['session', undefined],
+    ['internal', undefined],
+  ])(
+    'enrolls from a turn of origin %s with the matching model admission context',
+    async (authOrigin, apiKeyModelAdmission) => {
+      await run({ id: 'u1', tags: ['Developer'] }, authOrigin);
+      expect(m.enrollMissionForAgent).toHaveBeenCalledWith(
+        expect.objectContaining({ apiKeyModelAdmission }),
+        expect.anything()
+      );
+    }
+  );
 
   it('discards the just-enrolled mission and surfaces the error when the first wake fails', async () => {
     const failure = insufficientCreditsError('Insufficient credits');

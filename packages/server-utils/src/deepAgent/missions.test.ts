@@ -64,15 +64,15 @@ describe('enrollMissionForAgent', () => {
 
   it('records on the charter that an API key created the mission', async () => {
     findById.mockResolvedValue(CEREBO);
-    const create = async (viaApiKey?: boolean) =>
+    const create = async (apiKeyModelAdmission?: Charter['apiKeyModelAdmission']) =>
       (
         await enrollMissionForAgent(
-          { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', goal: 'g', viaApiKey },
+          { b4mAgentId: 'b4m-cerebo', callerUserId: 'erik', goal: 'g', apiKeyModelAdmission },
           new FakeStore()
         )
-      ).charter.identity.createdViaApiKey;
-    expect(await create(true)).toBe(true);
-    expect(await create(false)).toBeUndefined();
+      ).charter.apiKeyModelAdmission;
+    expect(await create({ adminRoleWithheld: false })).toEqual({ adminRoleWithheld: false });
+    expect(await create()).toBeUndefined();
   });
 
   it("rejects creating a mission on someone else's agent (non-admin)", async () => {

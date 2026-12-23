@@ -8,6 +8,7 @@ import {
   type VideoProviderId,
 } from '@bike4mind/common';
 import { createVideoProviderRegistry, TestVideoProvider, type VideoProvider } from '@bike4mind/utils/videoProviders';
+import { EXPIRED_API_KEY } from '@bike4mind/auth/apiKeyService';
 vi.mock('../billing/assertMediaModelAdmission', () => ({ isMediaModelAdmitted: vi.fn() }));
 
 import { isMediaModelAdmitted } from '../billing/assertMediaModelAdmission';
@@ -78,6 +79,7 @@ describe('listUsableVideoModels', () => {
     ]);
     expect(await listUsableVideoModels('u1', deps({ enabled: { 'gemini-omni-1.1-flash': false } }))).toEqual([]);
     expect(await listUsableVideoModels('u1', deps({ keys: { 'gemini-omni': null } }))).toEqual([]);
+    expect(await listUsableVideoModels('u1', deps({ keys: { 'gemini-omni': EXPIRED_API_KEY } }))).toEqual([]);
     expect(
       (await listUsableVideoModels('u1', deps({ withTest: true, keys: { 'gemini-omni': null } }))).map(m => m.id)
     ).toEqual(['test-video']);

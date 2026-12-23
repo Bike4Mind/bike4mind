@@ -8,6 +8,7 @@ import {
   type MusicProviderId,
 } from '@bike4mind/common';
 import { createMusicProviderRegistry, TestMusicProvider, type MusicProvider } from '@bike4mind/utils/musicProviders';
+import { EXPIRED_API_KEY } from '@bike4mind/auth/apiKeyService';
 vi.mock('../billing/assertMediaModelAdmission', () => ({ isMediaModelAdmitted: vi.fn() }));
 
 import { isMediaModelAdmitted } from '../billing/assertMediaModelAdmission';
@@ -135,6 +136,7 @@ describe('listUsableMusicModels', () => {
       'lyria-3-clip-preview',
     ]);
     expect(await listUsableMusicModels('u1', deps({ keys: { 'gemini-lyria': null } }))).toEqual([]);
+    expect(await listUsableMusicModels('u1', deps({ keys: { 'gemini-lyria': EXPIRED_API_KEY } }))).toEqual([]);
     expect(
       (await listUsableMusicModels('u1', deps({ withTest: true, keys: { 'gemini-lyria': null } }))).map(m => m.id)
     ).toEqual(['test-music']);

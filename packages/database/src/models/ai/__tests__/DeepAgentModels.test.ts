@@ -52,17 +52,20 @@ describe('deep agent persistence', () => {
   });
 
   describe('DeepAgentCharterRepository', () => {
-    it('keeps the API key origin across wake saves, and leaves it absent on a charter stored without it', async () => {
-      const origins: Record<string, boolean | undefined> = {};
-      for (const [agentId, origin] of Object.entries({ keyed: { createdViaApiKey: true }, older: {} })) {
-        const input = charterInput(agentId);
-        await deepAgentCharterRepository.saveVersioned({ ...input, identity: { ...input.identity, ...origin } });
+    it.each([true, false, undefined])(
+      'preserves the original key scope (%s) when an older worker saves a wake',
+      async adminRoleWithheld => {
+        const agentId = 'mission-key-scope';
+        const apiKeyModelAdmission = adminRoleWithheld === undefined ? undefined : { adminRoleWithheld };
+        await deepAgentCharterRepository.saveVersioned({ ...charterInput(agentId), apiKeyModelAdmission });
         const loaded = serializeCharter((await deepAgentCharterRepository.findByAgentId(agentId))!);
-        await deepAgentCharterRepository.saveVersioned(deserializeCharter({ ...loaded, version: 1 }));
-        origins[agentId] = (await deepAgentCharterRepository.findByAgentId(agentId))!.identity.createdViaApiKey;
+        expect(loaded.apiKeyModelAdmission).toEqual(apiKeyModelAdmission);
+        const legacyWrite = deserializeCharter({ ...loaded, apiKeyModelAdmission: undefined, version: 1 });
+        const saved = await deepAgentCharterRepository.saveVersioned(legacyWrite);
+        expect(saved.version).toBe(1);
+        expect(saved.apiKeyModelAdmission).toEqual(apiKeyModelAdmission);
       }
-      expect(origins).toEqual({ keyed: true, older: undefined });
-    });
+    );
 
     it('creates and finds a charter by agentId', async () => {
       await deepAgentCharterRepository.create(charterInput('agent-charter-1'));

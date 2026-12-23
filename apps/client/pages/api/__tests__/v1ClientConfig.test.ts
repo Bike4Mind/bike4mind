@@ -27,6 +27,7 @@ const { baseApiOptions, getCallerModelList, resolveCallerDefaultModel, getSettin
     getSettingsMap: vi.fn(),
     configuredSupportEmail: vi.fn(),
   }));
+const { resolveDefaultChatModel } = vi.hoisted(() => ({ resolveDefaultChatModel: vi.fn() }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: (options: unknown) => {
@@ -50,6 +51,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 
 vi.mock('@server/utils/callerModelList', () => ({ getCallerModelList, resolveCallerDefaultModel }));
+vi.mock('@bike4mind/server-utils/utils/chatCompletionDefaults', () => ({ resolveDefaultChatModel }));
 vi.mock('sst', () => ({ Resource: { websocket: { url: 'wss://example.com/ws' } } }));
 vi.mock('@server/utils/publicClientConfig', () => ({
   resolvePublicClientConfig: vi.fn(async () => ({
@@ -128,6 +130,9 @@ beforeEach(() => {
     recommendedModelIds: JSON.stringify(['claude-opus-5', 'not-reachable', 'claude-sonnet-5']),
     DefaultAPIModel: 'claude-sonnet-5',
   });
+  resolveDefaultChatModel.mockImplementation(async ({ configuredModel }: { configuredModel: string }) => ({
+    model: configuredModel,
+  }));
   resolveCallerDefaultModel.mockImplementation(async (model: string) => model);
   getCallerModelList.mockResolvedValue({
     models: [
@@ -318,6 +323,24 @@ describe('GET /api/v1/client-config', () => {
     await run(req, res);
 
     expect(res._getJSONData().models.default_id).toBe('claude-sonnet-5');
+  });
+
+  it('applies the caller policy to the usable self-host default selected for chat', async () => {
+    resolveDefaultChatModel.mockResolvedValueOnce({ model: 'local-chat' });
+    const { req, res } = get();
+
+    await run(req, res);
+
+    expect(resolveDefaultChatModel).toHaveBeenCalledWith({
+      configuredModel: 'claude-sonnet-5',
+      userId: 'u1',
+      logger,
+    });
+    expect(resolveCallerDefaultModel).toHaveBeenCalledWith('local-chat', req.user, logger, {
+      organizationId: undefined,
+      viaApiKey: false,
+    });
+    expect(res._getJSONData().models.default_id).toBe('local-chat');
   });
 
   it('never leaks a stored setting it does not explicitly publish', async () => {

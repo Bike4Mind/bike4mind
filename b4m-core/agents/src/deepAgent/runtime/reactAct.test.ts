@@ -314,7 +314,7 @@ describe('createReActRunAct sandbox wiring', () => {
 
   it('tells the tool materializer that an API key created the mission', async () => {
     const ctx = actContext();
-    ctx.charter.identity.createdViaApiKey = true;
+    ctx.charter.apiKeyModelAdmission = { adminRoleWithheld: true };
     const buildTools = vi.fn<ToolMaterializer>(async () => []);
     await createReActRunAct({
       llm: {} as never,
@@ -323,7 +323,7 @@ describe('createReActRunAct sandbox wiring', () => {
       buildTools,
     })(ctx);
 
-    expect(buildTools.mock.calls[0][3]).toBe(true);
+    expect(buildTools.mock.calls[0][3]).toEqual({ adminRoleWithheld: true });
   });
 
   it('materializes the names an addition appended to the role', async () => {

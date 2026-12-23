@@ -31,6 +31,7 @@ import {
   ILakeConfigChangeEventRepository,
   ILakeMembershipChangeEventRepository,
   ModelInfo,
+  type ApiKeyModelAdmission,
   type AuthOrigin,
   type CitableSource,
   type DecisionResponse,
@@ -303,10 +304,9 @@ export interface ToolContext {
    */
   apiKeyId?: string;
   /**
-   * An API key set up the work this turn continues (a mission's charter), though none authenticated the turn
-   * itself. Model admission only; read it through isApiKeyCall.
+   * Model admission context from the key that enrolled a mission. Wake permissions and billing use the owner.
    */
-  createdViaApiKey?: boolean;
+  apiKeyModelAdmission?: ApiKeyModelAdmission;
   /**
    * Generic retrieval-exclusion filter for the knowledge tools (search + retrieve arms),
    * resolved from the session and threaded down via the tool-builder deps (mirrors

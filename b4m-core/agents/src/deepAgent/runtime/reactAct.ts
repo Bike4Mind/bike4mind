@@ -62,13 +62,13 @@ export function agentResultToActResult(result: AgentResult): ActResult {
  * agent's owner. Host-supplied and async (it resolves the owner user + builds
  * the toolbelt). `ownerUserId` comes from the charter at call time. `trustedText` is the user-written
  * charter text (goal, linked persona) whose URLs the fetch tools may open; see UrlProvenance.
- * `createdViaApiKey` is the charter's, for the tools' own model admission.
+ * `apiKeyModelAdmission` is the charter's context for the tools' model admission.
  */
 export type ToolMaterializer = (
   enabledToolNames: string[],
   ownerUserId: string,
   trustedText?: string[],
-  createdViaApiKey?: boolean
+  apiKeyModelAdmission?: ActContext['charter']['apiKeyModelAdmission']
 ) => Promise<ICompletionOptionTools[]>;
 
 /** What a mission inherits from its linked host agent at act time. */
@@ -151,7 +151,7 @@ export function createReActRunAct(config: ReActRunActConfig): (ctx: ActContext) 
       toolNamesToBuild,
       ctx.charter.identity.ownerUserId,
       [ctx.charter.goal.description, ...(linked?.systemPrompt ? [linked.systemPrompt] : [])],
-      ctx.charter.identity.createdViaApiKey
+      ctx.charter.apiKeyModelAdmission
     );
 
     // Give the agent a sandboxed JS REPL - the web-safe compute lever. Fresh

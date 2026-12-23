@@ -61,10 +61,10 @@ describe('CharterSchema defaults', () => {
   });
 
   it('keeps the API key origin, and parses a charter stored without it', () => {
-    const { identity } = minimalCharterInput();
-    const keyed = CharterSchema.parse({ ...minimalCharterInput(), identity: { ...identity, createdViaApiKey: true } });
-    expect(keyed.identity.createdViaApiKey).toBe(true);
-    expect(CharterSchema.parse(minimalCharterInput()).identity.createdViaApiKey).toBeUndefined();
+    const apiKeyModelAdmission = { adminRoleWithheld: false };
+    const keyed = CharterSchema.parse({ ...minimalCharterInput(), apiKeyModelAdmission });
+    expect(keyed.apiKeyModelAdmission).toEqual(apiKeyModelAdmission);
+    expect(CharterSchema.parse(minimalCharterInput()).apiKeyModelAdmission).toBeUndefined();
   });
 
   it('accepts an optional mission-log sessionId', () => {

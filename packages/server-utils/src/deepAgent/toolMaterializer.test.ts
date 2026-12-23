@@ -330,7 +330,12 @@ describe('deep agent media tools', () => {
     ['sound_effect', 'createSoundEffectJob', true, true],
   ] as const)('admits %s through %s by who created the mission (%s)', async (kind, create, viaKey, signal) => {
     audioJobs[create].mockReset().mockResolvedValue({ ok: false, code: 'invalid_request', message: 'stop here' });
-    const [tool] = await materialize()(['audio_generation'], 'owner-1', [], viaKey);
+    const [tool] = await materialize()(
+      ['audio_generation'],
+      'owner-1',
+      [],
+      viaKey ? { adminRoleWithheld: true } : undefined
+    );
     await tool.toolFn({ kind, text: 'a door slams' });
 
     const input = audioJobs[create].mock.calls[0][0];
@@ -340,9 +345,10 @@ describe('deep agent media tools', () => {
   });
 
   it.each([
-    [true, true],
+    [{ adminRoleWithheld: true }, true],
+    [{ adminRoleWithheld: false }, false],
     [undefined, false],
-  ])('applies the image rule for API key calls to edit_image (created via key %s)', async (viaKey, refused) => {
+  ] as const)('uses the enrolled key scope for the image model rule (%j)', async (apiKeyModelAdmission, refused) => {
     const rows = [
       { settingName: 'freeTierModelGateEnabled', settingValue: true },
       { settingName: 'freeTierAllowedModels', settingValue: [ImageModels.GPT_IMAGE_1_5] },
@@ -350,8 +356,9 @@ describe('deep agent media tools', () => {
     ];
     settingRows.mockResolvedValue(rows);
     getUserEntitlements.mockResolvedValue([]);
+    vi.mocked(userRepository.findById).mockResolvedValueOnce({ id: 'owner-1', isAdmin: true } as never);
     try {
-      const [tool] = await materialize()(['edit_image'], 'owner-1', [], viaKey);
+      const [tool] = await materialize()(['edit_image'], 'owner-1', [], apiKeyModelAdmission);
       const answer = await tool.toolFn({ prompt: 'brighter', image: 'data:image/png;base64,AAAA' }).catch(String);
       expect(/with this or another model, will be refused/.test(String(answer))).toBe(refused);
     } finally {

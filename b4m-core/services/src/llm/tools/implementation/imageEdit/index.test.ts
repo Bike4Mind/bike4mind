@@ -932,7 +932,8 @@ describe('imageEdit model admission', () => {
         throw refusal;
       });
       vi.mocked(createToolModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => false });
-      const context = { ...createFakeContext(), authOrigin, apiKeyId, createdViaApiKey };
+      const apiKeyModelAdmission = createdViaApiKey ? { adminRoleWithheld: true } : undefined;
+      const context = { ...createFakeContext(), authOrigin, apiKeyId, apiKeyModelAdmission };
       const { toolFn } = imageEditTool.implementation(context, {
         model: ImageModels.GPT_IMAGE_2,
         editModel: ImageModels.GPT_IMAGE_2,

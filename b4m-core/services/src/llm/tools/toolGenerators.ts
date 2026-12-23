@@ -54,7 +54,7 @@ export const generateTools = (
     governingOrgModelPolicy,
     authOrigin,
     apiKeyId,
-    createdViaApiKey,
+    apiKeyModelAdmission,
     questId,
     requestConfirmation,
     urlProvenance,
@@ -85,7 +85,7 @@ export const generateTools = (
     governingOrgModelPolicy?: ToolContext['governingOrgModelPolicy'];
     authOrigin: ToolContext['authOrigin'];
     apiKeyId?: ToolContext['apiKeyId'];
-    createdViaApiKey?: ToolContext['createdViaApiKey'];
+    apiKeyModelAdmission?: ToolContext['apiKeyModelAdmission'];
     questId?: ToolContext['questId'];
     requestConfirmation?: ToolContext['requestConfirmation'];
     urlProvenance?: ToolContext['urlProvenance'];
@@ -157,7 +157,7 @@ export const generateTools = (
     governingOrgModelPolicy,
     authOrigin,
     apiKeyId,
-    createdViaApiKey,
+    apiKeyModelAdmission,
     codeMinifier,
     availableModels,
     onToolLlmUsage,

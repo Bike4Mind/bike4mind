@@ -47,6 +47,7 @@ import {
   ForbiddenError,
   insufficientCreditsError,
   readOrgModelPolicy,
+  type ApiKeyModelAdmission,
   type IUserDocument,
   type ModelInfo,
 } from '@bike4mind/common';
@@ -201,7 +202,7 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
     enabledToolNames: string[],
     ownerUserId: string,
     trustedText: string[] = [],
-    createdViaApiKey?: boolean
+    apiKeyModelAdmission?: ApiKeyModelAdmission
   ) => {
     if (enabledToolNames.length === 0) return [];
 
@@ -278,7 +279,7 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
       apiKeyTable: apiKeyTable as ApiKeyTable,
       // Deep agents wake on their own schedule; no request authenticated the turn.
       authOrigin: 'internal',
-      createdViaApiKey,
+      apiKeyModelAdmission,
     };
 
     // Deep agents are headless (no websocket/quest doc to update). LLM calls are billed by the wake meter;
@@ -302,7 +303,7 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
         config: {
           deep_research: true,
           web_search: { imageUrlSigningSecret: signingKey('search-image-url') },
-          audio_generation: { jobs: buildAudioToolJobs() },
+          audio_generation: { jobs: buildAudioToolJobs(apiKeyModelAdmission?.adminRoleWithheld) },
         },
         toolAvailability,
         orgToolPolicy,
