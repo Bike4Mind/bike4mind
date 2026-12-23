@@ -1290,6 +1290,7 @@ export async function shellApproval(
   );
   const impliedPush = await impliedPushDestination(scan);
   for (const [code, sentence] of shellFloorReasons({
+    script: command,
     commands: scan.commands.map(entry => ({
       words: entry.words,
       // A deleting part the scan could not place is held whenever the script writes outside at all.
