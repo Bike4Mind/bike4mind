@@ -685,6 +685,7 @@ async function resumeVectorizeEnqueue(
     embeddingModel?: string | null;
     error?: string | null;
     vectorizeEnqueueFailedAt?: Date | null;
+    vectorsPendingSince?: Date | null;
   },
   userId: string,
   defaultEmbeddingModel: string,
@@ -781,6 +782,13 @@ async function resumeVectorizeEnqueue(
       errorMessage: err instanceof Error ? err.message : String(err),
       supersedes: true,
     });
+    // A retried file keeps its old error, so accounting wrote nothing: without a cause the refusal
+    // would read as still running. Only then, so a first failure is still accounted by the path above.
+    if (fabFile.error && !ownsError) {
+      await fabFileRepository
+        .recordVectorizeFailure(fabFileId, 'provider', fabFile.error, fabFile.vectorsPendingSince ?? null)
+        .catch(recordErr => logger.error(`Failed to record the refusal cause for ${fabFileId}: ${recordErr}`));
+    }
     throw err;
   }
 
