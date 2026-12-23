@@ -689,7 +689,9 @@ export function PublishShareModal({
   const exploreEligible =
     isPublic && (phase === 'shared' && storedGate !== undefined ? storedGate === null : gateKind === 'none');
   const storedListed = !!existing?.listedInExplore;
-  useEffect(() => {
+  // Layout, not passive: a pending passive effect would run after a quick switch to "publish as new"
+  // has queued its reset, and turn the listing back on.
+  useLayoutEffect(() => {
     if (phase === 'choose' && mode === 'update' && exploreEligible && !exploreTouched.current) {
       setExploreOn(storedListed);
     }
