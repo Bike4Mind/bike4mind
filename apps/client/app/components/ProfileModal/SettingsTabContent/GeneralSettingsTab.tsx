@@ -403,9 +403,11 @@ const GeneralSettingsTab = () => {
                       min: 5,
                       max: 100,
                       'aria-label': 'Max Visible Lines',
+                      // Room for "100" plus the native spinner; a fixed box width lets the suffix squeeze it.
+                      sx: { minWidth: '5ch' },
                     },
                   }}
-                  sx={{ width: 100 }}
+                  sx={{ width: 'auto' }}
                   endDecorator={<span>lines</span>}
                 />
               </Box>
