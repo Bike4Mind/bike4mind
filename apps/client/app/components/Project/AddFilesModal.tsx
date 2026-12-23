@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useGetFabFiles } from '@client/app/hooks/data/fabFiles';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
+import { invalidateFabFileQueries } from '@client/app/hooks/data/invalidateFabFileQueries';
 import { useAddFilesToProject } from '@client/app/hooks/data/projects';
 import { GetFileIcon } from '@client/app/utils/fabFileUtils';
 import { createFabFileOnServerWithUpload } from '@client/app/utils/filesAPICalls';
@@ -89,8 +90,8 @@ const ProjectAddFilesModal: FC<ProjectAddFilesModalProps> = ({ projectId, onAdd,
     setIsUploading(false);
     if (uploadedIds.length === 0) return;
     setSelectedFileIds(prev => [...prev, ...uploadedIds.filter(id => !prev.includes(id))]);
-    void queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll });
-    await queryClient.invalidateQueries({ queryKey: fabFileKeys.own });
+    void invalidateFabFileQueries(queryClient);
+    await invalidateFabFileQueries(queryClient, fabFileKeys.own);
   };
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -5,7 +5,7 @@ import { alpha } from '@mui/system';
 import SearchIcon from '@mui/icons-material/Search';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { brand, brandAlpha } from '@client/app/utils/themes/colors';
-import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
+import { invalidateFabFileQueries } from '@client/app/hooks/data/invalidateFabFileQueries';
 import { useRemoveFilesFromProject } from '@client/app/hooks/data/projects';
 import { IFabFileDocument, KnowledgeType } from '@bike4mind/common';
 import ProjectFile from './File';
@@ -157,7 +157,7 @@ const ProjectFiles: FC<{
           fileSize: file.size,
         };
         const newFile = await createFabFileOnServerWithUpload(data, file);
-        void queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll });
+        void invalidateFabFileQueries(queryClient);
         addFilesToProject({ projectId, fileIds: [newFile.id] });
         toast.success(`Uploaded: ${file.name}`);
       } catch (error) {

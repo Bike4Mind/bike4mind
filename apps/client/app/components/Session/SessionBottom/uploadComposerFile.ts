@@ -15,7 +15,7 @@ import {
   consumeBufferedModerationStatus,
   patchPendingMessageFileModerationStatus,
 } from '@client/app/hooks/useSessionLayout';
-import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
+import { invalidateFabFileQueries } from '@client/app/hooks/data/invalidateFabFileQueries';
 import { GearsStatusResponse } from '@client/app/hooks/useGearsStatus';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useFileBrowser } from '@client/app/components/Files/fileBrowserStore';
@@ -239,7 +239,7 @@ export async function uploadComposerFile(
     }
 
     invalidateGearsStatusOnFirstFile(queryClient);
-    void queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll });
+    void invalidateFabFileQueries(queryClient);
 
     return fabFile;
   } catch (err) {
@@ -268,6 +268,7 @@ export async function uploadComposerFile(
 
 /** Delete an attachment removed from the composer, then refresh the file search lists that may still show it. */
 export async function deleteComposerFile(fileId: string, queryClient: QueryClient): Promise<void> {
-  await deleteFileUtility(fileId);
-  await queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll });
+  if (await deleteFileUtility(fileId)) {
+    await invalidateFabFileQueries(queryClient);
+  }
 }

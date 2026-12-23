@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import type { IUserDocument } from '@bike4mind/common';
 import { useUser } from '@client/app/contexts/UserContext';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
@@ -35,7 +35,11 @@ const makeContext = (
   attachScopeMode,
   currentSessionId: SID,
   addToNotebookContext,
-  queryClient: { getQueryData: () => undefined, invalidateQueries: vi.fn() } as unknown as QueryClient,
+  queryClient: {
+    getQueryData: () => undefined,
+    cancelQueries: vi.fn(),
+    invalidateQueries: vi.fn(),
+  } as unknown as QueryClient,
 });
 
 const makeFile = (name: string, type: string) => new File(['x'], name, { type });
@@ -218,6 +222,42 @@ describe('uploadComposerFile', () => {
 
       await expect(uploadComposerFile(pdf(), context)).rejects.toThrow('boom');
       expect(context.queryClient.getQueryState(listKey)?.isInvalidated).toBe(false);
+    });
+
+    it('discards a List request started before the upload completed', async () => {
+      const queryClient = new QueryClient();
+      const oldResult = { data: [], total: 0 };
+      const newFile = { id: 'f1', fileName: 'roster.pdf', mimeType: 'application/pdf' };
+      const currentResult = { data: [newFile], total: 1 };
+      let resolveOldRequest!: (result: typeof oldResult) => void;
+      const oldRequest = new Promise<typeof oldResult>(resolve => {
+        resolveOldRequest = resolve;
+      });
+      const queryFn = vi.fn().mockReturnValueOnce(oldRequest).mockResolvedValue(currentResult);
+      const observer = new QueryObserver(queryClient, { queryKey: listKey, queryFn });
+      const unsubscribe = observer.subscribe(() => {});
+      mockCreateFabFile.mockResolvedValue(newFile);
+
+      try {
+        expect(queryFn).toHaveBeenCalledOnce();
+        await uploadComposerFile(pdf(), { ...makeContext(), queryClient });
+        resolveOldRequest(oldResult);
+
+        await vi.waitFor(() => expect(queryClient.getQueryData(listKey)).toEqual(currentResult));
+        expect(queryFn).toHaveBeenCalledTimes(2);
+      } finally {
+        unsubscribe();
+        queryClient.clear();
+      }
+    });
+
+    it('keeps cached lists fresh when the removal fails', async () => {
+      const { queryClient } = makeSeededContext();
+      mockDeleteFile.mockResolvedValue(false);
+
+      await deleteComposerFile('f1', queryClient);
+
+      expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(false);
     });
 
     it('marks cached lists stale once a removed attachment is deleted, not before', async () => {

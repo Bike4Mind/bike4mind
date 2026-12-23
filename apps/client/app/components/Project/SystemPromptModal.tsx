@@ -26,7 +26,7 @@ import {
   useToggleSystemPrompt,
   useRemoveSystemPromptsFromProject,
 } from '@client/app/hooks/data/projects';
-import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
+import { invalidateFabFileQueries } from '@client/app/hooks/data/invalidateFabFileQueries';
 import { useGetFabFile } from '@client/app/hooks/data/fabFiles';
 import { useConfirmation } from '@client/app/hooks/useConfirmation';
 import { useKnowledgeModal } from '../Knowledge/KnowledgeModal';
@@ -161,7 +161,7 @@ export const SystemPrompts: FC<{ project: IProjectDocument }> = ({ project }) =>
           fileSize: file.size,
         };
         const newFile = await createFabFileOnServerWithUpload(data, file);
-        void queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll });
+        void invalidateFabFileQueries(queryClient);
         addSystemPrompts({
           projectId: project.id,
           fileIds: [newFile.id],

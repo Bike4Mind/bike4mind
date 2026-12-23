@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
@@ -57,10 +57,18 @@ import AttachFileButton from './AttachFileButton';
 const theme = extendTheme({ ...getThemeConfig() });
 
 describe('AttachFileButton Google Drive upload', () => {
-  it('leaves cached file search lists stale after the browser cache edit', async () => {
+  it('refreshes file lists without inserting the download into unrelated filters', async () => {
     const listKey = fabFileKeys.searchPaginated({ page: 1 });
     const queryClient = new QueryClient();
+    const imagesKey = fabFileKeys.ownList({
+      search: '',
+      filters: { type: 'image' },
+      sort: 'desc',
+      sortField: 'createdAt',
+    });
+    const imageList = { pages: [{ data: [], total: 0 }], pageParams: [{ page: 1 }] };
     queryClient.setQueryData(listKey, { data: [], total: 0 });
+    queryClient.setQueryData(imagesKey, imageList);
     const onAddFromGoogleDrive = vi.fn();
     render(
       <QueryClientProvider client={queryClient}>
@@ -79,12 +87,16 @@ describe('AttachFileButton Google Drive upload', () => {
     fireEvent.click(screen.getByTestId('attach-files-btn'));
     fireEvent.click(screen.getByText('Upload from Google Drive'));
     await waitFor(() => expect(hoisted.openPicker).toHaveBeenCalled());
-    await hoisted.openPicker.mock.calls[0]![0].callbackFunction({
-      action: 'picked',
-      docs: [{ id: 'd1', name: 'report.pdf', mimeType: 'application/pdf' }],
+    await act(async () => {
+      await hoisted.openPicker.mock.calls[0]![0].callbackFunction({
+        action: 'picked',
+        docs: [{ id: 'd1', name: 'report.pdf', mimeType: 'application/pdf' }],
+      });
     });
 
     expect(onAddFromGoogleDrive).toHaveBeenCalledWith(expect.objectContaining({ id: 'f1' }));
     expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(imagesKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryData(imagesKey)).toEqual(imageList);
   });
 });
