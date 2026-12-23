@@ -10908,6 +10908,7 @@ describe('ChatCompletionProcess', () => {
         mockDb.projects.shareable = {
           findAccessibleById: vi.fn().mockResolvedValue({
             id: 'project1',
+            userId: mockUser.id,
             sessionIds: ['session1', 'other-notebook'],
             systemPrompts: [],
             fileIds: [],
