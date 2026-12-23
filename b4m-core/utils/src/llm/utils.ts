@@ -1706,6 +1706,7 @@ export async function processFabFilesServer(
     // Injected (see ResizeImageForModel) so this module carries no jimp dependency.
     // Defaults to a passthrough when omitted. #660
     resizeImageForModel = noopResize,
+    takeProjectInstructionText,
   }: {
     logger: Logger;
     storage: BaseStorage;
@@ -1715,6 +1716,8 @@ export async function processFabFilesServer(
       caches: ICacheRepository;
     };
     resizeImageForModel?: ResizeImageForModel;
+    /** Collects selected project prompt text before attachment framing. Other project files stay data. */
+    takeProjectInstructionText?: (file: IFabFileDocument, content: string) => boolean;
   },
   progressCallback?: (progress: number, total: number) => Promise<void>
 ): Promise<{
@@ -2196,8 +2199,13 @@ export async function processFabFilesServer(
             if (!deliveredEveryChunk) notice = excerptNotice(file.fileName);
             else if (anyChunkCut) notice = CONTENT_TRUNCATION_NOTICE;
 
-            const body = `Data for ${noticeFileName(file.fileName)}:\n${FILENAME_DIGIT_NOTICE}\n${truncatedResults.map(r => `For context: ${r.content}`).join('\n')}`;
-            userMessages.push({ role: 'user', content: body + notice + ATTACHMENT_END_DELIMITER });
+            const instructionText = takeProjectInstructionText
+              ? truncatedResults.map(result => result.content).join('\n') + notice
+              : '';
+            if (!takeProjectInstructionText?.(file, instructionText)) {
+              const body = `Data for ${noticeFileName(file.fileName)}:\n${FILENAME_DIGIT_NOTICE}\n${truncatedResults.map(r => `For context: ${r.content}`).join('\n')}`;
+              userMessages.push({ role: 'user', content: body + notice + ATTACHMENT_END_DELIMITER });
+            }
 
             if (notice) {
               logger.warn(
@@ -2299,14 +2307,12 @@ export async function processFabFilesServer(
             }
 
             delivered = true;
-            if (file.system) {
-              systemContent += fabContent;
-            } else {
-              // Collect file content to combine later instead of creating individual messages
-              contextFiles.push({
-                fileName: file.fileName,
-                content: fabContent,
-              });
+            if (!takeProjectInstructionText?.(file, fabContent)) {
+              if (file.system && !takeProjectInstructionText) {
+                systemContent += fabContent;
+              } else {
+                contextFiles.push({ fileName: file.fileName, content: fabContent });
+              }
             }
 
             await db.fabfiles.update({ id: file.id, error: errorMsg });
