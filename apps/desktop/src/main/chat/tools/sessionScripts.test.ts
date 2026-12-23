@@ -798,6 +798,17 @@ describe('sessionScriptRun', () => {
       expect(await sessionScriptRun(command, root, id)).toMatchObject({ bodies: { unlisted: true } });
     });
 
+    it('reads a pattern as code only when what the reader prints reaches an interpreter', async () => {
+      const id = 'session-scripts-timeout-reader';
+      await writeFile(join(root, 'piped-1.sh'), 'echo hi\n');
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'piped-1.sh'));
+      await flood(id);
+      for (const command of ['timeout 5 cat piped-*.sh | bash', 'cat piped-*.sh | bash']) {
+        expect(await sessionScriptRun(command, root, id), command).toMatchObject({ bodies: { unlisted: true } });
+      }
+      expect(await sessionScriptRun('timeout 5 cat piped-*.sh | grep x', root, id)).toBeNull();
+    });
+
     it('cannot place the conftest.py files pytest loads once writes were forgotten', async () => {
       const id = 'session-scripts-conftest';
       const empty = join(root, 'tests-only');

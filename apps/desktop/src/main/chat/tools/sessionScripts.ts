@@ -313,6 +313,14 @@ async function commonGitDir(repository: string): Promise<string | null> {
   return common === undefined ? null : hostPhysicalTarget(common).catch(() => common);
 }
 
+/** Whether two files hold the same bytes; false when either cannot be read. */
+async function sameText(a: string, b: string): Promise<boolean> {
+  const [one, other] = await Promise.all([a, b].map(path => stat(path).catch(() => null)));
+  if (!one?.isFile() || !other?.isFile() || one.size !== other.size) return false;
+  const [text, second] = await Promise.all([a, b].map(path => readFile(path).catch(() => null)));
+  return !!text && !!second && text.equals(second);
+}
+
 /**
  * `record` without the folders git restored, for `SessionScriptRun.bodies`: like a branch switch or `reset --hard`,
  * which record nothing, a restore brings back committed text rather than code of this session. A file the session wrote
@@ -344,8 +352,10 @@ async function ownRecord(record: SessionWrites): Promise<SessionWrites> {
           const place = join(root, ...parts.slice(at));
           if (await stat(place).catch(() => null)) places.push(place);
         }
-      } else if (own !== root && isWithin(own, path) && (await commonOf(own)) === (await commonOf(root))) {
-        places.push(join(root, relative(own, path)));
+      } else if (own !== root && isWithin(own, path)) {
+        // From a separate clone, only a file that still holds the same text is the session's.
+        const place = join(root, relative(own, path));
+        if ((await commonOf(own)) === (await commonOf(root)) || (await sameText(path, place))) places.push(place);
       }
     }
     return places.filter(place => !GIT_DIR_PATH.test(place) && restored.some(tree => isWithin(tree, place)));
@@ -1893,6 +1903,7 @@ async function scanScripts(
       const readsOperands =
         wrapped &&
         !launched &&
+        !piped &&
         /^timeout (-\S+ )*[\d.]+[smhd]? (cat|ls|wc|grep|head|tail|stat|rg) /.test(operands.join(' ')) &&
         !operands.some(word => /^["']?--(pre|hostname-bin)\b/.test(word));
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
