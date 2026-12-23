@@ -56,6 +56,7 @@ import { settlePublication } from './settlePublication';
 import { deletePublishedPage, unpublishArtifactPages, updatePublishedPage } from './managePublishedPages';
 import { excludeNonLiveOwners, loadLivePublisher } from './loadLiveOwner';
 import { listPublishedPages } from './listPublishedPages';
+import { findOfficialPost } from './findOfficialPost';
 import { loadOfficialByline } from './officialByline';
 import { mayManagePublication, ownerLivePublicationsFilter } from './publicationControl';
 
@@ -206,6 +207,55 @@ describe('republishing a reply', () => {
       ['organization', 'public'],
       ['person', 'private'],
     ]);
+  });
+});
+
+describe('finding the official post a publish would update', () => {
+  const find = (userId: string, source: Parameters<typeof findOfficialPost>[0]['source'] = { slug: 'hello' }) =>
+    findOfficialPost({ organizationId: ORG, userId, source });
+
+  it('finds the post at the address for every publisher, as a publish by them updates it', async () => {
+    const { publicId } = await publish();
+    await PublishedArtifact.updateOne({ publicId }, { $set: { commentPolicy: 'restricted', discoverable: true } });
+    const stored = { publicId, commentPolicy: 'restricted', discoverable: true };
+    expect(await find(AUTHOR)).toEqual(stored);
+    expect(await find(OWNER)).toEqual(stored);
+    expect(
+      await findOfficialPost({ organizationId: ORG.toUpperCase(), userId: OWNER, source: { slug: 'hello' } })
+    ).toEqual(stored);
+    expect((await publish(OWNER)).publicId).toBe(publicId);
+    expect(await find(AUTHOR, { slug: 'other' })).toBeNull();
+  });
+
+  it('finds a reply post for its author only, since another publisher makes a new one', async () => {
+    const reply = await PublishedArtifact.create({
+      publicId: 'reply-post',
+      ownerId: AUTHOR,
+      tier: 'organization',
+      scopeId: ORG,
+      publishedAs: 'organization',
+      slug: 'reply-post',
+      title: 'Reply',
+      visibility: 'public',
+      source: { kind: 'reply', sessionId: 's1', messageId: 'm1' },
+      publishedAt: new Date(),
+    });
+    expect(await find(AUTHOR, { messageId: 'm1' })).toMatchObject({ publicId: reply.publicId });
+    expect(await find(OWNER, { messageId: 'm1' })).toBeNull();
+  });
+
+  it('finds nothing for someone who may not publish, or while official publishing is off', async () => {
+    await publish();
+    expect(await find(MEMBER)).toBeNull();
+    await setOrg({ 'officialPublishing.enabled': false });
+    expect(await find(AUTHOR)).toBeNull();
+  });
+
+  it('never returns a personal page or a removed post', async () => {
+    const { publicId } = await publish(AUTHOR, { publishedAs: undefined, visibility: 'organization' });
+    expect(await find(AUTHOR)).toBeNull();
+    await PublishedArtifact.updateOne({ publicId }, { $set: { publishedAs: 'organization', deletedAt: new Date() } });
+    expect(await find(AUTHOR)).toBeNull();
   });
 });
 

@@ -81,6 +81,9 @@ vi.mock('@server/services/publish/thumbnailUrl', () => ({
   signOwnerThumbnailUrl: (publicId: string, key: string) => signOwnerThumbnailUrl(publicId, key),
 }));
 
+const findOfficialPost = vi.hoisted(() => vi.fn());
+vi.mock('@server/services/publish/findOfficialPost', () => ({ findOfficialPost }));
+
 import handler from '../index';
 
 const USER = 'user-1';
@@ -766,5 +769,28 @@ describe('GET /api/publish/artifacts - owner state on the browse listing', () =>
     excludeNonLiveOwners.mockRejectedValue(new Error('db down'));
     await expect(run({})).rejects.toThrow('db down');
     expect(aggregate).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /api/publish/artifacts?officialOrgId', () => {
+  beforeEach(() => {
+    aggregate.mockClear();
+    findOfficialPost.mockReset().mockResolvedValue(null);
+  });
+
+  it('answers with the official post alone, looked up as the caller', async () => {
+    const post = { publicId: 'p1', commentPolicy: 'restricted', discoverable: false };
+    findOfficialPost.mockResolvedValue(post);
+    const res = await run({ officialOrgId: 'org-1', slug: 'hello' });
+    expect(res._getJSONData()).toEqual({ artifacts: [post] });
+    expect(findOfficialPost).toHaveBeenCalledWith({ organizationId: 'org-1', userId: USER, source: { slug: 'hello' } });
+    expect(aggregate).not.toHaveBeenCalled();
+  });
+
+  it('looks a reply up by its message, and needs one of the two', async () => {
+    expect((await run({ officialOrgId: 'org-1', sourceMessageId: 'm1' }))._getJSONData()).toEqual({ artifacts: [] });
+    expect(findOfficialPost).toHaveBeenCalledWith(expect.objectContaining({ source: { messageId: 'm1' } }));
+    expect((await run({ officialOrgId: 'org-1' }))._getStatusCode()).toBe(400);
+    expect((await run({ officialOrgId: 'org-1', slug: { $ne: null } }))._getStatusCode()).toBe(400);
   });
 });

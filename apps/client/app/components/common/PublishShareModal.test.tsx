@@ -3006,6 +3006,119 @@ describe('PublishShareModal - publish as an organization', () => {
     expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { commentPolicy: 'none' });
   });
 
+  describe('when the organization already published this', () => {
+    type Stored = { commentPolicy: 'none' | 'open' | 'restricted'; discoverable: boolean };
+    const comments = () => screen.getByTestId('publish-share-comments-toggle');
+    const listing = () => screen.getByTestId('publish-share-discoverable-toggle');
+    const existingPost = (stored: Stored | null) => vi.fn(() => Promise.resolve(stored));
+
+    it('starts from the settings of that post and saves them back', async () => {
+      const resolveOfficialPost = existingPost({ commentPolicy: 'restricted', discoverable: false });
+      render(dialog({ resolveOfficialPost }));
+      pickOrg();
+      await waitFor(() => expect(screen.getByTestId('publish-share-create')).toBeEnabled());
+      expect(resolveOfficialPost).toHaveBeenCalledExactlyOnceWith('org-1');
+      expect(comments()).toBeChecked();
+      expect(listing()).not.toBeChecked();
+      create();
+      await screen.findByText('Published as Acme');
+      expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { commentPolicy: 'restricted' });
+      expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { discoverable: false });
+      expect(listing()).not.toBeChecked();
+    });
+
+    it('keeps comments off when that post has them off, without touching the personal choice', async () => {
+      render(dialog({ resolveOfficialPost: existingPost({ commentPolicy: 'none', discoverable: true }) }));
+      pickOrg();
+      await waitFor(() => expect(comments()).not.toBeChecked());
+      expect(listing()).toBeChecked();
+      fireEvent.click(screen.getByTestId('publish-share-as-user'));
+      expect(comments()).toBeChecked();
+      expect(listing()).not.toBeChecked();
+      pickOrg();
+      create();
+      await screen.findByText('Published as Acme');
+      expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { commentPolicy: 'none' });
+      expect(comments()).not.toBeChecked();
+    });
+
+    it('holds publishing as the organization, and only that, until the answer is in', async () => {
+      let answer: (stored: Stored | null) => void = () => undefined;
+      render(dialog({ resolveOfficialPost: () => new Promise(resolve => (answer = resolve)) }));
+      expect(screen.getByTestId('publish-share-create')).toBeEnabled();
+      pickOrg();
+      expect(screen.getByTestId('publish-share-create')).toBeDisabled();
+      expect(comments()).toBeDisabled();
+      expect(listing()).toBeDisabled();
+      await act(async () => answer(null));
+      expect(screen.getByTestId('publish-share-create')).toBeEnabled();
+      expect(comments()).toBeChecked();
+      expect(listing()).toBeChecked();
+    });
+
+    it('does not publish over settings it could not read, and can try again', async () => {
+      const resolveOfficialPost = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce({ commentPolicy: 'open', discoverable: false });
+      render(dialog({ resolveOfficialPost }));
+      pickOrg();
+      expect(await screen.findByTestId('publish-share-official-lookup-error')).toHaveTextContent(
+        "Couldn't check whether Acme already published this."
+      );
+      expect(screen.getByTestId('publish-share-create')).toBeDisabled();
+      fireEvent.click(screen.getByTestId('publish-share-official-lookup-retry'));
+      await waitFor(() => expect(screen.getByTestId('publish-share-create')).toBeEnabled());
+      expect(screen.queryByTestId('publish-share-official-lookup-error')).not.toBeInTheDocument();
+      expect(listing()).not.toBeChecked();
+    });
+  });
+
+  it('leaves a reopened dialog alone when an earlier publish finishes, and still saves its settings', async () => {
+    let finish: (result: PublishResult) => void = () => undefined;
+    publish.mockReturnValueOnce(new Promise<PublishResult>(resolve => (finish = resolve)));
+    const { rerender } = render(dialog());
+    pickOrg();
+    create();
+    rerender(dialog({ open: false }));
+    rerender(dialog());
+    await act(async () => finish(RESULT));
+    await waitFor(() =>
+      expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { discoverable: true })
+    );
+    await act(async () => undefined);
+    expect(screen.queryByText('Published as Acme')).not.toBeInTheDocument();
+    expect(screen.getByTestId('publish-share-as-user')).toBeChecked();
+    expect(screen.getByTestId('publish-share-create')).toBeEnabled();
+  });
+
+  it('does not close a reopened dialog when an earlier unpublish finishes', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    apiDelete.mockReturnValueOnce(new Promise(resolve => (finish = resolve)));
+    const { rerender } = render(dialog());
+    pickOrg();
+    create();
+    fireEvent.click(await screen.findByTestId('publish-share-official-unpublish'));
+    rerender(dialog({ open: false }));
+    rerender(dialog());
+    await act(async () => finish({ data: {} }));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('drops an error when switching between updating and publishing as new', async () => {
+    publish.mockRejectedValueOnce(httpError(500, { error: 'boom' }));
+    render(
+      dialog({
+        resolveExisting: () => Promise.resolve({ title: 'Hello', versionsCount: 1, slug: 's', visibility: 'private' }),
+      })
+    );
+    await screen.findByTestId('publish-share-mode-update');
+    create();
+    expect(await screen.findByTestId('publish-sharing-policy-error')).toBeInTheDocument();
+    fireEvent.click(radio('new')!);
+    expect(screen.queryByTestId('publish-sharing-policy-error')).not.toBeInTheDocument();
+  });
+
   it('unpublishes the post and closes', async () => {
     render(dialog());
     pickOrg();

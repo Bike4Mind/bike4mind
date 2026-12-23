@@ -18,6 +18,7 @@ import {
   deriveArtifactPublishSlug,
 } from '@bike4mind/common';
 import { detectElidedSafe } from '@bike4mind/server-utils/app/utils/artifactParser';
+import type { OfficialPostSettings, ResolveOfficialPost } from '@client/app/hooks/useOfficialPostLookup';
 import { exportHref, type PublishExportFormat } from '@client/app/utils/publishExport';
 import { encodeReactPublishUpload } from '@client/app/utils/reactArtifactPublish';
 
@@ -218,6 +219,21 @@ export async function findPublishedByReply(messageId: string): Promise<PublishRe
   } catch {
     return null;
   }
+}
+
+/**
+ * The official post that publishing this source as the organization would update, or null when it would make a
+ * new one. Unlike the lookups above this throws on failure: publishing without knowing the post's settings
+ * would overwrite them.
+ */
+export async function findOfficialPost(
+  organizationId: string,
+  source: { slug: string } | { sourceMessageId: string }
+): Promise<OfficialPostSettings | null> {
+  const { data } = await api.get<{ artifacts: OfficialPostSettings[] }>('/api/publish/artifacts', {
+    params: { officialOrgId: organizationId, ...source },
+  });
+  return data.artifacts[0] ?? null;
 }
 
 /**
@@ -814,6 +830,7 @@ export function buildArtifactPublishWiring(input: {
 }): {
   resolveExisting: () => Promise<ManagedArtifact | null>;
   resolvePublished: () => Promise<PublishResult | null>;
+  resolveOfficialPost: ResolveOfficialPost;
   publish: (visibility: PublishVisibility, opts?: ArtifactPublishOpts) => Promise<PublishResult>;
   incompleteWarning?: string;
   policySource?: { artifactId?: string; sessionId?: string };
@@ -828,6 +845,8 @@ export function buildArtifactPublishWiring(input: {
       const a = await findExisting();
       return a ? toPublishResult(a, toArtifactSharePath(a.tier, a.scopeId, a.slug)) : null;
     },
+    resolveOfficialPost: async organizationId =>
+      findOfficialPost(organizationId, { slug: await deriveArtifactPublishSlug(input.title, input.artifactId) }),
     publish: artifactBundlePublisher(input),
     // A /p/ link is the point of no return: it can be handed to a client before anyone
     // notices the artifact's buttons are inert. Computed here rather than in the dialog so

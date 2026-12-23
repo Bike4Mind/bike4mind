@@ -60,6 +60,41 @@ describe('OrganizationOfficialPublishingCard', () => {
     expect(getOfficialPostCount).toHaveBeenCalledWith('org1');
   });
 
+  it('shows no number on reopening until the current count is read', async () => {
+    getOfficialPostCount.mockResolvedValueOnce(1);
+    renderCard(makeOrg({ slug: 'acme', officialPublishing: { enabled: true, verifiedAt: new Date() } }));
+    const dialog = () => screen.getByTestId('org-official-publishing-off-dialog');
+    fireEvent.click(screen.getByTestId('org-official-publishing-turn-off-btn'));
+    await waitFor(() => expect(dialog()).toHaveTextContent('1 official post and'));
+    fireEvent.click(screen.getByTestId('org-official-publishing-off-dialog-cancel-btn'));
+    await waitFor(() => expect(screen.queryByTestId('org-official-publishing-off-dialog')).toBeNull());
+
+    let finishRead: (count: number) => void = () => undefined;
+    getOfficialPostCount.mockReturnValueOnce(new Promise<number>(resolve => (finishRead = resolve)));
+    fireEvent.click(screen.getByTestId('org-official-publishing-turn-off-btn'));
+    await waitFor(() => expect(getOfficialPostCount).toHaveBeenCalledTimes(2));
+    expect(dialog()).toHaveTextContent('Official posts and the feed');
+    expect(dialog()).not.toHaveTextContent('1 official post');
+    finishRead(2);
+    await waitFor(() => expect(dialog()).toHaveTextContent('2 official posts and'));
+  });
+
+  it('shows no number when the read on reopening fails', async () => {
+    getOfficialPostCount.mockResolvedValueOnce(1);
+    renderCard(makeOrg({ slug: 'acme', officialPublishing: { enabled: true, verifiedAt: new Date() } }));
+    const dialog = () => screen.getByTestId('org-official-publishing-off-dialog');
+    fireEvent.click(screen.getByTestId('org-official-publishing-turn-off-btn'));
+    await waitFor(() => expect(dialog()).toHaveTextContent('1 official post and'));
+    fireEvent.click(screen.getByTestId('org-official-publishing-off-dialog-cancel-btn'));
+    await waitFor(() => expect(screen.queryByTestId('org-official-publishing-off-dialog')).toBeNull());
+
+    getOfficialPostCount.mockRejectedValueOnce(new Error('offline'));
+    fireEvent.click(screen.getByTestId('org-official-publishing-turn-off-btn'));
+    await waitFor(() => expect(getOfficialPostCount).toHaveBeenCalledTimes(2));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(dialog()).toHaveTextContent('Official posts and the feed');
+  });
+
   it('shows Off with the explanatory subtitle when never turned on', () => {
     renderCard(makeOrg());
     expect(screen.getByTestId('org-official-publishing-status')).toHaveTextContent('Off');

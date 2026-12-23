@@ -7,7 +7,13 @@ vi.mock('axios', async importOriginal => {
 });
 
 import { api } from '@client/app/contexts/ApiContext';
-import { artifactBundlePublisher, fabFilePublisher, replyPublisher } from './publishApi';
+import {
+  artifactBundlePublisher,
+  buildArtifactPublishWiring,
+  fabFilePublisher,
+  findOfficialPost,
+  replyPublisher,
+} from './publishApi';
 
 const post = vi.mocked(api.post);
 const OFFICIAL = { tier: 'organization', scopeId: 'org-1', publishedAs: 'organization', visibility: 'public' };
@@ -40,6 +46,23 @@ describe('publishing as an organization', () => {
     expect(uploads[0]).toMatchObject(OFFICIAL);
     expect(uploads[0]).not.toMatchObject({ slug: 'my-personal-page' });
     expect((uploads[0] as { slug: string }).slug).toBe((uploads[1] as { slug: string }).slug);
+  });
+
+  it('looks up the existing post at the same address the publish uses', async () => {
+    const get = vi.mocked(api.get).mockResolvedValue({ data: { artifacts: [] } });
+    const input = { artifactId: 'a1', type: 'html', title: 'My post', content: '<p>Hi</p>', userId: 'me' } as const;
+    const wiring = buildArtifactPublishWiring(input);
+    expect(await wiring.resolveOfficialPost('org-1')).toBeNull();
+    await wiring.publish('public', { mode: 'new', officialOrgId: 'org-1' }).catch(() => {});
+    const upload = post.mock.calls.find(([url]) => String(url).endsWith('/upload-url'))![1] as { slug: string };
+    expect(get).toHaveBeenCalledWith('/api/publish/artifacts', {
+      params: { officialOrgId: 'org-1', slug: upload.slug },
+    });
+  });
+
+  it('reports a failed lookup instead of answering that there is no post', async () => {
+    vi.mocked(api.get).mockRejectedValueOnce(new Error('offline'));
+    await expect(findOfficialPost('org-1', { sourceMessageId: 'm' })).rejects.toThrow('offline');
   });
 
   it('sends no publisher for an ordinary page', async () => {

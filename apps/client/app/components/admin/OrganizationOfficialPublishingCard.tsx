@@ -66,8 +66,13 @@ const OrganizationOfficialPublishingCard: FC<{ org: WithId<IOrganizationDocument
     },
   });
 
-  // Read when the dialog opens, never cached: the number is what the admin is about to take offline.
-  const { data: postCount } = useQuery({
+  // Read each time the dialog opens: the number is what the admin is about to take offline. The query
+  // keeps its last result while the dialog is closed, so only a finished, successful read is shown.
+  const {
+    data: postCount,
+    isSuccess: postCountRead,
+    isFetching: postCountRefreshing,
+  } = useQuery({
     queryKey: ['official-post-count', org.id],
     queryFn: () => getOfficialPostCount(org.id),
     enabled: pending === 'off',
@@ -174,10 +179,10 @@ const OrganizationOfficialPublishingCard: FC<{ org: WithId<IOrganizationDocument
         title={`Turn off official publishing for ${org.name}?`}
         description={
           <>
-            {postCount === undefined ? (
-              'Official posts'
-            ) : (
+            {postCountRead && !postCountRefreshing ? (
               <strong>{`${postCount} official ${postCount === 1 ? 'post' : 'posts'}`}</strong>
+            ) : (
+              'Official posts'
             )}{' '}
             and the feed stop loading for everyone. Nothing is deleted. Turning it back on restores them.
           </>

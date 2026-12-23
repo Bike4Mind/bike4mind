@@ -120,10 +120,13 @@ vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   },
 }));
 
-const officialPage = vi.hoisted(() => ({ byline: null as OfficialByline | null }));
+const officialPage = vi.hoisted(() => ({ byline: null as OfficialByline | null, load: vi.fn() }));
 vi.mock('@server/services/publish/officialByline', async importOriginal => ({
   ...(await importOriginal<typeof import('@server/services/publish/officialByline')>()),
-  loadOfficialByline: () => Promise.resolve(officialPage.byline),
+  loadOfficialByline: (artifact: unknown) => {
+    officialPage.load(artifact);
+    return Promise.resolve(officialPage.byline);
+  },
 }));
 
 import type { OfficialByline } from '@server/services/publish/officialByline';
@@ -5012,6 +5015,25 @@ describe('GET /api/publish/serve - official byline', () => {
     expect((await serveBundle()).html).not.toContain('b4m-obar');
     officialPage.byline = ACME;
     expect((await serveBundle({ embed: true })).html).not.toContain('b4m-obar');
+  });
+
+  it('loads the byline only for a page that shows it', async () => {
+    officialPage.byline = ACME;
+    const manifest = [
+      { path: 'index.html', mimeType: 'text/html' },
+      { path: 'style.css', mimeType: 'text/css' },
+    ];
+    officialPage.load.mockClear();
+    mockArtifactFindOne.mockReturnValue(bundle({ manifest }));
+    mockDownload.mockResolvedValue(Buffer.from('p{}'));
+    const asset = run(['u', 'scope123', 'my-slug', 'style.css']);
+    await asset.promise;
+    expect(asset.res._getStatusCode()).toBe(200);
+    await serveBundle({ raw: true });
+    await serveBundle({ embed: true });
+    expect(officialPage.load).not.toHaveBeenCalled();
+    await serveBundle();
+    expect(officialPage.load).toHaveBeenCalledOnce();
   });
 
   it('replaces the "Shared by" line on a reply page', async () => {

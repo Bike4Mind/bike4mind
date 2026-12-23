@@ -478,9 +478,6 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   if (!owner) {
     return sendLinkNotFound(req, res);
   }
-  // The isolated origin serves the bare bundle, which carries no byline.
-  const byline = isIsolated ? null : await loadOfficialByline(artifact);
-  const logoOrigin = officialLogoOrigin(byline);
 
   const storage = getPublishedArtifactsStorage();
   const signFile = makeBundleFileSigner(
@@ -827,6 +824,8 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
         : isShare && !artifact.accessGate
           ? view => shareTokenMeta(artifact, view.title)
           : null;
+    const byline = isIsolated ? null : await loadOfficialByline(artifact);
+    const logoOrigin = officialLogoOrigin(byline);
     const page = renderViewerPage(artifact, {
       noindex: !searchIndexable,
       noReferrer: isShare,
@@ -1278,6 +1277,8 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   // could never leave out a signed-in owner, so the page reports its own view through the widget
   // to /api/publish/event instead. An embed carries no widget and keeps counting here.
   const pageReportsView = !isEmbed && bundleCacheControl.startsWith('public');
+  const byline = isEmbed ? null : await loadOfficialByline(artifact);
+  const logoOrigin = officialLogoOrigin(byline);
   const wrapperPage = renderBundleWrapper(
     wrapperArtifact,
     srcdoc,

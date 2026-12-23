@@ -37,6 +37,7 @@ import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { getValidationViolationsMessage } from '@client/app/utils/error';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
+import { useOfficialPostLookup, type ResolveOfficialPost } from '@client/app/hooks/useOfficialPostLookup';
 import { useOfficialPublisherOrg, type OfficialPublisherOrg } from '@client/app/hooks/useOfficialPublisherOrg';
 import { PublishAsPicker, type PublishAsChoice } from './PublishAsPicker';
 import { ShareActions } from './ShareActions';
@@ -108,6 +109,11 @@ export interface PublishShareModalProps {
    * already handed out. Without it a reopened reply showed a blank "nothing is published" form.
    */
   resolvePublished?: () => Promise<PublishResult | null>;
+  /**
+   * Finds the organization's existing post of the same source. Publishing as the organization again updates that
+   * post, so its comment and search settings seed the form, and publishing waits for the answer.
+   */
+  resolveOfficialPost?: ResolveOfficialPost;
   /**
    * When set, offers a "Team" (organization) visibility choice, publishing an org-scoped
    * page visible to org members. Supplied only when the caller is in an org ("Team") account
@@ -377,6 +383,7 @@ export function PublishShareModal({
   defaultVisibility = 'public',
   resolveExisting,
   resolvePublished,
+  resolveOfficialPost,
   orgOption,
   incompleteWarning,
   policySource,
@@ -394,8 +401,17 @@ export function PublishShareModal({
   const currentUserId = useUser(s => s.currentUser?.id);
   const publisherOrg = useOfficialPublisherOrg(open);
   const [publishAs, setPublishAs] = useState<PublishAsChoice>('user');
-  // Its own switch state: an official post starts listed in search, a personal page never does.
-  const [officialDiscoverableOn, setOfficialDiscoverableOn] = useState(true);
+  const { lookup: officialPost, retry: retryOfficialPost } = useOfficialPostLookup(
+    open,
+    publisherOrg?.id,
+    resolveOfficialPost
+  );
+  const storedPost = officialPost.status === 'ready' ? officialPost.post : null;
+  // Only what the user changed while publishing as the organization, so it never leaks into a personal page.
+  const [officialChoice, setOfficialChoice] = useState<{ comments?: boolean; listing?: boolean }>({});
+  const officialCommentsOn = officialChoice.comments ?? (storedPost ? storedPost.commentPolicy !== 'none' : commentsOn);
+  // A new official post starts listed in search, a personal page never does.
+  const officialDiscoverableOn = officialChoice.listing ?? (storedPost ? storedPost.discoverable : true);
   // Settings whose stored value could not be read after a failed save: shown as unknown, never guessed.
   const [unknownSettings, setUnknownSettings] = useState({ comments: false, listing: false });
   // The organization the page on screen was just published as.
@@ -511,7 +527,7 @@ export function PublishShareModal({
       setIncompleteAck(false);
       setReopened(false);
       setPublishAs('user');
-      setOfficialDiscoverableOn(true);
+      setOfficialChoice({});
       setUnknownSettings({ comments: false, listing: false });
       setOfficialPostOrg(null);
     }
@@ -655,12 +671,15 @@ export function PublishShareModal({
   const offeredOrg = phase === 'choose' && mode === 'new' && !publicLinkBlockedReason ? publisherOrg : null;
   const publishingAsOrg = publishAs === 'organization' ? offeredOrg : null;
   const isOfficial = !!publishingAsOrg || !!officialPostOrg;
+  // Publishing before the stored settings are known would overwrite them.
+  const officialPostPending = !!publishingAsOrg && officialPost.status !== 'ready';
   const exploreIsOwner = pageOwnerId === null || (!!currentUserId && pageOwnerId === String(currentUserId));
 
   // Explore listing is a per-page opt-in: a new page starts unlisted and is owned by whoever
   // publishes it, while updating shows the existing page's stored listing and owner.
   const changeMode = (next: PublishMode) => {
     setMode(next);
+    setPolicyError(null);
     setExploreOn(next === 'update' && !!existing?.listedInExplore);
     exploreTouched.current = false;
     setPageOwnerId(next === 'update' ? (existing?.ownerId ?? null) : null);
@@ -736,7 +755,10 @@ export function PublishShareModal({
     const comments = failed.comments !== undefined;
     const listing = failed.listing !== undefined;
     if (!comments && !listing) return;
+    const viewRevision = agentViewRevision.current;
     const stored = await getPublishedManageState(publicId).catch(() => null);
+    // The dialog moved on while this read was out, so there is no form left to correct.
+    if (viewRevision !== agentViewRevision.current) return;
     if (!stored) {
       setUnknownSettings({ comments, listing });
       toast.warning('Published, but some settings could not be confirmed - check them below.');
@@ -775,21 +797,40 @@ export function PublishShareModal({
   };
 
   const publishOfficial = async (organization: OfficialPublisherOrg) => {
-    if (!publish) return;
+    if (!publish || officialPostPending) return;
+    // Closing the dialog does not stop the publish: the settings are still saved, but a dialog opened since then
+    // is another view, and nothing here may change it.
+    const viewRevision = agentViewRevision.current;
+    const viewIsCurrent = () => viewRevision === agentViewRevision.current;
+    const nextPolicy: CommentPolicy = !officialCommentsOn
+      ? 'none'
+      : storedPost?.commentPolicy === 'restricted'
+        ? 'restricted'
+        : 'open';
     setBusy(true);
     setPolicyError(null);
     try {
       const published = await publish('public', { mode: 'new', officialOrgId: organization.id });
       // Written both ways: publishing the same source again updates a post with its own settings.
       const failed: { comments?: boolean; listing?: boolean } = {};
-      await updatePublishedCommentPolicy(published.publicId, commentsOn ? 'open' : 'none').catch(() => {
-        failed.comments = commentsOn;
+      await updatePublishedCommentPolicy(published.publicId, nextPolicy).catch(() => {
+        failed.comments = officialCommentsOn;
       });
-      setDiscoverableOn(officialDiscoverableOn);
       await updatePublishedDiscoverable(published.publicId, officialDiscoverableOn).catch(() => {
         failed.listing = officialDiscoverableOn;
       });
+      if (!viewIsCurrent()) {
+        if (failed.comments === undefined && failed.listing === undefined) {
+          toast.success(`Published as ${organization.name}`);
+        } else {
+          toast.warning(`Published as ${organization.name}, but its comment or search settings were not all saved.`);
+        }
+        return;
+      }
+      setCommentsOn(officialCommentsOn);
+      setDiscoverableOn(officialDiscoverableOn);
       await showStoredSettings(published.publicId, failed);
+      if (!viewIsCurrent()) return;
       setVisibility('public');
       setGateKind('none');
       setGateTouched(false);
@@ -797,24 +838,25 @@ export function PublishShareModal({
       setResult(published);
     } catch (err) {
       const message = officialErrorMessage(err, organization.name);
-      setPolicyError(message);
+      if (viewIsCurrent()) setPolicyError(message);
       toast.error(message);
     } finally {
-      setBusy(false);
+      if (viewIsCurrent()) setBusy(false);
     }
   };
 
   const unpublishOfficial = async () => {
     if (!result) return;
+    const viewRevision = agentViewRevision.current;
     setBusy(true);
     try {
       await deletePublishedArtifact(result.publicId);
       toast.success('Unpublished. The link no longer works.');
-      onClose();
+      if (viewRevision === agentViewRevision.current) onClose();
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
-      setBusy(false);
+      if (viewRevision === agentViewRevision.current) setBusy(false);
     }
   };
 
@@ -903,7 +945,8 @@ export function PublishShareModal({
   const onToggleComments = async (next: boolean) => {
     if (busy) return;
     if (phase !== 'shared' || !result) {
-      setCommentsOn(next);
+      if (publishingAsOrg) setOfficialChoice(current => ({ ...current, comments: next }));
+      else setCommentsOn(next);
       return;
     }
     const prev = commentsOn;
@@ -924,7 +967,7 @@ export function PublishShareModal({
   const onToggleDiscoverable = async (next: boolean) => {
     if (busy) return;
     if (phase !== 'shared' || !result) {
-      if (publishingAsOrg) setOfficialDiscoverableOn(next);
+      if (publishingAsOrg) setOfficialChoice(current => ({ ...current, listing: next }));
       else setDiscoverableOn(next);
       return;
     }
@@ -1250,6 +1293,26 @@ export function PublishShareModal({
             {policyError}
           </Alert>
         )}
+        {publishingAsOrg && officialPost.status === 'failed' && (
+          <Alert
+            color="warning"
+            data-testid="publish-share-official-lookup-error"
+            sx={{ mb: 2 }}
+            endDecorator={
+              <Button
+                size="sm"
+                variant="soft"
+                color="warning"
+                onClick={retryOfficialPost}
+                data-testid="publish-share-official-lookup-retry"
+              >
+                Try again
+              </Button>
+            }
+          >
+            {`Couldn't check whether ${publishingAsOrg.name} already published this.`}
+          </Alert>
+        )}
 
         {!isOfficial && (
           <FormControl sx={{ mb: 2 }}>
@@ -1477,7 +1540,7 @@ export function PublishShareModal({
             ) : (
               <Switch
                 checked={publishingAsOrg ? officialDiscoverableOn : discoverableOn}
-                disabled={busy}
+                disabled={busy || officialPostPending}
                 sx={{ flexShrink: 0 }}
                 data-testid="publish-share-discoverable-switch"
                 onChange={e => void onToggleDiscoverable(e.target.checked)}
@@ -1522,8 +1585,8 @@ export function PublishShareModal({
             <RecheckSetting setting="comments" disabled={busy} onRecheck={recheckSettings} />
           ) : (
             <Switch
-              checked={commentsOn}
-              disabled={busy}
+              checked={publishingAsOrg ? officialCommentsOn : commentsOn}
+              disabled={busy || officialPostPending}
               onChange={e => void onToggleComments(e.target.checked)}
               slotProps={{ input: { 'data-testid': 'publish-share-comments-toggle' } }}
             />
@@ -1579,7 +1642,7 @@ export function PublishShareModal({
           <Button
             onClick={() => void handleCreate()}
             loading={busy}
-            disabled={resolving || (!!incompleteWarning && !incompleteAck)}
+            disabled={resolving || officialPostPending || (!!incompleteWarning && !incompleteAck)}
             startDecorator={publishingAsOrg ? <VerifiedOutlinedIcon /> : <PublicIcon />}
             data-testid="publish-share-create"
           >

@@ -1,6 +1,7 @@
 import React, { useCallback, useRef, useState } from 'react';
 import type { CommentPolicy, PublishResult, PublishVisibility } from '@bike4mind/common';
 import type { ArtifactPublishOpts } from '@client/app/utils/publishApi';
+import type { ResolveOfficialPost } from '@client/app/hooks/useOfficialPostLookup';
 import { PublishShareModal } from '@client/app/components/common/PublishShareModal';
 
 /** A prior publication of the same artifact, surfaced so the dialog can offer
@@ -34,6 +35,7 @@ interface ShareState {
   defaultVisibility: PublishVisibility;
   resolveExisting?: () => Promise<ExistingPublication | null>;
   resolvePublished?: () => Promise<PublishResult | null>;
+  resolveOfficialPost?: ResolveOfficialPost;
   orgOption?: { label: string; hint: string };
   incompleteWarning?: string;
   policySource?: { artifactId?: string; sessionId?: string };
@@ -63,6 +65,8 @@ interface PublishAndShareOpts {
    * the dialog opens onto that live page so visibility changes act on it.
    */
   resolvePublished?: () => Promise<PublishResult | null>;
+  /** Finds the organization's existing post of the same source, so publishing as it again keeps its settings. */
+  resolveOfficialPost?: ResolveOfficialPost;
   /**
    * When set, the dialog offers a "Team" (organization) visibility choice. Pass only when the
    * caller is in an org ("Team") account context and the publish callback can produce an
@@ -109,6 +113,7 @@ export function usePublishShare() {
       defaultVisibility: opts.defaultVisibility ?? 'public',
       resolveExisting: opts.resolveExisting,
       resolvePublished: opts.resolvePublished,
+      resolveOfficialPost: opts.resolveOfficialPost,
       orgOption: opts.orgOption,
       incompleteWarning: opts.incompleteWarning,
       policySource: opts.policySource,
@@ -132,6 +137,7 @@ export function usePublishShare() {
       defaultVisibility={state.defaultVisibility}
       resolveExisting={state.resolveExisting}
       resolvePublished={state.resolvePublished}
+      resolveOfficialPost={state.resolveOfficialPost}
       orgOption={state.orgOption}
       incompleteWarning={state.incompleteWarning}
       policySource={state.policySource}
