@@ -64,18 +64,18 @@ async function replaceClient() {
   replacedClients.push(previous);
 }
 
-/** Holds the event's first write until released, so the connection can be replaced after its session exists. */
-function holdFirstWrite() {
-  const original = User.updateOne.bind(User);
-  let reached!: () => void;
-  let release!: () => void;
-  const atWrite = new Promise<void>(resolve => (reached = resolve));
-  const gate = new Promise<void>(resolve => (release = resolve));
-  vi.spyOn(User, 'updateOne').mockImplementationOnce(((...args: Parameters<typeof original>) => {
-    reached();
-    return gate.then(() => original(...args));
-  }) as never);
-  return { atWrite, release };
+/** Pauses the transaction after its first write has reached MongoDB. */
+function pauseAfterFirstWrite() {
+  const original = User.collection.updateOne.bind(User.collection);
+  const atWrite = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  vi.spyOn(User.collection, 'updateOne').mockImplementationOnce(async (...args) => {
+    const result = await original(...args);
+    atWrite.resolve();
+    await gate.promise;
+    return result;
+  });
+  return { atWrite: atWrite.promise, release: gate.resolve };
 }
 
 describe('logEvent when the connection is replaced mid-write', () => {
@@ -84,14 +84,21 @@ describe('logEvent when the connection is replaced mid-write', () => {
     expect(await CounterLog.countDocuments({ userId: id })).toBe(1);
   });
 
-  it('still records the event when its session was started on the replaced client', async () => {
-    const hold = holdFirstWrite();
+  it('rolls back the first attempt and records the event once after a client swap', async () => {
+    const hold = pauseAfterFirstWrite();
     const pending = logEvent(keyUsed());
-    await hold.atWrite;
-    await replaceClient();
-    hold.release();
+    try {
+      const completedBeforePause = pending.then(() => {
+        throw new Error('Analytics completed before the first write paused');
+      });
+      await Promise.race([hold.atWrite, completedBeforePause]);
+      await replaceClient();
+    } finally {
+      hold.release();
+    }
 
     await expect(pending).resolves.toBeUndefined();
+    expect(await User.collection.findOne({ _id: userId })).toMatchObject({ activityCounterWriteFence: 1 });
     expect(await CounterLog.countDocuments({ userId: id })).toBe(1);
     expect(await UserActivityCounter.findOne({ userId: id }).lean()).toMatchObject({ count: 1 });
   });
