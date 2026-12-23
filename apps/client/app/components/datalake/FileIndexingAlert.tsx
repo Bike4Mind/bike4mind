@@ -21,7 +21,8 @@ export default function FileIndexingAlert({
     const isSharedToMe = currentUser != null && file.userId !== currentUser.id;
     return <VectorRepairIcon fileId={file.id} state={repairState} isSharedToMe={isSharedToMe} />;
   }
-  if (!file.error) return null;
+  // A fully searchable file can still hold an old error; it is not a failure to report.
+  if (!file.error || file.vectorized) return null;
   return (
     <Tooltip title={file.error} size="sm" sx={{ maxWidth: 360 }}>
       <ErrorOutlineIcon
