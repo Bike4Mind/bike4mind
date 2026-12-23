@@ -25,6 +25,7 @@ import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { copyTextWithToast } from '@client/app/utils/copyToClipboard';
 import { ExplorePublisherAvatar, NEW_TAB_LINK, pageOpenHandlers } from './ExploreCard';
 import { formatCompactCount, publisherName } from './exploreFormat';
+import { useExploreVisitor } from './exploreVisitor';
 import { ReactionBar } from './ReactionBar';
 import type { TrackPageOpened } from './useExploreTracking';
 
@@ -42,7 +43,9 @@ function profileUserId(publisher: ExplorePublisher): string | undefined {
 
 function QuickLookMenu({ item }: { item: ExploreItem }) {
   const navigate = useNavigate();
-  const profileId = profileUserId(item.publisher);
+  // Profiles need an account.
+  const signedOut = useExploreVisitor() !== null;
+  const profileId = signedOut ? undefined : profileUserId(item.publisher);
   return (
     <Dropdown>
       <MenuButton

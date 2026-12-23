@@ -6,9 +6,18 @@ import {
   type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import { api } from '@/app/contexts/ApiContext';
-import type { ExploreItem, ExploreReactionCounts, ExploreReactionType, ExploreResponse } from '@bike4mind/common';
+import type {
+  ExploreItem,
+  ExplorePublicPublisher,
+  ExplorePublicResponse,
+  ExplorePublisher,
+  ExploreReactionCounts,
+  ExploreReactionType,
+  ExploreResponse,
+} from '@bike4mind/common';
 import {
   DEFAULT_EXPLORE_PERIOD,
   DEFAULT_EXPLORE_TAB,
@@ -17,6 +26,7 @@ import {
 
 export const EXPLORE_PAGE_SIZE = 24;
 const EXPLORE_KEY = 'explore';
+const EXPLORE_PUBLIC_KEY = 'explore-public';
 
 /** Query string for GET /api/explore. Defaults are sent explicitly so the cache key and request agree. */
 export function buildExploreParams(search: ExploreSearch, skip: number): URLSearchParams {
@@ -32,16 +42,46 @@ export function buildExploreParams(search: ExploreSearch, skip: number): URLSear
   return params;
 }
 
+// The public list carries no account ids. An empty one offers no profile to open.
+const publicPublisher = (publisher: ExplorePublicPublisher): ExplorePublisher => ({ ...publisher, id: '' });
+
+/** The public list in the signed-in shape, so the same cards draw both. A visitor owns and reacted to nothing. */
+export function fromPublicResponse({ items, nextSkip, rail }: ExplorePublicResponse): ExploreResponse {
+  return {
+    items: items.map(item => ({
+      ...item,
+      publisher: publicPublisher(item.publisher),
+      myReactions: [],
+      isOwn: false,
+    })),
+    nextSkip,
+    rail: rail && {
+      ...rail,
+      creators: rail.creators.map(creator => ({ ...creator, publisher: publicPublisher(creator.publisher) })),
+    },
+  };
+}
+
+/** The server answered that Explore is switched off for this caller, as opposed to failing. */
+export function isExploreClosedError(error: unknown): boolean {
+  if (!isAxiosError(error) || error.response?.status !== 403) return false;
+  return (error.response.data as { code?: unknown } | undefined)?.code === 'FEATURE_DISABLED';
+}
+
+export type ExploreList = 'signed-in' | 'public';
+
+async function fetchExplorePage(list: ExploreList, params: URLSearchParams): Promise<ExploreResponse> {
+  if (list === 'signed-in') return (await api.get<ExploreResponse>(`/api/explore?${params}`)).data;
+  return fromPublicResponse((await api.get<ExplorePublicResponse>(`/api/explore/public?${params}`)).data);
+}
+
 /** Explore's pages, one infinite query per filter. Only the first page carries the rail. */
-export function useExplorePages(search: ExploreSearch) {
+export function useExplorePages(search: ExploreSearch, list: ExploreList) {
   const { tab, period, lens, tag, q } = search;
   return useInfiniteQuery({
-    queryKey: [EXPLORE_KEY, { tab, period, lens, tag, q }],
+    queryKey: [list === 'public' ? EXPLORE_PUBLIC_KEY : EXPLORE_KEY, { tab, period, lens, tag, q }],
     initialPageParam: 0,
-    queryFn: async ({ pageParam }) => {
-      const response = await api.get<ExploreResponse>(`/api/explore?${buildExploreParams(search, pageParam)}`);
-      return response.data;
-    },
+    queryFn: ({ pageParam }) => fetchExplorePage(list, buildExploreParams(search, pageParam)),
     getNextPageParam: lastPage => lastPage.nextSkip ?? undefined,
     placeholderData: keepPreviousData,
     // A failed page is retried only by the user ("Try again" / "Load more"), never in a loop.
@@ -161,6 +201,30 @@ export function useToggleReaction(publicId: string) {
       }
       confirmed.delete(publicId);
       patchAll(() => answer);
+    },
+  });
+}
+
+export const SHOWN_TO_EVERYONE_MESSAGE = 'Now shown to everyone';
+export const AUDIENCE_FAILED_MESSAGE = "Couldn't update Explore. Try again.";
+
+/** Shows every page the caller listed for signed-in people to everyone. */
+export function useShowMyPagesToEveryone() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      await api.post('/api/explore/audience');
+    },
+    onSuccess: () => {
+      queryClient.setQueriesData<ExplorePages>(
+        { queryKey: [EXPLORE_KEY] },
+        pages => pages && { ...pages, pages: pages.pages.map(page => ({ ...page, membersOnlyCount: 0 })) }
+      );
+      void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
+      toast.success(SHOWN_TO_EVERYONE_MESSAGE);
+    },
+    onError: () => {
+      toast.error(AUDIENCE_FAILED_MESSAGE);
     },
   });
 }

@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import type { CommentPolicy, PublishResult, PublishVisibility } from '@bike4mind/common';
+import type { CommentPolicy, ExploreAudience, PublishResult, PublishVisibility } from '@bike4mind/common';
 import type { ArtifactPublishOpts } from '@client/app/utils/publishApi';
 import type { ResolveOfficialPost } from '@client/app/hooks/useOfficialPostLookup';
 import { PublishShareModal } from '@client/app/components/common/PublishShareModal';
@@ -19,6 +19,8 @@ export interface ExistingPublication {
   discoverable?: boolean;
   /** Seeds the "Show in Explore" switch. */
   listedInExplore?: boolean;
+  /** Who the listing is shown to; absent means signed-in people only. */
+  exploreAudience?: ExploreAudience;
   /** Only the owner can turn the Explore listing on. */
   ownerId?: string;
 }

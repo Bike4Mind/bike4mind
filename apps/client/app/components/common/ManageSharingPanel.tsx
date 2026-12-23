@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Box, CircularProgress, Divider } from '@mui/joy';
+import type { ExploreAudience } from '@bike4mind/common';
 import { ShareActions } from './ShareActions';
 import { AccessGateEditor } from './AccessGateEditor';
 import { EmbedAllowlistEditor } from './EmbedAllowlistEditor';
@@ -31,6 +32,7 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
   const [initialOrigins, setInitialOrigins] = useState<string[]>([]);
   const [initialDiscoverable, setInitialDiscoverable] = useState(false);
   const [listedInExplore, setListedInExplore] = useState(false);
+  const [exploreAudience, setExploreAudience] = useState<ExploreAudience>('members');
   const [ownerId, setOwnerId] = useState<string | null>(null);
   const currentUserId = useUser(s => s.currentUser?.id);
 
@@ -44,6 +46,7 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
         setInitialOrigins(state.embedOrigins);
         setInitialDiscoverable(state.discoverable);
         setListedInExplore(state.listedInExplore);
+        setExploreAudience(state.exploreAudience);
         setOwnerId(state.ownerId);
       })
       .finally(() => {
@@ -97,6 +100,8 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
         publicId={publicId}
         listed={listedInExplore}
         onListedChange={setListedInExplore}
+        audience={exploreAudience}
+        onAudienceChange={setExploreAudience}
         eligible={isOpenPublic}
         isOwner={!!currentUserId && ownerId === String(currentUserId)}
         testIdPrefix="manage-explore-listing"
