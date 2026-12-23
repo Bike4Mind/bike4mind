@@ -48,29 +48,31 @@ const handler = adminApi({
     }
   }
 
-  // Can cancel while actively sending (to stop pending emails), or when scheduled/queued/processing.
-  const canCancel =
-    job.overallStatus === EmailJobOverallStatus.SENDING ||
-    job.status === EmailJobStatus.SCHEDULED ||
-    job.status === EmailJobStatus.QUEUED ||
-    job.status === EmailJobStatus.PROCESSING;
-
-  if (!canCancel) {
-    throw new BadRequestError('Cannot cancel this campaign. It is not currently sending or scheduled.');
-  }
-
-  const cancelledCount = await emailSendAttemptRepository.cancelPendingAttempts(id, recipientIds);
-
-  // Cancelling a send in flight marks the job CANCELLED/PARTIAL; cancelling specific recipients leaves status unchanged.
-  if (!recipientIds && !returnedToDraft) {
-    await emailJobRepository.update({
-      id,
-      status: EmailJobStatus.CANCELLED,
-      overallStatus: EmailJobOverallStatus.PARTIAL,
-    });
-  }
-  // Reconciling a draft that has attempts from an earlier send could mark it completed.
+  // Skipped for a returned draft: it may already belong to a new send, and reconciling one that has
+  // attempts from an earlier send could mark it completed.
+  let cancelledCount = 0;
   if (!returnedToDraft) {
+    // Can cancel while actively sending (to stop pending emails), or when scheduled/queued/processing.
+    const canCancel =
+      job.overallStatus === EmailJobOverallStatus.SENDING ||
+      job.status === EmailJobStatus.SCHEDULED ||
+      job.status === EmailJobStatus.QUEUED ||
+      job.status === EmailJobStatus.PROCESSING;
+
+    if (!canCancel) {
+      throw new BadRequestError('Cannot cancel this campaign. It is not currently sending or scheduled.');
+    }
+
+    cancelledCount = await emailSendAttemptRepository.cancelPendingAttempts(id, recipientIds);
+
+    // Cancelling all pending marks the job CANCELLED/PARTIAL; cancelling specific recipients leaves status unchanged.
+    if (!recipientIds) {
+      await emailJobRepository.update({
+        id,
+        status: EmailJobStatus.CANCELLED,
+        overallStatus: EmailJobOverallStatus.PARTIAL,
+      });
+    }
     await reconcileEmailJob(id);
   }
 
@@ -78,7 +80,7 @@ const handler = adminApi({
     action: 'email.job.cancelled',
     target: { kind: 'settings', id, displayName: job.name },
     summary: `cancelled ${cancelledCount} pending email(s) for job ${job.name}`,
-    details: { cancelledCount, recipientCount: recipientIds?.length ?? null, wholeJob: !recipientIds },
+    details: { cancelledCount, recipientCount: recipientIds?.length ?? null, wholeJob: !recipientIds, returnedToDraft },
   });
 
   return res.json({

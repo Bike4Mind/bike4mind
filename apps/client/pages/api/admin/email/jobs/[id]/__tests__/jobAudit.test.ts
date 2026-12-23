@@ -374,7 +374,6 @@ describe('POST /api/admin/email/jobs/:id/cancel', () => {
 
   it('returns a scheduled campaign that never started to draft', async () => {
     h.findById.mockResolvedValue(scheduledJob);
-    h.cancelPendingAttempts.mockResolvedValue(0);
 
     const { res } = await call(cancelHandler, 'POST');
 
@@ -385,17 +384,21 @@ describe('POST /api/admin/email/jobs/:id/cancel', () => {
       'confirmedRecipientCount',
     ]);
     expect(h.update).not.toHaveBeenCalled();
+    expect(h.cancelPendingAttempts).not.toHaveBeenCalled();
     expect(h.reconcile).not.toHaveBeenCalled();
     expect(h.audit).toHaveBeenCalledTimes(1);
     expect(h.audit.mock.calls[0][1]).toMatchObject({
       action: 'email.job.cancelled',
-      details: { cancelledCount: 0, wholeJob: true },
+      details: { cancelledCount: 0, wholeJob: true, returnedToDraft: true },
     });
   });
 
-  it('stops the send when the scheduler queues the campaign first', async () => {
+  it.each([
+    ['the scheduler queues the campaign', { status: 'queued' }],
+    ['a manual send claims the campaign', { overallStatus: 'sending' }],
+  ])('stops the send when %s first', async (_label, state) => {
     h.transitionStatus.mockResolvedValue(false);
-    h.findById.mockResolvedValueOnce(scheduledJob).mockResolvedValueOnce({ ...scheduledJob, status: 'queued' });
+    h.findById.mockResolvedValueOnce(scheduledJob).mockResolvedValueOnce({ ...scheduledJob, ...state });
 
     const { res } = await call(cancelHandler, 'POST');
 
