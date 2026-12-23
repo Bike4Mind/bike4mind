@@ -89,6 +89,7 @@ export const APPROVAL_MODE_FOOTNOTES: readonly string[] = [
   'Commands run as you and are not confined to the folders you have shared; file edits are.',
   '"Approve for me" runs every other command and edit without asking, including builds, installs, downloads, programs Desktop cannot follow, and commands that write outside your folders, as you.',
   `"Approve for me" asks before ${Object.values(APPROVAL_ALWAYS_ASK).join('; ')}; the same call made three times in a row; a run outside the sandbox; the first open of a signed-in site in a chat; and anything your ask rules name.`,
+  'A pull request merge or a force-push runs without asking, in every mode, when a rule you saved in the app names it. In "Approve for me" and "Full access", a merge also runs when your message says only to merge that pull request.',
   'Your own permission rules still apply in every mode: deny rules block and ask rules ask.',
   'Deleting a conversation always asks, in every mode, because it cannot be undone.',
   'File edits into this app\'s own data folder or your credential folders such as ~/.ssh are refused in every mode. A command that writes one asks in "Approve for me".',

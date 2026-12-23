@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ShadowDetectionItem } from '@bike4mind/common';
 import type { LatestUserAuditEntry } from '@bike4mind/database';
 import { buildFeatureSummary } from '../abuseAssessment/featureSummary';
-import { isAbuseSuspension, loadCampaignFactCounts, readCampaignAccounts } from './loadCampaignFacts';
+import { isAbuseSuspension } from '../abuseSuspension';
+import { loadCampaignFactCounts, readCampaignAccounts } from './loadCampaignFacts';
 
 const AT = new Date('2026-11-01T12:00:00Z');
 const entry = (overrides: Partial<LatestUserAuditEntry> = {}): LatestUserAuditEntry => ({

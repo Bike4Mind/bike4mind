@@ -1,11 +1,17 @@
-import { adminShadowDetectionsPath, type DetectionCaseAccount, type DetectionCaseConclusion } from '@bike4mind/common';
+import {
+  adminShadowDetectionsPath,
+  confirmedStillActiveText,
+  type DetectionCaseAccount,
+  type DetectionCaseConclusion,
+} from '@bike4mind/common';
 import { isLikelyAbuse, type UnreviewedCase } from './unreviewedCaseBriefs';
 
 /**
  * The daily Slack digest of clear detection cases (apps/workers/src/cron/detectionClearCaseDigest.ts):
  * one line per ungraded likely_abuse case with its brief headline, its masked emails and a link to the
- * Detections page, then counts only for the rest. The only per-account field it carries is the masked
- * email; a headline may name an email domain, which the masked email already shows.
+ * Detections page, then counts only for the accounts still active in confirmed cases and for the rest.
+ * The only per-account field it carries is the masked email; a headline may name an email domain, which
+ * the masked email already shows.
  */
 
 export const CLEAR_CASE_DIGEST_MAX_LINES = 20;
@@ -17,6 +23,8 @@ export type ClearCaseDigestInput = {
   /** True when the window held more ungraded detections than were read. */
   truncated: boolean;
   windowHours: number;
+  /** Accounts still active in confirmed abuse cases, whenever those were detected; not bound to the window. */
+  stillActiveCount: number;
   /** Absolute app URL for a path, or null when the app URL is unknown (lines then carry no link). */
   toAppUrl: (path: string) => string | null;
 };
@@ -59,10 +67,10 @@ function restSummary(cases: readonly UnreviewedCase[]): string | null {
   return parts.length > 0 ? `Other ungraded detections: ${parts.join(', ')}.` : null;
 }
 
-/** The digest text, or null when no ungraded case in the window concludes likely_abuse. */
+/** The digest text, or null when no ungraded case concludes likely_abuse and no confirmed case has an active account. */
 export function buildClearCaseDigest(input: ClearCaseDigestInput): string | null {
   const clear = input.cases.filter(isLikelyAbuse);
-  if (clear.length === 0) return null;
+  if (clear.length === 0 && input.stillActiveCount === 0) return null;
 
   const pageUrl = input.toAppUrl(adminShadowDetectionsPath());
   const title = `*Detections: ${plural(clear.length, 'likely-abuse case')} to review* (last ${input.windowHours}h)`;
@@ -70,11 +78,13 @@ export function buildClearCaseDigest(input: ClearCaseDigestInput): string | null
   const hidden = clear.length - lines.length;
   if (hidden > 0) lines.push(`- ...and ${hidden} more`);
 
+  const stillActive = input.stillActiveCount > 0 ? confirmedStillActiveText(input.stillActiveCount) : null;
   const footer = [
+    stillActive && (pageUrl ? `<${pageUrl}|${stillActive}>` : stillActive),
     restSummary(input.cases.filter(entry => !isLikelyAbuse(entry))),
     input.truncated ? 'More detections were recorded than one digest reads; the page has the rest.' : null,
     pageUrl ? `<${pageUrl}|Open Detections>` : null,
   ].filter((line): line is string => line !== null);
 
-  return [title, ...lines, ...footer].join('\n');
+  return [...(clear.length > 0 ? [title, ...lines] : []), ...footer].join('\n');
 }

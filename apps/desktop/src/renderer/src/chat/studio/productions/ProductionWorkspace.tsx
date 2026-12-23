@@ -15,7 +15,6 @@ import {
   STUDIO_OUTPUT_ASPECT_RATIOS,
   STUDIO_OUTPUT_DEFAULT_SIZES,
   shiftSyncedCaptions,
-  studioTimelineFileIds,
   type ProductionAction,
   type StudioCompositionResponse,
   type StudioTimeline,
@@ -40,6 +39,7 @@ import TimelineTracks, { type AddClipRequest } from './TimelineTracks';
 import { useAutosave, useTimelineAutosave, type AutosaveStatus, type TimelineEditorIssue } from './useAutosave';
 import { usePlaybackClock, usePlaybackTime, type PlaybackClock } from './usePlaybackClock';
 import {
+  timelineMediaFileIds,
   useProductionActions,
   useProductionAssets,
   useProductionEditorState,
@@ -219,7 +219,7 @@ function WorkspaceBody({
   const [editError, setEditError] = useState<string | null>(null);
 
   const assetIds = useMemo(() => {
-    const ids = new Set(studioTimelineFileIds(timeline));
+    const ids = new Set(timelineMediaFileIds(timeline));
     for (const shot of shots) {
       const fileId = shotTimelineFileId(shot);
       if (fileId) ids.add(fileId);
@@ -227,7 +227,7 @@ function WorkspaceBody({
     }
     return [...ids];
   }, [timeline, shots]);
-  const assets = useProductionAssets(api, assetIds, syncs);
+  const assets = useProductionAssets(api, assetIds, syncs, id);
   const { files, context, reportDuration } = useTimelineFiles(timeline, assets);
   const clipMeta = useMemo(() => buildClipMeta(timeline, shots, assets), [timeline, shots, assets]);
 

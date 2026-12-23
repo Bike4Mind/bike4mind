@@ -126,6 +126,8 @@ import { MediaStore } from './media/MediaStore';
 import { VideoJobScheduler } from './media/VideoJobScheduler';
 import { VideoJobStore } from './media/VideoJobStore';
 import { registerMediaProtocol } from './media/protocol';
+import { ProductionMediaStore } from './productions/ProductionMediaStore';
+import { registerProductionMediaProtocol } from './productions/productionMediaProtocol';
 import type { SessionStore } from './SessionStore';
 import { openLocalHistory } from './LocalHistory';
 import { captureHistoryPage } from './captureHistoryPage';
@@ -409,6 +411,8 @@ export function registerChat(
     const scope = sessionScopeFor(auth.getState());
     return scope ? sessionScopeKey(scope) : null;
   };
+  const productionMedia = (scope: string) => new ProductionMediaStore(join(userData, 'production-media'), scope);
+  registerProductionMediaProtocol(productionMedia, accountScopeKey);
   const artifactLibrary = new ArtifactLibrary(() => auth.getApiClient(), accountScopeKey, logger, {
     writeFile: (path, content) => writeFile(path, content, 'utf8'),
   });
@@ -652,6 +656,7 @@ export function registerChat(
       bob: hooks.bob,
       videoJobs,
       directModes,
+      productionMedia,
       sidebarSections,
       mcp,
       pullRequests: () => pullRequests,
@@ -745,6 +750,9 @@ export function registerChat(
     ipc: ipcMain,
     sessions: store,
     media,
+    productionMedia,
+    productionMediaScope: accountScopeKey,
+    warn: message => logger.warn(message),
     auth,
     reveal: path => shell.showItemInFolder(path),
   });

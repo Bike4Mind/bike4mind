@@ -1098,6 +1098,9 @@ export async function shellApproval(
       ...floorSentences.map(([code, sentence]) => ({ sentence, code })),
       ...(deletesByText ? [{ sentence: DELETE_SENTENCE, code: 'recursive-delete' as const }] : []),
       ...(unreadWrite ? [{ sentence: UNREAD_WRITE_SENTENCE, code: 'unread-write' as const }] : []),
+      ...(unreadSessionCode
+        ? [{ sentence: 'Runs code set up in this session outside the sandbox.', code: 'session-code-outside' as const }]
+        : []),
       ...(unreadSessionCode ? [{ sentence: SESSION_CODE_UNREAD, code: 'session-code-unchecked' as const }] : []),
     ];
     return {
@@ -1564,6 +1567,7 @@ export async function shellApproval(
   );
   const impliedPush = await impliedPushDestination(scan);
   for (const [code, sentence] of shellFloorReasons({
+    script: command,
     commands: scan.commands.map(entry => ({
       words: entry.words,
       // A deleting part the scan could not place is held whenever the script writes outside at all.

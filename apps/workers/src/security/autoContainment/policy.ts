@@ -3,6 +3,7 @@ import {
   ADMIN_ACTION_REASON_MAX_LENGTH,
   effectiveTierMode,
   INTERVENTION_POLICY_VERSION,
+  isConfirmedBySuspension,
   isReviewOnlyCompletionDetector,
   type AbuseAssessmentItem,
   type AutoContainmentConfig,
@@ -29,7 +30,7 @@ export const AUTO_CONTAINMENT_SKIP_REASONS = [
   'below_confidence',
   /** The detector's policy maps the detection to something other than containment (restrict, blockIp). */
   'not_a_containment_detection',
-  /** An admin already judged the detection: their verdict wins, whatever it is. */
+  /** An admin already judged the detection: their verdict wins, unless a suspension recorded it and accounts remain. */
   'already_reviewed',
   'no_accounts',
   'too_many_accounts',
@@ -37,14 +38,35 @@ export const AUTO_CONTAINMENT_SKIP_REASONS = [
 export type AutoContainmentSkipReason = (typeof AUTO_CONTAINMENT_SKIP_REASONS)[number];
 
 export type ContainmentDecision =
-  { kind: 'contain'; userIds: string[]; reason: string } | { kind: 'skip'; why: AutoContainmentSkipReason };
+  | { kind: 'contain'; mode: Exclude<AutoContainmentMode, 'off'>; userIds: string[]; reason: string }
+  | { kind: 'skip'; why: AutoContainmentSkipReason };
 
 const CONTAINMENT_ACTIONS: ReadonlySet<ShadowDetectionItem['wouldAction']> = new Set(['contain', 'suspend']);
 
+/**
+ * Whom Contain is decided for, and in which mode; null when the verdict closes the detection. A
+ * confirmation recorded by one account's suspension says nothing about the other members, so those
+ * still active are decided too, but always in shadow: suspending them stays an admin's click.
+ */
+function containmentScope(
+  detection: Pick<ShadowDetectionItem, 'userIds' | 'verdict' | 'verdicts'>,
+  stillActiveUserIds: readonly string[],
+  mode: Exclude<AutoContainmentMode, 'off'>
+): { userIds: string[]; mode: Exclude<AutoContainmentMode, 'off'> } | null {
+  if (detection.verdict === null) return { userIds: [...new Set(detection.userIds)], mode };
+  if (!isConfirmedBySuspension(detection) || stillActiveUserIds.length === 0) return null;
+  return { userIds: [...new Set(stillActiveUserIds)], mode: 'shadow' };
+}
+
 export function decideContainment(input: {
   assessment: Pick<AbuseAssessmentItem, 'id' | 'result' | 'confidence' | 'model' | 'featureSummary'>;
-  detection: Pick<ShadowDetectionItem, 'id' | 'detector' | 'wouldAction' | 'userIds' | 'verdict' | 'summary'>;
+  detection: Pick<
+    ShadowDetectionItem,
+    'id' | 'detector' | 'wouldAction' | 'userIds' | 'verdict' | 'verdicts' | 'summary'
+  >;
   config: Pick<AutoContainmentConfig, 'mode' | 'minConfidence' | 'maxAccountsPerDetection'>;
+  /** Direct members still active and not marked "Keep active"; read only for a detection a suspension confirmed. */
+  stillActiveUserIds?: readonly string[];
 }): ContainmentDecision {
   const { assessment, detection, config } = input;
   if (config.mode === 'off') return { kind: 'skip', why: 'mode_off' };
@@ -52,11 +74,12 @@ export function decideContainment(input: {
   if (assessment.result !== 'abuse') return { kind: 'skip', why: 'not_abuse' };
   if ((assessment.confidence ?? 0) < config.minConfidence) return { kind: 'skip', why: 'below_confidence' };
   if (!CONTAINMENT_ACTIONS.has(detection.wouldAction)) return { kind: 'skip', why: 'not_a_containment_detection' };
-  if (detection.verdict !== null) return { kind: 'skip', why: 'already_reviewed' };
-  const userIds = [...new Set(detection.userIds)];
+  const scope = containmentScope(detection, input.stillActiveUserIds ?? [], config.mode);
+  if (!scope) return { kind: 'skip', why: 'already_reviewed' };
+  const { userIds, mode } = scope;
   if (userIds.length === 0) return { kind: 'skip', why: 'no_accounts' };
   if (userIds.length > config.maxAccountsPerDetection) return { kind: 'skip', why: 'too_many_accounts' };
-  return { kind: 'contain', userIds, reason: containmentReason(input.assessment, input.detection) };
+  return { kind: 'contain', mode, userIds, reason: containmentReason(input.assessment, input.detection) };
 }
 
 const truncateReason = (text: string): string =>
@@ -162,8 +185,13 @@ const LINK_RULE_OVERRIDABLE: ReadonlySet<InterventionSkipReason> = new Set([
 
 type InterventionInput = {
   assessment: Pick<AbuseAssessmentItem, 'id' | 'result' | 'confidence' | 'model' | 'featureSummary' | 'assessedAt'>;
-  detection: Pick<ShadowDetectionItem, 'id' | 'detector' | 'wouldAction' | 'userIds' | 'verdict' | 'summary'>;
+  detection: Pick<
+    ShadowDetectionItem,
+    'id' | 'detector' | 'wouldAction' | 'userIds' | 'verdict' | 'verdicts' | 'summary'
+  >;
   config: AutoContainmentConfig;
+  /** See decideContainment; graduated tiers and link rules never act on a graded detection. */
+  stillActiveUserIds?: readonly string[];
   now: Date;
   /** Whether any verification flow (card or phone) can clear a verify hold; without one, verify becomes review. */
   verificationAvailable: boolean;
@@ -233,7 +261,7 @@ export function decideIntervention(input: InterventionInput): InterventionDecisi
 }
 
 function decideByModel(input: InterventionInput): InterventionDecision {
-  const { detection, config } = input;
+  const { detection } = input;
   const mapped = TIER_BY_ACTION[detection.wouldAction];
   if (!mapped) return { kind: 'skip', why: 'not_an_intervention_detection', tier: null };
 
@@ -246,7 +274,7 @@ function decideByModel(input: InterventionInput): InterventionDecision {
     return {
       kind: 'act',
       tier: 'contain',
-      mode: config.mode === 'enforce' ? 'enforce' : 'shadow',
+      mode: decided.mode,
       userIds: decided.userIds,
       reason: decided.reason,
       scope: SCOPE_BY_TIER.contain,
