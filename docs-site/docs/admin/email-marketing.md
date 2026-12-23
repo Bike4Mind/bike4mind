@@ -250,7 +250,7 @@ With **Enable Test Mode** on, emails are composed for real recipients (to previe
 | **Cancel Schedule** | Cancels a scheduled send before it starts and returns the campaign to draft status. |
 | **Cancel All Pending** | While a campaign is sending, cancels the emails not yet sent. |
 
-Once a campaign has been delivered to real recipients, it cannot be sent again. Clone it to send it again. Test sends do not count. Only a campaign in draft status can be scheduled. A campaign that has been sent, is already scheduled, or was cancelled during a send is not in draft status. If you cancel a schedule before the send starts, the campaign returns to draft and you can schedule it again.
+Once a campaign has been delivered to real recipients, it cannot be sent again. Clone it to send it again. Test sends do not count. Only a campaign in draft status can be scheduled. A campaign that has been sent (even as a test), is already scheduled, or was cancelled during a send is not in draft status. If you cancel a schedule before the send starts, the campaign returns to draft and you can schedule it again.
 
 Cancelling, from the list or the editor, stops the emails not yet sent. Emails already sent are not recalled. If the send was already queued or under way, the campaign status becomes partial.
 

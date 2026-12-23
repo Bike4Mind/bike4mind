@@ -79,13 +79,17 @@ const handler = adminApi({
   await recordAdminActionFromRequest(req, {
     action: 'email.job.cancelled',
     target: { kind: 'settings', id, displayName: job.name },
-    summary: `cancelled ${cancelledCount} pending email(s) for job ${job.name}`,
+    summary: returnedToDraft
+      ? `cancelled the schedule of email job ${job.name}`
+      : `cancelled ${cancelledCount} pending email(s) for job ${job.name}`,
     details: { cancelledCount, recipientCount: recipientIds?.length ?? null, wholeJob: !recipientIds, returnedToDraft },
   });
 
   return res.json({
     success: true,
-    message: `Cancelled ${cancelledCount} pending email(s)`,
+    message: returnedToDraft
+      ? 'Cancelled the schedule and returned the campaign to draft'
+      : `Cancelled ${cancelledCount} pending email(s)`,
     cancelledCount,
   });
 });

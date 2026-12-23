@@ -378,7 +378,11 @@ describe('POST /api/admin/email/jobs/:id/cancel', () => {
     const { res } = await call(cancelHandler, 'POST');
 
     expect(res._getStatusCode()).toBe(200);
-    expect(res._getJSONData()).toMatchObject({ success: true, cancelledCount: 0 });
+    expect(res._getJSONData()).toMatchObject({
+      success: true,
+      message: 'Cancelled the schedule and returned the campaign to draft',
+      cancelledCount: 0,
+    });
     expect(h.transitionStatus).toHaveBeenCalledExactlyOnceWith('job-1', 'scheduled', 'draft', scheduledJob.updatedAt, [
       'scheduledAt',
       'confirmedRecipientCount',
@@ -389,6 +393,7 @@ describe('POST /api/admin/email/jobs/:id/cancel', () => {
     expect(h.audit).toHaveBeenCalledTimes(1);
     expect(h.audit.mock.calls[0][1]).toMatchObject({
       action: 'email.job.cancelled',
+      summary: `cancelled the schedule of email job ${scheduledJob.name}`,
       details: { cancelledCount: 0, wholeJob: true, returnedToDraft: true },
     });
   });
