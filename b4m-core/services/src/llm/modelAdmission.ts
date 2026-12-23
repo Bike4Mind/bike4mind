@@ -115,10 +115,10 @@ export function isModelRequiresSubscriptionError(error: unknown): error is Forbi
   return error.additionalInfo?.errorCode === MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE;
 }
 
-/** Marks the refusal of a model that is free, but not to API key calls, in ForbiddenError.additionalInfo.reason. */
+/** Marks the refusal of every API key call to a feature, whatever the model, in ForbiddenError.additionalInfo.reason. */
 const API_KEY_REQUIRES_SUBSCRIPTION_REASON = 'api_key_requires_subscription';
 
-/** Whether an admission error refuses only the use of an API key: the same model is free without one. */
+/** Whether an admission error refuses the use of an API key, so no other model would be admitted either. */
 export function isApiKeyRequiresSubscriptionError(error: unknown): error is ForbiddenError {
   return (
     isModelRequiresSubscriptionError(error) && error.additionalInfo?.reason === API_KEY_REQUIRES_SUBSCRIPTION_REASON
@@ -189,7 +189,7 @@ export function createModelAdmission({
       return [];
     }));
 
-  /** What needs the paid plan: the model itself, or only calling it with an API key. */
+  /** What needs the paid plan: the model, or any call to the feature with an API key. */
   const paidPlanReason = async (
     modelId: string,
     model: ModelInfo | undefined,
@@ -198,15 +198,12 @@ export function createModelAdmission({
     if (!freeTierAllowedModels || isFreeTierExempt(user)) return null;
     const feature = options?.feature ?? call?.feature;
     const viaApiKey = options?.viaApiKey ?? call?.viaApiKey;
-    const isFree = (target: FreeTierCall) =>
-      isFreeTierModel(
-        modelId,
-        resolveFreeTierModels(freeTierAllowedModels, freeTierAllowedModels.featureRules, target),
-        model
-      );
-    if (isFree({ feature, viaApiKey })) return null;
+    const { featureRules } = freeTierAllowedModels;
+    const openModels = resolveFreeTierModels(freeTierAllowedModels, featureRules, { feature, viaApiKey });
+    if (isFreeTierModel(modelId, openModels, model)) return null;
     if (holdsPaidPlan(await resolveEntitlements())) return null;
-    return viaApiKey && isFree({ feature }) ? 'apiKey' : 'model';
+    const keysRefused = viaApiKey && feature && featureRules?.[feature]?.allowApiKey === false;
+    return keysRefused ? 'apiKey' : 'model';
   };
 
   const assertAiAccess = (): void => {

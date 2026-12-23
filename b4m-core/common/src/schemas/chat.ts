@@ -547,8 +547,19 @@ export const BillingOrganizationForbiddenErrorSchema = ScopeForbiddenErrorSchema
     .optional(),
 });
 
+/** Extra 403 body field of a free-tier refusal; the value is set in services/src/llm/modelAdmission.ts. */
+const FreeTierRefusalDetailShape = {
+  reason: z
+    .string()
+    .optional()
+    .describe(
+      'With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a ' +
+        'paid plan whatever the model. Absent when a free-tier model would be accepted.'
+    ),
+};
+
 /**
- * 403 on the completions route: the scope refusal above, a model outside the free-tier allowlist, a
+ * 403 on the completions route: the scope refusal above, a model that is not free to the caller, a
  * model the organization policy does not allow, or a spend freeze.
  */
 export const ModelPolicyForbiddenErrorSchema = MeteredForbiddenErrorSchema.extend({
@@ -561,6 +572,7 @@ export const ModelPolicyForbiddenErrorSchema = MeteredForbiddenErrorSchema.exten
       SPEND_FROZEN_ERROR_CODE,
     ])
     .optional(),
+  ...FreeTierRefusalDetailShape,
 });
 
 /**
@@ -578,6 +590,7 @@ export const ChatForbiddenErrorSchema = MeteredForbiddenErrorSchema.extend({
       SPEND_FROZEN_ERROR_CODE,
     ])
     .optional(),
+  ...FreeTierRefusalDetailShape,
 });
 
 /** BillingOrganizationForbiddenErrorSchema on a route that also refuses a spend freeze before answering. */

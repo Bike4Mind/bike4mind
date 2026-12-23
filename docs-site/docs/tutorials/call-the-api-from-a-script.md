@@ -143,7 +143,7 @@ If the request fails, the script prints the status and error body and exits with
 
 - `401`: the key is wrong or revoked.
 - `403` with `required_scopes`: the key lacks a scope. Create a key with **AI > Chat** selected.
-- `403` with `errorCode` `model_requires_subscription`: your plan does not include that model, or does not include API key calls. Pick another model unless the message says that calling with an API key requires a paid plan.
+- `403` with `errorCode` `model_requires_subscription`: your plan does not include that model, or does not include API key calls. Pick another model, unless the body has `reason: "api_key_requires_subscription"`: then API key calls need a paid plan whatever the model.
 - `400` with `errorCode` `unknown_model`: the `model` value is not an `id` from step 3.
 - `422` with `errorCode` `insufficient_credits`: your balance is too low.
 

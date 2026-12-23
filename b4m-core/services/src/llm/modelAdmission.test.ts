@@ -662,17 +662,25 @@ describe('free-tier rules per feature', () => {
     await expect(admission.admits('clip', { feature: 'tts', viaApiKey: false })).resolves.toBe(true);
   });
 
-  it('names the API key only when the key is what needs the plan, with the same error code', async () => {
-    const admission = admissionFor(customList, { feature: 'tts', viaApiKey: true });
-    const additionalInfo = { errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE };
-    await expect(admission.assert('clip')).rejects.toMatchObject({
-      message: expect.stringContaining('with an API key requires a paid plan'),
-      additionalInfo,
-    });
-    await expect(admission.assert('text')).rejects.toMatchObject({
-      message: expect.stringContaining('Model "text" requires a paid plan'),
-      additionalInfo,
-    });
+  it('names the API key for every model once the rule refuses keys, and the model otherwise', async () => {
+    const refusal = (id: string, call: FreeTierCall) => admissionFor(customList, call).assert(id);
+    for (const id of ['clip', 'text']) {
+      await expect(refusal(id, { feature: 'tts', viaApiKey: true })).rejects.toMatchObject({
+        message: expect.stringContaining('with an API key requires a paid plan'),
+        additionalInfo: {
+          errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+          reason: 'api_key_requires_subscription',
+        },
+      });
+    }
+    for (const call of [
+      { feature: 'tts', viaApiKey: false },
+      { feature: 'music', viaApiKey: true },
+    ] as const) {
+      const error = await refusal('text', call).catch(e => e);
+      expect(error.message).toContain('Model "text" requires a paid plan');
+      expect(error.additionalInfo).toEqual({ errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE });
+    }
   });
 
   it('answers a failed entitlement read on a rule refusal with a retryable 503', async () => {

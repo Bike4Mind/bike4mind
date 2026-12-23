@@ -40,7 +40,7 @@ describe('toolModelRefusal', () => {
     expect(context.logger.error).not.toHaveBeenCalled();
   });
 
-  it('does not suggest another model when only the API key needs a paid plan', async () => {
+  it('does not suggest another model when the rule refuses API keys', async () => {
     const admission = createModelAdmission({
       user: { tags: [] },
       configs: [],
@@ -49,13 +49,16 @@ describe('toolModelRefusal', () => {
       }),
       getEntitlements: async () => ['base'],
     });
-    const refusal = (viaApiKey: boolean) =>
-      toolModelRefusal(createContext(), admission, 'gpt-image-2', 'image_generation', { feature: 'image', viaApiKey });
+    const refusal = (model: string, viaApiKey: boolean) =>
+      toolModelRefusal(createContext(), admission, model, 'image_generation', { feature: 'image', viaApiKey });
 
-    await expect(refusal(false)).resolves.toBeNull();
-    const text = await refusal(true);
-    expect(text).toMatch(/^Error: .*with an API key requires a paid plan.*Do not retry it this turn/);
-    expect(text).not.toContain('free-tier model');
+    await expect(refusal('gpt-image-2', false)).resolves.toBeNull();
+    await expect(refusal('paid-image', false)).resolves.toContain('free-tier model');
+    for (const model of ['gpt-image-2', 'paid-image']) {
+      const text = await refusal(model, true);
+      expect(text).toMatch(/^Error: .*with an API key requires a paid plan.*Do not retry it this turn/);
+      expect(text).not.toContain('free-tier model');
+    }
   });
 
   it('returns an org-policy refusal as the tool result, logged at warn', async () => {

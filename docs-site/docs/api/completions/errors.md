@@ -28,7 +28,7 @@ Branch on the HTTP status and `errorCode` (JSON), or on the event's `code` (stre
 - **401** means the key is missing, malformed, revoked or expired. Create a new key from **More > API Keys** in the profile menu. See [Authentication](./authentication.md).
 - Body validation runs before authentication, so a malformed body returns 422 (or 400 for an empty `messages` array) even without credentials.
 - **403** with `required_scopes` in the body means the API key does not hold any of the required scopes (`ai:chat` or `ai:generate`). You cannot edit a key's scopes, so create a new key that has one.
-- **403** without `required_scopes` has another cause. The body's `errorCode` says which: `account_suspended`, `model_requires_subscription` (a free-tier account named a model that is not free, or an administrator made API key calls paid-only), `org_model_not_allowed` (your organization's policy excludes the model), `billing_organization_mismatch`, or `spend_frozen` (an administrator paused spending). Without an `errorCode`, the key may be an **MCP** key, which this endpoint refuses, the account may be under a dispute, the paid-subscription gate may have refused the key (see [Subscription access](./authentication.md#subscription-access)), or a JWT request may need MFA enrollment in the web app. Changing key scopes does not resolve these.
+- **403** without `required_scopes` has another cause. The body's `errorCode` says which: `account_suspended`, `model_requires_subscription` (a free-tier account named a model that is not free, or, with `reason: "api_key_requires_subscription"`, API key calls need a paid plan whatever the model), `org_model_not_allowed` (your organization's policy excludes the model), `billing_organization_mismatch`, or `spend_frozen` (an administrator paused spending). Without an `errorCode`, the key may be an **MCP** key, which this endpoint refuses, the account may be under a dispute, the paid-subscription gate may have refused the key (see [Subscription access](./authentication.md#subscription-access)), or a JWT request may need MFA enrollment in the web app. Changing key scopes does not resolve these.
 
 ## Credits
 
@@ -52,15 +52,15 @@ deployment settings, so contact your deployment administrator if the allowance d
 
 ## Stream error codes
 
-| `code`                        | Meaning                                                                                                             | Retry?                             |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `insufficient_credits`        | Credits ran out mid-generation.                                                                                     | After a top-up                     |
-| `invalid_request`             | The provider rejected your input.                                                                                   | No, change the request             |
-| `content_blocked`             | The model declined the request.                                                                                     | No, rephrase or pick another model |
-| `provider_rejected`           | The provider refused B4M's credentials. Your key is fine.                                                           | Later, or another model            |
-| `output_budget_exhausted`     | A reasoning model spent all of your `max_tokens` thinking and wrote no answer. Sent only when you set `max_tokens`. | No. Raise `max_tokens` or omit it  |
-| `usage_recording_unconfirmed` | The server could not confirm the usage record.                                                                      | No. Do not resend the completion   |
-| `provider_error`              | Any other provider failure.                                                                                         | Yes, with backoff                  |
+| `code` | Meaning | Retry? |
+|--------|---------|--------|
+| `insufficient_credits` | Credits ran out mid-generation. | After a top-up |
+| `invalid_request` | The provider rejected your input. | No, change the request |
+| `content_blocked` | The model declined the request. | No, rephrase or pick another model |
+| `provider_rejected` | The provider refused B4M's credentials. Your key is fine. | Later, or another model |
+| `output_budget_exhausted` | A reasoning model spent all of your `max_tokens` thinking and wrote no answer. Sent only when you set `max_tokens`. | No. Raise `max_tokens` or omit it |
+| `usage_recording_unconfirmed` | The server could not confirm the usage record. | No. Do not resend the completion |
+| `provider_error` | Any other provider failure. | Yes, with backoff |
 
 The `code` enum also includes `spend_cap_exceeded`, `spend_frozen`, `free_quest_limit_reached`, `run_budget_exhausted` and `admin_ai_budget_exhausted`. The in-app reference lists the full set.
 
@@ -77,15 +77,15 @@ A 429 body for the request and token limits may also carry `limit` (the limit th
 
 ## Retry guidance
 
-| Status                                 | Retry?                                                                                                                                                       |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 400, 401, 403, 413, 422                | No. Fix the request, key, scopes or balance first.                                                                                                           |
-| 404 with `run_not_found`               | No. Resend without `run`, or use a run you created. On `GET /api/v1/completion-runs/{runId}/usage`, read a run you created.                                  |
-| 422 with `run_budget_exhausted`        | After the run's running requests finish, or after you raise the run budget.                                                                                  |
-| 409 with `usage_recording_unconfirmed` | No. Do not resend the completion.                                                                                                                            |
-| 426 with `upgrade_required`            | No. Upgrade the client named in `X-Client-Name` to `minimum_version` or later.                                                                               |
-| 429                                    | Yes. Wait `Retry-After` seconds if it is there, else a growing delay. See [Account-level limits](#account-level-limits) for the `errorCode` values.          |
-| 500, 503                               | Yes, with exponential backoff. A 503 with `errorCode: "provider_not_configured"` means the model's provider is unavailable here; try later or another model. |
+| Status | Retry? |
+|--------|--------|
+| 400, 401, 403, 413, 422 | No. Fix the request, key, scopes or balance first. |
+| 404 with `run_not_found` | No. Resend without `run`, or use a run you created. On `GET /api/v1/completion-runs/{runId}/usage`, read a run you created. |
+| 422 with `run_budget_exhausted` | After the run's running requests finish, or after you raise the run budget. |
+| 409 with `usage_recording_unconfirmed` | No. Do not resend the completion. |
+| 426 with `upgrade_required` | No. Upgrade the client named in `X-Client-Name` to `minimum_version` or later. |
+| 429 | Yes. Wait `Retry-After` seconds if it is there, else a growing delay. See [Account-level limits](#account-level-limits) for the `errorCode` values. |
+| 500, 503 | Yes, with exponential backoff. A 503 with `errorCode: "provider_not_configured"` means the model's provider is unavailable here; try later or another model. |
 
 Log the `request_id` from the error body (also sent as the `X-Request-ID` header) and include it when you contact support.
 
