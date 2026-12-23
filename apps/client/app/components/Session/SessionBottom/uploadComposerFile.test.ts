@@ -17,7 +17,12 @@ vi.mock('@client/app/utils/filesAPICalls', () => ({
 vi.mock('sonner', () => ({ toast: toastMock }));
 
 import useSessionLayout, { recordModerationStatus, setPendingMessageFiles } from '@client/app/hooks/useSessionLayout';
-import { cancelComposerUpload, uploadComposerFile, type ComposerUploadContext } from './uploadComposerFile';
+import {
+  cancelComposerUpload,
+  deleteComposerFile,
+  uploadComposerFile,
+  type ComposerUploadContext,
+} from './uploadComposerFile';
 
 const SID = 'session-1';
 
@@ -213,6 +218,20 @@ describe('uploadComposerFile', () => {
 
       await expect(uploadComposerFile(pdf(), context)).rejects.toThrow('boom');
       expect(context.queryClient.getQueryState(listKey)?.isInvalidated).toBe(false);
+    });
+
+    it('marks cached lists stale once a removed attachment is deleted, not before', async () => {
+      const { queryClient } = makeSeededContext();
+      let finishDelete!: (deleted: boolean) => void;
+      mockDeleteFile.mockReturnValue(new Promise<boolean>(resolve => (finishDelete = resolve)));
+
+      const removal = deleteComposerFile('f1', queryClient);
+      expect(mockDeleteFile).toHaveBeenCalledWith('f1');
+      expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(false);
+
+      finishDelete(true);
+      await removal;
+      expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
     });
   });
 

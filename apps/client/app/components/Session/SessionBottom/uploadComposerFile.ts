@@ -265,3 +265,9 @@ export async function uploadComposerFile(
     inFlightUploads.delete(tempId);
   }
 }
+
+/** Delete an attachment removed from the composer, then refresh the file search lists that may still show it. */
+export async function deleteComposerFile(fileId: string, queryClient: QueryClient): Promise<void> {
+  await deleteFileUtility(fileId);
+  await queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll });
+}

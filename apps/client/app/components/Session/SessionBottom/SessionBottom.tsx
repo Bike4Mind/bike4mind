@@ -24,7 +24,7 @@ import HighlanderFocus from '@client/app/components/HighlanderFocus';
 import VoiceDebugDrawer from '@client/app/components/Session/VoiceSessionModal/VoiceDebugDrawer';
 import { SessionBottomModals } from './SessionBottomModals';
 import { SessionFilePond } from './SessionFilePond';
-import { cancelComposerUpload } from './uploadComposerFile';
+import { cancelComposerUpload, deleteComposerFile } from './uploadComposerFile';
 import { SessionToolbar } from './SessionToolbar';
 import { useAdvancedAISettings } from '@client/app/components/Session/AdvancedAISettings';
 import { MessageFileThumbnails } from '@client/app/components/Session/MessageFileThumbnails';
@@ -56,7 +56,7 @@ import { useSessionContextUsage } from '@client/app/hooks/useSessionContextUsage
 import { useAttachmentFitWarning } from '@client/app/hooks/useAttachmentFitWarning';
 import { MemberCreditBudgetNote } from '../MemberCreditBudgetNote';
 import { buildSortedKnowledgeItems } from '@client/app/utils/knowledgeViewerSorting';
-import { deleteFileUtility, getFabFilesFromServerByIds } from '@client/app/utils/filesAPICalls';
+import { getFabFilesFromServerByIds } from '@client/app/utils/filesAPICalls';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -879,8 +879,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
                                   : Promise.resolve();
 
                               void stripped
-                                .then(() => deleteFileUtility(fileId))
-                                .then(() => queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll }))
+                                .then(() => deleteComposerFile(fileId, queryClient))
                                 .catch(err => {
                                   console.error('Failed to delete file:', err);
                                 });
