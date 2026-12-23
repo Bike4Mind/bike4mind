@@ -801,6 +801,7 @@ export function registerChat(
       getBrandKit: async id => (await directClient().get(id)).brandKit,
       getFile: id => keyFrameFiles().getFile(id),
       openDownload: (url, signal) => keyFrameFiles().openVideoDownload(url, signal),
+      warn: line => logger.warn(line),
     })
   );
   service.studioDisposed = studioIntegration.dispose;

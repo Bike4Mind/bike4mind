@@ -27,16 +27,38 @@ const optionIndex = (options: Record<string, unknown> | undefined, key: string):
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
 };
 
+const PUNCH_MAX_WORDS = 9;
+const PUNCH_CUT_WORDS = 6;
+// A cut phrase must not end on one of these ("lives in").
+const DANGLING = /^(a|an|the|and|or|but|of|in|on|to|for|with|by|at|from|your|our|its|is|are|that|one|all)$/i;
+
 /**
- * A scene's on-screen copy. The title is a working name ("Hook", "CTA"), so the voice line or description leads and
- * the title is the last resort. With Studio's captions on the line is already on screen, so the scene leaves it out.
+ * A short on-screen phrase from a voice line ("Five AI tools. One studio." -> "Five AI tools."): its first sentence,
+ * else its first clause, else its first few words. The caption carries the whole line.
+ */
+export function punchyPhrase(line: string): string {
+  const words = (text: string) => text.split(/\s+/).filter(Boolean);
+  const sentence = line.trim().match(/^.+?[.!?](?=\s|$)/)?.[0] ?? line.trim();
+  if (words(sentence).length <= PUNCH_MAX_WORDS) return sentence;
+  const clause = sentence.split(/\s*(?:[,;:]|\s-\s|\u2014)\s*/)[0]!;
+  if (clause && words(clause).length <= PUNCH_MAX_WORDS) return clause;
+  const cut = words(sentence).slice(0, PUNCH_CUT_WORDS);
+  while (cut.length > 1 && DANGLING.test(cut.at(-1)!)) cut.pop();
+  return cut.join(' ');
+}
+
+/**
+ * A scene's on-screen copy. The title is a working name ("Hook", "CTA"), so it is never the headline while there is a
+ * voice line or description. With Studio's captions on the line is already on screen, so the scene shows only a short
+ * phrase from it.
  */
 export function sceneWords(request: { prompt?: string; line?: string; options?: Record<string, unknown> }): SceneWords {
   const title = optionText(request.options, 'title');
   const description = optionText(request.options, 'description');
   const line = request.line?.trim() || undefined;
   const spoken = request.options?.captions === true ? undefined : line;
-  const headline = spoken ?? description ?? title ?? line ?? request.prompt?.trim() ?? '';
+  const punch = line && !spoken ? punchyPhrase(line) : undefined;
+  const headline = spoken ?? description ?? punch ?? title ?? request.prompt?.trim() ?? '';
   const body = spoken && description && description !== headline ? description : undefined;
   const kicker = optionText(request.options, 'intent');
   return { headline, ...(body && { body }), ...(kicker && { kicker }) };

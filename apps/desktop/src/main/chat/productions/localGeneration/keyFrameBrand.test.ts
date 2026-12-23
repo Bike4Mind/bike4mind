@@ -69,6 +69,25 @@ describe('key frame brand source', () => {
     expect(getFile.mock.calls.map(([id]) => id)).toEqual([LOGO, A, MOV, B]);
   });
 
+  it('marks the brand pending and says why when Files does not serve an image yet, without the URL', async () => {
+    const warn = vi.fn();
+    const pending = deps({
+      getFile: async () => ({ download_url: null, mime_type: 'image/png', file_size: 4 }),
+      warn,
+    });
+    const brand = await createKeyFrameBrandSource(pending)('p1', workDir, new AbortController().signal);
+    expect(brand).toEqual({ colors: ['#123456'], fontFamily: 'Inter', pending: true });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('not downloadable yet'));
+    const failing = deps({
+      openDownload: async () => Promise.reject(new Error('403 from https://cdn.example.test/logo.png?sig=secret')),
+      warn,
+    });
+    await createKeyFrameBrandSource(failing)('p1', workDir, new AbortController().signal);
+    const line = warn.mock.calls.at(-1)![0] as string;
+    expect(line).toContain('left off the local scene');
+    expect(line).not.toContain('secret');
+  });
+
   it('leaves screens off when there are none', async () => {
     const brand = await createKeyFrameBrandSource(deps())('p1', workDir, new AbortController().signal);
     expect(brand).not.toHaveProperty('screenPaths');
