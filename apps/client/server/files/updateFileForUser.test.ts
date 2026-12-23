@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   txnOpen: false,
-  rebuiltInsideTxn: false,
   updateFabFile: vi.fn(),
-  rebuildPassages: vi.fn(),
+  markStale: vi.fn(),
+  queueRebuild: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -31,7 +31,10 @@ vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConf
 vi.mock('@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb', () => ({ lakeMembershipAuditDb: {} }));
 vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({ assertDataLakeWriteScope: vi.fn() }));
 vi.mock('@server/dataLakes/lakeConfigAuditPrincipal', () => ({ lakeConfigAuditPrincipal: vi.fn() }));
-vi.mock('@server/files/rebuildPassagesAfterRewrite', () => ({ rebuildPassagesAfterRewrite: h.rebuildPassages }));
+vi.mock('@server/files/rebuildPassagesAfterRewrite', () => ({
+  markPassagesStale: h.markStale,
+  queuePassageRebuild: h.queueRebuild,
+}));
 
 import { updateFileForUser } from './updateFileForUser';
 
@@ -41,38 +44,66 @@ const save = (params: { fileContent?: string }) => updateFileForUser(req, undefi
 describe('updateFileForUser passage rebuild', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    h.rebuiltInsideTxn = false;
     h.updateFabFile.mockResolvedValue({ id: 'f1', userId: 'owner', mimeType: 'text/plain' });
-    h.rebuildPassages.mockImplementation(async () => {
-      h.rebuiltInsideTxn = h.txnOpen;
-    });
+    h.markStale.mockResolvedValue(true);
   });
 
-  it('rebuilds as the file owner, after the transaction closes, even for emptied content', async () => {
+  it('marks stale inside the transaction, then queues as the file owner once it closes', async () => {
+    const steps: [string, boolean][] = [];
+    h.markStale.mockImplementation(async () => {
+      steps.push(['mark', h.txnOpen]);
+      return true;
+    });
+    h.queueRebuild.mockImplementation(async () => {
+      steps.push(['queue', h.txnOpen]);
+    });
+
     await save({ fileContent: '' });
 
-    expect(h.rebuildPassages).toHaveBeenCalledExactlyOnceWith({ id: 'f1', userId: 'owner' }, req.logger);
-    expect(h.rebuiltInsideTxn).toBe(false);
+    expect(steps).toEqual([
+      ['mark', true],
+      ['queue', false],
+    ]);
+    expect(h.markStale).toHaveBeenCalledExactlyOnceWith('f1');
+    expect(h.queueRebuild).toHaveBeenCalledExactlyOnceWith({ id: 'f1', userId: 'owner' }, req.logger);
+  });
+
+  it('fails the save when the passages cannot be marked stale', async () => {
+    h.markStale.mockRejectedValue(new Error('db down'));
+
+    await expect(save({ fileContent: 'x' })).rejects.toThrow('db down');
+    expect(h.queueRebuild).not.toHaveBeenCalled();
+  });
+
+  it('queues nothing for a file without passages', async () => {
+    h.markStale.mockResolvedValue(false);
+
+    await save({ fileContent: 'x' });
+
+    expect(h.queueRebuild).not.toHaveBeenCalled();
   });
 
   it('does nothing for a save without content', async () => {
     await save({});
 
-    expect(h.rebuildPassages).not.toHaveBeenCalled();
+    expect(h.markStale).not.toHaveBeenCalled();
+    expect(h.queueRebuild).not.toHaveBeenCalled();
   });
 
-  it('does nothing for an image, whose content the service ignores', async () => {
-    h.updateFabFile.mockResolvedValue({ id: 'f1', userId: 'owner', mimeType: 'image/png' });
+  // PUT /api/files/{id} passes `mimeType: undefined` when the body omits it, and the service returns it.
+  it('handles a saved row whose mimeType came back undefined', async () => {
+    h.updateFabFile.mockResolvedValue({ id: 'f1', userId: 'owner', mimeType: undefined });
 
     await save({ fileContent: 'x' });
 
-    expect(h.rebuildPassages).not.toHaveBeenCalled();
+    expect(h.queueRebuild).toHaveBeenCalledOnce();
   });
 
   it('does nothing when the save fails', async () => {
     h.updateFabFile.mockRejectedValue(new Error('denied'));
 
     await expect(save({ fileContent: 'x' })).rejects.toThrow('denied');
-    expect(h.rebuildPassages).not.toHaveBeenCalled();
+    expect(h.markStale).not.toHaveBeenCalled();
+    expect(h.queueRebuild).not.toHaveBeenCalled();
   });
 });

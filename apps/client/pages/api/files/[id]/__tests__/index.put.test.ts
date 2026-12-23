@@ -115,6 +115,11 @@ vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async import
   lakeConfigChangeEventRepository: { record: h.recordConfigChange },
 }));
 
+vi.mock('@server/files/rebuildPassagesAfterRewrite', () => ({
+  markPassagesStale: vi.fn(async () => false),
+  queuePassageRebuild: vi.fn(),
+}));
+
 // Stubbed so the real one's entitlement + org-admin Mongo reads stay out of this spec; the actor
 // identity still comes from req.user, never the body.
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({

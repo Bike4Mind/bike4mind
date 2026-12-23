@@ -12,7 +12,7 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { BadRequestError, HTTPError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
-import { rebuildPassagesAfterRewrite } from '@server/files/rebuildPassagesAfterRewrite';
+import { commitAndMarkPassagesStale, queuePassageRebuild } from '@server/files/rebuildPassagesAfterRewrite';
 import { deleteDroppedVersions, getAiEditVersionRetention } from '@server/utils/aiEditVersionRetention';
 import { TEXT_EDIT_BACKUP_PREFIX } from '@bike4mind/server-utils/utils/textEditBackupPrefix';
 import { isAiEditableOfficeMime, applyEditedText, appendEditedVersion, MAX_OFFICE_EDIT_BYTES } from '@bike4mind/utils';
@@ -118,26 +118,28 @@ const handler = baseApi()
 
           // Atomic version claim: only repoint if filePath still matches what we edited, so a
           // concurrent edit can't silently clobber this one (its bytes are just orphaned, uncharged).
-          const claimed = await fabFilesService.commitContentRewrite(
-            {
-              fabFileId: String(file._id),
-              newSize: newBuffer.length,
-              filter: { filePath: s3Key },
-              set: {
-                filePath: newFilePath,
-                versions,
-                updatedAt: now,
-                ...FAB_FILE_CONTENT_REWRITE_PATCH,
+          const { committed: claimed, stale } = await commitAndMarkPassagesStale(String(file._id), () =>
+            fabFilesService.commitContentRewrite(
+              {
+                fabFileId: String(file._id),
+                newSize: newBuffer.length,
+                filter: { filePath: s3Key },
+                set: {
+                  filePath: newFilePath,
+                  versions,
+                  updatedAt: now,
+                  ...FAB_FILE_CONTENT_REWRITE_PATCH,
+                },
               },
-            },
-            rewriteStorageDb
+              rewriteStorageDb
+            )
           );
           if (!claimed) {
             throw new BadRequestError('File was modified by another edit. Please reload and try again.');
           }
           // Only once the trimmed history is committed: a lost claim must leave history intact.
           await deleteDroppedVersions(droppedVersions);
-          await rebuildPassagesAfterRewrite({ id: String(file._id), userId: String(file.userId) }, req.logger);
+          if (stale) await queuePassageRebuild({ id: String(file._id), userId: String(file.userId) }, req.logger);
 
           return res.json({
             success: true,
@@ -177,15 +179,17 @@ const handler = baseApi()
           ContentType: file.mimeType || 'text/plain',
         });
 
-        await fabFilesService.commitContentRewrite(
-          {
-            fabFileId: String(file._id),
-            newSize: contentSize,
-            set: { updatedAt: new Date(), ...FAB_FILE_CONTENT_REWRITE_PATCH },
-          },
-          rewriteStorageDb
+        const { stale } = await commitAndMarkPassagesStale(String(file._id), () =>
+          fabFilesService.commitContentRewrite(
+            {
+              fabFileId: String(file._id),
+              newSize: contentSize,
+              set: { updatedAt: new Date(), ...FAB_FILE_CONTENT_REWRITE_PATCH },
+            },
+            rewriteStorageDb
+          )
         );
-        await rebuildPassagesAfterRewrite({ id: String(file._id), userId: String(file.userId) }, req.logger);
+        if (stale) await queuePassageRebuild({ id: String(file._id), userId: String(file.userId) }, req.logger);
 
         return res.json({
           success: true,

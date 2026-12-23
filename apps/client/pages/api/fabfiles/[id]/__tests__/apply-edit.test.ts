@@ -18,7 +18,8 @@ const h = vi.hoisted(() => ({
   deleteObject: vi.fn(),
   assertRewriteFits: vi.fn(),
   commitContentRewrite: vi.fn(),
-  rebuildPassages: vi.fn(),
+  markStale: vi.fn(),
+  queueRebuild: vi.fn(),
   applyEditedText: vi.fn(),
 }));
 
@@ -37,7 +38,11 @@ vi.mock('@server/utils/aiEditVersionRetention', async orig => ({
   getAiEditVersionRetention: async () => 1,
 }));
 vi.mock('@server/files/rebuildPassagesAfterRewrite', () => ({
-  rebuildPassagesAfterRewrite: h.rebuildPassages,
+  commitAndMarkPassagesStale: async (id: string, commit: () => Promise<boolean>) => {
+    const committed = await commit();
+    return { committed, stale: committed && (await h.markStale(id)) };
+  },
+  queuePassageRebuild: h.queueRebuild,
 }));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: {},
@@ -100,6 +105,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.assertRewriteFits.mockResolvedValue(undefined);
   h.commitContentRewrite.mockResolvedValue(true);
+  h.markStale.mockResolvedValue(true);
   h.getSignedUrl.mockResolvedValue('https://s3/signed');
   vi.stubGlobal(
     'fetch',
@@ -113,13 +119,26 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
       h.file = makeFile('text/plain');
     });
 
-    it('rebuilds the stored passages once, after the commit', async () => {
+    it('marks the stored passages stale and queues one rebuild', async () => {
       await call('new content!');
 
-      expect(h.rebuildPassages).toHaveBeenCalledExactlyOnceWith({ id: 'ff1', userId: 'u1' }, expect.anything());
-      expect(h.rebuildPassages.mock.invocationCallOrder[0]).toBeGreaterThan(
-        h.commitContentRewrite.mock.invocationCallOrder[0]
-      );
+      expect(h.queueRebuild).toHaveBeenCalledExactlyOnceWith({ id: 'ff1', userId: 'u1' }, expect.anything());
+      expect(h.markStale).toHaveBeenCalledExactlyOnceWith('ff1');
+    });
+
+    it('queues nothing for a file without passages', async () => {
+      h.markStale.mockResolvedValue(false);
+
+      await call('edited text');
+
+      expect(h.queueRebuild).not.toHaveBeenCalled();
+    });
+
+    it('fails the edit and queues nothing when the passages cannot be marked stale', async () => {
+      h.markStale.mockRejectedValue(new Error('db down'));
+
+      await expect(call('edited text')).rejects.toThrow('db down');
+      expect(h.queueRebuild).not.toHaveBeenCalled();
     });
 
     it('charges the rewrite through the helper with the new byte size', async () => {
@@ -138,7 +157,7 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
 
       // Rethrown as-is so the client still gets the used/limit numbers.
       await expect(call('new content!')).rejects.toMatchObject({ message: QUOTA, info: { used_bytes: 900 } });
-      expect(h.rebuildPassages).not.toHaveBeenCalled();
+      expect(h.queueRebuild).not.toHaveBeenCalled();
 
       expect(h.upload).not.toHaveBeenCalled();
       expect(h.commitContentRewrite).not.toHaveBeenCalled();
@@ -163,7 +182,7 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
       vi.mocked(fetch).mockResolvedValueOnce(new Response('AccessDenied', { status: 403 }));
 
       await expect(call('new content!')).rejects.toThrow('Failed to fetch file content from storage');
-      expect(h.rebuildPassages).not.toHaveBeenCalled();
+      expect(h.queueRebuild).not.toHaveBeenCalled();
       expect(h.upload).not.toHaveBeenCalled();
       expect(h.commitContentRewrite).not.toHaveBeenCalled();
     });
@@ -175,13 +194,26 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
       h.applyEditedText.mockResolvedValue(Buffer.alloc(30));
     });
 
-    it('rebuilds the stored passages once, after the commit', async () => {
+    it('marks the stored passages stale and queues one rebuild', async () => {
       await call('edited text');
 
-      expect(h.rebuildPassages).toHaveBeenCalledExactlyOnceWith({ id: 'ff1', userId: 'u1' }, expect.anything());
-      expect(h.rebuildPassages.mock.invocationCallOrder[0]).toBeGreaterThan(
-        h.commitContentRewrite.mock.invocationCallOrder[0]
-      );
+      expect(h.queueRebuild).toHaveBeenCalledExactlyOnceWith({ id: 'ff1', userId: 'u1' }, expect.anything());
+      expect(h.markStale).toHaveBeenCalledExactlyOnceWith('ff1');
+    });
+
+    it('queues nothing for a file without passages', async () => {
+      h.markStale.mockResolvedValue(false);
+
+      await call('edited text');
+
+      expect(h.queueRebuild).not.toHaveBeenCalled();
+    });
+
+    it('fails the edit and queues nothing when the passages cannot be marked stale', async () => {
+      h.markStale.mockRejectedValue(new Error('db down'));
+
+      await expect(call('edited text')).rejects.toThrow('db down');
+      expect(h.queueRebuild).not.toHaveBeenCalled();
     });
 
     it('repoints and charges in one helper call, guarded on the edited filePath', async () => {
@@ -206,7 +238,7 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
       h.commitContentRewrite.mockResolvedValue(false);
 
       await expect(call('edited text')).rejects.toThrow('modified by another edit');
-      expect(h.rebuildPassages).not.toHaveBeenCalled();
+      expect(h.queueRebuild).not.toHaveBeenCalled();
     });
   });
 });
