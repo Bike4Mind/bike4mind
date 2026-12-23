@@ -693,8 +693,15 @@ export type ChatCompletionContext = Pick<
     embeddingFactory: EmbeddingRuntime,
     message: string,
     attachedFileTokenBudget: number,
-    modelInfo: ModelInfo
-  ) => Promise<{ promptMessages: IMessage[]; convertedFabFiles: IFabFileDocument[]; fileNotices: FabFileNotice[] }>;
+    modelInfo: ModelInfo,
+    // Ids to skip without an "unresolved" notice when the caller cannot read them
+    quietIfUnreadable?: Set<string>
+  ) => Promise<{
+    promptMessages: IMessage[];
+    convertedFabFiles: IFabFileDocument[];
+    deliveredFileIds: string[];
+    fileNotices: FabFileNotice[];
+  }>;
 };
 
 export interface ChatCompletionFeature {
@@ -1240,15 +1247,17 @@ const sameUserId = (a: unknown, b: unknown): boolean => !!a && !!b && String(a) 
 
 // Strips the "attached file for context" wrapper fabFilesToMessages puts around file text, which
 // would contradict the instruction label. Keep in sync with processFabFilesServer in @bike4mind/utils.
-const stripAttachmentFraming = (text: string): string =>
-  text
+const stripAttachmentFraming = (text: string): string => {
+  const chunked = /^Data for [^\n]*:\n/.test(text);
+  const body = text
     .replace(
       /^(?:Here is the content from the attached file "[^\n]*" for context:|Data for [^\n]*:)\n\(Digits in the file name[^\n]*\)\n+/,
       ''
     )
-    .replace(/^For context: /gm, '')
-    .replace(/\s*--- End of attached file content ---\s*$/, '')
-    .trim();
+    .replace(/\s*--- End of attached file content ---\s*$/, '');
+  // Only chunked bodies carry the per-line prefix; elsewhere it is the author's own text
+  return (chunked ? body.replace(/^For context: /gm, '') : body).trim();
+};
 
 export class ProjectFeature implements ChatCompletionFeature {
   private chatCompletion: ChatCompletionContext;
@@ -1293,21 +1302,30 @@ export class ProjectFeature implements ChatCompletionFeature {
     const notebookSummaryFileIds = await this.getProjectNotebookSummaries(sessions);
 
     const instructionIds = new Set(systemPromptFileIds);
-    const callerKnowledgeIds = sessions
-      .filter(session => sameUserId(session.userId, this.chatCompletion.user.id))
-      .flatMap(session => session.knowledgeIds ?? []);
-    const notebookDerivedIds = await this.dropUnreadableFiles(
-      uniq([...notebookFileIds, ...notebookSummaryFileIds]),
-      new Set(callerKnowledgeIds)
+    // A notebook's knowledge and summary files belong to whoever wrote it, and project membership does
+    // not grant them. Reporting those as missing pushes the model off the project's instructions; the
+    // caller is still told about their own notebook attachments.
+    const callerKnowledgeIds = new Set(
+      sessions
+        .filter(session => sameUserId(session.userId, this.chatCompletion.user.id))
+        .flatMap(session => session.knowledgeIds ?? [])
     );
-    const projectFileIds = uniq([...this.project.fileIds, ...notebookDerivedIds]).filter(id => !instructionIds.has(id));
+    const othersNotebookIds = new Set(
+      [...notebookFileIds, ...notebookSummaryFileIds].filter(
+        id => !callerKnowledgeIds.has(id) && !this.project!.fileIds.includes(id)
+      )
+    );
+    const projectFileIds = uniq([...this.project.fileIds, ...notebookFileIds, ...notebookSummaryFileIds]).filter(
+      id => !instructionIds.has(id)
+    );
     const projectFabMessages = await this.chatCompletion.fabFilesToMessages(
       projectFileIds,
       quest,
       embeddingFactory,
       message,
       dataTokenBudget,
-      modelInfo
+      modelInfo,
+      othersNotebookIds
     );
     const fileNotices = [...instructions.fileNotices, ...projectFabMessages.fileNotices];
 
@@ -1327,24 +1345,6 @@ export class ProjectFeature implements ChatCompletionFeature {
     }
 
     return [...instructions.messages, ...projectFabMessages.promptMessages];
-  }
-
-  /**
-   * A notebook's knowledge and summary files belong to whoever wrote the notebook and are not part of
-   * what project membership grants, so the owner and members cannot read each other's. Left in, each
-   * one comes back as an "attached file not found" notice and pushes the model to talk about missing
-   * files instead of following the project's instructions. `alwaysKeep` holds the caller's own
-   * attachments, so they are still told when one of those has gone missing.
-   */
-  private async dropUnreadableFiles(fileIds: string[], alwaysKeep: Set<string>): Promise<string[]> {
-    const candidates = fileIds.filter(id => !alwaysKeep.has(id));
-    if (candidates.length === 0) return fileIds;
-    const readable = await this.chatCompletion.db.fabfiles.shareable.findAllAccessibleByIds(
-      this.chatCompletion.user,
-      candidates
-    );
-    const readableIds = new Set(readable.map(file => String(file.id)));
-    return fileIds.filter(id => alwaysKeep.has(id) || readableIds.has(String(id)));
   }
 
   /**
@@ -1376,11 +1376,22 @@ export class ProjectFeature implements ChatCompletionFeature {
       );
       fileNotices.push(...result.fileNotices);
 
-      const body = result.promptMessages
+      let body = result.promptMessages
         .filter(m => m.role === 'user' && typeof m.content === 'string')
         .map(m => stripAttachmentFraming(m.content as string))
         .filter(Boolean)
         .join('\n\n');
+      // A file flagged `system` comes back as a trailing system message instead, after any notices
+      const last = result.promptMessages.at(-1);
+      if (
+        !body &&
+        result.convertedFabFiles[0]?.system &&
+        result.deliveredFileIds.includes(fileId) &&
+        last?.role === 'system' &&
+        typeof last.content === 'string'
+      ) {
+        body = last.content;
+      }
       if (!body) continue;
 
       const authorId = result.convertedFabFiles[0]?.userId;
