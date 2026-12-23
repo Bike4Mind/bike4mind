@@ -37,6 +37,7 @@ vi.mock('@bike4mind/server-utils/queueHandlers/utils', () => ({
 const h = vi.hoisted(() => ({
   findAccessibleById: vi.fn(),
   markFailedIfNotAlready: vi.fn(),
+  recordVectorizeFailure: vi.fn(async () => undefined),
   getVector: vi.fn(),
   getVectors: vi.fn(),
   getEmbedding: vi.fn(),
@@ -129,6 +130,7 @@ vi.mock('@bike4mind/database', () => ({
   fabFileRepository: {
     shareable: { findAccessibleById: h.findAccessibleById },
     markFailedIfNotAlready: h.markFailedIfNotAlready,
+    recordVectorizeFailure: h.recordVectorizeFailure,
     update: h.fabFileUpdate,
     advanceVectorizeProgress: h.advanceVectorizeProgress,
     claimIndexNotification: h.claimIndexNotification,
@@ -1074,6 +1076,11 @@ describe('fabFileVectorize handler - embeddingModel discriminator stamp', () => 
         isVectorizing: false,
         embeddedChunkCount: 0,
         embeddedCharCount: 0,
+        error: null,
+        vectorsPendingSince: null,
+        vectorizeRepairAttempts: 0,
+        vectorizeRepairAttemptedAt: null,
+        vectorizeFailureCause: null,
         // The handler is the only caller that knows which model it just embedded with, so it is
         // the only one allowed to move the FILE-level label.
         stampFile: true,
@@ -1842,6 +1849,56 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
     await dispatch(makeEvent(payload), {} as never, mockLogger);
 
     expect(h.reservationSettle).toHaveBeenCalledWith(1, expect.objectContaining({ apiKeyId: 'key-1' }));
+  });
+
+  it('charges nothing for a repair run, and stops the ledger from debiting on its own', async () => {
+    await dispatch(makeEvent({ ...payload, repair: true }), {} as never, mockLogger);
+
+    expect(h.reserveRequestCredits).not.toHaveBeenCalled();
+    expect(h.recordOperationalUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ bypassCreditBilling: true }),
+      expect.anything()
+    );
+  });
+
+  it.each([
+    ['insufficient_credits', 'credits'],
+    ['spend_frozen', 'access'],
+  ])('stores a %s refusal as the %s cause', async (errorCode, cause) => {
+    h.reserveRequestCredits.mockRejectedValueOnce(
+      Object.assign(new Error('refused'), { additionalInfo: { errorCode } })
+    );
+
+    await dispatch(makeEvent(payload), {} as never, mockLogger);
+
+    expect(h.recordVectorizeFailure).toHaveBeenCalledWith('ff1', cause);
+  });
+
+  it.each([
+    ['MongoServerError', 'database'],
+    ['Error', 'provider'],
+  ])('stores a terminal %s from the embed step as the %s cause', async (name, cause) => {
+    h.getVector.mockRejectedValueOnce(Object.assign(new Error('boom'), { name }));
+
+    await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow('boom');
+
+    expect(h.recordVectorizeFailure).toHaveBeenCalledWith('ff1', cause);
+  });
+
+  it("leaves the owner's embedding window alone on a repair run", async () => {
+    await dispatch(makeEvent({ ...payload, repair: true }), {} as never, mockLogger);
+
+    expect(h.enforceFileEmbeddingSpendWindow).not.toHaveBeenCalled();
+  });
+
+  it('refuses to repair for a blocked account, which the skipped credit hold would have caught', async () => {
+    const { User } = await import('@bike4mind/database');
+    vi.mocked(User.findById).mockResolvedValueOnce({ id: 'u1', isBanned: true } as never);
+
+    await dispatch(makeEvent({ ...payload, repair: true }), {} as never, mockLogger);
+
+    expect(h.getVector).not.toHaveBeenCalled();
+    expect(h.recordVectorizeFailure).toHaveBeenCalledWith('ff1', 'access');
   });
 
   it('passes the uploading API key to the reserve so its spend freeze and monthly cap gate the indexing', async () => {
