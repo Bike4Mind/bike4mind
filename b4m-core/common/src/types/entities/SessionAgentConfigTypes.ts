@@ -77,6 +77,9 @@ export interface ISessionAgentConfig {
    */
   savedViaApiKey?: boolean;
 
+  /** Whether the key that last saved the config carried no admin role. */
+  adminRoleWithheld?: boolean;
+
   /**
    * When this config was created
    */

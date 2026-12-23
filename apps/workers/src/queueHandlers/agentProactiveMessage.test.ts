@@ -207,15 +207,26 @@ describe('agentProactiveMessage consumer', () => {
   });
 
   it.each([
-    ['a stored config and message without the signal', {}, {}, false],
-    ['a config last saved in the browser', { savedViaApiKey: false }, {}, false],
-    ['a config last saved with an API key', { savedViaApiKey: true }, {}, true],
-    ['a message triggered with an API key', { savedViaApiKey: false }, { viaApiKey: true }, true],
-  ])('meters %s with viaApiKey set accordingly', async (_label, config, message, viaApiKey) => {
-    h.configFindById.mockResolvedValue({ ...CONFIG, ...config });
-    await dispatch(makeEvent({ ...payload, ...message }), {}, logger);
-    expect(h.createCompletionMeter.mock.calls[0][3]).toMatchObject({ viaApiKey });
-  });
+    ['a legacy config', {}, {}, false, false],
+    ['a browser save', { savedViaApiKey: false, adminRoleWithheld: false }, {}, false, false],
+    ['a key save without recorded scope', { savedViaApiKey: true }, {}, true, true],
+    ['an admin-scoped key save', { savedViaApiKey: true, adminRoleWithheld: false }, {}, true, false],
+    ['a regular key trigger', {}, { viaApiKey: true, adminRoleWithheld: true }, true, true],
+    [
+      'an admin-scoped key trigger of a regular key save',
+      { savedViaApiKey: true, adminRoleWithheld: true },
+      { viaApiKey: true, adminRoleWithheld: false },
+      true,
+      true,
+    ],
+  ])(
+    'keeps the authentication scope of %s when metering the message',
+    async (_label, config, message, viaApiKey, featureAdminRoleWithheld) => {
+      h.configFindById.mockResolvedValue({ ...CONFIG, ...config });
+      await dispatch(makeEvent({ ...payload, ...message }), {}, logger);
+      expect(h.createCompletionMeter.mock.calls[0][3]).toMatchObject({ viaApiKey, featureAdminRoleWithheld });
+    }
+  );
 
   it('skips a message refused only as an API key call, and still retries other plan refusals', async () => {
     const refusal = (additionalInfo: object) =>

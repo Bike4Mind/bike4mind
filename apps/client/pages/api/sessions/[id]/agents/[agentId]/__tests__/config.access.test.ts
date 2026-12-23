@@ -190,6 +190,7 @@ describe('/api/sessions/[id]/agents/[agentId]/config', () => {
         id: expect.any(String),
         userId: 'owner',
         savedViaApiKey: false,
+        adminRoleWithheld: false,
         'proactiveMessaging.enabled': true,
         'proactiveMessaging.activeHours': { startHour: 9, endHour: 17 },
       });
@@ -197,23 +198,32 @@ describe('/api/sessions/[id]/agents/[agentId]/config', () => {
     });
 
     it.each([
-      ['an API key', { keyId: 'key-1' }, true],
-      ['a browser session', undefined, false],
-    ])('stamps a config created or updated with %s', async (_label, apiKeyInfo, savedViaApiKey) => {
+      ['an API key without admin scope', { keyId: 'key-1', scopes: ['ai:chat'] }, true, true],
+      ['an API key with admin scope', { keyId: 'key-1', scopes: ['admin:*'] }, true, false],
+      ['a browser session', undefined, false, false],
+    ])('stamps a config created or updated with %s', async (_label, apiKeyInfo, savedViaApiKey, adminRoleWithheld) => {
       mockRefs.sessionFindById.mockResolvedValue(OWNED_SESSION);
       const save = async () => {
         const { req, res } = invoke('PUT', 'owner', body);
         Object.assign(req, { apiKeyInfo });
         await mockRefs.putHandler!(req, res);
       };
-      mockRefs.findBySessionAndAgent.mockResolvedValue({ id: 'config-1', userId: 'owner', savedViaApiKey: true });
+      mockRefs.findBySessionAndAgent.mockResolvedValue({
+        id: 'config-1',
+        userId: 'owner',
+        savedViaApiKey: true,
+        adminRoleWithheld: true,
+      });
       await save();
-      expect(mockRefs.update).toHaveBeenCalledWith(expect.objectContaining({ savedViaApiKey }), expect.anything());
+      expect(mockRefs.update).toHaveBeenCalledWith(
+        expect.objectContaining({ savedViaApiKey, adminRoleWithheld }),
+        expect.anything()
+      );
 
       mockRefs.findBySessionAndAgent.mockResolvedValue(null);
       mockRefs.create.mockResolvedValue({ id: 'config-2' });
       await save();
-      expect(mockRefs.create).toHaveBeenCalledWith(expect.objectContaining({ savedViaApiKey }));
+      expect(mockRefs.create).toHaveBeenCalledWith(expect.objectContaining({ savedViaApiKey, adminRoleWithheld }));
     });
 
     it('allows an update-permission sharee and re-stamps userId to the sharee, not the original owner', async () => {

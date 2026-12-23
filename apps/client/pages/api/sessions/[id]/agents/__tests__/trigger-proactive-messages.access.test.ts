@@ -91,18 +91,22 @@ describe('POST /api/sessions/[id]/agents/trigger-proactive-messages', () => {
     expect(res._getJSONData()).toMatchObject({ success: true, triggeredCount: 1, totalEnabledAgents: 1 });
   });
 
-  it('marks the message of an API key request as an API key call', async () => {
+  it.each([
+    [['ai:chat'], true],
+    [['admin:*'], false],
+  ])('queues the API key signal and admin scope for %j', async (scopes, adminRoleWithheld) => {
     mockRefs.findById.mockResolvedValue({ id: 'aaaaaaaaaaaaaaaaaaaaaaaa', userId: 'owner', users: [] });
     mockRefs.findBySessionId.mockResolvedValue([
       { id: 'cfg-1', agentId: 'agent-1', userId: 'owner', proactiveMessaging: { enabled: true } },
     ]);
-    const { req, res } = invoke('owner', { apiKeyInfo: { keyId: 'key-1' } });
+    const { req, res } = invoke('owner', { apiKeyInfo: { keyId: 'key-1', scopes } });
 
     await mockRefs.postHandler!(req, res);
 
     expect(mockRefs.sendToQueue).toHaveBeenCalledExactlyOnceWith('queue-url', {
       sessionAgentConfigId: 'cfg-1',
       viaApiKey: true,
+      adminRoleWithheld,
     });
   });
 

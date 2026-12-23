@@ -284,6 +284,8 @@ type CompletionMeterOptions = {
   apiKeyId?: string;
   /** Admits queued work an API key asked for as an API key call when no key id is at hand; billing never reads it. */
   viaApiKey?: boolean;
+  /** Apply the key's admin scope to configured feature rules for a queued call that bills its owner. */
+  featureAdminRoleWithheld?: boolean;
   /** Labels the usage event of each settled call; metadata only, never read by billing. */
   operation?: UsageEventOperation;
   /** Org policy snapshot the caller already loaded; skips the meter's own org lookup. Explicit null is unrestricted. */
@@ -334,6 +336,7 @@ export function createRequestCompletionMeter(
       await createModelAdmission(req.user!, models ?? [modelInfo], opts.systemModel, {
         feature: 'chat',
         viaApiKey: Boolean(req.apiKeyInfo || opts.apiKeyId || opts.viaApiKey),
+        featureAdminRoleWithheld: opts.featureAdminRoleWithheld,
         organizationId,
         orgModelPolicy: opts.orgModelPolicy,
       })
@@ -379,6 +382,7 @@ async function recordOnlyMeterEntry(
     await createModelAdmission(user, models ?? [modelInfo], opts.systemModel, {
       feature: 'chat',
       viaApiKey: Boolean(req.apiKeyInfo || opts.apiKeyId || opts.viaApiKey),
+      featureAdminRoleWithheld: opts.featureAdminRoleWithheld,
       organizationId: null,
     })
   ).assert(modelInfo.id);
