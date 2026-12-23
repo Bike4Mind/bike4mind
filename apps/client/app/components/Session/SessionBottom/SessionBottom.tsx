@@ -878,11 +878,12 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
                                   ? removeFromNotebookContext(currentSessionId, fileId).catch(() => {})
                                   : Promise.resolve();
 
-                              void stripped.then(() =>
-                                deleteFileUtility(fileId).catch(err => {
+                              void stripped
+                                .then(() => deleteFileUtility(fileId))
+                                .then(() => queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll }))
+                                .catch(err => {
                                   console.error('Failed to delete file:', err);
-                                })
-                              );
+                                });
                             }}
                             onClick={file => {
                               // First ensure the KnowledgeViewer is open by setting layout to vertical
