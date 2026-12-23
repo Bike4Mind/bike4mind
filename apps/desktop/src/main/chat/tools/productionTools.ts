@@ -764,17 +764,22 @@ export const productionGenerateShotTool: ToolDefinition = {
           context.report?.progress(`Animating ${shot.id}...`);
           if (runsHere(production, 'clips')) {
             const local = production;
+            const clipStepKey = `local-clip:${shot.id}:${shot.chosenFileId ?? ''}:${shot.clipFileId ?? ''}`;
             let fallback: string | undefined;
             await localStep(
               memo.steps,
-              `local-clip:${shot.id}:${shot.chosenFileId ?? ''}:${shot.clipFileId ?? ''}`,
+              clipStepKey,
               context.signal,
               async () => {
                 fallback = await localClip(local, fresh, shot, context.signal, standIns.has(shot.id));
               },
               message => note(shot.id, { problem: `clip failed: ${message}` })
             );
-            if (fallback) note(shot.id, { problem: fallback });
+            if (fallback) {
+              // A pending job on another shot can keep this call's memo alive across retries.
+              memo.steps.delete(clipStepKey);
+              note(shot.id, { problem: fallback });
+            }
             continue;
           }
           if (shot.chosenFileId && isStudioLocalFileId(shot.chosenFileId)) {

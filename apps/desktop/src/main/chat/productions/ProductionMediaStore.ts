@@ -93,7 +93,8 @@ export class ProductionMediaStore {
   async isStandIn(productionId: string, fileId: string): Promise<boolean> {
     if (!valid(productionId, fileId)) return false;
     try {
-      return (await stat(join(await this.directory(productionId), `${fileId}${STAND_IN_SUFFIX}`))).isFile();
+      const marker = await lstat(join(await this.directory(productionId), `${fileId}${STAND_IN_SUFFIX}`));
+      return marker.isFile() && (await this.locate(productionId, fileId)) !== null;
     } catch {
       return false;
     }
@@ -154,7 +155,11 @@ export class ProductionMediaStore {
           if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
         }
         if (await this.isStandIn(fromProductionId, fileId)) {
-          await writeFile(join(target, `${fileId}${STAND_IN_SUFFIX}`), '', { flag: 'w' });
+          try {
+            await writeFile(join(target, `${fileId}${STAND_IN_SUFFIX}`), '', { flag: 'wx' });
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+          }
         }
       })
     );

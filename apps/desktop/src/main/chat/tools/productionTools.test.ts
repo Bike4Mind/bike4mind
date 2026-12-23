@@ -463,6 +463,33 @@ describe('production tools', () => {
       expect(current().shots[0]!.clipFileId).toBe(replaced);
     });
 
+    it('retries a stand-in while another shot keeps the same Director call pending', async () => {
+      const { client, context, current, local, requests } = withLocal(
+        composition({
+          shots: [shot({ fileIds: [TAKE], chosenFileId: TAKE }), shot({ id: 'shot-2' })],
+        }),
+        { clips: 'local' }
+      );
+      const active = { ...context, sessionId: 'stand-in-with-pending-take' };
+      const input = { compositionId: ID };
+      const note = 'its chosen image is not downloadable yet.';
+      vi.mocked(local.keyFrame).mockResolvedValueOnce({ note }).mockResolvedValueOnce({ note });
+      client.runAction.mockResolvedValueOnce({ status: 'pending' }).mockResolvedValueOnce({ status: 'pending' });
+
+      expect(JSON.parse(await productionGenerateShotTool.run(input, active)).pending).toBe(true);
+      const standIn = current().shots[0]!.clipFileId;
+      expect(standIn).toBeDefined();
+      expect(JSON.parse(await productionGenerateShotTool.run(input, active)).pending).toBe(true);
+      expect(current().shots[0]!.clipFileId).toBe(standIn);
+
+      await productionGenerateShotTool.run(input, active);
+      expect(current().shots[0]!.clipFileId).not.toBe(standIn);
+      expect(requests.filter(request => request.shotId === 'shot-1')).toMatchObject([
+        { shotId: 'shot-1' },
+        { inputPath: `/tmp/work/input-${TAKE}` },
+      ]);
+    });
+
     it('still asks for the steps left on the cloud, and names only those', async () => {
       const { client, context } = withLocal(composition({ shots: [shot()] }), { clips: 'local' });
       expect(await productionGenerateShotTool.needsApproval?.({ compositionId: ID }, context)).toBe(true);
