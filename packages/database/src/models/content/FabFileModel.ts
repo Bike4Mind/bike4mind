@@ -3173,18 +3173,27 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     );
   }
 
-  async resetChunkStateByIds(ids: string[], options: { concurrency?: number } = {}): Promise<string[]> {
+  async resetChunkStateByIds(
+    ids: string[],
+    options: { concurrency?: number; supersedeRunning?: boolean } = {}
+  ): Promise<string[]> {
     if (ids.length === 0) return [];
     // The ONE reset shape for re-chunking, shared by the bulk "Rebuild passages" wave and the
     // per-file reprocess route, so the two cannot drift on which fields they clear.
     //
-    // `isChunking: {$ne: true}` is a REQUIRED precondition, not a claim. The reset writes
+    // `isChunking: {$ne: true}` is a REQUIRED precondition by default, not a claim. The reset writes
     // isChunking:false, so without it a reset lands on a file a worker is actively chunking and
     // RELEASES that worker's lease - which is strictly worse than not claiming, because the freed
     // file can then be acquired by a second worker while the first is still inside chunkFabfile's
     // unconditional delete-then-insert. Per-document atomicity makes this race-free: a file that
     // raced to isChunking:true after selection is simply not reset, and its stray enqueue then
     // correctly LOSES the worker CAS instead of racing it.
+    //
+    // `supersedeRunning` is the one exception, for a content rewrite: the running worker holds the
+    // OLD text, so it must lose. Nulling `chunkClaimedAt` is what makes releasing its lease safe -
+    // `confirmChunkClaim` and its release both match on that stamp, so it can neither commit nor
+    // clear a successor's claim. The filter skips a never-chunked file, whose raw text is what
+    // readers already use; it is decided here because the caller's copy of the file can be stale.
     //
     // Returns the ids actually reset - never the input set - so the caller enqueues exactly what it
     // changed and its reported count cannot overstate the work.
@@ -3200,14 +3209,26 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     // other request - it stalls unrelated queries for the length of the wave. Purely a scheduling
     // bound: the per-document precondition and the exact returned-id set are unchanged.
     const concurrency = Math.max(1, options.concurrency ?? RESET_CONCURRENCY);
+    const precondition = options.supersedeRunning
+      ? {
+          deletedAt: null,
+          $or: [
+            { chunked: true },
+            { isChunking: true },
+            { chunkCount: { $gt: 0 } },
+            { chunkRebuildRequestedAt: { $ne: null } },
+          ],
+        }
+      : { isChunking: { $ne: true } };
     const results: (string | null)[] = [];
     for (let i = 0; i < ids.length; i += concurrency) {
       const batch = await Promise.all(
         ids.slice(i, i + concurrency).map(async id => {
           const doc = await this.fabFileModel.findOneAndUpdate(
-            { _id: id, isChunking: { $ne: true } },
+            { _id: id, ...precondition },
             {
               $set: {
+                ...(options.supersedeRunning && { chunkClaimedAt: null }),
                 isChunking: false,
                 chunked: false,
                 chunkCount: 0,

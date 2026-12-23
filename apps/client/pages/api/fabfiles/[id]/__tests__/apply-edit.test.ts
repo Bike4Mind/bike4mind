@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   deleteObject: vi.fn(),
   assertRewriteFits: vi.fn(),
   commitContentRewrite: vi.fn(),
+  rebuildPassages: vi.fn(),
   applyEditedText: vi.fn(),
 }));
 
@@ -34,6 +35,9 @@ vi.mock('@server/utils/aiEditVersionRetention', async orig => ({
   ...(await orig<object>()),
   // Cap of 1: the retention cases below drop every version but the newest.
   getAiEditVersionRetention: async () => 1,
+}));
+vi.mock('@server/files/rebuildPassagesAfterRewrite', () => ({
+  rebuildPassagesAfterRewrite: h.rebuildPassages,
 }));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: {},
@@ -109,6 +113,15 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
       h.file = makeFile('text/plain');
     });
 
+    it('rebuilds the stored passages once, after the commit', async () => {
+      await call('new content!');
+
+      expect(h.rebuildPassages).toHaveBeenCalledExactlyOnceWith({ id: 'ff1', userId: 'u1' }, expect.anything());
+      expect(h.rebuildPassages.mock.invocationCallOrder[0]).toBeGreaterThan(
+        h.commitContentRewrite.mock.invocationCallOrder[0]
+      );
+    });
+
     it('charges the rewrite through the helper with the new byte size', async () => {
       await call('new content!');
 
@@ -125,6 +138,7 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
 
       // Rethrown as-is so the client still gets the used/limit numbers.
       await expect(call('new content!')).rejects.toMatchObject({ message: QUOTA, info: { used_bytes: 900 } });
+      expect(h.rebuildPassages).not.toHaveBeenCalled();
 
       expect(h.upload).not.toHaveBeenCalled();
       expect(h.commitContentRewrite).not.toHaveBeenCalled();
@@ -149,6 +163,7 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
       vi.mocked(fetch).mockResolvedValueOnce(new Response('AccessDenied', { status: 403 }));
 
       await expect(call('new content!')).rejects.toThrow('Failed to fetch file content from storage');
+      expect(h.rebuildPassages).not.toHaveBeenCalled();
       expect(h.upload).not.toHaveBeenCalled();
       expect(h.commitContentRewrite).not.toHaveBeenCalled();
     });
@@ -158,6 +173,15 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
     beforeEach(() => {
       h.file = makeFile(DOCX);
       h.applyEditedText.mockResolvedValue(Buffer.alloc(30));
+    });
+
+    it('rebuilds the stored passages once, after the commit', async () => {
+      await call('edited text');
+
+      expect(h.rebuildPassages).toHaveBeenCalledExactlyOnceWith({ id: 'ff1', userId: 'u1' }, expect.anything());
+      expect(h.rebuildPassages.mock.invocationCallOrder[0]).toBeGreaterThan(
+        h.commitContentRewrite.mock.invocationCallOrder[0]
+      );
     });
 
     it('repoints and charges in one helper call, guarded on the edited filePath', async () => {
@@ -182,6 +206,7 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
       h.commitContentRewrite.mockResolvedValue(false);
 
       await expect(call('edited text')).rejects.toThrow('modified by another edit');
+      expect(h.rebuildPassages).not.toHaveBeenCalled();
     });
   });
 });

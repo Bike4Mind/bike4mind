@@ -12,6 +12,7 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { BadRequestError, HTTPError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
+import { rebuildPassagesAfterRewrite } from '@server/files/rebuildPassagesAfterRewrite';
 import { deleteDroppedVersions, getAiEditVersionRetention } from '@server/utils/aiEditVersionRetention';
 import { TEXT_EDIT_BACKUP_PREFIX } from '@bike4mind/server-utils/utils/textEditBackupPrefix';
 import { isAiEditableOfficeMime, applyEditedText, appendEditedVersion, MAX_OFFICE_EDIT_BYTES } from '@bike4mind/utils';
@@ -136,6 +137,7 @@ const handler = baseApi()
           }
           // Only once the trimmed history is committed: a lost claim must leave history intact.
           await deleteDroppedVersions(droppedVersions);
+          await rebuildPassagesAfterRewrite({ id: String(file._id), userId: String(file.userId) }, req.logger);
 
           return res.json({
             success: true,
@@ -183,6 +185,7 @@ const handler = baseApi()
           },
           rewriteStorageDb
         );
+        await rebuildPassagesAfterRewrite({ id: String(file._id), userId: String(file.userId) }, req.logger);
 
         return res.json({
           success: true,

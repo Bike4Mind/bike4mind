@@ -25,6 +25,7 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { BadRequestError, HTTPError, NotFoundError } from '@bike4mind/utils';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
+import { rebuildPassagesAfterRewrite } from '@server/files/rebuildPassagesAfterRewrite';
 import { deleteDroppedVersions, getAiEditVersionRetention } from '@server/utils/aiEditVersionRetention';
 import { buildEditDiff } from '@server/utils/editDiff';
 import { getSettingsByNames } from '@bike4mind/utils';
@@ -459,6 +460,7 @@ Return only the edited content without any markdown code blocks or explanations.
               );
             }
 
+            await rebuildPassagesAfterRewrite({ id: String(file._id), userId: String(file.userId) }, req.logger);
             result.applied = true;
           }
 

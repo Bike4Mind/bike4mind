@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   getSignedUrl: vi.fn(),
   assertRewriteFits: vi.fn(),
   commitContentRewrite: vi.fn(),
+  rebuildPassages: vi.fn(),
   applyEditedText: vi.fn(),
   extractEditableText: vi.fn(),
   edited: 'edited',
@@ -25,6 +26,9 @@ vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown)
 vi.mock('@bike4mind/server-utils/utils/objectId', () => ({ isValidObjectId: () => true }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: () => ({ upload: h.upload, getSignedUrl: h.getSignedUrl }),
+}));
+vi.mock('@server/files/rebuildPassagesAfterRewrite', () => ({
+  rebuildPassagesAfterRewrite: h.rebuildPassages,
 }));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: {},
@@ -118,6 +122,15 @@ describe('POST /api/fabfiles/[id]/edit (applyImmediately) storage accounting', (
       h.edited = 'a much longer body';
     });
 
+    it('rebuilds the stored passages once, after the commit', async () => {
+      await call();
+
+      expect(h.rebuildPassages).toHaveBeenCalledExactlyOnceWith({ id: 'ff1', userId: 'u1' }, expect.anything());
+      expect(h.rebuildPassages.mock.invocationCallOrder[0]).toBeGreaterThan(
+        h.commitContentRewrite.mock.invocationCallOrder[0]
+      );
+    });
+
     it('charges the rewrite through the helper with the new byte size', async () => {
       await call();
 
@@ -133,8 +146,16 @@ describe('POST /api/fabfiles/[id]/edit (applyImmediately) storage accounting', (
 
       // Rethrown as-is so the client still gets the used/limit numbers.
       await expect(call()).rejects.toMatchObject({ message: QUOTA, info: { used_bytes: 900 } });
+      expect(h.rebuildPassages).not.toHaveBeenCalled();
       expect(h.upload).not.toHaveBeenCalled();
       expect(h.commitContentRewrite).not.toHaveBeenCalled();
+    });
+
+    it('leaves the stored passages alone when the upload fails', async () => {
+      h.upload.mockRejectedValueOnce(new Error('S3 down'));
+
+      await expect(call()).rejects.toThrow('S3 down');
+      expect(h.rebuildPassages).not.toHaveBeenCalled();
     });
 
     it('propagates a missing owner as a 404 rather than rewrapping it as a 400', async () => {
@@ -151,6 +172,15 @@ describe('POST /api/fabfiles/[id]/edit (applyImmediately) storage accounting', (
       h.edited = '[1] edited';
       h.extractEditableText.mockResolvedValue('[1] old');
       h.applyEditedText.mockResolvedValue(Buffer.alloc(30));
+    });
+
+    it('rebuilds the stored passages once, after the commit', async () => {
+      await call();
+
+      expect(h.rebuildPassages).toHaveBeenCalledExactlyOnceWith({ id: 'ff1', userId: 'u1' }, expect.anything());
+      expect(h.rebuildPassages.mock.invocationCallOrder[0]).toBeGreaterThan(
+        h.commitContentRewrite.mock.invocationCallOrder[0]
+      );
     });
 
     it('repoints and charges in one helper call, guarded on the edited filePath', async () => {
@@ -175,6 +205,7 @@ describe('POST /api/fabfiles/[id]/edit (applyImmediately) storage accounting', (
       h.commitContentRewrite.mockResolvedValue(false);
 
       await expect(call()).rejects.toThrow('modified by another edit');
+      expect(h.rebuildPassages).not.toHaveBeenCalled();
     });
   });
 });

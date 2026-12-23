@@ -15,6 +15,7 @@ import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigA
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
 import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import { assertDataLakeWriteScope } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
+import { rebuildPassagesAfterRewrite } from '@server/files/rebuildPassagesAfterRewrite';
 import type { Request } from 'express';
 
 type UpdateFabFileParams = Parameters<typeof fabFilesService.updateFabFile>[1];
@@ -79,6 +80,11 @@ export async function updateFileForUser(
       throw error;
     }
   });
+
+  // After the commit, so the worker reads the new row. `updateFabFile` ignores content for an image.
+  if (params.fileContent !== undefined && !updated.mimeType.startsWith('image/')) {
+    await rebuildPassagesAfterRewrite({ id: params.id, userId: String(updated.userId) }, req.logger);
+  }
 
   // After the commit, so an analytics failure cannot turn a saved edit into a 500.
   await logEventSafe(
