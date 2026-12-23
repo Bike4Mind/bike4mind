@@ -1815,6 +1815,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                         !isWithinSizeLimit(knowledgeItems[selectedTabIndex])
                       }
                       data-testid="knowledgeviewer-ai-edit-btn"
+                      aria-label="Edit with AI"
                     >
                       <EditOutlinedIcon />
                     </IconButton>
@@ -1859,6 +1860,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                         },
                       }),
                     })}
+                    data-testid="knowledgeviewer-copy-btn"
+                    aria-label="Copy content"
                   >
                     {isCopying ? <CheckIcon sx={{ fontSize: 16 }} /> : <ContentCopyIcon sx={{ fontSize: 16 }} />}
                   </IconButton>
