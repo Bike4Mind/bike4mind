@@ -130,18 +130,41 @@ describe('reading a call that brings commits in', () => {
     }
   );
 
-  it('reads a plain cd or pushd of an existing folder against that folder', async () => {
+  it('reads one leading cd of an existing folder, joined by &&, against that folder', async () => {
     const { project } = await fixture({ 'x.txt': 'x\n' });
     const sub = join(project, 'docs');
     await mkdir(sub, { recursive: true });
     const fromParent = dirname(project);
     const rel = `${basename(project)}/docs`;
-    for (const command of [`cd ${rel} && git pull`, `pushd ${rel}; git pull`, `cd ${rel} && cd .. && git pull`]) {
-      const call = readPullCall(command, fromParent);
-      expect(call?.unreadable, command).toBe(false);
-      expect(call?.targets, command).toEqual(['@{u}']);
-      expect(call?.directory, command).toBe(command.endsWith('cd .. && git pull') ? project : sub);
+    const call = readPullCall(`cd ${rel} && git pull`, fromParent);
+    expect(call?.unreadable).toBe(false);
+    expect(call?.targets).toEqual(['@{u}']);
+    expect(call?.directory).toBe(sub);
+    // Anything but one leading `cd <folder> &&` asks: a semicolon, pushd, a second or a trailing move, a `..`.
+    for (const command of [
+      `cd ${rel}; git pull`,
+      `pushd ${rel} && git pull`,
+      `cd ${rel} && cd .. && git pull`,
+      `cd ${rel} && git pull && cd ..`,
+      `git fetch && cd ${rel} && git pull`,
+      `cd ${rel}/.. && git pull`,
+    ]) {
+      expect(readPullCall(command, fromParent)?.unreadable, command).toBe(true);
     }
+  });
+
+  it('keeps an ordinary step after the pull quiet, and asks for one before it', async () => {
+    const { project } = await fixture({ 'x.txt': 'x\n' });
+    expect(readPullCall('git pull && pnpm install', project)?.unreadable).toBe(false);
+    expect(readPullCall('git pull; git log -1', project)?.unreadable).toBe(false);
+    expect(readPullCall('pnpm install && git pull', project)?.unreadable).toBe(true);
+  });
+
+  it('keeps an accented letter in a branch name quiet, and asks for other non-ASCII characters', async () => {
+    const { project } = await fixture({ 'x.txt': 'x\n' });
+    expect(readPullCall('git pull origin caf\u00e9', project)?.unreadable).toBe(false);
+    expect(readPullCall('git pull origin a\u00a0b', project)?.unreadable).toBe(true);
+    expect(readPullCall('git pull origin a\u2028b', project)?.unreadable).toBe(true);
   });
 
   describe('a folder it cannot place for certain', () => {
@@ -174,7 +197,7 @@ describe('reading a call that brings commits in', () => {
       ['a failing part before a move, then a pull and a move', 'git show nosuchref && cd docs; git pull; cd .'],
       ['a missing folder after the pull', 'cd docs && git pull && cd missing'],
       ['a folder change after another step', 'git status && cd docs && git pull'],
-      ['a non-ASCII character after the pull', 'git pull; echo caf\u00e9'],
+      ['a no-break space inside the pull', 'git pull origin a\u00a0b'],
     ])('asks instead of guessing: %s', async (_name, command) => {
       const folder = await arrange();
       const call = readPullCall(command, folder);
@@ -228,10 +251,10 @@ describe('reading a call that brings commits in', () => {
       expect(call?.fetches[0]).toBe(`git -C '${join(folder, 'fetch')}' fetch origin`);
     });
 
-    it('still follows a move that is the first step, and a chain of moves', async () => {
+    it('still follows a first move joined by &&, and nothing else', async () => {
       const folder = await arrange();
       expect(readPullCall('cd docs && git pull', folder)).toMatchObject({ unreadable: false });
-      expect(readPullCall('cd vendor && cd docs && git pull', folder)?.directory).toBe(join(folder, 'vendor/docs'));
+      expect(readPullCall('cd vendor && cd docs && git pull', folder)?.unreadable).toBe(true);
     });
   });
 

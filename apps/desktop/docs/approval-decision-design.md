@@ -185,14 +185,15 @@ Under a project folder:
   first, then compares the incoming file names with these places. If none is touched the call runs unchanged under
   the same sandbox profile. If one is, the call is not started; the model is told which files, and sending the same
   call again in that turn asks first.
-  A plain `cd` or `pushd` into an existing folder before the pull is followed, so the check reads the repository
-  the pull runs in. When where the call runs is not certain, it does not start and sending it again asks first:
-  a folder change that follows another step, a folder that is missing, a `..` after a symlink, a relative folder
-  while CDPATH is set, a glob, any character the shell may split differently, or a shell-state step such as an
-  assignment, `popd` or `export`.
-  Such a step asks wherever it sits in the call, before or after the pull. CDPATH is read from the environment the
-  command will get, the start folder is taken as the shell sees it (a link to it counts as a link), and a folder
-  that cannot be entered asks too.
+  Only three shapes are read for certain: plain git parts, git parts with `-C <folder>`, and one `cd <folder>` as
+  the first part, joined by `&&`, before them. A folder word is certain when it is printable ASCII, has no `..`
+  and no symlink component, every component is an enterable folder, the start folder is its own realpath, and
+  CDPATH (read from the environment the command gets) does not apply. Any other plain chain that updates does not
+  start and asks on the retry: a `cd` with `;`, `pushd`, a second or later folder change, a shell-state step, a
+  part before the update that is not git, a folder it cannot place, or a character other than ASCII and letters
+  and digits of any script (so an accented branch name is quiet). Whichever part causes it, it counts wherever it
+  sits; ordinary steps after the last update, such as an install, do not. Calls holding quotes, pipes or
+  substitutions run unread, as before.
 
 Unchanged: a command the scan cannot follow that names `.claude` anywhere still asks every time
 (`settings-write-unfollowable`); a followed command is judged by the paths it reaches. A write the

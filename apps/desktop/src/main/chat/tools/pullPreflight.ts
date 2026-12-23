@@ -1,5 +1,5 @@
-import { accessSync, constants, lstatSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { accessSync, constants, lstatSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import { branchTracksUpstream, incomingPlaceChanges, pullRebases } from './shellWrites';
 
 /**
@@ -23,8 +23,8 @@ export interface PullCall {
 export type PreflightVerdict = { start: true } | { start: false; message: string; asksOnRetry: boolean };
 
 const SHELL_SPECIAL = /[|<>`$(){}\n\\"'*?~!#]/;
-/** Characters the shell may read differently from this parser: anything but tab, space and printable ASCII, and globs. */
-const DOUBTFUL = /[^\t\x20-\x7e]|[[\]]/;
+/** Characters the shell may read differently from this parser: not tab, space, printable ASCII or a letter or digit of any script (an accented branch name), and globs. */
+const DOUBTFUL = /[^\t\x20-\x7e\p{L}\p{M}\p{N}]|[[\]]/u;
 const REMOTE_OPTIONS = new Set(['-q', '--quiet', '-v', '--verbose', '--prune', '-p', '--tags', '--no-tags']);
 const UPDATE_OPTIONS = new Set([
   '--rebase',
@@ -51,38 +51,34 @@ const UPSTREAM = '@{u}';
 
 const quoted = (path: string): string => `'${path.replace(/'/g, `'\\''`)}'`;
 
-/** A folder, and whether the way to it went through a symlink (after which `..` is not a plain join). */
-interface Place {
-  directory: string;
-  viaLink: boolean;
+/** A shell word that is the same text to this parser and to the shell: printable ASCII, no specials, no option. */
+const LITERAL_WORD = /^[\x21-\x7e]+$/;
+const WORD_SPECIAL = /[|<>`$(){}\\"'*?~!#[\]&;]/;
+
+/** Whether the shell would start in `directory` itself rather than in the physical folder behind a link. */
+function isPhysical(directory: string): boolean {
+  try {
+    return realpathSync(directory) === directory;
+  } catch {
+    return false;
+  }
 }
 
 /**
- * Walks `word` from `from` one component at a time, as a shell's `cd` or git's `-C` would. Null when where it lands
- * could differ from a plain join: a component that is not an existing folder (the move would fail, or a `..` would
- * be normalized past it), or a `..` after a symlink (the shell goes by the link, git by its target).
+ * Where a `cd` or `git -C` word lands, when that is certain: printable ASCII, not an option, no `..`, and every
+ * component an existing real (not symlinked) folder that can be entered, from a start folder that is its own
+ * realpath. Otherwise null, and the call is not one of the plain shapes the check reads.
  */
-function walk(from: Place, word: string): Place | null {
-  let { directory, viaLink } = from;
-  if (word.startsWith('/')) {
-    directory = '/';
-    viaLink = false;
-  }
+function literalFolder(from: string, word: string, startIsPhysical: boolean): string | null {
+  if (!startIsPhysical) return null;
+  if (!LITERAL_WORD.test(word) || WORD_SPECIAL.test(word) || /^[-+]/.test(word)) return null;
+  let directory = word.startsWith('/') ? '/' : from;
   for (const part of word.split('/')) {
     if (part === '' || part === '.') continue;
-    if (part === '..') {
-      if (viaLink) return null;
-      directory = dirname(directory);
-      continue;
-    }
+    if (part === '..') return null;
     const next = join(directory, part);
     try {
-      if (lstatSync(next).isSymbolicLink()) {
-        if (!statSync(next).isDirectory()) return null;
-        viaLink = true;
-      } else if (!lstatSync(next).isDirectory()) {
-        return null;
-      }
+      if (!lstatSync(next).isDirectory()) return null;
       // A folder that cannot be entered would fail the move and any check fetch run in it.
       accessSync(next, constants.X_OK);
     } catch {
@@ -90,12 +86,11 @@ function walk(from: Place, word: string): Place | null {
     }
     directory = next;
   }
-  return { directory, viaLink };
+  return directory;
 }
 
 interface GitPart {
   directory: string;
-  viaLink: boolean;
   sub: string;
   /** Where the subcommand sits in `words`. */
   at: number;
@@ -105,26 +100,31 @@ interface GitPart {
   doubtful: boolean;
 }
 
-function gitPart(segment: string, from: Place): GitPart | null {
+function gitPart(segment: string, from: string, startIsPhysical: boolean): GitPart | null {
   const words = segment.trim().split(/\s+/);
   if (words[0] !== 'git') return null;
-  let place = from;
+  let directory = from;
   let doubtful = false;
   let at = 1;
   while (words[at] === '-C') {
     const folder = words[at + 1];
     if (folder === undefined) return null;
-    const landed = walk(place, folder);
+    const landed = literalFolder(directory, folder, startIsPhysical);
     if (landed === null) doubtful = true;
-    else place = landed;
+    else directory = landed;
     at += 2;
   }
   const sub = words[at];
   if (sub === undefined) return null;
-  return { ...place, sub, at, args: words.slice(at + 1), words, doubtful };
+  return { directory, sub, at, args: words.slice(at + 1), words, doubtful };
 }
 
-/** Reads `command` as a chain of plain parts joined by `&&` or `;`, or null when it holds anything else. */
+/**
+ * Reads `command` as a chain of plain parts joined by `&&` or `;`, or null when it holds anything else. Only three
+ * shapes are certain enough to check: plain git parts, git parts with `-C <literal folder>`, and exactly one
+ * `cd <literal folder>` as the first part, joined by `&&`, before them. A chain of plain parts that is anything else
+ * and runs an update comes back `unreadable`, which asks. A part that disqualifies the call does so wherever it sits.
+ */
 export function readPullCall(
   command: string,
   cwd: string,
@@ -132,40 +132,46 @@ export function readPullCall(
   cdpath: boolean = Boolean(process.env.CDPATH)
 ): PullCall | null {
   if (SHELL_SPECIAL.test(command)) return null;
-  const joined = command.replace(/&&/g, ';');
-  if (joined.includes('&')) return null;
+  if (command.replace(/&&/g, '').includes('&')) return null;
+  const pieces = command.split(/(&&|;)/);
   const call: PullCall = { fetches: [], targets: [], directory: cwd, modes: [], unreadable: false };
-  // The shell starts in the physical folder, so a start reached through a link is not a plain join either.
-  let cursor: Place = { directory: cwd, viaLink: physicalDiffers(cwd) };
-  let index = -1;
+  const startIsPhysical = isPhysical(cwd);
+  let directory = cwd;
   let lastUpdate = -1;
+  let lastUpdateEnd = 0;
   let lastForeign = -1;
-  let lastBlind = -1;
-  let lastDoubt = -1;
-  let otherSeen = false;
+  let disqualified = false;
   let found = false;
-  for (const segment of joined.split(';')) {
-    index += 1;
-    const moved = changeDirectory(segment, cursor, cdpath);
-    if (moved === null) lastBlind = index;
-    if (moved !== undefined) {
-      if (moved !== null) cursor = moved;
-      // A part before the move that can fail would, joined by `&&`, stop the move; the chain was split on both.
-      if (moved !== null && otherSeen) lastDoubt = index;
+  let offset = 0;
+  for (let index = 0; index * 2 < pieces.length; index += 1) {
+    const segment = pieces[index * 2] as string;
+    const joiner = pieces[index * 2 + 1];
+    offset += segment.length + (joiner?.length ?? 0);
+    const words = segment.trim().split(/\s+/);
+    if (words[0] === 'cd' || words[0] === 'pushd' || words[0] === 'popd') {
+      const landed =
+        index === 0 &&
+        words[0] === 'cd' &&
+        words.length === 2 &&
+        joiner === '&&' &&
+        !(cdpath && !/^(\/|\.\/)/.test(words[1] as string))
+          ? literalFolder(directory, words[1] as string, startIsPhysical)
+          : null;
+      if (landed === null) disqualified = true;
+      else directory = landed;
       continue;
     }
-    otherSeen = true;
     if (changesShellState(segment)) {
-      lastBlind = index;
+      disqualified = true;
       continue;
     }
-    const part = gitPart(segment, cursor);
+    const part = gitPart(segment, directory, startIsPhysical);
     if (part === null) {
       lastForeign = index;
       continue;
     }
     const { sub, args } = part;
-    if (part.doubtful && ['fetch', 'pull', 'merge', 'rebase'].includes(sub)) lastDoubt = index;
+    if (part.doubtful && ['fetch', 'pull', 'merge', 'rebase'].includes(sub)) disqualified = true;
     if (sub === 'fetch') {
       const own = part.words.slice(part.at);
       call.fetches.push(
@@ -176,6 +182,7 @@ export function readPullCall(
     if (sub !== 'pull' && sub !== 'merge' && sub !== 'rebase') continue;
     if (args.some(arg => IN_PROGRESS.has(arg))) continue;
     lastUpdate = index;
+    lastUpdateEnd = offset;
     call.modes.push(updateMode(sub, args));
     if (found && part.directory !== call.directory) call.unreadable = true;
     if (!found) call.directory = part.directory;
@@ -198,42 +205,18 @@ export function readPullCall(
     }
   }
   if (!found) return null;
-  // A step the walk cannot follow, a folder change after another step, or a doubtful character anywhere in a call
-  // that updates makes where it runs uncertain, whichever side of the update it sits on: the call asks instead.
-  // Plain steps that are not git before the update still leave the call unread, as before.
-  const uncertain = lastBlind > -1 || lastDoubt > -1 || DOUBTFUL.test(command);
-  if (uncertain) {
+  // A part before the update that is not git, and any character the shell may read differently from this parser up
+  // to the end of the last update, leave where the call runs uncertain. What follows the last update cannot change
+  // how it was read, so an ordinary step after it (an install, a log) does not matter.
+  if (lastForeign > -1 && lastForeign < lastUpdate) disqualified = true;
+  if (DOUBTFUL.test(command.slice(0, lastUpdateEnd))) disqualified = true;
+  if (disqualified) {
     call.unreadable = true;
     // No check fetch is run in a folder that may be the wrong one.
     call.fetches = [];
-  } else if (lastForeign > -1 && lastForeign < lastUpdate) {
-    return null;
   }
   if (call.targets.includes('')) call.unreadable = true;
   return call;
-}
-
-/**
- * A plain `cd <folder>` or `pushd <folder>` that is certain to land where a join says: the place it lands. Null when
- * it cannot be followed (no argument, an option, `-`, a folder the walk cannot place, or a relative word the
- * inherited CDPATH could send elsewhere); undefined when the segment is not a folder change.
- */
-function changeDirectory(segment: string, cursor: Place, cdpath: boolean): Place | null | undefined {
-  const words = segment.trim().split(/\s+/);
-  if (words[0] !== 'cd' && words[0] !== 'pushd') return undefined;
-  const [, folder, ...rest] = words;
-  if (folder === undefined || rest.length > 0 || folder.startsWith('-') || folder.startsWith('+')) return null;
-  if (cdpath && !/^(\/|\.\.?(\/|$))/.test(folder)) return null;
-  return walk(cursor, folder);
-}
-
-/** Whether the shell would start in a different folder than `directory` names (a link on the way, or no such folder). */
-function physicalDiffers(directory: string): boolean {
-  try {
-    return realpathSync(directory) !== directory;
-  } catch {
-    return true;
-  }
 }
 
 /** Builtins and assignments that change the shell's folder or variables, which later git parts are read against. */
@@ -241,7 +224,7 @@ function changesShellState(segment: string): boolean {
   const first = segment.trim().split(/\s+/)[0] ?? '';
   return (
     /^[A-Za-z_][A-Za-z0-9_]*=/.test(first) ||
-    ['popd', 'eval', 'source', '.', 'export', 'unset', 'set', 'exec'].includes(first)
+    ['eval', 'source', '.', 'export', 'unset', 'set', 'exec', 'builtin', 'command'].includes(first)
   );
 }
 
