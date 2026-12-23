@@ -254,4 +254,20 @@ describe('free-tier refusal in the public contracts', () => {
     );
     expect(undeclared.map(contract => contract.operationId)).toEqual([]);
   });
+
+  it('is named by the 403 description of every route that answers with it', () => {
+    // A turn exists before its model is admitted, so createSessionTurn reports the refusal in the stream.
+    const silent = refusingContracts().filter(
+      ({ operationId, responses }) =>
+        operationId !== 'createSessionTurn' && !responses[403]?.description.includes('model_requires_subscription')
+    );
+    expect(silent.map(contract => contract.operationId)).toEqual([]);
+  });
+
+  it('is not declared by the agent run start, which admits no model', () => {
+    const body = { error: 'refused', errorCode: 'model_requires_subscription', request_id: 'req-1' };
+    const schema = common.startAgentExecutionContract.responses[403].schema;
+    expect(schema.safeParse(body).success).toBe(false);
+    expect(schema.safeParse({ ...body, errorCode: 'org_tool_not_allowed' }).success).toBe(true);
+  });
 });
