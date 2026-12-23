@@ -6,6 +6,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 const mockSetLLM = vi.fn();
 const mockSelectSessionModel = vi.fn();
 let mockTools: string[] = [];
+const mockToast = vi.hoisted(() => ({ info: vi.fn(), success: vi.fn(), error: vi.fn() }));
+
+vi.mock('sonner', () => ({ toast: mockToast }));
 
 vi.mock('@client/app/utils/sessionsAPICalls', () => ({
   pushChatMessage: vi.fn().mockResolvedValue({}),
@@ -90,22 +93,14 @@ function setup() {
   });
 }
 
-function toastMessages(listener: ReturnType<typeof vi.fn>): unknown[] {
-  return listener.mock.calls.map(([event]) => (event as CustomEvent<{ message: string }>).detail.message);
-}
-
 describe('SessionsContext - deep research auto-disable on notebook switch', () => {
-  const toastListener = vi.fn();
-
   beforeEach(() => {
     vi.useFakeTimers();
     mockSetLLM.mockReset();
-    toastListener.mockReset();
-    window.addEventListener('show-toast', toastListener);
+    mockToast.info.mockReset();
   });
 
   afterEach(() => {
-    window.removeEventListener('show-toast', toastListener);
     vi.useRealTimers();
   });
 
@@ -121,9 +116,11 @@ describe('SessionsContext - deep research auto-disable on notebook switch', () =
     expect(mockSetLLM).toHaveBeenCalledWith({ tools: ['web_search'] });
 
     // The toast is deferred, so nothing fires until the timer elapses.
-    expect(toastListener).not.toHaveBeenCalled();
-    act(() => vi.advanceTimersByTime(1000));
-    expect(toastMessages(toastListener)).toEqual([DEEP_RESEARCH_TOAST]);
+    act(() => vi.advanceTimersByTime(999));
+    expect(mockToast.info).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(1));
+    expect(mockToast.info).toHaveBeenCalledTimes(1);
+    expect(mockToast.info).toHaveBeenCalledWith(DEEP_RESEARCH_TOAST);
   });
 
   it('keeps deep_research when a new chat swaps its optimistic id for the saved one', () => {
@@ -135,7 +132,7 @@ describe('SessionsContext - deep research auto-disable on notebook switch', () =
     act(() => vi.advanceTimersByTime(5000));
 
     expect(mockSetLLM).not.toHaveBeenCalled();
-    expect(toastListener).not.toHaveBeenCalled();
+    expect(mockToast.info).not.toHaveBeenCalled();
   });
 
   it('drops deep_research when the user opens another notebook while a new chat still has its optimistic id', async () => {
@@ -147,7 +144,8 @@ describe('SessionsContext - deep research auto-disable on notebook switch', () =
 
     expect(mockSetLLM).toHaveBeenCalledWith({ tools: ['web_search'] });
     act(() => vi.advanceTimersByTime(1000));
-    expect(toastMessages(toastListener)).toEqual([DEEP_RESEARCH_TOAST]);
+    expect(mockToast.info).toHaveBeenCalledTimes(1);
+    expect(mockToast.info).toHaveBeenCalledWith(DEEP_RESEARCH_TOAST);
   });
 
   it('leaves the tools alone and shows no toast when deep_research is not enabled', () => {
@@ -159,6 +157,6 @@ describe('SessionsContext - deep research auto-disable on notebook switch', () =
     act(() => vi.advanceTimersByTime(5000));
 
     expect(mockSetLLM).not.toHaveBeenCalled();
-    expect(toastListener).not.toHaveBeenCalled();
+    expect(mockToast.info).not.toHaveBeenCalled();
   });
 });
