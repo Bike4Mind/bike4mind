@@ -1649,6 +1649,7 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/slack/commands` | any | handler | - | - | no | - | 0 |
+| `/api/slack/connection-status` | GET | jwt | - | - | no | - | 0 |
 | `/api/slack/events` | POST | handler | - | - | no | - | 0 |
 | `/api/slack/export/async` | GET, POST | jwt+key | `admin:*` | POST: `settings:manage`; GET: `settings:manage` | no | - | 1: `components/admin/SlackWorkspacesTab.tsx` |
 | `/api/slack/export/channel` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/SlackWorkspacesTab.tsx` |
