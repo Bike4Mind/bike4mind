@@ -50,8 +50,13 @@ describe('readStoredFreeTierFeatureAccess', () => {
     expect(readStoredFreeTierFeatureAccess(stored)).toEqual({ rules: {}, discarded: [] });
   });
 
-  it.each([['not json'], [[]], [5]])('reports an unreadable value %j', stored => {
-    expect(readStoredFreeTierFeatureAccess(stored)).toEqual({ rules: {}, discarded: ['(whole value)'] });
+  it.each([['not json'], [[]], [5]])('refuses API keys for every feature on an unreadable value %j', stored => {
+    const { rules, discarded } = readStoredFreeTierFeatureAccess(stored);
+    expect(discarded).toEqual(['(whole value)']);
+    for (const feature of FREE_TIER_FEATURES) {
+      expect(resolveFreeTierModels(platform, rules, { feature })).toBe(platform);
+      expect(resolveFreeTierModels(platform, rules, { feature, viaApiKey: true }).size).toBe(0);
+    }
   });
 
   it('keeps the known fields and features beside unknown ones', () => {
@@ -62,13 +67,30 @@ describe('readStoredFreeTierFeatureAccess', () => {
     });
   });
 
-  it.each([[{ models: [] }], [{ models: ['paid', ''] }], [{ models: 'all' }], ['paid'], [null]])(
-    'gives a feature stored as %j the platform allowlist and leaves the other rules alone',
+  it.each([
+    [{ models: [] }, []],
+    [{ models: ['clip', '', 5, ' b '] }, ['clip', 'b']],
+    [{ models: 'all' }, []],
+    [{ models: { list: ['clip'] } }, []],
+  ])('opens only the usable ids of a feature stored as %j', (malformed, usable) => {
+    const { rules, discarded } = readStoredFreeTierFeatureAccess({ tts: malformed, voiceConversation: voice });
+    expect(rules.voiceConversation).toEqual(voice);
+    expect(discarded).toEqual(['tts.models']);
+    for (const viaApiKey of [false, true]) {
+      const resolved = resolveFreeTierModels(platform, rules, { feature: 'tts', viaApiKey });
+      expect([...resolved]).toEqual(usable);
+      expect(resolved.textModelsOpen).toBeUndefined();
+    }
+  });
+
+  it.each([['paid'], [null], [['clip']]])(
+    'gives a feature stored as %j the platform allowlist without API keys and leaves the other rules alone',
     malformed => {
       const { rules, discarded } = readStoredFreeTierFeatureAccess({ tts: malformed, voiceConversation: voice });
       expect(rules.voiceConversation).toEqual(voice);
-      expect(discarded).toHaveLength(1);
+      expect(discarded).toEqual(['tts']);
       expect(resolveFreeTierModels(platform, rules, { feature: 'tts' })).toBe(platform);
+      expect(resolveFreeTierModels(platform, rules, { feature: 'tts', viaApiKey: true }).size).toBe(0);
     }
   );
 

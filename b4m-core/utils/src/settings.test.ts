@@ -47,7 +47,7 @@ describe('getSettingsValue - freeTierFeatureAccess', () => {
     expect(warn).not.toHaveBeenCalled();
 
     const newer = { voiceConversation: { ...voice, futureField: 5 }, tts: { models: [] } };
-    expect(read(newer)).toEqual({ voiceConversation: voice, tts: {} });
+    expect(read(newer)).toEqual({ voiceConversation: voice, tts: { models: [] } });
     read(newer);
     expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('voiceConversation.futureField, tts.models'));
     // Saving it still goes through the strict schema.

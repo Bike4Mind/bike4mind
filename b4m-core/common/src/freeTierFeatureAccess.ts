@@ -47,10 +47,14 @@ function parseStoredJson(stored: unknown): unknown {
   }
 }
 
+const usableModelIds = (stored: unknown): string[] =>
+  (Array.isArray(stored) ? stored : []).flatMap(id => (typeof id === 'string' && id.trim() ? [id.trim()] : []));
+
 /**
  * Reads a stored freeTierFeatureAccess value, which another release may have written: whatever this one cannot
- * use is dropped on its own and named in `discarded`. An unreadable `models` falls back to the platform
- * allowlist; an unreadable `allowApiKey` refuses API keys. Writes go through FreeTierFeatureAccessSchema.
+ * use is dropped on its own and named in `discarded`. An unreadable `models` keeps only its usable ids, so it
+ * never opens more than the list it stands for. An unreadable switch, rule or whole value refuses API keys;
+ * a rule or value unreadable as a whole keeps the platform allowlist. Writes go through FreeTierFeatureAccessSchema.
  */
 export function readStoredFreeTierFeatureAccess(stored: unknown): {
   rules: FreeTierFeatureAccess;
@@ -58,14 +62,22 @@ export function readStoredFreeTierFeatureAccess(stored: unknown): {
 } {
   const value = parseStoredJson(stored);
   if (value === undefined || value === null) return { rules: {}, discarded: [] };
-  if (!isPlainObject(value)) return { rules: {}, discarded: ['(whole value)'] };
+  if (!isPlainObject(value)) {
+    const rules = Object.fromEntries(FREE_TIER_FEATURES.map(feature => [feature, { allowApiKey: false }]));
+    return { rules, discarded: ['(whole value)'] };
+  }
 
   const rules: FreeTierFeatureAccess = {};
   const discarded: string[] = [];
   const { models: modelsSchema, allowApiKey: allowApiKeySchema } = FreeTierFeatureRuleSchema.shape;
   for (const [key, storedRule] of Object.entries(value)) {
     const feature = FreeTierFeatureSchema.safeParse(key);
-    if (!feature.success || !isPlainObject(storedRule)) {
+    if (!feature.success) {
+      discarded.push(key);
+      continue;
+    }
+    if (!isPlainObject(storedRule)) {
+      rules[feature.data] = { allowApiKey: false };
       discarded.push(key);
       continue;
     }
@@ -73,8 +85,8 @@ export function readStoredFreeTierFeatureAccess(stored: unknown): {
     for (const [field, fieldValue] of Object.entries(storedRule)) {
       if (field === 'models') {
         const models = modelsSchema.safeParse(fieldValue);
-        if (models.success) rule.models = models.data;
-        else discarded.push(`${key}.${field}`);
+        rule.models = models.success ? models.data : usableModelIds(fieldValue);
+        if (!models.success) discarded.push(`${key}.${field}`);
       } else if (field === 'allowApiKey') {
         const allowApiKey = allowApiKeySchema.safeParse(fieldValue);
         rule.allowApiKey = allowApiKey.success ? allowApiKey.data : false;
