@@ -191,12 +191,30 @@ const DiffPreview: React.FC<DiffPreviewProps> = ({
       <ModalDialog size="lg" sx={{ width: '90%', maxWidth: 1200, height: '90vh', maxHeight: 800 }}>
         <ModalClose />
         <DialogTitle>
-          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-              <GitCompare size={20} />
-              Diff Preview - {fileName}
+          {/* pr keeps the row clear of the absolutely positioned ModalClose */}
+          <Box
+            sx={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              rowGap: 1,
+              columnGap: 2,
+              width: '100%',
+              pr: 5,
+            }}
+          >
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }} data-testid="diff-preview-title">
+              <GitCompare size={20} style={{ flexShrink: 0 }} />
+              <Box
+                component="span"
+                sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                title={fileName}
+              >
+                Diff Preview - {fileName}
+              </Box>
             </Box>
-            <Box sx={{ display: 'flex', gap: 1 }}>
+            <Box sx={{ display: 'flex', flexShrink: 0, gap: 1 }} data-testid="diff-preview-counters">
               <Chip color="success" size="sm">
                 +{diff.additions}
               </Chip>
