@@ -77,13 +77,13 @@ function savedRule(): PermissionRuleSet {
   return new PermissionRuleSet(rule ? [rule] : []);
 }
 
-async function verdict(
+async function decided(
   typed: string,
   mode: Mode,
   profile: Profile,
   chat: Chat = 'wrote',
   rules?: PermissionRuleSet
-): Promise<string> {
+): Promise<{ verdict: string; codes: readonly string[] }> {
   const command = profile === 'outside' ? `${typed}\ngit fetch` : typed;
   const sessionId = `parity-${chat}`;
   const context = {
@@ -106,7 +106,11 @@ async function verdict(
     looping: false,
     sessionId,
   });
-  return decision.verdict;
+  return { verdict: decision.verdict, codes: prompt?.reasonCodes ?? [] };
+}
+
+async function verdict(...input: Parameters<typeof decided>): Promise<string> {
+  return (await decided(...input)).verdict;
 }
 
 describe('a chat-written script named by a command substitution', () => {
@@ -175,13 +179,26 @@ describe('a file pattern once the record no longer lists every write', () => {
     'timeout 60 rg "foo.*bar" src',
     'timeout 60 rg foo src/*.ts',
     'timeout 60 grep x src/*.ts',
-    'python3 -c "print(d[0])"',
-    'python3 -c "print(2 * 3)"',
-    'node -e "console.log([1,2])"',
     'bash none*.sh',
   ])('runs when it matches no file or is only read: %j', async command => {
-    expect(await verdict(command, 'auto', 'none', 'overflowed')).toBe('allow');
+    const decision = await decided(command, 'auto', 'none', 'overflowed');
+    expect(decision.codes).not.toContain('session-code-unchecked');
+    expect(decision.verdict).toBe('allow');
   });
+
+  it.each(['python3 -c "print(d[0])"', 'python3 -c "print(2 * 3)"', 'node -e "console.log([1,2])"'])(
+    'adds no reason to inline code that matches no file: %j',
+    async command => {
+      const { verdict: answer, codes } = await decided(command, 'auto', 'none', 'overflowed');
+      expect(codes).not.toContain('session-code-unchecked');
+      // Off macOS, inline code with no sandbox asks for its unread writes in any chat, whatever the record holds.
+      const asks = process.platform !== 'darwin';
+      expect({ answer, unreadWrite: codes.includes('unread-write') }).toEqual({
+        answer: asks ? 'ask' : 'allow',
+        unreadWrite: asks,
+      });
+    }
+  );
 
   it.each([
     'bash x*.sh',
