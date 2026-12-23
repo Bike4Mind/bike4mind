@@ -283,7 +283,7 @@ const FileBrowserItemActions: FC<{
             <CreateNewFolderOutlinedIcon />
             Add to project
           </MenuItem>
-          {!isSharedToMe && !repairState && !file.error && (
+          {!isSharedToMe && !repairState && (!file.error || file.vectorized) && (
             <MenuItem onClick={() => setShowChunkModal(true)} sx={{ py: 1, mb: 0.125 }}>
               <SegmentIcon sx={{ fontSize: '18px' }} />
               Vectorize
