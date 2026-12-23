@@ -58,7 +58,7 @@
     "@ladle/react": "5.1.1",
     "@mui/joy": "^5.0.0-beta.52",
     "@mui/system": "^5.15.15",
-    "@tanstack/react-router": "^1.170.44",
+    "@tanstack/react-router": "^1.171.0",
     "@types/node": "^24.0.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
