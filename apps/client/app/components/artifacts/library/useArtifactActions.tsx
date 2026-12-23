@@ -12,6 +12,8 @@ import {
   unpublishArtifactSource,
   type ManagedArtifact,
 } from '@client/app/utils/publishApi';
+import { ShareWithOrganizationDialog } from '@client/app/components/artifacts/organization/ShareWithOrganizationDialog';
+import { useOrgArtifactList } from '@client/app/hooks/data/orgArtifacts';
 import { ArtifactDeleteDialog } from './ArtifactDeleteDialog';
 import { ArtifactRenameDialog } from './ArtifactRenameDialog';
 import { ArtifactUnpublishDialog } from './ArtifactUnpublishDialog';
@@ -29,6 +31,7 @@ export type ArtifactActionTarget = {
   id: string;
   title: string;
   type: ArtifactType;
+  /** Also the current version's number: versions count up from 1. */
   versionCount: number;
   /** The newest live page and how many live pages there are, or null when the artifact is not published. */
   live: { url: string; viewCount: number; liveCount: number } | null;
@@ -41,6 +44,7 @@ type PendingDialog =
   | { kind: 'unpublish'; target: ArtifactActionTarget }
   | { kind: 'unpublishPage'; page: ManagedArtifact }
   | { kind: 'rename'; target: ArtifactActionTarget }
+  | { kind: 'shareWithOrganization'; target: ArtifactActionTarget }
   | null;
 
 export const displayTitle = (title: string | undefined) => title || 'Untitled artifact';
@@ -77,6 +81,7 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
   const [dialog, setDialog] = useState<PendingDialog>(null);
   const [pageModal, setPageModal] = useState<ArtifactPageModalTarget | null>(null);
   const publishingRef = useRef(false);
+  const { organizations: shareOrganizations } = useOrgArtifactList();
 
   const refreshArtifact = useCallback(
     (artifactId: string) =>
@@ -227,6 +232,7 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
   const closeDialog = () => setDialog(null);
   const deleteTarget = dialog?.kind === 'delete' ? dialog.target : null;
   const renameTarget = dialog?.kind === 'rename' ? dialog.target : null;
+  const shareTarget = dialog?.kind === 'shareWithOrganization' ? dialog.target : null;
 
   const dialogs = (
     <>
@@ -268,6 +274,13 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
         onCancel={closeDialog}
         onSave={title => renameTarget && confirmOnce(() => renameMutation.mutateAsync({ target: renameTarget, title }))}
       />
+      {shareTarget && shareOrganizations.length > 0 && (
+        <ShareWithOrganizationDialog
+          artifact={{ id: shareTarget.id, title: displayTitle(shareTarget.title), version: shareTarget.versionCount }}
+          organizations={shareOrganizations}
+          onClose={closeDialog}
+        />
+      )}
     </>
   );
 
@@ -286,6 +299,10 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
     requestUnpublish: (target: ArtifactActionTarget) => setDialog({ kind: 'unpublish', target }),
     requestDelete: (target: ArtifactActionTarget) => setDialog({ kind: 'delete', target }),
     requestRename: (target: ArtifactActionTarget) => setDialog({ kind: 'rename', target }),
+    /** False when the caller is in no organization that has sharing turned on. */
+    canShareWithOrganization: shareOrganizations.length > 0,
+    requestShareWithOrganization: (target: ArtifactActionTarget) =>
+      setDialog({ kind: 'shareWithOrganization', target }),
     dialogs,
   };
 }

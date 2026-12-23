@@ -115,6 +115,7 @@ const SubscribePage = lazy(() => import('./routes/subscribe'));
 const ArtifactsPage = lazy(() => import('./routes/artifacts/index'));
 const ExplorePage = lazy(() => import('./routes/explore/index'));
 const ArtifactPage = lazy(() => import('./routes/artifacts/$id'));
+const OrgArtifactPage = lazy(() => import('./routes/org-artifacts/$id'));
 const FunctionsPage = lazy(() => import('./routes/functions/index'));
 const FunctionPage = lazy(() => import('./routes/functions/$id'));
 const ComposerLabPage = lazy(() => import('./routes/composer-lab'));
@@ -1181,6 +1182,16 @@ const exploreRoute = createRoute({
   validateSearch: validateExploreSearch,
 });
 
+const orgArtifactRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/org-artifacts/$id',
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <OrgArtifactPage />
+    </Suspense>
+  ),
+});
+
 const artifactRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/artifacts/$id',
@@ -1752,6 +1763,7 @@ const routeTree = rootRoute.addChildren([
     spaceDetailRoute,
     artifactsRoute,
     artifactRoute,
+    orgArtifactRoute,
     exploreRoute,
     functionsRoute,
     functionRoute,

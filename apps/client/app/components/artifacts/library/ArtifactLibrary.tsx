@@ -20,10 +20,12 @@ import ViewListIcon from '@mui/icons-material/ViewList';
 import GridViewIcon from '@mui/icons-material/GridView';
 import type { ArtifactAccessLevel, ArtifactListFacets } from '@bike4mind/common';
 import { useArtifactLibrary } from '@client/app/hooks/data/artifacts';
+import { useOrgArtifactList } from '@client/app/hooks/data/orgArtifacts';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { useSlashToFocus } from '@client/app/hooks/useSlashToFocus';
 import { useArtifactLibraryView, type ArtifactLibraryView } from '@client/app/stores/useArtifactLibraryView';
 import { PUBLISH_ACCESS_META } from '@client/app/components/common/PublishAccessBadge';
+import { OrgArtifactList } from '@client/app/components/artifacts/organization/OrgArtifactList';
 import { ArtifactLibraryTable, ArtifactLibraryTableSkeleton } from './ArtifactLibraryTable';
 import { ArtifactLibraryGrid, ArtifactLibraryGridSkeleton } from './ArtifactLibraryGrid';
 import { ArtifactFilterPopover, type FilterGroup } from './ArtifactFilterPopover';
@@ -120,8 +122,12 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
     if (routeQ !== query) onSearchChange({ ...filters, q: query || undefined });
   }, [query, routeQ, filters, onSearchChange]);
 
+  const { isAvailable: hasOrgArtifacts, isHidden: orgArtifactsHidden } = useOrgArtifactList();
+  // A link to the Organization segment opens the default view for someone who does not have it.
+  const explicitStatus = filters.show === 'organization' && orgArtifactsHidden ? undefined : filters.show;
   const [liveFacet, setLiveFacet] = useState<number | undefined>(undefined);
-  const { status, resolving, fellBackToAll } = useDefaultStatus(filters.show, liveFacet);
+  const { status, resolving, fellBackToAll } = useDefaultStatus(explicitStatus, liveFacet);
+  const isOrganization = status === 'organization';
   const { sortBy, sortOrder } = ARTIFACT_LIBRARY_SORTS[sortKey];
   const {
     data,
@@ -137,7 +143,8 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
     search: query,
     sortBy,
     sortOrder,
-    liveStatus: status === 'all' ? undefined : status,
+    // The Organization segment has its own list; this one then only feeds the other segments' counts.
+    liveStatus: status === 'all' || isOrganization ? undefined : status,
     access: status === 'live' ? access : [],
     type: apiTypesFor(typeChips),
     facets: true,
@@ -160,6 +167,7 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
     if (facets) setLiveFacet(facets.live);
   }, [facets]);
 
+  const isDimmed = isPlaceholderData && !isOrganization;
   const hasFilters = Boolean(query) || access.length > 0 || typeChips.length > 0;
   const isFiltering = hasFilters || status !== 'all';
 
@@ -212,6 +220,7 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
   ];
 
   const renderBody = () => {
+    if (isOrganization) return <OrgArtifactList />;
     const awaitingDefault = (resolving && !(facets && facets.live > 0)) || (fellBackToAll && isPlaceholderData);
     if (isPending || (awaitingDefault && !error)) {
       return view === 'grid' ? <ArtifactLibraryGridSkeleton /> : <ArtifactLibraryTableSkeleton />;
@@ -279,7 +288,14 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
           }
           value={search}
           onChange={event => setSearch(event.target.value)}
-          sx={{ flex: '1 1 260px', maxWidth: { sm: 360 }, minWidth: 0, ml: heading ? { sm: 'auto' } : undefined }}
+          sx={{
+            flex: '1 1 260px',
+            maxWidth: { sm: 360 },
+            minWidth: 0,
+            // Search, filters and sorting work on the user's own artifacts only.
+            display: isOrganization ? 'none' : undefined,
+            ml: heading ? { sm: 'auto' } : undefined,
+          }}
           slotProps={{
             input: {
               ref: searchInputRef,
@@ -296,13 +312,20 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
         data-testid="artifact-library-filters"
       >
         <Box sx={{ maxWidth: '100%', overflowX: 'auto' }}>
-          <StatusSegments value={status} onChange={selectStatus} facets={facets} />
+          <StatusSegments
+            value={status}
+            onChange={selectStatus}
+            facets={facets}
+            showOrganization={hasOrgArtifacts || isOrganization}
+          />
         </Box>
-        <ArtifactFilterPopover
-          groups={filterGroups}
-          onClearAll={() => update({ access: undefined, type: undefined })}
-        />
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 'auto' }}>
+        {!isOrganization && (
+          <ArtifactFilterPopover
+            groups={filterGroups}
+            onClearAll={() => update({ access: undefined, type: undefined })}
+          />
+        )}
+        <Box sx={{ display: isOrganization ? 'none' : 'flex', alignItems: 'center', gap: 1, ml: 'auto' }}>
           <Select
             size="sm"
             variant="plain"
@@ -342,16 +365,16 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
       {/* Stale rows stay on screen, dimmed and inert, while a filter or sort change loads. */}
       <Box
         sx={{
-          opacity: isPlaceholderData ? 0.6 : 1,
-          pointerEvents: isPlaceholderData ? 'none' : undefined,
+          opacity: isDimmed ? 0.6 : 1,
+          pointerEvents: isDimmed ? 'none' : undefined,
           minWidth: 0,
         }}
-        aria-busy={isPlaceholderData}
+        aria-busy={isDimmed}
       >
         {renderBody()}
       </Box>
 
-      {!isPending && !error && artifacts.length > 0 && (
+      {!isOrganization && !isPending && !error && artifacts.length > 0 && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
           <Typography level="body-sm" textColor="text.tertiary" data-testid="artifact-library-count">
             Showing {artifacts.length} of {Math.max(total, artifacts.length)}
