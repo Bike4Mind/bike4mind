@@ -345,6 +345,9 @@ describe('shellFloorReasons: jq filters as the shell passes them on', () => {
     String.raw`'. | '$'\x65nv'`,
     `'. | '$"env"`,
     String.raw`". | "$'\x65nv'`,
+    String.raw`'1,'\ env`,
+    `'(env, 1)' \\\n`,
+    `'1 | env'\\\n`,
   ];
 
   it.each(FILTERS)('holds the filter %s for jq and each form of the gh option', filter => {
@@ -395,6 +398,20 @@ describe('shellFloorReasons: jq filters as the shell passes them on', () => {
     `gh pr create -t 'env fix' -b 'the env'`,
   ])('leaves %s alone', command => {
     expect(floor(command)).toEqual([]);
+  });
+
+  it.each([
+    `cat > notes.md <<'EOF'\nnpm publish\nEOF`,
+    `cat > notes.md <<'EOF'\nenv\nEOF`,
+    'ls # first; env',
+    `jq '"env"' f.json`,
+    String.raw`jq '"\(.name) env \(.x)"' f.json`,
+    String.raw`jq '.a,'\ .env f.json`,
+    `jq '(.env, 1)' f.json \\\n`,
+  ])('leaves %s alone in the words the scan gives', async command => {
+    const scan = await scanShell(command, process.cwd(), [process.cwd()]);
+    const commands = scan?.commands.map(({ words }) => ({ words })) ?? [];
+    expect(codes(facts({ commands, script: command }))).toEqual([]);
   });
 });
 

@@ -160,6 +160,8 @@ export type ShellFloorFacts = {
   writes: readonly string[];
 };
 
+const ENVIRONMENT_DUMP_REASON = 'Prints the whole environment, secrets included.';
+
 /**
  * The shell-only floor items, as reasons the shell reports as stopping every mode. Each part is
  * read on its own words, so `npm test && npm publish` is held for the publish.
@@ -198,7 +200,7 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
         add('force-push', 'Force-pushes to a default or unnamed branch, which can overwrite work others share.');
       }
       if (dumpsEnvironment(words, wrapped, invoked[0] === words[0] ? literal.slice(1) : words.slice(1), source))
-        add('environment-dump', 'Prints the whole environment, secrets included.');
+        add('environment-dump', ENVIRONMENT_DUMP_REASON);
       if (mergesPullRequest(words)) add('pr-merge', 'Merges a pull request into a branch others share.');
       if (deletesContainerData(words)) {
         add('volume-delete', 'Deletes container volumes, whose data cannot be brought back.');
@@ -216,6 +218,7 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
       }
     }
   }
+  if (filterReadsEnvironment(facts.script ?? '')) add('environment-dump', ENVIRONMENT_DUMP_REASON);
   return reasons;
 }
 
@@ -552,6 +555,18 @@ function dumpsEnvironment(
   if (program !== 'jq' && program !== 'gh') return false;
   const filters = program === 'jq' ? jqFilterWords : ghJqFilters;
   return [literalArgs, decodedArgs(source)].some(list => filters(list).some(readsEnvironment));
+}
+
+/**
+ * Whether a jq or gh filter in `script` reads the environment, with its quotes read from the text itself. Only
+ * filters are read this way: a comment or heredoc line is a part here too, and must not count as a command.
+ */
+function filterReadsEnvironment(script: string): boolean {
+  return quotedShellParts(script.replace(/\\\r?\n/g, '\\\n')).some(part => {
+    const { words, wrapped, invoked, literal } = commandWords(shellWords(part));
+    if (words[0] !== 'jq' && words[0] !== 'gh') return false;
+    return dumpsEnvironment(words, wrapped, invoked[0] === words[0] ? literal.slice(1) : words.slice(1), part);
+  });
 }
 
 /**
