@@ -265,6 +265,7 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import type { ImageToolConfig } from './tools/implementation/imageGeneration';
 import {
   applyModerationHit,
+  isModerationBlock,
   isModerationStrike,
   MODERATION_POLICY,
   moderationEscalationAlert,
@@ -3252,11 +3253,19 @@ export class ChatCompletionProcess {
             await new OpenaiModerationsService(moderationOpenaiKey, logger).checkPrompt(message);
           } catch (moderationError) {
             if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
-            // On a flag, record a per-user moderation hit and auto-escalate (throttle to
-            // suspend_pending) BEFORE rethrowing to block this prompt. Recording
+            // A flag below the block floor (see isModerationBlock) is only logged and the turn
+            // continues. A blocking flag records a per-user moderation hit and auto-escalates
+            // (throttle to suspend_pending) BEFORE rethrowing to block this prompt. Recording
             // must never mask the block, so its own failure is swallowed with a warning.
             // A flag the turn's key is excepted from does neither: the turn continues.
-            if (!(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))) {
+            if (!isModerationBlock(moderationError)) {
+              logger.info('[Moderation] Prompt flag below the block floor; turn continued', {
+                provider: 'openai',
+                categories: moderationError.categories,
+              });
+            } else if (
+              !(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))
+            ) {
               throw await this.recordPromptModerationHit('openai', moderationError, questId, logger);
             }
           }
@@ -3273,6 +3282,9 @@ export class ChatCompletionProcess {
               await this.getBedrockGuardrailsService(guardrailId, guardrailVersion, logger).checkPrompt(message);
             } catch (moderationError) {
               if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
+              // No isModerationBlock gate, unlike the OpenAI branch above: Bedrock reports no
+              // per-category scores, so every Bedrock flag is already a strike and the gate
+              // would be a no-op. Add one here if Bedrock ever starts reporting confidence.
               if (!(await this.keyModerationExceptionApplies('bedrock', moderationError.categories, questId, logger))) {
                 throw await this.recordPromptModerationHit('bedrock', moderationError, questId, logger);
               }
