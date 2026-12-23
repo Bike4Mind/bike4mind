@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { Profiler, useImperativeHandle, type Ref } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -104,16 +106,23 @@ vi.mock('./reward/RewardSection', () => ({
     ref,
     campaignId,
     onDirtyChange,
+    onRaisedMaxSpendChange,
   }: {
     ref?: Ref<{ save: () => Promise<boolean> }>;
     campaignId?: string;
     onDirtyChange?: (dirty: boolean) => void;
+    onRaisedMaxSpendChange?: (maxSpend: number | null) => void;
   }) => {
     useImperativeHandle(ref, () => ({ save: reward.save }));
     return (
-      <button data-testid="reward-section-stub" data-campaign-id={campaignId} onClick={() => onDirtyChange?.(true)}>
-        edit reward
-      </button>
+      <>
+        <button data-testid="reward-section-stub" data-campaign-id={campaignId} onClick={() => onDirtyChange?.(true)}>
+          edit reward
+        </button>
+        <button data-testid="reward-section-raise-stub" onClick={() => onRaisedMaxSpendChange?.(12345678)}>
+          raise max spend
+        </button>
+      </>
     );
   },
 }));
@@ -797,27 +806,26 @@ describe('EmailJobDetail', () => {
     });
   });
 
-  // jsdom's getComputedStyle ignores @media rules, so read the declarations emitted for the element's
-  // classes inside the `min-width` query for a breakpoint (0px is the phone-first base, 900px is md).
-  const declared = (testId: string, minWidth: string) => {
-    const classes = Array.from(screen.getByTestId(testId).classList);
+  // jsdom's getComputedStyle ignores @media and @container rules, so read the declarations emitted for the
+  // element's classes inside the at-rule with this condition.
+  const declaredUnder = (element: Element, condition: string) => {
     const found: Record<string, string> = {};
     for (const sheet of Array.from(document.styleSheets)) {
       for (const rule of Array.from(sheet.cssRules)) {
-        if (
-          !(rule instanceof CSSMediaRule) ||
-          !rule.conditionText.replace(/\s/g, '').includes(`(min-width:${minWidth})`)
-        ) {
-          continue;
-        }
-        for (const inner of Array.from(rule.cssRules)) {
-          if (!(inner instanceof CSSStyleRule) || !classes.some(c => inner.selectorText === `.${c}`)) continue;
+        if (!('conditionText' in rule && 'cssRules' in rule)) continue;
+        if (!String(rule.conditionText).replace(/\s/g, '').includes(condition)) continue;
+        for (const inner of Array.from(rule.cssRules as CSSRuleList)) {
+          if (!(inner instanceof CSSStyleRule)) continue;
+          if (!Array.from(element.classList).some(c => inner.selectorText === `.${c}`)) continue;
           for (const name of Array.from(inner.style)) found[name] = inner.style.getPropertyValue(name);
         }
       }
     }
     return found;
   };
+  // The `min-width` query for a breakpoint: 0px is the phone-first base, 900px is md.
+  const declared = (testId: string, minWidth: string) =>
+    declaredUnder(screen.getByTestId(testId), `(min-width:${minWidth})`);
 
   describe('send me a test', () => {
     beforeEach(() => {
@@ -1567,19 +1575,19 @@ describe('EmailJobDetail', () => {
     });
   });
 
-  it('stacks the form and preview columns on a narrow window and keeps the 50/50 split from md up', () => {
+  it('stacks the form and preview columns on a narrow page and splits them 50/50 on a wide one', () => {
     renderDetail('job1');
 
-    expect(declared('email-job-detail-columns', '0px')['flex-direction']).toBe('column');
-    expect(declared('email-job-detail-form-column', '0px')).toMatchObject({ width: '100%' });
-    expect(declared('email-job-detail-preview-column', '0px')).toMatchObject({ width: '100%' });
+    const columns = screen.getByTestId('email-job-detail-columns');
+    const form = screen.getByTestId('email-job-detail-form-column');
+    const preview = screen.getByTestId('email-job-detail-preview-column');
+    expect(getComputedStyle(columns).flexDirection).toBe('column');
+    expect(getComputedStyle(form)).toMatchObject({ width: '100%', minWidth: '0px' });
+    expect(getComputedStyle(preview)).toMatchObject({ width: '100%', minWidth: '0px' });
 
-    expect(getComputedStyle(screen.getByTestId('email-job-detail-form-column')).minWidth).toBe('0px');
-    expect(getComputedStyle(screen.getByTestId('email-job-detail-preview-column')).minWidth).toBe('0px');
-
-    expect(declared('email-job-detail-columns', '900px')['flex-direction']).toBe('row');
-    expect(declared('email-job-detail-form-column', '900px')).toMatchObject({ width: '50%' });
-    expect(declared('email-job-detail-preview-column', '900px')).toMatchObject({ width: '50%' });
+    expect(declaredUnder(columns, '(min-width:40rem)')['flex-direction']).toBe('row');
+    expect(declaredUnder(form, '(min-width:40rem)').width).toBe('50%');
+    expect(declaredUnder(preview, '(min-width:40rem)').width).toBe('50%');
   });
 
   it('fills the width with the recipient select on phones and floors it at 250px from sm up', () => {
@@ -1589,24 +1597,28 @@ describe('EmailJobDetail', () => {
     expect(declared('email-job-preview-recipient-select', '600px')['min-width']).toBe('250px');
   });
 
-  it('swaps the form column divider from the bottom edge to the right edge at md', () => {
+  it('swaps the form column divider from the bottom edge to the right edge on a wide page', () => {
     renderDetail('job1');
 
-    expect(declared('email-job-detail-form-column', '0px')['border-bottom']).toBe('1px solid');
-    expect(declared('email-job-detail-form-column', '900px')['border-right']).toBe('1px solid');
+    const form = screen.getByTestId('email-job-detail-form-column');
+    expect(getComputedStyle(form).borderBottom).toMatch(/^1px solid/);
+    expect(declaredUnder(form, '(min-width:40rem)')).toMatchObject({
+      'border-bottom-style': 'none',
+      'border-right-style': 'solid',
+    });
   });
 
-  it('moves the campaign title to its own row below sm so Save and the chips keep their full size', () => {
-    m.job = { ...draftJob(EmailJobOverallStatus.COMPLETE), isTestMode: true };
+  it('shows the whole campaign name in the header, following the name field', () => {
     renderDetail('job1');
 
-    expect(getComputedStyle(screen.getByTestId('email-job-detail-header')).flexWrap).toBe('wrap');
-    expect(declared('email-job-detail-title', '0px')).toMatchObject({ order: '1', 'flex-basis': '100%' });
-    const wide = declared('email-job-detail-title', '600px');
-    expect(wide.order).toBe('0');
-    expect(wide['flex-basis']).toMatch(/^0(px|%)?$/);
-    expect(wide['min-width']).toBe('9rem');
-    expect(getComputedStyle(screen.getByTestId('email-job-detail-actions')).flexShrink).toBe('0');
+    const title = within(screen.getByTestId('email-job-detail-title')).getByRole('heading');
+    expect(title).toHaveTextContent(/^Draft job$/);
+    expect(getComputedStyle(title).whiteSpace).not.toBe('nowrap');
+    expect(getComputedStyle(title).textOverflow).not.toBe('ellipsis');
+
+    // Following the field, not the saved job, keeps the title from changing length when a save returns.
+    fireEvent.change(screen.getByDisplayValue('Draft job'), { target: { value: 'Renamed' } });
+    expect(title).toHaveTextContent(/^Renamed$/);
   });
 
   it('keeps the header height the same whatever chips and Save label it shows', () => {
@@ -1614,30 +1626,107 @@ describe('EmailJobDetail', () => {
     renderDetail('job1');
 
     const title = screen.getByTestId('email-job-detail-title');
-    expect(getComputedStyle(title).flexWrap).not.toBe('wrap');
-    expect(getComputedStyle(within(title).getByText('Draft job')).whiteSpace).toBe('nowrap');
-    expect(within(title).getByText('Draft job')).toHaveAttribute('title', 'Draft job');
-    expect(declared('email-job-detail-actions', '0px')['flex-basis']).toBe('100%');
-    expect(declared('email-job-detail-actions', '1200px')['flex-basis']).toBe('auto');
+    const chips = within(title).getByText('TEST').closest('.MuiChip-root')?.parentElement as HTMLElement;
+    expect(chips).not.toContainElement(within(title).getByRole('heading'));
+    expect(getComputedStyle(chips).height).toBe('1.5rem');
+    expect(declaredUnder(chips, '(max-width:16rem)').height).toBe('3rem');
+    expect(getComputedStyle(title).flexBasis).toBe('100%');
+
+    fireEvent.click(screen.getByTestId('reward-section-raise-stub'));
+    const save = screen.getByTestId('email-job-detail-save-btn');
+    expect(save).toHaveTextContent('Save (max spend 12,345,678 credits)');
+    // The long label wraps inside its button, into room the row already keeps.
+    expect(getComputedStyle(save).whiteSpace).not.toBe('nowrap');
+    expect(getComputedStyle(save).lineHeight).toBe('1.25');
+    const actions = screen.getByTestId('email-job-detail-actions');
+    expect(getComputedStyle(actions)).toMatchObject({ flexBasis: '100%', minHeight: '3rem' });
+    expect(declaredUnder(actions, '(max-width:16rem)')).toMatchObject({
+      'flex-direction': 'column',
+      'min-height': '6.75rem',
+    });
   });
 
-  it('shows the lock hint below the audience cards, so a status change does not move them', () => {
+  it('puts the header on one row by its own width in rem, not by the window width', () => {
+    renderDetail('job1');
+
+    expect(getComputedStyle(screen.getByTestId('email-job-detail')).containerType).toBe('inline-size');
+    const actions = screen.getByTestId('email-job-detail-actions');
+    expect(declaredUnder(actions, '(min-width:40rem)')['flex-basis']).toBe('auto');
+    expect(declaredUnder(screen.getByTestId('email-job-detail-title'), '(min-width:40rem)').order).toBe('1');
+    for (const width of ['600px', '900px', '1200px']) {
+      expect(declared('email-job-detail-actions', width)).toEqual({});
+      expect(declared('email-job-detail-title', width)).toEqual({});
+    }
+  });
+
+  it('explains the audience lock above the cards, with the same text before and during the lock', () => {
+    const { unmount } = renderDetail('job1');
+    const picker = screen.getByTestId('email-job-audience-picker');
+    expect(screen.getByTestId('email-job-audience-lock-hint')).toBeVisible();
+    const openText = screen.getByTestId('email-job-audience-lock-hint').textContent;
+    expect(picker).not.toHaveAttribute('aria-describedby');
+    unmount();
+
     m.job = { ...draftJob(EmailJobOverallStatus.DRAFT), status: EmailJobStatus.SCHEDULED };
     renderDetail('job1');
 
-    const position = screen
-      .getByTestId('email-job-audience-picker')
-      .compareDocumentPosition(screen.getByTestId('email-job-audience-locked-hint'));
-    expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(getComputedStyle(audienceRadio('both')).cursor).toBe('default');
+    const hint = screen.getByTestId('email-job-audience-lock-hint');
+    expect(hint.textContent).toBe(openText);
+    expect(hint.className).toContain('MuiAlert-variantSoft');
+    const locked = screen.getByTestId('email-job-audience-picker');
+    expect(hint.compareDocumentPosition(locked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(locked).toHaveAccessibleDescription(/locked while the campaign is scheduled, queued or sending/);
   });
 
-  it('squares the overlay radio and rings the whole card on keyboard focus', () => {
+  describe('with the global radio styles loaded', () => {
+    let globals: HTMLStyleElement;
+
+    beforeEach(() => {
+      globals = document.createElement('style');
+      globals.textContent = readFileSync(path.resolve(__dirname, '../../../globals.css'), 'utf8');
+      document.head.appendChild(globals);
+    });
+    afterEach(() => globals.remove());
+
+    // jsdom ignores specificity, so rank the matching rules here: !important, then specificity. A tie goes to
+    // globals.css, since the order of the two sheets is not guaranteed.
+    const cascaded = (element: Element, property: string) => {
+      let winner = { rank: -1, value: '' };
+      for (const sheet of Array.from(document.styleSheets)) {
+        for (const rule of Array.from(sheet.cssRules)) {
+          if (!(rule instanceof CSSStyleRule) || !rule.style.getPropertyValue(property)) continue;
+          for (const selector of rule.selectorText.split(',')) {
+            if (!element.matches(selector)) continue;
+            const important = rule.style.getPropertyPriority(property) === 'important';
+            const specificity = (selector.match(/\.[\w-]+|\[[^\]]+\]|:[\w-]+/g) ?? []).length;
+            const rank = (important ? 1000 : 0) + specificity * 2 + (sheet === globals.sheet ? 1 : 0);
+            if (rank >= winner.rank) winner = { rank, value: rule.style.getPropertyValue(property) };
+          }
+        }
+      }
+      return winner.value;
+    };
+
+    it('squares the overlay radio over the global round one', () => {
+      renderDetail('job1');
+
+      expect(cascaded(audienceRadio('both'), 'appearance')).toBe('none');
+      expect(cascaded(audienceRadio('both'), 'border-radius')).toMatch(/^0(px)?$/);
+      expect(cascaded(audienceRadio('both'), 'cursor')).toBe('pointer');
+    });
+
+    it('drops the global pointer cursor on a locked card', () => {
+      m.job = { ...draftJob(EmailJobOverallStatus.DRAFT), status: EmailJobStatus.SCHEDULED };
+      renderDetail('job1');
+
+      expect(cascaded(audienceRadio('both'), 'cursor')).toBe('default');
+    });
+  });
+
+  it('rings the whole card on keyboard focus', () => {
     renderDetail('job1');
 
-    const radio = audienceRadio('both');
-    expect(getComputedStyle(radio).borderRadius).toMatch(/^0(px)?$/);
-    const action = radio.parentElement as HTMLElement;
+    const action = audienceRadio('both').parentElement as HTMLElement;
     expect(getComputedStyle(action).outlineStyle).not.toBe('solid');
     action.classList.add('Mui-focusVisible');
     expect(getComputedStyle(action).outline).toContain('2px solid');
@@ -1720,11 +1809,12 @@ describe('EmailJobDetail', () => {
       expect(toast.success).not.toHaveBeenCalled();
     });
 
-    it('shows only the icon below sm', () => {
+    it('shows only the icon when the header is narrow', () => {
       renderDetail('job1');
 
-      expect(declared('email-job-detail-copy-link-label', '0px').display).toBe('none');
-      expect(declared('email-job-detail-copy-link-label', '600px').display).toBe('inline');
+      const label = screen.getByTestId('email-job-detail-copy-link-label');
+      expect(getComputedStyle(label).display).toBe('none');
+      expect(declaredUnder(label, '(min-width:40rem)').display).toBe('inline');
     });
   });
 

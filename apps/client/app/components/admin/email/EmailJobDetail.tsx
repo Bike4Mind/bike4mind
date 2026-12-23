@@ -27,6 +27,7 @@ import {
 } from '@mui/joy';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import LinkIcon from '@mui/icons-material/Link';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import SaveIcon from '@mui/icons-material/Save';
 import SendIcon from '@mui/icons-material/Send';
 import ScheduleIcon from '@mui/icons-material/Schedule';
@@ -184,6 +185,11 @@ const PREVIEW_STATUS_TEXT = {
   loading: 'Loading the preview of the saved campaign...',
 };
 
+// The page lays out by its own width in rem, so it follows the Text size setting as well as the window.
+const PAGE_WIDE = '@container (min-width: 40rem)';
+const PAGE_NARROWEST = '@container (max-width: 16rem)';
+const CARDS_NARROWEST = '@container (max-width: 15rem)';
+
 /** Identifies the audience a recipient preview counted, so an outdated count can be told from a current one. */
 const audienceKeyOf = (recipientFilter?: EmailRecipientFilter, category?: string) =>
   recipientFilter && category ? JSON.stringify({ recipientFilter, category }) : null;
@@ -269,6 +275,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   // Only the latest preview request may write its result; bumping this drops the ones in flight.
   const previewRequestRef = useRef(0);
   const audienceDescriptionId = useId();
+  const audienceLockHintId = useId();
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   // One key per unsaved form: the server returns the job an earlier create with it made, never a second one.
   const [draftKey] = useState(() => randomUuid());
@@ -815,14 +822,13 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
   // Scrolling layout - no nested scroll areas
   return (
-    <Box sx={{ pb: 4 }}>
+    <Box data-testid="email-job-detail" sx={{ pb: 4, containerType: 'inline-size' }}>
       {/* Header */}
       <Box
         data-testid="email-job-detail-header"
         sx={{
           display: 'flex',
           flexWrap: 'wrap',
-          justifyContent: 'space-between',
           alignItems: 'center',
           gap: 1,
           p: 2,
@@ -835,60 +841,68 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           Back to Campaigns
         </Button>
 
-        {/* The header's height must not depend on the chips or the Save label, which change later and would move
-            the form below. So the title is one line, and below lg the actions always have their own row. */}
+        {/* The chips and the Save label change after the form shows, and a taller header would move the audience
+            cards. So the title shares its row with neither, and both rows have a fixed height. */}
         <Stack
           data-testid="email-job-detail-title"
-          direction="row"
-          alignItems="center"
-          useFlexGap
-          sx={{
-            gap: 1,
-            minWidth: { xs: 0, sm: '9rem' },
-            minHeight: '1.75rem',
-            flex: { xs: '1 1 100%', sm: '1 1 0%' },
-            order: { xs: 1, sm: 0 },
-            justifyContent: { xs: 'flex-start', sm: 'center' },
-            '& .MuiChip-root': { flexShrink: 0 },
-          }}
+          sx={{ gap: 0.5, minWidth: 0, flexBasis: '100%', [PAGE_WIDE]: { order: 1 } }}
         >
-          <Typography level="h4" noWrap title={job?.name} sx={{ minWidth: 0 }}>
-            {isEditing ? job?.name || 'Edit Campaign' : 'Create Campaign'}
+          <Typography level="h4" sx={{ overflowWrap: 'anywhere' }}>
+            {isEditing ? formData.name || 'Edit Campaign' : 'Create Campaign'}
           </Typography>
-          {job?.overallStatus && job.overallStatus !== EmailJobOverallStatus.DRAFT && (
-            <Chip
-              size="sm"
-              variant="soft"
-              color={
-                job.overallStatus === EmailJobOverallStatus.SENDING
-                  ? 'warning'
-                  : job.overallStatus === EmailJobOverallStatus.COMPLETE
-                    ? 'success'
-                    : job.overallStatus === EmailJobOverallStatus.PARTIAL
-                      ? 'primary'
-                      : 'danger'
-              }
-            >
-              {job.overallStatus}
-            </Chip>
-          )}
-          {job?.isTestMode && (
-            <Chip size="sm" variant="soft" color="warning">
-              TEST
-            </Chip>
-          )}
-          {(hasUnsavedChanges || rewardDirty) && (
-            <Chip size="sm" color="warning" data-testid="email-job-unsaved-chip">
-              Unsaved
-            </Chip>
-          )}
+          <Stack
+            direction="row"
+            sx={{ gap: 0.5, flexWrap: 'wrap', height: '1.5rem', [PAGE_NARROWEST]: { height: '3rem' } }}
+          >
+            {job?.overallStatus && job.overallStatus !== EmailJobOverallStatus.DRAFT && (
+              <Chip
+                size="sm"
+                variant="soft"
+                color={
+                  job.overallStatus === EmailJobOverallStatus.SENDING
+                    ? 'warning'
+                    : job.overallStatus === EmailJobOverallStatus.COMPLETE
+                      ? 'success'
+                      : job.overallStatus === EmailJobOverallStatus.PARTIAL
+                        ? 'primary'
+                        : 'danger'
+                }
+              >
+                {job.overallStatus}
+              </Chip>
+            )}
+            {job?.isTestMode && (
+              <Chip size="sm" variant="soft" color="warning">
+                TEST
+              </Chip>
+            )}
+            {(hasUnsavedChanges || rewardDirty) && (
+              <Chip size="sm" color="warning" data-testid="email-job-unsaved-chip">
+                Unsaved
+              </Chip>
+            )}
+          </Stack>
         </Stack>
 
         <Stack
           data-testid="email-job-detail-actions"
           direction="row"
+          useFlexGap
           spacing={1}
-          sx={{ flexShrink: 0, flexBasis: { xs: '100%', lg: 'auto' }, justifyContent: 'flex-end', ml: 'auto' }}
+          sx={{
+            flexBasis: '100%',
+            // Room for the long Save label on two lines, or on three under the copy button.
+            minHeight: '3rem',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            [PAGE_NARROWEST]: {
+              flexDirection: 'column',
+              alignItems: 'flex-end',
+              justifyContent: 'flex-start',
+              minHeight: '6.75rem',
+            },
+            [PAGE_WIDE]: { flexBasis: 'auto', minHeight: 0, ml: 'auto' },
+          }}
         >
           {isEditing && jobId && (
             <Tooltip title="Copy a link to this campaign (admins only)">
@@ -906,12 +920,12 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                   )
                 }
                 // The gap is the icon's right margin, which would push it off-center once the label is hidden.
-                sx={theme => ({ [theme.breakpoints.down('sm')]: { '--Button-gap': '0px' } })}
+                sx={{ '&&&': { '--Button-gap': '0rem', [PAGE_WIDE]: { '--Button-gap': '0.375rem' } } }}
               >
                 <Box
                   component="span"
                   data-testid="email-job-detail-copy-link-label"
-                  sx={{ display: { xs: 'none', sm: 'inline' } }}
+                  sx={{ display: 'none', [PAGE_WIDE]: { display: 'inline' } }}
                 >
                   Copy link
                 </Box>
@@ -927,8 +941,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
               onClick={handleSave}
               loading={isSaving}
               disabled={!canSave}
-              // The longer label must stay on one line on a phone too, or the header grows with it.
-              sx={raisedMaxSpend === null ? undefined : { whiteSpace: 'nowrap', fontSize: { xs: 'xs', sm: 'sm' } }}
+              sx={{ lineHeight: 1.25, [PAGE_NARROWEST]: { '& .MuiButton-startDecorator': { display: 'none' } } }}
             >
               {raisedMaxSpend === null ? 'Save' : `Save (max spend ${raisedMaxSpend.toLocaleString('en-US')} credits)`}
             </Button>
@@ -936,12 +949,13 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         </Stack>
       </Box>
 
-      {/* Main Content - two columns from md up, stacked below so the editor never scrolls sideways */}
+      {/* Main Content - two columns on a wide page, stacked below that so the editor never scrolls sideways */}
       <Box
         data-testid="email-job-detail-columns"
         sx={{
           display: 'flex',
-          flexDirection: { xs: 'column', md: 'row' },
+          flexDirection: 'column',
+          [PAGE_WIDE]: { flexDirection: 'row' },
           alignItems: 'stretch',
           borderBottom: '1px solid',
           borderColor: 'divider',
@@ -951,11 +965,11 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         <Box
           data-testid="email-job-detail-form-column"
           sx={{
-            width: { xs: '100%', md: '50%' },
+            width: '100%',
             minWidth: 0,
-            p: { xs: 2, md: 3 },
-            borderRight: { xs: 'none', md: '1px solid' },
-            borderBottom: { xs: '1px solid', md: 'none' },
+            p: 2,
+            borderBottom: '1px solid',
+            [PAGE_WIDE]: { width: '50%', p: 3, borderBottom: 'none', borderRight: '1px solid', borderColor: 'divider' },
             borderColor: 'divider',
           }}
         >
@@ -1083,10 +1097,24 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
             <EmailComposeStep id="audience">
               <Stack spacing={3} sx={{ pt: 1 }}>
+                {/* Always shown and only recolored by the lock, which comes and goes, so the cards below stay put. */}
+                <Alert
+                  id={audienceLockHintId}
+                  role="note"
+                  size="sm"
+                  variant={canEditAudience ? 'plain' : 'soft'}
+                  color={canEditAudience ? 'neutral' : 'warning'}
+                  startDecorator={<LockOutlinedIcon />}
+                  data-testid="email-job-audience-lock-hint"
+                >
+                  The template, recipients and test mode are locked while the campaign is scheduled, queued or sending.
+                  Cancel the schedule to change them.
+                </Alert>
                 <RadioGroup
+                  aria-describedby={canEditAudience ? undefined : audienceLockHintId}
                   value={formData.recipientType ?? ''}
                   data-testid="email-job-audience-picker"
-                  // The cards lay out by the picker's width: the form is only half the page from md up.
+                  // The cards lay out by the picker's width: the form is only half of a wide page.
                   sx={{ containerType: 'inline-size' }}
                   onChange={e => {
                     if (!canEditAudience) return;
@@ -1113,12 +1141,17 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                           '&:hover': canEditAudience ? { bgcolor: 'background.level1' } : {},
                         }}
                       >
-                        <Stack direction="row" spacing={2} alignItems="flex-start">
+                        <Stack
+                          direction="row"
+                          useFlexGap
+                          spacing={2}
+                          alignItems="flex-start"
+                          sx={{ [CARDS_NARROWEST]: { flexDirection: 'column', alignItems: 'stretch', gap: 0.5 } }}
+                        >
                           {/* overlay stretches the input over the whole card, so a click anywhere on it selects. */}
                           <Radio
                             overlay
                             value={value}
-                            sx={{ mt: 0.5 }}
                             disabled={!canEditAudience}
                             slotProps={{
                               // globals.css hides Joy's radio focus ring app-wide.
@@ -1136,7 +1169,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                               },
                             }}
                           />
-                          <Box sx={{ color: 'primary.500', mt: 0.5 }}>{icon}</Box>
+                          <Box sx={{ color: 'primary.500', [CARDS_NARROWEST]: { display: 'none' } }}>{icon}</Box>
                           <Box
                             sx={{
                               flex: 1,
@@ -1171,6 +1204,12 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                                 gap: 0.5,
                                 whiteSpace: 'nowrap',
                                 '@container (min-width: 30rem)': { justifyContent: 'flex-end' },
+                                [CARDS_NARROWEST]: {
+                                  height: '3.75rem',
+                                  flexWrap: 'wrap',
+                                  alignContent: 'flex-start',
+                                  whiteSpace: 'normal',
+                                },
                               }}
                             >
                               {renderAudienceCount(value as RecipientType)}
@@ -1181,14 +1220,6 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                     );
                   })}
                 </RadioGroup>
-
-                {/* Below the cards: the lock comes and goes with the campaign's status and must not move them. */}
-                {audienceLocked && (
-                  <Typography level="body-sm" data-testid="email-job-audience-locked-hint">
-                    The template, recipients and test mode are locked while the campaign is scheduled or queued. Cancel
-                    the schedule to change them.
-                  </Typography>
-                )}
 
                 {formData.recipientType === 'specific_emails' && (
                   <FormControl>
@@ -1611,7 +1642,8 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         <Box
           data-testid="email-job-detail-preview-column"
           sx={{
-            width: { xs: '100%', md: '50%' },
+            width: '100%',
+            [PAGE_WIDE]: { width: '50%' },
             minWidth: 0,
             display: 'flex',
             flexDirection: 'column',
