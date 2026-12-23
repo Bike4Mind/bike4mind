@@ -66,6 +66,11 @@ const hoverBucketAt = (x: number) => {
 };
 
 const originalRect = Element.prototype.getBoundingClientRect;
+// jsdom's own getters, put back rather than deleted: later files share this worker.
+const originalSizes = {
+  offsetWidth: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!,
+  offsetHeight: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!,
+};
 
 beforeEach(() => {
   // recharts applies a hover on the next animation frame; step that frame instead of waiting on jsdom's.
@@ -79,8 +84,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   Element.prototype.getBoundingClientRect = originalRect;
-  Reflect.deleteProperty(HTMLElement.prototype, 'offsetWidth');
-  Reflect.deleteProperty(HTMLElement.prototype, 'offsetHeight');
+  Object.defineProperties(HTMLElement.prototype, originalSizes);
 });
 
 describe('SpendChart', () => {

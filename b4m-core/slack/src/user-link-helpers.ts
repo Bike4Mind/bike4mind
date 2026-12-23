@@ -1,5 +1,5 @@
 import { Logger } from '@bike4mind/observability';
-import { ISlackDevWorkspaceDocument } from '@bike4mind/common';
+import { ISlackDevWorkspaceDocument, SLACK_USER_SCOPES } from '@bike4mind/common';
 import { getSlackDeps, getSlackDb } from './di/registry';
 import type { BaseStatePayload } from './di/types';
 import { selectSlackAppRow } from './slackAppSelection';
@@ -145,18 +145,10 @@ export function verifyUserLinkStateToken(
 }
 
 /**
- * OAuth scopes requested from users
- *
- * identity.basic CANNOT be combined with other user scopes (different OAuth flows).
- * We get the Slack user ID from authed_user.id in the OAuth response instead.
- *
- * - reminders:write: Create reminders on behalf of user
- *
- * Slack deprecated reminders.list, reminders.info, reminders.delete, and
- * reminders.complete APIs in March 2023. Only reminders.add still works.
- * See: https://api.slack.com/changelog/2023-07-its-later-already-for-the-reminders-apis
+ * OAuth scopes requested from users. Defined in @bike4mind/common so the app manifest and the
+ * authorize URL share one list. The Slack user ID comes from authed_user.id in the OAuth response.
  */
-export const SLACK_USER_SCOPES = ['reminders:write'] as const;
+export { SLACK_USER_SCOPES };
 
 /**
  * Build the Slack OAuth authorization URL

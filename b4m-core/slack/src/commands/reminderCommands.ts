@@ -13,7 +13,6 @@
 
 import { Logger } from '@bike4mind/observability';
 import { SlackClient } from '../SlackClient';
-import { SLACK_USER_SCOPES } from '../user-link-helpers';
 import { parseReminderExpression } from '../utils/reminder-parser';
 import { B4mCommandContext, B4mCommandResult } from './types';
 
@@ -21,8 +20,7 @@ import { B4mCommandContext, B4mCommandResult } from './types';
  * Check if user has required scopes for reminders
  */
 function hasRemindersScopes(userScopes?: string[]): boolean {
-  if (!userScopes || userScopes.length === 0) return false;
-  return SLACK_USER_SCOPES.every(scope => userScopes.includes(scope));
+  return userScopes?.includes('reminders:write') ?? false;
 }
 
 /**

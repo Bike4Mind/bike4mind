@@ -23,47 +23,86 @@ import { VERDICT_DISPLAY } from '../../ShadowDetectionsTab';
 import { SameMailboxChip } from '../../SameMailboxChip';
 import { formatCredits } from './actions/creditAdjustment';
 import { useOpenUserProfile } from './useOpenUserProfile';
-import type { AdminUserUpdate } from './actions/useAdminUserUpdate';
+import { adminUpdateErrorMessage, type AdminUserUpdate } from './actions/useAdminUserUpdate';
+import { isApprovalPending, notifyApprovalSubmitted } from '@client/app/hooks/data/adminApprovals';
 import { SUSPENSION_CATEGORY_REQUIRED, SuspensionCategoryField } from './actions/SuspensionCategoryField';
+import { BALANCE_REFRESH_FAILED } from './actions/useRefreshedUser';
+import { ZeroCreditsField, useCanZeroCredits } from './actions/ZeroCreditsField';
 
 type LinkedAccount = UserDetectionLinks['accounts'][number];
+
+/** An account this action suspended, with the credits it removed, which its Undo gives back. */
+type SuspendedAccount = LinkedAccount & { removedCredits: number };
+
+/** Reasons that mean the balance was obtained or used abusively, so "Also set credits to 0" starts ticked. */
+const ZERO_CREDITS_BY_DEFAULT: ReadonlySet<SuspensionReasonCategory> = new Set([
+  'multiple_accounts',
+  'automated_misuse',
+]);
 
 const accountLabel = (account: Pick<LinkedAccount, 'id' | 'name' | 'email'>) =>
   account.name || account.email || account.id;
 
 const accountNoun = (count: number) => (count === 1 ? 'account' : 'accounts');
 
-/** Runs the single-account admin suspend once per account, so each gets its own audit entry and detection grading. */
-async function setSuspended(
-  accounts: readonly LinkedAccount[],
-  change: { isBanned: true; category: SuspensionReasonCategory } | { isBanned: false },
-  reason: string,
+/** Runs one single-account admin update per account, so each gets its own audit entry and detection grading. */
+async function updateEach<Account extends LinkedAccount, Done>(
+  accounts: readonly Account[],
+  updateOne: (account: Account) => Promise<Done>,
   shouldStop: () => boolean = () => false
-): Promise<{ done: LinkedAccount[]; failed: LinkedAccount[] }> {
-  const done: LinkedAccount[] = [];
-  const failed: LinkedAccount[] = [];
+): Promise<{ done: Done[]; failed: Account[] }> {
+  const done: Done[] = [];
+  const failed: Account[] = [];
   // One at a time: the first request may ask for step-up, and the rest reuse it. A stop (the admin
   // canceled) leaves the accounts not yet sent untouched; a request already sent still lands.
   for (const account of accounts) {
     if (shouldStop()) break;
     try {
-      // A suspend defers its linked-account alert; propagateOnce sends one for the whole action. A
-      // reinstate here is only ever the Undo of this action, so it removes the suspend's detection grades.
-      const update: AdminUserUpdate & { deferLinkPropagation?: boolean } = {
-        isBanned: change.isBanned,
-        statusChangeReason: reason,
-        ...(change.isBanned
-          ? { suspensionReasonCategory: change.category, deferLinkPropagation: true }
-          : { undoSuspension: true }),
-      };
-      await updateUserToServer(account.id, update);
-      done.push(account);
+      done.push(await updateOne(account));
     } catch (error) {
       if (isStepUpCancelled(error)) throw error;
       failed.push(account);
     }
   }
   return { done, failed };
+}
+
+/** The suspend and the credit removal ride one request, so both land or neither does. */
+async function suspendAccount(
+  account: LinkedAccount,
+  { category, reason, zeroCredits }: { category: SuspensionReasonCategory; reason: string; zeroCredits: boolean }
+): Promise<SuspendedAccount> {
+  const update: AdminUserUpdate & { deferLinkPropagation: boolean } = {
+    isBanned: true,
+    statusChangeReason: reason,
+    suspensionReasonCategory: category,
+    // Defers this account's linked-account alert; propagateOnce sends one for the whole action.
+    deferLinkPropagation: true,
+    // Only a positive listed balance: setting a negative one to 0 would grant credits.
+    ...(zeroCredits && account.balance > 0 && { currentCredits: 0, creditReason: reason }),
+  };
+  const response: { appliedCreditDelta?: number } | undefined = await updateUserToServer(account.id, update);
+  // What the server removed, not the balance listed here, which may have moved since it was loaded.
+  return { ...account, removedCredits: Math.max(0, -(response?.appliedCreditDelta ?? 0)) };
+}
+
+/** Reinstates one account; undoSuspension removes the suspend's detection grades instead of flipping them. */
+async function undoSuspend(account: SuspendedAccount, reason: string): Promise<void> {
+  const update: AdminUserUpdate = { isBanned: false, statusChangeReason: reason, undoSuspension: true };
+  await updateUserToServer(account.id, update);
+}
+
+/** Tells the admin which reinstated accounts still have a balance of 0, and how to finish by hand. */
+function warnCreditsNotGivenBack(accounts: readonly SuspendedAccount[]): void {
+  if (accounts.length === 0) return;
+  const [first] = accounts;
+  const message =
+    accounts.length === 1
+      ? `${accountLabel(first)} was reinstated, but its ${formatCredits(first.removedCredits)} credits were not given back. Give them back with Adjust credits.`
+      : `${accounts.length} accounts were reinstated, but their credits were not given back: ${accounts
+          .map(account => `${accountLabel(account)} (${formatCredits(account.removedCredits)})`)
+          .join(', ')}. Give them back with Adjust credits on each account.`;
+  toast.warning(message, { duration: Infinity });
 }
 
 /**
@@ -81,14 +120,25 @@ async function propagateOnce(accounts: readonly LinkedAccount[]): Promise<void> 
 
 const SuspendLinkedDialog: React.FC<{
   accounts: readonly LinkedAccount[];
+  /** The listed balances are being read again, or that read failed. */
+  refreshing: boolean;
+  refreshFailed: boolean;
   onClose: () => void;
   onDone: () => void;
-}> = ({ accounts, onClose, onDone }) => {
+}> = ({ accounts, refreshing, refreshFailed, onClose, onDone }) => {
+  const queryClient = useQueryClient();
   const showUndo = useUndoToast();
   const [failed, setFailed] = useState<LinkedAccount[]>([]);
   const [category, setCategory] = useState<SuspensionReasonCategory | null>(null);
   // Accounts suspended by an earlier attempt of this dialog: a retry skips them, and undo covers them.
-  const [suspended, setSuspendedAccounts] = useState<LinkedAccount[]>([]);
+  const [suspended, setSuspendedAccounts] = useState<SuspendedAccount[]>([]);
+  // Null until the admin touches the box; until then it follows the reason shown to the user.
+  const [zeroCreditsChoice, setZeroCreditsChoice] = useState<boolean | null>(null);
+  const canZeroCredits = useCanZeroCredits();
+  const zeroCredits = canZeroCredits && (zeroCreditsChoice ?? (!!category && ZERO_CREDITS_BY_DEFAULT.has(category)));
+  const remaining = accounts.filter(account => !suspended.some(done => done.id === account.id));
+  const withCredits = remaining.filter(account => account.balance > 0);
+  const totalCredits = withCredits.reduce((total, account) => total + account.balance, 0);
   const propagated = useRef(false);
   const inFlight = useRef(false);
   const closed = useRef(false);
@@ -104,14 +154,38 @@ const SuspendLinkedDialog: React.FC<{
     onClose();
   };
 
-  const showSuspendedUndo = (allDone: LinkedAccount[], reason: string, message: string) => {
-    let undoPending: LinkedAccount[] = allDone;
+  const showSuspendedUndo = (allDone: SuspendedAccount[], reason: string, message: string) => {
+    let undoPending = allDone;
     showUndo({
       message: `${message} Undo does not restore API keys or canceled subscriptions.`,
+      // Two requests per account, as in SuspendDialog: the give-back is a normal admin grant under the
+      // grant cap, and a refused grant must not keep the account suspended.
       onUndo: async () => {
-        const result = await setSuspended(undoPending, { isBanned: false }, undoAdminReason(reason));
-        undoPending = result.failed;
-        onDone();
+        const undoReason = undoAdminReason(reason);
+        const notGivenBack: SuspendedAccount[] = [];
+        const refusals = new Set<string>();
+        const undoOne = async (account: SuspendedAccount) => {
+          await undoSuspend(account, undoReason);
+          // Dropped at once, not after the loop: a retry must never grant this account's credits again.
+          undoPending = undoPending.filter(pending => pending.id !== account.id);
+          if (account.removedCredits === 0) return;
+          const giveBack: AdminUserUpdate = { creditDelta: account.removedCredits, creditReason: undoReason };
+          try {
+            const response: unknown = await updateUserToServer(account.id, giveBack);
+            if (isApprovalPending(response)) notifyApprovalSubmitted(queryClient);
+          } catch (error) {
+            notGivenBack.push(account);
+            if (!isStepUpCancelled(error)) refusals.add(adminUpdateErrorMessage(error, 'The credits were not saved.'));
+          }
+        };
+        let result;
+        try {
+          result = await updateEach(undoPending, undoOne);
+        } finally {
+          onDone();
+          refusals.forEach(refusal => toast.error(refusal));
+          warnCreditsNotGivenBack(notGivenBack);
+        }
         if (result.failed.length > 0)
           throw new Error(
             `${result.failed.length} of ${allDone.length} accounts were not reinstated. Undo again to retry them.`
@@ -122,11 +196,14 @@ const SuspendLinkedDialog: React.FC<{
 
   const handleConfirm = async (reason: string) => {
     if (!category) return;
-    const remaining = accounts.filter(account => !suspended.some(done => done.id === account.id));
     inFlight.current = true;
     let result;
     try {
-      result = await setSuspended(remaining, { isBanned: true, category }, reason, () => closed.current);
+      result = await updateEach(
+        remaining,
+        account => suspendAccount(account, { category, reason, zeroCredits }),
+        () => closed.current
+      );
     } finally {
       inFlight.current = false;
     }
@@ -168,7 +245,11 @@ const SuspendLinkedDialog: React.FC<{
       reasonPresets={ADMIN_REASON_PRESETS.suspension}
       confirmLabel={`Suspend ${accounts.length} ${accountNoun(accounts.length)}`}
       tone="danger"
-      blockedReason={category ? null : SUSPENSION_CATEGORY_REQUIRED}
+      // Suspending alone needs no balance; only the credit removal does.
+      blockedReason={
+        !category ? SUSPENSION_CATEGORY_REQUIRED : zeroCredits && refreshFailed ? BALANCE_REFRESH_FAILED : null
+      }
+      pending={refreshing}
       onConfirm={handleConfirm}
       // handleConfirm checks `closed` between accounts, so Cancel mid-run stops the ones not yet sent.
       cancelStopsWrite
@@ -191,7 +272,9 @@ const SuspendLinkedDialog: React.FC<{
             key={account.id}
             direction="row"
             justifyContent="space-between"
-            gap={1}
+            // On a narrow screen the figures drop below the name instead of cutting it short.
+            flexWrap="wrap"
+            columnGap={1}
             sx={{ px: 1.5, py: 0.75, borderBottom: '1px solid', borderColor: 'admin.border' }}
           >
             <Typography level="body-sm" noWrap>
@@ -201,13 +284,24 @@ const SuspendLinkedDialog: React.FC<{
               {failed.some(item => item.id === account.id) && <StatusChip tone="bad" label="Failed" />}
               {suspended.some(item => item.id === account.id) && <StatusChip tone="good" label="Suspended" />}
               <Typography level="body-xs" sx={{ color: 'admin.inkMuted', fontVariantNumeric: 'tabular-nums' }}>
-                {formatCredits(account.spent)} spent, {account.activeApiKeys}{' '}
+                {formatCredits(account.spent)} spent, {formatCredits(account.balance)}{' '}
+                {account.balance === 1 ? 'credit' : 'credits'}, {account.activeApiKeys}{' '}
                 {account.activeApiKeys === 1 ? 'key' : 'keys'}
               </Typography>
             </Stack>
           </Stack>
         ))}
       </Sheet>
+      <ZeroCreditsField
+        checked={zeroCredits}
+        onChange={setZeroCreditsChoice}
+        helperText={
+          totalCredits > 0
+            ? `Removes ${formatCredits(totalCredits)} credits across ${withCredits.length} ${accountNoun(withCredits.length)}.`
+            : undefined
+        }
+        testIdPrefix="suspend-linked-dialog"
+      />
     </ActionDialog>
   );
 };
@@ -333,7 +427,11 @@ export const DetectionLinkedAccountsCard: React.FC<{ userId: string }> = ({ user
             size="sm"
             variant="outlined"
             color="danger"
-            onClick={() => setSuspending(true)}
+            onClick={() => {
+              // The dialog totals and removes these balances, so read them again rather than trust the cache.
+              void links.refetch();
+              setSuspending(true);
+            }}
             sx={{ minHeight: 30 }}
             data-testid="detection-links-suspend-all-btn"
           >
@@ -372,7 +470,13 @@ export const DetectionLinkedAccountsCard: React.FC<{ userId: string }> = ({ user
         </Typography>
       )}
       {suspending && (
-        <SuspendLinkedDialog accounts={suspendable} onClose={() => setSuspending(false)} onDone={refresh} />
+        <SuspendLinkedDialog
+          accounts={suspendable}
+          refreshing={links.isFetching}
+          refreshFailed={links.isError}
+          onClose={() => setSuspending(false)}
+          onDone={refresh}
+        />
       )}
     </SectionCard>
   );

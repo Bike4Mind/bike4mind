@@ -596,6 +596,7 @@ apps/client/pages/api/overwatch/v1/hops.ts  # confined Overwatch ingest scope, l
 apps/client/pages/api/partners/rewards/grant.ts  # confined, admin-provisioned partner scope (rewards:grant) kept out of the public OpenAPI; server-to-server only, session callers refused in the handler
 apps/client/pages/api/personas/redeem.ts  # deliberately unauthenticated (auth: false): the single-use login code minted by POST /api/v1/personas is the credential; persona accounts only, 5-minute expiry, consumed atomically, rate limited
 apps/client/pages/api/ping.ts
+apps/client/pages/api/print-sandbox.ts # Static print page for Save as PDF, like artifact-sandbox: no user data or DB, the document arrives by postMessage
 apps/client/pages/api/projects/[id]/files.ts
 apps/client/pages/api/projects/[id]/index.ts
 apps/client/pages/api/projects/[id]/invites.ts
@@ -820,3 +821,4 @@ apps/client/pages/api/work-items/ready.ts
 apps/client/pages/api/mcp-connections/oauth/client-metadata.ts # public OAuth client metadata document fetched by authorization servers
 apps/client/pages/api/status/[file].ts # Deliberately public status snapshot for deployments without a static status origin; serves only the stored public projection, and answers 404 where a status site is configured and when disabled
 apps/client/pages/api/status/ecosystem/[...path].ts # Deliberately public ecosystem status files; same handler and gating as status/[file].ts, stored public projection only
+apps/client/pages/api/csp-report.ts # Browser CSP violation reports: requires no auth (browsers send no auth header), so no jwtOnly form applies; logs only, no DB

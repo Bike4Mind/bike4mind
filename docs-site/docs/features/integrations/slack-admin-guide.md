@@ -87,7 +87,17 @@ The manifest requests these bot scopes. Descriptions are Slack's own, from the [
 | `users:read` | View people in a workspace |
 | `users:read.email` | View email addresses of people in a workspace |
 
-It also requests two user scopes: `reminders:write` (add, remove, or mark reminders as complete) and `search:read` (search a workspace's content).
+It also requests these user scopes, granted by each person when they connect their own Slack account:
+
+| User scope | Used for |
+| --- | --- |
+| `reminders:write` | Creating Slack reminders for the person |
+| `search:read` | Searching the workspace's messages as the person |
+| `channels:history`, `groups:history`, `im:history`, `mpim:history` | Reading messages and threads the person can see, when they ask the assistant about them |
+| `users:read` | Finding people in the workspace |
+| `chat:write` | Sending a message as the person, only after they confirm it |
+
+People who connected before these scopes were added are asked to reconnect once.
 
 The bot events it subscribes to are `app_home_opened`, `app_mention`, `reaction_added`, `message.channels`, `message.groups`, `message.im` and `message.mpim`, plus `function_executed` when **Workflow Steps** is on.
 

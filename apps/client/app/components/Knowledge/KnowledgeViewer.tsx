@@ -63,6 +63,7 @@ import {
   setSessionLayout,
   clearRecentArtifacts,
   clearSessionScopedViewerState,
+  replacePendingFileText,
   saveOpenArtifactContent,
   setPendingMessageFiles,
 } from '@client/app/hooks/useSessionLayout';
@@ -1117,6 +1118,11 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     }
   };
 
+  // An Office edit returns a text representation, not the file's content, and its tile has no preview.
+  const updateAttachedTile = (item: KnowledgeItem, fileId: string, text: string) => {
+    if (!isAiEditableOfficeFile(item)) replacePendingFileText(fileId, text);
+  };
+
   // An Office edit moves the file to a new storage path, which kills the link every open copy holds, so
   // the fresh file replaces it in each source knowledgeItems reads. A new chat's files sit under ''.
   const refreshEditedFile = async (fileId: string) => {
@@ -1160,6 +1166,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       });
 
       if (options.applyImmediately) {
+        updateAttachedTile(currentItem, fileId, response.data.modified);
         toast.success('Edit applied successfully');
         await refreshEditedFile(fileId);
       } else if (options.returnDiff) {
@@ -1189,6 +1196,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
         newContent: editResult.modified,
       });
 
+      updateAttachedTile(currentItem, fileId, editResult.modified);
       toast.success('Changes applied successfully');
       setIsDiffPreviewOpen(false);
       setEditResult(null);

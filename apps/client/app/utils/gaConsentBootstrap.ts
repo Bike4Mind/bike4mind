@@ -1,5 +1,10 @@
 import { DECISION_COOKIE, REGION_COOKIE } from '@bike4mind/server-utils/lib/consentCookies';
+import { HOP_PARAM } from '@bike4mind/server-utils/lib/hopNames';
 import { CONSENT_KEY } from './consentRegion';
+
+// Single-use tokens the app takes off the landing URL (visitBeacon.ts, emailLinkToken.ts). This
+// script runs while the HTML is parsed, before that cleanup, so page_location leaves them out itself.
+const PAGE_LOCATION_DROPPED_PARAMS = [HOP_PARAM, 'token'];
 
 // Window.__b4mGaConsentDefault is declared in types/gaConsent.d.ts, not here: this module
 // isn't imported by every file that reads/writes the global (see CookieConsentBanner), so the
@@ -90,7 +95,10 @@ gtag('js', new Date());
 (function () {
   function setPageLocation() {
     var l = window.location;
-    gtag('set', { page_location: l.origin + l.pathname + l.search });
+    var query = new URLSearchParams(l.search);
+    ${JSON.stringify(PAGE_LOCATION_DROPPED_PARAMS)}.forEach(function (name) { query.delete(name); });
+    var search = query.toString();
+    gtag('set', { page_location: l.origin + l.pathname + (search ? '?' + search : '') });
   }
   setPageLocation();
   ['pushState', 'replaceState'].forEach(function (method) {
