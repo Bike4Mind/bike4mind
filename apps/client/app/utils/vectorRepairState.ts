@@ -13,6 +13,7 @@ export type VectorRepairFile = Pick<
   | 'chunkCount'
   | 'error'
   | 'chunkStallReason'
+  | 'isChunking'
   | 'vectorizeFailureCause'
   | 'vectorizeRepairAttempts'
   | 'vectorizeRepairAttemptedAt'
@@ -28,8 +29,15 @@ export function getVectorRepairState(file: VectorRepairFile, now = Date.now()): 
   if (file.vectorized || !hasChunkContent(file) || file.chunkStallReason) return null;
   if (file.vectorizeFailureCause === 'credits') return 'credits';
   if (file.vectorizeFailureCause === 'access') return 'gaveUp';
-  // A claim leaves the old `error` in place, so the cleared cause is what marks a run in progress.
-  if (!file.vectorizeFailureCause && !file.vectorizeEnqueueFailedAt && isRecent(file.vectorizeRepairAttemptedAt, now)) {
+  // The worker still needs the old enqueue failure for accounting. Only a newer one ends this run.
+  const enqueueFailedAfterClaim =
+    file.vectorizeEnqueueFailedAt &&
+    file.vectorizeRepairAttemptedAt &&
+    new Date(file.vectorizeEnqueueFailedAt).getTime() > new Date(file.vectorizeRepairAttemptedAt).getTime();
+  if (
+    isRecent(file.vectorizeRepairAttemptedAt, now) &&
+    (file.isChunking || (!file.vectorizeFailureCause && !enqueueFailedAfterClaim))
+  ) {
     return 'repairing';
   }
   const failed = !!file.error || !!file.vectorizeFailureCause || !!file.vectorizeEnqueueFailedAt;

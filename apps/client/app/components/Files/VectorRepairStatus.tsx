@@ -48,7 +48,7 @@ export function VectorRepairStatus({
   state: VectorRepairState;
   isSharedToMe: boolean;
 }) {
-  const retry = useRetryVectorize();
+  const retry = useRetryVectorize(file.id);
   const showRetry = !isSharedToMe && state !== 'retrying';
 
   return (

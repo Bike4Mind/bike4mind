@@ -19,7 +19,7 @@ describe('getVectorRepairState', () => {
     expect(state({ error: 'boom', vectorizeFailureCause: 'provider', vectorizeRepairAttemptedAt: recent })).toBe(
       'retrying'
     );
-    expect(state({ error: 'boom', vectorizeEnqueueFailedAt: recent, vectorizeRepairAttemptedAt: recent })).toBe(
+    expect(state({ error: 'boom', vectorizeEnqueueFailedAt: new Date(NOW), vectorizeRepairAttemptedAt: recent })).toBe(
       'retrying'
     );
     expect(state({ vectorsPendingSince: old })).toBe('retrying');
@@ -27,6 +27,9 @@ describe('getVectorRepairState', () => {
 
   it('reports a running repair until it goes stale', () => {
     expect(state({ error: 'boom', vectorizeRepairAttemptedAt: recent })).toBe('repairing');
+    expect(state({ error: 'boom', vectorizeEnqueueFailedAt: old, vectorizeRepairAttemptedAt: recent })).toBe(
+      'repairing'
+    );
     expect(state({ vectorizeRepairAttemptedAt: old, vectorsPendingSince: old })).toBe('retrying');
   });
 

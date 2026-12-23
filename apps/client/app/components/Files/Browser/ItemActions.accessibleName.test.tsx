@@ -47,12 +47,12 @@ const file = {
   mimeType: SupportedFabFileMimeTypes.TXT_PLAIN,
 } as IFabFileDocument;
 
-const renderActions = (fileName: string) =>
+const renderActions = (fileName: string, overrides?: Partial<IFabFileDocument>) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
       <I18nextProvider i18n={i18n}>
         <CssVarsProvider theme={appTheme}>
-          <FileBrowserItemActions file={{ ...file, fileName }} onRename={vi.fn()} />
+          <FileBrowserItemActions file={{ ...file, fileName, ...overrides }} onRename={vi.fn()} />
         </CssVarsProvider>
       </I18nextProvider>
     </QueryClientProvider>
@@ -74,6 +74,16 @@ describe('FileBrowserItemActions accessible name', () => {
       'aria-label',
       'Actions for Q&A <draft>.pdf'
     );
+  });
+});
+
+describe('FileBrowserItemActions on a searchable file', () => {
+  it('does not offer a retry with no work to do when the file has a stale error', () => {
+    renderActions('report.pdf', { vectorized: true, error: 'boom' });
+
+    fireEvent.click(screen.getByTestId('file-browser-actions-menu-btn'));
+
+    expect(screen.queryByText('Retry Vectorize')).not.toBeInTheDocument();
   });
 });
 

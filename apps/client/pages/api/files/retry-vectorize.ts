@@ -35,23 +35,26 @@ const handler = baseApi({ auth: 'jwtOnly', requiredScopes: FILES_WRITE_SCOPES })
     const queueUrl = getSourceQueueUrl('fabFileChunkQueue');
     if (!queueUrl) throw new Error('Chunk queue URL not found');
 
-    const previous = await fabFileRepository.claimVectorizeRetry(fabFileId);
+    const attemptedAt = new Date();
+    const previous = await fabFileRepository.claimVectorizeRetry(fabFileId, attemptedAt);
     if (!previous) throw new BadRequestError('FabFile has nothing to retry yet or is already being retried');
 
+    let messageId: string | undefined;
     try {
       // Spent after the claim, so a refused click does not use up an hourly slot.
       await consumeFileUploadBudget(req, 1);
-      const messageId = await sendToQueue(queueUrl, {
+      messageId = await sendToQueue(queueUrl, {
         fabFileId,
-        // The owner, not the caller, so chunk policy and spend attribution do not change.
         userId: fabFile.userId,
         repair: isFreeRescue(previous.vectorizeFailureCause),
+        retryAttemptedAt: attemptedAt.getTime(),
       });
-      return res.json({ messageId });
     } catch (err) {
-      await fabFileRepository.restoreVectorizeRetry(fabFileId, previous);
+      await fabFileRepository.restoreVectorizeRetry(fabFileId, attemptedAt, previous);
       throw err;
     }
+
+    return res.json({ messageId });
   })
 );
 

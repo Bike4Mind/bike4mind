@@ -18,7 +18,7 @@ export async function runVectorRepairSweep({ limit, logger }: { limit: number; l
     new Date(now - VECTOR_REPAIR_MIN_AGE_MS),
     new Date(now - CHUNK_CLAIM_STALE_MS)
   );
-  const candidates = await FabFile.find(filter).select('_id userId vectorizeFailureCause').limit(limit).lean();
+  const candidates = await FabFile.find(filter).select('_id userId').limit(limit).lean();
   if (candidates.length === 0) return 0;
 
   const queueUrl = Resource.fabFileChunkQueue.url;
@@ -26,16 +26,16 @@ export async function runVectorRepairSweep({ limit, logger }: { limit: number; l
   const repairOne = async (file: (typeof candidates)[number]) => {
     const fabFileId = String(file._id);
     try {
-      const claim = await FabFile.updateOne(
+      const previous = await FabFile.findOneAndUpdate(
         { _id: file._id, ...filter },
         // A cleared cause marks the run as in progress; `error` stays so a repeat failure is not re-counted.
         {
           $inc: { vectorizeRepairAttempts: 1 },
           $set: { vectorizeRepairAttemptedAt: attemptedAt, vectorizeFailureCause: null },
         },
-        { runValidators: true }
+        { runValidators: true, returnDocument: 'before' }
       );
-      if (claim.modifiedCount !== 1) return;
+      if (!previous) return;
       try {
         await sendToQueue(queueUrl, {
           fabFileId,
@@ -45,10 +45,10 @@ export async function runVectorRepairSweep({ limit, logger }: { limit: number; l
         });
       } catch (err) {
         await FabFile.updateOne(
-          { _id: file._id, vectorizeRepairAttemptedAt: attemptedAt },
+          { _id: file._id, vectorizeRepairAttemptedAt: attemptedAt, vectorizeFailureCause: null },
           {
             $inc: { vectorizeRepairAttempts: -1 },
-            $set: { vectorizeRepairAttemptedAt: null, vectorizeFailureCause: file.vectorizeFailureCause ?? null },
+            $set: { vectorizeRepairAttemptedAt: null, vectorizeFailureCause: previous.vectorizeFailureCause ?? null },
           },
           { runValidators: true }
         );

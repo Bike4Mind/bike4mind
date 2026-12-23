@@ -3,11 +3,12 @@ import { api } from '@client/app/contexts/ApiContext';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
 import { getVectorRepairState, type VectorRepairState } from '@client/app/utils/vectorRepairState';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 
 const REPAIR_POLL_MS = 3000;
+const RETRY_MUTATION_KEY = ['files', 'retry-vectorize'] as const;
 
 /**
  * The repair state of a row whose file object is held outside react-query (the workbench store), where
@@ -17,7 +18,7 @@ export function useCurrentRepairState(file: IFabFileDocument): VectorRepairState
   const stored = getVectorRepairState(file);
   const { data } = useQuery({
     queryKey: fabFileKeys.doc(file.id),
-    queryFn: () => getFabFileByIdFromServer(file.id),
+    queryFn: ({ signal }) => getFabFileByIdFromServer(file.id, signal),
     enabled: !!stored,
     refetchOnMount: 'always',
     refetchInterval: query =>
@@ -27,15 +28,21 @@ export function useCurrentRepairState(file: IFabFileDocument): VectorRepairState
 }
 
 /** Embeds only the chunks a file is missing; unlike useReprocessFile it never re-chunks. */
-export function useRetryVectorize() {
+export function useRetryVectorize(fileId: string) {
   const queryClient = useQueryClient();
+  const mutationKey = [...RETRY_MUTATION_KEY, fileId];
+  const isPending = useIsMutating({ mutationKey, exact: true }) > 0;
 
-  return useMutation({
+  const retry = useMutation({
+    mutationKey,
     mutationFn: async (fabFileId: string) => {
       await api.post('/api/files/retry-vectorize', { fabFileId });
     },
-    // Returned so the button stays disabled until the refetched file says it is running.
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: fabFileKeys.all }),
+    onSuccess: async (_, fabFileId) => {
+      await queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
+      // The chat panel may have unmounted while the request was in flight.
+      await queryClient.refetchQueries({ queryKey: fabFileKeys.doc(fabFileId), exact: true, type: 'inactive' });
+    },
     onError: error => {
       console.error(error);
       toast.error(
@@ -45,4 +52,6 @@ export function useRetryVectorize() {
       );
     },
   });
+
+  return { ...retry, isPending };
 }

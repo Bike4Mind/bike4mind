@@ -21,6 +21,7 @@ import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFil
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { useEffectiveEmbeddingModel } from '@client/app/hooks/data/settings';
 import { useReprocessFile } from '@client/app/hooks/data/fabFiles';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useCurrentRepairState, useRetryVectorize } from '@client/app/hooks/data/useRetryVectorize';
 import { getVectorRepairState, getVectorRepairText } from '@client/app/utils/vectorRepairState';
 import { VectorRepairIcon } from '@client/app/components/Files/VectorRepairStatus';
@@ -94,7 +95,7 @@ function RepairRowSlot({
   scope: 'system' | 'workbench' | 'message';
 }) {
   const state = useCurrentRepairState(file);
-  const retry = useRetryVectorize();
+  const retry = useRetryVectorize(file.id);
   if (!state) return null;
   return (
     <>
@@ -367,6 +368,13 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
 
       const isSystemFile = systemFiles.some(f => f.id === msg.fabFileId);
       const isWorkbenchFile = workBenchFiles.some(f => f.id === msg.fabFileId);
+      const isMessageFile = messageFiles.some(f => f.id === msg.fabFileId);
+      if (!isSystemFile && !isWorkbenchFile && !isMessageFile) return;
+      void queryClient.invalidateQueries({ queryKey: fabFileKeys.doc(msg.fabFileId), exact: true });
+      if (isMessageFile && currentSessionId) {
+        void queryClient.invalidateQueries({ queryKey: fabFileKeys.ownBySession(currentSessionId), exact: true });
+      }
+
       if (!isSystemFile && !isWorkbenchFile) return;
 
       // Membership, not either/or, mirrors handleReprocessFile above: a file can be in BOTH the
@@ -408,7 +416,10 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
           setWorkBenchFiles(currentSessionId, prevFiles => prevFiles.map(f => (f.id === freshFile.id ? freshFile : f)));
         }
       } else if (msg.chunkStatus === 'failed' || msg.vectorizeStatus === 'failed') {
-        toast.error(msg.failedMessage || 'Failed to reprocess file');
+        const isRepair = (file: IFabFileDocument) => file.id === msg.fabFileId && getVectorRepairState(file) !== null;
+        if (!systemFiles.some(isRepair) && !workBenchFiles.some(isRepair)) {
+          toast.error(msg.failedMessage || 'Failed to reprocess file');
+        }
 
         if (isSystemFile) {
           queryClient.setQueriesData({ queryKey: ['system-prompt-files'], exact: false }, (oldData: any) => {
@@ -425,7 +436,7 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
     });
 
     return unsubscribe;
-  }, [subscribeToAction, systemFiles, workBenchFiles, currentSessionId, setWorkBenchFiles, queryClient]);
+  }, [subscribeToAction, systemFiles, workBenchFiles, messageFiles, currentSessionId, setWorkBenchFiles, queryClient]);
 
   // Check if the file is supported by the model
   const fileSupported = useCallback(

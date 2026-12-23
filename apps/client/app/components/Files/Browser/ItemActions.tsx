@@ -80,7 +80,7 @@ const FileBrowserItemActions: FC<{
   const { currentUser } = useUser();
   const isSharedToMe = currentUser != null && file.userId !== currentUser.id;
   const repairState = getVectorRepairState(file);
-  const retryVectorize = useRetryVectorize();
+  const retryVectorize = useRetryVectorize(file.id);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
   const [openProjectModal, setOpenProjectModal] = useState(false);
   const [showChunkModal, setShowChunkModal] = useState(false);
@@ -289,7 +289,7 @@ const FileBrowserItemActions: FC<{
               Vectorize
             </MenuItem>
           )}
-          {!isSharedToMe && !repairState && file.error && (
+          {!isSharedToMe && !repairState && file.error && !file.vectorized && (
             <MenuItem onClick={() => setShowChunkModal(true)} sx={{ py: 1, mb: 0.125 }}>
               <SegmentIcon sx={{ fontSize: '18px' }} />
               Retry Vectorize

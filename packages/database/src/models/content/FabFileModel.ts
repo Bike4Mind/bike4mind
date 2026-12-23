@@ -2074,9 +2074,8 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     return previous?.error ?? null;
   }
 
-  async claimVectorizeRetry(fabFileId: string): Promise<VectorizeRetrySnapshot | null> {
-    const now = new Date();
-    const cutoff = new Date(now.getTime() - VECTOR_REPAIR_MIN_AGE_MS);
+  async claimVectorizeRetry(fabFileId: string, attemptedAt: Date): Promise<VectorizeRetrySnapshot | null> {
+    const cutoff = new Date(attemptedAt.getTime() - VECTOR_REPAIR_MIN_AGE_MS);
     // `error` stays set, so a repeat failure is not charged to the file's batch a second time.
     // update-validators-off: the pipeline writes only literals, nulls and dates.
     const previous = await this.fabFileModel.findOneAndUpdate(
@@ -2084,14 +2083,10 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
         _id: fabFileId,
         chunkCount: { $gt: 0 },
         deletedAt: null,
+        archivedAt: null,
         isChunking: { $ne: true },
+        vectorized: { $ne: true },
         $and: [
-          {
-            $or: [
-              { vectorized: { $ne: true } },
-              { $expr: { $lt: [{ $ifNull: ['$vectorizedChunkCount', 0] }, '$chunkCount'] } },
-            ],
-          },
           // A first run still in flight has nothing to retry.
           {
             $or: [
@@ -2106,7 +2101,8 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
           {
             $or: [
               { vectorizeFailureCause: { $ne: null } },
-              { vectorizeEnqueueFailedAt: { $ne: null } },
+              // An old hand-off failure stays on the row for the worker to reconcile.
+              { $expr: { $gt: ['$vectorizeEnqueueFailedAt', '$vectorizeRepairAttemptedAt'] } },
               { vectorizeRepairAttemptedAt: { $not: { $gte: cutoff } } },
             ],
           },
@@ -2120,8 +2116,8 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
             chunkStallReason: null,
             vectorizeFailureCause: null,
             vectorizeRepairAttempts: 0,
-            vectorizeRepairAttemptedAt: now,
-            vectorsPendingSince: { $ifNull: ['$vectorsPendingSince', now] },
+            vectorizeRepairAttemptedAt: attemptedAt,
+            vectorsPendingSince: { $ifNull: ['$vectorsPendingSince', attemptedAt] },
           },
         },
       ],
@@ -2129,15 +2125,33 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     );
     if (!previous) return null;
     return {
+      chunked: previous.chunked ?? false,
+      chunkStallReason: previous.chunkStallReason ?? null,
       vectorizeFailureCause: previous.vectorizeFailureCause ?? null,
       vectorizeRepairAttempts: previous.vectorizeRepairAttempts ?? 0,
       vectorizeRepairAttemptedAt: previous.vectorizeRepairAttemptedAt ?? null,
-      chunkStallReason: previous.chunkStallReason ?? null,
+      vectorsPendingSince: previous.vectorsPendingSince ?? null,
     };
   }
 
-  async restoreVectorizeRetry(fabFileId: string, previous: VectorizeRetrySnapshot): Promise<void> {
-    await this.fabFileModel.updateOne({ _id: fabFileId }, { $set: previous }, { runValidators: true });
+  async restoreVectorizeRetry(
+    fabFileId: string,
+    attemptedAt: Date,
+    previous: VectorizeRetrySnapshot
+  ): Promise<void> {
+    await this.fabFileModel.updateOne(
+      {
+        _id: fabFileId,
+        vectorizeRepairAttemptedAt: attemptedAt,
+        vectorsPendingSince: previous.vectorsPendingSince ?? attemptedAt,
+        vectorizeFailureCause: null,
+        chunkStallReason: null,
+        vectorized: { $ne: true },
+        isChunking: { $ne: true },
+      },
+      { $set: previous },
+      { runValidators: true }
+    );
   }
 
   /** Records a failure for the current chunk set, returning true only for its first error. */
