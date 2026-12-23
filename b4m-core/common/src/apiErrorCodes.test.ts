@@ -10,6 +10,7 @@ import {
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
   NOTEBOOK_NOT_OWNED_ERROR_CODE,
+  PROJECT_NOT_FOUND_ERROR_CODE,
   REQUEST_TIMEOUT_ERROR_CODE,
   ACCOUNT_TRUST_REQUIRED_ERROR_CODE,
   API_KEY_TRUST_REQUIRED_ERROR_CODE,
@@ -116,6 +117,7 @@ describe('API_ERROR_CODES', () => {
     // ORG_MODEL_NOT_ALLOWED_ERROR_CODE likewise; proven by services/src/llm/modelAdmission.test.ts.
     // ORG_TOOL_NOT_ALLOWED_ERROR_CODE likewise; proven by the ChatCompletionInvoke org tool policy test.
     // NOTEBOOK_NOT_OWNED_ERROR_CODE likewise; proven by apps/client/pages/api/__tests__/chat.integration.test.ts.
+    // PROJECT_NOT_FOUND_ERROR_CODE likewise; proven by apps/client/server/chatCompletion/external/turnsRoute.test.ts.
     // RUN_BUDGET_EXHAUSTED_ERROR_CODE likewise; proven by apps/client/server/billing/completionCreditHolds.test.ts.
     // RUN_BUDGET_NOT_RAISED_ERROR_CODE likewise; proven by apps/client/pages/api/v1/completion-runs/[runId]/__tests__/budget.test.ts.
     // 'input_file_not_found' likewise; proven by services/src/sceneJobs/sceneJobHandler.test.ts.
@@ -150,6 +152,7 @@ describe('API_ERROR_CODES', () => {
       ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
       ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
       NOTEBOOK_NOT_OWNED_ERROR_CODE,
+      PROJECT_NOT_FOUND_ERROR_CODE,
       RUN_BUDGET_EXHAUSTED_ERROR_CODE,
       RUN_BUDGET_NOT_RAISED_ERROR_CODE,
       'input_file_not_found',

@@ -329,6 +329,14 @@ export const infraHolders = {
       { path: 'ownerId', matchBy: 'userId', action: 'anonymize' },
     ],
   },
+  // An admin's decision that an account in a confirmed detection may stay active, keyed by that account.
+  DetectionKeepActive: {
+    kind: 'holder',
+    references: [
+      { path: '_id', matchBy: 'userId', action: 'deleteDocument' },
+      { path: 'keptBy', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
   // Activity counters behind platform metrics: the row stays for the aggregates, the person's identity goes.
   CounterLog: {
     kind: 'holder',

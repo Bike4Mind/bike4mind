@@ -663,7 +663,7 @@ function hasOwnCard(call: ChatToolCall): boolean {
  * Whether a waiting call can share the batched card. Only a plain yes/no about a command does:
  * an irreversible or hard-floor call keeps its own card so "Allow all" never covers it, a diff
  * does not fit in a row, a choice or a chain's parts need their own controls, an in-app-only call
- * acts as the signed-in user, and a broad-access warning is worth its own card.
+ * may be answered only by its own card, and a broad-access warning is worth its own card.
  */
 function isBatchable(call: ChatToolCall): boolean {
   return (

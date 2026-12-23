@@ -1,4 +1,5 @@
 import type { RolePolicy } from '@shared/orchestration';
+import type { WebProjectsState } from '@shared/webProjects';
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AttentionNotice, AttentionOpenEvent, NotifyScope } from '@shared/attention';
 import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
@@ -827,6 +828,19 @@ const api: DesktopApi = {
   },
   shell: {
     openExternal: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.shellOpenExternal, url),
+  },
+  webProjects: {
+    getState: () => ipcRenderer.invoke(IPC_CHANNELS.webProjectsGetState),
+    refresh: () => ipcRenderer.invoke(IPC_CHANNELS.webProjectsRefresh),
+    create: request => ipcRenderer.invoke(IPC_CHANNELS.webProjectsCreate, request),
+    add: request => ipcRenderer.invoke(IPC_CHANNELS.webProjectsAdd, request),
+    remove: request => ipcRenderer.invoke(IPC_CHANNELS.webProjectsRemove, request),
+    openOnWeb: projectId => ipcRenderer.invoke(IPC_CHANNELS.webProjectsOpenOnWeb, projectId),
+    onStateChanged: listener => {
+      const handler = (_event: unknown, state: WebProjectsState) => listener(state);
+      ipcRenderer.on(IPC_CHANNELS.webProjectsChanged, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.webProjectsChanged, handler);
+    },
   },
   attention: {
     openServerSessions: () => ipcRenderer.invoke(IPC_CHANNELS.handoffOpenServerSessions),

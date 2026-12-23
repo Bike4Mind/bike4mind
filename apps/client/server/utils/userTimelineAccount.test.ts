@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Types } from 'mongoose';
 
-const { findReview, disposableSources, authEventFind, loginAggregate } = vi.hoisted(() => ({
+const { refusing, findReview, disposableSources, authEventFind, loginAggregate } = vi.hoisted(() => ({
+  refusing: vi.fn(),
   findReview: vi.fn(),
   disposableSources: vi.fn(),
   authEventFind: vi.fn(),
@@ -17,6 +18,13 @@ vi.mock('@bike4mind/database', () => ({
   UserAuthAuditLogModel: { aggregate: loginAggregate },
 }));
 
+vi.mock('@bike4mind/server-utils/auth/signupProtection', () => ({
+  signupProtection: {
+    repository: { isOrganizationDomain: async () => false },
+    findDomainsRefusingSignups: refusing,
+  },
+}));
+
 import { emailDomainOf, fetchSignupEntries, isInWindow, loadSignInNetworks } from './userTimelineAccount';
 
 const USER_ID = '6700000000000000000000aa';
@@ -24,6 +32,7 @@ const createdAt = new Date('2026-11-01T10:00:00Z');
 
 beforeEach(() => {
   findReview.mockReset().mockResolvedValue(null);
+  refusing.mockReset().mockResolvedValue(new Set());
   disposableSources.mockReset().mockResolvedValue([]);
 });
 
@@ -71,6 +80,32 @@ describe('fetchSignupEntries', () => {
         alert: true,
       }),
     ]);
+  });
+
+  it.each([
+    ['Signup refused for this domain now', ['held-co.test']],
+    ['Signup credits withheld', []],
+  ])('flags a blocked hold as "%s", matching an address on a subdomain', async (label, refused) => {
+    findReview.mockResolvedValue({ status: 'blocked' });
+    refusing.mockResolvedValue(new Set(refused));
+    const { entries } = await fetchSignupEntries(
+      USER_ID,
+      { createdAt, currentCredits: 0, email: 'a@sub.held-co.test' },
+      { range: {} }
+    );
+    expect(findReview).toHaveBeenCalledWith('held-co.test');
+    expect(entries[0]).toMatchObject({ flags: [label] });
+  });
+
+  it('keeps the signup row when the refusal state cannot be read', async () => {
+    findReview.mockResolvedValue({ status: 'blocked' });
+    refusing.mockRejectedValue(new Error('timed out'));
+    const { entries } = await fetchSignupEntries(
+      USER_ID,
+      { createdAt, currentCredits: 0, email: 'a@held-co.test' },
+      { range: {} }
+    );
+    expect(entries[0]).toMatchObject({ flags: ['Signup credits withheld'] });
   });
 
   it('does not alert on a datacenter IP alone', async () => {

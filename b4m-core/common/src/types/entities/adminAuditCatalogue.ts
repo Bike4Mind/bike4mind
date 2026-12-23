@@ -52,6 +52,7 @@ export const ADMIN_AUDIT_CATALOGUE = {
   },
   'user.credits.grant_blocked': { category: 'credits', severity: 'notice', write: 'strict' },
   'user.credits.grant_unblocked': { category: 'credits', severity: 'notice', write: 'strict' },
+  'user.gear_claim.reset': { category: 'credits', severity: 'critical', write: 'strict' },
   'user.credits.denied': { category: 'credits', severity: 'critical', write: 'bestEffort' },
   'user.subscription.denied': { category: 'credits', severity: 'critical', write: 'bestEffort' },
   'spend.freeze.applied': { category: 'credits', severity: 'critical', write: 'strict' },
@@ -473,6 +474,9 @@ export const ADMIN_AUDIT_CATALOGUE = {
   'security.blocked_ip.auto_added': { category: 'access', severity: 'notice', write: 'strict' },
   // bestEffort: the verdict history on the ShadowDetection record is the source of truth; grading never acts.
   'security.detection.reviewed': { category: 'access', severity: 'info', write: 'bestEffort' },
+  // strict: the entry holds the admin's reason for leaving an account in a confirmed case active.
+  'security.detection.account_kept_active': { category: 'access', severity: 'notice', write: 'strict' },
+  'security.detection.account_kept_active_undone': { category: 'access', severity: 'info', write: 'strict' },
   'security.watch.created': { category: 'support', severity: 'info', write: 'strict' },
   'security.watch.updated': { category: 'support', severity: 'info', write: 'strict' },
   // bestEffort: the AbuseAssessment record is the source of truth; an advisory assessment never acts.

@@ -232,6 +232,8 @@ export const isSelfOrImpersonator = (user: { id: string }, targetId: string): bo
   return isSameUserId(user.id, targetId) || (!!impersonatedBy && isSameUserId(impersonatedBy, targetId));
 };
 
+export const SELF_ADMIN_ACTION_MESSAGE = 'Admins cannot perform this action on their own account.';
+
 type DeniedAction = Extract<AdminAuditAction, `${string}.denied`>;
 
 /**
@@ -244,7 +246,7 @@ export const denySelfAdminAction = async (
     action,
     attempted,
     target,
-    message = 'Admins cannot perform this action on their own account.',
+    message = SELF_ADMIN_ACTION_MESSAGE,
   }: { action: DeniedAction; attempted: AdminAuditAction; target: AuditTarget; message?: string }
 ): Promise<never> => {
   await recordAdminActionFromRequest(req, {

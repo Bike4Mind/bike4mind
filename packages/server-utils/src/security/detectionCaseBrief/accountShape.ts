@@ -4,7 +4,8 @@ import { userService } from '@bike4mind/services';
 /**
  * The address and username shape flags a case brief reads (caseBrief.ts). Pure apart from the
  * static disposable-domain list. Each flag is a farming marker, never evidence of common ownership
- * on its own: the brief only concludes abuse when accounts also share a device.
+ * on its own: the brief only concludes abuse when accounts also share a device, or 3+ share one throwaway
+ * domain with evidence of their own. The loader also sets disposableDomain for a held signup domain.
  */
 
 const GMAIL_DOMAINS: ReadonlySet<string> = new Set(['gmail.com', 'googlemail.com']);

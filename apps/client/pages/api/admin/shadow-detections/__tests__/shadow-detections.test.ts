@@ -253,13 +253,15 @@ describe('GET /api/admin/shadow-detections', () => {
       items: [expect.objectContaining({ id: DETECTION_ID })],
       burstPeers,
       accounts,
-      onDeviceSpreadError: expect.any(Function),
+      onEvidenceReadError: expect.any(Function),
     });
-    const { onDeviceSpreadError } = h.loadCaseBriefs.mock.calls[0][0] as { onDeviceSpreadError: (e: unknown) => void };
-    onDeviceSpreadError(new TypeError('baseline timed out'));
+    const { onEvidenceReadError } = h.loadCaseBriefs.mock.calls[0][0] as {
+      onEvidenceReadError: (read: string, e: unknown) => void;
+    };
+    onEvidenceReadError('deviceBaseline', new TypeError('baseline timed out'));
     expect((req as unknown as { logger: { warn: ReturnType<typeof vi.fn> } }).logger.warn).toHaveBeenCalledWith(
-      expect.stringMatching(/device baseline/i),
-      { errorName: 'TypeError' }
+      expect.stringMatching(/case brief evidence/i),
+      { read: 'deviceBaseline', errorName: 'TypeError' }
     );
     expect(res._getJSONData()).toMatchObject({
       caseAccounts: [{ userId: 'u1', maskedEmail: 'pe***@example.test', spent30d: 0 }],

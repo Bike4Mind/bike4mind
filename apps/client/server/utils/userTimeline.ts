@@ -26,7 +26,7 @@ import {
 } from './userActivity';
 import { authEventSummary } from './userSignIns';
 import {
-  emailDomainOf,
+  holdDomainOf,
   fetchModerationEntries,
   fetchPaymentEntries,
   fetchSignupEntries,
@@ -91,7 +91,7 @@ const listAdminTarget = async (
  * audited against the domain (signup-domain-holds.ts), but they decided this account's credits too.
  */
 const fetchAdminEntries = async (subject: TimelineSubject, page: TimelinePageOptions): Promise<SourcePage> => {
-  const domain = emailDomainOf(subject.account.email);
+  const domain = holdDomainOf(subject.account.email);
   const pages = await Promise.all([
     listAdminTarget({ kind: 'user', id: subject.id }, page),
     ...(domain ? [listAdminTarget({ kind: 'system', id: `signup-domain-hold:${domain}` }, page)] : []),

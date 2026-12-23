@@ -132,6 +132,12 @@ export const ADMIN_REASON_PRESETS = {
     'Known customer or integration',
     'Not enough data to decide',
   ],
+  detectionKeepActive: [
+    'Reviewed, not part of the abuse',
+    'Known customer or partner',
+    'Internal or test account',
+    'Handled another way',
+  ],
   oauthClientRotate: ['Compromised or leaked secret', 'Routine rotation', 'Requested by the app owner'],
   oauthClientDeactivate: [
     'App retired',

@@ -4,6 +4,7 @@ import {
   StudioFileIdSchema,
   VIDEO_MODEL_CATALOG,
   directorStepOn,
+  isStudioLocalFileId,
   productImageReferenceFileIds,
   productReferenceFileIds,
   shotCharacters,
@@ -221,11 +222,13 @@ async function makeTakes(
   const updated = await updateShots(config, compositionId, current =>
     [...started].reduce((acc, [shotId, jobIds]) => {
       const files = succeededFiles(jobIds, jobs);
-      return patchShot(acc, shotId, shot => ({
-        ...shot,
-        fileIds: files.reduce((fileIds, file) => withFile({ ...shot, fileIds }, file), shot.fileIds),
-        ...(!shot.chosenFileId && files[0] && { chosenFileId: files[0] }),
-      }));
+      return patchShot(acc, shotId, shot => {
+        const fileIds = files.reduce((ids, file) => withFile({ ...shot, fileIds: ids }, file), shot.fileIds);
+        if (shot.chosenFileId || !files[0]) return { ...shot, fileIds };
+        // A clip made before the shot had a pick (a local text clip) does not show this image, so it is dropped.
+        const { clipFileId: _stale, ...rest } = shot;
+        return { ...rest, fileIds, chosenFileId: files[0] };
+      });
     }, current)
   );
   for (const [shotId, jobIds] of started) {
@@ -251,6 +254,11 @@ const shotClipPrompt = (shot: StudioShot) =>
 const shotClipDuration = (shot: StudioShot) => (model: VideoModelId) =>
   videoDurationFor(VIDEO_MODEL_CATALOG[model], shot.durationMs ?? DEFAULT_SHOT_DURATION_MS);
 
+// A take kept only on the desktop that made it cannot be read by server video generation.
+const cloudStill = (shot: StudioShot): boolean => !!shot.chosenFileId && !isStudioLocalFileId(shot.chosenFileId);
+const LOCAL_STILL =
+  'clip not started: the chosen take is only on the computer that made it, so it cannot be animated with credits; generate the clip locally, or make the take with credits.';
+
 /** The clip this run already started for a shot, which stays reachable when video model access has since changed. */
 const startedClipFor = (context: Context, config: ProductionToolConfig, shot: StudioShot, aspectRatio: string) =>
   findStartedShotClip(context, config, {
@@ -269,7 +277,7 @@ async function canAnimate(
 ): Promise<boolean> {
   if (config.video && pickVideoModel(config.video.usableModels)) return true;
   const aspectRatio = primaryAspectRatio(composition);
-  for (const shot of shots.filter(candidate => candidate.chosenFileId)) {
+  for (const shot of shots.filter(candidate => cloudStill(candidate))) {
     if (await startedClipFor(context, config, shot, aspectRatio)) return true;
   }
   return false;
@@ -289,6 +297,10 @@ async function makeClips(
   const aspectRatio = primaryAspectRatio(composition);
   const started = new Map<string, string>();
   for (const shot of shots.filter(candidate => candidate.chosenFileId && (reanimate || !candidate.clipFileId))) {
+    if (!cloudStill(shot)) {
+      reports.set(shot.id, { ...reports.get(shot.id), id: shot.id, problem: LOCAL_STILL });
+      continue;
+    }
     const durationFor = shotClipDuration(shot);
     const startedClip = await startedClipFor(context, config, shot, aspectRatio);
     const submitted: Submitted | undefined = startedClip

@@ -175,7 +175,7 @@ describe('isQuickApproval', () => {
     ['a question', { name: 'ask_user' }],
     ['a directory grant', { name: 'request_directory' }],
     ['an MCP server card', { name: 'mcp_add_server' }],
-    ['a gate floor that asks in every mode', { approvalInAppOnly: true }],
+    ['a card only the app may answer', { approvalInAppOnly: true }],
     ['a second line hidden below the command', { approvalDetail: '$ git status\n\nrm -rf src' }],
     ['a working directory below the command', { approvalDetail: '$ rm -rf build\n\nin /tmp/elsewhere' }],
     ['a line separator', { approvalDetail: '$ git status\u2028rm -rf src' }],

@@ -14,20 +14,33 @@ import {
 } from '@bike4mind/database';
 import { userService } from '@bike4mind/services';
 import { liveDeviceLinkReaders, measureDeviceNetworkSpread } from '../autoContainment/deviceLinkEvaluation';
+import {
+  liveCampaignReadDeps,
+  readCampaignAccounts,
+  type CampaignRead,
+  type CampaignReadDeps,
+} from '../campaignFacts/loadCampaignFacts';
+import type { CampaignAccount } from '../campaignFacts/campaignFacts';
 import { accountShape, maskEmail } from './accountShape';
-import { buildDetectionCaseBrief, type CaseBriefAccountInput, type CaseBriefOptions } from './caseBrief';
+import { buildDetectionCaseBrief, type CaseBriefAccountInput } from './caseBrief';
 
 /**
  * The case briefs for a page of listed detections, in a fixed number of batched reads however many
  * detections are listed: one user read, one spend aggregation and one API key count over every
- * account the detections and their burst peers name, then one baseline read for the devices any case
+ * account the detections and their burst peers name, one lookup each for signup holds on their mail
+ * domains and for why suspended accounts were suspended, then one baseline read for the devices any case
  * shares, which the common-device guard needs before a shared device counts as a link.
  */
 
 const SPEND_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
 const COMMON_DEVICE_MIN_NETWORKS = userService.DEFAULT_DEVICE_LINK_POLICY.commonDeviceMinNetworks;
 
-export type CaseBriefDeps = {
+/** Evidence a brief can be built without: a failed read withholds what it proves. */
+export type CaseBriefEvidenceRead = 'deviceBaseline' | CampaignRead;
+
+type OnEvidenceReadError = (read: CaseBriefEvidenceRead, error: unknown) => void;
+
+export type CaseBriefDeps = CampaignReadDeps & {
   loadAccounts: (ids: string[]) => Promise<CaseBriefAccountRow[]>;
   spendByUsers: (ids: string[], since: Date) => Promise<Record<string, IUserSpendProfile>>;
   /** Baseline network spread for the given shared device keys (deviceLinkEvaluation.ts). */
@@ -36,6 +49,7 @@ export type CaseBriefDeps = {
 };
 
 export const liveCaseBriefDeps: CaseBriefDeps = {
+  ...liveCampaignReadDeps,
   loadAccounts: ids => loadCaseBriefAccounts(ids),
   spendByUsers: (ids, since) => usageEventRepository.spendProfileByUsers(ids, since, 1),
   deviceSpread: (devices, keys) =>
@@ -45,13 +59,19 @@ export const liveCaseBriefDeps: CaseBriefDeps = {
 
 export type CaseBriefs = { caseAccounts: DetectionCaseAccount[]; briefs: DetectionCaseBriefEntry[] };
 
-type AccountFacts = { account: DetectionCaseAccount; row: CaseBriefAccountRow | null };
+type AccountFacts = {
+  account: DetectionCaseAccount;
+  row: CaseBriefAccountRow | null;
+  campaign: CampaignAccount | null;
+};
 
 function toCaseAccount(
   status: ShadowDetectionAccount,
   row: CaseBriefAccountRow | undefined,
-  spent: number
+  spent: number,
+  throwawayDomain: boolean
 ): DetectionCaseAccount {
+  const shape = accountShape(row?.email ?? null, row?.username ?? null);
   return {
     userId: status.userId,
     status: status.status,
@@ -62,11 +82,14 @@ function toCaseAccount(
     grantCredits: row?.grantCredits ?? null,
     balance: status.currentCredits,
     activeApiKeys: status.activeApiKeys,
-    shape: accountShape(row?.email ?? null, row?.username ?? null),
+    shape: { ...shape, disposableDomain: shape.disposableDomain || throwawayDomain },
   };
 }
 
-function toBriefInput({ account, row }: AccountFacts, role: CaseBriefAccountInput['role']): CaseBriefAccountInput {
+function toBriefInput(
+  { account, row, campaign }: AccountFacts,
+  role: CaseBriefAccountInput['role']
+): CaseBriefAccountInput {
   return {
     account,
     role,
@@ -76,6 +99,7 @@ function toBriefInput({ account, row }: AccountFacts, role: CaseBriefAccountInpu
     signupIp: row?.signupIp ?? null,
     signupAsn: row?.signupAsn ?? null,
     hostingNetwork: row?.hostingNetwork ?? null,
+    campaign,
   };
 }
 
@@ -102,16 +126,16 @@ async function commonDeviceGuard(
   facts: ReadonlyMap<string, AccountFacts>,
   keys: Set<string>,
   deps: CaseBriefDeps,
-  onDeviceSpreadError: (error: unknown) => void
-): Promise<CaseBriefOptions> {
-  if (keys.size === 0) return { isCommonDevice: () => true };
+  onEvidenceReadError: OnEvidenceReadError
+): Promise<(deviceKey: string) => boolean> {
+  if (keys.size === 0) return () => true;
   const devices = [...facts.values()].flatMap(fact => fact.row?.devices ?? []);
   try {
     const spread = await deps.deviceSpread(devices, keys);
-    return { isCommonDevice: key => (spread.get(key) ?? 0) >= COMMON_DEVICE_MIN_NETWORKS };
+    return key => (spread.get(key) ?? 0) >= COMMON_DEVICE_MIN_NETWORKS;
   } catch (error) {
-    onDeviceSpreadError(error);
-    return { isCommonDevice: () => true };
+    onEvidenceReadError('deviceBaseline', error);
+    return () => true;
   }
 }
 
@@ -121,20 +145,27 @@ export async function loadCaseBriefs(
     burstPeers: readonly ShadowDetectionBurstPeers[];
     /** From shadowDetectionRepository.listContext: every account the items and peers name, with its API key count. */
     accounts: readonly ShadowDetectionAccount[];
-    /** Called when the device baseline cannot be read; the briefs are still built, with no device links. */
-    onDeviceSpreadError: (error: unknown) => void;
+    /** Called for each evidence read that fails; the briefs are still built, without what it would prove. */
+    onEvidenceReadError: OnEvidenceReadError;
   },
   deps: CaseBriefDeps = liveCaseBriefDeps
 ): Promise<CaseBriefs> {
   const ids = input.accounts.map(account => account.userId);
   const since = new Date(deps.now().getTime() - SPEND_LOOKBACK_MS);
   const [rows, spend] = await Promise.all([deps.loadAccounts(ids), deps.spendByUsers(ids, since)]);
+  const { accounts: campaignAccounts } = await readCampaignAccounts(
+    rows,
+    { onReadError: input.onEvidenceReadError },
+    deps
+  );
   const rowById = new Map(rows.map(row => [row.userId, row]));
   const facts = new Map<string, AccountFacts>(
     input.accounts.map(status => {
       const row = rowById.get(status.userId);
-      const account = toCaseAccount(status, row, spend[status.userId]?.totalCredits ?? 0);
-      return [status.userId, { account, row: row ?? null }];
+      const campaign = campaignAccounts.get(status.userId) ?? null;
+      const spent = spend[status.userId]?.totalCredits ?? 0;
+      const account = toCaseAccount(status, row, spent, campaign?.throwawayDomain ?? false);
+      return [status.userId, { account, row: row ?? null, campaign }];
     })
   );
   const peersOf = new Map(input.burstPeers.map(peers => [peers.detectionId, peers.userIds]));
@@ -144,17 +175,17 @@ export async function loadCaseBriefs(
       .filter(id => !item.userIds.includes(id))
       .flatMap(id => facts.get(id) ?? [])
       .map(fact => toBriefInput(fact, 'peer'));
-    return { detectionId: item.id, members: [...named, ...peers] };
+    return { detectionId: item.id, members: [...named, ...peers], links: item.group?.links };
   });
-  const options = await commonDeviceGuard(
+  const isCommonDevice = await commonDeviceGuard(
     facts,
     sharedDeviceKeys(cases.map(entry => entry.members)),
     deps,
-    input.onDeviceSpreadError
+    input.onEvidenceReadError
   );
-  const briefs = cases.map(({ detectionId, members }) => ({
+  const briefs = cases.map(({ detectionId, members, links }) => ({
     detectionId,
-    brief: buildDetectionCaseBrief(members, options),
+    brief: buildDetectionCaseBrief(members, { isCommonDevice, links }),
   }));
   return { caseAccounts: [...facts.values()].map(fact => fact.account), briefs };
 }

@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/fab-pipeline",
-  "version": "4.0.24",
+  "version": "4.0.25",
   "publishConfig": {
     "access": "restricted"
   },
@@ -89,14 +89,14 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1150.0",
-    "@aws-sdk/credential-provider-node": "^3.972.86",
-    "@aws-sdk/s3-request-presigner": "^3.1150.0",
+    "@aws-sdk/client-s3": "^3.1196.0",
+    "@aws-sdk/credential-provider-node": "^3.973.2",
+    "@aws-sdk/s3-request-presigner": "^3.1196.0",
     "@bike4mind/common": "workspace:*",
     "@bike4mind/db-core": "workspace:*",
     "@bike4mind/observability": "workspace:*",
     "@opensearch-project/opensearch": "2.11.0",
-    "@smithy/node-http-handler": "^4.12.1",
+    "@smithy/node-http-handler": "^4.14.2",
     "axios": "1.20.0",
     "cheerio": "1.2.0",
     "file-type": "^22.1.0",

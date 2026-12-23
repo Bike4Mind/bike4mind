@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import type { DetectionCaseBrief } from '@bike4mind/common';
+import { LIKELY_ABUSE_BRIEF_REASON_PREFIX, type DetectionCaseBrief } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { DetectionCaseAccountRow } from '@client/app/hooks/data/shadowDetections';
 
@@ -84,6 +84,29 @@ const accounts = new Map([
 ]);
 
 describe('DetectionCaseBriefSection', () => {
+  it('shows the throwaway-domain lines, the suspension of the whole group and who is left out', () => {
+    const campaign: DetectionCaseBrief = {
+      ...brief,
+      reasons: [
+        { key: 'throwaway_domain_group', text: '20 accounts on one throwaway domain (example.test)' },
+        { key: 'username_pattern', text: '20 usernames follow the same pattern' },
+        { key: 'suspended_for_abuse', text: '7 accounts in this group are already suspended for abuse' },
+      ],
+      recommendedAction: { kind: 'suspend', userIds: [NAMED] },
+      excludedFromAction: [{ userId: PEER, reason: 'not_on_throwaway_domain' }],
+    };
+    render(<DetectionCaseBriefSection brief={campaign} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('detection-case-brief-reason-username_pattern').textContent).toBe(
+      '20 usernames follow the same pattern'
+    );
+    expect(screen.getByTestId('detection-case-brief-recommendation').textContent).toBe(
+      'Recommended: Confirmed abuse -> suspend 1 of 2 active accounts'
+    );
+    expect(screen.getByTestId(`detection-case-brief-excluded-${PEER}`).textContent).toContain(
+      'Not on the throwaway domain'
+    );
+  });
+
   it('shows the conclusion, the reasons as bullets and the recommendation', () => {
     render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
     const section = screen.getByTestId('detection-case-brief');
@@ -233,6 +256,11 @@ describe('recommendationText', () => {
 });
 
 describe('caseBriefReason', () => {
+  // The server reads a suspension with this reason back as one for abuse.
+  it('starts a likely-abuse reason with the shared prefix', () => {
+    expect(caseBriefReason(brief).note.startsWith(LIKELY_ABUSE_BRIEF_REASON_PREFIX)).toBe(true);
+  });
+
   it('builds a reason from the conclusion and the top reasons', () => {
     expect(caseBriefReason(brief)).toEqual({
       preset: null,
