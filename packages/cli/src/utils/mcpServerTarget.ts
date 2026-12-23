@@ -6,6 +6,9 @@ import { sanitizeTerminalText } from './sanitizeTerminalText.js';
  * Sanitized because a disabled project server is listed without the user approving it.
  */
 export function mcpServerTarget(server: CliConfig['mcpServers'][number]): { label: 'URL' | 'Command'; value: string } {
-  if (server.url !== undefined) return { label: 'URL', value: sanitizeTerminalText(server.url) };
-  return { label: 'Command', value: sanitizeTerminalText([server.command, ...(server.args ?? [])].join(' ')) };
+  // A blank command or url counts as absent, as in mcpServerTransportRefine (ConfigStore.ts).
+  if (server.command?.trim()) {
+    return { label: 'Command', value: sanitizeTerminalText([server.command, ...(server.args ?? [])].join(' ')) };
+  }
+  return { label: 'URL', value: sanitizeTerminalText(server.url ?? '') };
 }

@@ -298,8 +298,30 @@ describe('b4m mcp list', () => {
   });
 
   it('strips terminal control sequences from the target', async () => {
-    const url = `https://mcp.example.com/${String.fromCharCode(27)}[2Kmcp`;
-    await new ConfigStore(configPath).addMcpServer({ name: 'web', url, env: {}, enabled: true });
+    const clearLine = `${String.fromCharCode(27)}[2K`;
+    const url = `https://mcp.example.com/${clearLine}mcp`;
+    const store = new ConfigStore(configPath);
+    await store.addMcpServer({ name: 'web', url, env: {}, enabled: true });
+    await store.addMcpServer({ name: 'local', command: 'node', args: [`${clearLine}db.js`], env: {}, enabled: true });
+
+    await handleMcpCommand('list', { _: [] });
+
+    expect(output).toContain('  URL: https://mcp.example.com/mcp');
+    expect(output).toContain('  Command: node db.js');
+  });
+
+  it.each(['', ' '])('shows the command of a stdio server whose url is blank (%j)', async url => {
+    const server = { name: 'local', command: 'node', args: ['db.js'], url, env: {}, enabled: true };
+    await new ConfigStore(configPath).addMcpServer(server);
+
+    await handleMcpCommand('list', { _: [] });
+
+    expect(output).toContain('  Command: node db.js');
+  });
+
+  it('shows the URL of an HTTP server whose command is blank', async () => {
+    const server = { name: 'web', command: '', url: 'https://mcp.example.com/mcp', env: {}, enabled: true };
+    await new ConfigStore(configPath).addMcpServer(server);
 
     await handleMcpCommand('list', { _: [] });
 
