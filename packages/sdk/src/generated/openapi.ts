@@ -6241,7 +6241,7 @@ export interface components {
          */
         purpose: 'turn' | 'title' | 'compaction' | 'suggestion' | 'explore' | 'review' | 'tool' | 'approval';
       }[];
-      /** @description Grouped by the model each request asked for, which is not always the model that ran. */
+      /** @description Grouped by the model each request asked for, with a retired id counted under its successor. This is not always the model that ran. */
       byModel: {
         /** @description Credits the ledger recorded for these requests: the same amount each `settled` stream event reported. */
         creditsCharged: number;

@@ -65,7 +65,9 @@ vi.mock('@bike4mind/common', async importOriginal => ({
 }));
 
 import { BadRequestError, ChatModels, ModelBackend } from '@bike4mind/common';
-import { executeCompletion } from './cliCompletions';
+import { Logger } from '@bike4mind/observability';
+import { executeCompletion, resolveRequestedModelId } from './cliCompletions';
+import { resetReplacedByOverlay, updateReplacedByOverlay } from '@bike4mind/llm-adapters/resolveDeprecatedModel';
 import { getEffectiveLLMApiKeys } from './apiKeyService';
 import { getAvailableModels, getLlmByModel, isModelProviderConfigured } from '@bike4mind/llm-adapters';
 
@@ -314,7 +316,7 @@ describe('executeCompletion - OpenAI bare model alias resolution', () => {
 
     const rejection = executeCompletion({
       ...baseParams,
-      model: ChatModels.GEMINI_2_5_FLASH,
+      model: ChatModels.GEMINI_3_1_FLASH_LITE,
       db,
       logger: logger as never,
     });
@@ -324,7 +326,7 @@ describe('executeCompletion - OpenAI bare model alias resolution', () => {
     });
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining('provider check failed'),
-      expect.objectContaining({ model: ChatModels.GEMINI_2_5_FLASH })
+      expect.objectContaining({ model: ChatModels.GEMINI_3_1_FLASH_LITE })
     );
   });
 
@@ -336,5 +338,53 @@ describe('executeCompletion - OpenAI bare model alias resolution', () => {
     await expect(executeCompletion({ ...baseParams, model: 'constructor', db })).rejects.toThrow(
       "Unknown model 'constructor'. List the models you can call with GET /api/v1/models."
     );
+  });
+});
+
+describe('executeCompletion - retired model ids', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedModelInfoId = undefined;
+    capturedCompleteModel = undefined;
+  });
+
+  it.each([
+    ['us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'global.anthropic.claude-sonnet-5-5'],
+    ['claude-sonnet-4-5-20250929', 'claude-sonnet-5-5'],
+  ])('runs %s on its successor %s', async (retired, successor) => {
+    vi.mocked(getAvailableModels).mockResolvedValueOnce([{ ...DATED_GPT_4_1, id: successor }] as never);
+    const warn = vi.spyOn(Logger.globalInstance, 'warn');
+    const { db } = buildDb();
+
+    await executeCompletion({ ...baseParams, model: retired, db });
+
+    expect(capturedModelInfoId).toBe(successor);
+    expect(capturedCompleteModel).toBe(successor);
+    expect(warn.mock.calls.filter(([line]) => String(line).includes('context: api completions'))).toHaveLength(1);
+    warn.mockRestore();
+  });
+
+  it('runs a retirement recorded only in the catalog on a cold first request', async () => {
+    // getAvailableModels is what installs the catalog's successor map, so the request id must be
+    // resolved after it, not before.
+    vi.mocked(getAvailableModels).mockImplementationOnce(async () => {
+      updateReplacedByOverlay({ 'catalog-retired-model': 'catalog-successor-model' });
+      return [{ ...DATED_GPT_4_1, id: 'catalog-successor-model' }] as never;
+    });
+    const { db } = buildDb();
+
+    try {
+      await executeCompletion({ ...baseParams, model: 'catalog-retired-model', db });
+    } finally {
+      resetReplacedByOverlay();
+    }
+
+    expect(capturedModelInfoId).toBe('catalog-successor-model');
+    expect(capturedCompleteModel).toBe('catalog-successor-model');
+  });
+
+  it('gives catalog lookups the id executeCompletion runs', () => {
+    expect(resolveRequestedModelId('claude-sonnet-4-5-20250929')).toBe('claude-sonnet-5-5');
+    expect(resolveRequestedModelId('gpt-4.1')).toBe('gpt-4.1-2025-04-14');
   });
 });

@@ -67,6 +67,7 @@ export const APPROVAL_ALWAYS_ASK: Readonly<Partial<Record<ApprovalReasonCode, st
   'environment-dump': 'printing the whole environment',
   'pr-merge': 'merging a pull request',
   'volume-delete': 'deleting container volumes',
+  'api-unreadable': 'a GitHub API write that cannot be read',
   'wsl-distro-outside-project': 'a command that reaches a WSL distro this project has no folder in',
   'wsl-unnamed-distro': 'a WSL command that does not name its distro',
   'wsl-system-distro': 'a command in the WSL system distro',

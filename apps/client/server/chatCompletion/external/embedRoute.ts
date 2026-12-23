@@ -39,7 +39,7 @@ import {
 } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
-import { executeCompletion, resolveOpenAiBareModelAlias } from '@bike4mind/services/cliCompletions';
+import { executeCompletion, resolveRequestedModelId } from '@bike4mind/services/cliCompletions';
 import { applyOrgToolPolicy } from '@bike4mind/services/llm/orgToolPolicy';
 import {
   resolveQuestErrorCode,
@@ -329,7 +329,7 @@ async function buildEmbedServerTools(args: {
    */
   apiKeys: ApiKeyTable;
   models: ModelInfo[];
-  /** hydrated.model past resolveOpenAiBareModelAlias; catalog ids are the dated spelling. */
+  /** hydrated.model past resolveRequestedModelId; catalog ids are the dated spelling. */
   modelId: string;
   /** The turn's URL provenance; the caller seeds it from the turn's messages. */
   urlProvenance: UrlProvenance;
@@ -724,10 +724,10 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
         getSettingsByNames,
       })) as ApiKeyTable;
       const embedModels = await getAvailableModels(embedApiKeys);
-      // Same alias resolution executeCompletion applies, so a bare OpenAI name
-      // ('gpt-4.1-mini') finds its dated catalog entry here instead of reading as an
-      // undescribed model and failing closed on one completion would have accepted.
-      const embedModelId = resolveOpenAiBareModelAlias(hydrated.model);
+      // Same resolution executeCompletion applies, so a bare OpenAI name ('gpt-4.1-mini') or a
+      // retired id finds the catalog entry that will run instead of reading as an undescribed
+      // model and failing closed on one completion would have accepted.
+      const embedModelId = resolveRequestedModelId(hydrated.model);
       const embedModel = embedModels.find(m => m.id === embedModelId);
       // Only a model the catalog resolved carries adapterFamily; an adapter-literal model
       // routes on backend, so the channel is read the way getLlmByModel dispatches. The
