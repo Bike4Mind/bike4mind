@@ -160,6 +160,7 @@ const EXPECTED_SCOPE_DOWNS: Record<string, UriPathMatch[]> = {
     ...ingestExemptions(),
   ],
   'AWS-AWSManagedRulesSQLiRuleSet': [
+    { searchString: '/api/ai/llm', positionalConstraint: 'STARTS_WITH', textTransformations: ['NONE'] },
     { searchString: '/api/v1/turns', positionalConstraint: 'EXACTLY', textTransformations: ['NONE'] },
     {
       searchString: '/api/v1/turns/desktop-shell-result',
@@ -641,8 +642,8 @@ describe('wafPolicy', () => {
         }
       }
     });
-    // The turns endpoint carries the chat composer's prompt text, so it
-    // takes a SQLi scope-down, but as exact paths: no sibling route inherits it. The
+    // The turns endpoint carries the same prompt text as the chat composer's /api/ai/llm, so it
+    // takes the same SQLi scope-down, but as exact paths: no sibling route inherits it. The
     // desktop-shell-result path carries raw shell output back to the same turn.
     it('scopes the turns endpoints out of SQLi exactly, not by prefix', () => {
       const sqli = managedRules('dev').get('AWS-AWSManagedRulesSQLiRuleSet');
