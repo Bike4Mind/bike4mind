@@ -11,10 +11,13 @@ const LEADING_KEYWORDS = /^(?:(?:then|do|else|elif|if|while|until|!|\{)(?:\s+|$)
  * try the quote-stripped form. A false part can only make a call ask, never run or be refused:
  * rules.ts turns a deny rule that names only a text part into an ask.
  */
+/** What separates one command of a script from the next, as unreadShellParts reads it. */
+export const SHELL_SEPARATORS = /&&|\|\||\$\(|[;&|\n`()]/;
+
 export function unreadShellParts(script: string): string[] {
   return script
     .replace(/\\\r?\n/g, ' ')
-    .split(/&&|\|\||\$\(|[;&|\n`()]/)
+    .split(SHELL_SEPARATORS)
     .map(part => part.trim().replace(LEADING_KEYWORDS, ''))
     .filter(part => part.length > 0);
 }
