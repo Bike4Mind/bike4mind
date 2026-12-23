@@ -2046,8 +2046,6 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
 function initializeQuestModel() {
   try {
     ChatHistoryItemSchema.plugin(softDeletePlugin);
-    // Stored tool calls never keep turn-scoped tool output.
-    applyQuestToolRetention(ChatHistoryItemSchema);
 
     // Optimized indexes for common query patterns
 
@@ -2201,6 +2199,9 @@ function initializeQuestModel() {
   );
 }
 
+// Outside initializeQuestModel's try, whose catch would swallow a failure here.
+// Stored tool calls never keep turn-scoped tool output.
+applyQuestToolRetention(ChatHistoryItemSchema);
 export const Quest = initializeQuestModel();
 
 export const questRepository = new QuestRepository(Quest);

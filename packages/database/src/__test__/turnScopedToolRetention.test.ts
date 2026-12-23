@@ -72,6 +72,16 @@ describe('turn-scoped tool output never reaches a stored quest', () => {
     expectRedacted(await storedQuest(other.id));
   });
 
+  it('redacts it on $addToSet and on a whole-document replace', async () => {
+    const quest = await createQuest();
+    await Quest.updateOne({ _id: quest._id }, { $addToSet: { 'promptMeta.functionCalls': functionCalls[0] } });
+    expectRedacted(await storedQuest(quest.id));
+
+    const other = await createQuest();
+    await Quest.replaceOne({ _id: other._id }, { ...questBase, promptMeta: { session, functionCalls } });
+    expectRedacted(await storedQuest(other.id));
+  });
+
   it('redacts it when a quest is created with tool calls already on it', async () => {
     const quest = await Quest.create({ ...questBase, promptMeta: { session, functionCalls } });
     expectRedacted(await storedQuest(quest.id));

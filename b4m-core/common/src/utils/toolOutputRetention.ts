@@ -103,6 +103,12 @@ function collectTurnScopedCallIds(messages: unknown[], registry: ToolOutputReten
 }
 
 /**
+ * Shorter outputs ("[]", "No results") are too common to match by value without replacing another
+ * tool's identical result, and carry no content worth redacting.
+ */
+const MIN_FALLBACK_OUTPUT_LENGTH = 24;
+
+/**
  * Replaces every string in `value` that exactly equals one of `rawOutputs`. The fallback for a
  * message shape the id match does not know: the observation is passed to the model verbatim, so
  * an exact match finds it wherever a backend stored it.
@@ -144,8 +150,15 @@ export function redactTurnScopedMessages(
   const callIds = collectTurnScopedCallIds(messages, registry);
   const byId = messages.map(message => {
     if (!isRecord(message)) return message;
-    if (message.role === 'tool' && typeof message.tool_call_id === 'string' && callIds.has(message.tool_call_id)) {
-      return { ...message, content: turnScopedOutputPlaceholder(callIds.get(message.tool_call_id) as string) };
+    if (message.role === 'tool') {
+      // Ollama tool messages carry the tool's name and no call id.
+      const name =
+        (typeof message.tool_call_id === 'string' ? callIds.get(message.tool_call_id) : undefined) ??
+        [message.tool_name, message.name].find(
+          (candidate): candidate is string =>
+            typeof candidate === 'string' && isTurnScopedToolOutput(candidate, registry)
+        );
+      if (name !== undefined) return { ...message, content: turnScopedOutputPlaceholder(name) };
     }
     if (!Array.isArray(message.content)) return message;
     let changed = false;
@@ -161,7 +174,7 @@ export function redactTurnScopedMessages(
 
   const placeholders = new Map<string, string>();
   for (const [output, name] of rawOutputs) {
-    if (output.length > 0) placeholders.set(output, turnScopedOutputPlaceholder(name));
+    if (output.length >= MIN_FALLBACK_OUTPUT_LENGTH) placeholders.set(output, turnScopedOutputPlaceholder(name));
   }
   return placeholders.size > 0 ? (replaceRawOutputs(byId, placeholders) as unknown[]) : byId;
 }

@@ -10,7 +10,7 @@ import {
 } from './toolOutputRetention';
 
 const registry = { probe_reader: 'turn', web_search: 'conversation' } as const;
-const RAW = 'raw probe output';
+const RAW = 'raw probe output: the quarterly numbers are 42';
 const PLACEHOLDER = turnScopedOutputPlaceholder('probe_reader');
 
 describe('isTurnScopedToolOutput', () => {
@@ -95,6 +95,22 @@ describe('redactTurnScopedMessages', () => {
       tool_call_id: 'c1',
       content: PLACEHOLDER,
     });
+  });
+
+  it('matches Ollama tool messages, which carry the tool name and no call id', () => {
+    const messages = [
+      { role: 'assistant', content: '', tool_calls: [{ function: { name: 'probe_reader', arguments: {} } }] },
+      { role: 'tool', tool_name: 'probe_reader', content: RAW },
+      { role: 'tool', tool_name: 'web_search', content: 'kept' },
+    ];
+    const redacted = redactTurnScopedMessages(messages, new Map(), registry);
+    expect(redacted[1]).toEqual({ role: 'tool', tool_name: 'probe_reader', content: PLACEHOLDER });
+    expect(redacted[2]).toBe(messages[2]);
+  });
+
+  it('does not match a short output by value, so an identical result of another tool survives', () => {
+    const messages = [{ role: 'tool', tool_call_id: 'other', content: '[]' }];
+    expect(redactTurnScopedMessages(messages, new Map([['[]', 'probe_reader']]), registry)).toEqual(messages);
   });
 
   it('falls back to an exact match on the recorded output for an unknown shape', () => {
