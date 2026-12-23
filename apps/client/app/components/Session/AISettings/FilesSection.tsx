@@ -4,7 +4,7 @@ import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import { gray, red } from '@client/app/utils/themes/colors';
 import { Box, Chip, chipClasses, CircularProgress, IconButton, Tooltip, Typography } from '@mui/joy';
 import type { Theme } from '@mui/joy/styles';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { IFabFileDocument, MimeType, isImageAttachment } from '@bike4mind/common';
@@ -21,6 +21,10 @@ import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFil
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { useEffectiveEmbeddingModel } from '@client/app/hooks/data/settings';
 import { useReprocessFile } from '@client/app/hooks/data/fabFiles';
+import { markRetrying, useRetryVectorize } from '@client/app/hooks/data/useRetryVectorize';
+import { getVectorRepairState, getVectorRepairText } from '@client/app/utils/vectorRepairState';
+import { VectorRepairIcon } from '@client/app/components/Files/VectorRepairStatus';
+import ReplayIcon from '@mui/icons-material/Replay';
 import { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
 import { useMessageFiles } from '@client/app/hooks/useMessageFiles';
@@ -78,6 +82,50 @@ const ROW_ACTION_SX = {
   p: 0,
   m: 0,
 } as const;
+
+/** A row's vector repair mark and Retry button; nothing for a file that needs neither. */
+function RepairRowSlot({
+  file,
+  isSharedToMe,
+  pending,
+  onRetry,
+  scope,
+}: {
+  file: IFabFileDocument;
+  isSharedToMe: boolean;
+  pending: boolean;
+  onRetry: (file: IFabFileDocument) => void;
+  scope: 'system' | 'workbench' | 'message';
+}) {
+  const state = getVectorRepairState(file);
+  if (!state) return null;
+  return (
+    <>
+      <Box sx={ROW_SLOT_SX}>
+        <VectorRepairIcon fileId={file.id} state={state} isSharedToMe={isSharedToMe} />
+      </Box>
+      {!isSharedToMe && state !== 'retrying' && (
+        <Tooltip title={getVectorRepairText(state, false)} placement="top" arrow>
+          <IconButton
+            data-testid={`files-section-retry-btn-${scope}-${file.id}`}
+            aria-label={`Retry making ${file.fileName} searchable`}
+            size="sm"
+            variant="plain"
+            color="neutral"
+            disabled={state === 'repairing' || pending}
+            onClick={e => {
+              e.stopPropagation();
+              onRetry(file);
+            }}
+            sx={REPROCESS_BUTTON_SX}
+          >
+            <ReplayIcon sx={{ fontSize: ROW_ICON_SIZE }} />
+          </IconButton>
+        </Tooltip>
+      )}
+    </>
+  );
+}
 
 // A row's status marks (processing error, reprocess, spinners) take the same 24px slots as its
 // buttons, in one group at the row's end, so they line up from row to row.
@@ -222,6 +270,8 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
   const modelInfo = useModelInfo()?.data?.find(m => m.id === model);
   const effectiveEmbeddingModel = useEffectiveEmbeddingModel();
   const reprocessFile = useReprocessFile();
+  const retryVectorize = useRetryVectorize();
+  const retriedIds = useRef(new Set<string>());
   const queryClient = useQueryClient();
   const { subscribeToAction } = useWebsocket();
 
@@ -311,6 +361,25 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
     [reprocessFile, currentSessionId, setWorkBenchFiles, systemFiles, workBenchFiles, queryClient]
   );
 
+  const handleRetryVectorize = useCallback(
+    (file: IFabFileDocument) => {
+      retryVectorize.mutate(file.id, {
+        onSuccess: () => {
+          retriedIds.current.add(file.id);
+          const mark = (f: IFabFileDocument) => (f.id === file.id ? markRetrying(f) : f);
+          queryClient.setQueriesData(
+            { queryKey: ['system-prompt-files'], exact: false },
+            (oldData: IFabFileDocument[] | undefined) => (Array.isArray(oldData) ? oldData.map(mark) : oldData)
+          );
+          if (currentSessionId && workBenchFiles.some(f => f.id === file.id)) {
+            setWorkBenchFiles(currentSessionId, prevFiles => prevFiles.map(mark));
+          }
+        },
+      });
+    },
+    [retryVectorize, currentSessionId, setWorkBenchFiles, workBenchFiles, queryClient]
+  );
+
   // Reconciles this panel once a reprocess actually finishes - the optimistic markPending
   // write above only covers the gap until this arrives. The message carries no
   // embeddingModel (see UpdateFabFileChunkVectorStatusAction), so a successful rebuild is
@@ -330,7 +399,11 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
       const clearPending = (f: IFabFileDocument) =>
         f.id === msg.fabFileId ? { ...f, isChunking: false, isVectorizing: false } : f;
 
-      if (msg.vectorizeStatus === 'complete') {
+      // A failed Retry refetches too, so its row drops the optimistic "retrying" marks.
+      const retryFailed = msg.vectorizeStatus === 'failed' && retriedIds.current.has(msg.fabFileId);
+      if (retryFailed) toast.error(msg.failedMessage || 'Failed to reprocess file');
+
+      if (msg.vectorizeStatus === 'complete' || retryFailed) {
         let freshFile: IFabFileDocument;
         try {
           freshFile = await getFabFileByIdFromServer(msg.fabFileId);
@@ -547,13 +620,20 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                     </Typography>
                   </Box>
                   <Box sx={ROW_END_SX}>
-                    {file.error && (
+                    {file.error && !getVectorRepairState(file) && (
                       <Tooltip title={file.error} placement="top" arrow>
                         <Box sx={ROW_SLOT_SX} data-testid={`files-section-error-system-${file.id}`}>
                           <WarningIcon sx={{ fontSize: ROW_ICON_SIZE, color: red[400] }} />
                         </Box>
                       </Tooltip>
                     )}
+                    <RepairRowSlot
+                      file={file}
+                      isSharedToMe={currentUser != null && file.userId !== currentUser.id}
+                      pending={retryVectorize.isPending}
+                      onRetry={handleRetryVectorize}
+                      scope="system"
+                    />
                     {embeddingMismatch && (
                       <Tooltip
                         title="Click here to reprocess this system file for better search and analysis results."
@@ -665,13 +745,20 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                         </Chip>
                       </Tooltip>
                     )}
-                    {file.error && (
+                    {file.error && !getVectorRepairState(file) && (
                       <Tooltip title={file.error} placement="top" arrow>
                         <Box sx={ROW_SLOT_SX} data-testid={`files-section-error-workbench-${file.id}`}>
                           <WarningIcon sx={{ fontSize: ROW_ICON_SIZE, color: red[400] }} />
                         </Box>
                       </Tooltip>
                     )}
+                    <RepairRowSlot
+                      file={file}
+                      isSharedToMe={currentUser != null && file.userId !== currentUser.id}
+                      pending={retryVectorize.isPending}
+                      onRetry={handleRetryVectorize}
+                      scope="workbench"
+                    />
                     {embeddingMismatch && (
                       <Tooltip
                         title="Click here to reprocess this file for better search and analysis results."
@@ -750,6 +837,13 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                   </Typography>
                 </Box>
                 <Box sx={ROW_END_SX}>
+                  <RepairRowSlot
+                    file={file}
+                    isSharedToMe={currentUser != null && file.userId !== currentUser.id}
+                    pending={retryVectorize.isPending}
+                    onRetry={handleRetryVectorize}
+                    scope="message"
+                  />
                   <Tooltip title="Sent only with the message it was attached to" placement="top" arrow>
                     <Chip
                       size="sm"
