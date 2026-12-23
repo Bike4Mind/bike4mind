@@ -28,6 +28,7 @@ import {
 import { orgGitHubConnectionRepository } from '@bike4mind/database';
 import { Config } from '../utils/config';
 import { createOctokitLog } from '../integrations/github/octokitLog';
+import { createOctokitTimeoutFetch } from '../integrations/github/octokitTimeout';
 import { encryptSecret, isEncrypted } from '../security/secretEncryption';
 import { decryptToken } from '../security/tokenEncryption';
 
@@ -659,7 +660,7 @@ export class GitHubService {
       userAgent: USER_AGENT,
       log: createOctokitLog(logger),
       request: {
-        timeout: GITHUB_REQUEST_TIMEOUT_MS,
+        fetch: createOctokitTimeoutFetch(GITHUB_REQUEST_TIMEOUT_MS),
       },
     });
 
@@ -693,7 +694,7 @@ export class GitHubService {
       userAgent: USER_AGENT,
       log: createOctokitLog(logger),
       request: {
-        timeout: GITHUB_REQUEST_TIMEOUT_MS,
+        fetch: createOctokitTimeoutFetch(GITHUB_REQUEST_TIMEOUT_MS),
       },
     });
 

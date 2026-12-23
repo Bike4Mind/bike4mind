@@ -236,6 +236,35 @@ describe('GitHubService', () => {
       });
     });
 
+    describe('Octokit request timeout', () => {
+      // @octokit/request v10 ignores `request.timeout`; only a per-request abort signal stops a hung call.
+      it.each([
+        ['PAT', mockConnection],
+        ['GitHub App', mockAppConnection],
+      ])(
+        '%s client gives every GitHub request an abort signal instead of the ignored request.timeout',
+        async (_, connection) => {
+          mockRepository.findByOrganizationIdWithCredentials.mockResolvedValue(connection);
+          const { Octokit } = await import('@octokit/rest');
+
+          await GitHubService.forOrganization('org-123', logger);
+          const { request } = vi.mocked(Octokit).mock.lastCall![0] as {
+            request: { fetch?: typeof fetch; timeout?: number };
+          };
+          expect(request.timeout).toBeUndefined();
+
+          const globalFetch = vi.fn<typeof fetch>(async () => new Response('{}'));
+          vi.stubGlobal('fetch', globalFetch);
+          try {
+            await request.fetch!('https://api.github.com/rate_limit', { method: 'GET' });
+          } finally {
+            vi.unstubAllGlobals();
+          }
+          expect(globalFetch.mock.lastCall![1]!.signal).toBeInstanceOf(AbortSignal);
+        }
+      );
+    });
+
     describe('forSystem', () => {
       it('should return null if no system default found', async () => {
         mockRepository.findSystemDefaultWithCredentials.mockResolvedValue(null);

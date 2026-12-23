@@ -214,6 +214,33 @@ describe('listUserInstallations', () => {
   });
 });
 
+describe('request timeout', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    h.mockOctokit.request.mockResolvedValue({});
+    h.mockOctokit.paginate.mockResolvedValue([]);
+  });
+
+  // @octokit/request v10 ignores `request.timeout`; only a per-request abort signal stops a hung call.
+  it.each([
+    ['App', () => deleteInstallation(CONFIG, 42)],
+    ['user-token', () => listUserInstallations('user-token')],
+  ])('%s client gives every GitHub request an abort signal instead of the ignored request.timeout', async (_, call) => {
+    await call();
+    const { request } = vi.mocked(Octokit).mock.lastCall![0] as { request: { fetch?: typeof fetch; timeout?: number } };
+    expect(request.timeout).toBeUndefined();
+
+    const globalFetch = vi.fn<typeof fetch>(async () => new Response('{}'));
+    vi.stubGlobal('fetch', globalFetch);
+    try {
+      await request.fetch!('https://api.github.com/rate_limit', { method: 'GET' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(globalFetch.mock.lastCall![1]!.signal).toBeInstanceOf(AbortSignal);
+  });
+});
+
 describe('getInstallation', () => {
   beforeEach(() => vi.clearAllMocks());
 
