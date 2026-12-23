@@ -63,6 +63,7 @@ import {
   setSessionLayout,
   clearRecentArtifacts,
   clearSessionScopedViewerState,
+  replacePendingFileText,
   saveOpenArtifactContent,
 } from '@client/app/hooks/useSessionLayout';
 import { getContentFromFabfile } from '@client/app/utils/fabFileUtils';
@@ -1115,6 +1116,11 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     }
   };
 
+  // An Office edit returns a text representation, not the file's content, and its tile has no preview.
+  const updateAttachedTile = (item: KnowledgeItem, text: string) => {
+    if (!isAiEditableOfficeFile(item)) replacePendingFileText(item.id, text);
+  };
+
   const handleEditSubmit = async (instruction: string, options: EditOptions) => {
     const currentItem = knowledgeItems[selectedTabIndex];
     if (!currentItem || currentItem.type !== 'file') return;
@@ -1132,6 +1138,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       });
 
       if (options.applyImmediately) {
+        updateAttachedTile(currentItem, response.data.modified);
         toast.success('Edit applied successfully');
         // Refetch to get a fresh signed URL and bypass the cache.
         const refreshedFile = await getFabFileByIdFromServer(fileId);
@@ -1169,6 +1176,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
         newContent: editResult.modified,
       });
 
+      updateAttachedTile(currentItem, editResult.modified);
       toast.success('Changes applied successfully');
       setIsDiffPreviewOpen(false);
       setEditResult(null);

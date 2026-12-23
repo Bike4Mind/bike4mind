@@ -14,6 +14,7 @@ import useSessionLayout, {
   markModerationScanTimedOut,
   recordModerationStatus,
   consumeBufferedModerationStatus,
+  replacePendingFileText,
   type ArtifactData,
   type PendingMessageFile,
 } from '../useSessionLayout';
@@ -669,6 +670,39 @@ describe('useSessionLayout - LRU Cache Functions', () => {
   // The Send button must stay disabled while an image is being
   // scanned (not just while it's uploading), but a terminal 'blocked' file must stay
   // removable rather than permanently trapping the composer.
+  describe('replacePendingFileText', () => {
+    const makePendingFile = (id: string, localFile?: File): PendingMessageFile => ({
+      fabFile: { id, fileName: `${id}.md`, mimeType: 'text/markdown' } as IFabFileDocument,
+      uploadProgress: 100,
+      status: 'complete',
+      scope: 'message',
+      localFile,
+    });
+
+    it('replaces only the matching local copy, keeping its name and type', async () => {
+      const edited = makePendingFile('edited', new File(['old'], 'edited.md', { type: 'text/markdown' }));
+      const other = makePendingFile('other', new File(['other'], 'other.md'));
+      useSessionLayout.setState({ pendingMessageFiles: [edited, other] });
+
+      replacePendingFileText('edited', 'new');
+
+      const [first, second] = useSessionLayout.getState().pendingMessageFiles;
+      expect(await first.localFile?.text()).toBe('new');
+      expect(first.localFile).toMatchObject({ name: 'edited.md', type: 'text/markdown' });
+      expect(first.fabFile).toBe(edited.fabFile);
+      expect(second).toBe(other);
+    });
+
+    it('leaves an item without a local copy unchanged', () => {
+      const item = makePendingFile('edited');
+      useSessionLayout.setState({ pendingMessageFiles: [item] });
+
+      replacePendingFileText('edited', 'new');
+
+      expect(useSessionLayout.getState().pendingMessageFiles[0]).toBe(item);
+    });
+  });
+
   describe('hasBlockingPendingFiles', () => {
     const makeFile = (status: PendingMessageFile['status']): PendingMessageFile => ({
       fabFile: { id: `file-${status}`, fileName: 'photo.png', mimeType: 'image/png' } as IFabFileDocument,
