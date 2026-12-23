@@ -149,8 +149,13 @@ Defaults, shipped in code and shown read-only in Settings:
 - Registries: `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`, `files.pythonhosted.org`,
   `crates.io`, `index.crates.io`, `static.crates.io`, `proxy.golang.org`, `sum.golang.org`,
   `rubygems.org`, `formulae.brew.sh`.
-- The host of each git remote of the project, read by the main process from the project's git
-  config at session start (https or ssh form).
+- The host of each git remote of the project (https or ssh form), read by the main process from the
+  project's git config once, before the first turn in the project runs any tool, and kept in
+  `sandbox-network.json` (`fixRemoteHosts`). Chats, restarts, worktrees and subfolders of the same
+  repository share that record. A remote added later on a listed host needs nothing. One on another
+  host does not change the list: `git fetch <name>` keeps its route outside the sandbox, and a call
+  the proxy refuses offers the "Allow <host> for this project" action below. If the config cannot be
+  read, no hosts are recorded.
 
 Additions:
 
