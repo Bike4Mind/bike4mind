@@ -387,10 +387,17 @@ function hexColor(value: string): string | undefined {
 
 const BRAND_NAME = /(brand|primary|accent|secondary|highlight|main)/i;
 const NEUTRAL = new Set(['#ffffff', '#000000']);
+const PAGE_NAME =
+  /^(?!.*(code|card|btn|button|input|nav|header|footer|hover|muted))(.*-)?(bg|background|page|canvas)(-(color|body|base|default))?$/i;
 
-/** Brand-named colours first, then the rest in file order, with plain white and black last. */
+/**
+ * Brand-named colours first, then the page background, then the rest in file order, with plain white and black last.
+ * The background goes ahead of greys because scenePalette takes the first page-like colour as the scene's.
+ */
 function rankColors(entries: Array<{ name: string; color: string }>): string[] {
   const ordered = [
+    ...entries.filter(entry => BRAND_NAME.test(entry.name) && chroma(entry.color) > ACCENT_CHROMA),
+    ...entries.filter(entry => PAGE_NAME.test(entry.name)).slice(0, 1),
     ...entries.filter(entry => BRAND_NAME.test(entry.name) && !NEUTRAL.has(entry.color)),
     ...entries.filter(entry => !BRAND_NAME.test(entry.name) && !NEUTRAL.has(entry.color)),
     ...entries.filter(entry => NEUTRAL.has(entry.color)),
@@ -513,8 +520,18 @@ export function readmeImages(text: string): string[] {
   return [...markdown, ...html].filter((source): source is string => !!source);
 }
 
-/** Whether a page shows anything without its app being built: a bare `<div id="root">` captures as a blank screen. */
+/**
+ * Whether a page shows anything without its app being built: a bare `<div id="root">` captures as a blank screen. A
+ * plain relative .js file may draw the page; module scripts and root-absolute paths do not load over file://.
+ */
 export function pageHasContent(html: string): boolean {
+  const drawn = (html.match(/<script\b[^<>]*>/gi) ?? []).some(tag => {
+    const source = attribute(tag, 'src');
+    return (
+      !!source && /^(?![a-z][a-z0-9+.-]*:|\/)[^?#]+\.js([?#]|$)/i.test(source) && attribute(tag, 'type') !== 'module'
+    );
+  });
+  if (drawn) return true;
   const start = html.search(/<body\b/i);
   const body = stripElements(
     stripBetween(start === -1 ? stripElements(html, 'head') : html.slice(start), '<!--', '-->'),

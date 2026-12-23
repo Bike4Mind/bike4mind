@@ -53,7 +53,8 @@ export function withDirectorContext(
 ): CompletionMessage {
   if (!compositionId || typeof message.content !== 'string') return message;
   const local = localSteps.length > 0 ? ` ${directLocalStepsRule(localSteps)}` : '';
-  const scenes = localScenes ? ` ${LOCAL_SCENES_RULE}` : '';
+  const scenesRule = briefing?.template === 'short_film' ? LOCAL_FILM_SCENES_RULE : LOCAL_SCENES_RULE;
+  const scenes = localScenes ? ` ${scenesRule}` : '';
   const folderLine = linkedFolder
     ? ` The user linked a project folder on this computer as product context: ${linkedFolder}. You have no file ` +
       (projectKit
@@ -67,11 +68,20 @@ export function withDirectorContext(
   };
 }
 
-/** Must match what sceneStyle.ts draws: the template from `intent`, the headline from the voice line, screens by position. */
-export const LOCAL_SCENES_RULE =
+const DRAWN_AS_SCENES =
   'The shots are drawn on this computer as motion graphics, not generated pictures: only on-screen text, the logo, ' +
   "the product's brand colors and its real screenshots in an app window can appear. People, places, objects, camera " +
-  'moves and abstract imagery cannot be drawn, so plan none, whatever the tools say about image prompts. ' +
+  'moves and abstract imagery cannot be drawn, so plan none, whatever the tools say about image prompts. ';
+
+/** A film has no hook or call to action, so it is told only what can be drawn. */
+export const LOCAL_FILM_SCENES_RULE =
+  DRAWN_AS_SCENES +
+  'Tell the story through the narration lines as on-screen text. Start each line with a complete phrase of at most 9 ' +
+  'words, because it becomes the headline. In prompt, write only the words the shot shows.';
+
+/** Must match what sceneStyle.ts draws: the template from `intent`, the headline from the voice line, screens by position. */
+export const LOCAL_SCENES_RULE =
+  DRAWN_AS_SCENES +
   'Set intent to "hook" for the opening text shot, "feature" for each shot that shows a product screen and "call to ' +
   'action" for the logo end card. Use one feature shot per real screen; shot N shows screen N, starting over after ' +
   'the last one. Product images in the brand kit are used before screens from the project folder. With no screen ' +

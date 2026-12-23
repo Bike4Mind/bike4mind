@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { scenePalette } from './localGeneration/sceneStyle';
 import {
   cleanText,
   clearProjectScanCache,
@@ -174,7 +175,7 @@ describe('parsers', () => {
       parseCssTheme(
         ':root { --bg: #fff; --text: rgb(17, 17, 17); --color-accent: #FF6600; --font-sans: var(--x), "Geist", sans-serif; }'
       )
-    ).toEqual({ colors: ['#ff6600', '#111111', '#ffffff'], fontFamily: 'Geist' });
+    ).toEqual({ colors: ['#ff6600', '#ffffff', '#111111'], fontFamily: 'Geist' });
     expect(
       parseCssTheme(
         ':root { --font-size-base: 16px; --font-weight-bold: 700; --font-mono: "Fira Code"; --font-body: "Inter"; }'
@@ -184,6 +185,15 @@ describe('parsers', () => {
       colors: [],
       fontFamily: 'Lato',
     });
+  });
+
+  it.each([
+    [':root { --text: #111111; --bg: #ffffff; --accent: #ff6600; }', '#ff6600'],
+    [':root { --primary: #18181b; --background: #ffffff; }', '#18181b'],
+  ])('keeps a light page light in the scene palette for %s', (css, accent) => {
+    const palette = scenePalette(parseCssTheme(css).colors);
+    expect(palette.background).toBe('#ffffff');
+    expect([palette.accent, palette.ink]).toContain(accent);
   });
 
   it('stays fast on adversarial page, stylesheet and config text', () => {
@@ -345,6 +355,8 @@ describe('scanProjectFolder', () => {
     const root = await project({ 'index.html': shell });
     expect((await scanProjectFolder(root)).pagePath).toBeUndefined();
     expect(pageHasContent(SITE['index.html'])).toBe(true);
+    expect(pageHasContent('<body><div id="app"></div><script src="app.js"></script></body>')).toBe(true);
+    expect(pageHasContent('<body><div id="app"></div><script type="module" src="app.js"></script></body>')).toBe(false);
   });
 
   it('falls back to a package favicon for the logo', async () => {
