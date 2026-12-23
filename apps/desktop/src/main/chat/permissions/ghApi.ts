@@ -104,19 +104,28 @@ function apiPath(endpoint: string): string {
   return segments.join('/').replace(/^api\/v3\//, '');
 }
 
-/** What gh reads as the endpoint, as far as its opening shows. */
-const ENDPOINT_LIKE = /^(\/|https?:|(repos|repositories|graphql|api|orgs|user)(\/|$))/i;
+/** An endpoint as GitHub opens one: any other first operand may be what an unread redirect left behind. */
+const ENDPOINT_LIKE = /^(https?:\/\/|\/?(repos|repositories|graphql|orgs|user)(\/|$))/i;
 
 export type GhApiAction =
   | { kind: 'pr-merge' }
   | { kind: 'remote-delete' }
   | { kind: 'publish' }
   /** `branch` is null when the call does not name the ref it forces. */
-  | { kind: 'force-ref'; branch: string | null };
+  | { kind: 'force-ref'; branch: string | null }
+  /** A write whose endpoint end, or whose GraphQL query, is not written out. */
+  | { kind: 'unread' };
 
 // Loose on the owner and repo segments: one shell variable may stand for both.
-const PULL_MERGE = /(^|\/)pulls\/[^/]+\/merge$/;
-const BRANCH_MERGE = /^(repos|repositories)\/.+\/merges$/;
+// Only the literal end of the path is needed, so a variable in front of it hides nothing. The slash keeps a
+// stray word of a split message from matching.
+const PULL_MERGE = /\/merge$/;
+const BRANCH_MERGE = /\/merges$/;
+const EXPANSION = /[$`]/;
+const WRITE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
+const REDIRECT = /^\d*[<>&]/;
+/** Redirects `commandWords` does not strip whole, so their target stays behind as an operand. */
+const LEFTOVER_REDIRECT = /^(\d*|&)(<>|<<|>\||<&)/;
 const GIT_REF = /(^|\/)git\/refs\/(.+)$/;
 const RELEASES = /(^|\/)releases(\/[^/]+\/assets)?$/;
 const ONE_RELEASE = /(^|\/)releases\/[^/]+$/;
@@ -126,23 +135,26 @@ const DELETE_MUTATION = /\b(deleteRef|deleteRepository)\b/;
 const UPDATE_REF_MUTATION = /\bupdateRefs?\b/;
 
 /** The always-ask actions a `gh api` command performs; reads, the default with no body, perform none. */
-export function ghApiActions(words: readonly string[]): GhApiAction[] {
+export function ghApiActions(words: readonly string[], source: readonly string[] = words): GhApiAction[] {
   const call = parseGhApi(words);
   if (!call) return [];
   const implied = call.fields.length > 0 || call.hasInput ? 'POST' : 'GET';
-  const writes = new Set(
-    (call.methods.length > 0 ? call.methods : [implied]).filter(method => !READ_METHODS.has(method))
-  );
+  // A method the shell fills at run time may be any of the writing ones.
+  const named = call.methods.some(method => EXPANSION.test(method)) ? WRITE_METHODS : call.methods;
+  const writes = new Set((named.length > 0 ? named : [implied]).filter(method => !READ_METHODS.has(method)));
   if (writes.size === 0) return [];
   const hasField = (key: string, matches: (value: string) => boolean): boolean =>
     call.fields.some(field => field.startsWith(`${key}=`) && matches(field.slice(key.length + 1)));
   const [endpoint] = call.operands;
-  const certain = call.endpointFirst && ENDPOINT_LIKE.test(endpoint);
+  const certain =
+    call.endpointFirst && ENDPOINT_LIKE.test(endpoint) && !source.some(word => LEFTOVER_REDIRECT.test(word));
   const paths = (certain ? [endpoint] : call.operands).map(apiPath);
   const actions: GhApiAction[] = [];
   if (writes.has('DELETE')) actions.push({ kind: 'remote-delete' });
   if (paths.includes('graphql') || paths.includes('api/graphql')) {
-    // A query read from a file or `--input` is not visible here.
+    // `-F query=@file`, a whole variable or `--input` leaves no query to read.
+    const literal = hasField('query', value => !/^\s*[@$`]/.test(value));
+    if (call.hasInput || !literal) actions.push({ kind: 'unread' });
     const query = words.join(' ');
     if (MERGE_MUTATION.test(query)) actions.push({ kind: 'pr-merge' });
     if (DELETE_MUTATION.test(query)) actions.push({ kind: 'remote-delete' });
@@ -151,6 +163,8 @@ export function ghApiActions(words: readonly string[]): GhApiAction[] {
     }
     return actions;
   }
+  const written = apiPath(call.operands.find(operand => !REDIRECT.test(operand)) ?? '');
+  if (EXPANSION.test(written.split('/').at(-1) ?? '')) actions.push({ kind: 'unread' });
   for (const path of paths) {
     if (PULL_MERGE.test(path) || (writes.has('POST') && BRANCH_MERGE.test(path))) actions.push({ kind: 'pr-merge' });
     const ref = GIT_REF.exec(path);

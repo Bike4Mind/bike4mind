@@ -64,6 +64,7 @@ const FLOOR_CODES: ReadonlySet<ApprovalReasonCode> = new Set<ApprovalReasonCode>
   'environment-dump',
   'pr-merge',
   'volume-delete',
+  'api-unreadable',
 ]);
 
 /** Whether a reason code is a floor item: an ask no saved rule or mode can settle. */
@@ -183,12 +184,13 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
   for (const command of [...facts.commands, ...continuedParts(facts.script ?? '')]) {
     // The scan's text is either the source with its quotes or a coverable command's unquoted words joined,
     // so a string is read both split on whitespace and quote-aware (`git -c "x=a b" push`): a false hit only asks.
-    const readings =
+    const tokens =
       typeof command.words === 'string'
-        ? [commandWords(command.words), commandWords(shellWords(command.words))]
-        : [commandWords(command.words)];
-    for (const { words, wrapped, invoked, literal } of readings) {
-      const apiActions = ghApiActions(words);
+        ? [command.words.trim().split(/\s+/), shellWords(command.words)]
+        : [command.words];
+    for (const written of tokens) {
+      const { words, wrapped, invoked, literal } = commandWords(written);
+      const apiActions = ghApiActions(words, written);
       if (isGitClean(words)) add('git-clean', 'Runs git clean, which deletes untracked files for good.');
       if (publishes(words) || apiActions.some(action => action.kind === 'publish')) {
         add('publish', 'Publishes a package or a release, which others can install at once.');
@@ -206,6 +208,9 @@ export function shellFloorReasons(facts: ShellFloorFacts, depth = 0): CodedReaso
         add('environment-dump', 'Prints the whole environment, secrets included.');
       if (mergesPullRequest(words) || apiActions.some(action => action.kind === 'pr-merge'))
         add('pr-merge', 'Merges a pull request into a branch others share.');
+      if (apiActions.some(action => action.kind === 'unread')) {
+        add('api-unreadable', 'Writes through gh api in a way that cannot be read, so what it changes is not known.');
+      }
       if (deletesContainerData(words)) {
         add('volume-delete', 'Deletes container volumes, whose data cannot be brought back.');
       }

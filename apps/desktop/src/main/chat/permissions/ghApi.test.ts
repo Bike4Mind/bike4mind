@@ -119,6 +119,72 @@ describe('gh api floor items', () => {
     expect(floorCodes(command)).toContain(code);
   });
 
+  it.each([
+    'gh api -X PUT "$url"',
+    'gh api -X POST repos/o/r/$rest',
+    'gh api -X PUT repos/o/r/pulls/12/$m',
+    'gh api -X DELETE `cat url`',
+    'gh api graphql -F query=@q.graphql',
+    'gh api graphql --input body.json',
+    'gh api graphql -f query="$Q" -f id=x',
+    'gh api graphql -f id=x',
+  ])('holds %s as a write it cannot read', command => {
+    expect(floorCodes(command)).toContain('api-unreadable');
+  });
+
+  it.each([
+    'gh api "$url"',
+    'gh api graphql -X GET -F query=@q.graphql',
+    'gh api -X PUT $R/pulls/1/reviews/$id/dismissals -f message=x',
+    'gh api repos/o/r/pulls/$n/comments -f body=x',
+    `gh api graphql -f query='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { x } }' -f id="$id"`,
+  ])('reads %s well enough', command => {
+    expect(floorCodes(command)).not.toContain('api-unreadable');
+  });
+
+  it.each(['gh api -X PUT repos/o/r/$x/merge', 'gh api -X PUT $R/merge', 'gh api $R/merges -f head=x'])(
+    'holds %s as a merge by its last segment',
+    command => {
+      expect(floorCodes(command)).toContain('pr-merge');
+    }
+  );
+
+  it.each(['<> /tmp/f', '0<> /tmp/f', '<< /tmp/f', '<<- /tmp/f', '2<<< /tmp/f', '<> repos/log'])(
+    'reads past the redirect %s before the endpoint',
+    redirect => {
+      expect(floorCodes(`gh api -X PUT ${redirect} ${MERGE}`)).toContain('pr-merge');
+    }
+  );
+
+  it.each([
+    `gh api graphql -f query=' query($o: String!) { viewer { login } }' -f o=x`,
+    'gh api -X PUT $EP -f message="fixed before the merge landed"',
+  ])('reads a split quoted value in %s', command => {
+    expect(floorCodes(command)).not.toContain('pr-merge');
+    if (command.includes('graphql')) expect(floorCodes(command)).toEqual([]);
+  });
+
+  it.each<[string, ApprovalReasonCode]>([
+    ['gh api -X "$m" repos/o/r', 'remote-delete'],
+    ['gh api -X $m repos/o/r/git/refs/heads/main -F force=true', 'force-push'],
+    ['gh api -X ${M:-DELETE} repos/o/r', 'remote-delete'],
+    ["gh api -X $'DELETE' repos/o/r", 'remote-delete'],
+    ['gh api --method="$m" repos/o/r/releases/1 -F draft=false', 'publish'],
+  ])('reads %s as every writing method', (command, code) => {
+    expect(floorCodes(command)).toContain(code);
+  });
+
+  it.each(['<> /tmp/f', '0<> /tmp/f', '<< /tmp/f', '<<- /tmp/f', '2<<< /tmp/f', '>| /tmp/f', '<&0'])(
+    'keeps the reason when %s stands before the endpoint',
+    redirect => {
+      expect(floorCodes(`gh api -X PUT ${redirect} repos/o/r/pulls/12/merge`)).toContain('pr-merge');
+      expect(floorCodes(`gh api -X PATCH ${redirect} repos/o/r/git/refs/heads/main -F force=true`)).toContain(
+        'force-push'
+      );
+      expect(floorCodes(`gh api -X POST ${redirect} repos/o/r/releases -f tag_name=v1`)).toContain('publish');
+    }
+  );
+
   it('reads a writing method over a reading one, attached or not', () => {
     expect(ghApiMethod(shellWords('gh api -X GET --method=patch x'))).toBe('PATCH');
     expect(ghApiMethod(shellWords('gh api --method=patch -X GET x'))).toBe('PATCH');
