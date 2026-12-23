@@ -70,6 +70,8 @@ export interface UserSettings {
   promptCacheTtl: PromptCacheTtl;
   /** Whole-UI text size percentage; applied by TextSizeSync. */
   textSize: TextSize;
+  /** The saved language, if any. Read `useLanguage` for the language on screen. */
+  language?: string;
 }
 
 /** What a preference save reports back beyond the stored preferences. */
@@ -143,8 +145,8 @@ const defaultSettings: UserSettings = {
 };
 
 // One id for every settings-write failure - preferences AND language - so a burst of failures
-// collapses into a single toast instead of stacking one per key. Sharing it across both paths is
-// deliberate: the user only needs to know a save failed, not how many did.
+// collapses into a single toast instead of stacking one per key: the user only needs to know a
+// save failed, not how many did.
 const SETTINGS_WRITE_TOAST_ID = 'settings-write-failed';
 
 /**
@@ -226,7 +228,7 @@ async function persistPreferences(
       savedPreferences: saved?.preferences ?? undefined,
     };
   } catch (error) {
-    // The console stays the only place the two write paths are told apart, so keep them named.
+    // The console stays the only place language and other saves are told apart, so keep them named.
     console.warn(`[UserSettings] Failed to write ${logLabel} to server`, error);
     // The write did not land, so undo the optimistic value whether or not we say so.
     rollback();
@@ -254,6 +256,7 @@ const SCALAR_PREF_KEYS = [
   'desktopPromoDismissed',
   'promptCacheTtl',
   'textSize',
+  'language',
 ] as const;
 
 /** Apply server preferences on top of defaults. Non-null server values win. */
@@ -574,9 +577,12 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       const readAcknowledged = () => (acknowledgedRef.current?.userId === userId ? acknowledgedRef.current : null);
       localPreferencesRef.current.add(fullPreferences);
       useUser.getState().setCurrentUser({ ...currentUser, preferences: fullPreferences });
+      const languageOnly = 'language' in diff && Object.keys(diff).length === 1;
       const outcome = await persistPreferences(userId, fullPreferences, {
-        logLabel: 'preferences',
-        fallbackMessage: 'Could not save your preference change. Please try again.',
+        logLabel: languageOnly ? 'language preference' : 'preferences',
+        fallbackMessage: languageOnly
+          ? 'Could not save your language preference. Please try again.'
+          : 'Could not save your preference change. Please try again.',
         rerunTelemetryDeletion,
         rollback: () => {
           const released = releaseOwnKeys();
@@ -728,6 +734,8 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
   const serverLanguage = currentUser?.preferences?.language;
   const languageSyncedRef = useRef(false);
   useEffect(() => {
+    // An unsaved pick stays on screen; the write-back below applies the store's value once it settles.
+    if (pendingWritesRef.current.has('language')) return;
     if (!serverLanguage || serverLanguage === useLanguage.getState().language) return;
     languageSyncedRef.current = true;
     setLanguage(serverLanguage);
@@ -735,49 +743,33 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
 
   // --- Language preference: write back to server on change ---
   const prevLanguageRef = useRef(currentLanguage);
+  // The language on screen before the first pick no save has settled yet.
+  const languageBeforePicksRef = useRef(currentLanguage);
+  const userId = currentUser?.id;
   useEffect(() => {
     const prev = prevLanguageRef.current;
     prevLanguageRef.current = currentLanguage;
-    if (!currentUser?.id || currentLanguage === prev) return;
-    // Don't sync if the change came from the server read above
+    if (!userId || currentLanguage === prev) return;
+    // Don't sync if the change came from the server read above or the restore below
     if (languageSyncedRef.current) {
       languageSyncedRef.current = false;
       return;
     }
-    // TODO: route through updatePreferences to pick up experimentalFeatures deep-merge. Until
-    // then this spread persists whatever experimentalFeatures currentUser held when the effect
-    // ran, so an experimental toggle still in flight when the language changes is dropped from
-    // the persisted set.
-    const fullPreferences = {
-      ...withNewestConfirmed(currentUser, acknowledgedRef.current, localPreferencesRef.current),
-      language: currentLanguage,
-    };
-    // Write through to the store as updatePreferences does: identify is reseeded from it on
-    // reload, so a stale store language would bring the old value back.
-    const previousPreferences = currentUser.preferences;
-    localPreferencesRef.current.add(fullPreferences);
-    useUser.getState().setCurrentUser({ ...currentUser, preferences: fullPreferences });
-    void persistPreferences(currentUser.id, fullPreferences, {
-      logLabel: 'language preference',
-      fallbackMessage: 'Could not save your language preference. Please try again.',
-      rollback: () => {
-        // Skip if the user has since picked another language: theirs must win.
-        if (useLanguage.getState().language !== currentLanguage) return;
-        const store = useUser.getState();
-        // Same reference guard as updatePreferences: a newer write or server echo must stand.
-        if (store.currentUser && store.currentUser.preferences === fullPreferences) {
-          store.setCurrentUser({ ...store.currentUser, preferences: previousPreferences });
-        }
-        // previousPreferences may be an earlier write's optimistic value, so always ask for a reconcile.
-        void queryClient.invalidateQueries({ queryKey: ['identify'] });
-        // Restore the visible language explicitly: a user with no saved server language has
-        // nothing for the server-read effect to apply. The suppression flag keeps the
-        // write-back effect from echoing the rollback to the server.
-        languageSyncedRef.current = true;
-        setLanguage(prev);
-      },
+    // Read before updatePreferences, which marks this pick as pending.
+    if (!pendingWritesRef.current.has('language')) languageBeforePicksRef.current = prev;
+    void updatePreferences({ language: currentLanguage }).then(result => {
+      const shown = useLanguage.getState().language;
+      // A newer pick is waiting for its save, or has not reached this effect yet: it wins.
+      if (pendingWritesRef.current.has('language') || shown !== prevLanguageRef.current) return;
+      const user = useUser.getState().currentUser;
+      const failed = result === undefined && user?.id === userId;
+      // A user with no saved language has nothing in the store to go back to.
+      const target = user?.preferences?.language ?? (failed ? languageBeforePicksRef.current : undefined);
+      if (!target || target === shown) return;
+      languageSyncedRef.current = true;
+      setLanguage(target);
     });
-  }, [currentLanguage, currentUser, setLanguage, queryClient]);
+  }, [currentLanguage, userId, setLanguage, updatePreferences]);
 
   // One-time cleanup: remove stale localStorage keys from previous localStorage-based persistence
   useEffect(() => {
