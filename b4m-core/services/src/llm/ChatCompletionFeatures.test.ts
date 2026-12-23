@@ -6649,6 +6649,9 @@ describe('ProjectFeature system prompts as instructions', () => {
     authors: Record<string, string>;
     texts: Record<string, string>;
     fileIds?: string[];
+    requesterId?: string;
+    derived?: string[];
+    readable?: string[];
   }) => {
     const fabFilesToMessages = vi.fn(async (ids: string[]) => {
       if (ids.length === 1 && opts.texts[ids[0]] !== undefined) {
@@ -6669,13 +6672,16 @@ describe('ProjectFeature system prompts as instructions', () => {
         fileNotices: [],
       };
     });
+    const findAllAccessibleByIds = vi.fn(async (_user: unknown, ids: string[]) =>
+      ids.filter(id => (opts.readable ?? []).includes(id)).map(id => ({ id }))
+    );
     const chatCompletion = {
       logger: { info: vi.fn(), warn: vi.fn() },
       sessionId: 'session1',
-      user: { id: INVOKER },
+      user: { id: opts.requesterId ?? INVOKER },
       db: {
-        sessions: { findAllByIds: vi.fn(async () => []) },
-        fabfiles: { find: vi.fn(async () => []) },
+        sessions: { findAllByIds: vi.fn(async () => [{ id: 's1', knowledgeIds: opts.derived ?? [] }]) },
+        fabfiles: { find: vi.fn(async () => []), shareable: { findAllAccessibleByIds } },
         projects: { pullFileReferences: vi.fn(async () => undefined) },
       },
       fabFilesToMessages,
@@ -6688,7 +6694,7 @@ describe('ProjectFeature system prompts as instructions', () => {
       fileIds: opts.fileIds ?? ['data1'],
       systemPrompts: opts.prompts,
     } as unknown as IProjectDocument;
-    return { feature: new ProjectFeature(chatCompletion, project), fabFilesToMessages };
+    return { feature: new ProjectFeature(chatCompletion, project), fabFilesToMessages, findAllAccessibleByIds };
   };
 
   const run = (feature: ProjectFeature) =>
@@ -6788,5 +6794,36 @@ describe('ProjectFeature system prompts as instructions', () => {
     expect(instructionBudget).toBe(1000);
     expect(dataBudget).toBeLessThan(1000);
     expect(dataBudget).toBeGreaterThan(0);
+  });
+
+  it("drops a member's unreadable notebook files before the fetch, so no missing-file notice is raised", async () => {
+    const { feature, fabFilesToMessages } = wire({
+      prompts: [],
+      authors: {},
+      texts: {},
+      requesterId: MEMBER,
+      derived: ['n1', 'n2'],
+      readable: ['n1'],
+    });
+
+    await run(feature);
+
+    expect(fabFilesToMessages.mock.calls.at(-1)?.[0]).toEqual(['data1', 'n1']);
+  });
+
+  it("leaves the owner's notebook files alone, with no readability lookup", async () => {
+    const { feature, fabFilesToMessages, findAllAccessibleByIds } = wire({
+      prompts: [],
+      authors: {},
+      texts: {},
+      requesterId: OWNER,
+      derived: ['n1', 'n2'],
+      readable: [],
+    });
+
+    await run(feature);
+
+    expect(fabFilesToMessages.mock.calls.at(-1)?.[0]).toEqual(['data1', 'n1', 'n2']);
+    expect(findAllAccessibleByIds).not.toHaveBeenCalled();
   });
 });
