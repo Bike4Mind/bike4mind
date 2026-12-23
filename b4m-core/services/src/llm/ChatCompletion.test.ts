@@ -10908,6 +10908,7 @@ describe('ChatCompletionProcess', () => {
         mockDb.projects.shareable = {
           findAccessibleById: vi.fn().mockResolvedValue({
             id: 'project1',
+            userId: mockUser.id,
             sessionIds: ['session1', 'other-notebook'],
             systemPrompts: [],
             fileIds: [],
@@ -11550,21 +11551,76 @@ describe('ChatCompletionProcess', () => {
    * directly because the suite's beforeEach spies the instance one out.
    */
   describe('fabFilesToMessages surfaces undelivered attachments to the model', () => {
-    const modelInfo = { id: 'gpt-4', backend: ModelBackend.OpenAI, supportsVision: false } as any;
+    const modelInfo = { id: 'gpt-4', backend: ModelBackend.OpenAI, supportsVision: false } as ModelInfo;
 
-    const callReal = (fabFileIds: string[]) =>
-      (ChatCompletionProcess.prototype as any).fabFilesToMessages.call(
+    const callReal = (
+      fabFileIds: string[],
+      projectContext?: Parameters<ChatCompletionProcess['fabFilesToMessages']>[6]
+    ) =>
+      ChatCompletionProcess.prototype.fabFilesToMessages.call(
         service,
         fabFileIds,
-        { id: 'quest1' } as any,
-        {} as any,
+        { id: 'quest1' } as Parameters<ChatCompletionProcess['fabFilesToMessages']>[1],
+        {} as Parameters<ChatCompletionProcess['fabFilesToMessages']>[2],
         'what does the attachment say?',
         4000,
-        modelInfo
+        modelInfo,
+        projectContext
       );
 
     beforeEach(() => {
       (service as any).getScopeFilter = vi.fn().mockReturnValue({});
+    });
+
+    it('raises no unresolved notice for an id the caller asked to skip quietly', async () => {
+      mockedFetchAndConvertFabFiles.mockResolvedValue({ files: [], missingIds: ['quiet1', 'loud1'] });
+      mockedProcessFabFilesServer.mockResolvedValue({
+        userMessages: [],
+        deliveredFileIds: [],
+        fullyDeliveredFileIds: [],
+        fileNotices: [],
+      });
+
+      const result = await callReal(['quiet1', 'loud1'], {
+        instructionFileIds: new Set(),
+        quietIfUnreadable: new Set(['quiet1']),
+      });
+
+      expect(result.fileNotices.map((notice: { fabFileId: string }) => notice.fabFileId)).toEqual(['loud1']);
+      expect(JSON.stringify(result.promptMessages)).not.toContain('quiet1');
+    });
+
+    it('looks up project files by canonical ID and collects text only from the configured prompt', async () => {
+      const id = '507f1f77bcf86cd7994391aa';
+      const missing = '507f1f77bcf86cd7994391bb';
+      const ordinary = '507f1f77bcf86cd7994391cc';
+      type File = Awaited<ReturnType<typeof fetchAndConvertFabFiles>>['files'][number];
+      const prompt = { id, userId: 'project-owner', mimeType: 'text/plain' } as File;
+      const data = { ...prompt, id: ordinary };
+      mockedFetchAndConvertFabFiles.mockResolvedValue({ files: [data, prompt], missingIds: [missing] });
+      mockedProcessFabFilesServer.mockImplementationOnce(
+        async (_factory, _files, _message, _budget, _model, _status, deps) => {
+          expect(deps.takeProjectInstructionText?.(data, 'Bananas are yellow.')).toBe(false);
+          expect(deps.takeProjectInstructionText?.(prompt, 'Start with banana.')).toBe(true);
+          return {
+            userMessages: [],
+            deliveredFileIds: [ordinary, id],
+            fullyDeliveredFileIds: [ordinary, id],
+            fileNotices: [],
+          };
+        }
+      );
+
+      const result = await callReal([id.toUpperCase(), ordinary, missing.toUpperCase()], {
+        instructionFileIds: new Set([id, missing]),
+        quietIfUnreadable: new Set(),
+      });
+
+      expect(mockedFetchAndConvertFabFiles.mock.lastCall?.[0]).toEqual([id, ordinary, missing]);
+      expect(result.instructionTexts).toEqual(
+        new Map([[id, { authorId: 'project-owner', text: 'Start with banana.' }]])
+      );
+      expect(result.fileNotices.map(notice => notice.fabFileId)).toEqual([missing.toUpperCase()]);
     });
 
     /**

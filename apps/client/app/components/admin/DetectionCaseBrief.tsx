@@ -143,18 +143,22 @@ const Dash: React.FC = () => <Typography sx={muted}>-</Typography>;
 const credits = (value: number) => Math.round(value).toLocaleString();
 
 /**
- * A masked address that never truncates: the masked local part is short by construction, and both the
- * mask and the domain (disposable, alias, shared company domain) are evidence.
+ * A masked address that never truncates, since the mask and the domain (disposable, alias, shared company
+ * domain) are both evidence: it wraps before the `@`, then inside a domain wider than the cell.
  */
 const MaskedAddress: React.FC<{ value: string; userId: string }> = ({ value, userId }) => {
   const at = value.lastIndexOf('@');
   const local = at > 0 ? value.slice(0, at) : value;
   const domain = at > 0 ? value.slice(at) : '';
   return (
-    <Box component="span" sx={{ display: 'inline-flex', whiteSpace: 'nowrap' }}>
+    <Box component="span" sx={{ display: 'inline-flex', flexWrap: 'wrap' }}>
       <Box component="span">{local}</Box>
       {domain && (
-        <Box component="span" sx={{ flexShrink: 0 }} data-testid={`detection-case-brief-domain-${userId}`}>
+        <Box
+          component="span"
+          sx={{ minWidth: 0, overflowWrap: 'anywhere' }}
+          data-testid={`detection-case-brief-domain-${userId}`}
+        >
           {domain}
         </Box>
       )}
