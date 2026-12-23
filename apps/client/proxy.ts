@@ -261,10 +261,9 @@ export function proxy(request: NextRequest) {
   const statusSiteOrigin = resolveStatusSiteOrigin(process.env.NEXT_PUBLIC_STATUS_PAGE_URL);
   const statusSiteHost = statusSiteOrigin ? ` ${statusSiteOrigin}` : '';
 
-  const buildCsp = (scriptSrc: string) =>
-    `
+  const cspHeader = `
     default-src 'self';
-    script-src ${scriptSrc}${pyodideHost};
+    script-src ${scriptSrcPolicy}${pyodideHost};
     style-src ${styleSrcPolicy};
     img-src 'self' blob: data: https://*.amazonaws.com https://www.google.com${gstaticHost} https://*.cloudfront.net${filesHost}${blogHost} https://avatars.githubusercontent.com https://*.google-analytics.com https://alb.reddit.com https://www.facebook.com${newsletterAssetHost}${mapTileHost}${socialImageHosts}${objectStoreHost}${whatsNewUpstreamHost};
     font-src 'self' https://fonts.gstatic.com https://fonts.googleapis.com data:;
@@ -277,17 +276,18 @@ export function proxy(request: NextRequest) {
     form-action 'self';
     worker-src 'self' blob:;
   `
-      .replace(/\s{2,}/g, ' ')
-      .trim();
-  const cspHeader = buildCsp(scriptSrcPolicy);
-  // The same policy with the prebuilt shell's inline scripts allowed by hash instead of
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  // The enforced script-src with the prebuilt shell's inline scripts allowed by hash instead of
   // 'unsafe-inline' (server/csp/shellScriptHashes.ts), sent report-only: it blocks nothing and
-  // reports what it would block to CSP_REPORT_PATH. It allows 'unsafe-eval' so that it reports only
-  // what dropping 'unsafe-inline' would change: the enforced policy above already blocks eval (a
-  // dependency probes for it on every page load). Only a production build carries the hashes.
+  // reports what it would block to CSP_REPORT_PATH. It carries only script-src, and worker-src,
+  // which would otherwise fall back to script-src, so other directives the enforced policy already
+  // applies do not report twice. 'unsafe-eval' is allowed for the same reason: the enforced policy
+  // already blocks eval, and a dependency probes for it on every page load. 'report-sample' puts
+  // the start of a blocked inline script in the report. Only a production build carries the hashes.
   const shellReportOnlyPolicy =
     process.env.NODE_ENV === 'production'
-      ? `${buildCsp(`'self' ${shellScriptHashSources(SHELL_SCRIPT_HASHES)} 'unsafe-eval'${wasmUnsafeEval} ${scriptSrcHosts}`)} report-uri ${CSP_REPORT_PATH};`
+      ? `script-src 'self' ${shellScriptHashSources(SHELL_SCRIPT_HASHES)} 'unsafe-eval' 'report-sample'${wasmUnsafeEval} ${scriptSrcHosts}${pyodideHost}; worker-src 'self' blob:; report-uri ${CSP_REPORT_PATH};`
       : undefined;
 
   // CSP and HTML-only headers are meaningless on JSON API responses and add ~1KB overhead

@@ -3,12 +3,14 @@
 // the CSP it sends (server/csp/shellScriptHashes.ts holds the placeholder this replaces).
 //
 // The proxy is compiled before Next.js renders the shell, so the hashes cannot be known at compile
-// time. Every client route is served the same prebuilt HTML (next.config.mjs fallback rewrite), so
-// the inline scripts of the prerendered pages under server/app are the whole set.
+// time. Every client route is served the same prebuilt HTML (next.config.mjs fallback rewrite); the
+// other prerendered pages under server/app and server/pages (404, 500) are hashed too, since the
+// proxy sends the header on their responses.
 //
 // OpenNext packages the standalone tree's copy of each compiled file, and `next start` the .next
 // root's, so both are patched and both must hold the placeholder. Fails the build when a page has
-// no inline script (the parser no longer matches Next's output), when the two trees' pages differ,
+// no inline script (the parser no longer matches Next's output), when the two trees' pages differ
+// (including a page only one tree has),
 // or when a tree has no placeholder left to replace.
 //
 // Usage: node injectShellScriptHashes.mjs [--standalone-next=<dir>] <path-to-.next-dir>
@@ -40,12 +42,14 @@ function walk(dir, keep) {
   });
 }
 
-/** The prerendered pages under server/app, keyed by their path below it. */
+const PAGE_ROOTS = ['app', 'pages'];
+
+/** The prerendered pages under server/app and server/pages, keyed by their path below server. */
 function prerenderedPages(nextDir) {
-  const appDir = path.join(nextDir, 'server', 'app');
+  const serverDir = path.join(nextDir, 'server');
   return new Map(
-    walk(appDir, name => name.endsWith('.html')).map(file => [
-      path.relative(appDir, file),
+    PAGE_ROOTS.flatMap(root => walk(path.join(serverDir, root), name => name.endsWith('.html'))).map(file => [
+      path.relative(serverDir, file),
       fs.readFileSync(file, 'utf8'),
     ])
   );
@@ -65,7 +69,7 @@ function patchServerFiles(nextDir, hashes) {
 
 export function injectShellScriptHashes({ nextDir, standaloneNextDir }) {
   const pages = prerenderedPages(nextDir);
-  if (!pages.has('index.html'))
+  if (!pages.has(path.join('app', 'index.html')))
     throw new Error(`no prerendered shell at ${path.join(nextDir, 'server/app/index.html')}`);
 
   const hashes = new Set();
@@ -79,8 +83,8 @@ export function injectShellScriptHashes({ nextDir, standaloneNextDir }) {
   const trees = [nextDir];
   if (standaloneNextDir && fs.existsSync(standaloneNextDir)) {
     const standalonePages = prerenderedPages(standaloneNextDir);
-    for (const [page, html] of pages) {
-      if (standalonePages.has(page) && standalonePages.get(page) !== html) {
+    for (const page of new Set([...pages.keys(), ...standalonePages.keys()])) {
+      if (standalonePages.get(page) !== pages.get(page)) {
         throw new Error(`${page} differs between ${nextDir} and ${standaloneNextDir}`);
       }
     }

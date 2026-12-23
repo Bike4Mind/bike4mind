@@ -888,23 +888,26 @@ describe('proxy report-only shell policy', () => {
     const response = proxy(makeRequest('https://app.example.com/notebooks/abc'));
     const reportOnly = response.headers.get(REPORT_ONLY);
     expect(scriptSrc(reportOnly)).toBe(
-      "script-src 'self' 'sha256-aGFzaE9uZQ==' 'sha256-aGFzaFR3bw==' 'unsafe-eval' blob: https://accounts.google.com https://js.stripe.com https://apis.google.com https://cdn.jsdelivr.net https://www.googletagmanager.com https://www.redditstatic.com https://connect.facebook.net https://challenges.cloudflare.com"
+      "script-src 'self' 'sha256-aGFzaE9uZQ==' 'sha256-aGFzaFR3bw==' 'unsafe-eval' 'report-sample' blob: https://accounts.google.com https://js.stripe.com https://apis.google.com https://cdn.jsdelivr.net https://www.googletagmanager.com https://www.redditstatic.com https://connect.facebook.net https://challenges.cloudflare.com"
     );
     expect(reportOnly).toContain('report-uri /api/csp-report;');
     // The enforced policy is unchanged.
     expect(scriptSrc(response.headers.get('Content-Security-Policy'))).toContain("'unsafe-inline'");
   });
 
-  it('keeps every other directive the same as the enforced policy', () => {
+  it('carries only script-src and worker-src, so it reports nothing the enforced policy already applies', () => {
     const response = proxy(makeRequest('https://app.example.com/'));
-    const withoutScriptSrc = (policy: string | null) =>
-      (policy ?? '')
-        .split(';')
-        .map(d => d.trim())
-        .filter(d => d && !d.startsWith('script-src') && !d.startsWith('report-uri'));
-    expect(withoutScriptSrc(response.headers.get(REPORT_ONLY))).toEqual(
-      withoutScriptSrc(response.headers.get('Content-Security-Policy'))
-    );
+    const directives = (response.headers.get(REPORT_ONLY) ?? '')
+      .split(';')
+      .map(d => d.trim().split(' ')[0])
+      .filter(Boolean);
+    expect(directives).toEqual(['script-src', 'worker-src', 'report-uri']);
+    const enforcedWorkerSrc = response.headers
+      .get('Content-Security-Policy')
+      ?.split(';')
+      .find(d => d.trim().startsWith('worker-src'))
+      ?.trim();
+    expect(response.headers.get(REPORT_ONLY)).toContain(`${enforcedWorkerSrc};`);
   });
 
   it.each(['/status/incidents/abc', '/status/products/abc', '/api/user', '/p/page'])(

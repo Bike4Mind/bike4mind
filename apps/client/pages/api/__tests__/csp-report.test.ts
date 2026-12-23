@@ -16,7 +16,7 @@ const REPORT = {
     'effective-directive': 'script-src-elem',
     'violated-directive': 'script-src-elem',
     'blocked-uri': 'inline',
-    'source-file': 'https://app.example.com/notebooks',
+    'source-file': 'https://app.example.com/skills/market/u/unlisted-token?b4m_hop=hop-token',
     'line-number': 12,
     'script-sample': 'alert(1)',
     disposition: 'report',
@@ -31,12 +31,12 @@ function call(method: string, body: unknown) {
 }
 
 describe('parseCspReport', () => {
-  it('reads a report-uri body sent as a string, keeping only the document path', () => {
+  it('reads a report-uri body sent as a string, keeping each URL to its origin and first segment', () => {
     expect(parseCspReport(JSON.stringify(REPORT))).toEqual({
-      documentPath: '/auth/success',
+      documentPath: '/auth',
       directive: 'script-src-elem',
       blocked: 'inline',
-      source: 'https://app.example.com/notebooks:12',
+      source: 'https://app.example.com/skills',
       sample: 'alert(1)',
       disposition: 'report',
     });
@@ -58,14 +58,18 @@ describe('POST /api/csp-report', () => {
   it('logs a report and answers 204', () => {
     const res = call('POST', JSON.stringify(REPORT));
     expect(res.status).toHaveBeenCalledWith(204);
-    expect(warn).toHaveBeenCalledWith('[csp-report]', expect.objectContaining({ documentPath: '/auth/success' }));
-    expect(JSON.stringify(warn.mock.calls)).not.toContain('secret-token');
+    expect(warn).toHaveBeenCalledWith('[csp-report]', expect.objectContaining({ documentPath: '/auth' }));
+    const logged = JSON.stringify(warn.mock.calls);
+    for (const secret of ['secret-token', 'unlisted-token', 'hop-token']) expect(logged).not.toContain(secret);
   });
 
-  it('drops reports caused by a browser extension', () => {
-    const fromExtension = {
-      'csp-report': { ...REPORT['csp-report'], 'source-file': 'chrome-extension://abc/content.js' },
-    };
+  it.each([
+    ['source-file', 'chrome-extension://abc/content.js'],
+    ['source-file', 'moz-extension'],
+    ['blocked-uri', 'chrome-extension'],
+    ['blocked-uri', 'safari-web-extension://abc/x.js'],
+  ])('drops a report whose %s is a browser extension (%s)', (key, value) => {
+    const fromExtension = { 'csp-report': { ...REPORT['csp-report'], [key]: value } };
     expect(call('POST', JSON.stringify(fromExtension)).status).toHaveBeenCalledWith(204);
     expect(warn).not.toHaveBeenCalled();
   });

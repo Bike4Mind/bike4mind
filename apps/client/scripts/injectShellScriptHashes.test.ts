@@ -17,10 +17,13 @@ const SHELL = [
   '</body></html>',
 ].join('');
 const NOT_FOUND = '<html><body><script>notFound()</script></body></html>';
+const SERVER_ERROR = '<html><body><script>serverError()</script></body></html>';
 const PROXY_CHUNK = `var csp="script-src 'self' ${PLACEHOLDER} blob:";`;
 
-function writeTree(nextDir: string, { shell = SHELL, chunk = PROXY_CHUNK } = {}) {
+function writeTree(nextDir: string, { shell = SHELL, chunk = PROXY_CHUNK, serverError = true } = {}) {
   fs.mkdirSync(path.join(nextDir, 'server/app'), { recursive: true });
+  fs.mkdirSync(path.join(nextDir, 'server/pages'), { recursive: true });
+  if (serverError) fs.writeFileSync(path.join(nextDir, 'server/pages/500.html'), SERVER_ERROR);
   fs.mkdirSync(path.join(nextDir, 'server/chunks'), { recursive: true });
   fs.writeFileSync(path.join(nextDir, 'server/app/index.html'), shell);
   fs.writeFileSync(path.join(nextDir, 'server/app/_not-found.html'), NOT_FOUND);
@@ -55,12 +58,19 @@ describe('injectShellScriptHashes', () => {
     expect(SHELL_SCRIPT_HASHES).toBe(PLACEHOLDER);
   });
 
+  it('runs first in postbuild, so every build patches the proxy', () => {
+    const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
+    expect(packageJson.scripts.postbuild).toMatch(
+      /^node scripts\/injectShellScriptHashes\.mjs --standalone-next=\.next\/standalone\/apps\/client\/\.next \.next && /
+    );
+  });
+
   it('writes every prerendered page hash into both trees, sorted and unquoted', () => {
     writeTree(nextDir);
     writeTree(standaloneNextDir);
     const result = injectShellScriptHashes({ nextDir, standaloneNextDir });
 
-    const expected = [...inlineScriptHashes(SHELL), sha256('notFound()')].sort();
+    const expected = [...inlineScriptHashes(SHELL), sha256('notFound()'), sha256('serverError()')].sort();
     expect(result.hashes).toEqual(expected);
     for (const tree of [nextDir, standaloneNextDir]) {
       expect(fs.readFileSync(path.join(tree, 'server/chunks/proxy.js'), 'utf8')).toBe(
@@ -87,6 +97,12 @@ describe('injectShellScriptHashes', () => {
     writeTree(nextDir);
     writeTree(standaloneNextDir, { shell: SHELL.replace('a()', 'b()') });
     expect(() => injectShellScriptHashes({ nextDir, standaloneNextDir })).toThrow(/differs/);
+  });
+
+  it('fails when the standalone tree is missing a page', () => {
+    writeTree(nextDir);
+    writeTree(standaloneNextDir, { serverError: false });
+    expect(() => injectShellScriptHashes({ nextDir, standaloneNextDir })).toThrow(/pages\/500.html differs/);
   });
 
   it('fails when the shell has no inline script', () => {

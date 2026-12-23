@@ -44,6 +44,8 @@ on:
       - apps/client/scripts/pruneServerTrace.mjs
       # Deletes chunks from the tree this build packages and repoints the traces at the copy kept.
       - apps/client/scripts/dedupeServerChunks.mjs
+      # Patches the compiled proxy in the tree this build packages; fails the build if it cannot.
+      - apps/client/scripts/injectShellScriptHashes.mjs
       - .github/workflows/opennext-build-guard.yml
 
 env:
