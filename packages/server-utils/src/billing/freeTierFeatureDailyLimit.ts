@@ -2,10 +2,13 @@ import {
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   TooManyRequestsError,
   type FreeTierFeature,
+  type GenerationJobKind,
   type IUserDocument,
   type UsageEventFeature,
 } from '@bike4mind/common';
+import { generationJobRepository } from '@bike4mind/database/models/ai/GenerationJobModel';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
+import { pendingCreditHoldRepository } from '@bike4mind/database/models/billing/PendingCreditHoldModel';
 import { usageEventRepository } from '@bike4mind/database/models/billing/UsageEventModel';
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import type { ILogger } from '@bike4mind/observability';
@@ -20,17 +23,24 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Voice is limited in minutes instead (voice/voiceDailyLimit.ts). */
 export type CreditLimitedFeature = Exclude<FreeTierFeature, 'voiceConversation'>;
 
+/** The credit hold label of a submitted transform batch, which settles on a later poll. */
+export const BATCH_TRANSFORMS_LABEL = 'batch transforms';
+
 /**
  * The usage events that count toward each feature. The rest (tool, operations, embedding, transcription,
  * decision, voice) count toward none. Voice v2 turns are recorded, and so counted, as chat.
+ * Accepted work that settles later counts at its reserved credits: `jobs` by kind, `holds` by label.
  */
-const COUNTED_USAGE: Record<CreditLimitedFeature, { label: string; usage: readonly UsageEventFeature[] }> = {
-  chat: { label: 'chat', usage: ['chat', 'completion_api', 'agent_execution'] },
-  tts: { label: 'text-to-speech', usage: ['text_to_speech'] },
-  soundEffects: { label: 'sound effect', usage: ['sound_effects'] },
-  music: { label: 'music', usage: ['music_generation'] },
-  image: { label: 'image', usage: ['image_generation', 'image_edit'] },
-  video: { label: 'video', usage: ['video_generation'] },
+const COUNTED_USAGE: Record<
+  CreditLimitedFeature,
+  { label: string; usage: readonly UsageEventFeature[]; jobs?: GenerationJobKind; holds?: string }
+> = {
+  chat: { label: 'chat', usage: ['chat', 'completion_api', 'agent_execution'], holds: BATCH_TRANSFORMS_LABEL },
+  tts: { label: 'text-to-speech', usage: ['text_to_speech'], jobs: 'speech' },
+  soundEffects: { label: 'sound effect', usage: ['sound_effects'], jobs: 'sound_effect' },
+  music: { label: 'music', usage: ['music_generation'], jobs: 'music' },
+  image: { label: 'image', usage: ['image_generation', 'image_edit'], jobs: 'image' },
+  video: { label: 'video', usage: ['video_generation'], jobs: 'video' },
 };
 
 /**
@@ -66,8 +76,15 @@ export async function checkFreeTierFeatureDailyLimit({
 
     const now = new Date();
     const startOfDay = utcMidnight(now);
-    const { label, usage } = COUNTED_USAGE[feature];
-    const spent = await usageEventRepository.findDailySpendByUserForFeatures(loaded.id, startOfDay, usage);
+    const { label, usage, jobs, holds } = COUNTED_USAGE[feature];
+    let spent = await usageEventRepository.findDailySpendByUserForFeatures(loaded.id, startOfDay, usage);
+    // Read after the usage events: work that settles in between is missed once, never counted twice.
+    if (spent < limit && jobs) {
+      spent += await generationJobRepository.sumUnsettledCreditsForUser(loaded.id, jobs, startOfDay);
+    }
+    if (spent < limit && holds) {
+      spent += await pendingCreditHoldRepository.sumOutstandingForUser(loaded.id, holds, startOfDay, now);
+    }
     if (spent < limit) return;
 
     await recordUserLimitEvent({
@@ -76,7 +93,7 @@ export async function checkFreeTierFeatureDailyLimit({
       details: { feature, capCredits: limit, spentCredits: Math.ceil(spent) },
     });
     logger.info('[freeTierFeatureDailyLimit] daily limit reached', { userId: loaded.id, feature, spent, limit });
-    throw new TooManyRequestsError(`Daily free-tier ${label} limit reached. Try again tomorrow.`, {
+    throw new TooManyRequestsError(`Daily free-tier ${label} limit reached. It resets at 00:00 UTC.`, {
       errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
       retryAfter: Math.ceil((startOfDay.getTime() + DAY_MS - now.getTime()) / 1000),
     });

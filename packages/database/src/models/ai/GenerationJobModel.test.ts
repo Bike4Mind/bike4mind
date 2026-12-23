@@ -478,5 +478,36 @@ describe('GenerationJobRepository', () => {
 
       expect(await generationJobRepository.findOutstandingHoldsForUser('u1', since)).toEqual([]);
     });
+
+    it("sums one kind's reserved credits until each job settles or ends", async () => {
+      const since = new Date(Date.now() - 60_000);
+      const sum = () => generationJobRepository.sumUnsettledCreditsForUser('u1', 'video', since);
+      expect(await sum()).toBe(0);
+      for (const [index, state] of (['pending', 'running', 'storing', 'succeeded'] as const).entries()) {
+        await generationJobRepository.createJob(newJob({ kind: 'video', state, creditHold: hold(10 ** index) }));
+      }
+      expect(await sum()).toBe(1111);
+
+      for (const state of ['failed', 'blocked', 'cancelled'] as const) {
+        await generationJobRepository.createJob(newJob({ kind: 'video', state, creditHold: hold(5) }));
+      }
+      await generationJobRepository.createJob(newJob({ kind: 'music', creditHold: hold(5) }));
+      await generationJobRepository.createJob(newJob({ kind: 'video', creditHold: null }));
+      await generationJobRepository.createJob(
+        newJob({
+          kind: 'video',
+          ownerType: CreditHolderType.Organization,
+          ownerId: 'u1',
+          creditHold: hold(5, CreditHolderType.Organization, 'u1'),
+        })
+      );
+      const old = await generationJobRepository.createJob(newJob({ kind: 'video', creditHold: hold(5) }));
+      await backdate(old.id, new Date(since.getTime() - 60_000));
+      const settled = await generationJobRepository.createJob(
+        newJob({ kind: 'video', state: 'succeeded', creditHold: hold(5) })
+      );
+      await generationJobRepository.recordSettlement(settled.id, 3);
+      expect(await sum()).toBe(1111);
+    });
   });
 });

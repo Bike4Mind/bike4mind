@@ -138,7 +138,7 @@ const recordSpeechUsage: SpeechJobDeps['recordUsage'] = async ({
       latencyMs: latencyMs(job.createdAt),
     });
   } catch (error) {
-    // Analytics only, never billing: a lost row must not fail the job.
+    // Credits are already settled. Free-tier daily limits sum these rows, but a lost one must not fail the job.
     logger.warn('failed to record speech usage event', { jobId: job.id, error });
   }
 };

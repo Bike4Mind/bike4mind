@@ -187,6 +187,27 @@ export class PendingCreditHoldRepository {
     return docs.map(doc => ({ at: doc.createdAt, credits: doc.reservedCredits }));
   }
 
+  /**
+   * Credits of the user's own (not org-billed) `featureLabel` holds created since `since` that are neither
+   * settled nor expired at `now`. Served by the { userId, createdAt } index.
+   */
+  async sumOutstandingForUser(userId: string, featureLabel: string, since: Date, now: Date): Promise<number> {
+    const [result] = await this.model.aggregate<{ total: number }>([
+      {
+        $match: {
+          userId,
+          ownerType: CreditHolderType.User,
+          createdAt: { $gte: since },
+          featureLabel,
+          settledAt: { $exists: false },
+          expiresAt: { $gt: now },
+        },
+      },
+      { $group: { _id: null, total: { $sum: '$reservedCredits' } } },
+    ]);
+    return result?.total ?? 0;
+  }
+
   /** Oldest first, so a backlog drains in expiry order over successive sweeps. */
   async findExpired(now: Date, limit: number): Promise<PendingCreditHold[]> {
     const docs = await this.model

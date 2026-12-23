@@ -11,6 +11,7 @@ import {
   type GenerationJobCommit,
   type GenerationJobCommitGuard,
   type GenerationJobCreateInput,
+  type GenerationJobKind,
   type GenerationJobState,
   type StalledJobLimits,
   type IGenerationJob,
@@ -147,6 +148,29 @@ class GenerationJobRepository extends BaseRepository<IGenerationJobDocument> imp
       .select({ creditHold: 1, createdAt: 1 })
       .lean<Array<{ creditHold: { reservedCredits: number }; createdAt: Date }>>();
     return docs.map(doc => ({ at: doc.createdAt, credits: doc.creditHold.reservedCredits }));
+  }
+
+  /**
+   * Credits reserved by the user's own-credit jobs of `kind` created since `since` that are still running, or
+   * succeeded and not settled yet. Served by the { ownerType, ownerId, createdAt } index.
+   */
+  async sumUnsettledCreditsForUser(userId: string, kind: GenerationJobKind, since: Date): Promise<number> {
+    const [result] = await this.jobModel.aggregate<{ total: number }>([
+      {
+        $match: {
+          ownerType: CreditHolderType.User,
+          ownerId: userId,
+          createdAt: { $gte: since },
+          kind,
+          state: { $in: [...NON_TERMINAL, 'succeeded'] },
+          creditHold: { $ne: null },
+          settledCredits: { $exists: false },
+          terminalHandledAt: null,
+        },
+      },
+      { $group: { _id: null, total: { $sum: '$creditHold.reservedCredits' } } },
+    ]);
+    return result?.total ?? 0;
   }
 
   // Leasable: unleased (or lease expired) and either still in flight or terminal with handling not done.
