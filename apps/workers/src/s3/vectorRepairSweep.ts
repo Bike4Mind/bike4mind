@@ -13,6 +13,7 @@ const ENQUEUE_CONCURRENCY = 10;
  */
 export async function runVectorRepairSweep({ limit, logger }: { limit: number; logger: Logger }): Promise<number> {
   const now = Date.now();
+  const attemptedAt = new Date(now);
   const filter = buildVectorRepairScanFilter(
     new Date(now - VECTOR_REPAIR_MIN_AGE_MS),
     new Date(now - CHUNK_CLAIM_STALE_MS)
@@ -27,15 +28,20 @@ export async function runVectorRepairSweep({ limit, logger }: { limit: number; l
     try {
       const claim = await FabFile.updateOne(
         { _id: file._id, ...filter },
-        { $inc: { vectorizeRepairAttempts: 1 }, $set: { vectorizeRepairAttemptedAt: new Date(now) } },
+        { $inc: { vectorizeRepairAttempts: 1 }, $set: { vectorizeRepairAttemptedAt: attemptedAt } },
         { runValidators: true }
       );
       if (claim.modifiedCount !== 1) return;
       try {
-        await sendToQueue(queueUrl, { fabFileId, userId: String(file.userId), repair: true });
+        await sendToQueue(queueUrl, {
+          fabFileId,
+          userId: String(file.userId),
+          repair: true,
+          repairAttemptedAt: now,
+        });
       } catch (err) {
         await FabFile.updateOne(
-          { _id: file._id },
+          { _id: file._id, vectorizeRepairAttemptedAt: attemptedAt },
           { $inc: { vectorizeRepairAttempts: -1 }, $set: { vectorizeRepairAttemptedAt: null } },
           { runValidators: true }
         );

@@ -7,10 +7,11 @@ const TIME_BUDGET_MS = 5 * 60_000;
 // Every stored refusal that means "never paid": see creditService's hold and new-account cap copy.
 const CREDIT_REFUSAL =
   /enough credits|insufficient credits|member credit limit has been reached|new accounts can spend/i;
-// The per-user file indexing window's stored refusals.
-const WINDOW_REFUSAL = /^File indexing was not run:/;
+// Stored refusals from the embedding window, free-tier limits and spend freezes.
+const OWNER_LIMIT_REFUSAL =
+  /^(?:File indexing was not run:|Daily free-tier (?:credit|usage) limit reached\.|Spending is paused for this )/;
 const ownerCause = (error: string) =>
-  CREDIT_REFUSAL.test(error) ? 'credits' : WINDOW_REFUSAL.test(error) ? 'access' : null;
+  CREDIT_REFUSAL.test(error) ? 'credits' : OWNER_LIMIT_REFUSAL.test(error) ? 'access' : null;
 
 /**
  * `vectorized` was stamped when chunks were saved, so files whose vectorize failed still read true.
@@ -31,7 +32,16 @@ const migration: MigrationFile = {
         vectorsPendingSince: null,
         $expr: { $lt: [{ $ifNull: ['$vectorizedChunkCount', 0] }, '$chunkCount'] },
       },
-      { projection: { _id: 1, chunkCount: 1, vectorizedChunkCount: 1, error: 1, vectorizeFailureCause: 1 } }
+      {
+        projection: {
+          _id: 1,
+          chunkCount: 1,
+          vectorizedChunkCount: 1,
+          error: 1,
+          vectorizeFailureCause: 1,
+          updatedAt: 1,
+        },
+      }
     );
 
     let pending = 0;
@@ -42,6 +52,7 @@ const migration: MigrationFile = {
     let batch: Array<{
       _id: unknown;
       chunkCount: number;
+      updatedAt?: Date | null;
       vectorizedChunkCount?: number | null;
       error?: string | null;
       vectorizeFailureCause?: string | null;
@@ -80,6 +91,8 @@ const migration: MigrationFile = {
           // A worker can finish, fail or re-chunk the file after the count above; write only if it has not.
           const filter = {
             _id: file._id as never,
+            deletedAt: null,
+            updatedAt: file.updatedAt ?? null,
             vectorsPendingSince: null,
             chunkCount: file.chunkCount,
             vectorizedChunkCount: file.vectorizedChunkCount ?? null,

@@ -36,8 +36,8 @@ vi.mock('@bike4mind/server-utils/queueHandlers/utils', () => ({
 
 const h = vi.hoisted(() => ({
   findAccessibleById: vi.fn(),
-  markFailedIfNotAlready: vi.fn(),
-  recordVectorizeFailure: vi.fn(async () => undefined),
+  writeFirstFailure: vi.fn(),
+  recordVectorizeFailure: vi.fn<(fileId: string, cause: string) => void>(),
   getVector: vi.fn(),
   getVectors: vi.fn(),
   getEmbedding: vi.fn(),
@@ -61,7 +61,7 @@ const h = vi.hoisted(() => ({
   // Echoes the requested model, matching the real helper's no-fallback path. The keyless-arm
   // test overrides this to return a different `model` and asserts the stamp follows.
   resolveEmbeddingWithKeylessFallback: vi.fn((model: string) => ({ config: {}, missing: null, model })),
-  stampChunkEmbeddingModel: vi.fn(),
+  stampChunkEmbeddingModel: vi.fn(async () => true),
   indexChunks: vi.fn(),
   confirmRetrievalIndexed: vi.fn(async () => undefined),
   clearRetrievalIndexConfirmed: vi.fn(async () => undefined),
@@ -110,6 +110,8 @@ vi.mock('@bike4mind/database', () => ({
     incrementCounters: h.incrementCounters,
     claimFileStatus: h.claimFileStatus,
     markFailureCounted: h.markFailureCounted,
+    reopenFinalizedWithErrors: vi.fn(async () => null),
+    revertFileFailure: vi.fn(async () => null),
     findById: h.batchFindById,
     releaseEmbeddingSpend: h.batchReleaseSpend,
   },
@@ -130,8 +132,10 @@ vi.mock('@bike4mind/database', () => ({
   },
   fabFileRepository: {
     shareable: { findAccessibleById: h.findAccessibleById },
-    markFailedIfNotAlready: h.markFailedIfNotAlready,
-    recordVectorizeFailure: h.recordVectorizeFailure,
+    recordVectorizeFailure: (fileId: string, cause: string, error: string) => {
+      h.recordVectorizeFailure(fileId, cause);
+      return h.writeFirstFailure(fileId, error);
+    },
     update: h.fabFileUpdate,
     advanceVectorizeProgress: h.advanceVectorizeProgress,
     claimIndexNotification: h.claimIndexNotification,
@@ -401,7 +405,7 @@ describe('fabFileVectorize handler - stored error copy on vectorization failure'
       tokenCount: 5,
     });
     h.getEmbedding.mockResolvedValue(null);
-    h.markFailedIfNotAlready.mockResolvedValue(true);
+    h.writeFirstFailure.mockResolvedValue(true);
   });
 
   it('keeps single cache misses on the safe embedding path', async () => {
@@ -451,7 +455,7 @@ describe('fabFileVectorize handler - stored error copy on vectorization failure'
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow();
 
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith(
+    expect(h.writeFirstFailure).toHaveBeenCalledWith(
       'ff1',
       'This file could not be indexed for semantic search because the embedding service was unavailable. You can still ask about it directly in chat.'
     );
@@ -463,7 +467,7 @@ describe('fabFileVectorize handler - stored error copy on vectorization failure'
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow();
 
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith(
+    expect(h.writeFirstFailure).toHaveBeenCalledWith(
       'ff1',
       'This file could not be indexed for semantic search because the embedding service was unavailable. It will not be found by knowledge search until it is re-indexed.'
     );
@@ -475,7 +479,7 @@ describe('fabFileVectorize handler - stored error copy on vectorization failure'
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow();
 
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'rate limit exceeded');
+    expect(h.writeFirstFailure).toHaveBeenCalledWith('ff1', 'rate limit exceeded');
   });
 
   it('turn-attached file (no batchId) also only persists its error when not deferred', async () => {
@@ -484,11 +488,11 @@ describe('fabFileVectorize handler - stored error copy on vectorization failure'
 
     h.deferFailureIfRetryable.mockResolvedValue(true);
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow();
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
 
     h.deferFailureIfRetryable.mockResolvedValue(false);
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow();
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'rate limit exceeded');
+    expect(h.writeFirstFailure).toHaveBeenCalledWith('ff1', 'rate limit exceeded');
   });
 
   // #2027 review: the "no Slack message on a failed vectorize" choice is correctly in the code
@@ -526,7 +530,7 @@ describe('fabFileVectorize handler - file deleted mid-run', () => {
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).resolves.toBeUndefined();
 
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
     expect((mockLogger as { error: ReturnType<typeof vi.fn> }).error).not.toHaveBeenCalled();
   });
 });
@@ -553,7 +557,7 @@ describe('fabFileVectorize handler - spend gate', () => {
       tokenCount: 5,
     });
     h.getEmbedding.mockResolvedValue(null); // cache miss -> the gate is in play
-    h.markFailedIfNotAlready.mockResolvedValue(true);
+    h.writeFirstFailure.mockResolvedValue(true);
     // clearAllMocks resets calls but not replaced implementations - re-grant so a
     // denial mocked in one test can never leak into later describes.
     h.enforceEmbeddingSpendGate.mockResolvedValue({ owner: { type: 'user', id: 'owner-1' } });
@@ -613,7 +617,7 @@ describe('fabFileVectorize handler - spend gate', () => {
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).resolves.toBeUndefined();
 
     expect(h.deferFailureIfRetryable).not.toHaveBeenCalled();
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', expect.stringContaining('budget exhausted'));
+    expect(h.writeFirstFailure).toHaveBeenCalledWith('ff1', expect.stringContaining('budget exhausted'));
     expect(h.getVector).not.toHaveBeenCalled();
   });
 
@@ -678,7 +682,7 @@ describe('fabFileVectorize handler - spend gate', () => {
       expect.anything(),
       expect.objectContaining({ delaySeconds: FAB_FILE_VECTORIZE_RATE_DENIAL_MIN_REDELIVERY_SEC, jitterSeconds: 60 })
     );
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
     expect((mockLogger as { error: ReturnType<typeof vi.fn> }).error).not.toHaveBeenCalled();
   });
 
@@ -702,7 +706,7 @@ describe('fabFileVectorize handler - spend gate', () => {
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow('rate limit stayed exhausted');
     expect(h.returnRecordForRedelivery).not.toHaveBeenCalled();
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'rate limit stayed exhausted');
+    expect(h.writeFirstFailure).toHaveBeenCalledWith('ff1', 'rate limit stayed exhausted');
   });
 
   it('a non-spend failure on a non-final attempt still throws for SQS to retry', async () => {
@@ -947,7 +951,7 @@ describe('fabFileVectorize handler - retry gating (#1412)', () => {
       tokenCount: 5,
     });
     h.getEmbedding.mockResolvedValue(null);
-    h.markFailedIfNotAlready.mockResolvedValue(true);
+    h.writeFirstFailure.mockResolvedValue(true);
   });
 
   it('when deferred (non-final attempt), rethrows with no batch/file accounting', async () => {
@@ -963,7 +967,7 @@ describe('fabFileVectorize handler - retry gating (#1412)', () => {
       errorMessage: RATE_LIMIT_ERR,
       logger: mockLogger,
     });
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
     expect(h.updateFileStatus).not.toHaveBeenCalled();
     expect(h.incrementCounters).not.toHaveBeenCalled();
   });
@@ -976,7 +980,7 @@ describe('fabFileVectorize handler - retry gating (#1412)', () => {
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow();
     expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('embedding auth'));
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
   });
 
   it('when not deferred (final attempt), accounts the failure into both counters atomically', async () => {
@@ -985,7 +989,7 @@ describe('fabFileVectorize handler - retry gating (#1412)', () => {
     h.deferFailureIfRetryable.mockResolvedValue(false);
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow(RATE_LIMIT_ERR);
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', RATE_LIMIT_ERR);
+    expect(h.writeFirstFailure).toHaveBeenCalledWith('ff1', RATE_LIMIT_ERR);
     expect(h.updateFileStatus).toHaveBeenCalledWith('batch-1', 'ff1', 'failed', RATE_LIMIT_ERR);
     // One atomic call for both counters, so a crash between two sequential $inc writes can
     // never misclassify a processing failure as an upload one (#1412).
@@ -1185,7 +1189,7 @@ describe('fabFileVectorize handler - self-host OpenSearch dual-write', () => {
     expect(h.chunkUpdate).toHaveBeenCalled();
     expect(h.stampChunkEmbeddingModel).toHaveBeenCalled();
     expect(mockLogger.warn).toHaveBeenCalled();
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
   });
 
   it('persists retrievalIndexModel with the chunk vector, so index residency does not wait on the stamp', async () => {
@@ -1245,7 +1249,7 @@ describe('fabFileVectorize handler - self-host OpenSearch dual-write', () => {
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).resolves.toBeUndefined();
 
     expect(h.stampChunkEmbeddingModel).toHaveBeenCalled();
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
   });
 
   it('never confirms residency when self-host OpenSearch is disabled', async () => {
@@ -1336,7 +1340,18 @@ describe('fabFileVectorize handler - self-host OpenSearch dual-write', () => {
       new dataLakeService.EmbeddingSpendDeniedError('lake cap reached', { retryable: false })
     );
 
-    await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).resolves.toBeUndefined();
+    vi.mocked(fabFileChunkRepository.findById).mockImplementationOnce(
+      async () =>
+        ({
+          id: 'c2',
+          text: 'another chunk',
+          tokenCount: 5,
+          vector: [],
+        }) as never
+    );
+    await expect(
+      dispatch(makeEvent({ ...payload, chunkIds: ['c2'] }), {} as never, mockLogger)
+    ).resolves.toBeUndefined();
 
     expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('denied by spend gate'));
     expect(h.stampChunkEmbeddingModel).not.toHaveBeenCalled();
@@ -1386,10 +1401,12 @@ describe('fabFileVectorize handler - partial rollup write is guarded', () => {
 
     await dispatch(makeEvent(payload), {} as never, mockLogger);
 
-    expect(h.advanceVectorizeProgress).toHaveBeenCalledWith('ff1', 8, {
-      embeddedChunkCount: 8,
-      embeddedCharCount: 80,
-    });
+    expect(h.advanceVectorizeProgress).toHaveBeenCalledWith(
+      'ff1',
+      8,
+      { embeddedChunkCount: 8, embeddedCharCount: 80 },
+      null
+    );
     expect(h.fabFileUpdate).not.toHaveBeenCalledWith(expect.objectContaining({ isVectorizing: true }));
     expect(h.stampChunkEmbeddingModel).not.toHaveBeenCalled();
   });
@@ -1404,7 +1421,7 @@ describe('fabFileVectorize handler - partial rollup write is guarded', () => {
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).resolves.toBeUndefined();
 
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
     expect(h.stampChunkEmbeddingModel).not.toHaveBeenCalled();
   });
 });
@@ -1439,7 +1456,7 @@ describe('fabFileVectorize handler - second embedding space refusal', () => {
       embeddedCharCount: 0,
     });
     h.findAccessibleById.mockResolvedValue(unvectorizedFile(undefined));
-    h.markFailedIfNotAlready.mockResolvedValue(true);
+    h.writeFirstFailure.mockResolvedValue(true);
     h.selfHostOpenSearchEnabled.mockReturnValue(false);
     // Nothing embedded yet: the default every other describe in this file relies on.
     h.distinctEmbeddingModelsByFabFileId.mockResolvedValue([]);
@@ -1484,6 +1501,16 @@ describe('fabFileVectorize handler - second embedding space refusal', () => {
     // spend gate that had silently stopped being called at all would make that assertion pass.
     h.findAccessibleById.mockResolvedValue(unvectorizedFile('batch-1'));
     h.distinctEmbeddingModelsByFabFileId.mockResolvedValueOnce(['text-embedding-3-small']);
+
+    vi.mocked(fabFileChunkRepository.findById).mockImplementationOnce(
+      async () =>
+        ({
+          id: 'c1',
+          text: 'missing chunk',
+          tokenCount: 5,
+          vector: [],
+        }) as never
+    );
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).resolves.toBeUndefined();
 
@@ -1555,11 +1582,11 @@ describe('fabFileVectorize handler - second embedding space refusal', () => {
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow();
 
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith(
+    expect(h.writeFirstFailure).toHaveBeenCalledWith(
       'ff1',
       'This file could not be finished indexing for semantic search because the embedding service changed while it was being indexed. Re-index the file to complete it.'
     );
-    const stored = h.markFailedIfNotAlready.mock.calls[0][1] as string;
+    const stored = h.writeFirstFailure.mock.calls[0][1] as string;
     expect(stored).not.toContain(TITAN);
     expect(stored).not.toContain('text-embedding-3-small');
     // Operator detail still reaches the logs.
@@ -1582,7 +1609,7 @@ describe('fabFileVectorize handler - second embedding space refusal', () => {
       errorMessage: expect.stringContaining('Refusing to embed'),
       logger: mockLogger,
     });
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
   });
 });
 
@@ -1606,7 +1633,7 @@ describe('fabFileVectorize handler - keyless substitute on a deployment that has
       embeddedCharCount: 0,
     });
     h.findAccessibleById.mockResolvedValue(lakeFile);
-    h.markFailedIfNotAlready.mockResolvedValue(true);
+    h.writeFirstFailure.mockResolvedValue(true);
     h.selfHostOpenSearchEnabled.mockReturnValue(false);
     h.distinctEmbeddingModelsByFabFileId.mockResolvedValue([]);
     h.hasVectorizedFileInEmbeddingSpace.mockResolvedValue(false);
@@ -1629,7 +1656,7 @@ describe('fabFileVectorize handler - keyless substitute on a deployment that has
     expect(h.enforceEmbeddingSpendGate).not.toHaveBeenCalled();
     expect(h.chunkUpdate).not.toHaveBeenCalled();
     expect(h.stampChunkEmbeddingModel).not.toHaveBeenCalled();
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith(
+    expect(h.writeFirstFailure).toHaveBeenCalledWith(
       'ff1',
       'This file could not be indexed for semantic search because the embedding service was unavailable. It will not be found by knowledge search until it is re-indexed.'
     );
@@ -1648,7 +1675,7 @@ describe('fabFileVectorize handler - keyless substitute on a deployment that has
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow();
 
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
     expect(h.chunkUpdate).not.toHaveBeenCalled();
   });
 
@@ -1658,7 +1685,7 @@ describe('fabFileVectorize handler - keyless substitute on a deployment that has
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).resolves.toBeUndefined();
 
     expect(h.chunkUpdate.mock.calls[0][0]).toMatchObject({ id: 'c1', embeddingModel: TITAN });
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
   });
 
   it('does not read the corpus when the requested model resolved', async () => {
@@ -1706,13 +1733,13 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
     h.reserveRequestCredits.mockRejectedValueOnce(
       Object.assign(new Error('insufficient credits'), { additionalInfo: { errorCode: 'insufficient_credits' } })
     );
-    h.markFailedIfNotAlready.mockResolvedValue(true);
+    h.writeFirstFailure.mockResolvedValue(true);
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).resolves.toBeUndefined();
 
     expect(h.fileWindowRelease).toHaveBeenCalledTimes(1);
     expect(h.deferFailureIfRetryable).not.toHaveBeenCalled();
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'insufficient credits');
+    expect(h.writeFirstFailure).toHaveBeenCalledWith('ff1', 'insufficient credits');
   });
 
   it('keeps the provider error when giving the window reservation back also fails', async () => {
@@ -1735,7 +1762,7 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
       'could not resolve file embedding limits'
     );
 
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
   });
 
   it('gives the window reservation back, and rethrows for a retry, when the billing check fails', async () => {
@@ -1761,11 +1788,11 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
     h.enforceFileEmbeddingSpendWindow.mockRejectedValueOnce(
       new fileEmbeddingService.FileEmbeddingLimitResolutionError('could not resolve file embedding limits')
     );
-    h.markFailedIfNotAlready.mockResolvedValue(true);
+    h.writeFirstFailure.mockResolvedValue(true);
 
     await dispatch(makeEvent(payload), {} as never, mockLogger).catch(() => undefined);
 
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith(
+    expect(h.writeFirstFailure).toHaveBeenCalledWith(
       'ff1',
       'File indexing is temporarily unavailable. Re-index the file to try again.'
     );
@@ -1786,8 +1813,9 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
     );
   });
 
-  it('names a redelivery of the same job with the same reservation id', async () => {
-    await dispatch(makeEvent(payload), {} as never, mockLogger);
+  it('names a redelivery of the same uncommitted job with the same reservation id', async () => {
+    h.getVector.mockRejectedValueOnce(new Error('temporary provider failure'));
+    await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow('temporary provider failure');
     await dispatch(makeEvent(payload), {} as never, mockLogger);
 
     const [first, second] = h.enforceFileEmbeddingSpendWindow.mock.calls.map(
@@ -1800,21 +1828,21 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
     h.enforceFileEmbeddingSpendWindow.mockRejectedValueOnce(
       new h.FileEmbeddingSpendDeniedError('file indexing limit reached')
     );
-    h.markFailedIfNotAlready.mockResolvedValue(true);
+    h.writeFirstFailure.mockResolvedValue(true);
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).resolves.toBeUndefined();
 
     expect(h.reserveRequestCredits).not.toHaveBeenCalled();
     expect(h.getVector).not.toHaveBeenCalled();
     expect(h.deferFailureIfRetryable).not.toHaveBeenCalled();
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'file indexing limit reached');
+    expect(h.writeFirstFailure).toHaveBeenCalledWith('ff1', 'file indexing limit reached');
     // Owner-only, so the free repair sweep never retries a file the window refused.
     expect(h.recordVectorizeFailure).toHaveBeenCalledWith('ff1', 'access');
   });
 
   it('refuses a repair while indexing is paused, without embedding', async () => {
     h.assertFileEmbeddingNotPaused.mockRejectedValueOnce(new h.FileEmbeddingSpendDeniedError('indexing is paused'));
-    h.markFailedIfNotAlready.mockResolvedValue(true);
+    h.writeFirstFailure.mockResolvedValue(true);
 
     await expect(dispatch(makeEvent({ ...payload, repair: true }), {} as never, mockLogger)).resolves.toBeUndefined();
 
@@ -1943,13 +1971,13 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
     h.reserveRequestCredits.mockRejectedValue(
       actual.insufficientCreditsError('You do not have enough credits for file indexing.')
     );
-    h.markFailedIfNotAlready.mockResolvedValue(true);
+    h.writeFirstFailure.mockResolvedValue(true);
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).resolves.toBeUndefined();
 
     expect(h.getVector).not.toHaveBeenCalled();
     expect(h.deferFailureIfRetryable).not.toHaveBeenCalled();
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'You do not have enough credits for file indexing.');
+    expect(h.writeFirstFailure).toHaveBeenCalledWith('ff1', 'You do not have enough credits for file indexing.');
   });
 
   it('fails the file without a retry deferral, and consumes the message, on the free-tier daily cap', async () => {
@@ -1958,13 +1986,13 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
     h.reserveRequestCredits.mockRejectedValue(
       new actual.TooManyRequestsError(message, { errorCode: 'daily_free_limit_reached', retryAfter: 3600 })
     );
-    h.markFailedIfNotAlready.mockResolvedValue(true);
+    h.writeFirstFailure.mockResolvedValue(true);
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).resolves.toBeUndefined();
 
     expect(h.getVector).not.toHaveBeenCalled();
     expect(h.deferFailureIfRetryable).not.toHaveBeenCalled();
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', message);
+    expect(h.writeFirstFailure).toHaveBeenCalledWith('ff1', message);
   });
 
   it('refunds the reservation when the provider call fails', async () => {
@@ -1987,14 +2015,14 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
   ])('fails the file once and consumes the message when a %s account is refused AI access', async (_, message) => {
     const { ForbiddenError } = await vi.importActual<typeof import('@bike4mind/common')>('@bike4mind/common');
     h.reserveRequestCredits.mockRejectedValueOnce(new ForbiddenError(message));
-    h.markFailedIfNotAlready.mockResolvedValueOnce(true);
+    h.writeFirstFailure.mockResolvedValueOnce(true);
     h.deferFailureIfRetryable.mockResolvedValueOnce(true);
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).resolves.toBeUndefined();
 
     expect(h.getVector).not.toHaveBeenCalled();
     expect(h.deferFailureIfRetryable).not.toHaveBeenCalled();
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledExactlyOnceWith('ff1', message);
+    expect(h.writeFirstFailure).toHaveBeenCalledExactlyOnceWith('ff1', message);
     expect(h.reservationSettle).not.toHaveBeenCalled();
     expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('AI access'));
   });
@@ -2011,7 +2039,7 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
 
       expect(h.getVector).not.toHaveBeenCalled();
       expect(h.deferFailureIfRetryable).toHaveBeenCalledTimes(1);
-      expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+      expect(h.writeFirstFailure).not.toHaveBeenCalled();
     }
   );
 
@@ -2050,7 +2078,7 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
         FAB_FILE_VECTORIZE_MAX_RECEIVE_COUNT,
         expect.objectContaining({ fabFileId: 'ff1', action: 'Vectorization' })
       );
-      expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+      expect(h.writeFirstFailure).not.toHaveBeenCalled();
       expect(h.reserveRequestCredits).not.toHaveBeenCalled();
       expect(h.getVector).not.toHaveBeenCalled();
       expect(h.chunkUpdate).not.toHaveBeenCalled();
@@ -2070,13 +2098,13 @@ describe('fabFileVectorize handler - credit billing outside a data lake', () => 
 
   it('marks the file failed with safe retry advice when billing checks exhaust deliveries', async () => {
     h.isOperationalBillingEnabled.mockRejectedValueOnce(new Error('internal store details'));
-    h.markFailedIfNotAlready.mockResolvedValueOnce(true);
+    h.writeFirstFailure.mockResolvedValueOnce(true);
 
     await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow(
       'File indexing is temporarily unavailable. Re-index the file to try again.'
     );
 
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledExactlyOnceWith(
+    expect(h.writeFirstFailure).toHaveBeenCalledExactlyOnceWith(
       'ff1',
       'File indexing is temporarily unavailable. Re-index the file to try again.'
     );
@@ -2127,7 +2155,7 @@ describe('fabFileVectorize handler - spend freeze', () => {
     });
     h.getEmbedding.mockResolvedValue(null);
     h.getVector.mockResolvedValue([0.1, 0.2, 0.3]);
-    h.markFailedIfNotAlready.mockResolvedValue(true);
+    h.writeFirstFailure.mockResolvedValue(true);
     h.isOperationalBillingEnabled.mockResolvedValue(false);
     h.enforceEmbeddingSpendGate.mockResolvedValue({ owner: { type: 'user', id: 'owner-1' } });
     h.enforceFileEmbeddingSpendWindow.mockResolvedValue({ release: h.fileWindowRelease });
@@ -2153,7 +2181,7 @@ describe('fabFileVectorize handler - spend freeze', () => {
     expect(h.enforceFileEmbeddingSpendWindow).not.toHaveBeenCalled();
     expect(h.reserveRequestCredits).not.toHaveBeenCalled();
     expect(h.deferFailureIfRetryable).not.toHaveBeenCalled();
-    expect(h.markFailedIfNotAlready).toHaveBeenCalledExactlyOnceWith('ff1', error.message);
+    expect(h.writeFirstFailure).toHaveBeenCalledExactlyOnceWith('ff1', error.message);
   });
 
   it('checks the uploader, their organization and the upload key', async () => {
@@ -2177,7 +2205,7 @@ describe('fabFileVectorize handler - spend freeze', () => {
 
     expect(h.getVector).not.toHaveBeenCalled();
     expect(h.deferFailureIfRetryable).toHaveBeenCalledTimes(1);
-    expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    expect(h.writeFirstFailure).not.toHaveBeenCalled();
   });
 
   it('skips the check when every chunk is a cache hit', async () => {

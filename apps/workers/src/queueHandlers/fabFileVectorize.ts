@@ -11,6 +11,7 @@ import {
   isTerminalCreditRefusal,
   SupportedEmbeddingModelSchema,
   type VectorizeFailureCause,
+  OWNER_ACTION_VECTORIZE_CAUSES,
   usdToCredits,
   usdToCreditsStochastic,
 } from '@bike4mind/common';
@@ -169,20 +170,34 @@ function classifyVectorizeFailure(err: unknown, fromProvider: boolean): Vectoriz
   return 'other';
 }
 
-/**
- * A file that completes after being counted as failed has no claimable manifest entry: reopen the
- * batch and move the entry to complete, giving the failure counters back.
- */
-async function revertRecoveredFailure(batchId: string, fabFileId: string, logger: Logger) {
-  // An empty prefix matches any recorded error: full vector coverage resolves whatever it was.
-  const owner = { fabFileId, errorPrefix: '' };
-  const reopened = await dataLakeBatchRepository.reopenFinalizedWithErrors(batchId, owner);
-  const batch = await dataLakeBatchRepository.revertFileFailure(batchId, fabFileId, 'complete', {
-    errorPrefix: owner.errorPrefix,
-    alsoIncrement: { vectorizedFiles: 1 },
+async function accountVectorizeCompletion(batchId: string, fabFileId: string, userId: string, logger: Logger) {
+  const batch = await withTransaction(async () => {
+    const claimed = await dataLakeBatchRepository.claimFileStatus(
+      batchId,
+      fabFileId,
+      ['chunking', 'uploaded', 'pending'],
+      'complete'
+    );
+    if (claimed) return dataLakeBatchRepository.incrementCounter(batchId, 'vectorizedFiles');
+
+    // Full coverage resolves any prior failure on this manifest entry.
+    const owner = { fabFileId, errorPrefix: '' };
+    await dataLakeBatchRepository.reopenFinalizedWithErrors(batchId, owner);
+    return dataLakeBatchRepository.revertFileFailure(batchId, fabFileId, 'complete', {
+      errorPrefix: owner.errorPrefix,
+      alsoIncrement: { vectorizedFiles: 1 },
+    });
   });
-  if (!batch && reopened) await finalizeBatchIfComplete(reopened, logger);
-  return batch;
+  // A retry can find the manifest already updated if its predecessor died before finalizing.
+  await finalizeBatchIfComplete(batch ?? (await dataLakeBatchRepository.findById(batchId)), logger);
+  if (!batch) return;
+
+  await sendToClient(userId, Resource.websocket.managementEndpoint, {
+    action: 'data_lake_batch_progress',
+    batchId,
+    vectorizedFiles: batch.vectorizedFiles,
+    status: completedBatchStatus(batch),
+  }).catch(err => logger.error(`Error notifying batch vectorize progress for ${fabFileId}: ${err}`));
 }
 
 export const dispatch = dispatchWithLogger(async (event, context, logger) => {
@@ -221,6 +236,15 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     return;
   }
 
+  if (
+    payload.repair &&
+    existingFabFile.vectorizeFailureCause &&
+    OWNER_ACTION_VECTORIZE_CAUSES.includes(existingFabFile.vectorizeFailureCause)
+  ) {
+    logger.log(`FabFile ${fabFileId} now requires owner action, skipping repair`);
+    return;
+  }
+
   // Tag data-lake vectorize logs with the batch id for incident triage (the lake is derivable
   // from the batch). dataLakeId isn't on the FabFile and isn't worth an extra read here.
   if (existingFabFile.batchId) logger.updateMetadata({ batchId: existingFabFile.batchId });
@@ -232,6 +256,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     existingFabFile.chunkCount &&
     existingFabFile.vectorizedChunkCount === existingFabFile.chunkCount
   ) {
+    if (existingFabFile.batchId) {
+      await accountVectorizeCompletion(existingFabFile.batchId, fabFileId, userId, logger);
+    }
     logger.log(`FabFile ${fabFileId} already vectorized, skipping duplicate message`);
     return;
   }
@@ -382,7 +409,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     // These cannot be embedded and would cause the entire batch to fail.
     // Chunks stored before chunking fixes may have this issue.
     const contextWindow = embeddingProvider.maxInputTokens;
-    const embeddableChunks = validChunks.filter(chunk => {
+    // Retries and rollup-only repairs may receive chunks that already committed their vector.
+    const vectorlessChunks = validChunks.filter(chunk => !chunk.vector?.length);
+    const embeddableChunks = vectorlessChunks.filter(chunk => {
       if (chunk.tokenCount > contextWindow) {
         logger.warn(
           `Chunk ${chunk.id} skipped: tokenCount ${chunk.tokenCount} exceeds model context window ${contextWindow}. ` +
@@ -393,9 +422,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       return true;
     });
 
-    const skippedCount = validChunks.length - embeddableChunks.length;
+    const skippedCount = vectorlessChunks.length - embeddableChunks.length;
     if (skippedCount > 0) {
-      logger.warn(`Skipped ${skippedCount} oversized chunk(s) out of ${validChunks.length} total`);
+      logger.warn(`Skipped ${skippedCount} oversized chunk(s) out of ${vectorlessChunks.length} without vectors`);
     }
 
     const texts = embeddableChunks.map(chunk => chunk.text);
@@ -796,6 +825,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     }
 
     // >= with chunkCount>0 guard so an under-counted chunk can't permanently block completion.
+    const vectorsPendingSince = existingFabFile.vectorsPendingSince ?? null;
     const isFileVectorized = !!fabFile.chunkCount && vectorizedChunkCount >= fabFile.chunkCount;
 
     if (isFileVectorized) {
@@ -805,10 +835,15 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       // writing it separately first would reopen the exact gap the stamp's own transaction
       // closes, just one level up - a crash between the two writes would mark the file vectorized
       // with no stamp, and the idempotency check below would then never retry it.
-      await fabFilesService.stampChunkEmbeddingModel(
+      const stamped = await fabFilesService.stampChunkEmbeddingModel(
         fabFileId,
         embeddingModel,
-        { db: { fabFiles: fabFileRepository, fabFileChunks: fabFileChunkRepository }, logger },
+        {
+          db: { fabFiles: fabFileRepository, fabFileChunks: fabFileChunkRepository },
+          logger,
+          commitFileStamp: fields =>
+            fabFileRepository.updateVectorizeGeneration(fabFileId, vectorsPendingSince, fields),
+        },
         {
           vectorized: true,
           vectorizedChunkCount,
@@ -827,16 +862,22 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           stampFile: true,
         }
       );
+      if (!stamped) {
+        logger.log(`FabFile ${fabFileId} changed during vectorization, skipping completion`);
+        return;
+      }
     } else {
       // Guarded, not a plain update: sibling messages for this same file each recompute the
       // whole-file rollup, so one that finishes late holds a count measured before its peers
       // committed. Writing that stale rollup over a file another message already stamped
       // terminal would drag the stored count back below chunkCount, which isMemberIndexingInFlight
       // reads as forever-indexing and withholds a fully-vectorized file from retrieval.
-      const advanced = await fabFileRepository.advanceVectorizeProgress(fabFileId, vectorizedChunkCount, {
-        embeddedChunkCount,
-        embeddedCharCount,
-      });
+      const advanced = await fabFileRepository.advanceVectorizeProgress(
+        fabFileId,
+        vectorizedChunkCount,
+        { embeddedChunkCount, embeddedCharCount },
+        vectorsPendingSince
+      );
       if (!advanced) {
         logger.log(
           `FabFile ${fabFileId} partial rollup ${vectorizedChunkCount} is stale or the file is already settled, skipping write`
@@ -887,33 +928,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         }
       }
 
-      // Track batch progress if file belongs to a data lake batch.
-      // Atomic claim gates the increment so a redelivered "complete" message is a no-op.
-      if (fabFile.batchId) {
-        try {
-          const claimed = await dataLakeBatchRepository.claimFileStatus(
-            fabFile.batchId,
-            fabFileId,
-            ['chunking', 'uploaded', 'pending'],
-            'complete'
-          );
-          const batch = claimed
-            ? await dataLakeBatchRepository.incrementCounter(fabFile.batchId, 'vectorizedFiles')
-            : await revertRecoveredFailure(fabFile.batchId, fabFileId, logger);
-          if (claimed || batch) {
-            await finalizeBatchIfComplete(batch, logger);
-
-            await sendToClient(userId, Resource.websocket.managementEndpoint, {
-              action: 'data_lake_batch_progress',
-              batchId: fabFile.batchId,
-              vectorizedFiles: batch?.vectorizedFiles ?? 1,
-              status: completedBatchStatus(batch),
-            });
-          }
-        } catch (error) {
-          logger.error(`Error updating batch vectorize progress: ${error}`);
-        }
-      }
+      if (fabFile.batchId) await accountVectorizeCompletion(fabFile.batchId, fabFileId, userId, logger);
     }
 
     // update file error
@@ -995,15 +1010,28 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       throw err; // Re-throw so SQS retries
     }
 
-    // Written on every terminal failure: a repair that fails again keeps the first error text, and
-    // markFailedIfNotAlready below would leave the cause stale and the file flagged as vectorizing.
-    await fabFileRepository
-      .recordVectorizeFailure(fabFileId, classifyVectorizeFailure(err, err === providerFailure))
-      .catch(causeErr => logger.error(`Failed to record the vectorize failure cause on ${fabFileId}: ${causeErr}`));
+    // Persist the failure and its batch accounting together so a repair can safely reverse both.
+    const writeFailure = async () => {
+      const isFirstFailure = await fabFileRepository.recordVectorizeFailure(
+        fabFileId,
+        classifyVectorizeFailure(err, err === providerFailure),
+        storedError,
+        existingFabFile.vectorsPendingSince ?? null
+      );
+      const batchId = existingFabFile.batchId;
+      if (!isFirstFailure || !batchId) return { isFirstFailure, batch: null };
 
-    // markFailedIfNotAlready is the file-level idempotency guard: only the first
-    // failure increments the counter, so SQS redelivery of a failed message is a no-op.
-    const isFirstFailure = await fabFileRepository.markFailedIfNotAlready(fabFileId, storedError);
+      await dataLakeBatchRepository.updateFileStatus(batchId, fabFileId, 'failed', storedError);
+      const batch = await dataLakeBatchRepository.incrementCounters(batchId, {
+        failedFiles: 1,
+        processingFailedFiles: 1,
+      });
+      if (batch) await dataLakeBatchRepository.markFailureCounted(batchId, fabFileId, true);
+      return { isFirstFailure, batch };
+    };
+    const { isFirstFailure, batch } = existingFabFile.batchId
+      ? await withTransaction(writeFailure)
+      : await writeFailure();
     if (isFirstFailure) {
       // Best-effort, mirrors the vectorize-complete push above: FilesSection's
       // update_file_chunk_vector_status subscriber needs this to reconcile a stuck row, and unlike
@@ -1017,37 +1045,14 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       }).catch(err => logger.error(`Error notifying vectorize failure for ${fabFileId}: ${err}`));
     }
     if (existingFabFile.batchId && isFirstFailure) {
-      try {
-        await dataLakeBatchRepository.updateFileStatus(existingFabFile.batchId, fabFileId, 'failed', storedError);
-        // One atomic $inc for both counters - two sequential incrementCounter calls could
-        // leave failedFiles bumped without processingFailedFiles on a crash between them,
-        // misclassifying this as an upload failure with no automatic recovery (#1412).
-        const batch = await dataLakeBatchRepository.incrementCounters(existingFabFile.batchId, {
-          failedFiles: 1,
-          processingFailedFiles: 1,
-        });
-        // updateFileStatus stamped failureCounted: false with the status; raise it only once the
-        // guarded $inc above has actually landed, so revertFileFailure can attribute a decrement to
-        // this entry rather than spending another file's failure. Advisory - see fabFileChunk.ts.
-        if (batch) {
-          await dataLakeBatchRepository
-            .markFailureCounted(existingFabFile.batchId, fabFileId, true)
-            .catch(markErr =>
-              logger.error(`Failed to record the charged failure counters on ${fabFileId}: ${markErr}`)
-            );
-        }
-        await finalizeBatchIfComplete(batch, logger);
-
-        await sendToClient(userId, Resource.websocket.managementEndpoint, {
-          action: 'data_lake_batch_progress',
-          batchId: existingFabFile.batchId,
-          failedFiles: batch?.failedFiles ?? 1,
-          processingFailedFiles: batch?.processingFailedFiles ?? 1,
-          status: completedBatchStatus(batch),
-        });
-      } catch (innerErr) {
-        logger.error(`Error reporting batch failure: ${innerErr}`);
-      }
+      await finalizeBatchIfComplete(batch, logger);
+      await sendToClient(userId, Resource.websocket.managementEndpoint, {
+        action: 'data_lake_batch_progress',
+        batchId: existingFabFile.batchId,
+        failedFiles: batch?.failedFiles ?? 1,
+        processingFailedFiles: batch?.processingFailedFiles ?? 1,
+        status: completedBatchStatus(batch),
+      }).catch(err => logger.error(`Error notifying batch failure for ${fabFileId}: ${err}`));
     }
     // A terminal denial is fully accounted above - consume the message instead of
     // rethrowing, so a deliberately stopped pipeline does not shovel messages into the

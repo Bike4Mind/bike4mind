@@ -1867,8 +1867,13 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
    */
   markUploaded(fabFileId: string): Promise<void>;
   markFailedIfNotAlready(fabFileId: string, errorMessage: string): Promise<boolean>;
-  /** Stores the failure's cause category and clears isVectorizing; an owner-only cause is kept. */
-  recordVectorizeFailure(fabFileId: string, cause: VectorizeFailureCause): Promise<void>;
+  /** Records a failure for the current chunk set and returns whether it wrote the first error. */
+  recordVectorizeFailure(
+    fabFileId: string,
+    cause: VectorizeFailureCause,
+    error: string,
+    vectorsPendingSince: Date | null
+  ): Promise<boolean>;
   /**
    * Unconditional counterpart to markFailedIfNotAlready, for a PERMANENT verdict that outranks
    * whatever error the file already carries. Returns the error it replaced (null if there was

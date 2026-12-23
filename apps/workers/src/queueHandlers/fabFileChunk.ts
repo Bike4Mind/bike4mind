@@ -57,6 +57,8 @@ const ChunkFabFilePayload = z.object({
   chunkSize: z.coerce.number().int().positive().optional().catch(undefined),
   // Set only by the server's repair sweeps: the resumed fan-out is not charged to the owner.
   repair: z.boolean().optional(),
+  // Binds an automatic repair to the sweep claim for these chunks.
+  repairAttemptedAt: z.number().int().positive().optional(),
   // Provenance for the convergence kill switch (#1676): distinguishes background lake work
   // (haltable) from real-time user uploads (never halted). Absent => user work.
   ...provenancePayloadShape,
@@ -686,7 +688,8 @@ async function resumeVectorizeEnqueue(
   },
   userId: string,
   defaultEmbeddingModel: string,
-  provenance: { origin?: string; lakeId?: string; repair?: boolean }
+  provenance: { origin?: string; lakeId?: string; repair?: boolean },
+  isAutomaticRepair: boolean
 ): Promise<void> {
   const fabFileId = fabFile.id;
   const pendingChunkIds = await fabFileChunkRepository.findVectorlessChunkIds(fabFileId);
@@ -794,14 +797,21 @@ async function resumeVectorizeEnqueue(
       `Resumed vectorize fan-out for ${fabFileId}: ${pendingChunkIds.length} un-vectorized chunk(s) in ${batchCount} batch(es)`
     );
   } catch (err) {
-    await recordVectorizeEnqueueFailure({ event, logger, fabFileId, batchId: fabFile.batchId, userId, err });
+    // This repair already belongs to the capped sweep. Its SQS retries and later repair attempts
+    // can resume the fan-out without moving the file to the separate stranded-enqueue sweep.
+    if (!isAutomaticRepair) {
+      await recordVectorizeEnqueueFailure({ event, logger, fabFileId, batchId: fabFile.batchId, userId, err });
+    }
     throw err;
   }
 }
 
 export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   const body = event.Records[0].body;
-  const { fabFileId, userId, chunkSize, origin, lakeId, repair } = ChunkFabFilePayload.parse(JSON.parse(body));
+  const { fabFileId, userId, chunkSize, origin, lakeId, repair, repairAttemptedAt } = ChunkFabFilePayload.parse(
+    JSON.parse(body)
+  );
+  const isAutomaticRepair = repair === true && repairAttemptedAt !== undefined;
 
   logger.updateMetadata({ fabFileId, userId });
 
@@ -918,6 +928,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     const claimDoc = await FabFile.findOneAndUpdate(
       {
         _id: fabFileId,
+        ...(isAutomaticRepair
+          ? { chunked: true, deletedAt: null, vectorizeRepairAttemptedAt: new Date(repairAttemptedAt) }
+          : {}),
         $or: [
           { isChunking: { $ne: true } },
           { isChunking: true, chunkClaimedAt: { $lt: staleClaimBefore } },
@@ -927,7 +940,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       { $set: { isChunking: true, chunkClaimedAt: now } }
     );
     if (!claimDoc) {
-      logger.log(`FabFile ${fabFileId}: already being chunked by another delivery, skipping`);
+      logger.log(`FabFile ${fabFileId}: chunk claim unavailable, skipping`);
       return;
     }
     acquired = true;
@@ -991,11 +1004,15 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         // A re-chunk after the repair was queued made new chunks, which the owner pays for as usual.
         const sentAt = Number(event.Records[0].attributes?.SentTimestamp);
         const rechunkedSinceSend = (fabFile.vectorsPendingSince?.getTime() ?? 0) > sentAt;
-        await resumeVectorizeEnqueue(event, logger, fabFile, userId, defaultEmbeddingModel, {
-          origin,
-          lakeId,
-          repair: repair && !rechunkedSinceSend,
-        });
+        await resumeVectorizeEnqueue(
+          event,
+          logger,
+          fabFile,
+          userId,
+          defaultEmbeddingModel,
+          { origin, lakeId, repair: repair && !rechunkedSinceSend },
+          isAutomaticRepair
+        );
       }
       return;
     }

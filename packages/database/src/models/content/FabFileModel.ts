@@ -2072,22 +2072,60 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     return previous?.error ?? null;
   }
 
-  /**
-   * Store a failed vectorize run's cause. Sibling messages fail independently, so an owner-only
-   * cause is never replaced by a retryable one: the refused chunks must not be repaired for free.
-   */
-  async recordVectorizeFailure(fabFileId: string, cause: VectorizeFailureCause): Promise<void> {
-    await this.fabFileModel.updateOne({ _id: fabFileId }, { $set: { isVectorizing: false } }, { runValidators: true });
-    await this.fabFileModel.updateOne(
+  /** Records a failure for the current chunk set, returning true only for its first error. */
+  async recordVectorizeFailure(
+    fabFileId: string,
+    cause: VectorizeFailureCause,
+    error: string,
+    vectorsPendingSince: Date | null
+  ): Promise<boolean> {
+    // update-validators-off: the pipeline preserves the stored error and accepts only a typed cause.
+    const previous = await this.fabFileModel.findOneAndUpdate(
       {
         _id: fabFileId,
-        ...(OWNER_ACTION_VECTORIZE_CAUSES.includes(cause)
-          ? {}
-          : { vectorizeFailureCause: { $nin: OWNER_ACTION_VECTORIZE_CAUSES } }),
+        chunked: true,
+        deletedAt: null,
+        vectorsPendingSince,
+        $or: [
+          { vectorized: { $ne: true } },
+          { $expr: { $lt: [{ $ifNull: ['$vectorizedChunkCount', 0] }, '$chunkCount'] } },
+        ],
       },
-      { $set: { vectorizeFailureCause: cause } },
-      { runValidators: true }
+      [
+        {
+          $set: {
+            isVectorizing: false,
+            error: {
+              $cond: [{ $eq: [{ $ifNull: ['$error', ''] }, ''] }, { $literal: error }, '$error'],
+            },
+            // A sibling's retryable failure must not erase an owner-only refusal.
+            vectorizeFailureCause: OWNER_ACTION_VECTORIZE_CAUSES.includes(cause)
+              ? cause
+              : {
+                  $cond: [
+                    { $in: ['$vectorizeFailureCause', OWNER_ACTION_VECTORIZE_CAUSES] },
+                    '$vectorizeFailureCause',
+                    cause,
+                  ],
+                },
+          },
+        },
+      ],
+      { returnDocument: 'before', updatePipeline: true }
     );
+    return previous !== null && !previous.error;
+  }
+
+  async updateVectorizeGeneration(
+    fabFileId: string,
+    vectorsPendingSince: Date | null,
+    fields: Partial<IFabFileDocument>
+  ): Promise<boolean> {
+    const result = await this._plainUpdate(
+      { _id: fabFileId, chunked: true, vectorsPendingSince, deletedAt: null },
+      fields
+    );
+    return result !== null;
   }
 
   /**
@@ -2116,11 +2154,13 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   async advanceVectorizeProgress(
     fabFileId: string,
     vectorizedChunkCount: number,
-    rollup?: { embeddedChunkCount: number; embeddedCharCount: number }
+    rollup?: { embeddedChunkCount: number; embeddedCharCount: number },
+    vectorsPendingSince?: Date | null
   ): Promise<boolean> {
     const result = await this.fabFileModel.findOneAndUpdate(
       {
         _id: fabFileId,
+        ...(vectorsPendingSince === undefined ? {} : { chunked: true, vectorsPendingSince }),
         $and: [
           {
             $or: [

@@ -80,6 +80,9 @@ vi.mock('@bike4mind/fab-pipeline', () => ({
   FabFileChunkSearchIndex: { deleteByFabFileId: vi.fn() },
 }));
 vi.mock('@bike4mind/server-utils/websocket/utils', () => ({ sendToClient: vi.fn(async () => undefined) }));
+vi.mock('@workers/queueHandlers/notifySlackIndexingComplete', () => ({
+  notifySlackIndexingComplete: vi.fn(async () => undefined),
+}));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getFilesStorage: vi.fn(() => ({ getContentAsBuffer: vi.fn() })),
 }));
@@ -267,7 +270,45 @@ describe('missing-vector repair', () => {
     await FabFileChunk.updateMany({ fabFileId: file.fabFileId }, { $set: { vector: [0.1, 0.2, 0.3] } });
     embedOk();
     await repairPass();
+    expect(embeddedTexts()).toEqual([]);
     expect(await readFile(file)).toMatchObject({ vectorized: true, vectorizedChunkCount: 3 });
+  });
+
+  it('repairs batch completion on redelivery after the file stamp has already committed', async () => {
+    const file = await seed();
+    embedOk();
+    const increment = vi.spyOn(dataLakeBatchRepository, 'incrementCounter').mockRejectedValueOnce(new Error('db down'));
+
+    try {
+      await expect(vectorize(file, file.chunkIds)).rejects.toThrow('db down');
+      expect(await readFile(file)).toMatchObject({ vectorized: true, error: null });
+      expect(await dataLakeBatchRepository.findById(file.batchId)).toMatchObject({
+        vectorizedFiles: 0,
+        files: [{ status: 'chunking' }],
+      });
+
+      await vectorize(file, file.chunkIds);
+      await vectorize(file, file.chunkIds);
+      expect(await dataLakeBatchRepository.findById(file.batchId)).toMatchObject({
+        status: 'completed',
+        vectorizedFiles: 1,
+        failedFiles: 0,
+        files: [{ status: 'complete' }],
+      });
+      expect(embeddedTexts()).toEqual(TEXTS);
+    } finally {
+      increment.mockRestore();
+    }
+  });
+
+  it('does not embed the same chunk again when its ordinary delivery is replayed', async () => {
+    const file = await seed();
+    embedOk();
+    await vectorize(file, [file.chunkIds[0]]);
+    await vectorize(file, [file.chunkIds[0]]);
+
+    expect(embeddedTexts()).toEqual(['alpha']);
+    expect(await readFile(file)).toMatchObject({ vectorized: false, vectorizedChunkCount: 1 });
   });
 
   it('stops after 3 tries on a file that keeps failing', async () => {
@@ -286,6 +327,18 @@ describe('missing-vector repair', () => {
     expect(await runVectorRepairSweep({ limit: 500, logger: mockLogger })).toBe(1);
   });
 
+  it('claims each file only once when two repair sweeps overlap', async () => {
+    const file = await seed();
+    const sent = await Promise.all([
+      runVectorRepairSweep({ limit: 500, logger: mockLogger }),
+      runVectorRepairSweep({ limit: 500, logger: mockLogger }),
+    ]);
+
+    expect(sent.sort()).toEqual([0, 1]);
+    expect(queued()).toHaveLength(1);
+    expect(await readFile(file)).toMatchObject({ vectorizeRepairAttempts: 1 });
+  });
+
   it('gives the try back when the send fails', async () => {
     const file = await seed();
     h.sendToQueue.mockRejectedValueOnce(new Error('throttled'));
@@ -294,11 +347,51 @@ describe('missing-vector repair', () => {
     expect(await readFile(file)).toMatchObject({ vectorizeRepairAttempts: 0, vectorizeRepairAttemptedAt: null });
   });
 
-  it('drops the free flag when the file was re-chunked after the repair was queued', async () => {
+  it('does not refund a failed send into a file that completed while the send was in flight', async () => {
     const file = await seed();
-    h.sendToQueue.mockClear();
+    embedOk();
+    h.sendToQueue.mockImplementationOnce(async () => {
+      await vectorize(file, file.chunkIds);
+      throw new Error('throttled');
+    });
+
+    expect(await runVectorRepairSweep({ limit: 500, logger: mockLogger })).toBe(0);
+    expect(await readFile(file)).toMatchObject({
+      vectorized: true,
+      vectorizeRepairAttempts: 0,
+      vectorizeRepairAttemptedAt: null,
+    });
+  });
+
+  it('keeps an automatic repair under the attempt cap if its second queue send fails', async () => {
+    const file = await seed({ vectorizeRepairAttempts: 2 });
     await runVectorRepairSweep({ limit: 500, logger: mockLogger });
     const [message] = queued();
+    h.sendToQueue.mockRejectedValueOnce(new Error('throttled'));
+
+    await expect(chunkDispatch(makeEvent(message), {} as never, mockLogger)).rejects.toThrow('throttled');
+    expect(await readFile(file)).toMatchObject({ vectorizeRepairAttempts: 3, vectorizeEnqueueFailedAt: null });
+    await ageLastTry(file);
+    expect(await runVectorRepairSweep({ limit: 500, logger: mockLogger })).toBe(0);
+  });
+
+  it('ignores an automatic repair queued for a previous chunk set', async () => {
+    const file = await seed();
+    await runVectorRepairSweep({ limit: 500, logger: mockLogger });
+    const [message] = queued();
+    await FabFile.updateOne(
+      { _id: file.fabFileId },
+      { $set: { vectorsPendingSince: new Date(), vectorizeRepairAttemptedAt: null } }
+    );
+
+    h.sendToQueue.mockClear();
+    await chunkDispatch(makeEvent(message), {} as never, mockLogger);
+    expect(queued()).toEqual([]);
+  });
+
+  it('drops the free flag when the file was re-chunked after a stranded rescue was queued', async () => {
+    const file = await seed();
+    const message = { fabFileId: file.fabFileId, userId: file.userId, repair: true };
     const sentAt = Date.now() - HOURS;
     await FabFile.updateOne({ _id: file.fabFileId }, { $set: { vectorsPendingSince: new Date() } });
 
@@ -322,9 +415,77 @@ describe('missing-vector repair', () => {
 
   it('keeps an owner-only cause when a sibling message fails for another reason', async () => {
     const file = await seed();
-    await fabFileRepository.recordVectorizeFailure(file.fabFileId, 'credits');
-    await fabFileRepository.recordVectorizeFailure(file.fabFileId, 'provider');
-    expect(await readFile(file)).toMatchObject({ vectorizeFailureCause: 'credits' });
+    const pendingSince = (await readFile(file)).vectorsPendingSince ?? null;
+    await expect(
+      fabFileRepository.recordVectorizeFailure(file.fabFileId, 'credits', 'not enough credits', pendingSince)
+    ).resolves.toBe(true);
+    await expect(
+      fabFileRepository.recordVectorizeFailure(file.fabFileId, 'provider', 'provider down', pendingSince)
+    ).resolves.toBe(false);
+    expect(await readFile(file)).toMatchObject({ vectorizeFailureCause: 'credits', error: 'not enough credits' });
+  });
+
+  it('does not stamp a rollup counted before the file was re-chunked', async () => {
+    const file = await seed();
+    const nextChunkSet = new Date();
+    embedOk();
+    const rollup = fabFileChunkRepository.computeChunkVectorRollup.bind(fabFileChunkRepository);
+    const recount = vi
+      .spyOn(fabFileChunkRepository, 'computeChunkVectorRollup')
+      .mockImplementationOnce(async (...args) => {
+        const counts = await rollup(...args);
+        await FabFileChunk.updateMany({ fabFileId: file.fabFileId }, { $set: { vector: [] } });
+        await FabFile.updateOne(
+          { _id: file.fabFileId },
+          { $set: { vectorsPendingSince: nextChunkSet, vectorized: false, vectorizedChunkCount: 0 } }
+        );
+        return counts;
+      });
+
+    try {
+      await vectorize(file, file.chunkIds);
+      expect(await readFile(file)).toMatchObject({
+        vectorsPendingSince: nextChunkSet,
+        vectorized: false,
+        vectorizedChunkCount: 0,
+      });
+      expect(await dataLakeBatchRepository.findById(file.batchId)).toMatchObject({ vectorizedFiles: 0 });
+    } finally {
+      recount.mockRestore();
+    }
+  });
+
+  it('does not write a late failure over a complete file', async () => {
+    const file = await seed();
+    const pendingSince = (await readFile(file)).vectorsPendingSince ?? null;
+    embedOk();
+    await vectorize(file, file.chunkIds);
+
+    await expect(
+      fabFileRepository.recordVectorizeFailure(file.fabFileId, 'provider', 'provider down', pendingSince)
+    ).resolves.toBe(false);
+    expect(await readFile(file)).toMatchObject({
+      vectorized: true,
+      error: null,
+      vectorizeFailureCause: null,
+      vectorsPendingSince: null,
+    });
+  });
+
+  it('honors an owner-only refusal recorded after the repair message was queued', async () => {
+    const file = await seed();
+    embedOk();
+    await runVectorRepairSweep({ limit: 500, logger: mockLogger });
+    const [message] = queued();
+    h.sendToQueue.mockClear();
+    await chunkDispatch(makeEvent(message), {} as never, mockLogger);
+    const [vectorizeMessage] = queued();
+    const pendingSince = (await readFile(file)).vectorsPendingSince ?? null;
+    await fabFileRepository.recordVectorizeFailure(file.fabFileId, 'access', 'indexing limit', pendingSince);
+    await vectorizeDispatch(makeEvent(vectorizeMessage), {} as never, mockLogger);
+
+    expect(embeddedTexts()).toEqual([]);
+    expect(await readFile(file)).toMatchObject({ vectorized: false, vectorizeFailureCause: 'access' });
   });
 
   it.each([

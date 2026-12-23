@@ -52,6 +52,8 @@ it('marks short files for repair, recounts complete ones, and can rerun', async 
   const paused = await seed([[]], {
     error: 'File indexing was not run: indexing files outside a data lake is paused by an administrator.',
   });
+  const dailyCap = await seed([[]], { error: 'Daily free-tier credit limit reached. Try again tomorrow.' });
+  const frozen = await seed([[]], { error: 'Spending is paused for this account. Contact support.' });
   const missingRows = await seed([[1]], { chunkCount: 3 });
 
   await migration.up();
@@ -66,6 +68,8 @@ it('marks short files for repair, recounts complete ones, and can rerun', async 
   expect(await read(memberCap)).toMatchObject({ vectorizeFailureCause: 'credits' });
   expect(await read(missingRows)).toMatchObject({ vectorized: false });
   expect(await read(paused)).toMatchObject({ vectorizeFailureCause: 'access' });
+  expect(await read(dailyCap)).toMatchObject({ vectorizeFailureCause: 'access' });
+  expect(await read(frozen)).toMatchObject({ vectorizeFailureCause: 'access' });
 });
 
 it('leaves a file that finishes indexing between the count and the write', async () => {
@@ -86,4 +90,22 @@ it('leaves a file that finishes indexing between the count and the write', async
   expect((await read(id))!.vectorsPendingSince).toBeNull();
   expect((await read(id))!.vectorizeFailureCause).toBeNull();
   await expect(migration.up()).resolves.toBeUndefined();
+});
+
+it('leaves a file deleted between the chunk count and the write', async () => {
+  const id = await seed([[1], []]);
+  const aggregate = FabFileChunk.aggregate.bind(FabFileChunk);
+  const spy = vi.spyOn(FabFileChunk, 'aggregate').mockImplementationOnce((async (pipeline: never) => {
+    const rows = await aggregate(pipeline);
+    await FabFile.updateOne({ _id: id }, { $set: { deletedAt: new Date() } });
+    return rows;
+  }) as never);
+
+  try {
+    await expect(migration.up()).resolves.toMatchObject({ incomplete: true });
+    const stored = await FabFile.collection.findOne({ _id: new mongoose.Types.ObjectId(id) });
+    expect(stored).toMatchObject({ vectorsPendingSince: null, vectorizeFailureCause: null });
+  } finally {
+    spy.mockRestore();
+  }
 });
