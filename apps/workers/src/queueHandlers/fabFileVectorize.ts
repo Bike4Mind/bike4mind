@@ -10,6 +10,7 @@ import {
   ModelBackend,
   isTerminalCreditRefusal,
   SupportedEmbeddingModelSchema,
+  type VectorizeFailureCause,
   usdToCredits,
   usdToCreditsStochastic,
 } from '@bike4mind/common';
@@ -56,6 +57,7 @@ import {
 import type { Logger } from '@bike4mind/observability';
 import { reserveRequestCredits, type CreditReservation } from '@bike4mind/server-utils/billing/reserveRequestCredits';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
+import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import { activePlanResolver } from '@bike4mind/server-utils/entitlements/activeSubscriptions';
 import { getEmbeddingModelCost, provenancePayloadShape } from '@bike4mind/common';
@@ -89,6 +91,8 @@ const VectorizePayload = z.object({
   fabFileId: z.string(),
   embeddingModel: SupportedEmbeddingModelSchema,
   batchSize: z.number().optional(),
+  // A server-initiated repair: runs like any vectorize but charges the owner no credits.
+  repair: z.boolean().optional(),
   // Provenance for the convergence kill switch (#1676), forwarded from the chunk handler. Absent
   // => user work, which is never halted.
   ...provenancePayloadShape,
@@ -147,6 +151,40 @@ async function releaseFileEmbeddingWindow(
 const isFileEmbeddingLimitUnresolved = (err: unknown): boolean =>
   err instanceof fileEmbeddingService.FileEmbeddingLimitResolutionError;
 
+/** The category stored with a failure. Order matters: owner-only causes are never auto-repaired. */
+function classifyVectorizeFailure(err: unknown, fromProvider: boolean): VectorizeFailureCause {
+  const code = (err as { additionalInfo?: { errorCode?: unknown } } | null)?.additionalInfo?.errorCode;
+  if (code === 'insufficient_credits') return 'credits';
+  if (
+    isTerminalCreditRefusal(err) ||
+    isAiAccessRefusal(err) ||
+    // A closed or paused window clears without the owner; only an oversized request does not.
+    (err instanceof fileEmbeddingService.FileEmbeddingSpendDeniedError && err.reason === 'oversized') ||
+    (err instanceof dataLakeService.EmbeddingSpendDeniedError && !err.retryable)
+  ) {
+    return 'access';
+  }
+  if (err instanceof Error && err.name.startsWith('Mongo')) return 'database';
+  if (fromProvider || isEmbeddingAuthError(err) || isEmbeddingSpaceConflictError(err)) return 'provider';
+  return 'other';
+}
+
+/**
+ * A file that completes after being counted as failed has no claimable manifest entry: reopen the
+ * batch and move the entry to complete, giving the failure counters back.
+ */
+async function revertRecoveredFailure(batchId: string, fabFileId: string, logger: Logger) {
+  // An empty prefix matches any recorded error: full vector coverage resolves whatever it was.
+  const owner = { fabFileId, errorPrefix: '' };
+  const reopened = await dataLakeBatchRepository.reopenFinalizedWithErrors(batchId, owner);
+  const batch = await dataLakeBatchRepository.revertFileFailure(batchId, fabFileId, 'complete', {
+    errorPrefix: owner.errorPrefix,
+    alsoIncrement: { vectorizedFiles: 1 },
+  });
+  if (!batch && reopened) await finalizeBatchIfComplete(reopened, logger);
+  return batch;
+}
+
 export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   const body = event.Records[0].body;
   const payload = VectorizePayload.parse(JSON.parse(body));
@@ -204,8 +242,8 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   // isConvergenceHalted before any settings read). Unlike a chunk message, a dropped vectorize
   // message does NOT auto-resume - not because a chunk message could not resume it (any redelivery
   // for an already-chunked file does, via resumeVectorizeEnqueue in fabFileChunk) but because
-  // nothing produces one: the only automatic producer is the stranded sweep, and it selects on
-  // vectorizeEnqueueFailedAt (buildStrandedVectorizeScanFilter), which this branch never stamps.
+  // nothing produces one: the stranded sweep selects on vectorizeEnqueueFailedAt, which this branch
+  // never stamps, and the repair sweep (buildVectorRepairScanFilter) skips stall-flagged files.
   // So flag the file, to keep the abandoned, chunked-but-unvectorized state enumerable and
   // reprocessable (POST /api/files/reprocess re-drives it and clears the note).
   if (
@@ -266,6 +304,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   }
 
   logger.log(`Processing ${validChunks.length} valid chunks`);
+
+  // Identifies a failure that came from the embedding provider, for its cause category.
+  let providerFailure: unknown;
 
   // Wrap main processing in try/catch so batch failure counters get updated.
   // Without this, batches with failures hang in 'processing' forever because the
@@ -451,7 +492,10 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       let creditReservation: CreditReservation | null = null;
       let billingOrganization: Awaited<ReturnType<typeof organizationRepository.findById>> = null;
       let fileWindowGrant: fileEmbeddingService.FileEmbeddingWindowGrant | null = null;
-      if (!spendScope) {
+      // A repair charges the owner nothing, so it must not use up their window either; the account
+      // block that the credit reservation would have enforced is asserted directly.
+      if (!spendScope && payload.repair) assertAiAccessAllowed(user);
+      if (!spendScope && !payload.repair) {
         // Per-user window, reserved before any credit hold so a refused file is never charged.
         // Released on every caught failure before the embed succeeds; a crash before release is
         // covered by the reservation id, which a redelivery of the same job reuses.
@@ -504,6 +548,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           newVectors = (await embeddingProvider.embed(missTexts)).vectors;
         else newVectors = await getVectors(embeddingProvider, missTexts);
       } catch (providerErr) {
+        providerFailure = providerErr;
         await creditReservation?.refund();
         await releaseFileEmbeddingWindow(fileWindowGrant, 'provider failure', logger);
         // The provider call failed, so the reserved money was never spent: return it to the
@@ -615,6 +660,8 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
             costUsd: missCostUsd,
             source: 'system',
             settledCredits,
+            // Without this the recorder debits the owner itself when nothing was reserved.
+            ...(payload.repair && { bypassCreditBilling: true }),
           },
           { db: { usageEvents: usageEventRepository, adminSettings: adminSettingsRepository }, logger }
         ).catch(err => logger.warn(`[recordOperationalUsage] file indexing spend record failed: ${err}`));
@@ -765,6 +812,12 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           isVectorizing: false,
           embeddedChunkCount,
           embeddedCharCount,
+          // Any earlier vectorize failure is resolved once every chunk is covered.
+          error: null,
+          vectorsPendingSince: null,
+          vectorizeRepairAttempts: 0,
+          vectorizeRepairAttemptedAt: null,
+          vectorizeFailureCause: null,
           // The FILE-level label, which is exclusion authority for every retrieval reader, so only
           // this path - the one that knows which model it just embedded with - asks for it. The
           // backfill script deliberately does not; see stampChunkEmbeddingModel.
@@ -841,8 +894,10 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
             ['chunking', 'uploaded', 'pending'],
             'complete'
           );
-          if (claimed) {
-            const batch = await dataLakeBatchRepository.incrementCounter(fabFile.batchId, 'vectorizedFiles');
+          const batch = claimed
+            ? await dataLakeBatchRepository.incrementCounter(fabFile.batchId, 'vectorizedFiles')
+            : await revertRecoveredFailure(fabFile.batchId, fabFileId, logger);
+          if (claimed || batch) {
             await finalizeBatchIfComplete(batch, logger);
 
             await sendToClient(userId, Resource.websocket.managementEndpoint, {
@@ -936,6 +991,12 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       }
       throw err; // Re-throw so SQS retries
     }
+
+    // Written on every terminal failure: a repair that fails again keeps the first error text, and
+    // markFailedIfNotAlready below would leave the cause stale and the file flagged as vectorizing.
+    await fabFileRepository
+      .recordVectorizeFailure(fabFileId, classifyVectorizeFailure(err, err === providerFailure))
+      .catch(causeErr => logger.error(`Failed to record the vectorize failure cause on ${fabFileId}: ${causeErr}`));
 
     // markFailedIfNotAlready is the file-level idempotency guard: only the first
     // failure increments the counter, so SQS redelivery of a failed message is a no-op.
