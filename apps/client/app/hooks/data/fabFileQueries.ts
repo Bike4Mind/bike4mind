@@ -196,6 +196,8 @@ export function useGetFabFileContent(fabFile: IFabFileDocument | null | undefine
             params: { 'filePaths[]': fabFile.filePath },
           });
           fileUrl = response.data.urls?.[0] ?? undefined;
+          // An edit moves the file to a new storage key, so a cached list row can name a dead one.
+          if (!fileUrl) fileUrl = (await getFabFileByIdFromServer(fabFile.id)).fileUrl;
         } catch (err) {
           console.error('Failed to fetch signed URL for fab file content', err);
           if (strict) throw err instanceof Error ? err : new Error('Failed to fetch signed URL for fab file content');

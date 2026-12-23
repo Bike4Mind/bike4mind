@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getThemeConfig } from '@client/app/utils/themes';
+import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import KnowledgeModal, { useKnowledgeModal } from './KnowledgeModal';
 import { getFabFileByIdFromServer, updateFileUtility } from '@client/app/utils/filesAPICalls';
 import { getContentFromFabfile } from '@client/app/utils/fabFileUtils';
@@ -229,6 +230,21 @@ describe('KnowledgeModal save refusal', () => {
         'Not enough storage: you are using 800 kB of 1 MB, and this upload needs 300 kB. Free up at least 100 kB to continue.'
       )
     );
+  });
+
+  it('swaps the saved file into an open preview of it, and leaves another preview alone', async () => {
+    const saved = { ...textFile, fileUrl: 'https://files.test/new' };
+    vi.mocked(updateFileUtility).mockResolvedValue(saved as never);
+    setSessionLayout({ previewFile: { ...textFile, fileUrl: 'https://files.test/old' } as never });
+    await editAndSave();
+    await waitFor(() => expect(useSessionLayout.getState().previewFile).toEqual(saved));
+
+    const other = { ...textFile, id: 'doc-2' };
+    setSessionLayout({ previewFile: other as never });
+    save();
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledTimes(2));
+    expect(useSessionLayout.getState().previewFile).toEqual(other);
+    setSessionLayout({ previewFile: null as never });
   });
 
   it('keeps the generic message for any other save failure', async () => {

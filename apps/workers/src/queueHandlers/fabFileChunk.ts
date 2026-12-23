@@ -27,6 +27,7 @@ import {
   completedBatchStatus,
   deferFailureIfRetryable,
 } from '@bike4mind/server-utils/dataLakes/dataLakeBatchProgress';
+import { isNoSuchKeyError } from '@bike4mind/server-utils/s3/noSuchKeyError';
 import { FAB_FILE_CHUNK_MAX_RECEIVE_COUNT } from '@bike4mind/server-utils/utils/sqsDelivery';
 import {
   isChunkClaimLostError,
@@ -97,6 +98,21 @@ async function wasRemovedMidRun(
   if (!isNotFound) return false;
   try {
     return !(await fabFileRepository.shareable.findAccessibleById(user, fabFileId));
+  } catch {
+    return false;
+  }
+}
+
+/** An edit replaced the text mid-run: it moved `filePath` to a new key and deleted the object this run was reading. */
+async function wasReplacedMidRun(
+  err: unknown,
+  user: Parameters<typeof fabFileRepository.shareable.findAccessibleById>[0],
+  fabFile: { id: string; filePath?: string }
+): Promise<boolean> {
+  if (!isNoSuchKeyError(err)) return false;
+  try {
+    const current = await fabFileRepository.shareable.findAccessibleById(user, fabFile.id);
+    return !!current && current.filePath !== fabFile.filePath;
   } catch {
     return false;
   }
@@ -1123,6 +1139,13 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       if (await wasRemovedMidRun(err, user, fabFileId)) {
         logger.warn(`FabFile ${fabFileId}: removed while it was being chunked - this delivery is a no-op`);
         return null;
+      }
+
+      // Not a failure of the file, so no error is stamped on it. Rethrown rather than acknowledged:
+      // a retry reads the new key.
+      if (await wasReplacedMidRun(err, user, fabFile)) {
+        logger.warn(`FabFile ${fabFileId}: text was replaced while it was being chunked - leaving it to a later run`);
+        throw err;
       }
 
       // A locked PDF is the user's to fix and no retry can open it: fail the file now with a message

@@ -82,6 +82,11 @@ describe('versionedFileKey', () => {
     expect(versionedFileKey({ ...base, nonce: 'n1' })).not.toBe(versionedFileKey({ ...base, nonce: 'n2' }));
   });
 
+  it('keeps characters that would change how the key is parsed out of the name', () => {
+    const key = versionedFileKey({ userId: 'u1', fabFileId: 'f9', fileName: 'a%20b/c\\d.md', version: 1, nonce: 'n1' });
+    expect(key).toBe('files/u1/f9/v1_n1_a_20b_c_d.md');
+  });
+
   it('stays inside the 1024-byte key limit for a very long name, keeping the extension', () => {
     const fileName = `${'\u{1F600}'.repeat(400)}.txt`;
     const key = versionedFileKey({ userId: 'u1', fabFileId: 'f9', fileName, version: 1, nonce: 'n1' });

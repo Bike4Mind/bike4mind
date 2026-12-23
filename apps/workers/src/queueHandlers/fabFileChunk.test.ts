@@ -974,6 +974,40 @@ describe('fabFileChunk handler - chunk computation runs outside the transaction 
     expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'corrupt pdf');
   });
 
+  describe('when the stored object is missing', () => {
+    const noSuchKey = Object.assign(new Error('gone'), { name: 'NoSuchKey' });
+
+    beforeEach(() => {
+      h.deferFailureIfRetryable.mockResolvedValue(false);
+      h.prepareFabFileChunks.mockRejectedValue(noSuchKey);
+    });
+
+    it('stamps no error on a file an edit moved to a new key, and rethrows for a retry', async () => {
+      h.findAccessibleById
+        .mockResolvedValueOnce({ id: 'ff1', filePath: 'old' })
+        .mockResolvedValueOnce({ id: 'ff1', filePath: 'new' });
+
+      await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow('gone');
+      expect(h.markFailedIfNotAlready).not.toHaveBeenCalled();
+    });
+
+    it('still fails a file whose key did not move', async () => {
+      h.findAccessibleById.mockResolvedValue({ id: 'ff1', filePath: 'old' });
+
+      await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow('gone');
+      expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'gone');
+    });
+
+    it('still fails the file when the re-read itself fails', async () => {
+      h.findAccessibleById
+        .mockResolvedValueOnce({ id: 'ff1', filePath: 'old' })
+        .mockRejectedValueOnce(new Error('db down'));
+
+      await expect(dispatch(makeEvent(payload), {} as never, mockLogger)).rejects.toThrow('gone');
+      expect(h.markFailedIfNotAlready).toHaveBeenCalledWith('ff1', 'gone');
+    });
+  });
+
   // Same reasoning for the benign arm: a claim lost during prepare must stay a no-op.
   it('still treats a prepare-phase lost claim as the benign no-op', async () => {
     h.prepareFabFileChunks.mockRejectedValue(new ChunkClaimLostError('ff1'));

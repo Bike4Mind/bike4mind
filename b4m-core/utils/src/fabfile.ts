@@ -227,7 +227,8 @@ export const versionedFileKey = (params: {
 }): string => {
   const { userId, fabFileId, fileName, version, nonce } = params;
   // S3 caps a key at 1024 bytes. Cut by code point (max 4 bytes each), from the front to keep the extension.
-  const safeName = [...fileName].slice(-150).join('');
+  // `%` breaks readers that URL-decode the key twice; a slash would add path segments.
+  const safeName = [...fileName.replace(/[%/\\]/g, '_')].slice(-150).join('');
   return `files/${userId}/${fabFileId}/v${version}_${nonce}_${safeName}`;
 };
 

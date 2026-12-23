@@ -129,7 +129,7 @@ const fabFileBucketLifecycle = new aws.s3.BucketLifecycleConfigurationV2('fabFil
       },
     },
     {
-      // Pre-overwrite backups from a text AI edit (apply-edit.ts); nothing reads them back.
+      // Pre-edit backups from a text AI edit (apply-edit.ts); nothing reads them back.
       // Prefix must stay in sync with TEXT_EDIT_BACKUP_PREFIX (packages/server-utils/src/utils/textEditBackupPrefix.ts).
       id: 'expire-text-edit-backups',
       status: 'Enabled',

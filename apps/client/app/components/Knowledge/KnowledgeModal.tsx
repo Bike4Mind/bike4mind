@@ -4,6 +4,7 @@ import { useUser } from '@client/app/contexts/UserContext';
 import { useSessions, useWorkBenchActions } from '@client/app/contexts/SessionsContext';
 import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFiles';
 import { useActiveNotebook } from '@client/app/hooks/useActiveNotebook';
+import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import {
   updateFileUtility,
   createFabFileOnServerWithUpload,
@@ -342,6 +343,10 @@ const KnowledgeModal: React.FC = () => {
           setWorkBenchFiles(currentSessionId ?? '', (files: IFabFileDocument[]) =>
             files.map(f => (f.id === updated.id ? updated : f))
           );
+          // The save moved the file to a new storage key, which kills the link an open preview holds.
+          if (useSessionLayout.getState().previewFile?.id === updated.id) {
+            setSessionLayout({ previewFile: updated });
+          }
         }
       } else {
         const newFabFile = await createFabFileOnServerWithUpload(fileData, new File([editedContent], 'temp'));

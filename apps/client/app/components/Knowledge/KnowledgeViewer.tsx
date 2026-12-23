@@ -1117,7 +1117,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     }
   };
 
-  // An Office edit moves the file to a new storage path, which kills the link every open copy holds, so
+  // An edit moves the file to a new storage path, which kills the link every open copy holds, so
   // the fresh file replaces it in each source knowledgeItems reads. A new chat's files sit under ''.
   const refreshEditedFile = async (fileId: string) => {
     const refreshedFile = await getFabFileByIdFromServer(fileId);

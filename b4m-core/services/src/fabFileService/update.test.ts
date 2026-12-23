@@ -11,6 +11,12 @@ import { Logger } from '@bike4mind/observability';
 import { updateFabFile } from './update';
 import { withStorageOwnerFakes } from '../__tests__/utils/storageOwnerTransferFakes';
 
+const afterCommit = vi.hoisted(() => [] as (() => Promise<unknown>)[]);
+vi.mock('@bike4mind/db-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/db-core')>()),
+  runAfterCommit: (_session: unknown, _key: string, work: () => Promise<unknown>) => afterCommit.push(work) > 0,
+}));
+
 describe('updateFabFile (upload moderation gate)', () => {
   const mockUser = { id: 'user-123' } as IUserDocument;
 
@@ -755,6 +761,27 @@ describe('updateFabFile (narrowed write pins)', () => {
       expect(mockAdapters.storage.upload).toHaveBeenCalledOnce();
       expect(mockAdapters.storage.upload.mock.calls[0][0]).not.toBe('uploads/notes.txt');
       expect(mockAdapters.storage.delete).not.toHaveBeenCalled();
+    });
+
+    it('waits for the commit of the transaction it runs in before deleting', async () => {
+      afterCommit.length = 0;
+      Object.assign(mockAdapters, { session: {} });
+
+      await run();
+
+      expect(mockAdapters.storage.delete).not.toHaveBeenCalled();
+      expect(afterCommit).toHaveLength(1);
+      await afterCommit[0]();
+      expect(mockAdapters.storage.delete).toHaveBeenCalledExactlyOnceWith('uploads/notes.txt');
+    });
+
+    it('still saves when the old object cannot be deleted', async () => {
+      const warn = vi.spyOn(Logger.globalInstance, 'warn').mockImplementation(() => undefined);
+      mockAdapters.storage.delete.mockRejectedValue(new Error('S3 down'));
+
+      expect((await run()).filePath).toMatch(NEW_KEY);
+      expect(mockAdapters.storage.delete).toHaveBeenCalledOnce();
+      warn.mockRestore();
     });
 
     it('keeps an object the version history still lists', async () => {
