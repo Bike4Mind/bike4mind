@@ -76,6 +76,8 @@ describe('music variety', () => {
     ['modern tech synths', 'electronic-synthwave'],
     ['energetic dance track', 'energetic-funky-house'],
     ['epic cinematic trailer', 'cinematic-storm'],
+    ['modern minimal electronic', 'electronic-synthwave'],
+    ['minimal upbeat', 'upbeat-montage'],
   ])('reads "%s" as %s', (prompt, id) => {
     expect(music(prompt)).toBe(id);
   });

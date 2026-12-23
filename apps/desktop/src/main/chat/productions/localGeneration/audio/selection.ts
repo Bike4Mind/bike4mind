@@ -64,7 +64,7 @@ const NEIGHBOURS: Record<SfxKind, readonly SfxKind[]> = {
 const NEUTRAL_KINDS: readonly SfxKind[] = ['whoosh', 'pop', 'hit', 'chime'];
 
 const MOOD_WORDS = wordTable({
-  calm: 'relax relaxed relaxing peaceful gentle serene soothing quiet soft chill ambient dreamy minimal piano',
+  calm: 'relax relaxed relaxing peaceful gentle serene soothing quiet soft chill ambient dreamy piano',
   warm: 'heartfelt hopeful inspiring inspirational emotional tender nostalgic organic acoustic uplifting',
   corporate: 'business professional commercial optimistic positive motivational',
   upbeat: 'happy cheerful playful fun bright bouncy joyful lighthearted',
