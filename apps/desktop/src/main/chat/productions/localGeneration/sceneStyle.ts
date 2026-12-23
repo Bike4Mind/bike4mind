@@ -4,6 +4,7 @@ export const SCENE_TEMPLATES = [
   'split-shapes',
   'problem-solution',
   'end-card',
+  'product-screen',
 ] as const;
 export type SceneTemplate = (typeof SCENE_TEMPLATES)[number];
 
@@ -26,13 +27,17 @@ const optionIndex = (options: Record<string, unknown> | undefined, key: string):
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
 };
 
-/** Direct writes a scene's words, not an image prompt: title, description and intent, else the line. */
+/**
+ * A scene's on-screen copy. The title is a working name ("Hook", "CTA"), so the voice line or description leads and
+ * the title is the last resort. With Studio's captions on the line is already on screen, so the scene leaves it out.
+ */
 export function sceneWords(request: { prompt?: string; line?: string; options?: Record<string, unknown> }): SceneWords {
   const title = optionText(request.options, 'title');
   const description = optionText(request.options, 'description');
   const line = request.line?.trim() || undefined;
-  const headline = title ?? line ?? request.prompt?.trim() ?? '';
-  const body = [description, line].find(text => text && text !== headline);
+  const spoken = request.options?.captions === true ? undefined : line;
+  const headline = spoken ?? description ?? title ?? line ?? request.prompt?.trim() ?? '';
+  const body = spoken && description && description !== headline ? description : undefined;
   const kicker = optionText(request.options, 'intent');
   return { headline, ...(body && { body }), ...(kicker && { kicker }) };
 }
@@ -119,9 +124,23 @@ const STATS = /\b(stat|stats|number|numbers|proof|result|results|metric|data)\b/
 const HOOK = /\b(hook|intro|opening|open|title|headline|tease|teaser)\b/;
 const SHOWCASE = /\b(product|reveal|feature|features|benefit|benefits|demo|how|showcase)\b/;
 
-/** Same shot, same template: from the intent first, then the words, then the shot's place in the cut. */
-export function pickSceneTemplate(shot: SceneShot): SceneTemplate {
+/** With product screens, every shot but the hook and the end card shows one. */
+function pickWithScreens(shot: SceneShot, intent: string): SceneTemplate {
+  if (END.test(intent)) return 'end-card';
+  if (SHOWCASE.test(intent)) return 'product-screen';
+  if (HOOK.test(intent)) return 'kinetic-headline';
+  const index = shot.index ?? 0;
+  if (shot.count && shot.count > 1 && index === shot.count - 1) return 'end-card';
+  return index === 0 ? 'kinetic-headline' : 'product-screen';
+}
+
+/**
+ * Same shot, same template: from the intent first, then the words, then the shot's place in the cut. `screens` says
+ * the production has product screenshots to show.
+ */
+export function pickSceneTemplate(shot: SceneShot, options: { screens?: boolean } = {}): SceneTemplate {
   const intent = (shot.intent ?? '').toLowerCase();
+  if (options.screens) return pickWithScreens(shot, intent);
   if (END.test(intent)) return 'end-card';
   if (sceneContrast(shot.text)) return 'problem-solution';
   if (sceneStat(shot.text.headline) || (STATS.test(intent) && sceneStat(shot.text.body ?? ''))) return 'stat-count';
@@ -131,6 +150,11 @@ export function pickSceneTemplate(shot: SceneShot): SceneTemplate {
   if (shot.count && shot.count > 1 && index === shot.count - 1) return 'end-card';
   if (index === 0) return 'kinetic-headline';
   return (hash(shot.text.headline) + index) % 2 === 0 ? 'split-shapes' : 'kinetic-headline';
+}
+
+/** The screenshot a shot shows, spread across shots by storyboard position. */
+export function screenIndex(shot: Pick<SceneShot, 'index'>, screenCount: number): number {
+  return screenCount > 0 ? (shot.index ?? 0) % screenCount : 0;
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/;

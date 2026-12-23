@@ -127,6 +127,26 @@ describe('rendered frame generator', () => {
     expect(await readFile(join(frameDir, 'logo.png'), 'utf8')).toBe('logo');
   });
 
+  it('frames a product screen on a showcase shot, chosen by shot position', async () => {
+    const screens = [join(workDir, 'brand-screen-1.png'), join(workDir, 'brand-screen-2.webp')];
+    await writeFile(screens[0]!, 'one');
+    await writeFile(screens[1]!, 'two');
+    const generator = createRenderedFrameGenerator({
+      runCli: writingRun,
+      brand: async () => ({ colors: [], screenPaths: screens }),
+    });
+    await generator.generate(
+      request({
+        options: { title: 'Features', description: 'Plan it all', intent: 'feature', shotIndex: 1, shotCount: 4 },
+      })
+    );
+    const frameDir = join(workDir, 'keyframe-shot-1');
+    const html = await readFile(join(frameDir, 'index.html'), 'utf8');
+    expect(html).toContain('data-layout="product-screen"');
+    expect(html).toContain('<img src="screen.webp"');
+    expect(await readFile(join(frameDir, 'screen.webp'), 'utf8')).toBe('two');
+  });
+
   it('falls back to the default palette when the brand kit cannot be read', async () => {
     const generator = createRenderedFrameGenerator({
       runCli: writingRun,
@@ -187,6 +207,14 @@ describe('rendered frame probe and brand caching', () => {
     setKeyFrameBrandSource(null);
     await brand('memo-p1', workDir, signal);
     expect(source).toHaveBeenCalledTimes(3);
+  });
+
+  it('fetches again when a cached screen file is gone', async () => {
+    const signal = new AbortController().signal;
+    const source = vi.fn(async () => ({ colors: [], screenPaths: [join(workDir, 'gone-screen.png')] }));
+    const brand = memoizeBrandSource(() => source);
+    await brand('memo-p5', workDir, signal);
+    expect(source).toHaveBeenCalledTimes(2);
   });
 
   it('fetches again when the cached logo file is gone', async () => {

@@ -6,7 +6,7 @@ import type { LocalGenerationRequest, LocalGenerator, LocalGeneratorAvailability
 import { fileSlug } from './fileSlug';
 import { markSceneKeyFrame } from './sceneMark';
 import { HYPERFRAMES_NOT_INSTALLED, findHyperframes, runHyperframes } from './hyperframesCli';
-import { SCENE_KEYFRAME_PREFIX, pickSceneTemplate, sceneShot } from './sceneStyle';
+import { SCENE_KEYFRAME_PREFIX, pickSceneTemplate, sceneShot, screenIndex, type SceneShot } from './sceneStyle';
 import { SCENE_SNAPSHOT_FRACTION, buildSceneHtml } from './sceneTemplates';
 import { createTtlMemo } from './ttlMemo';
 
@@ -18,6 +18,8 @@ export interface KeyFrameBrand {
   fontFamily?: string;
   /** A local copy of the brand logo. */
   logoPath?: string;
+  /** Local copies of the product images (screenshots), in brand kit order. */
+  screenPaths?: readonly string[];
 }
 
 /** Reads the production's brand kit; may write the logo into `workDir`. */
@@ -28,6 +30,7 @@ export type KeyFrameBrandSource = (
 ) => Promise<KeyFrameBrand>;
 
 const LOGO_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg']);
+const SCREEN_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 const DEFAULT_SCENE_SECONDS = 4;
 // Storyboard shots are capped at 30 s (productionTools.ts).
 const MAX_SCENE_SECONDS = 30;
@@ -68,6 +71,23 @@ export async function copyBrandLogo(brand: KeyFrameBrand, dir: string): Promise<
   const logoFile = `logo${extension}`;
   return copyFile(brand.logoPath, join(dir, logoFile)).then(
     () => logoFile,
+    () => undefined
+  );
+}
+
+/** Copies the product screen this shot shows into a composition directory; its name there, or nothing. */
+export async function copyBrandScreen(
+  brand: KeyFrameBrand,
+  shot: Pick<SceneShot, 'index'>,
+  dir: string
+): Promise<string | undefined> {
+  const screens = brand.screenPaths ?? [];
+  const path = screens[screenIndex(shot, screens.length)];
+  const extension = path ? extname(path).toLowerCase() : '';
+  if (!path || !SCREEN_EXTENSIONS.has(extension)) return undefined;
+  const screenFile = `screen${extension}`;
+  return copyFile(path, join(dir, screenFile)).then(
+    () => screenFile,
     () => undefined
   );
 }
@@ -118,13 +138,15 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
       const brand = await readBrand(deps.brand, request);
       request.signal.throwIfAborted();
       const logoFile = await copyBrandLogo(brand, frameDir);
+      const screenFile = await copyBrandScreen(brand, shot, frameDir);
       const seconds = sceneSeconds(request.durationSeconds);
       const html = buildSceneHtml({
-        template: pickSceneTemplate(shot),
+        template: pickSceneTemplate(shot, { screens: !!screenFile }),
         words: shot.text,
         colors: brand.colors,
         ...(brand.fontFamily && { fontFamily: brand.fontFamily }),
         ...(logoFile && { logoFile }),
+        ...(screenFile && { screenFile }),
         size: keyFrameSize(request.aspectRatio),
         durationSeconds: seconds,
       });
@@ -156,15 +178,24 @@ export function setKeyFrameBrandSource(source: KeyFrameBrandSource | null): void
 }
 
 /**
- * A production's brand is fetched once for a few minutes, not per shot. The logo file lives in the work dir of the
- * run that fetched it, so a cached brand whose logo is gone is fetched again.
+ * A production's brand is fetched once for a few minutes, not per shot. The logo and screen files live in the work
+ * dir of the run that fetched them, so a cached brand whose files are gone is fetched again.
  */
 export function memoizeBrandSource(source: () => KeyFrameBrandSource | null): KeyFrameBrandSource {
   return async (productionId, workDir, signal) => {
     const current = source();
     if (!current) return { colors: [] };
     const brand = await brands.get(productionId, () => current(productionId, workDir, signal));
-    if (brand.logoPath && !(await stat(brand.logoPath).catch(() => null))) {
+    const files = [...(brand.logoPath ? [brand.logoPath] : []), ...(brand.screenPaths ?? [])];
+    const present = await Promise.all(
+      files.map(path =>
+        stat(path).then(
+          () => true,
+          () => false
+        )
+      )
+    );
+    if (present.includes(false)) {
       brands.delete(productionId);
       return brands.get(productionId, () => current(productionId, workDir, signal));
     }
