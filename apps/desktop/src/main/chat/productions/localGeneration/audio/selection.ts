@@ -109,6 +109,11 @@ export function parsePromptTags(prompt: string | undefined): PromptTags {
   const text = (prompt ?? '').toLowerCase();
   const words = text
     .replace(/\b(?:mood|tempo|kind|bpm):[a-z0-9-]+/g, ' ')
+    // "no loud whoosh" rules out the whoosh, while "not too loud whoosh" still asks for one.
+    .replace(
+      /\b(?:no|without)\s+(?:(?:an?|any|the)\s+)?(?:(?:loud|soft|harsh|sharp|hard|heavy|deep|big|long|short|fast|slow)\s+)+[a-z]+/g,
+      ' '
+    )
     .replace(/\b(?:no|not|without)\s+(?:(?:an?|any|the|too)\s+)?[a-z]+/g, ' ')
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
