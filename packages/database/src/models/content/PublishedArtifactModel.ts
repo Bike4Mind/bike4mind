@@ -54,6 +54,8 @@ export interface IPublishedArtifactDocument extends Omit<PublishedArtifactData, 
   id: string; // required by IMongoDocument (Mongoose's Document.id is optional)
   createdAt: Date;
   updatedAt: Date;
+  /** A required key so permission checks cannot be handed a page without it (ControlledPublication). */
+  publishedAs: PublishedArtifactData['publishedAs'];
   accessGate?: PublishedArtifactAccessGate | null;
   thumbnail?: PublishedArtifactThumbnail | null;
   /** Current index payload relative to storageKeyPrefix; missing on legacy canonical writes. */
@@ -221,6 +223,8 @@ const PublishedArtifactSchema = new Schema(
     tier: { type: String, required: true, enum: ['user', 'project', 'organization'] },
     scopeId: { type: String, required: true },
     slug: { type: String, required: true },
+    // Set on an official post, absent otherwise; see PublishedAsSchema in @bike4mind/common.
+    publishedAs: { type: String, enum: ['organization'] },
 
     title: { type: String, required: true, maxlength: 200 },
     description: { type: String, maxlength: 1000 },
@@ -548,6 +552,9 @@ export async function recordPublishedArtifactThumbnail(
   return { replacedKey: replacedKey && replacedKey !== thumbnail.key ? replacedKey : null };
 }
 
+/** Pages published under a person's own name. Official posts belong to the org and outlive their author. */
+export const PERSONAL_PUBLICATION_FILTER = { publishedAs: { $ne: 'organization' as const } };
+
 export class PublishedArtifactRepository extends BaseRepository<IPublishedArtifactDocument> {
   constructor(model: Model<IPublishedArtifactDocument>) {
     super(model);
@@ -567,10 +574,11 @@ export class PublishedArtifactRepository extends BaseRepository<IPublishedArtifa
   /**
    * Hand every page `fromUserId` owns in an organization's namespace, soft-deleted ones included,
    * to `toUserId`. Returns how many moved. Clears the Explore listing: the new owner has not agreed to it.
+   * Official posts stay put: they belong to the org, and `ownerId` is their author.
    */
   async transferOrgTierOwnership(organizationId: string, fromUserId: string, toUserId: string): Promise<number> {
     const result = await this.model.updateMany(
-      { tier: 'organization', scopeId: organizationId, ownerId: fromUserId },
+      { tier: 'organization', scopeId: organizationId, ownerId: fromUserId, ...PERSONAL_PUBLICATION_FILTER },
       { $set: { ownerId: toUserId, listedInExplore: false } },
       { runValidators: true }
     );

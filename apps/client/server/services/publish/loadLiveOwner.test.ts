@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Types } from 'mongoose';
 
-const { findByIdMock, findMock, distinctMock } = vi.hoisted(() => ({
+const { findByIdMock, findMock, distinctMock, distinctScopeMock, orgFindOneMock, orgFindMock } = vi.hoisted(() => ({
+  distinctScopeMock: vi.fn(),
+  orgFindOneMock: vi.fn(),
+  orgFindMock: vi.fn(),
   findByIdMock: vi.fn(),
   findMock: vi.fn(),
   distinctMock: vi.fn(),
@@ -14,15 +17,27 @@ vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   },
 }));
 vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
-  PublishedArtifact: { distinct: (field: string, query: unknown) => Promise.resolve(distinctMock(field, query)) },
+  PublishedArtifact: {
+    distinct: (field: string, query: unknown) =>
+      Promise.resolve((field === 'scopeId' ? distinctScopeMock : distinctMock)(field, query)),
+  },
+}));
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', () => ({
+  Organization: {
+    findOne: (query: unknown) => ({ select: () => ({ lean: () => Promise.resolve(orgFindOneMock(query)) }) }),
+    find: (query: unknown) => ({ select: () => ({ lean: () => Promise.resolve(orgFindMock(query)) }) }),
+  },
 }));
 
-import { excludeNonLiveOwners, loadLiveOwner } from './loadLiveOwner';
+import { excludeNonLiveOwners, loadLiveOwner, loadLivePublisher } from './loadLiveOwner';
 
 beforeEach(() => {
   findByIdMock.mockReset();
   findMock.mockReset();
   distinctMock.mockReset();
+  distinctScopeMock.mockReset().mockReturnValue([]);
+  orgFindOneMock.mockReset();
+  orgFindMock.mockReset().mockReturnValue([]);
 });
 
 describe('loadLiveOwner', () => {
@@ -64,23 +79,75 @@ describe('loadLiveOwner', () => {
   });
 });
 
+describe('loadLivePublisher', () => {
+  const ORG = '65000000000000000000000a';
+
+  it('asks the owner for a personal page, even one published into an org', async () => {
+    findByIdMock.mockReturnValue({ name: 'S', moderation: { status: 'suspended' } });
+    expect(await loadLivePublisher({ ownerId: 'u1', scopeId: ORG, publishedAs: undefined })).toBeNull();
+    expect(orgFindOneMock).not.toHaveBeenCalled();
+  });
+
+  it('asks only the organization for an official post, so the author can be gone', async () => {
+    orgFindOneMock.mockReturnValue({ name: 'Acme' });
+    expect(await loadLivePublisher({ ownerId: 'gone', scopeId: ORG, publishedAs: 'organization' })).toEqual({
+      name: 'Acme',
+      referralCode: null,
+      canRefer: false,
+    });
+    expect(findByIdMock).not.toHaveBeenCalled();
+    expect(orgFindOneMock).toHaveBeenCalledWith({
+      _id: ORG,
+      'officialPublishing.enabled': true,
+      personal: { $ne: true },
+    });
+  });
+
+  it('serves nothing when the org is off, gone, or the scope id is malformed', async () => {
+    orgFindOneMock.mockReturnValue(null);
+    expect(await loadLivePublisher({ ownerId: 'u1', scopeId: ORG, publishedAs: 'organization' })).toBeNull();
+    expect(await loadLivePublisher({ ownerId: 'u1', scopeId: 'nope', publishedAs: 'organization' })).toBeNull();
+    expect(orgFindOneMock).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('excludeNonLiveOwners', () => {
   const LIVE = '650000000000000000000001';
   const SUSPENDED = '650000000000000000000002';
   const GONE = '650000000000000000000003';
   const FILTER = { deletedAt: null };
+  const gate = (hiddenOwners: unknown[], hiddenScopes: string[] = []) => ({
+    $or: [
+      { publishedAs: { $ne: 'organization' }, ownerId: { $nin: hiddenOwners } },
+      { publishedAs: 'organization', scopeId: { $nin: hiddenScopes } },
+    ],
+  });
 
   it('excludes owners the live-owner query does not return, the caller aside', async () => {
     distinctMock.mockReturnValue([LIVE, SUSPENDED, GONE]);
     findMock.mockReturnValue([{ _id: LIVE }]);
 
-    expect(await excludeNonLiveOwners(FILTER, 'caller')).toEqual({ ownerId: { $nin: [SUSPENDED, GONE] } });
-    expect(distinctMock).toHaveBeenCalledWith('ownerId', { $and: [FILTER, { ownerId: { $ne: 'caller' } }] });
+    expect(await excludeNonLiveOwners(FILTER, 'caller')).toEqual(gate([SUSPENDED, GONE]));
+    expect(distinctMock).toHaveBeenCalledWith('ownerId', {
+      $and: [FILTER, { ownerId: { $ne: 'caller' }, publishedAs: { $ne: 'organization' } }],
+    });
     expect(findMock).toHaveBeenCalledWith({
       _id: { $in: [LIVE, SUSPENDED, GONE] },
       isBanned: { $ne: true },
       'moderation.status': { $ne: 'suspended' },
     });
+  });
+
+  it('hides official posts of an org that is off or gone, and keeps the live ones', async () => {
+    const ON = '65000000000000000000000a';
+    const OFF = '65000000000000000000000b';
+    distinctMock.mockReturnValue([]);
+    distinctScopeMock.mockReturnValue([ON, OFF, 'bad-scope']);
+    orgFindMock.mockReturnValue([{ _id: ON }]);
+
+    expect(await excludeNonLiveOwners(FILTER, 'caller')).toEqual(gate([], [OFF, 'bad-scope']));
+    expect(distinctScopeMock).toHaveBeenCalledWith('scopeId', { $and: [FILTER, { publishedAs: 'organization' }] });
+    expect(orgFindMock.mock.calls[0][0]._id).toEqual({ $in: [ON, OFF] });
   });
 
   it('returns null when every owner is live', async () => {
@@ -99,7 +166,7 @@ describe('excludeNonLiveOwners', () => {
     distinctMock.mockReturnValue([LIVE, 'not-an-id']);
     findMock.mockReturnValue([{ _id: LIVE }]);
 
-    expect(await excludeNonLiveOwners(FILTER, 'caller')).toEqual({ ownerId: { $nin: ['not-an-id'] } });
+    expect(await excludeNonLiveOwners(FILTER, 'caller')).toEqual(gate(['not-an-id']));
     expect(findMock.mock.calls[0][0]._id).toEqual({ $in: [LIVE] });
   });
 
@@ -115,8 +182,9 @@ describe('excludeNonLiveOwners', () => {
     findMock.mockReturnValue([{ _id: LIVE }]);
 
     const result = await excludeNonLiveOwners(FILTER, 'caller');
-    expect(result).toEqual({ ownerId: { $nin: [suspended, null, 42] } });
-    expect(result?.ownerId.$nin[0]).toBe(suspended);
+    expect(result).toEqual(gate([suspended, null, 42]));
+    const [personal] = result?.$or as Array<{ ownerId: { $nin: unknown[] } }>;
+    expect(personal.ownerId.$nin[0]).toBe(suspended);
     expect(findMock.mock.calls[0][0]._id).toEqual({ $in: [LIVE, SUSPENDED] });
   });
 

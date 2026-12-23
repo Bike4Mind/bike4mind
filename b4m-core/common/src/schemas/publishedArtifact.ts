@@ -25,6 +25,13 @@ import { CitableSourceSchema } from './promptMeta';
 export const PublishScopeTierSchema = z.enum(['user', 'project', 'organization']);
 export type PublishScopeTier = z.infer<typeof PublishScopeTierSchema>;
 
+/**
+ * Whose name a page is published under. Absent means the person in `ownerId`; 'organization' is an official
+ * post of the org in `scopeId`, always organization tier and open-public. Fixed when the page is created.
+ */
+export const PublishedAsSchema = z.enum(['organization']);
+export type PublishedAs = z.infer<typeof PublishedAsSchema>;
+
 /** URL prefix per tier - used to build the public `/p/...` path. */
 export const SCOPE_URL_PREFIX: Record<PublishScopeTier, string> = {
   user: '/p/u',
@@ -602,6 +609,7 @@ export const PublishedArtifactSchema = z.object({
   tier: PublishScopeTierSchema,
   scopeId: z.string(),
   slug: SlugSchema,
+  publishedAs: PublishedAsSchema.nullish(),
 
   title: z.string().min(1).max(200),
   description: z.string().max(1000).optional(),
@@ -743,6 +751,7 @@ export const UploadUrlRequestSchema = z.object({
   tier: PublishScopeTierSchema,
   scopeId: z.string(),
   slug: SlugSchema,
+  publishedAs: PublishedAsSchema.optional(),
   title: z.string().min(1).max(200),
   description: z.string().max(1000).optional(),
   /** Link-card image for shared links (see parseShareImageUrl). */
@@ -786,6 +795,7 @@ export const PublishReplyRequestSchema = z.object({
   visibility: VisibilitySchema.optional(),
   tier: PublishScopeTierSchema.prefault('user'),
   scopeId: z.string().optional(),
+  publishedAs: PublishedAsSchema.optional(),
 });
 export type PublishReplyRequest = z.infer<typeof PublishReplyRequestSchema>;
 
@@ -796,6 +806,7 @@ export const PublishFabFileRequestSchema = z.object({
   visibility: VisibilitySchema.optional(),
   tier: PublishScopeTierSchema.prefault('user'),
   scopeId: z.string().optional(),
+  publishedAs: PublishedAsSchema.optional(),
 });
 export type PublishFabFileRequest = z.infer<typeof PublishFabFileRequestSchema>;
 
