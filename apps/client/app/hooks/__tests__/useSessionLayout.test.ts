@@ -14,6 +14,7 @@ import useSessionLayout, {
   markModerationScanTimedOut,
   recordModerationStatus,
   consumeBufferedModerationStatus,
+  replacePendingFileText,
   type ArtifactData,
   type PendingMessageFile,
 } from '../useSessionLayout';
@@ -663,6 +664,39 @@ describe('useSessionLayout - LRU Cache Functions', () => {
 
       expect(result[0].uploadProgress).toBe(100);
       expect(result[0].fabFile.fileName).toBe('photo.png');
+    });
+  });
+
+  describe('replacePendingFileText', () => {
+    const makePendingFile = (id: string, localFile?: File): PendingMessageFile => ({
+      fabFile: { id, fileName: `${id}.md`, mimeType: 'text/markdown' } as IFabFileDocument,
+      uploadProgress: 100,
+      status: 'complete',
+      scope: 'message',
+      localFile,
+    });
+
+    it('replaces only the matching local copy, keeping its name and type', async () => {
+      const edited = makePendingFile('edited', new File(['old'], 'edited.md', { type: 'text/markdown' }));
+      const other = makePendingFile('other', new File(['other'], 'other.md'));
+      useSessionLayout.setState({ pendingMessageFiles: [edited, other] });
+
+      replacePendingFileText('edited', 'new');
+
+      const [first, second] = useSessionLayout.getState().pendingMessageFiles;
+      expect(await first.localFile?.text()).toBe('new');
+      expect(first.localFile).toMatchObject({ name: 'edited.md', type: 'text/markdown' });
+      expect(first.fabFile).toBe(edited.fabFile);
+      expect(second).toBe(other);
+    });
+
+    it('leaves an item without a local copy unchanged', () => {
+      const item = makePendingFile('edited');
+      useSessionLayout.setState({ pendingMessageFiles: [item] });
+
+      replacePendingFileText('edited', 'new');
+
+      expect(useSessionLayout.getState().pendingMessageFiles[0]).toBe(item);
     });
   });
 

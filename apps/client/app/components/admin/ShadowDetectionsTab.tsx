@@ -1895,8 +1895,11 @@ export const ShadowDetectionsTab: React.FC = () => {
           ))}
           <Typography level="body-xs" sx={muted} data-testid="shadow-detection-precision-note">
             Precision is confirmed abuse over conclusive verdicts; insufficient evidence is left out. Automation
-            verdicts (stale signup bursts that nothing corroborated) are counted apart from admin verdicts. Recall is
-            estimated from the evaluation sets below, which label a sample of the accounts the detectors did not flag.
+            verdicts are counted apart from admin verdicts. Automation grades a stale signup burst as insufficient
+            evidence unless the signup that triggered it was suspended, reinstated or flagged by another detector, or
+            the latest AI advisory says abuse, or says legitimate automation when that signup has spent credits. Recall
+            is estimated from the evaluation sets below, which label a sample of the accounts the detectors did not
+            flag.
           </Typography>
         </Stack>
       )}

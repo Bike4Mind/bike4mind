@@ -45,6 +45,7 @@ vi.mock('../ModelWriteAction', () => ({
 vi.mock('../Discovery/useModelIndex', () => ({ useModelIndex: () => ({ data: undefined }) }));
 
 import { fakeAdminRouter } from '../../__tests__/fakeAdminRouter';
+import { SEARCH_TERM_URL_DEBOUNCE_MS } from '../../shared/useAdminListUrlState';
 import { ModelPricesSection } from './ModelPricesSection';
 
 const ROWS = [
@@ -118,19 +119,29 @@ describe('ModelPricesSection', () => {
     renderSection();
     await screen.findByTestId('model-pricing-row-gpt-x-per_token');
     const input = screen.getByTestId('admin-filter-search-input');
-    await userEvent.type(input, 'gpt-x');
-    expect(input).toHaveValue('gpt-x');
-    expect(screen.queryByTestId('model-pricing-row-gpt-y-per_token')).not.toBeInTheDocument();
 
-    await waitFor(() =>
-      expect(fakeAdminRouter.search).toMatchObject({ tab: 'models', modelsSection: 'prices', model: 'gpt-x' })
-    );
-    expect(fakeAdminRouter.navigate).toHaveBeenCalledTimes(1);
-    expect(fakeAdminRouter.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ replace: true }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      fireEvent.change(input, { target: { value: 'gpt' } });
+      act(() => vi.advanceTimersByTime(SEARCH_TERM_URL_DEBOUNCE_MS - 1));
+      fireEvent.change(input, { target: { value: 'gpt-x' } });
+      expect(input).toHaveValue('gpt-x');
+      expect(screen.queryByTestId('model-pricing-row-gpt-y-per_token')).not.toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(SEARCH_TERM_URL_DEBOUNCE_MS - 1));
+      expect(fakeAdminRouter.navigate).not.toHaveBeenCalled();
 
-    fireEvent.change(input, { target: { value: '' } });
-    await waitFor(() => expect(fakeAdminRouter.search).not.toHaveProperty('model'));
-    expect(input).toHaveValue('');
+      act(() => vi.advanceTimersByTime(1));
+      expect(fakeAdminRouter.search).toMatchObject({ tab: 'models', modelsSection: 'prices', model: 'gpt-x' });
+      expect(fakeAdminRouter.navigate).toHaveBeenCalledTimes(1);
+      expect(fakeAdminRouter.navigate).toHaveBeenLastCalledWith(expect.objectContaining({ replace: true }));
+
+      fireEvent.change(input, { target: { value: '' } });
+      act(() => vi.advanceTimersByTime(SEARCH_TERM_URL_DEBOUNCE_MS));
+      expect(fakeAdminRouter.search).not.toHaveProperty('model');
+      expect(input).toHaveValue('');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('follows a model param changed from outside the box', async () => {
