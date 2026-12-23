@@ -38,6 +38,7 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
 }));
 
 import { saveNewsletterDraft, type SaveNewsletterDraftInput } from './saveNewsletterDraft';
+import { withNewsletterTemplateAttachment } from './withNewsletterTemplateAttachment';
 
 const ADMIN = { id: 'admin-1', name: 'Jane Roe', email: 'jane@example.com' };
 const ISSUE_ID = 'issue-2026-12';
@@ -401,9 +402,28 @@ describe('saveNewsletterDraft after a test run', () => {
     await EmailJob.updateOne({ _id: job.id }, { $set: failed });
     expect((await save({}, { subject: 'Second' })).template.subject).toBe('Second');
 
-    await attempt(job.id, EmailSendStatus.PENDING, true);
+    const pendingTest = await attempt(job.id, EmailSendStatus.PENDING, true);
     const third = await save({}, { subject: 'Third' });
     expect(third.job).toMatchObject({ id: job.id, name: 'Third', status: EmailJobStatus.FAILED });
+    expect(third.job.newsletterRevision).toEqual(expect.any(String));
+    expect((await EmailSendAttempt.findById(pendingTest.id))?.status).toBe(EmailSendStatus.CANCELLED);
+  });
+
+  it('preserves the previous content and test attempt while the transport outcome is pending', async () => {
+    const first = await save();
+    await EmailJob.updateOne(
+      { _id: first.job.id },
+      { $set: { status: EmailJobStatus.FAILED, onlyTestRunsFailed: true } }
+    );
+    const processing = await attempt(first.job.id, EmailSendStatus.PROCESSING, true);
+
+    await expectUnchanged(async () => {
+      expect(await refusal(save({}, { subject: 'Second' }))).toMatchObject({
+        status: 409,
+        errorCode: 'campaign_changed',
+      });
+    });
+    expect((await EmailSendAttempt.findById(processing.id))?.status).toBe(EmailSendStatus.PROCESSING);
   });
 });
 
@@ -441,6 +461,27 @@ describe('saveNewsletterDraft races', () => {
       return real(...args);
     });
   };
+
+  it('keeps the approved copy when a newly attached sibling is scheduled during the save', async () => {
+    const { template } = await save();
+    insideTransaction(async () => {
+      const sibling = await withNewsletterTemplateAttachment(template, () => siblingOn(template.id));
+      expect(
+        await emailJobRepository.claimForSchedule(sibling.id, sibling.updatedAt, { scheduledAt: PAST })
+      ).not.toBeNull();
+    });
+
+    expect(await refusal(save({}, { subject: 'Late' }))).toMatchObject({ errorCode: 'campaign_not_draft' });
+    expect((await emailTemplateRepository.findById(template.id))?.subject).toBe(template.subject);
+  });
+
+  it('requires the template category used for the count to remain current', async () => {
+    const { template } = await save();
+    duringRender(() => emailTemplateRepository.update({ id: template.id, category: EmailCategory.TRANSACTIONAL }));
+
+    expect(await refusal(save({}, { subject: 'Late' }))).toMatchObject({ errorCode: 'campaign_changed' });
+    expect((await emailTemplateRepository.findById(template.id))?.subject).toBe(template.subject);
+  });
 
   const target = async (which: 'the campaign' | 'a sibling') => {
     const first = await save();

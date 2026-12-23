@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
+import { EmailJobStatus } from '@bike4mind/common';
 
-const h = vi.hoisted(() => ({ findJob: vi.fn(), findTemplate: vi.fn(), update: vi.fn() }));
+const h = vi.hoisted(() => ({ findJob: vi.fn(), findTemplate: vi.fn(), failOrchestration: vi.fn() }));
 
 vi.mock('@bike4mind/database', () => ({
-  emailJobRepository: { findById: h.findJob, update: h.update },
+  emailJobRepository: { findById: h.findJob, failOrchestration: h.failOrchestration },
   emailTemplateRepository: { findById: h.findTemplate },
   emailSendAttemptRepository: {},
 }));
@@ -40,9 +40,7 @@ describe('emailJobOrchestrator with a missing template', () => {
 
     await run('job-1', { testMode: true });
 
-    expect(h.update).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ status: EmailJobStatus.FAILED, onlyTestRunsFailed: true })
-    );
+    expect(h.failOrchestration).toHaveBeenCalledExactlyOnceWith('job-1', undefined, true);
   });
 
   it.each([
@@ -62,7 +60,7 @@ describe('emailJobOrchestrator with a missing template', () => {
 
     await run('job-1', { testMode });
 
-    expect(h.update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ onlyTestRunsFailed }));
+    expect(h.failOrchestration).toHaveBeenCalledExactlyOnceWith('job-1', undefined, onlyTestRunsFailed);
   });
 
   it('fails a queued run on both statuses so the job can be sent again', async () => {
@@ -71,11 +69,6 @@ describe('emailJobOrchestrator with a missing template', () => {
 
     await run('job-1');
 
-    expect(h.update).toHaveBeenCalledExactlyOnceWith({
-      id: 'job-1',
-      status: EmailJobStatus.FAILED,
-      overallStatus: EmailJobOverallStatus.FAILED,
-      onlyTestRunsFailed: false,
-    });
+    expect(h.failOrchestration).toHaveBeenCalledExactlyOnceWith('job-1', undefined, false);
   });
 });

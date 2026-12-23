@@ -167,7 +167,15 @@ and `deduped`. Put `url` in the template's `htmlContent`.
 ```bash
 curl -sS "$APP_URL/api/admin/email/newsletter/draft" -H "Authorization: Bearer $KEY" \
   -H 'Content-Type: application/json' -d '{
-  "issue": { "id": "2026-week-51", "layout": "...", "subject": "...", "...": "..." },
+  "issue": {
+    "id": "2026-week-51",
+    "layout": "dispatch",
+    "subject": "This week at Example",
+    "title": "A new release",
+    "intro": ["The introductory offer ends {{offerEndsAt}}."],
+    "cta": { "label": "See the release", "url": "https://example.com/releases" },
+    "footer": { "entity": "Example Co", "postalAddress": "1 Example Street" }
+  },
   "segment": "internal_staff",
   "offerEndsInHours": 72
 }'
@@ -179,14 +187,16 @@ curl -sS "$APP_URL/api/admin/email/newsletter/draft" -H "Authorization: Bearer $
 - `offerEndsInHours` (optional, 1 to 8760) fills `{{offerEndsAt}}` with the send start plus that many hours. An issue
   that uses the token needs it.
 
-The sender is the caller (for a key, its owner): `<name> at <app name>`, with replies to their account address. The
-issue is signed with the same name unless it already names someone; a different name is refused. A name or address
-that cannot be used falls back to the global sender, with a warning.
+The sender name comes from the caller (for a key, its owner) as `<name> at <app name>`, with replies going to the
+caller's account address. The From address comes from the global sender unless the existing template already has
+an allowed override. The issue is signed with the caller's name, and a supplied sign-off name must match the
+account. A name or reply-to address that cannot be used falls back to the global sender, with a warning.
 
 The response has `templateId`, `campaignId`, `status`, `audienceCount` (a count, never addresses), `adminUrl` (opens
 the campaign in the admin console) and `warnings`. `status` stays `completed` after a test send, or
-`failed` after a test send that failed or a scheduled send that the send checks refused before it started; the
-campaign can still be saved again.
+`failed` after a test send that failed or a scheduled send that the send checks refused before it started. The
+campaign can still be saved again. A rewrite cancels unclaimed test attempts for the previous content and
+preserves past attempts. Wait for any test email already being processed to finish before saving again.
 
 - `201`: a new campaign. `200`: the existing one was updated.
 - `400`: an invalid body (`issues` lists the fields), or `errorCode: "newsletter_not_ready"` with every reason in
@@ -199,7 +209,7 @@ campaign can still be saved again.
   - `issue_id_taken`: another admin already uses this issue id. Choose a different one.
   - `slug_taken`: another template already uses the slug this issue id needs. Change that template's slug or use a new
     issue id; saving again does not help.
-  - `campaign_changed`: the campaign changed during the save. Save again.
+  - `campaign_changed`: the campaign or its template changed during the save. Save again.
 
 ## Runbook: a weekly newsletter
 

@@ -170,6 +170,8 @@ export interface IEmailJob {
 
   /** Set on the one campaign a newsletter issue saves into. Written only by the newsletter draft save. */
   newsletter?: { issueId: string };
+  /** Changes on a newsletter rewrite, including for other campaigns sharing its template. */
+  newsletterRevision?: string;
 
   /**
    * Written with every FAILED status, by the orchestrator and by the scheduler when it refuses a send; false

@@ -58,11 +58,13 @@ export function authorNewsletter<T extends NewsletterIssue>(
       where: 'sender',
     });
 
-  if (signedBy && name && comparable(signedBy) !== comparable(name))
+  if (signedBy && (!name || comparable(signedBy) !== comparable(name)))
     problems.push({
       severity: 'error',
       code: 'signoff_mismatch',
-      message: `The issue is signed by "${signedBy}" but would be sent by "${name}"; sign it with your own name or leave the name out`,
+      message: name
+        ? `The issue is signed by "${signedBy}" but would be sent by "${name}"; sign it with your own name or leave the name out`
+        : 'Your account has no name. Leave the sign-off name out or add a name to your account first.',
       where: 'signoff.name',
     });
 

@@ -179,6 +179,20 @@ export class EmailSendAttemptRepository
     return (await this.model.exists({ jobId: { $in: jobIds }, isTestEmail: { $ne: true } })) !== null;
   }
 
+  /** In the rewrite transaction, retire test attempts that have not been claimed for delivery. */
+  async cancelPendingTests(jobIds: readonly string[]): Promise<boolean> {
+    if (jobIds.length === 0) return true;
+    const tests = { jobId: { $in: jobIds }, isTestEmail: true };
+    // A claimed test may already have reached the mailer. Let the original batch record its outcome.
+    if (await this.model.exists({ ...tests, status: EmailSendStatus.PROCESSING })) return false;
+    await this.model.updateMany(
+      { ...tests, status: EmailSendStatus.PENDING },
+      { $set: { status: EmailSendStatus.CANCELLED } },
+      { runValidators: true }
+    );
+    return true;
+  }
+
   /**
    * Whether the job has any real and any test attempt, whatever their status. Stricter than
    * hasDeliveredToRealRecipients: a real run that is pending, failed or cancelled counts too.

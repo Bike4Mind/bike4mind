@@ -1,8 +1,8 @@
 import { emailJobRepository, withTransaction } from '@bike4mind/database';
-import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE, EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
-import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import {
@@ -72,12 +72,11 @@ const handler = adminApi({
   // startedAt anchors computed variables (offerEndsAt) for this run, as in send.ts.
   const claimedAt = new Date();
   const job = await withTransaction(async () => {
-    const claimed = await emailJobRepository.claimForSending(id, {
-      lastSentAt: claimedAt,
-      startedAt: claimedAt,
-      lastSentBy: actingUserId,
-      startedBy: actingUserId,
-    });
+    const claimed = await emailJobRepository.claimForSending(
+      id,
+      { lastSentAt: claimedAt, startedAt: claimedAt, lastSentBy: actingUserId, startedBy: actingUserId },
+      existingJob.updatedAt
+    );
     if (!claimed) return null;
 
     await recordAdminActionFromRequest(req, {
@@ -94,8 +93,16 @@ const handler = adminApi({
     return claimed;
   });
   if (!job) {
-    if (!(await emailJobRepository.findById(id))) {
+    const current = await emailJobRepository.findById(id);
+    if (!current) {
       throw new NotFoundError('Job not found');
+    }
+    const running =
+      current.overallStatus === EmailJobOverallStatus.SENDING ||
+      current.status === EmailJobStatus.QUEUED ||
+      current.status === EmailJobStatus.PROCESSING;
+    if (!running) {
+      throw new ConflictError('The campaign changed while the test send was being checked. Try again.');
     }
     throw new BadRequestError('Job is currently being sent. Please wait for it to complete or cancel it first.');
   }
@@ -103,6 +110,7 @@ const handler = adminApi({
   try {
     await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
       jobId: id,
+      ...(job.newsletterRevision && { newsletterRevision: job.newsletterRevision }),
       testMode: true,
       audienceFreeTest: true,
       testRecipients,

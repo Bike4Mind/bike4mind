@@ -67,4 +67,10 @@ describe('authorNewsletter sign-off', () => {
   it('reports a sign-off by someone else as an error', () => {
     expect(codes(authorNewsletter(issue({ name: 'John Doe' }), JANE, 'Acme'))).toEqual(['error:signoff_mismatch']);
   });
+
+  it('refuses a supplied sign-off name when the account has no name to match', () => {
+    expect(codes(authorNewsletter(issue({ name: 'Jane Roe' }), { email: JANE.email }, 'Acme'))).toContain(
+      'error:signoff_mismatch'
+    );
+  });
 });

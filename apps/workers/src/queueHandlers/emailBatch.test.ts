@@ -127,6 +127,22 @@ describe('emailBatch dispatch', () => {
     mockBonusVariables.mockResolvedValue({ gearLinks: {}, deadlines: {} });
   });
 
+  it('skips a stale batch when the newsletter changes between the campaign and template reads', async () => {
+    const job = { id: 'job-1', status: EmailJobStatus.FAILED, variables: {} };
+    mockFindJobById.mockResolvedValueOnce(job).mockResolvedValueOnce({ ...job, newsletterRevision: 'newer' });
+    mockFindTemplateById.mockResolvedValue({ id: 'template-1', newsletterIssueId: 'issue-1' });
+
+    const result = await dispatch(
+      makeSqsEvent([{ messageId: 'stale', body: basePayload(job.id, ['attempt-1']) }]),
+      {} as never,
+      mockLogger
+    );
+
+    expect(result).toEqual({ batchItemFailures: [] });
+    expect(mockFindAttemptById).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+  });
+
   it('reports only the failing record in batchItemFailures, still processing the rest', async () => {
     mockFindJobById.mockImplementation(async (jobId: string) => {
       if (jobId === 'job-bad') {

@@ -72,6 +72,16 @@ export class EmailTemplateRepository
     return result?.toJSON() ?? null;
   }
 
+  /** In the job attachment's transaction, conflict with any newsletter rewrite that would miss the job. */
+  async lockNewsletterAttachment(templateId: string): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: templateId, newsletterIssueId: { $type: 'string' } },
+      { $inc: { __v: 1 } },
+      { timestamps: false, runValidators: true }
+    );
+    return result.matchedCount > 0;
+  }
+
   async findActiveByCategory(category: EmailCategory): Promise<IEmailTemplateDocument[]> {
     const results = await this.model.find({ category, isActive: true }).sort({ name: 1 });
     return results.map(doc => doc.toJSON());

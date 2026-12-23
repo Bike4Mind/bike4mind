@@ -439,13 +439,33 @@ describe('EmailJobRepository newsletter drafts', () => {
     const sibling = await newsletterJob();
     const elsewhere = await newsletterJob(EmailJobStatus.DRAFT, { templateId: 'tpl-2' });
 
-    await emailJobRepository.touchOthersOnTemplate('tpl-1', self.id);
+    await emailJobRepository.touchOthersOnTemplate('tpl-1', self.id, 'newer');
 
     const at = async (id: string) => (await emailJobRepository.findById(id))!.updatedAt.getTime();
     expect(await at(self.id)).toBe(PAST.getTime());
     expect(await at(elsewhere.id)).toBe(PAST.getTime());
     expect(await at(sibling.id)).toBeGreaterThan(PAST.getTime());
+    expect((await emailJobRepository.findById(sibling.id))?.newsletterRevision).toBe('newer');
     expect(await emailJobRepository.claimForSchedule(sibling.id, sibling.updatedAt, {})).toBeNull();
+  });
+
+  it('refuses an obsolete worker and preserves a failed real run on any current worker failure', async () => {
+    const job = await newsletterJob(EmailJobStatus.FAILED, {
+      newsletterRevision: 'newer',
+      onlyTestRunsFailed: false,
+    });
+
+    expect(await emailJobRepository.markOrchestrationProcessing(job.id, undefined)).toBe(false);
+    expect(await emailJobRepository.markOrchestrationProcessing(job.id, 'newer')).toBe(true);
+    await emailJobRepository.failOrchestration(job.id, undefined, true);
+    expect((await emailJobRepository.findById(job.id))?.status).toBe(EmailJobStatus.PROCESSING);
+    await emailJobRepository.failOrchestration(job.id, 'newer', true);
+
+    expect(await emailJobRepository.findById(job.id)).toMatchObject({
+      status: EmailJobStatus.FAILED,
+      overallStatus: EmailJobOverallStatus.FAILED,
+      onlyTestRunsFailed: false,
+    });
   });
 
   it('lists the campaigns on a template, leaving one out', async () => {
@@ -494,6 +514,15 @@ describe('EmailJobRepository newsletter drafts', () => {
     expect(await emailJobRepository.failRefusedSchedule(cancelled)).toBe(false);
     expect(await emailJobRepository.failRefusedSchedule(rewritten)).toBe(false);
     expect((await emailJobRepository.findById(rewritten.id))?.status).toBe(EmailJobStatus.SCHEDULED);
+  });
+
+  it('does not fail a scheduled campaign already claimed by a manual send', async () => {
+    const job = await newsletterJob(EmailJobStatus.SCHEDULED, { overallStatus: EmailJobOverallStatus.SENDING });
+    expect(await emailJobRepository.failRefusedSchedule(job)).toBe(false);
+    expect(await emailJobRepository.findById(job.id)).toMatchObject({
+      status: EmailJobStatus.SCHEDULED,
+      overallStatus: EmailJobOverallStatus.SENDING,
+    });
   });
 
   it('can leave one campaign out of the live check', async () => {

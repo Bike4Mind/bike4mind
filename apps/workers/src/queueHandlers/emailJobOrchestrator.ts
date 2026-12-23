@@ -24,6 +24,7 @@ import { randomUUID } from 'crypto';
 
 const JobStartPayload = z.object({
   jobId: z.string(),
+  newsletterRevision: z.uuid().optional(),
   // Reusable campaign options
   userIds: z.array(z.string()).optional(),
   testMode: z.boolean().optional(),
@@ -59,6 +60,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   const payload = JobStartPayload.parse(body);
   const {
     jobId,
+    newsletterRevision,
     userIds,
     testMode,
     testRecipients,
@@ -78,6 +80,10 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     logger.error('Job not found');
     return;
   }
+  if (job.newsletterRevision !== newsletterRevision || job.status === EmailJobStatus.CANCELLED) {
+    logger.info('Campaign changed or was cancelled, skipping queued run');
+    return;
+  }
 
   // Note: We don't check if already SENDING here because the /send API endpoint
   // sets the status to SENDING before queuing the message. The API endpoint
@@ -92,20 +98,15 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   if (!template) {
     logger.error('Template not found');
     // status too: a /start or scheduler run is still QUEUED here, and a QUEUED job cannot be sent again.
-    await emailJobRepository.update({
-      id: jobId,
-      status: EmailJobStatus.FAILED,
-      overallStatus: EmailJobOverallStatus.FAILED,
-      onlyTestRunsFailed,
-    });
+    await emailJobRepository.failOrchestration(jobId, newsletterRevision, onlyTestRunsFailed);
     return;
   }
 
   // 3. Mark job as processing (overallStatus is already set to SENDING by the API)
-  await emailJobRepository.update({
-    id: jobId,
-    status: EmailJobStatus.PROCESSING,
-  });
+  if (!(await emailJobRepository.markOrchestrationProcessing(jobId, newsletterRevision))) {
+    logger.info('Campaign changed or was cancelled while loading the template, skipping queued run');
+    return;
+  }
 
   try {
     // A job created before web versions gets its token here, before the batch worker renders {{webVersionUrl}}.
@@ -166,12 +167,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         logger.error(
           `Refusing an internal-only send: ${outside.length} final recipient(s) are outside the staff domains`
         );
-        await emailJobRepository.update({
-          id: jobId,
-          status: EmailJobStatus.FAILED,
-          overallStatus: EmailJobOverallStatus.FAILED,
-          onlyTestRunsFailed,
-        });
+        await emailJobRepository.failOrchestration(jobId, newsletterRevision, onlyTestRunsFailed);
         return;
       }
     }
@@ -249,6 +245,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           Id: `batch-${jobId.slice(-8)}-${globalBatchIndex}`,
           MessageBody: JSON.stringify({
             jobId,
+            newsletterRevision,
             attemptIds: batch.map(a => a.id),
             templateId: template.id,
             batchIndex: globalBatchIndex,
@@ -272,12 +269,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     logger.info(`Successfully queued ${batches.length} batches for parallel processing`);
   } catch (error) {
     logger.error('Failed to orchestrate email job', error);
-    await emailJobRepository.update({
-      id: jobId,
-      status: EmailJobStatus.FAILED,
-      overallStatus: EmailJobOverallStatus.FAILED,
-      onlyTestRunsFailed,
-    });
+    await emailJobRepository.failOrchestration(jobId, newsletterRevision, onlyTestRunsFailed);
     throw error;
   }
 });

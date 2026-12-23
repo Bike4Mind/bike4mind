@@ -84,6 +84,7 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     testEmailAddresses: [{ type: String }],
     draftKey: { type: String },
     newsletter: { type: NewsletterRefSchema },
+    newsletterRevision: { type: String },
     onlyTestRunsFailed: { type: Boolean },
     scheduledAt: { type: Date },
     confirmedRecipientCount: { type: Number, default: null },
@@ -166,6 +167,7 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     updates: Partial<IEmailJob>,
     unset: readonly (keyof IEmailJob)[] = []
   ): Promise<IEmailJobDocument | null> {
+    const updatedAt = new Date(Math.max(Date.now(), (expected.updatedAt?.getTime() ?? 0) + 1));
     return this._plainUpdate(
       {
         _id: expected.id,
@@ -174,8 +176,8 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
         // MongoDB matches both null and a missing field in a legacy record.
         updatedAt: expected.updatedAt ?? null,
       },
-      { ...updates },
-      { runValidators: true, unset }
+      { ...updates, updatedAt },
+      { runValidators: true, unset, timestamps: false }
     );
   }
 
@@ -183,10 +185,44 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
    * Advances updatedAt on every other campaign using the template, so a schedule, start or send claim made
    * against a read from before the template changed no longer matches (or write-conflicts, in a transaction).
    */
-  async touchOthersOnTemplate(templateId: string, exceptJobId: string): Promise<void> {
+  async touchOthersOnTemplate(templateId: string, exceptJobId: string, newsletterRevision: string): Promise<void> {
+    // update-validators-off: The pipeline only writes a server-generated revision and a monotonic date.
     await this.model.updateMany(
       { templateId, _id: { $ne: exceptJobId } },
-      { $set: { updatedAt: new Date() } },
+      [
+        {
+          $set: {
+            updatedAt: { $max: ['$$NOW', { $add: [{ $ifNull: ['$updatedAt', new Date(0)] }, 1] }] },
+            newsletterRevision,
+          },
+        },
+      ],
+      { timestamps: false, updatePipeline: true }
+    );
+  }
+
+  /** Starts processing only while the queue message's newsletter content still holds. */
+  async markOrchestrationProcessing(jobId: string, newsletterRevision: string | undefined): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: jobId, newsletterRevision: newsletterRevision ?? null, status: { $ne: EmailJobStatus.CANCELLED } },
+      { $set: { status: EmailJobStatus.PROCESSING } },
+      { runValidators: true }
+    );
+    return result.matchedCount > 0;
+  }
+
+  /** A stale worker cannot rewrite a saved draft or clear evidence of a failed real run. */
+  async failOrchestration(
+    jobId: string,
+    newsletterRevision: string | undefined,
+    onlyTestRunsFailed: boolean
+  ): Promise<void> {
+    await this.model.updateOne(
+      { _id: jobId, newsletterRevision: newsletterRevision ?? null, status: { $ne: EmailJobStatus.CANCELLED } },
+      {
+        $set: { status: EmailJobStatus.FAILED, overallStatus: EmailJobOverallStatus.FAILED },
+        $min: { onlyTestRunsFailed },
+      },
       { runValidators: true }
     );
   }
@@ -410,7 +446,12 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     updates: Partial<IEmailJob>
   ): Promise<IEmailJobDocument | null> {
     return this.model.findOneAndUpdate(
-      { _id: id, status: EmailJobStatus.DRAFT, updatedAt: expectedUpdatedAt },
+      {
+        _id: id,
+        status: EmailJobStatus.DRAFT,
+        overallStatus: { $ne: EmailJobOverallStatus.SENDING },
+        updatedAt: expectedUpdatedAt,
+      },
       { $set: { status: EmailJobStatus.SCHEDULED, ...updates } },
       { returnDocument: 'after', runValidators: true }
     );
@@ -463,7 +504,12 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
    */
   async failRefusedSchedule(job: Pick<IEmailJobDocument, 'id' | 'updatedAt' | 'onlyTestRunsFailed'>): Promise<boolean> {
     const result = await this.model.updateOne(
-      { _id: job.id, status: EmailJobStatus.SCHEDULED, updatedAt: job.updatedAt },
+      {
+        _id: job.id,
+        status: EmailJobStatus.SCHEDULED,
+        overallStatus: { $ne: EmailJobOverallStatus.SENDING },
+        updatedAt: job.updatedAt,
+      },
       { $set: { status: EmailJobStatus.FAILED, onlyTestRunsFailed: job.onlyTestRunsFailed ?? true } },
       { runValidators: true }
     );

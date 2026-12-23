@@ -85,10 +85,12 @@ describe('emailCampaignScheduler handler', () => {
   it('queues a due test-mode campaign as a test send to its test addresses only', async () => {
     const testJob = {
       ...job('job-t'),
+      newsletterRevision: '0e32cc1b-ac9d-4776-a364-4f5bde053e15',
       isTestMode: true,
       testEmailAddresses: ['qa@staff.example', 'qa@staff.example', 'dev@staff.example'],
     };
     h.findDueScheduledJobs.mockResolvedValue([testJob]);
+    h.claimScheduledForQueue.mockResolvedValueOnce({ ...testJob, status: 'queued' });
     h.assertScheduledCampaignSendAllowed.mockResolvedValue({ recipientCount: null, internalOnly: false });
 
     await handler(undefined as never, context);
@@ -96,6 +98,7 @@ describe('emailCampaignScheduler handler', () => {
     expect(h.assertScheduledCampaignSendAllowed).toHaveBeenCalledWith(testJob);
     expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', {
       jobId: 'job-t',
+      newsletterRevision: testJob.newsletterRevision,
       testMode: true,
       testRecipients: ['qa@staff.example', 'dev@staff.example'],
       testSubjectIndicator: true,

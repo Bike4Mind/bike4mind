@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   emailJobRepository,
   emailSendAttemptRepository,
@@ -77,7 +77,7 @@ const notDraft = (reason: string, campaignId?: string) =>
   });
 
 const changedMeanwhile = () =>
-  new ConflictError('The campaign changed while the newsletter was being saved. Save it again.', {
+  new ConflictError('The campaign or template changed while the newsletter was being saved. Save it again.', {
     errorCode: CAMPAIGN_CHANGED,
   });
 
@@ -175,15 +175,24 @@ const tokensIn = (...parts: string[]) => [
 type RenderedDraft = {
   content: Pick<IEmailTemplate, 'name' | 'subject' | 'preheader' | 'htmlContent' | 'textContent' | 'variables'>;
   sender: Pick<IEmailTemplate, 'fromName' | 'replyTo'>;
+  category: EmailCategory;
+  fromAddress: string | undefined;
   computedVariables: EmailComputedVariable[];
 };
 
 /** Creates or rewrites the issue's template and campaign. Idempotent: withTransaction may run it again. */
 async function writeDraft(
   { issue, segment, admin }: SaveNewsletterDraftInput,
-  { content, sender, computedVariables }: RenderedDraft
+  { content, sender, category, fromAddress, computedVariables }: RenderedDraft
 ): Promise<Pick<SavedNewsletterDraft, 'template' | 'job' | 'templateCreated' | 'jobCreated'>> {
   const stored = await loadOverwritable(issue.id, admin.id);
+  // The audience count and sender policy were checked against these fields before entering the transaction.
+  if (
+    (stored.template?.category ?? EmailCategory.NEWSLETTER) !== category ||
+    stored.template?.fromAddress !== fromAddress
+  ) {
+    throw changedMeanwhile();
+  }
 
   // fromAddress is never written, so one an admin set in the console survives a re-save.
   const template = stored.template
@@ -205,6 +214,7 @@ async function writeDraft(
       });
   if (!template) throw changedMeanwhile();
 
+  const newsletterRevision = randomUUID();
   const campaign = {
     name: content.subject,
     templateId: template.id,
@@ -217,7 +227,7 @@ async function writeDraft(
   // Status and send history stay as they are after a test run: a late recount completes the job by its
   // lastSentAt, and must not land on a campaign that looks new and has since been scheduled.
   const job = stored.job
-    ? await emailJobRepository.updateIfCurrent(stored.job, campaign, ['subject'])
+    ? await emailJobRepository.updateIfCurrent(stored.job, { ...campaign, newsletterRevision }, ['subject'])
     : await emailJobRepository.create({
         ...campaign,
         status: EmailJobStatus.DRAFT,
@@ -234,7 +244,19 @@ async function writeDraft(
       });
   if (!job) throw changedMeanwhile();
 
-  await emailJobRepository.touchOthersOnTemplate(template.id, job.id);
+  await emailJobRepository.touchOthersOnTemplate(template.id, job.id, newsletterRevision);
+  if (stored.template) {
+    // Queued batches for the previous content are now obsolete. Retire their pending attempts so
+    // they cannot keep a later run waiting for a batch that will be skipped.
+    const retired = await emailSendAttemptRepository.cancelPendingTests(
+      await emailJobRepository.idsOnTemplate(template.id)
+    );
+    if (!retired) {
+      throw new ConflictError('A test email is still processing. Wait for it to finish before saving again.', {
+        errorCode: CAMPAIGN_CHANGED,
+      });
+    }
+  }
   return { template, job, templateCreated: !stored.template, jobCreated: !stored.job };
 }
 
@@ -261,14 +283,11 @@ export async function saveNewsletterDraft(
     knownVariables: [...DEFAULT_NEWSLETTER_VARIABLES, ...computedVariables.map(rule => rule.key)],
   });
 
-  const [preflight, recipients, senderProblems] = await Promise.all([
+  const category = stored.template?.category ?? EmailCategory.NEWSLETTER;
+  const fromAddress = stored.template?.fromAddress;
+  const [preflight, senderProblems] = await Promise.all([
     preflightEmailImages(rendered.html, { fetcher }),
-    resolveEligibleRecipients({
-      filter: { segment },
-      category: stored.template?.category ?? EmailCategory.NEWSLETTER,
-      staffDomains: configuredInternalStaffDomains(),
-    }),
-    senderProblem({ ...sender, fromAddress: stored.template?.fromAddress }),
+    senderProblem({ ...sender, fromAddress }),
   ]);
 
   const problems: NewsletterProblem[] = [
@@ -293,6 +312,12 @@ export async function saveNewsletterDraft(
       problems,
     });
 
+  const recipients = await resolveEligibleRecipients({
+    filter: { segment },
+    category,
+    staffDomains: configuredInternalStaffDomains(),
+  });
+
   const draft: RenderedDraft = {
     content: {
       name: rendered.subject,
@@ -303,6 +328,8 @@ export async function saveNewsletterDraft(
       variables: tokensIn(rendered.subject, rendered.preheader, rendered.html, rendered.text),
     },
     sender,
+    category,
+    fromAddress,
     computedVariables,
   };
   const write = () => withTransaction(() => writeDraft(input, draft));
