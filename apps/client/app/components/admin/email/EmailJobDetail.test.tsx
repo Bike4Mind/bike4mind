@@ -167,6 +167,12 @@ const outsideDialogs = () => emailCells().filter(el => !el.closest('[role="dialo
 const audienceCard = (type: string) => screen.getByTestId(`email-job-audience-${type}`);
 const audienceRadio = (type: string) => within(audienceCard(type)).getByRole('radio');
 const audienceCount = (type: string) => screen.getByTestId(`email-job-audience-${type}-count`);
+const visibleTestIds = (ids: string[]) =>
+  ids.filter(id => getComputedStyle(screen.getByTestId(id)).visibility !== 'hidden');
+const expectPreviewStatus = (status: 'checked' | 'unsaved' | 'loading') => {
+  const testId = (s: string) => `email-compose-preview-status-${s}`;
+  expect(visibleTestIds(['checked', 'unsaved', 'loading'].map(testId))).toEqual([testId(status)]);
+};
 const pickAudience = (type: string) => fireEvent.click(audienceRadio(type));
 const pickTemplate = async (name: RegExp) => {
   fireEvent.click(screen.getByTestId('email-job-template-select'));
@@ -881,26 +887,36 @@ describe('EmailJobDetail', () => {
       expect(m.preview).not.toHaveBeenCalled();
     });
 
-    it('labels the internal staff option with its live count', () => {
+    it('shows the internal staff count in its slot, beside an unchanged label', () => {
       renderDetail('job1');
-      expect(screen.getByTestId('email-job-audience-internal_staff')).toHaveTextContent('Internal staff (4)');
+      expect(audienceCount('internal_staff').textContent).toBe('4 recipients');
+      expect(audienceRadio('internal_staff')).toHaveAccessibleName('Internal staff, 4 recipients');
+      expect(within(audienceCard('internal_staff')).getByText('Internal staff')).toBeInTheDocument();
     });
 
     it('says when the internal staff count is unavailable', () => {
       m.staffCount = { data: undefined, isError: true };
       renderDetail('job1');
-      expect(screen.getByTestId('email-job-audience-internal_staff')).toHaveTextContent('Internal staff (unavailable)');
+      expect(audienceCount('internal_staff').textContent).toBe('Count unavailable');
+      expect(within(audienceCount('internal_staff')).queryByRole('button')).toBeNull();
+      expect(audienceRadio('internal_staff')).toHaveAccessibleName('Internal staff, Count unavailable');
+      expect(within(audienceCard('internal_staff')).getByText('Internal staff')).toBeInTheDocument();
     });
 
-    it('labels the active users option with its live count', () => {
+    it('shows the active users count in its slot, beside an unchanged label', () => {
       renderDetail('job1');
-      expect(screen.getByTestId('email-job-audience-logged_in_users')).toHaveTextContent('Active users (812)');
+      expect(audienceCount('logged_in_users').textContent).toBe('812 recipients');
+      expect(audienceRadio('logged_in_users')).toHaveAccessibleName('Active users, 812 recipients');
+      expect(within(audienceCard('logged_in_users')).getByText('Active users')).toBeInTheDocument();
     });
 
     it('says when the active users count is unavailable', () => {
       m.loggedInCount = { data: undefined, isError: true };
       renderDetail('job1');
-      expect(screen.getByTestId('email-job-audience-logged_in_users')).toHaveTextContent('Active users (unavailable)');
+      expect(audienceCount('logged_in_users').textContent).toBe('Count unavailable');
+      expect(within(audienceCount('logged_in_users')).queryByRole('button')).toBeNull();
+      expect(audienceRadio('logged_in_users')).toHaveAccessibleName('Active users, Count unavailable');
+      expect(within(audienceCard('logged_in_users')).getByText('Active users')).toBeInTheDocument();
     });
 
     it('previews the active users segment when it is picked', async () => {
@@ -1076,15 +1092,15 @@ describe('EmailJobDetail', () => {
         expect(audienceRadio('both')).toHaveAccessibleName('All users and waitlist');
       });
 
-      it('moves a segment count out of the label and into the slot when the card is selected', async () => {
+      it('keeps a segment count in the slot when the card is selected', async () => {
         renderDetail('job1');
-        expect(audienceRadio('internal_staff')).toHaveAccessibleName('Internal staff (4)');
+        expect(audienceRadio('internal_staff')).toHaveAccessibleName('Internal staff, 4 recipients');
 
         previewOf(4);
         pickAudience('internal_staff');
         await waitFor(() => expect(audienceCount('internal_staff')).toHaveTextContent('4 recipients'));
-        expect(audienceCard('internal_staff')).not.toHaveTextContent('(4)');
-        expect(audienceCard('logged_in_users')).toHaveTextContent('Active users (812)');
+        expect(audienceRadio('internal_staff')).toHaveAccessibleName('Internal staff, 4 recipients');
+        expect(audienceCount('logged_in_users')).toHaveTextContent('812 recipients');
       });
 
       it("never shows or sends the previous audience's count while a new one loads", async () => {
@@ -1128,7 +1144,7 @@ describe('EmailJobDetail', () => {
         renderDetail('job1');
         await settle(() => calls[0].reject(new Error('Network Error')));
         expect(audienceCount('all_users')).toHaveTextContent('Count unavailable');
-        expect(audienceRadio('all_users')).toHaveAccessibleName('All Users');
+        expect(audienceRadio('all_users')).toHaveAccessibleName('All Users, Count unavailable');
 
         fireEvent.click(screen.getByTestId('email-job-audience-count-retry-btn'));
         expect(skeleton()).toBeInTheDocument();
@@ -1496,12 +1512,16 @@ describe('EmailJobDetail', () => {
       expect(screen.getByTestId('email-job-schedule-btn')).toBeDisabled();
       expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Waiting for the preview');
       expect(screen.getByTestId('email-compose-open-preview-btn')).toBeDisabled();
+      expectPreviewStatus('loading');
     });
 
     it('does not show a new campaign as previewed', () => {
       renderDetail();
 
-      expect(screen.getByTestId('email-compose-preview-status')).toHaveTextContent('Save the campaign to preview it.');
+      expectPreviewStatus('unsaved');
+      // One shared grid cell keeps the tallest status's height, so a status change cannot move the audience cards.
+      const lines = Array.from(screen.getByTestId('email-compose-preview-status').children);
+      expect(lines.map(line => getComputedStyle(line).getPropertyValue('grid-area'))).toEqual(Array(3).fill('1/1'));
       expect(screen.getByTestId('email-compose-step-preview')).not.toHaveTextContent('Checked');
       expect(screen.getByTestId('email-compose-open-preview-btn')).toBeDisabled();
     });
@@ -1510,8 +1530,12 @@ describe('EmailJobDetail', () => {
       renderDetail('job1');
       await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
       expect(screen.getByTestId('email-compose-open-preview-btn')).not.toBeDisabled();
+      expectPreviewStatus('checked');
+      expect(screen.getByTestId('email-job-unsaved-chip')).not.toBeVisible();
 
       fireEvent.change(screen.getByDisplayValue('Draft job'), { target: { value: 'Renamed' } });
+      expectPreviewStatus('unsaved');
+      expect(screen.getByTestId('email-job-unsaved-chip')).toBeVisible();
 
       expect(screen.getByTestId('email-job-send-btn')).toBeDisabled();
       expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent(

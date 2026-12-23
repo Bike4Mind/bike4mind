@@ -175,6 +175,14 @@ const recipientsLabel = (count: number) => `${count} ${count === 1 ? 'recipient'
 const audienceCountLabel = (count: number) =>
   `${count.toLocaleString('en-US')} ${count === 1 ? 'recipient' : 'recipients'}`;
 
+const COUNT_UNAVAILABLE = 'Count unavailable';
+
+const PREVIEW_STATUS_TEXT = {
+  checked: 'The preview shows the saved campaign as your chosen recipient will get it.',
+  unsaved: 'Save the campaign to preview it.',
+  loading: 'Loading the preview of the saved campaign...',
+};
+
 /** Identifies the audience a recipient preview counted, so an outdated count can be told from a current one. */
 const audienceKeyOf = (recipientFilter?: EmailRecipientFilter, category?: string) =>
   recipientFilter && category ? JSON.stringify({ recipientFilter, category }) : null;
@@ -657,6 +665,11 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   const previewCurrent = Boolean(!isEditing || (!hasUnsavedChanges && previewReady));
   // What the Preview step shows; a new campaign passes the send gate above without having been previewed.
   const previewChecked = Boolean(isEditing && !hasUnsavedChanges && previewReady);
+  const previewStatus: keyof typeof PREVIEW_STATUS_TEXT = previewChecked
+    ? 'checked'
+    : !isEditing || hasUnsavedChanges
+      ? 'unsaved'
+      : 'loading';
   const canSend = Boolean(
     canSave &&
     formData.recipientType &&
@@ -709,46 +722,51 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     internal_staff: useAudienceSegmentCount('internal_staff', selectedTemplate?.category),
     logged_in_users: useAudienceSegmentCount('logged_in_users', selectedTemplate?.category),
   };
-  const recipientTypeLabel = (value: RecipientType, label: string) => {
-    // The selected card shows its count in its own slot.
-    if (value === formData.recipientType) return label;
-    if (value !== 'internal_staff' && value !== 'logged_in_users') return label;
+  const selectedAudienceCount = hasNoSpecificEmails ? 0 : (currentPreview?.eligibleCount ?? null);
+  /** A card's count as text; null while it loads and for a card that has none. */
+  const audienceCountText = (value: RecipientType) => {
+    if (value === formData.recipientType) {
+      if (selectedAudienceCount !== null) return audienceCountLabel(selectedAudienceCount);
+      return currentPreviewError ? COUNT_UNAVAILABLE : null;
+    }
+    if (value !== 'internal_staff' && value !== 'logged_in_users') return null;
     const count = segmentCounts[value];
-    if (count.isError) return `${label} (unavailable)`;
-    return count.data ? `${label} (${count.data.eligibleCount})` : label;
+    if (count.isError) return COUNT_UNAVAILABLE;
+    return count.data ? audienceCountLabel(count.data.eligibleCount) : null;
   };
 
-  const selectedAudienceCount = hasNoSpecificEmails ? 0 : (currentPreview?.eligibleCount ?? null);
-  const renderSelectedAudienceCount = () => {
-    if (selectedAudienceCount !== null) {
-      return (
-        <Typography level="body-sm" textColor="text.primary" sx={{ lineHeight: '1.25rem' }}>
-          {audienceCountLabel(selectedAudienceCount)}
-        </Typography>
-      );
-    }
-    if (!selectedTemplate && !(formData.templateId && isLoadingTemplates)) return null;
-    if (currentPreviewError) {
+  const renderAudienceCount = (value: RecipientType) => {
+    const isSelected = value === formData.recipientType;
+    const text = audienceCountText(value);
+    if (text !== null) {
+      const isUnavailable = text === COUNT_UNAVAILABLE;
       return (
         <>
-          <Typography level="body-xs" color="danger" sx={{ lineHeight: '1.25rem' }}>
-            Count unavailable
-          </Typography>
-          <IconButton
-            size="sm"
-            variant="plain"
-            color="neutral"
-            onClick={handlePreviewRecipients}
-            title="Refresh recipients"
-            data-testid="email-job-audience-count-retry-btn"
-            // Sits above the radio's overlay, which covers the whole card.
-            sx={{ '--IconButton-size': '1.25rem', '--Icon-fontSize': '1rem', position: 'relative', zIndex: 2 }}
+          <Typography
+            level={isUnavailable ? 'body-xs' : 'body-sm'}
+            {...(isUnavailable ? { color: 'danger' } : { textColor: 'text.primary' })}
+            sx={{ lineHeight: '1.25rem' }}
           >
-            <RefreshIcon />
-          </IconButton>
+            {text}
+          </Typography>
+          {isSelected && isUnavailable && (
+            <IconButton
+              size="sm"
+              variant="plain"
+              color="neutral"
+              onClick={handlePreviewRecipients}
+              title="Refresh recipients"
+              data-testid="email-job-audience-count-retry-btn"
+              // Sits above the radio's overlay, which covers the whole card.
+              sx={{ '--IconButton-size': '1.25rem', '--Icon-fontSize': '1rem', position: 'relative', zIndex: 2 }}
+            >
+              <RefreshIcon />
+            </IconButton>
+          )}
         </>
       );
     }
+    if (!isSelected || (!selectedTemplate && !(formData.templateId && isLoadingTemplates))) return null;
     return (
       <Skeleton
         variant="rectangular"
@@ -858,11 +876,15 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
               TEST
             </Chip>
           )}
-          {(hasUnsavedChanges || rewardDirty) && (
-            <Chip size="sm" color="warning">
-              Unsaved
-            </Chip>
-          )}
+          {/* Keeps its space while hidden: a save clears it later, and the form below must not move then. */}
+          <Chip
+            size="sm"
+            color="warning"
+            data-testid="email-job-unsaved-chip"
+            sx={{ visibility: hasUnsavedChanges || rewardDirty ? 'visible' : 'hidden' }}
+          >
+            Unsaved
+          </Chip>
         </Stack>
 
         <Stack data-testid="email-job-detail-actions" direction="row" spacing={1} sx={{ flexShrink: 0, ml: 'auto' }}>
@@ -1027,13 +1049,19 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
               }
             >
               <Stack spacing={1.5} sx={{ pt: 1 }}>
-                <Typography level="body-sm" data-testid="email-compose-preview-status">
-                  {previewChecked
-                    ? 'The preview shows the saved campaign as your chosen recipient will get it.'
-                    : !isEditing || hasUnsavedChanges
-                      ? 'Save the campaign to preview it.'
-                      : 'Loading the preview of the saved campaign...'}
-                </Typography>
+                {/* Every status shares one grid cell, so the tallest sets the height and a change moves nothing below. */}
+                <Box sx={{ display: 'grid' }} data-testid="email-compose-preview-status">
+                  {Object.entries(PREVIEW_STATUS_TEXT).map(([status, text]) => (
+                    <Typography
+                      key={status}
+                      level="body-sm"
+                      data-testid={`email-compose-preview-status-${status}`}
+                      sx={{ gridArea: '1 / 1', visibility: status === previewStatus ? 'visible' : 'hidden' }}
+                    >
+                      {text}
+                    </Typography>
+                  ))}
+                </Box>
                 <Button
                   size="sm"
                   variant="outlined"
@@ -1071,7 +1099,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                 >
                   {Object.entries(RECIPIENT_TYPE_INFO).map(([value, { label, description, icon }]) => {
                     const isSelected = formData.recipientType === value;
-                    const visibleLabel = recipientTypeLabel(value as RecipientType, label);
+                    const countText = audienceCountText(value as RecipientType);
                     const descriptionId = `${audienceDescriptionId}-${value}`;
                     return (
                       <Sheet
@@ -1097,10 +1125,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                             disabled={!canEditAudience}
                             slotProps={{
                               input: {
-                                'aria-label':
-                                  isSelected && selectedAudienceCount !== null
-                                    ? `${label}, ${audienceCountLabel(selectedAudienceCount)}`
-                                    : visibleLabel,
+                                'aria-label': countText ? `${label}, ${countText}` : label,
                                 'aria-describedby': descriptionId,
                                 sx: { cursor: canEditAudience ? 'pointer' : 'default' },
                               },
@@ -1121,7 +1146,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                             }}
                           >
                             <Typography level="title-sm" sx={{ gridArea: 'title' }}>
-                              {visibleLabel}
+                              {label}
                             </Typography>
                             <Typography
                               id={descriptionId}
@@ -1130,7 +1155,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                             >
                               {description}
                             </Typography>
-                            {/* Every card keeps this fixed-height slot, so its count can load or fail without resizing it. */}
+                            {/* Every card keeps this fixed-height slot, so a count can load or fail without resizing it. */}
                             <Box
                               data-testid={`email-job-audience-${value}-count`}
                               sx={{
@@ -1143,7 +1168,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                                 '@container (min-width: 30rem)': { justifyContent: 'flex-end' },
                               }}
                             >
-                              {isSelected && renderSelectedAudienceCount()}
+                              {renderAudienceCount(value as RecipientType)}
                             </Box>
                           </Box>
                         </Stack>
