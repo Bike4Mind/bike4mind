@@ -64,18 +64,33 @@ describe('retry-vectorize handler', () => {
       fabFileId: 'f1',
       userId: 'owner-1',
       repair: true,
+      enforceSpendWindow: false,
       retryAttemptedAt: attemptedAt.getTime(),
     });
     expect(h.consumeFileUploadBudget).toHaveBeenCalledWith(expect.anything(), 1);
     expect(json).toHaveBeenCalledWith({ messageId: 'msg-1' });
   });
 
-  it.each(['credits', 'access'])('charges a file that was refused for %s', async vectorizeFailureCause => {
-    h.claimVectorizeRetry.mockResolvedValue({ vectorizeFailureCause });
+  it('charges only a file that was refused for lack of credits', async () => {
+    h.claimVectorizeRetry.mockResolvedValue({ vectorizeFailureCause: 'credits' });
 
     await run();
 
-    expect(h.sendToQueue).toHaveBeenCalledWith('http://sqs/chunk', expect.objectContaining({ repair: false }));
+    expect(h.sendToQueue).toHaveBeenCalledWith(
+      'http://sqs/chunk',
+      expect.objectContaining({ repair: false, enforceSpendWindow: false })
+    );
+  });
+
+  it('retries a file refused for access or a spend limit for free, inside the spend window', async () => {
+    h.claimVectorizeRetry.mockResolvedValue({ vectorizeFailureCause: 'access' });
+
+    await run();
+
+    expect(h.sendToQueue).toHaveBeenCalledWith(
+      'http://sqs/chunk',
+      expect.objectContaining({ repair: true, enforceSpendWindow: true })
+    );
   });
 
   it('refuses a caller with no access without spending budget', async () => {
