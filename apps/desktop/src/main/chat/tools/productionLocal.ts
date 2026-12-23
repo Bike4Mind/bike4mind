@@ -1,9 +1,4 @@
-import {
-  STUDIO_COMPOSITION_LIMITS,
-  isStudioLocalFileId,
-  type StudioAudioClip,
-  type StudioShot,
-} from '@bike4mind/common';
+import { STUDIO_COMPOSITION_LIMITS, directorStepOn, type StudioAudioClip, type StudioShot } from '@bike4mind/common';
 import { runsLocally } from '@shared/directSteps';
 import { requireLocalMediaSupport } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
@@ -65,18 +60,8 @@ const shotSeconds = (shot: StudioShot): number => (shot.durationMs ?? DEFAULT_SH
 
 type Ask = Omit<LocalGenerationRequest, 'productionId' | 'aspectRatio' | 'workDir' | 'signal'>;
 
-/** A key frame for the clip generator: a kept local take is read in place, a Library take is downloaded. */
-async function inputFor(
-  local: LocalProductionContext,
-  fileId: string,
-  workDir: string,
-  signal: AbortSignal
-): Promise<string> {
-  if (!isStudioLocalFileId(fileId)) return local.download(fileId, workDir, signal);
-  const path = await local.locate(fileId);
-  if (!path) throw new Error('the key frame is only on the computer that made it.');
-  return path;
-}
+/** A stand-in's chosen image that is still not downloadable, so the stand-in is kept. */
+class KeyFrameUnavailable extends Error {}
 
 /** One generation in a work dir of its own, removed afterwards; returns the kept file and its measured length. */
 async function make(
@@ -84,10 +69,10 @@ async function make(
   composition: ProductionComposition,
   ask: Ask,
   signal: AbortSignal,
-  inputFileId?: string
-): Promise<{ fileId: string; durationMs?: number }> {
+  inputFile?: { fileId: string; required?: boolean }
+): Promise<{ fileId: string; durationMs?: number; note?: string }> {
   requireLocalMediaSupport(composition);
-  const { local } = production;
+  const { local, compositionId: productionId } = production;
   const generator = await local.pick(ask.step);
   if (!generator) {
     throw new Error(
@@ -95,21 +80,24 @@ async function make(
     );
   }
   const workDir = await local.makeWorkDir();
+  const origin = { productionId, shotId: ask.shotId };
   try {
-    const inputPath = inputFileId ? await inputFor(local, inputFileId, workDir, signal) : undefined;
+    const input = inputFile ? await local.keyFrame(inputFile.fileId, workDir, origin, signal) : {};
+    if (inputFile?.required && input.note) throw new KeyFrameUnavailable(input.note);
     const result = await generator.generate({
       ...ask,
-      ...(inputPath ? { inputPath } : {}),
-      productionId: production.compositionId,
+      ...(input.path ? { inputPath: input.path } : {}),
+      productionId,
       aspectRatio: aspectOf(composition),
       workDir,
       signal,
     });
     signal.throwIfAborted();
-    const fileId = await local.keep(result);
+    const fileId = await local.keep(result, input.note ? { standIn: true } : undefined);
     signal.throwIfAborted();
     return {
       fileId,
+      ...(input.note ? { note: input.note } : {}),
       ...(result.durationSeconds && result.durationSeconds > 0
         ? { durationMs: Math.round(result.durationSeconds * 1000) }
         : {}),
@@ -143,6 +131,20 @@ async function patchShot(
   await production.client.updateContent(production.compositionId, { shots }, action);
 }
 
+/** The words a rendered scene lays out, and the shot's place in the cut that picks its template. */
+function sceneOptions(composition: ProductionComposition, shot: StudioShot): Record<string, unknown> {
+  const index = composition.shots.findIndex(entry => entry.id === shot.id);
+  const { colors, fontFamily, logoFileId, productFileIds } = composition.brandKit;
+  return {
+    title: shot.title,
+    description: shot.description,
+    intent: shot.intent,
+    captions: directorStepOn(composition.directorSteps, 'captions'),
+    brandRevision: JSON.stringify([colors, fontFamily, logoFileId, productFileIds]),
+    ...(index >= 0 && { shotIndex: index, shotCount: composition.shots.length }),
+  };
+}
+
 /** A new key frame, chosen at once; the shot's old clip no longer matches it, so it is dropped. */
 export async function localTake(
   production: LocalProduction,
@@ -159,7 +161,7 @@ export async function localTake(
       prompt: shot.prompt,
       ...(shot.voiceLine ? { line: shot.voiceLine } : {}),
       // A rendered key frame lays out these words; a diffusion backend uses only the prompt.
-      options: { title: shot.title, description: shot.description, intent: shot.intent },
+      options: sceneOptions(composition, shot),
       durationSeconds: shotSeconds(shot),
     },
     signal
@@ -173,20 +175,38 @@ export async function localTake(
   );
 }
 
+/**
+ * Returns a note when the clip is a stand-in rendered from the shot's words because its chosen take is not
+ * downloadable yet. Replacing a stand-in keeps it until the take downloads, rather than rendering it again.
+ */
 export async function localClip(
   production: LocalProduction,
   composition: ProductionComposition,
   shot: StudioShot,
-  signal: AbortSignal
-): Promise<void> {
-  if (!shot.chosenFileId) throw new Error('the shot has no chosen take to animate.');
-  const { fileId } = await make(
-    production,
-    composition,
-    { step: 'clips', shotId: shot.id, durationSeconds: shotSeconds(shot) },
-    signal,
-    shot.chosenFileId
-  );
+  signal: AbortSignal,
+  replacingStandIn = false
+): Promise<string | undefined> {
+  let made: Awaited<ReturnType<typeof make>>;
+  try {
+    // With no chosen take the clip is rendered as a scene from the shot's words and the brand kit.
+    made = await make(
+      production,
+      composition,
+      {
+        step: 'clips',
+        shotId: shot.id,
+        ...(shot.voiceLine ? { line: shot.voiceLine } : {}),
+        options: sceneOptions(composition, shot),
+        durationSeconds: shotSeconds(shot),
+      },
+      signal,
+      shot.chosenFileId ? { fileId: shot.chosenFileId, required: replacingStandIn } : undefined
+    );
+  } catch (error) {
+    if (error instanceof KeyFrameUnavailable) return error.message;
+    throw error;
+  }
+  const { fileId, note } = made;
   await patchShot(
     production,
     shot.id,
@@ -194,6 +214,7 @@ export async function localClip(
     'Saving a local clip',
     signal
   );
+  return note;
 }
 
 const audioClip = (

@@ -73,7 +73,7 @@ export function ProjectReview({
         setColors(found.colors);
         setFont(found.fontFamily ?? '');
         setLogo(!!found.logoName);
-        setScreenshots(found.hasPage);
+        setScreenshots(found.hasPage || !!found.screenNames?.length);
       })
       .catch((cause: unknown) => {
         if (live.current) setError(cause instanceof Error ? cause.message : String(cause));
@@ -198,13 +198,17 @@ export function ProjectReview({
           slotProps={{ input: { 'data-testid': 'studio-production-project-logo-checkbox' } }}
         />
       )}
-      {scan.hasPage && (
+      {(scan.hasPage || !!scan.screenNames?.length) && (
         <Checkbox
           size="sm"
           disabled={off}
           checked={screenshots}
           onChange={event => setScreenshots(event.target.checked)}
-          label="Screenshot the project page as references"
+          label={
+            scan.hasPage
+              ? 'Screenshot the project page as references'
+              : `Use the project screenshots as references (${scan.screenNames?.join(', ')})`
+          }
           slotProps={{ input: { 'data-testid': 'studio-production-project-screens-checkbox' } }}
         />
       )}
