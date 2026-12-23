@@ -704,9 +704,9 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
         getSettingsByNames,
       })) as ApiKeyTable;
       const embedModels = await getAvailableModels(embedApiKeys);
-      // Same resolution executeCompletion applies, so a bare OpenAI name
-      // ('gpt-4.1-mini') finds its dated catalog entry here instead of reading as an
-      // undescribed model and failing closed on one completion would have accepted.
+      // Same resolution executeCompletion applies, so a bare OpenAI name ('gpt-4.1-mini') or a
+      // retired id finds the catalog entry that will run instead of reading as an undescribed
+      // model and failing closed on one completion would have accepted.
       const embedModelId = resolveRequestedModelId(hydrated.model);
       const embedModel = embedModels.find(m => m.id === embedModelId);
       // Only a model the catalog resolved carries adapterFamily; an adapter-literal model

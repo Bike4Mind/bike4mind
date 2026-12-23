@@ -12,9 +12,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  * resolveOutputMaxTokens - a stubbed sizing rule could not catch a regression in the
  * rule itself, which is the whole subject here.
  */
-// The free-tier gate reads settings these fixtures do not model; llm/modelAdmission.test.ts covers it.
-// Pricing is stubbed flat in this file, so the per-round credit cap cannot be priced here; it is held
-// open, and cliCompletions.creditCap.test.ts covers it on real pricing.
 // These fixtures use older model ids as stand-ins; run them as given. Retired-id resolution is
 // covered in cliCompletions.modelAlias.test.ts.
 vi.mock('@bike4mind/llm-adapters/resolveDeprecatedModel', async importOriginal => ({
@@ -23,6 +20,9 @@ vi.mock('@bike4mind/llm-adapters/resolveDeprecatedModel', async importOriginal =
   resolveSuccessorChain: (modelId: string) => modelId,
 }));
 
+// The free-tier gate reads settings these fixtures do not model; llm/modelAdmission.test.ts covers it.
+// Pricing is stubbed flat in this file, so the per-round credit cap cannot be priced here; it is held
+// open, and cliCompletions.creditCap.test.ts covers it on real pricing.
 vi.mock('./completionCreditBudget', async importOriginal => ({
   ...(await importOriginal<typeof import('./completionCreditBudget')>()),
   affordableRoundBudget: () => ({ affordable: true, outputTokens: Number.MAX_SAFE_INTEGER }),

@@ -635,12 +635,7 @@ const OPENAI_BARE_MODEL_ALIASES: ReadonlyMap<string, ChatModels> = new Map([
   ['gpt-4.1-nano', ChatModels.GPT4_1_NANO],
 ]);
 
-/**
- * Exported so callers that do their own catalog lookup against the raw request model
- * (logCompletionAnalytics' credit-estimate lookup) resolve the same alias executeCompletion
- * does, rather than independently missing it once the request itself starts succeeding.
- */
-export function resolveOpenAiBareModelAlias(modelId: string): string {
+function resolveOpenAiBareModelAlias(modelId: string): string {
   return OPENAI_BARE_MODEL_ALIASES.get(modelId) ?? modelId;
 }
 
@@ -648,7 +643,8 @@ export function resolveOpenAiBareModelAlias(modelId: string): string {
  * The model id executeCompletion runs and bills: a bare OpenAI alias expanded, then a retired id
  * followed to its successor. Callers that look up the request model in the catalog themselves
  * (logCompletionAnalytics, the embed route) use this so they find the same row. Silent: only
- * executeCompletion logs the sunset redirect, once per request.
+ * executeCompletion logs the sunset redirect, once per request. Call it after getAvailableModels,
+ * which installs the catalog's successor map.
  */
 export function resolveRequestedModelId(modelId: string): string {
   return resolveSuccessorChain(resolveOpenAiBareModelAlias(modelId));
