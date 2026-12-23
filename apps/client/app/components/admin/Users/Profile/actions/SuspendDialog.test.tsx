@@ -172,13 +172,57 @@ describe('SuspendDialog', () => {
 
     await waitFor(() =>
       expect(mocks.update).toHaveBeenLastCalledWith({
-        isBanned: false,
-        statusChangeReason: 'Undo: Abuse / automated signups',
-        undoSuspension: true,
         creditDelta: 500,
         creditReason: 'Undo: Abuse / automated signups',
       })
     );
+    expect(mocks.update).toHaveBeenNthCalledWith(2, {
+      isBanned: false,
+      statusChangeReason: 'Undo: Abuse / automated signups',
+      undoSuspension: true,
+    });
+    await waitFor(() => expect(screen.queryByTestId('undo-toast')).not.toBeInTheDocument());
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
+  });
+
+  it('undo still reinstates when the credit give-back is refused, and says how to finish', async () => {
+    setup(123_456);
+    fireEvent.click(screen.getByTestId('suspend-dialog-zero-credits-checkbox'));
+    pickReason();
+    fireEvent.click(confirmButton());
+    mocks.update
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('needs the typed confirmation and a reason'));
+    fireEvent.click(await screen.findByTestId('undo-toast-undo-btn'));
+
+    await waitFor(() =>
+      expect(mocks.toastWarning).toHaveBeenCalledWith(
+        'Account reinstated, but its 123,456 credits were not given back. Give them back with Adjust credits.'
+      )
+    );
+    expect(mocks.update).toHaveBeenNthCalledWith(2, {
+      isBanned: false,
+      statusChangeReason: 'Undo: Abuse / automated signups',
+      undoSuspension: true,
+    });
+    expect(mocks.update).toHaveBeenNthCalledWith(3, {
+      creditDelta: 123_456,
+      creditReason: 'Undo: Abuse / automated signups',
+    });
+    await waitFor(() => expect(screen.queryByTestId('undo-toast')).not.toBeInTheDocument());
+  });
+
+  it('undo keeps its toast for a retry when the reinstate itself fails, without touching credits', async () => {
+    setup();
+    fireEvent.click(screen.getByTestId('suspend-dialog-zero-credits-checkbox'));
+    pickReason();
+    fireEvent.click(confirmButton());
+    mocks.update.mockRejectedValueOnce(new Error('network'));
+    fireEvent.click(await screen.findByTestId('undo-toast-undo-btn'));
+
+    expect(await screen.findByTestId('undo-toast-error')).toHaveTextContent('network');
+    expect(mocks.update).toHaveBeenCalledTimes(2);
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
   });
 
   it('offers the credit wipe to a delegate only as a disabled option', async () => {
@@ -227,9 +271,6 @@ describe('SuspendDialog', () => {
 
     await waitFor(() =>
       expect(mocks.update).toHaveBeenLastCalledWith({
-        isBanned: false,
-        statusChangeReason: 'Undo: Abuse / automated signups',
-        undoSuspension: true,
         creditDelta: 320,
         creditReason: 'Undo: Abuse / automated signups',
       })
