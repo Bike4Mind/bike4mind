@@ -136,4 +136,56 @@ describe('InviteModel — findAllByPendingUserIdOrEmail / countPendingByUserId (
     expect(result.every(invite => !invite.expiresAt || new Date(invite.expiresAt) > new Date())).toBe(true);
     await expect(inviteRepository.countPendingByUserId(userId)).resolves.toBe(2);
   });
+
+  it('pages newest first across all pending invites, not within an arbitrary page', async () => {
+    const userId = await insertUserWithEmail('pager@example.com');
+    // Inserted oldest first, so paging in natural order would put the newest invite last.
+    const ids: string[] = [];
+    for (const day of [1, 2, 3]) {
+      const createdAt = new Date(Date.UTC(2026, 0, day));
+      const { insertedId } = await Invite.collection.insertOne({
+        type: InviteType.Project,
+        documentId: new mongoose.Types.ObjectId().toString(),
+        remaining: 1,
+        recipients: { pending: ['pager@example.com'], accepted: [], refused: [] },
+        createdAt,
+        updatedAt: createdAt,
+      });
+      ids.push(insertedId.toString());
+    }
+
+    const pageIds = async (page: number) => {
+      const invites = await inviteRepository.findAllByPendingUserIdOrEmail(userId, { limit: 2, page });
+      return invites.map(invite => String(invite.id));
+    };
+
+    expect(await pageIds(1)).toEqual([ids[2], ids[1]]);
+    expect(await pageIds(2)).toEqual([ids[0]]);
+  });
+
+  it('orders invites sent at the same moment by _id, so no page repeats or skips one', async () => {
+    const userId = await insertUserWithEmail('ties@example.com');
+    const createdAt = new Date(Date.UTC(2026, 0, 1));
+    const ids = Array.from({ length: 5 }, () => new mongoose.Types.ObjectId());
+    // Inserted out of _id order, so neither natural order nor its reverse passes by luck.
+    await Invite.collection.insertMany(
+      [2, 4, 0, 3, 1].map(i => ({
+        _id: ids[i],
+        type: InviteType.Project,
+        documentId: new mongoose.Types.ObjectId().toString(),
+        remaining: 1,
+        recipients: { pending: ['ties@example.com'], accepted: [], refused: [] },
+        createdAt,
+        updatedAt: createdAt,
+      }))
+    );
+
+    const paged: string[] = [];
+    for (const page of [1, 2, 3]) {
+      const invites = await inviteRepository.findAllByPendingUserIdOrEmail(userId, { limit: 2, page });
+      paged.push(...invites.map(invite => String(invite.id)));
+    }
+
+    expect(paged).toEqual(ids.map(String).reverse());
+  });
 });
