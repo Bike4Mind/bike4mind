@@ -19,12 +19,14 @@ import {
   type ModelInfo,
 } from '@bike4mind/common';
 
-const { baseApiOptions, getCallerModelList, getSettingsMap, configuredSupportEmail } = vi.hoisted(() => ({
-  baseApiOptions: [] as unknown[],
-  getCallerModelList: vi.fn(),
-  getSettingsMap: vi.fn(),
-  configuredSupportEmail: vi.fn(),
-}));
+const { baseApiOptions, getCallerModelList, resolveCallerDefaultModel, getSettingsMap, configuredSupportEmail } =
+  vi.hoisted(() => ({
+    baseApiOptions: [] as unknown[],
+    getCallerModelList: vi.fn(),
+    resolveCallerDefaultModel: vi.fn(),
+    getSettingsMap: vi.fn(),
+    configuredSupportEmail: vi.fn(),
+  }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: (options: unknown) => {
@@ -47,7 +49,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 
-vi.mock('@server/utils/callerModelList', () => ({ getCallerModelList }));
+vi.mock('@server/utils/callerModelList', () => ({ getCallerModelList, resolveCallerDefaultModel }));
 vi.mock('sst', () => ({ Resource: { websocket: { url: 'wss://example.com/ws' } } }));
 vi.mock('@server/utils/publicClientConfig', () => ({
   resolvePublicClientConfig: vi.fn(async () => ({
@@ -126,6 +128,7 @@ beforeEach(() => {
     recommendedModelIds: JSON.stringify(['claude-opus-5', 'not-reachable', 'claude-sonnet-5']),
     DefaultAPIModel: 'claude-sonnet-5',
   });
+  resolveCallerDefaultModel.mockImplementation(async (model: string) => model);
   getCallerModelList.mockResolvedValue({
     models: [
       textModel('claude-opus-5'),
@@ -288,6 +291,33 @@ describe('GET /api/v1/client-config', () => {
       expect(model).not.toHaveProperty('adapterFamily');
       expect(model).not.toHaveProperty('rank');
     }
+  });
+
+  it('publishes the default model the caller would be given, judged as an API key call for a key', async () => {
+    getSettingsMap.mockResolvedValue({ DefaultAPIModel: 'claude-sonnet-5' });
+    resolveCallerDefaultModel.mockResolvedValue('claude-opus-5');
+    const { req, res } = get();
+    Object.assign(req, { apiKeyInfo: { keyId: 'key-1' } });
+
+    await run(req, res);
+
+    expect(resolveCallerDefaultModel).toHaveBeenCalledWith(
+      'claude-sonnet-5',
+      { id: 'u1', isAdmin: false },
+      logger,
+      expect.objectContaining({ viaApiKey: true })
+    );
+    expect(res._getJSONData().models.default_id).toBe('claude-opus-5');
+  });
+
+  it('keeps the configured default when the caller default cannot be resolved', async () => {
+    getSettingsMap.mockResolvedValue({ DefaultAPIModel: 'claude-sonnet-5' });
+    resolveCallerDefaultModel.mockRejectedValue(new Error('read failed'));
+    const { req, res } = get();
+
+    await run(req, res);
+
+    expect(res._getJSONData().models.default_id).toBe('claude-sonnet-5');
   });
 
   it('never leaks a stored setting it does not explicitly publish', async () => {
