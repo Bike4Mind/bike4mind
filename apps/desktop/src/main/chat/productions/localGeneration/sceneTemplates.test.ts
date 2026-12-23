@@ -338,6 +338,23 @@ describe('buildSceneHtml', () => {
     expect((14 * scale! * imageWidth!) / cssWidth).toBeGreaterThanOrEqual(22);
   });
 
+  it('shrinks long copy to stay clear of the logo above it in a wide frame', () => {
+    const heading = (headline: string, logoFile?: string) => {
+      const html = buildSceneHtml(
+        scene({ template: 'product-screen', words: { headline, body: headline }, ...(logoFile && { logoFile }) })
+      );
+      return Number(/<h1 class="headline" style="font-size: (\d+)px/.exec(html)![1]);
+    };
+    const long = 'Plan every hike in one place '.repeat(9).trim();
+    expect(heading(long, 'logo.png')).toBeLessThan(heading(long));
+    expect(heading('Plan every hike', 'logo.png')).toBe(heading('Plan every hike'));
+  });
+
+  it('crops rather than stretches a screenshot whose size could not be read', () => {
+    const html = buildSceneHtml(scene({ template: 'product-screen', words: sampleWords['product-screen'] }));
+    expect(html).toMatch(/\.viewport img \{[^}]*object-fit: cover; object-position: top left;/);
+  });
+
   it('gives the product most of a wide frame', () => {
     const html = buildSceneHtml(
       scene({

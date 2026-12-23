@@ -5,7 +5,7 @@ import { pickSceneTemplate, sceneShot, screenIndex } from './sceneStyle';
 const GENERIC = new Set(
   (
     'screen screenshot image img picture photo capture preview demo page app project brand product file untitled ' +
-    'copy final new light dark png jpg jpeg webp the and for with your our from that this you all can are its has'
+    'copy shot final new light dark png jpg jpeg webp the and for with your our from that this you all can are its has'
   ).split(' ')
 );
 
@@ -16,7 +16,8 @@ function meaningfulWords(text: string): Set<string> {
   const words = text
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .toLowerCase()
-    .match(/[\p{L}\p{N}]+/gu);
+    .match(/[\p{L}\p{N}]+/gu)
+    ?.filter(word => !GENERIC.has(word));
   return new Set(
     (words ?? []).map(singular).filter(word => word.length >= 3 && !/^\d/.test(word) && !GENERIC.has(word))
   );

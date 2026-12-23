@@ -364,8 +364,10 @@ function showcaseKeyframes({ whole, close, focus }: Showcase): string {
 function productScreen(c: Ctx): string {
   if (!c.showcase) return statement(c);
   const { stacked, gap, barH, copy, room, image } = c.showcase;
+  // The copy is centred, so the corner logo's height is kept free both above and below it.
+  const logoRoom = c.logoFile && !stacked ? c.short * 0.18 : 0;
   const { headline, body } = c.words;
-  const type = copySizes(c, headline, body, copy.width, copy.height - c.short * 0.06, stacked ? 0.8 : 0.62);
+  const type = copySizes(c, headline, body, copy.width, copy.height - c.short * 0.06 - logoRoom, stacked ? 0.8 : 0.62);
   const screen = escapeHtml(c.screenFile ?? '');
   const dots = [0, 1, 2].map(() => '<span class="dot"></span>').join('');
   return `<div class="safe showcase ${stacked ? 'col' : 'row'}" style="gap: ${px(gap)};">
@@ -505,7 +507,7 @@ ${overlay ? '.scrim { background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%
 .dot:nth-child(2) { background: #febc2e; }
 .dot:nth-child(3) { background: #28c840; }
 .viewport { position: relative; flex: 1 1 auto; overflow: hidden; }
-.viewport img { position: absolute; top: 0; left: 0; display: block; max-width: none; transform-origin: 0 0; }
+.viewport img { position: absolute; top: 0; left: 0; display: block; max-width: none; object-fit: cover; object-position: top left; transform-origin: 0 0; }
 .corner { position: absolute; top: 0; left: 0; width: ${px(s * 0.035)}; height: 52%; background: ${p.accent}; }
 @keyframes rise { from { opacity: 0; transform: translateY(0.6em); } to { opacity: 1; transform: none; } }
 @keyframes word-up { from { opacity: 0; transform: translateY(0.45em) scale(0.9); } to { opacity: 1; transform: none; } }
