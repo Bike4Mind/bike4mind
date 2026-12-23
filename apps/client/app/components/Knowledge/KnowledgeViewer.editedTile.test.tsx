@@ -149,7 +149,7 @@ describe('KnowledgeViewer: the attached file tile after an AI edit', () => {
       previewFile: null,
     });
     h.systemFiles = [];
-    attach('edit-test.md', SupportedFabFileMimeTypes.TXT_MD);
+    attach('edit-test.md', SupportedFabFileMimeTypes.TXT_MARKDOWN);
   });
 
   afterEach(() => {
