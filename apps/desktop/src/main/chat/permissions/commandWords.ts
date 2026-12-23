@@ -134,17 +134,6 @@ export function gitSubcommandIndex(words: readonly string[]): number {
   return -1;
 }
 
-/** The `-X`/`--method` value of a `gh api` call, upper-cased. */
-export function ghApiMethod(words: readonly string[]): string | null {
-  for (let index = 1; index < words.length; index += 1) {
-    const word = words[index];
-    if (word === '-X' || word === '--method') return (words[index + 1] ?? '').toUpperCase();
-    const joined = /^(?:-X|--method=)(.+)$/.exec(word);
-    if (joined) return joined[1].toUpperCase();
-  }
-  return null;
-}
-
 /** `gh` options that take the next word as their value, so a value is not read as a subcommand. */
 export const VALUED_GH_OPTIONS: ReadonlySet<string> = new Set(['-R', '--repo', '-b', '--body', '-t', '--title']);
 

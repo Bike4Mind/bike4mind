@@ -1,6 +1,7 @@
 import type { ApprovalReasonCode } from './approvalReasons';
 import { commandWords, gitSubcommandIndex, operands, VALUED_GH_OPTIONS } from './commandWords';
 import type { CoveredParts } from './decide';
+import { ghApiActions } from './ghApi';
 import type { FloorVerdict } from './hardFloor';
 import { nestedScript, SHELL_SEPARATORS, shellWords, unreadShellParts } from './shellText';
 
@@ -125,7 +126,7 @@ function forcePushTarget(words: readonly string[]): ConsentTarget | null {
 
 /** A part that may merge a PR or force a push, read loosely: a false hit only leaves the card in place. */
 function mayRaiseFloor(words: readonly string[]): boolean {
-  if (words[0] === 'gh' || words[0] === 'glab') return words.includes('merge');
+  if (words[0] === 'gh' || words[0] === 'glab') return words.includes('merge') || ghApiActions(words).length > 0;
   const index = gitSubcommandIndex(words);
   return (
     index >= 0 &&
