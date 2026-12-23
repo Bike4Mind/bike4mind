@@ -8,7 +8,6 @@ import {
   type PromptCacheTtl,
   type TextSize,
 } from '@bike4mind/common';
-import { useShallow } from 'zustand/react/shallow';
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError, isCancel } from 'axios';
 import { toast } from 'sonner';
@@ -70,7 +69,7 @@ export interface UserSettings {
   promptCacheTtl: PromptCacheTtl;
   /** Whole-UI text size percentage; applied by TextSizeSync. */
   textSize: TextSize;
-  /** The saved language, if any. Read `useLanguage` for the language on screen. */
+  /** The account language, including a pick waiting to be saved. */
   language?: string;
 }
 
@@ -211,7 +210,7 @@ async function persistPreferences(
     fallbackMessage,
     rollback,
     rerunTelemetryDeletion,
-  }: { logLabel: string; fallbackMessage: string; rollback: () => void; rerunTelemetryDeletion?: boolean }
+  }: { logLabel: string; fallbackMessage: string; rollback: () => boolean; rerunTelemetryDeletion?: boolean }
 ): Promise<
   | { result: PreferencesSaveResult; savedAt: number | undefined; savedPreferences: IUserPreferences | undefined }
   | undefined
@@ -228,11 +227,8 @@ async function persistPreferences(
       savedPreferences: saved?.preferences ?? undefined,
     };
   } catch (error) {
-    // The console stays the only place language and other saves are told apart, so keep them named.
     console.warn(`[UserSettings] Failed to write ${logLabel} to server`, error);
-    // The write did not land, so undo the optimistic value whether or not we say so.
-    rollback();
-    if (shouldNotifyWriteFailure(error)) {
+    if (rollback() && shouldNotifyWriteFailure(error)) {
       toast.error(writeFailureMessage(error, fallbackMessage), { id: SETTINGS_WRITE_TOAST_ID });
     }
     return undefined;
@@ -332,6 +328,7 @@ function serverWriteTime(user: { updatedAt?: unknown } | null | undefined): numb
 /** One preferences save waiting for the save ahead of it; later calls merge into it. */
 interface QueuedPreferencesWrite {
   userId: string;
+  accountGeneration: number;
   diff: Partial<IUserPreferences>;
   /** Never merged with another call, so the server runs the deletion for exactly this save. */
   rerunTelemetryDeletion: boolean;
@@ -420,7 +417,7 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
   // (flipped on the first real user write). Reading it here keeps the gate's
   // loading signal decoupled from which fields pickPersistedFields persists.
   const isHydrated = useUser(s => s.isHydrated);
-  const [currentLanguage, setLanguage] = useLanguage(useShallow(s => [s.language, s.setLanguage]));
+  const userId = currentUser?.id;
 
   // Track the last server preferences we applied via value comparison.
   // Reference comparison (`!==`) would fire on every WebSocket update since each
@@ -446,7 +443,7 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       ...pendingToggleValues(pendingTogglesRef.current),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawExpKey]);
+  }, [userId, rawExpKey]);
 
   // Fold admin settings into local state
   const { data: serverSettingsData } = useSettingsFromServer();
@@ -462,6 +459,8 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
   // applied below: an echo of an OLDER save can land while a newer pick for the same key waits.
   const pendingWritesRef = useRef<PendingWrites>(new Map());
   const writeSeqRef = useRef(0);
+  const accountGenerationRef = useRef(0);
+  const languageBeforePicksRef = useRef<string | undefined>(undefined);
   // Preference saves go one at a time, in call order. Each PUT carries the whole preferences
   // object and the server keeps whichever finishes last, so two in flight at once can persist an
   // older pick. Calls made while a save is in flight wait here, merged into one trailing save.
@@ -484,7 +483,16 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
   // The copy is also kept for the responses still to come, which merge it in the same way.
   useEffect(
     () =>
-      useUser.subscribe(({ currentUser: user }) => {
+      useUser.subscribe(({ currentUser: user }, { currentUser: previousUser }) => {
+        if (user?.id !== previousUser?.id) {
+          accountGenerationRef.current += 1;
+          pendingWritesRef.current.clear();
+          pendingTogglesRef.current.clear();
+          latestServerCopyRef.current = null;
+          const language = user?.preferences?.language || languageBeforePicksRef.current;
+          languageBeforePicksRef.current = undefined;
+          if (language) useLanguage.getState().setLanguage(language);
+        }
         const writtenAt = serverWriteTime(user);
         if (!user || writtenAt === undefined) return;
         if (user.preferences && localPreferencesRef.current.has(user.preferences)) return;
@@ -513,7 +521,7 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       serverSettings: prev.serverSettings,
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serverPreferencesKey]); // gate on content change, not object reference
+  }, [userId, serverPreferencesKey]); // gate on content change, not object reference
 
   // Apply admin settings when content changes
   useEffect(() => {
@@ -537,23 +545,35 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
     });
   }, []);
 
+  const reconcileLanguage = useCallback(() => {
+    if (pendingWritesRef.current.has('language')) return;
+    const user = useUser.getState().currentUser;
+    const fallback = languageBeforePicksRef.current;
+    languageBeforePicksRef.current = undefined;
+    const preferences = user && withNewestConfirmed(user, acknowledgedRef.current, localPreferencesRef.current);
+    const language = preferences?.language || fallback;
+    if (user && preferences && preferences.language !== user.preferences?.language) {
+      // A delayed echo must not seed the next identify with an obsolete language.
+      localPreferencesRef.current.add(preferences);
+      useUser.getState().setCurrentUser({ ...user, preferences });
+    }
+    if (language && language !== useLanguage.getState().language) useLanguage.getState().setLanguage(language);
+  }, []);
+
   // Sends one save. The payload is built now, not when it was queued, from the store as the
   // save ahead of it left it, so it carries every earlier pick (experimental toggles included).
   const sendWrite = useCallback(
-    async ({ userId, diff, rerunTelemetryDeletion, seq }: QueuedPreferencesWrite) => {
+    async ({ userId, accountGeneration, diff, rerunTelemetryDeletion, seq }: QueuedPreferencesWrite) => {
+      const isCurrentAccount = () =>
+        accountGeneration === accountGenerationRef.current && useUser.getState().currentUser?.id === userId;
+      const currentUser = useUser.getState().currentUser;
+      if (!currentUser || !isCurrentAccount()) return undefined;
       const scalarKeys = SCALAR_PREF_KEYS.filter(key => diff[key] != null);
       const toggleKeys = Object.keys(diff.experimentalFeatures ?? {}) as ExperimentalFeature[];
       // This save's keys that no later call has picked again; a re-picked key stays pending
       // until the save carrying the newer pick settles.
       const releaseOwnKeys = () => releaseSettled(pendingWritesRef.current, scalarKeys, seq);
       const releaseOwnToggles = () => releaseSettled(pendingTogglesRef.current, toggleKeys, seq).length > 0;
-      const currentUser = useUser.getState().currentUser;
-      // The account changed while this save waited, so it is no longer this user's to send.
-      if (currentUser?.id !== userId) {
-        const releasedToggles = releaseOwnToggles();
-        if (releaseOwnKeys().length > 0 || releasedToggles) showStorePreferences();
-        return undefined;
-      }
       const basePreferences = withNewestConfirmed(currentUser, acknowledgedRef.current, localPreferencesRef.current);
       const fullPreferences = {
         ...basePreferences,
@@ -585,6 +605,7 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
           : 'Could not save your preference change. Please try again.',
         rerunTelemetryDeletion,
         rollback: () => {
+          if (!isCurrentAccount()) return false;
           const released = releaseOwnKeys();
           const releasedToggles = releaseOwnToggles();
           const store = useUser.getState();
@@ -609,9 +630,10 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
           }
           // A key picked again since stays on screen; the queued save carrying it goes next.
           if (released.length > 0 || releasedToggles) showStorePreferences();
+          return true;
         },
       });
-      if (!outcome) return undefined;
+      if (!outcome || !isCurrentAccount()) return undefined;
       const { savedAt, savedPreferences } = outcome;
       // Newest confirmed value per key: a server copy written after this save, even one that landed
       // before any save was acknowledged, wins over the values this save sent. The reply's own copy
@@ -662,18 +684,36 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
         } catch (error) {
           // Unexpected (persistPreferences catches request failures); the saves behind it still go.
           console.warn('[UserSettings] Failed to send preferences', error);
+          if (next.accountGeneration === accountGenerationRef.current) {
+            const scalarKeys = SCALAR_PREF_KEYS.filter(key => next.diff[key] != null);
+            const toggleKeys = Object.keys(next.diff.experimentalFeatures ?? {}) as ExperimentalFeature[];
+            releaseSettled(pendingWritesRef.current, scalarKeys, next.seq);
+            releaseSettled(pendingTogglesRef.current, toggleKeys, next.seq);
+            showStorePreferences();
+          }
         } finally {
+          if (next.diff.language != null && next.accountGeneration === accountGenerationRef.current) {
+            reconcileLanguage();
+          }
           for (const resolve of next.waiters) resolve(result);
         }
       }
     } finally {
       writeInFlightRef.current = false;
     }
-  }, [sendWrite]);
+  }, [reconcileLanguage, sendWrite, showStorePreferences]);
 
   // Single entry point: update local state optimistically, then queue the save (see writeQueueRef)
   const updatePreferences = useCallback(
     (diff: Partial<IUserPreferences>, options?: UpdatePreferencesOptions) => {
+      if (userId !== useUser.getState().currentUser?.id) return Promise.resolve(undefined);
+      if (diff.language != null) {
+        const language = useLanguage.getState();
+        if (userId && !pendingWritesRef.current.has('language')) {
+          languageBeforePicksRef.current = language.language;
+        }
+        language.setLanguage(diff.language);
+      }
       // Optimistic local update - apply diff to local settings immediately
       setSettings(prev => {
         const next = { ...prev };
@@ -699,8 +739,8 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
         }));
       }
 
-      if (!currentUser?.id) return Promise.resolve(undefined);
-      const userId = currentUser.id;
+      if (!userId) return Promise.resolve(undefined);
+      const accountGeneration = accountGenerationRef.current;
       // Each pick stays pending until the save carrying it settles, so an older echo cannot revert it;
       // every save sent meanwhile, of any key, carries a pending scalar pick.
       const seq = ++writeSeqRef.current;
@@ -714,62 +754,23 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       return new Promise<PreferencesSaveResult | undefined>(resolve => {
         const queue = writeQueueRef.current;
         const last = queue[queue.length - 1];
-        if (last && last.userId === userId && !last.rerunTelemetryDeletion && !rerunTelemetryDeletion) {
+        if (last?.accountGeneration === accountGeneration && !last.rerunTelemetryDeletion && !rerunTelemetryDeletion) {
           last.diff = mergeDiffs(last.diff, diff);
           last.seq = seq;
           last.waiters.push(resolve);
         } else {
-          queue.push({ userId, diff, rerunTelemetryDeletion, seq, waiters: [resolve] });
+          queue.push({ userId, accountGeneration, diff, rerunTelemetryDeletion, seq, waiters: [resolve] });
         }
         void drainWrites();
       });
     },
-    [currentUser, drainWrites]
+    [drainWrites, userId]
   );
 
-  // --- Language preference: apply the server value on load and when it changes ---
-  // Keyed on the server value only. Also depending on the local language re-ran this on every
-  // pick, before the write-back below had updated the store, and snapped the UI back to the
-  // old server value - which also suppressed the write, so the pick never reached the server.
-  const serverLanguage = currentUser?.preferences?.language;
-  const languageSyncedRef = useRef(false);
+  // Server pushes only update the display. Picks enter the queue directly from updatePreferences.
   useEffect(() => {
-    // An unsaved pick stays on screen; the write-back below applies the store's value once it settles.
-    if (pendingWritesRef.current.has('language')) return;
-    if (!serverLanguage || serverLanguage === useLanguage.getState().language) return;
-    languageSyncedRef.current = true;
-    setLanguage(serverLanguage);
-  }, [serverLanguage, setLanguage]);
-
-  // --- Language preference: write back to server on change ---
-  const prevLanguageRef = useRef(currentLanguage);
-  // The language on screen before the first pick no save has settled yet.
-  const languageBeforePicksRef = useRef(currentLanguage);
-  const userId = currentUser?.id;
-  useEffect(() => {
-    const prev = prevLanguageRef.current;
-    prevLanguageRef.current = currentLanguage;
-    if (!userId || currentLanguage === prev) return;
-    // Don't sync if the change came from the server read above or the restore below
-    if (languageSyncedRef.current) {
-      languageSyncedRef.current = false;
-      return;
-    }
-    // Read before updatePreferences, which marks this pick as pending.
-    if (!pendingWritesRef.current.has('language')) languageBeforePicksRef.current = prev;
-    void updatePreferences({ language: currentLanguage }).then(result => {
-      const shown = useLanguage.getState().language;
-      // A newer pick is waiting for its save, or has not reached this effect yet: it wins.
-      if (pendingWritesRef.current.has('language') || shown !== prevLanguageRef.current) return;
-      const user = useUser.getState().currentUser;
-      const failed = result === undefined && user?.id === userId;
-      // A user with no saved language has nothing in the store to go back to.
-      const target = user?.preferences?.language ?? (failed ? languageBeforePicksRef.current : undefined);
-      if (!target || target === shown) return;
-      languageSyncedRef.current = true;
-      setLanguage(target);
-    });
-  }, [currentLanguage, userId, setLanguage, updatePreferences]);
+    reconcileLanguage();
+  }, [currentUser, reconcileLanguage]);
 
   // One-time cleanup: remove stale localStorage keys from previous localStorage-based persistence
   useEffect(() => {

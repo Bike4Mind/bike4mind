@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { render, renderHook, fireEvent, act, waitFor } from '@testing-library/react';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DEFAULT_TEXT_SIZE, stepTextSize, type TextSize } from '@bike4mind/common';
@@ -600,10 +600,10 @@ describe('UserSettingsContext - language write failure', () => {
 
   it('toasts and restores the previous language when the write fails', async () => {
     vi.mocked(updateUserToServer).mockRejectedValue(axiosError(500));
-    renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
+    const { result } = renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
 
     await act(async () => {
-      useLanguage.getState().setLanguage('fr');
+      void result.current.updatePreferences({ language: 'fr' });
     });
 
     expect(mockToastError).toHaveBeenCalledTimes(1);
@@ -615,10 +615,10 @@ describe('UserSettingsContext - language write failure', () => {
   // itself back to the server (and can fail, and toast, forever).
   it('does not write the restored language back to the server', async () => {
     vi.mocked(updateUserToServer).mockRejectedValue(axiosError(500));
-    renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
+    const { result } = renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
 
     await act(async () => {
-      useLanguage.getState().setLanguage('fr');
+      void result.current.updatePreferences({ language: 'fr' });
     });
 
     expect(updateUserToServer).toHaveBeenCalledTimes(1);
@@ -635,13 +635,13 @@ describe('UserSettingsContext - language write failure', () => {
       )
       .mockResolvedValueOnce({});
 
-    renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
+    const { result } = renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
 
     await act(async () => {
-      useLanguage.getState().setLanguage('fr');
+      void result.current.updatePreferences({ language: 'fr' });
     });
     await act(async () => {
-      useLanguage.getState().setLanguage('de');
+      void result.current.updatePreferences({ language: 'de' });
     });
 
     await act(async () => {
@@ -661,10 +661,10 @@ describe('UserSettingsContext - switching away from a saved server language', ()
   });
 
   it('keeps the newly picked language instead of snapping back to the server value', async () => {
-    renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
+    const { result } = renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
 
     await act(async () => {
-      useLanguage.getState().setLanguage('en');
+      void result.current.updatePreferences({ language: 'en' });
     });
 
     expect(useLanguage.getState().language).toBe('en');
@@ -674,10 +674,10 @@ describe('UserSettingsContext - switching away from a saved server language', ()
 
   // identify is reseeded from the store on reload, so a stale store value reverts the pick.
   it('writes the new language through to the useUser store', async () => {
-    renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
+    const { result } = renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
 
     await act(async () => {
-      useLanguage.getState().setLanguage('en');
+      void result.current.updatePreferences({ language: 'en' });
     });
 
     expect(storedPrefs().language).toBe('en');
@@ -686,10 +686,10 @@ describe('UserSettingsContext - switching away from a saved server language', ()
   it('restores the store language too when the write fails', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.mocked(updateUserToServer).mockRejectedValue(axiosError(500));
-    renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
+    const { result } = renderHook(() => useUserSettings(), { wrapper: makeWrapper() });
 
     await act(async () => {
-      useLanguage.getState().setLanguage('en');
+      void result.current.updatePreferences({ language: 'en' });
     });
 
     expect(useLanguage.getState().language).toBe('ja');
@@ -895,13 +895,6 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
   function save(result: { current: Settings }, diff: Parameters<Settings['updatePreferences']>[0]) {
     act(() => {
       void result.current.updatePreferences(diff);
-    });
-  }
-
-  // What LanguageSelector does on a pick.
-  function pickLanguage(language: string) {
-    act(() => {
-      useLanguage.getState().setLanguage(language);
     });
   }
 
@@ -1530,11 +1523,11 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
   });
 
   it("never takes the language write's copy for a server value, whatever write time it carries", async () => {
-    renderSettings();
+    const result = renderSettings();
 
-    pickLanguage('fr');
+    save(result, { language: 'fr' });
     await settle(0, { response: { updatedAt: at(1) } });
-    pickLanguage('de');
+    save(result, { language: 'de' });
     expect(storedPrefs().language).toBe('de');
     act(() => {
       useUser.setState({ currentUser: { ...storedUser(), updatedAt: at(3) } });
@@ -1631,9 +1624,7 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     click(result, 'larger');
     await settle(0, { response: { updatedAt: at(2) } });
     serverPush({ textSize: 100 }, at(1));
-    act(() => {
-      useLanguage.getState().setLanguage('fr');
-    });
+    save(result, { language: 'fr' });
 
     expect(writes[1].preferences).toMatchObject({ language: 'fr', textSize: 110 });
   });
@@ -1647,7 +1638,7 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     click(result, 'larger');
     await settle(0, { response: { updatedAt: at(1) } });
     click(result, 'larger');
-    pickLanguage('fr');
+    save(result, { language: 'fr' });
     expect(textSizes()).toEqual([110, 125]);
     await settle(1, { response: { updatedAt: at(2) } });
 
@@ -1663,7 +1654,7 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
 
     save(result, diff);
     serverPush({ textSize: 150 }, at(1));
-    pickLanguage('fr');
+    save(result, { language: 'fr' });
     expect(writes).toHaveLength(1);
     expect(useLanguage.getState().language).toBe('fr');
     await settle(0, { response: { updatedAt: at(2) } });
@@ -1675,13 +1666,32 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     expect(maxInFlight).toBe(1);
   });
 
+  it('keeps a pending settings save ahead of a language pick after the controls remount', async () => {
+    function SaveButton({ diff }: { diff: Parameters<Settings['updatePreferences']>[0] }) {
+      const { updatePreferences } = useUserSettings();
+      return <button onClick={() => void updatePreferences(diff)}>Save</button>;
+    }
+
+    const view = render(<SaveButton key="text-size" diff={{ textSize: 125 }} />, { wrapper: makeWrapper() });
+    fireEvent.click(view.getByRole('button', { name: 'Save' }));
+    view.rerender(<SaveButton key="language" diff={{ language: 'fr' }} />);
+    fireEvent.click(view.getByRole('button', { name: 'Save' }));
+
+    expect(writes).toHaveLength(1);
+    await settle(0);
+    expect(writes[1].preferences).toMatchObject({ language: 'fr', textSize: 125 });
+    await settle(1);
+    expect(storedPrefs()).toMatchObject({ language: 'fr', textSize: 125 });
+    expect(maxInFlight).toBe(1);
+  });
+
   it('keeps and sends a second language pick when the save of the first fails', async () => {
     useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, language: 'ja' } } });
     useLanguage.setState({ language: 'ja' });
-    renderSettings();
+    const result = renderSettings();
 
-    pickLanguage('fr');
-    pickLanguage('de');
+    save(result, { language: 'fr' });
+    save(result, { language: 'de' });
     await settle(0, { error: axiosError(500) });
 
     expect(useLanguage.getState().language).toBe('de');
@@ -1696,12 +1706,12 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
   it('keeps a later language pick on screen when a telemetry save waits between the two', async () => {
     const result = renderSettings();
 
-    pickLanguage('fr');
+    save(result, { language: 'fr' });
     // Never merged with another call, so the second language pick gets a save of its own behind it.
     act(() => {
       void result.current.updatePreferences({ contextTelemetryLevel: 'none' }, { rerunTelemetryDeletion: true });
     });
-    pickLanguage('de');
+    save(result, { language: 'de' });
     await settle(0);
 
     expect(writes).toHaveLength(2);
@@ -1713,28 +1723,29 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     expect(storedPrefs().language).toBe('de');
   });
 
-  it('returns to the original language when two picks fail for a user with none saved', async () => {
-    renderSettings();
+  it.each(['en', 'zh-TW'])('restores %s when two picks fail and the account has no saved language', async locale => {
+    useLanguage.setState({ language: locale });
+    const result = renderSettings();
 
-    pickLanguage('fr');
-    pickLanguage('de');
+    save(result, { language: 'fr' });
+    save(result, { language: 'de' });
     await settle(0, { error: axiosError(500) });
     await settle(1, { error: axiosError(500) });
 
-    expect(useLanguage.getState().language).toBe('en');
+    expect(useLanguage.getState().language).toBe(locale);
     expect(storedPrefs().language).toBeUndefined();
     expect(writes).toHaveLength(2);
     // The restore must not swallow the next pick.
-    pickLanguage('es');
+    save(result, { language: 'es' });
     expect(writes[2].preferences.language).toBe('es');
   });
 
   it('keeps the picked language when an older push lands during its save', async () => {
     useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, language: 'ja' } } });
     useLanguage.setState({ language: 'ja' });
-    renderSettings();
+    const result = renderSettings();
 
-    pickLanguage('fr');
+    save(result, { language: 'fr' });
     serverPush({ language: 'ko' }, at(1));
     expect(useLanguage.getState().language).toBe('fr');
     await settle(0, { response: { updatedAt: at(2) } });
@@ -1744,10 +1755,39 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     expect(writes).toHaveLength(1);
   });
 
-  it('shows a language another tab saved later once the save in flight settles', async () => {
-    renderSettings();
+  it('saves a pick made in the same render as a server language update', async () => {
+    const result = renderSettings();
 
-    pickLanguage('fr');
+    act(() => {
+      useUser.setState({
+        currentUser: { ...storedUser(), updatedAt: at(1), preferences: { language: 'ko' } },
+      });
+      void result.current.updatePreferences({ language: 'fr' });
+    });
+
+    expect(writes).toHaveLength(1);
+    expect(writes[0].preferences.language).toBe('fr');
+    expect(useLanguage.getState().language).toBe('fr');
+    await settle(0, { response: { updatedAt: at(2) } });
+    expect(storedPrefs().language).toBe('fr');
+  });
+
+  it('keeps the confirmed language in the store and on screen after a delayed server push', async () => {
+    const result = renderSettings();
+
+    save(result, { language: 'fr' });
+    await settle(0, { response: { updatedAt: at(2) } });
+    serverPush({ language: 'ja' }, at(1));
+
+    expect(storedPrefs().language).toBe('fr');
+    expect(useLanguage.getState().language).toBe('fr');
+    expect(writes).toHaveLength(1);
+  });
+
+  it('shows a language another tab saved later once the save in flight settles', async () => {
+    const result = renderSettings();
+
+    save(result, { language: 'fr' });
     serverPush({ language: 'de' }, at(3));
     expect(useLanguage.getState().language).toBe('fr');
     await settle(0, { response: { updatedAt: at(2) } });
@@ -1761,12 +1801,13 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     ['succeeds', undefined],
     ['fails', { error: axiosError(500) }],
   ])("shows the new account's language when the previous account's language save %s", async (_name, outcome) => {
-    renderSettings();
+    const result = renderSettings();
 
-    pickLanguage('fr');
+    save(result, { language: 'fr' });
     act(() => {
       useUser.setState({ currentUser: { id: 'u2', preferences: { experimentalFeatures: {}, language: 'ja' } } });
     });
+    expect(useLanguage.getState().language).toBe('ja');
     await settle(0, outcome);
 
     expect(useLanguage.getState().language).toBe('ja');
@@ -1774,10 +1815,28 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     expect(writes).toHaveLength(1);
   });
 
-  it('saves the first pick after a logout during a language save that failed', async () => {
-    renderSettings();
+  it("discards an old session's queued language even when the same account signs back in", async () => {
+    const result = renderSettings();
 
-    pickLanguage('fr');
+    save(result, { textSize: 125 });
+    save(result, { language: 'fr' });
+    act(() => {
+      useUser.setState({ currentUser: null });
+      useUser.setState({ currentUser: { id: 'u1', preferences: { language: 'ja', textSize: 150 } } });
+    });
+    save(result, { language: 'de' });
+    await settle(0, { response: { updatedAt: at(2) } });
+
+    expect(writes.map(write => write.preferences.language)).toEqual([undefined, 'de']);
+    expect(writes[1].preferences.textSize).toBe(150);
+    await settle(1, { response: { updatedAt: at(3) } });
+    expect(storedPrefs().language).toBe('de');
+  });
+
+  it('saves the first pick after a logout during a language save that failed', async () => {
+    const result = renderSettings();
+
+    save(result, { language: 'fr' });
     act(() => {
       useUser.setState({ currentUser: null });
     });
@@ -1785,7 +1844,7 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     act(() => {
       useUser.setState({ currentUser: { id: 'u2', preferences: null } });
     });
-    pickLanguage('de');
+    save(result, { language: 'de' });
 
     expect(writes).toHaveLength(2);
     expect(writes[1].preferences.language).toBe('de');
@@ -1796,7 +1855,7 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
 
     save(result, { textSize: 125 });
     save(result, { textSize: 110 });
-    pickLanguage('fr');
+    save(result, { language: 'fr' });
     await settle(0);
     await settle(1, { error: axiosError(500) });
 

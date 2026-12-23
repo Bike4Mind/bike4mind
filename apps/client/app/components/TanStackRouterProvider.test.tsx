@@ -5,10 +5,13 @@ import { render } from '@testing-library/react';
 
 // The address each effect-time request would carry as its Referer. The stand-in router records it from
 // an effect, which is when the app's first requests go out.
-const addressAtEffect = vi.hoisted(() => [] as string[]);
+const { addressAtEffect, auth } = vi.hoisted(() => ({
+  addressAtEffect: [] as string[],
+  auth: { currentUser: { id: 'u1' } as { id: string } | null },
+}));
 
 vi.mock('../router', () => ({ router: {} }));
-vi.mock('../contexts/UserContext', () => ({ useUser: () => ({ currentUser: { id: 'u1' } }) }));
+vi.mock('../contexts/UserContext', () => ({ useUser: () => auth }));
 vi.mock('../contexts/UserSettingsContext', () => ({
   UserSettingsProvider: ({ children }: { children: unknown }) => children,
 }));
@@ -26,7 +29,19 @@ describe('TanStackRouterProvider', () => {
   afterEach(() => {
     vi.resetModules();
     addressAtEffect.length = 0;
+    auth.currentUser = { id: 'u1' };
     window.history.replaceState(null, '', '/');
+  });
+
+  it('keeps the router mounted when the account becomes available', async () => {
+    auth.currentUser = null;
+    const { TanStackRouterProvider } = await import('./TanStackRouterProvider');
+    const { rerender } = render(<TanStackRouterProvider />);
+
+    auth.currentUser = { id: 'u1' };
+    rerender(<TanStackRouterProvider />);
+
+    expect(addressAtEffect).toHaveLength(1);
   });
 
   it.each(['/verify-email', '/email/unsubscribe', '/email/lake-digest/unsubscribe'] as const)(
