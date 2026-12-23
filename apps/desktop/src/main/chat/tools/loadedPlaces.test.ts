@@ -11,8 +11,11 @@ import { permissionProtectedLocations } from '../protectedLocations';
 import { isProjectLoadedPath } from '../permissions/protectedPlaces';
 import { buildProfile, buildProtectedOnlyProfile, caselessRegexLiteral, seatbeltAvailable } from './sandbox';
 import { shellApproval } from './shellTools';
-import type { ToolContext } from './types';
+import type { ApprovalPrompt, ToolContext } from './types';
 import { applyPatch } from './applyPatchTool';
+import { decideCall } from '../permissions/decideCall';
+import type { PermissionSubject } from '../permissions/rules';
+import type { ApprovalGate } from './ApprovalGate';
 import { fileEdit, fileWrite, resolveWritablePath } from './writeTools';
 
 vi.mock('./userPath', async importOriginal => ({
@@ -100,6 +103,45 @@ describe('places Claude loads or runs next time', () => {
     it.each(asks)('asks in every mode before file_edit creates %s', async path => {
       const prompt = await fileEdit.approval!({ path: join(rootOf(), path), oldText: '', newText: 'x\n' }, ctx());
       expect(stops(prompt)).toEqual([true, ['protected-location'], ['protected-location']]);
+    });
+
+    it('lets "Allow in this chat" on a protected skill cover later edits to that file only', async () => {
+      const edit = (path: string, newText: string) =>
+        fileEdit.approval!({ path: join(rootOf(), path), oldText: '', newText }, ctx());
+      const first = await edit(asks[0] === '.mcp.json' ? '.claude/skills/s/SKILL.md' : asks[0], 'one\n');
+      const second = await edit(asks[0] === '.mcp.json' ? '.claude/skills/s/SKILL.md' : asks[0], 'two\n');
+      const sibling = await edit(
+        `${dirname(asks[0] === '.mcp.json' ? '.claude/skills/s/SKILL.md' : asks[0])}/other.md`,
+        'one\n'
+      );
+      expect(first.alwaysCovers).toMatch(/^changes to /);
+      expect(second.chatKey).toBe(first.chatKey);
+      expect(sibling.chatKey).not.toBe(first.chatKey);
+      // The chat's answer to the first card: the gate holds it under the prompt's chat key.
+      const given = new Set([first.chatKey]);
+      const gate = {
+        isStanding: (_session: string, key: string) => (given.has(key) ? { answer: 'allow' } : null),
+        allowedPatterns: () => [],
+        coversCommands: () => false,
+        coversShape: () => false,
+        uncoveredDirectories: () => [],
+      } as unknown as ApprovalGate;
+      const decide = (prompt: ApprovalPrompt, withGate: ApprovalGate | undefined) =>
+        decideCall({
+          name: 'file_edit',
+          prompt,
+          subject: { tool: 'file_edit' } as unknown as PermissionSubject,
+          rules: undefined,
+          command: undefined,
+          mode: 'auto',
+          looping: false,
+          gate: withGate,
+          sessionId: 's',
+        }).decision.verdict;
+      expect(decide(second, gate)).toBe('allow');
+      expect(decide(sibling, gate)).toBe('ask');
+      // "Apply this change" records nothing: the same call asks again.
+      expect(decide(second, undefined)).toBe('ask');
     });
 
     it.each(asks)('asks in every mode before apply_patch adds %s', async path => {

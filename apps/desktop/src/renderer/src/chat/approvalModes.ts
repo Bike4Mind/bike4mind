@@ -110,8 +110,14 @@ export function approvalModeLabel(mode: ChatApprovalMode): string {
 
 export const CHAT_ALLOW_LABEL = 'Allow in this chat';
 
+/** File tools whose "Allow in this chat" is filed on the target file (writeTools.ts `fileChangeAllowance`). */
+const FILE_CHANGE_TOOLS: ReadonlySet<string> = new Set(['file_write', 'file_edit', 'apply_patch']);
+
 export function chatApprovalScope(call: ChatToolCall): string | undefined {
   if (call.approvalWhy?.by !== 'floor') return call.approvalAlways;
+  // The host sends `approvalAlways` for a file change only when the allowance is keyed on that one file (a delete,
+  // a move and a multi-file patch send none), so it is the whole account of what a later change to it needs.
+  if (FILE_CHANGE_TOOLS.has(call.name) && call.approvalAlways) return call.approvalAlways;
   const shell = call.name === 'bash_execute' || call.name === 'bash_background';
   return `only this exact ${shell ? 'command' : 'call'}`;
 }

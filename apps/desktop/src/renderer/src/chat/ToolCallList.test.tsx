@@ -1426,6 +1426,24 @@ describe('why an approval card asks', () => {
       expect(markup([call])).toContain('covers only this exact call');
     });
 
+    it('says a protected file change covers later changes to that file, and no wider', () => {
+      const target = '/p/.claude/skills/s/SKILL.md';
+      for (const name of ['file_write', 'file_edit', 'apply_patch']) {
+        const call = awaiting({ name, approvalWhy: floor, approvalAlways: `changes to ${target}` });
+        expect(markup([call]), name).toContain(`covers changes to ${target} for the rest of this conversation`);
+        expect(markup([call]), name).not.toContain('only this exact');
+      }
+    });
+
+    it('keeps the exact-call text for a patch that deletes, moves or touches several files, and for a shell card', () => {
+      // The host sends no scope for these, because their allowance stays with the one call.
+      for (const name of ['file_write', 'file_edit', 'apply_patch']) {
+        expect(markup([awaiting({ name, approvalWhy: floor })]), name).toContain('covers only this exact call');
+      }
+      const shell = shellCall({ approvalWhy: floor, approvalAlways: 'git push' });
+      expect(markup([shell])).toContain('covers only this exact command');
+    });
+
     it('keeps "Allow in this chat" on a card any other step raised, and on one the mode raised', async () => {
       expect(await primaryLabel(shellCall())).toBe('Allow in this chat');
       expect(await primaryLabel(shellCall({ approvalWhy: { by: 'loop', reason: 'Repeated.' } }))).toBe(
