@@ -13,7 +13,7 @@ export const CREDENTIAL_MESSAGES = {
   missing: `This endpoint needs an MCP key. ${MCP_KEY_HELP}`,
   inUrl: `Send the key in the Authorization header, never in the URL. ${MCP_KEY_HELP}`,
   xApiKey: `This endpoint takes the key as a Bearer token, not in x-api-key. ${MCP_KEY_HELP}`,
-  notMcpKey: `This endpoint accepts only an MCP key; sessions, OAuth tokens and other API keys are refused. ${MCP_KEY_HELP}`,
+  notMcpKey: `This endpoint accepts only an MCP key or a personal API key holding only email-campaigns:write; sessions, OAuth tokens and other API keys are refused. ${MCP_KEY_HELP}`,
   expired: `This MCP key has expired. ${MCP_KEY_HELP}`,
   invalid: `This MCP key is not valid: it may be revoked, disabled or mistyped. ${MCP_KEY_HELP}`,
   refused: `This MCP key was refused. Check that the key and the account that owns it are active. ${MCP_KEY_HELP}`,
