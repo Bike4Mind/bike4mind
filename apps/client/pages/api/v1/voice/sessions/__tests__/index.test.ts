@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   ApiKeyScope,
   CreditHolderType,
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   HTTPError,
   TooManyRequestsError,
   VOICE_FREE_DAILY_LIMIT_ERROR_CODE,
@@ -29,6 +30,7 @@ const h = vi.hoisted(() => ({
   admitCall: vi.fn(),
   refuseFree: vi.fn(),
   admitDaily: vi.fn(),
+  chatLimit: vi.fn(),
   releaseStart: vi.fn(),
   releaseSlot: vi.fn(),
   assertCallLength: vi.fn(),
@@ -104,6 +106,10 @@ vi.mock('@bike4mind/server-utils/voice/settleVoiceHold', () => ({
 vi.mock('@server/voice/voiceSessionToken', () => ({ signVoiceSessionToken: h.signToken }));
 vi.mock('@server/voice/realtimeVoiceAgent', () => ({ assertVoiceAgentCallLengthCapped: h.assertCallLength }));
 vi.mock('@bike4mind/server-utils/voice/voicePlanUsage', () => ({ refuseFreeVoiceWhenPlanLow: h.refuseFree }));
+vi.mock('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit')>()),
+  checkFreeTierFeatureDailyLimit: h.chatLimit,
+}));
 vi.mock('@bike4mind/server-utils/voice/voiceDailyLimit', () => ({ admitFreeVoiceCall: h.admitDaily }));
 vi.mock('@bike4mind/server-utils/voice/voiceCallCapacity', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/voice/voiceCallCapacity')>()),
@@ -452,6 +458,26 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     expect(h.createSession).not.toHaveBeenCalled();
     expect(h.transportCreate).not.toHaveBeenCalled();
     expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it('refuses a new call with 429 daily_free_limit_reached once the chat allowance is used up, before a slot', async () => {
+    h.chatLimit.mockRejectedValueOnce(
+      new TooManyRequestsError('chat limit', { errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE, retryAfter: 90 })
+    );
+    await expect(start()).rejects.toMatchObject({
+      statusCode: 429,
+      message: expect.stringContaining('chat allowance'),
+      additionalInfo: { errorCode: 'daily_free_limit_reached', retryAfter: 90 },
+    });
+    expect(h.chatLimit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        user: expect.objectContaining({ id: 'owner-1' }),
+        feature: 'chat',
+        billingOrganizationId: 'home-org',
+      })
+    );
+    for (const effect of [h.admitCall, h.admitDaily, h.createSession, h.transportCreate, h.reserve])
+      expect(effect).not.toHaveBeenCalled();
   });
 
   it.each([
