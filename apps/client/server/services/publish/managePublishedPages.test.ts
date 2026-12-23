@@ -609,6 +609,120 @@ describe('listing a page in Explore', () => {
   });
 });
 
+describe('who Explore shows a page to', () => {
+  type Page = ReturnType<typeof makeArtifact> & { listedInExplore?: boolean; exploreAudience?: string };
+  const LISTED = { listedInExplore: true };
+  const load = (page: Record<string, unknown>) => {
+    const artifact = makeArtifact({ listedInExplore: false, ...page }) as Page;
+    mocks.findOne.mockResolvedValue(artifact);
+    return artifact;
+  };
+  const patchAs = (patch: Record<string, unknown>, user: object = OWNER, credential?: unknown) =>
+    updatePublishedPage({
+      user: user as never,
+      logger,
+      publicId: 'pub-1',
+      patch: patch as never,
+      credential: credential as never,
+    });
+  const patchPage = async (patch: Record<string, unknown>, page: Record<string, unknown> = {}) => {
+    const artifact = load(page);
+    await patchAs(patch);
+    return artifact;
+  };
+  const withSettings = async (on: string[], run: () => Promise<void>) => {
+    mocks.exploreEnabled.mockImplementation(async key => on.includes(key));
+    try {
+      await run();
+    } finally {
+      mocks.exploreEnabled.mockReset().mockResolvedValue(true);
+    }
+  };
+
+  it('stores the audience the owner lists it for', async () => {
+    expect(await patchPage({ listedInExplore: true, exploreAudience: 'everyone' })).toMatchObject({
+      listedInExplore: true,
+      exploreAudience: 'everyone',
+    });
+  });
+
+  it('stores members when a request lists a page without naming an audience', async () => {
+    expect((await patchPage({ listedInExplore: true })).exploreAudience).toBe('members');
+  });
+
+  it('widens an already listed page, as one counted publish action behind the trust gate', async () => {
+    expect((await patchPage({ exploreAudience: 'everyone' }, LISTED)).exploreAudience).toBe('everyone');
+    expect(mocks.assertOutbound).toHaveBeenCalledOnce();
+    expect(mocks.consume).toHaveBeenCalledOnce();
+  });
+
+  it('leaves the audience alone on an unrelated edit or a repeated listing', async () => {
+    const page = { ...LISTED, exploreAudience: 'everyone' };
+    expect((await patchPage({ title: 'New' }, page)).exploreAudience).toBe('everyone');
+    expect((await patchPage({ listedInExplore: true }, page)).exploreAudience).toBe('everyone');
+    expect((await patchPage({ title: 'New' }, LISTED)).exploreAudience).toBeUndefined();
+  });
+
+  it.each([
+    ['is unlisted', { listedInExplore: false }],
+    ['is made private', { visibility: 'private' }],
+    ['is given a passphrase', { accessGate: { kind: 'passphrase', passphrase: 'long-enough' } }],
+    [
+      'is given a passphrase in the request that widens it',
+      {
+        exploreAudience: 'everyone',
+        accessGate: { kind: 'passphrase', passphrase: 'long-enough' },
+      },
+    ],
+  ])('clears the audience with the listing when the page %s', async (_label, patch) => {
+    expect(await patchPage(patch, { ...LISTED, exploreAudience: 'everyone' })).toMatchObject({
+      listedInExplore: false,
+      exploreAudience: 'members',
+    });
+  });
+
+  it.each([
+    ['an admin', { id: 'admin-1', isAdmin: true }, {}, undefined],
+    [
+      'a manager of the organization it lives in',
+      OWNER,
+      { tier: 'organization', scopeId: '65a0000000000000000000f1', ownerId: 'other-1' },
+      undefined,
+    ],
+    ["the owner's API key", OWNER, {}, { keyId: 'key-1' }],
+  ])('refuses everyone from %s, who may still narrow it', async (_label, user, page, credential) => {
+    const refused = load({ ...LISTED, ...page });
+    const error = await errorOf(patchAs({ exploreAudience: 'everyone' }, user, credential));
+    expect(error).toMatchObject({
+      statusCode: 403,
+      message: 'Only the signed-in page owner can show it in Explore',
+    });
+    expect(refused.save).not.toHaveBeenCalled();
+
+    const narrowed = load({ ...LISTED, exploreAudience: 'everyone', ...page });
+    await patchAs({ exploreAudience: 'members' }, user, credential);
+    expect(narrowed.exploreAudience).toBe('members');
+  });
+
+  it('refuses everyone while Explore is not open to signed-out visitors, and lists for members', async () => {
+    await withSettings(['EnableExplore'], async () => {
+      const refused = load(LISTED);
+      expect(await errorOf(patchAs({ exploreAudience: 'everyone' }))).toMatchObject({
+        statusCode: 403,
+        additionalInfo: { errorCode: 'feature_disabled' },
+      });
+      expect(refused.save).not.toHaveBeenCalled();
+      expect((await patchPage({ listedInExplore: true })).exploreAudience).toBe('members');
+    });
+  });
+
+  it('answers 409 when the page is no longer in Explore', async () => {
+    const artifact = load({});
+    expect((await errorOf(patchAs({ exploreAudience: 'everyone' }))).statusCode).toBe(409);
+    expect(artifact.save).not.toHaveBeenCalled();
+  });
+});
+
 describe('the standing agent permission', () => {
   it('is not something a PATCH can set', async () => {
     const artifact = makeArtifact({ agentUpdatePermission: null });

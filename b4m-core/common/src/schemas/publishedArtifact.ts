@@ -601,6 +601,10 @@ export function viewsForLastDays(
   return series;
 }
 
+/** Who Explore shows a listed page to: signed-in users only, or signed-out visitors too. Absent reads as `members`. */
+export const ExploreAudienceSchema = z.enum(['members', 'everyone']);
+export type ExploreAudience = z.infer<typeof ExploreAudienceSchema>;
+
 export const PublishedArtifactSchema = z.object({
   /** Short opaque id for short URLs (`/p/r/{publicId}`, `/p/f/{publicId}`) and lookups. */
   publicId: z.string(),
@@ -656,6 +660,9 @@ export const PublishedArtifactSchema = z.object({
   /** Owner's opt-in to the in-app Explore gallery. Separate from `discoverable` because a gallery card
    *  shows the owner's name and avatar. Only honored while the page is public with no access gate. */
   listedInExplore: z.boolean().prefault(false),
+
+  /** Who Explore shows a listed page to. Absent reads as `members`. Cleared whenever the listing is. */
+  exploreAudience: ExploreAudienceSchema.optional(),
 
   /** The owner's standing permission for their own API keys to republish, restore and comment on this page
    *  without a browser confirmation. Honored only while the page is at the visibility it was granted at

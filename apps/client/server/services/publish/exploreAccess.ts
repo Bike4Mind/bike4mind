@@ -10,6 +10,18 @@ export async function isExploreOpenTo(user: { isAdmin?: boolean } | null | undef
   return isFeatureEnabled('EnableExplore');
 }
 
+/** Whether signed-out visitors may browse Explore: EnableExplorePublic does nothing while EnableExplore is off. */
+export async function isExplorePublicOpen(): Promise<boolean> {
+  const [explore, explorePublic] = await Promise.all([
+    isFeatureEnabled('EnableExplore'),
+    isFeatureEnabled('EnableExplorePublic'),
+  ]);
+  return explore && explorePublic;
+}
+
 /** Route gate: 403 FEATURE_DISABLED unless Explore is open to the signed-in caller. */
 export const requireExploreAccess = () =>
   requireFeature(req => isExploreOpenTo((req as { user?: { isAdmin?: boolean } }).user), 'feature flag EnableExplore');
+
+/** Route gate: 403 FEATURE_DISABLED unless signed-out visitors may browse Explore. */
+export const requireExplorePublicAccess = () => requireFeature(isExplorePublicOpen, 'feature flag EnableExplorePublic');

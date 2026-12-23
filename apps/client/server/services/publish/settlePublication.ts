@@ -6,6 +6,7 @@ import {
   liveShareTokens,
   type PublishedArtifactShareToken,
 } from '@bike4mind/database';
+import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
 import { recordOfficialPostChange } from './officialPublication';
 import type { CitableSource, PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import { checkPublishQuota } from './checkPublishQuota';
@@ -131,7 +132,7 @@ export async function settlePublication(input: SettlePublicationInput) {
         organizationId: audience.organizationId,
         // Same de-arm as PATCH /artifacts/[id]: both listings only count while open-public, so leaving
         // it clears the flags rather than letting a later public re-publish silently re-arm them.
-        ...(visibility !== 'public' && { discoverable: false, listedInExplore: false }),
+        ...(visibility !== 'public' && { discoverable: false, ...UNLISTED_FROM_EXPLORE }),
         lastPublishedBy: ownerId,
         source,
         storageKeyPrefix: '',

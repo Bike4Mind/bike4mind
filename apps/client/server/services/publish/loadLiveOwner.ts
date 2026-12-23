@@ -92,12 +92,13 @@ async function nonLiveOfficialScopes(filter: Record<string, unknown>): Promise<s
 /**
  * The listing counterpart of loadLivePublisher: a clause that drops rows whose publisher is not live, so the
  * browse listing (GET /api/publish/artifacts) agrees with serve and the metadata GET. Looks up only
- * the owners of rows in `filter` other than `callerId`, whose own rows always list. Null when every
- * owner is live. Like loadLiveOwner, a missing owner counts as not live and DB errors propagate.
+ * the owners of rows in `filter` other than `callerId`, whose own rows always list; pass null for a
+ * signed-out caller, who has none. Null when every owner is live.
+ * Like loadLiveOwner, a missing owner counts as not live and DB errors propagate.
  */
 export async function excludeNonLiveOwners(
   filter: Record<string, unknown>,
-  callerId: string
+  callerId: string | null
 ): Promise<Record<string, unknown> | null> {
   const [hiddenOwners, hiddenScopes] = await Promise.all([
     nonLivePersonalOwners(filter, callerId),
@@ -112,9 +113,12 @@ export async function excludeNonLiveOwners(
   };
 }
 
-async function nonLivePersonalOwners(filter: Record<string, unknown>, callerId: string): Promise<unknown[]> {
+async function nonLivePersonalOwners(filter: Record<string, unknown>, callerId: string | null): Promise<unknown[]> {
   const ownerIds: unknown[] = await PublishedArtifact.distinct('ownerId', {
-    $and: [filter, { ownerId: { $ne: callerId }, publishedAs: { $ne: 'organization' } }],
+    $and: [
+      filter,
+      { ...(callerId === null ? {} : { ownerId: { $ne: callerId } }), publishedAs: { $ne: 'organization' } },
+    ],
   });
   const caller = OwnerIdSchema.safeParse(callerId);
   const owners = ownerIds

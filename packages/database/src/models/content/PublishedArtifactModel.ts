@@ -6,6 +6,7 @@ import type {
   PublishedArtifact as PublishedArtifactData,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
+import { UNLISTED_FROM_EXPLORE } from './exploreListedFilter';
 
 /**
  * PublishedArtifact - B4M's instantiation of the `artifact-publishing` blueprint.
@@ -292,6 +293,9 @@ const PublishedArtifactSchema = new Schema(
      *  `discoverable`, and like it only true while the page is open-public: every write that leaves
      *  that state, or changes `ownerId`, clears it. Query through exploreListedFilter. */
     listedInExplore: { type: Boolean, default: false },
+    /** Who Explore shows a listed page to. Absent reads as `members`; cleared with `listedInExplore`
+     *  (UNLISTED_FROM_EXPLORE). Query through explorePublicFilter. */
+    exploreAudience: { type: String, enum: ['members', 'everyone'], default: undefined },
     exploreStats: { type: ExploreStatsSubSchema, default: undefined },
     reactionCounts: { type: ReactionCountsSubSchema, default: undefined },
 
@@ -444,6 +448,22 @@ for (const period of ['day', 'week', 'month'] as const) {
     { partialFilterExpression: { listedInExplore: true, visibility: 'public', deletedAt: null } }
   );
 }
+// The same two for the signed-out listing (explorePublicFilter).
+const EXPLORE_PUBLIC_INDEX_OPTIONS = {
+  partialFilterExpression: {
+    exploreAudience: 'everyone',
+    listedInExplore: true,
+    visibility: 'public',
+    deletedAt: null,
+  },
+};
+PublishedArtifactSchema.index({ exploreAudience: 1, publishedAt: -1, publicId: 1 }, EXPLORE_PUBLIC_INDEX_OPTIONS);
+for (const period of ['day', 'week', 'month'] as const) {
+  PublishedArtifactSchema.index(
+    { exploreAudience: 1, [`exploreStats.${period}.score`]: -1, publishedAt: -1, publicId: 1 },
+    EXPLORE_PUBLIC_INDEX_OPTIONS
+  );
+}
 PublishedArtifactSchema.index({ moderationStatus: 1, reportCount: -1 }); // admin moderation queue
 PublishedArtifactSchema.index({ tier: 1, scopeId: 1, deletedAt: 1 }); // org-scope quota aggregation
 // Personal and project pages shared with an organization, for that org's members' page list.
@@ -586,7 +606,7 @@ export class PublishedArtifactRepository extends BaseRepository<IPublishedArtifa
   async transferOrgTierOwnership(organizationId: string, fromUserId: string, toUserId: string): Promise<number> {
     const result = await this.model.updateMany(
       { tier: 'organization', scopeId: organizationId, ownerId: fromUserId, ...PERSONAL_PUBLICATION_FILTER },
-      { $set: { ownerId: toUserId, listedInExplore: false } },
+      { $set: { ownerId: toUserId, ...UNLISTED_FROM_EXPLORE } },
       { runValidators: true }
     );
     return result.modifiedCount;

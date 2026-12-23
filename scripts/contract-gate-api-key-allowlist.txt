@@ -402,6 +402,7 @@ apps/client/pages/api/embed/serve.ts
 apps/client/pages/api/embed/session.ts
 apps/client/pages/api/embed/widget.ts
 apps/client/pages/api/entitlements/index.ts
+apps/client/pages/api/explore/public.ts  # deliberately unauthenticated (auth: false): the Explore list for signed-out visitors; reads only public, ungated pages whose owner chose to show them to everyone
 apps/client/pages/api/external-image.ts
 apps/client/pages/api/fabfiles/[id]/apply-auto-rename.ts
 apps/client/pages/api/fabfiles/[id]/apply-edit.ts

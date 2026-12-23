@@ -370,6 +370,7 @@ export const SettingKeySchema = z.enum([
   'EnableLatticeDefault',
   'EnableDataLakes',
   'EnableExplore',
+  'EnableExplorePublic',
   'EnableSpaces',
   'SpaceCreationRequiresPaidStanding',
   'SpaceMaxMembers',
@@ -2829,6 +2830,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableDeepResearch', order: 40 },
       { key: 'EnableDeepResearchDefault', order: 41 },
       { key: 'EnableExplore', order: 45 },
+      { key: 'EnableExplorePublic', order: 46 },
       { key: 'EnableLattice', order: 50 },
       { key: 'EnableLatticeDefault', order: 51 },
       { key: 'EnableMementos', order: 60 },
@@ -3488,6 +3490,16 @@ export const settingsMap = {
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 45,
+  }),
+  EnableExplorePublic: makeBooleanSetting({
+    key: 'EnableExplorePublic',
+    name: 'Open Explore to signed-out visitors',
+    defaultValue: false,
+    description:
+      'Lets people browse Explore without an account. They see only pages whose owners chose to show them to everyone. Needs Enable Explore. Off by default.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 46,
   }),
   EnableDataLakeSlackAdd: makeBooleanSetting({
     key: 'EnableDataLakeSlackAdd',
