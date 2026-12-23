@@ -145,10 +145,13 @@ Once a campaign is scheduled or sending, its template's content and its `variabl
 - `GET /api/admin/email/jobs/:id`: the campaign, with `overallStatus` (`sending`, `complete`, `partial`, `failed`).
 
 For an agent, addresses outside the staff domains are masked in the campaign list and detail, the `analytics` attempts,
-`GET /api/admin/email/jobs/:id/recipients` and `GET /api/admin/email/attempts/:id`. An API key needs `admin:*` for
-those last two; `email-campaigns:write` does not reach them. Attempts leave out the rendered body and tracking token,
-and for a recipient outside the staff domains also the rendered subject and clicked links. `analytics` and `recipients` take no `search`.
+`GET /api/admin/email/jobs/:id/recipients` and `GET /api/admin/email/attempts/:id`. Attempts leave out the rendered body
+and tracking token. For a recipient outside the staff domains they also leave out the rendered subject and clicked
+links, and mask the address in the error text. `analytics` and `recipients` take no `search`.
 `GET /api/admin/email/jobs/:id/preview-for-user` returns the rendered email for the one user it is given.
+
+An API key needs `admin:*` for `recipients`, `attempts/:id` and `preview-for-user`; `email-campaigns:write` does not
+reach them.
 
 When a send finishes, one summary (name, category, sender, counts) is posted to the email-audit Slack channel.
 

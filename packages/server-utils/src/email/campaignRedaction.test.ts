@@ -71,6 +71,23 @@ describe('redactAttemptForAgent', () => {
     });
   });
 
+  it.each([
+    {
+      name: 'a local part with regex characters',
+      recipientEmail: 'jane+news@outside.example',
+      errorMessage: '550 <jane+news@outside.example>: user unknown',
+      expected: '550 <j***@outside.example>: user unknown',
+    },
+    {
+      name: 'a one-letter local part, leaving longer words alone',
+      recipientEmail: 'e@outside.example',
+      errorMessage: '550 <e@outside.example>: mailbox unavailable',
+      expected: '550 <e***@outside.example>: mailbox unavailable',
+    },
+  ])('masks $name in the error text', ({ recipientEmail, errorMessage, expected }) => {
+    expect(redactAttemptForAgent({ recipientEmail, errorMessage }, staffDomains).errorMessage).toBe(expected);
+  });
+
   it('keeps all three for a staff recipient', () => {
     const attempt = { recipientEmail: 'jane.doe@staff.example', ...personalised };
     expect(redactAttemptForAgent(attempt, staffDomains)).toEqual(attempt);
