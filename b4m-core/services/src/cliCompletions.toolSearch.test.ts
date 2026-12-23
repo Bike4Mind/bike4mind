@@ -5,6 +5,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  * adapter for each backend, and provider blocks reach onChunk untouched.
  */
 // The free-tier gate reads settings these fixtures do not model; llm/modelAdmission.test.ts covers it.
+// These fixtures use older model ids as stand-ins; run them as given. Retired-id resolution is
+// covered in cliCompletions.modelAlias.test.ts.
+vi.mock('@bike4mind/llm-adapters/resolveDeprecatedModel', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/llm-adapters/resolveDeprecatedModel')>()),
+  resolveDeprecatedModelId: (modelId: string) => modelId,
+  resolveSuccessorChain: (modelId: string) => modelId,
+}));
+
 vi.mock('./llm/modelAdmission', async importOriginal => ({
   ...(await importOriginal<typeof import('./llm/modelAdmission')>()),
   loadFreeTierAllowedModels: async () => undefined,

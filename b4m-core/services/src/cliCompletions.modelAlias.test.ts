@@ -65,7 +65,7 @@ vi.mock('@bike4mind/common', async importOriginal => ({
 }));
 
 import { BadRequestError, ChatModels, ModelBackend } from '@bike4mind/common';
-import { executeCompletion } from './cliCompletions';
+import { executeCompletion, resolveRequestedModelId } from './cliCompletions';
 import { getEffectiveLLMApiKeys } from './apiKeyService';
 import { getAvailableModels, getLlmByModel, isModelProviderConfigured } from '@bike4mind/llm-adapters';
 
@@ -314,7 +314,7 @@ describe('executeCompletion - OpenAI bare model alias resolution', () => {
 
     const rejection = executeCompletion({
       ...baseParams,
-      model: ChatModels.GEMINI_2_5_FLASH,
+      model: ChatModels.GEMINI_3_1_FLASH_LITE,
       db,
       logger: logger as never,
     });
@@ -324,7 +324,7 @@ describe('executeCompletion - OpenAI bare model alias resolution', () => {
     });
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining('provider check failed'),
-      expect.objectContaining({ model: ChatModels.GEMINI_2_5_FLASH })
+      expect.objectContaining({ model: ChatModels.GEMINI_3_1_FLASH_LITE })
     );
   });
 
@@ -336,5 +336,31 @@ describe('executeCompletion - OpenAI bare model alias resolution', () => {
     await expect(executeCompletion({ ...baseParams, model: 'constructor', db })).rejects.toThrow(
       "Unknown model 'constructor'. List the models you can call with GET /api/v1/models."
     );
+  });
+});
+
+describe('executeCompletion - retired model ids', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedModelInfoId = undefined;
+    capturedCompleteModel = undefined;
+  });
+
+  it.each([
+    ['us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'global.anthropic.claude-sonnet-5-5'],
+    ['claude-sonnet-4-5-20250929', 'claude-sonnet-5-5'],
+  ])('runs %s on its successor %s', async (retired, successor) => {
+    vi.mocked(getAvailableModels).mockResolvedValueOnce([{ ...DATED_GPT_4_1, id: successor }] as never);
+    const { db } = buildDb();
+
+    await executeCompletion({ ...baseParams, model: retired, db });
+
+    expect(capturedModelInfoId).toBe(successor);
+    expect(capturedCompleteModel).toBe(successor);
+  });
+
+  it('gives catalog lookups the id executeCompletion runs', () => {
+    expect(resolveRequestedModelId('claude-sonnet-4-5-20250929')).toBe('claude-sonnet-5-5');
+    expect(resolveRequestedModelId('gpt-4.1')).toBe('gpt-4.1-2025-04-14');
   });
 });

@@ -57,7 +57,7 @@ vi.mock('@bike4mind/services/cliCompletions', async () => {
   const actual = await vi.importActual<typeof import('@bike4mind/services/cliCompletions')>(
     '@bike4mind/services/cliCompletions'
   );
-  return { executeCompletion: mockExecuteCompletion, resolveOpenAiBareModelAlias: actual.resolveOpenAiBareModelAlias };
+  return { executeCompletion: mockExecuteCompletion, resolveRequestedModelId: actual.resolveRequestedModelId };
 });
 
 vi.mock('@bike4mind/services/llm', async () => {
@@ -1107,7 +1107,7 @@ describe('POST /api/embed/chat - server-side tools', () => {
     ['global.anthropic.claude-sonnet-5', 'bedrock'],
     ['claude-sonnet-5', 'anthropic'],
     ['gpt-4.1-mini-2025-04-14', 'openai'],
-    ['gemini-2.5-flash', 'gemini'],
+    ['gemini-3.1-flash-lite', 'gemini'],
   ])('accepts adapter-literal model %s, which carries a backend and no adapterFamily', async (id, backend) => {
     // Only a model the catalog resolved carries adapterFamily. Every built-in model
     // routes on backend alone, so a family-only gate refuses all of them.

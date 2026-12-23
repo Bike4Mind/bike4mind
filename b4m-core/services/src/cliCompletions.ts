@@ -89,6 +89,7 @@ import {
   isModelProviderConfigured,
   isAdaptiveThinkingByDefault,
 } from '@bike4mind/llm-adapters';
+import { resolveDeprecatedModelId, resolveSuccessorChain } from '@bike4mind/llm-adapters/resolveDeprecatedModel';
 import { sentBelowReasoningFloor } from '@bike4mind/llm-adapters/model-sizing';
 import { WORKFLOW_REMINDER_MARKER } from '@bike4mind/agents';
 import { Logger } from '@bike4mind/observability';
@@ -643,6 +644,16 @@ export function resolveOpenAiBareModelAlias(modelId: string): string {
   return OPENAI_BARE_MODEL_ALIASES.get(modelId) ?? modelId;
 }
 
+/**
+ * The model id executeCompletion runs and bills: a bare OpenAI alias expanded, then a retired id
+ * followed to its successor. Callers that look up the request model in the catalog themselves
+ * (logCompletionAnalytics, the embed route) use this so they find the same row. Silent: only
+ * executeCompletion logs the sunset redirect, once per request.
+ */
+export function resolveRequestedModelId(modelId: string): string {
+  return resolveSuccessorChain(resolveOpenAiBareModelAlias(modelId));
+}
+
 async function resolveCallerThinkingVisibility(
   params: Pick<CompletionParams, 'getThinkingVisibility' | 'userId' | 'db'>,
   actor: IUserDocument | null,
@@ -688,7 +699,8 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       { errorCode: UNKNOWN_MODEL_ERROR_CODE }
     );
   }
-  const model = resolveOpenAiBareModelAlias(params.model);
+  // Same value as resolveRequestedModelId; this call also logs and counts the sunset redirect.
+  const model = resolveDeprecatedModelId(resolveOpenAiBareModelAlias(params.model), 'api completions');
   // Callers write multimodal parts in whichever dialect their SDK speaks and the wire
   // schema accepts any of them (z.array(z.any())). Canonicalize once, here, so the
   // token estimate below and every backend translator read the same shape.
