@@ -2,6 +2,7 @@ import type {
   AnnotationDto,
   CommentPolicy,
   CreateAnnotationRequest,
+  PublishedAs,
   PublishScopeTier,
   PublishVisibility,
   UpdateAnnotationRequest,
@@ -18,9 +19,9 @@ import {
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 // Through the barrel (a lazy cycle: only used inside functions) so callers that mock the barrel
 // mock the visibility gate and owner check these services run.
-import { checkVisibility, loadLiveOwner } from '@server/services/publish';
+import { checkVisibility, loadLivePublisher } from '@server/services/publish';
 import type { PublishUser } from './checkScopePermission';
-import { mayManagePublication, ownerHoldsPublication } from './publicationControl';
+import { mayManagePublication, ownerHoldsPublication, type ControlledPublication } from './publicationControl';
 import { enforceExposureCeiling, pageAudience } from './exposureCeiling';
 import type { PublicationCredential } from './organizationPolicy';
 
@@ -58,7 +59,13 @@ export function authorDisplayName(user: Express.User): string {
  *  - restricted  -> admin, or the owner while they still hold the page (per-user allowlist deferred)
  */
 export async function canAnnotate(
-  artifact: { commentPolicy: CommentPolicy; ownerId: string; tier: PublishScopeTier; scopeId: string },
+  artifact: {
+    commentPolicy: CommentPolicy;
+    ownerId: string;
+    tier: PublishScopeTier;
+    scopeId: string;
+    publishedAs: PublishedAs | null | undefined;
+  },
   user: PublishUser | undefined,
   passedVisibilityGate: boolean
 ): Promise<boolean> {
@@ -120,6 +127,7 @@ interface ArtifactGateLean {
   ownerId: string;
   tier: PublishScopeTier;
   scopeId: string;
+  publishedAs: PublishedAs | null | undefined;
   commentPolicy: CommentPolicy;
   sha256Index?: string;
   // Required (explicit null) to match VisibilityCheckArtifact - the gate is enforced off this
@@ -132,11 +140,11 @@ interface ArtifactGateLean {
 async function loadArtifact(publicId: string): Promise<ArtifactGateLean | null> {
   const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
     .select(
-      'publicId visibility ownerId tier scopeId commentPolicy sha256Index accessGate shareTokens agentUpdatePermission'
+      'publicId visibility ownerId tier scopeId publishedAs commentPolicy sha256Index accessGate shareTokens agentUpdatePermission'
     )
     .lean<Omit<ArtifactGateLean, 'accessGate'> & { accessGate?: ArtifactGateLean['accessGate'] }>();
   // Same owner check as the serve route: an artifact whose page 404s must not list or take comments.
-  if (!doc || !(await loadLiveOwner(doc.ownerId))) return null;
+  if (!doc || !(await loadLivePublisher(doc))) return null;
   return { ...doc, accessGate: doc.accessGate ?? null };
 }
 
@@ -150,12 +158,17 @@ const isOpenPublic = (a: ArtifactGateLean) => a.visibility === 'public' && !a.ac
 
 async function mayModerate(publicId: string, user: { id: string; isAdmin?: boolean | null }): Promise<boolean> {
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-    .select('ownerId tier scopeId')
-    .lean<{ ownerId: string; tier: PublishScopeTier; scopeId: string } | null>();
+    .select('ownerId tier scopeId publishedAs')
+    .lean<ControlledPublication | null>();
   return (
     !!artifact &&
     (await mayManagePublication(
-      { ownerId: String(artifact.ownerId), tier: artifact.tier, scopeId: String(artifact.scopeId) },
+      {
+        ownerId: String(artifact.ownerId),
+        tier: artifact.tier,
+        scopeId: String(artifact.scopeId),
+        publishedAs: artifact.publishedAs,
+      },
       user
     ))
   );

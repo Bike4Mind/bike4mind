@@ -262,6 +262,48 @@ describe('scanProjectFolder', () => {
     expect(scan.pagePath).toBeUndefined();
   });
 
+  it('finds a logo and screenshots one level into a monorepo with no root page', async () => {
+    const root = await project({
+      'package.json': JSON.stringify({ name: 'mono' }),
+      'docs-site/static/img/b4m-logo.png': 'logo',
+      'docs-site/static/img/architecture.png': 'diagram',
+      'apps/web/public/dashboard-screenshot.png': 'shot1',
+      'apps/web/public/guide.png': 'not a screen',
+      'apps/web/public/screenshots/editor.webp': 'shot2',
+      'apps/web/public/screens.gif': 'gif',
+      'packages/ui/assets/demo.jpg': 'shot3',
+      'apps/web/node_modules/x/screenshot.png': 'dep',
+      'docs/empty-preview.png': '',
+    });
+    const scan = await scanProjectFolder(root);
+    expect(scan.pagePath).toBeUndefined();
+    expect(scan.logoPath).toBe(join(root, 'docs-site/static/img/b4m-logo.png'));
+    expect(scan.screenPaths).toEqual([
+      join(root, 'apps/web/public/dashboard-screenshot.png'),
+      join(root, 'apps/web/public/screenshots/editor.webp'),
+      join(root, 'packages/ui/assets/demo.jpg'),
+    ]);
+  });
+
+  it('falls back to a package favicon for the logo', async () => {
+    const root = await project({ 'apps/desktop/src/renderer/favicon.png': 'icon' });
+    expect((await scanProjectFolder(root)).logoPath).toBe(join(root, 'apps/desktop/src/renderer/favicon.png'));
+  });
+
+  it('does not follow symlinked folders or images, nor gitignored ones', async () => {
+    const outside = await project({ 'screenshot.png': 'outside', 'public/demo.png': 'outside' });
+    const root = await project({
+      '.gitignore': 'apps/secret/\n',
+      'apps/secret/public/screenshot.png': 'hidden',
+      'apps/web/public/.keep': '',
+    });
+    await symlink(join(outside, 'screenshot.png'), join(root, 'apps/web/public/screenshot.png'));
+    await symlink(join(outside, 'public'), join(root, 'apps/linked'));
+    const scan = await scanProjectFolder(root);
+    expect(scan.screenPaths).toBeUndefined();
+    expect(scan.logoPath).toBeUndefined();
+  });
+
   it('reuses a recent scan for the same folder', async () => {
     const root = await project(SITE);
     const first = scanProjectFolderCached(root, 1000);

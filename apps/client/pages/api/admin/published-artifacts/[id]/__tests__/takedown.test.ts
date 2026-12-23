@@ -223,6 +223,17 @@ describe('POST /api/admin/published-artifacts/:id/takedown', () => {
     expect(res._getStatusCode()).toBe(200);
   });
 
+  it('lets a delegate act on an official post whose author account is gone, but not on such a personal page', async () => {
+    const user = { id: 'u1', isAdmin: false, adminPermissions: ['users:moderate'] };
+    mockFindOneAndUpdate.mockResolvedValue(updatedDoc());
+    mockFindOwner.mockResolvedValue(null);
+    await expect(run({ method: 'POST', user }).promise).rejects.toThrow('Artifact owner not found');
+    mockFindArtifact.mockResolvedValue({ ownerId: 'gone', publishedAs: 'organization' });
+    const { res, promise } = run({ method: 'POST', user });
+    await promise;
+    expect(res._getStatusCode()).toBe(200);
+  });
+
   it('takes a page down atomically, resolves reports, and purges the CDN', async () => {
     mockFindOneAndUpdate.mockResolvedValue(updatedDoc());
     const { res, promise } = run({ method: 'POST', user: ADMIN, body: { reason: 'phishing host' } });

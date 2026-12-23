@@ -56,6 +56,11 @@ export const newWebChatRequestSchema = z.object({
   model: z.string().min(1),
   prompt: z.string(),
   attachments: z.number().int().nonnegative(),
+  /** "New chat in project": the Bike4Mind project the new notebook joins before its first turn. */
+  projectId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,64}$/)
+    .optional(),
 });
 export type NewWebChatRequest = z.infer<typeof newWebChatRequestSchema>;
 

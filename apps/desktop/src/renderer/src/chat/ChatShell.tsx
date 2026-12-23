@@ -1,5 +1,14 @@
 import type { BulkDeleteRequest } from './BulkDeleteDialog';
-import { draftCanStartOnWeb, isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
+import {
+  draftCanStartOnWeb,
+  isLinkedChatBusy,
+  isLinkedWebSession,
+  LINKED_OFFLINE_REASON,
+  localCopyExplanation,
+} from '@shared/webLinkedChat';
+import { projectByNotebook, webNotebookIdOf } from '@shared/webProjects';
+import { ProjectBreadcrumb } from './ProjectsSidebar';
+import { useWebProjects } from './useWebProjects';
 import {
   Suspense,
   useCallback,
@@ -143,7 +152,7 @@ import { createPullRequestPrompt } from './changesBarModel';
 import { useWorkspaceChanges } from './useWorkspaceChanges';
 import { openInSessionBrowser } from './prLinks';
 import { usePrSummaries, usePullRequest } from './usePullRequest';
-import { SessionList } from './SessionList';
+import { SessionList, type SidebarWebProjects } from './SessionList';
 import { isUntouchedImport, nestedSessionsOf, projectForGroup, projectKeyOf } from './grouping';
 import { useImportedInline } from './importedInline';
 import {
@@ -588,6 +597,9 @@ export function ChatShell({
   const linkedWebChat = !!conversation.session && isLinkedWebSession(conversation.session);
   const [importState] = useClaudeImport();
   const webSyncOn = !!importState?.signedIn && importState.web.settings.enabled;
+  const projectsOn = webSyncOn && mode === 'chat';
+  const webProjectsState = useWebProjects(projectsOn);
+  const [projectReveal, setProjectReveal] = useState<{ sessionId: string; at: number } | undefined>(undefined);
   const draftMayStartOnWeb =
     !!draftSession && activeHost === LOCAL_HOST_ID && webSyncOn && draftCanStartOnWeb(draftSession);
   const webChatCatalog = useWebChatModelCatalog(linkedWebChat || draftMayStartOnWeb);
@@ -2021,6 +2033,40 @@ export function ChatShell({
     if (created) setActiveId(created);
     setComposerFocus(request => request + 1);
   }, [startSession, markSessionStart]);
+  const startDraft = sessionDraft.start;
+  const onNewChatInProject = useCallback(
+    (projectId: string) => {
+      setScreen('conversation');
+      markSessionStart('new');
+      clearCodeError();
+      const created = startDraft('chat', {}, undefined, LOCAL_HOST_ID, projectId);
+      if (created) setActiveId(created);
+      setComposerFocus(request => request + 1);
+    },
+    [startDraft, markSessionStart, clearCodeError]
+  );
+  const sidebarProjects = useMemo<SidebarWebProjects | undefined>(() => {
+    if (!projectsOn || webProjectsState.status === 'off') return undefined;
+    const api = window.b4m.webProjects;
+    return {
+      state: webProjectsState,
+      onRetry: () => void api.refresh(),
+      onCreate: (name, sessionId) => api.create({ name, ...(sessionId ? { sessionId } : {}) }),
+      onAdd: (sessionId, projectId) => api.add({ sessionId, projectId }),
+      onRemove: (sessionId, projectId) => api.remove({ sessionId, projectId }),
+      onNewChat: onNewChatInProject,
+      onOpenOnWeb: projectId => void api.openOnWeb(projectId),
+    };
+  }, [projectsOn, webProjectsState, onNewChatInProject]);
+  // The open chat's project, from the project's own session list: a draft started from a project
+  // shows it before its first send, which adds it there.
+  const headerProject = useMemo(() => {
+    if (webProjectsState.status !== 'ready' || !projectsOn) return undefined;
+    const { projects } = webProjectsState;
+    if (draftActive) return projects.find(project => project.id === sessionDraft.webProjectId);
+    const notebookId = activeSummary ? webNotebookIdOf(activeSummary) : undefined;
+    return notebookId ? projectByNotebook(projects).get(notebookId) : undefined;
+  }, [webProjectsState, projectsOn, draftActive, sessionDraft.webProjectId, activeSummary]);
   // The app menu's New Chat (Cmd+N), once the last conversation is restored.
   useNewChatRequests(onCreate, !settling);
 
@@ -2617,6 +2663,9 @@ export function ChatShell({
             explanation={conversation.localCopy.explanation}
             onCancel={keepSynced}
             onContinue={openLocalCopy}
+            {...(headerProject && {
+              explanation: `${conversation.localCopy.explanation ?? localCopyExplanation(conversation.localCopy.reason)} The copy is not part of ${headerProject.name}.`,
+            })}
           />
         </Suspense>
       )}
@@ -2750,6 +2799,8 @@ export function ChatShell({
           )
         ) : inAgents || inBob ? null : (
           <SessionList
+            webProjects={sidebarProjects}
+            revealRequest={projectReveal}
             sessions={sessions}
             mode={mode}
             loading={loading}
@@ -2961,6 +3012,12 @@ export function ChatShell({
                     >
                       Temporary
                     </Chip>
+                  )}
+                  {headerProject && activeId && (
+                    <ProjectBreadcrumb
+                      name={headerProject.name}
+                      onReveal={() => setProjectReveal({ sessionId: activeId, at: Date.now() })}
+                    />
                   )}
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     {/* A failed open is read-only, the copy last seen included, so its title cannot be renamed. */}

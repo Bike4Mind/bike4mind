@@ -64,6 +64,7 @@ import {
   clearRecentArtifacts,
   clearSessionScopedViewerState,
   saveOpenArtifactContent,
+  setPendingMessageFiles,
 } from '@client/app/hooks/useSessionLayout';
 import { getContentFromFabfile } from '@client/app/utils/fabFileUtils';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
@@ -87,6 +88,7 @@ import {
 import ChessBoard from '../Chess/ChessBoard';
 import InteractiveChessBoard from '../Chess/InteractiveChessBoard';
 import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
+import { useFileUrlWhenReady } from '@client/app/hooks/useFileUrlWhenReady';
 import { StreamedChatCompletionAction, type IMessageDataToClient } from '@bike4mind/common';
 import { z } from 'zod';
 import XLSXViewer from './XLSXViewer';
@@ -1115,6 +1117,32 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     }
   };
 
+  // An Office edit moves the file to a new storage path, which kills the link every open copy holds, so
+  // the fresh file replaces it in each source knowledgeItems reads. A new chat's files sit under ''.
+  const refreshEditedFile = async (fileId: string) => {
+    const refreshedFile = await getFabFileByIdFromServer(fileId);
+    const swap = (files: IFabFileDocument[]) => files.map(f => (f.id === fileId ? refreshedFile : f));
+
+    setWorkBenchFiles(currentSessionId ?? '', swap);
+    queryClient.setQueryData<IFabFileDocument[]>(
+      fabFileKeys.ownBySession(currentSessionId ?? ''),
+      files => files && swap(files)
+    );
+    queryClient.setQueriesData<IFabFileDocument[]>(
+      { queryKey: ['system-prompt-files'] },
+      files => files && swap(files)
+    );
+    setPendingMessageFiles(items =>
+      items.map(item => (item.fabFile.id === fileId ? { ...item, fabFile: refreshedFile } : item))
+    );
+    if (useSessionLayout.getState().previewFile?.id === fileId) {
+      setSessionLayout({ previewFile: refreshedFile });
+    }
+    // SessionsContext rebuilds a notebook's files from the cached file list, which still holds the dead link.
+    queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
+    setFileRefreshKey(prev => prev + 1);
+  };
+
   const handleEditSubmit = async (instruction: string, options: EditOptions) => {
     const currentItem = knowledgeItems[selectedTabIndex];
     if (!currentItem || currentItem.type !== 'file') return;
@@ -1133,15 +1161,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
 
       if (options.applyImmediately) {
         toast.success('Edit applied successfully');
-        // Refetch to get a fresh signed URL and bypass the cache.
-        const refreshedFile = await getFabFileByIdFromServer(fileId);
-        if (currentSessionId) {
-          setWorkBenchFiles(
-            currentSessionId,
-            workBenchFiles.map(f => (f.id === fileId ? refreshedFile : f))
-          );
-        }
-        setFileRefreshKey(prev => prev + 1);
+        await refreshEditedFile(fileId);
       } else if (options.returnDiff) {
         setEditResult(response.data);
         setIsDiffPreviewOpen(true);
@@ -1173,15 +1193,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       setIsDiffPreviewOpen(false);
       setEditResult(null);
 
-      // Refetch to get a fresh signed URL and bypass the cache.
-      const refreshedFile = await getFabFileByIdFromServer(fileId);
-      if (currentSessionId) {
-        setWorkBenchFiles(
-          currentSessionId,
-          workBenchFiles.map(f => (f.id === fileId ? refreshedFile : f))
-        );
-      }
-      setFileRefreshKey(prev => prev + 1);
+      await refreshEditedFile(fileId);
     } catch (error) {
       console.error('Apply edit failed:', error);
       toast.error(serverStorageLimitMessage(error) ?? 'Failed to apply changes');
@@ -2485,7 +2497,7 @@ const KnowledgeContent: React.FC<{
  */
 export const FileContent = ({
   file,
-  signedUrl,
+  signedUrl: initialSignedUrl,
   fetching,
   bustCache = false,
   showLineNumbers = false,
@@ -2499,6 +2511,7 @@ export const FileContent = ({
   const [content, setContent] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
   const [readyToShow, setReadyToShow] = useState(false);
+  const signedUrl = useFileUrlWhenReady(file, initialSignedUrl);
   // The passage a citation click asked us to mark (#3038), narrowed to THIS file. The anchor is a
   // single store slot shared by every open tab, so without the id guard a citation into one
   // document would mark whatever text happens to collide in the others.

@@ -19,6 +19,7 @@ import {
   abuseEvalSetRepository,
   shadowDetectionRepository,
   campaignWatchRepository,
+  detectionKeepActiveRepository,
   withTransaction,
   deleteFeedbackAiForUser,
   deleteOrgAlertsForUser,
@@ -216,7 +217,11 @@ async function purgePublishedOriginals(
 ) {
   const publications = collectionFor('PublishedArtifact');
   const ownedPublications = {
-    $or: [{ ownerId: userId }, { tier: 'organization', scopeId: { $in: personalOrganizationIds } }],
+    $or: [
+      // An official post stays with its organization; the erasure registry clears the author's id from it.
+      { ownerId: userId, publishedAs: { $ne: 'organization' } },
+      { tier: 'organization', scopeId: { $in: personalOrganizationIds } },
+    ],
   };
   const pathSegment = z.string().regex(/^[A-Za-z0-9_-]+$/);
   const schema = z.object({
@@ -610,6 +615,7 @@ export async function purgeAccountContent(userId: string, { logger, assertLease 
   await authEventRepository.deleteAllForUser(userId);
   await shadowDetectionRepository.removeUser(userId);
   await campaignWatchRepository.removeUser(userId);
+  await detectionKeepActiveRepository.removeUser(userId);
   await abuseEvalSetRepository.removeUser(userId);
   logger.info(`[AccountDeletion] Purged personal content for user ${userId}`);
 }

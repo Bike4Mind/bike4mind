@@ -840,12 +840,18 @@ export async function shellApproval(
     const deletesByText = unreadShellParts(command).some(part => deletesFiles(shellWords(part)));
     // An unread command may write, so outside a profile that contains it every mode asks (see unreadWrite below).
     const unreadWrite = !containsUnreadWrites(plan);
+    // The scan is lost, but the text may still run a file this session wrote; outside a profile that covers it, ask.
+    const unreadScript = await sessionScriptRun(command, startDirectory, context.sessionId).catch(() => ({}));
+    const unreadSessionCode = unreadScript !== null && !containsSessionCode(plan);
     const lead: { sentence: string; code: ApprovalReasonCode }[] = [
       ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
       ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
       ...floorSentences.map(([code, sentence]) => ({ sentence, code })),
       ...(deletesByText ? [{ sentence: DELETE_SENTENCE, code: 'recursive-delete' as const }] : []),
       ...(unreadWrite ? [{ sentence: UNREAD_WRITE_SENTENCE, code: 'unread-write' as const }] : []),
+      ...(unreadSessionCode
+        ? [{ sentence: 'Runs code set up in this session outside the sandbox.', code: 'session-code-outside' as const }]
+        : []),
     ];
     return {
       ...unread,
@@ -859,6 +865,7 @@ export async function shellApproval(
               ...(escapeSentence ? ['escape' as const] : []),
               ...(settingsSentence ? ['protected' as const] : []),
               ...(unreadWrite ? ['unread-write' as const] : []),
+              ...(unreadSessionCode ? ['session-code-outside' as const] : []),
               ...(unread.effects ?? []),
             ],
             ...(escapeSentence ? { allowOnce: true as const } : {}),
@@ -1290,6 +1297,7 @@ export async function shellApproval(
   );
   const impliedPush = await impliedPushDestination(scan);
   for (const [code, sentence] of shellFloorReasons({
+    script: command,
     commands: scan.commands.map(entry => ({
       words: entry.words,
       // A deleting part the scan could not place is held whenever the script writes outside at all.

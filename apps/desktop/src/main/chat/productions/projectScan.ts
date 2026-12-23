@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { open, realpath } from 'node:fs/promises';
+import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, join, posix, relative, sep } from 'node:path';
 
 /**
@@ -24,9 +24,17 @@ export interface ProjectScan {
   logoPath?: string;
   /** A static index.html that can be loaded for screenshots. */
   pagePath?: string;
+  /** Image files that look like product screenshots, real paths inside `folder`, for a folder with no page. */
+  screenPaths?: string[];
 }
 
 const MAX_TEXT_BYTES = 256 * 1024;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const SCREENS_MAX = 6;
+/** Workspace packages looked into under each of apps/ and packages/. */
+const PACKAGES_MAX = 24;
+/** Entries read from one directory listing. */
+const LIST_MAX = 200;
 const SUMMARY_MAX = 600;
 const TEXT_MAX = 160;
 const COPY_MAX = 6;
@@ -457,6 +465,44 @@ const LOGO_NAMES = [
 ];
 const LOGO_EXTENSIONS = ['.png', '.webp', '.jpg', '.jpeg'];
 
+/** Where a monorepo keeps its images: a fixed list one level deep, never a recursive walk. */
+const ROOT_IMAGE_DIRECTORIES = [
+  'docs-site/static/img',
+  'docs',
+  'docs/images',
+  'docs/img',
+  'docs/assets',
+  '.github',
+  '.github/assets',
+  '.github/images',
+  'public',
+  'assets',
+  'images',
+  'static/img',
+];
+const WORKSPACE_ROOTS = ['apps', 'packages'];
+const PACKAGE_IMAGE_DIRECTORIES = [
+  '',
+  'public',
+  'public/images',
+  'public/img',
+  'assets',
+  'src/assets',
+  'src/renderer',
+  'static/img',
+];
+const LOGO_FILE = /logo/i;
+const ICON_FILE = /^(favicon|icon|apple-touch-icon)\.(png|jpe?g|webp)$/i;
+const SCREEN_FILE = /(^|[^a-z])(screenshots?|screens?|ui|demo|preview)([^a-z]|$)/i;
+const SCREEN_DIRECTORY = /^(screenshots?|screens)$/i;
+const isImageName = (name: string) => LOGO_EXTENSIONS.some(extension => name.toLowerCase().endsWith(extension));
+
+interface ListedEntry {
+  name: string;
+  file: boolean;
+  directory: boolean;
+}
+
 /** The folder's files, read only through the skip rules and only from inside the folder. */
 class FolderReader {
   private constructor(
@@ -514,13 +560,15 @@ class FolderReader {
     return null;
   }
 
-  async isFile(relativePath: string): Promise<string | null> {
+  /** The real path of a non-empty regular file under the image size cap. */
+  async imageFile(relativePath: string): Promise<string | null> {
     const path = await this.locate(relativePath);
     if (!path) return null;
     try {
       const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
-        return (await file.stat()).isFile() ? path : null;
+        const info = await file.stat();
+        return info.isFile() && info.size > 0 && info.size <= MAX_IMAGE_BYTES ? path : null;
       } finally {
         await file.close();
       }
@@ -528,6 +576,73 @@ class FolderReader {
       return null;
     }
   }
+
+  /**
+   * Up to LIST_MAX entries, sorted after reading; empty when a rule refuses the directory or its path uses a symlink.
+   * Symlinked entries report neither file nor directory, so they are never followed.
+   */
+  async list(relativeDir: string): Promise<ListedEntry[]> {
+    const normalized = posix.normalize(relativeDir.replace(/\\/g, '/')).replace(/^\/+|\/+$/g, '');
+    if (!normalized || normalized === '.' || !isScannablePath(`${normalized}/_`) || this.ignored(normalized)) return [];
+    const path = join(this.root, normalized);
+    try {
+      if (!(await lstat(path)).isDirectory() || (await realpath(path)) !== path) return [];
+      const entries: ListedEntry[] = [];
+      const directory = await opendir(path);
+      for await (const entry of directory) {
+        entries.push({ name: entry.name, file: entry.isFile(), directory: entry.isDirectory() });
+        if (entries.length === LIST_MAX) break;
+      }
+      return entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    } catch {
+      return [];
+    }
+  }
+}
+
+interface LayoutImages {
+  logos: string[];
+  icons: string[];
+  screens: string[];
+}
+
+/** Logo, icon and screenshot-like images in the common monorepo image folders, folder-relative, in search order. */
+async function findLayoutImages(reader: FolderReader): Promise<LayoutImages> {
+  const directories = [...ROOT_IMAGE_DIRECTORIES];
+  for (const workspace of WORKSPACE_ROOTS) {
+    const packages = (await reader.list(workspace)).filter(entry => entry.directory).slice(0, PACKAGES_MAX);
+    for (const pkg of packages) {
+      directories.push(...PACKAGE_IMAGE_DIRECTORIES.map(sub => posix.join(workspace, pkg.name, sub)));
+    }
+  }
+  const found: LayoutImages = { logos: [], icons: [], screens: [] };
+  for (const dir of directories) {
+    const entries = await reader.list(dir);
+    for (const entry of entries) {
+      if (entry.file && isImageName(entry.name)) {
+        const path = posix.join(dir, entry.name);
+        if (LOGO_FILE.test(entry.name)) found.logos.push(path);
+        else if (ICON_FILE.test(entry.name)) found.icons.push(path);
+        else if (SCREEN_FILE.test(entry.name.replace(/\.[^.]+$/, ''))) found.screens.push(path);
+      } else if (entry.directory && SCREEN_DIRECTORY.test(entry.name)) {
+        const inner = posix.join(dir, entry.name);
+        for (const image of await reader.list(inner)) {
+          if (image.file && isImageName(image.name)) found.screens.push(posix.join(inner, image.name));
+        }
+      }
+    }
+  }
+  return found;
+}
+
+async function findScreens(reader: FolderReader, candidates: readonly string[], logoPath: string | undefined) {
+  const screens: string[] = [];
+  for (const candidate of new Set(candidates)) {
+    const path = await reader.imageFile(candidate);
+    if (path && path !== logoPath && !screens.includes(path)) screens.push(path);
+    if (screens.length >= SCREENS_MAX) break;
+  }
+  return screens;
 }
 
 /** Folder-relative candidates for a page reference: `/logo.png` is served from `public/` in most setups. */
@@ -539,16 +654,23 @@ function pageReference(pageName: string, reference: string | undefined): string[
   return [posix.join(posix.dirname(pageName), clean)];
 }
 
-async function findLogo(reader: FolderReader, pageName: string | undefined, page: PageFacts | undefined) {
+async function findLogo(
+  reader: FolderReader,
+  pageName: string | undefined,
+  page: PageFacts | undefined,
+  layout: LayoutImages
+) {
   const candidates = [
     ...LOGO_NAMES.flatMap(name => LOGO_EXTENSIONS.map(extension => `${name}${extension}`)),
     ...(pageName && page ? [...pageReference(pageName, page.icon), ...pageReference(pageName, page.ogImage)] : []),
+    ...layout.logos,
     'public/favicon.png',
     'public/apple-touch-icon.png',
+    ...layout.icons,
   ];
   for (const candidate of candidates) {
-    if (!LOGO_EXTENSIONS.some(extension => candidate.toLowerCase().endsWith(extension))) continue;
-    const path = await reader.isFile(candidate);
+    if (!isImageName(candidate)) continue;
+    const path = await reader.imageFile(candidate);
     if (path) return path;
   }
   return undefined;
@@ -587,8 +709,10 @@ export async function scanProjectFolder(folder: string): Promise<ProjectScan> {
     .filter((line): line is string => !!line)
     .filter((line, index, all) => all.indexOf(line) === index)
     .slice(0, COPY_MAX);
-  const logoPath = await findLogo(reader, page?.name, pageFacts);
+  const layout = await findLayoutImages(reader);
+  const logoPath = await findLogo(reader, page?.name, pageFacts, layout);
   const pagePath = page ? ((await reader.locate(page.name)) ?? undefined) : undefined;
+  const screenPaths = await findScreens(reader, layout.screens, logoPath);
 
   return {
     folder: reader.root,
@@ -600,6 +724,7 @@ export async function scanProjectFolder(folder: string): Promise<ProjectScan> {
     ...(fontFamily ? { fontFamily } : {}),
     ...(logoPath ? { logoPath } : {}),
     ...(pagePath ? { pagePath } : {}),
+    ...(screenPaths.length ? { screenPaths } : {}),
   };
 }
 

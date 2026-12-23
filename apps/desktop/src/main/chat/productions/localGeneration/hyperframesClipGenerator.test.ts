@@ -1,25 +1,28 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  buildComposition,
-  CLIP_MOVES,
+  clipSource,
   createHyperframesClipGenerator,
   frameSize,
-  pickMove,
   type ClipGeneratorDeps,
 } from './hyperframesClipGenerator';
 import type { LocalGenerationRequest } from './LocalGenerator';
 import { localGenerators, pickLocalGenerator } from './registry';
+import { markSceneKeyFrame } from './sceneMark';
+import { tinyPng } from './tinyPng.testUtil';
 
 let dir: string;
 let keyFrame: string;
+let sceneFrame: string;
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'hf-clip-'));
-  keyFrame = join(dir, 'frame.png');
+  keyFrame = join(dir, 'input-abc.png');
+  sceneFrame = join(dir, 'local_abc.png');
   await writeFile(keyFrame, 'png');
+  await writeFile(sceneFrame, markSceneKeyFrame(tinyPng(), request()));
 });
 
 afterEach(async () => {
@@ -31,7 +34,8 @@ function request(overrides: Partial<LocalGenerationRequest> = {}): LocalGenerati
     productionId: 'p1',
     step: 'clips',
     shotId: 's1',
-    prompt: 'punch-in',
+    line: 'Every mile starts here.',
+    options: { title: 'Run further', description: 'Meet the shoe', intent: 'hook', shotIndex: 0, shotCount: 3 },
     durationSeconds: 4,
     aspectRatio: '16:9',
     inputPath: keyFrame,
@@ -55,20 +59,8 @@ function fakeDeps(render: (args: string[]) => Promise<void> = async () => undefi
   return { find: async () => ({ command: 'hyperframes', args: [] }), forget: vi.fn(), run, platform: 'darwin' };
 }
 
-describe('pickMove', () => {
-  it('reads the move named in the prompt, in any spelling', () => {
-    expect(pickMove('Punch in on the face')).toBe('punch-in');
-    expect(pickMove('slow Ken Burns')).toBe('ken-burns');
-    expect(pickMove('parallax drift')).toBe('parallax');
-    expect(pickMove('caption_reveal')).toBe('caption-reveal');
-  });
-
-  it('takes the first move named, and Ken Burns when none is', () => {
-    expect(pickMove('parallax then punch-in')).toBe('parallax');
-    expect(pickMove('something calm')).toBe('ken-burns');
-    expect(pickMove(undefined)).toBe('ken-burns');
-  });
-});
+const projectDir = () => join(dir, 'work', 'clip-s1');
+const readHtml = () => readFile(join(projectDir(), 'index.html'), 'utf8');
 
 describe('frameSize', () => {
   it('keeps the short side at 1080 and both sides even', () => {
@@ -85,36 +77,16 @@ describe('frameSize', () => {
   });
 });
 
-describe('buildComposition', () => {
-  const base = { width: 1920, height: 1080, durationSeconds: 4, imageFile: 'keyframe.png', caption: 'Hello <world>' };
-
-  it.each(CLIP_MOVES)('builds a sized, timed, finite composition for %s', move => {
-    const html = buildComposition({ ...base, move });
-    expect(html).toContain('data-composition-id="shot" data-no-timeline');
-    expect(html).toContain('data-width="1920" data-height="1080" data-duration="4"');
-    expect(html).toContain('class="clip" data-start="0" data-duration="4"');
-    expect(html).not.toMatch(/infinite|<script|https?:/);
-    expect(html).toMatch(/animation: [\w-]+ 4s /);
-  });
-
-  it('animates a wrapper inside the clip, never the clip itself', () => {
-    for (const move of CLIP_MOVES) {
-      expect(buildComposition({ ...base, move })).not.toMatch(/\.clip \{[^}]*animation/);
-    }
-  });
-
-  it('uses two layers for parallax and one for the other moves', () => {
-    expect(buildComposition({ ...base, move: 'parallax' })).toMatch(/layer back[\s\S]*layer front/);
-    expect(buildComposition({ ...base, move: 'punch-in' })).toContain('@keyframes punch-in');
-    expect(buildComposition({ ...base, move: 'ken-burns' })).not.toContain('layer back');
-  });
-
-  it('shows the escaped caption only for caption-reveal', () => {
-    const reveal = buildComposition({ ...base, move: 'caption-reveal' });
-    expect(reveal).toContain('Hello &lt;world&gt;');
-    expect(reveal).toContain('@keyframes caption-reveal');
-    expect(buildComposition({ ...base, move: 'ken-burns' })).not.toContain('Hello');
-    expect(buildComposition({ ...base, move: 'caption-reveal', caption: undefined })).not.toContain('class="caption"');
+describe('clipSource', () => {
+  it('renders the scene for its own key frame or none, and animates any other image', async () => {
+    await expect(clipSource(request({ inputPath: undefined }))).resolves.toEqual({ kind: 'scene' });
+    await expect(clipSource(request({ inputPath: sceneFrame }))).resolves.toEqual({ kind: 'scene' });
+    await expect(clipSource(request({ inputPath: '/w/input-abc.JPG' }))).resolves.toEqual({
+      kind: 'image',
+      path: '/w/input-abc.JPG',
+      extension: '.jpg',
+    });
+    await expect(clipSource(request({ inputPath: '/w/a.mp3' }))).rejects.toThrow(/not an image/);
   });
 });
 
@@ -126,23 +98,94 @@ describe('hyperframesClipGenerator', () => {
     expect((await pickLocalGenerator('clips', [ready]))?.id).toBe('hyperframes-clips');
   });
 
-  it('renders the shot to an MP4 of its length at the production aspect ratio', async () => {
-    const deps = fakeDeps();
+  it('renders the full animated scene when the key frame was rendered from it', async () => {
+    const deps = { ...fakeDeps(), brand: async () => ({ colors: ['#ff5500', '#0066ff'], fontFamily: 'Inter' }) };
     const result = await createHyperframesClipGenerator(deps).generate(
-      request({ aspectRatio: '9:16', line: 'A line', prompt: 'caption reveal' })
+      request({ inputPath: sceneFrame, aspectRatio: '9:16' })
     );
-    expect(result).toEqual({
-      path: join(dir, 'work', 'clip-s1', 'clip.mp4'),
-      mimeType: 'video/mp4',
-      durationSeconds: 4,
-    });
+    expect(result).toEqual({ path: join(projectDir(), 'clip.mp4'), mimeType: 'video/mp4', durationSeconds: 4 });
     const [args, opts] = deps.run.mock.calls[0];
-    expect(args).toEqual(['render', join(dir, 'work', 'clip-s1'), '--output', result.path, '--fps', '30']);
-    expect(opts.cwd).toBe(join(dir, 'work', 'clip-s1'));
-    const html = await readFile(join(dir, 'work', 'clip-s1', 'index.html'), 'utf8');
-    expect(html).toContain('data-width="1080" data-height="1920"');
-    expect(html).toContain('A line');
-    expect(await readFile(join(dir, 'work', 'clip-s1', 'keyframe.png'), 'utf8')).toBe('png');
+    expect(args).toEqual(['render', projectDir(), '--output', result.path, '--fps', '30']);
+    expect(opts.cwd).toBe(projectDir());
+    const html = await readHtml();
+    expect(html).toContain('data-width="1080" data-height="1920" data-duration="4"');
+    expect(html).toContain('data-layout="kinetic-headline"');
+    expect(html).toContain('linear-gradient(135deg, #ff5500 0%, #0066ff 55%');
+    expect(html).toMatch(/word-up/);
+    expect(html).not.toContain('<img');
+    expect(await stat(join(projectDir(), 'keyframe.png')).catch(() => null)).toBeNull();
+  });
+
+  it('animates a key frame from elsewhere whole, without its working title over it', async () => {
+    await createHyperframesClipGenerator(fakeDeps()).generate(request());
+    const html = await readHtml();
+    expect(html).toContain('data-layout="image-overlay"');
+    expect(html).not.toContain('class="headline"');
+    expect(html).not.toContain('Run further');
+  });
+
+  it('keeps the pixels when a scene key frame is reused in another shot', async () => {
+    await createHyperframesClipGenerator(fakeDeps()).generate(request({ inputPath: sceneFrame, productionId: 'p2' }));
+    expect(await readHtml()).toContain('data-layout="image-overlay"');
+    expect(await readFile(join(projectDir(), 'keyframe.png'))).toEqual(await readFile(sceneFrame));
+  });
+
+  it('puts the voice line over a key frame from elsewhere when captions are off', async () => {
+    const deps = fakeDeps();
+    await createHyperframesClipGenerator(deps).generate(
+      request({ options: { title: 'Run further', intent: 'hook', captions: false } })
+    );
+    const html = await readHtml();
+    expect(html).not.toContain('Run further');
+    expect(html).toContain('data-layout="image-overlay"');
+    expect(html).toContain('src="keyframe.png"');
+    expect(html).toContain('object-fit: contain');
+    expect(html).toContain('<div class="photo"><img src="keyframe.png" alt="" style="animation: slow-push 4s');
+    expect(html).toContain('@keyframes slow-push { from { transform: scale(1); } to { transform: scale(1.04); } }');
+    expect(html).toContain('Every');
+    expect(html).toMatch(/class="w[^"]*" style="animation: word-up/);
+    expect(await readFile(join(projectDir(), 'keyframe.png'), 'utf8')).toBe('png');
+  });
+
+  it('renders the scene from the words and brand when the shot has no key frame', async () => {
+    const logo = join(dir, 'brand.png');
+    await writeFile(logo, 'logo');
+    const deps = {
+      ...fakeDeps(),
+      brand: async () => ({ colors: ['#123456'], logoPath: logo }),
+    };
+    const result = await createHyperframesClipGenerator(deps).generate(
+      request({ inputPath: undefined, options: { title: 'Shop now', intent: 'call to action' } })
+    );
+    expect(result.mimeType).toBe('video/mp4');
+    const html = await readHtml();
+    expect(html).toContain('data-layout="end-card"');
+    expect(html).toContain('<img class="mark" src="logo.png"');
+    expect(await readFile(join(projectDir(), 'logo.png'), 'utf8')).toBe('logo');
+  });
+
+  it('shows a product screen in a scene clip, but not over a key frame from elsewhere', async () => {
+    const screen = join(dir, 'brand-screen-1.png');
+    await writeFile(screen, tinyPng());
+    const deps = { ...fakeDeps(), brand: async () => ({ colors: [], screenPaths: [screen] }) };
+    const options = { title: 'Demo', description: 'Plan routes together', intent: 'demo', shotIndex: 1, shotCount: 3 };
+    await createHyperframesClipGenerator(deps).generate(request({ inputPath: undefined, options }));
+    const html = await readHtml();
+    expect(html).toContain('data-layout="product-screen"');
+    expect(html).toContain('<img src="screen.png"');
+    expect(html).toContain('Plan');
+    expect(html).not.toContain('>Demo<');
+    expect(await readFile(join(projectDir(), 'screen.png'))).toEqual(tinyPng());
+    await rm(projectDir(), { recursive: true });
+    await createHyperframesClipGenerator(deps).generate(request({ options }));
+    expect(await readHtml()).toContain('data-layout="image-overlay"');
+    expect(await stat(join(projectDir(), 'screen.png')).catch(() => null)).toBeNull();
+  });
+
+  it('uses the default palette when the brand cannot be read', async () => {
+    const deps = { ...fakeDeps(), brand: async () => Promise.reject(new Error('signed out')) };
+    await createHyperframesClipGenerator(deps).generate(request({ inputPath: undefined }));
+    expect(await readHtml()).toContain('#5b2bff');
   });
 
   it('reports a failed render for that shot only', async () => {
@@ -159,11 +202,13 @@ describe('hyperframesClipGenerator', () => {
     );
   });
 
-  it('fails a shot with no key frame, a non-image or a bad length without rendering', async () => {
+  it('fails a non-image, a wordless scene or a bad length without rendering', async () => {
     const deps = fakeDeps();
     const generator = createHyperframesClipGenerator(deps);
-    await expect(generator.generate(request({ inputPath: undefined }))).rejects.toThrow(/Shot s1: .*no key frame/);
     await expect(generator.generate(request({ inputPath: join(dir, 'a.mp3') }))).rejects.toThrow(/not an image/);
+    await expect(
+      generator.generate(request({ inputPath: undefined, line: undefined, options: undefined }))
+    ).rejects.toThrow(/Shot s1: .*no title or line/);
     await expect(generator.generate(request({ durationSeconds: 0 }))).rejects.toThrow(/length/);
     await expect(generator.generate(request({ durationSeconds: 31 }))).rejects.toThrow(/length/);
     expect(deps.run).not.toHaveBeenCalled();
@@ -176,9 +221,8 @@ describe('hyperframesClipGenerator', () => {
   });
 
   it('does not pass off a clip left by an earlier render as a new one', async () => {
-    const projectDir = join(dir, 'work', 'clip-s1');
-    await mkdir(projectDir, { recursive: true });
-    await writeFile(join(projectDir, 'clip.mp4'), 'old');
+    await mkdir(projectDir(), { recursive: true });
+    await writeFile(join(projectDir(), 'clip.mp4'), 'old');
     const deps = fakeDeps();
     deps.run.mockResolvedValueOnce({ stdout: '', stderr: '' });
     await expect(createHyperframesClipGenerator(deps).generate(request())).rejects.toThrow(/without writing a video/);

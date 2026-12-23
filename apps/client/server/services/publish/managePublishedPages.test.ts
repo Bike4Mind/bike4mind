@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   aggregate: vi.fn(),
   projectFind: vi.fn(),
   assertOutbound: vi.fn(async (_user: unknown, _req: unknown) => undefined as void),
-  loadLiveOwner: vi.fn(async (_ownerId: string) => ({ name: 'Owner' }) as { name: string } | null),
+  loadLivePublisher: vi.fn(async (_ownerId: string) => ({ name: 'Owner' }) as { name: string } | null),
   excludeNonLiveOwners: vi.fn(async () => null as unknown),
   resolveVisibility: vi.fn((_tier: string, _v: string) => ({ ok: true }) as Record<string, unknown>),
   validateEmbedOrigins: vi.fn(
@@ -30,6 +30,7 @@ vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({
   deletePublishThumbnails: mocks.deletePublishThumbnails,
 }));
 vi.mock('@bike4mind/database', () => ({
+  PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: { findOne: mocks.findOne, aggregate: mocks.aggregate, updateOne: mocks.updateOne },
   Project: { find: mocks.projectFind },
   Organization: {
@@ -45,12 +46,13 @@ vi.mock('@bike4mind/database', () => ({
 vi.mock('./publishRateLimit', () => ({ consumePublishAction: mocks.consume }));
 // listPublishedPages (re-exported from ./listPublishedPages) imports these per file.
 vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
+  PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: { aggregate: mocks.aggregate },
 }));
 vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ Project: { find: mocks.projectFind } }));
 vi.mock('./loadLiveOwner', () => ({
   excludeNonLiveOwners: mocks.excludeNonLiveOwners,
-  loadLiveOwner: mocks.loadLiveOwner,
+  loadLivePublisher: mocks.loadLivePublisher,
 }));
 vi.mock('./organizationPolicy', () => ({ assertPublicationPublicLink: mocks.assertPublicationPublicLink }));
 vi.mock('./thumbnailUrl', () => ({ signOwnerThumbnailUrl: vi.fn(async () => 'https://thumb.test/x') }));
@@ -61,7 +63,7 @@ vi.mock('@server/services/publish', async () => {
     buildListVisibilityFilter: filter.buildListVisibilityFilter,
     buildListQuery: query.buildListQuery,
     excludeNonLiveOwners: mocks.excludeNonLiveOwners,
-    loadLiveOwner: mocks.loadLiveOwner,
+    loadLivePublisher: mocks.loadLivePublisher,
     resolveVisibility: mocks.resolveVisibility,
     validateEmbedOrigins: mocks.validateEmbedOrigins,
     invalidatePublishCdn: mocks.invalidatePublishCdn,
@@ -120,7 +122,7 @@ async function errorOf(promise: Promise<unknown>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.loadLiveOwner.mockResolvedValue({ name: 'Owner' });
+  mocks.loadLivePublisher.mockResolvedValue({ name: 'Owner' });
   mocks.resolveVisibility.mockReturnValue({ ok: true });
   mocks.validateEmbedOrigins.mockReturnValue({ ok: true, value: [] });
   mocks.projectFind.mockReturnValue({ select: () => ({ lean: async () => [] }) });
@@ -293,7 +295,7 @@ describe('getPublishedPage', () => {
     expect((await errorOf(getPublishedPage({ user: OTHER, publicId: 'pub-1' }))).statusCode).toBe(404);
 
     mocks.findOne.mockReturnValue(lean(publicRow()));
-    mocks.loadLiveOwner.mockResolvedValue(null);
+    mocks.loadLivePublisher.mockResolvedValue(null);
     expect((await errorOf(getPublishedPage({ user: OTHER, publicId: 'pub-1' }))).statusCode).toBe(404);
   });
 });

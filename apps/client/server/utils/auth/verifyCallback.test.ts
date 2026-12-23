@@ -171,6 +171,7 @@ vi.mock('@bike4mind/server-utils/auth/signupGrantRisk', () => ({
 import { authSessionRepository, realtimeConnectionRepository } from '@bike4mind/database';
 import { authenticateSelfServeProfile, selfServeVerifyCallback, verifyCallback } from './verifyCallback';
 import { recordTurnstileVerification } from '@server/auth/signupChallenge';
+import { signupProtection } from '@bike4mind/server-utils/auth/signupProtection';
 
 const runStandard = (
   strategy: AuthStrategy,
@@ -1164,6 +1165,51 @@ describe('verifyCallback - OAuth create: blocked email domains', () => {
 
     expect(user).toBeDefined();
     expect(mockShouldBlockDisposableEmail).not.toHaveBeenCalled();
+  });
+
+  describe('on a domain whose hold refuses signups', () => {
+    const existing = (strategy: AuthStrategy) => ({
+      _id: 'u-existing',
+      email: 'someone@burner.example',
+      emailVerified: true,
+      authProviders: [{ strategy, id: 'google-sub-burner' }],
+    });
+    const signIn = (strategy: AuthStrategy) =>
+      strategy === AuthStrategy.Apple
+        ? new Promise<{ user: unknown; info: unknown }>(resolve => {
+            const appleProfile = { id: 'google-sub-burner', email: 'someone@burner.example', email_verified: true };
+            const done = (_err: unknown, user?: unknown, info?: unknown) => resolve({ user, info });
+            void authenticateSelfServeProfile(strategy, { headers: {} }, 'access', 'refresh', appleProfile, done);
+          })
+        : runStandard(strategy, profile);
+
+    beforeEach(async () => {
+      const { userService } = await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
+      mockShouldBlockDisposableEmail.mockImplementation(userService.shouldBlockDisposableEmail);
+      mockFindSetting.mockResolvedValue(null);
+      vi.spyOn(Logger, 'info').mockImplementation(() => {});
+      vi.spyOn(signupProtection, 'recordDisposableRefusal').mockResolvedValue(undefined);
+      vi.spyOn(signupProtection.repository, 'isOrganizationDomain').mockResolvedValue(false);
+      vi.spyOn(signupProtection, 'findDomainsRefusingSignups').mockImplementation(async domains => new Set(domains));
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it.each([AuthStrategy.Google, AuthStrategy.Github, AuthStrategy.Apple])(
+      'refuses a new %s account through the shared check, and still signs an existing one in',
+      async strategy => {
+        mockFindOne.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+        const refused = await signIn(strategy);
+        expect(refused.user).toBeUndefined();
+        expect(refused.info).toEqual({ code: 'signup_email_blocked', email: 'someone@burner.example' });
+        expect(signupProtection.findDomainsRefusingSignups).toHaveBeenCalledExactlyOnceWith(['burner.example']);
+        expect(mockCreate).not.toHaveBeenCalled();
+
+        mockFindOne.mockResolvedValueOnce(existing(strategy));
+        expect((await signIn(strategy)).user).toMatchObject({ _id: 'u-existing' });
+      }
+    );
   });
 
   it('lets an existing account on a blocked domain keep signing in', async () => {

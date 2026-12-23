@@ -319,6 +319,53 @@ export const shadowDetectionListSchema = z.object({
 });
 export type ShadowDetectionList = z.infer<typeof shadowDetectionListSchema>;
 
+/** How far back confirmed detections are read for accounts that are still active. */
+export const CONFIRMED_STILL_ACTIVE_WINDOW_DAYS = 30;
+
+/** Whether the latest verdict is a confirmation recorded by an account's suspension, not by a reviewer. */
+export const isConfirmedBySuspension = (item: Pick<ShadowDetectionItem, 'verdict' | 'verdicts'>): boolean =>
+  item.verdict === 'confirmed_abuse' && item.verdicts.at(-1)?.source === 'suspension';
+
+/** Shared by the Detections page notice and the daily digest, so both name the same thing. */
+export const confirmedStillActiveText = (count: number): string =>
+  count === 1
+    ? '1 account in a confirmed abuse case is still active'
+    : `${count} accounts in confirmed abuse cases are still active`;
+
+/**
+ * Accounts that are neither suspended nor deleted although a detection naming them as a direct member
+ * reads confirmed_abuse. Accounts an admin marked "Keep active" are left out of `userIds` and `cases`
+ * and listed in `kept`.
+ */
+export const confirmedStillActiveSchema = z.object({
+  /** Each account once, however many cases name it. */
+  userIds: z.array(z.string()),
+  /** Newest detection first; only detections with at least one account left. */
+  cases: z.array(
+    z.object({ detectionId: z.string(), detector: z.enum(SHADOW_DETECTORS), userIds: z.array(z.string()) })
+  ),
+  kept: z.array(
+    z.object({
+      userId: z.string(),
+      /** The admin who kept it active; null once that admin's account is gone. */
+      keptByName: z.string().nullable(),
+      keptAt: z.date(),
+    })
+  ),
+});
+export type ConfirmedStillActive = z.infer<typeof confirmedStillActiveSchema>;
+
+/** The reason is validated by the shared admin reason rule on the server; undoing takes none. */
+export const detectionKeepActiveRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('keep'), userId: ObjectIdStringSchema, reason: z.unknown() }),
+  z.object({ action: z.literal('undo'), userId: ObjectIdStringSchema }),
+]);
+export type DetectionKeepActiveRequest = z.infer<typeof detectionKeepActiveRequestSchema>;
+
+/** `changed` is false when the account was already in the requested state. */
+export const detectionKeepActiveResponseSchema = z.object({ changed: z.boolean() });
+export type DetectionKeepActiveResponse = z.infer<typeof detectionKeepActiveResponseSchema>;
+
 export const shadowDetectionListQuerySchema = z.object({
   detector: z.enum(SHADOW_DETECTORS).optional(),
   /** `automated` lists records whose latest verdict is the automation grader's. */

@@ -1,13 +1,19 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { optionalAuth } from '@server/middlewares/optionalAuth';
 import { Annotation, PublishedArtifact } from '@bike4mind/database';
-import type { CanCommentResponse, CommentPolicy, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
+import type {
+  CanCommentResponse,
+  CommentPolicy,
+  PublishedAs,
+  PublishScopeTier,
+  PublishVisibility,
+} from '@bike4mind/common';
 import {
   checkVisibility,
   canAnnotate,
   toPublishUser,
   requestHasGateProof,
-  loadLiveOwner,
+  loadLivePublisher,
 } from '@server/services/publish';
 
 /**
@@ -25,6 +31,7 @@ interface ArtifactGateLean {
   ownerId: string;
   tier: PublishScopeTier;
   scopeId: string;
+  publishedAs: PublishedAs | null | undefined;
   commentPolicy: CommentPolicy;
   // Required (explicit null) to match VisibilityCheckArtifact; a lean read of a
   // pre-gate doc may omit it, so it's coerced `?? null` at the call below.
@@ -42,10 +49,10 @@ const handler = baseApi({ auth: false })
     if (!publicId) return res.status(400).json({ error: 'Missing publicId' });
 
     const doc = await PublishedArtifact.findOne({ publicId, deletedAt: null })
-      .select('publicId visibility ownerId tier scopeId commentPolicy accessGate')
+      .select('publicId visibility ownerId tier scopeId publishedAs commentPolicy accessGate')
       .lean<Omit<ArtifactGateLean, 'accessGate'> & { accessGate?: ArtifactGateLean['accessGate'] }>();
     // Same owner check as the serve route and the list: a page that 404s answers nothing here either.
-    if (!doc || !(await loadLiveOwner(doc.ownerId))) return res.status(404).json({ error: 'Not found' });
+    if (!doc || !(await loadLivePublisher(doc))) return res.status(404).json({ error: 'Not found' });
     const artifact: ArtifactGateLean = { ...doc, accessGate: doc.accessGate ?? null };
 
     const publishUser = toPublishUser(req.user);

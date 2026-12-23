@@ -2873,6 +2873,10 @@ function CliApp() {
           return;
         }
 
+        // Saved under the tool's source-keyed name, so it does not carry over to another
+        // module or plugin that registers the same tool name (PermissionManager.trustKey).
+        const trustKey = state.permissionManager.trustKey(toolToTrust);
+
         // Show interactive location selector
         const handleLocationSelect = async (location: 'local' | 'global' | null) => {
           setState(prev => ({ ...prev, trustLocationSelector: null }));
@@ -2908,7 +2912,7 @@ function CliApp() {
                 const existingLocal = (await state.configStore.loadRawProjectLocalConfig()) || {};
                 const updatedLocal: ProjectLocalConfig = {
                   ...existingLocal,
-                  trustedTools: [...new Set([...(existingLocal.trustedTools || []), toolToTrust])],
+                  trustedTools: [...new Set([...(existingLocal.trustedTools || []), trustKey])],
                 };
 
                 await state.configStore.saveProjectLocalConfig(updatedLocal);
@@ -2923,7 +2927,7 @@ function CliApp() {
 
             case 'global': {
               try {
-                await state.configStore.trustTool(toolToTrust);
+                await state.configStore.trustTool(trustKey);
                 state.permissionManager?.trustTool(toolToTrust);
                 console.log(`✅ Tool '${toolToTrust}' trusted globally (all projects)`);
                 console.log('   Saved in: ~/.bike4mind/config.json');
@@ -2968,8 +2972,16 @@ function CliApp() {
         }
         const { permissionManager } = state;
         const wasTrusted = permissionManager.isTrusted(toolToUntrust);
+        const untrustKey = permissionManager.trustKey(toolToUntrust);
         permissionManager.untrustTool(toolToUntrust);
-        const untrustResult = await state.configStore.untrustTool(toolToUntrust);
+        // Removes the source-keyed entry and any bare entry saved before trust was keyed by source.
+        const keyedResult = await state.configStore.untrustTool(untrustKey);
+        const bareResult =
+          untrustKey === toolToUntrust ? keyedResult : await state.configStore.untrustTool(toolToUntrust);
+        const untrustResult = {
+          global: keyedResult.global || bareResult.global,
+          projectLocal: keyedResult.projectLocal || bareResult.projectLocal,
+        };
         console.log(untrustToolMessage(toolToUntrust, untrustResult, { wasTrusted, permissionManager }));
         break;
       }
