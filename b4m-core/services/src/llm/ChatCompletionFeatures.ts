@@ -1293,7 +1293,13 @@ export class ProjectFeature implements ChatCompletionFeature {
     const notebookSummaryFileIds = await this.getProjectNotebookSummaries(sessions);
 
     const instructionIds = new Set(systemPromptFileIds);
-    const notebookDerivedIds = await this.keepReadableForMember(uniq([...notebookFileIds, ...notebookSummaryFileIds]));
+    const callerKnowledgeIds = sessions
+      .filter(session => sameUserId(session.userId, this.chatCompletion.user.id))
+      .flatMap(session => session.knowledgeIds ?? []);
+    const notebookDerivedIds = await this.dropUnreadableFiles(
+      uniq([...notebookFileIds, ...notebookSummaryFileIds]),
+      new Set(callerKnowledgeIds)
+    );
     const projectFileIds = uniq([...this.project.fileIds, ...notebookDerivedIds]).filter(id => !instructionIds.has(id));
     const projectFabMessages = await this.chatCompletion.fabFilesToMessages(
       projectFileIds,
@@ -1325,17 +1331,20 @@ export class ProjectFeature implements ChatCompletionFeature {
 
   /**
    * A notebook's knowledge and summary files belong to whoever wrote the notebook and are not part of
-   * what project membership grants, so a member cannot read the owner's. Left in, each one would come
-   * back as an "attached file not found" notice and push the model to talk about missing files
-   * instead of following the project's instructions. The owner keeps the notice for a file of theirs
-   * that has gone missing.
+   * what project membership grants, so the owner and members cannot read each other's. Left in, each
+   * one comes back as an "attached file not found" notice and pushes the model to talk about missing
+   * files instead of following the project's instructions. `alwaysKeep` holds the caller's own
+   * attachments, so they are still told when one of those has gone missing.
    */
-  private async keepReadableForMember(fileIds: string[]): Promise<string[]> {
-    const user = this.chatCompletion.user;
-    if (fileIds.length === 0 || sameUserId(user.id, this.project.userId)) return fileIds;
-    const readable = await this.chatCompletion.db.fabfiles.shareable.findAllAccessibleByIds(user, fileIds);
+  private async dropUnreadableFiles(fileIds: string[], alwaysKeep: Set<string>): Promise<string[]> {
+    const candidates = fileIds.filter(id => !alwaysKeep.has(id));
+    if (candidates.length === 0) return fileIds;
+    const readable = await this.chatCompletion.db.fabfiles.shareable.findAllAccessibleByIds(
+      this.chatCompletion.user,
+      candidates
+    );
     const readableIds = new Set(readable.map(file => String(file.id)));
-    return fileIds.filter(id => readableIds.has(String(id)));
+    return fileIds.filter(id => alwaysKeep.has(id) || readableIds.has(String(id)));
   }
 
   /**
