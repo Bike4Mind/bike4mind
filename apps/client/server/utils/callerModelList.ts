@@ -9,6 +9,7 @@ import {
   createModelAdmission,
   type FreeTierAllowedModels,
   isFreeTierExempt,
+  isFreeTierListedModel,
   isFreeTierModel,
   isUnpricedTextModel,
   loadFreeTierAllowedModels,
@@ -28,6 +29,7 @@ import {
   modelListRevisionOf,
   PAID_PLAN_ENTITLEMENT_KEY,
   readOrgModelPolicy,
+  resolveFreeTierModels,
   type ReadOrgModelPolicy,
   type IUserDocument,
   type ModelAccessLock,
@@ -68,6 +70,8 @@ const ORG_POLICY_LOCK: ModelAccessLock = { locked: true, reason: 'org_policy' };
 export type CallerModelListOptions = {
   /** The org whose model policy applies; validated by the caller (membership or org-billed key). */
   organizationId?: string | null;
+  /** Whether the request authenticated with an API key, which a feature's free-tier rule may refuse. */
+  viaApiKey?: boolean;
 };
 
 // Short floor for cross-tab / fresh page loads. The dominant repeat-open case is
@@ -135,13 +139,17 @@ async function holdsPaidPlan(user: IUserDocument): Promise<boolean> {
 }
 
 /**
- * Same free-tier rule createModelAdmission refuses at call time (llm/modelAdmission.ts), applied after the
- * cache so a plan change or a gate toggle shows on the next load. Paid-only models move from `models` to
- * `lockedModels`; disabled and retired ones are dropped, since no upgrade unlocks them. An anonymous caller
- * is left unfiltered: it cannot call a model, so this list is not a gate for it. A failed allowlist read
- * also lists unfiltered: the picker is not the gate, call-time admission still enforces.
+ * Same free-tier rule createModelAdmission refuses at call time (llm/modelAdmission.ts), for the feature each
+ * model's type is called for, applied after the cache so a plan change or a gate toggle shows on the next load.
+ * Paid-only models move from `models` to `lockedModels`; disabled and retired ones are dropped, since no upgrade
+ * unlocks them. An anonymous caller is left unfiltered: it cannot call a model, so this list is not a gate for it.
+ * A failed allowlist read also lists unfiltered: the picker is not the gate, call-time admission still enforces.
  */
-async function withoutPaidOnlyModels(list: CatalogModelList, user: IUserDocument | null): Promise<CallerModelList> {
+async function withoutPaidOnlyModels(
+  list: CatalogModelList,
+  user: IUserDocument | null,
+  viaApiKey?: boolean
+): Promise<CallerModelList> {
   const unfiltered = { ...list, lockedModels: [] };
   if (!user || isFreeTierExempt(user)) return unfiltered;
   let allowedModels: FreeTierAllowedModels | undefined;
@@ -156,7 +164,7 @@ async function withoutPaidOnlyModels(list: CatalogModelList, user: IUserDocument
   const models: ModelInfo[] = [];
   const lockedModels: ModelInfo[] = [];
   for (const model of list.models) {
-    if (isFreeTierModel(model.id, allowedModels, model)) models.push(model);
+    if (isFreeTierListedModel(model, allowedModels, viaApiKey)) models.push(model);
     else if (!model.disabled && !isModelDeprecated(model)) lockedModels.push({ ...model, access: PAID_PLAN_LOCK });
   }
   const offeredIds = new Set<string>(models.map(model => model.id));
@@ -181,7 +189,7 @@ export async function resolveCallerDefaultModel(
   logger: { log: (message: string) => void },
   opts: CallerModelListOptions = {}
 ): Promise<string> {
-  const context = createDefaultResolutionContext(user, logger);
+  const context = createDefaultResolutionContext(user, logger, opts.viaApiKey);
   const freeTierDefault = await resolveFreeTierDefaultModel(defaultModel, user, context);
   const policy = await loadOrgModelPolicy(opts.organizationId);
   if (policy === null) return freeTierDefault;
@@ -199,7 +207,11 @@ export async function resolveCallerDefaultModel(
   return freeTierDefault;
 }
 
-function createDefaultResolutionContext(user: IUserDocument, logger: { log: (message: string) => void }) {
+function createDefaultResolutionContext(
+  user: IUserDocument,
+  logger: { log: (message: string) => void },
+  viaApiKey?: boolean
+) {
   let catalogPromise: Promise<{ list: CatalogModelList; enforceCredits: boolean }> | undefined;
   let freeTierPromise: ReturnType<typeof loadFreeTierAllowedModels> | undefined;
   let entitlementsPromise: Promise<string[]> | undefined;
@@ -226,11 +238,19 @@ function createDefaultResolutionContext(user: IUserDocument, logger: { log: (mes
       models: list.models,
       enforceCredits,
       freeTierAllowedModels: allowedModels,
+      call: { feature: 'chat', viaApiKey },
       getEntitlements: entitlements,
       orgModelPolicy: policy,
     });
   };
-  return { catalog, freeTier, entitlements, admission };
+  /** The models a free account may chat with under the chat rule; undefined while the gate is off. */
+  const freeTierChatModels = async () => {
+    const allowedModels = await freeTier();
+    return (
+      allowedModels && resolveFreeTierModels(allowedModels, allowedModels.featureRules, { feature: 'chat', viaApiKey })
+    );
+  };
+  return { catalog, freeTierChatModels, entitlements, admission };
 }
 
 async function resolveFreeTierDefaultModel(
@@ -239,7 +259,7 @@ async function resolveFreeTierDefaultModel(
   context: ReturnType<typeof createDefaultResolutionContext>
 ): Promise<string> {
   if (isFreeTierExempt(user)) return defaultModel;
-  const allowedModels = await context.freeTier();
+  const allowedModels = await context.freeTierChatModels();
   if (!allowedModels || allowedModels.has(defaultModel)) return defaultModel;
   const entitlements = await context.entitlements();
   if (entitlements.includes(PAID_PLAN_ENTITLEMENT_KEY)) return defaultModel;
@@ -295,7 +315,7 @@ export async function getCallerModelList(
     getCachedCallerModelList(user?.id ?? null, logger),
     loadOrgModelPolicy(opts.organizationId),
   ]);
-  return withOrgPolicy(await withoutPaidOnlyModels(cached, user), policy);
+  return withOrgPolicy(await withoutPaidOnlyModels(cached, user, opts.viaApiKey), policy);
 }
 
 async function getCachedCallerModelList(

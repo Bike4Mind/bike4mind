@@ -66,7 +66,7 @@ const handler = nextRouteForContract(getClientConfigContract, {
   const organizationId = resolveRequestBillingOrgId(req, requestedOrgId);
   const [settings, catalog, publicConfig] = await Promise.all([
     getSettingsMap({ adminSettings: adminSettingsRepository }, { logger: req.logger }),
-    getCallerModelList(req.user, req.logger, { organizationId }),
+    getCallerModelList(req.user, req.logger, { organizationId, viaApiKey: Boolean(req.apiKeyInfo) }),
     resolvePublicClientConfig(req),
   ]);
   const { models } = catalog;

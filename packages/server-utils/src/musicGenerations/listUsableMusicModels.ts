@@ -54,7 +54,11 @@ export async function listUsableMusicModels(
     if (!isMusicModelEnabled(id, settings.musicGeneration) || !deps.providers.get(provider)) continue;
     if (!keys.has(provider)) keys.set(provider, deps.resolveApiKey(provider, userId).then(Boolean));
     if (!(await keys.get(provider))) continue;
-    if (await isMediaModelAdmitted(userId, id, caller.adminRoleWithheld, caller.organizationId)) {
+    if (
+      await isMediaModelAdmitted(userId, id, caller.adminRoleWithheld, caller.organizationId, undefined, {
+        feature: 'music',
+      })
+    ) {
       usable.push(toPublicMusicModel(id));
     }
   }

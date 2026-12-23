@@ -8,7 +8,7 @@ const handler = nextRouteForContract(listImageModelsContract, {
   exemptReadsFromDailyRateLimit: true,
   rateLimit: perUserRateLimit('GET /api/v1/image-models'),
 }).get(async (req, res) => {
-  res.json({ models: await listCallerImageModels(req.user, req.logger) });
+  res.json({ models: await listCallerImageModels(req.user, req.logger, Boolean(req.apiKeyInfo)) });
 });
 
 export const config = {

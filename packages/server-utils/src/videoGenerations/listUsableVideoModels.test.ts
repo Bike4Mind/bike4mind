@@ -114,7 +114,9 @@ describe('listUsableVideoModels model access', () => {
     vi.mocked(isMediaModelAdmitted).mockImplementation(async (_user, modelId) => modelId !== 'gemini-omni-1.1-flash');
     const models = await listUsableVideoModels('u1', deps({ withTest: true }), { organizationId: 'org-1' });
     expect(models.map(m => m.id)).toEqual(['test-video']);
-    expect(isMediaModelAdmitted).toHaveBeenCalledWith('u1', 'test-video', undefined, 'org-1');
+    expect(isMediaModelAdmitted).toHaveBeenCalledWith('u1', 'test-video', undefined, 'org-1', undefined, {
+      feature: 'video',
+    });
   });
 
   it('lists nothing when the caller is refused every model', async () => {

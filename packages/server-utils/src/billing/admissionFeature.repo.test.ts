@@ -18,8 +18,6 @@ const WITHOUT_FEATURE: Record<string, number> = {
   'b4m-core/services/src/llm/tools/helpers/modelAdmission.ts': 1,
   // The organization policy check only; the free-tier gate runs on the second admission there.
   'b4m-core/services/src/llm/ChatCompletionInvoke.ts': 1,
-  // Lists models rather than admitting a call.
-  'apps/client/server/utils/callerModelList.ts': 1,
 };
 
 /** The feature each admission names, by file, in source order. A new call site is added here with its feature. */

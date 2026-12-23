@@ -112,7 +112,10 @@ describe('GET /api/v1/models', () => {
     expect(ListModelsResponseSchema.safeParse(body).success).toBe(true);
     expect(body.data.map((model: { id: string }) => model.id)).toEqual(['gpt-image-1', 'model-a', 'model-c']);
     expect(body.next_cursor).toBeNull();
-    expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1' }, logger, { organizationId: undefined });
+    expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1' }, logger, {
+      organizationId: undefined,
+      viaApiKey: false,
+    });
   });
 
   it('applies the policy of a named organization once the caller is checked against it', async () => {
@@ -124,7 +127,16 @@ describe('GET /api/v1/models', () => {
 
     expect(res._getStatusCode()).toBe(200);
     expect(resolveRequestBillingOrgId).toHaveBeenCalledWith(req, orgId, { audit: false });
-    expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1' }, logger, { organizationId: orgId });
+    expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1' }, logger, { organizationId: orgId, viaApiKey: false });
+  });
+
+  it('lists what an API key may call when the request carries one', async () => {
+    const { req, res } = get();
+    Object.assign(req, { apiKeyInfo: { keyId: 'k1' } });
+
+    await run(req, res);
+
+    expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1' }, logger, expect.objectContaining({ viaApiKey: true }));
   });
 
   it('refuses an organization the caller cannot bill', async () => {

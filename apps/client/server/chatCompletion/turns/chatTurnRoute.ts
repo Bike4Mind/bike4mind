@@ -161,7 +161,10 @@ async function handleChat(
       logger: req.logger,
     });
     // A free account must not start on a paid-only admin default.
-    model = await resolveCallerDefaultModel(resolved.model, req.user, req.logger, { organizationId });
+    model = await resolveCallerDefaultModel(resolved.model, req.user, req.logger, {
+      organizationId,
+      viaApiKey: Boolean(req.apiKeyInfo),
+    });
     // Self-host, no-explicit-model guard: apiKeys/models are populated only on self-host.
     // If even the resolved default is unusable (no provider key and no local model), fail
     // fast with actionable guidance instead of a cryptic backend error deep in the pipeline.

@@ -81,7 +81,11 @@ export async function listUsableVideoModels(
     if (!isVideoModelEnabled(id, settings.videoGeneration) || !deps.providers.get(provider)) continue;
     if (!keys.has(provider)) keys.set(provider, hasUsableKey(provider, userId, deps));
     if (!(await keys.get(provider))) continue;
-    if (await isMediaModelAdmitted(userId, id, caller.adminRoleWithheld, caller.organizationId)) {
+    if (
+      await isMediaModelAdmitted(userId, id, caller.adminRoleWithheld, caller.organizationId, undefined, {
+        feature: 'video',
+      })
+    ) {
       usable.push(toPublicVideoModel(id));
     }
   }

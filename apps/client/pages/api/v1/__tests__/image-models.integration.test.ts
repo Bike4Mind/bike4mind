@@ -77,9 +77,15 @@ describe('GET /api/v1/image-models', () => {
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toEqual({ models: [{ id: 'flux-3-image' }] });
-    expect(filterAdmittedMediaModels).toHaveBeenCalledWith(expect.objectContaining({ id: 'user-1' }), [
-      { id: 'flux-3-image' },
-    ]);
+    expect(filterAdmittedMediaModels).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user-1' }),
+      [{ id: 'flux-3-image' }],
+      undefined,
+      { feature: 'image', viaApiKey: true }
+    );
+    expect(h.getCallerModelList).toHaveBeenCalledWith(expect.objectContaining({ id: 'user-1' }), expect.anything(), {
+      viaApiKey: true,
+    });
     expect(h.listUsableImageModels).toHaveBeenCalledWith(
       'user-1',
       [expect.objectContaining({ id: 'flux-3-image', name: 'Flux 3' })],

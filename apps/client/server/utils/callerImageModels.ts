@@ -8,12 +8,18 @@ import { getCallerModelList } from './callerModelList';
  * The image models this user can run as jobs right now, best first. Shared by GET /api/v1/image-models and the
  * core tutorials' usable-model check, so a tutorial is offered exactly when Studio would let the user generate.
  */
-export async function listCallerImageModels(user: IUserDocument, logger: { log: (message: string) => void }) {
+export async function listCallerImageModels(
+  user: IUserDocument,
+  logger: { log: (message: string) => void },
+  viaApiKey?: boolean
+) {
   // The caller's model list carries what the catalog cannot: admin-disabled, deprecated and plan-locked models.
-  const { models } = await getCallerModelList(user, logger);
+  const { models } = await getCallerModelList(user, logger, { viaApiKey });
   const offered = models.filter(model => model.type === 'image' && !model.disabled);
   return filterAdmittedMediaModels(
     user,
-    await listUsableImageModels(user.id, offered, getImageModelAvailabilityDeps())
+    await listUsableImageModels(user.id, offered, getImageModelAvailabilityDeps()),
+    undefined,
+    { feature: 'image', viaApiKey }
   );
 }

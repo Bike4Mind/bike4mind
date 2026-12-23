@@ -2,8 +2,10 @@ vi.mock('./reserveRequestCredits', () => ({ reserveRequestCredits: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+  MUSIC_MODEL_IDS,
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   PAID_PLAN_ENTITLEMENT_KEY,
+  VIDEO_MODEL_IDS,
 } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({
@@ -33,6 +35,8 @@ vi.mock('@bike4mind/utils/settings', async importOriginal => ({
 }));
 vi.mock('../entitlements/index', () => ({ getUserEntitlements: mocks.entitlements }));
 import { createModelAdmission } from './modelAdmission';
+import { listUsableMusicModels, type MusicModelAvailabilityDeps } from '../musicGenerations/listUsableMusicModels';
+import { listUsableVideoModels, type VideoModelAvailabilityDeps } from '../videoGenerations/listUsableVideoModels';
 import {
   assertMediaModelAdmission,
   filterAdmittedMediaModels,
@@ -186,6 +190,50 @@ describe('media model admission under a feature rule', () => {
     expect(await filterAdmittedMediaModels(user, models)).toEqual([{ id: 'cheap-text' }]);
     expect(await filterAdmittedMediaModels(user, models, null, { feature: 'music' })).toEqual([{ id: 'music_v1' }]);
     expect(await filterAdmittedMediaModels(user, models, null, { feature: 'music', viaApiKey: true })).toEqual([]);
+  });
+
+  const usableDeps = {
+    providers: { get: () => ({}) },
+    getSettings: async () => ({
+      musicGeneration: { enabledModels: Object.fromEntries(MUSIC_MODEL_IDS.map(id => [id, true])) },
+      videoGeneration: { enabledModels: Object.fromEntries(VIDEO_MODEL_IDS.map(id => [id, true])) },
+    }),
+    resolveApiKey: async () => 'k',
+  };
+  const listings = {
+    music: () => listUsableMusicModels('user-1', usableDeps as unknown as MusicModelAvailabilityDeps),
+    video: () => listUsableVideoModels('user-1', usableDeps as unknown as VideoModelAvailabilityDeps),
+  };
+
+  it.each(
+    (['music', 'video'] as const).flatMap(feature =>
+      [{}, { models: 'custom' }, { allowApiKey: false }, { models: 'custom', allowApiKey: false }].map(rule => ({
+        feature,
+        rule,
+      }))
+    )
+  )('lists the $feature models a job may use under $rule', async ({ feature, rule }) => {
+    mocks.settings.mockResolvedValue({ freeTierModelGateEnabled: 'false' });
+    const all = (await listings[feature]()).map(model => model.id);
+    expect(all.length).toBeGreaterThan(1);
+    const [first, ...rest] = all;
+    mocks.settings.mockResolvedValue({
+      freeTierModelGateEnabled: 'true',
+      freeTierAllowedModels: JSON.stringify([first]),
+      freeTierFeatureAccess: JSON.stringify({ [feature]: { ...rule, ...('models' in rule && { models: rest }) } }),
+    });
+
+    const listed = (await listings[feature]()).map(({ id }) => ({ id }));
+    for (const viaApiKey of [false, true]) {
+      const offered = await filterAdmittedMediaModels(user, listed, null, { feature, viaApiKey });
+      const admitted: string[] = [];
+      for (const id of all) {
+        const verdict = mediaModelAdmissionFor(feature).isAdmitted('user-1', id, false, null, undefined, viaApiKey);
+        if (await verdict) admitted.push(id);
+      }
+      expect(offered.map(model => model.id)).toEqual(admitted);
+      if (!viaApiKey) expect(listed).toEqual(offered);
+    }
   });
 
   it('keeps the platform allowlist for a two-argument admission', async () => {

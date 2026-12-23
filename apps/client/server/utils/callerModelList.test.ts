@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ModelBackend, type IUserDocument, type ModelInfo, type SupersededModelInfo } from '@bike4mind/common';
+import {
+  isModelDeprecated,
+  ModelBackend,
+  type FreeTierFeature,
+  type FreeTierFeatureAccess,
+  type IUserDocument,
+  type ModelInfo,
+  type SupersededModelInfo,
+} from '@bike4mind/common';
 
 const { mocks } = vi.hoisted(() => ({
   mocks: {
@@ -58,7 +66,10 @@ vi.mock('@bike4mind/utils/settings', async importOriginal => ({
 
 import { Logger } from '@bike4mind/observability';
 import { getCallerModelList, resolveCallerDefaultModel } from './callerModelList';
-import { createModelAdmission as createSharedModelAdmission } from '@bike4mind/services/llm/modelAdmission';
+import {
+  createModelAdmission as createSharedModelAdmission,
+  isUnpricedTextModel,
+} from '@bike4mind/services/llm/modelAdmission';
 
 const textModel = (id: string, overrides: Partial<ModelInfo> = {}): ModelInfo =>
   ({
@@ -449,6 +460,98 @@ describe('resolveCallerDefaultModel', () => {
     mocks.loadFreeTierAllowedModels.mockRejectedValue(new Error('settings db down'));
 
     await expect(resolveDefault()).rejects.toThrow('settings db down');
+  });
+});
+
+describe('agreement with call-time admission', () => {
+  const FEATURE_CALLED: Record<ModelInfo['type'], FreeTierFeature | undefined> = {
+    text: 'chat',
+    image: 'image',
+    video: 'video',
+    'speech-to-text': undefined,
+  };
+  let catalog: ModelInfo[];
+  let platform: string[];
+  let closed: Record<'text' | 'image', string[]>;
+
+  beforeEach(async () => {
+    const { staticAdapterModels } =
+      await vi.importActual<typeof import('@bike4mind/llm-adapters')>('@bike4mind/llm-adapters');
+    catalog = (await staticAdapterModels()).filter(model => !model.disabled && !isModelDeprecated(model));
+    mocks.getAvailableModels.mockResolvedValue(catalog);
+    const priced = catalog.filter(model => model.type !== 'text' || !isUnpricedTextModel(model));
+    const idsOf = (type: ModelInfo['type']) => priced.filter(model => model.type === type).map(model => model.id);
+    platform = [idsOf('text')[0], idsOf('image')[0]];
+    closed = { text: idsOf('text').slice(1, 3), image: idsOf('image').slice(1, 3) };
+  });
+
+  const rulesOf: Record<string, () => FreeTierFeatureAccess> = {
+    'no rules': () => ({}),
+    'a custom chat list': () => ({ chat: { models: closed.text } }),
+    'a custom image list': () => ({ image: { models: closed.image } }),
+    'an image list naming a text model': () => ({ image: { models: closed.text } }),
+    'chat closed to API keys': () => ({ chat: { allowApiKey: false } }),
+    'custom lists closed to API keys': () => ({
+      chat: { models: closed.text, allowApiKey: false },
+      image: { models: closed.image, allowApiKey: false },
+    }),
+  };
+  const cases = Object.keys(rulesOf).flatMap(rules =>
+    [false, true].flatMap(viaApiKey => [false, true].map(textModelsOpen => ({ rules, viaApiKey, textModelsOpen })))
+  );
+
+  it.each(cases)(
+    'offers and defaults to what the gate admits: $rules, key $viaApiKey, text open $textModelsOpen',
+    async ({ rules, viaApiKey, textModelsOpen }) => {
+      const allowed = Object.assign(new Set(platform), {
+        ...(textModelsOpen && { textModelsOpen }),
+        featureRules: rulesOf[rules](),
+      });
+      mocks.loadFreeTierAllowedModels.mockResolvedValue(allowed);
+      const admits = (model: ModelInfo) =>
+        createSharedModelAdmission({
+          user: makeUser(),
+          configs: [],
+          models: catalog,
+          enforceCredits: true,
+          freeTierAllowedModels: allowed,
+          getEntitlements: async () => ['base'],
+          call: { feature: FEATURE_CALLED[model.type], viaApiKey },
+        }).admits(model.id);
+      const admitted: ModelInfo[] = [];
+      for (const model of catalog) if (await admits(model)) admitted.push(model);
+
+      const list = await getCallerModelList(makeUser(), { log: vi.fn() }, { viaApiKey });
+      expect(list.models.map(model => model.id)).toEqual(admitted.map(model => model.id));
+
+      const chatModels = admitted.filter(model => model.type === 'text').map(model => model.id);
+      for (const configured of [platform[0], closed.text[0], closed.image[0]]) {
+        const resolved = await resolveCallerDefaultModel(configured, makeUser(), { log: vi.fn() }, { viaApiKey });
+        if (chatModels.length > 0) expect(chatModels).toContain(resolved);
+        else expect(resolved).toBe(configured);
+      }
+    }
+  );
+
+  it('moves models between the offered and locked lists with a custom image rule', async () => {
+    mocks.loadFreeTierAllowedModels.mockResolvedValue(
+      Object.assign(new Set(platform), { featureRules: { image: { models: closed.image } } })
+    );
+    const list = await callerList(makeUser());
+
+    expect(list.models.map(model => model.id).sort()).toEqual([platform[0], ...closed.image].sort());
+    expect(list.lockedModels.find(model => model.id === platform[1])?.access?.reason).toBe('requires_paid_plan');
+  });
+
+  it('leaves a paid account and an admin the whole list when the rules refuse API keys', async () => {
+    mocks.loadFreeTierAllowedModels.mockResolvedValue(
+      Object.assign(new Set(platform), { featureRules: { chat: { allowApiKey: false } } })
+    );
+    const viaKey = async (user: IUserDocument) =>
+      (await getCallerModelList(user, { log: vi.fn() }, { viaApiKey: true })).lockedModels;
+    expect(await viaKey(makeUser({ isAdmin: true }))).toEqual([]);
+    mocks.getUserEntitlements.mockResolvedValue(['plan:paid']);
+    expect(await viaKey(makeUser())).toEqual([]);
   });
 });
 

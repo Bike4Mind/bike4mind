@@ -186,6 +186,7 @@ describe('GET /api/v1/client-config', () => {
     expect(body.limits.max_upload_size_mb).toBe(64);
     expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1', isAdmin: false }, logger, {
       organizationId: undefined,
+      viaApiKey: false,
     });
   });
 
@@ -210,9 +211,12 @@ describe('GET /api/v1/client-config', () => {
     Object.assign(personal.req, { user });
     await run(personal.req, personal.res);
 
-    expect(getCallerModelList).toHaveBeenNthCalledWith(1, user, logger, { organizationId });
+    expect(getCallerModelList).toHaveBeenNthCalledWith(1, user, logger, { organizationId, viaApiKey: false });
     expect(home.res._getJSONData().models.available).toEqual([]);
-    expect(getCallerModelList).toHaveBeenNthCalledWith(2, user, logger, { organizationId: undefined });
+    expect(getCallerModelList).toHaveBeenNthCalledWith(2, user, logger, {
+      organizationId: undefined,
+      viaApiKey: false,
+    });
     expect(personal.res._getJSONData().models.recommended_ids).toEqual(['claude-opus-5']);
   });
 
@@ -224,7 +228,10 @@ describe('GET /api/v1/client-config', () => {
     await run(req, res);
 
     expect(res._getStatusCode()).toBe(200);
-    expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1', isAdmin: false }, logger, { organizationId });
+    expect(getCallerModelList).toHaveBeenCalledWith({ id: 'u1', isAdmin: false }, logger, {
+      organizationId,
+      viaApiKey: true,
+    });
   });
 
   it('rejects an unsupported billing scope before fetching the catalog', async () => {
