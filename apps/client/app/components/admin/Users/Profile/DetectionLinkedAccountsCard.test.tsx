@@ -435,10 +435,16 @@ describe('DetectionLinkedAccountsCard', () => {
     });
 
     it('reads the balances again on open and holds the confirm until they arrive', () => {
-      const { refetch } = setup(LINKS, { isFetching: true });
-      fireEvent.click(screen.getByTestId('detection-links-suspend-all-btn'));
+      const { refetch, unmount } = setup(LINKS, { isFetching: true });
+      // Reason and category are filled in, so the read in flight is the only thing left holding the confirm.
+      openDialog();
       expect(refetch).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId('suspend-linked-dialog-confirm-btn')).toBeDisabled();
+      unmount();
+
+      setup();
+      openDialog();
+      expect(screen.getByTestId('suspend-linked-dialog-confirm-btn')).toBeEnabled();
     });
 
     it('blocks only the credit removal when the balances could not be read again', () => {
