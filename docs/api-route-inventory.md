@@ -1292,6 +1292,12 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/ollama/models` | GET | jwt | - | - | no | - | 0 |
 
+### org-artifact-sandbox
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/org-artifact-sandbox` | GET | handler | - | - | no | - | 0 |
+
 ### organization-library
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
