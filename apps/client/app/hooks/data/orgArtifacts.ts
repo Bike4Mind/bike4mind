@@ -36,7 +36,8 @@ const retryUnlessAnswered = (failureCount: number, error: unknown) =>
 
 /**
  * Organization artifacts the caller can open, with the organizations they can share with now. The whole
- * feature answers 404 while it was never turned on; `isHidden` is true then, and nothing about it shows. Neither is true while loading or after a failure.
+ * feature answers 404 while it was never turned on; `isHidden` is true then, and nothing about it shows.
+ * Neither flag is true while loading or after a failure.
  */
 export function useOrgArtifactList({ deleted = false, enabled = true }: { deleted?: boolean; enabled?: boolean } = {}) {
   const query = useInfiniteQuery({

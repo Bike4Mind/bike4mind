@@ -137,6 +137,8 @@ export function UpdateOrgArtifactDialog({
                 color={wasReplaced ? 'warning' : 'danger'}
                 size="sm"
                 role="alert"
+                // The theme's warning text is orange on tan, too faint to read in light mode.
+                sx={wasReplaced ? { color: 'text.primary' } : undefined}
                 data-testid="org-artifact-update-error"
               >
                 {apiErrorMessage(update.error ?? preview.error, 'Could not update this artifact')}
