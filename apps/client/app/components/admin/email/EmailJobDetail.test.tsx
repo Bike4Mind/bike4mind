@@ -57,6 +57,7 @@ const m = vi.hoisted(() => ({
     ],
   },
   templatesLoading: false,
+  templatesFailed: false,
   // Overridable to hold or fail the template detail query.
   templateDetail: 'loaded' as 'loaded' | 'loading' | 'error',
 }));
@@ -65,7 +66,10 @@ const mutation = (mutateAsync: (...args: unknown[]) => unknown) => ({ mutateAsyn
 
 vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useEmailJob: () => ({ data: m.job, isLoading: false }),
-  useEmailTemplates: () => ({ data: m.templatesLoading ? undefined : m.templates, isLoading: m.templatesLoading }),
+  useEmailTemplates: () => ({
+    data: m.templatesLoading || m.templatesFailed ? undefined : m.templates,
+    isLoading: m.templatesLoading,
+  }),
   useEmailTemplate: (id: string) => ({
     isLoading: Boolean(id) && m.templateDetail === 'loading',
     data:
@@ -204,6 +208,7 @@ describe('EmailJobDetail', () => {
     m.job = draftJob();
     m.templates.data[0].resolvedSender = undefined;
     m.templatesLoading = false;
+    m.templatesFailed = false;
     m.templateDetail = 'loaded';
     m.preview.mockResolvedValue(previewResult());
     reward.save.mockResolvedValue(true);
@@ -1129,6 +1134,26 @@ describe('EmailJobDetail', () => {
         renderDetail('job1');
         expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Pick a template from the list to send.');
       });
+
+      it('does not ask for a template pick when the list failed to load', () => {
+        m.templatesFailed = true;
+        renderDetail('job1');
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent(
+          'Could not load the templates. Reload the page to send.'
+        );
+      });
+
+      it.each([EmailJobStatus.SCHEDULED, EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING])(
+        'does not ask for a template pick while a %s campaign locks the picker',
+        status => {
+          m.job = { ...draftJob(), status, templateId: 'gone' };
+          renderDetail('job1');
+          expect(screen.getByTestId('email-job-template-select')).toBeDisabled();
+          expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent(
+            "This campaign's template is not in the list, so its audience cannot be counted."
+          );
+        }
+      );
 
       it("never shows or sends the previous audience's count while a new one loads", async () => {
         const calls = deferredPreviews();

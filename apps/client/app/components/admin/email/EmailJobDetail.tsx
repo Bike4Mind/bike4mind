@@ -690,10 +690,15 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   // Must name a reason for every way canSend can be false, or Send sits disabled with no explanation.
   // The audience-free test needs only a name and a template.
   const canSendMeTest = Boolean(formData.name && formData.templateId);
+  const missingTemplateHint = !templates
+    ? 'Could not load the templates. Reload the page to send.'
+    : canEditAudience
+      ? 'Pick a template from the list to send.'
+      : "This campaign's template is not in the list, so its audience cannot be counted.";
   const sendBlockedHint = !formData.recipientType
     ? 'Pick an audience to send.'
     : !selectedTemplate && !isLoadingTemplates
-      ? 'Pick a template from the list to send.'
+      ? missingTemplateHint
       : !currentPreview && !hasNoSpecificEmails
         ? currentPreviewError
           ? `Could not count this audience: ${currentPreviewError}`
