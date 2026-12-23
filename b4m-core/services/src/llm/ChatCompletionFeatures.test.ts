@@ -6650,6 +6650,7 @@ describe('ProjectFeature system prompts as instructions', () => {
     texts: Record<string, string>;
     fileIds?: string[];
     requesterId?: string;
+    ownerAsObjectId?: boolean;
     derived?: string[];
     readable?: string[];
   }) => {
@@ -6689,7 +6690,7 @@ describe('ProjectFeature system prompts as instructions', () => {
     const project = {
       id: 'p1',
       name: 'Acme',
-      userId: OWNER,
+      userId: opts.ownerAsObjectId ? { toString: () => OWNER } : OWNER,
       sessionIds: [],
       fileIds: opts.fileIds ?? ['data1'],
       systemPrompts: opts.prompts,
@@ -6825,5 +6826,20 @@ describe('ProjectFeature system prompts as instructions', () => {
 
     expect(fabFilesToMessages.mock.calls.at(-1)?.[0]).toEqual(['data1', 'n1', 'n2']);
     expect(findAllAccessibleByIds).not.toHaveBeenCalled();
+  });
+
+  it("treats the owner's prompt as trusted for a member when the project's userId is an ObjectId", async () => {
+    const { feature } = wire({
+      prompts: [{ fileId: 'sp1', enabled: true }],
+      authors: { sp1: OWNER },
+      texts: { sp1: 'Always end with PINEAPPLE.' },
+      requesterId: MEMBER,
+      ownerAsObjectId: true,
+    });
+
+    const [first] = await run(feature);
+
+    expect(first.role).toBe('system');
+    expect(first.content).not.toContain('another member');
   });
 });
