@@ -195,6 +195,15 @@ describe('rendered frame generator', () => {
       expect(new Set(screens).size).toBe(3);
     });
 
+    it('matches a screen named projects to the Projects shot', async () => {
+      const shots = [
+        { title: 'Hook', intent: 'hook', line: 'Start here.' },
+        { title: 'Projects', intent: 'feature', line: 'Keep work together.' },
+        { title: 'CTA', intent: 'call to action', line: 'Go.' },
+      ];
+      expect(await shown(['projects.png', 'billing.png', 'chat.png'], shots)).toEqual(['screen 1']);
+    });
+
     it('keeps the position order when no screen has a usable name', async () => {
       expect(await shown([undefined, 'IMG_2041'])).toEqual(['screen 2', 'screen 1']);
       expect(await shown([undefined, 'project-screen-2'])).toEqual(['screen 2', 'screen 1']);

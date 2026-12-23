@@ -4,16 +4,20 @@ import { pickSceneTemplate, sceneShot, screenIndex } from './sceneStyle';
 /** Words that say an image is a screenshot, or carry no meaning, but not what it shows. */
 const GENERIC = new Set(
   (
-    'screen screenshot image img picture photo capture preview demo page app project brand product file untitled ' +
+    'screen screenshot image img picture photo capture preview demo page app brand product file untitled ' +
     'copy shot final new light dark png jpg jpeg webp the and for with your our from that this you all can are its has'
   ).split(' ')
 );
+
+/** Uploads made before screenshots kept their own names; the name says nothing about the screen. */
+const UNNAMED_UPLOAD = /^project-screen-\d+/i;
 
 const singular = (word: string) => (word.length > 3 && /[^s]s$/.test(word) ? word.slice(0, -1) : word);
 
 /** The meaningful words of a file name, alt text or shot text, lower case and singular. */
 function meaningfulWords(text: string): Set<string> {
   const words = text
+    .replace(UNNAMED_UPLOAD, '')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .toLowerCase()
     .match(/[\p{L}\p{N}]+/gu)
