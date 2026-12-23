@@ -95,7 +95,11 @@ import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpace
 import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { runDecisionTool } from '@bike4mind/server-utils/decisions/runDecisionTool';
-import { resolveRunSlackAssistant, withSlackAssistantTools } from './agentExecutor.slackAssistant';
+import {
+  resolveRunSlackAssistant,
+  withSlackAssistantEligibility,
+  withoutUnbackedSlackTools,
+} from './agentExecutor.slackAssistant';
 import { executionPublicLakeScope, executionTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { ownerWithheldUsers, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
@@ -281,6 +285,7 @@ import {
   resolveTopLevelProfile,
   pickEffectiveMaxIterations,
   resolveInvocationEnabledTools,
+  toolbeltIsDefaultSelection,
   hasApprover,
   mcpSessionDisabledTools,
   type ResolvedOrchestrationProfile,
@@ -2595,16 +2600,26 @@ async function runExecution(
     //
     // A directed session (Studio Direct) gets the director tools on every turn, whatever the send picked.
     const directedSession = { productionCompositionId: session.productionCompositionId, apiKeyId: execution.apiKeyId };
+    const invocationBelt = resolveInvocationEnabledTools({
+      isNewExecution,
+      persistedEnabledTools: execution.resolvedEnabledTools,
+      persistedProfileDeniedTools: execution.profileDeniedTools,
+      payloadEnabledTools: startPayload?.enabledTools,
+      payloadIsAmbient: startPayload?.enabledToolsAreAmbient,
+      profile: orchestrationProfile,
+      hasApprover: hasApprover(execution.connectionId),
+    });
     const profileEnabledTools = withDirectedSessionTools(
-      resolveInvocationEnabledTools({
-        isNewExecution,
-        persistedEnabledTools: execution.resolvedEnabledTools,
-        persistedProfileDeniedTools: execution.profileDeniedTools,
-        payloadEnabledTools: startPayload?.enabledTools,
-        payloadIsAmbient: startPayload?.enabledToolsAreAmbient,
-        profile: orchestrationProfile,
-        hasApprover: hasApprover(execution.connectionId),
-      }),
+      isNewExecution && orchestrationProfile
+        ? withSlackAssistantEligibility(invocationBelt, {
+            beltIsDefault: toolbeltIsDefaultSelection(
+              startPayload?.enabledTools,
+              orchestrationProfile,
+              startPayload?.enabledToolsAreAmbient
+            ),
+            deniedTools: orchestrationProfile.deniedTools,
+          })
+        : invocationBelt,
       directedSession
     );
     if (isNewExecution) {
@@ -2754,7 +2769,7 @@ async function runExecution(
     // `chat_completion` gives it. See `agentExecutor.sessionToolPolicy.ts` for why
     // `session.enabledTools` is deliberately not unioned here.
     const resolvedToolNames = applySessionToolPolicy({
-      toolNames: withSlackAssistantTools(
+      toolNames: withoutUnbackedSlackTools(
         [...new Set([...profileEnabledTools, ...MISSION_CHAT_TOOL_NAMES, ...latticeEnabledTools])],
         slackAssistant
       ),

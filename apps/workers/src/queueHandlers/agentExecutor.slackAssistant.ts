@@ -1,4 +1,9 @@
-import { SLACK_ASSISTANT_READ_TOOL_NAMES, type AuthOrigin, type SlackAssistantBackend } from '@bike4mind/common';
+import {
+  SLACK_ASSISTANT_READ_TOOL_NAMES,
+  isSlackAssistantReadTool,
+  type AuthOrigin,
+  type SlackAssistantBackend,
+} from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import { executionTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
 import { resolveSlackAssistant } from '@bike4mind/server-utils/integrations/slack/assistant/resolveSlackAssistant';
@@ -33,9 +38,21 @@ export async function resolveRunSlackAssistant(args: {
 }
 
 /**
- * The run's toolbelt names with the Slack read tools added when a backend resolved. Added before
- * the session tool policy, so a session or profile that denies them still wins.
+ * A new run's resolved belt plus the Slack read tools, when the belt is a default selection
+ * (`toolbeltIsDefaultSelection`) and the profile does not deny them. An explicit selection is left
+ * exactly as chosen. Runs before the belt is persisted, so a continuation replays the same answer.
  */
-export function withSlackAssistantTools(toolNames: string[], slackAssistant: SlackAssistantBackend | null): string[] {
-  return slackAssistant ? [...new Set([...toolNames, ...SLACK_ASSISTANT_READ_TOOL_NAMES])] : toolNames;
+export function withSlackAssistantEligibility(
+  belt: string[],
+  input: { beltIsDefault: boolean; deniedTools: readonly string[] | undefined }
+): string[] {
+  if (!input.beltIsDefault) return belt;
+  const denied = new Set(input.deniedTools ?? []);
+  return [...new Set([...belt, ...SLACK_ASSISTANT_READ_TOOL_NAMES.filter(name => !denied.has(name))])];
+}
+
+/** This invocation's toolbelt without the Slack read tools when no Slack backend resolved for it. */
+export function withoutUnbackedSlackTools(toolNames: string[], slackAssistant: SlackAssistantBackend | null): string[] {
+  if (slackAssistant) return toolNames;
+  return toolNames.filter(name => !isSlackAssistantReadTool(name));
 }
