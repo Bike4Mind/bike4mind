@@ -57,6 +57,14 @@ export const McpConfirmationResourceSchema = z.object({
       subject: z.string().optional().describe('With `addDataLakeFile`: the name of the file the action adds.'),
       from: z.string().optional(),
       to: z.string(),
+      to_organization: z
+        .string()
+        .optional()
+        .describe('With `to: organization` on a page: the name of the organization the page is shared with.'),
+      from_organization: z
+        .string()
+        .optional()
+        .describe('With `to_organization`: the organization the page was shared with before, when it changes.'),
     })
     .describe(
       'The page (or notebook, function or data lake) and the audience the action opens it to; `private` for a delete.'

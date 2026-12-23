@@ -14,6 +14,7 @@ import type { MinimalLogger } from '@bike4mind/server-utils/services/publish/min
 import { consumePublishAction } from './publishRateLimit';
 import { restrictDuplicatePublications } from './restrictDuplicatePublications';
 import { assertPublicationPublicLink } from './organizationPolicy';
+import { organizationAudience } from './organizationAudience';
 
 export type SettleSource =
   { kind: 'reply'; sessionId: string; messageId: string } | { kind: 'fabfile'; fabFileId: string };
@@ -75,10 +76,20 @@ export async function settlePublication(input: SettlePublicationInput) {
       tier: PublishScopeTier;
       scopeId: string;
       visibility: PublishVisibility;
+      organizationId?: string | null;
       shareTokens?: PublishedArtifactShareToken[];
     } | null>();
 
   if (existing?.shareTokens?.length && liveShareTokens(existing).length > 0) await assertPublicationPublicLink(input);
+  // A re-publish into another scope (tier/scopeId) records its org afresh rather than carrying the old one.
+  const keepsOrg = existing?.visibility === 'organization' && existing.tier === tier && existing.scopeId === scopeId;
+  const audience = await organizationAudience({
+    tier,
+    visibility,
+    ownerId,
+    current: keepsOrg ? existing.organizationId : null,
+  });
+  if (!audience.ok) return { ok: false as const, status: 400, body: { error: audience.error, code: audience.code } };
 
   const publicId = existing?.publicId ?? newPublicId();
   const slug = existing?.slug ?? `${SLUG_PREFIX[source.kind]}-${publicId}`;
@@ -117,6 +128,7 @@ export async function settlePublication(input: SettlePublicationInput) {
         ...(publishedAs ? { publishedAs } : {}),
         title: input.title,
         visibility,
+        organizationId: audience.organizationId,
         // Same de-arm as PATCH /artifacts/[id]: both listings only count while open-public, so leaving
         // it clears the flags rather than letting a later public re-publish silently re-arm them.
         ...(visibility !== 'public' && { discoverable: false, listedInExplore: false }),

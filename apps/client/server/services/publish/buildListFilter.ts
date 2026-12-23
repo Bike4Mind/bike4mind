@@ -9,7 +9,8 @@ import type { PublishVisibility } from '@bike4mind/common';
  * Non-admin can see an artifact when it isn't soft-deleted AND:
  *   (a) ownerId === user.id        - your own, regardless of visibility or gate
  *   (b) visibility === 'public'    - anyone, UNLESS it carries an accessGate
- *   (c) visibility === 'organization' AND it belongs to your org
+ *   (c) visibility === 'organization' AND it belongs to your org (an org-tier page) or is shared
+ *       with it (a user or project page's recorded organizationId, see organizationAudience.ts)
  *   (d) visibility === 'project'   AND it belongs to one of your projects
  * Admins see everything (null filter = no restriction).
  *
@@ -43,6 +44,11 @@ export function buildListVisibilityFilter(input: BuildListFilterInput): { $or: A
       visibility: 'organization' satisfies PublishVisibility,
       tier: 'organization',
       scopeId: input.userOrganizationId,
+    });
+    clauses.push({
+      visibility: 'organization' satisfies PublishVisibility,
+      tier: { $ne: 'organization' },
+      organizationId: input.userOrganizationId,
     });
   }
 

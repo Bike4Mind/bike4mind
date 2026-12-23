@@ -24,6 +24,7 @@ import {
   type PublishUser,
 } from '@server/services/publish';
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
+import { organizationAudience } from './organizationAudience';
 import {
   isOfficialPost,
   mayManagePublication,
@@ -268,6 +269,8 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     embedOrigins: [...(artifact.embedOrigins ?? [])],
     shareLinked: liveShareTokens(artifact).length > 0,
   };
+  // The org the page is shared with now; frozen with the destination below, so an approval names both.
+  const organizationBefore = before.visibility === 'organization' ? (artifact.organizationId ?? null) : null;
   const gateKindBefore = artifact.accessGate?.kind ?? null;
   const domainsBefore = artifact.accessGate?.kind === 'domain' ? [...(artifact.accessGate.allowedDomains ?? [])] : [];
   const embedOriginsBefore = [...(artifact.embedOrigins ?? [])];
@@ -275,7 +278,15 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     // Same scope-tier policy as publish, so PATCH can't set a tier-invalid visibility.
     const viz = resolveVisibility(artifact.tier, patch.visibility);
     if (!viz.ok) fail(BadRequestError, 'invalid_override', viz.error, viz.code);
+    const audience = await organizationAudience({
+      tier: artifact.tier,
+      visibility: patch.visibility,
+      ownerId: artifact.ownerId,
+      current: artifact.visibility === 'organization' ? artifact.organizationId : null,
+    });
+    if (!audience.ok) fail(BadRequestError, 'invalid_override', audience.error, audience.code);
     artifact.visibility = patch.visibility;
+    artifact.organizationId = audience.organizationId;
     if (artifact.visibility === 'public') {
       await assertPublicationPublicLink({
         tier: artifact.tier,
@@ -384,9 +395,14 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     (!!artifact.discoverable && !discoverableBefore) ||
     (turnsOnExplore && isOpenPublicNow) ||
     (artifact.embedOrigins ?? []).some(origin => !embedOriginsBefore.includes(origin));
-  // Wider than the outbound trust gate above: any step up the visibility ladder, and opening comments.
+  // Moving an organization-visible page to another organization changes who sees it under the same label.
+  const organizationChanged =
+    artifact.visibility === 'organization' && (artifact.organizationId ?? null) !== organizationBefore;
+  // Wider than the outbound trust gate above: any step up the visibility ladder, a new organization, and
+  // opening comments.
   const widensAudience =
     widensExposure ||
+    organizationChanged ||
     VISIBILITY_ORDER.indexOf(artifact.visibility as PublishVisibility) > VISIBILITY_ORDER.indexOf(before.visibility) ||
     opensComments(before.commentPolicy, artifact.commentPolicy);
   await enforceExposureCeiling({
@@ -397,7 +413,12 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     // Every widening above either moves visibility or only takes effect where the page is publicly reachable.
     to: widensAudience ? () => pageAudience(artifact) : undefined,
     summary: { title: artifact.title, from: before.visibility },
-    frozen: { params: { patch }, before },
+    organizations: { from: organizationBefore, to: artifact.organizationId ?? null },
+    frozen: {
+      params: { patch },
+      before: { ...before, ...(organizationBefore ? { organizationId: organizationBefore } : {}) },
+      ...(artifact.organizationId ? { organizationId: artifact.organizationId } : {}),
+    },
   });
   if (widensExposure) {
     // Loaded on demand: the trust gate's import chain (subscriptions, api keys) is only needed on a widening edit.
