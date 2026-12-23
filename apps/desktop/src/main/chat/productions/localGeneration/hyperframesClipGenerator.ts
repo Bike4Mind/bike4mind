@@ -12,6 +12,7 @@ import {
   copyBrandLogo,
   copyBrandScreen,
   readBrand,
+  readScreenAspect,
   sharedKeyFrameBrand,
   type KeyFrameBrandSource,
 } from './renderedFrameGenerator';
@@ -150,6 +151,7 @@ export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGe
       signal.throwIfAborted();
       const logoFile = await copyBrandLogo(brand, projectDir);
       const screenFile = source.kind === 'scene' ? await copyBrandScreen(brand, shot, projectDir) : undefined;
+      const screenAspect = await readScreenAspect(projectDir, screenFile);
       const shotImage = imageFile ?? screenFile;
       const imageColor = await shotImageColor(brand.colors, shotImage && join(projectDir, shotImage), deps.imageColor);
       const html = buildSceneHtml({
@@ -161,6 +163,7 @@ export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGe
         ...(logoFile && { logoFile }),
         ...(imageFile && { imageFile }),
         ...(screenFile && { screenFile }),
+        ...(screenAspect && { screenAspect }),
         size,
         durationSeconds: seconds,
       });

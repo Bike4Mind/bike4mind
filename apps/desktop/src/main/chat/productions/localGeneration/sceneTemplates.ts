@@ -35,6 +35,8 @@ export interface SceneInput {
   imageFile?: string;
   /** A product screenshot the product-screen template frames in an app window. */
   screenFile?: string;
+  /** The screenshot's width over its height, so the window does not crop it. */
+  screenAspect?: number;
   size: { width: number; height: number };
   durationSeconds: number;
 }
@@ -44,7 +46,7 @@ const statInWords = (words: SceneWords) => sceneStat(words.headline) ?? sceneSta
 /** The layout actually drawn: a template whose words do not fit it falls back to the kinetic headline. */
 export function sceneLayout(input: Pick<SceneInput, 'template' | 'words' | 'imageFile' | 'screenFile'>): SceneLayout {
   if (input.imageFile) return 'image-overlay';
-  if (input.template === 'product-screen' && !input.screenFile) return 'split-shapes';
+  if (input.template === 'product-screen' && !input.screenFile) return 'statement';
   if (input.template === 'stat-count' && !statInWords(input.words)) return 'kinetic-headline';
   if (input.template === 'problem-solution' && !sceneContrast(input.words)) return 'kinetic-headline';
   return input.template;
@@ -72,6 +74,7 @@ interface Ctx {
   logoFile?: string;
   imageFile?: string;
   screenFile?: string;
+  screenAspect?: number;
 }
 
 function makeCtx(input: SceneInput, p: ScenePalette): Ctx {
@@ -97,6 +100,7 @@ function makeCtx(input: SceneInput, p: ScenePalette): Ctx {
     ...(input.logoFile && { logoFile: input.logoFile }),
     ...(input.imageFile && { imageFile: input.imageFile }),
     ...(input.screenFile && { screenFile: input.screenFile }),
+    ...(input.screenAspect && { screenAspect: input.screenAspect }),
   };
 }
 
@@ -184,31 +188,14 @@ ${label ? `<h1 class="headline" style="font-size: ${px(type.heading)}; ${enter(c
 </div></div>`;
 }
 
-function splitShapes(c: Ctx): string {
-  const artW = c.portrait ? c.safeW : c.safeW * 0.42;
-  const artH = c.portrait ? c.safeH * 0.42 : c.safeH;
-  const s = Math.min(artW, artH);
-  const box = (size: number, left: number, top: number) =>
-    `width: ${px(size)}; height: ${px(size)}; left: ${px(left)}; top: ${px(top)};`;
-  const disc = s * 0.78;
-  const ring = s * 0.96;
-  const tile = s * 0.34;
+/** Large left-aligned copy and nothing else, for a feature with no screen to show. */
+function statement(c: Ctx): string {
   const { headline, body } = c.words;
-  const copyW = c.portrait ? c.safeW : c.safeW * 0.53;
-  const copyH = c.portrait ? c.safeH * 0.53 : c.safeH;
-  const type = copySizes(c, headline, body, copyW, copyH - c.short * 0.09, c.portrait ? 0.95 : 0.85);
-  return `<div class="safe split ${c.portrait ? 'col' : 'row'}">
-<div class="art" style="height: ${px(artH)}; ${exit(c, 0.1)}">
-<div class="shape disc" style="${box(disc, (artW - disc) / 2, (artH - disc) / 2)} ${enter(c, 'pop', c.t(0))}"></div>
-<div class="shape ring2" style="${box(ring, (artW - ring) / 2, (artH - ring) / 2)} ${enter(c, 'spin-in', c.t(0.15))}"></div>
-<div class="shape tile" style="${box(tile, artW / 2 + s * 0.1, artH / 2 + s * 0.06)} ${enter(c, 'slide-in', c.t(0.3))}"></div>
-<div class="shape stripes" style="width: ${px(s * 0.5)}; height: ${px(s * 0.16)}; left: ${px(artW / 2 - s * 0.52)}; top: ${px(artH / 2 - s * 0.42)}; ${enter(c, 'wipe', c.t(0.45))}"></div>
-</div>
-<div class="copy" style="${exit(c)}">
-${bar(c, 0.2)}
-<h1 class="headline" style="font-size: ${px(type.heading)}">${kinetic(c, headline, 0.3, 0.75)}</h1>${bodyHtml(c, body, 1, type.body)}
-</div>
-</div>`;
+  const type = copySizes(c, headline, body, c.safeW, c.safeH - c.short * 0.09, 1.3);
+  return `<div class="safe"><div class="copy" style="${exit(c)}">
+${bar(c, 0)}
+<h1 class="headline" style="font-size: ${px(type.heading)}">${kinetic(c, headline, 0.1, 0.75)}</h1>${bodyHtml(c, body, 1, type.body)}
+</div></div>`;
 }
 
 // Bold glyphs average ~0.6em wide; the 0.82 margin absorbs ragged balanced lines.
@@ -288,7 +275,8 @@ function productScreen(c: Ctx): string {
   const copyW = stacked ? c.safeW : c.safeW * 0.36;
   const copyH = stacked ? c.safeH * 0.32 : c.safeH;
   const deviceW = stacked ? c.safeW : c.safeW - copyW - gap;
-  const deviceH = stacked ? c.safeH - copyH - gap : Math.min(c.safeH, (deviceW - c.short * 0.016) / 1.6 + barH);
+  const room = stacked ? c.safeH - copyH - gap : c.safeH;
+  const deviceH = Math.min(room, (deviceW - c.short * 0.016) / (c.screenAspect ?? 1.6) + barH);
   const { headline, body } = c.words;
   const type = copySizes(c, headline, body, copyW, copyH - c.short * 0.06, stacked ? 0.8 : 0.7);
   const screen = escapeHtml(c.screenFile ?? '');
@@ -323,7 +311,7 @@ ${bar(c, 0)}${headline ? `\n<h1 class="headline" style="font-size: ${px(type.hea
 const LAYOUTS: Record<SceneLayout, (c: Ctx) => string> = {
   'kinetic-headline': kineticHeadline,
   'stat-count': statCount,
-  'split-shapes': splitShapes,
+  statement,
   'problem-solution': problemSolution,
   'end-card': endCard,
   'product-screen': productScreen,
@@ -388,17 +376,7 @@ html, body { width: ${width}px; height: ${height}px; overflow: hidden; backgroun
 .glyph { display: inline-block; }
 .meter { width: 60%; height: ${px(s * 0.018)}; border-radius: ${px(s * 0.009)}; background: ${soft}; overflow: hidden; }
 .meter-fill { display: block; width: 100%; height: 100%; background: ${p.accent}; transform-origin: left center; }
-.split { gap: 5%; }
-.split.row { flex-direction: row; align-items: center; }
-.split.col { flex-direction: column; }
-.art { position: relative; flex: 0 0 42%; }
-.split.col .art { width: 100%; }
 .copy { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: ${px(s * 0.03)}; }
-.shape { position: absolute; }
-.disc { border-radius: 50%; background: ${p.accent}; box-shadow: 0 ${px(s * 0.03)} ${px(s * 0.08)} rgba(0, 0, 0, 0.25); }
-.ring2 { border-radius: 50%; border: ${px(s * 0.012)} dashed ${soft}; }
-.tile { border-radius: 18%; background: ${p.background}; border: ${px(s * 0.01)} solid ${ink}; }
-.stripes { border-radius: ${px(s * 0.01)}; background: ${ink}; }
 .vs { height: 100%; gap: ${px(s * 0.035)}; align-items: stretch; }
 .vs.row { flex-direction: row; }
 .vs.col { flex-direction: column; }
@@ -420,7 +398,7 @@ html, body { width: ${width}px; height: ${height}px; overflow: hidden; backgroun
 .photo-bg img { display: block; width: 100%; height: 100%; object-fit: cover; filter: blur(${px(s * 0.04)}) brightness(0.7) saturate(1.2); }
 .photo { inset: 3%; }
 .photo img { display: block; width: 100%; height: 100%; object-fit: contain; }
-${overlay ? '.scrim { background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.25) 45%, rgba(0, 0, 0, 0) 65%); }\n' : ''}.showcase { align-items: center; }
+${overlay ? '.scrim { background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.25) 45%, rgba(0, 0, 0, 0) 65%); }\n' : ''}.showcase { align-items: center; justify-content: center; }
 .showcase.row { flex-direction: row; }
 .showcase.col { flex-direction: column; }
 .showcase .copy { flex: 1 1 0; }

@@ -1,7 +1,7 @@
 export const SCENE_TEMPLATES = [
   'kinetic-headline',
   'stat-count',
-  'split-shapes',
+  'statement',
   'problem-solution',
   'end-card',
   'product-screen',
@@ -167,11 +167,11 @@ export function pickSceneTemplate(shot: SceneShot, options: { screens?: boolean 
   if (sceneContrast(shot.text)) return 'problem-solution';
   if (sceneStat(shot.text.headline) || (STATS.test(intent) && sceneStat(shot.text.body ?? ''))) return 'stat-count';
   if (HOOK.test(intent)) return 'kinetic-headline';
-  if (SHOWCASE.test(intent)) return 'split-shapes';
+  if (SHOWCASE.test(intent)) return 'statement';
   const index = shot.index ?? 0;
   if (shot.count && shot.count > 1 && index === shot.count - 1) return 'end-card';
   if (index === 0) return 'kinetic-headline';
-  return (hash(shot.text.headline) + index) % 2 === 0 ? 'split-shapes' : 'kinetic-headline';
+  return (hash(shot.text.headline) + index) % 2 === 0 ? 'statement' : 'kinetic-headline';
 }
 
 /** The screenshot a shot shows, spread across shots by storyboard position. */

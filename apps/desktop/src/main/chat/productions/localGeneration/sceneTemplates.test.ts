@@ -29,7 +29,7 @@ const scene = (overrides: Partial<SceneInput> = {}): SceneInput => ({
 const sampleWords: Record<SceneTemplate, SceneInput['words']> = {
   'kinetic-headline': words,
   'stat-count': { headline: '3x faster checkout', body: 'Measured across stores' },
-  'split-shapes': words,
+  statement: words,
   'problem-solution': { headline: 'From slow checkout to one tap pay', body: 'Checkout, fixed' },
   'end-card': { headline: 'Acme', body: 'Shop now' },
   'product-screen': { headline: 'Plan every hike in one place', body: 'Routes, gear and friends' },
@@ -45,7 +45,7 @@ describe('pickSceneTemplate', () => {
   it('picks from the intent first', () => {
     expect(pickSceneTemplate(shot('call to action'))).toBe('end-card');
     expect(pickSceneTemplate(shot('hook'))).toBe('kinetic-headline');
-    expect(pickSceneTemplate(shot('product reveal'))).toBe('split-shapes');
+    expect(pickSceneTemplate(shot('product reveal'))).toBe('statement');
     expect(
       pickSceneTemplate(shot('proof', 'Loved by teams', { text: { headline: 'Loved', body: '40% fewer returns' } }))
     ).toBe('stat-count');
@@ -87,7 +87,7 @@ describe('pickSceneTemplate', () => {
     expect(pickSceneTemplate(shot(undefined, '3x faster', { index: 1, count: 4 }), screens)).toBe('product-screen');
     expect(pickSceneTemplate(shot(undefined, 'Start', { index: 0, count: 4 }), screens)).toBe('kinetic-headline');
     expect(pickSceneTemplate(shot(undefined, 'Bye', { index: 3, count: 4 }), screens)).toBe('end-card');
-    expect(pickSceneTemplate(shot('product reveal'))).toBe('split-shapes');
+    expect(pickSceneTemplate(shot('product reveal'))).toBe('statement');
   });
 
   it('spreads screens across shots by position', () => {
@@ -100,7 +100,7 @@ describe('pickSceneTemplate', () => {
     expect(pickSceneTemplate(shot(undefined, 'Hello', { index: 0, count: 4 }))).toBe('kinetic-headline');
     expect(pickSceneTemplate(shot(undefined, 'Bye', { index: 3, count: 4 }))).toBe('end-card');
     const middle = shot(undefined, 'Made for the city', { index: 1, count: 4 });
-    expect(['split-shapes', 'kinetic-headline']).toContain(pickSceneTemplate(middle));
+    expect(['statement', 'kinetic-headline']).toContain(pickSceneTemplate(middle));
     expect(pickSceneTemplate(middle)).toBe(pickSceneTemplate({ ...middle }));
   });
 });
@@ -311,11 +311,28 @@ describe('buildSceneHtml', () => {
     expect(html).not.toMatch(/<script|https?:|infinite|url\(/);
   });
 
-  it('escapes the screen file name and falls back to shapes without one', () => {
+  it.each([1.6, 1.2])(
+    'shapes the app window to a %s screenshot in a tall frame, so it is not cropped',
+    screenAspect => {
+      const html = buildSceneHtml(
+        scene({
+          template: 'product-screen',
+          words: sampleWords['product-screen'],
+          screenAspect,
+          size: { width: 1080, height: 1920 },
+        })
+      );
+      const [, w, h] = /class="device-wrap" style="width: (\d+)px; height: (\d+)px;/.exec(html) ?? [];
+      // Less the window's border and title bar.
+      expect((Number(w) - 1080 * 0.016) / (Number(h) - 1080 * 0.04)).toBeCloseTo(screenAspect, 1);
+    }
+  );
+
+  it('escapes the screen file name and falls back to plain text without one', () => {
     expect(buildSceneHtml(scene({ template: 'product-screen', screenFile: 'a"b.png' }))).toContain(
       'src="a&quot;b.png"'
     );
-    expect(sceneLayout({ template: 'product-screen', words })).toBe('split-shapes');
+    expect(sceneLayout({ template: 'product-screen', words })).toBe('statement');
   });
 
   it('falls back to the headline when the words do not fit the template', () => {

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 import { STUDIO_OUTPUT_DEFAULT_SIZES } from '@bike4mind/common';
 import type { LocalGenerationRequest, LocalGenerator, LocalGeneratorAvailability } from './LocalGenerator';
+import { imageSize } from '../../media/imageFile';
 import { fileSlug } from './fileSlug';
 import { readImageColor, shotImageColor, type ImageColorReader } from './imageColor';
 import { markSceneKeyFrame } from './sceneMark';
@@ -103,6 +104,15 @@ export async function copyBrandScreen(
   );
 }
 
+/** The copied screen's width over its height; undefined when there is none or its size cannot be read. */
+export async function readScreenAspect(dir: string, screenFile: string | undefined): Promise<number | undefined> {
+  if (!screenFile) return undefined;
+  const size = await readFile(join(dir, screenFile))
+    .then(imageSize)
+    .catch(() => undefined);
+  return size?.width && size.height ? size.width / size.height : undefined;
+}
+
 export interface RenderedFrameDeps {
   brand?: KeyFrameBrandSource;
   imageColor?: ImageColorReader;
@@ -151,6 +161,7 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
       request.signal.throwIfAborted();
       const logoFile = await copyBrandLogo(brand, frameDir);
       const screenFile = await copyBrandScreen(brand, shot, frameDir);
+      const screenAspect = await readScreenAspect(frameDir, screenFile);
       const imageColor = await shotImageColor(brand.colors, screenFile && join(frameDir, screenFile), deps.imageColor);
       const seconds = sceneSeconds(request.durationSeconds);
       const html = buildSceneHtml({
@@ -161,6 +172,7 @@ export function createRenderedFrameGenerator(deps: RenderedFrameDeps = {}): Loca
         ...(brand.fontFamily && { fontFamily: brand.fontFamily }),
         ...(logoFile && { logoFile }),
         ...(screenFile && { screenFile }),
+        ...(screenAspect && { screenAspect }),
         size: keyFrameSize(request.aspectRatio),
         durationSeconds: seconds,
       });
