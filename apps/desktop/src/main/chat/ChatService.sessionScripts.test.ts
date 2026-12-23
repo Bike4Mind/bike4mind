@@ -17,6 +17,7 @@ import { ApprovalGate } from './tools/ApprovalGate';
 import { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import * as sessionScripts from './tools/sessionScripts';
 import { bashExecute } from './tools/shellTools';
+import type { ToolContext } from './tools/types';
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
   (await import('./plainFolderGit.testHelper')).skipGitOutsideRepositories(await importOriginal())
@@ -625,6 +626,27 @@ describe('ChatService running a script written in the same session', () => {
         expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
       }
     );
+
+    it('asks for a loop over a pattern once a script wrote more files than the record keeps', async () => {
+      vi.mocked(bashExecute.run).mockRestore();
+      const id = await session('auto');
+      // With both scripts this fills the record, so only what the contents of `many.sh` write goes past its limit.
+      await sessionScripts.recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'setup.sh'));
+      await writeFile(join(root, 'setup.sh'), 'ls\n', 'utf8');
+      for (let index = 0; index < 198; index++) {
+        await sessionScripts.recordSessionWrite({ sessionId: id } as ToolContext, join(root, `old-${index}.txt`));
+      }
+      const next = await reply(id, [write('many.sh', 'echo a > f1\necho a > f2\n'), shell('bash many.sh')]);
+      await settled('bash_execute');
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      await finish(next);
+
+      events.length = 0;
+      await reply(id, [shell('for f in s*.sh; do bash "$f"; done')], 'ask');
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      expect(asked.approvalDetail).toContain('could not read');
+      expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
 
     it('does not count a file the contents of a declined script would have written', async () => {
       vi.mocked(bashExecute.run).mockRestore();

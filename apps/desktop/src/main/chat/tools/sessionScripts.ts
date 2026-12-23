@@ -49,12 +49,21 @@ interface SessionWrites {
   hooks: Map<string, number>;
   /**
    * Each file's newest write that counts as this session's own: every write except git's own, made by a call of git
-   * parts that set no program (shellTools.ts). A later plain write neither clears nor outranks it.
+   * parts that set no program (shellTools.ts). A later plain write neither clears nor outranks it. Never forgotten for
+   * a file named as git names its config (`GIT_CONFIG_FILE`), unless `FORGOTTEN_CONFIG` is among the keys.
    */
   counted: Map<string, number>;
-  /** Some writes were forgotten, so any script run asks. */
+  /**
+   * Some writes were forgotten, so any script run asks. A check that lists or searches the maps above must then treat
+   * what it does not find as unknown, never as not written.
+   */
   overflowed: boolean;
 }
+
+/** A file named as git names a system, global or repository config file. */
+const GIT_CONFIG_FILE = /(^|[\\/])(\.?gitconfig|\.?git[\\/]config)$/;
+/** In `counted` when writes to config files may have been forgotten too. No path is empty. */
+const FORGOTTEN_CONFIG = '';
 
 /** A session's writes as kept on disk. */
 export interface StoredSessionWrites {
@@ -112,6 +121,17 @@ function entries(value: unknown): [string, number][] | null {
   return valid ? (value as [string, number][]) : null;
 }
 
+/** The record of a session whose writes are all unknown. */
+function forgottenRecord(): SessionWrites {
+  return {
+    files: new Map(),
+    trees: new Map(),
+    hooks: new Map(),
+    counted: new Map([[FORGOTTEN_CONFIG, 0]]),
+    overflowed: true,
+  };
+}
+
 /** A stored record that does not read back cleanly counts as overflowed, so every script run asks. */
 function fromStored(value: unknown): SessionWrites | null {
   if (value === null || value === undefined) return null;
@@ -126,6 +146,7 @@ function fromStored(value: unknown): SessionWrites | null {
     counted: new Map(entries(stored.counted ?? []) ?? []),
     overflowed: stored.overflowed === true || !files || !trees || !hooks,
   };
+  if (!files || !trees || !entries(stored.counted ?? [])) record.counted.set(FORGOTTEN_CONFIG, 0);
   if (stored.counted === undefined) {
     const plain = new Map(entries(stored.plainConfig ?? []) ?? []);
     for (const [file, generation] of record.files)
@@ -159,7 +180,7 @@ async function sessionRecord(sessionId: string): Promise<SessionWrites | undefin
       try {
         return fromStored(await from.loadSessionWrites(sessionId));
       } catch {
-        return { files: new Map(), trees: new Map(), hooks: new Map(), counted: new Map(), overflowed: true };
+        return forgottenRecord();
       }
     }).finally(() => loading.delete(sessionId));
     loading.set(sessionId, pending);
@@ -193,13 +214,10 @@ async function recordWrite(
   const physical = await hostPhysicalTarget(target).catch(() => resolve(target));
   const record = remember(
     id,
-    (await sessionRecord(id)) ?? {
-      files: new Map(),
-      trees: new Map(),
-      hooks: new Map(),
-      counted: new Map(),
-      overflowed: evicted.has(id),
-    }
+    (await sessionRecord(id)) ??
+      (evicted.has(id)
+        ? forgottenRecord()
+        : { files: new Map(), trees: new Map(), hooks: new Map(), counted: new Map(), overflowed: false })
   );
   const generation = ++writes;
   const paths = record[kind];
@@ -212,7 +230,8 @@ async function recordWrite(
   if (paths.size > MAX_FILES_PER_SESSION) {
     const oldest = paths.keys().next().value as string;
     paths.delete(oldest);
-    if (kind === 'files') record.counted.delete(oldest);
+    if (kind === 'trees') record.counted.set(FORGOTTEN_CONFIG, 0);
+    else if (!GIT_CONFIG_FILE.test(oldest)) record.counted.delete(oldest);
     record.overflowed = true;
   }
   const repository = /^(.*?)[\\/]\.(git|husky)([\\/]|$)/.exec(physical)?.[1];
@@ -434,13 +453,15 @@ function globPattern(glob: string, folder: string): RegExp {
 /**
  * The values each variable takes in the call, where every one is a literal: `S=./x.sh`, or `for S in a b *.sh`
  * (a glob matched against `written`, the session's files). Null for a variable set any other way. A prefix assignment
- * (`S=x cmd`) is not followed: bash expands the command's words before it applies.
+ * (`S=x cmd`) is not followed: bash expands the command's words before it applies. `globbed` names the variables a
+ * glob gives values, which `written` only lists in full while the record forgot nothing.
  */
 async function literalBindings(
   root: Node,
   written: Iterable<string>,
   folder: string
-): Promise<Map<string, string[] | null>> {
+): Promise<{ bindings: Map<string, string[] | null>; globbed: ReadonlySet<string> }> {
+  const globbed = new Set<string>();
   const bindings = new Map<string, string[] | null>();
   const merge = (name: string, values: string[] | null): void => {
     const held = bindings.get(name);
@@ -463,6 +484,7 @@ async function literalBindings(
       }
       const glob = word.type === 'word' && /[*?[]/.test(value);
       if (glob) {
+        globbed.add(name);
         const pattern = globPattern(value, physicalFolder);
         values.push(...files.filter(file => pattern.test(file)));
       } else values.push(value);
@@ -473,7 +495,7 @@ async function literalBindings(
     if (loops.has(startIndex) || prefixOf !== undefined) continue;
     merge(name, typeof value === 'string' && !appends && !/[$`]/.test(value) ? [value] : null);
   }
-  return bindings;
+  return { bindings, globbed };
 }
 
 /**
@@ -499,23 +521,34 @@ function inlineCodeAt(name: string, args: readonly string[]): number {
   return -1;
 }
 
-/** At most this many spellings of one word, as variables with several values multiply. */
-const MAX_EXPANSIONS = 32;
+/** At most this many spellings of one word, as variables with several values multiply. Above what one glob can match. */
+const MAX_EXPANSIONS = 1000;
 
-/** `text` with each `$NAME` or `${NAME}` replaced by the values `bindings` follows; none when any cannot be followed. */
-function expandBound(text: string, bindings: ReadonlyMap<string, string[] | null>): string[] {
-  if (text.includes('`') || text.includes('$(')) return [];
+/** The variables `text` names as `$NAME` or `${NAME}`. */
+const variablesIn = (text: string): string[] =>
+  [...text.matchAll(/\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g)].map(match => match[1] ?? match[2] ?? '');
+
+/**
+ * `text` with each `$NAME` or `${NAME}` replaced by the values `bindings` follows; none when any cannot be followed.
+ * `cut` when there are more spellings than are listed.
+ */
+function expandBound(
+  text: string,
+  bindings: ReadonlyMap<string, string[] | null>
+): { spellings: string[]; cut: boolean } {
+  if (text.includes('`') || text.includes('$(')) return { spellings: [], cut: false };
+  let cut = false;
   let spellings = [text];
   for (;;) {
     const reference = /\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/.exec(spellings[0] ?? '');
     if (!reference) break;
     const values = bindings.get(reference[1] ?? reference[2] ?? '');
-    if (!values) return [];
-    spellings = spellings
-      .flatMap(spelling => values.map(value => spelling.replace(reference[0], value)))
-      .slice(0, MAX_EXPANSIONS);
+    if (!values) return { spellings: [], cut: false };
+    const expanded = spellings.flatMap(spelling => values.map(value => spelling.replace(reference[0], () => value)));
+    cut ||= expanded.length > MAX_EXPANSIONS;
+    spellings = expanded.slice(0, MAX_EXPANSIONS);
   }
-  return spellings.filter(spelling => !spelling.includes('$'));
+  return { spellings: spellings.filter(spelling => !spelling.includes('$')), cut };
 }
 
 /** `$PWD` or `${PWD}` leading a path: the folder the command runs in. */
@@ -1038,12 +1071,11 @@ async function scanScripts(
   inherited = false
 ): Promise<void> {
   const stored = sessionId ? await sessionRecord(sessionId) : undefined;
-  const record = stored ?? (sessionId && evicted.has(sessionId) ? undefined : null);
+  const record = stored ?? (sessionId && evicted.has(sessionId) ? forgottenRecord() : null);
   if (record === null) return;
-  const written = new Map<string, number>(record?.files ?? []);
+  const written = new Map<string, number>(record.files);
   for (const path of notes.assumed) written.set(path, Math.max(0, ...written.values()) + 1);
-  const trees = record?.trees ?? new Map<string, number>();
-  const overflowed = record?.overflowed ?? true;
+  const { trees, overflowed } = record;
   if (written.size === 0 && trees.size === 0 && !overflowed) return;
   const tree = await parseBash(command);
   // An unparsable command is already asked about by shellApproval.
@@ -1055,7 +1087,7 @@ async function scanScripts(
   const inherits = inherited || changesShellState(tree.rootNode);
   // Whether the command being visited starts its programs in a fresh shell state; see `visitCommand`.
   let commandFresh = !inherits;
-  const bindings = await literalBindings(tree.rootNode, written.keys(), startDirectory);
+  const { bindings, globbed } = await literalBindings(tree.rootNode, written.keys(), startDirectory);
 
   const newestWrite = (): number | '*' => {
     let newest: number | undefined;
@@ -1071,6 +1103,14 @@ async function scanScripts(
       if (isWithin(tree, physical) && generation > (newest ?? -Infinity)) newest = generation;
     }
     return newest !== undefined && (await stat(physical).catch(() => null))?.isFile() ? newest : undefined;
+  };
+
+  /** A run reached through a folder or variable, whose contents are never read as one script. */
+  const unplaced = () => ({ roles: new Set<RunRole>(['unknown']), directories: new Set<string>() });
+
+  /** Adds a run of files the scan cannot list, any of which this session may have written. */
+  const unknownRun = (name: string): void => {
+    if (!found.has(name)) found.set(name, { name, generation: '*', ...unplaced() });
   };
 
   // Also resolved from the starting folder, since a `cd` inside a subshell is not undone here.
@@ -1091,7 +1131,9 @@ async function scanScripts(
     if (!text) return;
     if (text.includes('$') || text.includes('`')) {
       if (program) {
-        for (const value of expandBound(text, bindings)) await consider(value, directory, exact, skip, false, role);
+        const { spellings, cut } = expandBound(text, bindings);
+        for (const value of spellings) await consider(value, directory, exact, skip, false, role);
+        if (cut || (overflowed && variablesIn(text).some(name => globbed.has(name)))) unknownRun(text);
       }
       return;
     }
@@ -1161,9 +1203,6 @@ async function scanScripts(
     })();
     return programs;
   };
-
-  /** A run reached through a folder or variable, whose contents are never read as one script. */
-  const unplaced = () => ({ roles: new Set<RunRole>(['unknown']), directories: new Set<string>() });
 
   /**
    * Adds a written file or rewritten folder at or under `value`, a folder git reads config, hooks or programs from,
@@ -1286,7 +1325,7 @@ async function scanScripts(
   /** The session's write of config file `file` that counts as its own (not git's plain write), else 0. */
   const configWrite = async (file: string): Promise<number> => {
     const physical = await hostPhysicalTarget(file).catch(() => file);
-    let newest = record?.counted.get(physical) ?? 0;
+    let newest = record.counted.get(physical) ?? 0;
     for (const [tree, treeGeneration] of trees) if (isWithin(tree, physical)) newest = Math.max(newest, treeGeneration);
     return newest;
   };
@@ -1294,7 +1333,8 @@ async function scanScripts(
   /**
    * The newest session write of a config file a program-running setting git reads from `place` comes from. When git
    * cannot list its config, any counted write of the repository's own config files; when the record forgot writes,
-   * any program setting from a file in the repository or its git dir.
+   * any program setting from a file in the repository or its git dir, or from any other file but one whose writes are
+   * never forgotten (`counted`).
    */
   const configFileWrite = async (place: GitPlace): Promise<[string, number] | null> => {
     const { repository, settings, gitDirs } = place;
@@ -1312,7 +1352,10 @@ async function scanScripts(
     );
     if (overflowed) {
       for (const file of files) {
-        if (isWithin(repository, file) || gitDirs.some(dir => isWithin(dir, file))) return [repository, anyWrite()];
+        const inRepository = isWithin(repository, file) || gitDirs.some(dir => isWithin(dir, file));
+        const physical = await hostPhysicalTarget(file).catch(() => file);
+        const kept = GIT_CONFIG_FILE.test(physical) && !record.counted.has(FORGOTTEN_CONFIG);
+        if (inRepository || !kept) return [repository, anyWrite()];
       }
     }
     let newest = 0;
@@ -1333,7 +1376,7 @@ async function scanScripts(
     };
     for (const directory of directories) {
       const physical = await hostPhysicalTarget(directory).catch(() => directory);
-      for (const [repository, generation] of record?.hooks ?? []) {
+      for (const [repository, generation] of record.hooks) {
         if (isWithin(repository, physical)) add(hooks, [repository, generation]);
       }
       const place = await placeOf(physical);
@@ -1441,7 +1484,7 @@ async function scanScripts(
     }
     if (!wrapped && (program === 'cd' || program === 'pushd')) {
       const spelled = expandHome(unquote(args.find(arg => !arg.startsWith('-')) ?? ''), home).replace(PWD_PREFIX, '.');
-      const [target, ...others] = spelled.includes('$') ? expandBound(spelled, bindings) : [spelled];
+      const [target, ...others] = spelled.includes('$') ? expandBound(spelled, bindings).spellings : [spelled];
       if (!(await directoryCertain(node, program, args, cwd))) notes.cdUncertain = true;
       // `cd -` goes to $OLDPWD; the folder is kept so the files the call runs are still found (and asked about).
       if (target && target !== '-' && others.length === 0) cwd = resolveOperand(cwd, target);
@@ -1528,6 +1571,7 @@ async function scanScripts(
       }
       // pytest also loads a conftest.py from any folder below the one it starts in.
       if (project === PYTEST_FILES) {
+        if (overflowed) unknownRun('conftest.py');
         const below = await hostPhysicalTarget(cwd).catch(() => cwd);
         for (const file of written.keys()) {
           if (basename(file) === 'conftest.py' && isWithin(below, file)) {

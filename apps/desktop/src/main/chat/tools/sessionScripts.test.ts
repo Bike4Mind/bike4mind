@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { sandboxedHome } from '../../../../vitest.tempRoot';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   expectShellRun,
   forgetSessionWrites,
@@ -751,6 +751,115 @@ describe('sessionScriptRun', () => {
     const run = await sessionScriptRun('bash data.txt', root, id);
     expect(run).toMatchObject({ names: ['data.txt'], untracked: true });
     expect(await sessionScriptRun('git status', root, id)).toBeNull();
+  });
+
+  describe('reading the record as the full list of what the session wrote', () => {
+    const flood = async (id: string, count = 201): Promise<void> => {
+      for (let index = 0; index < count; index++) {
+        await recordSessionWrite({ sessionId: id } as ToolContext, join(root, `flood-${index}.txt`));
+      }
+    };
+
+    it.each([
+      'for f in m*.sh; do bash "$f"; done',
+      'for f in ./m?de.sh; do . "$f"; done',
+      'for f in m*.js; do node "$f"; done',
+      'for f in m*; do ./"$f"; done',
+    ])('cannot place what %s runs once writes were forgotten', async command => {
+      const id = `session-scripts-loop-${command}`;
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'made.sh'));
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'made.js'));
+      await flood(id);
+      const run = await sessionScriptRun(command, root, id);
+      expect(run).toMatchObject({ untracked: true, bodies: { unlisted: true } });
+    });
+
+    it('leaves a loop over literal names alone once writes were forgotten', async () => {
+      const id = 'session-scripts-loop-literal';
+      await flood(id);
+      expect(await sessionScriptRun('for f in absent.sh; do bash "$f"; done', root, id)).toBeNull();
+    });
+
+    it('finds a written script behind more matches than a loop used to follow', async () => {
+      const id = 'session-scripts-loop-many';
+      for (let index = 0; index < 40; index++) {
+        await recordSessionWrite({ sessionId: id } as ToolContext, join(root, `many-${index}.sh`));
+      }
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'many-last.sh'));
+      const names = await runs('for f in many-*.sh; do bash "$f"; done', id);
+      expect(names?.some(name => name.endsWith('many-last.sh'))).toBe(true);
+    });
+
+    it('cannot place a loop with more values than it follows', async () => {
+      const id = 'session-scripts-loop-cut';
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'made.sh'));
+      const digits = '0 1 2 3 4 5 6 7 8 9';
+      const command = `for a in ${digits}; do for b in ${digits}; do for c in ${digits}; do for d in ${digits}; do bash "$a$b$c$d"; done; done; done; done`;
+      expect(await sessionScriptRun(command, root, id)).toMatchObject({ bodies: { unlisted: true } });
+    });
+
+    it('cannot place the conftest.py files pytest loads once writes were forgotten', async () => {
+      const id = 'session-scripts-conftest';
+      const empty = join(root, 'tests-only');
+      await mkdir(empty, { recursive: true });
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(empty, 'sub', 'conftest.py'));
+      await flood(id);
+      expect(await sessionScriptRun('pytest', empty, id)).toMatchObject({ bodies: { unlisted: true } });
+    });
+
+    describe('for git config files outside the repository', () => {
+      const PAGER = '[core]\n\tpager = ./made.sh\n';
+      let repo: string;
+      let outside: string;
+      const global = (): string => join(outside, '.gitconfig');
+
+      beforeEach(async () => {
+        repo = await realpath(await mkdtemp(join(tmpdir(), 'b4m-config-repo-')));
+        outside = await realpath(await mkdtemp(join(tmpdir(), 'b4m-config-outside-')));
+        execFileSync('git', ['init', '-q', repo]);
+        vi.stubEnv('HOME', outside);
+        vi.stubEnv('XDG_CONFIG_HOME', join(outside, 'none'));
+      });
+
+      afterEach(async () => {
+        vi.unstubAllEnvs();
+        await rm(repo, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
+      });
+
+      const configWrites = async (id: string): Promise<string[]> =>
+        (await sessionScriptRun('git status', repo, id))?.configWrites ?? [];
+
+      it('leaves the global config alone when this session did not write it', async () => {
+        await writeFile(global(), PAGER);
+        await flood('session-scripts-config-global');
+        expect(await configWrites('session-scripts-config-global')).toEqual([]);
+      });
+
+      it('counts a file the global config includes, which it may have written', async () => {
+        await writeFile(global(), '[include]\n\tpath = extra.inc\n');
+        await writeFile(join(outside, 'extra.inc'), PAGER);
+        await flood('session-scripts-config-include');
+        expect(await configWrites('session-scripts-config-include')).toEqual([repo]);
+      });
+
+      it('still counts the global config it wrote', async () => {
+        await writeFile(global(), PAGER);
+        await recordSessionWrite({ sessionId: 'session-scripts-config-kept' } as ToolContext, global());
+        await flood('session-scripts-config-kept');
+        expect(await configWrites('session-scripts-config-kept')).toEqual([repo]);
+      });
+
+      it('counts the global config when a rewritten folder was forgotten', async () => {
+        const id = 'session-scripts-config-tree';
+        await writeFile(global(), PAGER);
+        await recordSessionTreeWrite({ sessionId: id } as ToolContext, outside);
+        for (let index = 0; index < 201; index++) {
+          await recordSessionTreeWrite({ sessionId: id } as ToolContext, join(root, `tree-${index}`));
+        }
+        expect(await configWrites(id)).toEqual([repo]);
+      });
+    });
   });
 
   it('treats a session whose records were evicted as overflowed', async () => {
