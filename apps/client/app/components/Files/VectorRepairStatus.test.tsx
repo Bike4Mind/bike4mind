@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { IFabFileDocument } from '@bike4mind/common';
-import { VectorRepairStatus } from './VectorRepairStatus';
+import { VectorRepairIcon, VectorRepairStatus } from './VectorRepairStatus';
 
 const mutate = vi.fn();
 vi.mock('@client/app/hooks/data/useRetryVectorize', () => ({
@@ -35,5 +35,15 @@ describe('VectorRepairStatus', () => {
     render(<VectorRepairStatus file={file} state={state} isSharedToMe={isSharedToMe} />);
 
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('keeps its tooltip reachable inside a card that turns pointer events off', () => {
+    render(
+      <div style={{ pointerEvents: 'none' }}>
+        <VectorRepairIcon fileId="f1" state="gaveUp" isSharedToMe={false} />
+      </div>
+    );
+
+    expect(getComputedStyle(screen.getByTestId('vector-repair-icon-f1')).pointerEvents).toBe('auto');
   });
 });
