@@ -1302,6 +1302,17 @@ describe('POST /api/embed/chat - identified mode', () => {
     expect(mockExecuteCompletion).not.toHaveBeenCalled();
   });
 
+  it('answers a rate-limited key before the chat limit is read', async () => {
+    mockFeatureLimit.mockClear();
+    mockCheckApiKeyRateLimit.mockResolvedValueOnce({ allowed: false, error: 'slow down', retryAfter: 5 });
+    const keyLimited = await postIdentified(CHAT);
+    expect(await keyLimited.json()).toMatchObject({ error: 'rate_limited' });
+    mockCheckEmbedSessionRateLimit.mockResolvedValueOnce({ allowed: false, error: 'slow down', retryAfter: 5 });
+    const sessionLimited = await postIdentified(CHAT);
+    expect(await sessionLimited.json()).toMatchObject({ error: 'rate_limited' });
+    expect(mockFeatureLimit).not.toHaveBeenCalled();
+  });
+
   it('refuses a frozen identified user with 403 spend_frozen before any stream bytes', async () => {
     mockFindActiveFreeze.mockResolvedValueOnce({
       scopeType: 'User',

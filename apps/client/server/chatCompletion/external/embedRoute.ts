@@ -635,21 +635,6 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
         });
       }
 
-      // Only an identified user's turn bills a person; an anonymous visitor's bills the org.
-      if (endUser) {
-        const limited = await dailyCapRefusal(() =>
-          checkFreeTierFeatureDailyLimit({ user: endUser, feature: 'chat', logger })
-        );
-        if (limited) {
-          res.setHeader('Retry-After', limited.retryAfterSeconds);
-          return res.status(429).json({
-            error: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
-            error_description: limited.message,
-            code: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
-          });
-        }
-      }
-
       // Unconditional pre-flight balance check against whoever pays: the owner org for an
       // anonymous visitor, the identified user's own balance otherwise. A broke identified
       // user is refused - never silently billed to the org pool instead. Runs even when
@@ -708,6 +693,21 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
         if (!sessionRl.allowed) {
           if (sessionRl.retryAfter) res.setHeader('Retry-After', sessionRl.retryAfter);
           return res.status(429).json({ error: 'rate_limited', error_description: sessionRl.error });
+        }
+      }
+
+      // Only an identified user's turn bills a person; an anonymous visitor's bills the org.
+      if (endUser) {
+        const limited = await dailyCapRefusal(() =>
+          checkFreeTierFeatureDailyLimit({ user: endUser, feature: 'chat', logger })
+        );
+        if (limited) {
+          res.setHeader('Retry-After', limited.retryAfterSeconds);
+          return res.status(429).json({
+            error: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+            error_description: limited.message,
+            code: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+          });
         }
       }
 
