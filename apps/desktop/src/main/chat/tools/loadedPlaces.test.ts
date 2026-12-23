@@ -258,6 +258,8 @@ describe('places Claude loads or runs next time', () => {
     "sed -i 's/.*/\tx/' .claude/commands/c.md",
     'rm .*',
     'rm ".mcp.js"*',
+    "rm $'a\\'b' .mcp*",
+    'rm $"a" .mcp*',
     "perl -pi -e 's/a/    b/' .claude/agents/a.md",
   ])('asks about %s, as it does for the project settings', async command => {
     const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));

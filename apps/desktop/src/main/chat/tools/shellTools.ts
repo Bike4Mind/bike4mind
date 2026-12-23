@@ -674,9 +674,12 @@ function onlyRunsScript(words: string): boolean {
 /**
  * The words of a command as the shell splits them, with a glob character that is quoted or escaped made literal: a
  * quoted `.*` (a sed script, a grep pattern) is text, not a wildcard, and a run of spaces inside quotes is not a
- * word break. A word whose quotes do not close is kept as it reads.
+ * word break. A command with a quote it cannot match, or `$'` or `$"` quoting, is split on whitespace only, which asks more and never less.
  */
 function unquotedWords(command: string): string[] {
+  const whitespaceSplit = (): string[] => command.split(/\s+/).filter(word => word !== '');
+  // ANSI-C and locale quoting close at a different quote than the plain reading below does.
+  if (/\$['"]/.test(command)) return whitespaceSplit();
   const words: string[] = [];
   let word = '';
   let quote: '"' | "'" | null = null;
@@ -699,6 +702,8 @@ function unquotedWords(command: string): string[] {
       word += quote !== null && /[*?[]/.test(char) ? 'Q' : char;
     }
   }
+  // A quote that never closes is read differently by the shell; ask on the plain split rather than guess.
+  if (quote !== null) return whitespaceSplit();
   flush();
   return words;
 }
