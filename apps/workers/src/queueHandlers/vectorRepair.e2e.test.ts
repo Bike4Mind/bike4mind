@@ -294,6 +294,32 @@ describe('missing-vector repair', () => {
     expect(await readFile(file)).toMatchObject({ vectorizeRepairAttempts: 0, vectorizeRepairAttemptedAt: null });
   });
 
+  it('drops the free flag when the file was re-chunked after the repair was queued', async () => {
+    const file = await seed();
+    h.sendToQueue.mockClear();
+    await runVectorRepairSweep({ limit: 500, logger: mockLogger });
+    const [message] = queued();
+    const sentAt = Date.now() - HOURS;
+    await FabFile.updateOne({ _id: file.fabFileId }, { $set: { vectorsPendingSince: new Date() } });
+
+    h.sendToQueue.mockClear();
+    await chunkDispatch(
+      {
+        Records: [
+          {
+            body: JSON.stringify(message),
+            attributes: { ApproximateReceiveCount: '1', SentTimestamp: String(sentAt) },
+          },
+        ],
+      } as never,
+      {} as never,
+      mockLogger
+    );
+
+    expect(queued()).toHaveLength(1);
+    expect(queued()[0].repair).toBeFalsy();
+  });
+
   it('keeps an owner-only cause when a sibling message fails for another reason', async () => {
     const file = await seed();
     await fabFileRepository.recordVectorizeFailure(file.fabFileId, 'credits');
