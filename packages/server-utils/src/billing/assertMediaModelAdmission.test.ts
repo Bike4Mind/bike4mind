@@ -32,10 +32,12 @@ vi.mock('@bike4mind/utils/settings', async importOriginal => ({
   getSettingsMap: mocks.settings,
 }));
 vi.mock('../entitlements/index', () => ({ getUserEntitlements: mocks.entitlements }));
+import { createModelAdmission } from './modelAdmission';
 import {
   assertMediaModelAdmission,
   filterAdmittedMediaModels,
   isMediaModelAdmitted,
+  mediaModelAdmissionFor,
 } from './assertMediaModelAdmission';
 
 describe('media model admission', () => {
@@ -149,5 +151,46 @@ describe('media model admission', () => {
         'org-1'
       )
     ).toEqual([{ id: 'lyria-3.5' }, { id: 'lyria-3-clip-preview' }]);
+  });
+});
+
+describe('media model admission under a feature rule', () => {
+  const user = { id: 'user-1' } as Parameters<typeof filterAdmittedMediaModels>[0];
+  const refused = { additionalInfo: { errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE } };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.user.mockResolvedValue(user);
+    mocks.entitlements.mockResolvedValue(['base']);
+    mocks.settings.mockResolvedValue({
+      freeTierModelGateEnabled: 'true',
+      freeTierAllowedModels: '["cheap-text"]',
+      freeTierFeatureAccess: '{"music":{"models":["music_v1"],"allowApiKey":false}}',
+    });
+  });
+
+  it('binds the feature, and refuses an API key call the rule closes', async () => {
+    const music = mediaModelAdmissionFor('music');
+    await expect(music.assert('user-1', 'music_v1')).resolves.toBeUndefined();
+    await expect(music.assert('user-1', 'music_v1', false, null, undefined, true)).rejects.toMatchObject(refused);
+    await expect(music.isAdmitted('user-1', 'music_v1')).resolves.toBe(true);
+    await expect(music.isAdmitted('user-1', 'music_v1', false, null, undefined, true)).resolves.toBe(false);
+
+    const video = mediaModelAdmissionFor('video');
+    await expect(video.assert('user-1', 'music_v1')).rejects.toMatchObject(refused);
+    await expect(video.isAdmitted('user-1', 'music_v1')).resolves.toBe(false);
+  });
+
+  it('applies the rule to a listing only when the feature is named', async () => {
+    const models = [{ id: 'music_v1' }, { id: 'cheap-text' }];
+    expect(await filterAdmittedMediaModels(user, models)).toEqual([{ id: 'cheap-text' }]);
+    expect(await filterAdmittedMediaModels(user, models, null, { feature: 'music' })).toEqual([{ id: 'music_v1' }]);
+    expect(await filterAdmittedMediaModels(user, models, null, { feature: 'music', viaApiKey: true })).toEqual([]);
+  });
+
+  it('keeps the platform allowlist for a two-argument admission', async () => {
+    const admission = await createModelAdmission(user, undefined);
+    await expect(admission.admits('music_v1')).resolves.toBe(false);
+    await expect(admission.admits('cheap-text')).resolves.toBe(true);
   });
 });
