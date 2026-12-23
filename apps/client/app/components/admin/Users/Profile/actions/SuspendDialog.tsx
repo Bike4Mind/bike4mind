@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
-import { Checkbox, Sheet, Typography } from '@mui/joy';
 import { toast } from 'sonner';
-import { isFullAdmin, type SuspensionReasonCategory } from '@bike4mind/common';
-import { useUser } from '@client/app/contexts/UserContext';
+import type { SuspensionReasonCategory } from '@bike4mind/common';
 import { ActionDialog, ADMIN_REASON_PRESETS, undoAdminReason, useUndoToast } from '../../../shared';
 import { formatCredits } from './creditAdjustment';
 import { useAdminUserUpdate } from './useAdminUserUpdate';
@@ -11,6 +9,7 @@ import { BALANCE_REFRESH_FAILED, useRefreshedUser } from './useRefreshedUser';
 import type { ProfileDialogProps } from './profileActions';
 import { displayName } from '../userProfileModel';
 import { SUSPENSION_CATEGORY_REQUIRED, SuspensionCategoryField } from './SuspensionCategoryField';
+import { ZeroCreditsField } from './ZeroCreditsField';
 
 /**
  * Suspend (DESIGN_GUIDE.md section 4, "changes access"). Suspending signs the user out everywhere;
@@ -23,8 +22,6 @@ export const SuspendDialog: React.FC<ProfileDialogProps> = ({ user, onClose, onA
   const { refreshing, failed: refreshFailed } = useRefreshedUser(user.id);
   const balance = user.currentCredits ?? 0;
   const [zeroCredits, setZeroCredits] = useState(false);
-  // The user update route's moderation branch takes no credit fields: only a full admin may zero them here.
-  const canZeroCredits = isFullAdmin(useUser().currentUser);
   const [category, setCategory] = useState<SuspensionReasonCategory | null>(null);
   const update = useAdminUserUpdate(user.id);
   const showUndo = useUndoToast();
@@ -81,24 +78,12 @@ export const SuspendDialog: React.FC<ProfileDialogProps> = ({ user, onClose, onA
     >
       <SuspensionCategoryField value={category} onChange={setCategory} testIdPrefix="suspend-dialog" />
       {balance > 0 && (
-        <Sheet
-          variant="outlined"
-          sx={{ p: 1.5, borderRadius: 'md', bgcolor: 'admin.surface', borderColor: 'admin.border' }}
-        >
-          <Checkbox
-            checked={zeroCredits}
-            disabled={!canZeroCredits}
-            onChange={event => setZeroCredits(event.target.checked)}
-            label="Also set credits to 0"
-            slotProps={{ input: { 'data-testid': 'suspend-dialog-zero-credits-checkbox' } }}
-            sx={{ fontWeight: 500 }}
-          />
-          <Typography level="body-sm" sx={{ pl: 3.5, color: 'admin.inkMuted' }}>
-            {canZeroCredits
-              ? `Removes ${formatCredits(balance)} credits.`
-              : 'Only full administrators can change credits while suspending.'}
-          </Typography>
-        </Sheet>
+        <ZeroCreditsField
+          checked={zeroCredits}
+          onChange={setZeroCredits}
+          helperText={`Removes ${formatCredits(balance)} credits.`}
+          testIdPrefix="suspend-dialog"
+        />
       )}
     </ActionDialog>
   );
