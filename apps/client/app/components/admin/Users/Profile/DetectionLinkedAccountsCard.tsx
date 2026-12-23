@@ -23,7 +23,8 @@ import { VERDICT_DISPLAY } from '../../ShadowDetectionsTab';
 import { SameMailboxChip } from '../../SameMailboxChip';
 import { formatCredits } from './actions/creditAdjustment';
 import { useOpenUserProfile } from './useOpenUserProfile';
-import type { AdminUserUpdate } from './actions/useAdminUserUpdate';
+import { adminUpdateErrorMessage, type AdminUserUpdate } from './actions/useAdminUserUpdate';
+import { isApprovalPending, notifyApprovalSubmitted } from '@client/app/hooks/data/adminApprovals';
 import { SUSPENSION_CATEGORY_REQUIRED, SuspensionCategoryField } from './actions/SuspensionCategoryField';
 import { BALANCE_REFRESH_FAILED } from './actions/useRefreshedUser';
 import { ZeroCreditsField, useCanZeroCredits } from './actions/ZeroCreditsField';
@@ -77,7 +78,7 @@ async function suspendAccount(
     suspensionReasonCategory: category,
     // Defers this account's linked-account alert; propagateOnce sends one for the whole action.
     deferLinkPropagation: true,
-    // Only a positive balance: setting a negative one to 0 would grant credits.
+    // Only a positive listed balance: setting a negative one to 0 would grant credits.
     ...(zeroCredits && account.balance > 0 && { currentCredits: 0, creditReason: reason }),
   };
   const response: { appliedCreditDelta?: number } | undefined = await updateUserToServer(account.id, update);
@@ -85,15 +86,23 @@ async function suspendAccount(
   return { ...account, removedCredits: Math.max(0, -(response?.appliedCreditDelta ?? 0)) };
 }
 
-/** Undo of suspendAccount: undoSuspension removes the suspend's detection grades instead of flipping them. */
+/** Reinstates one account; undoSuspension removes the suspend's detection grades instead of flipping them. */
 async function undoSuspend(account: SuspendedAccount, reason: string): Promise<void> {
-  const update: AdminUserUpdate = {
-    isBanned: false,
-    statusChangeReason: reason,
-    undoSuspension: true,
-    ...(account.removedCredits > 0 && { creditDelta: account.removedCredits, creditReason: reason }),
-  };
+  const update: AdminUserUpdate = { isBanned: false, statusChangeReason: reason, undoSuspension: true };
   await updateUserToServer(account.id, update);
+}
+
+/** Tells the admin which reinstated accounts still have a balance of 0, and how to finish by hand. */
+function warnCreditsNotGivenBack(accounts: readonly SuspendedAccount[]): void {
+  if (accounts.length === 0) return;
+  const [first] = accounts;
+  const message =
+    accounts.length === 1
+      ? `${accountLabel(first)} was reinstated, but its ${formatCredits(first.removedCredits)} credits were not given back. Give them back with Adjust credits.`
+      : `${accounts.length} accounts were reinstated, but their credits were not given back: ${accounts
+          .map(account => `${accountLabel(account)} (${formatCredits(account.removedCredits)})`)
+          .join(', ')}. Give them back with Adjust credits on each account.`;
+  toast.warning(message, { duration: Infinity });
 }
 
 /**
@@ -117,6 +126,7 @@ const SuspendLinkedDialog: React.FC<{
   onClose: () => void;
   onDone: () => void;
 }> = ({ accounts, refreshing, refreshFailed, onClose, onDone }) => {
+  const queryClient = useQueryClient();
   const showUndo = useUndoToast();
   const [failed, setFailed] = useState<LinkedAccount[]>([]);
   const [category, setCategory] = useState<SuspensionReasonCategory | null>(null);
@@ -148,10 +158,34 @@ const SuspendLinkedDialog: React.FC<{
     let undoPending = allDone;
     showUndo({
       message: `${message} Undo does not restore API keys or canceled subscriptions.`,
+      // Two requests per account, as in SuspendDialog: the give-back is a normal admin grant under the
+      // grant cap, and a refused grant must not keep the account suspended.
       onUndo: async () => {
-        const result = await updateEach(undoPending, account => undoSuspend(account, undoAdminReason(reason)));
-        undoPending = result.failed;
-        onDone();
+        const undoReason = undoAdminReason(reason);
+        const notGivenBack: SuspendedAccount[] = [];
+        const refusals = new Set<string>();
+        const undoOne = async (account: SuspendedAccount) => {
+          await undoSuspend(account, undoReason);
+          // Dropped at once, not after the loop: a retry must never grant this account's credits again.
+          undoPending = undoPending.filter(pending => pending.id !== account.id);
+          if (account.removedCredits === 0) return;
+          const giveBack: AdminUserUpdate = { creditDelta: account.removedCredits, creditReason: undoReason };
+          try {
+            const response: unknown = await updateUserToServer(account.id, giveBack);
+            if (isApprovalPending(response)) notifyApprovalSubmitted(queryClient);
+          } catch (error) {
+            notGivenBack.push(account);
+            if (!isStepUpCancelled(error)) refusals.add(adminUpdateErrorMessage(error, 'The credits were not saved.'));
+          }
+        };
+        let result;
+        try {
+          result = await updateEach(undoPending, undoOne);
+        } finally {
+          onDone();
+          refusals.forEach(refusal => toast.error(refusal));
+          warnCreditsNotGivenBack(notGivenBack);
+        }
         if (result.failed.length > 0)
           throw new Error(
             `${result.failed.length} of ${allDone.length} accounts were not reinstated. Undo again to retry them.`
@@ -311,7 +345,6 @@ export const DetectionLinkedAccountsCard: React.FC<{ userId: string }> = ({ user
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
     void queryClient.invalidateQueries({ queryKey: ['users'] });
-    void queryClient.invalidateQueries({ queryKey: ['admin', 'user-credit-adjustments'] });
   };
 
   const columns: DataColumn<LinkedAccount>[] = [

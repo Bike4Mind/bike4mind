@@ -6,17 +6,26 @@ import { useUser } from '@client/app/contexts/UserContext';
 import { DetectionLinkedAccountsCard } from './DetectionLinkedAccountsCard';
 import { ProfileTestWrapper } from './profileTestUtils';
 
+const STEP_UP_CANCELED = 'step-up canceled';
+
 const mocks = vi.hoisted(() => ({
   links: vi.fn(),
   updateUser: vi.fn(),
   toastError: vi.fn(),
+  toastWarning: vi.fn(),
   post: vi.fn(),
 }));
 
-vi.mock('sonner', () => ({ toast: { warning: vi.fn(), error: mocks.toastError, success: vi.fn() } }));
+vi.mock('sonner', () => ({
+  toast: { warning: mocks.toastWarning, error: mocks.toastError, success: vi.fn(), info: vi.fn() },
+}));
 vi.mock('@client/app/hooks/data/adminUserTimeline', () => ({ useUserDetectionLinks: () => mocks.links() }));
 vi.mock('@client/app/utils/userAPICalls', () => ({ updateUserToServer: mocks.updateUser }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: mocks.post } }));
+vi.mock('@client/app/utils/stepUpInterceptor', async importOriginal => ({
+  ...(await importOriginal<typeof import('@client/app/utils/stepUpInterceptor')>()),
+  isStepUpCancelled: (error: unknown) => error instanceof Error && error.message === STEP_UP_CANCELED,
+}));
 vi.mock('./useOpenUserProfile', () => ({ useOpenUserProfile: () => vi.fn() }));
 vi.mock('@client/app/hooks/data/settings', () => ({
   usePublicConfig: () => ({ data: { supportEmail: 'support@example.com' } }),
@@ -69,6 +78,7 @@ const chooseCategory = (category: SuspensionReasonCategory = 'multiple_accounts'
   fireEvent.click(screen.getByTestId(`suspend-linked-dialog-category-option-${category}`));
 };
 
+const UNDO_REASON = 'Undo: Abuse / automated signups';
 const zeroCreditsBox = () => screen.getByTestId('suspend-linked-dialog-zero-credits-checkbox');
 const confirm = () => fireEvent.click(screen.getByTestId('suspend-linked-dialog-confirm-btn'));
 
@@ -404,11 +414,87 @@ describe('DetectionLinkedAccountsCard', () => {
 
       fireEvent.click(screen.getByTestId('undo-toast-undo-btn'));
 
-      await waitFor(() => expect(mocks.updateUser).toHaveBeenCalledTimes(4));
-      const undone = { isBanned: false, statusChangeReason: 'Undo: Abuse / automated signups', undoSuspension: true };
-      const creditReason = 'Undo: Abuse / automated signups';
-      expect(mocks.updateUser).toHaveBeenNthCalledWith(3, 'one', { ...undone, creditDelta: 400, creditReason });
-      expect(mocks.updateUser).toHaveBeenNthCalledWith(4, 'two', { ...undone, creditDelta: 250, creditReason });
+      await waitFor(() => expect(mocks.updateUser).toHaveBeenCalledTimes(6));
+      const reinstate = { isBanned: false, statusChangeReason: UNDO_REASON, undoSuspension: true };
+      expect(mocks.updateUser.mock.calls.slice(2)).toEqual([
+        ['one', reinstate],
+        ['one', { creditDelta: 400, creditReason: UNDO_REASON }],
+        ['two', reinstate],
+        ['two', { creditDelta: 250, creditReason: UNDO_REASON }],
+      ]);
+      await waitFor(() => expect(screen.queryByTestId('undo-toast')).not.toBeInTheDocument());
+      expect(mocks.toastWarning).not.toHaveBeenCalled();
+    });
+
+    /** Suspends both accounts removing 123,456 and 400 credits, then answers the undo requests with `respond`. */
+    const undoWith = async (respond: (id: string, update: { creditDelta?: number }) => Promise<unknown>) => {
+      mocks.updateUser
+        .mockResolvedValueOnce({ appliedCreditDelta: -123_456 })
+        .mockResolvedValueOnce({ appliedCreditDelta: -400 });
+      setup();
+      openDialog();
+      confirm();
+      await screen.findByTestId('undo-toast-message');
+      mocks.updateUser.mockClear();
+      mocks.updateUser.mockImplementation(respond);
+      fireEvent.click(screen.getByTestId('undo-toast-undo-btn'));
+    };
+
+    it('undo still reinstates every account when a give-back is refused, and says how to finish', async () => {
+      await undoWith(async (_id, update) => {
+        if ((update.creditDelta ?? 0) > 100_000) throw new Error('refused');
+        return {};
+      });
+
+      await waitFor(() =>
+        expect(mocks.toastWarning).toHaveBeenCalledWith(
+          'Account one was reinstated, but its 123,456 credits were not given back. Give them back with Adjust credits.',
+          { duration: Infinity }
+        )
+      );
+      expect(mocks.toastError).toHaveBeenCalledWith('The credits were not saved.');
+      expect(mocks.updateUser.mock.calls.map(([id, update]) => [id, update.isBanned, update.creditDelta])).toEqual([
+        ['one', false, undefined],
+        ['one', undefined, 123_456],
+        ['two', false, undefined],
+        ['two', undefined, 400],
+      ]);
+      await waitFor(() => expect(screen.queryByTestId('undo-toast')).not.toBeInTheDocument());
+    });
+
+    it('names every account whose credits were not given back in one warning', async () => {
+      await undoWith(async (_id, update) => {
+        if (update.creditDelta) throw new Error('refused');
+        return {};
+      });
+      await waitFor(() =>
+        expect(mocks.toastWarning).toHaveBeenCalledWith(
+          '2 accounts were reinstated, but their credits were not given back: Account one (123,456), Account two (400). Give them back with Adjust credits on each account.',
+          { duration: Infinity }
+        )
+      );
+      expect(mocks.toastWarning).toHaveBeenCalledTimes(1);
+      expect(mocks.toastError).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['fails', () => new Error('network')],
+      ['is canceled at step-up', () => new Error(STEP_UP_CANCELED)],
+    ])('a retry after a reinstate %s never gives the same credits back twice', async (_case, makeError) => {
+      let rejectTwo = true;
+      await undoWith(async id => {
+        if (id === 'two' && rejectTwo) throw makeError();
+        return {};
+      });
+      await screen.findByTestId('undo-toast-error');
+      rejectTwo = false;
+      mocks.updateUser.mockClear();
+
+      fireEvent.click(screen.getByTestId('undo-toast-undo-btn'));
+
+      await waitFor(() => expect(mocks.updateUser).toHaveBeenCalledTimes(2));
+      expect(mocks.updateUser.mock.calls.map(([id]) => id)).toEqual(['two', 'two']);
+      expect(mocks.updateUser).toHaveBeenLastCalledWith('two', { creditDelta: 400, creditReason: UNDO_REASON });
     });
 
     it('undo still restores credits removed before a partial failure was retried', async () => {
@@ -429,9 +515,9 @@ describe('DetectionLinkedAccountsCard', () => {
 
       fireEvent.click(screen.getByTestId('undo-toast-undo-btn'));
 
-      await waitFor(() => expect(mocks.updateUser).toHaveBeenCalledTimes(5));
-      expect(mocks.updateUser).toHaveBeenNthCalledWith(4, 'one', expect.objectContaining({ creditDelta: 400 }));
-      expect(mocks.updateUser).toHaveBeenNthCalledWith(5, 'two', expect.objectContaining({ creditDelta: 300 }));
+      await waitFor(() => expect(mocks.updateUser).toHaveBeenCalledTimes(7));
+      expect(mocks.updateUser).toHaveBeenNthCalledWith(5, 'one', expect.objectContaining({ creditDelta: 400 }));
+      expect(mocks.updateUser).toHaveBeenNthCalledWith(7, 'two', expect.objectContaining({ creditDelta: 300 }));
     });
 
     it('reads the balances again on open and holds the confirm until they arrive', () => {
