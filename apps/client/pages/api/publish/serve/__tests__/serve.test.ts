@@ -120,6 +120,16 @@ vi.mock('@bike4mind/database/models/auth/UserModel', () => ({
   },
 }));
 
+const officialPage = vi.hoisted(() => ({ byline: null as OfficialByline | null, load: vi.fn() }));
+vi.mock('@server/services/publish/officialByline', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/officialByline')>()),
+  loadOfficialByline: (artifact: unknown) => {
+    officialPage.load(artifact);
+    return Promise.resolve(officialPage.byline);
+  },
+}));
+
+import type { OfficialByline } from '@server/services/publish/officialByline';
 import handler from '../[...path]';
 
 // SERVER_DOMAIN is set in the test env, so Approach B is ON: an app-host bundle
@@ -213,6 +223,7 @@ beforeEach(() => {
   mockQualifies.mockReset().mockResolvedValue(true);
   mockUserExists.mockReset().mockResolvedValue(null);
   mockUserFind.mockReset();
+  officialPage.byline = null;
 });
 
 describe('GET /api/publish/serve - owner check', () => {
@@ -4953,4 +4964,86 @@ it('signs the committed revision for an explicitly downloaded index', async () =
   } finally {
     signing.enabled = false;
   }
+});
+
+describe('GET /api/publish/serve - official byline', () => {
+  const ACME: OfficialByline = { organizationName: 'Acme <Labs>', authorName: 'Ada & Co' };
+  const PAGE = '<html><head></head><body><p>Hi</p></body></html>';
+  const serveBundle = async (opts: RunOpts = {}, over: Record<string, unknown> = {}) => {
+    mockArtifactFindOne.mockReturnValue(bundle(over));
+    mockDownload.mockResolvedValue(Buffer.from(PAGE));
+    const { res, promise } = run(['u', 'scope123', 'my-slug'], opts);
+    await promise;
+    expect(res._getStatusCode()).toBe(200);
+    return { html: res._getData() as string, csp: res.getHeader('Content-Security-Policy') as string };
+  };
+
+  it('puts the bar above the frame, outside it, in place of the bottom bar', async () => {
+    officialPage.byline = ACME;
+    const { html } = await serveBundle();
+    const bar = html.indexOf('<header class="b4m-obar">');
+    expect(bar).toBeGreaterThan(-1);
+    expect(bar).toBeLessThan(html.indexOf('<iframe'));
+    expect(html).toContain('Acme &lt;Labs&gt;');
+    expect(html).toContain('by Ada &amp; Co');
+    expect(html).toContain('aria-label="Verified organization"');
+    expect(html).toContain('height:calc(100vh - 56px)');
+    expect(html).not.toContain('<div class="b4m-bar">');
+    // What the bottom bar carried stays reachable.
+    expect(html).toContain('class="b4m-report"');
+    expect(html).toContain('class="b4m-print"');
+    expect(html).toContain('class="b4m-bar-theme"');
+  });
+
+  it('leaves the author out when there is none to show', async () => {
+    officialPage.byline = { organizationName: 'Acme' };
+    const { html } = await serveBundle();
+    expect(html).toContain('data-testid="official-byline"');
+    expect(html).not.toContain('<span class="b4m-by-author">');
+  });
+
+  it('allows the logo origin, and only when there is a logo', async () => {
+    officialPage.byline = { ...ACME, logoUrl: 'https://files.example.com/app/organizations/1/a.png' };
+    const withLogo = await serveBundle();
+    expect(withLogo.html).toContain('src="https://files.example.com/app/organizations/1/a.png"');
+    expect(withLogo.csp).toMatch(/img-src [^;]*https:\/\/files\.example\.com(;| )/);
+    officialPage.byline = ACME;
+    expect((await serveBundle()).csp).not.toContain('files.example.com');
+  });
+
+  it('adds no bar to an embed, and none to a personal page', async () => {
+    expect((await serveBundle()).html).not.toContain('b4m-obar');
+    officialPage.byline = ACME;
+    expect((await serveBundle({ embed: true })).html).not.toContain('b4m-obar');
+  });
+
+  it('loads the byline only for a page that shows it', async () => {
+    officialPage.byline = ACME;
+    const manifest = [
+      { path: 'index.html', mimeType: 'text/html' },
+      { path: 'style.css', mimeType: 'text/css' },
+    ];
+    officialPage.load.mockClear();
+    mockArtifactFindOne.mockReturnValue(bundle({ manifest }));
+    mockDownload.mockResolvedValue(Buffer.from('p{}'));
+    const asset = run(['u', 'scope123', 'my-slug', 'style.css']);
+    await asset.promise;
+    expect(asset.res._getStatusCode()).toBe(200);
+    await serveBundle({ raw: true });
+    await serveBundle({ embed: true });
+    expect(officialPage.load).not.toHaveBeenCalled();
+    await serveBundle();
+    expect(officialPage.load).toHaveBeenCalledOnce();
+  });
+
+  it('replaces the "Shared by" line on a reply page', async () => {
+    officialPage.byline = ACME;
+    mockUserFindById.mockResolvedValue({ name: 'Ada' });
+    mockArtifactFindOne.mockReturnValue(bundle({ source: { kind: 'reply' }, renderedBody: 'Hello' }));
+    const { res, promise } = run(['r', 'pub1']);
+    await promise;
+    const html = res._getData() as string;
+    expect(html).toContain('data-testid="official-byline"');
+    expect(html).not.toContain('Shared by');
+  });
 });

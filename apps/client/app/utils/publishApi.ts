@@ -4,6 +4,7 @@ import type {
   ArtifactType,
   CommentPolicy,
   PublishResult,
+  PublishedAs,
   PublishScopeTier,
   PublishVisibility,
   ReportReason,
@@ -17,6 +18,7 @@ import {
   deriveArtifactPublishSlug,
 } from '@bike4mind/common';
 import { detectElidedSafe } from '@bike4mind/server-utils/app/utils/artifactParser';
+import type { OfficialPostSettings, ResolveOfficialPost } from '@client/app/hooks/useOfficialPostLookup';
 import { exportHref, type PublishExportFormat } from '@client/app/utils/publishExport';
 import { encodeReactPublishUpload } from '@client/app/utils/reactArtifactPublish';
 
@@ -36,6 +38,8 @@ export interface ManagedArtifact {
   listedInExplore?: boolean;
   /** Present on the owner's own rows and for admins; other owners' rows omit it. */
   ownerId?: string;
+  /** Set on an official post, which belongs to the organization in `scopeId`. */
+  publishedAs?: PublishedAs | null;
   source: { kind: 'bundle' | 'reply' | 'fabfile'; artifactId?: string; reactSiblings?: string[] };
   size?: { totalBytes: number; fileCount: number };
   viewCount?: number;
@@ -218,6 +222,21 @@ export async function findPublishedByReply(messageId: string): Promise<PublishRe
 }
 
 /**
+ * The official post that publishing this source as the organization would update, or null when it would make a
+ * new one. Unlike the lookups above this throws on failure: publishing without knowing the post's settings
+ * would overwrite them.
+ */
+export async function findOfficialPost(
+  organizationId: string,
+  source: { slug: string } | { sourceMessageId: string }
+): Promise<OfficialPostSettings | null> {
+  const { data } = await api.get<{ artifacts: OfficialPostSettings[] }>('/api/publish/artifacts', {
+    params: { officialOrgId: organizationId, ...source },
+  });
+  return data.artifacts[0] ?? null;
+}
+
+/**
  * Fetch a published artifact's content in an export format (issue #1142).
  *
  * Goes through the authenticated `api` client rather than a plain `<a download>`: a
@@ -272,6 +291,8 @@ export async function publishReply(input: {
   tier?: PublishScopeTier;
   /** Scope id for `tier` (the org id for org tier). Server defaults it to the caller for user tier. */
   scopeId?: string;
+  /** Publish as the organization in `scopeId` instead of as the caller. Always org tier and public. */
+  publishedAs?: PublishedAs;
 }): Promise<PublishResult> {
   const { data } = await api.post<PublishResult>('/api/publish/reply', {
     visibility: DEFAULT_SHARE_VISIBILITY,
@@ -293,6 +314,8 @@ export async function publishFabFile(input: {
   tier?: PublishScopeTier;
   /** Scope id for `tier` (the org id for org tier). Server defaults it to the caller for user tier. */
   scopeId?: string;
+  /** Publish as the organization in `scopeId` instead of as the caller. Always org tier and public. */
+  publishedAs?: PublishedAs;
 }): Promise<PublishResult> {
   const { data } = await api.post<PublishResult>('/api/publish/fabfile', {
     visibility: DEFAULT_SHARE_VISIBILITY,
@@ -309,11 +332,16 @@ export async function publishFabFile(input: {
  * the owner). Requires an active org; the dialog only offers the Team option when one exists, so
  * this branch is unreachable without orgId. The server re-validates org membership before
  * trusting the scope. Mirrors `artifactBundlePublisher`.
+ *
+ * `officialOrgId` is the dialog's "Publish as" pick and wins over the visibility: an official post is always
+ * an org-tier public page.
  */
 function orgTierFields(
   visibility: PublishVisibility,
-  orgId?: string
-): { tier: PublishScopeTier; scopeId: string } | Record<string, never> {
+  orgId?: string,
+  officialOrgId?: string
+): { tier?: PublishScopeTier; scopeId?: string; publishedAs?: PublishedAs } {
+  if (officialOrgId) return { tier: 'organization', scopeId: officialOrgId, publishedAs: 'organization' };
   return visibility === 'organization' && orgId ? { tier: 'organization', scopeId: orgId } : {};
 }
 
@@ -327,9 +355,10 @@ export function replyPublisher(input: {
   title?: string;
   /** The caller's active org, when in a "Team" account context. Undefined for personal scope. */
   orgId?: string;
-}): (visibility: PublishVisibility) => Promise<PublishResult> {
+}): (visibility: PublishVisibility, opts?: ArtifactPublishOpts) => Promise<PublishResult> {
   const { orgId, ...reply } = input;
-  return visibility => publishReply({ ...reply, visibility, ...orgTierFields(visibility, orgId) });
+  return (visibility, opts) =>
+    publishReply({ ...reply, visibility, ...orgTierFields(visibility, orgId, opts?.officialOrgId) });
 }
 
 /**
@@ -341,9 +370,10 @@ export function fabFilePublisher(input: {
   title?: string;
   /** The caller's active org, when in a "Team" account context. Undefined for personal scope. */
   orgId?: string;
-}): (visibility: PublishVisibility) => Promise<PublishResult> {
+}): (visibility: PublishVisibility, opts?: ArtifactPublishOpts) => Promise<PublishResult> {
   const { orgId, ...file } = input;
-  return visibility => publishFabFile({ ...file, visibility, ...orgTierFields(visibility, orgId) });
+  return (visibility, opts) =>
+    publishFabFile({ ...file, visibility, ...orgTierFields(visibility, orgId, opts?.officialOrgId) });
 }
 
 /** Report a public page for abuse. Requires an authenticated caller. */
@@ -573,6 +603,8 @@ export async function refreshPublishedFromSource(a: ManagedArtifact): Promise<Pu
     tier: a.tier,
     scopeId: a.scopeId,
     slug: a.slug,
+    // The server refuses a version that would move the page between a person and an organization.
+    publishedAs: a.publishedAs ?? undefined,
     visibility: a.visibility,
     commentPolicy: a.commentPolicy,
     description: a.description,
@@ -606,6 +638,8 @@ export async function publishArtifactBundle(input: {
   tier?: PublishScopeTier;
   /** Scope id for `tier`. Defaults to `userId` (user tier). For org tier, the org id. */
   scopeId?: string;
+  /** Publish as the organization in `scopeId` instead of as the caller. Always org tier and public. */
+  publishedAs?: PublishedAs;
   visibility?: PublishVisibility;
   commentPolicy?: CommentPolicy;
   /**
@@ -667,6 +701,7 @@ export async function publishArtifactBundle(input: {
       slug: draftSlug,
       title: input.title || 'Shared artifact',
       visibility: input.visibility ?? DEFAULT_SHARE_VISIBILITY,
+      ...(input.publishedAs ? { publishedAs: input.publishedAs } : {}),
       ...(input.commentPolicy ? { commentPolicy: input.commentPolicy } : {}),
       ...(input.description ? { description: input.description } : {}),
       source: {
@@ -715,6 +750,8 @@ export interface ArtifactPublishOpts {
    * that a prior publication exists, so the publisher forces a unique slug for the new page.
    */
   existingSlug?: string;
+  /** Publish as this organization rather than as the user (the dialog's "Publish as" pick). */
+  officialOrgId?: string;
 }
 
 /**
@@ -748,14 +785,16 @@ export function artifactBundlePublisher(input: {
       visibility,
       // Org visibility publishes a real org-tier page (scopeId = org id) so same-org members
       // can view it - see orgTierFields.
-      ...orgTierFields(visibility, orgId),
+      ...orgTierFields(visibility, orgId, opts?.officialOrgId),
       // 'update' pins the existing slug so finalize appends a version; 'new' with a prior
       // publication forces a unique slug so it can't collide back onto ANY existing one.
-      ...(opts?.mode === 'update' && opts.existingSlug
-        ? { slug: opts.existingSlug }
-        : opts?.mode === 'new' && opts.existingSlug
-          ? { forceUniqueSlug: true }
-          : {}),
+      // An official post takes neither: `existingSlug` is the user's personal page, and publishing the
+      // same artifact as the org again should add a version to the org's post.
+      ...(opts?.officialOrgId || !opts?.existingSlug
+        ? {}
+        : opts.mode === 'update'
+          ? { slug: opts.existingSlug }
+          : { forceUniqueSlug: true }),
     });
 }
 
@@ -791,6 +830,7 @@ export function buildArtifactPublishWiring(input: {
 }): {
   resolveExisting: () => Promise<ManagedArtifact | null>;
   resolvePublished: () => Promise<PublishResult | null>;
+  resolveOfficialPost: ResolveOfficialPost;
   publish: (visibility: PublishVisibility, opts?: ArtifactPublishOpts) => Promise<PublishResult>;
   incompleteWarning?: string;
   policySource?: { artifactId?: string; sessionId?: string };
@@ -805,6 +845,8 @@ export function buildArtifactPublishWiring(input: {
       const a = await findExisting();
       return a ? toPublishResult(a, toArtifactSharePath(a.tier, a.scopeId, a.slug)) : null;
     },
+    resolveOfficialPost: async organizationId =>
+      findOfficialPost(organizationId, { slug: await deriveArtifactPublishSlug(input.title, input.artifactId) }),
     publish: artifactBundlePublisher(input),
     // A /p/ link is the point of no return: it can be handed to a client before anyone
     // notices the artifact's buttons are inert. Computed here rather than in the dialog so
