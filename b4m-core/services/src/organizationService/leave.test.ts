@@ -68,6 +68,7 @@ describe('organizationService - leave', () => {
           update: vi.fn().mockResolvedValue(undefined),
           removeGroupsFromUser: vi.fn().mockResolvedValue(undefined),
         },
+        orgArtifactRoles: { deleteForDepartedMember: vi.fn().mockResolvedValue(0) },
         userApiKeys: {
           revokeLiveOrgBilledByUserId: vi.fn().mockResolvedValue([]),
         },
@@ -240,6 +241,12 @@ describe('organizationService - leave', () => {
     expect(mockAdapters.db.dataLakeAccessGrants.upsertGrant).toHaveBeenCalledWith(
       expect.objectContaining({ dataLakeId: 'lake1', principalId: 'owner1', role: 'owner', expiresAt: null })
     );
+  });
+
+  it("deletes the leaver's roles on the organization's artifacts", async () => {
+    await leave(mockMemberUser as IUserDocument, { id: 'org1' }, mockAdapters);
+
+    expect(mockAdapters.db.orgArtifactRoles.deleteForDepartedMember).toHaveBeenCalledWith('org1', 'user1');
   });
 
   it("passes the leaver's org-namespace pages to the billing owner", async () => {

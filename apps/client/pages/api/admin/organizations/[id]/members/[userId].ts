@@ -1,5 +1,6 @@
 import type { Request } from 'express';
 import { publishedArtifactRepository } from '@bike4mind/database/content';
+import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
 import { z } from 'zod';
 import {
   ASSIGNABLE_ORG_ROLES,
@@ -91,6 +92,7 @@ const handler = adminApi({
             grantOffers: dataLakeGrantOfferRepository,
             userApiKeys: userApiKeyRepository,
             publishedArtifacts: publishedArtifactRepository,
+            orgArtifactRoles: orgArtifactRoleRepository,
             invites: inviteRepository,
             ...lakeConfigAuditDb,
           },

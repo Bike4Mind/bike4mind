@@ -87,6 +87,7 @@ describe('organizationService - delete', () => {
           findOne: vi.fn().mockResolvedValue(null),
           retireOrgServiceAccount: vi.fn(),
         },
+        orgArtifactRoles: { endForDeletedOrganization: vi.fn().mockResolvedValue(undefined) },
         userApiKeys: {
           revokeLiveByUserId: vi.fn().mockResolvedValue([]),
         },

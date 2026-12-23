@@ -73,6 +73,7 @@ function makeAdapters(startingCredits: number) {
     },
     organizations: { findById: vi.fn(), update: vi.fn() },
     friendship: {},
+    orgArtifactRoles: { deleteForDepartedMember: vi.fn().mockResolvedValue(0) },
     userApiKeys: { deactivateAllByUserId: vi.fn().mockResolvedValue(undefined) },
     realtimeConnections: { endConnections: vi.fn().mockResolvedValue({ connectionIds: [] }) },
     creditTransactions: { createTransaction, findUnreversedPurchase },
@@ -240,6 +241,16 @@ describe('adminUpdateUser — audited credit adjustments', () => {
     expect(adapters.db.organizations.findById).toHaveBeenCalledWith('org-old');
     expect(adapters.db.organizations.findById).toHaveBeenCalledWith('org-new');
     expect(adapters.db.organizations.update).not.toHaveBeenCalled();
+  });
+
+  it('ends the roles held in the organization a user is moved out of, and only that one', async () => {
+    const { adapters, target } = makeAdapters(100);
+    target.organizationId = 'org-old';
+    adapters.db.organizations.findById.mockImplementation(async (id: string) => ({ id, userId: 'owner', users: [] }));
+
+    await adminUpdateUser(ADMIN_ID, { id: TARGET_ID, organizationId: 'org-new' }, adapters);
+
+    expect(adapters.db.orgArtifactRoles.deleteForDepartedMember.mock.calls).toEqual([['org-old', TARGET_ID]]);
   });
 
   it('rejects an unknown organizationId before the ledger commits any balance', async () => {

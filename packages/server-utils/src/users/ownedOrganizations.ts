@@ -11,6 +11,7 @@ import {
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { organizationRepository } from '@bike4mind/database/infra';
 import { groupRepository } from '@bike4mind/database/social';
+import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
 import { authSessionService, organizationService } from '@bike4mind/services';
 import { lakeConfigAuditDb } from '../dataLakes/lakeConfigAuditDb';
 import { SubscriptionOwnerType, SubscriptionSource } from '../lib/subscriptions/types';
@@ -94,6 +95,7 @@ export async function deleteSoleOwnedOrganizations(
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
             grantOffers: dataLakeGrantOfferRepository,
+            orgArtifactRoles: orgArtifactRoleRepository,
             ...lakeConfigAuditDb,
           },
           logger,

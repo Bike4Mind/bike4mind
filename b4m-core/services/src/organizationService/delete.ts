@@ -47,6 +47,7 @@ interface DeleteAdapters extends LapseDepartedMemberLakeAccessAdapters {
       'removeGroupsFromAllUsers' | 'clearOrganizationPointer' | 'findOne' | 'retireOrgServiceAccount'
     >;
     userApiKeys: Pick<IUserApiKeyRepository, 'revokeLiveByUserId'>;
+    orgArtifactRoles: { endForDeletedOrganization(organizationId: string, deletedBy: string): Promise<void> };
   };
   /** API-key principal for the lake audit rows; see `PurgeOrgMembershipAdapters.auditPrincipal`. */
   auditPrincipal?: LakeAccessLapseTrigger['auditPrincipal'];
@@ -131,6 +132,8 @@ export async function deleteOrganization(
     { userId: user.id, auditPrincipal: adapters.auditPrincipal },
     adapters
   );
+
+  await adapters.db.orgArtifactRoles.endForDeletedOrganization(id, user.id);
 
   // Members would otherwise keep an active-org pointer to a deleted org and stay org-scoped.
   await adapters.db.users.clearOrganizationPointer(id);

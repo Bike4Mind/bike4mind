@@ -10,6 +10,7 @@ import {
   creditTransactionRepository,
   CreditTransaction,
 } from '@bike4mind/database';
+import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
 import { userApiKeyRepository, UserApiKey } from '@bike4mind/database/auth';
 import {
   createMongoReplSet,
@@ -28,6 +29,7 @@ const adminAdapters = {
     users: userRepository,
     organizations: Organization,
     friendship: friendshipRepository,
+    orgArtifactRoles: orgArtifactRoleRepository,
     userApiKeys: userApiKeyRepository,
     realtimeConnections: { endConnections },
     creditTransactions: creditTransactionRepository,
