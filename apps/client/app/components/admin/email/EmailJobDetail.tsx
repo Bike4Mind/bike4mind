@@ -231,6 +231,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
   const [formData, setFormData] = useState<JobFormData>(initialFormData);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [openedJobId, setOpenedJobId] = useState<string | null>(null);
   // The Reward section keeps its own forms; the page's Save commits them after the campaign.
   const rewardRef = useRef<RewardSectionHandle>(null);
   const [rewardDirty, setRewardDirty] = useState(false);
@@ -323,6 +324,18 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
       setHasUnsavedChanges(false);
     }
   }, [job]);
+
+  // The sender lines sit above the audience cards and their height depends on the sender, so a saved campaign
+  // opens only once either template query has it, or both have settled.
+  const savedSender =
+    savedTemplateData?.resolvedSender ?? templates?.data?.find(t => t.id === job?.templateId)?.resolvedSender;
+  const isSavedSenderPending = !savedSender && (isLoadingTemplates || isSavedTemplateLoading);
+
+  // Runs with the fill above, so the form first shows already filled. It never closes again: a later template
+  // refetch would unmount the Reward section and lose its unsaved edits.
+  useEffect(() => {
+    if (job && !isSavedSenderPending) setOpenedJobId(job.id);
+  }, [job, isSavedSenderPending]);
 
   // Auto-fetch recipients when template and recipient type are set
   useEffect(() => {
@@ -747,13 +760,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
     );
   };
 
-  // The sender lines sit above the audience cards and their height depends on the sender, so a saved campaign
-  // opens only once either template query has it, or both have settled.
-  const savedSender =
-    savedTemplateData?.resolvedSender ?? templates?.data?.find(t => t.id === job?.templateId)?.resolvedSender;
-  const isSavedSenderPending = !savedSender && (isLoadingTemplates || isSavedTemplateLoading);
-
-  if (isEditing && (isLoadingJob || isSavedSenderPending)) {
+  if (isEditing && (isLoadingJob || (job && openedJobId !== job.id))) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%', p: 4 }}>
         <CircularProgress />

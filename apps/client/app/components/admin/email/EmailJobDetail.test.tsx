@@ -1,4 +1,4 @@
-import { useImperativeHandle, type Ref } from 'react';
+import { Profiler, useImperativeHandle, type Ref } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -277,6 +277,45 @@ describe('EmailJobDetail', () => {
       m.templatesLoading = true;
       m.templateDetail = 'error';
       renderDetail('job1');
+      expect(form()).toBeNull();
+    });
+
+    it('never shows the form before it is filled, even with every query cached', () => {
+      const commits: { form: boolean; sender: boolean }[] = [];
+      render(
+        <Profiler
+          id="detail"
+          onRender={() =>
+            commits.push({ form: form() !== null, sender: screen.queryByTestId('email-job-sender') !== null })
+          }
+        >
+          <CssVarsProvider theme={appTheme}>
+            <EmailJobDetail jobId="job1" onBack={() => {}} />
+          </CssVarsProvider>
+        </Profiler>
+      );
+      expect(commits.at(-1)).toEqual({ form: true, sender: true });
+      expect(commits).not.toContainEqual({ form: true, sender: false });
+    });
+
+    it('keeps the open form mounted when its template loads again, but waits again for another campaign', () => {
+      m.templateDetail = 'error';
+      const { rerender } = renderDetail('job1');
+      const opened = form();
+      expect(opened).toBeInTheDocument();
+      const rerenderDetail = (jobId: string) =>
+        rerender(
+          <CssVarsProvider theme={appTheme}>
+            <EmailJobDetail jobId={jobId} onBack={() => {}} />
+          </CssVarsProvider>
+        );
+
+      m.templateDetail = 'loading';
+      rerenderDetail('job1');
+      expect(form()).toBe(opened);
+
+      m.job = { ...draftJob(), id: 'job2' };
+      rerenderDetail('job2');
       expect(form()).toBeNull();
     });
 
