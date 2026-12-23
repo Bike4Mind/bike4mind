@@ -108,6 +108,11 @@ export const editImageContract = defineEndpoint({
         'edit is `422` with `errorCode: "run_budget_exhausted"`.',
       schema: ApiErrorSchema,
     },
+    429: {
+      description:
+        'Rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`).',
+      schema: ApiErrorSchema,
+    },
   },
   // Served by baseApi, so apiKeyRateLimit sets the windowed X-RateLimit-* headers.
   emitsRateLimitHeaders: true,
