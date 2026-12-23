@@ -29,7 +29,8 @@ export const BATCH_TRANSFORMS_LABEL = 'batch transforms';
 /**
  * The usage events that count toward each feature. The rest (tool, operations, embedding, transcription,
  * decision, voice) count toward none. Voice v2 turns are recorded, and so counted, as chat.
- * Accepted work that settles later counts at its reserved credits: `jobs` by kind, `holds` by label.
+ * `jobs` (by kind) and `holds` (by label) count at their reserved credits until they settle. Any other work,
+ * chat turns and agent runs included, counts once its usage is recorded.
  */
 const COUNTED_USAGE: Record<
   CreditLimitedFeature,
