@@ -6,8 +6,9 @@ import { isDynamicRoute } from 'next/dist/shared/lib/router/utils/is-dynamic';
 import { getRouteMatcher } from 'next/dist/shared/lib/router/utils/route-matcher';
 import { getRouteRegex } from 'next/dist/shared/lib/router/utils/route-regex';
 import { getSortedRoutes } from 'next/dist/shared/lib/router/utils/sorted-routes';
-import nextConfig from '../../next.config.mjs';
-import { isStaticAssetPath } from '../../app/(spa)/isStaticAssetPath';
+import { buildCustomRoute } from 'next/dist/lib/build-custom-route';
+import nextConfig, { STATIC_ASSET_EXTENSIONS } from '../../next.config.mjs';
+import { isStaticAssetPath, STATIC_ASSET_EXTENSION_RE } from '../../app/(spa)/isStaticAssetPath';
 
 // Every client route is served the one prebuilt `/` page through the next.config.mjs fallback
 // rewrite. This models Next.js's resolution order (public files and static routes, afterFiles
@@ -62,10 +63,22 @@ const dynamicMatchers = getSortedRoutes(routes.filter(route => isDynamicRoute(ro
 const rewrites = await nextConfig.rewrites();
 if (Array.isArray(rewrites)) throw new Error('next.config.mjs rewrites must use the object form with a fallback');
 const afterFilesMatchers = rewrites.afterFiles.map(({ source }) => ({ source, match: matchSource(source) }));
-const fallbackMatchers = rewrites.fallback.map(({ source, destination }) => ({
-  destination,
-  match: matchSource(source),
-}));
+// `next start` (and self-host) match a rewrite case-insensitively; OpenNext tests the routes-manifest
+// regex with no flags. Every fallback decision below must come out the same under both.
+const fallbackMatchers = rewrites.fallback.map(rewrite => {
+  const nextStartMatch = matchSource(rewrite.source);
+  const openNextRegex = new RegExp(buildCustomRoute('rewrite', rewrite).regex);
+  return {
+    destination: rewrite.destination,
+    match: (pathname: string) => {
+      const matched = nextStartMatch(pathname) !== false;
+      if (matched !== openNextRegex.test(pathname)) {
+        throw new Error(`fallback matches ${pathname} differently under next start and OpenNext`);
+      }
+      return matched;
+    },
+  };
+});
 
 // Next.js order: public files and static routes, afterFiles rewrites, dynamic routes, then fallback.
 function resolve(pathname: string): string {
@@ -95,8 +108,8 @@ describe('app shell fallback rewrite', () => {
     '/admin/users',
     '/v1.2/foo',
     // Client routes whose key segment can look like a file name.
-    '/admin/qa/tests/notebook.spec.ts',
-    '/status/tests/notebook.spec.ts',
+    '/admin/qa/tests/notebook.spec.js',
+    '/status/tests/notebook.spec.js',
   ])('serves the app shell for the client route %s', pathname => {
     expect(resolve(pathname)).toBe(APP_SHELL);
   });
@@ -131,9 +144,15 @@ describe('app shell fallback rewrite', () => {
     ['/missing.js', NOT_FOUND],
     ['/pdf.worker-0.0.0.min.mjs', NOT_FOUND],
     ['/assets/nope.PNG', NOT_FOUND],
+    ['/missing.JS', NOT_FOUND],
+    ['/font.Woff2', NOT_FOUND],
     ['/images/missing.webp', NOT_FOUND],
   ])('resolves %s to %s, not the app shell', (pathname, expected) => {
     expect(resolve(pathname)).toBe(expected);
+  });
+
+  it('uses the same extension list as isStaticAssetPath', () => {
+    expect(STATIC_ASSET_EXTENSION_RE.source).toBe(`\\.(?:${STATIC_ASSET_EXTENSIONS})$`);
   });
 
   // The fallback's asset exclusion is a copy of isStaticAssetPath (next.config.mjs cannot import
