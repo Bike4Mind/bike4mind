@@ -1,9 +1,18 @@
 import { emailJobRepository, emailSendAttemptRepository } from '@bike4mind/database';
-import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE, EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  EMAIL_CAMPAIGNS_MANAGE,
+  EmailJobOverallStatus,
+  EmailJobStatus,
+  type IEmailJobDocument,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
-import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 import { reconcileEmailJob } from '@bike4mind/server-utils/email/reconcileEmailJob';
+
+const isUnstartedSchedule = (job: Pick<IEmailJobDocument, 'status' | 'overallStatus'>) =>
+  job.status === EmailJobStatus.SCHEDULED && job.overallStatus !== EmailJobOverallStatus.SENDING;
 
 const handler = adminApi({
   adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
@@ -12,9 +21,31 @@ const handler = adminApi({
   const { id } = req.query as { id: string };
   const { recipientIds } = req.body as { recipientIds?: string[] };
 
-  const job = await emailJobRepository.findById(id);
+  let job = await emailJobRepository.findById(id);
   if (!job) {
     throw new NotFoundError('Job not found');
+  }
+
+  // A schedule that has not started goes back to draft. If a send claims the job first, the re-read
+  // job takes the in-flight cancel below.
+  let returnedToDraft = false;
+  if (!recipientIds && isUnstartedSchedule(job)) {
+    returnedToDraft = await emailJobRepository.transitionStatus(
+      id,
+      EmailJobStatus.SCHEDULED,
+      EmailJobStatus.DRAFT,
+      job.updatedAt,
+      ['scheduledAt', 'confirmedRecipientCount']
+    );
+    if (!returnedToDraft) {
+      job = await emailJobRepository.findById(id);
+      if (!job) {
+        throw new NotFoundError('Job not found');
+      }
+      if (isUnstartedSchedule(job)) {
+        throw new ConflictError('The campaign changed while it was being cancelled. Try again.');
+      }
+    }
   }
 
   // Can cancel while actively sending (to stop pending emails), or when scheduled/queued/processing.
@@ -30,15 +61,18 @@ const handler = adminApi({
 
   const cancelledCount = await emailSendAttemptRepository.cancelPendingAttempts(id, recipientIds);
 
-  // Cancelling all pending marks the job CANCELLED/PARTIAL; cancelling specific recipients leaves status unchanged.
-  if (!recipientIds) {
+  // Cancelling a send in flight marks the job CANCELLED/PARTIAL; cancelling specific recipients leaves status unchanged.
+  if (!recipientIds && !returnedToDraft) {
     await emailJobRepository.update({
       id,
       status: EmailJobStatus.CANCELLED,
       overallStatus: EmailJobOverallStatus.PARTIAL,
     });
   }
-  await reconcileEmailJob(id);
+  // Reconciling a draft that has attempts from an earlier send could mark it completed.
+  if (!returnedToDraft) {
+    await reconcileEmailJob(id);
+  }
 
   await recordAdminActionFromRequest(req, {
     action: 'email.job.cancelled',
