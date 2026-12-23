@@ -40,7 +40,14 @@ describe('limitDetail', () => {
     );
   });
 
+  it('reports the free daily voice limit in minutes', () => {
+    expect(limitDetail(row({ kind: 'voice_free_daily_limit', details: { capMinutes: 10, usedMinutes: 12 } }))).toBe(
+      'cap minutes 10 \u00b7 used minutes 12'
+    );
+  });
+
   it('has no detail when there is nothing to say', () => {
+    expect(limitDetail(row({ kind: 'voice_free_paused' }))).toBeUndefined();
     expect(limitDetail(row({ kind: 'model_requires_paid_plan' }))).toBeUndefined();
   });
 });

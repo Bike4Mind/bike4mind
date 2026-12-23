@@ -7,7 +7,7 @@ settings:
 overrides:
   esbuild: 0.28.1
   esbuild-wasm: 0.28.1
-  axios@<1.20.0: 1.20.0
+  axios@<1.21.0: 1.21.0
   minimatch@<3.1.3: 3.1.5
   minimatch@>=10.0.0 <11.0.8: ^11.0.8
   tar@<8.0.2: ^8.0.2
@@ -386,8 +386,8 @@ importers:
         specifier: ^5.2.1
         version: 5.2.1
       axios:
-        specifier: 1.20.0
-        version: 1.20.0
+        specifier: 1.21.0
+        version: 1.21.0
       bcryptjs:
         specifier: ^3.0.3
         version: 3.0.3
@@ -816,8 +816,8 @@ importers:
         specifier: workspace:@bike4mind/services-core@*
         version: link:../../b4m-core/services
       axios:
-        specifier: 1.20.0
-        version: 1.20.0
+        specifier: 1.21.0
+        version: 1.21.0
       electron-updater:
         specifier: ^6.8.9
         version: 6.8.9
@@ -1158,8 +1158,8 @@ importers:
         specifier: ^7.0.0
         version: 7.0.1
       axios:
-        specifier: 1.20.0
-        version: 1.20.0
+        specifier: 1.21.0
+        version: 1.21.0
       dayjs:
         specifier: ^1.11.23
         version: 1.11.23
@@ -1335,8 +1335,8 @@ importers:
   b4m-core/client-auth:
     dependencies:
       axios:
-        specifier: 1.20.0
-        version: 1.20.0
+        specifier: 1.21.0
+        version: 1.21.0
     devDependencies:
       tsdown:
         specifier: ^0.22.3
@@ -1354,8 +1354,8 @@ importers:
         specifier: workspace:*
         version: link:../hearth
       axios:
-        specifier: 1.20.0
-        version: 1.20.0
+        specifier: 1.21.0
+        version: 1.21.0
       dayjs:
         specifier: ^1.11.23
         version: 1.11.23
@@ -1447,8 +1447,8 @@ importers:
         specifier: ^4.14.2
         version: 4.14.2
       axios:
-        specifier: 1.20.0
-        version: 1.20.0
+        specifier: 1.21.0
+        version: 1.21.0
       cheerio:
         specifier: 1.2.0
         version: 1.2.0
@@ -1548,8 +1548,8 @@ importers:
         specifier: ^1.46.0
         version: 1.46.0(@modelcontextprotocol/sdk@1.32.1(zod@4.6.6))
       axios:
-        specifier: 1.20.0
-        version: 1.20.0
+        specifier: 1.21.0
+        version: 1.21.0
       ollama:
         specifier: ^0.6.3
         version: 0.6.3
@@ -1747,11 +1747,11 @@ importers:
         specifier: ^1.0.67
         version: 1.0.67
       '@mendable/firecrawl-js':
-        specifier: ^4.60.0
-        version: 4.60.0
+        specifier: ^4.60.1
+        version: 4.61.0
       axios:
-        specifier: 1.20.0
-        version: 1.20.0
+        specifier: 1.21.0
+        version: 1.21.0
       bcryptjs:
         specifier: ^3.0.3
         version: 3.0.3
@@ -1987,8 +1987,8 @@ importers:
         specifier: ^8.10.162
         version: 8.10.162
       axios:
-        specifier: 1.20.0
-        version: 1.20.0
+        specifier: 1.21.0
+        version: 1.21.0
       csv-parse:
         specifier: ^7.0.2
         version: 7.0.2
@@ -2082,8 +2082,8 @@ importers:
         specifier: ^1.0.67
         version: 1.0.67
       '@mendable/firecrawl-js':
-        specifier: ^4.60.0
-        version: 4.60.0
+        specifier: ^4.60.1
+        version: 4.61.0
       '@modelcontextprotocol/sdk':
         specifier: 1.32.1
         version: 1.32.1(zod@4.6.6)
@@ -2091,8 +2091,8 @@ importers:
         specifier: 2.5.0
         version: 2.5.0
       axios:
-        specifier: 1.20.0
-        version: 1.20.0
+        specifier: 1.21.0
+        version: 1.21.0
       better-sqlite3:
         specifier: ^13.0.3
         version: 13.0.3
@@ -2688,8 +2688,8 @@ importers:
         specifier: ^7.19.0
         version: 7.19.0
       axios:
-        specifier: 1.20.0
-        version: 1.20.0
+        specifier: 1.21.0
+        version: 1.21.0
       cheerio:
         specifier: 1.2.0
         version: 1.2.0
@@ -4788,8 +4788,8 @@ packages:
       '@types/react': '>=16'
       react: '>=16'
 
-  '@mendable/firecrawl-js@4.60.0':
-    resolution: {integrity: sha512-E5yPcShrcVeP35rQ3JFZPqNRocb6laFIjtLAF39ZSQaHrS56jaLybZmkCeoUefgK56pRuGsZC7nEtNvCRnf5pA==}
+  '@mendable/firecrawl-js@4.61.0':
+    resolution: {integrity: sha512-BeZiDLYIWdvu8CRezzTWUlPuvTK6jrTrf6+FD3Cr9aQ+HTEwlvrYpeuXtyGmR40Zvae9FXxyId0XrVlsP2E8kg==}
     engines: {node: '>=18.0.0'}
 
   '@mermaid-js/parser@1.2.1':
@@ -7617,8 +7617,11 @@ packages:
     resolution: {integrity: sha512-s7iGf5GaVMxEG0ENN9x+xTr7GFZCb1ZP/1uATUpCEK2X78nDB3RwbtFCo9pGAf9ru+VwoQ464DkaLEeRM08wJA==}
     engines: {node: '>=4'}
 
-  axios@1.20.0:
-    resolution: {integrity: sha512-r8aOh8j9cGKpgQAqpzrUHnSIc6a59Y3Xf/cv8sy1DrHCkZHzQGEuoq1tARk6qSyDdtQGSDgpb9kFlruzPvrgwg==}
+  axios@1.21.0:
+    resolution: {integrity: sha512-YCzXMB53Q9PZBsh7yN7wtapit4WepwcHS2fP8QhGsBxSz5YtgYobV7GGlWlAJi+RxfU77GQTQi2DSLUma42EYA==}
+
+  axios@1.22.0:
+    resolution: {integrity: sha512-lVasoE0YvI6ep7jo1dAsukB7lV6VO7uqQZv03ylIc4g7Y2Vamnl0Fim+EBPgp24gUPgqbDXRAMvynAW4KK119g==}
 
   b4a@1.6.7:
     resolution: {integrity: sha512-OnAYlL5b7LEkALw87fUVafQw5rVR9RjwGd4KUwNQ6DrrNmaVaUCgLipfVlzrPQ4tWOR9P0IXGNOx50jYCCdSJg==}
@@ -9172,8 +9175,8 @@ packages:
     resolution: {integrity: sha512-78/PXT1wlLLDgTzDs7sjq9hzz0vXD+zn+7wypEe4fXQxCmdmqfGsEPQxmiCSQI3ajFV91bVSsvNtrJRiW6nGng==}
     engines: {node: '>=10'}
 
-  firecrawl@4.60.0:
-    resolution: {integrity: sha512-hb5nr4mCaB+yF++iS3DPlJv7RgQ8w/XpeoaXcebkMfVnJy8Fnql0CWSgHmNloTKDIkWyr7RA8I2ve/KSWXcosw==}
+  firecrawl@4.61.0:
+    resolution: {integrity: sha512-5MZRq17pN0UvrPHu7bU/XiiAbbAcLmHgmqcX89J0lq0rs0AGXoYkcKi5BayHFa+9aKtyxL/B6abZTzXEaGmV9g==}
     engines: {node: '>=18.0.0'}
 
   flat-cache@4.0.1:
@@ -16463,10 +16466,10 @@ snapshots:
       '@types/react': 19.3.4
       react: 19.3.1
 
-  '@mendable/firecrawl-js@4.60.0':
+  '@mendable/firecrawl-js@4.61.0':
     dependencies:
-      axios: 1.20.0
-      firecrawl: 4.60.0
+      axios: 1.22.0
+      firecrawl: 4.61.0
       zod: 4.6.6
       zod-to-json-schema: 3.25.2(zod@4.6.6)
     transitivePeerDependencies:
@@ -17587,7 +17590,7 @@ snapshots:
       '@slack/types': 2.22.0
       '@types/node': 24.12.3
       '@types/retry': 0.12.0
-      axios: 1.20.0
+      axios: 1.21.0
       eventemitter3: 5.0.4
       form-data: 4.0.6
       is-electron: 2.2.2
@@ -19220,12 +19223,21 @@ snapshots:
 
   axe-core@4.12.1: {}
 
-  axios@1.20.0:
+  axios@1.21.0:
     dependencies:
       follow-redirects: 1.16.2(debug@4.4.3)
       form-data: 4.0.6
       https-proxy-agent: 5.0.1
       proxy-from-env: 2.1.0
+    transitivePeerDependencies:
+      - debug
+      - supports-color
+
+  axios@1.22.0:
+    dependencies:
+      follow-redirects: 1.16.2(debug@4.4.3)
+      form-data: 4.0.6
+      https-proxy-agent: 5.0.1
     transitivePeerDependencies:
       - debug
       - supports-color
@@ -21038,9 +21050,9 @@ snapshots:
       locate-path: 6.0.0
       path-exists: 4.0.0
 
-  firecrawl@4.60.0:
+  firecrawl@4.61.0:
     dependencies:
-      axios: 1.20.0
+      axios: 1.22.0
       zod: 4.6.6
       zod-to-json-schema: 3.25.2(zod@4.6.6)
     transitivePeerDependencies:

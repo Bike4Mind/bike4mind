@@ -6,7 +6,7 @@ export const VOICE_CALL_PROVIDERS = ['openai', 'elevenlabs'] as const;
 export type VoiceCallProvider = (typeof VOICE_CALL_PROVIDERS)[number];
 
 /**
- * VoiceCall - one finished, connected voice call, written once when its hold settles (see
+ * VoiceCall - one finished voice call, written once when its hold settles (see
  * packages/server-utils/src/voice/settleVoiceHold.ts and apps/client/server/websocket/voiceSessionEnded.ts).
  * The hold itself lives on the Session and is cleared at settlement, and usage events are per
  * response on the realtime path, so this is the only record of when a call connected and ended.
@@ -23,6 +23,11 @@ export interface IVoiceCallDocument extends Document {
   endedAt: Date;
   connectedSeconds: number;
   chargedCredits: number;
+  /** The span the free daily voice limit counts, where it differs from connectedAt to endedAt. */
+  usageStartedAt?: Date | null;
+  usageEndedAt?: Date | null;
+  /** The provider conversation to read that span from, set until its finished record has been read. */
+  openConversationId?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -30,7 +35,18 @@ export interface IVoiceCallDocument extends Document {
 export type VoiceCallEnded = Pick<
   IVoiceCallDocument,
   'userId' | 'sessionId' | 'provider' | 'connectedAt' | 'endedAt' | 'chargedCredits'
-> & { holdStartedAt: Date };
+> &
+  Partial<Pick<IVoiceCallDocument, 'usageStartedAt' | 'usageEndedAt' | 'openConversationId'>> & { holdStartedAt: Date };
+
+/** A finished call as the free daily voice limit counts it (packages/server-utils/src/voice/voiceDailyLimit.ts). */
+export type VoiceCallUsage = {
+  callId: string;
+  startedAt: Date;
+  endedAt: Date;
+  /** The row's own endedAt, which recordUsageSpan never moves. */
+  settledUntil: Date;
+  openConversationId: string | null;
+};
 
 const VoiceCallSchema = new Schema(
   {
@@ -42,6 +58,9 @@ const VoiceCallSchema = new Schema(
     endedAt: { type: Date, required: true },
     connectedSeconds: { type: Number, required: true, min: 0 },
     chargedCredits: { type: Number, required: true, min: 0 },
+    usageStartedAt: { type: Date, required: false },
+    usageEndedAt: { type: Date, required: false },
+    openConversationId: { type: String, required: false },
   },
   { timestamps: true, collection: 'voice_calls', toJSON: { virtuals: true } }
 );
@@ -83,6 +102,33 @@ export class VoiceCallRepository extends BaseRepository<IVoiceCallDocument> {
       $expr: { $gte: [{ $subtract: ['$endedAt', { $max: ['$connectedAt', from] }] }, minSeconds * 1000] },
     });
     return found !== null;
+  }
+
+  /** The user's calls on `provider` whose settled end is at or after `since`, oldest first. */
+  async findUsageSince(userId: string, provider: VoiceCallProvider, since: Date): Promise<VoiceCallUsage[]> {
+    const calls = await this.model
+      .find(
+        { userId, provider, endedAt: { $gte: since } },
+        { callId: 1, connectedAt: 1, endedAt: 1, usageStartedAt: 1, usageEndedAt: 1, openConversationId: 1 }
+      )
+      .sort({ endedAt: 1 })
+      .lean();
+    return calls.map(call => ({
+      callId: call.callId,
+      startedAt: call.usageStartedAt ?? call.connectedAt,
+      endedAt: call.usageEndedAt ?? call.endedAt,
+      settledUntil: call.endedAt,
+      openConversationId: call.openConversationId ?? null,
+    }));
+  }
+
+  /** Stores the span the daily limit counts for a call, once nothing more can change it. The bill keeps its own times. */
+  async recordUsageSpan(callId: string, span: { startedAt: Date; endedAt: Date }): Promise<void> {
+    await this.model.updateOne(
+      { callId },
+      { $set: { usageStartedAt: span.startedAt, usageEndedAt: span.endedAt }, $unset: { openConversationId: '' } },
+      { runValidators: true }
+    );
   }
 }
 

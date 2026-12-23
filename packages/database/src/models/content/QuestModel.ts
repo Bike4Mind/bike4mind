@@ -20,6 +20,7 @@ import {
   type SessionQuestCursor,
 } from '@bike4mind/common';
 import { softDeletePlugin } from '../../utils/mongo';
+import { applyQuestToolRetention } from '../../utils/turnScopedToolRetention';
 import BaseRepository, { convertId } from '@bike4mind/db-core';
 
 export interface IChatHistoryItemModel extends Model<IChatHistoryItemDocument> {}
@@ -2198,6 +2199,9 @@ function initializeQuestModel() {
   );
 }
 
+// Outside initializeQuestModel's try, whose catch would swallow a failure here.
+// Stored tool calls never keep turn-scoped tool output.
+applyQuestToolRetention(ChatHistoryItemSchema);
 export const Quest = initializeQuestModel();
 
 export const questRepository = new QuestRepository(Quest);

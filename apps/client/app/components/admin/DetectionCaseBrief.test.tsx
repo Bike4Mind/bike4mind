@@ -156,6 +156,20 @@ describe('DetectionCaseBriefSection', () => {
     expect(screen.getByTestId(`detection-case-brief-shared-device-${NAMED}`).textContent).toBe('Shared device');
   });
 
+  // jsdom has no layout, so this pins the styles that let the address wrap; the 390px fit is checked in a browser.
+  it('lets a long masked address wrap before the @ and inside the domain instead of clipping', () => {
+    const long = new Map(accounts).set(NAMED, account({ maskedEmail: 'a***@mailinator.com' }));
+    render(<DetectionCaseBriefSection brief={brief} accounts={long} now={NOW} />, { wrapper: TestWrapper });
+    const domain = screen.getByTestId(`detection-case-brief-domain-${NAMED}`);
+    expect(domain.textContent).toBe('@mailinator.com');
+    const address = getComputedStyle(domain.parentElement as HTMLElement);
+    expect(address.flexWrap).toBe('wrap');
+    expect(address.whiteSpace).not.toBe('nowrap');
+    expect(getComputedStyle(domain).overflowWrap).toBe('anywhere');
+    expect(getComputedStyle(domain).minWidth).toBe('0px');
+    expect(getComputedStyle(domain).flexShrink).not.toBe('0');
+  });
+
   it('renders the reasons as a bulleted list', () => {
     render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
     expect(screen.getByTestId('detection-case-brief-reasons').tagName).toBe('UL');

@@ -28,6 +28,7 @@ import { z } from 'zod';
 
 const BatchPayload = z.object({
   jobId: z.string(),
+  newsletterRevision: z.uuid().optional(),
   attemptIds: z.array(z.string()),
   templateId: z.string(),
   batchIndex: z.number().optional(),
@@ -63,7 +64,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
   for (const record of event.Records) {
     try {
       const body = JSON.parse(record.body);
-      const { jobId, attemptIds, templateId, batchIndex, totalBatches } = BatchPayload.parse(body);
+      const { jobId, newsletterRevision, attemptIds, templateId, batchIndex, totalBatches } = BatchPayload.parse(body);
 
       logger.updateMetadata({
         jobId,
@@ -79,8 +80,8 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         continue;
       }
 
-      if (job.status === EmailJobStatus.CANCELLED) {
-        logger.info('Job was cancelled, skipping batch');
+      if (job.newsletterRevision !== newsletterRevision || job.status === EmailJobStatus.CANCELLED) {
+        logger.info('Campaign changed or was cancelled, skipping batch');
         continue;
       }
 
@@ -88,6 +89,18 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       if (!template) {
         logger.error('Template not found');
         continue;
+      }
+      // The template can be rewritten between the two reads. Confirm they belong to the same revision.
+      if (template.newsletterIssueId || newsletterRevision) {
+        const current = await emailJobRepository.findById(jobId);
+        if (
+          !current ||
+          current.newsletterRevision !== newsletterRevision ||
+          current.status === EmailJobStatus.CANCELLED
+        ) {
+          logger.info('Campaign changed or was cancelled while loading the template, skipping batch');
+          continue;
+        }
       }
 
       // Read once per record: the global sender and the campaign domain lists are admin settings.

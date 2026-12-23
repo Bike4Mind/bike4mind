@@ -49,6 +49,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
 }));
 import indexHandler from '../index';
 import idHandler from '../[id]';
+import cloneHandler from '../[id]/clone';
 
 const call = async (handler: unknown, method: 'POST' | 'PUT', body: Record<string, unknown>) => {
   const { req, res } = createMocks({ method, query: { id: 'tpl-1' }, body });
@@ -218,5 +219,23 @@ describe('template GET resolved sender', () => {
       source: 'global',
       ignoredReason: "The from address must use the global sender's domain or one of the Campaign Sending Domains.",
     });
+  });
+});
+
+describe('template clone sender', () => {
+  const SENDER = { fromName: 'Jane Roe at Acme', replyTo: 'jane@example.com' };
+
+  it.each([
+    ['keeps the sender of a newsletter with a reply-to', { newsletterIssueId: 'issue-1', ...SENDER }, SENDER.fromName],
+    [
+      'drops a newsletter sender name that has no reply-to',
+      { newsletterIssueId: 'issue-1', fromName: 'Jane Roe' },
+      undefined,
+    ],
+    ['keeps a sender name alone on any other template', { fromName: 'Product team' }, 'Product team'],
+  ])('%s', async (_case, stored, fromName) => {
+    h.findById.mockResolvedValue({ ...newTemplate, id: 'tpl-1', ...stored });
+    await call(cloneHandler, 'POST', {});
+    expect(h.create.mock.calls[0][0].fromName).toBe(fromName);
   });
 });

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { estimateElevenLabsConversationalCost } from '@bike4mind/voice';
@@ -15,11 +15,20 @@ vi.mock('@client/app/components/subscription/CreditsModal', () => ({
   default: ({ open }: { open: boolean }) => (open ? <div data-testid="credits-modal" /> : null),
 }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
+const h = vi.hoisted(() => ({ toastError: vi.fn(), openView: vi.fn() }));
+vi.mock('sonner', () => ({ toast: { error: h.toastError } }));
 vi.mock('@client/app/components/subscription/BillingDeepLinkModals', () => ({
-  useBillingView: () => ({ openView: vi.fn() }),
+  useBillingView: () => ({ openView: h.openView }),
 }));
 
-const storeState = { phase: 'idle', mode: null as string | null, errorMessage: null, start: vi.fn(), end: vi.fn() };
+const storeState = {
+  phase: 'idle',
+  mode: null as string | null,
+  errorMessage: null as string | null,
+  errorCode: null as string | null,
+  start: vi.fn(),
+  end: vi.fn(),
+};
 vi.mock('./useConversationalVoice', () => ({
   useConversationalVoiceStore: (selector: (s: typeof storeState) => unknown) => selector(storeState),
   isCallActivePhase: (phase: string) =>
@@ -148,5 +157,37 @@ describe('ConversationalVoiceButton cost hint', () => {
     storeState.phase = 'connecting';
     renderButton();
     expect(screen.getByTestId('conversational-voice-status')).toHaveTextContent('Connecting');
+  });
+});
+
+describe('ConversationalVoiceButton error toast', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    settings.enforceCredits = true;
+    storeState.phase = 'error';
+    storeState.errorMessage = 'Daily minutes used';
+    storeState.errorCode = null;
+  });
+
+  afterEach(() => {
+    storeState.phase = 'idle';
+    storeState.errorMessage = null;
+    storeState.errorCode = null;
+  });
+
+  it('offers Upgrade when the refusal carries the daily limit code', () => {
+    storeState.errorCode = 'voice_free_daily_limit';
+    renderButton();
+
+    expect(h.toastError).toHaveBeenCalledTimes(1);
+    const [message, options] = h.toastError.mock.calls[0];
+    expect(message).toBe('Daily minutes used');
+    options.action.onClick();
+    expect(h.openView).toHaveBeenCalledWith('plans');
+  });
+
+  it('shows a plain toast without a code', () => {
+    renderButton();
+    expect(h.toastError).toHaveBeenCalledWith('Daily minutes used');
   });
 });
