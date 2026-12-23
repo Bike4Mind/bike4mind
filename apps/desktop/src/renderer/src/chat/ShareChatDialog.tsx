@@ -56,7 +56,7 @@ function NoticeAlert({ notice, testId }: { notice: Notice | null; testId: string
       variant="soft"
       color={notice.tone}
       role={notice.tone === 'danger' ? 'alert' : 'status'}
-      sx={{ mt: 1 }}
+      sx={{ mt: 1, overflowWrap: 'anywhere' }}
       data-testid={testId}
     >
       {notice.text}
@@ -378,8 +378,9 @@ function SharePanel({
             </Button>
           </Box>
         )}
-        {/* Owner only, as on web: the server's cancel route serves the notebook's owner alone. */}
-        {isOwner && link.status === 'created' && (
+        {/* Owner only, as on web: the server's cancel route serves the notebook's owner alone. Shown on every
+            open, and under a policy that blocks new links, since links made earlier keep working. */}
+        {isOwner && (
           <Box sx={{ mt: 0.75 }}>
             <Button
               size="sm"
@@ -402,7 +403,10 @@ function SharePanel({
             sx={{ flex: 1, minWidth: 0 }}
             value={recipients}
             placeholder="Email or username, separated by commas"
-            onChange={event => setRecipients(event.target.value)}
+            onChange={event => {
+              setRecipients(event.target.value);
+              if (event.target.value.trim() === '') setInviteNotice(null);
+            }}
             onKeyDown={event => {
               if (event.key === 'Enter') {
                 event.preventDefault();

@@ -93,7 +93,6 @@ describe('ShareChatDialog', () => {
     await render();
     expect(document.body.textContent).toContain('Share "Q3 launch checklist"');
     expect(document.body.textContent).toContain('Links keep working until you turn them off.');
-    expect(query('share-chat-turn-off-btn')).toBeNull();
     await click('share-chat-create-link-btn');
     expect(api.createLink).toHaveBeenCalledWith('s1');
     expect(element('share-chat-link').textContent).toBe('https://web.test/invite/abc');
@@ -101,10 +100,17 @@ describe('ShareChatDialog', () => {
     expect(query('share-chat-turn-off-btn')).not.toBeNull();
   });
 
+  it('offers the owner Turn off links on a fresh open, before any link is made here', async () => {
+    await render();
+    expect(query('share-chat-create-link-btn')).not.toBeNull();
+    expect(element('share-chat-turn-off-btn').hasAttribute('disabled')).toBe(false);
+  });
+
   it('keeps Turn off links from a chat the user does not own', async () => {
     api.getInfo.mockResolvedValue({ ok: true, isOwner: false, policy: null });
     await render();
     expect(document.body.textContent).toContain("Links don't expire.");
+    expect(query('share-chat-turn-off-btn')).toBeNull();
     await click('share-chat-create-link-btn');
     expect(query('share-chat-turn-off-btn')).toBeNull();
   });
@@ -130,6 +136,8 @@ describe('ShareChatDialog', () => {
     await type('share-chat-invite-input', 'nobody@');
     await click('share-chat-invite-btn');
     expect(element('share-chat-invite-notice').textContent).toBe('"nobody@" is not an email address.');
+    await type('share-chat-invite-input', '');
+    expect(query('share-chat-invite-notice')).toBeNull();
 
     api.createLink.mockResolvedValueOnce({ ok: false, error: 'x', network: true });
     await click('share-chat-create-link-btn');
@@ -147,6 +155,7 @@ describe('ShareChatDialog', () => {
     await render();
     expect(query('share-chat-links-blocked')).not.toBeNull();
     expect(element('share-chat-create-link-btn').hasAttribute('disabled')).toBe(true);
+    expect(element('share-chat-turn-off-btn').hasAttribute('disabled')).toBe(false);
     expect(element('share-chat-invite-note').textContent).toBe(
       'Only organization members and recipients at example.com can receive this share.'
     );
@@ -179,6 +188,7 @@ describe('ShareChatDialog', () => {
     expect(query('share-chat-offline')).not.toBeNull();
     expect(element('share-chat-create-link-btn').hasAttribute('disabled')).toBe(true);
     expect(element('share-chat-invite-btn').hasAttribute('disabled')).toBe(true);
+    expect(element('share-chat-turn-off-btn').hasAttribute('disabled')).toBe(true);
   });
 
   it("offers a copy's web original before sharing it", async () => {
