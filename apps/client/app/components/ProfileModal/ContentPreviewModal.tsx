@@ -26,6 +26,7 @@ import AutoAwesome from '@mui/icons-material/AutoAwesome';
 import AddPhotoAlternate from '@mui/icons-material/AddPhotoAlternate';
 import CalendarToday from '@mui/icons-material/CalendarToday';
 import Collections from '@mui/icons-material/Collections';
+import dayjs from 'dayjs';
 import { toast } from 'sonner';
 import { usePublishBlog } from '@client/app/hooks/data/blog';
 import { useBlogContentEnhancement } from '@client/app/hooks/useBlogContentEnhancement';
@@ -508,7 +509,7 @@ const ContentPreviewModal: React.FC<ContentPreviewModalProps> = ({
                   <>
                     <Input
                       type="datetime-local"
-                      value={publishedAt ? new Date(publishedAt).toISOString().slice(0, 16) : ''}
+                      value={publishedAt ? dayjs(publishedAt).format('YYYY-MM-DDTHH:mm') : ''}
                       onChange={e => {
                         const dateValue = e.target.value;
                         if (dateValue) {
