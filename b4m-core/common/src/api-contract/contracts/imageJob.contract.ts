@@ -125,7 +125,11 @@ export const createImageJobContract = defineEndpoint({
         'without `files:write`; any other file is `input_image_not_found`.',
       schema: ImageJobErrorResponseSchema,
     },
-    429: { description: GENERATION_CREATE_RATE_LIMITED_DESCRIPTION, schema: ApiErrorSchema },
+    429: {
+      description: GENERATION_CREATE_RATE_LIMITED_DESCRIPTION,
+      schema: ApiErrorSchema,
+      headers: { 'Retry-After': 'Seconds to wait before retrying.' },
+    },
   },
   emitsRateLimitHeaders: true,
   codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: exampleBody },

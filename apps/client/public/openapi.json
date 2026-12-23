@@ -55811,6 +55811,12 @@
                   "type": "string"
                 }
               },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-RateLimit-Limit-Minute": {
                 "description": "Request quota per minute.",
                 "schema": {
@@ -55845,6 +55851,13 @@
                 "description": "Unix epoch (seconds) when the day window resets.",
                 "schema": {
                   "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -76911,6 +76924,12 @@
                   "type": "string"
                 }
               },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "Deprecation": {
                 "description": "RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint.",
                 "schema": {
@@ -77495,6 +77514,12 @@
                   "type": "string"
                 }
               },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "Deprecation": {
                 "description": "RFC 9745: when this endpoint was deprecated. Always `@1794873600` on this endpoint.",
                 "schema": {
@@ -77990,6 +78015,12 @@
                   "type": "string"
                 }
               },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-RateLimit-Limit-Minute": {
                 "description": "Request quota per minute.",
                 "schema": {
@@ -78024,6 +78055,13 @@
                 "description": "Unix epoch (seconds) when the day window resets.",
                 "schema": {
                   "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -104415,6 +104453,12 @@
                   "type": "string"
                 }
               },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-RateLimit-Limit-Minute": {
                 "description": "Request quota per minute.",
                 "schema": {
@@ -104449,6 +104493,13 @@
                 "description": "Unix epoch (seconds) when the day window resets.",
                 "schema": {
                   "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -106473,6 +106524,12 @@
                   "type": "string"
                 }
               },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying.",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-RateLimit-Limit-Minute": {
                 "description": "Request quota per minute.",
                 "schema": {
@@ -106507,6 +106564,13 @@
                 "description": "Unix epoch (seconds) when the day window resets.",
                 "schema": {
                   "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }

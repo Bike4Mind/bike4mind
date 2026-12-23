@@ -209,9 +209,8 @@ grep -rn --include='*.ts' -A3 'isValidObjectId\|isObjectIdOrHexString\|ObjectId.
 
 One split is worth knowing about because a client meets it directly: `/api/[type]/[id]` answers
 `400` for a malformed id while its child `/api/[type]/[id]/invites` answers `404`. That predates
-this row - the child's `404` came from the error handler's cast remap before it was made explicit
-
-- so converging the pair is a behaviour change to schedule, not a regression to chase.
+this row (the child's `404` came from the error handler's cast remap before it was made explicit),
+so converging the pair is a behaviour change to schedule, not a regression to chase.
 
 The gate checks only that a status is **in the set**, not that a given _condition_ maps
 to the status this table says. That half is review-only - see
