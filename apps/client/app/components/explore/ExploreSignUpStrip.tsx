@@ -10,8 +10,6 @@ export function ExploreSignUpStrip() {
   return (
     <Sheet
       component="section"
-      variant="soft"
-      color="primary"
       aria-labelledby="explore-public-join-title"
       data-testid="explore-public-join"
       sx={{
@@ -24,6 +22,8 @@ export function ExploreSignUpStrip() {
         borderRadius: '1rem',
         border: '1px solid',
         borderColor: 'divider',
+        backgroundColor: theme =>
+          `color-mix(in srgb, ${theme.vars.palette.primary.solidBg} 8%, ${theme.vars.palette.background.surface})`,
       }}
     >
       <Box sx={{ flex: 1, minWidth: 0 }}>

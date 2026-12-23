@@ -116,6 +116,7 @@ function open(path: string) {
 }
 
 const redirectOf = (link: HTMLElement) => {
+  expect(link.tagName).toBe('A');
   const url = new URL(link.getAttribute('href') ?? '', 'https://app.example.test');
   return [url.pathname, url.searchParams.get('redirectTo')];
 };
