@@ -2111,11 +2111,8 @@ export async function processFabFilesServer(
         //
         // A pending rebuild means the stored passages predate the file's current text, and a late
         // vectorize message for them can set `vectorized` again, so that flag alone is not enough.
-        const canCosineSearch =
-          file.vectorized &&
-          !isChunkRebuildPending(file.chunkRebuildRequestedAt) &&
-          !!userVector &&
-          userVector.length > 0;
+        const rebuildPending = isChunkRebuildPending(file.chunkRebuildRequestedAt);
+        const canCosineSearch = file.vectorized && !rebuildPending && !!userVector && userVector.length > 0;
 
         // Whether the cosine path actually put content in front of the model. It can select nothing
         // even on a vectorized file - every chunk embedded under another model, say - and an attachment
@@ -2323,7 +2320,9 @@ export async function processFabFilesServer(
               }
             }
 
-            await db.fabfiles.update({ id: file.id, error: errorMsg });
+            // A truncation note must not be stored mid-rebuild: search and the chunk rescue sweep both
+            // read a non-empty `error` as "the rebuild stopped", and search would rank the old passages.
+            await db.fabfiles.update({ id: file.id, error: rebuildPending ? null : errorMsg });
           } catch (e) {
             // Don't throw an error for unsupported file types
             if (e instanceof BadRequestError && e.message.includes('Unsupported file type')) {

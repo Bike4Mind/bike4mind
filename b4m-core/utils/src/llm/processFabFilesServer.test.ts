@@ -319,6 +319,26 @@ describe('processFabFilesServer attached-content budget', () => {
     expect(content).not.toContain('OLD passage text');
   });
 
+  it.each([
+    ['stores the truncation note on a settled file', null, expect.stringContaining('which exceeds the')],
+    ['stores no truncation note while a passage rebuild is pending', new Date(), null],
+  ])('%s', async (_label, chunkRebuildRequestedAt, error) => {
+    const d = deps();
+    mockGetFileContent.mockResolvedValue('x'.repeat(50_000));
+
+    await processFabFilesServer(
+      embeddingFactory,
+      [{ ...textFile('large'), chunkRebuildRequestedAt }],
+      'prompt',
+      1000,
+      modelInfo,
+      async () => {},
+      d
+    );
+
+    expect(d.db.fabfiles.update).toHaveBeenLastCalledWith({ id: 'large', error });
+  });
+
   it('does not restore the flat per-file cap when the budget is zero', async () => {
     // The trap: the char caps read a non-positive budget as "no budget supplied" and
     // fall back to MAX_FILE_SIZE *per file*. With three files that is 18k characters,

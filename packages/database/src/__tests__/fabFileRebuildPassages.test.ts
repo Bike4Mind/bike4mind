@@ -469,6 +469,20 @@ describe('FabFileRepository.resetChunkStateByIds', () => {
       expect(restamped?.getTime()).toBeGreaterThan(0);
     });
 
+    it.each([
+      ['has a passage count but no chunked flag', { chunked: false, chunkCount: 2 }],
+      ['had its rebuild paused', { chunked: false, chunkCount: 0, chunkStallReason: 'rechunkPaused' as const }],
+    ])('resets a file that %s', async (_label, state) => {
+      const [f] = await FabFile.create([makeFile(state)]);
+      const id = f._id.toString();
+
+      expect(await supersede(id)).toEqual([id]);
+
+      const after = await FabFile.findById(id).lean();
+      expect(after?.chunkStallReason).toBeNull();
+      expect(after?.chunkRebuildRequestedAt).toBeInstanceOf(Date);
+    });
+
     it('leaves a never-chunked file and a deleted file alone', async () => {
       const [plain, deleted] = await FabFile.create([
         makeFile({ chunked: false }),
