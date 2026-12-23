@@ -240,6 +240,7 @@ apps/client/pages/api/ai/context-dry-run.ts
 apps/client/pages/api/ai/edit-image.ts
 apps/client/pages/api/ai/generate-image.ts
 apps/client/pages/api/ai/generate-video.ts
+apps/client/pages/api/ai/llm.ts
 apps/client/pages/api/ai/music.ts
 apps/client/pages/api/ai/sound-effects.ts
 apps/client/pages/api/ai/test-realtime-voice.ts
