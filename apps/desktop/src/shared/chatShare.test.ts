@@ -21,8 +21,13 @@ describe('chat sharing', () => {
     expect(showsHeaderShare(false, web)).toBe(false);
   });
 
-  it('splits recipients on commas, spaces and semicolons, once each', () => {
-    expect(parseShareRecipients(' sam@example.com, lee;lee\n kim ,, ')).toEqual(['sam@example.com', 'lee', 'kim']);
+  it('splits recipients on commas, semicolons and line breaks, once each, keeping spaces inside a name', () => {
+    expect(parseShareRecipients(' sam@example.com, lee;lee\n kim ,, Jane Doe')).toEqual([
+      'sam@example.com',
+      'lee',
+      'kim',
+      'Jane Doe',
+    ]);
     expect(parseShareRecipients(' , ')).toEqual([]);
   });
 });

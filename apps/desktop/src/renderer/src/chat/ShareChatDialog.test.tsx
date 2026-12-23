@@ -59,6 +59,8 @@ const element = (id: string) => {
   return found;
 };
 const click = async (id: string) => act(async () => element(id).click());
+// The dialog focuses its primary button a frame after it opens.
+const nextFrame = () => act(async () => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))));
 
 async function render(props: Partial<ShareChatDialogProps> = {}) {
   host = document.createElement('div');
@@ -150,6 +152,27 @@ describe('ShareChatDialog', () => {
     );
   });
 
+  it('disables links when the organization keeps shares inside it, as web does', async () => {
+    api.getInfo.mockResolvedValue({
+      ok: true,
+      isOwner: true,
+      policy: { allowPublicLinks: true, allowExternalSharing: false, allowedDomains: [] },
+    });
+    await render();
+    expect(element('share-chat-create-link-btn').hasAttribute('disabled')).toBe(true);
+    expect(element('share-chat-invite-note').textContent).toBe('Only organization members can receive this share.');
+  });
+
+  it('starts on Create link, and leaves no request stuck when main throws', async () => {
+    api.createLink.mockRejectedValueOnce(new Error('main exploded'));
+    await render();
+    await nextFrame();
+    expect(document.activeElement).toBe(element('share-chat-create-link-btn'));
+    await click('share-chat-create-link-btn');
+    expect(element('share-chat-link-notice').textContent).toBe('main exploded');
+    expect(element('share-chat-done-btn').hasAttribute('disabled')).toBe(false);
+  });
+
   it('disables sharing while offline', async () => {
     Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
     await render();
@@ -173,6 +196,7 @@ describe('ShareChatDialog', () => {
     const onClose = vi.fn();
     await render({ session: { id: 's2', title: 'Trip ideas' }, onExport, onTurnOnWebSync, onClose });
     expect(api.getInfo).not.toHaveBeenCalled();
+    await nextFrame();
     expect(document.activeElement).toBe(element('share-chat-export-btn'));
     expect(document.body.textContent).toContain('With web sync on, new chats are saved on Bike4Mind');
     await click('share-chat-web-sync-btn');

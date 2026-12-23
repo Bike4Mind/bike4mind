@@ -12,7 +12,7 @@ import Modal from '@mui/joy/Modal';
 import ModalDialog from '@mui/joy/ModalDialog';
 import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
-import { PUBLIC_SHARING_BLOCKED, type OrganizationSharingPolicy } from '@bike4mind/common';
+import { EXTERNAL_SHARING_BLOCKED, PUBLIC_SHARING_BLOCKED, type OrganizationSharingPolicy } from '@bike4mind/common';
 import type { ChatSessionSummary } from '@shared/chat';
 import { chatShareKind, parseShareRecipients, type ChatShareFailure } from '@shared/chatShare';
 import { CheckIcon, CopyIcon, ExternalLinkIcon, WarningIcon } from './icons';
@@ -27,6 +27,15 @@ const TURN_OFF_NETWORK_ERROR = 'Could not turn off links. Check your connection 
 const OFFLINE = "You're offline. Sharing needs a connection to Bike4Mind.";
 
 type Notice = { tone: 'success' | 'danger'; text: string };
+
+/** A rejected IPC call (main threw) reads as a failure, so no request can leave the dialog stuck busy. */
+async function settle<T extends { ok: boolean }>(call: Promise<T>): Promise<T | ChatShareFailure> {
+  try {
+    return await call;
+  } catch (error: unknown) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Something went wrong.', network: false };
+  }
+}
 
 const failureText = (failure: ChatShareFailure, networkCopy: string) => (failure.network ? networkCopy : failure.error);
 
@@ -84,11 +93,21 @@ export function ShareChatDialog({ session, onClose, onExport, onTurnOnWebSync }:
   const kind = chatShareKind(session.importOrigin);
   const [view, setView] = useState<'share' | 'copy' | 'local'>(kind === 'web' ? 'share' : kind);
   const [busy, setBusy] = useState(false);
+  const dialog = useRef<HTMLDivElement>(null);
+  // A frame late: opened from a row menu, the closing menu hands focus back to its button after
+  // the dialog mounts, so autoFocus would lose and focus would sit on the dialog itself.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() =>
+      dialog.current?.querySelector<HTMLElement>('[data-share-autofocus]:not(:disabled)')?.focus()
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [view]);
   const title = `Share "${session.title}"`;
 
   return (
     <Modal open onClose={busy ? undefined : onClose}>
       <ModalDialog
+        ref={dialog}
         aria-labelledby={titleId}
         data-testid="share-chat-dialog"
         data-share-view={view}
@@ -104,7 +123,7 @@ export function ShareChatDialog({ session, onClose, onExport, onTurnOnWebSync }:
               include the messages added here since the copy was made.
             </DialogContent>
             <DialogActions>
-              <Button autoFocus onClick={() => setView('share')} data-testid="share-chat-original-btn">
+              <Button data-share-autofocus onClick={() => setView('share')} data-testid="share-chat-original-btn">
                 Share the web original
               </Button>
               <Button variant="plain" color="neutral" onClick={onClose} data-testid="share-chat-cancel-btn">
@@ -132,7 +151,7 @@ export function ShareChatDialog({ session, onClose, onExport, onTurnOnWebSync }:
             <DialogActions>
               {onExport && (
                 <Button
-                  autoFocus
+                  data-share-autofocus
                   onClick={() => {
                     onClose();
                     onExport();
@@ -196,7 +215,7 @@ function SharePanel({
   // A hint only: nothing waits on it, and the server enforces both rules on every write.
   useEffect(() => {
     let active = true;
-    void window.b4m.chatShare.getInfo(sessionId).then(info => {
+    void settle(window.b4m.chatShare.getInfo(sessionId)).then(info => {
       if (!active || !info.ok) return;
       setIsOwner(info.isOwner);
       setPolicy(info.policy);
@@ -216,13 +235,21 @@ function SharePanel({
     return () => window.clearTimeout(timer);
   }, [copied]);
 
-  const linksBlocked = !!policy && !policy.allowPublicLinks;
+  // As on web: a link names nobody, so the server refuses one whenever external sharing is off too.
+  const linksBlockedReason = !policy
+    ? null
+    : !policy.allowPublicLinks
+      ? PUBLIC_SHARING_BLOCKED
+      : !policy.allowExternalSharing
+        ? EXTERNAL_SHARING_BLOCKED
+        : null;
+  const linksBlocked = linksBlockedReason !== null;
   const externalNote = externalSharingNote(policy);
 
   const createLink = async () => {
     setLink({ status: 'loading' });
     setLinkNotice(null);
-    const result = await window.b4m.chatShare.createLink(sessionId);
+    const result = await settle(window.b4m.chatShare.createLink(sessionId));
     if (result.ok) {
       setLink({ status: 'created', link: result.link });
       return;
@@ -236,7 +263,7 @@ function SharePanel({
     if (names.length === 0 || inviting) return;
     setInviting(true);
     setInviteNotice(null);
-    const result = await window.b4m.chatShare.invite({ sessionId, recipients: names });
+    const result = await settle(window.b4m.chatShare.invite({ sessionId, recipients: names }));
     setInviting(false);
     if (result.ok) {
       setRecipients('');
@@ -249,7 +276,7 @@ function SharePanel({
   const turnOffLinks = async () => {
     setTurningOff(true);
     setLinkNotice(null);
-    const result = await window.b4m.chatShare.turnOffLinks(sessionId);
+    const result = await settle(window.b4m.chatShare.turnOffLinks(sessionId));
     setTurningOff(false);
     setConfirmingTurnOff(false);
     if (!result.ok) {
@@ -293,7 +320,7 @@ function SharePanel({
             sx={{ mb: 1 }}
             data-testid="share-chat-links-blocked"
           >
-            {PUBLIC_SHARING_BLOCKED}
+            {linksBlockedReason}
           </Alert>
         ) : (
           online && (
@@ -340,7 +367,7 @@ function SharePanel({
         ) : (
           <Box>
             <Button
-              autoFocus
+              data-share-autofocus
               size="sm"
               loading={link.status === 'loading'}
               disabled={linksBlocked || !online}

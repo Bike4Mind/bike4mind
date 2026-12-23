@@ -163,6 +163,15 @@ describe('SessionList row menu shortcuts', () => {
     expect(query('share-chat-dialog')?.dataset.shareView).toBe('local');
   });
 
+  it("hands a chat on this computer from the share dialog to the row's Export view", async () => {
+    await mount([summary('a', 'Alpha')]);
+    await openMenu();
+    await press('s');
+    await act(async () => query('share-chat-export-btn')?.click());
+    expect(query('share-chat-dialog')).toBeNull();
+    expect(query('chat-export-docx-btn')).not.toBeNull();
+  });
+
   it('runs Pin on P, but not with a modifier held', async () => {
     const onTogglePin = vi.fn();
     const session = summary('a', 'Alpha');

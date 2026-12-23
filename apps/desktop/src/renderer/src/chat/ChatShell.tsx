@@ -599,6 +599,8 @@ export function ChatShell({
   const linkedWebChat = !!conversation.session && isLinkedWebSession(conversation.session);
   const shareableHere = showsHeaderShare(capabilities.desktopChat, conversation.session?.importOrigin);
   const [shareOpen, setShareOpen] = useState(false);
+  // A chat switch behind the dialog (a keyboard shortcut) must not carry one chat's link to another.
+  useEffect(() => setShareOpen(false), [activeId]);
   const [importState] = useClaudeImport();
   const webSyncOn = !!importState?.signedIn && importState.web.settings.enabled;
   const projectsOn = webSyncOn && mode === 'chat';
@@ -3089,6 +3091,7 @@ export function ChatShell({
                   )}
                   {shareOpen && shareableHere && conversation.session && (
                     <ShareChatDialog
+                      key={conversation.session.id}
                       session={{
                         id: conversation.session.id,
                         title: activeSummary?.title ?? conversation.session.title,

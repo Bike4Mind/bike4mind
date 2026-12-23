@@ -57,7 +57,10 @@ export const chatShareInviteRequestSchema = z.object({
 });
 export type ChatShareInviteRequest = z.infer<typeof chatShareInviteRequestSchema>;
 
-/** The invite field takes emails or usernames separated by commas; spaces and semicolons count too. */
+/**
+ * The invite field takes emails or usernames separated by commas (semicolons and line breaks count
+ * too). Not spaces: the server resolves each entry exactly, and a username may contain one.
+ */
 export function parseShareRecipients(input: string): string[] {
-  return [...new Set(input.split(/[,;\s]+/).map(entry => entry.trim()))].filter(Boolean);
+  return [...new Set(input.split(/[,;\n]+/).map(entry => entry.trim()))].filter(Boolean);
 }
