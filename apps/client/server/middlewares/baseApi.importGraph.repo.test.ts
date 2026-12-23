@@ -322,6 +322,7 @@ const HOT_ROUTES: Array<[string, string[], FirstUseAllowance[]?]> = [
   ['apps/client/pages/api/files/createFabFile.ts', []],
   // ChatCompletionInvoke checks the requested model against getAvailableModels, which lives in the llm-adapters root.
   ['apps/client/pages/api/chat.ts', ['@bike4mind/llm-adapters'], LLM_ADAPTERS_ROOT_FIRST_USE],
+  ['apps/client/pages/api/ai/llm.ts', ['@bike4mind/llm-adapters'], LLM_ADAPTERS_ROOT_FIRST_USE],
   ['apps/client/pages/api/ai/generate-image.ts', []],
   ['apps/client/pages/api/agents/index.ts', []],
   ['apps/client/pages/api/help/recently-viewed.ts', []],
