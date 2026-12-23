@@ -86,7 +86,7 @@ async function nonLiveOfficialScopes(filter: Record<string, unknown>): Promise<s
     .select('_id')
     .lean<Array<{ _id: unknown }>>();
   const liveIds = new Set(live.map(org => String(org._id)));
-  return ids.filter(id => !liveIds.has(id));
+  return ids.filter(id => !liveIds.has(id.toLowerCase()));
 }
 
 /**

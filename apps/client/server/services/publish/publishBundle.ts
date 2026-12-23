@@ -10,6 +10,7 @@ import {
   assertMayPublishAsOrganization,
   assertOfficialShape,
   assertSamePublisher,
+  officialScopeId,
   recordOfficialPostChange,
 } from './officialPublication';
 import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
@@ -293,7 +294,8 @@ export interface CreateBundleUploadInput extends UploadUrlRequest {
  * uploaded file. `keep` and `fileSources` entries get no upload target; finalize fills them in.
  */
 export async function createBundleUpload(input: CreateBundleUploadInput): Promise<UploadUrlResponse> {
-  const { user, logger, credential, keep = [], baseSha256Index, createOnly, fileSources, ...body } = input;
+  const { user, logger, credential, keep = [], baseSha256Index, createOnly, fileSources, ...request } = input;
+  const body = { ...request, scopeId: officialScopeId(request) };
   const sources = fileSources?.entries ?? [];
   const allPaths = [...body.files, ...sources, ...keep].map(f => f.path);
 
@@ -526,7 +528,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
     const buf = await storage.download(`${draftPrefix}_manifest.json`);
     const m = DraftManifestSchema.safeParse(JSON.parse(buf.toString('utf-8')));
     if (!m.success) throw draftNotFound();
-    manifest = m.data;
+    manifest = { ...m.data, scopeId: officialScopeId(m.data) };
   } catch {
     throw draftNotFound();
   }

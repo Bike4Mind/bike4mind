@@ -10,7 +10,11 @@ import {
 } from '@bike4mind/common';
 import { resolveVisibility, checkScopePermission, type PublishUser } from '@server/services/publish';
 import { settlePublication } from '@server/services/publish/settlePublication';
-import { assertMayPublishAsOrganization, assertOfficialShape } from '@server/services/publish/officialPublication';
+import {
+  assertMayPublishAsOrganization,
+  assertOfficialShape,
+  officialScopeId,
+} from '@server/services/publish/officialPublication';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 
 /**
@@ -132,7 +136,10 @@ const handler = baseApi().post(outboundActionGate(), async (req, res) => {
   }
 
   const tier = body.tier;
-  const scopeId = body.scopeId ?? (tier === 'user' ? userId : '');
+  const scopeId = officialScopeId({
+    publishedAs: body.publishedAs,
+    scopeId: body.scopeId ?? (tier === 'user' ? userId : ''),
+  });
   if (!scopeId) {
     return res.status(400).json({ error: 'scopeId is required for non-user scopes' });
   }

@@ -45,6 +45,11 @@ vi.mock('@server/services/publish', () => ({
   resolveVisibility: (_tier: string, visibility?: string) => ({ ok: true, visibility: visibility ?? 'public' }),
   checkScopePermission: () => ({ ok: true }),
 }));
+vi.mock('@server/services/publish/publicationControl', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/publicationControl')>()),
+  mayPublishAsOrganization: async () => true,
+}));
+vi.mock('@server/services/publish/organizationPolicy', () => ({ assertPublicationPublicLink: vi.fn() }));
 // The real settlePublication runs; its own collaborators are stubbed here.
 vi.mock('@server/services/publish/checkPublishQuota', () => ({ checkPublishQuota: mocks.checkPublishQuota }));
 vi.mock('@bike4mind/server-utils/services/publish/invalidatePublishCdn', () => ({
@@ -141,6 +146,24 @@ describe('POST /api/publish/fabfile - body sourcing (#722)', () => {
     expect(res.statusCode).toBe(200);
     expect(mocks.consumePublishAction).toHaveBeenCalledTimes(1);
     expect(mocks.consumePublishAction).toHaveBeenCalledWith({ id: OWNER, isAdmin: false, createdAt });
+  });
+
+  it('stores the organization id of an official post in its database spelling', async () => {
+    const ORG = '65a1b2c3d4e5f6071829304c';
+    mocks.fileLean.mockResolvedValue({ userId: OWNER, moderationStatus: 'clean', mimeType: 'text/plain', text: 'hi' });
+    const res = await run({
+      ...makeReq(),
+      body: {
+        fabFileId: 'fab1',
+        tier: 'organization',
+        scopeId: ORG.toUpperCase(),
+        publishedAs: 'organization',
+        visibility: 'public',
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ scopeId: ORG });
+    expect(mocks.findOneAndUpdate.mock.calls[0][1]).toMatchObject({ $set: { scopeId: ORG } });
   });
 
   it('rejects a non-text (binary) file with no extracted text (415)', async () => {

@@ -54,6 +54,11 @@ vi.mock('@server/services/publish', () => ({
   resolveVisibility: (_tier: string, visibility?: string) => ({ ok: true, visibility: visibility ?? 'public' }),
   checkScopePermission: () => ({ ok: true }),
 }));
+vi.mock('@server/services/publish/publicationControl', async importOriginal => ({
+  ...(await importOriginal<typeof import('@server/services/publish/publicationControl')>()),
+  mayPublishAsOrganization: async () => true,
+}));
+vi.mock('@server/services/publish/organizationPolicy', () => ({ assertPublicationPublicLink: vi.fn() }));
 // The real settlePublication runs; its own collaborators are stubbed here.
 vi.mock('@server/services/publish/checkPublishQuota', () => ({ checkPublishQuota: dbMocks.checkPublishQuota }));
 vi.mock('@bike4mind/server-utils/services/publish/invalidatePublishCdn', () => ({
@@ -169,6 +174,24 @@ describe('POST /api/publish/reply - ownership', () => {
       }),
       expect.anything()
     );
+  });
+
+  it('stores the organization id of an official post in its database spelling', async () => {
+    const ORG = '65a1b2c3d4e5f6071829304c';
+    const res = await run({
+      ...makeReq({ id: OWNER }),
+      body: {
+        sessionId: 'sess1',
+        messageId: 'msg1',
+        tier: 'organization',
+        scopeId: ORG.toUpperCase(),
+        publishedAs: 'organization',
+        visibility: 'public',
+      },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({ scopeId: ORG });
+    expect(dbMocks.findOneAndUpdate.mock.calls[0][1]).toMatchObject({ $set: { scopeId: ORG } });
   });
 
   it('takes the page back down when the message was deleted while the publish was in flight', async () => {

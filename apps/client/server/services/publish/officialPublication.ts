@@ -22,6 +22,14 @@ export interface OfficialPublicationRequest {
   gatedToGroupId?: string;
 }
 
+/**
+ * The organization id as the database spells it. Lookups cast an id whatever its case, while a stored `scopeId`
+ * is matched as a string (listing, slug, cache purge), so every entry point normalizes an official post's scope.
+ */
+export function officialScopeId(request: { publishedAs?: PublishedAs | null; scopeId: string }): string {
+  return request.publishedAs === 'organization' ? request.scopeId.toLowerCase() : request.scopeId;
+}
+
 /** An official post is always organization tier and open-public. A no-op for a personal page. */
 export function assertOfficialShape(request: OfficialPublicationRequest): void {
   if (request.publishedAs !== 'organization') return;

@@ -274,6 +274,23 @@ describe('serving an official post', () => {
     expect(await loadLivePublisher(await page(publicId))).toMatchObject({ name: 'Acme' });
   });
 
+  it('lists and serves a post published under an uppercase spelling of the organization id', async () => {
+    const { publicId } = await publish(AUTHOR, { scopeId: ORG.toUpperCase() });
+    const post = await page(publicId);
+    expect(post.scopeId).toBe(ORG);
+    expect(await loadLivePublisher(post)).toMatchObject({ name: 'Acme' });
+    expect(await excludeNonLiveOwners({ deletedAt: null }, MEMBER)).toBeNull();
+    // The same address, so the usual spelling updates the post instead of making a second one.
+    expect((await publish()).publicId).toBe(publicId);
+  });
+
+  it('agrees with the viewer on a row already stored under the other spelling', async () => {
+    const { publicId } = await publish();
+    await PublishedArtifact.collection.updateOne({ publicId }, { $set: { scopeId: ORG.toUpperCase() } });
+    expect(await loadLivePublisher(await page(publicId))).toMatchObject({ name: 'Acme' });
+    expect(await excludeNonLiveOwners({ deletedAt: null }, MEMBER)).toBeNull();
+  });
+
   it("stays out of the author's own library and by-source lookup, and is marked in their page list", async () => {
     const official = await publish();
     const personal = await publish(AUTHOR, { publishedAs: undefined, slug: 'mine' });
@@ -302,7 +319,7 @@ describe('serving an official post', () => {
     // Bundles go through the two per-organization wildcards, never one request each.
     await publish(AUTHOR, { slug: 'second' });
     h.invalidateMany.mockClear();
-    await invalidateOfficialPostsCdn(ORG, logger);
+    await invalidateOfficialPostsCdn(ORG.toUpperCase(), logger);
     expect(h.invalidateOrg).toHaveBeenCalledExactlyOnceWith(ORG, logger);
     expect(h.invalidateMany.mock.calls[0][0]).toEqual([expect.objectContaining({ publicId })]);
   });

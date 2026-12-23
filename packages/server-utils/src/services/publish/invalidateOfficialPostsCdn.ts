@@ -8,10 +8,12 @@ import type { MinimalLogger } from './minimalLogger';
  * change stands either way and the cache TTL bounds a missed copy.
  */
 export async function invalidateOfficialPostsCdn(organizationId: string, logger: MinimalLogger): Promise<void> {
+  // Stored scope ids are lowercase (officialScopeId); this id can come straight from a request path.
+  const scopeId = organizationId.toLowerCase();
   try {
     const posts = await PublishedArtifact.find({
       tier: 'organization',
-      scopeId: organizationId,
+      scopeId,
       publishedAs: 'organization',
       deletedAt: null,
     })
@@ -19,7 +21,7 @@ export async function invalidateOfficialPostsCdn(organizationId: string, logger:
       .lean<Array<Parameters<typeof toCacheTarget>[0]>>();
     const targets = posts.map(toCacheTarget);
     if (targets.some(target => target.sourceKind === 'bundle')) {
-      await invalidateOrganizationPagesCdn(organizationId, logger);
+      await invalidateOrganizationPagesCdn(scopeId, logger);
     }
     await invalidatePublishCdnMany(
       targets.filter(target => target.sourceKind !== 'bundle'),
