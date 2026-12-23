@@ -187,6 +187,8 @@ const PREVIEW_STATUS_TEXT = {
 
 // The page lays out by its own width in rem, so it follows the Text size setting as well as the window.
 const PAGE_WIDE = '@container (min-width: 40rem)';
+// The two columns also need a 900px window (56.25rem): the root is this named container only from there up.
+const PAGE_SPLIT = '@container split (min-width: 40rem)';
 const PAGE_NARROWEST = '@container (max-width: 16rem)';
 const CARDS_NARROWEST = '@container (max-width: 15rem)';
 
@@ -822,7 +824,10 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
   // Scrolling layout - no nested scroll areas
   return (
-    <Box data-testid="email-job-detail" sx={{ pb: 4, containerType: 'inline-size' }}>
+    <Box
+      data-testid="email-job-detail"
+      sx={{ pb: 4, containerType: 'inline-size', '@media (min-width: 56.25rem)': { containerName: 'split' } }}
+    >
       {/* Header */}
       <Box
         data-testid="email-job-detail-header"
@@ -848,7 +853,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           sx={{ gap: 0.5, minWidth: 0, flexBasis: '100%', [PAGE_WIDE]: { order: 1 } }}
         >
           <Typography level="h4" sx={{ overflowWrap: 'anywhere' }}>
-            {isEditing ? formData.name || 'Edit Campaign' : 'Create Campaign'}
+            {isEditing ? formData.name.trim() || 'Edit Campaign' : 'Create Campaign'}
           </Typography>
           <Stack
             direction="row"
@@ -949,13 +954,13 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         </Stack>
       </Box>
 
-      {/* Main Content - two columns on a wide page, stacked below that so the editor never scrolls sideways */}
+      {/* Main Content - two columns when split, stacked below that so the editor never scrolls sideways */}
       <Box
         data-testid="email-job-detail-columns"
         sx={{
           display: 'flex',
           flexDirection: 'column',
-          [PAGE_WIDE]: { flexDirection: 'row' },
+          [PAGE_SPLIT]: { flexDirection: 'row' },
           alignItems: 'stretch',
           borderBottom: '1px solid',
           borderColor: 'divider',
@@ -969,7 +974,13 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
             minWidth: 0,
             p: 2,
             borderBottom: '1px solid',
-            [PAGE_WIDE]: { width: '50%', p: 3, borderBottom: 'none', borderRight: '1px solid', borderColor: 'divider' },
+            [PAGE_SPLIT]: {
+              width: '50%',
+              p: 3,
+              borderBottom: 'none',
+              borderRight: '1px solid',
+              borderColor: 'divider',
+            },
             borderColor: 'divider',
           }}
         >
@@ -1108,7 +1119,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                   data-testid="email-job-audience-lock-hint"
                 >
                   The template, recipients and test mode are locked while the campaign is scheduled, queued or sending.
-                  Cancel the schedule to change them.
+                  To change them once it is scheduled, cancel the schedule.
                 </Alert>
                 <RadioGroup
                   aria-describedby={canEditAudience ? undefined : audienceLockHintId}
@@ -1643,7 +1654,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           data-testid="email-job-detail-preview-column"
           sx={{
             width: '100%',
-            [PAGE_WIDE]: { width: '50%' },
+            [PAGE_SPLIT]: { width: '50%' },
             minWidth: 0,
             display: 'flex',
             flexDirection: 'column',
