@@ -155,6 +155,20 @@ describe('localTake', () => {
     });
   });
 
+  it('says whether captions are on, so the scene does not print the voice line twice', async () => {
+    const current = shot();
+    const { production, composition, generate } = setup(current);
+    await localTake(
+      production,
+      { ...composition, directorSteps: { captions: false } } as never,
+      current,
+      new AbortController().signal
+    );
+    expect(generate.mock.calls[0][0].options).toMatchObject({ captions: false, shotIndex: 0, shotCount: 1 });
+    await localTake(production, composition, current, new AbortController().signal);
+    expect(generate.mock.calls[1][0].options).toMatchObject({ captions: true });
+  });
+
   it('sends the title even when the shot has no prompt or line', async () => {
     const current = shot({ prompt: undefined, voiceLine: undefined, description: undefined, intent: undefined });
     const { production, composition, generate, updateContent } = setup(current);

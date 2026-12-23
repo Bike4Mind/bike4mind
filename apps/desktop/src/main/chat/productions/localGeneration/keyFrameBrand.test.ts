@@ -50,6 +50,30 @@ describe('key frame brand source', () => {
     expect((await createKeyFrameBrandSource(failing)('p1', workDir, signal)).logoPath).toBeUndefined();
   });
 
+  it('downloads the product images as screens, skipping the logo, duplicates and non-images', async () => {
+    const [A, B, MOV] = ['a', 'b', 'c'].map(c => c.repeat(24)) as [string, string, string];
+    const getFile = vi.fn(async (id: string) => ({
+      download_url: `https://cdn.example.test/${id}`,
+      mime_type: id === MOV ? 'video/mp4' : id === B ? 'image/jpeg' : 'image/png',
+      file_size: 4,
+    }));
+    const brand = await createKeyFrameBrandSource(
+      deps({
+        getBrandKit: async () => kit({ logoFileId: LOGO, productFileIds: [A, LOGO, A, MOV, B] }),
+        getFile,
+        openDownload: async url => ({ stream: Readable.from([Buffer.from(url.slice(-1))]), contentType: 'x' }),
+      })
+    )('p1', workDir, new AbortController().signal);
+    expect(brand.screenPaths).toEqual([join(workDir, 'brand-screen-1.png'), join(workDir, 'brand-screen-3.jpg')]);
+    expect(await readFile(join(workDir, 'brand-screen-1.png'), 'utf8')).toBe('a');
+    expect(getFile.mock.calls.map(([id]) => id)).toEqual([LOGO, A, MOV, B]);
+  });
+
+  it('leaves screens off when there are none', async () => {
+    const brand = await createKeyFrameBrandSource(deps())('p1', workDir, new AbortController().signal);
+    expect(brand).not.toHaveProperty('screenPaths');
+  });
+
   it('leaves the logo off when the stream outgrows the cap its metadata declared', async () => {
     const oversized = deps({
       openDownload: async () => ({

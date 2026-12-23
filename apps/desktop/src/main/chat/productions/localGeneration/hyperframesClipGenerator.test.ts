@@ -164,6 +164,24 @@ describe('hyperframesClipGenerator', () => {
     expect(await readFile(join(projectDir(), 'logo.png'), 'utf8')).toBe('logo');
   });
 
+  it('shows a product screen in a scene clip, but not over a key frame from elsewhere', async () => {
+    const screen = join(dir, 'brand-screen-1.png');
+    await writeFile(screen, tinyPng());
+    const deps = { ...fakeDeps(), brand: async () => ({ colors: [], screenPaths: [screen] }) };
+    const options = { title: 'Demo', description: 'Plan routes together', intent: 'demo', shotIndex: 1, shotCount: 3 };
+    await createHyperframesClipGenerator(deps).generate(request({ inputPath: undefined, options }));
+    const html = await readHtml();
+    expect(html).toContain('data-layout="product-screen"');
+    expect(html).toContain('<img src="screen.png"');
+    expect(html).toContain('Plan');
+    expect(html).not.toContain('>Demo<');
+    expect(await readFile(join(projectDir(), 'screen.png'))).toEqual(tinyPng());
+    await rm(projectDir(), { recursive: true });
+    await createHyperframesClipGenerator(deps).generate(request({ options }));
+    expect(await readHtml()).toContain('data-layout="image-overlay"');
+    expect(await stat(join(projectDir(), 'screen.png')).catch(() => null)).toBeNull();
+  });
+
   it('uses the default palette when the brand cannot be read', async () => {
     const deps = { ...fakeDeps(), brand: async () => Promise.reject(new Error('signed out')) };
     await createHyperframesClipGenerator(deps).generate(request({ inputPath: undefined }));

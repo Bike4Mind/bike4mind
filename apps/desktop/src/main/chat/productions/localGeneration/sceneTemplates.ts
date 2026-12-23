@@ -29,6 +29,8 @@ export interface SceneInput {
   logoFile?: string;
   /** A key frame made elsewhere (an upload, a credits image): animated under a text layer instead of a scene. */
   imageFile?: string;
+  /** A product screenshot the product-screen template frames in an app window. */
+  screenFile?: string;
   size: { width: number; height: number };
   durationSeconds: number;
 }
@@ -36,8 +38,9 @@ export interface SceneInput {
 const statInWords = (words: SceneWords) => sceneStat(words.headline) ?? sceneStat(words.body ?? '');
 
 /** The layout actually drawn: a template whose words do not fit it falls back to the kinetic headline. */
-export function sceneLayout(input: Pick<SceneInput, 'template' | 'words' | 'imageFile'>): SceneLayout {
+export function sceneLayout(input: Pick<SceneInput, 'template' | 'words' | 'imageFile' | 'screenFile'>): SceneLayout {
   if (input.imageFile) return 'image-overlay';
+  if (input.template === 'product-screen' && !input.screenFile) return 'split-shapes';
   if (input.template === 'stat-count' && !statInWords(input.words)) return 'kinetic-headline';
   if (input.template === 'problem-solution' && !sceneContrast(input.words)) return 'kinetic-headline';
   return input.template;
@@ -64,6 +67,7 @@ interface Ctx {
   t(f: number): number;
   logoFile?: string;
   imageFile?: string;
+  screenFile?: string;
 }
 
 function makeCtx(input: SceneInput, p: ScenePalette): Ctx {
@@ -88,6 +92,7 @@ function makeCtx(input: SceneInput, p: ScenePalette): Ctx {
     t: f => lead + window * Math.min(1, Math.max(0, f)),
     ...(input.logoFile && { logoFile: input.logoFile }),
     ...(input.imageFile && { imageFile: input.imageFile }),
+    ...(input.screenFile && { screenFile: input.screenFile }),
   };
 }
 
@@ -271,6 +276,34 @@ ${mark}
 </div></div>`;
 }
 
+/** The screenshot in an app window beside the copy (wide frames) or under it (square and tall ones). */
+function productScreen(c: Ctx): string {
+  const stacked = c.h >= c.w * 0.9;
+  const gap = c.short * 0.05;
+  const barH = c.short * 0.04;
+  const copyW = stacked ? c.safeW : c.safeW * 0.36;
+  const copyH = stacked ? c.safeH * 0.32 : c.safeH;
+  const deviceW = stacked ? c.safeW : c.safeW - copyW - gap;
+  const deviceH = stacked ? c.safeH - copyH - gap : Math.min(c.safeH, (deviceW - c.short * 0.016) / 1.6 + barH);
+  const { headline, body } = c.words;
+  const type = copySizes(c, headline, body, copyW, copyH - c.short * 0.06, stacked ? 0.8 : 0.7);
+  const screen = escapeHtml(c.screenFile ?? '');
+  const dots = [0, 1, 2].map(() => '<span class="dot"></span>').join('');
+  return `<div class="safe showcase ${stacked ? 'col' : 'row'}" style="gap: ${px(gap)};">
+<div class="copy" style="${stacked ? `height: ${px(copyH)}; ` : ''}${exit(c)}">
+${bar(c, 0.35)}
+<h1 class="headline" style="font-size: ${px(type.heading)}">${kinetic(c, headline, 0.4, 0.8)}</h1>${bodyHtml(c, body, 1, type.body)}
+</div>
+<div class="device-wrap" style="width: ${px(deviceW)}; height: ${px(deviceH)}; ${exit(c, 0.1)}">
+<div class="glow" style="${enter(c, 'glow-in', c.t(0), Math.min(1.4, c.d * 0.3))}"></div>
+<div class="device" style="${enter(c, 'device-in', c.t(0), c.enterDur * 1.3)}">
+<div class="device-bar" style="height: ${px(barH)};">${dots}</div>
+<div class="viewport"><img src="${screen}" alt="" style="animation: ${anim('ui-pan', c.d, 0, 'both', 'linear')};" /></div>
+</div>
+</div>
+</div>`;
+}
+
 function imageOverlay(c: Ctx): string {
   const image = escapeHtml(c.imageFile ?? '');
   const { headline, body } = c.words;
@@ -290,6 +323,7 @@ const LAYOUTS: Record<SceneLayout, (c: Ctx) => string> = {
   'split-shapes': splitShapes,
   'problem-solution': problemSolution,
   'end-card': endCard,
+  'product-screen': productScreen,
   'image-overlay': imageOverlay,
 };
 
@@ -396,6 +430,22 @@ html, body { width: ${width}px; height: ${height}px; overflow: hidden; backgroun
 .photo { inset: 3%; }
 .photo img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .scrim { background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.25) 45%, rgba(0, 0, 0, 0) 65%); }
+.showcase { align-items: center; }
+.showcase.row { flex-direction: row; }
+.showcase.col { flex-direction: column; }
+.showcase .copy { flex: 1 1 0; }
+.showcase.col .copy { flex: 0 0 auto; width: 100%; align-items: center; text-align: center; }
+.showcase.col .bar { transform-origin: center; }
+.device-wrap { position: relative; flex: 0 0 auto; }
+.glow { position: absolute; inset: -12%; z-index: 0; border-radius: 50%; background: radial-gradient(closest-side, ${p.accent}, ${p.via}88 45%, ${p.via}00 100%); filter: blur(${px(s * 0.04)}); }
+.device { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; overflow: hidden; border-radius: ${px(s * 0.022)}; background: #0d0f14; border: ${px(s * 0.008)} solid #1b1e26; box-shadow: 0 ${px(s * 0.03)} ${px(s * 0.09)} rgba(0, 0, 0, 0.45); }
+.device-bar { flex: 0 0 auto; display: flex; align-items: center; gap: ${px(s * 0.01)}; padding: 0 ${px(s * 0.018)}; background: #1b1e26; }
+.dot { width: ${px(s * 0.012)}; height: ${px(s * 0.012)}; border-radius: 50%; background: rgba(255, 255, 255, 0.35); }
+.dot:first-child { background: #ff5f57; }
+.dot:nth-child(2) { background: #febc2e; }
+.dot:nth-child(3) { background: #28c840; }
+.viewport { position: relative; flex: 1 1 auto; overflow: hidden; background: #ffffff; }
+.viewport img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; transform-origin: 30% 20%; }
 .corner { position: absolute; top: 0; left: 0; width: ${px(s * 0.035)}; height: 52%; background: linear-gradient(180deg, ${p.accent}, ${p.via}); }
 @keyframes rise { from { opacity: 0; transform: translateY(0.6em); } to { opacity: 1; transform: none; } }
 @keyframes word-up { from { opacity: 0; transform: translateY(0.45em) scale(0.9); } to { opacity: 1; transform: none; } }
@@ -410,6 +460,9 @@ html, body { width: ${width}px; height: ${height}px; overflow: hidden; backgroun
 @keyframes drift-b { from { transform: translate(0, 0) scale(1); } to { transform: translate(-10%, -4%) scale(1.08); } }
 @keyframes sheen { from { transform: translateX(-120%) skewX(-18deg); } to { transform: translateX(420%) skewX(-18deg); } }
 @keyframes slow-push { from { transform: scale(1); } to { transform: scale(1.04); } }
+@keyframes ui-pan { from { transform: scale(1.04) translate(0, 0); } to { transform: scale(1.16) translate(-4%, -5%); } }
+@keyframes device-in { from { opacity: 0; transform: translateY(12%) scale(0.88); } to { opacity: 1; transform: none; } }
+@keyframes glow-in { from { opacity: 0; transform: scale(0.6); } to { opacity: 0.85; transform: none; } }
 @keyframes scene-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-3%) scale(0.97); } }
 ${rollKeyframes()}
 </style>

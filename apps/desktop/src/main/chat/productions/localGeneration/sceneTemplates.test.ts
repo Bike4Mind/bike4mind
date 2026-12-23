@@ -9,6 +9,7 @@ import {
   sceneShot,
   sceneStat,
   sceneWords,
+  screenIndex,
   type SceneTemplate,
 } from './sceneStyle';
 import { buildSceneHtml, sceneLayout, SCENE_SNAPSHOT_FRACTION, type SceneInput } from './sceneTemplates';
@@ -19,6 +20,7 @@ const scene = (overrides: Partial<SceneInput> = {}): SceneInput => ({
   template: 'kinetic-headline',
   words,
   colors: ['#ff5500', '#0066ff'],
+  screenFile: 'screen.png',
   size: { width: 1920, height: 1080 },
   durationSeconds: 4,
   ...overrides,
@@ -30,6 +32,7 @@ const sampleWords: Record<SceneTemplate, SceneInput['words']> = {
   'split-shapes': words,
   'problem-solution': { headline: 'From slow checkout to one tap pay', body: 'Checkout, fixed' },
   'end-card': { headline: 'Acme', body: 'Shop now' },
+  'product-screen': { headline: 'Plan every hike in one place', body: 'Routes, gear and friends' },
 };
 
 describe('pickSceneTemplate', () => {
@@ -75,6 +78,24 @@ describe('pickSceneTemplate', () => {
     expect(pickSceneTemplate(shot(undefined, 'Since 2024', { index: 0 }))).toBe('kinetic-headline');
   });
 
+  it('shows a product screen on every shot but the hook and the end card when screens exist', () => {
+    const screens = { screens: true };
+    expect(pickSceneTemplate(shot('product reveal'), screens)).toBe('product-screen');
+    expect(pickSceneTemplate(shot('benefit'), screens)).toBe('product-screen');
+    expect(pickSceneTemplate(shot('hook'), screens)).toBe('kinetic-headline');
+    expect(pickSceneTemplate(shot('call to action'), screens)).toBe('end-card');
+    expect(pickSceneTemplate(shot(undefined, '3x faster', { index: 1, count: 4 }), screens)).toBe('product-screen');
+    expect(pickSceneTemplate(shot(undefined, 'Start', { index: 0, count: 4 }), screens)).toBe('kinetic-headline');
+    expect(pickSceneTemplate(shot(undefined, 'Bye', { index: 3, count: 4 }), screens)).toBe('end-card');
+    expect(pickSceneTemplate(shot('product reveal'))).toBe('split-shapes');
+  });
+
+  it('spreads screens across shots by position', () => {
+    expect([0, 1, 2, 3].map(index => screenIndex({ index }, 3))).toEqual([0, 1, 2, 0]);
+    expect(screenIndex({}, 2)).toBe(0);
+    expect(screenIndex({ index: 5 }, 0)).toBe(0);
+  });
+
   it('falls back on the shot position, the same way every time', () => {
     expect(pickSceneTemplate(shot(undefined, 'Hello', { index: 0, count: 4 }))).toBe('kinetic-headline');
     expect(pickSceneTemplate(shot(undefined, 'Bye', { index: 3, count: 4 }))).toBe('end-card');
@@ -91,9 +112,24 @@ describe('scene words and stats', () => {
       line: 'Run further.',
       options: { title: 'Hook', description: 'Meet the shoe', intent: 'Launch', shotIndex: 2, shotCount: 5 },
     };
-    expect(sceneWords(request)).toEqual({ headline: 'Hook', body: 'Meet the shoe', kicker: 'Launch' });
+    expect(sceneWords(request)).toEqual({ headline: 'Run further.', body: 'Meet the shoe', kicker: 'Launch' });
     expect(sceneShot(request)).toMatchObject({ intent: 'Launch', index: 2, count: 5 });
     expect(sceneWords({ line: 'Run further.' })).toEqual({ headline: 'Run further.' });
+  });
+
+  it('uses ad copy for the headline and the title only as a last resort', () => {
+    const captioned = {
+      line: 'Run further.',
+      options: { title: 'Hook', description: 'Meet the shoe', captions: true },
+    };
+    expect(sceneWords(captioned)).toEqual({ headline: 'Meet the shoe' });
+    expect(sceneWords({ line: 'Run further.', options: { title: 'CTA', captions: true } })).toEqual({
+      headline: 'CTA',
+    });
+    expect(sceneWords({ options: { title: 'CTA', description: 'Start free today' } })).toEqual({
+      headline: 'Start free today',
+    });
+    expect(sceneWords({ options: { title: 'CTA' } })).toEqual({ headline: 'CTA' });
   });
 
   it('finds a number worth counting, but not a year or a one', () => {
@@ -196,7 +232,7 @@ describe('buildSceneHtml', () => {
         if (name === 'scene-out') {
           expect(Number(delay)).toBeGreaterThanOrEqual(seconds * SCENE_SNAPSHOT_FRACTION);
           expect(Number(delay) + Number(dur)).toBeLessThanOrEqual(seconds);
-        } else if (!/^(drift-|slow-push)/.test(name)) {
+        } else if (!/^(drift-|slow-push|ui-pan)/.test(name)) {
           expect(Number(delay) + Number(dur)).toBeLessThanOrEqual(seconds * SCENE_SNAPSHOT_FRACTION + 1e-6);
         }
       }
@@ -209,6 +245,38 @@ describe('buildSceneHtml', () => {
     );
     expect(buildSceneHtml(scene({ template: 'end-card' }))).toContain('class="mark mono"');
     expect(buildSceneHtml(scene({ logoFile: 'logo.png' }))).toContain('class="corner-logo" src="logo.png"');
+  });
+
+  it.each([
+    [1920, 1080],
+    [1080, 1920],
+    [1080, 1080],
+  ])('frames the product screen in an app window with motion at %sx%s', (width, height) => {
+    const html = buildSceneHtml(
+      scene({
+        template: 'product-screen',
+        words: sampleWords['product-screen'],
+        screenFile: 'screen.png',
+        size: { width, height },
+      })
+    );
+    expect(html).toContain('data-layout="product-screen"');
+    expect(html).toMatch(/<div class="viewport"><img src="screen\.png" alt="" style="animation: ui-pan 4s linear 0s/);
+    expect(html).toMatch(/class="device" style="animation: device-in /);
+    expect(html).toMatch(/class="glow" style="animation: glow-in /);
+    expect(html).toContain(`showcase ${width > height ? 'row' : 'col'}`);
+    expect(html).toMatch(/<h1 class="headline"/);
+    const [, w, h] = /class="device-wrap" style="width: (\d+)px; height: (\d+)px;/.exec(html) ?? [];
+    expect(Number(w)).toBeLessThanOrEqual(width * 0.86 + 1);
+    expect(Number(h)).toBeLessThanOrEqual(height * 0.71 + 1);
+    expect(html).not.toMatch(/<script|https?:|infinite|url\(/);
+  });
+
+  it('escapes the screen file name and falls back to shapes without one', () => {
+    expect(buildSceneHtml(scene({ template: 'product-screen', screenFile: 'a"b.png' }))).toContain(
+      'src="a&quot;b.png"'
+    );
+    expect(sceneLayout({ template: 'product-screen', words })).toBe('split-shapes');
   });
 
   it('falls back to the headline when the words do not fit the template', () => {
