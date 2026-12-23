@@ -16,6 +16,9 @@ const CHECKED: Record<string, string[]> = {
   'apps/client/pages/api/help/chat.ts': ['chat'],
   'apps/client/pages/api/lattice/chat.ts': ['chat'],
   'apps/client/pages/api/transforms/batch.ts': ['chat'],
+  'apps/client/pages/api/v1/image-edits.ts': ['image'],
+  'apps/client/pages/api/v1/image-generations.ts': ['image'],
+  'apps/client/pages/api/v1/voice/sessions/index.ts': ['chat'],
   'apps/client/server/agents/authoring/generateAgentAvatar.ts': ['image'],
   'apps/client/server/chatCompletion/external/embedRoute.ts': ['chat'],
   'apps/client/server/chatCompletion/external/sseRoute.ts': ['chat'],
@@ -25,8 +28,6 @@ const CHECKED: Record<string, string[]> = {
   'packages/server-utils/src/billing/meterPlatformCompletion.ts': ['chat'],
   'packages/server-utils/src/generationJobs/audioJobWiring.ts': ['soundEffects', 'tts'],
   'packages/server-utils/src/generationJobs/wiring.ts': ['image', 'music', 'video'],
-  'packages/server-utils/src/imageGenerations/imageEdit.ts': ['image'],
-  'packages/server-utils/src/imageGenerations/imageGeneration.ts': ['image'],
 };
 
 describe('free-tier daily limit call sites', () => {

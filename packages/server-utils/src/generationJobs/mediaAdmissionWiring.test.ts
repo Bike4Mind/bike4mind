@@ -5,7 +5,6 @@ const mocks = vi.hoisted(() => ({
   settings: vi.fn(),
   user: vi.fn(),
   imageServices: {} as Record<string, unknown>,
-  dailyLimits: {} as Record<string, unknown>,
   spendFor: vi.fn(),
 }));
 
@@ -17,18 +16,16 @@ vi.mock('../utils/storage/index', () => ({ getFilesStorage: vi.fn(), getGenerate
 vi.mock('@bike4mind/services/llm/ImageGeneration', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/services/llm/ImageGeneration')>()),
   ImageGenerationService: class {
-    constructor(options: { assertModelAdmission: unknown; assertDailyLimit: unknown }) {
+    constructor(options: { assertModelAdmission: unknown }) {
       mocks.imageServices.generation = options.assertModelAdmission;
-      mocks.dailyLimits.generation = options.assertDailyLimit;
     }
   },
 }));
 vi.mock('@bike4mind/services/llm/ImageEdit', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/services/llm/ImageEdit')>()),
   ImageEditService: class {
-    constructor(options: { assertModelAdmission: unknown; assertDailyLimit: unknown }) {
+    constructor(options: { assertModelAdmission: unknown }) {
       mocks.imageServices.edit = options.assertModelAdmission;
-      mocks.dailyLimits.edit = options.assertDailyLimit;
     }
   },
 }));
@@ -145,18 +142,6 @@ describe('free-tier daily limit bound to each media service', () => {
     ['music jobs', 'music', () => fromJob(getCreateMusicJobDeps), ['music_generation']],
     ['video jobs', 'video', () => fromJob(getCreateVideoJobDeps), ['video_generation']],
     ['image jobs', 'image', () => fromJob(getCreateImageJobsDeps), ['image_generation', 'image_edit']],
-    [
-      'image generation',
-      'image',
-      () => (getImageGeneration(), mocks.dailyLimits.generation as DailyCheck),
-      ['image_generation', 'image_edit'],
-    ],
-    [
-      'image edits',
-      'image',
-      () => (getImageEdit(), mocks.dailyLimits.edit as DailyCheck),
-      ['image_generation', 'image_edit'],
-    ],
   ];
   const storeRules = (rules: object) =>
     mocks.settings.mockResolvedValue({

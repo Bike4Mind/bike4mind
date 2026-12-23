@@ -184,8 +184,6 @@ interface IImageEditServiceOptions {
     orgModelBackend?: ModelBackend | null,
     viaApiKey?: boolean
   ) => Promise<void>;
-  /** Refuses a new request with a 429 once the free-tier daily image limit is spent; a queued one is never refused. */
-  assertDailyLimit?: (userId: string, organizationId?: string | null) => Promise<void>;
   deleteFabFile: (userId: string, fileId: string) => Promise<void>;
   wsHttpsUrl: string;
   abilityGetter: (user: IUserDocument | undefined) => MongoAbility;
@@ -220,7 +218,6 @@ export class ImageEditService {
   private startImageEditProcess: IImageEditServiceOptions['startImageEditProcess'];
   private creditHolds: ImageCreditHolds;
   private assertModelAdmission: IImageEditServiceOptions['assertModelAdmission'];
-  private assertDailyLimit: IImageEditServiceOptions['assertDailyLimit'];
   private wsHttpsUrl: string;
   private logEvent: IImageEditServiceOptions['logEvent'];
   private abilityGetter: IImageEditServiceOptions['abilityGetter'];
@@ -238,7 +235,6 @@ export class ImageEditService {
     this.startImageEditProcess = options.startImageEditProcess;
     this.creditHolds = options.creditHolds;
     this.assertModelAdmission = options.assertModelAdmission;
-    this.assertDailyLimit = options.assertDailyLimit;
     this.wsHttpsUrl = options.wsHttpsUrl;
     this.logEvent = options.logEvent;
     this.storage = options.storage;
@@ -298,7 +294,6 @@ export class ImageEditService {
       throw new BadRequestError(transparentBackgroundUnsupportedMessage(model));
     }
     await this.assertModelAdmission(userId, model, adminRoleWithheld, organizationId, undefined, Boolean(apiKeyId));
-    await this.assertDailyLimit?.(userId, organizationId);
     const session = await this.db.sessions.findById(sessionId);
     if (!session) throw new NotFoundError('Session not found');
     // Before the quest exists, so the common refusal is the route's own 422 rather than a failed quest.

@@ -57,6 +57,11 @@ const RATE_LIMIT_HEADERS = {
   'X-RateLimit-Reset-Day': '0',
 };
 
+const mockDailyLimit = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit', async orig => ({
+  ...(await orig<typeof import('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit')>()),
+  checkFreeTierFeatureDailyLimit: mockDailyLimit,
+}));
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
   resolveUntrustedKeyLimits: async (_owner: unknown, key: { rateLimit: unknown }) => ({
     rateLimit: key.rateLimit,
@@ -232,6 +237,7 @@ import {
   GenerateImageResponseSchema,
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
   redactChatMessageForViewer,
+  TooManyRequestsError,
 } from '@bike4mind/common';
 import { ForbiddenError } from '@bike4mind/utils';
 
@@ -647,6 +653,33 @@ describe('POST /api/v1/image-generations (integration - contract auth + validati
       expect(res._getStatusCode()).toBe(422);
       expect(mockInvoke).not.toHaveBeenCalled();
     });
+  });
+
+  it('answers a used-up daily image limit with its 429 before creating a session or any model call', async () => {
+    mockDailyLimit.mockRejectedValueOnce(
+      new TooManyRequestsError('limit reached', { errorCode: 'daily_free_limit_reached', retryAfter: 90 })
+    );
+    const { req, res } = fire({ apiKey: null });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(429);
+    expect(res._getJSONData()).toMatchObject({ errorCode: 'daily_free_limit_reached', error: 'limit reached' });
+    expect(res.getHeader('Retry-After')).toBe('90');
+    expect(mockGetOrCreateSession).not.toHaveBeenCalled();
+    expect(mockResolveImagePrompt).not.toHaveBeenCalled();
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it('checks the daily image limit against the account the generation bills', async () => {
+    validateWithScopes([ApiKeyScope.AI_GENERATE], {
+      billingOwnerType: CreditHolderType.Organization,
+      organizationId: HOME_ORG,
+    });
+    const { req, res } = fire();
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockDailyLimit).toHaveBeenCalledWith(
+      expect.objectContaining({ feature: 'image', billingOrganizationId: HOME_ORG })
+    );
   });
 
   it('serves the legacy /api/ai/generate-image path with the same handler', () => {
