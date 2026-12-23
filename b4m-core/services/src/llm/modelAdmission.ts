@@ -115,6 +115,16 @@ export function isModelRequiresSubscriptionError(error: unknown): error is Forbi
   return error.additionalInfo?.errorCode === MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE;
 }
 
+/** Marks the refusal of a model that is free, but not to API key calls, in ForbiddenError.additionalInfo.reason. */
+const API_KEY_REQUIRES_SUBSCRIPTION_REASON = 'api_key_requires_subscription';
+
+/** Whether an admission error refuses only the use of an API key: the same model is free without one. */
+export function isApiKeyRequiresSubscriptionError(error: unknown): error is ForbiddenError {
+  return (
+    isModelRequiresSubscriptionError(error) && error.additionalInfo?.reason === API_KEY_REQUIRES_SUBSCRIPTION_REASON
+  );
+}
+
 /** Marks the config-gate refusal (tags, entitlements) in ForbiddenError.additionalInfo.reason; not a wire error code. */
 const MODEL_NOT_ACCESSIBLE_REASON = 'model_not_accessible';
 
@@ -238,7 +248,10 @@ export function createModelAdmission({
         paidFor === 'apiKey'
           ? `Calling model "${modelId}" with an API key requires a paid plan. Upgrade your plan to use it.`
           : `Model "${modelId}" requires a paid plan. Upgrade your plan to use it, or choose one of the free-tier models.`,
-        { errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE }
+        {
+          errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+          ...(paidFor === 'apiKey' && { reason: API_KEY_REQUIRES_SUBSCRIPTION_REASON }),
+        }
       );
     }
     if (enforceCredits && model && isUnpricedTextModel(model)) {
