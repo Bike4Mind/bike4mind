@@ -16,9 +16,9 @@ vi.mock('@client/app/hooks/useOfficialPublisherOrg', () => ({
   useOfficialPublisherOrg: (enabled: boolean) => (enabled ? publisherOrg.current : null),
 }));
 vi.mock('@client/app/utils/s3', () => ({ useGetAppFileUrl: () => () => undefined }));
-const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true, publicOpen: false }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
-  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
+  useExploreEnabled: () => ({ ready: true, ...exploreFlag }),
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 const userState = vi.hoisted(() => ({ currentUser: { id: 'me' } as { id: string } | null }));
@@ -2662,6 +2662,58 @@ describe('PublishShareModal - Show in Explore', () => {
         listedInExplore: true,
         ...extra,
       });
+
+  describe('once Explore is open to signed-out visitors', () => {
+    const note = () => screen.queryByTestId('publish-share-explore-listing-audience-note');
+    const EVERYONE_PATCH = { listedInExplore: true, exploreAudience: 'everyone' };
+    const listingPatches = () =>
+      apiPatch.mock.calls.map(([, body]) => body as Record<string, unknown>).filter(body => 'listedInExplore' in body);
+
+    beforeEach(() => {
+      exploreFlag.publicOpen = true;
+    });
+    afterEach(() => {
+      exploreFlag.publicOpen = false;
+    });
+
+    it('lists a new page for everyone', async () => {
+      renderModal();
+      fireEvent.click(exploreToggle());
+      fireEvent.click(screen.getByTestId('publish-share-create'));
+      await waitFor(() => expect(listingPatches()).toEqual([EVERYONE_PATCH]));
+      expect(toast.success).toHaveBeenCalledWith('Listed in Explore');
+    });
+
+    it('leaves an earlier listing for signed-in people only when it is published again', async () => {
+      renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
+      await waitFor(() => expect(note()).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId('publish-share-create'));
+      await screen.findByTestId('publish-share-url');
+      expect(listingPatches()).toEqual([]);
+      expect(note()).toBeInTheDocument();
+    });
+
+    it('holds "Show to everyone" until publishing, then saves it', async () => {
+      renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
+      await waitFor(() => expect(note()).toBeInTheDocument());
+      fireEvent.click(screen.getByTestId('publish-share-explore-listing-show-to-everyone-btn'));
+      expect(note()).toBeNull();
+      expect(apiPatch).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('publish-share-create'));
+      await waitFor(() => expect(listingPatches()).toEqual([EVERYONE_PATCH]));
+      expect(toast.success).toHaveBeenCalledWith('Now shown to everyone');
+    });
+
+    it('keeps an earlier audience through a passphrase picked and dropped', async () => {
+      renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });
+      await waitFor(() => expect(note()).toBeInTheDocument());
+      fireEvent.click(radio('passphrase')!);
+      expect(note()).toBeNull();
+      fireEvent.click(radio('none')!);
+      expect(note()).toBeInTheDocument();
+    });
+  });
 
   it('keeps an untouched listing when an update goes Private and back to Public', async () => {
     renderModal({ resolveExisting: listedExisting({ ownerId: 'me' }) });

@@ -19,16 +19,19 @@ import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import type { ExploreItem, ExplorePeriod, ExploreTab } from '@bike4mind/common';
 import { EXPLORE_SEARCH_MAX_LENGTH } from '@bike4mind/common';
 import BottomScrollObserver from '@client/app/components/BottomScrollObserver';
-import { useExplorePages } from '@client/app/hooks/data/explore';
+import { isExploreClosedError, useExplorePages } from '@client/app/hooks/data/explore';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { useSlashToFocus } from '@client/app/hooks/useSlashToFocus';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
 import { getBrandName } from '@client/config/general';
+import { ExploreAudienceCallout } from './ExploreAudienceCallout';
 import { ExploreCard, type OpenQuickLook } from './ExploreCard';
 import { ExploreLensChips } from './ExploreLensChips';
 import { ExploreQuickLook } from './ExploreQuickLook';
 import { ExploreRail } from './ExploreRail';
+import { ExploreSignUpStrip } from './ExploreSignUpStrip';
 import { ExploreSpotlight } from './ExploreSpotlight';
+import { ExploreSignInRedirect, useExploreVisitor } from './exploreVisitor';
 import { BAR_ROW_QUERY, EXPLORE_CONTAINER, TWO_COLUMN_QUERY } from './exploreLayout';
 import {
   ExploreCardSkeleton,
@@ -300,8 +303,10 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
   const tab = search.tab ?? DEFAULT_EXPLORE_TAB;
   const period = search.period ?? DEFAULT_EXPLORE_PERIOD;
   const { value: text, setValue: setText } = useSearchText(search, onSearchChange);
+  const visitor = useExploreVisitor();
   const {
     data,
+    error,
     isError,
     isFetchNextPageError,
     isFetchingNextPage,
@@ -310,10 +315,11 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
     refetch,
     isRefetching,
     isPlaceholderData,
-  } = useExplorePages(search);
+  } = useExplorePages(search, visitor ? 'public' : 'signed-in');
 
   const items = useMemo(() => uniqueByPublicId(data?.pages.flatMap(page => page.items) ?? []), [data]);
   const rail = data?.pages[0]?.rail;
+  const membersOnlyCount = data?.pages[0]?.membersOnlyCount ?? 0;
   const ranked = tab !== 'new';
   const spotlight = tab === 'trending' ? items[0] : undefined;
   const gridItems = spotlight ? items.slice(1) : items;
@@ -325,6 +331,8 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
   const loadNextPage = () => {
     if (!isFetchingNextPage) void fetchNextPage();
   };
+
+  if (visitor && !data && isExploreClosedError(error)) return <ExploreSignInRedirect />;
 
   const renderBody = () => {
     if (isError && !isFetchNextPageError && !data) {
@@ -411,6 +419,8 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
         flexDirection: 'column',
         height: '100%',
         p: { xs: 2, sm: 3 },
+        // With no side nav the page has the whole window: centre it at 85rem, scrollbar still at the edge.
+        ...(visitor && { px: { xs: 2, sm: 'max(1.5rem, calc((100% - 85rem) / 2))' } }),
         minWidth: 0,
         gap: 2.5,
         overflowY: 'auto',
@@ -420,6 +430,7 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
       }}
     >
       <ExploreHeader text={text} onTextChange={setText} />
+      {!visitor && membersOnlyCount > 0 && <ExploreAudienceCallout count={membersOnlyCount} />}
       <ExploreBar
         tab={tab}
         period={period}
@@ -453,6 +464,7 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
       >
         {renderBody()}
       </Box>
+      {visitor && items.length > 0 && <ExploreSignUpStrip />}
       <ExploreQuickLook
         items={items}
         index={quickLook.index}

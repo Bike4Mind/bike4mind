@@ -19,6 +19,9 @@ export type ExploreSearch = {
   q?: string;
 };
 
+/** The /explore route's id in the router: a child of the app layout. */
+export const EXPLORE_ROUTE_ID = '/layout/explore';
+
 export const DEFAULT_EXPLORE_TAB: ExploreTab = 'trending';
 export const DEFAULT_EXPLORE_PERIOD: ExplorePeriod = 'day';
 

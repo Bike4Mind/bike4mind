@@ -8,7 +8,10 @@ import { getThemeConfig } from '@client/app/utils/themes';
 
 const h = vi.hoisted(() => ({ navigate: vi.fn(), copy: vi.fn(), mutate: vi.fn() }));
 
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => h.navigate }));
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => h.navigate,
+  createLink: (component: unknown) => component,
+}));
 vi.mock('@client/app/utils/copyToClipboard', () => ({ copyTextWithToast: h.copy }));
 vi.mock('@client/app/hooks/data/explore', () => ({ useToggleReaction: () => ({ mutate: h.mutate }) }));
 

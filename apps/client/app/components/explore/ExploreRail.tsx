@@ -31,10 +31,11 @@ function RisingCreators({ creators }: { creators: ExploreRailData['creators'] })
     <Sheet variant="outlined" sx={panelSx} data-testid="explore-rail-creators">
       <PanelHeading>Rising creators</PanelHeading>
       <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
-        {creators.map(creator => (
+        {creators.map((creator, index) => (
           <Box
             component="li"
-            key={`${creator.publisher.type}:${creator.publisher.id}`}
+            // The public list has no ids.
+            key={`${creator.publisher.type}:${creator.publisher.id || index}`}
             data-testid="explore-rail-creator"
             sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}
           >

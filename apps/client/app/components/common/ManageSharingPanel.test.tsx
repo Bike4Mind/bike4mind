@@ -1,13 +1,13 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
 
-const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true, publicOpen: false }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
-  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
+  useExploreEnabled: () => ({ ready: true, ...exploreFlag }),
 }));
 vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { get: vi.fn(), patch: vi.fn().mockResolvedValue({ data: {} }) },
@@ -75,6 +75,24 @@ describe('ManageSharingPanel', () => {
       await waitFor(() =>
         expect(api.patch).toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { listedInExplore: true })
       );
+    });
+
+    it('offers to show a page listed for signed-in people to everyone, and not one already shown to everyone', async () => {
+      exploreFlag.publicOpen = true;
+      try {
+        await renderPanel({ ...openPublic, listedInExplore: true });
+        fireEvent.click(screen.getByTestId('manage-explore-listing-show-to-everyone-btn'));
+        await waitFor(() => expect(screen.queryByTestId('manage-explore-listing-audience-note')).toBeNull());
+        expect(api.patch).toHaveBeenCalledWith('/api/publish/artifacts/pub-1', {
+          listedInExplore: true,
+          exploreAudience: 'everyone',
+        });
+        cleanup();
+        await renderPanel({ ...openPublic, listedInExplore: true, exploreAudience: 'everyone' });
+        expect(screen.queryByTestId('manage-explore-listing-audience-note')).toBeNull();
+      } finally {
+        exploreFlag.publicOpen = false;
+      }
     });
 
     it('cannot be turned on by someone who manages but does not own the page', async () => {

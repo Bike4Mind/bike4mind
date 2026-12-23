@@ -31,7 +31,7 @@ import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import { isAxiosError } from 'axios';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import type { CommentPolicy, PublishResult, PublishVisibility } from '@bike4mind/common';
+import type { CommentPolicy, ExploreAudience, PublishResult, PublishVisibility } from '@bike4mind/common';
 import { ELISION_PUBLISH_TITLE } from '@bike4mind/common';
 import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { getValidationViolationsMessage } from '@client/app/utils/error';
@@ -100,6 +100,7 @@ export interface PublishShareModalProps {
     discoverable?: boolean;
     /** Seeds the "Show in Explore" switch; `ownerId` decides whether this user may turn it on. */
     listedInExplore?: boolean;
+    exploreAudience?: ExploreAudience;
     ownerId?: string;
   } | null>;
   /**
@@ -394,6 +395,7 @@ export function PublishShareModal({
   // "list this in Google" - that has to be a deliberate click.
   const [discoverableOn, setDiscoverableOn] = useState(false);
   const [exploreOn, setExploreOn] = useState(false);
+  const [exploreAudience, setExploreAudience] = useState<ExploreAudience>('members');
   // Set once the owner flips the switch while it is enabled; an untouched stored listing survives a round trip through an ineligible choice.
   const exploreTouched = useRef(false);
   // Null until the record says otherwise: a page published from this dialog belongs to the caller.
@@ -452,6 +454,7 @@ export function PublishShareModal({
     commentPolicy?: CommentPolicy;
     discoverable?: boolean;
     listedInExplore?: boolean;
+    exploreAudience?: ExploreAudience;
     ownerId?: string;
   } | null>(null);
   const [mode, setMode] = useState<PublishMode>('new');
@@ -593,6 +596,7 @@ export function PublishShareModal({
           commentPolicy: found.commentPolicy,
           discoverable: found.discoverable,
           listedInExplore: found.listedInExplore,
+          exploreAudience: found.exploreAudience,
           ownerId: found.ownerId,
         });
         if (found.ownerId) setPageOwnerId(found.ownerId);
@@ -609,6 +613,7 @@ export function PublishShareModal({
         setDiscoverableOn(!!found.discoverable);
         // Same as discoverable: a re-publish keeps the stored listing, so show it.
         setExploreOn(!!found.listedInExplore);
+        setExploreAudience(found.exploreAudience ?? 'members');
       })
       .catch(() => {
         /* lookup failure -> no choice shown; publishes as new */
@@ -640,6 +645,7 @@ export function PublishShareModal({
           setCommentsOn(state.commentPolicy === 'open' || state.commentPolicy === 'restricted');
           setDiscoverableOn(state.discoverable);
           setExploreOn(state.listedInExplore);
+          setExploreAudience(state.exploreAudience);
           setPageOwnerId(state.ownerId);
           setAgentGrant(state.agentUpdatePermission);
           setGateKind(state.accessGate?.kind ?? 'none');
@@ -681,6 +687,7 @@ export function PublishShareModal({
     setMode(next);
     setPolicyError(null);
     setExploreOn(next === 'update' && !!existing?.listedInExplore);
+    setExploreAudience((next === 'update' && existing?.exploreAudience) || 'members');
     exploreTouched.current = false;
     setPageOwnerId(next === 'update' ? (existing?.ownerId ?? null) : null);
   };
@@ -689,13 +696,15 @@ export function PublishShareModal({
   const exploreEligible =
     isPublic && (phase === 'shared' && storedGate !== undefined ? storedGate === null : gateKind === 'none');
   const storedListed = !!existing?.listedInExplore;
+  const storedAudience = existing?.exploreAudience ?? 'members';
   // Layout, not passive: a pending passive effect would run after a quick switch to "publish as new"
   // has queued its reset, and turn the listing back on.
   useLayoutEffect(() => {
     if (phase === 'choose' && mode === 'update' && exploreEligible && !exploreTouched.current) {
       setExploreOn(storedListed);
+      setExploreAudience(storedAudience);
     }
-  }, [phase, mode, exploreEligible, storedListed]);
+  }, [phase, mode, exploreEligible, storedListed, storedAudience]);
   const onExploreChange = useCallback(
     (next: boolean) => {
       if (exploreEligible) exploreTouched.current = true;
@@ -703,6 +712,10 @@ export function PublishShareModal({
     },
     [exploreEligible]
   );
+  const onExploreAudienceChange = useCallback((next: ExploreAudience) => {
+    exploreTouched.current = true;
+    setExploreAudience(next);
+  }, []);
 
   // Visibility choices, ordered by openness. The Team (org) entry appears only when the caller
   // supplied `orgOption` (an org account context).
@@ -919,17 +932,24 @@ export function PublishShareModal({
       const storedExplore = mode === 'update' && !!existing?.listedInExplore;
       // Turning it on is the owner's alone; anyone managing the page may still turn it off.
       const wantExplore = exploreOn && visibility === 'public' && gateKind === 'none' && exploreIsOwner;
-      if (wantExplore !== storedExplore) {
+      const widensExplore =
+        wantExplore && exploreAudience === 'everyone' && !(storedExplore && storedAudience === 'everyone');
+      if (wantExplore !== storedExplore || widensExplore) {
         try {
-          await updatePublishedListedInExplore(r.publicId, wantExplore);
-          if (wantExplore) toast.success(EXPLORE_LISTING_COPY.listedToast);
+          await updatePublishedListedInExplore(r.publicId, wantExplore, widensExplore ? 'everyone' : undefined);
+          if (wantExplore) {
+            toast.success(storedExplore ? EXPLORE_LISTING_COPY.everyoneToast : EXPLORE_LISTING_COPY.listedToast);
+          }
           void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
         } catch {
           setExploreOn(storedExplore);
+          setExploreAudience(storedExplore ? storedAudience : 'members');
           toast.warning(
-            wantExplore
-              ? 'Published, but showing it in Explore failed - you can turn it on below.'
-              : 'Published, but removing it from Explore failed - you can turn it off below.'
+            wantExplore && storedExplore
+              ? 'Published, but showing it to everyone in Explore failed - you can try again below.'
+              : wantExplore
+                ? 'Published, but showing it in Explore failed - you can turn it on below.'
+                : 'Published, but removing it from Explore failed - you can turn it off below.'
           );
         }
       }
@@ -1562,6 +1582,8 @@ export function PublishShareModal({
               publicId={result?.publicId}
               listed={exploreOn}
               onListedChange={onExploreChange}
+              audience={exploreAudience}
+              onAudienceChange={onExploreAudienceChange}
               eligible={exploreEligible}
               isOwner={exploreIsOwner}
               disabled={busy}

@@ -906,8 +906,8 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/explore` | GET | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
-| `/api/explore/audience` | POST | jwt | - | - | no | - | 0 |
-| `/api/explore/public` | GET | handler | - | - | no | - | 0 |
+| `/api/explore/audience` | POST | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
+| `/api/explore/public` | GET | handler | - | - | no | - | 1: `hooks/data/explore.ts` |
 
 ### external-image
 
