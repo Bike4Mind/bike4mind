@@ -224,8 +224,8 @@ describe('importProject', () => {
     expect(capture).not.toHaveBeenCalled();
     expect(result.skipped).toEqual([]);
     expect(upload.mock.calls.map(([name, mime]) => [name, mime])).toEqual([
-      ['project-screen-1.png', 'image/png'],
-      ['project-screen-2.jpg', 'image/jpeg'],
+      ['app-screenshot.png', 'image/png'],
+      ['demo.jpg', 'image/jpeg'],
     ]);
     expect(update.mock.calls[0]![1].brandKit.productFileIds).toEqual([S1, S2]);
   });

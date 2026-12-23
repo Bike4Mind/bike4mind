@@ -10,6 +10,7 @@ import {
   type SceneTemplate,
   type SceneWords,
 } from './sceneStyle';
+import { focusArea, type ScreenPixels } from './screenFocus';
 
 export const SCENE_COMPOSITION_ID = 'scene';
 export const SCENE_FPS = 30;
@@ -35,8 +36,10 @@ export interface SceneInput {
   imageFile?: string;
   /** A product screenshot the product-screen template frames in an app window. */
   screenFile?: string;
-  /** The screenshot's width over its height, so the window does not crop it. */
-  screenAspect?: number;
+  /** The screenshot's own size, so the window first shows it whole. */
+  screenSize?: { width: number; height: number };
+  /** The screenshot decoded small, to find the area worth moving in on. */
+  screenPixels?: ScreenPixels;
   size: { width: number; height: number };
   durationSeconds: number;
 }
@@ -74,7 +77,7 @@ interface Ctx {
   logoFile?: string;
   imageFile?: string;
   screenFile?: string;
-  screenAspect?: number;
+  showcase?: Showcase;
 }
 
 function makeCtx(input: SceneInput, p: ScenePalette): Ctx {
@@ -100,7 +103,6 @@ function makeCtx(input: SceneInput, p: ScenePalette): Ctx {
     ...(input.logoFile && { logoFile: input.logoFile }),
     ...(input.imageFile && { imageFile: input.imageFile }),
     ...(input.screenFile && { screenFile: input.screenFile }),
-    ...(input.screenAspect && { screenAspect: input.screenAspect }),
   };
 }
 
@@ -267,29 +269,116 @@ ${mark}
 </div></div>`;
 }
 
+interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** The product-screen layout in px: the window showing the whole screenshot, then moved in on `focus`. */
+interface Showcase {
+  stacked: boolean;
+  top: number;
+  gap: number;
+  barH: number;
+  edge: number;
+  copy: { width: number; height: number };
+  room: { width: number; height: number };
+  image: { width: number; height: number };
+  whole: Box;
+  close: Box;
+  focus: { x: number; y: number; scale: number };
+}
+
+const SHOWCASE_SIDE = 0.04;
+/** Video px per screenshot CSS px on a 1080 px short side: 14 px interface text comes out at 22 px or more. */
+const READABLE_SCALE = { stacked: 1.6, wide: 1.9 };
+const MIN_MOVE = 1.2;
+const MAX_MOVE = 3;
+
+/** The width the screenshot was laid out at: big ones are taken for 2x captures, narrow ones for phones. */
+function screenCssWidth(size: { width: number; height: number }): number {
+  if (size.width / size.height < 0.75) return Math.min(size.width, 400);
+  return size.width >= 2000 ? size.width / 2 : size.width;
+}
+
+function showcaseLayout(c: Ctx, input: Pick<SceneInput, 'screenSize' | 'screenPixels'>): Showcase {
+  const stacked = c.h >= c.w * 0.9;
+  const top = stacked ? SAFE_TOP : SHOWCASE_SIDE;
+  const gap = c.short * 0.04;
+  const barH = Math.round(c.short * 0.036);
+  const edge = Math.max(2, Math.round(c.short * 0.003));
+  const width = c.w * (1 - 2 * SHOWCASE_SIDE);
+  const height = c.h * (1 - top - CAPTION_SAFE_FRACTION);
+  const copy = stacked ? { width, height: height * 0.22 } : { width: width * 0.26, height };
+  const room = stacked ? { width, height: height - copy.height - gap } : { width: width - copy.width - gap, height };
+
+  const size = input.screenSize ?? { width: 1440, height: 900 };
+  const aspect = size.width / size.height;
+  const view = { width: room.width - 2 * edge, height: room.height - barH - 2 * edge };
+  const imageWidth = Math.min(view.width, view.height * aspect);
+  const image = { width: imageWidth, height: imageWidth / aspect };
+  const readable = ((stacked ? READABLE_SCALE.stacked : READABLE_SCALE.wide) * c.short) / 1080;
+  const scale = Math.min(MAX_MOVE, Math.max(MIN_MOVE, (readable * screenCssWidth(size)) / image.width));
+  const seen = {
+    width: Math.min(view.width, image.width * scale),
+    height: Math.min(view.height, image.height * scale),
+  };
+  const at = focusArea(input.screenPixels, {
+    width: seen.width / (image.width * scale),
+    height: seen.height / (image.height * scale),
+  });
+  const windowOf = (inner: { width: number; height: number }): Box => {
+    const outer = { width: inner.width + 2 * edge, height: inner.height + barH + 2 * edge };
+    return { left: (room.width - outer.width) / 2, top: (room.height - outer.height) / 2, ...outer };
+  };
+  return {
+    stacked,
+    top,
+    gap,
+    barH,
+    edge,
+    copy,
+    room,
+    image,
+    whole: windowOf(image),
+    close: windowOf(seen),
+    focus: { x: at.x * image.width * scale, y: at.y * image.height * scale, scale },
+  };
+}
+
+const EASE_MOVE = 'cubic-bezier(0.65, 0, 0.35, 1)';
+
+/** Both run over the whole shot: the entire app until 34%, moved in by 56%, before the key frame is taken. */
+function showcaseKeyframes({ whole, close, focus }: Showcase): string {
+  const n = (value: number) => `${Number(value.toFixed(2))}px`;
+  const box = (b: Box) => `left: ${n(b.left)}; top: ${n(b.top)}; width: ${n(b.width)}; height: ${n(b.height)};`;
+  const move = `animation-timing-function: ${EASE_MOVE};`;
+  return `@keyframes window-grow { 0%, 34% { ${box(whole)} ${move} } 56%, 100% { ${box(close)} } }
+@keyframes ui-focus { 0%, 34% { transform: translate(0px, 0px) scale(1); ${move} } 56%, 100% { transform: translate(${n(-focus.x)}, ${n(-focus.y)}) scale(${Number(focus.scale.toFixed(4))}); } }
+`;
+}
+
 /** The screenshot in an app window beside the copy (wide frames) or under it (square and tall ones). */
 function productScreen(c: Ctx): string {
-  const stacked = c.h >= c.w * 0.9;
-  const gap = c.short * 0.05;
-  const barH = c.short * 0.04;
-  const copyW = stacked ? c.safeW : c.safeW * 0.36;
-  const copyH = stacked ? c.safeH * 0.32 : c.safeH;
-  const deviceW = stacked ? c.safeW : c.safeW - copyW - gap;
-  const room = stacked ? c.safeH - copyH - gap : c.safeH;
-  const deviceH = Math.min(room, (deviceW - c.short * 0.016) / (c.screenAspect ?? 1.6) + barH);
+  if (!c.showcase) return statement(c);
+  const { stacked, gap, barH, copy, room, image } = c.showcase;
   const { headline, body } = c.words;
-  const type = copySizes(c, headline, body, copyW, copyH - c.short * 0.06, stacked ? 0.8 : 0.7);
+  const type = copySizes(c, headline, body, copy.width, copy.height - c.short * 0.06, stacked ? 0.8 : 0.62);
   const screen = escapeHtml(c.screenFile ?? '');
   const dots = [0, 1, 2].map(() => '<span class="dot"></span>').join('');
   return `<div class="safe showcase ${stacked ? 'col' : 'row'}" style="gap: ${px(gap)};">
-<div class="copy" style="${stacked ? `height: ${px(copyH)}; ` : ''}${exit(c)}">
+<div class="copy" style="${stacked ? `height: ${px(copy.height)}; ` : ''}${exit(c)}">
 ${bar(c, 0.35)}
 <h1 class="headline" style="font-size: ${px(type.heading)}">${kinetic(c, headline, 0.4, 0.8)}</h1>${bodyHtml(c, body, 1, type.body)}
 </div>
-<div class="device-wrap" style="width: ${px(deviceW)}; height: ${px(deviceH)}; ${exit(c, 0.1)}">
+<div class="device-wrap" style="width: ${px(room.width)}; height: ${px(room.height)}; ${exit(c, 0.1)}">
+<div class="device-frame" style="animation: ${anim('window-grow', c.d, 0, 'both', 'linear')};">
 <div class="device" style="${enter(c, 'device-in', c.t(0), c.enterDur * 1.3)}">
 <div class="device-bar" style="height: ${px(barH)};">${dots}</div>
-<div class="viewport"><img src="${screen}" alt="" style="animation: ${anim('ui-pan', c.d, 0, 'both', 'linear')};" /></div>
+<div class="viewport"><img src="${screen}" alt="" style="width: ${px(image.width)}; height: ${px(image.height)}; animation: ${anim('ui-focus', c.d, 0, 'both', 'linear')};" /></div>
+</div>
 </div>
 </div>
 </div>`;
@@ -337,12 +426,14 @@ export function buildSceneHtml(input: SceneInput): string {
   const base = scenePalette(input.colors, input.imageColor);
   const p = overlay ? overlayPalette(base) : base;
   const c = makeCtx({ ...input, durationSeconds: seconds }, p);
+  const showcase = layout === 'product-screen' ? showcaseLayout(c, input) : undefined;
+  if (showcase) c.showcase = showcase;
   const ink = p.ink;
   const shadow = overlay ? '0 0.04em 0.22em rgba(0, 0, 0, 0.28)' : 'none';
   const soft = mixHex(p.background, ink, 0.22);
   const logo =
     input.logoFile && layout !== 'end-card'
-      ? `\n<img class="corner-logo" src="${escapeHtml(input.logoFile)}" alt="" style="${enter(c, 'fade', c.t(0))}" />`
+      ? `\n<img class="corner-logo${showcase && !showcase.stacked ? ' start' : ''}" src="${escapeHtml(input.logoFile)}" alt="" style="${enter(c, 'fade', c.t(0))}" />`
       : '';
   const s = c.short;
   return `<!doctype html>
@@ -394,25 +485,27 @@ html, body { width: ${width}px; height: ${height}px; overflow: hidden; backgroun
 .ripple { position: absolute; z-index: -1; left: 50%; top: 50%; width: ${px(s * 0.5)}; height: ${px(s * 0.5)}; margin: ${px(-s * 0.25)} 0 0 ${px(-s * 0.25)}; border-radius: 50%; border: ${px(s * 0.01)} solid ${soft}; }
 .cta { padding: 0.5em 1.3em; border-radius: 999px; background: ${p.accent}; color: ${p.accentInk}; font-weight: 800; max-width: 90%; overflow-wrap: anywhere; box-shadow: 0 ${px(s * 0.02)} ${px(s * 0.06)} rgba(0, 0, 0, 0.25); }
 .corner-logo { position: absolute; top: 3.5%; right: 5%; max-width: ${px(s * 0.22)}; max-height: ${px(s * 0.07)}; object-fit: contain; }
+.corner-logo.start { right: auto; left: ${pct(SHOWCASE_SIDE)}; top: ${pct(SHOWCASE_SIDE)}; }
 .photo-bg { inset: -8%; }
 .photo-bg img { display: block; width: 100%; height: 100%; object-fit: cover; filter: blur(${px(s * 0.04)}) brightness(0.7) saturate(1.2); }
 .photo { inset: 3%; }
 .photo img { display: block; width: 100%; height: 100%; object-fit: contain; }
-${overlay ? '.scrim { background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.25) 45%, rgba(0, 0, 0, 0) 65%); }\n' : ''}.showcase { align-items: center; justify-content: center; }
+${overlay ? '.scrim { background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%, rgba(0, 0, 0, 0.25) 45%, rgba(0, 0, 0, 0) 65%); }\n' : ''}.safe.showcase { top: ${pct(showcase?.top ?? SAFE_TOP)}; left: ${pct(SHOWCASE_SIDE)}; right: ${pct(SHOWCASE_SIDE)}; align-items: center; justify-content: center; }
 .showcase.row { flex-direction: row; }
 .showcase.col { flex-direction: column; }
 .showcase .copy { flex: 1 1 0; }
 .showcase.col .copy { flex: 0 0 auto; width: 100%; align-items: center; text-align: center; }
 .showcase.col .bar { transform-origin: center; }
 .device-wrap { position: relative; flex: 0 0 auto; }
-.device { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; overflow: hidden; border-radius: ${px(s * 0.022)}; background: #0d0f14; border: ${px(s * 0.008)} solid #1b1e26; box-shadow: 0 ${px(s * 0.03)} ${px(s * 0.09)} rgba(0, 0, 0, 0.45); }
-.device-bar { flex: 0 0 auto; display: flex; align-items: center; gap: ${px(s * 0.01)}; padding: 0 ${px(s * 0.018)}; background: #1b1e26; }
-.dot { width: ${px(s * 0.012)}; height: ${px(s * 0.012)}; border-radius: 50%; background: rgba(255, 255, 255, 0.35); }
+.device-frame { position: absolute; }
+.device { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; overflow: hidden; border-radius: ${px(s * 0.018)}; background: ${mixHex(p.background, ink, 0.16)}; border: ${px(showcase?.edge ?? 3)} solid ${mixHex(p.background, ink, 0.38)}; }
+.device-bar { flex: 0 0 auto; display: flex; align-items: center; gap: ${px(s * 0.01)}; padding: 0 ${px(s * 0.018)}; }
+.dot { width: ${px(s * 0.012)}; height: ${px(s * 0.012)}; border-radius: 50%; }
 .dot:first-child { background: #ff5f57; }
 .dot:nth-child(2) { background: #febc2e; }
 .dot:nth-child(3) { background: #28c840; }
-.viewport { position: relative; flex: 1 1 auto; overflow: hidden; background: #ffffff; }
-.viewport img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; transform-origin: 30% 20%; }
+.viewport { position: relative; flex: 1 1 auto; overflow: hidden; }
+.viewport img { position: absolute; top: 0; left: 0; display: block; max-width: none; transform-origin: 0 0; }
 .corner { position: absolute; top: 0; left: 0; width: ${px(s * 0.035)}; height: 52%; background: ${p.accent}; }
 @keyframes rise { from { opacity: 0; transform: translateY(0.6em); } to { opacity: 1; transform: none; } }
 @keyframes word-up { from { opacity: 0; transform: translateY(0.45em) scale(0.9); } to { opacity: 1; transform: none; } }
@@ -425,8 +518,7 @@ ${overlay ? '.scrim { background: linear-gradient(180deg, rgba(0, 0, 0, 0.62) 0%
 @keyframes ripple { from { opacity: 0.6; transform: scale(0.5); } to { opacity: 0; transform: scale(1.8); } }
 @keyframes drift-a { from { transform: translate(0, 0) scale(1); } to { transform: translate(8%, 6%) scale(1.12); } }
 @keyframes slow-push { from { transform: scale(1); } to { transform: scale(1.04); } }
-@keyframes ui-pan { from { transform: scale(1.04) translate(0, 0); } to { transform: scale(1.16) translate(-4%, -5%); } }
-@keyframes device-in { from { opacity: 0; transform: translateY(12%) scale(0.88); } to { opacity: 1; transform: none; } }
+${showcase ? showcaseKeyframes(showcase) : ''}@keyframes device-in { from { opacity: 0; transform: translateY(12%) scale(0.88); } to { opacity: 1; transform: none; } }
 @keyframes scene-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-3%) scale(0.97); } }
 ${rollKeyframes()}
 </style>

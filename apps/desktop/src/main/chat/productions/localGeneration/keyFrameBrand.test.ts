@@ -56,6 +56,7 @@ describe('a linked project folder', () => {
       'styles.css': ':root { --brand-primary: #0b6bcb; --font-body: "Inter", sans-serif; }',
       'public/logo.png': logo,
       'docs/images/app-screenshot.png': screen,
+      'README.md': '# Hikes\n\n![The trip planner](docs/images/app-screenshot.png)',
     });
     const getFile = vi.fn();
     const openDownload = vi.fn();
@@ -72,6 +73,7 @@ describe('a linked project folder', () => {
     expect(await readFile(brand.logoPath!)).toEqual(logo);
     expect(brand.screenPaths).toHaveLength(1);
     expect(await readFile(brand.screenPaths![0]!)).toEqual(screen);
+    expect(brand.screenLabels).toEqual(['app-screenshot.png The trip planner']);
     expect(getFile).not.toHaveBeenCalled();
     expect(openDownload).not.toHaveBeenCalled();
   });
@@ -172,6 +174,7 @@ describe('key frame brand source', () => {
     const [A, B, MOV] = ['a', 'b', 'c'].map(c => c.repeat(24)) as [string, string, string];
     const getFile = vi.fn(async (id: string) => ({
       download_url: `https://cdn.example.test/${id}`,
+      file_name: `${id[0]}-view.png`,
       mime_type: id === MOV ? 'video/mp4' : id === B ? 'image/jpeg' : 'image/png',
       file_size: 4,
     }));
@@ -183,6 +186,7 @@ describe('key frame brand source', () => {
       })
     )('p1', workDir, new AbortController().signal);
     expect(brand.screenPaths).toEqual([join(workDir, 'brand-screen-1.png'), join(workDir, 'brand-screen-3.jpg')]);
+    expect(brand.screenLabels).toEqual(['a-view.png', 'b-view.png']);
     expect(await readFile(join(workDir, 'brand-screen-1.png'), 'utf8')).toBe('a');
     expect(getFile.mock.calls.map(([id]) => id)).toEqual([LOGO, A, MOV, B]);
   });
