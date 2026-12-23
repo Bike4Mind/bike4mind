@@ -1,6 +1,6 @@
 import { createWriteStream } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { FileResponse, StudioBrandKit } from '@bike4mind/common';
@@ -42,7 +42,9 @@ const SCREEN_EXTENSION: Record<string, string> = {
 
 export interface KeyFrameBrandDeps {
   getBrandKit(productionId: string): Promise<StudioBrandKit>;
-  getFile(fileId: string): Promise<Pick<FileResponse, 'download_url' | 'mime_type' | 'file_size'>>;
+  getFile(
+    fileId: string
+  ): Promise<Pick<FileResponse, 'download_url' | 'mime_type' | 'file_size'> & { file_name?: string }>;
   openDownload(url: string, signal: AbortSignal): Promise<{ stream: Readable; contentType: string }>;
   /** The production's linked project folder; what the brand kit lacks is read from it on disk. */
   getLinkedFolder?(productionId: string): string | null;
@@ -52,7 +54,18 @@ export interface KeyFrameBrandDeps {
   warn?: (message: string) => void;
 }
 
-type Downloaded = { path: string } | { pending: true } | undefined;
+type Downloaded = { path: string; label?: string } | { pending: true } | undefined;
+
+interface Screen {
+  path: string;
+  /** Words saying what it shows, matched against each shot (screenChoice.ts). */
+  label?: string;
+}
+
+const screenFields = (screens: readonly Screen[]): Pick<KeyFrameBrand, 'screenPaths' | 'screenLabels'> => ({
+  ...(screens.length > 0 && { screenPaths: screens.map(screen => screen.path) }),
+  ...(screens.some(screen => screen.label) && { screenLabels: screens.map(screen => screen.label) }),
+});
 
 const withoutUrls = (text: string) => text.replace(/\b(?:https?|b4m-media):\/\/\S+/gi, '<url>');
 
@@ -84,7 +97,7 @@ async function download(
     await mkdir(target.workDir, { recursive: true });
     const path = join(target.workDir, `${target.name}${extension}`);
     await pipeline(opened.stream, byteLimit(target.maxBytes), createWriteStream(path, { flags: 'wx' }), { signal });
-    return { path };
+    return { path, ...(file.file_name && { label: file.file_name }) };
   } catch (error) {
     signal.throwIfAborted();
     return skip(withoutUrls(error instanceof Error ? error.message : String(error)));
@@ -124,23 +137,25 @@ async function projectBrand(
       const { bytes, mime } = await readProjectImage(scan.folder, source, what);
       return save(`${name}${SCREEN_EXTENSION[mime]}`, bytes);
     });
-  const readScreens = async (scan: ProjectScan): Promise<string[]> => {
+  const readScreens = async (
+    scan: ProjectScan
+  ): Promise<Pick<KeyFrameBrand, 'screenPaths' | 'screenLabels' | 'screensArePage'>> => {
     const { pagePath } = scan;
     const { capture } = deps;
-    const paths: string[] = [];
+    const screens: Screen[] = [];
     if (pagePath && capture) {
       const stills = await attempt('page', () => capture({ folder: scan.folder, pagePath }));
       for (const [index, png] of (stills ?? []).slice(0, MAX_SCREENS).entries()) {
         const path = await attempt('page', () => save(`project-page-${index + 1}.png`, png));
-        if (path) paths.push(path);
+        if (path) screens.push({ path });
       }
     }
-    if (paths.length > 0) return paths;
+    if (screens.length > 0) return { ...screenFields(screens), screensArePage: true };
     for (const [index, source] of (scan.screenPaths ?? []).slice(0, MAX_SCREENS).entries()) {
       const path = await copy(scan, source, `project-screen-${index + 1}`, 'screenshot');
-      if (path) paths.push(path);
+      if (path) screens.push({ path, label: `${basename(source)} ${scan.screenAlts?.[source] ?? ''}`.trim() });
     }
-    return paths;
+    return screenFields(screens);
   };
 
   const scan = await attempt('folder', async () => {
@@ -150,12 +165,12 @@ async function projectBrand(
   if (!scan) return {};
   const logoPath =
     lacking.has('logoPath') && scan.logoPath ? await copy(scan, scan.logoPath, 'project-logo', 'logo') : undefined;
-  const screenPaths = lacking.has('screenPaths') ? await readScreens(scan) : [];
+  const screens = lacking.has('screenPaths') ? await readScreens(scan) : {};
   return {
     ...(lacking.has('colors') && { colors: scan.colors }),
     ...(lacking.has('fontFamily') && scan.fontFamily && { fontFamily: scan.fontFamily }),
     ...(logoPath && { logoPath }),
-    ...(screenPaths.length > 0 && { screenPaths }),
+    ...screens,
   };
 }
 
@@ -169,25 +184,25 @@ export function createKeyFrameBrandSource(deps: KeyFrameBrandDeps): KeyFrameBran
     const kit = await deps.getBrandKit(productionId);
     const brand: KeyFrameBrand = { colors: kit.colors, ...(kit.fontFamily && { fontFamily: kit.fontFamily }) };
     let pending = false;
-    const pathOf = (result: Downloaded): string | undefined => {
+    const landed = (result: Downloaded): Screen | undefined => {
       if (result && 'pending' in result) pending = true;
-      return result && 'path' in result ? result.path : undefined;
+      return result && 'path' in result ? result : undefined;
     };
     const logoPath = kit.logoFileId
-      ? pathOf(
+      ? landed(
           await download(
             deps,
             kit.logoFileId,
             { workDir, name: 'brand-logo', extensions: LOGO_EXTENSION, maxBytes: MAX_LOGO_BYTES },
             signal
           )
-        )
+        )?.path
       : undefined;
     // A project import also lists its logo among the product images; it is not a screen.
     const screenIds = [...new Set(kit.productFileIds ?? [])].filter(id => id !== kit.logoFileId).slice(0, MAX_SCREENS);
-    const screenPaths: string[] = [];
+    const screens: Screen[] = [];
     for (const [index, id] of screenIds.entries()) {
-      const path = pathOf(
+      const screen = landed(
         await download(
           deps,
           id,
@@ -195,7 +210,7 @@ export function createKeyFrameBrandSource(deps: KeyFrameBrandDeps): KeyFrameBran
           signal
         )
       );
-      if (path) screenPaths.push(path);
+      if (screen) screens.push(screen);
     }
     const lacking = new Set<BrandField>();
     if (!kit.colors.length) lacking.add('colors');
@@ -206,7 +221,7 @@ export function createKeyFrameBrandSource(deps: KeyFrameBrandDeps): KeyFrameBran
       ...brand,
       ...(await projectBrand(deps, productionId, lacking, workDir, signal)),
       ...(logoPath && { logoPath }),
-      ...(screenPaths.length && { screenPaths }),
+      ...screenFields(screens),
       ...(pending ? { pending: true } : {}),
     };
   };
