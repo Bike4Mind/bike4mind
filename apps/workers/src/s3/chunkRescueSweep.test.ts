@@ -360,6 +360,18 @@ describe('runStrandedVectorizeRescue (self-host stranded-vectorize pass)', () =>
     });
   });
 
+  it('does not send a file only its owner can clear as a free repair', async () => {
+    withCandidates([{ _id: 'ff1', userId: 'u1', vectorizeFailureCause: 'credits' } as never]);
+
+    await expect(runRescue()).resolves.toBe(1);
+
+    expect(h.sendToQueue).toHaveBeenCalledWith('http://elasticmq/fabFileChunkQueue', {
+      fabFileId: 'ff1',
+      userId: 'u1',
+      repair: false,
+    });
+  });
+
   it('a failed send costs only itself, and the reported count is what was sent', async () => {
     // This is the last pass of the scheduled task, so a rejection escaping the loop would abandon
     // every candidate behind it AND fail the whole tick.
