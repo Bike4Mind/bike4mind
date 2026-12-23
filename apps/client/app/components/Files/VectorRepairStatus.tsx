@@ -29,7 +29,8 @@ export function VectorRepairIcon({ fileId, state, isSharedToMe }: VectorRepairPr
         role="img"
         aria-label={text}
         data-testid={`vector-repair-icon-${fileId}`}
-        sx={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}
+        // The grid card turns pointer events off around its marks, which would leave the tooltip unreachable.
+        sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, pointerEvents: 'auto' }}
       >
         <StateIcon state={state} />
       </Box>
