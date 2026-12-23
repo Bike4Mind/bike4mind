@@ -1,14 +1,14 @@
 import { z } from 'zod';
 import manifestFile from './manifest.json';
 
-export const SFX_KINDS = ['whoosh', 'hit', 'click', 'riser'] as const;
+export const SFX_KINDS = ['whoosh', 'click', 'pop', 'hit', 'chime', 'riser', 'keyboard'] as const;
+export type SfxKind = (typeof SFX_KINDS)[number];
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 
 const assetShape = {
   id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
   file: z.string().regex(/^[a-z0-9][a-z0-9._-]*\.wav$/),
-  url: z.string().startsWith('https://'),
   sha256,
   license: z.enum(['CC0-1.0', 'Public-Domain']),
   sourceUrl: z.string().startsWith('https://'),
@@ -19,6 +19,7 @@ const assetShape = {
 const musicAsset = z.object({
   ...assetShape,
   kind: z.literal('music'),
+  url: z.string().startsWith('https://'),
   moods: z.array(z.string().min(1)).min(1),
   tempoBpm: z.number().positive().optional(),
   cuePointsSeconds: z.array(z.number().nonnegative()).optional(),
@@ -27,6 +28,10 @@ const musicAsset = z.object({
 const sfxAsset = z.object({
   ...assetShape,
   kind: z.literal('sfx'),
+  /** Absent for an effect that ships with the app (vendor/local-sfx). */
+  url: z.string().startsWith('https://').optional(),
+  /** The file at `sourceUrl` a shipped effect was cut from. */
+  sourceFile: z.string().min(1).optional(),
   sfxKind: z.enum(SFX_KINDS),
   moods: z.array(z.string().min(1)).optional(),
 });

@@ -8,9 +8,12 @@ import type {
 } from '../LocalGenerator';
 import { audioLibrary, type AudioLibrary } from './library';
 import { parsePromptTags, selectAsset } from './selection';
-import { decodeWav, durationOf, encodeWav, trimWithFadeOut } from './wav';
+import { decodeWav, durationOf, encodeWav, levelTo, trimWithFadeOut } from './wav';
 
 const LOOP_CROSSFADE_SECONDS = 0.05;
+// The beds are mastered up to 20 dB apart, and the timeline sets one volume for all of them.
+const MUSIC_RMS_DB = -18;
+const MUSIC_PEAK_DB = -1;
 
 function cutPoints(options: Record<string, unknown> | undefined): number[] {
   const raw = options?.cutPointsSeconds;
@@ -30,12 +33,10 @@ export function createMusicGenerator(library: AudioLibrary = audioLibrary): Loca
     },
     async generate(request: LocalGenerationRequest): Promise<LocalGenerationResult> {
       request.signal.throwIfAborted();
-      const asset = selectAsset(
-        library.manifest.assets,
-        'music',
-        parsePromptTags(request.prompt),
-        cutPoints(request.options)
-      );
+      const asset = selectAsset(library.manifest.assets, 'music', parsePromptTags(request.prompt), {
+        cuts: cutPoints(request.options),
+        seed: [request.productionId, request.prompt].join('\0'),
+      });
       if (!asset) throw new Error('No music track is available in the local library.');
       const source = await library.ensureAsset(asset, request.signal);
       request.signal.throwIfAborted();
@@ -46,8 +47,8 @@ export function createMusicGenerator(library: AudioLibrary = audioLibrary): Loca
       });
       request.signal.throwIfAborted();
       const path = join(request.workDir, `music-${asset.id}.wav`);
-      await writeFile(path, encodeWav(trimmed));
-      return { path, mimeType: 'audio/wav', durationSeconds: durationOf(trimmed) };
+      await writeFile(path, encodeWav(levelTo(trimmed, MUSIC_RMS_DB, MUSIC_PEAK_DB)));
+      return { path, mimeType: 'audio/wav', durationSeconds: durationOf(trimmed), assetId: asset.id };
     },
   };
 }
