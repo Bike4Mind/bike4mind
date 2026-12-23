@@ -6,7 +6,7 @@ import nc from 'next-connect';
 
 /**
  * Catch-all for /api/* paths no other route serves. Without it the request falls through to the
- * SPA's optional catch-all (app/[[...slug]]/page.tsx) and an API caller gets `200 text/html`.
+ * app shell fallback rewrite (next.config.mjs) and an API caller gets `200 text/html`.
  * Every real route is more specific than this one, so Next.js tries them first; the
  * next.config.mjs rewrites (/p, /a, /embed, /.well-known) are afterFiles rewrites, which Next.js
  * applies before dynamic routes, so they still reach their handlers. Two-segment misses never get

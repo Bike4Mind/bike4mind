@@ -152,7 +152,7 @@ export function proxy(request: NextRequest) {
   // style-src no longer needs the blanket https: wildcard.
   // 'unsafe-inline' remains in BOTH script-src and style-src. Nonce-based CSP is not
   // viable in this architecture: the SPA shell is statically prerendered (force-static in
-  // app/layout.tsx and app/[[...slug]]/page.tsx) and served from the CDN cache, so this
+  // app/layout.tsx and app/(spa)/page.tsx) and served from the CDN cache, so this
   // middleware can set a per-request nonce header but cannot stamp that nonce into the
   // already-cached static HTML body. MUI Joy (Emotion) also injects <style> tags at
   // runtime as components mount, which build-time hashes cannot enumerate or cover.

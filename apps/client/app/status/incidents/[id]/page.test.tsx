@@ -10,10 +10,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('next/navigation', () => ({ notFound: mocks.notFound }));
-vi.mock('../../../[[...slug]]/SpaShell', () => ({ SpaShell: () => null }));
+vi.mock('../../../(spa)/SpaShell', () => ({ SpaShell: () => null }));
 vi.mock('@server/status/incidentPreview', () => ({ readIncidentPreview: mocks.readIncidentPreview }));
 
-import { SpaShell } from '../../../[[...slug]]/SpaShell';
+import { SpaShell } from '../../../(spa)/SpaShell';
 import Page, { generateMetadata, revalidate } from './page';
 
 const params = (id: string) => ({ params: Promise.resolve({ id }) });
