@@ -9,6 +9,7 @@ import {
 
 const fullyLinked: SlackUserLinkState = {
   slackUserId: 'U123',
+  slackTeamId: 'T123',
   hasUserToken: true,
   grantedScopes: [...SLACK_USER_SCOPES],
   workspaceInstalled: true,
@@ -73,6 +74,12 @@ describe('resolveSlackConnectionStatus', () => {
 
   it('is needs_reconnect when no user token is stored', () => {
     expect(resolveSlackConnectionStatus({ ...fullyLinked, hasUserToken: false })).toBe('needs_reconnect');
+  });
+
+  it('is needs_reconnect for a link with no team id, which a reconnect writes', () => {
+    expect(resolveSlackConnectionStatus({ ...fullyLinked, slackTeamId: undefined, workspaceInstalled: false })).toBe(
+      'needs_reconnect'
+    );
   });
 
   it('reports a missing workspace install ahead of missing scopes', () => {

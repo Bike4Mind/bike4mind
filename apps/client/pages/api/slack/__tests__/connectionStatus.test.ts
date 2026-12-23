@@ -95,6 +95,12 @@ describe('GET /api/slack/connection-status', () => {
     expect(res._getJSONData()).toEqual({ status: 'needs_reconnect', workspaceName: 'Acme', toolCount: 0 });
   });
 
+  it('reports needs_reconnect for a legacy link with no team id', async () => {
+    select.mockResolvedValue({ slackSettings: { ...linkedSettings, slackTeamId: undefined } });
+    const res = await get();
+    expect(res._getJSONData()).toEqual({ status: 'needs_reconnect', workspaceName: null, toolCount: 0 });
+  });
+
   it('reports workspace_not_installed when the team has no active install', async () => {
     select.mockResolvedValue({ slackSettings: linkedSettings });
     const res = await get();

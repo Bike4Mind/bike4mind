@@ -58,6 +58,7 @@ export function getMissingSlackUserScopes(grantedScopes: readonly string[] | und
 
 export type SlackUserLinkState = {
   slackUserId?: string;
+  slackTeamId?: string;
   hasUserToken: boolean;
   grantedScopes?: readonly string[];
   /** Whether the user's Slack team has an active Bike4Mind app install. */
@@ -65,11 +66,13 @@ export type SlackUserLinkState = {
 };
 
 /**
- * Workspace install is checked before scopes because reconnecting cannot fix a missing install.
- * A link without a stored token predates token storage, so it also needs a reconnect.
+ * A link with no team id or no stored token predates the OAuth flow writing them, so a reconnect
+ * fixes it. Otherwise the install is checked before scopes, since reconnecting cannot fix a missing
+ * install.
  */
 export function resolveSlackConnectionStatus(link: SlackUserLinkState): SlackConnectionStatus {
   if (!link.slackUserId) return 'not_connected';
+  if (!link.slackTeamId) return 'needs_reconnect';
   if (!link.workspaceInstalled) return 'workspace_not_installed';
   if (!link.hasUserToken) return 'needs_reconnect';
   if (getMissingSlackUserScopes(link.grantedScopes).length > 0) return 'needs_reconnect';

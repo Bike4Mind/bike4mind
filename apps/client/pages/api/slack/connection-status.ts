@@ -36,6 +36,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).get(async (req, res) => {
 
   const status = resolveSlackConnectionStatus({
     slackUserId: slackSettings?.slackUserId,
+    slackTeamId: slackSettings?.slackTeamId,
     hasUserToken: Boolean(slackSettings?.slackUserToken),
     grantedScopes: slackSettings?.slackUserScopes,
     workspaceInstalled: workspace !== null,
