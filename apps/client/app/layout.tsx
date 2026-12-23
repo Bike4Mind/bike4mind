@@ -110,7 +110,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           </>
         )}
         <StyleCacheProvider>
-          {/* The client providers mount with the SPA in [[...slug]]/SpaApp, so they stay out of SSR. */}
+          {/* The client providers mount with the SPA in (spa)/SpaApp, so they stay out of SSR. */}
           <SerwistProvider swUrl="/serwist/sw.js">{children}</SerwistProvider>
         </StyleCacheProvider>
       </body>
