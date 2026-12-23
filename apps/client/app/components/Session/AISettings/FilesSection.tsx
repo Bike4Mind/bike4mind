@@ -4,7 +4,7 @@ import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import { gray, red } from '@client/app/utils/themes/colors';
 import { Box, Chip, chipClasses, CircularProgress, IconButton, Tooltip, Typography } from '@mui/joy';
 import type { Theme } from '@mui/joy/styles';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import { IFabFileDocument, MimeType, isImageAttachment } from '@bike4mind/common';
@@ -21,7 +21,7 @@ import { useNotebookContextFiles } from '@client/app/hooks/useNotebookContextFil
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
 import { useEffectiveEmbeddingModel } from '@client/app/hooks/data/settings';
 import { useReprocessFile } from '@client/app/hooks/data/fabFiles';
-import { markRetrying, useRetryVectorize } from '@client/app/hooks/data/useRetryVectorize';
+import { useCurrentRepairState, useRetryVectorize } from '@client/app/hooks/data/useRetryVectorize';
 import { getVectorRepairState, getVectorRepairText } from '@client/app/utils/vectorRepairState';
 import { VectorRepairIcon } from '@client/app/components/Files/VectorRepairStatus';
 import ReplayIcon from '@mui/icons-material/Replay';
@@ -87,17 +87,14 @@ const ROW_ACTION_SX = {
 function RepairRowSlot({
   file,
   isSharedToMe,
-  pending,
-  onRetry,
   scope,
 }: {
   file: IFabFileDocument;
   isSharedToMe: boolean;
-  pending: boolean;
-  onRetry: (file: IFabFileDocument) => void;
   scope: 'system' | 'workbench' | 'message';
 }) {
-  const state = getVectorRepairState(file);
+  const state = useCurrentRepairState(file);
+  const retry = useRetryVectorize();
   if (!state) return null;
   return (
     <>
@@ -112,10 +109,10 @@ function RepairRowSlot({
             size="sm"
             variant="plain"
             color="neutral"
-            disabled={state === 'repairing' || pending}
+            disabled={state === 'repairing' || retry.isPending}
             onClick={e => {
               e.stopPropagation();
-              onRetry(file);
+              retry.mutate(file.id);
             }}
             sx={REPROCESS_BUTTON_SX}
           >
@@ -270,8 +267,6 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
   const modelInfo = useModelInfo()?.data?.find(m => m.id === model);
   const effectiveEmbeddingModel = useEffectiveEmbeddingModel();
   const reprocessFile = useReprocessFile();
-  const retryVectorize = useRetryVectorize();
-  const retriedIds = useRef(new Set<string>());
   const queryClient = useQueryClient();
   const { subscribeToAction } = useWebsocket();
 
@@ -361,25 +356,6 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
     [reprocessFile, currentSessionId, setWorkBenchFiles, systemFiles, workBenchFiles, queryClient]
   );
 
-  const handleRetryVectorize = useCallback(
-    (file: IFabFileDocument) => {
-      retryVectorize.mutate(file.id, {
-        onSuccess: () => {
-          retriedIds.current.add(file.id);
-          const mark = (f: IFabFileDocument) => (f.id === file.id ? markRetrying(f) : f);
-          queryClient.setQueriesData(
-            { queryKey: ['system-prompt-files'], exact: false },
-            (oldData: IFabFileDocument[] | undefined) => (Array.isArray(oldData) ? oldData.map(mark) : oldData)
-          );
-          if (currentSessionId && workBenchFiles.some(f => f.id === file.id)) {
-            setWorkBenchFiles(currentSessionId, prevFiles => prevFiles.map(mark));
-          }
-        },
-      });
-    },
-    [retryVectorize, currentSessionId, setWorkBenchFiles, workBenchFiles, queryClient]
-  );
-
   // Reconciles this panel once a reprocess actually finishes - the optimistic markPending
   // write above only covers the gap until this arrives. The message carries no
   // embeddingModel (see UpdateFabFileChunkVectorStatusAction), so a successful rebuild is
@@ -399,11 +375,7 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
       const clearPending = (f: IFabFileDocument) =>
         f.id === msg.fabFileId ? { ...f, isChunking: false, isVectorizing: false } : f;
 
-      // A failed Retry refetches too, so its row drops the optimistic "retrying" marks.
-      const retryFailed = msg.vectorizeStatus === 'failed' && retriedIds.current.has(msg.fabFileId);
-      if (retryFailed) toast.error(msg.failedMessage || 'Failed to reprocess file');
-
-      if (msg.vectorizeStatus === 'complete' || retryFailed) {
+      if (msg.vectorizeStatus === 'complete') {
         let freshFile: IFabFileDocument;
         try {
           freshFile = await getFabFileByIdFromServer(msg.fabFileId);
@@ -630,8 +602,6 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                     <RepairRowSlot
                       file={file}
                       isSharedToMe={currentUser != null && file.userId !== currentUser.id}
-                      pending={retryVectorize.isPending}
-                      onRetry={handleRetryVectorize}
                       scope="system"
                     />
                     {embeddingMismatch && (
@@ -755,8 +725,6 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                     <RepairRowSlot
                       file={file}
                       isSharedToMe={currentUser != null && file.userId !== currentUser.id}
-                      pending={retryVectorize.isPending}
-                      onRetry={handleRetryVectorize}
                       scope="workbench"
                     />
                     {embeddingMismatch && (
@@ -840,8 +808,6 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                   <RepairRowSlot
                     file={file}
                     isSharedToMe={currentUser != null && file.userId !== currentUser.id}
-                    pending={retryVectorize.isPending}
-                    onRetry={handleRetryVectorize}
                     scope="message"
                   />
                   <Tooltip title="Sent only with the message it was attached to" placement="top" arrow>
