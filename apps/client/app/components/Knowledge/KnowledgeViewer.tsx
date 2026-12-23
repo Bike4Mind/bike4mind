@@ -65,7 +65,6 @@ import {
   replacePendingFileText,
   saveOpenArtifactContent,
 } from '@client/app/hooks/useSessionLayout';
-import { getContentFromFabfile } from '@client/app/utils/fabFileUtils';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
 import { ArtifactData, CodeArtifactData } from '@client/app/hooks/useSessionLayout';
 import { SupportedFabFileMimeTypes } from '@bike4mind/common';
@@ -1082,21 +1081,22 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   useOpenArtifactFollowsReplies({ sessionId: currentSessionId, shownItemId: currentItem?.id, subscribeToAction });
 
   const markdownFile = currentItem?.type === 'file' && isMarkdownFile(currentItem) ? currentItem.content : undefined;
-  const { id: markdownFileId, fileUrl: markdownFileUrl, mimeType: markdownMimeType } = markdownFile ?? {};
+  const { id: markdownFileId, mimeType: markdownMimeType } = markdownFile ?? {};
+  const { fileUrl: markdownFileUrl } = useFileUrlWhenReady(markdownFile, markdownFile?.fileUrl);
+  const loadedMarkdown = markdownDownload?.fileUrl === markdownFileUrl ? markdownDownload : undefined;
   useEffect(() => {
     if (!markdownFileId || !markdownFileUrl) return;
 
-    let active = true;
-    void readFabFileText({ id: markdownFileId, fileUrl: markdownFileUrl, mimeType: markdownMimeType })
+    const controller = new AbortController();
+    const { signal } = controller;
+    void readFabFileText({ id: markdownFileId, fileUrl: markdownFileUrl, mimeType: markdownMimeType, signal })
       .then(content => {
-        if (active) setMarkdownDownload({ fileUrl: markdownFileUrl, content });
+        if (!signal.aborted) setMarkdownDownload({ fileUrl: markdownFileUrl, content });
       })
       .catch(error => {
-        if (active) console.error('Error loading Markdown for download:', error);
+        if (!signal.aborted) console.error('Error loading Markdown for download:', error);
       });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [markdownFileId, markdownFileUrl, markdownMimeType]);
 
   const handleTabChange = (event: React.SyntheticEvent<Element, Event> | null, newValue: string | number | null) => {
@@ -1120,8 +1120,12 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   // An edit moves the file to a new storage path, which kills the link every open copy holds, so
   // the fresh file replaces it in each source knowledgeItems reads. A new chat's files sit under ''.
   const refreshEditedFile = async (fileId: string) => {
-    const refreshedFile = await getFabFileByIdFromServer(fileId);
-    applySavedFile(refreshedFile);
+    try {
+      applySavedFile(await getFabFileByIdFromServer(fileId));
+    } catch (error) {
+      // The edit is already saved, so a failed refresh must not report it as failed.
+      console.error('Failed to refresh the edited file:', error);
+    }
     // SessionsContext rebuilds a notebook's files from the cached file list, which still holds the dead link.
     queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
     setFileRefreshKey(prev => prev + 1);
@@ -1145,8 +1149,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
 
       if (options.applyImmediately) {
         updateAttachedTile(currentItem, fileId, response.data.modified);
-        toast.success('Edit applied successfully');
         await refreshEditedFile(fileId);
+        toast.success('Edit applied successfully');
       } else if (options.returnDiff) {
         setEditResult(response.data);
         setIsDiffPreviewOpen(true);
@@ -1175,11 +1179,11 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       });
 
       updateAttachedTile(currentItem, fileId, editResult.modified);
-      toast.success('Changes applied successfully');
       setIsDiffPreviewOpen(false);
       setEditResult(null);
 
       await refreshEditedFile(fileId);
+      toast.success('Changes applied successfully');
     } catch (error) {
       console.error('Apply edit failed:', error);
       toast.error(serverStorageLimitMessage(error) ?? 'Failed to apply changes');
@@ -1204,7 +1208,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
             toast.error('No file URL available');
             return;
           }
-          const fetchedContent = await getContentFromFabfile({
+          const fetchedContent = await readFabFileText({
+            id: currentItem.content.id,
             fileUrl: currentItem.content.fileUrl,
             mimeType: currentItem.content.mimeType,
           });
@@ -1368,7 +1373,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                 toast.error('No file URL available');
                 return;
               }
-              const fetchedContent = await getContentFromFabfile({
+              const fetchedContent = await readFabFileText({
+                id: currentItem.content.id,
                 fileUrl: currentItem.content.fileUrl,
                 mimeType: currentItem.content.mimeType,
               });
@@ -1852,7 +1858,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
               </Tooltip>
               {isMarkdownFile(knowledgeItems[selectedTabIndex]) ? (
                 <DownloadMenu
-                  content={markdownDownload?.fileUrl === markdownFileUrl ? (markdownDownload?.content ?? '') : ''}
+                  content={loadedMarkdown?.content ?? ''}
+                  disabled={!loadedMarkdown}
                   fileName={
                     knowledgeItems[selectedTabIndex].type === 'file'
                       ? knowledgeItems[selectedTabIndex].content.fileName
@@ -2504,7 +2511,8 @@ export const FileContent = ({
   const citedPassage = citedPassageForFile(citedAnchor, file?.id);
 
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     const fetchContent = async () => {
       if (!file?.mimeType) return;
 
@@ -2529,27 +2537,26 @@ export const FileContent = ({
         const expiresSoon =
           file.fileUrlExpireAt && new Date(file.fileUrlExpireAt).getTime() - Date.now() < 5 * 60 * 1000;
         const currentUrl = expiresSoon ? (await getFabFileByIdFromServer(file.id)).fileUrl : signedUrl;
-        if (!active) return;
+        if (signal.aborted) return;
         const fetchedContent = await readFabFileText({
           id: file.id,
           fileUrl: currentUrl,
           mimeType: file.mimeType,
           bustCache,
+          signal,
         });
-        if (active) setContent(fetchedContent || '');
+        if (!signal.aborted) setContent(fetchedContent || '');
       } catch (error) {
-        if (!active) return;
+        if (signal.aborted) return;
         console.error('Error fetching file content:', error);
         setContent('');
       } finally {
-        if (active) setIsLoading(false);
+        if (!signal.aborted) setIsLoading(false);
       }
     };
 
     fetchContent();
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [file?.id, file?.mimeType, file?.fileUrlExpireAt, signedUrl, bustCache]); // specific file properties, not the whole file object
 
   // The player re-signs its own URL, so it does not wait for the file's link below.

@@ -340,23 +340,31 @@ const DownloadMenu: React.FC<{
   variant?: 'outlined' | 'plain';
   /** Extra styles for the trigger, so a row can size it with its siblings. */
   triggerSx?: SxProps;
-}> = ({ content, fileName, onClose, variant = 'outlined', triggerSx }) => {
+  /** Set while `content` is not loaded yet; an empty `content` is still downloadable. */
+  disabled?: boolean;
+}> = ({ content, fileName, onClose, variant = 'outlined', triggerSx, disabled }) => {
   const isMobile = useIsMobile();
+  const trigger = (
+    <MenuButton
+      className="download-menu-button"
+      aria-label="Download"
+      disabled={disabled}
+      slots={{ root: IconButton }}
+      slotProps={{ root: { variant, color: 'neutral', size: 'sm', sx: triggerSx } }}
+    >
+      <SaveAltIcon className="download-menu-icon" />
+    </MenuButton>
+  );
 
   return (
     <Dropdown>
-      <Tooltip title="Download">
-        <MenuButton
-          className="download-menu-button"
-          slots={{ root: IconButton }}
-          slotProps={{ root: { variant, color: 'neutral', size: 'sm', sx: triggerSx } }}
-        >
-          <SaveAltIcon className="download-menu-icon" />
-        </MenuButton>
-      </Tooltip>
-      <Menu className="download-menu" placement={isMobile ? 'top' : 'bottom'}>
-        <ReplyDownloadMenuItems content={content} fileName={fileName} onDone={onClose} />
-      </Menu>
+      {/* A disabled button fires no hover events, so a trigger that can be disabled needs the span. */}
+      <Tooltip title="Download">{disabled === undefined ? trigger : <span>{trigger}</span>}</Tooltip>
+      {!disabled && (
+        <Menu className="download-menu" placement={isMobile ? 'top' : 'bottom'}>
+          <ReplyDownloadMenuItems content={content} fileName={fileName} onDone={onClose} />
+        </Menu>
+      )}
     </Dropdown>
   );
 };

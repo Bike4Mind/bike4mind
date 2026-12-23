@@ -58,6 +58,6 @@ describe('useGetFabFileContent link lookup', () => {
     const { result } = read();
 
     await waitFor(() => expect(result.current.data).toBe('text at https://files.test/new'));
-    expect(h.byId).toHaveBeenCalledExactlyOnceWith('f1');
+    expect(h.byId).toHaveBeenCalledExactlyOnceWith('f1', expect.any(AbortSignal));
   });
 });

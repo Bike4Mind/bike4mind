@@ -153,6 +153,31 @@ describe('FileContent follows a Markdown save', () => {
     await renderFile(markdownFile);
 
     expect(await screen.findByText('new text')).toBeTruthy();
-    expect(h.getFabFileByIdFromServer).toHaveBeenCalledExactlyOnceWith(markdownFile.id);
+    expect(h.getFabFileByIdFromServer).toHaveBeenCalledExactlyOnceWith(markdownFile.id, expect.any(AbortSignal));
+  });
+
+  it('shows the new text when the new link itself is not ready yet', async () => {
+    h.getContentFromFabfile.mockRejectedValueOnce(missing).mockResolvedValueOnce('new text');
+    h.getFabFileByIdFromServer.mockResolvedValue(saved);
+
+    await renderFile(saved);
+
+    expect(await screen.findByText('new text')).toBeTruthy();
+  });
+
+  it('stops asking for the link once the preview closes', async () => {
+    vi.useFakeTimers();
+    try {
+      h.getContentFromFabfile.mockRejectedValue(missing);
+      h.getFabFileByIdFromServer.mockResolvedValue({ ...saved, fileUrl: undefined, moderationStatus: 'scanning' });
+      const { unmount } = await renderFile(saved);
+      expect(h.getFabFileByIdFromServer).toHaveBeenCalledOnce();
+
+      unmount();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(h.getFabFileByIdFromServer).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

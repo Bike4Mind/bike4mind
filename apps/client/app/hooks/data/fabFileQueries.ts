@@ -183,7 +183,7 @@ export function useGetFabFileContent(fabFile: IFabFileDocument | null | undefine
   const { strict = false } = options;
   return useQuery({
     queryKey: fabFileKeys.contentRead(fabFile?.id, strict),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!fabFile) return '';
 
       // Lazy-fetch a signed URL on demand if the file doesn't already have one.
@@ -205,7 +205,7 @@ export function useGetFabFileContent(fabFile: IFabFileDocument | null | undefine
       }
 
       try {
-        return await readFabFileText({ id: fabFile.id, mimeType: fabFile.mimeType, fileUrl });
+        return await readFabFileText({ id: fabFile.id, mimeType: fabFile.mimeType, fileUrl, signal });
       } catch (error) {
         if (strict) throw error;
         console.error('Failed to read fab file content', error);
