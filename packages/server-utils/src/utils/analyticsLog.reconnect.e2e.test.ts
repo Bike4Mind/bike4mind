@@ -57,7 +57,8 @@ afterEach(() => vi.restoreAllMocks());
  */
 async function replaceClient() {
   const previous = mongoose.connection.getClient();
-  mongoose.connection.readyState = 0;
+  // The driver's topology listener assigns readyState itself; mongoose types it read-only.
+  (mongoose.connection as { readyState: number }).readyState = 0;
   await mongoose.connect(uri, { autoIndex: false });
   expect(mongoose.connection.getClient()).not.toBe(previous);
   replacedClients.push(previous);
