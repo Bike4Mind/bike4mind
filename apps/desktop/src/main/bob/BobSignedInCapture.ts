@@ -135,7 +135,7 @@ const probeScript = (htmlChars: number) =>
       // innerText has no field contents, and the snapshot cuts them short.
       text: [
         document.body ? document.body.innerText : '',
-        ...Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=password]),textarea'))
+        ...Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=password]):not([type=checkbox]):not([type=radio]),textarea'))
           .filter(el => el.getClientRects().length > 0)
           .map(el => el.value || el.placeholder),
       ].join('\\n'),

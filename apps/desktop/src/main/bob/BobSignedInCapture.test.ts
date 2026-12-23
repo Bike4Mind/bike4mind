@@ -1,4 +1,5 @@
 import { runInNewContext } from 'node:vm';
+import { JSDOM } from 'jsdom';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ session: { fromPartition: vi.fn() } }));
@@ -668,6 +669,29 @@ describe('BobSignedInCapture', () => {
       error: 'The page contains session data and cannot be captured.',
     });
     expect(page.shots).toBe(0);
+  });
+
+  it.each([
+    ['checkbox', true],
+    ['radio', true],
+    ['text', false],
+  ])('reads a page whose %s input holds a cookie value: %s', async (type, readable) => {
+    const { page, service } = capture({});
+    const input = `<input type="${type}" value="${SESSION_COOKIE}">`;
+    const dom = new JSDOM(input).window.document;
+    // jsdom has no layout or innerText, so it only matches the selectors.
+    const document = {
+      documentElement: { outerHTML: `<html>${input}</html>` },
+      body: { innerText: 'Fixture' },
+      querySelectorAll: (selector: string) =>
+        Array.from(dom.querySelectorAll(selector), () => ({ value: SESSION_COOKIE, getClientRects: () => [{}] })),
+    };
+    page.evaluate = async expression => runInNewContext(expression, { document }) as unknown;
+
+    const result = await service.capture(LANDING);
+
+    expect(result.ok).toBe(readable);
+    expect(JSON.stringify(result)).not.toContain(SESSION_COOKIE);
   });
 
   it('refuses a value visible on an earlier page once it becomes a cookie', async () => {
