@@ -105,8 +105,8 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
 
       // Read once per record: the global sender and the campaign domain lists are admin settings.
       const policy = await resolveSendingPolicy();
-      const sender = resolveCampaignSender(template, policy);
-      if (!sender.from && !policy.sendingFrom) throw new Error('No global sender is configured');
+      const resolvedSender = resolveCampaignSender(template, policy);
+      const sender = resolvedSender.from || policy.sendingFrom ? resolvedSender : undefined;
 
       // Once per batch: the campaign's bonus links and deadlines ({{gearLink}}, {{bonusEndsAt}}, ...).
       // Without APP_URL nothing renders anyway (renderCampaignForRecipient requires it per attempt).
@@ -199,7 +199,7 @@ async function processAttempt(
   attempt: IEmailSendAttemptDocument,
   job: Parameters<typeof renderCampaignForRecipient>[0]['job'] & { startedAt?: Date | null },
   template: IEmailTemplateDocument,
-  sender: { from?: string; replyTo?: string },
+  sender: { from?: string; replyTo?: string } | undefined,
   logger: { error: (msg: string) => void; info: (msg: string) => void },
   publishMaxWaitMs: number,
   bonusContent: Awaited<ReturnType<typeof campaignBonusVariables>> & { unresolvedTokens: readonly string[] }
@@ -211,6 +211,8 @@ async function processAttempt(
     await recordAccepted(attempt.id, attempt.sendAccepted, startRetryCount);
     return 'sent';
   }
+
+  if (!sender) throw new Error('No global sender is configured');
 
   if (bonusContent.unresolvedTokens.length) {
     return failForUnresolvedBonus(attempt.id, bonusContent.unresolvedTokens);

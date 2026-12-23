@@ -194,9 +194,9 @@ describe('emailBatch delivery through the event bus', () => {
     ...overrides,
   });
 
-  const run = async () => {
+  const run = async (attemptIds = ['attempt-1']) => {
     const result = dispatch(
-      makeSqsEvent([{ messageId: 'msg-1', body: basePayload('job-1', ['attempt-1']) }]),
+      makeSqsEvent([{ messageId: 'msg-1', body: basePayload('job-1', attemptIds) }]),
       {} as never,
       mockLogger
     );
@@ -239,6 +239,30 @@ describe('emailBatch delivery through the event bus', () => {
     resolveSendingPolicy.mockResolvedValue(buildSendingPolicy(''));
 
     await expect(run()).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+    expect(sendMocks.claimForSend).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
+  });
+
+  it('records accepted mail and retries pending mail when the global sender disappears', async () => {
+    const acceptedAt = new Date('2026-01-02T00:00:00Z');
+    resolveSendingPolicy.mockResolvedValue(buildSendingPolicy(''));
+    mockFindAttemptById.mockImplementation(async (attemptId: string) =>
+      attemptId === 'attempt-1'
+        ? pendingAttempt()
+        : pendingAttempt({
+            id: 'attempt-2',
+            status: EmailSendStatus.PROCESSING,
+            sendAccepted: { at: acceptedAt, queued: true },
+          })
+    );
+
+    await expect(run(['attempt-1', 'attempt-2'])).resolves.toEqual({
+      batchItemFailures: [{ itemIdentifier: 'msg-1' }],
+    });
+    expect(sendMocks.markQueued).toHaveBeenCalledExactlyOnceWith('attempt-2', {
+      sentAt: acceptedAt,
+      retryCount: 0,
+    });
     expect(sendMocks.claimForSend).not.toHaveBeenCalled();
     expect(sendMocks.publish).not.toHaveBeenCalled();
   });
@@ -774,18 +798,22 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sendMocks.markSendFailed).not.toHaveBeenCalled();
   });
 
-  it('finishes the status write for a redelivered attempt whose mail was already accepted, without sending', async () => {
-    const acceptedAt = new Date('2026-01-02T00:00:00Z');
-    mockFindAttemptById.mockResolvedValue(
-      pendingAttempt({ status: EmailSendStatus.PROCESSING, sendAccepted: { at: acceptedAt, queued: true } })
-    );
+  it.each(['Example <noreply@example.com>', ''])(
+    'finishes an accepted send on redelivery with global From %j',
+    async globalFrom => {
+      const acceptedAt = new Date('2026-01-02T00:00:00Z');
+      resolveSendingPolicy.mockResolvedValue(buildSendingPolicy(globalFrom));
+      mockFindAttemptById.mockResolvedValue(
+        pendingAttempt({ status: EmailSendStatus.PROCESSING, sendAccepted: { at: acceptedAt, queued: true } })
+      );
 
-    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+      await expect(run()).resolves.toEqual({ batchItemFailures: [] });
 
-    expect(sendMocks.publish).not.toHaveBeenCalled();
-    expect(sendMocks.claimForSend).not.toHaveBeenCalled();
-    expect(sendMocks.markQueued).toHaveBeenCalledExactlyOnceWith('attempt-1', { sentAt: acceptedAt, retryCount: 0 });
-  });
+      expect(sendMocks.publish).not.toHaveBeenCalled();
+      expect(sendMocks.claimForSend).not.toHaveBeenCalled();
+      expect(sendMocks.markQueued).toHaveBeenCalledExactlyOnceWith('attempt-1', { sentAt: acceptedAt, retryCount: 0 });
+    }
+  );
 
   it('sends a stale PROCESSING attempt on redelivery once its lease is reclaimed', async () => {
     mockFindAttemptById.mockResolvedValue(pendingAttempt({ status: EmailSendStatus.PROCESSING }));
