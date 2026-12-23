@@ -1,6 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import * as common from '@bike4mind/common';
+import { createModelAdmission } from '@bike4mind/services/llm/modelAdmission';
 import { describe, expect, it } from 'vitest';
 
 const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
@@ -93,5 +96,103 @@ describe('free-tier feature of model admissions', () => {
     }
     expect(unnamed).toEqual(WITHOUT_FEATURE);
     expect(features).toEqual(FEATURES);
+  });
+});
+
+/** Every service that takes the admission as a dependency, with the name a route starts it by. */
+const SERVICE_ENTRY_POINTS: Record<string, string> = {
+  'b4m-core/services/src/audioJobs/createSoundEffectJob.ts': 'createSoundEffectJob',
+  'b4m-core/services/src/audioJobs/createSpeechJob.ts': 'createSpeechJob',
+  'b4m-core/services/src/imageJobs/createImageJobs.ts': 'createImageJobs',
+  'b4m-core/services/src/llm/ImageEdit.ts': 'getImageEdit',
+  'b4m-core/services/src/llm/ImageGeneration.ts': 'getImageGeneration',
+  'b4m-core/services/src/musicJobs/createMusicJob.ts': 'createMusicJob',
+  'b4m-core/services/src/videoJobs/createVideoJob.ts': 'createVideoJob',
+};
+
+/** The other calls that reach an admission: chat turns, completions, avatars. */
+const OTHER_ENTRY_POINTS = ['createSessionTurn', 'executeCompletion', 'generateAgentAvatar'];
+
+const REFUSING_OPERATIONS = [
+  'createCompletion',
+  'createImageJob',
+  'createMusicGeneration',
+  'createSessionTurn',
+  'createVideoGeneration',
+  'createVoiceSession',
+  'editImage',
+  'generateAgentAvatar',
+  'generateImage',
+  'generateMusic',
+  'generateSoundEffect',
+  'sendChatMessage',
+  'synthesizeSpeech',
+];
+
+const isContract = (value: unknown): value is common.EndpointContract =>
+  typeof value === 'object' && value !== null && 'operationId' in value && 'responses' in value;
+
+const grepFiles = (pattern: string, ...paths: string[]) =>
+  execFileSync('git', ['grep', '--untracked', '-lE', pattern, '--', ...paths, ':!**/*.test.ts'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+    .trim()
+    .split('\n');
+
+/** The write contracts named by each client file that starts an admitted call. */
+function refusingContracts(): common.EndpointContract[] {
+  const entries = [...Object.values(SERVICE_ENTRY_POINTS), ...OTHER_ENTRY_POINTS].join('|');
+  const startsCall = new RegExp(`\\b(?:${entries})\\(`);
+  const found = new Set<common.EndpointContract>();
+  for (const file of grepFiles('Contract', 'apps/client/pages/**/*.ts', 'apps/client/server/**/*.ts')) {
+    const source = readFileSync(join(root, file), 'utf8');
+    if (!startsCall.test(source) && !admissionCalls(source).some(args => !isSystemModel(args))) continue;
+    for (const [name] of source.matchAll(/\b\w+Contract\b/g)) {
+      const contract = (common as Record<string, unknown>)[name];
+      if (isContract(contract) && contract.method !== 'get') found.add(contract);
+    }
+  }
+  return [...found];
+}
+
+describe('free-tier refusal in the public contracts', () => {
+  it('knows every service that takes the admission as a dependency', () => {
+    expect(grepFiles('await (this|deps)\\.assertModelAdmission\\(', 'b4m-core/**/*.ts', 'packages/**/*.ts')).toEqual(
+      Object.keys(SERVICE_ENTRY_POINTS)
+    );
+  });
+
+  it('is a body the 403 schema of every refusing route declares in full', async () => {
+    const contracts = refusingContracts();
+    expect(contracts.map(contract => contract.operationId).sort()).toEqual(REFUSING_OPERATIONS);
+
+    const bodies = await Promise.all(
+      [true, false].map(async viaApiKey => {
+        const error = await createModelAdmission({
+          user: {},
+          configs: [],
+          freeTierAllowedModels: Object.assign(new Set<string>(), { featureRules: { tts: { allowApiKey: false } } }),
+          call: { feature: 'tts', viaApiKey },
+        })
+          .assert('clip')
+          .catch(e => e);
+        // The envelope of buildErrorBody in apps/client/server/middlewares/errorHandler.ts.
+        return { ...error.additionalInfo, error: error.message, request_id: 'req-1' };
+      })
+    );
+    expect(bodies.map(body => [body.errorCode, body.reason])).toEqual([
+      ['model_requires_subscription', 'api_key_requires_subscription'],
+      ['model_requires_subscription', undefined],
+    ]);
+
+    // Parsing strips an undeclared field, so a full match needs both `errorCode` and `reason` declared.
+    const undeclared = contracts.filter(({ responses }) =>
+      bodies.some(body => {
+        const parsed = responses[403]?.schema?.safeParse(body);
+        return !parsed?.success || !isDeepStrictEqual(parsed.data, body);
+      })
+    );
+    expect(undeclared.map(contract => contract.operationId)).toEqual([]);
   });
 });

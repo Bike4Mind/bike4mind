@@ -5,8 +5,9 @@ import { EXAMPLE_SESSION_ID } from '../exampleIds';
 // Specific files, not the barrel (`../../schemas`) - see the note in tools.contract.ts.
 import {
   ApiErrorSchema,
+  FREE_TIER_FORBIDDEN_NOTE,
+  FreeTierMeteredForbiddenErrorSchema,
   InsufficientCreditsErrorSchema,
-  MeteredForbiddenErrorSchema,
   ProviderNotConfiguredErrorSchema,
   ScopeForbiddenErrorSchema,
   SPEND_FROZEN_FORBIDDEN_NOTE,
@@ -20,6 +21,7 @@ import {
   VOICE_START_UNAVAILABLE_ERROR_CODES,
   VoiceSessionIdParamSchema,
 } from '../../schemas/voiceApi';
+import { MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE } from '../../apiErrorCodes';
 
 /**
  * Contracts for the real-time voice endpoints. Each one is also served at its frozen
@@ -36,8 +38,8 @@ const PROVIDER_NOT_CONFIGURED = {
   schema: ProviderNotConfiguredErrorSchema,
 } as const;
 
-const VoiceStartForbiddenErrorSchema = MeteredForbiddenErrorSchema.extend({
-  errorCode: z.enum(VOICE_START_FORBIDDEN_ERROR_CODES).optional(),
+const VoiceStartForbiddenErrorSchema = FreeTierMeteredForbiddenErrorSchema.extend({
+  errorCode: z.enum([...VOICE_START_FORBIDDEN_ERROR_CODES, MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE]).optional(),
 });
 
 const VoiceStartUnavailableErrorSchema = ApiErrorSchema.extend({
@@ -135,6 +137,7 @@ export const createVoiceSessionContract = defineEndpoint({
         'maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). ' +
         'Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts ' +
         "until the voice plan's minutes reset; paid accounts are not affected. " +
+        `${FREE_TIER_FORBIDDEN_NOTE} ` +
         SPEND_FROZEN_FORBIDDEN_NOTE,
       schema: VoiceStartForbiddenErrorSchema,
     },

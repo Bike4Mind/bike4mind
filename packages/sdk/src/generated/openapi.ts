@@ -4642,6 +4642,7 @@ export interface components {
       errorCode?:
         | 'account_suspended'
         | 'billing_organization_mismatch'
+        | 'model_requires_subscription'
         | 'org_model_not_allowed'
         | 'org_tool_not_allowed'
         | 'account_trust_required';
@@ -4661,6 +4662,8 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      reason?: string;
       /** @enum {string} */
       trustReason?: 'email_unverified' | 'not_yet_trusted' | 'paid_standing_required';
       /** Format: date-time */
@@ -6547,10 +6550,14 @@ export interface components {
     synthesizeSpeechResponse403: {
       error: string;
       request_id?: string;
-      /** @enum {string} */
+      /**
+       * @description `model_requires_subscription`: a free-tier account used a model that is not free, or not free to API key calls.
+       * @enum {string}
+       */
       errorCode?:
         | 'account_suspended'
         | 'billing_organization_mismatch'
+        | 'model_requires_subscription'
         | 'org_model_not_allowed'
         | 'org_tool_not_allowed'
         | 'spend_frozen';
@@ -6570,6 +6577,8 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      reason?: string;
       /**
        * @description With `errorCode: spend_frozen`: whether the account, its organization or the API key is paused.
        * @enum {string}
@@ -6786,7 +6795,7 @@ export interface components {
       error: string;
       request_id?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'spend_frozen';
+      errorCode?: 'account_suspended' | 'model_requires_subscription' | 'spend_frozen';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -6810,6 +6819,8 @@ export interface components {
       frozenScope?: 'user' | 'organization' | 'api_key';
       /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
       frozenAt?: string;
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      reason?: string;
     };
     generateMusicResponse413: {
       error: string;
@@ -6950,10 +6961,14 @@ export interface components {
     generateSoundEffectResponse403: {
       error: string;
       request_id?: string;
-      /** @enum {string} */
+      /**
+       * @description `model_requires_subscription`: a free-tier account used a model that is not free, or not free to API key calls.
+       * @enum {string}
+       */
       errorCode?:
         | 'account_suspended'
         | 'billing_organization_mismatch'
+        | 'model_requires_subscription'
         | 'org_model_not_allowed'
         | 'org_tool_not_allowed'
         | 'spend_frozen';
@@ -6973,6 +6988,8 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      reason?: string;
       /**
        * @description With `errorCode: spend_frozen`: whether the account, its organization or the API key is paused.
        * @enum {string}
@@ -10260,9 +10277,16 @@ export interface components {
     generateImageResponse403: {
       error: string;
       request_id?: string;
-      /** @enum {string} */
+      /**
+       * @description `model_requires_subscription`: a free-tier account used a model that is not free, or not free to API key calls.
+       * @enum {string}
+       */
       errorCode?:
-        'account_suspended' | 'billing_organization_mismatch' | 'org_model_not_allowed' | 'org_tool_not_allowed';
+        | 'account_suspended'
+        | 'billing_organization_mismatch'
+        | 'model_requires_subscription'
+        | 'org_model_not_allowed'
+        | 'org_tool_not_allowed';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -10279,6 +10303,8 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      reason?: string;
     };
     /**
      * @example {
@@ -10482,9 +10508,16 @@ export interface components {
     editImageResponse403: {
       error: string;
       request_id?: string;
-      /** @enum {string} */
+      /**
+       * @description `model_requires_subscription`: a free-tier account used a model that is not free, or not free to API key calls.
+       * @enum {string}
+       */
       errorCode?:
-        'account_suspended' | 'billing_organization_mismatch' | 'org_model_not_allowed' | 'org_tool_not_allowed';
+        | 'account_suspended'
+        | 'billing_organization_mismatch'
+        | 'model_requires_subscription'
+        | 'org_model_not_allowed'
+        | 'org_tool_not_allowed';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -10501,6 +10534,8 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      reason?: string;
     };
     /**
      * @example {
@@ -10717,9 +10752,16 @@ export interface components {
     createImageJobResponse403: {
       error: string;
       request_id?: string;
-      /** @enum {string} */
+      /**
+       * @description `model_requires_subscription`: a free-tier account used a model that is not free, or not free to API key calls.
+       * @enum {string}
+       */
       errorCode?:
-        'account_suspended' | 'billing_organization_mismatch' | 'org_model_not_allowed' | 'org_tool_not_allowed';
+        | 'account_suspended'
+        | 'billing_organization_mismatch'
+        | 'model_requires_subscription'
+        | 'org_model_not_allowed'
+        | 'org_tool_not_allowed';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -10736,6 +10778,8 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      reason?: string;
     };
     createImageJobResponse404: {
       error: string;
@@ -14664,10 +14708,14 @@ export interface components {
     createVideoGenerationResponse403: {
       error: string;
       request_id?: string;
-      /** @enum {string} */
+      /**
+       * @description `model_requires_subscription`: a free-tier account used a model that is not free, or not free to API key calls.
+       * @enum {string}
+       */
       errorCode?:
         | 'account_suspended'
         | 'billing_organization_mismatch'
+        | 'model_requires_subscription'
         | 'org_model_not_allowed'
         | 'org_tool_not_allowed'
         | 'spend_frozen';
@@ -14687,6 +14735,8 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      reason?: string;
       /**
        * @description With `errorCode: spend_frozen`: whether the account, its organization or the API key is paused.
        * @enum {string}
@@ -15189,10 +15239,14 @@ export interface components {
     createMusicGenerationResponse403: {
       error: string;
       request_id?: string;
-      /** @enum {string} */
+      /**
+       * @description `model_requires_subscription`: a free-tier account used a model that is not free, or not free to API key calls.
+       * @enum {string}
+       */
       errorCode?:
         | 'account_suspended'
         | 'billing_organization_mismatch'
+        | 'model_requires_subscription'
         | 'org_model_not_allowed'
         | 'org_tool_not_allowed'
         | 'spend_frozen';
@@ -15212,6 +15266,8 @@ export interface components {
       required_scopes?: string[];
       /** @description API key scopes this route also requires. Every one must be held, on top of `required_scopes`. */
       also_required_scopes?: string[];
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      reason?: string;
       /**
        * @description With `errorCode: spend_frozen`: whether the account, its organization or the API key is paused.
        * @enum {string}
@@ -15910,7 +15966,8 @@ export interface components {
       error: string;
       request_id?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'spend_frozen' | 'voice_user_limit' | 'voice_free_paused';
+      errorCode?:
+        'account_suspended' | 'spend_frozen' | 'voice_user_limit' | 'voice_free_paused' | 'model_requires_subscription';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -15934,6 +15991,8 @@ export interface components {
       frozenScope?: 'user' | 'organization' | 'api_key';
       /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
       frozenAt?: string;
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      reason?: string;
     };
     createVoiceSessionResponse422: {
       error: string;
@@ -18430,7 +18489,7 @@ export interface components {
       error: string;
       request_id?: string;
       /** @enum {string} */
-      errorCode?: 'account_suspended' | 'spend_frozen';
+      errorCode?: 'account_suspended' | 'model_requires_subscription' | 'spend_frozen';
       suspension?: {
         /**
          * @description Which Terms of Service rule the account was suspended under. New categories may be added.
@@ -18454,6 +18513,8 @@ export interface components {
       frozenScope?: 'user' | 'organization' | 'api_key';
       /** @description With `errorCode: spend_frozen`: when spending was paused (ISO 8601). */
       frozenAt?: string;
+      /** @description With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted. */
+      reason?: string;
     };
     generateAgentAvatarResponse422: {
       error: string;
@@ -26268,7 +26329,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks the `ai:generate` scope (`required_scopes` names it), or the account is suspended (`errorCode: account_suspended`). Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      /** @description The API key lacks the `ai:generate` scope (`required_scopes` names it), or the account is suspended (`errorCode: account_suspended`). Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: "api_key_requires_subscription"` only a paid plan helps. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -46236,7 +46297,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key does not hold `ai:generate`, Voice is not enabled on this deployment (`voiceV2Enabled` is off), or the caller already has the maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts until the voice plan's minutes reset; paid accounts are not affected. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      /** @description The API key does not hold `ai:generate`, Voice is not enabled on this deployment (`voiceV2Enabled` is off), or the caller already has the maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts until the voice plan's minutes reset; paid accounts are not affected. Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: "api_key_requires_subscription"` only a paid plan helps. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
@@ -57294,7 +57355,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorResponse'];
         };
       };
-      /** @description The API key lacks `agents:write`. The same status also answers a caller whose account has AI access revoked; that body carries only `error`, with no `required_scopes`. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. */
+      /** @description The API key lacks `agents:write`. The same status also answers a caller whose account has AI access revoked; that body carries only `error`, with no `required_scopes`. Also `403` (`errorCode: spend_frozen`, with `frozenScope` and `frozenAt`) when spending is paused for the account, its organization or the API key; not retryable until the pause is lifted. Also `403` (`errorCode: model_requires_subscription`) when a free-tier account uses a model that is not free, or not free to API key calls; with `reason: "api_key_requires_subscription"` only a paid plan helps. */
       403: {
         headers: {
           /** @description Correlation id for this request; safe to log and quote in support requests. */
