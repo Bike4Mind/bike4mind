@@ -5,6 +5,8 @@ vi.mock('electron', () => ({ session: { fromPartition: vi.fn() } }));
 vi.mock('../chat/browser/BrowserManager', () => ({ ElectronPage: class {} }));
 vi.mock('../chat/browser/hardenedSession', () => ({ hardenSession: (s: unknown) => s }));
 
+import type { ScrollTarget } from '../chat/browser/pageScripts';
+import { CONTENT_SAMPLE } from './bobContentWait';
 import {
   BobSignedInCapture,
   bobCaptureSizes,
@@ -27,23 +29,35 @@ interface FakeSite {
   loadError?: boolean;
   /** Never finishes loading. */
   hang?: boolean;
+  navLinks?: string[];
+  /** How many page-downs before the end; lazy text appears once the page has been scrolled. */
+  scrollPages?: number;
+  lazyText?: string;
+  /** Where a script redirects to while Bob waits for content. */
+  movesTo?: string;
+  /** The address the page gives itself once scrolled. */
+  scrollLandsOn?: string;
 }
 
 const SESSION_COOKIE = 'fixture-session-value';
 
 class FakePage implements BobCapturePage {
   url = '';
+  mainDocumentGeneration = 0;
+  navigationGeneration = 0;
   private chain: string[] = [];
   readonly loads: string[] = [];
   readonly evaluated: string[] = [];
   stops = 0;
   closed = 0;
   shots = 0;
+  readonly scrolls: ScrollTarget[] = [];
+  private scrolled = 0;
 
   constructor(private readonly sites: Record<string, FakeSite>) {}
 
   private site(): FakeSite {
-    return this.sites[this.url] ?? {};
+    return this.sites[this.url] ?? this.sites[this.url.replace(/[?#].*$/, '')] ?? {};
   }
 
   async navigate(url: string): Promise<unknown> {
@@ -54,6 +68,9 @@ class FakePage implements BobCapturePage {
     if (site.hang) return new Promise(() => undefined);
     this.url = site.landsOn ?? url;
     this.chain = [url, ...(site.hops ?? []), this.url];
+    this.mainDocumentGeneration += 1;
+    this.navigationGeneration += 1;
+    this.scrolled = 0;
     return { url: this.url };
   }
   hops = () => [...this.chain];
@@ -64,14 +81,33 @@ class FakePage implements BobCapturePage {
   );
   settle = async () => undefined;
   async snapshot() {
-    return { text: this.site().text ?? `# Page ${this.url}`, truncated: false };
+    const site = this.site();
+    const lazy = site.lazyText && this.scrolled > 0 ? `\n${site.lazyText}` : '';
+    return { text: (site.text ?? `# Page ${this.url}`) + lazy, truncated: false };
+  }
+  async scroll(target: ScrollTarget) {
+    this.scrolls.push(target);
+    if ('direction' in target && target.direction === 'top') return 'Scrolled to the top of the page.';
+    if (this.scrolled >= (this.site().scrollPages ?? 0)) return 'Already at the bottom of the page; nothing moved.';
+    this.scrolled += 1;
+    const movesTo = this.site().scrollLandsOn;
+    if (movesTo) {
+      this.url = movesTo;
+      this.navigationGeneration += 1;
+    }
+    return 'Scrolled down 800px in the page.';
   }
   async evaluate(expression: string): Promise<unknown> {
-    this.evaluated.push(expression);
     const site = this.site();
+    if (expression === CONTENT_SAMPLE) {
+      if (site.movesTo) this.url = site.movesTo;
+      return { textChars: 100, elements: 10 };
+    }
+    if (expression.includes('document.documentElement')) this.evaluated.push(expression);
     return {
       html: site.html ?? `<html><body>${this.url}</body></html>`,
       links: site.links ?? [],
+      navLinks: site.navLinks ?? [],
       passwordFields: site.passwordFields ?? 0,
       textChars: site.textChars ?? 5_000,
     };
@@ -94,9 +130,16 @@ class FakePage implements BobCapturePage {
 const LANDING = 'https://app.example.com/';
 const linked = (n: number) => Array.from({ length: n }, (_, i) => `https://app.example.com/p${i + 1}`);
 
+const FAST = { minMs: 0, quietMs: 0, capMs: 50, pollMs: 1 };
+const FAST_PACING = {
+  settle: FAST,
+  resettle: FAST,
+  scroll: { maxSteps: 3, pauseMs: 0 },
+};
+
 function capture(sites: Record<string, FakeSite>, limits = {}) {
   const page = new FakePage(sites);
-  return { page, service: new BobSignedInCapture(() => page, limits) };
+  return { page, service: new BobSignedInCapture(() => page, limits, FAST_PACING) };
 }
 
 describe('BobSignedInCapture', () => {
@@ -133,6 +176,154 @@ describe('BobSignedInCapture', () => {
     expect(result.screenshots[0].phone.toString()).toBe('phone@390:https://app.example.com/dashboard');
     expect(bobCaptureSizes(result.bundle, result.screenshots).pages).toHaveLength(2);
     expect(page.closed).toBe(1);
+  });
+
+  it('leaves consent and settings controls untouched', async () => {
+    const { service } = capture({
+      [LANDING]: { text: 'Cookie settings\n[1] button "Reject all"\n[2] button "Save choices"' },
+    });
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0].markdown).toContain('Cookie settings');
+  });
+
+  it.each(['https://other.example.org/', `${LANDING}other`])('stops scrolling if the page moves to %s', async other => {
+    const { page, service } = capture({
+      [LANDING]: { scrollPages: 2, scrollLandsOn: other },
+      [other]: { scrollPages: 3 },
+    });
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
+    expect(page.scrolls).toEqual([{ direction: 'down', pages: 1 }]);
+    expect(page.shots).toBe(0);
+  });
+
+  it('does not scroll after a redirect to another site during the first wait', async () => {
+    const other = 'https://other.example.org/';
+    const { page, service } = capture({
+      [LANDING]: { movesTo: other },
+      [other]: { scrollPages: 3 },
+    });
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
+    expect(page.scrolls).toEqual([]);
+  });
+
+  it('gives the not-signed-in result for a late redirect to a sign-in page', async () => {
+    const { service } = capture({ [LANDING]: { movesTo: `${LANDING}login` } });
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
+  });
+
+  it('reads the page a late same-site redirect lands on', async () => {
+    const dashboard = `${LANDING}dashboard`;
+    const { service } = capture({ [LANDING]: { movesTo: dashboard } });
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0].url).toBe(dashboard);
+  });
+
+  it.each(['?page=2', '#section'])('stops scrolling and validates the settled address after %s', async suffix => {
+    const updated = `${LANDING}${suffix}`;
+    const { page, service } = capture({
+      [LANDING]: { scrollPages: 2, scrollLandsOn: updated, lazyText: 'Fixture content below the fold' },
+    });
+
+    const result = await service.capture(LANDING);
+    if (!result.ok) throw new Error(result.error);
+    expect(page.scrolls).toEqual([{ direction: 'down', pages: 1 }]);
+    expect(result.bundle.pages[0]).toMatchObject({
+      url: updated,
+      markdown: expect.stringContaining('Fixture content'),
+    });
+    expect(page.hasCookieEcho).toHaveBeenCalledWith(updated, expect.arrayContaining([updated]));
+    expect(result.screenshots[0].desktop.toString()).toBe(`desktop:${updated}`);
+  });
+
+  it('checks session data at the updated address before taking a screenshot', async () => {
+    const { page, service } = capture({
+      [LANDING]: { scrollPages: 1, scrollLandsOn: `${LANDING}?item=${SESSION_COOKIE}` },
+    });
+
+    expect(await service.capture(LANDING)).toMatchObject({
+      ok: false,
+      kind: 'failed',
+      error: 'The page contains session data and cannot be captured.',
+    });
+    expect(page.shots).toBe(0);
+  });
+
+  it('keeps content when a subframe loads during scrolling', async () => {
+    const { page, service } = capture({ [LANDING]: { scrollPages: 1, lazyText: 'Embedded fixture' } });
+    const scroll = page.scroll.bind(page);
+    page.scroll = async target => {
+      const result = await scroll(target);
+      if ('direction' in target && target.direction === 'down') page.navigationGeneration += 1;
+      return result;
+    };
+
+    const result = await service.capture(LANDING);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0].markdown).toContain('Embedded fixture');
+  });
+
+  it('discards the page when its main document is replaced during scrolling at the same URL', async () => {
+    const { page, service } = capture({ [LANDING]: { scrollPages: 2 } });
+    const scroll = page.scroll.bind(page);
+    page.scroll = async target => {
+      const result = await scroll(target);
+      page.mainDocumentGeneration += 1;
+      return result;
+    };
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
+    expect(page.scrolls).toEqual([{ direction: 'down', pages: 1 }]);
+    expect(page.hasCookieEcho).not.toHaveBeenCalled();
+    expect(page.shots).toBe(0);
+  });
+
+  it('discards a screenshot when a frame changes after the capture is validated', async () => {
+    const { page, service } = capture({});
+    const screenshot = page.screenshot.bind(page);
+    const phone = vi.spyOn(page, 'screenshotAt');
+    page.screenshot = async () => {
+      const bytes = await screenshot();
+      page.navigationGeneration += 1;
+      return bytes;
+    };
+
+    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'failed' });
+    expect(phone).not.toHaveBeenCalled();
+  });
+
+  it('scrolls so lazy-loaded content is in the capture', async () => {
+    const { service } = capture({ [LANDING]: { text: '# Home', scrollPages: 2, lazyText: 'Below the fold' } });
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0].markdown).toBe('# Home\nBelow the fold');
+  });
+
+  it('follows primary navigation first, staying on the consented site', async () => {
+    const { page, service } = capture(
+      {
+        [LANDING]: {
+          links: ['https://app.example.com/footer', 'https://other.example.org/nav', 'https://app.example.com/nav'],
+          navLinks: ['https://other.example.org/nav', 'https://app.example.com/nav'],
+        },
+      },
+      { pages: 2 }
+    );
+
+    const result = await service.capture(LANDING);
+
+    expect(result.ok && result.bundle.pages.map(p => p.url)).toEqual([LANDING, 'https://app.example.com/nav']);
+    expect(page.loads).not.toContain('https://other.example.org/nav');
   });
 
   it('stays within the page limit', async () => {
@@ -230,7 +421,7 @@ describe('BobSignedInCapture', () => {
     const evaluate = page.evaluate.bind(page);
     page.evaluate = async expression => {
       const probe = await evaluate(expression);
-      page.url = `${LANDING}login`;
+      if (expression.includes('document.documentElement')) page.url = `${LANDING}login`;
       return probe;
     };
 
@@ -239,9 +430,10 @@ describe('BobSignedInCapture', () => {
   });
 
   it('gives the not-signed-in result for a landing page that is mostly a password form', async () => {
-    const { service } = capture({ [LANDING]: { passwordFields: 1, textChars: 200 } });
+    const { page, service } = capture({ [LANDING]: { passwordFields: 1, textChars: 200 } });
 
     expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
+    expect(page.scrolls).toEqual([]);
   });
 
   it('stops every load and closes its page when cancelled mid-capture', async () => {
@@ -309,6 +501,21 @@ describe('BobSignedInCapture', () => {
     expect(readCookie).not.toHaveBeenCalled();
   });
 
+  it('leaves browser element refs out of the captured HTML', async () => {
+    const { page, service } = capture({});
+    const document = {
+      documentElement: { outerHTML: '<html><body><button data-b4m-ref="12">Reject all</button></body></html>' },
+      body: { innerText: 'Reject all' },
+      querySelectorAll: () => [],
+    };
+    page.evaluate = async expression => runInNewContext(expression, { document }) as unknown;
+
+    const result = await service.capture(LANDING);
+
+    if (!result.ok) throw new Error(result.error);
+    expect(result.bundle.pages[0].html).toBe('<html><body><button>Reject all</button></body></html>');
+  });
+
   it.each([
     ['visible text', { text: `# Home\n${SESSION_COOKIE}` }],
     ['HTML', { html: `<main data-value="${SESSION_COOKIE}"></main>` }],
@@ -316,17 +523,20 @@ describe('BobSignedInCapture', () => {
     ['a redirect', { hops: [`${LANDING}redirect?id=${SESSION_COOKIE}`] }],
     ['a candidate link', { links: [`${LANDING}page?id=${SESSION_COOKIE}`] }],
     ['a Markdown label', { text: `[1] link "${SESSION_COOKIE.replace('-', '\\u002d')}" -> /docs` }],
-  ] satisfies Array<[string, FakeSite]>)('refuses a capture when a synthetic marker appears in %s', async (_name, site) => {
-    const { page, service } = capture({ [LANDING]: site });
+  ] satisfies Array<[string, FakeSite]>)(
+    'refuses a capture when a synthetic marker appears in %s',
+    async (_name, site) => {
+      const { page, service } = capture({ [LANDING]: site });
 
-    expect(await service.capture(LANDING)).toEqual({
-      ok: false,
-      kind: 'failed',
-      error: 'The page contains session data and cannot be captured.',
-    });
-    expect(page.shots).toBe(0);
-    expect(page.closed).toBe(1);
-  });
+      expect(await service.capture(LANDING)).toEqual({
+        ok: false,
+        kind: 'failed',
+        error: 'The page contains session data and cannot be captured.',
+      });
+      expect(page.shots).toBe(0);
+      expect(page.closed).toBe(1);
+    }
+  );
 
   it('discards previous captures if a later page detects a marker in the landing address', async () => {
     const landing = `${LANDING}?id=${SESSION_COOKIE}`;
@@ -356,13 +566,16 @@ describe('BobSignedInCapture', () => {
     expect(page.closed).toBe(1);
   });
 
-  it.each(['/settings/sso', '/oauth/authorize'])('refuses an ambiguous sign-in path %s before the echo check', async path => {
-    const { page, service } = capture({ [LANDING]: { landsOn: new URL(path, LANDING).href } });
+  it.each(['/settings/sso', '/oauth/authorize'])(
+    'refuses an ambiguous sign-in path %s before the echo check',
+    async path => {
+      const { page, service } = capture({ [LANDING]: { landsOn: new URL(path, LANDING).href } });
 
-    expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
-    expect(page.hasCookieEcho).not.toHaveBeenCalled();
-    expect(page.shots).toBe(0);
-  });
+      expect(await service.capture(LANDING)).toMatchObject({ ok: false, kind: 'not-signed-in' });
+      expect(page.hasCookieEcho).not.toHaveBeenCalled();
+      expect(page.shots).toBe(0);
+    }
+  );
 
   it('refuses an address the server does not read, without opening a page', async () => {
     const open = vi.fn(() => new FakePage({}));

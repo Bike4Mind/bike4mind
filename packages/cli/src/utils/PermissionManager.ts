@@ -94,7 +94,7 @@ export class PermissionManager {
     }
 
     // Session-trusted tools don't need permission (works for all categories including prompt_always)
-    if (this.sessionTrustedTools.has(toolName)) {
+    if (this.isSessionTrusted(toolName)) {
       return false;
     }
 
@@ -108,7 +108,30 @@ export class PermissionManager {
     }
 
     // prompt_default tools need permission only if not trusted
-    return !this.trustedTools.has(toolName);
+    return !this.isTrusted(toolName);
+  }
+
+  /**
+   * The name a trust decision for this tool is stored under: `builtin:<module>/<tool>` for a
+   * feature-module tool, `plugin:<packageName>/<tool>` for a plugin tool, the bare name otherwise.
+   * Keying by source keeps a trust from carrying over to another module or plugin that later
+   * registers a tool of the same name.
+   */
+  trustKey(toolName: string): string {
+    const source = this.catalog.resolve(toolName)?.source;
+    if (source?.kind === 'builtin-module') return `builtin:${source.module}/${toolName}`;
+    if (source?.kind === 'plugin') return `plugin:${source.packageName}/${toolName}`;
+    return toolName;
+  }
+
+  /**
+   * Whether `trusted` holds this tool's source-keyed entry, or its bare name where that still
+   * counts: entries saved before trust was keyed by source are bare, and stay honoured for every
+   * tool but a plugin's, so a plugin tool prompts once more.
+   */
+  private holdsTrust(trusted: ReadonlySet<string>, toolName: string): boolean {
+    if (trusted.has(this.trustKey(toolName))) return true;
+    return this.catalog.resolve(toolName)?.source.kind !== 'plugin' && trusted.has(toolName);
   }
 
   /**
@@ -126,14 +149,15 @@ export class PermissionManager {
       return false;
     }
 
-    this.trustedTools.add(toolName);
+    this.trustedTools.add(this.trustKey(toolName));
     return true;
   }
 
   /**
-   * Remove a tool from the trusted list
+   * Remove a tool from the trusted list: its source-keyed entry and any legacy bare entry.
    */
   untrustTool(toolName: string): void {
+    this.trustedTools.delete(this.trustKey(toolName));
     this.trustedTools.delete(toolName);
   }
 
@@ -150,7 +174,7 @@ export class PermissionManager {
    * Check if a tool is currently trusted
    */
   isTrusted(toolName: string): boolean {
-    return this.trustedTools.has(toolName);
+    return this.holdsTrust(this.trustedTools, toolName);
   }
 
   /**
@@ -195,7 +219,7 @@ export class PermissionManager {
     if (this.deniedTools.has(toolName)) {
       return false;
     }
-    this.sessionTrustedTools.add(toolName);
+    this.sessionTrustedTools.add(this.trustKey(toolName));
     return true;
   }
 
@@ -255,7 +279,7 @@ export class PermissionManager {
    * Check if a tool is trusted for the current session
    */
   isSessionTrusted(toolName: string): boolean {
-    return this.sessionTrustedTools.has(toolName);
+    return this.holdsTrust(this.sessionTrustedTools, toolName);
   }
 
   /** Remember a session-scoped approval to run one command outside the sandbox. Never persisted. */
