@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { render, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { ChatModels, type ModelInfo } from '@bike4mind/common';
+import { ChatModels, ModelBackend, type ModelInfo } from '@bike4mind/common';
 import type { ResearchModeConfiguration } from '@client/app/types/ResearchMode';
 
 /**
@@ -226,6 +226,12 @@ describe('ResearchConfigPanel default model for + Add', () => {
     mocks.textModels = models;
     mocks.settings = { recommendedModelIds: recommendedIds };
     expect(add().model).toBe(expected);
+  });
+
+  it('picks the id the picker shows when one model is offered under two Bedrock ids', () => {
+    const twin = { name: 'Claude', rank: 1, backend: ModelBackend.Bedrock };
+    mocks.textModels = [model('anthropic.claude-x', twin), model('global.anthropic.claude-x', twin)];
+    expect(add().model).toBe('global.anthropic.claude-x');
   });
 
   it('follows the default model setting when no recommended models are set', () => {

@@ -21,6 +21,7 @@ import { ChatModelName, NO_TEMPERATURE_MODELS, type ModelInfo } from '@bike4mind
 import { useAccessibleModels } from '@client/app/hooks/useAccessibleModels';
 import { useAdminSettings } from '@client/app/contexts/AdminSettingsContext';
 import { sortModelsForPicker } from '@client/app/utils/modelRanking';
+import { dedupeModelsForPicker } from '@client/app/utils/pickerModelDedupe';
 import { resolveRecommendedModelIds } from '@client/app/utils/recommendedModels';
 import ModelSelection from '../ModelSelection';
 
@@ -77,7 +78,8 @@ const ParameterField: FC<{
 
 // Superseded models are considered only when no current one is available.
 const pickDefaultModel = (models: ModelInfo[], recommendedIds: string[]): ModelInfo | undefined => {
-  const enabled = models.filter(m => !m.disabled);
+  // Same dedupe as the picker, so a route it hides is never the default. Also drops disabled models.
+  const enabled = dedupeModelsForPicker(models, new Set(recommendedIds), '');
   const current = enabled.filter(m => !m.isSuperseded);
   const candidates = current.length > 0 ? current : enabled;
   const recommended = recommendedIds.map(id => candidates.find(m => m.id === id)).find(Boolean);
