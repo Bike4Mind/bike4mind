@@ -192,6 +192,22 @@ describe('reading a call that brings commits in', () => {
     expect(readPullCall(command, project)?.unreadable, command).toBe(false);
   });
 
+  it.each([
+    0xa0, 0x1680, 0x2000, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff, 0x200b, 0x200c, 0x200d, 0xad, 0x200e,
+    0x85,
+  ])('asks for U+%s inside a branch word, which bash keeps in one word', async codePoint => {
+    const { project } = await fixture({ 'x.txt': 'x\n' });
+    const branch = `a${String.fromCodePoint(codePoint)}b`;
+    expect(readPullCall(`git pull origin ${branch}`, project)?.unreadable).toBe(true);
+  });
+
+  it('keeps accented letters in either Unicode spelling quiet in a branch word', async () => {
+    const { project } = await fixture({ 'x.txt': 'x\n' });
+    for (const branch of ['caf\u00e9', 'cafe\u0301']) {
+      expect(readPullCall(`git pull origin ${branch}`, project)?.unreadable, branch).toBe(false);
+    }
+  });
+
   it('keeps an accented letter in a branch name quiet, and asks for other non-ASCII characters', async () => {
     const { project } = await fixture({ 'x.txt': 'x\n' });
     expect(readPullCall('git pull origin caf\u00e9', project)?.unreadable).toBe(false);
