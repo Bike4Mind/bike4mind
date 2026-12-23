@@ -1,5 +1,7 @@
 import * as cheerio from 'cheerio';
 import { Element, Text, isTag, isText, type AnyNode, type ChildNode, type ParentNode } from 'domhandler';
+import { Parser } from 'parse5';
+import { adapter as domAdapter } from 'parse5-htmlparser2-tree-adapter';
 import { sanitizeCss } from './sanitizeCss';
 
 export type CleanOrgArtifactHtml = {
@@ -57,15 +59,18 @@ const SVG_ELEMENTS = new Set([
   'text', 'tspan', 'textpath', 'lineargradient', 'radialgradient', 'stop', 'clippath', 'mask', 'pattern', 'marker',
   'filter', 'fegaussianblur', 'feoffset', 'feblend', 'femerge', 'femergenode', 'feflood', 'fecomposite',
   'fecolormatrix', 'fedropshadow', 'fecomponenttransfer', 'fefuncr', 'fefuncg', 'fefuncb', 'fefunca',
-  'femorphology', 'feturbulence', 'fedisplacementmap',
+  'femorphology', 'feturbulence', 'fedisplacementmap', 'feconvolvematrix', 'fediffuselighting',
+  'fespecularlighting', 'fedistantlight', 'fepointlight', 'fespotlight', 'fetile', 'title', 'desc',
 ]); // prettier-ignore
 
-/** No annotation-xml, mglyph or malignmark: parsers disagree on what may sit inside them. */
 const MATH_ELEMENTS = new Set([
   'math', 'semantics', 'mrow', 'mi', 'mo', 'mn', 'ms', 'mtext', 'mspace', 'mfrac', 'msqrt', 'mroot', 'mstyle',
   'mpadded', 'mphantom', 'menclose', 'msub', 'msup', 'msubsup', 'munder', 'mover', 'munderover',
-  'mmultiscripts', 'mprescripts', 'none', 'mtable', 'mtr', 'mtd',
+  'mmultiscripts', 'mprescripts', 'none', 'mtable', 'mtr', 'mtd', 'mfenced', 'maction', 'merror',
 ]); // prettier-ignore
+
+/** A second copy of the formula in another notation, which browsers do not show. */
+const MATH_ANNOTATIONS = new Set(['annotation', 'annotation-xml']);
 
 const HTML_ATTRIBUTES = new Set([
   'id', 'class', 'title', 'lang', 'dir', 'role', 'hidden', 'alt', 'width', 'height', 'align', 'valign', 'bgcolor',
@@ -91,10 +96,14 @@ const DATA_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.micr
 const OUTSIDE_ADDRESS = /^\s*(?:[a-z][a-z0-9+.-]*:)?\/\//i;
 const EXECUTABLE_SCRIPT_TYPE = /^(?:|module|importmap|(?:text|application)\/(?:x-)?(?:java|ecma)script|text\/babel)$/i;
 
-/** Far beyond any real page. Parsing slows with the square of these, so they bound the time cleaning takes. */
+/** Far beyond any real page. */
 const MAX_DEPTH = 512;
-const MAX_TAGS = 30_000;
-const MAX_TAG_LENGTH = 200_000;
+const MAX_ELEMENTS = 100_000;
+const MAX_BYTES = 10_000_000;
+/** Real pages take well under a second. A few kinds of invalid page make the parser itself slow. */
+const MAX_MILLISECONDS = 3_000;
+/** How much is parsed between looks at the clock. */
+const PARSED_AT_ONCE = 4_096;
 /** A page settles in one pass, or two when its nesting is invalid. */
 const MAX_PASSES = 4;
 
@@ -110,36 +119,54 @@ const MATH_NAMESPACE = 'http://www.w3.org/1998/Math/MathML';
  * Throws OrgArtifactTooComplexError for a page too large or deep to clean.
  */
 export function cleanOrgArtifactHtml(source: string): CleanOrgArtifactHtml {
-  assertWithinLimits(source);
-  const first = cleanOnce(source);
+  const deadline = performance.now() + MAX_MILLISECONDS;
+  const first = cleanOnce(source, deadline);
   let html = first.html;
   // Invalid nesting can parse differently once its unknown tags are gone. Repeat until what we keep is what
-  // a browser will read.
+  // a browser will read. The last pass reads exactly what is returned, so it is also within the limits.
   for (let pass = 1; pass < MAX_PASSES; pass += 1) {
-    const next = cleanOnce(html).html;
+    const next = cleanOnce(html, deadline).html;
     if (next === html) return { html, notes: first.notes };
     html = next;
   }
   throw new OrgArtifactTooComplexError();
 }
 
-function assertWithinLimits(source: string): void {
-  const markup = source.replace(/data:[^"'\s)>]+/g, '');
-  let tags = 0;
-  for (const piece of markup.split('>')) {
-    const start = piece.indexOf('<');
-    if (start >= 0 && piece.length - start > MAX_TAG_LENGTH) throw new OrgArtifactTooComplexError();
-    tags += piece.split('<').length - 1;
+/**
+ * Parse as a browser would, giving up on a page past the limits. They count what the parser builds, not what
+ * the source looks like: it repeats unclosed formatting tags, so a small page can grow a thousandfold.
+ */
+function parseWithinLimits(source: string, deadline: number): cheerio.CheerioAPI {
+  if (Buffer.byteLength(source) > MAX_BYTES) throw new OrgArtifactTooComplexError();
+
+  let elements = 0;
+  let attributeLength = 0;
+  const treeAdapter: typeof domAdapter = {
+    ...domAdapter,
+    createElement(name, namespace, attributes) {
+      elements += 1;
+      for (const attribute of attributes) attributeLength += attribute.value.length;
+      if (elements > MAX_ELEMENTS || attributeLength > MAX_BYTES) throw new OrgArtifactTooComplexError();
+      return domAdapter.createElement(name, namespace, attributes);
+    },
+  };
+
+  // Fed in pieces, as parse5's own stream does, so one slow page cannot hold the process.
+  const parser = new Parser({ treeAdapter });
+  for (let start = 0; start < source.length; start += PARSED_AT_ONCE) {
+    if (performance.now() > deadline) throw new OrgArtifactTooComplexError();
+    parser.tokenizer.write(source.slice(start, start + PARSED_AT_ONCE), false);
   }
-  if (tags > MAX_TAGS) throw new OrgArtifactTooComplexError();
+  parser.tokenizer.write('', true);
+  return cheerio.load(parser.document);
 }
 
-function cleanOnce(source: string): CleanOrgArtifactHtml {
-  const $ = cheerio.load(source);
+function cleanOnce(source: string, deadline: number): CleanOrgArtifactHtml {
+  const $ = parseWithinLimits(source, deadline);
   const notes: CleanOrgArtifactHtml['notes'] = { interactive: false, missingImages: 0, missingStyles: 0 };
 
-  const cleanCss = (css: string, context: Parameters<typeof sanitizeCss>[1]): string => {
-    const cleaned = sanitizeCss(css, context);
+  const cleanCss = (css: string): string => {
+    const cleaned = sanitizeCss(css);
     notes.missingStyles += cleaned.outsideReferences;
     return cleaned.css;
   };
@@ -153,42 +180,49 @@ function cleanOnce(source: string): CleanOrgArtifactHtml {
     const name = node.name.toLowerCase();
     if (Object.keys(node.attribs).some(attribute => attribute.toLowerCase().startsWith('on'))) notes.interactive = true;
 
+    const inSvg = node.namespace === SVG_NAMESPACE;
+    const inMath = node.namespace === MATH_NAMESPACE;
+
+    if (inSvg && (name === 'title' || name === 'desc')) {
+      setChildren(node, [new Text(node.children.map(child => wordsOf(child)).join(''))]);
+      node.attribs = {};
+      return [node];
+    }
     if (REMOVED_ELEMENTS.has(name) || (name === 'input' && !isTickBox(node))) {
       noteRemoved(node, name, notes);
       return [];
     }
 
-    const inSvg = node.namespace === SVG_NAMESPACE;
-    const inMath = node.namespace === MATH_NAMESPACE;
-
     if (name === 'style' && !inMath) {
-      const css = new Text(cleanCss(textOf(node), 'stylesheet'));
+      const css = new Text(cleanCss(textOf(node)));
       node.attribs = keepOnly(node.attribs, attribute => attribute === 'media');
       setChildren(node, [css]);
       return [node];
     }
     if (name === 'img' || (inSvg && name === 'image')) {
-      const address = (inSvg ? drawingHref(node.attribs) : (node.attribs.src ?? '')).trim();
+      const address = (inSvg ? drawingHref(node.attribs) : imageAddress(node.attribs)).trim();
       // An image with no address shows nothing: usually an empty slot that a script would have filled.
       if (!address) return [];
       if (!DATA_IMAGE.test(address)) {
         notes.missingImages += 1;
         return inSvg ? [] : [missingImage(node.attribs.alt)];
       }
+      if (!inSvg) node.attribs.src = address;
     }
 
+    if (inMath && MATH_ANNOTATIONS.has(name)) return [];
     setChildren(
       node,
       node.children.flatMap(child => clean(child, depth + 1))
     );
 
     if (inMath) {
-      // Text only between formula elements: other markup there is read differently by different parsers.
-      if (!MATH_ELEMENTS.has(name)) return [];
-      setChildren(
-        node,
-        node.children.filter(child => isText(child) || (isTag(child) && child.namespace === MATH_NAMESPACE))
+      // Only the words of other markup: different parsers read it differently inside a formula.
+      const parts = node.children.map(child =>
+        isTag(child) && child.namespace !== MATH_NAMESPACE ? new Text(wordsOf(child)) : child
       );
+      if (!MATH_ELEMENTS.has(name)) return parts;
+      setChildren(node, parts);
       node.attribs = cleanDrawingAttributes(name, node.attribs, cleanCss);
       return [node];
     }
@@ -251,7 +285,7 @@ export function prepareOrgArtifactFrame(stored: string): OrgArtifactFrameDocumen
   return { html: serialize($), links };
 }
 
-type CleanCss = (css: string, context: 'declarationList') => string;
+type CleanCss = (css: string) => string;
 
 function cleanHtmlAttributes(element: string, attributes: Record<string, string>, cleanCss: CleanCss) {
   const kept = keepOnly(
@@ -262,7 +296,7 @@ function cleanHtmlAttributes(element: string, attributes: Record<string, string>
       isPageDataAttribute(name) ||
       (name === 'name' && NAMED_ELEMENTS.has(element))
   );
-  if (element === 'img') kept.src = attributes.src.trim();
+  if (element === 'img') kept.src = attributes.src;
   // A button outside a form only submits when it says so, and here there is nothing to submit.
   if (element === 'button') kept.type = 'button';
   if (element === 'a') {
@@ -280,7 +314,7 @@ function cleanDrawingAttributes(element: string, attributes: Record<string, stri
     if (!DRAWING_ATTRIBUTE.test(name) && !isPageDataAttribute(name)) continue;
     if (OUTSIDE_ADDRESS.test(value)) continue;
     // Presentation attributes are CSS values, so fill="url(...)" follows the same rule as a stylesheet.
-    if (/[(\\]/.test(value) && sanitizeCss(`${name}:${value}`, 'declarationList').outsideReferences > 0) continue;
+    if (/[(\\]/.test(value) && sanitizeCss(`${name}:${value}`).outsideReferences > 0) continue;
     kept[attribute] = value;
   }
   const href = drawingHref(attributes).trim();
@@ -293,6 +327,10 @@ function cleanDrawingAttributes(element: string, attributes: Record<string, stri
   return withStyle(kept, attributes.style, cleanCss);
 }
 
+/** The image's own address, or the first one it offers when it only has a list for different screens. */
+const imageAddress = (attributes: Record<string, string>): string =>
+  attributes.src?.trim() || (attributes.srcset ?? '').trim().split(/\s/)[0];
+
 const drawingHref = (attributes: Record<string, string>): string => attributes.href ?? attributes['xlink:href'] ?? '';
 
 const isPageDataAttribute = (name: string): boolean => DATA_ATTRIBUTE.test(name) && !RESERVED_ATTRIBUTE.test(name);
@@ -301,7 +339,7 @@ const isPageDataAttribute = (name: string): boolean => DATA_ATTRIBUTE.test(name)
 const isTickBox = (node: Element): boolean => /^(?:checkbox|radio)$/i.test((node.attribs.type ?? '').trim());
 
 function withStyle(kept: Record<string, string>, style: string | undefined, cleanCss: CleanCss) {
-  const css = style ? cleanCss(style, 'declarationList') : '';
+  const css = style ? cleanCss(style) : '';
   return css ? { ...kept, style: css } : kept;
 }
 
@@ -348,5 +386,13 @@ function keepOnly(attributes: Record<string, string>, keep: (name: string) => bo
 }
 
 const textOf = (node: Element): string => node.children.map(child => (isText(child) ? child.data : '')).join('');
+
+/** What a reader would see of a node, without its markup. */
+function wordsOf(node: AnyNode, depth = 0): string {
+  if (depth > MAX_DEPTH) throw new OrgArtifactTooComplexError();
+  if (isText(node)) return node.data;
+  if (!isTag(node) || node.name === 'style' || REMOVED_ELEMENTS.has(node.name)) return '';
+  return node.children.map(child => wordsOf(child, depth + 1)).join('');
+}
 
 const isDoctype = (node: AnyNode): boolean => 'name' in node && node.name === '!doctype';

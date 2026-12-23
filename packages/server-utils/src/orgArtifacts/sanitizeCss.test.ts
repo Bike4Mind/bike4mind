@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sanitizeCss } from './sanitizeCss';
 
-const sheet = (css: string) => sanitizeCss(css, 'stylesheet');
+const sheet = sanitizeCss;
 
 describe('sanitizeCss', () => {
   it.each([
@@ -13,6 +13,12 @@ describe('sanitizeCss', () => {
     '.a{background:url(data:image/png;base64,AAAA)}',
     '.a{fill:url(#g)}',
     '@font-face{font-family:A;src:url(data:font/woff2;base64,AAAA)format("woff2")}',
+    '.a{background:image-set("data:image/png;base64,AAAA" type("image/png") 1x)}',
+    'a::part(image){color:red}',
+    '.card{> .hero-image{width:100%}}',
+    '.a\\@md{color:red}',
+    '.a::before{content:"\\201C"}',
+    '.a{color:red}\n{"',
   ])('keeps %s as it is', css => {
     expect(sheet(css)).toEqual({ css, outsideReferences: 0 });
   });
@@ -39,20 +45,26 @@ describe('sanitizeCss', () => {
     '.a{cursor:url(//x.test/a),auto}',
     '.a{background:url(//x.test/a',
     '.a{color:red;;}}} .b{background:url(//x.test/a)}',
+    '.a{background:\u00d7url(//x.test/a)}',
+    '.a{background:i\\6d age-set("//x.test/a" 1x)}',
+    '.a{background:image-set([ ) "//x.test/a" ] 1x)}',
+    '.a{background:url("//x.test/a" , "b")}',
+    '.a{@import "//x.test/a"}',
+    '@import ({)};} "//x.test/a.css";',
   ])('leaves no outside address in %s', css => {
     expect(sheet(css).css).not.toContain('x.test');
   });
 
   it('counts each outside reference once and keeps the rest of the rule', () => {
     expect(sheet('.a{background:#fff url(//x.test/a) no-repeat;color:red}')).toEqual({
-      css: '.a{background:#fff url(data:,)no-repeat;color:red}',
+      css: '.a{background:#fff url(data:,) no-repeat;color:red}',
       outsideReferences: 1,
     });
   });
 
   it('takes out a picture whose address is only known in the browser', () => {
     expect(sheet('.a{--u:"//x.test/a";background:image-set(var(--u) 1x);color:red}').css).toBe(
-      '.a{--u:"//x.test/a";color:red}'
+      '.a{--u:"//x.test/a";background:url(data:,);color:red}'
     );
   });
 
@@ -60,12 +72,24 @@ describe('sanitizeCss', () => {
     expect(sheet('.a::before{content:"</style><b>"}').css).not.toContain('</');
   });
 
-  it('writes an escaped character as the character itself', () => {
-    expect(sheet('.a::before{content:"\\201C"}').css).toBe('.a::before{content:"\u201C"}');
+  it('keeps words apart where a comment stood between them', () => {
+    expect(sheet('.a{margin:1px/* gap */2px}').css).toBe('.a{margin:1px/**/2px}');
+  });
+
+  it.each([
+    ['brackets that never return in the parser', ';;{}][{'],
+    ['deep nesting behind comments', '@media x{/*}*/'.repeat(3_000)],
+    ['deep nesting', 'f('.repeat(100_000)],
+    ['many unclosed functions', 'image-set('.repeat(60)],
+  ])('returns quickly for %s', (_, css) => {
+    const started = performance.now();
+    const once = sheet(css).css;
+    expect(sheet(once).css).toBe(once);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   it('handles a style attribute', () => {
-    expect(sanitizeCss('color:red;background:url(//x.test/a)', 'declarationList')).toEqual({
+    expect(sanitizeCss('color:red;background:url(//x.test/a)')).toEqual({
       css: 'color:red;background:url(data:,)',
       outsideReferences: 1,
     });

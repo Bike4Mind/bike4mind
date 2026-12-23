@@ -6,6 +6,8 @@ const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 const clean = (html: string) => cleanOrgArtifactHtml(html).html;
 const bodyOf = (html: string) => new DOMParser().parseFromString(clean(html), 'text/html').body;
 
+const ids = (count: number) => Array.from({ length: count }, (_, index) => `<b id=${index}>`).join('');
+
 describe('cleanOrgArtifactHtml', () => {
   it('keeps the content, layout and styling of an ordinary page', () => {
     const source = `<!DOCTYPE html><html lang="en"><head><title>T</title><style>.card{color:red}@media (max-width:600px){.card{color:blue}}</style></head>
@@ -16,7 +18,7 @@ describe('cleanOrgArtifactHtml', () => {
 
     expect(html).toMatch(/^<!DOCTYPE html><html lang="en">/i);
     for (const kept of [
-      '.card{color:red}', '@media (max-width:600px)', '<body class="page">', '<h1 id="top">', 'style="padding:4px"',
+      '.card{color:red}', '@media (max-width:600px)', '<body class="page">', '<h1 id="top">', 'style="padding: 4px"',
       'data-team="a"', 'aria-label="Team"', 'colspan="2"', '<details open', '<summary>More</summary>', PNG,
     ]) {
       expect(html).toContain(kept);
@@ -188,12 +190,49 @@ describe('cleanOrgArtifactHtml', () => {
 
   it.each([
     ['nesting', '<div>'.repeat(5_000) + 'x'],
-    ['tags', '<!---->'.repeat(100_000)],
-    ['attributes', `<p ${Array.from({ length: 100_000 }, (_, index) => `a${index}`).join(' ')}>`],
-  ])('refuses a page with far too much %s, and does so quickly', (_, source) => {
+    ['nesting in a tooltip', '<svg><title>' + '<b>'.repeat(20_000) + 'x'],
+    ['elements', '<i></i>'.repeat(100_001)],
+    ['attributes', `<p ${Array.from({ length: 200_000 }, (_, index) => `a${index}=">"`).join(' ')}>`],
+    ['repeated formatting', `<div>${ids(500)}</div>${'<div>x</div>'.repeat(5_000)}`],
+    ['repeated long values', `<div><b title="${'x'.repeat(100_000)}"></div>${'<div>x</div>'.repeat(300)}`],
+    ['text', 'x'.repeat(10_000_001)],
+  ])('refuses a page with far too much %s, and does so in bounded time', (_, source) => {
     const started = performance.now();
     expect(() => clean(source)).toThrow(OrgArtifactTooComplexError);
-    expect(performance.now() - started).toBeLessThan(3_000);
+    expect(performance.now() - started).toBeLessThan(6_000);
+  });
+
+  it.each([
+    ['closing tags left out of a list', '<ul>' + '<li>x'.repeat(40_000)],
+    ['closing tags left out of a table', '<table>' + '<tr><td>1<td>2'.repeat(15_000)],
+  ])('can show whatever it saved: %s', (_, source) => {
+    expect(() => prepareOrgArtifactFrame(clean(source))).not.toThrow();
+  });
+
+  it.each([
+    ['one long path', `<svg><path d="${'M0 0'.repeat(70_000)}"/></svg>`],
+    ['one long comment', `<!--${'x '.repeat(130_000)}-->`],
+    ['a long script', `<script>if(a<b)${'x<y;'.repeat(60_000)}</script>`],
+    ['styling the parser cannot finish', '<p style=";;{}][{">x</p><style>{"</style>'],
+  ])('accepts a page with %s', (_, source) => {
+    expect(() => clean(source)).not.toThrow();
+  });
+
+  it('keeps formulas, with only the words of other markup inside them', () => {
+    const math = bodyOf(
+      '<math><mfenced><mi>x</mi></mfenced><mtext><span>unit</span><style>a{}</style></mtext><mzz><mn>2</mn></mzz></math>'
+    ).querySelector('math');
+    expect(math?.innerHTML).toBe('<mfenced><mi>x</mi></mfenced><mtext>unit</mtext><mn>2</mn>');
+  });
+
+  it('keeps the tooltips in a chart', () => {
+    const drawing = bodyOf('<svg><g><title>May: <b>4</b></title><path d="M0 0"/></g></svg>').querySelector('svg');
+    expect(drawing?.innerHTML).toContain('<title>May: 4</title>');
+  });
+
+  it('uses the first image of a list for different screens when there is no other', () => {
+    expect(clean(`<img srcset="${PNG} 1x, ${PNG} 2x">`)).toContain(`src="${PNG}"`);
+    expect(cleanOrgArtifactHtml('<img srcset="https://x.test/a 1x">').notes.missingImages).toBe(1);
   });
 
   it('does not count embedded pictures toward the size limits', () => {

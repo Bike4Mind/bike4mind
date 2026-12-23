@@ -6,100 +6,147 @@ export type SanitizedCss = {
   outsideReferences: number;
 };
 
-/** Points at nothing, and stays valid wherever a url() is allowed. */
-const EMPTY_URL = 'data:,';
+type Token = { type: number; text: string };
 
-const KEPT_URL = /^(?:data:(?:image|font|application)\/|#)/i;
+const {
+  AtKeyword, BadUrl, Comment, Function: FunctionToken, LeftCurlyBracket, LeftParenthesis, LeftSquareBracket,
+  RightCurlyBracket, RightParenthesis, RightSquareBracket, Semicolon, String: StringToken, Url,
+} = csstree.tokenTypes; // prettier-ignore
 
-/** Functions that take an address as a plain string, so it never shows up as a Url node. */
-const ADDRESS_FUNCTIONS = new Set([
-  'src',
-  'image',
-  'image-set',
-  '-webkit-image-set',
-  'cross-fade',
-  '-webkit-cross-fade',
+/** The token that closes each token that opens something. */
+const CLOSERS = new Map<number, number>([
+  [FunctionToken, RightParenthesis],
+  [LeftParenthesis, RightParenthesis],
+  [LeftSquareBracket, RightSquareBracket],
+  [LeftCurlyBracket, RightCurlyBracket],
 ]);
 
-/** Functions whose result is only known in the browser, so an address could arrive through them. */
-const LATE_VALUE_FUNCTION = /^(?:var|attr|env|if|inherit|--.*)$/i;
+/** Points at nothing, and stays valid wherever a url() is allowed. */
+const EMPTY_ADDRESS = 'data:,';
+const EMPTY_URL = `url(${EMPTY_ADDRESS})`;
 
-/** The parser recurses once per bracket. No real stylesheet comes near this. */
+const KEPT_ADDRESS = /^(?:data:(?:image|font|application)\/|data:,$|#)/i;
+
+/** Functions that take an address as a string. */
+const ADDRESS_FUNCTION = /^(?:url|src|image|(?:-webkit-)?image-set|(?:-webkit-)?cross-fade)$/;
+
+/** Functions whose result is only known in the browser, so an address could arrive through them. */
+const LATE_VALUE_FUNCTION = /^(?:var|attr|env|if|inherit|--.*)$/;
+
+/** No real stylesheet comes near this, and a browser may handle deeper ones badly. */
 const MAX_NESTING = 64;
 
 const REMOVED_AT_RULES = new Set(['import', 'namespace', 'charset', 'document', '-moz-document']);
 
-/** Text the parser could not read. It is kept only when it cannot name an address or hide one in an escape. */
-const isUnsafeRawText = (value: string): boolean => /url|src|image|cross-fade|@|\\/i.test(value);
+const NOTHING_KEPT: SanitizedCss = { css: '', outsideReferences: 1 };
 
 /**
  * Keep the styling and drop every reference to something outside the document: imports, remote images and
- * remote fonts. Anything the parser cannot make sense of is dropped if it might hold an address.
+ * remote fonts.
+ *
+ * Works on tokens and leaves the rest of the text as written. css-tree's parser is not used: on some short
+ * inputs it never returns. The tokenizer is one linear pass, and an address can only be a url() token or a
+ * string inside one of a few functions, whatever rule or invalid text surrounds it.
  */
-export function sanitizeCss(source: string, context: 'stylesheet' | 'declarationList'): SanitizedCss {
-  if (nestingOf(source) > MAX_NESTING) return { css: '', outsideReferences: 1 };
+export function sanitizeCss(source: string): SanitizedCss {
+  const tokens = tokenize(source);
+  if (tokens.some(isDisguisedUrl) || nestingOf(tokens) > MAX_NESTING) return NOTHING_KEPT;
 
+  let css = '';
   let outsideReferences = 0;
-  const ast = csstree.parse(source, { context, parseCustomProperty: true });
-
-  csstree.walk(ast, {
-    enter(
-      node: csstree.CssNode,
-      item: csstree.ListItem<csstree.CssNode> | null,
-      list: csstree.List<csstree.CssNode> | null
-    ) {
-      if (node.type === 'Url' && !KEPT_URL.test(node.value.trim())) {
-        if (node.value !== EMPTY_URL) outsideReferences += 1;
-        node.value = EMPTY_URL;
-        return;
-      }
-      if (!list || !item) return;
-
-      if (node.type === 'Atrule' && (REMOVED_AT_RULES.has(node.name.toLowerCase()) || node.name.includes('\\'))) {
-        if (node.name.toLowerCase() === 'import') outsideReferences += 1;
-        list.remove(item);
-        return;
-      }
-      if (node.type === 'Declaration' && namesHiddenAddress(node)) {
+  for (let index = 0; index < tokens.length; index += 1) {
+    const { type, text } = tokens[index];
+    if (type === Comment) {
+      // Not simply removed: a comment also keeps its neighbours from joining into one word.
+      css += '/**/';
+    } else if (type === BadUrl || (type === Url && !KEPT_ADDRESS.test(csstree.url.decode(text).trim()))) {
+      css += EMPTY_URL;
+      outsideReferences += 1;
+    } else if (type === AtKeyword && REMOVED_AT_RULES.has(nameOf(text.slice(1)))) {
+      if (nameOf(text.slice(1)) === 'import') outsideReferences += 1;
+      index = endOfAtRule(tokens, index);
+    } else if (type === FunctionToken && ADDRESS_FUNCTION.test(functionName(text))) {
+      const end = endOfBlock(tokens, index);
+      if (mayNameOutsideAddress(tokens.slice(index + 1, end))) {
+        css += EMPTY_URL;
         outsideReferences += 1;
-        list.remove(item);
-        return;
+        index = end;
+      } else {
+        css += text;
       }
-      if (node.type === 'Raw' && isUnsafeRawText(node.value)) list.remove(item);
-    },
-  });
+    } else {
+      css += text;
+    }
+  }
 
   // Inside a string "<\/" still reads as "</", and the text can no longer close its style element.
-  return { css: csstree.generate(ast).replace(/<\//g, '<\\/'), outsideReferences };
+  return { css: css.replace(/<\//g, '<\\/'), outsideReferences };
 }
 
-function namesHiddenAddress(declaration: csstree.Declaration): boolean {
-  if (declaration.value.type === 'Raw') return isUnsafeRawText(declaration.value.value);
-
-  return (
-    csstree.find(declaration.value, node => {
-      if (node.type === 'Raw') return isUnsafeRawText(node.value);
-      if (node.type !== 'Function') return false;
-      if (node.name.includes('\\')) return true;
-      if (!ADDRESS_FUNCTIONS.has(node.name.toLowerCase())) return false;
-      return (
-        csstree.find(
-          node,
-          child =>
-            (child.type === 'String' && !KEPT_URL.test(child.value.trim())) ||
-            (child.type === 'Function' && LATE_VALUE_FUNCTION.test(child.name))
-        ) !== null
-      );
-    }) !== null
-  );
+function tokenize(source: string): Token[] {
+  const text = source.replace(/^\uFEFF+/, '');
+  const tokens: Token[] = [];
+  csstree.tokenize(text, (type, start, end) => tokens.push({ type, text: text.slice(start, end) }));
+  return tokens;
 }
 
-function nestingOf(css: string): number {
+/** The name without escapes, in lower case. */
+const nameOf = (text: string): string => csstree.ident.decode(text).toLowerCase();
+
+/** Browsers disagree on which characters beyond ASCII may be part of a name, so only what follows them counts. */
+const functionName = (text: string): string => nameOf(text.slice(0, -1)).replace(/^.*[^\0-\x7f]/s, '');
+
+/**
+ * url( spelled with an escape, or behind a character some browsers do not read as part of the name. A browser
+ * may read what follows as one address where the tokenizer sees separate tokens, so nothing after it can be
+ * trusted.
+ */
+const isDisguisedUrl = ({ type, text }: Token): boolean =>
+  type === FunctionToken && functionName(text) === 'url' && text.toLowerCase() !== 'url(';
+
+/** Address functions nest inside each other, so each string is judged by its own innermost function. */
+function mayNameOutsideAddress(tokens: Token[]): boolean {
+  return tokens.some(({ type, text }, index) => {
+    if (type === FunctionToken) return LATE_VALUE_FUNCTION.test(functionName(text));
+    if (type !== StringToken || KEPT_ADDRESS.test(csstree.string.decode(text).trim())) return false;
+    // image-set("..." type("image/png")): a file type, not an address.
+    const before = tokens[index - 1];
+    return !(before?.type === FunctionToken && functionName(before.text) === 'type');
+  });
+}
+
+/** Index of the token that closes the block opened at `start`, or of the last token when nothing does. */
+function endOfBlock(tokens: Token[], start: number): number {
+  const open: (number | undefined)[] = [];
+  for (let index = start; index < tokens.length; index += 1) {
+    const { type } = tokens[index];
+    if (CLOSERS.has(type)) open.push(CLOSERS.get(type));
+    else if (type === open.at(-1)) open.pop();
+    if (open.length === 0) return index;
+  }
+  return tokens.length - 1;
+}
+
+/** Index of the last token of the at-rule at `start`: its semicolon, its block, or the end of what holds it. */
+function endOfAtRule(tokens: Token[], start: number): number {
+  for (let index = start + 1; index < tokens.length; index += 1) {
+    const { type } = tokens[index];
+    if (type === Semicolon) return index;
+    if (type === RightCurlyBracket) return index - 1;
+    if (!CLOSERS.has(type)) continue;
+    index = endOfBlock(tokens, index);
+    if (type === LeftCurlyBracket) return index;
+  }
+  return tokens.length - 1;
+}
+
+function nestingOf(tokens: Token[]): number {
   let depth = 0;
   let deepest = 0;
-  for (const character of css) {
-    if ('({['.includes(character)) deepest = Math.max(deepest, (depth += 1));
-    else if (')}]'.includes(character)) depth = Math.max(0, depth - 1);
+  for (const { type } of tokens) {
+    if (CLOSERS.has(type)) deepest = Math.max(deepest, (depth += 1));
+    else if (type === RightParenthesis || type === RightSquareBracket || type === RightCurlyBracket)
+      depth = Math.max(0, depth - 1);
   }
   return deepest;
 }
