@@ -190,6 +190,9 @@ Under a project folder:
   a folder change that follows another step, a folder that is missing, a `..` after a symlink, a relative folder
   while CDPATH is set, a glob, any character the shell may split differently, or a shell-state step such as an
   assignment, `popd` or `export`.
+  Such a step asks wherever it sits in the call, before or after the pull. CDPATH is read from the environment the
+  command will get, the start folder is taken as the shell sees it (a link to it counts as a link), and a folder
+  that cannot be entered asks too.
 
 Unchanged: a command the scan cannot follow that names `.claude` anywhere still asks every time
 (`settings-write-unfollowable`); a followed command is judged by the paths it reaches. A write the

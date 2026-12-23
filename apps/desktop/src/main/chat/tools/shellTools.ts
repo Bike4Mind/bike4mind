@@ -29,6 +29,7 @@ import {
 } from './sessionScripts';
 import { gitOwnProgram, gitWritesArePlain } from './gitSessionProgram';
 import { commandEnv, launchCommand, spawnFailure, spawnsDetached } from './commandLaunch';
+import { resolveLoginShellVariables } from './userPath';
 import { commandExit, signalCommandTree } from './commandTree';
 import {
   guardSpellingsForDecision,
@@ -1879,7 +1880,11 @@ export const bashExecute: ToolDefinition = {
     const proxyRoute = takeProxyRoute(planKey);
     const nixDaemon = takeNixDaemonCall(planKey) && plan === 'full';
     try {
-      const pull = plan === 'guard' || plan === 'full' ? readPullCall(command, cwd) : null;
+      // CDPATH as the command will see it: the app's own environment wins over the login shell's.
+      const cdpath = /\b(cd|pushd)\b/.test(command)
+        ? Boolean(process.env.CDPATH ?? (await resolveLoginShellVariables()).CDPATH)
+        : false;
+      const pull = plan === 'guard' || plan === 'full' ? readPullCall(command, cwd, cdpath) : null;
       if (pull !== null) {
         // The same route the call takes, so the check fetch reaches the network the way the call itself would.
         const fetchOnce = async (fetchCommand: string): Promise<string> => {

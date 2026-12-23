@@ -1,4 +1,4 @@
-import { lstatSync, statSync } from 'node:fs';
+import { accessSync, constants, lstatSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { branchTracksUpstream, incomingPlaceChanges, pullRebases } from './shellWrites';
 
@@ -83,6 +83,8 @@ function walk(from: Place, word: string): Place | null {
       } else if (!lstatSync(next).isDirectory()) {
         return null;
       }
+      // A folder that cannot be entered would fail the move and any check fetch run in it.
+      accessSync(next, constants.X_OK);
     } catch {
       return null;
     }
@@ -123,12 +125,18 @@ function gitPart(segment: string, from: Place): GitPart | null {
 }
 
 /** Reads `command` as a chain of plain parts joined by `&&` or `;`, or null when it holds anything else. */
-export function readPullCall(command: string, cwd: string): PullCall | null {
+export function readPullCall(
+  command: string,
+  cwd: string,
+  /** Whether the environment the command will get sets CDPATH, which can send a relative `cd` elsewhere. */
+  cdpath: boolean = Boolean(process.env.CDPATH)
+): PullCall | null {
   if (SHELL_SPECIAL.test(command)) return null;
   const joined = command.replace(/&&/g, ';');
   if (joined.includes('&')) return null;
   const call: PullCall = { fetches: [], targets: [], directory: cwd, modes: [], unreadable: false };
-  let cursor: Place = { directory: cwd, viaLink: false };
+  // The shell starts in the physical folder, so a start reached through a link is not a plain join either.
+  let cursor: Place = { directory: cwd, viaLink: physicalDiffers(cwd) };
   let index = -1;
   let lastUpdate = -1;
   let lastForeign = -1;
@@ -138,7 +146,7 @@ export function readPullCall(command: string, cwd: string): PullCall | null {
   let found = false;
   for (const segment of joined.split(';')) {
     index += 1;
-    const moved = changeDirectory(segment, cursor);
+    const moved = changeDirectory(segment, cursor, cdpath);
     if (moved === null) lastBlind = index;
     if (moved !== undefined) {
       if (moved !== null) cursor = moved;
@@ -190,14 +198,17 @@ export function readPullCall(command: string, cwd: string): PullCall | null {
     }
   }
   if (!found) return null;
-  // A plain `cd` or `pushd` of an existing folder is followed. A step that is not plain git before the update leaves
-  // the call unread; one that moved the shell where it cannot be followed makes the call unreadable, so it asks.
-  if (lastForeign > -1 && lastForeign < lastUpdate) return null;
-  const blind = lastBlind > -1 && lastBlind < lastUpdate;
-  const doubtful = DOUBTFUL.test(command) || (lastDoubt > -1 && lastDoubt <= lastUpdate);
-  if (blind || doubtful) call.unreadable = true;
-  // Where the call runs is not known for certain, so no check fetch is run in a folder that may be the wrong one.
-  if (blind || doubtful) call.fetches = [];
+  // A step the walk cannot follow, a folder change after another step, or a doubtful character anywhere in a call
+  // that updates makes where it runs uncertain, whichever side of the update it sits on: the call asks instead.
+  // Plain steps that are not git before the update still leave the call unread, as before.
+  const uncertain = lastBlind > -1 || lastDoubt > -1 || DOUBTFUL.test(command);
+  if (uncertain) {
+    call.unreadable = true;
+    // No check fetch is run in a folder that may be the wrong one.
+    call.fetches = [];
+  } else if (lastForeign > -1 && lastForeign < lastUpdate) {
+    return null;
+  }
   if (call.targets.includes('')) call.unreadable = true;
   return call;
 }
@@ -207,13 +218,22 @@ export function readPullCall(command: string, cwd: string): PullCall | null {
  * it cannot be followed (no argument, an option, `-`, a folder the walk cannot place, or a relative word the
  * inherited CDPATH could send elsewhere); undefined when the segment is not a folder change.
  */
-function changeDirectory(segment: string, cursor: Place): Place | null | undefined {
+function changeDirectory(segment: string, cursor: Place, cdpath: boolean): Place | null | undefined {
   const words = segment.trim().split(/\s+/);
   if (words[0] !== 'cd' && words[0] !== 'pushd') return undefined;
   const [, folder, ...rest] = words;
   if (folder === undefined || rest.length > 0 || folder.startsWith('-') || folder.startsWith('+')) return null;
-  if (process.env.CDPATH && !/^(\/|\.\.?(\/|$))/.test(folder)) return null;
+  if (cdpath && !/^(\/|\.\.?(\/|$))/.test(folder)) return null;
   return walk(cursor, folder);
+}
+
+/** Whether the shell would start in a different folder than `directory` names (a link on the way, or no such folder). */
+function physicalDiffers(directory: string): boolean {
+  try {
+    return realpathSync(directory) !== directory;
+  } catch {
+    return true;
+  }
 }
 
 /** Builtins and assignments that change the shell's folder or variables, which later git parts are read against. */

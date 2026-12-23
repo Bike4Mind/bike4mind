@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -166,11 +166,45 @@ describe('reading a call that brings commits in', () => {
       ['a glob in -C', 'git -C do[c]s pull'],
       ['-C .. after a symlink move', 'cd link && git -C .. pull'],
       ['-C through a symlink and ..', 'git -C link/.. pull'],
+      ['an unplaceable -C, then a folder change after the pull', 'git -C link/.. pull; cd .'],
+      ['an unplaceable -C, then a fetch after the pull', 'git -C link/.. pull; git -C link/.. fetch'],
+      ['a followed move, then one that cannot be, after the pull', 'cd docs; git pull; cd -'],
+      ['a followed move, then popd, after the pull', 'cd docs; git pull; popd'],
+      ['a followed move, then an assignment, after the pull', 'cd docs; git pull; X=1'],
+      ['a failing part before a move, then a pull and a move', 'git show nosuchref && cd docs; git pull; cd .'],
+      ['a missing folder after the pull', 'cd docs && git pull && cd missing'],
+      ['a folder change after another step', 'git status && cd docs && git pull'],
+      ['a non-ASCII character after the pull', 'git pull; echo caf\u00e9'],
     ])('asks instead of guessing: %s', async (_name, command) => {
       const folder = await arrange();
       const call = readPullCall(command, folder);
       expect(call?.unreadable, command).toBe(true);
       expect(call?.fetches, command).toEqual([]);
+    });
+
+    it('reads CDPATH from the environment the command will get, not only the app process', async () => {
+      const folder = await arrange();
+      expect(readPullCall('cd docs && git pull', folder, true)?.unreadable).toBe(true);
+      expect(readPullCall('cd ./docs && git pull', folder, true)?.unreadable).toBe(false);
+      expect(readPullCall('cd docs && git pull', folder, false)?.unreadable).toBe(false);
+    });
+
+    it('takes a start folder reached through a link as not plain, so a .. from it asks', async () => {
+      const folder = await arrange();
+      expect(readPullCall('cd .. && git pull', join(folder, 'link'))?.unreadable).toBe(true);
+      expect(readPullCall('git -C .. pull', join(folder, 'link'))?.unreadable).toBe(true);
+    });
+
+    it('asks for a folder that cannot be entered, instead of running a check fetch in it', async () => {
+      const folder = await arrange();
+      await chmod(join(folder, 'docs'), 0o000);
+      try {
+        const call = readPullCall('cd docs && git pull', folder);
+        expect(call?.unreadable).toBe(true);
+        expect(call?.fetches).toEqual([]);
+      } finally {
+        await chmod(join(folder, 'docs'), 0o755);
+      }
     });
 
     it('does not follow a relative folder when CDPATH is set, but follows ./ and absolute ones', async () => {
