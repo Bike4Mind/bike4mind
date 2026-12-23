@@ -123,6 +123,7 @@ const basePayload = (jobId: string, attemptIds: string[]) => ({
 describe('emailBatch dispatch', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resolveSendingPolicy.mockResolvedValue(buildSendingPolicy('Example <noreply@example.com>'));
     mockCountAttempts.mockResolvedValue(0);
     mockBonusVariables.mockResolvedValue({ gearLinks: {}, deadlines: {} });
   });
@@ -232,6 +233,14 @@ describe('emailBatch delivery through the event bus', () => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it('fails the record and sends nothing when no sender is configured anywhere', async () => {
+    resolveSendingPolicy.mockResolvedValue(buildSendingPolicy(''));
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-1' }] });
+    expect(sendMocks.claimForSend).not.toHaveBeenCalled();
+    expect(sendMocks.publish).not.toHaveBeenCalled();
   });
 
   it('sends exactly what the shared preview render produces for the same recipient, modulo the token', async () => {

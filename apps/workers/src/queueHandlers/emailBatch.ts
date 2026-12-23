@@ -104,7 +104,9 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       }
 
       // Read once per record: the global sender and the campaign domain lists are admin settings.
-      const sender = resolveCampaignSender(template, await resolveSendingPolicy());
+      const policy = await resolveSendingPolicy();
+      const sender = resolveCampaignSender(template, policy);
+      if (!sender.from && !policy.sendingFrom) throw new Error('No global sender is configured');
 
       // Once per batch: the campaign's bonus links and deadlines ({{gearLink}}, {{bonusEndsAt}}, ...).
       // Without APP_URL nothing renders anyway (renderCampaignForRecipient requires it per attempt).

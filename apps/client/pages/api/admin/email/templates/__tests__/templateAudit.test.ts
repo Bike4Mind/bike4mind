@@ -52,6 +52,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   definedKeys: (data: Record<string, unknown>) => Object.keys(data).filter(key => data[key] !== undefined),
 }));
 
+import { Config } from '@bike4mind/server-utils/utils/config';
 import indexHandler from '../index';
 import idHandler from '../[id]';
 import cloneHandler from '../[id]/clone';
@@ -224,6 +225,19 @@ describe('POST /api/admin/email/templates/:id/test', () => {
     await expect(call(testHandler, 'POST', { email: 'qa@example.com' })).rejects.toThrow();
 
     expect(h.smtpSendEmail).not.toHaveBeenCalled();
+    expect(h.audit).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/admin/email/templates/:id/test with no global sender', () => {
+  it('refuses with the reason and sends nothing', async () => {
+    vi.spyOn(Config, 'MAIL_FROM', 'get').mockReturnValue(undefined as unknown as string);
+
+    await expect(call(testHandler, 'POST', { email: 'qa@example.com' })).rejects.toMatchObject({
+      statusCode: 400,
+      message: 'Failed to send test email: No global sender is configured',
+    });
+    expect(h.publish).not.toHaveBeenCalled();
     expect(h.audit).not.toHaveBeenCalled();
   });
 });
