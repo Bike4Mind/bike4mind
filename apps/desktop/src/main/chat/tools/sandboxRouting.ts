@@ -1793,12 +1793,13 @@ export function ranSandboxedFirstNote(outcome: {
  * `callId` tells apart two identical commands approved in one batch, whose runs go concurrently; without it
  * (outside the chat loop) the command text is the key.
  */
-type PlanKey = { sessionId?: string; callId?: string; tool: string; cwd: string; command: string };
+export type PlanKey = { sessionId?: string; callId?: string; tool: string; cwd: string; command: string };
 
 const MAX_PLANS = 256;
 const plans = new Map<string, SandboxPlan>();
 const proxyRoutes = new Map<string, ProxyRoute>();
 const nixDaemonCalls = new Set<string>();
+const contentWrites = new Map<string, readonly ContentWrite[]>();
 
 function planKey({ sessionId, callId, tool, cwd, command }: PlanKey): string {
   return [sessionId ?? '', callId ?? '', tool, cwd, command].join('\x00');
@@ -1810,6 +1811,7 @@ export function rememberSandboxPlan(key: PlanKey, plan: SandboxPlan): void {
   // A new plan replaces any proxy route an earlier approval of the same call left; rememberProxyRoute follows it.
   proxyRoutes.delete(id);
   nixDaemonCalls.delete(id);
+  contentWrites.delete(id);
   plans.delete(id);
   plans.set(id, plan);
   if (plans.size > MAX_PLANS) plans.delete(plans.keys().next().value as string);
@@ -1874,6 +1876,29 @@ export function rememberNixDaemonCall(key: PlanKey): void {
 /** Whether the run of this call gets the Nix daemon socket; read once, like `takeSandboxPlan`. */
 export function takeNixDaemonCall(key: PlanKey): boolean {
   return nixDaemonCalls.delete(planKey(key));
+}
+
+/** A file or folder that the contents of a session script write; `plain` as in `recordSessionWrite`. */
+export type ContentWrite = { path: string; kind: 'file' | 'tree'; plain: boolean };
+
+/**
+ * Holds what the contents of the scripts a call runs write, until the call runs: a call that is declined writes
+ * nothing. Set after `rememberSandboxPlan` (which clears it).
+ */
+export function rememberContentWrites(key: PlanKey, writes: readonly ContentWrite[]): void {
+  const id = planKey(key);
+  contentWrites.delete(id);
+  if (writes.length === 0) return;
+  contentWrites.set(id, writes);
+  if (contentWrites.size > MAX_PLANS) contentWrites.delete(contentWrites.keys().next().value as string);
+}
+
+/** What the contents this call runs write; read once, like `takeSandboxPlan`. */
+export function takeContentWrites(key: PlanKey): readonly ContentWrite[] {
+  const id = planKey(key);
+  const writes = contentWrites.get(id) ?? [];
+  contentWrites.delete(id);
+  return writes;
 }
 
 /** The proxy route the run of this call may try, or null; read once, like `takeSandboxPlan`. */

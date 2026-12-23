@@ -83,6 +83,7 @@ import {
   npmFamilyParts,
   programOf,
   proxyDeferral,
+  rememberContentWrites,
   rememberNixDaemonCall,
   rememberProxyRoute,
   rememberSandboxPlan,
@@ -97,7 +98,10 @@ import {
   sandboxOffered,
   takeNixDaemonCall,
   takeProxyRoute,
+  takeContentWrites,
   takeSandboxPlan,
+  type ContentWrite,
+  type PlanKey,
   type ProxyRoute,
   type SandboxPlan,
   UNSANDBOXED_PROPERTIES,
@@ -672,7 +676,8 @@ function typedLeavesCodeAlone(typed: ShellScan, files: readonly SessionScriptBod
  * script that runs further session code, and one that deletes recursively give `session-code-unchecked`, which no
  * saved rule covers (decideCall.ts `isOutsideSandboxShell`). Floor items and effects found in the contents are
  * reported under their own codes, as for the typed command. Contents are read at decision time: a background command
- * still running from an earlier call can rewrite a file after this read.
+ * still running from an earlier call can rewrite a file after this read. `writes`: what the contents write, for the
+ * run to record (`recordContentWrites`).
  */
 async function sessionBodyReasons(
   script: SessionScriptRun | null,
@@ -685,7 +690,7 @@ async function sessionBodyReasons(
   context: ToolContext,
   protectedPaths: readonly string[],
   spellings: GuardSpellings
-): Promise<ShellReason[]> {
+): Promise<{ reasons: ShellReason[]; writes: ContentWrite[] }> {
   const reasons: ShellReason[] = [];
   // One sentence per code: the first file that gives it names it.
   const add = (reason: ShellReason): void => {
@@ -696,7 +701,7 @@ async function sessionBodyReasons(
   if (callChangesCode || !script || script.bodies.unlisted) checks(unread);
   const files = script?.bodies.files ?? [];
   // Contents are read before the call runs, so they hold only while nothing the call runs can write before them.
-  const bodyWrites: string[] = [];
+  const bodyWrites: ContentWrite[] = [];
   const writesRunCode = async (written: string): Promise<boolean> => {
     // bash expands a pattern, brace, tilde or variable in a write target, so its spelling says nothing about the file.
     if (/[*?[\]{}~$`]/.test(written)) return true;
@@ -736,12 +741,16 @@ async function sessionBodyReasons(
         continue;
       }
       const writes = [...scan.writes, ...scan.writtenTrees];
-      bodyWrites.push(...writes);
+      const plain = gitWritesArePlain(scan.commands, scan);
+      bodyWrites.push(
+        ...scan.writes.map(path => ({ path, kind: 'file' as const, plain })),
+        ...scan.writtenTrees.map(path => ({ path, kind: 'tree' as const, plain }))
+      );
       // With more than one file to run, an earlier one may change a later one in ways the scan does not report
       // (git rewriting the work tree), so each must only read. A file that writes code the call runs is not read.
       if ((files.length > 1 && !scan.readOnly) || (await anyWritesRunCode(writes))) checks(unread);
-      // What the contents write counts as session-written for this lookup only, so a script that writes a file and
-      // runs it is seen running session code. That is not followed further.
+      // What the contents write counts as session-written for this lookup, so a script that writes a file and runs it
+      // is seen running session code. It is recorded for later calls only when the call runs (`recordContentWrites`).
       const nested = await sessionScriptRun(body, directory, context.sessionId, scan.writes, writes).catch(
         () => undefined
       );
@@ -794,14 +803,22 @@ async function sessionBodyReasons(
   }
   // A file the contents write that the call then runs, which was not session code before the call.
   if (bodyWrites.length > 0) {
-    const again = await lookupAgain(bodyWrites).catch(() => undefined);
+    const again = await lookupAgain(bodyWrites.map(write => write.path)).catch(() => undefined);
     const runs = (found: SessionScriptRun): string[] => [...found.names, ...found.hooks.map(([hook]) => hook)];
     const known = new Set(script ? runs(script) : []);
     if (again === undefined || (again && runs(again).some(name => !known.has(name)))) {
       checks(unread);
     }
   }
-  return reasons;
+  return { reasons, writes: bodyWrites };
+}
+
+/** Records what the contents an approved call runs write, so a later call that runs one of those files sees it. */
+export async function recordContentWrites(context: ToolContext, key: PlanKey): Promise<void> {
+  for (const { path, kind, plain } of takeContentWrites(key)) {
+    if (kind === 'tree') await recordSessionTreeWrite(context, path);
+    else await recordSessionWrite(context, path, { plain });
+  }
 }
 
 /** `scan` again with the linked read-only places as roots, when `scan` only reads and reached outside. */
@@ -1298,7 +1315,7 @@ export async function shellApproval(
   const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   const sessionCodeOutside = sessionCode && !containsSessionCode(launchPlan);
   // A failed check already asks and can only be allowed once.
-  const sessionBody =
+  const contents =
     sessionCodeOutside && !scriptCheckFailed
       ? await sessionBodyReasons(
           script,
@@ -1309,7 +1326,9 @@ export async function shellApproval(
           protectedPaths,
           spellings
         )
-      : [];
+      : { reasons: [], writes: [] };
+  rememberContentWrites(planKey, contents.writes);
+  const sessionBody = contents.reasons;
   // A call holding the Nix daemon socket can fetch through the daemon and pass the socket to child processes.
   const contained = (sandboxed || sandboxOnly) && !gitUnread(scan) && !nixDaemon;
   const secret = readsSecret(scan, protectedPaths, spellings);
@@ -1990,6 +2009,7 @@ export const bashExecute: ToolDefinition = {
     // An agent CLI's `guard-engine` plan keeps its own state writable, which the full profile would not.
     const proxyRoute = takeProxyRoute(planKey);
     const nixDaemon = takeNixDaemonCall(planKey) && plan === 'full';
+    await recordContentWrites(context, planKey);
     try {
       let ranTwice = false;
       if (proxyRoute && (plan === 'guard' || proxyRoute.sandboxOnly) && offered && context.sandboxNetwork) {

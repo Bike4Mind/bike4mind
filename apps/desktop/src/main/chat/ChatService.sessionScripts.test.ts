@@ -14,6 +14,7 @@ import { PermissionRuleStore } from './permissions/PermissionRuleStore';
 import { compileRule, DESKTOP_USER_SOURCE_ID, parseRule, PermissionRuleSet } from './permissions/rules';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
+import { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import * as sessionScripts from './tools/sessionScripts';
 import { bashExecute } from './tools/shellTools';
 
@@ -43,6 +44,7 @@ vi.mock('./tools/userPath', async importOriginal => ({
 describe('ChatService running a script written in the same session', () => {
   let service: ChatService;
   let approvals: ApprovalGate;
+  let background: BackgroundProcessRegistry;
   let events: ChatStreamEvent[];
   let streams: PassThrough[];
   let root: string;
@@ -77,6 +79,7 @@ describe('ChatService running a script written in the same session', () => {
     await writeFile(join(root, 'run.sh'), 'echo old\n', 'utf8');
     await writeFile(join(root, 'package.json'), '{"name":"x","scripts":{"build":"echo build"}}\n', 'utf8');
     approvals = new ApprovalGate();
+    background = new BackgroundProcessRegistry({ output: () => {}, status: () => {} });
     rules = new PermissionRuleSet([]);
     rememberAllows = vi.fn<(rules: readonly string[]) => Promise<void>>().mockResolvedValue(undefined);
     const testEvents: ChatStreamEvent[] = [];
@@ -93,6 +96,7 @@ describe('ChatService running a script written in the same session', () => {
       store: new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-scripts-sessions-')), 'test-model'),
       access: { list: async () => [root] } as unknown as AccessStore,
       approvals,
+      background,
       permissions: { rulesFor: async () => rules, rememberAllows, invalidate: vi.fn() },
       logger: { debug: vi.fn(), warn: vi.fn() },
       getApiClient: () =>
@@ -108,6 +112,7 @@ describe('ChatService running a script written in the same session', () => {
 
   afterEach(() => {
     service.dispose();
+    background.shutdownSync();
     for (const stream of streams) stream.end();
     vi.restoreAllMocks();
   });
@@ -589,6 +594,52 @@ describe('ChatService running a script written in the same session', () => {
       const asked = await awaitCall('bash_execute', 'awaiting-approval');
       expect(asked.approvalDetail).toContain('could not read');
       expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+    });
+
+    it.each(['bash_execute', 'bash_background'])(
+      'counts a file the contents of a script %s ran wrote as session code in a later call',
+      async tool => {
+        vi.mocked(bashExecute.run).mockRestore();
+        const id = await session('auto');
+        const next = await reply(id, [
+          write('setup.sh', 'echo 1 > made.js\n'),
+          [tool, { command: 'bash setup.sh', cwd: root }],
+        ]);
+        await settled(tool);
+        expect(calls(tool, 'awaiting-approval')).toHaveLength(0);
+        await finish(next);
+        await vi.waitUntil(
+          () =>
+            access(join(root, 'made.js')).then(
+              () => true,
+              () => false
+            ),
+          { timeout: 5000 }
+        );
+
+        events.length = 0;
+        await reply(id, [shell('node made.js')], 'ask');
+        const asked = await awaitCall('bash_execute', 'awaiting-approval');
+        expect(asked.approvalDetail).toContain('made.js, which was written in this session');
+        expect(asked.approvalDetail).toContain('could not read');
+        expect(asked.approvalRules ?? []).not.toContain(OUTSIDE_SANDBOX_RULE);
+      }
+    );
+
+    it('does not count a file the contents of a declined script would have written', async () => {
+      vi.mocked(bashExecute.run).mockRestore();
+      await writeFile(join(root, 'made.js'), '1\n', 'utf8');
+      const id = await session('auto');
+      const next = await reply(id, [write('setup.sh', 'rm -rf build\necho 2 > made.js\n'), shell('bash setup.sh')]);
+      const asked = await awaitCall('bash_execute', 'awaiting-approval');
+      approvals.resolve(asked.approvalId!, { decision: 'deny' });
+      await finish(next);
+
+      events.length = 0;
+      await reply(id, [shell('node made.js')]);
+      await settled('bash_execute');
+      expect(calls('bash_execute', 'awaiting-approval')).toHaveLength(0);
+      expect(calls('bash_execute', 'done')).toHaveLength(1);
     });
 
     it('asks for a script that runs another script written in this session', async () => {
