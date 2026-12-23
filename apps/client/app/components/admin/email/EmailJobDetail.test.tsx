@@ -1531,7 +1531,7 @@ describe('EmailJobDetail', () => {
       await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
       expect(screen.getByTestId('email-compose-open-preview-btn')).not.toBeDisabled();
       expectPreviewStatus('checked');
-      expect(screen.getByTestId('email-job-unsaved-chip')).not.toBeVisible();
+      expect(screen.queryByTestId('email-job-unsaved-chip')).toBeNull();
 
       fireEvent.change(screen.getByDisplayValue('Draft job'), { target: { value: 'Renamed' } });
       expectPreviewStatus('unsaved');
@@ -1607,6 +1607,40 @@ describe('EmailJobDetail', () => {
     expect(wide['flex-basis']).toMatch(/^0(px|%)?$/);
     expect(wide['min-width']).toBe('9rem');
     expect(getComputedStyle(screen.getByTestId('email-job-detail-actions')).flexShrink).toBe('0');
+  });
+
+  it('keeps the header height the same whatever chips and Save label it shows', () => {
+    m.job = { ...draftJob(EmailJobOverallStatus.COMPLETE), isTestMode: true };
+    renderDetail('job1');
+
+    const title = screen.getByTestId('email-job-detail-title');
+    expect(getComputedStyle(title).flexWrap).not.toBe('wrap');
+    expect(getComputedStyle(within(title).getByText('Draft job')).whiteSpace).toBe('nowrap');
+    expect(within(title).getByText('Draft job')).toHaveAttribute('title', 'Draft job');
+    expect(declared('email-job-detail-actions', '0px')['flex-basis']).toBe('100%');
+    expect(declared('email-job-detail-actions', '1200px')['flex-basis']).toBe('auto');
+  });
+
+  it('shows the lock hint below the audience cards, so a status change does not move them', () => {
+    m.job = { ...draftJob(EmailJobOverallStatus.DRAFT), status: EmailJobStatus.SCHEDULED };
+    renderDetail('job1');
+
+    const position = screen
+      .getByTestId('email-job-audience-picker')
+      .compareDocumentPosition(screen.getByTestId('email-job-audience-locked-hint'));
+    expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(getComputedStyle(audienceRadio('both')).cursor).toBe('default');
+  });
+
+  it('squares the overlay radio and rings the whole card on keyboard focus', () => {
+    renderDetail('job1');
+
+    const radio = audienceRadio('both');
+    expect(getComputedStyle(radio).borderRadius).toMatch(/^0(px)?$/);
+    const action = radio.parentElement as HTMLElement;
+    expect(getComputedStyle(action).outlineStyle).not.toBe('solid');
+    action.classList.add('Mui-focusVisible');
+    expect(getComputedStyle(action).outline).toContain('2px solid');
   });
 
   describe('copy link', () => {

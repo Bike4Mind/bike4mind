@@ -86,6 +86,7 @@ import { ActionDialog } from '../shared/ActionDialog';
 import { AdminDialog } from '../shared/AdminDialog';
 import { DataTable, type DataColumn } from '../shared/DataTable';
 import { EmptyState } from '../shared/EmptyState';
+import { adminFocus } from '../shared/adminStyles';
 
 // Email attempt for Activity History
 interface EmailAttempt {
@@ -834,24 +835,24 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
           Back to Campaigns
         </Button>
 
-        {/* Below sm the title gets its own row under Back and Save, so neither squeezes the other.
-            From sm up its minimum width wraps the actions to a second row before words break. */}
+        {/* The header's height must not depend on the chips or the Save label, which change later and would move
+            the form below. So the title is one line, and below lg the actions always have their own row. */}
         <Stack
           data-testid="email-job-detail-title"
           direction="row"
           alignItems="center"
           useFlexGap
           sx={{
-            flexWrap: 'wrap',
             gap: 1,
             minWidth: { xs: 0, sm: '9rem' },
+            minHeight: '1.75rem',
             flex: { xs: '1 1 100%', sm: '1 1 0%' },
             order: { xs: 1, sm: 0 },
             justifyContent: { xs: 'flex-start', sm: 'center' },
             '& .MuiChip-root': { flexShrink: 0 },
           }}
         >
-          <Typography level="h4" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+          <Typography level="h4" noWrap title={job?.name} sx={{ minWidth: 0 }}>
             {isEditing ? job?.name || 'Edit Campaign' : 'Create Campaign'}
           </Typography>
           {job?.overallStatus && job.overallStatus !== EmailJobOverallStatus.DRAFT && (
@@ -876,18 +877,19 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
               TEST
             </Chip>
           )}
-          {/* Keeps its space while hidden: a save clears it later, and the form below must not move then. */}
-          <Chip
-            size="sm"
-            color="warning"
-            data-testid="email-job-unsaved-chip"
-            sx={{ visibility: hasUnsavedChanges || rewardDirty ? 'visible' : 'hidden' }}
-          >
-            Unsaved
-          </Chip>
+          {(hasUnsavedChanges || rewardDirty) && (
+            <Chip size="sm" color="warning" data-testid="email-job-unsaved-chip">
+              Unsaved
+            </Chip>
+          )}
         </Stack>
 
-        <Stack data-testid="email-job-detail-actions" direction="row" spacing={1} sx={{ flexShrink: 0, ml: 'auto' }}>
+        <Stack
+          data-testid="email-job-detail-actions"
+          direction="row"
+          spacing={1}
+          sx={{ flexShrink: 0, flexBasis: { xs: '100%', lg: 'auto' }, justifyContent: 'flex-end', ml: 'auto' }}
+        >
           {isEditing && jobId && (
             <Tooltip title="Copy a link to this campaign (admins only)">
               <Button
@@ -925,6 +927,8 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
               onClick={handleSave}
               loading={isSaving}
               disabled={!canSave}
+              // The longer label must stay on one line on a phone too, or the header grows with it.
+              sx={raisedMaxSpend === null ? undefined : { whiteSpace: 'nowrap', fontSize: { xs: 'xs', sm: 'sm' } }}
             >
               {raisedMaxSpend === null ? 'Save' : `Save (max spend ${raisedMaxSpend.toLocaleString('en-US')} credits)`}
             </Button>
@@ -1079,13 +1083,6 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
             <EmailComposeStep id="audience">
               <Stack spacing={3} sx={{ pt: 1 }}>
-                {audienceLocked && (
-                  <Typography level="body-sm" data-testid="email-job-audience-locked-hint">
-                    The template, recipients and test mode are locked while the campaign is scheduled or queued. Cancel
-                    the schedule to change them.
-                  </Typography>
-                )}
-
                 <RadioGroup
                   value={formData.recipientType ?? ''}
                   data-testid="email-job-audience-picker"
@@ -1124,10 +1121,18 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                             sx={{ mt: 0.5 }}
                             disabled={!canEditAudience}
                             slotProps={{
+                              // globals.css hides Joy's radio focus ring app-wide.
+                              action: { sx: adminFocus },
                               input: {
                                 'aria-label': countText ? `${label}, ${countText}` : label,
                                 'aria-describedby': descriptionId,
-                                sx: { cursor: canEditAudience ? 'pointer' : 'default' },
+                                // globals.css rounds every radio input, which would leave the card's corners dead.
+                                sx: {
+                                  '&&': {
+                                    borderRadius: '0 !important',
+                                    cursor: `${canEditAudience ? 'pointer' : 'default'} !important`,
+                                  },
+                                },
                               },
                             }}
                           />
@@ -1176,6 +1181,14 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                     );
                   })}
                 </RadioGroup>
+
+                {/* Below the cards: the lock comes and goes with the campaign's status and must not move them. */}
+                {audienceLocked && (
+                  <Typography level="body-sm" data-testid="email-job-audience-locked-hint">
+                    The template, recipients and test mode are locked while the campaign is scheduled or queued. Cancel
+                    the schedule to change them.
+                  </Typography>
+                )}
 
                 {formData.recipientType === 'specific_emails' && (
                   <FormControl>

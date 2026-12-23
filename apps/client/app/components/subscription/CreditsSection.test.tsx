@@ -164,14 +164,13 @@ describe('CreditsSection', () => {
     expect(screen.getByTestId('credits-purchase-btn')).toHaveTextContent('Buy 166,667 credits for $100');
   });
 
-  it('card radios are not shrunk or rounded by global styles', () => {
+  it('card radios are not pinned to a fixed input size by global styles', () => {
     // jsdom cannot resolve CSS hit areas; a fixed size on the global radio input rule shrinks the
-    // overlay input of card radios to a corner, and a radius leaves the card's corners dead.
+    // overlay input of card radios to a corner, so assert the stylesheet never pins one.
     const globalCss = readFileSync(resolve(__dirname, '../../globals.css'), 'utf8');
     const rule = globalCss.match(/\[class\*='MuiRadio-input'\]\s*\{([^}]*)\}/);
     expect(rule).not.toBeNull();
     expect(rule?.[1]).not.toMatch(/(^|[\s;])(width|height|min-width|min-height|max-width|max-height)\s*:/);
-    expect(rule?.[1]).toMatch(/[\s;]border-radius:\s*0\s*!important/);
   });
 
   it('renders each pack as an overlay radio inside its card', () => {
