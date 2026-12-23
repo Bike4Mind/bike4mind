@@ -9,13 +9,15 @@ import type {
   AdminUsersBulkUndoResult,
 } from '@bike4mind/server-utils/app/utils/adminUsersBulk';
 import type { ApprovalPendingResponse } from '@client/app/hooks/data/adminApprovals';
+import { adminActionCountsQueryKey } from '@client/app/hooks/data/adminActionCounts';
 import { SHADOW_DETECTIONS_QUERY_KEY } from '@client/app/hooks/data/shadowDetections';
 
-// Detections list each case's account status and build their briefs from it.
+// Detections list each case's account status and build their briefs from it; the sidebar badge counts them.
 const invalidateAfterWrite = (queryClient: ReturnType<typeof useQueryClient>) =>
   Promise.all([
     queryClient.invalidateQueries({ queryKey: adminUsersQueryKey }),
     queryClient.invalidateQueries({ queryKey: SHADOW_DETECTIONS_QUERY_KEY }),
+    queryClient.invalidateQueries({ queryKey: adminActionCountsQueryKey }),
   ]);
 
 /** Dry run: writes nothing. `null` keeps it idle while the dialog's inputs are incomplete. */

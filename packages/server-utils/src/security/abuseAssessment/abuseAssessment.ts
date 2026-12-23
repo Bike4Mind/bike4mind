@@ -505,7 +505,8 @@ const RUN_ENDING_SKIPS: ReadonlySet<AbuseAssessmentSkipReason> = new Set([
 ]);
 
 /**
- * The hourly sweep: assesses unreviewed detections inside the rollout, newest first. Only fresh
+ * The hourly sweep: assesses unreviewed detections inside the rollout, newest first, then detections
+ * confirmed by one account's suspension whose other accounts are still active. Only fresh
  * assessments count toward the run's cap, so detections already judged (cache hits) never crowd out
  * older ones. Settings are re-read after each fresh assessment, so switching the feature off stops a
  * run in progress.
@@ -528,11 +529,18 @@ export async function sweepAbuseAssessments({
 
   const { config } = settings;
   const since = new Date(now.getTime() - config.sweepLookbackHours * 60 * 60 * 1000);
-  const candidates = (
-    await shadowDetectionRepository.listUnreviewedSince(since, config.maxAssessmentsPerSweep * 10, {
-      excludeDetectors: SELF_ASSESSED_SHADOW_DETECTORS,
-    })
-  ).filter(detection => rolloutBucket(detection.id) < config.sweepRolloutPercent);
+  const scanLimit = config.maxAssessmentsPerSweep * 10;
+  const scope = { excludeDetectors: SELF_ASSESSED_SHADOW_DETECTORS };
+  // Ungraded detections come first, so the graded ones only ever use what is left of the run's cap.
+  const candidates = [
+    ...(await shadowDetectionRepository.listUnreviewedSince(since, scanLimit, scope)),
+    ...(await shadowDetectionRepository
+      .listSuspensionConfirmedStillActive(since, scanLimit, scope)
+      .catch((error: unknown) => {
+        logger.error('Reading confirmed detections with active accounts failed', error);
+        return [];
+      })),
+  ].filter(detection => rolloutBucket(detection.id) < config.sweepRolloutPercent);
 
   const tally = { considered: 0, assessed: 0, cached: 0, errors: 0, skipped: {} as Record<string, number> };
   for (const detection of candidates) {

@@ -19,6 +19,7 @@ import {
   abuseEvalSetRepository,
   shadowDetectionRepository,
   campaignWatchRepository,
+  detectionKeepActiveRepository,
   withTransaction,
   deleteFeedbackAiForUser,
   deleteOrgAlertsForUser,
@@ -610,6 +611,7 @@ export async function purgeAccountContent(userId: string, { logger, assertLease 
   await authEventRepository.deleteAllForUser(userId);
   await shadowDetectionRepository.removeUser(userId);
   await campaignWatchRepository.removeUser(userId);
+  await detectionKeepActiveRepository.removeUser(userId);
   await abuseEvalSetRepository.removeUser(userId);
   logger.info(`[AccountDeletion] Purged personal content for user ${userId}`);
 }

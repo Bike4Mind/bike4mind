@@ -273,6 +273,12 @@ Select several rows to use **Approve accounts** or **Suspend accounts** on all o
 
 In **Detections**, open a row with **Review evidence** (it reads **View review** once the row has a verdict), and check the linked accounts and their Activity before you record a verdict. Recording a verdict needs `users:moderate`. **Group detections by account** puts a single account's rows together, and **Save and next** moves through the rows in the order shown. The **How this page works** guide explains the page; hide it with its close button and bring it back with the **How this page works** link. The choice is kept in your browser.
 
+### Accounts still active in confirmed cases
+
+Recording **Confirmed abuse** does not suspend the accounts in a case. When accounts linked directly to a confirmed case detected in the last 30 days are still active, a notice above the filters shows how many. Choose **Review and suspend** to open the bulk suspend dialog for them; nothing changes until you confirm it, which needs `users:moderate`. The same accounts count toward the **Detections** badge in the sidebar.
+
+If an account is fine, open the case's evidence and choose **Keep active** next to the account, then give a reason. The account leaves the notice and the badge, for later cases too, until someone chooses **Undo**. Both changes are recorded in the audit log.
+
 ### Watching a group of accounts
 
 When you need more time, create a watch: choose **Watch** on a detection row or **Watch campaign** in its review, or **Watch these accounts** on the dashboard's AI advisory. In the **Watch accounts** dialog, give the watch a name (up to 80 characters) and a reason, then click **Create watch**. The watch saves the exact group of accounts you selected, up to 500. A group with omitted accounts cannot be watched. If those exact accounts already have an open watch, it opens instead.
