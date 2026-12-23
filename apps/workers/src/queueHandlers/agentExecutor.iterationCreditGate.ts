@@ -198,7 +198,8 @@ export async function stopCappedIteration(args: IterationCapGateArgs, deps: Iter
 /**
  * The `stopCappedIteration` rule for a background subagent, which shares the cap of the loop run that spawned it
  * with that run and its other background subagents (`readPoolSpent`). Resolves to the refusal message, or null.
- * Subagents check on their own schedules, so each can end up to about one iteration past the cap.
+ * Subagents check on their own schedules, so each can end about one iteration past the cap, plus whatever its own
+ * in-process delegations spent: those are only seen once they finish.
  */
 export function createSharedCapReader(deps: {
   creditCap: number;

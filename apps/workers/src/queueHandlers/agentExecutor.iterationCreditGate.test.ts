@@ -6,7 +6,9 @@ import type { ModelInfo } from '@bike4mind/common';
 import { nextIterationCredits } from './agentExecutor.billing';
 import {
   ACCOUNT_CHECK_FAILED_MESSAGE,
+  createSharedCapReader,
   createSubagentAccountCheck,
+  RUN_CREDIT_CAP_MESSAGE,
   latchedAccountDenial,
   aggregationWakeStartIteration,
   aggregationGraceReasonOf,
@@ -560,5 +562,20 @@ describe('latchedAccountDenial', () => {
     expect(stopped).toBe(false);
     expect(read).toHaveBeenCalledTimes(1);
     expect(deps.markFailed).not.toHaveBeenCalled();
+  });
+});
+
+describe('createSharedCapReader', () => {
+  const read = (spent: number, creditCap: number) =>
+    createSharedCapReader({
+      creditCap,
+      modelInfo: undefined,
+      readPoolSpent: async () => spent,
+      logger: { warn: vi.fn() },
+    })(0);
+
+  it('refuses once the shared spend reaches the cap', async () => {
+    await expect(read(9, 10)).resolves.toBeNull();
+    await expect(read(10, 10)).resolves.toBe(RUN_CREDIT_CAP_MESSAGE);
   });
 });

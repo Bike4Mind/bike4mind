@@ -125,6 +125,8 @@ export async function localSmokeOnly(
   lookup?: (host: string) => Promise<string[]>
 ): Promise<{
   guards: LoopStageGuards | undefined;
+  /** The kept smoke URL was set on the web (see smokeUrl). */
+  smokeFromWeb?: true;
   webSmokeCommand?: string;
   webSmokeUrl?: { url: string; refusal: string };
 }> {
@@ -135,7 +137,9 @@ export async function localSmokeOnly(
   if ('url' in smoke) {
     if (localSmoke && 'url' in localSmoke && localSmoke.url === smoke.url) return { guards: claimed };
     const refusal = await webSmokeUrlRefusal(smoke.url, lookup);
-    return refusal ? { guards: rest, webSmokeUrl: { url: smoke.url, refusal } } : { guards: claimed };
+    return refusal
+      ? { guards: rest, webSmokeUrl: { url: smoke.url, refusal } }
+      : { guards: claimed, smokeFromWeb: true };
   }
   if (localSmoke && 'command' in localSmoke && localSmoke.command === smoke.command) return { guards: claimed };
   return { guards: rest, webSmokeCommand: smoke.command };
@@ -287,7 +291,7 @@ export const publicOnlyLookup =
 /** `fetch` cannot be given a lookup, so a web smoke URL is requested through node:http(s). Redirects are not followed. */
 const publicFetch = (url: string, signal: AbortSignal): ReturnType<SmokeDeps['fetch']> =>
   new Promise((resolve, reject) => {
-    const request = url.startsWith('https:') ? httpsRequest : httpRequest;
+    const request = new URL(url).protocol === 'https:' ? httpsRequest : httpRequest;
     request(
       url,
       { signal, lookup: publicOnlyLookup(), agent: false, headers: { accept: '*/*', 'user-agent': 'node' } },
@@ -316,19 +320,29 @@ export const realSmokeDeps: SmokeDeps = {
 
 const MAX_SMOKE_REDIRECTS = 5;
 
-/** Follows redirects itself so a public smoke URL cannot hop to an address webSmokeUrlRefusal refuses. */
-async function smokeUrl(url: string, deps: SmokeDeps): Promise<CheckResult> {
+/**
+ * Follows redirects itself so every hop is judged by webSmokeUrlRefusal. A URL set on this Mac is judged only when
+ * it starts at a public address; one set on the web (`fromWeb`) always is, whatever its host resolves to by now.
+ */
+async function smokeUrl(url: string, fromWeb: boolean, deps: SmokeDeps): Promise<CheckResult> {
+  const publicOnly = fromWeb || (await webSmokeUrlRefusal(url, deps.lookup?.bind(deps))) === null;
   const signal = AbortSignal.timeout(60_000);
-  const publicOnly = (await webSmokeUrlRefusal(url, deps.lookup?.bind(deps))) === null;
   let current = url;
   for (let hop = 0; hop <= MAX_SMOKE_REDIRECTS; hop++) {
+    const refusal = publicOnly ? await webSmokeUrlRefusal(current, deps.lookup?.bind(deps)) : null;
+    if (refusal)
+      return {
+        ok: false,
+        reason:
+          hop === 0
+            ? `smoke check failed: ${url} is not fetched from this Mac (${refusal})`
+            : `smoke check failed: ${url} redirected to an address this Mac does not fetch`,
+      };
     const response = await deps.fetch(current, { signal, redirect: 'manual', publicOnly });
     if (response.status >= 200 && response.status < 300) return { ok: true };
     const location = response.status >= 300 && response.status < 400 ? response.headers?.get('location') : null;
     if (!location) return { ok: false, reason: `smoke check failed: ${current} answered ${response.status}` };
     current = new URL(location, current).toString();
-    if (publicOnly && (await webSmokeUrlRefusal(current, deps.lookup?.bind(deps))))
-      return { ok: false, reason: `smoke check failed: ${url} redirected to an address this Mac does not fetch` };
   }
   return { ok: false, reason: `smoke check failed: ${url} redirected more than ${MAX_SMOKE_REDIRECTS} times` };
 }
@@ -336,10 +350,11 @@ async function smokeUrl(url: string, deps: SmokeDeps): Promise<CheckResult> {
 export async function runSmoke(
   smoke: LoopSmokeCheck,
   cwd: string,
+  fromWeb: boolean,
   deps: SmokeDeps = realSmokeDeps
 ): Promise<CheckResult> {
   try {
-    if ('url' in smoke) return await smokeUrl(smoke.url, deps);
+    if ('url' in smoke) return await smokeUrl(smoke.url, fromWeb, deps);
     await deps.run(smoke.command, cwd, SMOKE_TIMEOUT_MS);
     return { ok: true };
   } catch (err) {

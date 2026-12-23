@@ -770,7 +770,8 @@ export class LocalLoopScheduler {
       lane.merged,
       stage,
       loop?.directory ?? '',
-      async () => (await this.deps.chat.getSession(lane.sessionId))?.project?.workingDirectory ?? loop?.directory ?? ''
+      async () => (await this.deps.chat.getSession(lane.sessionId))?.project?.workingDirectory ?? loop?.directory ?? '',
+      false
     ).catch((err: unknown) => ({ ok: false as const, reason: `post-merge check failed: ${String(err)}` }));
     await this.finish(
       lane,

@@ -160,7 +160,8 @@ export async function afterMergeChecks(
   merged: LoopMerged | undefined,
   guards: LoopStageGuards | undefined,
   directory: string,
-  smokeCwd: () => Promise<string>
+  smokeCwd: () => Promise<string>,
+  smokeFromWeb: boolean
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   // No merge sha means the PR went to the merge queue, which may still drop it: wait for it to land.
   if (merged && (guards?.deployWorkflow || !merged.mergeSha)) {
@@ -177,7 +178,7 @@ export async function afterMergeChecks(
     if (!deployed.ok) return deployed;
   }
   if (merged && guards?.smoke) {
-    const smoked = await runSmoke(guards.smoke, await smokeCwd(), deps.smoke);
+    const smoked = await runSmoke(guards.smoke, await smokeCwd(), smokeFromWeb, deps.smoke);
     if (!smoked.ok) return smoked;
   }
   return { ok: true };

@@ -172,8 +172,8 @@ describe('runSmoke', () => {
   });
 
   it('checks a URL for 2xx', async () => {
-    expect(await runSmoke({ url: 'https://example.com' }, '/', deps(204))).toEqual({ ok: true });
-    expect(await runSmoke({ url: 'https://example.com' }, '/', deps(502))).toMatchObject({ ok: false });
+    expect(await runSmoke({ url: 'https://example.com' }, '/', true, deps(204))).toEqual({ ok: true });
+    expect(await runSmoke({ url: 'https://example.com' }, '/', true, deps(502))).toMatchObject({ ok: false });
   });
 
   it('follows a redirect only while every hop stays on a public address', async () => {
@@ -186,7 +186,7 @@ describe('runSmoke', () => {
       lookup: async (host: string) => (host === 'rebind.example.com' ? ['127.0.0.1'] : ['93.184.216.34']),
     });
     const ok = hops({ 'https://example.com/': '/health' });
-    expect(await runSmoke({ url: 'https://example.com/' }, '/', ok)).toEqual({ ok: true });
+    expect(await runSmoke({ url: 'https://example.com/' }, '/', true, ok)).toEqual({ ok: true });
     expect(ok.fetch).toHaveBeenLastCalledWith(
       'https://example.com/health',
       expect.objectContaining({ redirect: 'manual' })
@@ -194,7 +194,7 @@ describe('runSmoke', () => {
 
     for (const target of ['http://127.0.0.1:8080/admin', 'http://rebind.example.com/']) {
       const blocked = hops({ 'https://example.com/': target });
-      const result = await runSmoke({ url: 'https://example.com/' }, '/', blocked);
+      const result = await runSmoke({ url: 'https://example.com/' }, '/', true, blocked);
       expect(result).toEqual({
         ok: false,
         reason: 'smoke check failed: https://example.com/ redirected to an address this Mac does not fetch',
@@ -203,10 +203,10 @@ describe('runSmoke', () => {
     }
 
     const local = hops({ 'http://localhost:3000/': 'http://localhost:3000/health' });
-    expect(await runSmoke({ url: 'http://localhost:3000/' }, '/', local)).toEqual({ ok: true });
+    expect(await runSmoke({ url: 'http://localhost:3000/' }, '/', false, local)).toEqual({ ok: true });
 
     const loop = hops({ 'https://example.com/a': '/b', 'https://example.com/b': '/a' });
-    expect(await runSmoke({ url: 'https://example.com/a' }, '/', loop)).toMatchObject({
+    expect(await runSmoke({ url: 'https://example.com/a' }, '/', true, loop)).toMatchObject({
       ok: false,
       reason: expect.stringMatching(/redirected more than/),
     });
@@ -215,10 +215,25 @@ describe('runSmoke', () => {
   it('asks for a public address on every hop, except for a URL this Mac named itself', async () => {
     const fetch = vi.fn(async () => ({ status: 200 }));
     const smoke = { fetch, run: async () => undefined, lookup: async () => ['93.184.216.34'] };
-    await runSmoke({ url: 'https://example.com/' }, '/', smoke);
+    await runSmoke({ url: 'https://example.com/' }, '/', true, smoke);
     expect(fetch).toHaveBeenLastCalledWith('https://example.com/', expect.objectContaining({ publicOnly: true }));
-    await runSmoke({ url: 'http://localhost:3000/' }, '/', smoke);
+    await runSmoke({ url: 'http://localhost:3000/' }, '/', false, smoke);
     expect(fetch).toHaveBeenLastCalledWith('http://localhost:3000/', expect.objectContaining({ publicOnly: false }));
+  });
+
+  it('refuses a web URL whose host turned private after the claim was checked', async () => {
+    const fetch = vi.fn(async () => ({ status: 200 }));
+    const smoke = { fetch, run: async () => undefined, lookup: async () => ['127.0.0.1'] };
+    expect(await runSmoke({ url: 'https://example.com/' }, '/', true, smoke)).toMatchObject({
+      ok: false,
+      reason: expect.stringMatching(/not fetched from this Mac/),
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('requests an https URL over https however its scheme is written', async () => {
+    const init = { signal: AbortSignal.timeout(5_000), redirect: 'manual' as const, publicOnly: true };
+    await expect(realSmokeDeps.fetch('HTTPS://localhost:1/', init)).rejects.toThrow('public address');
   });
 
   it('requests a web smoke URL from the address it checked', async () => {
@@ -255,8 +270,8 @@ describe('runSmoke', () => {
   });
 
   it('checks a command for exit 0', async () => {
-    expect(await runSmoke({ command: 'true' }, '/', deps(200))).toEqual({ ok: true });
-    expect(await runSmoke({ command: 'false' }, '/', deps(200, true))).toMatchObject({
+    expect(await runSmoke({ command: 'true' }, '/', true, deps(200))).toEqual({ ok: true });
+    expect(await runSmoke({ command: 'false' }, '/', true, deps(200, true))).toMatchObject({
       ok: false,
       reason: expect.stringMatching(/exit 1/),
     });
@@ -266,7 +281,8 @@ describe('runSmoke', () => {
 describe('localSmokeOnly', () => {
   it('keeps public URL smokes and locally named commands, and takes out any other command', async () => {
     const url = { smoke: { url: 'https://app.example.com/health' }, holdLabels: ['hold'] };
-    expect(await localSmokeOnly(url, undefined)).toEqual({ guards: url });
+    expect(await localSmokeOnly(url, undefined)).toEqual({ guards: url, smokeFromWeb: true });
+    expect(await localSmokeOnly(url, { smoke: url.smoke })).toEqual({ guards: url });
     const web = { deployWorkflow: 'deploy.yml', smoke: { command: 'rm -rf ~' } };
     expect(await localSmokeOnly(web, undefined)).toEqual({
       guards: { deployWorkflow: 'deploy.yml' },

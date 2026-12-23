@@ -475,7 +475,7 @@ export class LoopRunner {
   /** After a merge: the stage's deploy workflow, then its smoke check. Either failing blocks the ticket. */
   private async postTurnChecks(lane: Lane, answer: string): Promise<Outcome> {
     const smoke = this.deps.smoke ?? realSmokeDeps;
-    const { guards, webSmokeCommand, webSmokeUrl } = await localSmokeOnly(
+    const { guards, smokeFromWeb, webSmokeCommand, webSmokeUrl } = await localSmokeOnly(
       stricterGuards(lane.claim.stage.guards, lane.policy.guards),
       lane.policy.guards,
       smoke.lookup
@@ -485,7 +485,8 @@ export class LoopRunner {
       lane.merged,
       guards,
       lane.policy.directory,
-      async () => (await this.deps.chat.getSession(lane.sessionId))?.project?.workingDirectory ?? lane.policy.directory
+      async () => (await this.deps.chat.getSession(lane.sessionId))?.project?.workingDirectory ?? lane.policy.directory,
+      smokeFromWeb === true
     );
     if (!checked.ok) return { outcome: 'blocked', reason: checked.reason, answer };
     if (lane.merged && webSmokeCommand)
