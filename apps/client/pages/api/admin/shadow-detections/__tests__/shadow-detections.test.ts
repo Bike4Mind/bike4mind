@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   releaseAfterVerdict: vi.fn(),
   loadCaseBriefs: vi.fn(),
   accountActivity: vi.fn(),
+  nonApiUsage: vi.fn(),
 }));
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
 // The permission gate itself is adminApi's (covered by its own tests); these assert each route declares it.
@@ -51,6 +52,7 @@ vi.mock('@bike4mind/database', () => ({
     addVerdicts: h.addVerdicts,
     listContext: h.listContext,
   },
+  usageEventRepository: { nonApiUsageByUsers: h.nonApiUsage },
   // Grading must never act on the accounts a detection names: any write here fails the test.
   userRepository: { update: h.userWrite, updateOne: h.userWrite, setRiskReviewState: h.userWrite },
   userApiKeyRepository: { update: h.userWrite },
@@ -128,6 +130,7 @@ beforeEach(async () => {
   h.releaseAfterVerdict.mockReset().mockResolvedValue(undefined);
   h.loadCaseBriefs.mockReset().mockResolvedValue({ caseAccounts: [], briefs: [] });
   h.accountActivity.mockReset().mockResolvedValue([]);
+  h.nonApiUsage.mockReset().mockResolvedValue({});
   if (!h.handlers.list) await loadRoutes();
 });
 
@@ -319,6 +322,43 @@ describe('GET /api/admin/shadow-detections', () => {
       { userId: 'u1', lastApiKeyUseAt: keyUse.toISOString(), receivedSignupGrant: true },
       { userId: 'u2', lastApiKeyUseAt: null, receivedSignupGrant: false },
     ]);
+  });
+
+  it('returns the current non-API usage of accounts on fast-key detections only, with zero for none', async () => {
+    const lastAt = new Date('2026-12-15T11:56:00Z');
+    h.list.mockResolvedValue({
+      data: [
+        item({ userIds: ['burst'] }),
+        item({ detector: 'fastKeyFarming', userIds: ['u1'] }),
+        item({ detector: 'fastKeyFarming', userIds: ['u2'] }),
+      ],
+      truncated: false,
+    });
+    h.nonApiUsage.mockResolvedValue({ u1: { events: 3, lastAt } });
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(h.nonApiUsage).toHaveBeenCalledExactlyOnceWith(['u1', 'u2']);
+    expect(res._getJSONData().nonApiUsage).toEqual([
+      { userId: 'u1', events: 3, lastAt: lastAt.toISOString() },
+      { userId: 'u2', events: 0, lastAt: null },
+    ]);
+  });
+
+  it('lists the detections with no usage entries, not zeros, when that read fails', async () => {
+    h.list.mockResolvedValue({ data: [item({ detector: 'fastKeyFarming' })], truncated: false });
+    h.nonApiUsage.mockRejectedValue(new Error('aggregate timed out'));
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toMatchObject({ data: [{ id: DETECTION_ID }], nonApiUsage: [] });
+    expect((req as unknown as { logger: { warn: ReturnType<typeof vi.fn> } }).logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/non-API usage/i),
+      { errorName: 'Error' }
+    );
   });
 
   it('still lists the detections without account activity when that read fails', async () => {

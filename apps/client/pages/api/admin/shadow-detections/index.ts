@@ -4,7 +4,7 @@ import {
   shadowDetectionListQuerySchema,
   shadowDetectionListSchema,
 } from '@bike4mind/common';
-import { shadowDetectionRepository, userRepository } from '@bike4mind/database';
+import { shadowDetectionRepository, usageEventRepository, userRepository } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
@@ -20,7 +20,7 @@ export const SHADOW_DETECTIONS_RATE_LIMIT = 60;
 /**
  * The admin Detections page: what the abuse detectors would have done (shadow detections), newest
  * first, with per-detector, per-policy verdict counts, the current state and API key and grant activity
- * of the accounts they name and a deterministic case brief per detection. A failed brief or activity read leaves
+ * of the accounts they name, the current non-API usage of the accounts on fast-key farming detections, and a deterministic case brief per detection. A failed brief, activity or usage read leaves
  * that part out, not the page.
  * Read-only; grading is POST ./verdict (one) or ./bulk-verdict (several).
  */
@@ -51,6 +51,24 @@ const handler = adminApi({
         });
         return [];
       });
+      const fastKeyUserIds = [
+        ...new Set(data.filter(item => item.detector === 'fastKeyFarming').flatMap(item => item.userIds)),
+      ];
+      const nonApiUsageRead = usageEventRepository
+        .nonApiUsageByUsers(fastKeyUserIds)
+        .then(usage =>
+          fastKeyUserIds.map(userId => ({
+            userId,
+            events: usage[userId]?.events ?? 0,
+            lastAt: usage[userId]?.lastAt ?? null,
+          }))
+        )
+        .catch((error: unknown) => {
+          req.logger.warn('Detection non-API usage could not be read; listing without it', {
+            errorName: error instanceof Error ? error.name : typeof error,
+          });
+          return [];
+        });
       const { caseAccounts, briefs } = await loadCaseBriefs({
         items: data,
         burstPeers,
@@ -67,6 +85,7 @@ const handler = adminApi({
         return { caseAccounts: [], briefs: [] };
       });
       const accountActivity = await activityRead;
+      const nonApiUsage = await nonApiUsageRead;
       res.setHeader('Cache-Control', 'private, no-store');
       respond(res, shadowDetectionListSchema, {
         data,
@@ -74,6 +93,7 @@ const handler = adminApi({
         summary,
         accounts,
         accountActivity,
+        nonApiUsage,
         burstPeers,
         reviewers,
         caseAccounts,
