@@ -5706,7 +5706,7 @@
                 "model"
               ]
             },
-            "description": "Grouped by the model each request asked for, which is not always the model that ran."
+            "description": "Grouped by the model each request asked for, with a retired id counted under its successor. This is not always the model that ran."
           },
           "byAttempt": {
             "type": "array",
