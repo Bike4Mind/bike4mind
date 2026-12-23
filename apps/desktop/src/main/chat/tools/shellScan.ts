@@ -211,9 +211,9 @@ export interface ShellScan {
   /** Set when the script exports or rebinds an environment variable every later part inherits, so its parts are not decided one by one. */
   setsEnvironment?: true;
   /**
-   * Each `unset`, `[ ]`, `[[ ]]`, `(( ))` and `case` in the script, which `commands` need not list. A consumer that needs
-   * the call to be made only of `commands` refuses any of them; one that asks whether a later part may run
-   * differently reads `changesState`.
+   * Each `unset`, `[ ]`, `[[ ]]`, `(( ))` and `case` in the script, which `commands` need not list. A `(( ))` that
+   * parses as a command, such as `((N=1))`, is in `commands` instead. A consumer that needs the call to be made only of
+   * `commands` refuses any of them; one that asks whether a later part may run differently reads `changesState`.
    */
   unlistedForms?: UnlistedForm[];
   /** A `git config` key the script sets that makes git run a program, such as `core.fsmonitor`. */
@@ -1621,7 +1621,7 @@ function descriptorVariable(node: Node): string | null {
   return touching ? name : null;
 }
 
-/** `(( ))` parses as a `test_command` too. */
+/** Most `(( ))` parse as a `test_command` too; the rest, such as `((N=1))`, parse as commands and are listed so. */
 const UNLISTED_FORMS: ReadonlySet<string> = new Set(['unset_command', 'test_command', 'case_statement']);
 
 /** An assignment, `++` or `--` in arithmetic text whose quoting is removed, whichever variable it names. */
@@ -1639,13 +1639,14 @@ const MAX_EXPANSION_DEPTH = 100;
  * Reads the source of a test, a `case` word or its patterns as bash does, from the text alone: the parse splits some
  * expansions and leaves others as plain words. `assigns` is whether an expansion in it assigns a variable; one that is
  * unbalanced or not recognised counts. `words` are its words with the quoting removed, each expansion as a
- * placeholder, or as `{word}` for the default or replacement word it may give. With `arithmetic`, the whole text is
- * read as one arithmetic expression.
+ * placeholder, or as `{word}` for the default or replacement word it may give. `splitsLine` is whether it holds
+ * an unquoted newline. With `arithmetic`, the whole text is read as one arithmetic expression.
  */
-function readFormText(text: string, arithmetic = false): { assigns: boolean; words: string[] } {
+function readFormText(text: string, arithmetic = false): { assigns: boolean; words: string[]; splitsLine: boolean } {
   let at = 0;
   let depth = 0;
   let assigns = false;
+  let splitsLine = false;
   // Above zero inside a command substitution, which runs in a subshell.
   let apart = 0;
 
@@ -1689,7 +1690,10 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
         if (char === open) nested++;
         else if (closers.includes(char)) nested--;
         // Only a space that ends a word of the form itself splits it.
-        if (char !== "'") out += closers === '' && !quoted && /\s/.test(char) ? '\0' : char;
+        if (closers === '' && /\s/.test(char)) {
+          out += '\0';
+          if (char === '\n') splitsLine = true;
+        } else if (char !== "'") out += char;
         at++;
       }
     }
@@ -1704,7 +1708,7 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
     if (next === '{') return parameter(quoted);
     if (next === '[') {
       at++;
-      evaluate(read(']', true, '['));
+      evaluate(read(']', false, '['));
       return '$v';
     }
     if (next === '(') {
@@ -1716,13 +1720,15 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
       count(text[end - 1] !== ')');
       if (apart === 0 && text[from] === '(' && text[end - 2] === ')') {
         at = from + 1;
-        const expression = read(')', true, '(');
+        const expression = read(')', false, '(');
         // Otherwise `$( (a); (b))`, a substitution.
         if (at === end - 1) evaluate(expression);
         at = end;
       }
       return '$v';
     }
+    // `$"..."` is a translated string, read as a plain quoted one.
+    if (next === '"' && !quoted) return '';
     if (next === "'" && !quoted) {
       for (at++; at < text.length && text[at] !== "'"; at++) if (text[at] === '\\') at++;
       count(at++ >= text.length);
@@ -1742,49 +1748,60 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
     const name = EXPANDED_PARAMETER.exec(text)?.[0];
     count(name === undefined);
     at += name?.length ?? 0;
-    if (text[at] === '[') {
+    const subscripted = text[at] === '[';
+    if (subscripted) {
       at++;
-      evaluate(read(']', true, '['));
+      evaluate(read(']', false, '['));
     }
     const operator = /^(?::?[-+?=]|[:}@*]|[#%^,]|\/[/#%]?)/.exec(text.slice(at, at + 2))?.[0];
     count(operator === undefined || operator.endsWith('='));
     at += operator?.length ?? 0;
     if (operator === '}') return '$v';
-    if (operator === ':') evaluate(read('}', true));
+    if (operator === ':') evaluate(read('}', false));
     else if (operator?.startsWith('/')) {
       read('/}', false);
       return text[at - 1] === '/' ? `{${read('}', quoted)}}` : '$v';
-    } else if (operator && /[-+?]$/.test(operator)) return `{${read('}', quoted)}}`;
-    // A trim's pattern is compared, not evaluated.
-    else read('}', false);
+    } else if (operator && /[-+]$/.test(operator)) return `{${read('}', quoted)}}`;
+    // What is left is a trim's pattern, which is compared, or the message of a `?`, which never becomes the value.
+    else {
+      const rest = read('}', operator?.endsWith('?') === true && quoted);
+      // Bash 3.2 has no `^` or `,` operator and takes a later `=` after a subscript as "assign default".
+      count(subscripted && /^[\^,]$/.test(operator ?? '') && rest.includes('='));
+    }
     return '$v';
   };
 
-  const words = read('', arithmetic).split('\0');
+  const words = read('', false)
+    .split('\0')
+    .filter(word => word !== '');
   if (arithmetic) evaluate(words.join(' '));
-  return { assigns, words };
+  return { assigns, words, splitsLine };
 }
 
 /**
  * Whether bash assigns a variable when it evaluates `expression`, given as `readFormText` returns it. What an ANSI-C
- * quote spells is not read, so one counts. An expansion still in the text was quoted, and is expanded only here.
+ * quote spells is not read, so one counts. Quoting or an expansion still in the text was itself quoted, and is read
+ * only here; each pass removes a layer.
  */
 function arithmeticAssigns(expression: string): boolean {
   if (expression.includes("$'") || ASSIGNS_ANY.test(expression)) return true;
   // A default or replacement word joins the text around it: `N${u:-=1}`.
   if (ASSIGNS_ANY.test(expression.replace(/[{}]/g, ''))) return true;
-  return /\$(?:\{|\[|\(\()/.test(expression) && readFormText(expression, true).assigns;
+  return /["'\\]|\$(?:\{|\[|\(\()/.test(expression) && readFormText(expression, true).assigns;
 }
 
 /** Whether evaluating a test itself, apart from the substitutions in it, assigns a variable. */
 function testAssigns(source: string): boolean {
   if (source.startsWith('((')) return readFormText(source.slice(2, -2), true).assigns;
-  const { assigns, words } = readFormText(source);
+  const { assigns, words, splitsLine } = readFormText(source);
   return (
     assigns ||
+    // A newline ends a `[`, so what follows is a command of its own that the parse took for an operand.
+    (splitsLine && !source.startsWith('[[')) ||
     words.some((word, index) => {
-      // `-v 'a[N=1]'` evaluates the subscript.
-      if (words[index - 1] === '-v') return /\[|\$'/.test(word) && arithmeticAssigns(word.slice(word.indexOf('[') + 1));
+      // `-v 'a[N=1]'` evaluates the subscript. The `-v` may be glued to what is before it: `(-v`, `x&&-v`.
+      if (/(?:^|[(&|])-v$/.test(words[index - 1] ?? ''))
+        return /\[|\$'/.test(word) && arithmeticAssigns(word.slice(word.indexOf('[') + 1));
       // `[ ]` takes only plain numbers here.
       if (!source.startsWith('[[')) return false;
       return (

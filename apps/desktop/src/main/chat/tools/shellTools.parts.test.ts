@@ -129,6 +129,11 @@ describe('shellApproval per part', () => {
       'case $((N=1)) in 1) ls;; esac',
       '[[ abc =~ ${#BASH_VERSINFO[PATH=0]} ]]; ls',
       '[ "${u:-$[PATH=0]}" ]; ls',
+      '[[ 0 -eq  PATH=0 ]]; ls',
+      String.raw`[[ 0 -eq 'BASH_VERSINFO[PATH\=0]' ]]; ls`,
+      '[[ (-v BASH_VERSINFO[PATH=0]) ]]; ls',
+      `[[ x =~ ^(a|"$[PATH$'='0]")$ ]]; ls`,
+      '[ -n\n PATH=0\n ]; ls',
     ])('needs its own approval when it changes shell state: %s', async command => {
       const { prompt, byRule, byChat, offered } = await cover(command);
       expect(prompt.repeatSafe).toBeUndefined();
@@ -145,6 +150,7 @@ describe('shellApproval per part', () => {
       '[ "$x" = "a=b" -a "$n" -eq 1 ] && @',
       '[[ ${arg#--depth=} -gt 3 ]] && @',
       '[[ ${line#*count=} -gt 1 ]] && @',
+      '[[ ${#files[*]} -gt ${MAX:?set MAX, e.g. MAX=10} ]] && @',
       'if [ -f a ]; then @; fi',
       'while [ -f a ]; do @; done',
       'case a in a) @;; esac',
