@@ -40,6 +40,9 @@ const TestWrapper = ({ children }: { children: React.ReactNode }) => (
 const NAMED = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const PEER = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 const NOW = new Date('2026-11-01T12:00:00Z').getTime();
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 const account = (over: Partial<DetectionCaseAccountRow>): DetectionCaseAccountRow => ({
   userId: NAMED,
@@ -168,6 +171,40 @@ describe('DetectionCaseBriefSection', () => {
     expect(getComputedStyle(domain).overflowWrap).toBe('anywhere');
     expect(getComputedStyle(domain).minWidth).toBe('0px');
     expect(getComputedStyle(domain).flexShrink).not.toBe('0');
+  });
+
+  // jsdom cannot measure the 80px cell, so this pins the styles that cut these strings there.
+  it('never clips the signed-up time, whatever its length', () => {
+    const rows = [
+      { userId: NAMED, age: 5 * MINUTE, text: '5 minutes ago' },
+      { userId: PEER, age: 12 * MINUTE, text: '12 minutes ago' },
+      { userId: 'cccccccccccccccccccccccc', age: 23 * HOUR, text: '23 hours ago' },
+      { userId: 'dddddddddddddddddddddddd', age: 7 * 30 * DAY, text: '7 months ago' },
+    ];
+    render(
+      <DetectionCaseBriefSection
+        brief={{
+          ...brief,
+          members: rows.map(({ userId }) => ({ userId, role: 'named', gapMinutes: 4, sharesDevice: true })),
+        }}
+        accounts={
+          new Map(
+            rows.map(({ userId, age }) => [userId, account({ userId, signedUpAt: new Date(NOW - age).toISOString() })])
+          )
+        }
+        now={NOW}
+      />,
+      { wrapper: TestWrapper }
+    );
+    for (const { userId, text } of rows) {
+      const time = within(screen.getByTestId(`detection-case-brief-account-${userId}`)).getByText(text);
+      expect(time.tagName).toBe('TIME');
+      const style = getComputedStyle(time);
+      expect(style.whiteSpace).not.toBe('nowrap');
+      expect(style.textOverflow).not.toBe('ellipsis');
+      expect(style.wordBreak).not.toBe('break-all');
+      expect(time.closest('td')?.hasAttribute('data-cell-wrap')).toBe(true);
+    }
   });
 
   it('renders the reasons as a bulleted list', () => {
