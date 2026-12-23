@@ -1,9 +1,10 @@
 import { FC, useState } from 'react';
 import { Button, FormControl, FormHelperText, Input, Stack, Typography } from '@mui/joy';
 import { OrgSlugSchema, type IOrganizationDocument, type WithId } from '@bike4mind/common';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  getOfficialPostCount,
   setOrganizationOfficialPublishing,
   type OfficialPublishingState,
 } from '@client/app/utils/organizationAPICalls';
@@ -63,6 +64,15 @@ const OrganizationOfficialPublishingCard: FC<{ org: WithId<IOrganizationDocument
       setServerError(getErrorMessage(error));
       setPending(null);
     },
+  });
+
+  // Read when the dialog opens, never cached: the number is what the admin is about to take offline.
+  const { data: postCount } = useQuery({
+    queryKey: ['official-post-count', org.id],
+    queryFn: () => getOfficialPostCount(org.id),
+    enabled: pending === 'off',
+    staleTime: 0,
+    gcTime: 0,
   });
 
   const subtitle = enabled
@@ -162,7 +172,16 @@ const OrganizationOfficialPublishingCard: FC<{ org: WithId<IOrganizationDocument
         open={pending === 'off'}
         onClose={() => setPending(null)}
         title={`Turn off official publishing for ${org.name}?`}
-        description="Official posts and the feed stop loading for everyone. Nothing is deleted. Turning it back on restores them."
+        description={
+          <>
+            {postCount === undefined ? (
+              'Official posts'
+            ) : (
+              <strong>{`${postCount} official ${postCount === 1 ? 'post' : 'posts'}`}</strong>
+            )}{' '}
+            and the feed stop loading for everyone. Nothing is deleted. Turning it back on restores them.
+          </>
+        }
         reasonPresets={ADMIN_REASON_PRESETS.orgOfficialPublishing}
         confirmLabel="Turn off"
         tone="danger"

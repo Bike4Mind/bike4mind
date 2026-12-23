@@ -26,6 +26,7 @@ import PublicIcon from '@mui/icons-material/Public';
 import LinkIcon from '@mui/icons-material/Link';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import TravelExploreIcon from '@mui/icons-material/TravelExplore';
+import VerifiedOutlinedIcon from '@mui/icons-material/VerifiedOutlined';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import { isAxiosError } from 'axios';
 import { useQueryClient } from '@tanstack/react-query';
@@ -36,6 +37,8 @@ import { registrableDomain } from '@bike4mind/utils/registrableDomain';
 import { getValidationViolationsMessage } from '@client/app/utils/error';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
+import { useOfficialPublisherOrg, type OfficialPublisherOrg } from '@client/app/hooks/useOfficialPublisherOrg';
+import { PublishAsPicker, type PublishAsChoice } from './PublishAsPicker';
 import { ShareActions } from './ShareActions';
 import { EmbedAllowlistEditor } from './EmbedAllowlistEditor';
 import { ExploreListingToggle, EXPLORE_LISTING_COPY } from './ExploreListingToggle';
@@ -45,6 +48,7 @@ import {
   toShareUrl,
   toShareTokenUrl,
   createOrGetShareToken,
+  deletePublishedArtifact,
   regenerateShareToken,
   revokeShareToken,
   updatePublishedVisibility,
@@ -314,6 +318,20 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : 'Failed to publish';
 }
 
+/** The server's code for someone who lost the right to publish as the organization while the dialog was open. */
+const NOT_ORG_PUBLISHER = 'not_org_publisher';
+
+function officialErrorMessage(err: unknown, organizationName: string): string {
+  if (isAxiosError<{ code?: string }>(err)) {
+    if (err.response?.data?.code === NOT_ORG_PUBLISHER) {
+      return `You can no longer publish as ${organizationName}. Ask the team owner.`;
+    }
+    // A refusal says what to fix (content rules, limits, policy); anything else is worth another try.
+    if (err.response && err.response.status < 500) return errorMessage(err);
+  }
+  return `Couldn't publish as ${organizationName}. Try again.`;
+}
+
 /**
  * Consent-first publish-and-share dialog. Phase 1 ("choose"): pick visibility and
  * confirm - nothing is published until the user clicks "Create share link", so
@@ -344,6 +362,12 @@ export function PublishShareModal({
   // Null until the record says otherwise: a page published from this dialog belongs to the caller.
   const [pageOwnerId, setPageOwnerId] = useState<string | null>(null);
   const currentUserId = useUser(s => s.currentUser?.id);
+  const publisherOrg = useOfficialPublisherOrg(open);
+  const [publishAs, setPublishAs] = useState<PublishAsChoice>('user');
+  // Its own switch state: an official post starts listed in search, a personal page never does.
+  const [officialDiscoverableOn, setOfficialDiscoverableOn] = useState(true);
+  // The organization the page on screen was just published as.
+  const [officialPostOrg, setOfficialPostOrg] = useState<OfficialPublisherOrg | null>(null);
   // Standing permission for agent updates, as stored: pinned to the visibility it was granted at.
   const [agentGrant, setAgentGrant] = useState<{ visibility: string } | null>(null);
   const [result, setResult] = useState<PublishResult | null>(null);
@@ -454,6 +478,9 @@ export function PublishShareModal({
       setConfirmingClear(false);
       setIncompleteAck(false);
       setReopened(false);
+      setPublishAs('user');
+      setOfficialDiscoverableOn(true);
+      setOfficialPostOrg(null);
     }
   }, [open, defaultVisibility]);
 
@@ -590,6 +617,11 @@ export function PublishShareModal({
   }, [open, resolvePublished, setStoredGate]);
 
   const phase: 'choose' | 'shared' = result ? 'shared' : 'choose';
+  // A new page only: an existing one keeps its publisher. An official post is always public, so a policy that
+  // blocks public links rules it out.
+  const offeredOrg = phase === 'choose' && mode === 'new' && !publicLinkBlockedReason ? publisherOrg : null;
+  const publishingAsOrg = publishAs === 'organization' ? offeredOrg : null;
+  const isOfficial = !!publishingAsOrg || !!officialPostOrg;
   const exploreIsOwner = pageOwnerId === null || (!!currentUserId && pageOwnerId === String(currentUserId));
 
   // Explore listing is a per-page opt-in: a new page starts unlisted and is owned by whoever
@@ -662,9 +694,57 @@ export function PublishShareModal({
     return { kind: 'domain', allowedDomains: domains };
   };
 
+  const publishOfficial = async (organization: OfficialPublisherOrg) => {
+    if (!publish) return;
+    setBusy(true);
+    setPolicyError(null);
+    try {
+      const published = await publish('public', { mode: 'new', officialOrgId: organization.id });
+      if (commentsOn) {
+        await updatePublishedCommentPolicy(published.publicId, 'open').catch(() => {
+          setCommentsOn(false);
+          toast.warning('Published, but enabling comments failed - you can toggle them below.');
+        });
+      }
+      // Written both ways: publishing the same artifact again adds a version to a post with its own setting.
+      let listed = officialDiscoverableOn;
+      await updatePublishedDiscoverable(published.publicId, listed).catch(() => {
+        listed = false;
+        toast.warning('Published, but the search-listing setting failed - you can toggle it below.');
+      });
+      setDiscoverableOn(listed);
+      setVisibility('public');
+      setGateKind('none');
+      setGateTouched(false);
+      setOfficialPostOrg(organization);
+      setResult(published);
+    } catch (err) {
+      const message = officialErrorMessage(err, organization.name);
+      setPolicyError(message);
+      toast.error(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unpublishOfficial = async () => {
+    if (!result) return;
+    setBusy(true);
+    try {
+      await deletePublishedArtifact(result.publicId);
+      toast.success('Unpublished. The link no longer works.');
+      onClose();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // Phase 1 -> publish with the chosen visibility.
   const handleCreate = async () => {
     if (!publish) return;
+    if (publishingAsOrg) return publishOfficial(publishingAsOrg);
     if (visibility === 'public' && publicLinkBlockedReason) return;
     // Validate the staged gate BEFORE publishing so a typo'd passphrase doesn't
     // leave the page momentarily open-public.
@@ -765,7 +845,8 @@ export function PublishShareModal({
   const onToggleDiscoverable = async (next: boolean) => {
     if (busy) return;
     if (phase !== 'shared' || !result) {
-      setDiscoverableOn(next);
+      if (publishingAsOrg) setOfficialDiscoverableOn(next);
+      else setDiscoverableOn(next);
       return;
     }
     const prev = discoverableOn;
@@ -1017,16 +1098,24 @@ export function PublishShareModal({
       >
         <ModalClose />
         <Typography level="title-lg" sx={{ mb: 0.5 }}>
-          {phase === 'shared' ? (reopened ? 'Already shared' : 'Shared & ready') : 'Share'}
+          {officialPostOrg
+            ? `Published as ${officialPostOrg.name}`
+            : phase === 'shared'
+              ? reopened
+                ? 'Already shared'
+                : 'Shared & ready'
+              : 'Share'}
         </Typography>
         <Typography level="body-sm" textColor="text.secondary" sx={{ mb: 2 }} data-testid="publish-share-intro">
-          {phase === 'shared'
-            ? reopened
-              ? 'This is already published. Change who can see it below - choosing Private stops this link from working for anyone else.'
-              : 'Send the link, or change who can see it below.'
-            : resolving
-              ? 'Checking whether this is already shared...'
-              : 'Choose who can see this, then create the link. Nothing is published until you do.'}
+          {officialPostOrg
+            ? 'This post is live. Anyone with the link can read it.'
+            : phase === 'shared'
+              ? reopened
+                ? 'This is already published. Change who can see it below - choosing Private stops this link from working for anyone else.'
+                : 'Send the link, or change who can see it below.'
+              : resolving
+                ? 'Checking whether this is already shared...'
+                : 'Choose who can see this, then create the link. Nothing is published until you do.'}
         </Typography>
 
         {phase === 'choose' && existing && (
@@ -1066,86 +1155,105 @@ export function PublishShareModal({
           </FormControl>
         )}
 
-        <FormControl sx={{ mb: 2 }}>
-          <FormLabel>Visibility</FormLabel>
-          {publicLinkBlockedReason && (
-            <Alert color="warning" data-testid="publish-sharing-policy-explanation" sx={{ mb: 1 }}>
-              {publicLinkBlockedReason}
-            </Alert>
-          )}
-          {policyError && (
-            <Alert color="warning" data-testid="publish-sharing-policy-error" sx={{ mb: 1 }}>
-              {policyError}
-            </Alert>
-          )}
-          <RadioGroup
-            value={visibility}
-            onChange={e => onPick(e.target.value as PublishVisibility)}
-            data-testid="publish-share-visibility"
-            sx={{ gap: 1 }}
-          >
-            {visibilityOptions.map(o => {
-              const selected = visibility === o.value;
-              const linkNote = phase === 'shared' && o.value !== 'public' ? privateLinkHintNote(storedGate) : null;
-              return (
-                <Box
-                  key={o.value}
-                  onClick={() => onPick(o.value)}
-                  data-testid={`publish-share-visibility-${o.value}`}
-                  sx={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 1.25,
-                    p: 1,
-                    borderRadius: 'sm',
-                    border: '1px solid',
-                    borderColor: selected ? 'primary.500' : 'divider',
-                    bgcolor: selected ? 'primary.softBg' : 'transparent',
-                    cursor: busy ? 'default' : 'pointer',
-                    transition: 'border-color .15s, background-color .15s',
-                  }}
-                >
-                  <Radio value={o.value} disabled={busy || (o.value === 'public' && !!publicLinkBlockedReason)} />
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1 }}>
-                    <AccessIcon
-                      access={getPublishAccess({ visibility: o.value })}
-                      data-testid={`publish-share-visibility-${o.value}-icon`}
-                    />
-                    <Box>
-                      <Typography level="title-sm" sx={{ lineHeight: 1.2 }}>
-                        {o.label}
-                      </Typography>
-                      <Typography
-                        level="body-xs"
-                        textColor="text.tertiary"
-                        data-testid={`publish-share-visibility-${o.value}-hint`}
-                      >
-                        {linkNote ? `${o.hint}. ${linkNote}` : o.hint}
-                      </Typography>
+        {offeredOrg && (
+          <PublishAsPicker
+            organization={offeredOrg}
+            value={publishAs}
+            onChange={next => {
+              setPolicyError(null);
+              setPublishAs(next);
+            }}
+            disabled={busy}
+          />
+        )}
+        {publishingAsOrg && policyError && (
+          <Alert color="warning" data-testid="publish-share-as-error" sx={{ mb: 2 }}>
+            {policyError}
+          </Alert>
+        )}
+
+        {!isOfficial && (
+          <FormControl sx={{ mb: 2 }}>
+            <FormLabel>Visibility</FormLabel>
+            {publicLinkBlockedReason && (
+              <Alert color="warning" data-testid="publish-sharing-policy-explanation" sx={{ mb: 1 }}>
+                {publicLinkBlockedReason}
+              </Alert>
+            )}
+            {policyError && (
+              <Alert color="warning" data-testid="publish-sharing-policy-error" sx={{ mb: 1 }}>
+                {policyError}
+              </Alert>
+            )}
+            <RadioGroup
+              value={visibility}
+              onChange={e => onPick(e.target.value as PublishVisibility)}
+              data-testid="publish-share-visibility"
+              sx={{ gap: 1 }}
+            >
+              {visibilityOptions.map(o => {
+                const selected = visibility === o.value;
+                const linkNote = phase === 'shared' && o.value !== 'public' ? privateLinkHintNote(storedGate) : null;
+                return (
+                  <Box
+                    key={o.value}
+                    onClick={() => onPick(o.value)}
+                    data-testid={`publish-share-visibility-${o.value}`}
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 1.25,
+                      p: 1,
+                      borderRadius: 'sm',
+                      border: '1px solid',
+                      borderColor: selected ? 'primary.500' : 'divider',
+                      bgcolor: selected ? 'primary.softBg' : 'transparent',
+                      cursor: busy ? 'default' : 'pointer',
+                      transition: 'border-color .15s, background-color .15s',
+                    }}
+                  >
+                    <Radio value={o.value} disabled={busy || (o.value === 'public' && !!publicLinkBlockedReason)} />
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1 }}>
+                      <AccessIcon
+                        access={getPublishAccess({ visibility: o.value })}
+                        data-testid={`publish-share-visibility-${o.value}-icon`}
+                      />
+                      <Box>
+                        <Typography level="title-sm" sx={{ lineHeight: 1.2 }}>
+                          {o.label}
+                        </Typography>
+                        <Typography
+                          level="body-xs"
+                          textColor="text.tertiary"
+                          data-testid={`publish-share-visibility-${o.value}-hint`}
+                        >
+                          {linkNote ? `${o.hint}. ${linkNote}` : o.hint}
+                        </Typography>
+                      </Box>
                     </Box>
                   </Box>
-                </Box>
-              );
-            })}
-          </RadioGroup>
-          {/* Only assert open exposure when we KNOW it's open - i.e. a fresh
+                );
+              })}
+            </RadioGroup>
+            {/* Only assert open exposure when we KNOW it's open - i.e. a fresh
               publish the user hasn't gated. For an already-published artifact
               (update flow) the modal doesn't load the existing gate, so claiming
               "anyone with the link" would be a falsehood when a gate is set; the
               Access note below tells the truth instead. */}
-          {isPublic &&
-            gateKind === 'none' &&
-            !existing &&
-            !gateTouched &&
-            (phase === 'choose' || storedGate === null) && (
-              <AccessNote access="public" data-testid="publish-share-public-note">
-                Anyone with the link can view this. It stays out of search engines unless you turn on &quot;Show in
-                search results&quot; below.
-              </AccessNote>
-            )}
-        </FormControl>
+            {isPublic &&
+              gateKind === 'none' &&
+              !existing &&
+              !gateTouched &&
+              (phase === 'choose' || storedGate === null) && (
+                <AccessNote access="public" data-testid="publish-share-public-note">
+                  Anyone with the link can view this. It stays out of search engines unless you turn on &quot;Show in
+                  search results&quot; below.
+                </AccessNote>
+              )}
+          </FormControl>
+        )}
 
-        {isPublic && (
+        {!isOfficial && isPublic && (
           <FormControl sx={{ mb: 2 }}>
             <FormLabel>Access</FormLabel>
             {existing && !gateTouched && (
@@ -1261,7 +1369,7 @@ export function PublishShareModal({
         {/* Search listing. Offered ONLY for an ungated public item, matching the server
             rule (discoverable is ANDed with isOpenPublic on every request) - showing it
             for a private or gated item would promise something that never takes effect. */}
-        {isPublic && gateKind === 'none' && (
+        {(isOfficial || (isPublic && gateKind === 'none')) && (
           <FormControl
             orientation="horizontal"
             sx={{ mb: 2, justifyContent: 'space-between', alignItems: 'center', gap: 1 }}
@@ -1279,13 +1387,14 @@ export function PublishShareModal({
                     Joy's FormControl context and lands in the switch's aria-describedby, so a screen-
                     reader user actually hears this caveat instead of just the label. */}
                 <FormHelperText sx={{ color: 'text.tertiary' }}>
-                  Off by default. When off, the link still works for anyone you send it to - it just won&apos;t show up
-                  in Google. Link previews in chat apps work either way.
+                  {isOfficial
+                    ? 'Let Google and other search engines list this post.'
+                    : "Off by default. When off, the link still works for anyone you send it to - it just won't show up in Google. Link previews in chat apps work either way."}
                 </FormHelperText>
               </Box>
             </Box>
             <Switch
-              checked={discoverableOn}
+              checked={publishingAsOrg ? officialDiscoverableOn : discoverableOn}
               disabled={busy}
               sx={{ flexShrink: 0 }}
               data-testid="publish-share-discoverable-switch"
@@ -1299,17 +1408,19 @@ export function PublishShareModal({
 
         {/* Stays visible (disabled) when the page cannot be listed, so the owner learns why. Once
             published, eligibility follows the stored gate: a picked gate waits for "Update access". */}
-        <Box sx={{ mb: 2 }}>
-          <ExploreListingToggle
-            publicId={result?.publicId}
-            listed={exploreOn}
-            onListedChange={onExploreChange}
-            eligible={exploreEligible}
-            isOwner={exploreIsOwner}
-            disabled={busy}
-            testIdPrefix="publish-share-explore-listing"
-          />
-        </Box>
+        {!isOfficial && (
+          <Box sx={{ mb: 2 }}>
+            <ExploreListingToggle
+              publicId={result?.publicId}
+              listed={exploreOn}
+              onListedChange={onExploreChange}
+              eligible={exploreEligible}
+              isOwner={exploreIsOwner}
+              disabled={busy}
+              testIdPrefix="publish-share-explore-listing"
+            />
+          </Box>
+        )}
 
         <FormControl
           orientation="horizontal"
@@ -1332,7 +1443,7 @@ export function PublishShareModal({
           />
         </FormControl>
 
-        {phase === 'shared' && result && (
+        {phase === 'shared' && result && !isOfficial && (
           <FormControl
             orientation="horizontal"
             sx={{ mb: 2, justifyContent: 'space-between', alignItems: 'center', gap: 1 }}
@@ -1382,10 +1493,14 @@ export function PublishShareModal({
             onClick={() => void handleCreate()}
             loading={busy}
             disabled={resolving || (!!incompleteWarning && !incompleteAck)}
-            startDecorator={<PublicIcon />}
+            startDecorator={publishingAsOrg ? <VerifiedOutlinedIcon /> : <PublicIcon />}
             data-testid="publish-share-create"
           >
-            {mode === 'update' ? 'Publish new version' : 'Create share link'}
+            {publishingAsOrg
+              ? `Publish as ${publishingAsOrg.name}`
+              : mode === 'update'
+                ? 'Publish new version'
+                : 'Create share link'}
           </Button>
         ) : (
           <>
@@ -1588,6 +1703,20 @@ export function PublishShareModal({
               <Box sx={{ mt: 2, pt: 2, borderTop: '1px solid', borderColor: 'divider' }}>
                 <EmbedAllowlistEditor publicId={result.publicId} shareUrl={url} title={title} isOpenPublic />
               </Box>
+            )}
+
+            {officialPostOrg && (
+              <Button
+                size="sm"
+                variant="outlined"
+                color="danger"
+                loading={busy}
+                onClick={() => void unpublishOfficial()}
+                sx={{ mt: 2 }}
+                data-testid="publish-share-official-unpublish"
+              >
+                Unpublish
+              </Button>
             )}
           </>
         )}

@@ -56,6 +56,7 @@ import { settlePublication } from './settlePublication';
 import { deletePublishedPage, unpublishArtifactPages, updatePublishedPage } from './managePublishedPages';
 import { excludeNonLiveOwners, loadLivePublisher } from './loadLiveOwner';
 import { listPublishedPages } from './listPublishedPages';
+import { loadOfficialByline } from './officialByline';
 import { mayManagePublication, ownerLivePublicationsFilter } from './publicationControl';
 
 const OWNER = '650000000000000000000001';
@@ -262,6 +263,36 @@ describe('serving an official post', () => {
     expect(post.deletedAt).toBeFalsy();
     expect(await loadLivePublisher(post)).toMatchObject({ name: 'Acme' });
     expect(await excludeNonLiveOwners({ deletedAt: null }, MEMBER)).toBeNull();
+  });
+
+  it('credits the author, keeps them after they leave the team, and drops them once their account is not live', async () => {
+    const { publicId } = await publish();
+    const post = await page(publicId);
+    const credited = { organizationName: 'Acme', authorName: `User ${AUTHOR}` };
+    expect(await loadOfficialByline(post)).toMatchObject(credited);
+
+    await setOrg({ users: [], publisherUserIds: [] });
+    expect(await loadOfficialByline(post)).toMatchObject(credited);
+
+    const author = { _id: new Types.ObjectId(AUTHOR) };
+    await User.collection.updateOne(author, { $set: { 'moderation.status': 'suspended' } });
+    expect(await loadOfficialByline(post)).toEqual({ organizationName: 'Acme' });
+    await User.collection.deleteOne(author);
+    expect(await loadOfficialByline(post)).toEqual({ organizationName: 'Acme' });
+  });
+
+  it('never credits a login handle or an email address', async () => {
+    const { publicId } = await publish();
+    const post = await page(publicId);
+    for (const name of [AUTHOR, 'author@example.com']) {
+      await User.collection.updateOne({ _id: new Types.ObjectId(AUTHOR) }, { $set: { name } });
+      expect((await loadOfficialByline(post))?.authorName).toBeUndefined();
+    }
+  });
+
+  it('has no byline for a personal page', async () => {
+    const { publicId } = await publish(AUTHOR, { publishedAs: undefined, slug: 'mine' });
+    expect(await loadOfficialByline(await page(publicId))).toBeNull();
   });
 
   it('goes dark when official publishing is off and comes back when it is on again', async () => {

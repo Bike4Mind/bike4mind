@@ -1,11 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { purgeMock, purgeBySourceMock, invalidateManyMock, deleteThumbnailsMock } = vi.hoisted(() => ({
-  purgeMock: vi.fn(),
-  purgeBySourceMock: vi.fn(),
-  invalidateManyMock: vi.fn(),
-  deleteThumbnailsMock: vi.fn(),
-}));
+const { officialPostsMock, purgeMock, purgeBySourceMock, invalidateManyMock, deleteThumbnailsMock } = vi.hoisted(
+  () => ({
+    officialPostsMock: vi.fn(),
+    purgeMock: vi.fn(),
+    purgeBySourceMock: vi.fn(),
+    invalidateManyMock: vi.fn(),
+    deleteThumbnailsMock: vi.fn(),
+  })
+);
 
 vi.mock('../../utils/publishThumbnails', () => ({
   deletePublishThumbnails: deleteThumbnailsMock,
@@ -14,6 +17,9 @@ vi.mock('../../utils/publishThumbnails', () => ({
 vi.mock('@bike4mind/database/models/content/purgeOwnerPublishedArtifacts', () => ({
   purgeOwnerPublishedArtifacts: purgeMock,
   purgeOwnerPublishedArtifactsBySource: purgeBySourceMock,
+}));
+vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
+  PublishedArtifact: { find: (filter: unknown) => ({ select: () => ({ lean: () => officialPostsMock(filter) }) }) },
 }));
 vi.mock('./invalidatePublishCdn', async importOriginal => ({
   ...(await importOriginal<typeof import('./invalidatePublishCdn')>()),
@@ -36,12 +42,24 @@ const invalidatedIds = () =>
 
 beforeEach(() => {
   purgeMock.mockReset();
+  officialPostsMock.mockReset().mockResolvedValue([]);
   purgeBySourceMock.mockReset();
   invalidateManyMock.mockReset().mockResolvedValue(undefined);
   deleteThumbnailsMock.mockReset().mockResolvedValue(0);
 });
 
 describe('purgeUserPublishedArtifacts', () => {
+  it('refreshes the official posts the user wrote, which stay live without their name', async () => {
+    purgeMock.mockResolvedValue({ artifacts: [], transferred: [], annotations: 0, reports: 0, viewAudits: 0 });
+    officialPostsMock.mockResolvedValue([purged('official', 'public')]);
+
+    await purgeUserPublishedArtifacts('u1', { deletedBy: 'admin1' });
+
+    expect(officialPostsMock).toHaveBeenCalledWith({ ownerId: 'u1', publishedAs: 'organization', deletedAt: null });
+    expect(invalidatedIds()).toEqual(['official']);
+    expect(deleteThumbnailsMock).toHaveBeenCalledWith([], expect.anything());
+  });
+
   it('deletes the owner-only thumbnails of the removed bundles, not of replies or transferred org pages', async () => {
     purgeMock.mockResolvedValue({
       artifacts: [purged('pub', 'public'), purged('priv', 'private'), purged('rep', 'public', 'reply')],

@@ -8,8 +8,10 @@ import type { IOrganizationDocument, WithId } from '@bike4mind/common';
 import OrganizationOfficialPublishingCard from './OrganizationOfficialPublishingCard';
 
 const setOrganizationOfficialPublishing = vi.hoisted(() => vi.fn());
+const getOfficialPostCount = vi.hoisted(() => vi.fn());
 
 vi.mock('@client/app/utils/organizationAPICalls', () => ({
+  getOfficialPostCount: (...args: unknown[]) => getOfficialPostCount(...args),
   setOrganizationOfficialPublishing: (...args: unknown[]) => setOrganizationOfficialPublishing(...args),
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -43,6 +45,19 @@ describe('OrganizationOfficialPublishingCard', () => {
   beforeEach(() => {
     adminUser.current = FULL_ADMIN;
     setOrganizationOfficialPublishing.mockReset();
+    getOfficialPostCount.mockReset().mockResolvedValue(0);
+  });
+
+  it.each([
+    [1, '1 official post and the feed stop loading'],
+    [12, '12 official posts and the feed stop loading'],
+  ])('says how many posts turning off takes down (%i)', async (count, text) => {
+    getOfficialPostCount.mockResolvedValue(count);
+    renderCard(makeOrg({ slug: 'acme', officialPublishing: { enabled: true, verifiedAt: new Date() } }));
+    expect(getOfficialPostCount).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('org-official-publishing-turn-off-btn'));
+    await waitFor(() => expect(screen.getByTestId('org-official-publishing-off-dialog')).toHaveTextContent(text));
+    expect(getOfficialPostCount).toHaveBeenCalledWith('org1');
   });
 
   it('shows Off with the explanatory subtitle when never turned on', () => {

@@ -82,6 +82,17 @@ describe('publish comment widget', () => {
     expect(chromeVar()).toBe('52px');
   });
 
+  it('clears the floating action row on a page without the livery bar', () => {
+    const actions = document.createElement('div');
+    actions.className = 'b4m-actions';
+    document.body.appendChild(actions);
+    stubHeight(actions, 21);
+
+    runWidget();
+
+    expect(chromeVar()).toBe('21px');
+  });
+
   it('falls back to a zero offset when the page renders no livery bar', () => {
     runWidget();
 

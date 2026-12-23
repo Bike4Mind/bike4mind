@@ -574,7 +574,8 @@ const WIDGET_JS = String.raw`(function () {
   // The bottom livery bar is present only on own-tab open-public renders, and its height
   // grows when its contents wrap on narrow viewports - so measure rather than hardcode 52px.
   function syncChrome() {
-    var bar = document.querySelector('.b4m-bar');
+    // A page without the bottom bar has the same actions in a floating row instead.
+    var bar = document.querySelector('.b4m-bar,.b4m-actions');
     var h = bar ? bar.getBoundingClientRect().height : 0;
     document.documentElement.style.setProperty('--b4m-chrome', h + 'px');
   }

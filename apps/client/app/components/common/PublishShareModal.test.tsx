@@ -11,6 +11,11 @@ import { PUBLISH_ACCESS_META, type PublishAccess } from './PublishAccessBadge';
 import type { PublishResult, PublishVisibility } from '@bike4mind/common';
 import { toast } from 'sonner';
 
+const publisherOrg = vi.hoisted(() => ({ current: null as { id: string; name: string } | null }));
+vi.mock('@client/app/hooks/useOfficialPublisherOrg', () => ({
+  useOfficialPublisherOrg: (enabled: boolean) => (enabled ? publisherOrg.current : null),
+}));
+vi.mock('@client/app/utils/s3', () => ({ useGetAppFileUrl: () => () => undefined }));
 const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
   useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
@@ -2796,5 +2801,125 @@ describe('PublishShareModal - Show in Explore', () => {
     reopen({ ...openPublic, accessGate: { kind: 'passphrase' }, ownerId: 'me' });
     await screen.findByTestId('publish-share-url');
     await waitFor(() => expect(exploreToggle().disabled).toBe(true));
+  });
+});
+
+describe('PublishShareModal - publish as an organization', () => {
+  const RESULT = { publicId: 'post-1', url: '/p/o/org-1/hello', visibility: 'public' } as PublishResult;
+  const publish = vi.fn();
+  const onClose = vi.fn();
+  type ModalProps = React.ComponentProps<typeof PublishShareModal>;
+  const dialog = (props: Partial<ModalProps> = {}) => (
+    <Wrapper>
+      <PublishShareModal open onClose={onClose} publish={publish} title="Hello" {...props} />
+    </Wrapper>
+  );
+  const pickOrg = () => fireEvent.click(screen.getByTestId('publish-share-as-organization'));
+  const create = () => fireEvent.click(screen.getByTestId('publish-share-create'));
+  const httpError = (status: number, data: unknown) =>
+    new AxiosError('failed', undefined, undefined, undefined, {
+      status,
+      data,
+      statusText: '',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    });
+
+  beforeEach(() => {
+    publisherOrg.current = { id: 'org-1', name: 'Acme' };
+    publish.mockReset().mockResolvedValue(RESULT);
+    onClose.mockReset();
+    apiPatch.mockClear();
+    apiDelete.mockClear();
+  });
+  afterEach(() => {
+    publisherOrg.current = null;
+  });
+
+  it('offers no choice to someone who may not publish as an organization', () => {
+    publisherOrg.current = null;
+    render(dialog());
+    expect(screen.queryByTestId('publish-share-as')).not.toBeInTheDocument();
+  });
+
+  it('starts on You every time the dialog opens', () => {
+    const { rerender } = render(dialog());
+    pickOrg();
+    expect(screen.getByTestId('publish-share-as-organization')).toBeChecked();
+    rerender(dialog({ open: false }));
+    rerender(dialog());
+    expect(screen.getByTestId('publish-share-as-user')).toBeChecked();
+  });
+
+  it('is not offered when updating an existing page', async () => {
+    render(
+      dialog({
+        resolveExisting: () => Promise.resolve({ title: 'Hello', versionsCount: 1, slug: 's', visibility: 'private' }),
+      })
+    );
+    await screen.findByTestId('publish-share-mode-update');
+    expect(screen.queryByTestId('publish-share-as')).not.toBeInTheDocument();
+    fireEvent.click(radio('new')!);
+    expect(screen.getByTestId('publish-share-as')).toBeInTheDocument();
+  });
+
+  it('hides visibility, access and Explore, and lists the post in search by default', async () => {
+    render(dialog());
+    pickOrg();
+    expect(screen.queryByTestId('publish-share-visibility')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('publish-share-gate')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('publish-share-explore-listing-toggle')).not.toBeInTheDocument();
+    expect(screen.getByTestId('publish-share-as-note')).toHaveTextContent("Public, under Acme's name.");
+    expect(screen.getByTestId('publish-share-create')).toHaveTextContent('Publish as Acme');
+    create();
+    await waitFor(() =>
+      expect(publish).toHaveBeenCalledExactlyOnceWith('public', { mode: 'new', officialOrgId: 'org-1' })
+    );
+    expect(await screen.findByText('Published as Acme')).toBeInTheDocument();
+    expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { discoverable: true });
+    expect(screen.queryByTestId('publish-share-visibility')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('publish-share-as')).not.toBeInTheDocument();
+  });
+
+  it('keeps a personal page out of search after the organization was picked and dropped', async () => {
+    render(dialog());
+    pickOrg();
+    fireEvent.click(screen.getByTestId('publish-share-as-user'));
+    create();
+    await waitFor(() => expect(publish).toHaveBeenCalledOnce());
+    expect(publish.mock.calls[0][1]).not.toHaveProperty('officialOrgId');
+    await screen.findByText('Shared & ready');
+    expect(apiPatch).not.toHaveBeenCalledWith(expect.anything(), { discoverable: true });
+  });
+
+  it('never sends a passphrase staged before the organization was picked', async () => {
+    render(dialog());
+    fireEvent.click(screen.getByTestId('publish-share-gate-passphrase'));
+    pickOrg();
+    create();
+    await screen.findByText('Published as Acme');
+    expect(JSON.stringify(apiPatch.mock.calls)).not.toContain('accessGate');
+  });
+
+  it.each([
+    [403, { code: 'not_org_publisher' }, 'You can no longer publish as Acme. Ask the team owner.'],
+    [422, { error: 'That page has a script we do not allow.' }, 'That page has a script we do not allow.'],
+    [500, { error: 'boom' }, "Couldn't publish as Acme. Try again."],
+  ])('explains a %i and stays on the form', async (status, data, message) => {
+    publish.mockRejectedValue(httpError(status, data));
+    render(dialog());
+    pickOrg();
+    create();
+    expect(await screen.findByTestId('publish-share-as-error')).toHaveTextContent(message);
+    expect(screen.getByTestId('publish-share-create')).toBeEnabled();
+  });
+
+  it('unpublishes the post and closes', async () => {
+    render(dialog());
+    pickOrg();
+    create();
+    fireEvent.click(await screen.findByTestId('publish-share-official-unpublish'));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(apiDelete).toHaveBeenCalledWith(expect.stringContaining('post-1'));
   });
 });
