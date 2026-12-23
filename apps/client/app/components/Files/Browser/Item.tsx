@@ -604,7 +604,7 @@ const ListItem: FC<Omit<IFileBrowserItemProps, 'viewType'>> = ({ file, tags = []
 
           {!repairState && (
             <StatusIcons
-              fileError={file.error}
+              fileError={file.vectorized ? null : file.error}
               isVectorizing={isVectorizing}
               vectorized={vectorized}
               chunked={chunked}
@@ -980,7 +980,7 @@ const GridItem: FC<Omit<IFileBrowserItemProps, 'viewType'>> = ({ file, tags = []
               <VectorRepairIcon fileId={file.id} state={repairState} isSharedToMe={isSharedToMe} />
             ) : (
               <StatusIcons
-                fileError={file.error}
+                fileError={file.vectorized ? null : file.error}
                 isVectorizing={isVectorizing}
                 vectorized={vectorized}
                 chunked={chunked}
