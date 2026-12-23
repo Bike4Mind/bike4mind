@@ -1693,6 +1693,26 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     expect(writes).toHaveLength(2);
   });
 
+  it('keeps a later language pick on screen when a telemetry save waits between the two', async () => {
+    const result = renderSettings();
+
+    pickLanguage('fr');
+    // Never merged with another call, so the second language pick gets a save of its own behind it.
+    act(() => {
+      void result.current.updatePreferences({ contextTelemetryLevel: 'none' }, { rerunTelemetryDeletion: true });
+    });
+    pickLanguage('de');
+    await settle(0);
+
+    expect(writes).toHaveLength(2);
+    expect(useLanguage.getState().language).toBe('de');
+    await settle(1);
+    await settle(2);
+    expect(writes.map(write => write.preferences.language)).toEqual(['fr', 'fr', 'de']);
+    expect(useLanguage.getState().language).toBe('de');
+    expect(storedPrefs().language).toBe('de');
+  });
+
   it('returns to the original language when two picks fail for a user with none saved', async () => {
     renderSettings();
 
