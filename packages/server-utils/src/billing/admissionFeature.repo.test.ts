@@ -33,6 +33,7 @@ const FEATURES: Record<string, string[]> = {
   'apps/client/pages/api/transforms/batch.ts': ['chat'],
   'apps/client/pages/api/v1/voice/sessions/index.ts': ['voiceConversation'],
   'apps/client/pages/api/voice/realtime/sessions.ts': ['voiceConversation'],
+  'apps/client/server/utils/callerModelList.ts': ['chat'],
   'apps/workers/src/queueHandlers/agentExecutor.ts': ['chat', 'chat'],
   'b4m-core/services/src/cliCompletions.ts': ['chat'],
   'b4m-core/services/src/llm/ChatCompletionInvoke.ts': ['chat'],
@@ -61,9 +62,9 @@ const admissionCalls = (source: string) => callArguments(source, /\bcreate(?:Sha
 
 const isSystemModel = (args: string) => /,\s*true\s*$/.test(args);
 const namedFeature = (args: string) => args.match(/\bfeature:\s*'?([\w.]+)/)?.[1];
-/** A literal is no signal: the value has to come from how the call was authenticated. */
+/** A literal is no signal: the value has to come from how the call was authenticated. `viaApiKey` alone passes one on. */
 const namesCall = (args: string) =>
-  namedFeature(args) !== undefined && /\bviaApiKey:\s*(?!(?:true|false|undefined)\b)\S/.test(args);
+  namedFeature(args) !== undefined && /\bviaApiKey(?::\s*(?!(?:true|false|undefined)\b)\S|\s*[,}])/.test(args);
 
 describe('free-tier feature of model admissions', () => {
   it('is the expected one, with the API key signal, wherever a user-chosen model is admitted', () => {
@@ -156,12 +157,12 @@ function refusingContracts(): common.EndpointContract[] {
   return [...found];
 }
 
-/** Direct calls of the media admission helpers, by file, with the feature each names with its API key signal. Lists name none. */
+/** Direct calls of the media admission helpers, by file, with the feature each names with its API key signal. The usable-model lists name none. */
 const MEDIA_ADMISSION_CALLS: Record<string, (string | undefined)[]> = {
-  'apps/client/pages/api/v1/music-models.ts': [undefined],
-  'apps/client/pages/api/v1/video-models.ts': [undefined],
+  'apps/client/pages/api/v1/music-models.ts': ['music'],
+  'apps/client/pages/api/v1/video-models.ts': ['video'],
   'apps/client/server/agents/authoring/generateAgentAvatar.ts': ['image'],
-  'apps/client/server/utils/callerImageModels.ts': [undefined],
+  'apps/client/server/utils/callerImageModels.ts': ['image'],
   'packages/server-utils/src/musicGenerations/listUsableMusicModels.ts': [undefined],
   'packages/server-utils/src/videoGenerations/listUsableVideoModels.ts': [undefined],
 };
@@ -195,13 +196,16 @@ describe('API key signal of media admissions', () => {
   });
 
   it('comes from how the request was authenticated, never from its input', () => {
-    // The queue message viewer passes a flag of the same name on to its own access check.
-    const unrelated = [
+    const passesOn = [
+      // The model list helpers take the signal from the routes that call them.
+      'apps/client/server/utils/callerImageModels.ts',
+      'apps/client/server/utils/callerModelList.ts',
+      // The queue message viewer passes a flag of the same name on to its own access check.
       'apps/client/pages/api/admin/dlq/all-messages.ts',
       'apps/client/server/utils/restrictedDlqBodies.ts',
     ];
     const values = grepFiles('viaApiKey', 'apps/client/pages/**/*.ts', 'apps/client/server/**/*.ts')
-      .filter(file => !unrelated.includes(file))
+      .filter(file => !passesOn.includes(file))
       .flatMap(file =>
         readFileSync(join(root, file), 'utf8')
           .split('\n')
