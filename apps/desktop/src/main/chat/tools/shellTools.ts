@@ -626,7 +626,7 @@ function writesLoadedPlace(scan: ShellScan): boolean {
   // A glob is reduced to its folder by the scan, so the words of the commands that may change files are read for it.
   const globbed = judged.commands
     .filter(entry => !entry.readOnly && !cannotChangeNamedFiles(entry.words))
-    .some(entry => entry.words.split(/\s+/).some(globMayNameLoadedFile));
+    .some(entry => unquotedWords(entry.words).some(globMayNameLoadedFile));
   return globbed || [...(judged.writtenPlaces ?? []), ...(judged.paths ?? [])].some(path => isProjectLoadedPath(path));
 }
 
@@ -669,6 +669,38 @@ function onlyRunsScript(words: string): boolean {
   if (match === null) return false;
   const [, script = '', rest = ''] = match;
   return !script.startsWith('-') && namesLoadedPlace(script) && !namesLoadedPlace(rest);
+}
+
+/**
+ * The words of a command as the shell splits them, with a glob character that is quoted or escaped made literal: a
+ * quoted `.*` (a sed script, a grep pattern) is text, not a wildcard, and a run of spaces inside quotes is not a
+ * word break. A word whose quotes do not close is kept as it reads.
+ */
+function unquotedWords(command: string): string[] {
+  const words: string[] = [];
+  let word = '';
+  let quote: '"' | "'" | null = null;
+  const flush = (): void => {
+    if (word !== '') words.push(word);
+    word = '';
+  };
+  for (let at = 0; at < command.length; at++) {
+    const char = command[at] as string;
+    if (quote === null && /\s/.test(char)) {
+      flush();
+    } else if (quote === null && (char === '"' || char === "'")) {
+      quote = char;
+    } else if (char === quote) {
+      quote = null;
+    } else if (char === '\\' && quote !== "'" && at + 1 < command.length) {
+      at++;
+      word += /[*?[]/.test(command[at] as string) ? 'Q' : (command[at] as string);
+    } else {
+      word += quote !== null && /[*?[]/.test(char) ? 'Q' : char;
+    }
+  }
+  flush();
+  return words;
 }
 
 /** Whether a glob's last segment (`.mcp.jso?`, `.mcp.j*`) can match the name of a loaded project file. */

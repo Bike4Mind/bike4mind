@@ -252,6 +252,13 @@ describe('places Claude loads or runs next time', () => {
     'cat .mcp.json; f=.mcp; rm $f.json',
     'ls .claude/skills; cd .claude/commands && rm c.md',
     'node .claude/skills/s/run.mjs; cd .claude/commands && rm c.md',
+    "sed -i 's/.*/    x/' .claude/skills/s/SKILL.md",
+    "sed -i 's/.*/    x/' .mcp.json",
+    "sed -i '3s/.*/  x/' .claude/hooks/h.sh",
+    "sed -i 's/.*/\tx/' .claude/commands/c.md",
+    'rm .*',
+    'rm ".mcp.js"*',
+    "perl -pi -e 's/a/    b/' .claude/agents/a.md",
   ])('asks about %s, as it does for the project settings', async command => {
     const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
     expect(prompt.reasonCodes ?? []).toContain('protected-location');
@@ -267,6 +274,22 @@ describe('places Claude loads or runs next time', () => {
     'cat .mcp.json; npm test',
     'git add .mcp.json && git commit -m x && pnpm test',
   ])('leaves %s unasked: the place is only read, staged or run as a script', async command => {
+    const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
+    expect(prompt.reasonCodes ?? [], command).not.toContain('protected-location');
+  });
+
+  it.each([
+    "sed -i '3s/.*/    x/' src/a.ts",
+    "sed -i '3s/.*/  x/' src/a.ts",
+    "sed -i '3s/.*/\tx/' src/a.ts",
+    "sed -i 's/a/b    c/' src/a.ts",
+    "sed -i 's/.*/a  b   c/' src/a.ts",
+    "perl -pi -e 's/.*/    x/' src/a.ts",
+    'awk \'{print "    " $0}\' src/a.ts',
+    "echo '    x   y' > src/b.txt",
+    "grep -rn '.*   x' src",
+    "rm 'a  .*  b'",
+  ])('leaves %s unasked: a quoted pattern with spaces is not a wildcard', async command => {
     const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
     expect(prompt.reasonCodes ?? [], command).not.toContain('protected-location');
   });
