@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   post: vi.fn(),
   refetch: vi.fn(),
   noFiles: [] as IFabFileDocument[],
+  systemFiles: [] as IFabFileDocument[],
 }));
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
@@ -23,7 +24,7 @@ vi.mock('@client/app/contexts/SessionsContext', () => ({
     selector({ sessionStates: {} }),
   useSessions: () => ({ currentSession: null, currentSessionId: null }),
   useWorkBenchFiles: () => h.noFiles,
-  useSystemPromptFiles: () => ({ systemFiles: h.noFiles }),
+  useSystemPromptFiles: () => ({ systemFiles: h.systemFiles }),
   useWorkBenchActions: () => ({ setWorkBenchFiles: vi.fn() }),
 }));
 vi.mock('@client/app/hooks/useMessageFiles', () => ({ useMessageFiles: () => h.noFiles }));
@@ -147,6 +148,7 @@ describe('KnowledgeViewer: the attached file tile after an AI edit', () => {
       selectedArtifactId: undefined,
       previewFile: null,
     });
+    h.systemFiles = [];
     attach('edit-test.md', SupportedFabFileMimeTypes.TXT_MD);
   });
 
@@ -180,6 +182,19 @@ describe('KnowledgeViewer: the attached file tile after an AI edit', () => {
   ])('shows the edited text when the refetch fails (%s edit)', async (_name, clicks) => {
     h.refetch.mockRejectedValue(new Error('network down'));
     await renderViewer();
+
+    for (const testId of clicks) await click(testId);
+
+    await expectTileText(NEW_TEXT);
+  });
+
+  it.each([
+    ['previewed', ['edit-dialog-preview-btn', 'diff-preview-apply-btn']],
+    ['immediate', ['edit-dialog-apply-now-btn']],
+  ])('shows the edited text when the file is open as a system prompt tab (%s edit)', async (_name, clicks) => {
+    h.systemFiles = [useSessionLayout.getState().pendingMessageFiles[0].fabFile];
+    await renderViewer();
+    expect(screen.getAllByText('[System] edit-test.md').length).toBeGreaterThan(0);
 
     for (const testId of clicks) await click(testId);
 

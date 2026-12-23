@@ -1117,8 +1117,8 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   };
 
   // An Office edit returns a text representation, not the file's content, and its tile has no preview.
-  const updateAttachedTile = (item: KnowledgeItem, text: string) => {
-    if (!isAiEditableOfficeFile(item)) replacePendingFileText(item.id, text);
+  const updateAttachedTile = (item: KnowledgeItem, fileId: string, text: string) => {
+    if (!isAiEditableOfficeFile(item)) replacePendingFileText(fileId, text);
   };
 
   const handleEditSubmit = async (instruction: string, options: EditOptions) => {
@@ -1138,7 +1138,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
       });
 
       if (options.applyImmediately) {
-        updateAttachedTile(currentItem, response.data.modified);
+        updateAttachedTile(currentItem, fileId, response.data.modified);
         toast.success('Edit applied successfully');
         // Refetch to get a fresh signed URL and bypass the cache.
         const refreshedFile = await getFabFileByIdFromServer(fileId);
@@ -1176,7 +1176,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
         newContent: editResult.modified,
       });
 
-      updateAttachedTile(currentItem, editResult.modified);
+      updateAttachedTile(currentItem, fileId, editResult.modified);
       toast.success('Changes applied successfully');
       setIsDiffPreviewOpen(false);
       setEditResult(null);

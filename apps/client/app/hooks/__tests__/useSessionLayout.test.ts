@@ -667,9 +667,6 @@ describe('useSessionLayout - LRU Cache Functions', () => {
     });
   });
 
-  // The Send button must stay disabled while an image is being
-  // scanned (not just while it's uploading), but a terminal 'blocked' file must stay
-  // removable rather than permanently trapping the composer.
   describe('replacePendingFileText', () => {
     const makePendingFile = (id: string, localFile?: File): PendingMessageFile => ({
       fabFile: { id, fileName: `${id}.md`, mimeType: 'text/markdown' } as IFabFileDocument,
@@ -703,6 +700,9 @@ describe('useSessionLayout - LRU Cache Functions', () => {
     });
   });
 
+  // The Send button must stay disabled while an image is being
+  // scanned (not just while it's uploading), but a terminal 'blocked' file must stay
+  // removable rather than permanently trapping the composer.
   describe('hasBlockingPendingFiles', () => {
     const makeFile = (status: PendingMessageFile['status']): PendingMessageFile => ({
       fabFile: { id: `file-${status}`, fileName: 'photo.png', mimeType: 'image/png' } as IFabFileDocument,
