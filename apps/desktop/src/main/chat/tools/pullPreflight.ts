@@ -100,8 +100,16 @@ interface GitPart {
   doubtful: boolean;
 }
 
+/** The words of a segment as the shell splits them: on space and tab only, not on any other Unicode whitespace. */
+const wordsOf = (segment: string): string[] => segment.split(/[ \t]+/).filter(word => word !== '');
+
+/** Git subcommands before an update that cannot change what it brings in or where it runs. */
+const READ_ONLY_GIT = new Set(['fetch', 'status', 'log', 'diff', 'show', 'rev-parse']);
+const isReadOnlyGit = (sub: string, args: readonly string[]): boolean =>
+  READ_ONLY_GIT.has(sub) || (sub === 'branch' && args.length === 1 && args[0] === '--show-current');
+
 function gitPart(segment: string, from: string, startIsPhysical: boolean): GitPart | null {
-  const words = segment.trim().split(/\s+/);
+  const words = wordsOf(segment);
   if (words[0] !== 'git') return null;
   let directory = from;
   let doubtful = false;
@@ -139,7 +147,8 @@ export function readPullCall(
   let directory = cwd;
   let lastUpdate = -1;
   let lastUpdateEnd = 0;
-  let lastForeign = -1;
+  let firstForeign = -1;
+  let firstUnsafe = -1;
   let disqualified = false;
   let found = false;
   let offset = 0;
@@ -147,7 +156,7 @@ export function readPullCall(
     const segment = pieces[index * 2] as string;
     const joiner = pieces[index * 2 + 1];
     offset += segment.length + (joiner?.length ?? 0);
-    const words = segment.trim().split(/\s+/);
+    const words = wordsOf(segment);
     if (words[0] === 'cd' || words[0] === 'pushd' || words[0] === 'popd') {
       const landed =
         index === 0 &&
@@ -167,11 +176,13 @@ export function readPullCall(
     }
     const part = gitPart(segment, directory, startIsPhysical);
     if (part === null) {
-      lastForeign = index;
+      if (firstForeign === -1) firstForeign = index;
       continue;
     }
     const { sub, args } = part;
     if (part.doubtful && ['fetch', 'pull', 'merge', 'rebase'].includes(sub)) disqualified = true;
+    const updating = sub === 'pull' || sub === 'merge' || sub === 'rebase';
+    if (!updating && !isReadOnlyGit(sub, args) && firstUnsafe === -1) firstUnsafe = index;
     if (sub === 'fetch') {
       const own = part.words.slice(part.at);
       call.fetches.push(
@@ -205,10 +216,12 @@ export function readPullCall(
     }
   }
   if (!found) return null;
-  // A part before the update that is not git, and any character the shell may read differently from this parser up
-  // to the end of the last update, leave where the call runs uncertain. What follows the last update cannot change
-  // how it was read, so an ordinary step after it (an install, a log) does not matter.
-  if (lastForeign > -1 && lastForeign < lastUpdate) disqualified = true;
+  // A step before the update that is not git leaves the call unread, as it always was: it runs under the profile.
+  if (firstForeign > -1 && firstForeign < lastUpdate) return null;
+  // A git step before the update that can change its branch, upstream, remote or mode would change what the check
+  // read; and any character the shell may read differently from this parser, up to the end of the last update,
+  // leaves where the call runs uncertain. What follows the last update cannot change how it was read.
+  if (firstUnsafe > -1 && firstUnsafe < lastUpdate) disqualified = true;
   if (DOUBTFUL.test(command.slice(0, lastUpdateEnd))) disqualified = true;
   if (disqualified) {
     call.unreadable = true;
@@ -221,7 +234,7 @@ export function readPullCall(
 
 /** Builtins and assignments that change the shell's folder or variables, which later git parts are read against. */
 function changesShellState(segment: string): boolean {
-  const first = segment.trim().split(/\s+/)[0] ?? '';
+  const first = wordsOf(segment)[0] ?? '';
   return (
     /^[A-Za-z_][A-Za-z0-9_]*=/.test(first) ||
     ['eval', 'source', '.', 'export', 'unset', 'set', 'exec', 'builtin', 'command'].includes(first)

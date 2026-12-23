@@ -1880,9 +1880,9 @@ export const bashExecute: ToolDefinition = {
     const proxyRoute = takeProxyRoute(planKey);
     const nixDaemon = takeNixDaemonCall(planKey) && plan === 'full';
     try {
-      // CDPATH as the command will see it: the app's own environment wins over the login shell's.
+      // CDPATH from either source of the command's environment (the login shell's and the app's own).
       const cdpath = /\b(cd|pushd)\b/.test(command)
-        ? Boolean(process.env.CDPATH ?? (await resolveLoginShellVariables()).CDPATH)
+        ? Boolean(process.env.CDPATH || (await resolveLoginShellVariables()).CDPATH)
         : false;
       const pull = plan === 'guard' || plan === 'full' ? readPullCall(command, cwd, cdpath) : null;
       if (pull !== null) {

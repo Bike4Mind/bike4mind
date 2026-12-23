@@ -157,7 +157,39 @@ describe('reading a call that brings commits in', () => {
     const { project } = await fixture({ 'x.txt': 'x\n' });
     expect(readPullCall('git pull && pnpm install', project)?.unreadable).toBe(false);
     expect(readPullCall('git pull; git log -1', project)?.unreadable).toBe(false);
-    expect(readPullCall('pnpm install && git pull', project)?.unreadable).toBe(true);
+    // A step before the update that is not git stays unread, and runs as it always did.
+    expect(readPullCall('pnpm install && git pull', project)).toBeNull();
+    // A no-break space does not split a word in bash: this is not a `cd`, and `&&` stops the pull behind it.
+    expect(readPullCall('cd\u00a0docs && git pull', project)).toBeNull();
+  });
+
+  it.each([
+    'git checkout other && git pull',
+    'git switch other && git pull',
+    'git remote set-url origin x && git pull',
+    'git config pull.rebase true && git pull',
+    'git branch -u origin/other && git pull',
+    'git stash && git pull',
+    'git reset --hard && git pull',
+  ])('asks when a git step before the update can change what it brings in: %s', async command => {
+    const { project } = await fixture({ 'x.txt': 'x\n' });
+    const call = readPullCall(command, project);
+    expect(call?.unreadable, command).toBe(true);
+    expect(call?.fetches, command).toEqual([]);
+  });
+
+  it.each([
+    'git fetch origin && git merge origin/main',
+    'git status && git pull',
+    'git log -1 && git pull',
+    'git diff && git pull',
+    'git show HEAD && git pull',
+    'git rev-parse HEAD && git pull',
+    'git branch --show-current && git pull',
+    'git pull && git checkout other',
+  ])('keeps a read-only git step before the update, or any step after it, quiet: %s', async command => {
+    const { project } = await fixture({ 'x.txt': 'x\n' });
+    expect(readPullCall(command, project)?.unreadable, command).toBe(false);
   });
 
   it('keeps an accented letter in a branch name quiet, and asks for other non-ASCII characters', async () => {
@@ -183,7 +215,6 @@ describe('reading a call that brings commits in', () => {
       ['a missing component before a ..', 'cd missing/../docs; git pull'],
       ['a file before a ..', 'cd a.txt/../docs; git pull'],
       ['a no-break space after the folder', 'cd docs\u00a0; git pull'],
-      ['a no-break space as the separator', 'cd\u00a0docs && git pull'],
       ['a carriage return', 'cd docs\r&& git pull'],
       ['a glob in a cd', 'cd do[c]s; git pull'],
       ['a glob in -C', 'git -C do[c]s pull'],
