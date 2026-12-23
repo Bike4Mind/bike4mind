@@ -1,4 +1,4 @@
-import { hasChunkContent, isFreeRescue } from '@bike4mind/common';
+import { hasChunkContent } from '@bike4mind/common';
 import { fabFileRepository } from '@bike4mind/database';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
@@ -20,8 +20,7 @@ const RetryVectorizeInput = z.object({
  * POST /api/files/retry-vectorize  { fabFileId, dataLakeId? }
  *
  * Embeds only the chunks still missing vectors (no re-chunk) and gives the file a fresh set of
- * automatic tries. Free, unless the file was refused for credits, access or a spend limit and so was never
- * paid for.
+ * automatic tries. Free, unless the file was refused for lack of credits and so was never paid for.
  */
 const handler = baseApi({ auth: 'jwtOnly', requiredScopes: FILES_WRITE_SCOPES }).post(
   asyncHandler(async (req: Request<unknown, unknown, z.infer<typeof RetryVectorizeInput>>, res) => {
@@ -46,7 +45,10 @@ const handler = baseApi({ auth: 'jwtOnly', requiredScopes: FILES_WRITE_SCOPES })
       messageId = await sendToQueue(queueUrl, {
         fabFileId,
         userId: fabFile.userId,
-        repair: isFreeRescue(previous.vectorizeFailureCause),
+        // Only a file refused for lack of credits is charged. One refused for access or a spend
+        // limit is free but still has to fit the owner's embedding window.
+        repair: previous.vectorizeFailureCause !== 'credits',
+        enforceSpendWindow: previous.vectorizeFailureCause === 'access',
         retryAttemptedAt: attemptedAt.getTime(),
       });
     } catch (err) {
