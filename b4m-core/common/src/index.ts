@@ -16,6 +16,7 @@ export * from './insufficientCredits';
 export * from './creditBalanceCap';
 export * from './memberCreditPeriod';
 export * from './organizationSharingPolicy';
+export * from './orgArtifacts';
 export * from './validation';
 export * from './apikey';
 export * from './agentQuest';

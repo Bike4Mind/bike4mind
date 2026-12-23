@@ -26,4 +26,6 @@ export interface OrganizationStorageUsage {
   uploaders: OrganizationStorageUploader[];
   /** True when more uploaders hold storage than `uploaders` lists. */
   uploadersTruncated: boolean;
+  /** Artifacts shared with the organization, all versions. Counted in `usedBytes` but in no uploader's share. */
+  sharedArtifactBytes: number;
 }

@@ -41,6 +41,10 @@ import {
   retentionFileFilter,
 } from '@bike4mind/server-utils/organizations/retentionPolicy';
 import {
+  deleteExpiredOrgArtifactVersions,
+  findExpiredOrgArtifactVersions,
+} from '@bike4mind/server-utils/orgArtifacts/cleanup';
+import {
   findLiveRetainedKeys,
   isGeneratedContentKey,
 } from '@bike4mind/server-utils/sessions/purgeDeletedNotebookMedia';
@@ -242,6 +246,30 @@ export async function cleanupOrganizationRetention(
           logger
         );
         counts[kind]++;
+      }
+    }
+  }
+
+  // Earlier versions of the organization's artifact copies follow the uploaded files policy. The current
+  // version stays: it is in use, and the organization deletes it itself.
+  const versionCutoff = retentionCutoff(policy.files, now);
+  if (versionCutoff && remaining > 0 && Date.now() < deadline) {
+    const expired = await findExpiredOrgArtifactVersions({
+      cutoff: versionCutoff,
+      organizationId,
+      limit: Math.min(remaining, phaseLimit),
+    });
+    for (const row of expired) {
+      if (Date.now() >= deadline || remaining-- <= 0) break;
+      try {
+        counts.files += await withTransaction(async session => {
+          await lockPolicy(organizationId, version);
+          const deleted = await deleteExpiredOrgArtifactVersions(row, session);
+          if (deleted > 0) await audit(organizationId, 'files', `org_artifact:${row.orgArtifactId}`, version);
+          return deleted;
+        });
+      } catch (error) {
+        await skipFailedItem(error, logger, 'files', row.orgArtifactId);
       }
     }
   }
