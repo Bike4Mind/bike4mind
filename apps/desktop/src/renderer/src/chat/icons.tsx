@@ -346,6 +346,16 @@ export function TextSizeIcon() {
 }
 
 /** The background-task panel's collapse toggle: a panel with its right column marked off. */
+/** Share a chat: the macOS share shape, a box with an arrow leaving it upward. */
+export function ShareIcon() {
+  return (
+    <Glyph>
+      <path d="M8 9.5V2.25M5.25 5 8 2.25 10.75 5" />
+      <path d="M5.5 7H4.25a.75.75 0 0 0-.75.75v5.5c0 .41.34.75.75.75h7.5c.41 0 .75-.34.75-.75v-5.5a.75.75 0 0 0-.75-.75H10.5" />
+    </Glyph>
+  );
+}
+
 export function PanelRightIcon() {
   return (
     <Glyph>

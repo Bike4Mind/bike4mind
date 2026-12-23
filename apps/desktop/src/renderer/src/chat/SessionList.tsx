@@ -83,6 +83,7 @@ import {
   useExportViewFocus,
 } from './SessionExportMenuItems';
 import { MessageSessionDialog } from './MessageSessionDialog';
+import { ShareChatDialog } from './ShareChatDialog';
 import {
   AgentsIcon,
   ArrowLeftIcon,
@@ -434,6 +435,8 @@ interface RowActions {
   copy?: (session: ChatSessionSummary, kind: SessionCopyKind) => void;
   /** Opens the dialog that sends a message into this session without opening it. */
   message: (session: ChatSessionSummary) => void;
+  /** Present only while web sync is off: the share dialog's route to Settings for a chat on this computer. */
+  turnOnWebSync?: () => void;
   /** Null takes the session out of its section. */
   moveToSection: (sessionId: string, sectionId: string | null) => void;
   /** Opens the name dialog for a section the session will be moved into. */
@@ -738,6 +741,7 @@ const SessionRow = memo(function SessionRow({
   const [menuView, setMenuView] = useState<'main' | 'move' | 'export' | 'project'>('main');
   const exportFocus = useExportViewFocus(menuView === 'export' ? 'export' : 'main');
   const [editing, setEditing] = useState(false);
+  const [sharing, setSharing] = useState(false);
   // Joy clicks a div button on Space's keyup; a Space that toggled the selection must not also open the row.
   const spaceToggled = useRef(false);
   const nestHeat: SubActivity =
@@ -926,6 +930,15 @@ const SessionRow = memo(function SessionRow({
                     </MenuItem>
                     {desktopChat && (
                       <>
+                        <MenuItem
+                          onClick={() => setSharing(true)}
+                          data-testid="chat-share-session-btn"
+                          data-shortcut="S"
+                          aria-keyshortcuts="S"
+                        >
+                          <Box sx={{ flex: 1 }}>Share...</Box>
+                          <MenuShortcut letter="S" />
+                        </MenuItem>
                         <SessionExportEntryItem onOpen={() => setMenuView('export')} testId="chat-export-session-btn" />
                         <MenuItem
                           onClick={() =>
@@ -1022,6 +1035,18 @@ const SessionRow = memo(function SessionRow({
                 )}
               </Menu>
             </Dropdown>
+            {sharing && (
+              <ShareChatDialog
+                session={session}
+                onClose={() => setSharing(false)}
+                // Export hands over to this row's own Export view, which focuses its first format.
+                onExport={() => {
+                  setMenuView('export');
+                  setMenuOpen(true);
+                }}
+                onTurnOnWebSync={actions.turnOnWebSync}
+              />
+            )}
           </Box>
         )
       }
@@ -2103,6 +2128,7 @@ export function SessionList({
     sectionActions,
     requestProjectAdd,
     removeFromProject,
+    onTurnOnWebSync,
   };
   const target = useRef(latest);
   target.current = latest;
@@ -2133,6 +2159,7 @@ export function SessionList({
   }, []);
 
   const canCopy = !!onCopySession;
+  const canTurnOnWebSync = !!onTurnOnWebSync;
   const canDeleteMany = !!onDeleteMany;
   const actions = useMemo<RowActions>(() => {
     return {
@@ -2168,6 +2195,7 @@ export function SessionList({
       exportAs: (session, format) => target.current.onExport(session, format),
       ...(canCopy ? { copy: (session, kind) => target.current.onCopySession?.(session, kind) } : {}),
       message: session => setMessageTarget(session),
+      ...(canTurnOnWebSync ? { turnOnWebSync: () => target.current.onTurnOnWebSync?.() } : {}),
       moveToSection: (sessionId, sectionId) => moveSession(sessionId, sectionId),
       requestNewSection: sessionId => setNameRequest({ kind: 'create', sessionId }),
       drag: sessionId => {
@@ -2185,7 +2213,7 @@ export function SessionList({
       removeFromProject: (sessionId, project) => void target.current.removeFromProject(sessionId, project),
       requestNewProject: sessionId => setProjectNameRequest({ sessionId }),
     };
-  }, [moveSession, canCopy, canDeleteMany, extendSelection, toggleSelected, clearSelection]);
+  }, [moveSession, canCopy, canDeleteMany, canTurnOnWebSync, extendSelection, toggleSelected, clearSelection]);
 
   const selectionProps = (sessionId: string) => {
     const chosen = selection.has(sessionId);

@@ -842,6 +842,13 @@ const api: DesktopApi = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.webProjectsChanged, handler);
     },
   },
+  chatShare: {
+    getInfo: sessionId => ipcRenderer.invoke(IPC_CHANNELS.chatShareGetInfo, sessionId),
+    createLink: sessionId => ipcRenderer.invoke(IPC_CHANNELS.chatShareCreateLink, sessionId),
+    invite: request => ipcRenderer.invoke(IPC_CHANNELS.chatShareInvite, request),
+    turnOffLinks: sessionId => ipcRenderer.invoke(IPC_CHANNELS.chatShareTurnOffLinks, sessionId),
+    openOnWeb: sessionId => ipcRenderer.invoke(IPC_CHANNELS.chatShareOpenOnWeb, sessionId),
+  },
   attention: {
     openServerSessions: () => ipcRenderer.invoke(IPC_CHANNELS.handoffOpenServerSessions),
     notify: (notice: AttentionNotice) => ipcRenderer.invoke(IPC_CHANNELS.attentionNotify, notice),

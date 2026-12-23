@@ -115,7 +115,7 @@ import type { ModelsInUse } from '../models/InstalledTab';
 import type { ComposerFill } from './composerInput';
 import { ComposerOllamaNotice } from '../models/OllamaNotRunning';
 import { useModelServers } from '../models/useModelHub';
-import { ConversationIcon, PanelRightIcon, StatsIcon, TemporaryChatIcon } from './icons';
+import { ConversationIcon, PanelRightIcon, ShareIcon, StatsIcon, TemporaryChatIcon } from './icons';
 import { SessionOverflowMenu } from './SessionOverflowMenu';
 import { useSessionCopy } from './useSessionCopy';
 import { PresenterPendingNotice } from './PresenterPendingNotice';
@@ -153,6 +153,8 @@ import { useWorkspaceChanges } from './useWorkspaceChanges';
 import { openInSessionBrowser } from './prLinks';
 import { usePrSummaries, usePullRequest } from './usePullRequest';
 import { SessionList, type SidebarWebProjects } from './SessionList';
+import { ShareChatDialog } from './ShareChatDialog';
+import { showsHeaderShare } from '@shared/chatShare';
 import { isUntouchedImport, nestedSessionsOf, projectForGroup, projectKeyOf } from './grouping';
 import { useImportedInline } from './importedInline';
 import {
@@ -595,6 +597,8 @@ export function ChatShell({
   // hosted models; this machine's local engine is not one it can run.
   // A chat synced with the web sends its turns to the server, so it offers the server's list instead.
   const linkedWebChat = !!conversation.session && isLinkedWebSession(conversation.session);
+  const shareableHere = showsHeaderShare(capabilities.desktopChat, conversation.session?.importOrigin);
+  const [shareOpen, setShareOpen] = useState(false);
   const [importState] = useClaudeImport();
   const webSyncOn = !!importState?.signedIn && importState.web.settings.enabled;
   const projectsOn = webSyncOn && mode === 'chat';
@@ -3067,6 +3071,32 @@ export function ChatShell({
                     },
                   }}
                 >
+                  {shareableHere && (
+                    <Tooltip size="sm" variant="soft" placement="bottom-end" title="Share">
+                      <IconButton
+                        size="sm"
+                        variant={shareOpen ? 'soft' : 'plain'}
+                        color="neutral"
+                        aria-label="Share"
+                        aria-haspopup="dialog"
+                        aria-expanded={shareOpen}
+                        onClick={() => setShareOpen(true)}
+                        data-testid="chat-share-btn"
+                      >
+                        <ShareIcon />
+                      </IconButton>
+                    </Tooltip>
+                  )}
+                  {shareOpen && shareableHere && conversation.session && (
+                    <ShareChatDialog
+                      session={{
+                        id: conversation.session.id,
+                        title: activeSummary?.title ?? conversation.session.title,
+                        importOrigin: conversation.session.importOrigin,
+                      }}
+                      onClose={() => setShareOpen(false)}
+                    />
+                  )}
                   {blankChatId && draftActive && draftSession?.mode === 'chat' && (
                     <Tooltip
                       size="sm"
