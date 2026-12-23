@@ -2083,7 +2083,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const previous = await this.fabFileModel.findOneAndUpdate(
       {
         _id: fabFileId,
-        chunked: true,
+        chunkCount: { $gt: 0 },
         deletedAt: null,
         vectorsPendingSince,
         $or: [
@@ -2122,7 +2122,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     fields: Partial<IFabFileDocument>
   ): Promise<boolean> {
     const result = await this._plainUpdate(
-      { _id: fabFileId, chunked: true, vectorsPendingSince, deletedAt: null },
+      { _id: fabFileId, chunkCount: { $gt: 0 }, vectorsPendingSince, deletedAt: null },
       fields
     );
     return result !== null;
@@ -2160,7 +2160,7 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
     const result = await this.fabFileModel.findOneAndUpdate(
       {
         _id: fabFileId,
-        ...(vectorsPendingSince === undefined ? {} : { chunked: true, vectorsPendingSince }),
+        ...(vectorsPendingSince === undefined ? {} : { chunkCount: { $gt: 0 }, vectorsPendingSince }),
         $and: [
           {
             $or: [

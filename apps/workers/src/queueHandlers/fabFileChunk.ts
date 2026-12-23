@@ -929,7 +929,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       {
         _id: fabFileId,
         ...(isAutomaticRepair
-          ? { chunked: true, deletedAt: null, vectorizeRepairAttemptedAt: new Date(repairAttemptedAt) }
+          ? { chunkCount: { $gt: 0 }, deletedAt: null, vectorizeRepairAttemptedAt: new Date(repairAttemptedAt) }
           : {}),
         $or: [
           { isChunking: { $ne: true } },
@@ -998,9 +998,11 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     // retryable, both on SQS redelivery and from the stranded-vectorize rescue sweep. The vectorize
     // handler is itself idempotent, and a file that really did finish has nothing left to send.
     // Runs under this run's claim, so two deliveries cannot resume the same file at once.
-    if (fabFile.chunked || fabFile.noExtractableTextAt) {
+    // An automatic repair claim already checked the stored chunk count, including legacy files.
+    const hasCommittedChunks = fabFile.chunked || isAutomaticRepair;
+    if (hasCommittedChunks || fabFile.noExtractableTextAt) {
       logger.log(`FabFile ${fabFileId} already chunked, skipping re-chunk`);
-      if (fabFile.chunked) {
+      if (hasCommittedChunks) {
         // A re-chunk after the repair was queued made new chunks, which the owner pays for as usual.
         const sentAt = Number(event.Records[0].attributes?.SentTimestamp);
         const rechunkedSinceSend = (fabFile.vectorsPendingSince?.getTime() ?? 0) > sentAt;

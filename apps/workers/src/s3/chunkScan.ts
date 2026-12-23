@@ -356,7 +356,7 @@ export const VECTOR_REPAIR_MIN_AGE_MS = 6 * 60 * 60_000;
  */
 export const buildVectorRepairScanFilter = (cutoff: Date, staleClaimBefore: Date) => ({
   vectorsPendingSince: { $type: 'date' as const, $lt: cutoff },
-  chunked: true,
+  chunkCount: { $gt: 0 },
   deletedAt: null,
   chunkStallReason: null,
   vectorizeEnqueueFailedAt: null,

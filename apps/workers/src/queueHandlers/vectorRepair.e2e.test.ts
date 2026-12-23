@@ -265,6 +265,15 @@ describe('missing-vector repair', () => {
     expect(await readFile(file)).toMatchObject({ vectorized: true, vectorizedChunkCount: 3 });
   });
 
+  it('repairs legacy files with committed chunks and no chunked flag', async () => {
+    const file = await seed({ chunked: false });
+    embedOk();
+
+    expect(await repairPass()).toBe(1);
+    expect(embeddedTexts()).toEqual(TEXTS);
+    expect(await readFile(file)).toMatchObject({ vectorized: true, vectorizedChunkCount: 3 });
+  });
+
   it('completes a fully embedded file whose rollup was never written', async () => {
     const file = await seed();
     await FabFileChunk.updateMany({ fabFileId: file.fabFileId }, { $set: { vector: [0.1, 0.2, 0.3] } });
