@@ -988,10 +988,13 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     if (fabFile.chunked || fabFile.noExtractableTextAt) {
       logger.log(`FabFile ${fabFileId} already chunked, skipping re-chunk`);
       if (fabFile.chunked) {
+        // A re-chunk after the repair was queued made new chunks, which the owner pays for as usual.
+        const sentAt = Number(event.Records[0].attributes?.SentTimestamp);
+        const rechunkedSinceSend = (fabFile.vectorsPendingSince?.getTime() ?? 0) > sentAt;
         await resumeVectorizeEnqueue(event, logger, fabFile, userId, defaultEmbeddingModel, {
           origin,
           lakeId,
-          repair,
+          repair: repair && !rechunkedSinceSend,
         });
       }
       return;
