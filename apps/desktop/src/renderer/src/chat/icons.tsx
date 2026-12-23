@@ -43,6 +43,14 @@ export function PlusIcon() {
   );
 }
 
+export function MinusIcon() {
+  return (
+    <Glyph>
+      <path d="M3.5 8h9" />
+    </Glyph>
+  );
+}
+
 export function SearchIcon() {
   return (
     <Glyph>
@@ -328,6 +336,15 @@ export function ContrastIcon() {
   );
 }
 
+/** Text size: a small T beside a large one. */
+export function TextSizeIcon() {
+  return (
+    <Glyph>
+      <path d="M1.5 7h5M4 7v6M7.5 3h7M11 3v10" />
+    </Glyph>
+  );
+}
+
 /** The background-task panel's collapse toggle: a panel with its right column marked off. */
 export function PanelRightIcon() {
   return (
@@ -584,16 +601,6 @@ export function ArrowUpIcon() {
   return (
     <Glyph>
       <path d="M8 12.75V3.75M3.9 7.85 8 3.75l4.1 4.1" />
-    </Glyph>
-  );
-}
-
-/** Send a queued message now: the skip-ahead shape, a chevron run up against a bar. */
-export function SkipAheadIcon() {
-  return (
-    <Glyph>
-      <path d="M4.5 4.25 8.75 8 4.5 11.75" />
-      <path d="M11.5 4v8" />
     </Glyph>
   );
 }

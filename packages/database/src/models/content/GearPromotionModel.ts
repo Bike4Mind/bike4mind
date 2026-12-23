@@ -2,6 +2,7 @@ import '../../registerMongoosePlugins';
 import mongoose, { Schema, model, Document, Model } from 'mongoose';
 import { z } from 'zod';
 import BaseRepository from '@bike4mind/db-core';
+import { isValidTimeZone } from '@bike4mind/common';
 
 export type GearPromotionStatus = 'draft' | 'active' | 'paused' | 'ended';
 
@@ -82,7 +83,8 @@ export function computePoolMaxCredits(input: {
  * Running totals the claim route reserves against the pool (see reserve), paid and queued bonuses
  * alike. A queued bonus later voided keeps its reservation (and its share of the per-person
  * ceiling in GearPromotionEarning): the release job does not give it back, so a void can only
- * underpay a pool, never overpay it.
+ * underpay a pool, never overpay it. An admin's claim reset gives back a paid or still queued bonus's
+ * reservation (see release), not a voided one's.
  */
 export interface GearPromotionGranted {
   credits: number;
@@ -108,6 +110,8 @@ export interface IGearPromotionDocument extends Document {
   endsAt: Date;
   /** Days after Ends a reader who finished the action inside the window can still claim. Unset: 7. */
   claimGraceDays?: number;
+  /** IANA zone Starts/Ends are entered and shown in. Unset (rows saved before zones): DEFAULT_CAMPAIGN_TIME_ZONE. */
+  timeZone?: string;
   status: GearPromotionStatus;
   title?: string | null;
   /** Card and banner text, e.g. "Finish a voice call of 30 seconds or more by Dec 25." */
@@ -146,6 +150,8 @@ const GearPromotionSchema = new Schema(
     startsAt: { type: Date, required: true },
     endsAt: { type: Date, required: true },
     claimGraceDays: { type: Number, default: DEFAULT_CLAIM_GRACE_DAYS, min: 0, max: MAX_CLAIM_GRACE_DAYS },
+    // No default: an absent zone marks a legacy row, read as DEFAULT_CAMPAIGN_TIME_ZONE.
+    timeZone: { type: String, maxlength: 64, validate: { validator: isValidTimeZone, message: 'Invalid time zone' } },
     status: { type: String, required: true, enum: ['draft', 'active', 'paused', 'ended'], default: 'draft' },
     title: { type: String, default: null, maxlength: 80 },
     blurb: { type: String, default: null, maxlength: 200 },
@@ -248,7 +254,7 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
       .findOneAndUpdate(
         { _id: id, status: { $in: [...from] }, ...poolAndGrants },
         { $set: { ...set, status: to } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
       .lean<IGearPromotionDocument>();
   }
@@ -319,9 +325,34 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
         },
       },
       { $inc: { 'granted.credits': credits, 'granted.claims': 1 } },
-      { new: true, projection: { _id: 1 }, runValidators: true }
+      { returnDocument: 'after', projection: { _id: 1 }, runValidators: true }
     );
     return updated !== null;
+  }
+
+  /**
+   * Gives back one claim worth `credits`, the reverse of reserve(), flooring both counters at 0. Applies in
+   * any status and after claim-by, so an ended promotion's totals still drop. Returns false when no such
+   * promotion exists. Run it inside the reset's transaction.
+   */
+  async release(id: string, credits: number): Promise<boolean> {
+    const lowered = (counter: string, by: number) => ({
+      $max: [0, { $subtract: [{ $ifNull: [counter, 0] }, by] }],
+    });
+    // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; $max keeps both counters at their min of 0
+    const result = await this.model.updateOne(
+      { _id: id },
+      [
+        {
+          $set: {
+            'granted.credits': lowered('$granted.credits', credits),
+            'granted.claims': lowered('$granted.claims', 1),
+          },
+        },
+      ],
+      { updatePipeline: true }
+    );
+    return result.matchedCount === 1;
   }
 }
 

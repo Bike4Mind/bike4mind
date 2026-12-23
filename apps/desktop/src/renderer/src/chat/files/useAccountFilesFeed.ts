@@ -54,8 +54,9 @@ export function useAccountFilesFeed(api: AccountFilesApi | undefined, search: st
   const latest = useRef(feed);
   latest.current = feed;
   const loadMore = useCallback(() => {
-    const { loading, nextCursor } = latest.current;
-    if (!loading && nextCursor) void load(nextCursor);
+    // pending, not feed.loading: a second call before the next render must see the first one.
+    const { nextCursor } = latest.current;
+    if (!pending.current && nextCursor) void load(nextCursor);
   }, [load]);
 
   // A listing requested before a local rename or delete could undo it, so it is replaced by a fresh one.

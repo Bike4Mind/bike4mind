@@ -486,7 +486,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gapBecause(
     'queue:infra/emailMarketing.ts:emailJobQueue',
-    '030d7fc859015e74cc3cf2d26af3dbe417f0cab306f60f91089e8b0a1e97e634',
+    'fa9c1621f96ef01b8d00e416967f297e6c0e0902cc8b077f79a50937c55e6ca3',
     'The admin email-job start and send routes enqueue here, but no self-host consumer runs the email job orchestrator, so a started job never sends. Needs a consumer and an outbound mail provider decision.'
   ),
   broker(
@@ -1426,7 +1426,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'service:infra/chatCompletion.ts:ChatCompletion',
-    'b9975e6f3c835c630d7d3ff2991a453ed36e763562255cb27ffda61c94ce61a4',
+    'd961cfb7445fbbf4833cca32ce628ae5d8a74f81b6b5f8440fb07b9b452bf3f0',
     [
       'bedrock:*',
       'cloudwatch:PutMetricData',

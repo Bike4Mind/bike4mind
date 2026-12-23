@@ -539,6 +539,16 @@ describe('opening a chat', () => {
       expect(conversation.streaming).toBe(true);
       expect(conversation.messages.map(message => message.id)).toEqual(['p', 'r']);
     });
+
+    it('keeps the model a failed reply names when its start named none', async () => {
+      await act(async () => root.render(<Harness id="s1" />));
+      await act(async () => answer(sessionFor('s1', { messages: [prompt], eventCursor: { epoch: 'e', seq: 0 } })));
+      await act(async () => emit({ type: 'start', sessionId: 's1', messageId: 'r', seq: 1 }));
+      await act(async () =>
+        emit({ type: 'error', sessionId: 's1', messageId: 'r', message: 'boom', model: 'gpt-5', seq: 2 })
+      );
+      expect(conversation.messages.at(-1)).toMatchObject({ id: 'r', error: 'boom', model: 'gpt-5' });
+    });
   });
 });
 

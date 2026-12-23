@@ -45,9 +45,8 @@ describe('toolParallelizer', () => {
       expect(catalog.isReadOnly('shell_execute')).toBe(false);
     });
 
-    it('should return true for unknown tools (default to prompt_default)', () => {
-      // Unknown tools default to prompt_default which is read-only
-      expect(catalog.isReadOnly('unknown_tool')).toBe(true);
+    it('should return false for unknown tools', () => {
+      expect(catalog.isReadOnly('unknown_tool')).toBe(false);
     });
 
     it('should respect registered descriptors', () => {

@@ -2,6 +2,8 @@ import type { ChatProject, ChatSessionMode, ChatSessionSummary } from '@shared/c
 import { claudeWorktreeOf } from '@shared/claudeImport';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
 import { summaryHostId } from '../host/sessionDirectory';
+import { dateGroupOf } from './dateGroups';
+import { projectByNotebook, webNotebookIdOf, type WebProject } from '@shared/webProjects';
 import {
   EMPTY_SIDEBAR_SECTIONS,
   sectionOf,
@@ -22,6 +24,19 @@ export interface ProjectGroup {
   sessions: ChatSessionSummary[];
 }
 
+/** One Today / Yesterday / ... header in the Chat sidebar and the rows under it. */
+export interface DateGroup {
+  /** The header, which is also the group's identity: no two groups share one. */
+  label: string;
+  sessions: ChatSessionSummary[];
+}
+
+/** A Bike4Mind project in the Chat sidebar and its chats; see shared/webProjects.ts. */
+export interface WebProjectGroup {
+  project: WebProject;
+  sessions: ChatSessionSummary[];
+}
+
 export interface CustomGroup {
   section: SidebarSection;
   sessions: ChatSessionSummary[];
@@ -29,6 +44,11 @@ export interface CustomGroup {
 
 export interface SidebarSections {
   pinned: ChatSessionSummary[];
+  /**
+   * Chat only: the user's Bike4Mind projects, empty ones included, with the chats in each. Ordered
+   * by their newest chat, then the empty ones by name. A chat here shows nowhere else.
+   */
+  webProjects: WebProjectGroup[];
   /**
    * Empty sections included, so they can still be renamed or deleted; one whose sessions are all
    * in the other mode is left out, so it does not show as empty here.
@@ -38,6 +58,11 @@ export interface SidebarSections {
   projects: ProjectGroup[];
   /** Chat sessions, which have no project and sit outside the groups. */
   loose: ChatSessionSummary[];
+  /**
+   * Chat only: the same sessions as `loose`, under Today / Yesterday / ... headers, which is how
+   * the Chat sidebar draws them. Undefined in the other modes, which draw `loose` as one list.
+   */
+  dated?: DateGroup[];
   /**
    * Archived conversations, in one collapsed section at the bottom regardless of project.
    *
@@ -68,7 +93,8 @@ export function isUntouchedImport(session: Pick<ChatSessionSummary, 'importOrigi
 }
 
 /**
- * Splits sessions into what the sidebar draws; each shows once, archived over pinned over a section.
+ * Splits sessions into what the sidebar draws; each shows once: archived over pinned over a
+ * Bike4Mind project (Chat only) over a section.
  *
  * A pinned session is not repeated inside its group: two rows for one conversation reads as a
  * duplicate rather than emphasis. Groups are ordered by their most recently updated session, so
@@ -81,7 +107,11 @@ export function groupSessions(
   importedInline = false,
   nested = false,
   /** Lower first, ahead of activity within every group; omitted, the order is activity alone. */
-  attentionRank?: (session: ChatSessionSummary) => number
+  attentionRank?: (session: ChatSessionSummary) => number,
+  /** Where the date groups are measured from; see dateGroups.ts. */
+  now: Date = new Date(),
+  /** The account's Bike4Mind projects; omitted (sync off, signed out) there is no project block. */
+  webProjects: readonly WebProject[] = []
 ): SidebarSections {
   const inMode = sessions.filter(session => session.mode === mode);
   // Archiving outranks pinning: a pinned session that is then archived has been put away, and
@@ -112,8 +142,18 @@ export function groupSessions(
   const byProject = new Map<string, ProjectGroup>();
   const loose: ChatSessionSummary[] = [];
   const imported: ChatSessionSummary[] = [];
+  const projectGroups =
+    mode === 'chat' ? webProjects.map(project => ({ project, sessions: [] as ChatSessionSummary[] })) : [];
+  const projectOf = projectByNotebook(projectGroups.map(group => group.project));
+  const byWebProject = new Map(projectGroups.map(group => [group.project.id, group]));
 
   for (const session of rest) {
+    const notebookId = webNotebookIdOf(session);
+    const projectGroup = notebookId === undefined ? undefined : byWebProject.get(projectOf.get(notebookId)?.id ?? '');
+    if (projectGroup) {
+      projectGroup.sessions.push(session);
+      continue;
+    }
     const sectionId = sectionOf(userSections, session.id);
     const sectionGroup = sectionId === undefined ? undefined : bySection.get(sectionId);
     if (sectionGroup) {
@@ -137,7 +177,67 @@ export function groupSessions(
     else byProject.set(key, { hostId, directory, key, name, sessions: [session] });
   }
 
-  return { pinned, custom, projects: [...byProject.values()], loose, archived, imported, children };
+  // A parent dates by its newest descendant, so a tree never splits across two date groups.
+  const dated = mode === 'chat' ? groupByDay(loose, session => groupActivity(children, session), now) : undefined;
+  return {
+    pinned,
+    webProjects: orderWebProjects(projectGroups, children),
+    custom,
+    projects: [...byProject.values()],
+    loose,
+    dated,
+    archived,
+    imported,
+    children,
+  };
+}
+
+/** Newest chat first (a group's rows are already newest first), then the empty projects by name. */
+function orderWebProjects(
+  groups: WebProjectGroup[],
+  children: ReadonlyMap<string, readonly ChatSessionSummary[]>
+): WebProjectGroup[] {
+  const newest = (group: WebProjectGroup) =>
+    group.sessions.reduce((latest, session) => {
+      const activity = groupActivity(children, session);
+      return activity > latest ? activity : latest;
+    }, '');
+  const active = groups.filter(group => group.sessions.length > 0);
+  const empty = groups.filter(group => group.sessions.length === 0);
+  return [
+    ...active
+      .map(group => ({ group, at: newest(group) }))
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .map(({ group }) => group),
+    ...empty.sort((a, b) => a.project.name.localeCompare(b.project.name)),
+  ];
+}
+
+/**
+ * `sessions` under their date headers, newest header first. Order inside a group is the input's,
+ * so a rank applied before (PR attention) sorts within a group and never moves a row across.
+ * English month names whatever the system locale, to match the fixed English headers around them.
+ */
+function groupByDay(
+  sessions: readonly ChatSessionSummary[],
+  activityOf: (session: ChatSessionSummary) => string,
+  now: Date
+): DateGroup[] {
+  const byLabel = new Map<string, DateGroup & { newest: string }>();
+  for (const session of sessions) {
+    const activity = activityOf(session);
+    const label = dateGroupOf(activity, now, 'en-US');
+    const group = byLabel.get(label);
+    if (!group) byLabel.set(label, { label, sessions: [session], newest: activity });
+    else {
+      group.sessions.push(session);
+      if (activity > group.newest) group.newest = activity;
+    }
+  }
+  // The groups cover disjoint date ranges, so their newest members order them.
+  return [...byLabel.values()]
+    .sort((a, b) => b.newest.localeCompare(a.newest))
+    .map(({ label, sessions: rows }) => ({ label, sessions: rows }));
 }
 
 /**
@@ -316,7 +416,13 @@ export function orderedSessions(
   {
     isOpen = () => false,
     includeImported = false,
-  }: { isOpen?: (sessionId: string) => boolean; includeImported?: boolean } = {}
+    isProjectOpen = () => false,
+  }: {
+    isOpen?: (sessionId: string) => boolean;
+    includeImported?: boolean;
+    /** A collapsed Bike4Mind project draws none of its chats, so they are left out. */
+    isProjectOpen?: (projectId: string) => boolean;
+  } = {}
 ): ChatSessionSummary[] {
   // A folded parent's children are left out too: the sidebar does not draw them.
   const withChildren = (session: ChatSessionSummary): ChatSessionSummary[] => [
@@ -328,9 +434,10 @@ export function orderedSessions(
   // rows while their section is open.
   return [
     ...sections.pinned,
+    ...sections.webProjects.filter(group => isProjectOpen(group.project.id)).flatMap(group => group.sessions),
     ...sections.custom.flatMap(group => group.sessions),
     ...sections.projects.flatMap(group => group.sessions),
-    ...sections.loose,
+    ...(sections.dated ? sections.dated.flatMap(group => group.sessions) : sections.loose),
     ...(includeImported ? sections.imported : []),
   ].flatMap(withChildren);
 }

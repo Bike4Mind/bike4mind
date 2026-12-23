@@ -1,5 +1,5 @@
 import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
-import { PUBLISH_QUOTAS, type PublishScopeTier } from '@bike4mind/common';
+import { PUBLISH_QUOTAS, type PublishedAs, type PublishScopeTier } from '@bike4mind/common';
 
 /**
  * Publish - cumulative per-owner quota enforcement.
@@ -27,6 +27,8 @@ export interface PublishQuotaInput {
   ownerId: string;
   /** Org id when publishing into an organization scope - drives the org ladder. */
   orgScopeId?: string | null;
+  /** An official post is the org's page: it counts on the org ladder only, never on its author's. */
+  publishedAs: PublishedAs | null | undefined;
   isAdmin?: boolean;
   /**
    * Footprint of the publish being attempted. `archivedBytes` is what the page's archived versions
@@ -160,16 +162,18 @@ function evaluate(
 }
 
 export async function checkPublishQuota(input: PublishQuotaInput): Promise<PublishQuotaResult> {
-  const { ownerId, orgScopeId, isAdmin, incoming, replacing } = input;
+  const { ownerId, orgScopeId, publishedAs, isAdmin, incoming, replacing } = input;
 
   if (isAdmin) {
     return { ok: true }; // admins bypass quota, mirroring checkScopePermission
   }
 
-  // User ladder: everything this owner hosts, across all scopes.
-  const userUsage = await aggregateUsage({ ownerId }, replacing);
-  const userFail = evaluate('user', userUsage, incoming, PUBLISH_QUOTAS.user);
-  if (userFail) return userFail;
+  // User ladder: everything this owner hosts under their own name, across all scopes.
+  if (publishedAs !== 'organization') {
+    const userUsage = await aggregateUsage({ ownerId, publishedAs: { $ne: 'organization' } }, replacing);
+    const userFail = evaluate('user', userUsage, incoming, PUBLISH_QUOTAS.user);
+    if (userFail) return userFail;
+  }
 
   // Org ladder: only when publishing into an org scope.
   if (orgScopeId) {
@@ -188,6 +192,7 @@ export interface InPlaceRewriteQuotaInput {
     ownerId: string;
     tier: PublishScopeTier;
     scopeId: string;
+    publishedAs: PublishedAs | null | undefined;
     slug: string;
     size: { totalBytes: number };
     sha256Index?: string;
@@ -213,6 +218,7 @@ export async function checkInPlaceRewriteQuota(input: InPlaceRewriteQuotaInput):
   return checkPublishQuota({
     ownerId: artifact.ownerId,
     orgScopeId: artifact.tier === 'organization' ? artifact.scopeId : null,
+    publishedAs: artifact.publishedAs,
     isAdmin: input.isAdmin,
     incoming: { bytes: next.bytes, fileCount: next.fileCount, archivedBytes: nextArchivedBytes },
     replacing: { tier: artifact.tier, scopeId: artifact.scopeId, slug: artifact.slug },

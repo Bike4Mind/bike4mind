@@ -113,7 +113,7 @@ vi.mock('@bike4mind/database', async orig => {
 });
 vi.mock('@server/services/publish/loadLiveOwner', async orig => ({
   ...(await orig<Record<string, unknown>>()),
-  loadLiveOwner: async () => ({ name: 'Owner', username: 'owner', referralCode: null, canRefer: false }),
+  loadLivePublisher: async () => ({ name: 'Owner', username: 'owner', referralCode: null, canRefer: false }),
 }));
 vi.mock('@server/services/publish/managePublishedPages', async orig => ({
   ...(await orig<Record<string, unknown>>()),

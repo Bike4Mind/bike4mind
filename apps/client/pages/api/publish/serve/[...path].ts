@@ -26,7 +26,7 @@ import {
   checkVisibility,
   collectInlineAssets,
   defaultShareImage,
-  loadLiveOwner,
+  loadLivePublisher,
   prepareShareMeta,
   prepareShareTokenMeta,
   recordGatedView,
@@ -124,7 +124,7 @@ import {
 import { B4M_HORIZONTAL_LOGO_SVG } from '@client/app/utils/b4mLogo';
 import { getBrandName } from '@client/config/general';
 import { publishedAuthorShareLink, publishMarketingUrl, type ShareLinkVia } from '@server/referrals/shareLink';
-import type { PublishScopeTier, PublishVisibility } from '@bike4mind/common';
+import type { PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 
 /**
  * A reply's `renderedBody`, with any `b4m_cards` fence stripped, for every surface below that
@@ -462,10 +462,11 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   ) {
     return res.status(404).json({ error: 'Not found' });
   }
-  // Nothing is served on behalf of a deleted, banned or suspended account - the same plain 404,
+  // Nothing is served on behalf of a deleted, banned or suspended account, or of an organization that no
+  // longer publishes officially - the same plain 404,
   // so the cases stay indistinguishable. Backstop for account removal paths that skip
   // purgeUserPublishedArtifacts; also supplies the "Shared by" name for the viewer page.
-  const owner = await loadLiveOwner(artifact.ownerId);
+  const owner = await loadLivePublisher(artifact);
   if (!owner) {
     return sendLinkNotFound(req, res);
   }
@@ -1734,6 +1735,7 @@ interface PublishedArtifactLean {
   tier: PublishScopeTier;
   scopeId: string;
   slug: string;
+  publishedAs: PublishedAs | null | undefined;
   title: string;
   description?: string;
   /** Publisher's link-card image (see shareImageFor). */

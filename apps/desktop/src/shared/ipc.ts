@@ -190,6 +190,7 @@ import type {
 import type { SimulatorFrame, SimulatorPaneInput, SimulatorViewDevice, SimulatorViewState } from './simulator';
 import type { OrchestrateMiniPayload } from './orchestrateMini';
 import type { WatchDecision, WatchPreferences, WatchPreferencesPatch, WatchSnapshot } from './watch';
+import type { CreateWebProjectRequest, WebProjectMembershipRequest, WebProjectsState } from './webProjects';
 
 /**
  * IPC contract shared by the main process and the preload bridge.
@@ -382,6 +383,8 @@ export const IPC_CHANNELS = {
   chatSetSandboxNetwork: 'chat:set-sandbox-network',
   chatAddSandboxHost: 'chat:add-sandbox-host',
   chatRemoveSandboxHost: 'chat:remove-sandbox-host',
+  /** A tool row's "Allow <host> for this project"; see main/chat/refusedHostAction. */
+  chatAllowRefusedHost: 'chat:allow-refused-host',
   chatGetModelSettings: 'chat:get-model-settings',
   chatGetUnsupportedModelSettings: 'chat:get-unsupported-model-settings',
   chatSetModelSettings: 'chat:set-model-settings',
@@ -748,6 +751,15 @@ export const IPC_CHANNELS = {
   /** A session needs the user while the app is in the background; see @shared/attention. */
   attentionNotify: 'attention:notify',
   handoffOpenServerSessions: 'handoff:open-server-sessions',
+  /** Bike4Mind projects for the Chat sidebar; see main/chat/ProjectCatalog.ts. */
+  webProjectsGetState: 'webprojects:get-state',
+  webProjectsRefresh: 'webprojects:refresh',
+  webProjectsCreate: 'webprojects:create',
+  webProjectsAdd: 'webprojects:add',
+  webProjectsRemove: 'webprojects:remove',
+  webProjectsOpenOnWeb: 'webprojects:open-on-web',
+  /** main -> renderer push: the whole WebProjectsState. */
+  webProjectsChanged: 'webprojects:changed',
   attentionClaim: 'attention:claim',
   attentionSetBadge: 'attention:set-badge',
   /** main -> renderer push: the user clicked a notice. */
@@ -1202,6 +1214,11 @@ export interface DesktopApi {
     /** Rejects with the reason when the host is not a valid name. `project` is required for the project list. */
     addSandboxHost(scope: SandboxNetworkListScope, host: string, project?: string): Promise<SandboxNetworkSettings>;
     removeSandboxHost(scope: SandboxNetworkListScope, host: string, project?: string): Promise<SandboxNetworkSettings>;
+    /**
+     * Adds a host the sandbox proxy refused during `callId` to that chat's project list. Rejects unless the stored
+     * call recorded the host as refused and the chat has a project.
+     */
+    allowRefusedHost(sessionId: string, callId: string, host: string): Promise<SandboxNetworkSettings>;
     /** A device-side model's defaults from the Models screen; `{}` when none are set, null for an id that is not one. */
     getModelSettings(modelId: string): Promise<ModelSettings | null>;
     /** Values the settings file holds for this model that this version keeps but does not use. Null for an id that is not one. */
@@ -1754,6 +1771,20 @@ export interface DesktopApi {
      * the link was opened. Nothing about a link in a reply needs to know.
      */
     openExternal(url: string): Promise<void>;
+  };
+  /** The signed-in account's Bike4Mind projects, for the Chat sidebar. */
+  webProjects: {
+    getState(): Promise<WebProjectsState>;
+    /** Lists the projects again, e.g. after "Try again". */
+    refresh(): Promise<WebProjectsState>;
+    /** Creates a project, with the chat in it when `sessionId` is set; the new project's id, or null. */
+    create(request: CreateWebProjectRequest): Promise<string | null>;
+    /** Adds a web chat to a project; false when it is not a web chat or the server refused. */
+    add(request: WebProjectMembershipRequest): Promise<boolean>;
+    remove(request: WebProjectMembershipRequest): Promise<boolean>;
+    /** Opens the project's page on Bike4Mind web in the default browser. */
+    openOnWeb(projectId: string): Promise<void>;
+    onStateChanged(listener: (state: WebProjectsState) => void): () => void;
   };
   /** OS notices for sessions that need the user while the app is not focused. */
   attention: {

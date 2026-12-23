@@ -4,7 +4,8 @@
  * of ours in the audio path. This route only gates the call, reserves its credits and mints the
  * token the browser connects with. Not a published endpoint.
  *
- * The call bills like a Voice v2 call: the hold opened here is marked live by
+ * The call bills like a Voice v2 call, from ElevenLabs' record of the conversation whose id the
+ * token response carries (settleVoiceHold.ts). The hold opened here is marked live by
  * ../v2/sessions/[id]/activity.ts and settled by ../../v1/voice/sessions/[id]/end.ts or the
  * stale hold sweep. The gates below mirror ../../v1/voice/sessions/index.ts and must stay in
  * step with it.
@@ -35,6 +36,8 @@ import {
 } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
+import { admitFreeVoiceCall } from '@bike4mind/server-utils/voice/voiceDailyLimit';
+import { refuseFreeVoiceWhenPlanLow } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import {
   MAX_CONCURRENT_VOICE_CALLS_PER_USER,
   admitVoiceCall,
@@ -58,7 +61,7 @@ import {
   mintRealtimeConversationToken,
   RealtimeAgentNotReadyError,
 } from '@server/voice/realtimeVoiceAgent';
-import type { RealtimeAgentInfo } from '@server/voice/realtimeVoiceAgent';
+import type { RealtimeAgentInfo, RealtimeConversationToken } from '@server/voice/realtimeVoiceAgent';
 import { Request } from 'express';
 import { z } from 'zod';
 
@@ -95,6 +98,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
         'elevenLabsServerApiKey',
         'voicePlatformMaxConcurrentCalls',
         'voicePaidReservedCalls',
+        'freeTierDailyVoiceMinutes',
       ],
       skipCache: true,
     }
@@ -111,6 +115,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
 
   const activeVoiceCount = await sessionRepository.countActiveVoiceSessionsByUserId(user.id);
   if (activeVoiceCount >= MAX_CONCURRENT_VOICE_CALLS_PER_USER) throw voiceUserLimitError();
+  await refuseFreeVoiceWhenPlanLow({ user, logger: req.logger, route: 'realtime' });
 
   // No slot: the call runs on the provider long after this request returns.
   await admitRequestCompletion(req, { holdSlot: false });
@@ -132,15 +137,13 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   const reservedCredits = estimateElevenLabsConversationalCost(MAX_SESSION_SECONDS).creditsToReserve;
   // Read before any credit moves; the new hold is written only over this one (or over none).
   const priorHoldStartedAt = session?.voiceSessionStartedAt ? new Date(session.voiceSessionStartedAt) : null;
-  // The new hold replaces this notebook's, so a call left open on it is settled first.
-  if (session) await settlePriorVoiceHold(session);
 
   if (enforceCredits && (user.currentCredits ?? 0) < reservedCredits) {
     await recordVoiceRefusal(user.id, reservedCredits, user.currentCredits ?? 0);
     throw holdUnaffordableError(reservedCredits);
   }
 
-  // Last gate before the provider: a refused call has made no provider call and holds no credits.
+  // Before the provider: a refused call has made no provider call and holds no credits.
   const { slotId, release: releaseSlot } = await admitVoiceCall({
     user,
     limits: {
@@ -152,12 +155,26 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
     logger: req.logger,
     route: 'realtime',
   });
+  // Lets the account's next start in; see admitFreeVoiceCall.
+  let releaseStart = async () => {};
   // From here until the hold opens, any failure gives the slot back.
   try {
-    let conversationToken: string;
+    ({ release: releaseStart } = await admitFreeVoiceCall({
+      user,
+      req,
+      limitMinutes: getSettingsValue('freeTierDailyVoiceMinutes', settings) ?? 0,
+      enforceCredits: enforceCredits === true,
+      store: cacheRepository,
+      logger: req.logger,
+      route: 'realtime',
+    }));
+    // A refused start leaves the prior call alone. An admitted replacement settles it first.
+    if (session) await settlePriorVoiceHold(session);
+
+    let minted: RealtimeConversationToken;
     let agentInfo: RealtimeAgentInfo;
     try {
-      [conversationToken, agentInfo] = await Promise.all([
+      [minted, agentInfo] = await Promise.all([
         mintRealtimeConversationToken(apiKey, agentId),
         assertRealtimeAgentReady(apiKey, agentId),
       ]);
@@ -210,6 +227,8 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
       // handshake. Billing starts at its connect beat (RealtimeVoice/callHold.ts), or at the end of
       // the grace if that comes first.
       connectGraceSeconds: VOICE_CONNECT_GRACE_SECONDS,
+      // From the token response, never from the browser: settlement bills ElevenLabs' record of it.
+      ...(minted.conversationId ? { providerConversationId: minted.conversationId } : {}),
       minimumCredits: enforceCredits ? creditsForElapsed(reservedCredits, AGENT_CALL_MINIMUM_SECONDS) : null,
       unaffordable: () => {
         void recordVoiceRefusal(user.id, reservedCredits);
@@ -221,17 +240,18 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
       throw new ConflictError('Another voice call on this session started at the same time; retry');
     }
 
+    await releaseStart();
     req.logger.info('[voice-realtime/sessions] provisioned', { sessionId: session.id, isNewSession: !sessionId });
 
     return res.status(200).json({
       sessionId: session.id,
       isNewSession: !sessionId,
-      conversationToken,
+      conversationToken: minted.token,
       voiceOverride: agentInfo.voiceOverride,
       liveVoiceLabels: agentInfo.liveVoiceLabels,
     });
   } catch (error) {
-    await releaseSlot();
+    await Promise.all([releaseSlot(), releaseStart()]);
     throw error;
   }
 });

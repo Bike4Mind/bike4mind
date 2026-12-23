@@ -66,3 +66,27 @@ export function queuedPreview(message: ChatQueuedMessage, limit = 400): string {
   if (!trimmed) return '(attachments only)';
   return trimmed.length <= limit ? trimmed : `${trimmed.slice(0, limit).trimEnd()}...`;
 }
+
+/** A merged pending message split for display: the newest send in full, the earlier ones folded to one line. */
+export interface QueuedSendsPreview {
+  count: number;
+  earlier: string;
+  newest: string;
+}
+
+/**
+ * Split a pending message that holds more than one send, so the newest is never lost under the
+ * row's line clamp. Null for a single send: the row draws it whole, as before. The earlier sends
+ * are flattened to one line because they only remind; the delivered bubble shows them in full.
+ */
+export function queuedSendsPreview(message: ChatQueuedMessage): QueuedSendsPreview | null {
+  const sends = message.sends;
+  if (!sends || sends.length < 2) return null;
+  const earlier = sends.slice(0, -1).map(send => send.replace(/\s+/g, ' ').trim());
+  const newest = sends[sends.length - 1] ?? '';
+  return {
+    count: sends.length,
+    earlier: earlier.length > 1 ? `${earlier.length} earlier: ${earlier.join(' \u00b7 ')}` : (earlier[0] ?? ''),
+    newest: queuedPreview({ ...message, text: newest }),
+  };
+}

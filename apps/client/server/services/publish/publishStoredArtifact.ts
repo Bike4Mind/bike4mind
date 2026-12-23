@@ -242,6 +242,7 @@ async function writePage(
     quota: {
       ownerId: user.id,
       orgScopeId: null,
+      publishedAs: null,
       isAdmin: user.isAdmin,
       replacing: { tier: 'user', scopeId: user.id, slug },
     },

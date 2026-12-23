@@ -46,6 +46,7 @@ vi.mock('@bike4mind/database', () => ({
   hideDeletedAuthorAnnotations: hideAnnotationsMock,
   shadowDetectionRepository: { removeUser: removeFromDetectionsMock },
   campaignWatchRepository: { removeUser: removeFromWatchesMock },
+  detectionKeepActiveRepository: { removeUser: vi.fn() },
   abuseEvalSetRepository: { removeUser: removeFromEvalSetsMock },
   userLimitEventRepository: { deleteAllForUser: deleteLimitEventsMock },
   oauthClientSignInRepository: { deleteAllForUser: deleteSignInsMock },

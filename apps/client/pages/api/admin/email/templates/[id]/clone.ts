@@ -29,6 +29,9 @@ const handler = adminApi({
     counter++;
   }
 
+  // A newsletter's sender name is its author's, and erasure finds it on a copy only through the reply-to address.
+  const unlinkedAuthorName = existing.newsletterIssueId && !existing.replyTo;
+
   // Create a new template based on the existing one
   const cloned = await emailTemplateRepository.create({
     name: `${existing.name} (Copy)`,
@@ -37,7 +40,8 @@ const handler = adminApi({
     subject: existing.subject,
     htmlContent: existing.htmlContent,
     textContent: existing.textContent,
-    fromName: existing.fromName,
+    preheader: existing.preheader,
+    fromName: unlinkedAuthorName ? undefined : existing.fromName,
     fromAddress: existing.fromAddress,
     replyTo: existing.replyTo,
     category: existing.category,

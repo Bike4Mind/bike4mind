@@ -42,6 +42,8 @@ export function pageRowProjection({ withSearchTerms }: { withSearchTerms: boolea
     commentPolicy: 1,
     // Seeds the share dialog's "List in search engines" switch.
     discoverable: 1,
+    // Owner-only (not in NON_OWNER_VISIBLE_FIELDS): seeds the "Show in Explore" switch.
+    listedInExplore: 1,
     // Owner-only (not in listPublishedPages' NON_OWNER_VISIBLE_FIELDS): seeds the agent-updates switch.
     agentUpdatePermission: 1,
     source: 1,
@@ -54,6 +56,7 @@ export function pageRowProjection({ withSearchTerms }: { withSearchTerms: boolea
     // Trimmed to topSearchTerms by finishPageRow. Only the owner's own listing and admins read it.
     ...(withSearchTerms ? { searchTerms: 1 } : {}),
     ownerId: 1,
+    publishedAs: 1,
     previousVersionMeta: 1,
     versionsCount: 1,
     // The gate KIND only: the hash must not leave the server even via an aggregate.

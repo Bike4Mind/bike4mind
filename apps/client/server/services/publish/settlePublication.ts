@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Types } from 'mongoose';
-import { PublishedArtifact, liveShareTokens, type PublishedArtifactShareToken } from '@bike4mind/database';
-import type { CitableSource, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
+import {
+  PERSONAL_PUBLICATION_FILTER,
+  PublishedArtifact,
+  liveShareTokens,
+  type PublishedArtifactShareToken,
+} from '@bike4mind/database';
+import { recordOfficialPostChange } from './officialPublication';
+import type { CitableSource, PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import { checkPublishQuota } from './checkPublishQuota';
 import { invalidatePublishCdn, toCacheTarget } from '@bike4mind/server-utils/services/publish/invalidatePublishCdn';
 import type { MinimalLogger } from '@bike4mind/server-utils/services/publish/minimalLogger';
@@ -21,6 +27,8 @@ export interface SettlePublicationInput {
   source: SettleSource;
   tier: PublishScopeTier;
   scopeId: string;
+  /** Already authorized and shape-checked by the caller (officialPublication.ts). */
+  publishedAs?: PublishedAs;
   /** Already validated against the tier (resolveVisibility). */
   visibility: PublishVisibility;
   title: string;
@@ -38,7 +46,8 @@ function newPublicId(): string {
 
 /**
  * Write a reply or file publication, shared by pages/api/publish/reply.ts and fabfile.ts.
- * One record per owner+source, whatever scope it was first published into: a re-publish
+ * One record per owner+source for a personal page, and one more per organization for an official post, so
+ * neither ever rewrites the other. Within that, one record whatever scope it was first published into: a re-publish
  * (a Team <-> Private switch included) rewrites that record in place, so the /p/r or /p/f link
  * the owner already handed out is the one the new scope and visibility apply to. Owner-keyed, so
  * an admin publishing someone else's source never rewrites the owner's record. Afterwards purges
@@ -47,13 +56,14 @@ function newPublicId(): string {
  * throws the 429 from consumePublishAction when the owner's daily publish allowance is used up.
  */
 export async function settlePublication(input: SettlePublicationInput) {
-  const { ownerId, source, tier, scopeId, visibility, renderedBody } = input;
+  const { ownerId, source, tier, scopeId, publishedAs, visibility, renderedBody } = input;
   const sourceKey =
     source.kind === 'reply'
       ? { 'source.sessionId': source.sessionId, 'source.messageId': source.messageId }
       : { 'source.fabFileId': source.fabFileId };
   const existing = await PublishedArtifact.findOne({
     ownerId,
+    ...(publishedAs ? { publishedAs, scopeId } : PERSONAL_PUBLICATION_FILTER),
     'source.kind': source.kind,
     ...sourceKey,
     deletedAt: null,
@@ -89,6 +99,7 @@ export async function settlePublication(input: SettlePublicationInput) {
   const quota = await checkPublishQuota({
     ownerId,
     orgScopeId: tier === 'organization' ? scopeId : null,
+    publishedAs,
     isAdmin: input.isAdmin,
     incoming: { bytes, fileCount: 0 },
     replacing: existing ? { tier: existing.tier, scopeId: existing.scopeId, slug } : null,
@@ -114,6 +125,7 @@ export async function settlePublication(input: SettlePublicationInput) {
         publicId,
         tier,
         scopeId,
+        ...(publishedAs ? { publishedAs } : {}),
         title: input.title,
         visibility,
         organizationId: audience.organizationId,
@@ -145,6 +157,8 @@ export async function settlePublication(input: SettlePublicationInput) {
       body: { error: 'This page was removed while it was being updated. Please try again.' },
     };
   }
+
+  await recordOfficialPostChange(existing ? 'updated' : 'published', saved, ownerId);
 
   // The serve route lets a CDN cache open-public pages under this publicId. A first publish has a
   // fresh publicId with nothing cached; a re-publish that was or is public must purge, or a

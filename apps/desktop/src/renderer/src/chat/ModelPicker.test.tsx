@@ -5,7 +5,8 @@ import { CssVarsProvider } from '@mui/joy/styles';
 import { localModelId, NO_LOCAL_MODEL, type ChatModelOption } from '@shared/chat';
 import { OLLAMA_NOT_RUNNING, LOCAL_SERVER_ID } from '@shared/modelServers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { groupByServer, ModelPicker, rowDetails, sortByRecency } from './ModelPicker';
+import { ModelPicker, rowDetails, sortByRecency } from './ModelPicker';
+import { BUILT_IN_MODEL_SOURCES, type ModelSource } from './modelSources';
 import type { NoLocalModels } from './noLocalModels';
 import type { ModelCatalogController } from './useChat';
 import {
@@ -14,7 +15,7 @@ import {
   filterOptions,
   matchesFilters,
   matchesQuery,
-  needsHostedSwitchConfirm,
+  holdsLocalHistory,
   NO_FILTERS,
   readModelPickerFilters,
   writeModelPickerFilters,
@@ -67,14 +68,21 @@ function mount(
     hasHistory?: boolean;
     sessionId?: string;
     error?: string;
+    loading?: boolean;
     local?: boolean;
     noLocal?: NoLocalModels;
     onOpenModels?: () => void;
+    sources?: readonly ModelSource[];
   } = {}
 ) {
   const onSelect = vi.fn<(model: string) => void>();
   const reload = vi.fn(async () => {});
-  const catalog: ModelCatalogController = { models, loading: false, error: extra.error ?? null, reload };
+  const catalog: ModelCatalogController = {
+    models,
+    loading: extra.loading ?? false,
+    error: extra.error ?? null,
+    reload,
+  };
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -93,6 +101,7 @@ function mount(
             local={extra.local}
             noLocal={extra.noLocal}
             onOpenModels={extra.onOpenModels}
+            {...(extra.sources ? { sources: extra.sources } : {})}
           />
         </CssVarsProvider>
       );
@@ -220,21 +229,16 @@ describe('ModelPicker server groups', () => {
   ];
 
   it('orders this computer, each server, then hosted, and heads them whenever more than one is listed', () => {
-    expect(groupByServer(grouped).map(group => [group.label, group.models.map(model => model.id)])).toEqual([
-      ['This computer', ['local:ollama:qwen3:8b']],
-      ['gpu box', ['local:srv-abc123:qwen3:8b']],
-      ['lab', ['local:srv-def456:llama3']],
-      ['Hosted', ['claude-sonnet']],
-    ]);
+    const labelsFor = (models: ChatModelOption[]) => {
+      mount(models, models[0]?.id ?? null);
+      const labels = groupLabels();
+      unmount();
+      return labels;
+    };
+    expect(labelsFor(grouped)).toEqual(['This computer', 'gpu box', 'lab', 'Hosted']);
     // No saved server contributes, and hosted and local are still told apart.
-    expect(groupByServer(grouped.filter(model => !model.server)).map(group => group.label)).toEqual([
-      'This computer',
-      'Hosted',
-    ]);
-    expect(groupByServer(grouped.filter(model => model.id === 'claude-sonnet')).map(group => group.label)).toEqual([
-      null,
-    ]);
-    expect(groupByServer([])).toEqual([]);
+    expect(labelsFor(grouped.filter(model => !model.server))).toEqual(['This computer', 'Hosted']);
+    expect(labelsFor(grouped.filter(model => model.id === 'claude-sonnet'))).toEqual([]);
   });
 
   it("lists local groups first on a hosted conversation, and an unreachable server's models disabled", () => {
@@ -592,7 +596,7 @@ describe('ModelPicker filters', () => {
   });
 });
 
-// The decision of when to ask is needsHostedSwitchConfirm, covered case by case below.
+// Whether the conversation holds local history is holdsLocalHistory, covered case by case below.
 describe('ModelPicker hosted switch warning', () => {
   const models: ChatModelOption[] = [
     { id: 'local:ollama:qwen3:8b', name: 'qwen3:8b' },
@@ -731,6 +735,7 @@ describe('filterOptions', () => {
       servers: [{ id: LOCAL_SERVER_ID, name: 'This computer' }, { id: 'mcsv', name: 'mcsv' }, gpu],
       hasHosted: true,
       hasLocal: true,
+      locations: ['hosted', 'local'],
     });
   });
 
@@ -846,15 +851,14 @@ describe('matchesQuery', () => {
   });
 });
 
-describe('needsHostedSwitchConfirm', () => {
-  it('asks only when a local conversation with messages moves to a hosted model', () => {
-    expect(needsHostedSwitchConfirm(qwen.id, haiku, true)).toBe(true);
-    expect(needsHostedSwitchConfirm(llama.id, haiku, true)).toBe(true);
-    expect(needsHostedSwitchConfirm(qwen.id, haiku, false)).toBe(false);
-    expect(needsHostedSwitchConfirm(qwen.id, llama, true)).toBe(false);
-    expect(needsHostedSwitchConfirm(haiku.id, bedrockHaiku, true)).toBe(false);
-    expect(needsHostedSwitchConfirm(null, haiku, true)).toBe(false);
-    expect(needsHostedSwitchConfirm('local:', haiku, true)).toBe(false);
+describe('holdsLocalHistory', () => {
+  it('holds only for a conversation with messages that ran on a local or self-hosted model', () => {
+    expect(holdsLocalHistory(qwen.id, true)).toBe(true);
+    expect(holdsLocalHistory(llama.id, true)).toBe(true);
+    expect(holdsLocalHistory(qwen.id, false)).toBe(false);
+    expect(holdsLocalHistory(haiku.id, true)).toBe(false);
+    expect(holdsLocalHistory(null, true)).toBe(false);
+    expect(holdsLocalHistory('local:', true)).toBe(false);
   });
 });
 
@@ -866,8 +870,11 @@ describe('stored filters', () => {
 
     window.localStorage.setItem('b4m.modelPicker.filters', '{not json');
     expect(readModelPickerFilters()).toEqual(NO_FILTERS);
-    window.localStorage.setItem('b4m.modelPicker.filters', JSON.stringify({ location: 'cloud', provider: 7 }));
+    window.localStorage.setItem('b4m.modelPicker.filters', JSON.stringify({ location: 7, provider: 7 }));
     expect(readModelPickerFilters()).toEqual(NO_FILTERS);
+    // A location no source offers any more is kept in storage and never applied (effectiveFilters).
+    window.localStorage.setItem('b4m.modelPicker.filters', JSON.stringify({ location: 'gone', provider: null }));
+    expect(effectiveFilters(readModelPickerFilters(), filterOptions([haiku, qwen])).location).toBe('all');
   });
 });
 
@@ -995,5 +1002,174 @@ describe('merged rows', () => {
       'global.anthropic.claude-fable-5-1',
     ]);
     expect(ids(rows.filter(model => matchesQuery(model, 'fable', model.backend)))).toHaveLength(4);
+  });
+});
+
+describe('ModelPicker model sources', () => {
+  const engineRows: ChatModelOption[] = [
+    { id: 'engine-large', name: 'Engine Large', engine: 'test-engine' },
+    { id: 'engine-small', name: 'Engine Small', engine: 'test-engine', unavailable: 'Sign in to use' },
+  ];
+  const engineSelect = vi.fn<(model: ChatModelOption) => void>();
+  const ENGINE_SOURCE: ModelSource = {
+    id: 'test-engine',
+    filter: { key: 'test-engine', label: 'Engine' },
+    useGroups: () => [
+      {
+        key: 'test-engine',
+        label: 'Engine',
+        order: 50,
+        location: 'test-engine',
+        rows: engineRows,
+        current: 'engine-large',
+        chip: { suffix: 'Team A', aria: ' on Engine, Team A' },
+        headingSlot: <button data-testid="engine-account-toggle">Team A</button>,
+        headingAside: 'Team plan',
+        belowHeading: <div data-testid="engine-below-heading">Account rows</div>,
+        footer: <div data-testid="engine-footer">Billed to your plan.</div>,
+        mark: () => ({ icon: null, label: 'Runs through the engine' }),
+        select: engineSelect,
+      },
+    ],
+  };
+  const sources = [ENGINE_SOURCE, ...BUILT_IN_MODEL_SOURCES];
+  const hosted: ChatModelOption[] = [{ id: 'claude-sonnet', name: 'Claude Sonnet' }];
+
+  afterEach(() => engineSelect.mockReset());
+
+  it('draws a source group before the built-ins, with its heading slot, aside and footer', () => {
+    mount(hosted, 'claude-sonnet', undefined, { sources });
+    expect(groupLabels()).toEqual(['Engine', 'Hosted']);
+    expect(el('engine-account-toggle').closest('[role="group"]')?.getAttribute('aria-label')).toBe('Engine');
+    expect(el('engine-footer').textContent).toBe('Billed to your plan.');
+    const below = el('engine-below-heading');
+    const firstRow = options()[0]!;
+    expect(below.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(document.body.textContent).toContain('Team plan');
+  });
+
+  it("marks the source's claimed row current and names it on the chip with its suffix", () => {
+    mount(hosted, 'claude-sonnet', undefined, { sources });
+    const selected = options().filter(
+      option => option.getAttribute('aria-selected') === 'true' || option.classList.contains('Mui-selected')
+    );
+    expect(selected.map(option => option.textContent)).toEqual([expect.stringContaining('Engine Large')]);
+    expect(el('model-picker-btn').getAttribute('aria-label')).toBe('Model: Engine Large on Engine, Team A');
+    expect(el('model-picker-btn-suffix').textContent).toBe(' \u00b7 Team A');
+  });
+
+  it("selects through the source's own select, and the built-in rows through onSelect", () => {
+    const { onSelect } = mount(hosted, 'claude-sonnet', undefined, { sources });
+    act(() =>
+      options()
+        .find(option => option.textContent?.includes('Claude Sonnet'))!
+        .click()
+    );
+    expect(onSelect).toHaveBeenCalledWith('claude-sonnet');
+    act(() => el('model-picker-btn').click());
+    act(() =>
+      options()
+        .find(option => option.textContent?.includes('Engine Large'))!
+        .click()
+    );
+    expect(engineSelect).toHaveBeenCalledWith(engineRows[0]);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a blocked row's reason and does not select it", () => {
+    mount(hosted, 'claude-sonnet', undefined, { sources });
+    const blocked = options().find(option => option.dataset.unavailable === 'true')!;
+    expect(blocked.textContent).toContain('Sign in to use');
+    act(() => blocked.click());
+    expect(engineSelect).not.toHaveBeenCalled();
+  });
+
+  it("offers the source's location chip and narrows to its group", () => {
+    mount(hosted, 'claude-sonnet', undefined, { sources });
+    expect(el('model-picker-location-test-engine').parentElement?.textContent).toBe('Engine');
+    act(() => el('model-picker-location-test-engine').click());
+    expect(options().map(option => option.textContent)).toEqual([
+      expect.stringContaining('Engine Large'),
+      expect.stringContaining('Engine Small'),
+    ]);
+    expect(el('engine-footer')).toBeTruthy();
+  });
+});
+
+describe('ModelPicker built-in source groups', () => {
+  const hosted: ChatModelOption = { id: 'claude-sonnet', name: 'Claude Sonnet' };
+  const local: ChatModelOption = { id: 'local:ollama:qwen3:8b', name: 'qwen3:8b' };
+  const onServer: ChatModelOption = {
+    id: 'local:srv-abc123:llama3',
+    name: 'llama3',
+    server: { id: 'abc123', name: 'gpu box' },
+  };
+  const groups = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('[data-testid="model-picker-group"]')).map(
+      node => node.dataset.group
+    );
+
+  it('keeps this computer first when the catalog lists a server or a hosted model before it', () => {
+    mount([hosted, onServer, local], hosted.id);
+    expect(groupLabels()).toEqual(['This computer', 'gpu box', 'Hosted']);
+  });
+
+  it('draws no hosted group when the list holds only local models', () => {
+    mount([local], local.id);
+    expect(groups()).toEqual([LOCAL_SERVER_ID]);
+  });
+
+  it('says the list is loading or empty in the hosted group, and nothing about a server while signed out', () => {
+    mount([], undefined, undefined, { loading: true });
+    expect(document.body.textContent).toContain('Loading models...');
+    expect(document.querySelector('[data-testid="model-picker-empty"]')).toBeNull();
+    unmount();
+    mount([]);
+    expect(el('model-picker-empty').textContent).toContain('This server offers no models');
+    unmount();
+    mount([], undefined, undefined, { local: true });
+    expect(document.querySelector('[data-testid="model-picker-empty"]')).toBeNull();
+  });
+
+  it('marks hosted rows as leaving this device only for a conversation that has run locally', () => {
+    mount([local, hosted], local.id, undefined, { hasHistory: true });
+    expect(groupLabels()[1]).toBe('Hosted - sends this conversation to Bike4Mind');
+    unmount();
+    mount([local, hosted], hosted.id, undefined, { hasHistory: true });
+    expect(groupLabels()[1]).toBe('Hosted');
+  });
+
+  it('does not call the saved model unavailable while a source claims a pick it has yet to list', () => {
+    const claiming: ModelSource = {
+      id: 'claiming',
+      filter: { key: 'claiming', label: 'Claiming' },
+      useGroups: () => [
+        {
+          key: 'claiming',
+          label: 'Claiming',
+          order: 50,
+          location: 'claiming',
+          rows: [],
+          current: 'Claimed',
+          mark: () => ({ icon: null, label: 'Claimed' }),
+        },
+      ],
+    };
+    mount([hosted], 'retired-model', undefined, { sources: [claiming, ...BUILT_IN_MODEL_SOURCES] });
+    expect(document.querySelector('[data-testid="model-picker-unavailable"]')).toBeNull();
+    expect(el('model-picker-btn').textContent).toBe('Claimed');
+  });
+
+  it("clears a provider or server choice when the location becomes another source's", () => {
+    expect(changeFilters({ location: 'hosted', provider: 'bedrock', server: null }, { location: 'other' })).toEqual({
+      location: 'other',
+      provider: null,
+      server: null,
+    });
+    expect(changeFilters({ location: 'local', provider: null, server: 'abc123' }, { location: 'other' })).toEqual({
+      location: 'other',
+      provider: null,
+      server: null,
+    });
   });
 });

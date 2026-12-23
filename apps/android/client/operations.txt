@@ -11,6 +11,7 @@ getCreditBalance
 listCreditTransactions
 # Left out on purpose, as on iOS: sendChatMessage. Its 200 response is an anyOf of the synchronous and the
 # queued shape, which the generator flattens into one class whose required fields only the first shape has,
-# so the queued reply would fail to decode. Chat uses a hand-written wire until the spec splits the shapes.
+# so the queued reply would fail to decode. Sending uses the sessions and turns routes through a hand-written wire,
+# because the turns route streams and the generated client buffers whole bodies.
 listArtifacts
 getArtifact

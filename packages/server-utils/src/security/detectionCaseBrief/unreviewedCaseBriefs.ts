@@ -5,7 +5,7 @@ import {
   type ShadowDetectionItem,
 } from '@bike4mind/common';
 import { shadowDetectionRepository } from '@bike4mind/database';
-import { loadCaseBriefs, type CaseBriefs } from './loadCaseBriefs';
+import { loadCaseBriefs, type CaseBriefEvidenceRead, type CaseBriefs } from './loadCaseBriefs';
 
 /**
  * The case briefs of ungraded detections, for the readers that only need the conclusions: the
@@ -23,10 +23,11 @@ export type UnreviewedCaseBriefs = {
   /** True when more ungraded detections matched than the window holds. */
   truncated: boolean;
   /**
-   * True when the device baseline could not be read. Briefs then carry no device links, so none can
-   * conclude likely_abuse: a reader must treat the conclusions as unknown, not as "nothing found".
+   * True when the device baseline, signup holds or suspension reasons could not be read. Briefs then
+   * miss what that read proves, so a likely_abuse case can read as needs_review: a reader must treat
+   * the conclusions as unknown, not as "nothing found".
    */
-  deviceBaselineFailed: boolean;
+  evidenceReadFailed: boolean;
 };
 
 export type UnreviewedCaseBriefsDeps = {
@@ -49,7 +50,7 @@ export async function loadUnreviewedCaseBriefs(
     since?: Date;
     /** Only detections recorded before this; omit for no upper bound. */
     until?: Date;
-    onDeviceSpreadError: (error: unknown) => void;
+    onEvidenceReadError: (read: CaseBriefEvidenceRead, error: unknown) => void;
   },
   deps: UnreviewedCaseBriefsDeps = liveUnreviewedCaseBriefsDeps
 ): Promise<UnreviewedCaseBriefs> {
@@ -59,17 +60,17 @@ export async function loadUnreviewedCaseBriefs(
     input.until
   );
   const items = listed.slice(0, SHADOW_DETECTION_LIST_LIMIT);
-  if (items.length === 0) return { cases: [], accounts: new Map(), truncated: false, deviceBaselineFailed: false };
+  if (items.length === 0) return { cases: [], accounts: new Map(), truncated: false, evidenceReadFailed: false };
 
   const { accounts, burstPeers } = await deps.listContext(items);
-  let deviceBaselineFailed = false;
+  let evidenceReadFailed = false;
   const { caseAccounts, briefs } = await deps.loadBriefs({
     items,
     burstPeers,
     accounts,
-    onDeviceSpreadError: error => {
-      deviceBaselineFailed = true;
-      input.onDeviceSpreadError(error);
+    onEvidenceReadError: (read, error) => {
+      evidenceReadFailed = true;
+      input.onEvidenceReadError(read, error);
     },
   });
   const briefById = new Map(briefs.map(entry => [entry.detectionId, entry.brief]));
@@ -81,7 +82,7 @@ export async function loadUnreviewedCaseBriefs(
     cases,
     accounts: new Map(caseAccounts.map(account => [account.userId, account])),
     truncated: listed.length > SHADOW_DETECTION_LIST_LIMIT,
-    deviceBaselineFailed,
+    evidenceReadFailed,
   };
 }
 

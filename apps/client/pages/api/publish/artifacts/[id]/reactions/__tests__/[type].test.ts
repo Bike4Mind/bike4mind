@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
-const { addExploreReaction, removeExploreReaction, baseApiOptions, rateLimitOptions } = vi.hoisted(() => ({
+const { addExploreReaction, removeExploreReaction, baseApiOptions, rateLimitOptions, middlewares } = vi.hoisted(() => ({
   addExploreReaction: vi.fn(),
   removeExploreReaction: vi.fn(),
   baseApiOptions: [] as unknown[],
   rateLimitOptions: [] as unknown[],
+  middlewares: [] as unknown[],
 }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -17,10 +18,13 @@ vi.mock('@server/middlewares/baseApi', () => ({
       (...fns: ((req: unknown, res: unknown) => unknown)[]) => ((h[name] = fns[fns.length - 1]), chain);
     const chain: Record<string, unknown> & ((req: { method?: string }, res: unknown) => unknown) = Object.assign(
       (req: { method?: string }, res: unknown) => h[req.method ?? 'GET']?.(req, res),
-      { use: () => chain, put: verb('PUT'), delete: verb('DELETE') }
+      { use: (fn: unknown) => (middlewares.push(fn), chain), put: verb('PUT'), delete: verb('DELETE') }
     );
     return chain;
   },
+}));
+vi.mock('@server/services/publish/exploreAccess', () => ({
+  requireExploreAccess: () => ({ requiresFeature: 'EnableExplore' }),
 }));
 vi.mock('@server/middlewares/csrfProtection', () => ({ csrfProtection: () => () => undefined }));
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
@@ -52,6 +56,10 @@ describe('/api/publish/artifacts/[id]/reactions/[type]', () => {
   it('is for signed-in app sessions, limited to 60 a minute per route', () => {
     expect(baseApiOptions[0]).toMatchObject({ auth: 'jwtOnly', allowedMethods: ['PUT', 'DELETE'] });
     expect(rateLimitOptions[0]).toEqual({ limit: 60, windowMs: 60_000, bucket: 'explore-reaction' });
+  });
+
+  it('answers only while Explore is open to the caller (EnableExplore, or an admin)', () => {
+    expect(middlewares).toContainEqual({ requiresFeature: 'EnableExplore' });
   });
 
   it('PUT adds the reaction and answers the totals without the status', async () => {

@@ -565,6 +565,12 @@ export interface ToolContext {
    */
   pauseTurnClock?: () => () => void;
   /**
+   * Aborted once the user queues a message this turn will take between rounds, so a pure wait
+   * (bash_output's wait_seconds) can end early and let it in. Not a stop: the call still returns
+   * normally. Absent outside the chat loop. See ArrivalBell.
+   */
+  messageArrived?: AbortSignal;
+  /**
    * The approval key this call was let through under, whether the user answered the card, a
    * standing answer covered it, or the mode did. Absent for a call that was never gated. Set by
    * ChatService only, so a tool can tell what the user agreed to from what it merely ended up
@@ -847,6 +853,7 @@ export interface SpawnSuggestionHost {
 
 /** What the user is asked to allow before a tool runs, for tools that declare `approval`. */
 export interface ApprovalPrompt {
+  appAction?: string;
   /** Shown to the user verbatim. */
   detail: string;
   /** Effects that hold for the call as a whole, not for one sub-command. */

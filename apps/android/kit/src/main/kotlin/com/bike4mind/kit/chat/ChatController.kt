@@ -80,14 +80,14 @@ interface ChatBackend {
 
 class LiveChatBackend(
     private val sessions: SessionsRepository,
-    private val wire: ChatSendWire,
+    private val sendTurn: suspend (String, String?, List<String>) -> ChatReceipt,
     private val realtime: com.bike4mind.kit.realtime.RealtimeConnection,
     private val pendingActions: PendingActionApi,
 ) : ChatBackend {
     override suspend fun transcript(sessionId: String) = sessions.quests(sessionId)
     override suspend fun quest(id: String) = sessions.quest(id)
     override suspend fun send(message: String, sessionId: String?, fileIds: List<String>) =
-        wire.send(message, sessionId, fileIds)
+        sendTurn(message, sessionId, fileIds)
     override fun completions() = realtime.completions()
     override suspend fun respond(target: PendingActionTarget, decision: PendingActionDecision) =
         pendingActions.respond(target, decision)

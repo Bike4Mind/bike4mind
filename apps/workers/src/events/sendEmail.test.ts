@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   recordOutcome: vi.fn(),
   connectDB: vi.fn(),
   acquire: vi.fn(),
-  logger: { updateMetadata: vi.fn(), info: vi.fn(), error: vi.fn() },
+  logger: { updateMetadata: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 // Adapts an EventBridge-shaped event into the (event, logger) call the wrapped callback receives.
 vi.mock('@workers/utils/eventContext', () => ({
@@ -19,7 +19,16 @@ vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({
   EmailEvents: { Send: { schema: { parse: (value: unknown) => value } } },
 }));
 vi.mock('@bike4mind/server-utils/utils/mailer/index', () => ({
-  default: { sendEmail: mocks.send, sendTestEmail: mocks.sendTestEmail, transport: { kind: 'ses' } },
+  default: {
+    // The worker uses trySendEmail; mocks.send stands in for the transport call, resolving or rejecting.
+    trySendEmail: (...args: unknown[]) =>
+      Promise.resolve(mocks.send(...args)).then(
+        result => ({ ok: true, result }),
+        error => ({ ok: false, error, loggedRecipient: '', subject: '' })
+      ),
+    sendTestEmail: mocks.sendTestEmail,
+    transport: { kind: 'ses', describe: () => 'SES configurationSet=none' },
+  },
 }));
 vi.mock('@bike4mind/database', () => ({ connectDB: mocks.connectDB }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({
@@ -35,7 +44,19 @@ vi.mock('@bike4mind/server-utils/utils/mailer/sendRateLimiter', () => ({
   SendRateDeferredError: class SendRateDeferredError extends Error {},
 }));
 import { SendRateDeferredError } from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
-import { CAMPAIGN_SEND_SLOT_HORIZON_MS, handler, MailBodyMissingError } from './sendEmail';
+import { MAIL_SEND_FINAL_FAILURE_LOG, MAIL_SEND_RETRY_LOG } from '@bike4mind/server-utils/utils/mailer/sendFailure';
+import { CAMPAIGN_SEND_SLOT_HORIZON_MS, handler, MailBodyMissingError, MailSendRetryableError } from './sendEmail';
+
+const sesError = (name: string, message: string, httpStatusCode = 400) =>
+  Object.assign(new Error(message), { name, $metadata: { httpStatusCode } });
+const rejected = () => sesError('MessageRejected', 'Email address is not verified.');
+const throttled = () => sesError('TooManyRequestsException', 'Maximum sending rate exceeded.', 429);
+
+/** Every logged line (message plus metadata) that the mail alarm's metric filter would count. */
+const finalFailureLines = () =>
+  [...mocks.logger.info.mock.calls, ...mocks.logger.warn.mock.calls, ...mocks.logger.error.mock.calls].filter(call =>
+    JSON.stringify(call).includes(MAIL_SEND_FINAL_FAILURE_LOG)
+  );
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -58,7 +79,12 @@ async function send(category?: 'otc', attachments?: Attachment[], to = 'test@exa
 }
 
 const everyLoggedValue = () =>
-  JSON.stringify([mocks.logger.updateMetadata.mock.calls, mocks.logger.info.mock.calls, mocks.logger.error.mock.calls]);
+  JSON.stringify([
+    mocks.logger.updateMetadata.mock.calls,
+    mocks.logger.info.mock.calls,
+    mocks.logger.warn.mock.calls,
+    mocks.logger.error.mock.calls,
+  ]);
 
 it('passes the category through so the transport can pick the configuration set', async () => {
   await send('otc');
@@ -122,10 +148,47 @@ it('decodes base64 attachments back into buffers', async () => {
   );
 });
 
-it('logs a delivery failure and throws so the event is retried and dead-lettered', async () => {
-  mocks.send.mockResolvedValue(false);
-  await expect(send()).rejects.toThrow('Email delivery failed');
-  expect(mocks.logger.error).toHaveBeenCalledWith(expect.stringContaining('Email delivery failed'), expect.anything());
+describe('a send the transport refuses', () => {
+  it('logs exactly one final-failure line for a refused message and does not retry it', async () => {
+    mocks.send.mockRejectedValue(rejected());
+    await expect(send()).resolves.toBeUndefined();
+    expect(finalFailureLines()).toHaveLength(1);
+    expect(mocks.logger.error).toHaveBeenCalledExactlyOnceWith(
+      MAIL_SEND_FINAL_FAILURE_LOG,
+      expect.objectContaining({ error: 'MessageRejected: Email address is not verified.' })
+    );
+  });
+
+  it('throws a throttled send back for a retry and logs no final-failure line', async () => {
+    mocks.send.mockRejectedValue(throttled());
+    const attempt = send();
+    await expect(attempt).rejects.toBeInstanceOf(MailSendRetryableError);
+    await expect(attempt).rejects.not.toThrow(MAIL_SEND_FINAL_FAILURE_LOG);
+    expect(mocks.logger.warn).toHaveBeenCalledExactlyOnceWith(
+      MAIL_SEND_RETRY_LOG,
+      expect.objectContaining({ failure: 'throttled' })
+    );
+    expect(mocks.logger.error).not.toHaveBeenCalled();
+    expect(finalFailureLines()).toHaveLength(0);
+  });
+
+  it('logs no final-failure line across a throttled attempt and the retry that delivers', async () => {
+    mocks.send.mockRejectedValueOnce(throttled()).mockResolvedValueOnce({ messageId: 'synthetic-id' });
+    await expect(send()).rejects.toBeInstanceOf(MailSendRetryableError);
+    await expect(send()).resolves.toBeUndefined();
+    expect(finalFailureLines()).toHaveLength(0);
+    expect(mocks.logger.info).toHaveBeenCalledWith('Email delivered successfully', expect.anything());
+  });
+
+  it('retries a server fault without counting it as a final failure', async () => {
+    mocks.send.mockRejectedValue(sesError('InternalFailure', 'Service error', 500));
+    await expect(send()).rejects.toBeInstanceOf(MailSendRetryableError);
+    expect(mocks.logger.warn).toHaveBeenCalledWith(
+      MAIL_SEND_RETRY_LOG,
+      expect.objectContaining({ failure: 'transient' })
+    );
+    expect(finalFailureLines()).toHaveLength(0);
+  });
 });
 
 it('skips delivery to a sink domain and logs the skip instead of a failure', async () => {
@@ -192,10 +255,10 @@ it('names the recipient in its logs by default', async () => {
     'Email delivered successfully',
     expect.objectContaining({ to: 'test@example.org' })
   );
-  mocks.send.mockResolvedValue(false);
-  await expect(send()).rejects.toThrow('Email delivery failed');
+  mocks.send.mockRejectedValue(rejected());
+  await send();
   expect(mocks.logger.error).toHaveBeenCalledWith(
-    expect.stringContaining('Email delivery failed'),
+    MAIL_SEND_FINAL_FAILURE_LOG,
     expect.objectContaining({ to: 'test@example.org' })
   );
 });
@@ -212,12 +275,10 @@ it('keeps the recipient out of every log line after a delivery when logRecipient
 });
 
 it('keeps the recipient out of every log line after a failed delivery when logRecipient is false', async () => {
-  mocks.send.mockResolvedValue(false);
-  await expect(
-    deliver({ to: 'private@example.org', subject: 'Test', body: 'Body', logRecipient: false })
-  ).rejects.toThrow('Email delivery failed');
+  mocks.send.mockRejectedValue(rejected());
+  await deliver({ to: 'private@example.org', subject: 'Test', body: 'Body', logRecipient: false });
   expect(mocks.logger.error).toHaveBeenCalledWith(
-    expect.stringContaining('Email delivery failed'),
+    MAIL_SEND_FINAL_FAILURE_LOG,
     expect.objectContaining({ to: '[redacted]' })
   );
   expect(everyLoggedValue()).not.toContain('private@example.org');
@@ -356,9 +417,26 @@ describe('delivery outcome write-back', () => {
     });
   });
 
-  it('records a failed send and still throws so the event is retried', async () => {
-    mocks.send.mockResolvedValue(false);
-    await expect(sendWithRef()).rejects.toThrow('Email delivery failed');
+  it('records a refused send as failed, persisted, without retrying it', async () => {
+    mocks.send.mockRejectedValue(rejected());
+    await expect(sendWithRef()).resolves.toBeUndefined();
+    expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(
+      ref,
+      { ok: false, error: expect.any(String) },
+      { requirePersistence: true }
+    );
+  });
+
+  it('lets a refused send retry, with no final-failure line yet, if its failure cannot be recorded', async () => {
+    mocks.send.mockRejectedValue(rejected());
+    mocks.recordOutcome.mockRejectedValueOnce(new Error('write failed'));
+    await expect(sendWithRef()).rejects.toThrow('write failed');
+    expect(finalFailureLines()).toHaveLength(0);
+  });
+
+  it('records a throttled send as failed and still throws so the retry can overwrite it', async () => {
+    mocks.send.mockRejectedValue(throttled());
+    await expect(sendWithRef()).rejects.toBeInstanceOf(MailSendRetryableError);
     expect(mocks.recordOutcome).toHaveBeenCalledExactlyOnceWith(ref, { ok: false, error: expect.any(String) });
   });
 
@@ -414,7 +492,8 @@ describe('delivery outcome write-back', () => {
 
   it('writes nothing back for mail published without a ref', async () => {
     await send();
-    mocks.send.mockResolvedValue(false);
+    mocks.send.mockRejectedValueOnce(rejected()).mockRejectedValueOnce(throttled());
+    await send();
     await expect(send()).rejects.toThrow();
     expect(mocks.recordOutcome).not.toHaveBeenCalled();
   });

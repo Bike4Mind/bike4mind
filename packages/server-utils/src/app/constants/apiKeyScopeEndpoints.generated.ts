@@ -311,6 +311,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
   [ApiKeyScope.OVERWATCH_INGEST_WRITE]: ['POST /api/overwatch/v1/events', 'POST /api/overwatch/v1/hops'],
   [ApiKeyScope.REWARDS_GRANT]: ['POST /api/partners/rewards/grant'],
   [ApiKeyScope.EMAIL_CAMPAIGNS_WRITE]: [
+    'POST /api/admin/email/assets/upload',
     'GET|POST /api/admin/email/jobs',
     'GET|PUT /api/admin/email/jobs/:id',
     'GET /api/admin/email/jobs/:id/analytics',
@@ -323,6 +324,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'GET /api/admin/email/jobs/:id/summary',
     'POST /api/admin/email/jobs/:id/test-send',
     'POST /api/admin/email/jobs/preview-recipients',
+    'POST /api/admin/email/newsletter/draft',
     'GET|POST /api/admin/email/templates',
     'GET|PUT|DELETE /api/admin/email/templates/:id',
     'POST /api/admin/email/templates/:id/clone',

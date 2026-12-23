@@ -232,6 +232,17 @@ describe('first-session feature defaults', () => {
   });
 });
 
+describe('Explore platform switch', () => {
+  it('ships off, so a new install has no Explore until an admin turns it on', () => {
+    expect(settingsMap.EnableExplore.defaultValue).toBe(false);
+    expect(settingsMap.EnableExplore.schema.parse(undefined)).toBe(false);
+  });
+
+  it('is readable by signed-in users, who need it to show or hide Explore', () => {
+    expect(userReadableSettingKeys()).toContain('EnableExplore');
+  });
+});
+
 describe('public settings projection (M2.5 security boundary)', () => {
   describe('userReadableSettingKeys', () => {
     it('excludes admin-only operational config a non-admin has no claim to', () => {

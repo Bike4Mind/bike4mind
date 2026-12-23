@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/slack",
-  "version": "8.2.20",
+  "version": "8.2.26",
   "publishConfig": {
     "access": "restricted"
   },

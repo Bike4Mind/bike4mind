@@ -22,6 +22,7 @@ export function ProductContextField({
   productionId,
   api,
   disabled = false,
+  files,
   onChange,
   onBusyChange,
   onProjectBrief,
@@ -30,13 +31,14 @@ export function ProductContextField({
   productionId: string;
   api: ContextApi;
   disabled?: boolean;
+  /** Held by the parent, so a remount (the editor reloads after a project import) keeps what was dropped. */
+  files: ContextFile[];
   onChange: (files: ContextFile[]) => void;
   onBusyChange?: (busy: boolean) => void;
   /** Takes the brief text the user accepted from the linked folder's scan; without it the review is not shown. */
   onProjectBrief?: (brief: string) => void;
   onProjectImported?: (detail: ProductionDetail) => void;
 }) {
-  const [files, setFiles] = useState<ContextFile[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [projectBusy, setProjectBusy] = useState(false);
@@ -63,10 +65,7 @@ export function ProductContextField({
 
   if (!addContext) return null;
 
-  const updateFiles = (next: ContextFile[]) => {
-    setFiles(next);
-    onChange(next);
-  };
+  const updateFiles = (next: ContextFile[]) => onChange(next);
 
   const add = async (paths?: string[]) => {
     setBusy(true);

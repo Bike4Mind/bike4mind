@@ -58,6 +58,7 @@ const ADMIN_OR_RELEASE_NOTES_WRITE = new Set<string>(['release-notes/[id].ts', '
  * address (templates/[id]/test) stay ADMIN-only on purpose.
  */
 const ADMIN_OR_EMAIL_CAMPAIGNS_WRITE = new Set<string>([
+  'email/assets/upload.ts',
   'email/jobs/[id]/analytics.ts',
   'email/jobs/[id]/cancel.ts',
   'email/jobs/[id]/check-status.ts',
@@ -70,6 +71,7 @@ const ADMIN_OR_EMAIL_CAMPAIGNS_WRITE = new Set<string>([
   'email/jobs/[id]/test-send.ts',
   'email/jobs/index.ts',
   'email/jobs/preview-recipients.ts',
+  'email/newsletter/draft.ts',
   'email/templates/[id].ts',
   'email/templates/[id]/clone.ts',
   'email/templates/index.ts',

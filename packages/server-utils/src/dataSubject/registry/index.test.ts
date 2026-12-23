@@ -81,6 +81,14 @@ describe('organization role lists', () => {
     expect(lists).toHaveLength(1);
     expect(lists[0]).toMatchObject({ matchBy: 'userId', action: 'pullFromArray' });
   });
+
+  it('pulls the user from publisherUserIds', () => {
+    const holder = DATA_HOLDER_REGISTRY.Organization;
+    if (holder.kind !== 'holder') throw new Error('Organization must be a holder');
+    const lists = holder.references.filter(reference => reference.path === 'publisherUserIds');
+    expect(lists).toHaveLength(1);
+    expect(lists[0]).toMatchObject({ matchBy: 'userId', action: 'pullFromArray' });
+  });
 });
 
 describe('core tutorial personal-data policy', () => {

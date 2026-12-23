@@ -3,12 +3,14 @@ import { Box, Sheet, Skeleton, Typography } from '@mui/joy';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
+import ExploreOutlinedIcon from '@mui/icons-material/ExploreOutlined';
 import type { ArtifactListItem, ArtifactLiveState } from '@bike4mind/common';
 import { RowMenu, RowQuickActions } from './ArtifactRowActions';
 import { RowSourceLine, rowTitleLinkProps } from './ArtifactRowTitle';
 import { ArtifactStatusBadge, PreviewBadge } from './ArtifactStatusBadge';
 import { Sparkline } from './Sparkline';
 import { RowPreview } from './artifactRowPreview';
+import { useExploreEnabled } from '@client/app/hooks/useExploreEnabled';
 import { formatRelativeDate, shortLiveUrl } from './artifactLibraryFormat';
 import { displayTitle, type ArtifactActions } from './useArtifactActions';
 
@@ -64,6 +66,7 @@ function LiveFooter({ live, updatedAt }: { live: ArtifactLiveState; updatedAt: s
 function ArtifactCard({ item, actions }: { item: ArtifactListItem; actions: ArtifactActions }) {
   const isPage = item.rowKind === 'page';
   const live = item.live;
+  const { available: exploreAvailable } = useExploreEnabled();
   return (
     <Sheet
       component="li"
@@ -98,9 +101,26 @@ function ArtifactCard({ item, actions }: { item: ArtifactListItem; actions: Arti
         }}
       >
         <RowPreview item={item} size="fill" />
-        <Box sx={{ position: 'absolute', top: 10, left: 10, display: 'flex', gap: 0.75, zIndex: 1 }}>
+        <Box
+          sx={{
+            position: 'absolute',
+            top: 10,
+            left: 10,
+            maxWidth: 'calc(100% - 20px)',
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 0.75,
+            zIndex: 1,
+          }}
+        >
           <PreviewBadge live={live !== null} data-testid={`artifact-library-badge-${item.id}`} />
           <PageKindBadge item={item} />
+          {exploreAvailable && live?.listedInExplore && (
+            <PreviewBadge live data-testid={`artifact-library-explore-chip-${item.id}`}>
+              <ExploreOutlinedIcon sx={{ fontSize: 12 }} />
+              In Explore
+            </PreviewBadge>
+          )}
         </Box>
         <Box
           className="artifact-card-actions"

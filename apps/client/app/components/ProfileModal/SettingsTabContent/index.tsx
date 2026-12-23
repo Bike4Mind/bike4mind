@@ -82,14 +82,18 @@ const SettingsTabContent = () => {
       }}
     >
       <TabList data-testid="settings-subtablist" sx={{ mb: 1 }}>
-        <StyledSubTab data-testid="settings-subtab-general" value={SettingsSubTab.General}>
+        <StyledSubTab data-testid="settings-subtab-general" value={SettingsSubTab.General} aria-label="General">
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <SettingsIcon sx={{ fontSize: '16px' }} />
             <Typography sx={{ display: { xs: 'none', sm: 'block' } }}>General</Typography>
           </Box>
         </StyledSubTab>
 
-        <StyledSubTab data-testid="settings-subtab-custom-instructions" value={SettingsSubTab.CustomInstructions}>
+        <StyledSubTab
+          data-testid="settings-subtab-custom-instructions"
+          value={SettingsSubTab.CustomInstructions}
+          aria-label={t('instructions.title')}
+        >
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <AutoFixHighIcon sx={{ fontSize: '16px' }} />
             <Typography sx={{ display: { xs: 'none', sm: 'block' } }}>{t('instructions.title')}</Typography>
@@ -97,7 +101,11 @@ const SettingsTabContent = () => {
         </StyledSubTab>
 
         {hasEmailIntegration && (
-          <StyledSubTab data-testid="settings-subtab-email-inbox" value={SettingsSubTab.EmailInbox}>
+          <StyledSubTab
+            data-testid="settings-subtab-email-inbox"
+            value={SettingsSubTab.EmailInbox}
+            aria-label="Email Inbox"
+          >
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
               <MailOutlineIcon sx={{ fontSize: '16px' }} />
               <Typography sx={{ display: { xs: 'none', sm: 'block' } }}>Email Inbox</Typography>
@@ -106,7 +114,11 @@ const SettingsTabContent = () => {
         )}
 
         {showMementos && (
-          <StyledSubTab data-testid="settings-subtab-mementos" value={SettingsSubTab.Mementos}>
+          <StyledSubTab
+            data-testid="settings-subtab-mementos"
+            value={SettingsSubTab.Mementos}
+            aria-label={t('mementos.title')}
+          >
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
               <AccessTimeIcon sx={{ fontSize: '16px' }} />
               <Typography sx={{ display: { xs: 'none', sm: 'block' } }}>{t('mementos.title')}</Typography>

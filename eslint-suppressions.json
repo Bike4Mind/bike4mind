@@ -9,7 +9,6 @@
   "apps/client/pages/api/admin/organizations/[id]/convert-to-paid.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/admin/published-artifacts/[id]/takedown.ts": { "b4m/require-update-validators": { "count": 3 } },
   "apps/client/pages/api/admin/release-notes/config.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/admin/signup-domain-holds.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/admin/subscriptions/[id]/comp.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/admin/users/[userId]/role.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/admin/whats-new-highlights-config.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -918,11 +917,6 @@
     }
   },
   "apps/client/app/components/artifacts/ArtifactCreator.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "apps/client/app/components/artifacts/ArtifactEditor.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
     }
@@ -2078,11 +2072,6 @@
   "apps/client/pages/api/fabfiles/[id]/apply-auto-rename.ts": {
     "b4m/require-update-validators": { "count": 1 },
     "b4m/no-raw-entity-response": {
-      "count": 1
-    }
-  },
-  "apps/client/pages/api/fabfiles/[id]/edit.ts": {
-    "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
   },
@@ -3898,7 +3887,7 @@
   },
   "b4m-core/services/src/llm/ChatCompletion.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 619
+      "count": 615
     }
   },
   "b4m-core/services/src/llm/ChatCompletionInvoke.test.ts": {

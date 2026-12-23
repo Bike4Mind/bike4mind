@@ -1,7 +1,7 @@
 {
   "name": "@bike4mind/services-core",
   "description": "This packages contains all the core business logic",
-  "version": "33.12.0",
+  "version": "33.16.0",
   "publishConfig": {
     "access": "restricted"
   },
@@ -1250,6 +1250,16 @@
         "default": "./dist/userService/signupRiskScore.cjs"
       }
     },
+    "./userService/signupGrantBudget": {
+      "import": {
+        "types": "./dist/userService/signupGrantBudget.d.mts",
+        "default": "./dist/userService/signupGrantBudget.mjs"
+      },
+      "require": {
+        "types": "./dist/userService/signupGrantBudget.d.cts",
+        "default": "./dist/userService/signupGrantBudget.cjs"
+      }
+    },
     "./userService/refreshSignupRiskScore": {
       "import": {
         "types": "./dist/userService/refreshSignupRiskScore.d.mts",
@@ -1279,10 +1289,10 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.111.0",
-    "@aws-sdk/client-bedrock-runtime": "^3.1150.0",
-    "@aws-sdk/client-cloudwatch": "^3.1150.0",
-    "@aws-sdk/client-s3": "^3.1150.0",
-    "@aws-sdk/client-transcribe": "^3.1150.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.1196.0",
+    "@aws-sdk/client-cloudwatch": "^3.1196.0",
+    "@aws-sdk/client-s3": "^3.1196.0",
+    "@aws-sdk/client-transcribe": "^3.1196.0",
     "@bike4mind/agents": "workspace:*",
     "@bike4mind/auth": "workspace:*",
     "@bike4mind/common": "workspace:*",
@@ -1295,8 +1305,8 @@
     "@casl/ability": "^6.8.1",
     "@google/genai": "^1.46.0",
     "@joplin/turndown-plugin-gfm": "^1.0.67",
-    "@mendable/firecrawl-js": "^4.60.0",
-    "axios": "1.20.0",
+    "@mendable/firecrawl-js": "^4.60.1",
+    "axios": "1.21.0",
     "bcryptjs": "^3.0.3",
     "cheerio": "1.2.0",
     "chess.js": "^1.4.0",

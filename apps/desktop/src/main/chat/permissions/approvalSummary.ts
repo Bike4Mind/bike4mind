@@ -129,6 +129,8 @@ function deciderLabel(entry: ApprovalLogEntry): string {
       return `rule${decidedBy.source ? ` (${decidedBy.source})` : ''}`;
     case 'named-site':
       return `named by the user: ${decidedBy.host}`;
+    case 'instructed':
+      return `asked for by the user: ${decidedBy.targets.join(', ')}`;
     case 'chat-allowance':
       return 'allowed earlier in this chat';
     case 'remembered-launch':

@@ -1,9 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 
-const h = vi.hoisted(() => ({ toastError: vi.fn() }));
+const h = vi.hoisted(() => ({ toastError: vi.fn(), openView: vi.fn(), enforceCredits: true }));
 
 vi.mock('sonner', () => ({ toast: { error: h.toastError } }));
+vi.mock('@client/app/components/subscription/BillingDeepLinkModals', () => ({
+  useBillingView: () => ({ openView: h.openView }),
+}));
+vi.mock('@client/app/hooks/data/settings', () => ({
+  useGetSettingsValue: (key: string) => (key === 'enforceCredits' ? h.enforceCredits : undefined),
+}));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post: vi.fn() } }));
 vi.mock('@elevenlabs/client', () => ({ Conversation: { startSession: vi.fn() } }));
 vi.mock('./callCues', () => ({
@@ -13,6 +19,8 @@ vi.mock('./callCues', () => ({
   releaseCallCues: vi.fn(),
 }));
 
+import { VOICE_FREE_DAILY_LIMIT_ERROR_CODE, VOICE_FREE_PAUSED_ERROR_CODE } from '@bike4mind/common';
+import { VOICE_FREE_PAUSED_MESSAGE } from './voiceStartError';
 import {
   IN_CALL_PLACEHOLDER,
   getInCallPlaceholder,
@@ -30,6 +38,7 @@ const idle = {
   dropped: false,
   droppedSessionId: null,
   errorMessage: null,
+  errorCode: null,
 };
 
 const sendText = vi.fn();
@@ -104,9 +113,9 @@ describe('sendComposerTextIntoCall', () => {
 });
 
 describe('useRealtimeCallErrorToast', () => {
-  const fail = (message: string, dropped = false) =>
+  const fail = (message: string, { errorCode = null as string | null, dropped = false } = {}) =>
     act(() => {
-      useRealtimeVoiceStore.setState({ phase: 'error', errorMessage: message, dropped });
+      useRealtimeVoiceStore.setState({ phase: 'error', errorMessage: message, errorCode, dropped });
     });
 
   it('toasts a call error once', () => {
@@ -115,6 +124,39 @@ describe('useRealtimeCallErrorToast', () => {
     rerender();
     expect(h.toastError).toHaveBeenCalledTimes(1);
     expect(h.toastError).toHaveBeenCalledWith('Out of credits');
+  });
+
+  it('offers Upgrade on the free-tier pause, opening the billing plans', () => {
+    renderHook(() => useRealtimeCallErrorToast(true));
+    fail(VOICE_FREE_PAUSED_MESSAGE, { errorCode: VOICE_FREE_PAUSED_ERROR_CODE });
+    expect(h.toastError).toHaveBeenCalledWith(VOICE_FREE_PAUSED_MESSAGE, {
+      action: { label: 'Upgrade', onClick: expect.any(Function) },
+    });
+    const [, options] = h.toastError.mock.lastCall as [string, { action: { onClick: () => void } }];
+    options.action.onClick();
+    expect(h.openView).toHaveBeenCalledWith('plans');
+  });
+
+  it('offers no Upgrade on the free-tier pause while billing is off', () => {
+    h.enforceCredits = false;
+    try {
+      renderHook(() => useRealtimeCallErrorToast(true));
+      fail(VOICE_FREE_PAUSED_MESSAGE, { errorCode: VOICE_FREE_PAUSED_ERROR_CODE });
+      expect(h.toastError).toHaveBeenCalledWith(VOICE_FREE_PAUSED_MESSAGE);
+    } finally {
+      h.enforceCredits = true;
+    }
+  });
+
+  it('offers Upgrade on the daily limit, and none on an unrelated error after it', () => {
+    renderHook(() => useRealtimeCallErrorToast(true));
+    fail('Daily minutes used', { errorCode: VOICE_FREE_DAILY_LIMIT_ERROR_CODE });
+    expect(h.toastError).toHaveBeenLastCalledWith('Daily minutes used', {
+      action: { label: 'Upgrade', onClick: expect.any(Function) },
+    });
+    act(() => useRealtimeVoiceStore.setState({ ...idle }));
+    fail('Boom');
+    expect(h.toastError).toHaveBeenLastCalledWith('Boom');
   });
 
   it('toasts the same message again after the error clears', () => {
@@ -127,7 +169,7 @@ describe('useRealtimeCallErrorToast', () => {
 
   it('does not toast a dropped call, which the bar shows itself', () => {
     renderHook(() => useRealtimeCallErrorToast(true));
-    fail('The call was disconnected.', true);
+    fail('The call was disconnected.', { dropped: true });
     expect(h.toastError).not.toHaveBeenCalled();
   });
 

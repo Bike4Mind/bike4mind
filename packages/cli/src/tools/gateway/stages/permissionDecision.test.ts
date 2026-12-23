@@ -126,8 +126,8 @@ describe('auto-accept scope', () => {
     }
   );
 
-  it('auto-accepts a tool the catalog cannot resolve (prompt_default fallback)', () => {
-    expect(runsUnprompted('some_feature_module_tool')).toBe(true);
+  it('still prompts for a tool the catalog cannot resolve', () => {
+    expect(runsUnprompted('some_unregistered_tool')).toBe(false);
   });
 
   it.each([
@@ -292,6 +292,20 @@ describe('applyPromptResponse', () => {
     expect(permissionManager.needsPermission('file_read')).toBe(true);
     await applyPromptResponse('file_read', {}, 'allow-always', permissionManager, configStore);
     expect(configStore.trustTool).toHaveBeenCalledWith('file_read');
+  });
+
+  it('on allow-always, saves a plugin tool under its source-keyed name', async () => {
+    const catalog = new ToolCatalog();
+    catalog.register('deploy_preview', {
+      source: { kind: 'plugin', packageName: 'plugin-a' },
+      effect: 'read',
+      approval: 'prompt_default',
+    });
+    const permissionManager = new PermissionManager(catalog);
+    const configStore = { getProjectConfigDir: () => null, trustTool: vi.fn() };
+    await applyPromptResponse('deploy_preview', {}, 'allow-always', permissionManager, configStore);
+    expect(configStore.trustTool).toHaveBeenCalledWith('plugin:plugin-a/deploy_preview');
+    expect(permissionManager.needsPermission('deploy_preview')).toBe(false);
   });
 
   it('on allow-always, prints a failed save and still allows the tool for the session', async () => {

@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   registerScrollToMessageHandler: vi.fn(() => vi.fn()),
   search: {} as { questId?: string },
   totalListHeightChanged: undefined as ((height: number) => void) | undefined,
+  initialTopMostItemIndex: undefined as unknown,
 }));
 
 vi.mock('@client/app/components/Session/MessageContent', () => ({
@@ -38,6 +39,7 @@ vi.mock('react-virtuoso', () => ({
     components,
     context,
     totalListHeightChanged,
+    initialTopMostItemIndex,
     onWheel,
     onTouchStart,
     onPointerDown,
@@ -52,10 +54,12 @@ vi.mock('react-virtuoso', () => ({
     };
     context?: unknown;
     totalListHeightChanged?: (height: number) => void;
+    initialTopMostItemIndex?: unknown;
   } & Pick<React.HTMLAttributes<HTMLDivElement>, 'onWheel' | 'onTouchStart' | 'onPointerDown' | 'onKeyDown'>) => {
     const Scroller = components?.Scroller ?? 'div';
     const Header = components?.Header;
     mocks.totalListHeightChanged = totalListHeightChanged;
+    mocks.initialTopMostItemIndex = initialTopMostItemIndex;
     // Like the real Virtuoso, root HTML props land on the Scroller element.
     return (
       <Scroller onWheel={onWheel} onTouchStart={onTouchStart} onPointerDown={onPointerDown} onKeyDown={onKeyDown}>
@@ -277,6 +281,78 @@ describe('ChatHistory - questId deep link', () => {
 });
 
 /**
+ * A scrollToIndex fired before Virtuoso's first layout loses to its initialTopMostItemIndex jump,
+ * so a link to a loaded turn must be the mount location itself. jsdom does no layout: these pin
+ * the location Virtuoso is mounted with, not the pixels it scrolls to.
+ */
+describe('ChatHistory - mount location for a questId deep link', () => {
+  // The bug's shape: five turns, the third with a 50-line list, the link naming the oldest.
+  const longList = Array.from({ length: 50 }, (_, i) => `- item ${i + 1}`).join('\n');
+  const fiveTurns = () => [
+    quest('t5'),
+    quest('t4'),
+    { ...quest('t3'), prompt: longList } as IChatHistoryItem,
+    quest('t2'),
+    quest('t1'),
+  ];
+
+  beforeEach(() => {
+    mocks.flashMessageHighlight.mockClear();
+    mocks.initialTopMostItemIndex = undefined;
+    mocks.search = {};
+  });
+
+  it('mounts the list centred on the linked turn and flashes it', () => {
+    mocks.search = { questId: 't1' };
+
+    renderHistory(fiveTurns(), null, { current: { scrollToIndex: vi.fn() } });
+
+    // Newest-first in, oldest-first in the list: 't1' is index 0.
+    expect(mocks.initialTopMostItemIndex).toEqual({ index: 0, align: 'center' });
+    expect(mocks.flashMessageHighlight).toHaveBeenCalledWith('t1');
+  });
+
+  it('mounts on the newest message when the URL names no turn', () => {
+    renderHistory(fiveTurns(), null, { current: { scrollToIndex: vi.fn() } });
+
+    expect(mocks.initialTopMostItemIndex).toEqual({ index: 4, align: 'end' });
+    expect(mocks.flashMessageHighlight).not.toHaveBeenCalled();
+  });
+
+  it('mounts on the newest message when the linked turn is not loaded yet', () => {
+    mocks.search = { questId: 'older' };
+
+    renderHistory(fiveTurns(), null, { current: { scrollToIndex: vi.fn() } });
+
+    expect(mocks.initialTopMostItemIndex).toEqual({ index: 4, align: 'end' });
+  });
+
+  // Virtuoso ignores the prop after mount; a value that moved with the history would claim a
+  // location the list never went to. The later page is the deep-link effect's job.
+  it('keeps the mount location when a later page brings the linked turn in', () => {
+    mocks.search = { questId: 'older' };
+    const virtuosoRef = { current: { scrollToIndex: vi.fn() } };
+
+    const { rerender } = renderHistory(fiveTurns(), null, virtuosoRef);
+    rerender(historyElement([...fiveTurns(), quest('older')], null, virtuosoRef));
+
+    expect(mocks.initialTopMostItemIndex).toEqual({ index: 4, align: 'end' });
+    expect(virtuosoRef.current.scrollToIndex).toHaveBeenCalledWith(expect.objectContaining({ index: 0 }));
+  });
+
+  it('works the location out again when the history empties and the list mounts again', () => {
+    const virtuosoRef = { current: { scrollToIndex: vi.fn() } };
+
+    const { rerender } = renderHistory(fiveTurns(), null, virtuosoRef);
+    rerender(historyElement([], null, virtuosoRef));
+    mocks.search = { questId: 't2' };
+    rerender(historyElement(fiveTurns(), null, virtuosoRef));
+
+    expect(mocks.initialTopMostItemIndex).toEqual({ index: 1, align: 'center' });
+  });
+});
+
+/**
  * Virtuoso's initialTopMostItemIndex jumps to the newest message using the heights it has at
  * mount. The last turns then grow (thumbnails, markdown, diagrams render late), which left an
  * opened notebook 50 to 460 px short of the bottom. While the notebook settles, every growth of
@@ -411,5 +487,42 @@ describe('ChatHistory - opens at the newest message', () => {
     growList();
 
     expect(pinCalls(virtuosoRef.current)).toHaveLength(1);
+  });
+});
+
+// Virtuoso sizes each row from the element itemContent returns, and a margin that escapes it is
+// not counted, so opening a 4-turn notebook used to stop 3 x 48 px short of the newest reply.
+// jsdom does no layout, so this reads the styles that decide what the measured box holds.
+describe('ChatHistory - the gap between messages is inside the measured row', () => {
+  const GAP = '48px';
+  // filteredChatHistory is newest first; the list renders t1 (data index 0) down to t4.
+  const fourTurns = [quest('t4'), quest('t3'), quest('t2'), quest('t1')];
+  const anchorOf = (id: string) => screen.getByTestId(`message-${id}`).closest('[data-message-id]') as HTMLElement;
+  const rowOf = (id: string) => anchorOf(id).parentElement as HTMLElement;
+
+  it('pads every message after the first by 48px on the row itemContent returns', () => {
+    render(historyElement(fourTurns, null));
+
+    expect(getComputedStyle(rowOf('t1')).paddingTop).toMatch(/^0(px)?$|^$/);
+    for (const id of ['t2', 't3', 't4']) {
+      expect(getComputedStyle(rowOf(id)).paddingTop).toBe(GAP);
+      expect(getComputedStyle(rowOf(id)).marginTop).toMatch(/^0(px)?$|^$/);
+    }
+  });
+
+  it('keeps the gap off the scroll-to-message anchor, so its highlight covers only the message', () => {
+    render(historyElement(fourTurns, null));
+
+    for (const id of ['t1', 't2', 't3', 't4']) {
+      expect(anchorOf(id).dataset.messageId).toBe(id);
+      expect(getComputedStyle(anchorOf(id)).paddingTop).toMatch(/^0(px)?$|^$/);
+    }
+  });
+
+  it('leaves the first loaded message unpadded whatever the first item index is', () => {
+    render(historyElement(fourTurns, null, { current: null }, 1000));
+
+    expect(getComputedStyle(rowOf('t1')).paddingTop).toMatch(/^0(px)?$|^$/);
+    expect(getComputedStyle(rowOf('t2')).paddingTop).toBe(GAP);
   });
 });

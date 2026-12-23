@@ -17,7 +17,16 @@ import * as creditService from '@bike4mind/services/creditService';
 import { recordKeySpendSafely } from '@bike4mind/services/billing/keyMonthlySpendCap';
 import { keySpendMeterDb } from '../billing/keySpendMeter';
 import { spendFreezeSubjectForRequest } from '../billing/spendFreezeSubject';
-import { creditsForElapsed, realtimeCreditsFloor } from './voiceSessionLimits';
+import { capEstimatedCallEnd, creditsForElapsed, observedCallEnd, realtimeCreditsFloor } from './voiceSessionLimits';
+import { emitVoiceConnectedSeconds } from './voicePlanUsage';
+import {
+  PROVIDER_CONVERSATION_TIMEOUT_MS,
+  isConversationFinished,
+  lookUpConversation,
+  providerBilledSpan,
+  readProviderConversation,
+  type ProviderConversationReader,
+} from './providerConversation';
 
 const logger = new Logger({ metadata: { service: 'voiceHoldSettlement' } });
 
@@ -92,9 +101,14 @@ export type VoiceHold = {
   voiceLastActivityAt?: Date | null;
   /** The key that opened the hold, so its attribution can be cached before the settlement transaction. */
   voiceHoldApiKeyId?: string | null;
+  /** The provider's conversation id bound to the hold when it opened (voiceProviderConversationId). */
+  voiceProviderConversationId?: string | null;
 };
 
 export type VoiceHoldSettlementSource = 'end' | 'sweep' | 'bootstrap';
+
+/** Where an agent call's billed time came from, for the settlement log. */
+export type VoiceBillingBasis = 'provider' | 'connect_beat' | 'realtime';
 
 export type VoiceHoldSettlement =
   { settled: false } | { settled: true; connected: boolean; chargedCredits: number; refundedCredits: number };
@@ -104,7 +118,8 @@ type AgentCallUsage = { payerId: string; connectedSeconds: number; apiKeyId?: st
 /**
  * The analytics row for a settled ElevenLabs agent call, so agent minutes count against the vendor plan like every
  * other ElevenLabs path (see elevenLabsPlanUsage.ts). Units are the connected seconds, uncapped by the hold: the
- * vendor bills the call's real length. Agent calls always run on the platform key. Never throws: the credits moved.
+ * vendor bills the call's real length. Agent calls always run on the platform key. Also emits the call's
+ * ConnectedSeconds metric (voicePlanUsage.ts). Never throws: the credits moved.
  */
 async function recordAgentCallUsage(hold: VoiceHold, call: AgentCallUsage, chargedCredits: number): Promise<void> {
   try {
@@ -131,6 +146,7 @@ async function recordAgentCallUsage(hold: VoiceHold, call: AgentCallUsage, charg
   } catch (err) {
     logger.warn('failed to record voice agent usage event', { sessionId: hold.id, err });
   }
+  await emitVoiceConnectedSeconds(hold.userId, call.connectedSeconds, logger);
 }
 
 /**
@@ -159,18 +175,79 @@ export function agentBillingStart(
   return new Date(Math.min(...times.map(time => time.getTime())));
 }
 
+/** The connected time our own signals show for a settled agent call: empty when no connect was observed. */
+function localUsageSpan(connectedAt: Date | null, billedFrom: Date, observedEnd: Date, billedEnd: Date) {
+  if (!connectedAt) return { startedAt: billedFrom, endedAt: billedFrom };
+  const startedAt = new Date(connectedAt);
+  return {
+    startedAt,
+    endedAt: capEstimatedCallEnd(startedAt, observedEnd > billedEnd ? observedEnd : billedEnd),
+  };
+}
+
+/** Below this much of a lookup deadline left, settlement skips the provider read: it could not finish. */
+export const PROVIDER_LOOKUP_MIN_MS = 500;
+
+/** Read timeout (ms) for the end endpoint and a bootstrap, which hold a user's request open on it. */
+export const PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS = 2_000;
+
+export type ProviderLookupDeps = {
+  readConversation?: ProviderConversationReader;
+  /** The caller's own budget for provider reads (the sweep's run time); each read is cut to fit it. */
+  lookupDeadline?: Date;
+};
+
+/**
+ * The connected span the provider's record bills, when the record can decide it: read before the
+ * settlement transaction (no network inside it), and used only if the claim confirms the same id.
+ */
+async function lookUpProviderSpan(
+  hold: VoiceHold,
+  source: VoiceHoldSettlementSource,
+  now: Date,
+  deps: ProviderLookupDeps
+): Promise<{ conversationId: string; startedAt: Date; seconds: number; finished: boolean } | null> {
+  const conversationId = hold.voiceProviderConversationId;
+  if (!conversationId) return null;
+  const fallBack = (reason: string) => {
+    logger.warn('voice provider record unavailable, billing from connect beat', { sessionId: hold.id, reason });
+    return null;
+  };
+  let timeoutMs = source === 'sweep' ? PROVIDER_CONVERSATION_TIMEOUT_MS : PROVIDER_LOOKUP_INTERACTIVE_TIMEOUT_MS;
+  if (deps.lookupDeadline) {
+    const remainingMs = deps.lookupDeadline.getTime() - Date.now();
+    if (remainingMs < PROVIDER_LOOKUP_MIN_MS) return fallBack('lookup budget spent');
+    timeoutMs = Math.min(timeoutMs, remainingMs);
+  }
+  const lookup = await lookUpConversation(deps.readConversation ?? readProviderConversation, conversationId, timeoutMs);
+  if (lookup.kind === 'unavailable') return fallBack(lookup.reason);
+  // Only the end endpoint settles at the call's own end. A sweep or a bootstrap can run long after
+  // it, when a record still running is stale on the provider's side and billing it to `now` would
+  // charge up to the whole hold.
+  if (source !== 'end' && lookup.conversation.status === 'in-progress') {
+    return fallBack(`still in progress at ${source}`);
+  }
+  const span = providerBilledSpan(lookup.conversation, now);
+  return span ? { conversationId, ...span, finished: isConversationFinished(lookup.conversation) } : null;
+}
+
 /**
  * Settle a voice credit hold for a call that ended at `endedAt`. The one settlement rule shared by
  * POST /api/v1/voice/sessions/{id}/end, the stale hold sweep (apps/workers/src/cron/voiceHoldSweep.ts)
  * and a fresh bootstrap over an open hold; the realtime closing frame
  * (server/websocket/voiceSessionEnded.ts) applies the same realtime rule inline.
  *
- * An ElevenLabs hold is billed connected time, from voiceConnectedAt (or its connect deadline, if
- * that is earlier: agentBillingStart) to `endedAt`, capped at the hold and no less than the minimum
- * it opened with; a call that ends before its billing starts costs nothing. A realtime hold (billed per response) keeps at
- * least what its responses drew from it and never less than the hold's own rate over the time it
- * was open by the server's clock, up to `now` (capped at the hold's window): a realtime client
- * drives its own activity markers, so a silent one must not settle at its last frame for free.
+ * An ElevenLabs hold is billed connected time, capped at the hold and no less than the minimum it
+ * opened with. The time is the duration ElevenLabs recorded for the hold's conversation
+ * (voiceProviderConversationId, providerConversation.ts) whenever that record can be read. Without
+ * it (no id, a lookup failure or timeout, a conversation the provider has not seen start, or one a
+ * sweep or bootstrap finds still running, and any lookup past the caller's `lookupDeadline`) it
+ * runs from voiceConnectedAt (or its connect deadline, if that is earlier: agentBillingStart) to
+ * `endedAt`, and a call that ends before its billing starts costs nothing. A realtime hold (billed
+ * per response) keeps at least what its responses drew from it and never less than the hold's own
+ * rate over the time it was open by the server's clock, up to `now` (capped at the hold's window):
+ * a realtime client drives its own activity markers, so a silent one must not settle at its last
+ * frame for free.
  *
  * Refunds and the ledger row go to the user who paid the hold's reserve (voiceHoldUserId), falling
  * back to `hold.userId` for a hold opened before that was recorded.
@@ -178,6 +255,8 @@ export function agentBillingStart(
  * The claim, the refund, the ledger row and the finished-call row commit in one transaction. The
  * claim matches the hold's start, so of concurrent or repeated settlers exactly one moves credits and
  * the others get `settled: false`; a failure leaves the hold open, unchanged, for the sweep to settle.
+ * The row also says what the free daily voice limit counts (voiceDailyLimit.ts), which never moves the
+ * bill: a call whose finished provider record was not read keeps its conversation id, charged or not.
  * A finished-call row that fails for a reason a retry cannot fix (not transient, not a lost
  * connection) is logged and the hold settles once more without it, so one bad row never holds the
  * refund back or turns the sweep into an endless retry.
@@ -186,9 +265,12 @@ export async function settleVoiceHold(
   hold: VoiceHold,
   endedAt: Date,
   source: VoiceHoldSettlementSource,
-  now: Date = new Date()
+  now: Date = new Date(),
+  deps: ProviderLookupDeps = {}
 ): Promise<VoiceHoldSettlement> {
   const reserved = hold.voiceReservedCredits;
+  const providerSpan = await lookUpProviderSpan(hold, source, now, deps);
+  const billing: { basis?: VoiceBillingBasis } = {};
   let settlement: VoiceHoldSettlement;
   // Set by the claimer of an ElevenLabs hold, for the usage event written after the transaction commits.
   let agentCall: AgentCallUsage | null = null;
@@ -203,6 +285,7 @@ export async function settleVoiceHold(
       agentCall = null;
       delete metered.keySpend;
       delete rowWrite.error;
+      delete billing.basis;
       const claimed = await sessionRepository.claimVoiceHold(hold.id, hold.voiceSessionStartedAt);
       if (!claimed) return { settled: false };
 
@@ -213,37 +296,77 @@ export async function settleVoiceHold(
       // The claim's own copy is current; the caller's read can predate the call's connect signal.
       const connectedAt = claimed.connectedAt ?? hold.voiceConnectedAt ?? null;
       let billedFrom: Date | null = connectedAt ? new Date(connectedAt) : null;
+      let billedUntil = endedAt;
+      // Backstop only: openVoiceHold rewrites the id in the same update that moves the start, so a
+      // replaced hold already fails the claim above and a claimed hold cannot carry another id.
+      const provider =
+        providerSpan && claimed.providerConversationId === providerSpan.conversationId ? providerSpan : null;
       if (billedCredits !== null) {
+        billing.basis = 'realtime';
         chargedCredits = Math.max(
           Math.min(billedCredits, reserved),
           realtimeCreditsFloor(reserved, secondsBetween(hold.voiceSessionStartedAt, now))
         );
         connected = chargedCredits > 0;
       } else {
-        billedFrom = agentBillingStart(connectedAt, claimed.connectBy);
-        // Only an /end sees the call stop, so only it can show a call ended before its billing
-        // started; a sweep or bootstrap with no connect signal ends at the hold's own start.
-        const endedBeforeBilling =
-          source === 'end' && claimed.connectBy != null && claimed.connectBy.getTime() >= endedAt.getTime();
-        connected = connectedAt != null || (billedFrom != null && !endedBeforeBilling);
-        const connectedSeconds = connected && billedFrom ? secondsBetween(billedFrom, endedAt) : 0;
+        let connectedSeconds: number;
+        if (provider) {
+          billing.basis = 'provider';
+          billedFrom = provider.startedAt;
+          billedUntil = new Date(provider.startedAt.getTime() + provider.seconds * 1000);
+          connected = provider.seconds > 0;
+          connectedSeconds = provider.seconds;
+        } else {
+          billing.basis = 'connect_beat';
+          billedFrom = agentBillingStart(connectedAt, claimed.connectBy);
+          // Only an /end sees the call stop, so only it can show a call ended before its billing
+          // started; a sweep or bootstrap with no connect signal ends at the hold's own start.
+          const endedBeforeBilling =
+            source === 'end' && claimed.connectBy != null && claimed.connectBy.getTime() >= endedAt.getTime();
+          connected = connectedAt != null || (billedFrom != null && !endedBeforeBilling);
+          connectedSeconds = connected && billedFrom ? secondsBetween(billedFrom, endedAt) : 0;
+        }
         const minimum = Math.min(reserved, claimed.minimumCredits ?? 0);
         chargedCredits = connected ? Math.max(minimum, creditsForElapsed(reserved, connectedSeconds)) : 0;
         agentCall = connected ? { payerId, connectedSeconds, apiKeyId: claimed.apiKeyId ?? undefined } : null;
       }
 
+      const openConversationId =
+        billedCredits === null && !provider?.finished ? (claimed.providerConversationId ?? null) : null;
+      // A bootstrap can settle a call that is still running, past the last beat it is billed to.
+      const usageEndedAt =
+        billing.basis === 'connect_beat' && source !== 'end' && connectedAt
+          ? observedCallEnd(new Date(connectedAt), claimed.lastActivityAt ?? hold.voiceLastActivityAt, now)
+          : null;
+      const hasUncountedUsage =
+        openConversationId !== null || (usageEndedAt !== null && usageEndedAt.getTime() > billedUntil.getTime());
+      // Kept only for its conversation: a call with no connected time so far spans nothing.
+      if (!connected && hasUncountedUsage) billedFrom = billedUntil = new Date(hold.voiceSessionStartedAt);
+
       // From the first connected signal on either path (an agent ping, a realtime billed response),
       // not the hold's start: a realtime hold pays its open-time floor even if it never connected.
-      if (recordRow && billedFrom && chargedCredits > 0) {
+      if (recordRow && billedFrom && (chargedCredits > 0 || hasUncountedUsage)) {
+        const rowEndedAt = billedUntil.getTime() < billedFrom.getTime() ? billedFrom : billedUntil;
+        // Billing can start at the connect deadline; the daily limit counts only observed connected time.
+        const usage =
+          billing.basis === 'connect_beat'
+            ? localUsageSpan(connectedAt, billedFrom, usageEndedAt ?? rowEndedAt, rowEndedAt)
+            : {
+                startedAt: billedFrom,
+                endedAt: provider && !provider.finished ? capEstimatedCallEnd(billedFrom, rowEndedAt) : rowEndedAt,
+              };
         try {
           await recordVoiceCallEnded({
             userId: hold.userId,
             sessionId: hold.id,
             provider: billedCredits !== null ? 'openai' : 'elevenlabs',
             connectedAt: billedFrom,
-            endedAt: endedAt.getTime() < billedFrom.getTime() ? billedFrom : endedAt,
+            endedAt: rowEndedAt,
             chargedCredits,
             holdStartedAt: new Date(hold.voiceSessionStartedAt),
+            ...(usage.startedAt.getTime() !== billedFrom.getTime() ? { usageStartedAt: usage.startedAt } : {}),
+            ...(usage.endedAt.getTime() !== rowEndedAt.getTime() ? { usageEndedAt: usage.endedAt } : {}),
+            ...(openConversationId ? { openConversationId } : {}),
           });
         } catch (err) {
           rowWrite.error = err;
@@ -300,6 +423,7 @@ export async function settleVoiceHold(
       chargedCredits: settlement.chargedCredits,
       refundedCredits: settlement.refundedCredits,
       connected: settlement.connected,
+      billingBasis: billing.basis,
     });
   }
   return settlement;
@@ -330,6 +454,8 @@ export async function reserveVoiceHold(args: {
   minimumCredits?: number | null;
   /** Billing starts no later than this long after `startedAt`, connect signal or not. */
   connectGraceSeconds?: number;
+  /** The provider's id for this call's conversation, learned server-side; settlement bills its record. */
+  providerConversationId?: string;
   /** The UserApiKey that authenticated the bootstrap; every ledger row billed against the hold names it. */
   apiKeyId?: string;
   /** The call's lease in the platform call cap (voiceCallCapacity.ts), stored so its end frees it. */
@@ -374,6 +500,7 @@ export async function reserveVoiceHold(args: {
         : {}),
       ...(args.apiKeyId ? { apiKeyId: args.apiKeyId } : {}),
       callSlotId: args.callSlotId,
+      ...(args.providerConversationId ? { providerConversationId: args.providerConversationId } : {}),
     });
     if (!opened) return false;
     if (args.reservedCredits) {
@@ -407,6 +534,7 @@ export async function settlePriorVoiceHold(session: {
   voiceConnectedAt?: Date | null;
   voiceLastActivityAt?: Date | null;
   voiceHoldApiKeyId?: string | null;
+  voiceProviderConversationId?: string | null;
 }): Promise<VoiceHoldSettlement> {
   if (session.voiceReservedCredits == null || session.voiceSessionStartedAt == null) return { settled: false };
   const hold: VoiceHold = {
@@ -417,6 +545,7 @@ export async function settlePriorVoiceHold(session: {
     voiceConnectedAt: session.voiceConnectedAt ?? null,
     voiceLastActivityAt: session.voiceLastActivityAt ?? null,
     voiceHoldApiKeyId: session.voiceHoldApiKeyId ?? null,
+    voiceProviderConversationId: session.voiceProviderConversationId ?? null,
   };
   return settleVoiceHold(hold, lastSeenAt(hold), 'bootstrap');
 }

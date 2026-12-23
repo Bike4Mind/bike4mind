@@ -133,6 +133,8 @@ export const createVoiceSessionContract = defineEndpoint({
       description:
         `The API key does not hold \`ai:generate\`, ${FEATURE_DISABLED}, or the caller already has the ` +
         'maximum number of concurrent voice sessions open (`errorCode: "voice_user_limit"`; end one first). ' +
+        'Also `403` (`errorCode: "voice_free_paused"`) for a free account while voice is paused for free accounts ' +
+        "until the voice plan's minutes reset; paid accounts are not affected. " +
         SPEND_FROZEN_FORBIDDEN_NOTE,
       schema: VoiceStartForbiddenErrorSchema,
     },
@@ -143,7 +145,8 @@ export const createVoiceSessionContract = defineEndpoint({
     409: {
       description:
         'Another call on the same session was provisioned concurrently and holds its reservation; this ' +
-        "request's reservation is refunded. Retry.",
+        "request's reservation is refunded. Or a free account's previous start is still being set up, and " +
+        'nothing was reserved. A reconnect can also conflict if its call ended during setup. Retry.',
       schema: ApiErrorSchema,
     },
     422: {
@@ -155,7 +158,10 @@ export const createVoiceSessionContract = defineEndpoint({
     429: {
       description:
         'Rate limit exceeded, or the account used up its tokens-per-minute allowance ' +
-        '(`errorCode: "token_rate_limit_exceeded"`; `Retry-After` says when the window drains).',
+        '(`errorCode: "token_rate_limit_exceeded"`; `Retry-After` says when the window drains). Also `429` ' +
+        '(`errorCode: "voice_free_daily_limit"`) for a free account that has used its voice minutes for the UTC ' +
+        'day; `Retry-After` is the next UTC midnight. Paid accounts are not affected, nor is a reconnect ' +
+        '(`isReconnect`) within five minutes of the call starting, unless the call was already ended.',
       schema: ApiErrorSchema,
       headers: { 'Retry-After': 'Seconds to wait before retrying.' },
     },

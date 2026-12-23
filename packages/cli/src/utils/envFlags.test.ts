@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import yargs from 'yargs';
-import { ARRAY_OPTIONS, splitEnvFlags, VALUE_OPTIONS } from '../../bin/envFlags.mjs';
+import { ARRAY_OPTIONS, isNoFlagSet, splitEnvFlags, VALUE_OPTIONS } from '../../bin/envFlags.mjs';
 
 // Mirrors the `mcp serve` declaration in bin/bike4mind-cli.mjs; nothing declares `local` at the top level.
 function parse(args: string[]) {
@@ -113,5 +113,32 @@ describe('splitEnvFlags', () => {
     const split = splitEnvFlags(['--dev', 'mcp', 'serve', flag]);
     expect(split).toMatchObject({ envTarget: 'dev', serveLocal: local });
     expect(parse(split.cleaned).local).toBe(local);
+  });
+});
+
+describe('isNoFlagSet', () => {
+  const NAMES = ['project-config', 'remote-skills'];
+
+  function parseNoFlag(name: string, args: string[]) {
+    return yargs()
+      .option(`no-${name}`, { type: 'boolean', default: false })
+      .parseSync(args);
+  }
+
+  it.each(NAMES)('reads --no-%s as set', name => {
+    expect(isNoFlagSet(parseNoFlag(name, [`--no-${name}`]), name)).toBe(true);
+    expect(isNoFlagSet(parseNoFlag(name, [`--no-${name}=true`]), name)).toBe(true);
+  });
+
+  it.each(NAMES)('leaves --no-%s unset by default', name => {
+    expect(isNoFlagSet(parseNoFlag(name, []), name)).toBe(false);
+    expect(isNoFlagSet(parseNoFlag(name, [`--no-${name}=false`]), name)).toBe(false);
+  });
+
+  it('is how the CLI reads every --no- option it declares', () => {
+    const source = readFileSync(new URL('../../bin/bike4mind-cli.mjs', import.meta.url), 'utf8');
+    const declared = [...source.matchAll(/\.option\('no-([^']+)'/g)].map(([, name]) => name);
+    expect(declared).toEqual(NAMES);
+    for (const name of declared) expect(source).toContain(`isNoFlagSet(argv, '${name}')`);
   });
 });

@@ -35,10 +35,13 @@ import {
   useCreateEmailTemplate,
   useUpdateEmailTemplate,
 } from '@client/app/hooks/data/emailMarketing';
-import { EMAIL_CATEGORY_LABELS, EmailCategory } from '@bike4mind/common';
+import { EMAIL_CATEGORY_LABELS, EmailCategory, PREHEADER_MAX_LENGTH } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { getErrorMessage } from '@client/app/utils/error';
-import EmailImageUploadButton from './EmailImageUploadButton';
+import PhotoLibraryOutlinedIcon from '@mui/icons-material/PhotoLibraryOutlined';
+import EmailImageUploadButton, { type UploadedEmailImage } from './EmailImageUploadButton';
+import EmailAssetLibraryDialog, { type EmailLibraryImage } from './EmailAssetLibraryDialog';
+import { emailImageTag } from './emailImageTag';
 import EmailImagePreflightPanel from './EmailImagePreflightPanel';
 import { APP_NAME } from '@client/config/general'; // brand externalized
 
@@ -52,6 +55,7 @@ const AVAILABLE_VARIABLES = [
   { variable: '{{appName}}', description: 'Application name' },
   { variable: '{{date}}', description: 'Current date' },
   { variable: '{{unsubscribeUrl}}', description: 'Unsubscribe link (required for marketing emails)' },
+  { variable: '{{webVersionUrl}}', description: 'Link to the web version of the sent campaign' },
 ];
 
 const generateSlug = (name: string): string => {
@@ -69,6 +73,7 @@ interface TemplateFormData {
   slug: string;
   description: string;
   subject: string;
+  preheader: string;
   htmlContent: string;
   textContent: string;
   category: EmailCategory;
@@ -83,6 +88,7 @@ const initialFormData: TemplateFormData = {
   slug: '',
   description: '',
   subject: '',
+  preheader: '',
   htmlContent: '',
   textContent: '',
   category: EmailCategory.MARKETING,
@@ -110,6 +116,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
   const [whatsNewExpanded, setWhatsNewExpanded] = useState(true);
   const [copiedSnackbar, setCopiedSnackbar] = useState(false);
   const [testEmailOpen, setTestEmailOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [testEmail, setTestEmail] = useState('');
   const [testSending, setTestSending] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
@@ -182,6 +189,7 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
         slug: existingTemplate.slug,
         description: existingTemplate.description || '',
         subject: existingTemplate.subject,
+        preheader: existingTemplate.preheader || '',
         htmlContent: existingTemplate.htmlContent,
         textContent: existingTemplate.textContent || '',
         category: existingTemplate.category,
@@ -268,13 +276,13 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     html = html.replace(/{{appName}}/g, APP_NAME || 'App');
     html = html.replace(/{{date}}/g, new Date().toLocaleDateString());
     html = html.replace(/{{unsubscribeUrl}}/g, '#unsubscribe');
+    html = html.replace(/{{webVersionUrl}}/g, '#web-version');
     setPreviewHtml(html);
   };
 
   // Runs after an awaited upload from an earlier render, so it must not read that render's formData:
   // the controlled textarea holds the latest HTML, and the updater keeps fields edited meanwhile.
-  const handleImageUploaded = (url: string) => {
-    const tag = `<img src="${url}" alt="" style="max-width:100%;" />`;
+  const insertImageTag = (tag: string) => {
     const textarea = htmlContentRef.current;
     if (!textarea) {
       setFormData(prev => ({ ...prev, htmlContent: prev.htmlContent + tag }));
@@ -289,12 +297,18 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
     updatePreview(next);
   };
 
+  const handleImageUploaded = (url: string, asset?: UploadedEmailImage) =>
+    insertImageTag(emailImageTag(url, { width: asset?.width }));
+
+  const handleLibraryInsert = (asset: EmailLibraryImage, alt: string) =>
+    insertImageTag(emailImageTag(asset.url, { alt, width: asset.width }));
+
   const handleSave = async () => {
     // Extract variables from content
     const variableRegex = /{{(\w+)}}/g;
     const variables: string[] = [];
     let match;
-    const content = formData.htmlContent + ' ' + formData.subject;
+    const content = [formData.htmlContent, formData.subject, formData.preheader].join(' ');
     while ((match = variableRegex.exec(content)) !== null) {
       if (!variables.includes(match[1])) {
         variables.push(match[1]);
@@ -546,6 +560,19 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
             </FormControl>
 
             <FormControl>
+              <FormLabel>Preheader</FormLabel>
+              <Input
+                value={formData.preheader}
+                onChange={e => handleFieldChange('preheader', e.target.value)}
+                placeholder="A short line inboxes show after the subject"
+                slotProps={{
+                  input: { maxLength: PREHEADER_MAX_LENGTH, 'data-testid': 'email-template-preheader-input' },
+                }}
+              />
+              <FormHelperText>Leave blank if the HTML already has its own hidden preheader.</FormHelperText>
+            </FormControl>
+
+            <FormControl>
               <FormLabel>HTML Content *</FormLabel>
               <Textarea
                 value={formData.htmlContent}
@@ -557,11 +584,24 @@ export default function EmailTemplateEditor({ templateId, existingSlugs, onBack,
               />
               <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
                 <EmailImageUploadButton onUploaded={handleImageUploaded} />
+                <Button
+                  size="sm"
+                  variant="outlined"
+                  color="neutral"
+                  startDecorator={<PhotoLibraryOutlinedIcon />}
+                  onClick={() => setLibraryOpen(true)}
+                  data-testid="email-image-library-open-btn"
+                >
+                  Choose from library
+                </Button>
                 <EmailImagePreflightPanel html={formData.htmlContent} />
               </Stack>
+              {libraryOpen && (
+                <EmailAssetLibraryDialog open onClose={() => setLibraryOpen(false)} onInsert={handleLibraryInsert} />
+              )}
               <FormHelperText>
-                Uploaded images are public and permanent. Check images before sending: only images on this site&apos;s
-                own CDN or app host pass.
+                Uploaded images are public, and deleting one breaks every email that uses it. Check images before
+                sending: only images on this site&apos;s own CDN or app host pass.
               </FormHelperText>
             </FormControl>
 

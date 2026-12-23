@@ -25,12 +25,12 @@ import {
   type ProductionRef,
   type ProductionsResult,
 } from '@shared/productions';
-import { ProductionsError } from './ProductionsClient';
+import { ProductionsError, requireLocalMediaSupport, type ProductionRead } from './ProductionsClient';
 
 /** What Direct needs from main; kept apart from the IPC so it is testable without Electron. */
 export interface DirectDeps {
   /** The production as the server has it, or a ProductionsError (signed out, not enabled, not found). */
-  getProduction(id: string): Promise<StudioCompositionResponse>;
+  getProduction(id: string): Promise<ProductionRead>;
   listSessions(): Promise<ChatSessionSummary[]>;
   createDirectedSession(productionId: string, title: string): Promise<ChatSessionSummary>;
   /** Saves the step choices; the production tools read them from the production on every call. */
@@ -114,6 +114,8 @@ export function createDirect(deps: DirectDeps) {
     start: (request: ProductionDirectRequest): Promise<ProductionsResult<ProductionDirectStart>> =>
       settle(async () => {
         const composition = await deps.getProduction(request.id);
+        const modes = request.modes && deps.saveModes ? normalizeDirectStepModes(request.modes) : undefined;
+        if (modes && localDirectSteps(modes).length > 0) requireLocalMediaSupport(composition);
         const images = request.productFileIds ?? [];
         let kit = composition.brandKit;
         let kitChanged = false;
@@ -127,7 +129,6 @@ export function createDirect(deps: DirectDeps) {
             kitChanged = true;
           }
         }
-        const modes = request.modes && deps.saveModes ? normalizeDirectStepModes(request.modes) : undefined;
         const saveRemote = async () => {
           if (request.steps && !sameDirectorSteps(request.steps, composition.directorSteps)) {
             await deps.saveSteps(composition.id, normalizeDirectorSteps(request.steps));

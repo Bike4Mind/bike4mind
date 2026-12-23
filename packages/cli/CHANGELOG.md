@@ -1,5 +1,31 @@
 # @bike4mind/cli
 
+## 5.12.3
+
+### Patch Changes
+
+- [#10949](https://github.com/Bike4Mind/bike4mind/pull/10949) [`e47c457`](https://github.com/Bike4Mind/bike4mind/commit/e47c45718c8f26749ae29e547a4c3a5a77bd289e) Thanks [@julsanchez](https://github.com/julsanchez)! - save only the setting a sandbox command changes to the global config
+
+- [#10959](https://github.com/Bike4Mind/bike4mind/pull/10959) [`cbcdbdd`](https://github.com/Bike4Mind/bike4mind/commit/cbcdbdd1a09182d36a8d068a8f14b559311fb6e7) Thanks [@julsanchez](https://github.com/julsanchez)! - offer only project-local and global in /trust, and honor --no- flags
+
+## 5.12.2
+
+### Patch Changes
+
+- [#10876](https://github.com/Bike4Mind/bike4mind/pull/10876) [`2469949`](https://github.com/Bike4Mind/bike4mind/commit/246994919f9f4aec495e2318b4a9490df63382d8) Thanks [@onoya](https://github.com/onoya)! - route feature-module and plugin tools through the permission gateway
+
+## 5.12.1
+
+### Patch Changes
+
+- [#10875](https://github.com/Bike4Mind/bike4mind/pull/10875) [`a26193e`](https://github.com/Bike4Mind/bike4mind/commit/a26193ea6a5b5cff08d848c5072c31185d8ab655) Thanks [@onoya](https://github.com/onoya)! - /untrust also removes project-local trust and reports which lists it changed
+
+## 5.12.0
+
+### Minor Changes
+
+- [#10638](https://github.com/Bike4Mind/bike4mind/pull/10638) [`2811dc4`](https://github.com/Bike4Mind/bike4mind/commit/2811dc4e6b5fe785e1ec538c8db5293198664e0b) Thanks [@jjmarfa](https://github.com/jjmarfa)! - functions_author toolset, add_to_lake and get_usage
+
 ## 5.11.0
 
 ### Minor Changes

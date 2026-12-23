@@ -36,7 +36,7 @@ import { Resource } from 'sst';
 import { randomUUID } from 'crypto';
 
 import type { Request } from 'express';
-import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
+import { findSubscriptionPlan } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import { approvalDetails, notifyAfterCommit } from './approval';
 
 export const GrantSubscriptionSchema = z.object({
@@ -65,7 +65,7 @@ type TeamPlan = Awaited<ReturnType<typeof getTeamPlanSettings>>;
 export function grantSubscriptionCredits(params: GrantSubscriptionParams, teamPlan: TeamPlan): number {
   const { subscriptionType, priceId, seats, durationMonths } = params;
   if (subscriptionType === 'team') return seats * teamPlan.creditsPerSeat * durationMonths;
-  return (SUBSCRIPTION_PLANS.find(plan => plan.priceId === priceId)?.credits ?? 0) * durationMonths;
+  return (findSubscriptionPlan(priceId ?? '')?.credits ?? 0) * durationMonths;
 }
 
 /** Seat bounds and target user, checked before a request is stored and again when it runs. */

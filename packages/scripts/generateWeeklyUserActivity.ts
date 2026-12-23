@@ -1,6 +1,6 @@
 #!/usr/bin/env tsx
 
-import { ACTIVITY_INSIGHTS_MAX_SUBJECTS } from '@bike4mind/common';
+import { ACTIVITY_INSIGHTS_MAX_SUBJECTS, ACTIVITY_INSIGHTS_SOCKET_TIMEOUT_MS } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { randomUUID } from 'crypto';
 import { counterService, isPlatformCompletionAccountingError } from '@bike4mind/services';
@@ -69,7 +69,9 @@ export class WeeklyInsightsGenerator {
 
     let run: ActivityInsightsRun | undefined;
     try {
-      await connectDB(Resource.MONGODB_URI.value.replace('%STAGE%', this.options.stage), logger);
+      await connectDB(Resource.MONGODB_URI.value.replace('%STAGE%', this.options.stage), logger, {
+        socketTimeoutMS: ACTIVITY_INSIGHTS_SOCKET_TIMEOUT_MS,
+      });
       logger.log('Connected to database');
 
       // Calculate the week dates

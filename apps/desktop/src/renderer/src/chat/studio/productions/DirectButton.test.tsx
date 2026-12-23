@@ -11,7 +11,7 @@ import type {
   ProductionsApi,
   ProductionsResult,
 } from '@shared/productions';
-import { DirectButton, useDirectLauncher, type OnDirected } from './DirectButton';
+import { DirectButton, useDirectLauncher, withProjectBrief, type OnDirected } from './DirectButton';
 
 window.matchMedia ??= ((query: string) => ({
   matches: false,
@@ -71,7 +71,8 @@ function api(initial: ProductionDirectState) {
   } satisfies ProductionDirectApi;
 }
 
-type Library = Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'>;
+type Library = Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'> &
+  Partial<Pick<ProductionsApi, 'projectScan' | 'importProject'>>;
 
 const accountSelection = (payer: BillingAccount | null): AccountSelection => ({
   accounts: payer ? [payer] : [],
@@ -458,6 +459,40 @@ describe('DirectButton', () => {
       productFileIds: [PHOTO],
       contextFileIds: [doc],
     });
+  });
+
+  it('adds the project text after the typed brief and keeps the dropped images on Use in the brief', async () => {
+    const directApi = api(state({ brief: '' }));
+    const projectScan = vi.fn(async () =>
+      ok({ name: 'Bike4Mind', tagline: 'AI studio', copy: [], colors: [], hasPage: false })
+    );
+    const importProject = vi.fn(async () =>
+      ok({ screenFileIds: [], logoFileId: null, skipped: [], detail: {} as never })
+    );
+    await render(directApi, vi.fn(), {
+      ...library,
+      linkedFolder: vi.fn(async () => ok<string | null>('/work/b4m')),
+      projectScan,
+      importProject,
+    } as Library);
+    await click('studio-production-direct-btn');
+    type('studio-production-direct-brief-input', 'A 20 second launch ad');
+    await click('studio-production-direct-context-add-btn');
+    await click('studio-production-project-apply-btn');
+    expect((byTestId('studio-production-direct-brief-input') as HTMLTextAreaElement).value).toBe(
+      'A 20 second launch ad\n\nBike4Mind: AI studio'
+    );
+    expect(byTestId('studio-production-direct-context-list')?.textContent).toContain('shoe.png');
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledWith(
+      expect.objectContaining({ brief: 'A 20 second launch ad\n\nBike4Mind: AI studio', productFileIds: [PHOTO] })
+    );
+  });
+
+  it('merges project text into a brief once', () => {
+    expect(withProjectBrief('', 'Proj')).toBe('Proj');
+    expect(withProjectBrief('Mine', 'Proj')).toBe('Mine\n\nProj');
+    expect(withProjectBrief('Mine\n\nProj', 'Proj')).toBe('Mine\n\nProj');
   });
 
   it('removes a file before starting', async () => {

@@ -82,6 +82,13 @@ export const SessionTurnRequestSchema = z.object({
     .optional(),
   message_file_ids: FileIdListSchema.optional().describe('Files attached to this message.'),
   fab_file_ids: FileIdListSchema.optional().describe('Workbench files to put in context for this turn.'),
+  project_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'Project to run the turn in: its instructions and files are put in context, as for a turn sent from the project in the web app. With `prompt_mode` set, the project is still checked but its instructions and files are left out. When omitted, a signed-in turn without `prompt_mode` uses the project that holds the notebook if exactly one readable project does; an API key must name it. The caller must be able to read the project, and an API key must hold `projects:read` and `files:read`.'
+    ),
   // The web send path uses this value as its "unlimited history" slider mark, which the core turns
   // into no window at all. Refused here so a count on the public contract only ever means a count.
   history_count: z
@@ -176,11 +183,17 @@ const SessionTurnMetaEventSchema = z.object({
   requestId: z.string(),
 });
 
-/** Sent once the turn's quest exists, so the caller can map it to the session's message list. */
+/** Sent once the quest exists, with its refusal if it already failed before dispatch. */
 const SessionTurnStartedEventSchema = z.object({
   type: z.literal('turn'),
   quest_id: z.string(),
   session_id: z.string(),
+  refusal: z
+    .object({
+      message: z.string().optional(),
+      error_code: z.enum(QUEST_OUTCOME_ERROR_CODES).optional(),
+    })
+    .optional(),
 });
 
 /**

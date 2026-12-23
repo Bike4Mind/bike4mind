@@ -77,7 +77,10 @@ import {
   SparkIcon,
   StatsIcon,
   SubSessionsIcon,
+  TextSizeIcon,
 } from './icons';
+import { TextSizeStepper } from './TextSizeStepper';
+import type { TextSize } from '@bike4mind/common';
 import { nestedSessionsSummary, useNestedSessions } from './nestedSessions';
 import { prAttentionSortSummary, usePrAttentionSort } from './prAttentionSort';
 import { useMenuBarSetting } from './menuBarSetting';
@@ -118,6 +121,7 @@ import {
   type SettingsSection,
 } from './settingsNavigation';
 import { ambientGlow, useAmbientGlow, useAmbientGlowPreference } from '../ambientGlow';
+import { useTextSizePreference } from '../textSize';
 
 /** Centred over the page column rather than the window, since the nav takes the left. */
 const SETTINGS_GLOW = ambientGlow('60%');
@@ -168,6 +172,17 @@ function appearanceEntry(
         ))}
       </ToggleButtonGroup>
     ),
+  };
+}
+
+function textSizeEntry(size: TextSize, setSize: (size: TextSize) => void): ConfigEntry {
+  return {
+    id: 'text-size',
+    icon: <TextSizeIcon />,
+    label: 'Text size',
+    summary: `${size}%`,
+    description: 'Make text across the app larger or smaller. Click the percentage to go back to 100%.',
+    control: <TextSizeStepper size={size} onChange={setSize} testId="settings-text-size" />,
   };
 }
 
@@ -727,7 +742,7 @@ function sandboxNetworkEntry(): ConfigEntry {
     label: 'Sandbox network',
     summary: 'Hosts a sandboxed command may reach through the local proxy.',
     description:
-      'The hosts a sandboxed command will be able to reach through a local proxy: git hosts and package registries by default, plus the hosts you add. An exact name or a *.suffix (any depth below it, not the name itself). Not enforced yet: this list is stored now and takes effect in a later update.',
+      'The hosts a sandboxed command will be able to reach through a local proxy: git hosts and package registries by default, plus the hosts you add. An exact name or a *.suffix (any depth below it, not the name itself).',
     control: <SandboxNetworkControl />,
   };
 }
@@ -909,6 +924,8 @@ function useSettingsEntries(
   const showDollarCosts = useCostDisplayPreference(state => state.showDollarCosts);
   const glowEnabled = useAmbientGlowPreference(state => state.enabled);
   const chooseAmbientGlow = useAmbientGlowPreference(state => state.choose);
+  const textSize = useTextSizePreference(state => state.size);
+  const setTextSize = useTextSizePreference(state => state.setSize);
   const setShowDollarCosts = useCostDisplayPreference(state => state.setShowDollarCosts);
   const replyStatsPrefs = useReplyStatsPrefs();
   const update = useAppUpdate();
@@ -941,6 +958,7 @@ function useSettingsEntries(
   const entries: ConfigEntry[] = [
     launchPlaceEntry(launchPlace, setLaunchPlace),
     appearanceEntry(mode, setMode, theme.palette.mode),
+    textSizeEntry(textSize, setTextSize),
     ambientGlowEntry(glowEnabled, chooseAmbientGlow),
     menuBarEntry(menuBar, toggleMenuBar),
     suggestionsEntry(suggestions, toggleSuggestions, suggestionModel),

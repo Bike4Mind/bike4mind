@@ -38,6 +38,7 @@ const makeHarness = (questDoc: Record<string, unknown> | null) => {
       create: vi.fn(),
     },
     organizations: { findById: vi.fn().mockResolvedValue(null) },
+    projects: { findAccessibleReferencing: vi.fn().mockResolvedValue([]) },
     adminSettings: {
       getSettingsValue: vi.fn().mockResolvedValue('text-embedding-3-small'),
       findOne: vi.fn().mockResolvedValue({ settingValue: [] }),

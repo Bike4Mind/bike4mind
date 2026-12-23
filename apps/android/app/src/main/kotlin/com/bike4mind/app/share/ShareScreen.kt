@@ -156,7 +156,7 @@ fun ShareRoute(
             }
             val message = listOf(note.trim(), content.text.orEmpty()).filter { it.isNotEmpty() }
                 .joinToString("\n\n").ifEmpty { attached }
-            sender.send({ graph.capture.enqueue(destination, message, content.files) }, onQueued)
+            sender.send({ graph.enqueueCapture(destination, message, content.files) }, onQueued)
         },
         onOpenApp = onOpenApp,
         onCancel = onCancel,

@@ -62,9 +62,11 @@ const handler = nextRouteForContract(getClientConfigContract, {
   // Read once at client start-up; it should not spend the daily budget the real work needs.
   exemptReadsFromDailyRateLimit: true,
 }).get(async (req, res) => {
+  const requestedOrgId = req.validatedQuery.billing_scope === 'personal' ? null : undefined;
+  const organizationId = resolveRequestBillingOrgId(req, requestedOrgId);
   const [settings, catalog, publicConfig] = await Promise.all([
     getSettingsMap({ adminSettings: adminSettingsRepository }, { logger: req.logger }),
-    getCallerModelList(req.user, req.logger, { organizationId: resolveRequestBillingOrgId(req) }),
+    getCallerModelList(req.user, req.logger, { organizationId }),
     resolvePublicClientConfig(req),
   ]);
   const { models } = catalog;

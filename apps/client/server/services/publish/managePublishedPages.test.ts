@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   aggregate: vi.fn(),
   projectFind: vi.fn(),
   assertOutbound: vi.fn(async (_user: unknown, _req: unknown) => undefined as void),
-  loadLiveOwner: vi.fn(async (_ownerId: string) => ({ name: 'Owner' }) as { name: string } | null),
+  loadLivePublisher: vi.fn(async (_ownerId: string) => ({ name: 'Owner' }) as { name: string } | null),
   excludeNonLiveOwners: vi.fn(async () => null as unknown),
   resolveVisibility: vi.fn((_tier: string, _v: string) => ({ ok: true }) as Record<string, unknown>),
   validateEmbedOrigins: vi.fn(
@@ -19,16 +19,19 @@ const mocks = vi.hoisted(() => ({
   assertPublicationPublicLink: vi.fn(async () => undefined),
   refund: vi.fn(async () => undefined),
   consume: vi.fn(),
+  exploreEnabled: vi.fn(async (_key: string) => true),
   createConfirmation: vi.fn(async () => ({ _id: 'conf-1', expiresAt: new Date('2026-01-01T01:00:00Z') })),
   organizationAudience: vi.fn(),
 }));
 mocks.consume.mockImplementation(async () => ({ refund: mocks.refund }));
 
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActionAllowed: mocks.assertOutbound }));
+vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled: mocks.exploreEnabled }));
 vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({
   deletePublishThumbnails: mocks.deletePublishThumbnails,
 }));
 vi.mock('@bike4mind/database', () => ({
+  PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: { findOne: mocks.findOne, aggregate: mocks.aggregate, updateOne: mocks.updateOne },
   Project: { find: mocks.projectFind },
   Organization: {
@@ -44,12 +47,13 @@ vi.mock('@bike4mind/database', () => ({
 vi.mock('./publishRateLimit', () => ({ consumePublishAction: mocks.consume }));
 // listPublishedPages (re-exported from ./listPublishedPages) imports these per file.
 vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
+  PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: { aggregate: mocks.aggregate },
 }));
 vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ Project: { find: mocks.projectFind } }));
 vi.mock('./loadLiveOwner', () => ({
   excludeNonLiveOwners: mocks.excludeNonLiveOwners,
-  loadLiveOwner: mocks.loadLiveOwner,
+  loadLivePublisher: mocks.loadLivePublisher,
 }));
 vi.mock('./organizationPolicy', () => ({ assertPublicationPublicLink: mocks.assertPublicationPublicLink }));
 vi.mock('./organizationAudience', () => ({
@@ -68,7 +72,7 @@ vi.mock('@server/services/publish', async () => {
     buildListVisibilityFilter: filter.buildListVisibilityFilter,
     buildListQuery: query.buildListQuery,
     excludeNonLiveOwners: mocks.excludeNonLiveOwners,
-    loadLiveOwner: mocks.loadLiveOwner,
+    loadLivePublisher: mocks.loadLivePublisher,
     resolveVisibility: mocks.resolveVisibility,
     validateEmbedOrigins: mocks.validateEmbedOrigins,
     invalidatePublishCdn: mocks.invalidatePublishCdn,
@@ -127,7 +131,7 @@ async function errorOf(promise: Promise<unknown>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.loadLiveOwner.mockResolvedValue({ name: 'Owner' });
+  mocks.loadLivePublisher.mockResolvedValue({ name: 'Owner' });
   mocks.resolveVisibility.mockReturnValue({ ok: true });
   mocks.validateEmbedOrigins.mockReturnValue({ ok: true, value: [] });
   mocks.projectFind.mockReturnValue({ select: () => ({ lean: async () => [] }) });
@@ -300,7 +304,7 @@ describe('getPublishedPage', () => {
     expect((await errorOf(getPublishedPage({ user: OTHER, publicId: 'pub-1' }))).statusCode).toBe(404);
 
     mocks.findOne.mockReturnValue(lean(publicRow()));
-    mocks.loadLiveOwner.mockResolvedValue(null);
+    mocks.loadLivePublisher.mockResolvedValue(null);
     expect((await errorOf(getPublishedPage({ user: OTHER, publicId: 'pub-1' }))).statusCode).toBe(404);
   });
 });
@@ -576,6 +580,32 @@ describe('listing a page in Explore', () => {
     );
     expect(error.statusCode).toBe(409);
     expect(mocks.refund).toHaveBeenCalledOnce();
+  });
+
+  it('refuses to list a page while Explore is switched off, but still unlists one', async () => {
+    mocks.exploreEnabled.mockResolvedValue(false);
+    try {
+      mocks.findOne.mockResolvedValue(makeArtifact({ listedInExplore: false }));
+      const error = await errorOf(
+        updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { listedInExplore: true } })
+      );
+      expect(error.statusCode).toBe(403);
+      expect(error.additionalInfo.errorCode).toBe('feature_disabled');
+      expect(mocks.exploreEnabled).toHaveBeenCalledWith('EnableExplore');
+      expect((await patchPage({ listedInExplore: false }, { listedInExplore: true })).listedInExplore).toBe(false);
+    } finally {
+      mocks.exploreEnabled.mockResolvedValue(true);
+    }
+  });
+
+  it('lets an admin list their own page while Explore is switched off, to seed it', async () => {
+    mocks.exploreEnabled.mockResolvedValue(false);
+    try {
+      const admin = { id: 'owner-1', isAdmin: true };
+      expect((await patchPage({ listedInExplore: true }, {}, admin)).listedInExplore).toBe(true);
+    } finally {
+      mocks.exploreEnabled.mockResolvedValue(true);
+    }
   });
 });
 

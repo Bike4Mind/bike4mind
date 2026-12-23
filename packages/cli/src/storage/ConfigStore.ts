@@ -12,6 +12,7 @@ import {
   DEFAULT_SANDBOX_CONFIG,
   type PartialSandboxConfig,
   type SandboxConfig,
+  type SandboxConfigChange,
   type SandboxMode,
 } from '../sandbox/types.js';
 import { resolveStaticToolDescriptor } from '../tools/gateway/toolCatalog.js';
@@ -556,6 +557,46 @@ function upsertRawMcpServer(raw: Record<string, unknown>, server: CliConfig['mcp
   return true;
 }
 
+/** `base` with `change` applied, always as a new object: a loaded config can share DEFAULT_SANDBOX_CONFIG's arrays. */
+function applySandboxChange(base: SandboxConfig | undefined, change: SandboxConfigChange): SandboxConfig {
+  const next = structuredClone(base ?? DEFAULT_SANDBOX_CONFIG);
+  if (change.mode !== undefined) {
+    next.mode = change.mode;
+    next.enabled = change.mode !== 'disabled';
+  }
+  if (change.networkEnabled !== undefined) next.network.enabled = change.networkEnabled;
+  if (change.addAllowedDomains) {
+    next.network.allowedDomains = unionStrings(next.network.allowedDomains, change.addAllowedDomains);
+  }
+  return next;
+}
+
+/** applySandboxChange for the file's own JSON: sets only the keys `change` owns and fills in no other defaults. */
+function patchRawSandbox(raw: Record<string, unknown>, change: SandboxConfigChange): boolean {
+  const { mode, networkEnabled, addAllowedDomains } = change;
+  const sandbox = raw.sandbox === undefined ? {} : raw.sandbox;
+  if (!isJsonObject(sandbox)) throw new ShapeMismatchError();
+  if (networkEnabled !== undefined || addAllowedDomains) {
+    const network = sandbox.network === undefined ? {} : sandbox.network;
+    if (!isJsonObject(network)) throw new ShapeMismatchError();
+    if (networkEnabled !== undefined) network.enabled = networkEnabled;
+    if (addAllowedDomains) {
+      // A list holding only the new names would drop the defaults a missing list stands for.
+      const domains: unknown =
+        network.allowedDomains === undefined ? DEFAULT_SANDBOX_CONFIG.network.allowedDomains : network.allowedDomains;
+      if (!Array.isArray(domains)) throw new ShapeMismatchError();
+      network.allowedDomains = [...new Set([...domains, ...addAllowedDomains])];
+    }
+    sandbox.network = network;
+  }
+  if (mode !== undefined) {
+    sandbox.enabled = mode !== 'disabled';
+    sandbox.mode = mode;
+  }
+  raw.sandbox = sandbox;
+  return true;
+}
+
 /** Removes the server named `name` from the file's mcpServers, array or name-keyed map. */
 function removeRawMcpServer(raw: Record<string, unknown>, name: string): boolean {
   const servers = raw.mcpServers;
@@ -1072,6 +1113,9 @@ function mergeConfigs(global: CliConfig, project: ProjectConfig | null, local: P
 
   return merged;
 }
+
+/** Which trusted-tools lists `untrustTool` removed the tool from. */
+export type UntrustToolResult = { global: boolean; projectLocal: boolean };
 
 /**
  * Manages CLI configuration stored as JSON
@@ -2071,17 +2115,19 @@ export class ConfigStore {
   }
 
   /**
-   * Persist a sandbox config to the GLOBAL layer (the `/sandbox` handlers' path).
-   * Sandbox is excluded from the generic `save()` allowlist so it flows only
-   * through here - a merged-config save() can never launder a repo-tightened
-   * sandbox into the user's global default.
+   * Apply a `/sandbox` command's change to the GLOBAL layer's own sandbox settings, never to the
+   * merged view, so values a repo layer contributed stay out of the user's file. Sandbox is
+   * excluded from the generic `save()` allowlist, so it is written only through here.
    */
-  async saveSandboxConfig(sandbox: SandboxConfig): Promise<void> {
+  async saveSandboxConfig(change: SandboxConfigChange): Promise<void> {
     await this.load();
-    // Clone at the boundary: callers pass the orchestrator's live config object, so
-    // aliasing it into globalConfig would make a later unrelated save() serialize
-    // whatever in-memory sandbox state has since mutated.
-    this.globalConfig!.sandbox = structuredClone(sandbox);
+    const apply = (config: CliConfig) => {
+      config.sandbox = applySandboxChange(config.sandbox, change);
+    };
+    // Patch the file before memory: if the patch is refused, a sandbox block built from defaults
+    // left in memory would be written by the next unrelated save.
+    if (await this.patchInFallback(apply, raw => patchRawSandbox(raw, change))) return;
+    apply(this.globalConfig!);
     await this.save();
   }
 
@@ -2196,20 +2242,77 @@ export class ConfigStore {
   }
 
   /**
-   * Remove a tool from trusted tools list
+   * Remove a tool from every trusted-tools list this store can write: the global
+   * config and the project's `.bike4mind/local.json`. Reports which lists held it.
    */
-  async untrustTool(toolName: string): Promise<void> {
+  async untrustTool(toolName: string): Promise<UntrustToolResult> {
     await this.load();
-    const g = this.globalConfig!;
-    if (g.trustedTools) {
-      const untrust = (config: CliConfig) => {
-        config.trustedTools = (config.trustedTools || []).filter(t => t !== toolName);
-      };
-      untrust(g);
-      const revoke = (raw: Record<string, unknown>) => removeRawListItems(raw, 'trustedTools', t => t === toolName);
-      if (await this.patchInFallback(untrust, revoke)) return;
-      await this.save();
+    const global = await this.untrustToolGlobally(toolName);
+    try {
+      const projectLocal = await this.untrustToolInProjectLocal(toolName);
+      return { global, projectLocal };
+    } catch (error) {
+      if (!global) throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(`Removed '${toolName}' from the global trusted list, but: ${reason}`);
     }
+  }
+
+  private async untrustToolGlobally(toolName: string): Promise<boolean> {
+    const g = this.globalConfig!;
+    if (!g.trustedTools) return false;
+    // Asked of the file, not the snapshot: the snapshot is the defaults while the file fails validation, and is stale
+    // once another process has saved.
+    const text = await this.readConfigText();
+    const onDisk = text === null ? undefined : this.parseConfigText(text)?.trustedTools;
+    const wasTrusted = Array.isArray(onDisk) && onDisk.includes(toolName);
+    const untrust = (config: CliConfig) => {
+      config.trustedTools = (config.trustedTools || []).filter(t => t !== toolName);
+    };
+    untrust(g);
+    const revoke = (raw: Record<string, unknown>) => removeRawListItems(raw, 'trustedTools', t => t === toolName);
+    if (await this.patchInFallback(untrust, revoke)) return wasTrusted;
+    await this.save();
+    return wasTrusted;
+  }
+
+  /**
+   * Edits local.json as raw JSON so its other fields survive untouched. Runs
+   * whether or not the folder is trusted: an untrusted root ignores the file
+   * today, but would honor the trust again once the folder is trusted.
+   */
+  private async untrustToolInProjectLocal(toolName: string): Promise<boolean> {
+    if (!this.projectConfigDir) return false;
+    const configPath = path.join(this.projectConfigDir, '.bike4mind', 'local.json');
+
+    let text: string;
+    try {
+      text = await fs.readFile(configPath, 'utf-8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new Error(`Could not update ${configPath}: it is not valid JSON. Remove '${toolName}' from it by hand.`);
+    }
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      throw new Error(`Could not update ${configPath}: it is not a JSON object. Remove '${toolName}' from it by hand.`);
+    }
+
+    const record = raw as Record<string, unknown>;
+    if (!removeRawListItems(record, 'trustedTools', t => t === toolName)) return false;
+    await fs.writeFile(configPath, JSON.stringify(record, null, 2), 'utf-8');
+    await fs.chmod(configPath, 0o600);
+
+    if (this.rawProjectLocalConfig?.trustedTools) {
+      this.rawProjectLocalConfig.trustedTools = this.rawProjectLocalConfig.trustedTools.filter(t => t !== toolName);
+      await this.refreshMerged();
+    }
+    return true;
   }
 
   /**
@@ -2665,24 +2768,6 @@ export class ConfigStore {
     } catch (error) {
       console.warn(`⚠️  Failed to update .gitignore:`, error);
     }
-  }
-
-  /**
-   * Save project config to .bike4mind/config.json
-   */
-  async saveProjectConfig(config: ProjectConfig, projectDir?: string): Promise<void> {
-    const targetDir = projectDir || this.projectConfigDir || process.cwd();
-    const configPath = path.join(targetDir, '.bike4mind', 'config.json');
-
-    // Ensure directory exists
-    await fs.mkdir(path.dirname(configPath), { recursive: true });
-
-    // Validate with Zod
-    const validated = ProjectConfigSchema.parse(config);
-
-    // Write config
-    await fs.writeFile(configPath, JSON.stringify(validated, null, 2), 'utf-8');
-    console.log(`✅ Saved project config to: ${configPath}`);
   }
 
   /**

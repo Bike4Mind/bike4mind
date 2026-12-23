@@ -148,12 +148,19 @@ export async function assertRealtimeAgentReady(
   return info;
 }
 
+/**
+ * A minted call token and, when the response carries one, the id ElevenLabs gave the conversation
+ * (GET /v1/convai/conversation/token returns `{ token, conversation_id }`:
+ * https://elevenlabs.io/docs/api-reference/conversations/get-webrtc-token).
+ */
+export type RealtimeConversationToken = { token: string; conversationId: string | null };
+
 /** Mints the short-lived token the browser connects a WebRTC call to the agent with. */
 export async function mintRealtimeConversationToken(
   apiKey: string,
   agentId: string,
   fetchImpl: typeof fetch = fetch
-): Promise<string> {
+): Promise<RealtimeConversationToken> {
   const res = await fetchImpl(`${CONVAI_BASE}/conversation/token?agent_id=${encodeURIComponent(agentId)}`, {
     method: 'GET',
     headers: { 'xi-api-key': apiKey },
@@ -162,9 +169,12 @@ export async function mintRealtimeConversationToken(
     const detail = await res.text().catch(() => '');
     throw new VoiceProviderHttpError(`ElevenLabs conversation token fetch failed: ${res.status} ${detail}`, res.status);
   }
-  const token = ((await res.json()) as { token?: unknown }).token;
-  if (typeof token !== 'string' || !token) {
+  const body = (await res.json()) as { token?: unknown; conversation_id?: unknown };
+  if (typeof body.token !== 'string' || !body.token) {
     throw new Error('ElevenLabs conversation token response missing token');
   }
-  return token;
+  return {
+    token: body.token,
+    conversationId: typeof body.conversation_id === 'string' && body.conversation_id ? body.conversation_id : null,
+  };
 }

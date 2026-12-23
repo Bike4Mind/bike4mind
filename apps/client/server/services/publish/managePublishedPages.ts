@@ -15,7 +15,7 @@ import {
 import type { assertOutboundActionAllowed } from '@server/auth/assertOutboundActionAllowed';
 // The barrel, not the sibling files: the legacy route tests mock it and must keep covering this code.
 import {
-  loadLiveOwner,
+  loadLivePublisher,
   invalidatePublishCdn,
   restrictDuplicatePublications,
   resolveVisibility,
@@ -25,8 +25,16 @@ import {
 } from '@server/services/publish';
 import { assertPublicationPublicLink, type PublicationCredential } from './organizationPolicy';
 import { organizationAudience } from './organizationAudience';
-import { mayManagePublication, ownerLivePublicationsFilter, type ControlledPublication } from './publicationControl';
+import {
+  isOfficialPost,
+  mayManagePublication,
+  mayUnpublishPublication,
+  ownerLivePublicationsFilter,
+  type ControlledPublication,
+} from './publicationControl';
+import { OFFICIAL_POST_ERROR_CODES, officialMustBePublic, recordOfficialPostChange } from './officialPublication';
 import { consumePublishAction } from './publishRateLimit';
+import { isExploreOpenTo } from './exploreAccess';
 import { enforceExposureCeiling, opensComments, pageAudience } from './exposureCeiling';
 import type { PublishedPageRecord } from './listPublishedPages';
 
@@ -51,7 +59,9 @@ export type ManagePublishedPageErrorCode =
   | 'embed_origin_self'
   | 'embed_origin_limit'
   | 'embed_requires_open_public'
-  | 'page_changed';
+  | 'page_changed'
+  | typeof OFFICIAL_POST_ERROR_CODES.mustBePublic
+  | 'feature_disabled';
 
 const MANAGE_ERROR_CODES: ReadonlySet<string> = new Set<ManagePublishedPageErrorCode>([
   'authentication_required',
@@ -65,6 +75,8 @@ const MANAGE_ERROR_CODES: ReadonlySet<string> = new Set<ManagePublishedPageError
   'embed_origin_limit',
   'embed_requires_open_public',
   'page_changed',
+  OFFICIAL_POST_ERROR_CODES.mustBePublic,
+  'feature_disabled',
 ]);
 
 /** True for an error thrown by this module; other errors (policy, trust gate) pass through untouched. */
@@ -140,7 +152,7 @@ export async function getPublishedPage(input: GetPublishedPageInput): Promise<Ge
   if (artifact.visibility === 'public' && artifact.accessGate && !isManager) {
     fail(NotFoundError, 'not_found', 'Artifact not found');
   }
-  if (!isManager && !(await loadLiveOwner(artifact.ownerId))) {
+  if (!isManager && !(await loadLivePublisher(artifact))) {
     fail(NotFoundError, 'not_found', 'Artifact not found');
   }
   if (!isManager) return { artifact, isManager };
@@ -200,11 +212,21 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
+  if (isOfficialPost(artifact) && ((input.patch.visibility ?? 'public') !== 'public' || input.patch.accessGate)) {
+    throw officialMustBePublic();
+  }
   // An Explore card carries the owner's name and avatar, so only the signed-in owner can list a page;
   // a manager, an admin or the owner's API key can only unlist it.
   const turnsOnExplore = !!input.patch.listedInExplore && !artifact.listedInExplore;
+  if (turnsOnExplore && isOfficialPost(artifact)) {
+    fail(ForbiddenError, 'forbidden', 'An official post cannot be listed under its author in Explore');
+  }
   if (turnsOnExplore && (artifact.ownerId !== String(user.id) || credential)) {
     fail(ForbiddenError, 'forbidden', 'Only the signed-in page owner can show it in Explore');
+  }
+  // Unlisting stays open while Explore is switched off, so an owner can still take a page out.
+  if (turnsOnExplore && !(await isExploreOpenTo(user))) {
+    fail(ForbiddenError, 'feature_disabled', 'Explore is turned off on this server');
   }
   // Hashed first, so a patch frozen for confirmation never stores the passphrase itself.
   const gatePatch = input.patch.accessGate;
@@ -424,6 +446,8 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
     throw err;
   }
 
+  await recordOfficialPostChange('updated', artifact, String(user.id));
+
   // Any change to the CACHED public response must purge the CDN or the stale copy serves until its
   // TTL: (a) leaving open-public, (b) the embed allowlist (frame-ancestors CSP) while open-public,
   // (c) discoverability (robots header and meta), (d) title, description or card image, (e) comment policy (the
@@ -467,7 +491,7 @@ export async function setAgentUpdatePermission(
 ): Promise<{ visibility: PublishVisibility; grantedAt: Date } | null> {
   const { user, publicId, on } = input;
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null }).select(
-    'publicId tier scopeId ownerId visibility shareTokens'
+    'publicId tier scopeId ownerId publishedAs visibility shareTokens'
   );
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
   if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to update this artifact');
@@ -508,7 +532,9 @@ export async function deletePublishedPage(input: DeletePublishedPageInput): Prom
   const { user, logger, publicId, credential } = input;
   const artifact = await PublishedArtifact.findOne({ publicId, deletedAt: null });
   if (!artifact) fail(NotFoundError, 'not_found', 'Artifact not found');
-  if (!(await canManage(artifact, user))) fail(ForbiddenError, 'forbidden', 'Not authorized to delete this artifact');
+  if (!(await mayUnpublishPublication(artifact, user))) {
+    fail(ForbiddenError, 'forbidden', 'Not authorized to delete this artifact');
+  }
   await enforceExposureCeiling({
     credential,
     userId: String(user.id),
@@ -519,6 +545,7 @@ export async function deletePublishedPage(input: DeletePublishedPageInput): Prom
   });
   const wasPublic = artifact.visibility === 'public';
   await artifact.softDelete(String(user.id));
+  await recordOfficialPostChange('unpublished', artifact, String(user.id));
   // Best-effort and never blocks the delete: a deleted public page must stop serving from cache.
   if (wasPublic) void invalidatePublishCdn(toCacheTarget(artifact), logger);
   // softDelete dropped the owner-only thumbnail record; drop its objects too. Never throws.
@@ -536,8 +563,8 @@ export interface UnpublishArtifactPagesInput {
 }
 
 /**
- * Take down every live page the caller owns that was published from one library artifact. Each page
- * goes through deletePublishedPage, so the per-page permission, exposure ceiling, CDN purge and
+ * Take down every live personal page the caller owns that was published from one library artifact. An official
+ * post is the organization's and is unpublished on its own. Each page goes through deletePublishedPage, so the per-page permission, exposure ceiling, CDN purge and
  * thumbnail cleanup all still apply. Returns how many pages this call took down.
  */
 export async function unpublishArtifactPages(input: UnpublishArtifactPagesInput): Promise<number> {

@@ -329,6 +329,7 @@ async function handleChat(
           processService.process({
             body: {
               ...internalRequest,
+              projectId: invokeService.resolvedProjectId,
               ...(invokeService.autoNameDispatched ? { autoNameDispatched: true } : {}),
               questId: quest.id,
               userId: req.user.id,

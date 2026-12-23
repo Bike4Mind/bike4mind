@@ -135,6 +135,36 @@ describe('FloatingChatWindow', () => {
     expect(state.layout).toBe('floatingChat');
     expect(state.floatingChatMinimized).toBe(false);
   });
+
+  describe('resize limits', () => {
+    afterEach(() => {
+      document.documentElement.style.fontSize = '';
+    });
+
+    // Drags the given handle far enough to hit the minimum, and reports where it stopped.
+    const shrinkPast = (handle: 'right' | 'bottom') => {
+      setSessionLayout({ floatingChatSize: { width: 450, height: 600 } });
+      const { unmount } = render(
+        <Wrapper>
+          <FloatingChatWindow>chat</FloatingChatWindow>
+        </Wrapper>
+      );
+      fireEvent.pointerDown(screen.getByTestId(`resize-handle-${handle}`), { clientX: 0, clientY: 0 });
+      fireEvent.pointerMove(window, { clientX: -2000, clientY: -2000 });
+      fireEvent.pointerUp(window);
+      unmount();
+      return useSessionLayout.getState().floatingChatSize;
+    };
+
+    it.each([
+      ['', 320, 400],
+      ['24px', 480, 600],
+    ])('stops at the minimum for its text size (root %s)', (rootFontSize, width, height) => {
+      document.documentElement.style.fontSize = rootFontSize;
+      expect(shrinkPast('right').width).toBe(width);
+      expect(shrinkPast('bottom').height).toBe(height);
+    });
+  });
 });
 
 describe('FloatingChatWindow stays inside the browser window', () => {

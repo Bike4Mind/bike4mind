@@ -1,5 +1,6 @@
 import {
   STUDIO_OUTPUT_ASPECT_RATIOS,
+  studioLocalFileMedia,
   type StudioOutputAspectRatio,
   type StudioTimeline,
   type StudioTimelineTrackKind,
@@ -138,14 +139,15 @@ const validateMediaClips = (timeline: StudioTimeline, context: StudioTimelineRef
       if (clip.fadeInMs + clip.fadeOutMs > clip.durationMs) {
         issues.push({ code: 'fade_too_long', path, message: `Clip "${clip.id}" fades are longer than the clip` });
       }
-      if (context.knownFileIds && !context.knownFileIds.has(clip.fileId)) {
+      const local = studioLocalFileMedia(clip.fileId);
+      if (!local && context.knownFileIds && !context.knownFileIds.has(clip.fileId)) {
         issues.push({
           code: 'unknown_file',
           path: [...path, 'fileId'],
           message: `Clip "${clip.id}" references a file that is missing or not yours`,
         });
       }
-      const fileKind = context.fileKinds?.get(clip.fileId);
+      const fileKind = local?.kind ?? context.fileKinds?.get(clip.fileId);
       if (fileKind && !STUDIO_TRACK_FILE_KINDS[track.kind].includes(fileKind)) {
         issues.push({
           code: 'unsupported_file_kind',

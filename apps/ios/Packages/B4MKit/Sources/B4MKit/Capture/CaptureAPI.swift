@@ -65,6 +65,7 @@ public enum CaptureError: Error, Equatable, Sendable {
 /// Whether a session already holds the turn a capture tried to send.
 public enum SentTurnLookup: Equatable, Sendable {
   case found(questID: String)
+  case failed(message: String?)
   case notFound
   /// The session's recent turns could not all be read.
   case inconclusive
@@ -87,7 +88,7 @@ public protocol CaptureAPI: FileUploading {
   func addFileToLake(lakeID: String, fileID: String) async throws
   /// Sends a chat turn into `sessionID` carrying the uploaded files. Not idempotent.
   func sendSessionMessage(sessionID: String, message: String, fileIDs: [String]) async throws
-  /// Looks for a turn in `sessionID` whose prompt is `message`, created at or after `sentAfter`. The chat
+  /// Looks for a turn in `sessionID` whose prompt is `message`, created at or after `sentAfter`. The turns
   /// route takes no idempotency key, so prompt plus time window is the only reconciliation available.
   func findSentTurn(sessionID: String, message: String, sentAfter: Date) async throws -> SentTurnLookup
 }
@@ -100,7 +101,7 @@ public protocol CaptureAPI: FileUploading {
 /// - `PATCH /api/v1/files/{id}`                      updateFile (`notes`)
 /// - `GET   /api/v1/data-lakes`                      listDataLakes (dataLakes.contract.ts)
 /// - `POST  /api/v1/data-lakes/{id}/files/{file_id}` addDataLakeFile
-/// - `POST  /api/chat`                               sendChatMessage with `fileIds` (chat.contract.ts)
+/// - `POST  /api/v1/turns`                           createSessionTurn with `message_file_ids` (sessionTurns.contract.ts)
 /// - `GET   /api/v1/sessions/{id}/quests`            listSessionQuests (oldest first)
 /// - `POST  /api/v1/delegations`                     createDelegation (`DelegationSubmitting`)
 /// - `POST  /api/v1/obligations`                     handOffObligation (obligations.contract.ts)
@@ -110,9 +111,11 @@ public protocol CaptureAPI: FileUploading {
 /// operation filter takes them.
 public struct CaptureClient: CaptureAPI, DelegationSubmitting, ObligationHandingOff {
   private let requester: AuthorizedRequester
+  private let sender: TurnSender
 
   public init(baseURL: URL, tokens: any AccessTokenProviding, transport: any HTTPTransport = URLSessionTransport()) {
     requester = AuthorizedRequester(baseURL: baseURL, tokens: tokens, transport: transport)
+    sender = TurnSender(requester: requester)
   }
 
   // MARK: - Wire types
@@ -170,6 +173,8 @@ public struct CaptureClient: CaptureAPI, DelegationSubmitting, ObligationHanding
       let id: String
       let prompt: String?
       let createdAt: String?
+      let type: String?
+      let reply: String?
     }
     let data: [Quest]
     let nextCursor: String?
@@ -233,11 +238,10 @@ public struct CaptureClient: CaptureAPI, DelegationSubmitting, ObligationHanding
   }
 
   public func sendSessionMessage(sessionID: String, message: String, fileIDs: [String]) async throws {
-    let body = try ChatSendWire.body(
-      for: ChatSendRequest(message: message, target: .session(sessionID), fileIDs: fileIDs))
-    let response = try await requester.send(method: "POST", path: "api/chat", jsonBody: body)
+    let (_, response) = try await sender.send(
+      ChatSendRequest(message: message, target: .session(sessionID), fileIDs: fileIDs))
     if response.status == 400 || response.status == 422 { throw Self.rejection(response) }
-    let receipt = try ChatSendWire.receipt(status: response.status, body: response.body)
+    let receipt = try ChatSendWire.receipt(status: response.status, body: response.body, sessionID: sessionID)
     if receipt.isRefused { throw CaptureError.turnRefused(message: receipt.message) }
   }
 
@@ -258,7 +262,9 @@ public struct CaptureClient: CaptureAPI, DelegationSubmitting, ObligationHanding
         guard let created = quest.createdAt.flatMap({ try? dates.decode($0) }) else { return true }
         return created >= sentAfter
       }
-      if let match { return .found(questID: match.id) }
+      if let match {
+        return match.type == "error" ? .failed(message: match.reply) : .found(questID: match.id)
+      }
       guard let next = reply.nextCursor else { return .notFound }
       cursor = next
     }

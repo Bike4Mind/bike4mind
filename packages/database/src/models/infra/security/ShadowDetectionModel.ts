@@ -6,6 +6,8 @@ import {
   accountCampaignSignals,
   accountCampaignSummary,
   withoutCampaignMember,
+  CONFIRMED_STILL_ACTIVE_WINDOW_DAYS,
+  type ConfirmedStillActive,
   SHADOW_DETECTION_ACTIONS,
   SHADOW_DETECTION_PAYMENT_KINDS,
   SHADOW_DETECTION_PAYMENT_OUTCOMES,
@@ -41,6 +43,7 @@ import {
 import { User, userRepository } from '../../auth/UserModel';
 import { userApiKeyRepository } from '../../auth/UserApiKeyModel';
 import { AdminAuditLogModel } from '../admin/AdminAuditLogModel';
+import { detectionKeepActiveRepository, type DetectionKeepActiveDocument } from './DetectionKeepActiveModel';
 
 /**
  * What an abuse detector would have done, recorded without acting (contract and rationale in
@@ -165,8 +168,16 @@ const CAMPAIGN_REOPEN_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 const directUserIds = (group: AccountCampaignGroup) =>
   group.members.filter(member => member.membership === 'direct').map(member => member.userId);
 
+/** The accounts a detection is about: a campaign's direct members, or everyone a detector without a group names. */
+const directMembersOf = (record: Pick<LeanShadowDetection, 'group' | 'userIds'>): string[] => [
+  ...new Set(record.group ? directUserIds(record.group) : (record.userIds ?? [])),
+];
+
 /** Recent records sharing a direct member that one sweep's group is matched against. */
 const CAMPAIGN_MATCH_CANDIDATES = 20;
+
+/** Under the sidebar badge's own build timeout (packages/server-utils/src/admin/actionCounts.ts). */
+const STILL_ACTIVE_MAX_TIME_MS = 5_000;
 
 // Matches the automation grader time budget (apps/workers/src/security/shadowDetectionAutoGrade.ts).
 const FLAGGED_BY_OTHERS_MAX_TIME_MS = 20_000;
@@ -234,13 +245,14 @@ const HAS_REVIEW_VERDICT = {
   verdicts: { $elemMatch: { $or: [{ source: 'review' }, { source: { $exists: false } }] } },
 };
 
-/** True on a record whose latest verdict entry is the automation grader's (aggregation expression). */
-const LATEST_VERDICT_IS_AUTOMATION = {
+/** True on a record whose latest verdict entry has this source (aggregation expression). */
+const latestVerdictIsFrom = (source: ShadowDetectionVerdictSource) => ({
   $let: {
     vars: { last: { $arrayElemAt: [{ $ifNull: ['$verdicts', []] }, -1] } },
-    in: { $eq: ['$$last.source', 'automation'] },
+    in: { $eq: ['$$last.source', source] },
   },
-};
+});
+const LATEST_VERDICT_IS_AUTOMATION = latestVerdictIsFrom('automation');
 
 export type BulkShadowDetectionVerdictResult = {
   graded: ShadowDetectionItem[];
@@ -726,6 +738,88 @@ class ShadowDetectionRepository {
   }
 
   /**
+   * Accounts still active in confirmed_abuse detections of the last CONFIRMED_STILL_ACTIVE_WINDOW_DAYS,
+   * whoever or whatever recorded the verdict. Uncapped, so the count never under-reports.
+   */
+  async findConfirmedStillActive(now = new Date()): Promise<ConfirmedStillActive> {
+    const since = new Date(now.getTime() - CONFIRMED_STILL_ACTIVE_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+    const docs = await ShadowDetectionModel.find({
+      // Every detector, named so the { detector, verdict, detectedAt } index serves the read.
+      detector: { $in: [...SHADOW_DETECTORS] },
+      verdict: 'confirmed_abuse',
+      detectedAt: { $gte: since },
+    })
+      .select('detector userIds group.members.userId group.members.membership')
+      .sort({ detectedAt: -1, _id: -1 })
+      .maxTimeMS(STILL_ACTIVE_MAX_TIME_MS)
+      .lean<LeanShadowDetection[]>();
+    const { active, kept } = await this.splitStillActive(docs.flatMap(directMembersOf));
+    const names = await this.reviewerNames(kept.flatMap(row => row.keptBy ?? []));
+    const cases = docs.flatMap(doc => {
+      const userIds = directMembersOf(doc).filter(userId => active.has(userId));
+      return userIds.length > 0 ? [{ detectionId: doc._id.toString(), detector: doc.detector, userIds }] : [];
+    });
+    return {
+      userIds: [...active],
+      cases,
+      kept: kept.map(({ _id, keptBy, keptAt }) => ({
+        userId: _id,
+        keptByName: (keptBy && names.get(keptBy)) || null,
+        keptAt,
+      })),
+    };
+  }
+
+  /** The direct members of one detection that are still active and not marked "Keep active". */
+  async findStillActiveMembers(item: Pick<ShadowDetectionItem, 'group' | 'userIds'>): Promise<string[]> {
+    const members = directMembersOf(item);
+    const { active } = await this.splitStillActive(members);
+    return members.filter(userId => active.has(userId));
+  }
+
+  /**
+   * Detections since `since` whose confirmation was recorded by a suspension and that still have an
+   * active direct member, newest first: the graded records the assessment sweep reads. Only ones a
+   * containment decision can follow (autoContainment/policy.ts), since each may cost a model call.
+   */
+  async listSuspensionConfirmedStillActive(
+    since: Date,
+    limit: number,
+    { excludeDetectors = [] }: { excludeDetectors?: readonly ShadowDetector[] } = {}
+  ): Promise<ShadowDetectionItem[]> {
+    const docs = await ShadowDetectionModel.find({
+      detector: { $in: SHADOW_DETECTORS.filter(detector => !excludeDetectors.includes(detector)) },
+      verdict: 'confirmed_abuse',
+      wouldAction: { $in: ['contain', 'suspend'] },
+      detectedAt: { $gte: since },
+      $expr: latestVerdictIsFrom('suspension'),
+    })
+      .sort({ detectedAt: -1, _id: -1 })
+      .maxTimeMS(STILL_ACTIVE_MAX_TIME_MS)
+      .lean<LeanShadowDetection[]>();
+    const { active } = await this.splitStillActive(docs.flatMap(directMembersOf));
+    return docs
+      .filter(doc => directMembersOf(doc).some(userId => active.has(userId)))
+      .slice(0, limit)
+      .map(toItem);
+  }
+
+  /** The named accounts that are neither suspended nor deleted (accountStatus), split by "Keep active". */
+  private async splitStillActive(
+    userIds: string[]
+  ): Promise<{ active: Set<string>; kept: DetectionKeepActiveDocument[] }> {
+    const ids = [...new Set(userIds)].filter(id => Types.ObjectId.isValid(id));
+    if (ids.length === 0) return { active: new Set(), kept: [] };
+    const users = await User.find({ _id: { $in: ids }, isBanned: { $ne: true }, deletedAt: null }, { _id: 1 })
+      .maxTimeMS(STILL_ACTIVE_MAX_TIME_MS)
+      .lean<{ _id: Types.ObjectId }[]>();
+    const active = new Set(users.map(user => user._id.toString()));
+    const kept = await detectionKeepActiveRepository.findByUserIds([...active]);
+    for (const { _id } of kept) active.delete(_id);
+    return { active, kept };
+  }
+
+  /**
    * Appends a verdict when the record is still at `expectedRevision`, in one atomic update, so two
    * reviewers grading the same record cannot overwrite each other: the loser gets the current record
    * back as a conflict.
@@ -1112,17 +1206,17 @@ class ShadowDetectionRepository {
 
   private async findReviewers(items: ShadowDetectionItem[]): Promise<ShadowDetectionReviewer[]> {
     const ids = [...new Set(items.flatMap(item => item.verdicts.map(entry => entry.reviewerId)))];
-    const validIds = ids.filter(id => Types.ObjectId.isValid(id));
-    const docs =
-      validIds.length === 0
-        ? []
-        : await User.find({ _id: { $in: validIds } })
-            .select('name username email')
-            .lean<{ _id: Types.ObjectId; name?: string | null; username?: string | null; email?: string | null }[]>();
-    const nameOf = new Map(
-      docs.map(doc => [doc._id.toString(), doc.name?.trim() || doc.username || doc.email || null] as const)
-    );
+    const nameOf = await this.reviewerNames(ids);
     return ids.map(userId => ({ userId, name: nameOf.get(userId) ?? null }));
+  }
+
+  private async reviewerNames(ids: string[]): Promise<Map<string, string | null>> {
+    const validIds = ids.filter(id => Types.ObjectId.isValid(id));
+    if (validIds.length === 0) return new Map();
+    const docs = await User.find({ _id: { $in: validIds } })
+      .select('name username email')
+      .lean<{ _id: Types.ObjectId; name?: string | null; username?: string | null; email?: string | null }[]>();
+    return new Map(docs.map(doc => [doc._id.toString(), doc.name?.trim() || doc.username || doc.email || null]));
   }
 
   /**

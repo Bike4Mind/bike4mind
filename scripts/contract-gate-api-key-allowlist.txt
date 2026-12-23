@@ -52,6 +52,7 @@ apps/client/pages/api/admin/dlq/history.ts
 apps/client/pages/api/admin/dlq/messages.ts
 apps/client/pages/api/admin/dlq/queues.ts
 apps/client/pages/api/admin/dlq/replay.ts
+apps/client/pages/api/admin/email/assets/upload.ts # Email library image upload for email-campaigns:write keys, like the other admin email routes; that scope is confined and not on the contract system
 apps/client/pages/api/admin/email/attempts/[id].ts
 apps/client/pages/api/admin/email/jobs/[id]/analytics.ts
 apps/client/pages/api/admin/email/jobs/[id]/cancel.ts
@@ -67,6 +68,7 @@ apps/client/pages/api/admin/email/jobs/[id]/summary.ts
 apps/client/pages/api/admin/email/jobs/[id]/test-send.ts # Admin campaign test send beside send.ts: same admin:* key access as the rest of the admin email routes, which are admin-only and not on the contract system
 apps/client/pages/api/admin/email/jobs/index.ts
 apps/client/pages/api/admin/email/jobs/preview-recipients.ts
+apps/client/pages/api/admin/email/newsletter/draft.ts # Saves a newsletter issue as a draft campaign for email-campaigns:write keys, like the other admin email routes; that scope is confined and not on the contract system
 apps/client/pages/api/admin/email/templates/[id].ts
 apps/client/pages/api/admin/email/templates/[id]/clone.ts
 apps/client/pages/api/admin/email/templates/[id]/test.ts
@@ -393,6 +395,7 @@ apps/client/pages/api/email/track/open/[token].ts
 apps/client/pages/api/email/unsubscribe.ts
 apps/client/pages/api/email/verify-change.ts
 apps/client/pages/api/email/verify.ts
+apps/client/pages/api/email/view/[token].ts # Deliberately public auth:false page: a sent campaign's web version behind an unguessable token, no recipient data
 apps/client/pages/api/embed/branding.ts
 apps/client/pages/api/embed/history.ts
 apps/client/pages/api/embed/serve.ts

@@ -120,7 +120,8 @@ export function permissionSubject(
  */
 export function everySessionRules(subject: PermissionSubject, prompt: ApprovalPrompt): string[] {
   if (prompt.irreversible || prompt.choice || prompt.askInFull || prompt.allowOnce) return [];
-  // No allow rule covers a hard-floor call, so one saved from its card would never apply.
+  // A floor card saves no rule: only a rule naming the action itself covers a few floor items (statedConsent.ts),
+  // and those are typed in the tool permissions settings.
   if (hardFloor(prompt).kind !== 'clear') return [];
   if (subject.mcp) return [`mcp__${subject.mcp.server}__${cleanToolName(subject.mcp.tool)}`];
   if (subject.shell) {

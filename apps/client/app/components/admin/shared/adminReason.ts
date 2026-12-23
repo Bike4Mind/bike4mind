@@ -53,6 +53,7 @@ export const ADMIN_REASON_PRESETS = {
   appFileDelete: ['Outdated or replaced file', 'Uploaded in error', 'No longer used on the site'],
   publishedPageRestore: ['Report reviewed, not a violation', 'Taken down in error', 'Appeal accepted'],
   accountTags: ['Account review', 'Support request', 'Internal testing'],
+  orgOfficialPublishing: ['Verified team', 'Brand or content concern', 'Requested by the team owner'],
   orgSegment: ['Pilot or partner access', 'Internal testing', 'Marked in error'],
   orgGroupTypes: ['Pilot or partner access', 'Plan change', 'Support request'],
   rateLimitReset: ['Support request', 'Key locked out', 'Counter correction'],
@@ -131,6 +132,12 @@ export const ADMIN_REASON_PRESETS = {
     'Known customer or integration',
     'Not enough data to decide',
   ],
+  detectionKeepActive: [
+    'Reviewed, not part of the abuse',
+    'Known customer or partner',
+    'Internal or test account',
+    'Handled another way',
+  ],
   oauthClientRotate: ['Compromised or leaked secret', 'Routine rotation', 'Requested by the app owner'],
   oauthClientDeactivate: [
     'App retired',
@@ -202,6 +209,7 @@ export const ADMIN_REASON_PRESETS = {
   ],
   moderationManualReport: ['Report filed on the web form', 'Filed after the second review'],
   moderationEscalation: ['Needs a second opinion', 'Unsure which verdict applies', 'Outside my review remit'],
+  emailAssetDelete: ['Uploaded by mistake', 'Content issue', 'Replaced by a newer image'],
   modalDelete: ['Outdated announcement', 'Created in error', 'Replaced by a newer modal'],
   spaceMemberRemoval: ['Abuse or policy violation', 'Owner or member request', 'Added in error'],
   spaceDeletion: ['Abuse or policy violation', 'Owner request', 'Created in error'],

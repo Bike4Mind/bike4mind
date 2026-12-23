@@ -50,7 +50,6 @@ vi.mock('@client/app/components/profile/ProfileDetailSection', () => ({ default:
 vi.mock('@client/app/components/profile/ChangeEmailCard', () => ({ default: () => null }));
 vi.mock('@client/app/components/subscription/CreditsModal', () => ({ default: () => null }));
 vi.mock('@client/app/components/subscription/SubscriptionModal', () => ({ default: () => null }));
-vi.mock('@client/app/components/SquareSlideToggle', () => ({ default: () => null }));
 vi.mock('@client/app/components/common/StorageBreakdown', () => ({ default: () => null }));
 vi.mock('@client/app/components/ProfileModal/SectionContainer', () => ({
   default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -128,6 +127,18 @@ describe('ProfileDetailTabContent subscription line', () => {
     expect(screen.getByText('subscriptions.renews_on')).toBeInTheDocument();
   });
 
+  it('names Professional, not a K2 Plus held beside it, whichever comes first', () => {
+    subscriptions = [
+      subRow({ subscriptionId: 'sub_k2', priceId: 'price_test_k2plus_monthly' }),
+      subRow({ priceId: 'price_test_professional' }),
+    ];
+
+    renderTab();
+
+    expect(screen.getByText('Professional')).toBeInTheDocument();
+    expect(screen.queryByText('K2 Plus')).not.toBeInTheDocument();
+  });
+
   it('sends a delinquent user to the Stripe portal, where they can fix the card or cancel', async () => {
     // The whole reason the picker is non-terminal: this button is the only route to
     // the portal, and the portal is the only place a delinquent user can act. If the
@@ -162,5 +173,13 @@ describe('ProfileDetailTabContent subscription line', () => {
     await userEvent.setup({ delay: null }).click(screen.getByTestId('subscription-corner-btn'));
 
     expect(stripePortalMutate).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProfileDetailTabContent credit usage switch', () => {
+  it('names the switch with the words shown beside it', () => {
+    renderTab();
+
+    expect(screen.getByRole('switch', { name: 'Display credit usage in replies' })).toBeTruthy();
   });
 });

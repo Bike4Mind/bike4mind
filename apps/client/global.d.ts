@@ -6,6 +6,8 @@ import {
   ApiKeyScopeValue,
   IUserApiKeyRateLimit,
   IUserDocument,
+  McpCallOutcome,
+  McpErrorCause,
   OAuthClientUnpaidAccountLimits,
   PayerStanding,
 } from '@bike4mind/common';
@@ -116,6 +118,10 @@ declare global {
       apiKeyFailureReason?: string;
       /** The MCP tool a hosted `tools/call` ran, logged on ApiKeyUsageLog so latency groups per tool. */
       mcpTool?: string;
+      /** How that hosted MCP call ended, why it failed, and the page it acted on; logged with mcpTool. */
+      mcpOutcome?: McpCallOutcome;
+      mcpErrorCause?: McpErrorCause;
+      mcpPage?: string;
       locals?: {
         params?: Record<string, string | undefined>;
       };

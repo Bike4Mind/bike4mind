@@ -318,7 +318,7 @@ public actor CaptureEngine {
     }
   }
 
-  /// `POST /api/chat` is not idempotent: a timeout or 5xx after the server accepted the turn would, on a
+  /// `POST /api/v1/turns` is not idempotent: a timeout or 5xx after the server accepted the turn would, on a
   /// blind retry, post it twice and charge for it twice. So the attempt is recorded before the request, and
   /// any later pass first looks for the turn on the server.
   private func sendTurn(_ job: inout UploadJob, sessionID: String, fileIDs: [String]) async throws {
@@ -333,6 +333,10 @@ public actor CaptureEngine {
           "Capture job \(jobID, privacy: .public) already reached quest \(questID, privacy: .public); not resending")
         await didSendToSession?(sessionID)
         return
+      case .failed(let message):
+        // A failed turn was delivered. Surface it and let the user decide whether to try again.
+        job.sendAttemptedAt = nil
+        throw CaptureError.turnRefused(message: message)
       case .notFound:
         break
       case .inconclusive:
@@ -343,7 +347,12 @@ public actor CaptureEngine {
     }
     job.sendAttemptedAt = now()
     guard persist(job) else { throw StoreUnavailable() }
-    try await api.sendSessionMessage(sessionID: sessionID, message: message, fileIDs: fileIDs)
+    do {
+      try await api.sendSessionMessage(sessionID: sessionID, message: message, fileIDs: fileIDs)
+    } catch let error as CaptureError {
+      if case .turnRefused = error { job.sendAttemptedAt = nil }
+      throw error
+    }
     await didSendToSession?(sessionID)
   }
 

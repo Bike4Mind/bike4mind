@@ -37,6 +37,8 @@ const mocks = vi.hoisted(() => ({
   tryAcquireLease: vi.fn(),
   releaseLease: vi.fn(),
   assertCallLengthCapped: vi.fn(),
+  findCallUsage: vi.fn(),
+  findOpenAgentHolds: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
@@ -90,6 +92,10 @@ vi.mock('@server/voice/realtimeVoiceAgent', async orig => ({
 }));
 
 vi.mock('@bike4mind/utils', async orig => ({
+  ...(await orig<Record<string, unknown>>()),
+  getSettingsMap: (...a: unknown[]) => mocks.getSettingsMap(...a),
+}));
+vi.mock('@bike4mind/utils/settings', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   getSettingsMap: (...a: unknown[]) => mocks.getSettingsMap(...a),
 }));
@@ -154,6 +160,7 @@ vi.mock('@bike4mind/database', async orig => {
       openVoiceHold: (...a: unknown[]) => mocks.openVoiceHold(...a),
       findByIdAndUserId: (...a: unknown[]) => mocks.findByIdAndUserId(...a),
       claimVoiceHold: (...a: unknown[]) => mocks.claimVoiceHold(...a),
+      findOpenAgentVoiceHoldsByUserId: (...a: unknown[]) => mocks.findOpenAgentHolds(...a),
     },
     userRepository: {
       ...(actual.userRepository as object),
@@ -213,6 +220,7 @@ vi.mock('@bike4mind/database/models/auth/SessionModel', async orig => {
       openVoiceHold: (...a: unknown[]) => mocks.openVoiceHold(...a),
       findByIdAndUserId: (...a: unknown[]) => mocks.findByIdAndUserId(...a),
       claimVoiceHold: (...a: unknown[]) => mocks.claimVoiceHold(...a),
+      findOpenAgentVoiceHoldsByUserId: (...a: unknown[]) => mocks.findOpenAgentHolds(...a),
     },
   };
 });
@@ -233,7 +241,10 @@ vi.mock('@bike4mind/db-core', async orig => ({
 // The finished-call row is written inside the settlement transaction, so an unmocked write fails it.
 vi.mock('@bike4mind/database/models/billing/VoiceCallModel', async orig => ({
   ...(await orig<Record<string, unknown>>()),
-  voiceCallRepository: { recordEnded: async () => undefined },
+  voiceCallRepository: {
+    recordEnded: async () => undefined,
+    findUsageSince: (...a: unknown[]) => mocks.findCallUsage(...a),
+  },
 }));
 
 const JWT_USER = { id: 'user-1', _id: 'user-1', isBanned: false, disputePending: false, currentCredits: 1000 };
@@ -256,6 +267,7 @@ import legacyVoicesHandler from '../../../voice/v2/voices';
 import legacySessionsHandler from '../../../voice/v2/sessions';
 import legacyEndHandler from '../../../voice/v2/sessions/[id]/end';
 import { MAX_SESSION_SECONDS, VOICE_SESSION_TOKEN_TTL_SECONDS } from '@bike4mind/server-utils/voice/voiceSessionLimits';
+import { __resetVoicePlanStatusCache } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import legacyAgentsHandler from '../../../voice/v2/agents';
 import {
   ApiKeyScope,
@@ -312,6 +324,7 @@ function settings(overrides: Record<string, string> = {}) {
 }
 
 beforeEach(() => {
+  __resetVoicePlanStatusCache();
   vi.clearAllMocks();
   mocks.assertModelAdmission.mockReset().mockResolvedValue(undefined);
   mocks.userFindById.mockResolvedValue({ ...JWT_USER });
@@ -320,6 +333,8 @@ beforeEach(() => {
   validateWithScopes([ApiKeyScope.AI_GENERATE]);
   mocks.fetchVoices.mockResolvedValue([{ id: 'v1', name: 'Rachel', labels: { accent: 'american' } }]);
   mocks.createTransportSession.mockResolvedValue(undefined);
+  mocks.findCallUsage.mockResolvedValue([]);
+  mocks.findOpenAgentHolds.mockResolvedValue([]);
   mocks.findDefaultVoiceAgent.mockResolvedValue({ type: 'voice', elevenLabsAgentId: 'agent_123' });
   mocks.listPublicVoiceAgents.mockResolvedValue([]);
   mocks.countActiveVoiceSessions.mockResolvedValue(0);
@@ -455,8 +470,12 @@ describe('POST /api/v1/voice/sessions', () => {
     const { res, run } = fireSessions();
     await run();
     expect(res._getStatusCode()).toBe(200);
-    // The route's own settings are read once, uncached; the new-account spend cap makes its own cached read.
-    const directReads = mocks.getSettingsMap.mock.calls.filter(([, options]) => options?.skipCache);
+    // Two uncached reads, in order: the route's own settings, then the plan-minute settings behind the
+    // free-tier pause. The new-account spend cap makes its own cached read.
+    const directReadIndexes = mocks.getSettingsMap.mock.calls.flatMap(([, options], index) =>
+      options?.skipCache ? [index] : []
+    );
+    const directReads = directReadIndexes.map(index => mocks.getSettingsMap.mock.calls[index]);
     expect(directReads).toEqual([
       [
         { adminSettings: adminSettingsRepository },
@@ -467,11 +486,28 @@ describe('POST /api/v1/voice/sessions', () => {
             'elevenLabsServerApiKey',
             'voicePlatformMaxConcurrentCalls',
             'voicePaidReservedCalls',
+            'freeTierDailyVoiceMinutes',
+          ],
+          skipCache: true,
+        },
+      ],
+      [
+        { adminSettings: adminSettingsRepository },
+        {
+          names: [
+            'elevenLabsPlanCycleStartDay',
+            'elevenLabsPlanAgentMinutes',
+            'elevenLabsMinutesWarnPercent',
+            'elevenLabsFreeTierPausePercent',
           ],
           skipCache: true,
         },
       ],
     ]);
+    const provisionedAt = mocks.createTransportSession.mock.invocationCallOrder[0];
+    for (const index of directReadIndexes) {
+      expect(mocks.getSettingsMap.mock.invocationCallOrder[index]).toBeLessThan(provisionedAt);
+    }
   });
 
   it('rejects a key lacking ai:generate (403) before taking a credit hold', async () => {

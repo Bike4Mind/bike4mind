@@ -404,7 +404,7 @@ export async function importNotebook(
   const { settled } = mapped;
   // Re-read: a message viewed while the quests were fetched has stored what it resolved since.
   const current = existing ? await deps.store.getImported(sessionId, deps.scopeKey) : null;
-  const messages = carryWebParts(mapped.messages, (current ?? existing)?.messages);
+  const messages = carryWebParts(mapped.messages, (current ?? existing)?.messages, mapped.replyModels);
   const version = settled && !truncated ? notebook.version : '';
   if (messages.length === 0) {
     // A copy with nothing in it is a chat Desktop just started, whose first turn has not reached the

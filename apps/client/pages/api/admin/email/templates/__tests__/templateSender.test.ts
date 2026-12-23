@@ -49,6 +49,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
 }));
 import indexHandler from '../index';
 import idHandler from '../[id]';
+import cloneHandler from '../[id]/clone';
 
 const call = async (handler: unknown, method: 'POST' | 'PUT', body: Record<string, unknown>) => {
   const { req, res } = createMocks({ method, query: { id: 'tpl-1' }, body });
@@ -153,6 +154,35 @@ describe('template sender fields', () => {
   });
 });
 
+describe('template preheader', () => {
+  it('persists a trimmed preheader on create', async () => {
+    const res = await call(indexHandler, 'POST', { ...newTemplate, preheader: '  Short teaser  ' });
+    expect(res._getStatusCode()).toBe(201);
+    expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ preheader: 'Short teaser' }));
+  });
+
+  it('saves a preheader on update and clears it with an empty string', async () => {
+    await call(idHandler, 'PUT', { preheader: 'Short teaser' });
+    expect(h.update).toHaveBeenLastCalledWith(expect.objectContaining({ preheader: 'Short teaser' }));
+    await call(idHandler, 'PUT', { preheader: '' });
+    expect(h.update).toHaveBeenLastCalledWith(expect.objectContaining({ preheader: '' }));
+  });
+
+  it('leaves the preheader alone when an update omits it', async () => {
+    await call(idHandler, 'PUT', { name: 'Renamed' });
+    expect(h.update).toHaveBeenCalledOnce();
+    expect(h.update.mock.calls[0][0]).not.toHaveProperty('preheader');
+  });
+
+  it('refuses a preheader over 255 characters on create and update', async () => {
+    const long = 'x'.repeat(256);
+    await expect(call(indexHandler, 'POST', { ...newTemplate, preheader: long })).rejects.toThrow(/preheader/);
+    await expect(call(idHandler, 'PUT', { preheader: long })).rejects.toThrow();
+    expect(h.create).not.toHaveBeenCalled();
+    expect(h.update).not.toHaveBeenCalled();
+  });
+});
+
 describe('template GET resolved sender', () => {
   const get = async () => {
     const { req, res } = createMocks({ method: 'GET', query: { id: 'tpl-1' } });
@@ -189,5 +219,23 @@ describe('template GET resolved sender', () => {
       source: 'global',
       ignoredReason: "The from address must use the global sender's domain or one of the Campaign Sending Domains.",
     });
+  });
+});
+
+describe('template clone sender', () => {
+  const SENDER = { fromName: 'Jane Roe at Acme', replyTo: 'jane@example.com' };
+
+  it.each([
+    ['keeps the sender of a newsletter with a reply-to', { newsletterIssueId: 'issue-1', ...SENDER }, SENDER.fromName],
+    [
+      'drops a newsletter sender name that has no reply-to',
+      { newsletterIssueId: 'issue-1', fromName: 'Jane Roe' },
+      undefined,
+    ],
+    ['keeps a sender name alone on any other template', { fromName: 'Product team' }, 'Product team'],
+  ])('%s', async (_case, stored, fromName) => {
+    h.findById.mockResolvedValue({ ...newTemplate, id: 'tpl-1', ...stored });
+    await call(cloneHandler, 'POST', {});
+    expect(h.create.mock.calls[0][0].fromName).toBe(fromName);
   });
 });

@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@bike4mind/database', () => ({
+  PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: {
     findOne: (filter: unknown) => {
       mocks.findOne(filter);
@@ -94,6 +95,7 @@ describe('settlePublication - lookup', () => {
     await settlePublication(input());
     expect(mocks.findOne).toHaveBeenCalledWith({
       ownerId: OWNER,
+      publishedAs: { $ne: 'organization' },
       'source.kind': 'reply',
       'source.sessionId': 's1',
       'source.messageId': 'm1',
@@ -105,6 +107,7 @@ describe('settlePublication - lookup', () => {
     await settlePublication(input({ source: { kind: 'fabfile', fabFileId: 'f1' } }));
     expect(mocks.findOne).toHaveBeenCalledWith({
       ownerId: OWNER,
+      publishedAs: { $ne: 'organization' },
       'source.kind': 'fabfile',
       'source.fabFileId': 'f1',
       deletedAt: null,

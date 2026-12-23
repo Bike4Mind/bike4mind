@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { SessionRevokedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
 import {
+  sentWhileWorking,
   SESSION_EXPIRED_STOP,
   type BackgroundProcessInfo,
   type ChatQueueEvent,
@@ -13,10 +14,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
 import { AttachmentStore } from './AttachmentStore';
 import { MessageQueue } from './MessageQueue';
+import { ArrivalBell } from './ArrivalBell';
+import type { ModelCatalog } from './ModelCatalog';
 import { SessionStore } from './SessionStore';
+import type { SkillCatalog } from './skills/SkillCatalog';
 import type { AccessStore } from './tools/AccessStore';
 import { ApprovalGate } from './tools/ApprovalGate';
-import type { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
+import { BackgroundProcessRegistry } from './tools/BackgroundProcessRegistry';
 import { MAX_CONSECUTIVE_WAKES } from './backgroundWake';
 
 vi.mock('../git/hostGitArgs', async importOriginal =>
@@ -38,6 +42,7 @@ describe('ChatService queued messages', () => {
   let store: SessionStore;
   let service: ChatService;
   let queue: MessageQueue;
+  let arrivalBell: ArrivalBell;
   let events: ChatStreamEvent[];
   let emit: (event: ChatStreamEvent) => void;
   let queueEvents: ChatQueueEvent[];
@@ -86,6 +91,7 @@ describe('ChatService queued messages', () => {
     } as unknown as AuthenticatedApiClient;
 
     queue = new MessageQueue(event => queueEvents.push(event));
+    arrivalBell = new ArrivalBell();
     attachmentStore = new AttachmentStore(await mkdtemp(join(tmpdir(), 'b4m-queue-attachments-')), {
       debug: vi.fn(),
       warn: vi.fn(),
@@ -96,6 +102,7 @@ describe('ChatService queued messages', () => {
       access: { list: async () => [] } as unknown as AccessStore,
       logger: { debug: vi.fn(), warn: vi.fn() },
       queue,
+      arrivalBell,
       getApiClient: () => apiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
       emit,
@@ -728,6 +735,240 @@ describe('ChatService queued messages', () => {
       expect(session?.messages[3].id).toBe(starts[1]);
     });
 
+    it('rings the arrival bell for a typed message, and re-arms it once the turn takes it', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+
+      await service.send(id, 'what are you building?');
+      expect(arrivalBell.signal(id).aborted).toBe(true);
+
+      askForTool(0);
+      await waitForPost(2);
+      expect(service.queuedMessages(id)).toEqual([]);
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+    });
+
+    it('rings again at turn start for a typed message still queued behind the entry that started it', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      queue.enqueueAutomatic(id, 'fix the checks', {
+        kind: 'auto-fix',
+        prUrl: 'https://github.com/example/project/pull/1',
+        prNumber: 1,
+        summary: 'Failing checks',
+      });
+      await service.send(id, 'and also this');
+
+      // A final answer: no round boundary, so the automatic entry goes first as a turn of its own.
+      await finishReply(0, 'built');
+      await waitForPost(2);
+
+      expect(queue.list(id).map(message => message.text)).toEqual(['and also this']);
+      expect(arrivalBell.signal(id).aborted).toBe(true);
+      service.stop(id);
+    });
+
+    it('does not ring for an automatic entry, and a turn starting with nothing eligible is unrung', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      queue.enqueueAutomatic(id, 'fix the checks', {
+        kind: 'auto-fix',
+        prUrl: 'https://github.com/example/project/pull/1',
+        prNumber: 1,
+        summary: 'Failing checks',
+      });
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+
+      await finishReply(0, 'built');
+      await waitForPost(2);
+
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      service.stop(id);
+    });
+
+    it('ends a bash_output wait for a typed message, which the next request then carries', async () => {
+      const root = await realpath(await mkdtemp(join(tmpdir(), 'b4m-queue-wait-')));
+      const registry = new BackgroundProcessRegistry({ output: () => undefined, status: () => undefined });
+      const waiting = new ChatService({
+        store,
+        access: { list: async () => [root] } as unknown as AccessStore,
+        logger: { debug: vi.fn(), warn: vi.fn() },
+        queue,
+        background: registry,
+        getApiClient: () => apiClient,
+        getEnvironmentUrl: () => 'http://localhost:3000',
+        emit,
+      });
+      try {
+        const { id } = await waiting.createSession();
+        await waiting.send(id, 'build it');
+        await waitForPost(1);
+        const { id: processId } = await registry.start({
+          sessionId: id,
+          command: 'sleep 20',
+          cwd: root,
+          roots: [root],
+          protectedPaths: [],
+          wakeOnExit: true,
+        });
+        const wait = JSON.stringify({ id: processId, wait_seconds: 60 });
+        streamFor(0).write(
+          frame({ type: 'tool_use', tools: [{ id: 'call_0', name: 'bash_output', arguments: wait }] })
+        );
+        streamFor(0).write(frame('[DONE]'));
+        await waitForEvent('tool-start');
+
+        await waiting.send(id, 'what are you waiting on?');
+        await waitForPost(2);
+
+        const wire = JSON.stringify(requestMessages(1));
+        expect(wire).toContain('Stopped waiting early');
+        expect(wire).toContain('what are you waiting on?');
+        waiting.stop(id);
+        await waitForEvent('done', 1);
+      } finally {
+        await registry.shutdown();
+      }
+    });
+
+    it('drops a ring left over from the turn before', async () => {
+      const { id } = await service.createSession();
+      arrivalBell.ring(id);
+      await service.send(id, 'build it');
+      await waitForPost(1);
+
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      service.stop(id);
+    });
+
+    it('does not ring for a relay, whether it arrives mid-turn or is still queued at turn start', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      queue.enqueueAutomatic(id, 'fix the checks', {
+        kind: 'auto-fix',
+        prUrl: 'https://github.com/example/project/pull/1',
+        prNumber: 1,
+        summary: 'Failing checks',
+      });
+      queue.enqueueRelay(id, 'child report', { fromSessionId: 'sender', fromTitle: 'Sender', hops: 1 });
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+
+      await finishReply(0, 'built');
+      await waitForPost(2);
+
+      expect(queue.list(id).map(message => message.text)).toEqual(['child report']);
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      service.stop(id);
+    });
+
+    it('does not ring for a /skill invocation, or for text merged into one', async () => {
+      const skilled = new ChatService({
+        store,
+        access: { list: async () => [] } as unknown as AccessStore,
+        logger: { debug: vi.fn(), warn: vi.fn() },
+        queue,
+        arrivalBell,
+        skills: {
+          get: async () => ({ name: 'deploy' }),
+          forModel: async () => [],
+          readableDirectories: async () => [],
+          dispose: vi.fn(),
+        } as unknown as SkillCatalog,
+        getApiClient: () => apiClient,
+        getEnvironmentUrl: () => 'http://localhost:3000',
+        emit,
+      });
+      const { id } = await skilled.createSession();
+      await skilled.send(id, 'build it');
+      await waitForPost(1);
+
+      expect(await skilled.send(id, '/deploy staging')).toMatchObject({ ok: true, queued: true });
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      expect(await skilled.send(id, 'and check the logs')).toMatchObject({ ok: true, queued: true });
+      expect(queue.list(id).map(message => message.text)).toEqual(['/deploy staging\nand check the logs']);
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      skilled.stop(id);
+    });
+
+    it("tests an image against the running turn's model, not the one picked since", async () => {
+      const models = [
+        { id: 'blind', name: 'Blind', supportsVision: false },
+        { id: 'sighted', name: 'Sighted', supportsVision: true },
+      ];
+      const seeing = new ChatService({
+        store,
+        access: { list: async () => [] } as unknown as AccessStore,
+        logger: { debug: vi.fn(), warn: vi.fn() },
+        queue,
+        arrivalBell,
+        models: { cached: () => models, list: async () => ({ models }) } as unknown as ModelCatalog,
+        getApiClient: () => apiClient,
+        getEnvironmentUrl: () => 'http://localhost:3000',
+        emit,
+      });
+      const { id } = await seeing.createSession();
+      await seeing.setSessionModel(id, 'blind');
+      await seeing.send(id, 'build it');
+      // With a catalog the session's title is a request of its own, so there may be two.
+      await vi.waitUntil(() => post.mock.calls.length >= 1, { timeout: 2000, interval: 5 });
+      await seeing.setSessionModel(id, 'sighted');
+
+      const image = {
+        id: 'shot',
+        kind: 'image' as const,
+        name: 'shot.png',
+        mediaType: 'image/png',
+        byteSize: 4,
+        sourceBytes: 4,
+      };
+      expect(await seeing.send(id, 'like this', [image])).toMatchObject({ ok: true, queued: true });
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      seeing.stop(id);
+    });
+
+    it('re-arms at a boundary that takes nothing, after the message that rang was cancelled', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      const queued = await service.send(id, 'never mind');
+      if (!queued.ok || !queued.queued) throw new Error('expected a queued send');
+      service.cancelQueued(id, queued.message.id);
+      expect(arrivalBell.signal(id).aborted).toBe(true);
+
+      askForTool(0);
+      await waitForPost(2);
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      service.stop(id);
+    });
+
+    it('does not ring for a message "send now" has already taken', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      const first = await service.send(id, 'stop and do this');
+      if (!first.ok || !first.queued) throw new Error('expected a queued send');
+      arrivalBell.rearm(id);
+
+      service.sendQueuedNow(id, first.message.id);
+      expect(await service.send(id, 'and this')).toMatchObject({ ok: true, queued: true });
+
+      expect(arrivalBell.signal(id).aborted).toBe(false);
+      // Let the promoted turn and the one queued behind it finish, so neither outlives the test.
+      await waitForPost(2);
+      await finishReply(1, 'done');
+      await waitForPost(3);
+      await finishReply(2, 'done');
+      await vi.waitUntil(() => events.filter(event => event.type === 'done').length >= 2, {
+        interval: 5,
+        timeout: 2000,
+      });
+    });
+
     it('replays the delivered message in the same place on the next turn', async () => {
       const { id } = await service.createSession();
       await service.send(id, 'build it');
@@ -967,6 +1208,32 @@ describe('ChatService queued messages', () => {
         ['assistant', 'reply', undefined],
         ['user', 'from the other conversation', 1],
         ['assistant', '', undefined],
+      ]);
+    });
+
+    it('marks only a typed message that reached the running turn as sent while working', async () => {
+      const { id } = await service.createSession();
+      await service.send(id, 'build it');
+      await waitForPost(1);
+      await service.send(id, 'typed mid-turn');
+      queue.enqueueRelay(id, 'relayed mid-turn', relayFrom);
+      askForTool(0);
+      await waitForPost(2);
+
+      // The reply ends on this request, so this one goes out as a turn of its own.
+      await service.send(id, 'typed for the next turn');
+      await finishReply(1);
+      await waitForPost(3);
+
+      const session = await service.getSession(id);
+      const marks = session?.messages
+        .filter(message => message.role === 'user')
+        .map(message => [message.content, sentWhileWorking(message)]);
+      expect(marks).toEqual([
+        ['build it', false],
+        ['typed mid-turn', true],
+        ['relayed mid-turn', false],
+        ['typed for the next turn', false],
       ]);
     });
 

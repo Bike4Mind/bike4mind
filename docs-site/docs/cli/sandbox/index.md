@@ -2,7 +2,7 @@
 title: CLI Sandbox
 description: Run the commands the CLI agent executes inside an OS-level sandbox on macOS (Seatbelt) or Linux (Bubblewrap).
 sidebar_position: 1
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-22
 tags: [security, sandbox, isolation]
 ---
 
@@ -30,7 +30,7 @@ The CLI detects the platform at startup. On a platform with no runtime, or when 
 /sandbox:disable         # Disable it
 ```
 
-The setting is saved to your global config, `~/.bike4mind/config.json`. The saved sandbox block is the settings in effect for the session, so it includes any values a trusted project's config applied. The interactive CLI, headless mode and the ACP server all build the sandbox from the same config.
+The setting is saved to your global config, `~/.bike4mind/config.json`. Each command saves only the setting it changes, so values a trusted project's config applied to the session are not saved there. The interactive CLI, headless mode and the ACP server all build the sandbox from the same config.
 
 `/sandbox:disable` also turns network filtering off and saves `network.enabled: false`, so a later `/sandbox:enable` starts with network filtering off. Turn it back on with `/sandbox:network on`.
 

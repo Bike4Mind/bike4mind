@@ -208,7 +208,7 @@ fun AppRoot(
             // Keyed like the screen so its saved composer text starts over too.
             key(chat, chatLaunch) {
                 BackHandler { showChat(null) }
-                ChatScreen(
+                ChatRoute(
                     graph = graph,
                     sessionId = chat.takeUnless { it == NEW_CHAT },
                     onBack = { showChat(null) },
@@ -224,11 +224,11 @@ fun AppRoot(
 
         val shownChat = openChat
         when {
-            upgrade != null -> UpgradeScreen(minimumVersion = upgrade?.minimumVersion, recheck = graph::recheckUpgrade)
+            upgrade != null -> UpgradeRoute(minimumVersion = upgrade?.minimumVersion, recheck = graph::recheckUpgrade)
             !restored -> Unit
             !signedIn && !onboardingCompleted -> OnboardingScreen(onFinish = app.onboarding::complete)
             !signedIn -> ScreenScope(key = Screen.SignIn(graph)) {
-                SignInScreen(app = app, graph = graph, signInError = signInError)
+                SignInRoute(app = app, graph = graph, signInError = signInError)
             }
             deletion != null -> ScreenScope(key = Screen.Restore(graph)) {
                 AccountRestoreRoute(graph = graph, scheduledFor = deletion?.scheduledFor)

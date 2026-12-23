@@ -135,6 +135,7 @@ import {
 } from './llmErrorPredicates';
 import { TurnTimingRecorder } from './turnTiming';
 import type { FabFileNotice } from '@bike4mind/utils';
+import { canonicalId } from '../utils/objectIds';
 import { buildAttachmentNoticePrompt, toAttachmentNoticeStrings } from './attachmentNotices';
 import { buildPromptMetaModel } from './buildPromptMetaModel';
 import { chatReasoningOptionsFor } from './chatReasoningOptions';
@@ -8624,15 +8625,22 @@ export class ChatCompletionProcess {
     embeddingFactory: EmbeddingRuntime,
     message: string,
     attachedFileTokenBudget: number,
-    modelInfo: ModelInfo
+    modelInfo: ModelInfo,
+    projectContext?: {
+      instructionFileIds: ReadonlySet<string>;
+      quietIfUnreadable: ReadonlySet<string>;
+    }
   ) {
     const scope = this.getScopeFilter(this.user, Permission.read, 'FabFile');
     const lakeAccess = await this.attachmentLakeAccess();
+    // Resolve legacy hex IDs by their canonical spelling, while keeping the stored spelling for cleanup.
+    const projectIds = projectContext && new Map(fabFileIds.map(id => [canonicalId(id), id]));
     const { files: convertedFabFiles, missingIds } = await fetchAndConvertFabFiles(
-      fabFileIds,
+      projectIds ? [...projectIds.keys()] : fabFileIds,
       { scope, lakeAccess },
       { db: this.db, storage: this.storage, logger: this.logger }
     );
+    const instructionTexts = new Map<string, { authorId: string; text: string }>();
     const {
       userMessages: promptMessages,
       deliveredFileIds,
@@ -8652,6 +8660,13 @@ export class ChatCompletionProcess {
         logger: this.logger,
         storage: this.storage,
         resizeImageForModel: ensureImageWithinDimensionLimit,
+        takeProjectInstructionText: projectContext
+          ? (file, text) => {
+              if (!projectContext.instructionFileIds.has(file.id)) return false;
+              instructionTexts.set(file.id, { authorId: file.userId, text });
+              return true;
+            }
+          : undefined,
       }
     );
 
@@ -8682,13 +8697,16 @@ When using tools that require file IDs (like edit_image), use the ID shown above
     // it can only be reported here. The file name is unknown by definition - the id is what the user
     // and an operator can match against the attachment.
     const allNotices: FabFileNotice[] = [
-      ...missingIds.map(id => ({
-        fabFileId: id,
-        fileName: id,
-        band: 'unresolved' as const,
-        message: `An attached file (id ${id}) could not be found or is no longer accessible, so its content was not sent.`,
-        delivered: false,
-      })),
+      ...missingIds
+        .filter(id => !projectContext?.quietIfUnreadable.has(id))
+        .map(id => projectIds?.get(id) ?? id)
+        .map(id => ({
+          fabFileId: id,
+          fileName: id,
+          band: 'unresolved' as const,
+          message: `An attached file (id ${id}) could not be found or is no longer accessible, so its content was not sent.`,
+          delivered: false,
+        })),
       ...fileNotices,
     ];
 
@@ -8704,6 +8722,7 @@ When using tools that require file IDs (like edit_image), use the ID shown above
       convertedFabFiles,
       deliveredFileIds,
       fullyDeliveredFileIds,
+      instructionTexts,
       fileNotices: allNotices,
     };
     return result;

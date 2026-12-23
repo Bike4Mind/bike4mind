@@ -32,7 +32,12 @@ verdict, so the assessment stays advisory everywhere else.
 | `blockEmailDomains`       | false    | Owned domains only; public mailbox providers are never blocked. It refuses every new signup on the domain, so one false positive on a shared corporate or campus network blocks the whole domain: leave it off until shadow precision is known. |
 | `strongLinkWindowHours`   | 72       | 0 turns the signup rule off.                                                                                                                                                                                                                    |
 
-Only detections whose `wouldAction` is contain or suspend, with no admin verdict yet, are
+A detection whose confirmation was recorded by the suspension of one of its accounts is still decided
+for its other direct members that are active and not marked "Keep active", under the same gates and
+caps. That decision is always recorded in shadow, whatever `mode` says, and only for Contain:
+suspending those accounts is an admin action on the Detections page.
+
+Otherwise only detections whose `wouldAction` is contain or suspend, with no admin verdict yet, are
 eligible, and the verdict is re-read right before the Contain runs (a late ruling records
 `withdrawn`).
 

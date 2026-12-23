@@ -6,7 +6,7 @@ import { loadLinkRuleFacts, type LinkRuleFactsDeps } from './linkRuleFacts';
 // Plan price ids come from per-stage env vars, so which price counts as paid is a fixture.
 vi.mock('../../entitlements/paidStanding', async importOriginal => ({
   ...(await importOriginal<typeof import('../../entitlements/paidStanding')>()),
-  hasPaidSubscription: (subscriptions: readonly { priceId: string }[]) =>
+  isPayingAccount: (_user: unknown, subscriptions: readonly { priceId: string }[]) =>
     subscriptions.some(subscription => subscription.priceId === 'price_paid'),
 }));
 
@@ -83,7 +83,7 @@ describe('loadLinkRuleFacts', () => {
       spendProfileByUsers: vi.fn(async () => ({ u1: spent(30), c1: spent(5) })),
     });
 
-    const [facts] = await loadLinkRuleFacts(['u1'], config, deps);
+    const [facts] = await loadLinkRuleFacts(['u1'], config, deps, undefined, new Date(SIGNUP.getTime() + 24 * HOUR_MS));
 
     expect(deps.spendProfileByUsers).toHaveBeenCalledWith(
       expect.arrayContaining(['u1', 'c1', 'c2']),

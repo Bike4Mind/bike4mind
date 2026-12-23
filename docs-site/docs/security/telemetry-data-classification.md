@@ -69,7 +69,7 @@ The app sends product events to the operator's analytics service, Overwatch, at 
 - `referral_link_visit` and `referral_link_signup` for share links (see [Share-link referrals](#share-link-referrals)).
 - `hop` when a hop is redeemed (see [Verified hops](#verified-hops)).
 
-When a consented campaign touch or a registered OAuth client names another Overwatch product that this deployment holds an ingest key for, the new account's `signup` and its later billing events are also sent to that product.
+When a consented campaign touch or a registered OAuth client names another Overwatch product that this deployment holds an ingest key for, the new account's `signup` and its later billing events are also sent to that product, marked self-reported. The `purchase` for a plan sold for another product is also sent to that product when this deployment holds its key. That copy is not marked self-reported, because the server knows the product from the price, and it replaces the self-reported copy that product would otherwise get.
 
 Events already sent stay with the analytics service after account deletion, keyed by the pseudonym.
 
@@ -127,7 +127,7 @@ The CLI checks `registry.npmjs.org` for a newer `@bike4mind/cli` version at most
 
 ## API keys and client usage
 
-Every request authenticated with an API key writes an `ApiKeyUsageLog` row, except embed-key routes (`/api/embed`). A row holds the route template (no path ids or query string), method, status, latency, client IP, key id and owner, the kind of client, the key's billing owner type, for MCP hosts the host name and tool name, and for a key exchanged through a connected app, that app's client id and whether the owner was paying. Streaming completion requests also record start time, correlation id, requested model, outcome and failure code; no prompts, responses or key secrets. Rows expire after 90 days. On account deletion they are kept until then with the user id replaced and the IP removed.
+Every request authenticated with an API key writes an `ApiKeyUsageLog` row, except embed-key routes (`/api/embed`). A row holds the route template (no path ids or query string), method, status, latency, client IP, key id and owner, the kind of client, the key's billing owner type, for MCP hosts the host name and tool name, plus the call's outcome, an error cause and the published page id it addressed, and for a key exchanged through a connected app, that app's client id and whether the owner was paying. Streaming completion requests also record start time, correlation id, requested model, outcome and failure code; no prompts, responses or key secrets. Rows expire after 90 days. On account deletion they are kept until then with the user id replaced and the IP removed.
 
 Every signed-in request, except while an admin is impersonating you or sign-in is waiting on a second factor, also records on your user record which client you used (`clientUsage`: web, desktop, CLI, MCP host or API) with first and last seen times and the client version, at most once a day per client and whenever the client version goes up. It is deleted with your account.
 

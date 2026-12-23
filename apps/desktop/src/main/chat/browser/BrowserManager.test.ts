@@ -13,6 +13,7 @@ import type { BrowserPaneState } from '@shared/ipc';
  */
 const contents = vi.hoisted(() => {
   type Handler = (...args: unknown[]) => void;
+  type WebRequest = { id: number; webContentsId?: number };
   const state = {
     handlers: new Map<string, Handler[]>(),
     url: '',
@@ -43,6 +44,12 @@ const contents = vi.hoisted(() => {
     debuggerAttached: false,
     /** What each manager's partition registered with `protocol.handle`, by scheme. */
     protocols: new Map<string, (request: { url: string }) => Response>(),
+    bobRequests: {
+      onBeforeRequest: vi.fn<(listener: (request: WebRequest, respond: (response: object) => void) => void) => void>(),
+      onCompleted: vi.fn<(listener: (request: WebRequest) => void) => void>(),
+      onErrorOccurred: vi.fn<(listener: (request: WebRequest) => void) => void>(),
+    },
+    bobCookies: { get: vi.fn<(_filter: { url: string }) => Promise<Array<{ value: string }>>>() },
     attaches: 0,
     detaches: 0,
     emit(event: string, ...args: unknown[]) {
@@ -176,23 +183,27 @@ vi.mock('electron', () => {
       }),
     },
     session: {
-      fromPartition: vi.fn(() => ({
+      fromPartition: vi.fn((name: string) => ({
         setPermissionRequestHandler: () => undefined,
         setPermissionCheckHandler: () => undefined,
         clearStorageData: vi.fn(async () => undefined),
         clearAuthCache: vi.fn(async () => undefined),
         clearCache: vi.fn(async () => undefined),
+        cookies: name === 'bob-signed-in' ? contents.bobCookies : undefined,
         on: () => undefined,
         protocol: {
           handle: (scheme: string, handler: (request: { url: string }) => Response) => {
             contents.protocols.set(scheme, handler);
           },
         },
-        webRequest: {
-          onBeforeRequest: () => undefined,
-          onCompleted: () => undefined,
-          onErrorOccurred: () => undefined,
-        },
+        webRequest:
+          name === 'bob-signed-in'
+            ? contents.bobRequests
+            : {
+                onBeforeRequest: () => undefined,
+                onCompleted: () => undefined,
+                onErrorOccurred: () => undefined,
+              },
       })),
     },
   };
@@ -206,10 +217,143 @@ vi.mock('./cookies/CookieImporter', () => ({
 
 const { BrowserWindow, session: electronSession } = await import('electron');
 const { BrowserManager, NO_PAGE } = await import('./BrowserManager');
+const { openBobCapturePage } = await import('../../bob/BobSignedInCapture');
 const { MAX_BROWSER_TABS } = await import('@shared/browserTabs');
 const { resolveAddress } = await import('@shared/browserUrl');
 
 const never = <T>() => new Promise<T>(() => undefined);
+
+describe('Bob capture request tracking', () => {
+  it('distinguishes main-document navigation from in-page and subframe navigation', async () => {
+    const page = openBobCapturePage();
+    const own = contents.made.at(-1)!;
+    const url = 'https://example.com/';
+    const initialDocument = page.mainDocumentGeneration;
+    const initialFrames = page.navigationGeneration;
+    try {
+      own.fire('did-start-navigation', { url, isMainFrame: false, isSameDocument: false });
+      own.fire('did-frame-navigate', {}, url, 200, 'OK', false, 1, 2);
+      own.fire('did-start-navigation', { url: `${url}#details`, isMainFrame: true, isSameDocument: true });
+      own.fire('did-navigate-in-page', {}, `${url}#details`, true, 1, 1);
+      expect(page.mainDocumentGeneration).toBe(initialDocument);
+      expect(page.navigationGeneration).toBeGreaterThan(initialFrames);
+
+      own.fire('did-start-navigation', { url, isMainFrame: true, isSameDocument: false });
+      const started = page.mainDocumentGeneration;
+      expect(started).toBeGreaterThan(initialDocument);
+      own.fire('did-navigate', {}, url, 200);
+      expect(page.mainDocumentGeneration).toBeGreaterThan(started);
+
+      const committed = page.mainDocumentGeneration;
+      own.fire('did-start-navigation', {}, url, false, true);
+      expect(page.mainDocumentGeneration).toBeGreaterThan(committed);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('tracks only its own pages and waits for completion or failure and a quiet period', async () => {
+    vi.useFakeTimers();
+    const first = openBobCapturePage();
+    const firstId = contents.made.at(-1)!.id;
+    const second = openBobCapturePage();
+    const secondId = contents.made.at(-1)!.id;
+    try {
+      expect(electronSession.fromPartition).toHaveBeenCalledWith('bob-signed-in');
+      const { onBeforeRequest, onCompleted, onErrorOccurred } = contents.bobRequests;
+      expect(onBeforeRequest).toHaveBeenCalledTimes(1);
+      expect(onCompleted).toHaveBeenCalledTimes(1);
+      expect(onErrorOccurred).toHaveBeenCalledTimes(1);
+      const start = onBeforeRequest.mock.calls[0][0];
+      const complete = onCompleted.mock.calls[0][0];
+      const fail = onErrorOccurred.mock.calls[0][0];
+      const respond = vi.fn();
+      start({ id: 1, webContentsId: firstId }, respond);
+      start({ id: 1, webContentsId: firstId }, respond);
+      start({ id: 2, webContentsId: firstId }, respond);
+      start({ id: 3, webContentsId: secondId }, respond);
+      start({ id: 4, webContentsId: -1 }, respond);
+      start({ id: 5, webContentsId: secondId }, respond);
+      expect(respond.mock.calls).toEqual([[{}], [{}], [{}], [{}], [{}], [{}]]);
+
+      const settled = vi.fn();
+      const waiting = first.settle(3_000).then(settled);
+      complete({ id: 1 });
+      fail({ id: 1, webContentsId: firstId });
+      complete({ id: 4, webContentsId: firstId });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(settled).not.toHaveBeenCalled();
+      fail({ id: 2, webContentsId: firstId });
+      await vi.advanceTimersByTimeAsync(399);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await waiting;
+      expect(settled).toHaveBeenCalledTimes(1);
+
+      const secondSettled = vi.fn();
+      const secondWaiting = second.settle(500).then(secondSettled);
+      await vi.advanceTimersByTimeAsync(499);
+      expect(secondSettled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await secondWaiting;
+      expect(secondSettled).toHaveBeenCalledTimes(1);
+      await second.close();
+      complete({ id: 5, webContentsId: secondId });
+
+      const next = openBobCapturePage();
+      try {
+        expect(onBeforeRequest).toHaveBeenCalledTimes(1);
+        start({ id: 3, webContentsId: contents.made.at(-1)!.id }, respond);
+        const nextSettled = vi.fn();
+        const nextWaiting = next.settle(2_000).then(nextSettled);
+        await vi.advanceTimersByTimeAsync(600);
+        expect(nextSettled).not.toHaveBeenCalled();
+        complete({ id: 3 });
+        await vi.advanceTimersByTimeAsync(400);
+        expect(nextSettled).toHaveBeenCalledTimes(1);
+        await nextWaiting;
+      } finally {
+        await next.close();
+      }
+    } finally {
+      await first.close();
+      await second.close();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('Bob capture echo check', () => {
+  it('matches synthetic markers without rewriting the source and ignores common short values', async () => {
+    const previousUrl = contents.url;
+    const page = openBobCapturePage();
+    const fixtureUrl = 'https://fixture.example.test/';
+    const marker = 'fixture-a&b"test';
+    const overlappingMarker = 'fixture-a&b';
+    contents.url = fixtureUrl;
+    const getCookies = contents.bobCookies.get.mockResolvedValue([
+      { value: 'en' },
+      { value: overlappingMarker },
+      { value: marker },
+    ]);
+    try {
+      expect(await page.hasCookieEcho(fixtureUrl, ['English content'])).toBe(false);
+      expect(await page.hasCookieEcho(fixtureUrl, [marker])).toBe(true);
+      expect(await page.hasCookieEcho(fixtureUrl, [encodeURIComponent(marker)])).toBe(true);
+      expect(await page.hasCookieEcho(fixtureUrl, ['fixture-a&amp;b&quot;test'])).toBe(true);
+      expect(getCookies.mock.calls).toEqual(Array.from({ length: 4 }, () => [{ url: fixtureUrl }]));
+
+      await expect(page.hasCookieEcho(`${fixtureUrl}other`, [marker])).rejects.toThrow(
+        'The page changed during capture.'
+      );
+      expect(getCookies).toHaveBeenCalledTimes(4);
+    } finally {
+      getCookies.mockReset();
+      contents.url = previousUrl;
+      await page.close();
+    }
+  });
+});
 
 describe('browser cookie profiles', () => {
   it('defaults to the existing shared partition, isolates sessions, and reloads the saved mode', async () => {
@@ -1120,6 +1264,48 @@ describe('BrowserManager screenshots', () => {
     expect(cdp).toHaveBeenCalledWith('Page.captureScreenshot', { format: 'png' });
     expect({ attaches: contents.attaches, detaches: contents.detaches }).toEqual({ attaches: 1, detaches: 1 });
     expect(contents.debuggerAttached).toBe(false);
+  });
+
+  it('draws a phone-width screenshot through DevTools and clears the override', async () => {
+    const tab = (await page()) as unknown as { screenshotAt(v: { width: number; height: number }): Promise<Buffer> };
+
+    await expect(tab.screenshotAt({ width: 390, height: 844 })).resolves.toEqual(Buffer.from('devtools'));
+    expect(cdp.mock.calls.map(([method]) => method)).toEqual([
+      'Emulation.setDeviceMetricsOverride',
+      'Page.captureScreenshot',
+      'Emulation.clearDeviceMetricsOverride',
+    ]);
+    expect(cdp).toHaveBeenCalledWith('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    expect(contents.debuggerAttached).toBe(false);
+  });
+
+  it('records the main-frame redirect chain of a load, and no subframe or in-page hop', async () => {
+    const tab = (await page()) as unknown as { navigate(url: string): Promise<unknown>; hops(): string[] };
+    const own = contents.made[contents.made.length - 1];
+    contents.load = async () => {
+      contents.emit('did-start-navigation', 'https://example.com/', false, true);
+      contents.emit('did-redirect-navigation', 'https://www.example.com/', false, true);
+      contents.emit('did-start-navigation', 'https://ads.example.net/frame', false, false);
+      own.fire('did-redirect-navigation', {
+        url: 'https://www.example.com/home',
+        isMainFrame: true,
+        isSameDocument: false,
+      });
+      own.fire('did-start-navigation', {
+        url: 'https://www.example.com/home#x',
+        isMainFrame: true,
+        isSameDocument: true,
+      });
+    };
+
+    await tab.navigate('https://example.com/');
+
+    expect(tab.hops()).toEqual(['https://example.com/', 'https://www.example.com/', 'https://www.example.com/home']);
   });
 
   it('selects files on the resolved input through DevTools and releases its attachment', async () => {

@@ -15,6 +15,7 @@ const EmailTemplateSchema = new Schema<IEmailTemplateDocument, IEmailTemplateMod
     subject: { type: String, required: true },
     htmlContent: { type: String, required: true },
     textContent: { type: String },
+    preheader: { type: String },
     fromName: { type: String },
     fromAddress: { type: String },
     replyTo: { type: String },
@@ -25,6 +26,7 @@ const EmailTemplateSchema = new Schema<IEmailTemplateDocument, IEmailTemplateMod
     },
     variables: [{ type: String }],
     isActive: { type: Boolean, default: true },
+    newsletterIssueId: { type: String },
     createdBy: { type: String, required: true },
   },
   {
@@ -42,6 +44,15 @@ const EmailTemplateSchema = new Schema<IEmailTemplateDocument, IEmailTemplateMod
 EmailTemplateSchema.index({ category: 1, isActive: 1 });
 EmailTemplateSchema.index({ createdAt: -1 });
 EmailTemplateSchema.index({ name: 'text', description: 'text' });
+// One template per newsletter issue: a concurrent first save collides instead of making a second one.
+EmailTemplateSchema.index(
+  { newsletterIssueId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { newsletterIssueId: { $type: 'string' } },
+    name: 'newsletter_issue_unique',
+  }
+);
 
 export class EmailTemplateRepository
   extends BaseRepository<IEmailTemplateDocument>
@@ -54,6 +65,21 @@ export class EmailTemplateRepository
   async findBySlug(slug: string): Promise<IEmailTemplateDocument | null> {
     const result = await this.model.findOne({ slug });
     return result?.toJSON() ?? null;
+  }
+
+  async findByNewsletterIssueId(issueId: string): Promise<IEmailTemplateDocument | null> {
+    const result = await this.model.findOne({ newsletterIssueId: issueId });
+    return result?.toJSON() ?? null;
+  }
+
+  /** In the job attachment's transaction, conflict with any newsletter rewrite that would miss the job. */
+  async lockNewsletterAttachment(templateId: string): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: templateId, newsletterIssueId: { $type: 'string' } },
+      { $inc: { __v: 1 } },
+      { timestamps: false, runValidators: true }
+    );
+    return result.matchedCount > 0;
   }
 
   async findActiveByCategory(category: EmailCategory): Promise<IEmailTemplateDocument[]> {

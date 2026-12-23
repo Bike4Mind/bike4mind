@@ -247,7 +247,7 @@ The CLI creates checkpoints automatically before file changes.
 /trust folder
 ```
 
-`/trust <tool-name>` adds a tool to the trusted list so it stops asking permission. It then opens a selector for where to save the trust: this project only (`.bike4mind/local.json`), the whole team (`.bike4mind/config.json`, which you commit), or globally (`~/.bike4mind/config.json`). The project and team options require a trusted folder; in an untrusted folder they print `This folder is not trusted` and save nothing. The team option trusts the tool for the current session and adds it to `tools.enabled`, which the CLI does not read as trust at the next start; to keep a trust across sessions, save it to this project only or globally. A tool in the `prompt_always` category, or one your configuration denies, cannot be trusted.
+`/trust <tool-name>` adds a tool to the trusted list so it stops asking permission. It then opens a selector for where to save the trust: this project only (`.bike4mind/local.json`) or globally (`~/.bike4mind/config.json`). The project option requires a trusted folder; in an untrusted folder it prints `This folder is not trusted` and saves nothing. A tool in the `prompt_always` category, or one your configuration denies, cannot be trusted.
 
 `/trust folder` trusts the current project root so the CLI loads its repo config, agents, skills and MCP servers. Project skills load immediately; restart `b4m` to load repo agents and MCP servers.
 
@@ -258,7 +258,7 @@ The CLI creates checkpoints automatically before file changes.
 /untrust folder
 ```
 
-`/untrust <tool-name>` removes a tool from the session's trusted list and from `~/.bike4mind/config.json`. It does not edit `.bike4mind/local.json` or `.bike4mind/config.json`: remove a trust saved there from that file. `/untrust folder` revokes trust for the project. After `/untrust folder`, repo config stays inert; restart `b4m` to fully unload repo agents and MCP servers.
+`/untrust <tool-name>` removes a tool from the session's trusted list, from `~/.bike4mind/config.json` and from the project's `.bike4mind/local.json`, then names the lists it changed, or says the tool was trusted in neither. An **Allow for this session** answer for the tool still lasts until the session ends, and the reply says so. `/untrust folder` revokes trust for the project. After `/untrust folder`, repo config stays inert; restart `b4m` to fully unload repo agents and MCP servers.
 
 ### /trusted
 

@@ -249,7 +249,7 @@ function ExamplesBlock({ tool, contract }: { tool: ICallableFunctionPublic; cont
             <tr>
               <th>Example</th>
               <th>Source</th>
-              <th style={{ width: 130 }} aria-label="Actions" />
+              <th style={{ width: '8.125rem' }} aria-label="Actions" />
             </tr>
           </thead>
           <tbody>

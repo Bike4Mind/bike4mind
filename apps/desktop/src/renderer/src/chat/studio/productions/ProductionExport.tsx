@@ -264,15 +264,18 @@ export function ExportPanel({
   disabled,
 }: {
   api: ExportApi;
-  detail: Pick<ProductionDetail, 'id' | 'outputs' | 'videoTracks'>;
+  detail: Pick<ProductionDetail, 'id' | 'outputs' | 'videoTracks'> & Partial<Pick<ProductionDetail, 'localOnlyClips'>>;
   disabled: boolean;
 }) {
   const renders = useRenderJobs(api, detail.id);
+  const localOnly = detail.localOnlyClips ?? [];
   const [selected, setSelected] = useState<string[]>(() => detail.outputs.map(output => output.id));
   const [startError, setStartError] = useState<string | null>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const [showEarlier, setShowEarlier] = useState(false);
-  const hasClips = detail.videoTracks.some(track => track.clips.length > 0);
+  const hasClips = detail.videoTracks.some(track => track.enabled && track.clips.some(clip => !clip.localOnly));
+  const onlyLocalPicture =
+    !hasClips && detail.videoTracks.some(track => track.enabled && track.clips.some(clip => clip.localOnly));
 
   const grouped = new Map<string, ProductionRenderJob[]>();
   for (const job of renders.jobs) grouped.set(job.groupId, [...(grouped.get(job.groupId) ?? []), job]);
@@ -284,7 +287,7 @@ export function ExportPanel({
   const chosen = selected.filter(id => detail.outputs.some(output => output.id === id));
   const start = async () => {
     setStartError(null);
-    const result = await renders.start(chosen);
+    const result = await renders.start(chosen, localOnly.length > 0);
     if (!result.ok) setStartError(result.message);
   };
   const toggle = (id: string) =>
@@ -372,6 +375,17 @@ export function ExportPanel({
         <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
           Billed per second of output. Refunded if an export fails.
         </Typography>
+        {localOnly.length > 0 && (
+          <Typography
+            level="body-sm"
+            sx={{ color: studioColor('warning') }}
+            data-testid="studio-production-export-local-warning"
+          >
+            {onlyLocalPicture
+              ? 'Every video clip is only on the computer that made it, so there is no picture to export yet.'
+              : `Left out of the export, because they are only on the computer that made them: ${localOnly.join(', ')}.`}
+          </Typography>
+        )}
         {startError && (
           <Typography
             level="body-sm"

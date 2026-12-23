@@ -1,5 +1,81 @@
 # @bike4mind/common
 
+## 35.18.0
+
+### Minor Changes
+
+- [#10921](https://github.com/Bike4Mind/bike4mind/pull/10921) [`99196f5`](https://github.com/Bike4Mind/bike4mind/commit/99196f5001df97a5ed3a16c3bda89f2a5b5a4aa9) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - reset a user's claimed gear reward or campaign bonus
+
+- [#10924](https://github.com/Bike4Mind/bike4mind/pull/10924) [`8c15a7a`](https://github.com/Bike4Mind/bike4mind/commit/8c15a7ad2e806cdd7981ed6e3b1cc82fae12bb6d) Thanks [@onoya](https://github.com/onoya)! - add shared group facts to the case brief and advisory
+
+- [#10928](https://github.com/Bike4Mind/bike4mind/pull/10928) [`49ce1e7`](https://github.com/Bike4Mind/bike4mind/commit/49ce1e7feaba6becc157c4e8e76ab25bc0fa1497) Thanks [@onoya](https://github.com/onoya)! - accept a project on chat turns
+
+- [#10946](https://github.com/Bike4Mind/bike4mind/pull/10946) [`bb45895`](https://github.com/Bike4Mind/bike4mind/commit/bb4589544d72bcb0377427552dd4ff191c559307) Thanks [@julsanchez](https://github.com/julsanchez)! - add hidden K2 Plus plan
+
+### Patch Changes
+
+- [#10931](https://github.com/Bike4Mind/bike4mind/pull/10931) [`6c4a2e1`](https://github.com/Bike4Mind/bike4mind/commit/6c4a2e1916d8c8460241c282f1f585cf090bb4a3) Thanks [@julsanchez](https://github.com/julsanchez)! - let the user activity report query finish in time
+
+## 35.17.0
+
+### Minor Changes
+
+- [#10762](https://github.com/Bike4Mind/bike4mind/pull/10762) [`5bf0b97`](https://github.com/Bike4Mind/bike4mind/commit/5bf0b97a3f6c743453bba3cb71f0e5e8e62b9ed3) Thanks [@onoya](https://github.com/onoya)! - let admins turn on official publishing and owners pick publishers
+
+### Patch Changes
+
+- [#10816](https://github.com/Bike4Mind/bike4mind/pull/10816) [`e70d530`](https://github.com/Bike4Mind/bike4mind/commit/e70d5301dc1de22c566782666b99d0f010b0f8c9) Thanks [@onoya](https://github.com/onoya)! - bill realtime voice from the provider's conversation record
+
+## 35.16.0
+
+### Minor Changes
+
+- [#10799](https://github.com/Bike4Mind/bike4mind/pull/10799) [`5ff27d6`](https://github.com/Bike4Mind/bike4mind/commit/5ff27d62bc75db9cb44012b204b48f536904815c) Thanks [@onoya](https://github.com/onoya)! - open Explore to users
+
+## 35.15.0
+
+### Minor Changes
+
+- [#10711](https://github.com/Bike4Mind/bike4mind/pull/10711) [`3989e54`](https://github.com/Bike4Mind/bike4mind/commit/3989e54250a62294c7db12992614acf7ee5b2221) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - render campaign previews and sends through one shared function
+
+- [#10752](https://github.com/Bike4Mind/bike4mind/pull/10752) [`d414bf0`](https://github.com/Bike4Mind/bike4mind/commit/d414bf0f0b34e3cffa42592d93047312471e0f89) Thanks [@jjmarfa](https://github.com/jjmarfa)! - MCP release smoke run and usage report for the hosted MCP server
+
+- [#10817](https://github.com/Bike4Mind/bike4mind/pull/10817) [`4159ede`](https://github.com/Bike4Mind/bike4mind/commit/4159ede233e0ff852a74fffb939af28eb75d2316) Thanks [@onoya](https://github.com/onoya)! - plan-minute metrics, alarms and an automatic free-tier pause
+
+- [#10861](https://github.com/Bike4Mind/bike4mind/pull/10861) [`97cbe68`](https://github.com/Bike4Mind/bike4mind/commit/97cbe68b47994759fe06b7e92320303f70d23abb) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - email image library with sha256 reuse, hide and permanent delete
+
+### Patch Changes
+
+- [#10574](https://github.com/Bike4Mind/bike4mind/pull/10574) [`7d290a6`](https://github.com/Bike4Mind/bike4mind/commit/7d290a64d0f830f6fc79a93c0753975bf4cffec9) Thanks [@jebie](https://github.com/jebie)! - send chat and Capture messages through /api/v1/turns
+
+## 35.14.0
+
+### Minor Changes
+
+- [#10638](https://github.com/Bike4Mind/bike4mind/pull/10638) [`2811dc4`](https://github.com/Bike4Mind/bike4mind/commit/2811dc4e6b5fe785e1ec538c8db5293198664e0b) Thanks [@jjmarfa](https://github.com/jjmarfa)! - functions_author toolset, add_to_lake and get_usage
+
+- [#10709](https://github.com/Bike4Mind/bike4mind/pull/10709) [`982e318`](https://github.com/Bike4Mind/bike4mind/commit/982e3182eaa893bcb6ec1c14346660deb7ad4a6a) Thanks [@onoya](https://github.com/onoya)! - handle SES bounces and complaints
+
+- [#10750](https://github.com/Bike4Mind/bike4mind/pull/10750) [`dfce0b5`](https://github.com/Bike4Mind/bike4mind/commit/dfce0b563f040b6f807f7cc468ad6b150fd60c52) Thanks [@onoya](https://github.com/onoya)! - campaign bonuses - admin API, admin Reward UI and Gears page
+
+- [#10764](https://github.com/Bike4Mind/bike4mind/pull/10764) [`14e0a20`](https://github.com/Bike4Mind/bike4mind/commit/14e0a20786fc41c08c25e7419ef01468c1096e94) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - user filters and export columns, audience census, and email send-rate cap
+
+- [#10781](https://github.com/Bike4Mind/bike4mind/pull/10781) [`263ede2`](https://github.com/Bike4Mind/bike4mind/commit/263ede2fa7ccf4690a87c127efd869e320ac1e11) Thanks [@ktdejesus](https://github.com/ktdejesus)! - saved live call voice, voice samples in settings and an assistant name
+
+- [#10784](https://github.com/Bike4Mind/bike4mind/pull/10784) [`f147abf`](https://github.com/Bike4Mind/bike4mind/commit/f147abfa71324ce01467be67d964ab937ba5ffa0) Thanks [@ktdejesus](https://github.com/ktdejesus)! - admin-managed live call voice list with sample playback
+
+- [#10808](https://github.com/Bike4Mind/bike4mind/pull/10808) [`ccaa300`](https://github.com/Bike4Mind/bike4mind/commit/ccaa3006436a05d3b8f22dabd6abfc43f73d0a7d) Thanks [@onoya](https://github.com/onoya)! - cap concurrent voice calls platform-wide with a friendly busy refusal
+
+- [#10840](https://github.com/Bike4Mind/bike4mind/pull/10840) [`227d2b4`](https://github.com/Bike4Mind/bike4mind/commit/227d2b4803ec9e7ced5a9d674d1856a5013ebb51) Thanks [@jasonbdaro](https://github.com/jasonbdaro)! - show up front when an unsubscribe link can't re-subscribe
+
+### Patch Changes
+
+- [#10800](https://github.com/Bike4Mind/bike4mind/pull/10800) [`78febda`](https://github.com/Bike4Mind/bike4mind/commit/78febda0a3cedc5d2a18bd12b4d94e02bfe041f9) Thanks [@onoya](https://github.com/onoya)! - confirm every campaign send and never create or send it twice
+
+- [#10801](https://github.com/Bike4Mind/bike4mind/pull/10801) [`84fb4d5`](https://github.com/Bike4Mind/bike4mind/commit/84fb4d571b1989496f60c0a1896798c30d4136e8) Thanks [@onoya](https://github.com/onoya)! - bill a realtime voice call from its connect, not from its hold
+
+- [#10809](https://github.com/Bike4Mind/bike4mind/pull/10809) [`7a21efe`](https://github.com/Bike4Mind/bike4mind/commit/7a21efe9ea011640e86f1eff74afce5f9118b051) Thanks [@onoya](https://github.com/onoya)! - keep a running campaign bonus at its confirmed cap across send runs
+
 ## 35.13.0
 
 ### Minor Changes

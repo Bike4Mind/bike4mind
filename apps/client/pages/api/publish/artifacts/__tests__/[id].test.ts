@@ -9,8 +9,8 @@ import bcrypt from 'bcryptjs';
  * No real database; the artifact doc is a plain mutable object with save()/toJSON().
  */
 
-const { findOne, deletePublishThumbnails, assertOutbound, loadLiveOwner } = vi.hoisted(() => ({
-  loadLiveOwner: vi.fn(async (_ownerId: string) => ({ name: 'Owner' }) as { name: string } | null),
+const { findOne, deletePublishThumbnails, assertOutbound, loadLivePublisher } = vi.hoisted(() => ({
+  loadLivePublisher: vi.fn(async (_ownerId: string) => ({ name: 'Owner' }) as { name: string } | null),
   assertOutbound: vi.fn(async (_user: unknown, _req: unknown) => undefined as void),
   findOne: vi.fn(),
   deletePublishThumbnails: vi.fn(async (_publicIds: string[], _logger: unknown) => 0),
@@ -21,6 +21,8 @@ vi.mock('@server/auth/assertOutboundActionAllowed', () => ({
   assertOutboundActionAllowed: assertOutbound,
 }));
 vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({ deletePublishThumbnails }));
+// Listing runs with Explore open; the setting and admin access are covered in exploreAccess.test.ts.
+vi.mock('@server/services/publish/exploreAccess', () => ({ isExploreOpenTo: vi.fn(async () => true) }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
   baseApi: () => {
@@ -57,7 +59,7 @@ vi.mock('@bike4mind/database', () => ({
 }));
 
 vi.mock('@server/services/publish', () => ({
-  loadLiveOwner,
+  loadLivePublisher,
   resolveVisibility: vi.fn(() => ({ ok: true })),
   invalidatePublishCdn: vi.fn(),
   restrictDuplicatePublications: vi.fn(),
@@ -123,8 +125,8 @@ async function patchGate(allowedDomains: string[], artifact = makeArtifact()) {
 beforeEach(() => {
   findOne.mockReset();
   assertOutbound.mockClear();
-  loadLiveOwner.mockReset();
-  loadLiveOwner.mockResolvedValue({ name: 'Owner' });
+  loadLivePublisher.mockReset();
+  loadLivePublisher.mockResolvedValue({ name: 'Owner' });
   consumePublish.mockClear();
   refundPublish.mockClear();
 });
@@ -327,15 +329,15 @@ describe('GET public artifact - response scoping', () => {
 
 describe('GET public artifact - owner liveness', () => {
   it('404s an anonymous viewer when the owner is not live', async () => {
-    loadLiveOwner.mockResolvedValue(null);
+    loadLivePublisher.mockResolvedValue(null);
     const res = await getArtifact(undefined);
     expect(res._getStatusCode()).toBe(404);
     expect(res._getJSONData()).toEqual({ error: 'Artifact not found' });
-    expect(loadLiveOwner).toHaveBeenCalledWith(OWNER);
+    expect(loadLivePublisher).toHaveBeenCalledWith(expect.objectContaining({ ownerId: OWNER }));
   });
 
   it('404s a signed-in non-manager when the owner is not live', async () => {
-    loadLiveOwner.mockResolvedValue(null);
+    loadLivePublisher.mockResolvedValue(null);
     const res = await getArtifact({ id: 'someone-else', isAdmin: false });
     expect(res._getStatusCode()).toBe(404);
   });
@@ -344,11 +346,11 @@ describe('GET public artifact - owner liveness', () => {
     const res = await getArtifact(undefined);
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData().artifact.title).toBe('My Artifact');
-    expect(loadLiveOwner).toHaveBeenCalledWith(OWNER);
+    expect(loadLivePublisher).toHaveBeenCalledWith(expect.objectContaining({ ownerId: OWNER }));
   });
 
   it('still returns the full record to an admin when the owner is not live', async () => {
-    loadLiveOwner.mockResolvedValue(null);
+    loadLivePublisher.mockResolvedValue(null);
     const res = await getArtifact({ id: 'admin-1', isAdmin: true });
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData().artifact.ownerId).toBe(OWNER);
@@ -356,7 +358,7 @@ describe('GET public artifact - owner liveness', () => {
 
   it('does not look the owner up for a manager', async () => {
     await getArtifact({ id: OWNER, isAdmin: false });
-    expect(loadLiveOwner).not.toHaveBeenCalled();
+    expect(loadLivePublisher).not.toHaveBeenCalled();
   });
 });
 

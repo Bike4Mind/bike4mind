@@ -188,10 +188,14 @@ export async function sendComposerTurn(
   let session = currentSession ?? undefined;
   let createdSessionId: string | undefined;
   if (!session?.id) {
+    // The workbench is seeded at create, as the legacy /api/ai/llm path does: a turn on an existing
+    // session never pins fabFileIds, so a file left out here drops out of the chat after this turn.
+    const knowledgeIds = [...new Set(payload.fabFileIds ?? [])];
     const created = await api.post<ISessionDocument>(
       '/api/sessions/create',
       {
         name: NEW_SESSION_NAME,
+        ...(knowledgeIds.length ? { knowledgeIds } : {}),
         ...(payload.agentIds?.length ? { agentIds: payload.agentIds } : {}),
         ...(payload.retentionMode ? { retentionMode: payload.retentionMode } : {}),
         ...(payload.projectId ? { projectId: payload.projectId } : {}),
