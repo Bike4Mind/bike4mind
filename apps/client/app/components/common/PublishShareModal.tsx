@@ -332,6 +332,36 @@ function officialErrorMessage(err: unknown, organizationName: string): string {
   return `Couldn't publish as ${organizationName}. Try again.`;
 }
 
+/** Stands in for a switch whose stored value could not be read. */
+function RecheckSetting({
+  setting,
+  disabled,
+  onRecheck,
+}: {
+  setting: 'comments' | 'listing';
+  disabled: boolean;
+  onRecheck: () => Promise<void>;
+}) {
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+      <Typography level="body-xs" color="warning" data-testid={`publish-share-${setting}-unknown`}>
+        Unknown
+      </Typography>
+      <Button
+        size="sm"
+        variant="outlined"
+        color="neutral"
+        disabled={disabled}
+        aria-label={setting === 'comments' ? 'Check the comments setting again' : 'Check the search setting again'}
+        data-testid={`publish-share-${setting}-recheck`}
+        onClick={() => void onRecheck()}
+      >
+        Check again
+      </Button>
+    </Box>
+  );
+}
+
 /**
  * Consent-first publish-and-share dialog. Phase 1 ("choose"): pick visibility and
  * confirm - nothing is published until the user clicks "Create share link", so
@@ -366,6 +396,8 @@ export function PublishShareModal({
   const [publishAs, setPublishAs] = useState<PublishAsChoice>('user');
   // Its own switch state: an official post starts listed in search, a personal page never does.
   const [officialDiscoverableOn, setOfficialDiscoverableOn] = useState(true);
+  // Settings whose stored value could not be read after a failed save: shown as unknown, never guessed.
+  const [unknownSettings, setUnknownSettings] = useState({ comments: false, listing: false });
   // The organization the page on screen was just published as.
   const [officialPostOrg, setOfficialPostOrg] = useState<OfficialPublisherOrg | null>(null);
   // Standing permission for agent updates, as stored: pinned to the visibility it was granted at.
@@ -480,6 +512,7 @@ export function PublishShareModal({
       setReopened(false);
       setPublishAs('user');
       setOfficialDiscoverableOn(true);
+      setUnknownSettings({ comments: false, listing: false });
       setOfficialPostOrg(null);
     }
   }, [open, defaultVisibility]);
@@ -694,25 +727,69 @@ export function PublishShareModal({
     return { kind: 'domain', allowedDomains: domains };
   };
 
+  /**
+   * After a failed save, show what the server holds rather than what was asked for: a republish keeps
+   * earlier settings, and a save whose response was lost may still have landed.
+   * `failed` carries the wanted value of each setting whose save failed.
+   */
+  const showStoredSettings = async (publicId: string, failed: { comments?: boolean; listing?: boolean }) => {
+    const comments = failed.comments !== undefined;
+    const listing = failed.listing !== undefined;
+    if (!comments && !listing) return;
+    const stored = await getPublishedManageState(publicId).catch(() => null);
+    if (!stored) {
+      setUnknownSettings({ comments, listing });
+      toast.warning('Published, but some settings could not be confirmed - check them below.');
+      return;
+    }
+    const storedComments = stored.commentPolicy !== 'none';
+    if (comments) {
+      setCommentsOn(storedComments);
+      if (storedComments !== failed.comments) {
+        toast.warning('Published, but the comments setting failed - you can toggle it below.');
+      }
+    }
+    if (listing) {
+      setDiscoverableOn(stored.discoverable);
+      if (stored.discoverable !== failed.listing) {
+        toast.warning('Published, but the search-listing setting failed - you can toggle it below.');
+      }
+    }
+  };
+
+  const recheckSettings = async () => {
+    if (busy || !result) return;
+    const viewRevision = agentViewRevision.current;
+    setBusy(true);
+    const stored = await getPublishedManageState(result.publicId).catch(() => null);
+    // The dialog moved to another page while this read was out.
+    if (viewRevision !== agentViewRevision.current) return;
+    setBusy(false);
+    if (!stored) {
+      toast.error('Could not check the settings. Try again.');
+      return;
+    }
+    if (unknownSettings.comments) setCommentsOn(stored.commentPolicy !== 'none');
+    if (unknownSettings.listing) setDiscoverableOn(stored.discoverable);
+    setUnknownSettings({ comments: false, listing: false });
+  };
+
   const publishOfficial = async (organization: OfficialPublisherOrg) => {
     if (!publish) return;
     setBusy(true);
     setPolicyError(null);
     try {
       const published = await publish('public', { mode: 'new', officialOrgId: organization.id });
-      if (commentsOn) {
-        await updatePublishedCommentPolicy(published.publicId, 'open').catch(() => {
-          setCommentsOn(false);
-          toast.warning('Published, but enabling comments failed - you can toggle them below.');
-        });
-      }
-      // Written both ways: publishing the same artifact again adds a version to a post with its own setting.
-      let listed = officialDiscoverableOn;
-      await updatePublishedDiscoverable(published.publicId, listed).catch(() => {
-        listed = false;
-        toast.warning('Published, but the search-listing setting failed - you can toggle it below.');
+      // Written both ways: publishing the same source again updates a post with its own settings.
+      const failed: { comments?: boolean; listing?: boolean } = {};
+      await updatePublishedCommentPolicy(published.publicId, commentsOn ? 'open' : 'none').catch(() => {
+        failed.comments = commentsOn;
       });
-      setDiscoverableOn(listed);
+      setDiscoverableOn(officialDiscoverableOn);
+      await updatePublishedDiscoverable(published.publicId, officialDiscoverableOn).catch(() => {
+        failed.listing = officialDiscoverableOn;
+      });
+      await showStoredSettings(published.publicId, failed);
       setVisibility('public');
       setGateKind('none');
       setGateTouched(false);
@@ -767,10 +844,11 @@ export function PublishShareModal({
       // collapsing comments-on to 'open' on an update would silently WIDEN a policy the
       // owner had constrained. A fresh enable (prior was 'none'/new, or a reply/fabfile with
       // no prior publication) still opens.
+      const failed: { comments?: boolean; listing?: boolean } = {};
       if (commentsOn) {
         const nextPolicy: CommentPolicy = existing?.commentPolicy === 'restricted' ? 'restricted' : 'open';
         await updatePublishedCommentPolicy(r.publicId, nextPolicy).catch(() => {
-          toast.warning('Published, but enabling comments failed - you can toggle them below.');
+          failed.comments = true;
         });
       }
       // Search listing. `finalize` does not $set `discoverable` (unlike commentPolicy), so
@@ -787,9 +865,10 @@ export function PublishShareModal({
       const wanted = discoverableOn && visibility === 'public' && gateKind === 'none';
       if (wanted !== !!existing?.discoverable) {
         await updatePublishedDiscoverable(r.publicId, wanted).catch(() => {
-          toast.warning('Published, but the search-listing setting failed - you can toggle it below.');
+          failed.listing = wanted;
         });
       }
+      await showStoredSettings(r.publicId, failed);
       // Explore listing, written on change for the same reason. The toggle already dropped a held
       // choice once a gate or a non-public visibility was picked; the guard repeats that rule.
       // "Publish as new" makes a separate page, which starts unlisted whatever the earlier one holds.
@@ -1393,16 +1472,20 @@ export function PublishShareModal({
                 </FormHelperText>
               </Box>
             </Box>
-            <Switch
-              checked={publishingAsOrg ? officialDiscoverableOn : discoverableOn}
-              disabled={busy}
-              sx={{ flexShrink: 0 }}
-              data-testid="publish-share-discoverable-switch"
-              onChange={e => void onToggleDiscoverable(e.target.checked)}
-              // On the INPUT slot, not the root: Joy spreads bare props to the root span,
-              // where a test can't read `.checked`.
-              slotProps={{ input: { 'data-testid': 'publish-share-discoverable-toggle' } }}
-            />
+            {unknownSettings.listing ? (
+              <RecheckSetting setting="listing" disabled={busy} onRecheck={recheckSettings} />
+            ) : (
+              <Switch
+                checked={publishingAsOrg ? officialDiscoverableOn : discoverableOn}
+                disabled={busy}
+                sx={{ flexShrink: 0 }}
+                data-testid="publish-share-discoverable-switch"
+                onChange={e => void onToggleDiscoverable(e.target.checked)}
+                // On the INPUT slot, not the root: Joy spreads bare props to the root span,
+                // where a test can't read `.checked`.
+                slotProps={{ input: { 'data-testid': 'publish-share-discoverable-toggle' } }}
+              />
+            )}
           </FormControl>
         )}
 
@@ -1435,12 +1518,16 @@ export function PublishShareModal({
               </Typography>
             </Box>
           </Box>
-          <Switch
-            checked={commentsOn}
-            disabled={busy}
-            onChange={e => void onToggleComments(e.target.checked)}
-            slotProps={{ input: { 'data-testid': 'publish-share-comments-toggle' } }}
-          />
+          {unknownSettings.comments ? (
+            <RecheckSetting setting="comments" disabled={busy} onRecheck={recheckSettings} />
+          ) : (
+            <Switch
+              checked={commentsOn}
+              disabled={busy}
+              onChange={e => void onToggleComments(e.target.checked)}
+              slotProps={{ input: { 'data-testid': 'publish-share-comments-toggle' } }}
+            />
+          )}
         </FormControl>
 
         {phase === 'shared' && result && !isOfficial && (

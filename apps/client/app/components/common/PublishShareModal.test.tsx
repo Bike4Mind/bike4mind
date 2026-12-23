@@ -1052,6 +1052,23 @@ describe('PublishShareModal \u2014 search-engine listing is opt-in', () => {
     await waitFor(() => expect(apiPatch).toHaveBeenCalledWith('/api/publish/artifacts/pub-1', { discoverable: false }));
   });
 
+  it('shows a personal page as unlisted when turning the listing on fails', async () => {
+    const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
+    apiGet.mockResolvedValue({ data: { artifact: { visibility: 'public', discoverable: false } } });
+    apiPatch
+      .mockClear()
+      .mockImplementation((_url: string, body: Record<string, unknown>) =>
+        'discoverable' in body ? Promise.reject(new Error('nope')) : Promise.resolve({ data: {} })
+      );
+    await publishAndWait();
+    fireEvent.click(screen.getByTestId('publish-share-discoverable-toggle'));
+    fireEvent.click(screen.getByTestId('publish-share-create'));
+    await screen.findByTestId('publish-share-url');
+    expect(screen.getByTestId('publish-share-discoverable-toggle')).not.toBeChecked();
+    apiGet.mockReset();
+    apiPatch.mockReset().mockResolvedValue({ data: {} });
+  });
+
   it('rolls the live toggle back when the PATCH fails', async () => {
     await publishAndWait();
     fireEvent.click(screen.getByTestId('publish-share-create'));
@@ -2912,6 +2929,81 @@ describe('PublishShareModal - publish as an organization', () => {
     create();
     expect(await screen.findByTestId('publish-share-as-error')).toHaveTextContent(message);
     expect(screen.getByTestId('publish-share-create')).toBeEnabled();
+  });
+
+  describe('when a setting fails to save on a post that already has its own', () => {
+    const apiGet = api.get as unknown as ReturnType<typeof vi.fn>;
+    const listingSwitch = () => screen.queryByTestId('publish-share-discoverable-toggle') as HTMLInputElement | null;
+    const failSetting = (key: 'discoverable' | 'commentPolicy') =>
+      apiPatch.mockImplementation((_url: string, body: Record<string, unknown>) =>
+        key in body ? Promise.reject(new Error('nope')) : Promise.resolve({ data: {} })
+      );
+    const storedAs = (artifact: Record<string, unknown>) =>
+      apiGet.mockImplementation((url: string) =>
+        url.endsWith('/artifacts/post-1') ? Promise.resolve({ data: { artifact } }) : Promise.reject(new Error('404'))
+      );
+    const publishUnlisted = async () => {
+      render(dialog());
+      pickOrg();
+      fireEvent.click(listingSwitch()!);
+      expect(listingSwitch()).not.toBeChecked();
+      create();
+      await screen.findByText('Published as Acme');
+      expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { discoverable: false });
+    };
+
+    beforeEach(() => vi.mocked(toast.warning).mockClear());
+    afterEach(() => {
+      apiPatch.mockReset().mockResolvedValue({ data: {} });
+      apiGet.mockReset();
+    });
+
+    it('shows the post as still listed', async () => {
+      failSetting('discoverable');
+      storedAs({ visibility: 'public', discoverable: true, commentPolicy: 'open' });
+      await publishUnlisted();
+      expect(listingSwitch()).toBeChecked();
+      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('search-listing setting failed'));
+    });
+
+    it('does not warn when the save landed and only its response was lost', async () => {
+      failSetting('discoverable');
+      storedAs({ visibility: 'public', discoverable: false, commentPolicy: 'open' });
+      await publishUnlisted();
+      expect(listingSwitch()).not.toBeChecked();
+      expect(toast.warning).not.toHaveBeenCalled();
+    });
+
+    it('shows unknown when the stored value cannot be read, until a check succeeds', async () => {
+      failSetting('discoverable');
+      apiGet.mockRejectedValue(new Error('offline'));
+      await publishUnlisted();
+      expect(listingSwitch()).toBeNull();
+      expect(screen.getByTestId('publish-share-listing-unknown')).toBeInTheDocument();
+      expect(screen.queryByTestId('publish-share-comments-unknown')).toBeNull();
+
+      storedAs({ visibility: 'public', discoverable: true, commentPolicy: 'open' });
+      fireEvent.click(screen.getByTestId('publish-share-listing-recheck'));
+      await waitFor(() => expect(listingSwitch()).toBeChecked());
+      expect(screen.queryByTestId('publish-share-listing-unknown')).toBeNull();
+    });
+
+    it('shows comments as stored', async () => {
+      failSetting('commentPolicy');
+      storedAs({ visibility: 'public', discoverable: false, commentPolicy: 'none' });
+      await publishUnlisted();
+      expect(screen.getByTestId('publish-share-comments-toggle')).not.toBeChecked();
+      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('comments setting failed'));
+    });
+  });
+
+  it('turns comments off on a post that may already have them on', async () => {
+    render(dialog());
+    pickOrg();
+    fireEvent.click(screen.getByTestId('publish-share-comments-toggle'));
+    create();
+    await screen.findByText('Published as Acme');
+    expect(apiPatch).toHaveBeenCalledWith(expect.stringContaining('post-1'), { commentPolicy: 'none' });
   });
 
   it('unpublishes the post and closes', async () => {
