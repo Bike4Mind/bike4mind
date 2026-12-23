@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { UserDetectionLinks } from '@bike4mind/common';
+import type { SuspensionReasonCategory, UserDetectionLinks } from '@bike4mind/common';
 import { QueryClient } from '@tanstack/react-query';
+import { useUser } from '@client/app/contexts/UserContext';
 import { DetectionLinkedAccountsCard } from './DetectionLinkedAccountsCard';
 import { ProfileTestWrapper } from './profileTestUtils';
 
@@ -54,15 +55,22 @@ const LINKS: UserDetectionLinks = {
   truncated: false,
 };
 
-const setup = (data: UserDetectionLinks | undefined = LINKS) => {
-  mocks.links.mockReturnValue({ data, isLoading: false, isError: false, refetch: vi.fn() });
-  return render(<DetectionLinkedAccountsCard userId="subject" />, { wrapper: ProfileTestWrapper });
+const setup = (
+  data: UserDetectionLinks | undefined = LINKS,
+  query: { isFetching?: boolean; isError?: boolean } = {}
+) => {
+  const refetch = vi.fn();
+  mocks.links.mockReturnValue({ data, isLoading: false, isFetching: false, isError: false, ...query, refetch });
+  return { refetch, ...render(<DetectionLinkedAccountsCard userId="subject" />, { wrapper: ProfileTestWrapper }) };
 };
 
-const chooseCategory = () => {
+const chooseCategory = (category: SuspensionReasonCategory = 'multiple_accounts') => {
   fireEvent.mouseDown(screen.getByTestId('suspend-linked-dialog-category-select'));
-  fireEvent.click(screen.getByTestId('suspend-linked-dialog-category-option-multiple_accounts'));
+  fireEvent.click(screen.getByTestId(`suspend-linked-dialog-category-option-${category}`));
 };
+
+const zeroCreditsBox = () => screen.getByTestId('suspend-linked-dialog-zero-credits-checkbox');
+const confirm = () => fireEvent.click(screen.getByTestId('suspend-linked-dialog-confirm-btn'));
 
 const openDialog = () => {
   fireEvent.click(screen.getByTestId('detection-links-suspend-all-btn'));
@@ -73,6 +81,7 @@ const openDialog = () => {
 describe('DetectionLinkedAccountsCard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useUser.setState({ currentUser: { id: 'admin-1', isAdmin: true } as never });
     mocks.updateUser.mockResolvedValue({});
     mocks.post.mockResolvedValue({ data: { locked: [], review: [] } });
   });
@@ -128,12 +137,16 @@ describe('DetectionLinkedAccountsCard', () => {
       statusChangeReason: 'Abuse / automated signups',
       suspensionReasonCategory: 'multiple_accounts',
       deferLinkPropagation: true,
+      currentCredits: 0,
+      creditReason: 'Abuse / automated signups',
     });
     expect(mocks.updateUser).toHaveBeenNthCalledWith(2, 'two', {
       isBanned: true,
       statusChangeReason: 'Abuse / automated signups',
       suspensionReasonCategory: 'multiple_accounts',
       deferLinkPropagation: true,
+      currentCredits: 0,
+      creditReason: 'Abuse / automated signups',
     });
     expect(await screen.findByTestId('undo-toast-message')).toHaveTextContent('2 linked accounts suspended.');
     // One linked-account check for the whole action, not one per account.
@@ -277,5 +290,165 @@ describe('DetectionLinkedAccountsCard', () => {
 
     await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(1));
     expect(mocks.post).toHaveBeenCalledWith('/api/admin/users/linked-suspend-propagation', { userIds: ['one'] });
+  });
+
+  describe('Also set credits to 0', () => {
+    it('sits below the account list and above Reason, and lists each balance', () => {
+      setup({ ...LINKS, accounts: [account('one', { spent: 0, balance: 1000 }), account('two', { balance: 1 })] });
+      openDialog();
+      const list = screen.getByTestId('suspend-linked-dialog-accounts');
+      expect(list).toHaveTextContent('0 spent, 1,000 credits, 1 key');
+      expect(list).toHaveTextContent('1,600 spent, 1 credit, 1 key');
+      const follows = (first: Element, second: Element) =>
+        !!(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(follows(list, zeroCreditsBox())).toBe(true);
+      expect(follows(zeroCreditsBox(), screen.getByTestId('suspend-linked-dialog-reason-input-preset-0'))).toBe(true);
+    });
+
+    it.each<[SuspensionReasonCategory, boolean]>([
+      ['multiple_accounts', true],
+      ['automated_misuse', true],
+      ['payment_fraud', false],
+      ['prohibited_content', false],
+      ['terms_violation', false],
+    ])('defaults for %s to ticked: %s', (category, ticked) => {
+      setup();
+      fireEvent.click(screen.getByTestId('detection-links-suspend-all-btn'));
+      expect(zeroCreditsBox()).not.toBeChecked();
+      chooseCategory(category);
+      expect((zeroCreditsBox() as HTMLInputElement).checked).toBe(ticked);
+    });
+
+    it('follows the reason until the admin touches the box, then keeps their choice', () => {
+      setup();
+      openDialog();
+      chooseCategory('payment_fraud');
+      expect(zeroCreditsBox()).not.toBeChecked();
+      chooseCategory('automated_misuse');
+      expect(zeroCreditsBox()).toBeChecked();
+
+      fireEvent.click(zeroCreditsBox());
+      chooseCategory('multiple_accounts');
+      expect(zeroCreditsBox()).not.toBeChecked();
+    });
+
+    it('totals only positive balances, and shows no helper line when there are none', () => {
+      const { unmount } = setup({
+        ...LINKS,
+        accounts: [
+          account('one', { balance: 1000 }),
+          account('two', { balance: 250 }),
+          account('owes', { balance: -5 }),
+        ],
+      });
+      openDialog();
+      expect(screen.getByTestId('suspend-linked-dialog-zero-credits-helper')).toHaveTextContent(
+        /^Removes 1,250 credits across 2 accounts\.$/
+      );
+      unmount();
+
+      setup({ ...LINKS, accounts: [account('one', { balance: 0 })] });
+      openDialog();
+      expect(zeroCreditsBox()).toBeInTheDocument();
+      expect(screen.queryByTestId('suspend-linked-dialog-zero-credits-helper')).not.toBeInTheDocument();
+    });
+
+    it('is disabled and unticked for an admin who may not change credits, and leaves the balances alone', async () => {
+      useUser.setState({
+        currentUser: { id: 'delegate-1', isAdmin: false, adminPermissions: ['users:moderate'] } as never,
+      });
+      setup();
+      openDialog();
+      expect(zeroCreditsBox()).toBeDisabled();
+      expect(zeroCreditsBox()).not.toBeChecked();
+      expect(screen.getByTestId('suspend-linked-dialog-zero-credits-helper')).toHaveTextContent(
+        'Only full administrators can change credits while suspending.'
+      );
+
+      confirm();
+
+      await waitFor(() => expect(mocks.updateUser).toHaveBeenCalledTimes(2));
+      for (const [, update] of mocks.updateUser.mock.calls) expect(update).not.toHaveProperty('currentCredits');
+    });
+
+    it('sends no credit change when unticked, nor for an account without a positive balance', async () => {
+      const accounts = [account('one'), account('empty', { balance: 0 }), account('owes', { balance: -5 })];
+      setup({ ...LINKS, accounts });
+      openDialog();
+      confirm();
+      await waitFor(() => expect(mocks.updateUser).toHaveBeenCalledTimes(3));
+      expect(mocks.updateUser.mock.calls.map(([id, update]) => [id, 'currentCredits' in update])).toEqual([
+        ['one', true],
+        ['empty', false],
+        ['owes', false],
+      ]);
+      mocks.updateUser.mockClear();
+      await waitFor(() => expect(screen.queryByTestId('suspend-linked-dialog')).not.toBeInTheDocument());
+
+      openDialog();
+      fireEvent.click(zeroCreditsBox());
+      confirm();
+      await waitFor(() => expect(mocks.updateUser).toHaveBeenCalledTimes(3));
+      for (const [, update] of mocks.updateUser.mock.calls) expect(update).not.toHaveProperty('currentCredits');
+    });
+
+    it('undo gives back exactly the credits the server removed from each account', async () => {
+      // The second balance moved after it was listed: the server's figure wins over the listed 400.
+      mocks.updateUser
+        .mockResolvedValueOnce({ appliedCreditDelta: -400 })
+        .mockResolvedValueOnce({ appliedCreditDelta: -250 });
+      setup();
+      openDialog();
+      confirm();
+      await screen.findByTestId('undo-toast-message');
+
+      fireEvent.click(screen.getByTestId('undo-toast-undo-btn'));
+
+      await waitFor(() => expect(mocks.updateUser).toHaveBeenCalledTimes(4));
+      const undone = { isBanned: false, statusChangeReason: 'Undo: Abuse / automated signups', undoSuspension: true };
+      const creditReason = 'Undo: Abuse / automated signups';
+      expect(mocks.updateUser).toHaveBeenNthCalledWith(3, 'one', { ...undone, creditDelta: 400, creditReason });
+      expect(mocks.updateUser).toHaveBeenNthCalledWith(4, 'two', { ...undone, creditDelta: 250, creditReason });
+    });
+
+    it('undo still restores credits removed before a partial failure was retried', async () => {
+      mocks.updateUser
+        .mockResolvedValueOnce({ appliedCreditDelta: -400 })
+        .mockRejectedValueOnce(new Error('network'))
+        .mockResolvedValueOnce({ appliedCreditDelta: -300 });
+      setup();
+      openDialog();
+      confirm();
+      await waitFor(() => expect(mocks.toastError).toHaveBeenCalled());
+      expect(screen.getByTestId('suspend-linked-dialog-zero-credits-helper')).toHaveTextContent(
+        'Removes 400 credits across 1 account.'
+      );
+      await waitFor(() => expect(screen.getByTestId('suspend-linked-dialog-confirm-btn')).toBeEnabled());
+      confirm();
+      await screen.findByTestId('undo-toast-message');
+
+      fireEvent.click(screen.getByTestId('undo-toast-undo-btn'));
+
+      await waitFor(() => expect(mocks.updateUser).toHaveBeenCalledTimes(5));
+      expect(mocks.updateUser).toHaveBeenNthCalledWith(4, 'one', expect.objectContaining({ creditDelta: 400 }));
+      expect(mocks.updateUser).toHaveBeenNthCalledWith(5, 'two', expect.objectContaining({ creditDelta: 300 }));
+    });
+
+    it('reads the balances again on open and holds the confirm until they arrive', () => {
+      const { refetch } = setup(LINKS, { isFetching: true });
+      fireEvent.click(screen.getByTestId('detection-links-suspend-all-btn'));
+      expect(refetch).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('suspend-linked-dialog-confirm-btn')).toBeDisabled();
+    });
+
+    it('blocks only the credit removal when the balances could not be read again', () => {
+      setup(LINKS, { isError: true });
+      openDialog();
+      expect(screen.getByTestId('suspend-linked-dialog-hint')).toHaveTextContent(
+        'The current balance could not be loaded.'
+      );
+      fireEvent.click(zeroCreditsBox());
+      expect(screen.getByTestId('suspend-linked-dialog-confirm-btn')).toBeEnabled();
+    });
   });
 });
