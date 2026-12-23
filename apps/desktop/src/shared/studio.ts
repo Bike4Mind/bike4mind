@@ -103,6 +103,11 @@ export const studioJobSchema = z.object({
 });
 export type StudioJob = z.infer<typeof studioJobSchema>;
 
+/** Final: no later poll or recovery can change the job. */
+export function isStudioJobSettled(job: Pick<StudioJob, 'state' | 'recoveryExpired'>): boolean {
+  return !!job.recoveryExpired || job.state === 'completed' || job.state === 'failed' || job.state === 'cancelled';
+}
+
 export interface StudioWorkspace extends StudioWorkspaceIdentity {
   assets: StudioAsset[];
   jobs: StudioJob[];

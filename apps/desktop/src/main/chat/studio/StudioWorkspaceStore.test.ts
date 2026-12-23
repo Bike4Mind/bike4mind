@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,6 +38,44 @@ describe('Studio workspace persistence', () => {
       url: 'b4m-media://image.png',
     };
   }
+
+  it('lists only the active account workspaces that hold an unsettled job', async () => {
+    const job = (sessionId: string, id: string, extra: Partial<StudioJob>): StudioJob => ({
+      id,
+      kind: 'video',
+      originatingSessionId: sessionId,
+      state: 'completed',
+      createdAt: '2026-01-01',
+      updatedAt: '2026-01-01',
+      idempotencyKey: id,
+      assetIds: [],
+      ...extra,
+    });
+    expect(await workspaces.unsettledWorkspaces()).toEqual([]);
+    const [settled, active] = [await sessions.create(), await sessions.create()];
+    await sessions.create();
+    await workspaces.upsertJob(settled.id, job(settled.id, 'done', {}));
+    await workspaces.upsertJob(settled.id, job(settled.id, 'expired', { state: 'unknown', recoveryExpired: true }));
+    await workspaces.upsertJob(active.id, job(active.id, 'done', {}));
+    await workspaces.upsertJob(active.id, job(active.id, 'running', { state: 'running' }));
+    expect(await workspaces.unsettledWorkspaces()).toEqual([active.id]);
+
+    await workspaces.upsertJob(active.id, job(active.id, 'running', { state: 'completed' }));
+    expect(await workspaces.unsettledWorkspaces()).toEqual([]);
+    await workspaces.upsertJob(settled.id, job(settled.id, 'next', { state: 'queued' }));
+    expect(await workspaces.unsettledWorkspaces()).toEqual([settled.id]);
+
+    scope = { ...ALICE, accountId: 'bob' };
+    expect(await workspaces.unsettledWorkspaces()).toEqual([]);
+  });
+
+  it('reports a workspace with an unreadable job so recovery can diagnose it', async () => {
+    const session = await sessions.create();
+    const jobs = join(root, 'studio', sessionScopeKey(ALICE), session.id, 'jobs');
+    await mkdir(jobs, { recursive: true });
+    await writeFile(join(jobs, 'broken.json'), '{');
+    expect(await workspaces.unsettledWorkspaces()).toEqual([session.id]);
+  });
 
   it('retains orphaned workspace outputs for 30 days and cleans only the active account', async () => {
     const session = await sessions.create();
