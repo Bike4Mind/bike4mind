@@ -109,18 +109,25 @@ vi.mock('./reward/RewardSection', () => ({
   RewardSection: ({
     ref,
     campaignId,
+    recipientEstimate,
     onDirtyChange,
     onRaisedMaxSpendChange,
   }: {
     ref?: Ref<{ save: () => Promise<boolean> }>;
     campaignId?: string;
+    recipientEstimate?: number;
     onDirtyChange?: (dirty: boolean) => void;
     onRaisedMaxSpendChange?: (maxSpend: number | null) => void;
   }) => {
     useImperativeHandle(ref, () => ({ save: reward.save }));
     return (
       <>
-        <button data-testid="reward-section-stub" data-campaign-id={campaignId} onClick={() => onDirtyChange?.(true)}>
+        <button
+          data-testid="reward-section-stub"
+          data-campaign-id={campaignId}
+          data-recipient-estimate={recipientEstimate}
+          onClick={() => onDirtyChange?.(true)}
+        >
           edit reward
         </button>
         <button data-testid="reward-section-raise-stub" onClick={() => onRaisedMaxSpendChange?.(12345678)}>
@@ -586,6 +593,38 @@ describe('EmailJobDetail', () => {
       expect(scheduleButton()).toBeInTheDocument();
     });
 
+    // TZ is pinned ahead of and behind UTC: in UTC (the CI default) local time and toISOString() agree.
+    it.each([
+      ['Asia/Singapore', '2026-11-06T02:00:00.000Z'],
+      ['America/New_York', '2026-11-06T15:00:00.000Z'],
+    ])('defaults Send At to the next full hour in the admin local time in %s', async (zone, instant) => {
+      const originalTz = process.env.TZ;
+      process.env.TZ = zone;
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date(2026, 10, 6, 9, 20));
+      try {
+        m.schedule.mockResolvedValue({});
+        renderDetail('job1');
+        await screen.findByRole('button', { name: 'View All 30 Recipients' });
+
+        fireEvent.click(scheduleButton()!);
+        expect(screen.getByLabelText('Send At')).toHaveValue('2026-11-06T10:00');
+        expect(screen.getByLabelText('Send At')).toHaveAttribute('min', '2026-11-06T09:20');
+        const [, submit] = screen.getAllByRole('button', { name: 'Schedule' });
+        expect(submit).toBeEnabled();
+        fireEvent.click(submit);
+        await confirmAction();
+
+        await waitFor(() => expect(m.schedule).toHaveBeenCalledOnce());
+        expect(m.schedule.mock.calls[0][0].scheduledAt.toISOString()).toBe(instant);
+        await waitFor(() => expect(screen.queryByLabelText('Send At')).toBeNull());
+      } finally {
+        vi.useRealTimers();
+        if (originalTz === undefined) delete process.env.TZ;
+        else process.env.TZ = originalTz;
+      }
+    });
+
     it('shows a rejected schedule inline, keeps the form open, and clears the error on cancel', async () => {
       m.schedule.mockRejectedValue(badRequest('Can only schedule jobs in draft status'));
       renderDetail('job1');
@@ -882,6 +921,23 @@ describe('EmailJobDetail', () => {
       m.loggedInCount = { data: { eligibleCount: 812 }, isError: false };
     });
 
+    it.each(['send', 'schedule'])('names the sender in the %s dialog when only the list has it', async kind => {
+      m.templateDetail = 'error';
+      m.templates.data[0].resolvedSender = { from: 'list@example.org', source: 'template' };
+      renderDetail('job1');
+      await screen.findByRole('button', { name: 'View All 30 Recipients' });
+
+      if (kind === 'send') {
+        fireEvent.click(screen.getByTestId('email-job-send-btn'));
+      } else {
+        fireEvent.click(screen.getByTestId('email-job-schedule-btn'));
+        fireEvent.change(screen.getByLabelText('Send At'), { target: { value: '2099-01-01T10:00' } });
+        fireEvent.click(screen.getAllByRole('button', { name: 'Schedule' })[1]);
+      }
+
+      expect(await screen.findByTestId('email-job-confirm-sender-from')).toHaveTextContent('list@example.org');
+    });
+
     it('preselects no audience on a new campaign and says why Send is disabled', () => {
       m.job = undefined;
       renderDetail();
@@ -1168,6 +1224,19 @@ describe('EmailJobDetail', () => {
         expect(screen.queryByText('Will send to 30 recipients')).toBeNull();
         expect(sendButton()).toBeDisabled();
         expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Counting the audience.');
+      });
+
+      it("never estimates the reward from the previous audience's count", async () => {
+        const calls = deferredPreviews();
+        const rewardSection = () => screen.getByTestId('reward-section-stub');
+        renderDetail('job1');
+        await settle(() => calls[0].resolve(previewResult()));
+        expect(rewardSection()).toHaveAttribute('data-recipient-estimate', '30');
+
+        pickAudience('both');
+        expect(rewardSection()).not.toHaveAttribute('data-recipient-estimate');
+        await settle(() => calls[1].resolve(previewResult({ eligibleCount: 7 })));
+        expect(rewardSection()).toHaveAttribute('data-recipient-estimate', '7');
       });
 
       it.each(['resolves', 'rejects'])('ignores an earlier audience that %s last', async outcome => {

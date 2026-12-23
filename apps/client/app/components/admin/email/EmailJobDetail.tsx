@@ -70,6 +70,8 @@ import {
   EmailJobOverallStatus,
   type EmailRecipientFilter,
   IEmailTemplateDocument,
+  browserTimeZone,
+  isoToZonedWallTime,
   randomUuid,
   TYPED_CONFIRM_RECIPIENT_THRESHOLD,
 } from '@bike4mind/common';
@@ -383,6 +385,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
   }, [formData.templateId, formData.recipientType, debouncedSpecificEmails, templates?.data]);
 
   const selectedTemplate = templates?.data?.find((t: IEmailTemplateDocument) => t.id === formData.templateId);
+  const selectedSender = selectedTemplateData?.resolvedSender ?? selectedTemplate?.resolvedSender;
 
   // Parse emails from text - supports both commas and newlines as separators
   const parseEmailList = (text: string): string[] => {
@@ -1041,7 +1044,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
 
                 {/* The list already carries the sender, so the lines appear with the pick instead of after the fetch. */}
                 <EmailCampaignSenderSummary
-                  resolvedSender={selectedTemplateData?.resolvedSender ?? selectedTemplate?.resolvedSender}
+                  resolvedSender={selectedSender}
                   loading={Boolean(formData.templateId) && isTemplateLoading}
                 />
               </Stack>
@@ -1353,7 +1356,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
               ref={rewardRef}
               campaignId={jobId}
               campaignName={formData.name || job?.name || ''}
-              recipientEstimate={recipientPreviewData?.eligibleCount}
+              recipientEstimate={currentPreview?.eligibleCount}
               onDirtyChange={setRewardDirty}
               onRaisedMaxSpendChange={setRaisedMaxSpend}
               scrollIntoView={focusSection === 'reward'}
@@ -1527,7 +1530,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                         const defaultDate = new Date();
                         defaultDate.setHours(defaultDate.getHours() + 1);
                         defaultDate.setMinutes(0, 0, 0);
-                        setScheduleDate(defaultDate.toISOString().slice(0, 16));
+                        setScheduleDate(isoToZonedWallTime(defaultDate, browserTimeZone()));
                         setScheduleError(null);
                         setShowSchedule(true);
                       }}
@@ -1609,7 +1612,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
                           onChange={e => setScheduleDate(e.target.value)}
                           slotProps={{
                             input: {
-                              min: new Date().toISOString().slice(0, 16),
+                              min: isoToZonedWallTime(new Date(), browserTimeZone()),
                             },
                           }}
                         />
@@ -1744,9 +1747,7 @@ export default function EmailJobDetail({ jobId, onBack, focusSection }: EmailJob
         data-testid="email-job-send-confirm-dialog"
       >
         <EmailCampaignSenderSummary
-          resolvedSender={
-            (confirmAction?.kind === 'schedule' ? savedTemplateData : selectedTemplateData)?.resolvedSender
-          }
+          resolvedSender={confirmAction?.kind === 'schedule' ? savedSender : selectedSender}
           testIdPrefix="email-job-confirm-sender"
         />
       </ActionDialog>
