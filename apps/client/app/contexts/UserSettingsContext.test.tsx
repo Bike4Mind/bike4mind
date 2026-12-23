@@ -1754,6 +1754,36 @@ describe('UserSettingsContext - quick preference saves: one at a time, last pick
     expect(writes).toHaveLength(1);
   });
 
+  it('saves the first pick after a logout during a language save that failed', async () => {
+    renderSettings();
+
+    pickLanguage('fr');
+    act(() => {
+      useUser.setState({ currentUser: null });
+    });
+    await settle(0, { error: axiosError(500) });
+    act(() => {
+      useUser.setState({ currentUser: { id: 'u2', preferences: null } });
+    });
+    pickLanguage('de');
+
+    expect(writes).toHaveLength(2);
+    expect(writes[1].preferences.language).toBe('de');
+  });
+
+  it('names no single setting when a save merging a language with another pick fails', async () => {
+    const result = renderSettings();
+
+    save(result, { textSize: 125 });
+    save(result, { textSize: 110 });
+    pickLanguage('fr');
+    await settle(0);
+    await settle(1, { error: axiosError(500) });
+
+    expect(mockToastError.mock.calls[0][0]).toBe('Could not save your preference change. Please try again.');
+    expect(useLanguage.getState().language).toBe('en');
+  });
+
   it("does not send this account's confirmed size in another account's save", async () => {
     useUser.setState({ currentUser: { id: 'u1', preferences: { experimentalFeatures: {}, textSize: 100 } } });
     const result = renderSettings();
