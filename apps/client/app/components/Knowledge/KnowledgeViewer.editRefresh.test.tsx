@@ -114,7 +114,7 @@ vi.mock('../common/DownloadMenu', () => ({
     </button>
   ),
   downloadFile: vi.fn(),
-  copyToClipboard: vi.fn(),
+  copyToClipboard: vi.fn(async () => true),
 }));
 
 import { toast } from 'sonner';
@@ -291,6 +291,60 @@ describe('KnowledgeViewer after an AI edit that moves the file', () => {
       });
       await click('knowledgeviewer-copy-btn');
       expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith('new text');
+      expect(toast.success).toHaveBeenCalledOnce();
+    });
+
+    it('copies a file that has no link yet', async () => {
+      await openMarkdown();
+      act(() => useSessionLayout.setState({ previewFile: { ...markdown, fileUrl: undefined } }));
+      h.fetchFile.mockResolvedValue({ ...markdown, fileUrl: NEW_URL });
+      h.readText.mockResolvedValue('new text');
+      await click('knowledgeviewer-copy-btn');
+      expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith('new text');
+    });
+
+    it('says so when the browser refuses the copy', async () => {
+      await openMarkdown();
+      vi.mocked(copyToClipboard).mockResolvedValueOnce(false);
+      await click('knowledgeviewer-copy-btn');
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to copy content');
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('reports a copy only once the text has been read', async () => {
+      await openMarkdown();
+      const text = Promise.withResolvers<string>();
+      h.readText.mockReturnValue(text.promise);
+      await click('knowledgeviewer-copy-btn');
+      expect(screen.queryByTestId('CheckIcon')).toBeNull();
+      await act(async () => text.resolve('text'));
+      expect(screen.getByTestId('CheckIcon')).toBeTruthy();
+    });
+
+    it('drops the old text when the refresh after an edit fails', async () => {
+      h.readText.mockResolvedValue('old download');
+      await openMarkdown();
+      const newText = Promise.withResolvers<string>();
+      h.readText.mockReturnValue(newText.promise);
+      h.fetchFile.mockRejectedValue(new Error('network down'));
+      await click('edit-apply-now-btn');
+      expect(download().disabled).toBe(true);
+
+      await act(async () => newText.resolve('new download'));
+      expect(download().textContent).toBe('new download');
+    });
+
+    it('stops asking for the link once the viewer closes', async () => {
+      h.readText.mockRejectedValue(
+        Object.assign(new Error('Not ready'), { isAxiosError: true, response: { status: 404 } })
+      );
+      h.fetchFile.mockResolvedValue({ ...markdown, fileUrl: undefined, moderationStatus: 'scanning' });
+      await openMarkdown();
+      const asked = h.fetchFile.mock.calls.length;
+      expect(asked).toBeGreaterThan(0);
+      cleanup();
+      await new Promise(resolve => setTimeout(resolve, 1_200));
+      expect(h.fetchFile).toHaveBeenCalledTimes(asked);
     });
   });
 

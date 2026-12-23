@@ -144,6 +144,20 @@ describe('readFabFileText', () => {
     expect(outcome).toHaveBeenCalledExactlyOnceWith(broken);
   });
 
+  it('does not start asking when the caller aborted during the first read', async () => {
+    const first = Promise.withResolvers<string>();
+    h.content.mockReturnValue(first.promise);
+    const controller = new AbortController();
+
+    const outcome = read({ signal: controller.signal });
+    controller.abort();
+    first.reject(httpError(404));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(outcome).toHaveBeenCalledOnce();
+    expect(h.byId).not.toHaveBeenCalled();
+  });
+
   it('stops asking once the caller aborts', async () => {
     h.content.mockRejectedValue(httpError(404));
     h.byId.mockResolvedValue(file('scanning'));

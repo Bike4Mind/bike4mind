@@ -344,6 +344,9 @@ const DownloadMenu: React.FC<{
   disabled?: boolean;
 }> = ({ content, fileName, onClose, variant = 'outlined', triggerSx, disabled }) => {
   const isMobile = useIsMobile();
+  const [open, setOpen] = useState(false);
+  // Forget an open menu, so it does not pop up again by itself once the content has loaded.
+  if (disabled && open) setOpen(false);
   const trigger = (
     <MenuButton
       className="download-menu-button"
@@ -357,14 +360,12 @@ const DownloadMenu: React.FC<{
   );
 
   return (
-    <Dropdown>
+    <Dropdown open={open && !disabled} onOpenChange={(_, next) => setOpen(next)}>
       {/* A disabled button fires no hover events, so a trigger that can be disabled needs the span. */}
       <Tooltip title="Download">{disabled === undefined ? trigger : <span>{trigger}</span>}</Tooltip>
-      {!disabled && (
-        <Menu className="download-menu" placement={isMobile ? 'top' : 'bottom'}>
-          <ReplyDownloadMenuItems content={content} fileName={fileName} onDone={onClose} />
-        </Menu>
-      )}
+      <Menu className="download-menu" placement={isMobile ? 'top' : 'bottom'}>
+        <ReplyDownloadMenuItems content={content} fileName={fileName} onDone={onClose} />
+      </Menu>
     </Dropdown>
   );
 };

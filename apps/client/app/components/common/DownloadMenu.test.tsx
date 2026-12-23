@@ -112,6 +112,11 @@ describe('DownloadMenu', () => {
 
     rerender(<DownloadMenu content="" fileName="reply.md" disabled />);
     expect(screen.queryByText('Markdown')).toBeNull();
+
+    rerender(<DownloadMenu content="new" fileName="reply.md" disabled={false} />);
+    expect(screen.queryByText('Markdown')).toBeNull();
+    openMenu();
+    expect(screen.getByText('Markdown')).toBeInTheDocument();
   });
 
   it('a python fence produces a detected entry whose filename ends .py', () => {

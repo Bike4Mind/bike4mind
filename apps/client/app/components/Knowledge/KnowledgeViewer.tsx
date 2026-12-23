@@ -1089,7 +1089,13 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
 
     const controller = new AbortController();
     const { signal } = controller;
-    void readFabFileText({ id: markdownFileId, fileUrl: markdownFileUrl, mimeType: markdownMimeType, signal })
+    void readFabFileText({
+      id: markdownFileId,
+      fileUrl: markdownFileUrl,
+      mimeType: markdownMimeType,
+      bustCache: fileRefreshKey > 0,
+      signal,
+    })
       .then(content => {
         if (!signal.aborted) setMarkdownDownload({ fileUrl: markdownFileUrl, content });
       })
@@ -1097,7 +1103,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
         if (!signal.aborted) console.error('Error loading Markdown for download:', error);
       });
     return () => controller.abort();
-  }, [markdownFileId, markdownFileUrl, markdownMimeType]);
+  }, [markdownFileId, markdownFileUrl, markdownMimeType, fileRefreshKey]);
 
   const handleTabChange = (event: React.SyntheticEvent<Element, Event> | null, newValue: string | number | null) => {
     if (newValue === null) return;
@@ -1125,6 +1131,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     } catch (error) {
       // The edit is already saved, so a failed refresh must not report it as failed.
       console.error('Failed to refresh the edited file:', error);
+      setMarkdownDownload(undefined);
     }
     // SessionsContext rebuilds a notebook's files from the cached file list, which still holds the dead link.
     queryClient.invalidateQueries({ queryKey: fabFileKeys.all });
@@ -1204,10 +1211,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     switch (currentItem.type) {
       case 'file':
         try {
-          if (!currentItem.content.fileUrl) {
-            toast.error('No file URL available');
-            return;
-          }
           const fetchedContent = await readFabFileText({
             id: currentItem.content.id,
             fileUrl: currentItem.content.fileUrl,
@@ -1338,8 +1341,6 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     const currentItem = knowledgeItems[selectedTabIndex];
     if (!currentItem) return;
 
-    setIsCopying(true);
-
     try {
       switch (currentItem.type) {
         case 'file':
@@ -1369,30 +1370,30 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
             }
           } else {
             try {
-              if (!currentItem.content.fileUrl) {
-                toast.error('No file URL available');
-                return;
-              }
               const fetchedContent = await readFabFileText({
                 id: currentItem.content.id,
                 fileUrl: currentItem.content.fileUrl,
                 mimeType: currentItem.content.mimeType,
               });
 
+              let text = fetchedContent || '';
               if (currentItem.content.mimeType === 'application/json') {
                 try {
-                  const contentToCopy = JSON.stringify(JSON.parse(fetchedContent || ''), null, 2);
-                  await copyToClipboard(contentToCopy);
-                } catch (e) {
-                  await copyToClipboard(fetchedContent || '');
+                  text = JSON.stringify(JSON.parse(text), null, 2);
+                } catch {
+                  // Not valid JSON: copy it as it is.
                 }
-              } else {
-                await copyToClipboard(fetchedContent || '');
+              }
+              // The browser can refuse the clipboard when the read took long after the click.
+              if (!(await copyToClipboard(text))) {
+                toast.error('Failed to copy content');
+                return;
               }
               toast.success('Content copied to clipboard');
             } catch (error) {
               console.error('Error fetching file content:', error);
               toast.error('Failed to fetch file content');
+              return;
             }
           }
           break;
@@ -1425,6 +1426,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
           toast.success('Python script copied to clipboard');
           break;
       }
+      setIsCopying(true);
     } finally {
       setTimeout(() => {
         setIsCopying(false);

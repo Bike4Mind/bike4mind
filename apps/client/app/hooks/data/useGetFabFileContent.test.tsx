@@ -60,4 +60,19 @@ describe('useGetFabFileContent link lookup', () => {
     await waitFor(() => expect(result.current.data).toBe('text at https://files.test/new'));
     expect(h.byId).toHaveBeenCalledExactlyOnceWith('f1', expect.any(AbortSignal));
   });
+
+  it('stops asking for the link once the reader closes', async () => {
+    h.get.mockResolvedValue({ data: { urls: ['https://files.test/new'] } });
+    h.byId.mockResolvedValue({ id: 'f1', mimeType: 'text/markdown', moderationStatus: 'scanning' });
+    h.content.mockRejectedValue(
+      Object.assign(new Error('Not ready'), { isAxiosError: true, response: { status: 404 } })
+    );
+
+    const { unmount } = read();
+    await waitFor(() => expect(h.byId).toHaveBeenCalledOnce());
+    unmount();
+    await new Promise(resolve => setTimeout(resolve, 1_200));
+
+    expect(h.byId).toHaveBeenCalledOnce();
+  });
 });
