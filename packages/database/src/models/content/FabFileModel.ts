@@ -2073,6 +2073,24 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
   }
 
   /**
+   * Store a failed vectorize run's cause. Sibling messages fail independently, so an owner-only
+   * cause is never replaced by a retryable one: the refused chunks must not be repaired for free.
+   */
+  async recordVectorizeFailure(fabFileId: string, cause: VectorizeFailureCause): Promise<void> {
+    await this.fabFileModel.updateOne({ _id: fabFileId }, { $set: { isVectorizing: false } }, { runValidators: true });
+    await this.fabFileModel.updateOne(
+      {
+        _id: fabFileId,
+        ...(OWNER_ACTION_VECTORIZE_CAUSES.includes(cause)
+          ? {}
+          : { vectorizeFailureCause: { $nin: OWNER_ACTION_VECTORIZE_CAUSES } }),
+      },
+      { $set: { vectorizeFailureCause: cause } },
+      { runValidators: true }
+    );
+  }
+
+  /**
    * Advance a file's partial vectorize progress WITHOUT ever regressing it or reopening a
    * settled file. A file's chunks fan out across several vectorize messages, each of which
    * recomputes the whole-file rollup; a message that finishes late still holds the count it
@@ -2095,24 +2113,6 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
    *
    * Returns true if this call advanced the file.
    */
-  /**
-   * Store a failed vectorize run's cause. Sibling messages fail independently, so an owner-only
-   * cause is never replaced by a retryable one: the refused chunks must not be repaired for free.
-   */
-  async recordVectorizeFailure(fabFileId: string, cause: VectorizeFailureCause): Promise<void> {
-    await this.fabFileModel.updateOne({ _id: fabFileId }, { $set: { isVectorizing: false } }, { runValidators: true });
-    await this.fabFileModel.updateOne(
-      {
-        _id: fabFileId,
-        ...(OWNER_ACTION_VECTORIZE_CAUSES.includes(cause)
-          ? {}
-          : { vectorizeFailureCause: { $nin: OWNER_ACTION_VECTORIZE_CAUSES } }),
-      },
-      { $set: { vectorizeFailureCause: cause } },
-      { runValidators: true }
-    );
-  }
-
   async advanceVectorizeProgress(
     fabFileId: string,
     vectorizedChunkCount: number,
