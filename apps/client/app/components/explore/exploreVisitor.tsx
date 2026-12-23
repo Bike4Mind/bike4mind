@@ -27,7 +27,8 @@ export function ExploreVisitorProvider({ children }: { children: React.ReactNode
   return <ExploreVisitorContext.Provider value={visitor}>{children}</ExploreVisitorContext.Provider>;
 }
 
-const LinkButton = createLink(Button);
+// component="a": Joy draws a <button> otherwise, which cannot be opened in a new tab.
+const LinkButton = createLink((props: Omit<ButtonProps<'a'>, 'component'>) => <Button component="a" {...props} />);
 
 type AuthButtonProps = Pick<ButtonProps, 'variant' | 'color' | 'size' | 'sx'> & { testId: string };
 
