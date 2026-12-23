@@ -1,7 +1,7 @@
 import type { ApprovalReasonCode } from './approvalReasons';
 import { commandWords, gitSubcommandIndex, operands, VALUED_GH_OPTIONS } from './commandWords';
 import type { CoveredParts } from './decide';
-import { boundApiMerge, ghApiActions } from './ghApi';
+import { ghApiActions } from './ghApi';
 import type { FloorVerdict } from './hardFloor';
 import { nestedScript, SHELL_SEPARATORS, shellWords, unreadShellParts } from './shellText';
 
@@ -67,12 +67,6 @@ const GH_MERGE_VALUED: ReadonlySet<string> = new Set([
 ]);
 const PULL_URL = /^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/i;
 const REPO_NAME = /^[\w.-]+\/[\w.-]+$/;
-
-/** `gh api -X PUT repos/O/R/pulls/N/merge`; null for any other API form. */
-function apiMergeTarget(words: readonly string[]): ConsentTarget | null {
-  const merge = boundApiMerge(words);
-  return merge ? { code: 'pr-merge', ...merge } : null;
-}
 
 /** `gh pr merge <N|url>` with only the listed flags; null for any other form, `--admin` included. */
 function prMergeTarget(words: readonly string[]): ConsentTarget | null {
@@ -199,8 +193,7 @@ export function consentTargets(command: string): ConsentTarget[] | null {
     if (!mayRaiseFloor(words)) continue;
     if (expandsLater(asRun)) return null;
     // The program must be the part's first word: `GH_REPO=x gh ...` and `env gh ...` change what it acts on.
-    const target =
-      moved || raw[0] !== words[0] ? null : (prMergeTarget(words) ?? apiMergeTarget(words) ?? forcePushTarget(words));
+    const target = moved || raw[0] !== words[0] ? null : (prMergeTarget(words) ?? forcePushTarget(words));
     if (!target) return null;
     targets.push({ ...target, words });
   }
@@ -306,9 +299,7 @@ const isCloser = (sentence: string): boolean => CLOSER.test(sentence);
 
 /** The verb words a saved rule must spell out to cover a floor code: a rule naming only the program never does. */
 const RULE_VERBS: Readonly<Record<'pr-merge' | 'force-push', (words: readonly string[]) => boolean>> = {
-  'pr-merge': words =>
-    (words[0] === 'gh' && words[1] === 'pr' && words[2] === 'merge') ||
-    ghApiActions(words).some(action => action.kind === 'pr-merge'),
+  'pr-merge': words => words[0] === 'gh' && words[1] === 'pr' && words[2] === 'merge',
   'force-push': words =>
     words[0] === 'git' && words[1] === 'push' && words.slice(2).some(word => PUSH_FORCE.test(word)),
 };
@@ -331,8 +322,6 @@ function ruleCovers(rule: string, target: ConsentTarget): boolean {
   const words = target.words;
   if (!shape || !words || !RULE_VERBS[target.code](shape.words)) return false;
   if (shape.words.some(word => word.includes('*'))) return false;
-  // The bare merge rule, `Bash(gh pr merge:*)`, names every merge, so it covers one bound through the API too.
-  if (words[1] === 'api' && shape.words[1] === 'pr') return shape.prefix && shape.words.length === 3;
   const head = shape.words.every((word, index) => words[index] === word);
   return head && (shape.prefix ? words.length >= shape.words.length : words.length === shape.words.length);
 }

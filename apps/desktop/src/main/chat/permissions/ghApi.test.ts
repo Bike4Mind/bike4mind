@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ApprovalReasonCode } from './approvalReasons';
-import { boundApiMerge, ghApiMethod } from './ghApi';
+import { ghApiMethod } from './ghApi';
 import { shellFloorReasons } from './hardFloor';
 import { shellWords } from './shellText';
 import { consentTargets, floorCover, type FloorCoverInput } from './statedConsent';
@@ -21,6 +21,15 @@ describe('gh api floor items', () => {
     `gh api --method=PUT ${MERGE}`,
     `gh api ${MERGE} -X put`,
     `gh api -X GET -X PUT ${MERGE}`,
+    `gh api -X PUT -X GET ${MERGE}`,
+    `gh -XPUT api ${MERGE}`,
+    `gh --method=PUT api ${MERGE}`,
+    `gh -X PUT api ${MERGE}`,
+    `gh api -X PUT ${MERGE} --help=false`,
+    'gh api -X PUT repos/acme/app/pulls/12/./merge',
+    'gh api -X PUT repos/acme/app/issues/../pulls/12/merge',
+    `gh api -f commit_title=x ${MERGE}`,
+    `gh api -H "Accept: application/json" ${MERGE} -X PUT`,
     `gh api -X POST ${MERGE}`,
     `gh api -X $METHOD ${MERGE}`,
     `gh api ${MERGE} -f merge_method=squash`,
@@ -48,6 +57,9 @@ describe('gh api floor items', () => {
     `gh api graphql -f query='mutation { mergeBranch(input: {base: "main", head: "x"}) { clientMutationId } }'`,
     `sh -c 'gh api -X PUT ${MERGE}'`,
     `env gh api -X PUT ${MERGE}`,
+    `gh api graphql -f query='mutation { mergePullRequest # note\n (input: {pullRequestId: "x"}) { x } }'`,
+    `gh api graphql -f query='mutation { mergePullRequest,(input: {pullRequestId: "x"}) { x } }'`,
+    `gh api https://ghe.example.com/api/graphql -f query='mutation { mergeBranch(input: {}) { x } }'`,
   ])('holds %s as a merge', command => {
     expect(floorCodes(command)).toContain('pr-merge');
   });
@@ -55,7 +67,6 @@ describe('gh api floor items', () => {
   it.each([
     `gh api ${MERGE}`,
     `gh api -X GET ${MERGE}`,
-    `gh api -X PUT -X GET ${MERGE}`,
     `gh api --method=GET ${MERGE} -f per_page=1`,
     `gh api ${MERGE} --help`,
     'gh api repos/acme/app/pulls/12',
@@ -64,7 +75,10 @@ describe('gh api floor items', () => {
     'gh api repos/acme/app/git/refs/heads/main',
     'gh api repos/acme/app/merges',
     `gh api graphql -f query='query { repository(owner: "a", name: "b") { pullRequest(number: 1) { merged } } }'`,
-    `gh api graphql -f query='mutation { addComment(input: {body: "mergePullRequest is next"}) { clientMutationId } }'`,
+    'gh api repos/acme/app/issues/1/comments -f body="The DELETE /pulls/12/merge handler now works"',
+    'gh api repos/acme/app/issues/1/comments -f body="use gh api -X PUT repos/o/r/pulls/1/merge to merge"',
+    'gh api repos/acme/app/issues/1/comments -f body="see repos/o/r/releases for notes"',
+    'gh pr create --title "api -X PUT repos/o/r/pulls/1/merge"',
     'gh api -X PATCH repos/acme/app/git/refs/heads/my-topic -F force=true',
     'gh api -X PATCH repos/acme/app/git/refs/heads/main -F force=false',
     'gh api -X PATCH repos/acme/app/releases/1 -f body=notes',
@@ -84,6 +98,14 @@ describe('gh api floor items', () => {
     ['gh api -X POST https://uploads.github.com/repos/acme/app/releases/1/assets --input a.zip', 'publish'],
     ['gh api -X PATCH repos/acme/app/releases/1 -F draft=false', 'publish'],
     ['gh api -X DELETE repos/acme/app', 'remote-delete'],
+    ['gh -XDELETE api repos/acme/app/git/refs/heads/x', 'remote-delete'],
+    ['gh --method=DELETE api repos/acme/app/git/refs/heads/x', 'remote-delete'],
+    ['gh api -X DELETE repos/acme/app --help=false', 'remote-delete'],
+    ['gh api --help=0 -X DELETE repos/acme/app', 'remote-delete'],
+    ['gh api -X DELETE -X GET repos/acme/app', 'remote-delete'],
+    ['gh api -X PATCH repos/acme/app/git/refs/heads/main -f force=false -F force=true', 'force-push'],
+    ['gh api -X PATCH repos/acme/app/releases/1 -F draft=true -F draft=false', 'publish'],
+    ['gh api -X PATCH repos/acme/app/releases/1 --input release.json', 'publish'],
     ['gh api -X=DELETE repos/acme/app/git/refs/heads/topic', 'remote-delete'],
     ['gh api -iXDELETE repos/acme/app/releases/1', 'remote-delete'],
     ['gh api --method=delete repos/acme/app', 'remote-delete'],
@@ -92,13 +114,14 @@ describe('gh api floor items', () => {
     expect(floorCodes(command)).toContain(code);
   });
 
-  it('reads the last method, attached or not', () => {
+  it('reads a writing method over a reading one, attached or not', () => {
     expect(ghApiMethod(shellWords('gh api -X GET --method=patch x'))).toBe('PATCH');
+    expect(ghApiMethod(shellWords('gh api --method=patch -X GET x'))).toBe('PATCH');
     expect(ghApiMethod(shellWords('gh api x'))).toBeNull();
   });
 });
 
-describe('stated consent for an API merge', () => {
+describe('stated consent and an API merge', () => {
   const coverOf = (command: string, overrides: Partial<FloorCoverInput> = {}) =>
     floorCover({
       floor: { kind: 'ask', stops: [['pr-merge', 'merge']] },
@@ -107,50 +130,19 @@ describe('stated consent for an API merge', () => {
       unfollowed: false,
       flagged: [],
       irreversible: false,
-      savedRules: null,
+      savedRules: ['Bash(gh pr merge:*)', 'Bash(gh api:*)', `Bash(${API_MERGE})`],
       turn: { messageId: 'm1', at: '2026-12-22T00:00:00.000Z', text: 'Merge #12.' },
       place: { repo: 'acme/app', trackedPr: null, ghPicksOrigin: false },
       spent: new Set(),
       ...overrides,
     });
 
-  it('binds the repo and number of a literal PUT', () => {
-    expect(consentTargets(`${API_MERGE} -f merge_method=squash --jq .sha`)).toMatchObject([
-      { code: 'pr-merge', number: '12', repo: 'acme/app' },
-    ]);
-    expect(coverOf(API_MERGE)).toMatchObject({ by: 'instructed' });
-  });
-
   it.each([
-    'gh api -X PUT repos/{owner}/{repo}/pulls/12/merge',
-    `gh api -X PUT https://api.github.com/${MERGE}`,
-    'gh api -X PUT repos/acme/other/pulls/12/merge',
-    'gh api -X PUT repos/acme/app/pulls/13/merge',
-    `gh api ${MERGE} -f merge_method=squash`,
-    `${API_MERGE} --input body.json`,
-    `${API_MERGE} -F commit_message=@notes.txt`,
-    `${API_MERGE} -H "X: y"`,
-    `${API_MERGE} --hostname ghe.example.com`,
-    `${API_MERGE} -f other=1`,
-    `${API_MERGE} && gh pr view 12`,
-    `GH_HOST=ghe.example.com ${API_MERGE}`,
-  ])('leaves %s on the card', command => {
+    API_MERGE,
+    `gh pr merge 12 && gh api -X PUT repos/acme/app/pulls/13/merge`,
+    `gh pr merge 12 && gh -XDELETE api repos/acme/app/git/refs/heads/x`,
+  ])('never covers %s, by rule or instruction', command => {
+    expect(consentTargets(command)).toBeNull();
     expect(coverOf(command)).toBeNull();
   });
-
-  it('has the number check the instruction, not the path alone', () => {
-    expect(boundApiMerge(shellWords(API_MERGE))).toEqual({ repo: 'acme/app', number: '12' });
-    expect(coverOf(API_MERGE, { turn: { messageId: 'm1', at: '', text: 'Merge #13.' } })).toBeNull();
-  });
-
-  it.each(['Bash(gh pr merge:*)', `Bash(${API_MERGE})`, `Bash(${API_MERGE}:*)`])('is covered by %s', rule => {
-    expect(coverOf(API_MERGE, { turn: null, savedRules: [rule] })).toMatchObject({ by: 'saved-rule', rule });
-  });
-
-  it.each(['Bash(gh api:*)', 'Bash(gh pr merge 12:*)', 'Bash(gh pr merge)', `Bash(gh api ${MERGE}:*)`])(
-    'is not covered by %s',
-    rule => {
-      expect(coverOf(API_MERGE, { turn: null, savedRules: [rule] })).toBeNull();
-    }
-  );
 });
