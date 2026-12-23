@@ -52,7 +52,7 @@
     "@octokit/auth-app": "^8.2.0",
     "@octokit/rest": "^22.0.1",
     "@slack/web-api": "^7.19.0",
-    "axios": "1.20.0",
+    "axios": "1.21.0",
     "cheerio": "1.2.0",
     "dayjs": "^1.11.23",
     "file-type": "^22.1.0",
