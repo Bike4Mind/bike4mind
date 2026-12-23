@@ -1288,9 +1288,8 @@ export class ProjectFeature implements ChatCompletionFeature {
     const notebookSummaryFileIds = await this.getProjectNotebookSummaries(sessions);
 
     const instructionIds = new Set(systemPromptFileIds);
-    const projectFileIds = uniq([...this.project.fileIds, ...notebookFileIds, ...notebookSummaryFileIds]).filter(
-      id => !instructionIds.has(id)
-    );
+    const notebookDerivedIds = await this.keepReadableForMember(uniq([...notebookFileIds, ...notebookSummaryFileIds]));
+    const projectFileIds = uniq([...this.project.fileIds, ...notebookDerivedIds]).filter(id => !instructionIds.has(id));
     const projectFabMessages = await this.chatCompletion.fabFilesToMessages(
       projectFileIds,
       quest,
@@ -1317,6 +1316,21 @@ export class ProjectFeature implements ChatCompletionFeature {
     }
 
     return [...instructions.messages, ...projectFabMessages.promptMessages];
+  }
+
+  /**
+   * A notebook's knowledge and summary files belong to whoever wrote the notebook and are not part of
+   * what project membership grants, so a member cannot read the owner's. Left in, each one would come
+   * back as an "attached file not found" notice and push the model to talk about missing files
+   * instead of following the project's instructions. The owner keeps the notice for a file of theirs
+   * that has gone missing.
+   */
+  private async keepReadableForMember(fileIds: string[]): Promise<string[]> {
+    const user = this.chatCompletion.user;
+    if (fileIds.length === 0 || user.id === this.project.userId) return fileIds;
+    const readable = await this.chatCompletion.db.fabfiles.shareable.findAllAccessibleByIds(user, fileIds);
+    const readableIds = new Set(readable.map(file => String(file.id)));
+    return fileIds.filter(id => readableIds.has(String(id)));
   }
 
   /**
