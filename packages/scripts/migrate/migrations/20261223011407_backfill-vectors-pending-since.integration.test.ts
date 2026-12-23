@@ -49,6 +49,9 @@ it('marks short files for repair, recounts complete ones, and can rerun', async 
   const memberCap = await seed([[]], {
     error: 'Your organization member credit limit has been reached for file indexing.',
   });
+  const paused = await seed([[]], {
+    error: 'File indexing was not run: indexing files outside a data lake is paused by an administrator.',
+  });
   const missingRows = await seed([[1]], { chunkCount: 3 });
 
   await migration.up();
@@ -62,4 +65,5 @@ it('marks short files for repair, recounts complete ones, and can rerun', async 
   expect(await read(refused)).toMatchObject({ vectorized: false, vectorizeFailureCause: 'credits' });
   expect(await read(memberCap)).toMatchObject({ vectorizeFailureCause: 'credits' });
   expect(await read(missingRows)).toMatchObject({ vectorized: false });
+  expect(await read(paused)).toMatchObject({ vectorizeFailureCause: 'access' });
 });
