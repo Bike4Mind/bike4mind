@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import mongoose from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { outsideTransaction, withTransaction } from '@bike4mind/db-core';
-import { createMongoReplSet, MONGO_TEST_TIMEOUT_MS } from '../../__test__/createMongoServer';
+import { createMongoReplSet, settleAutoIndexBuilds, MONGO_TEST_TIMEOUT_MS } from '../../__test__/createMongoServer';
 import { Organization, organizationRepository } from '../infra/admin/OrganizationModel';
 import { OrgArtifactModel } from './OrgArtifactModel';
 import { OrgArtifactRoleModel, orgArtifactRoleRepository } from './OrgArtifactRoleModel';
@@ -14,10 +14,8 @@ const newId = () => String(new mongoose.Types.ObjectId());
 
 beforeAll(async () => {
   replSet = await createMongoReplSet();
-  await mongoose.connect(replSet.getUri(), { autoIndex: false });
-  await Promise.all([Organization.createCollection(), OrgArtifactModel.createCollection()]);
-  await OrgArtifactRoleModel.createCollection();
-  await OrgArtifactRoleModel.createIndexes();
+  await mongoose.connect(replSet.getUri());
+  await settleAutoIndexBuilds(mongoose);
 });
 afterAll(async () => {
   await mongoose.disconnect();
