@@ -7,6 +7,7 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
 const h = vi.hoisted(() => ({
+  post: vi.fn(),
   get: vi.fn(),
   getOrgArtifacts: async (_url: string): Promise<{ data: unknown }> => ({ data: null }),
   delete: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock('@/app/contexts/ApiContext', () => ({
       url.startsWith('/api/org-artifacts') ? h.getOrgArtifacts(url) : h.get(url, ...rest),
     delete: h.delete,
     put: h.put,
+    post: h.post,
   },
 }));
 vi.mock('@client/app/contexts/ApiContext', () => ({
@@ -36,11 +38,13 @@ vi.mock('@client/app/contexts/ApiContext', () => ({
       url.startsWith('/api/org-artifacts') ? h.getOrgArtifacts(url) : h.get(url, ...rest),
     delete: h.delete,
     put: h.put,
+    post: h.post,
   },
 }));
 vi.mock('@tanstack/react-router', async () => {
   const ReactModule = await import('react');
   return {
+    useNavigate: () => () => undefined,
     Link: ReactModule.forwardRef<HTMLAnchorElement, { to: string } & Record<string, unknown>>(
       ({ to, ...rest }, ref) => <a ref={ref} href={to} {...rest} />
     ),
@@ -671,6 +675,7 @@ describe('ArtifactLibrary', () => {
     };
     const hidden = h.getOrgArtifacts;
     beforeEach(() => {
+      h.post.mockReset().mockReturnValue(new Promise(() => undefined));
       h.get.mockResolvedValue(page([artifact(1), artifact(2, { type: 'react' })], 0, false));
       h.getOrgArtifacts = async () => ({
         data: { organizations: [{ id: 'org-1', name: 'Acme' }], items: [shared], hasMore: false },
@@ -710,6 +715,20 @@ describe('ArtifactLibrary', () => {
       await openMenu(2);
       await waitFor(() =>
         expect(screen.getByTestId('artifact-menu-share-with-organization')).toHaveAttribute('aria-disabled', 'true')
+      );
+    });
+
+    it('opens the share dialog for the chosen artifact', async () => {
+      renderLibrary();
+      await screen.findByTestId('artifact-filter-status-organization');
+      await openMenu(1);
+      fireEvent.click(await screen.findByTestId('artifact-menu-share-with-organization'));
+      expect(await screen.findByTestId('org-artifact-share-dialog')).toBeInTheDocument();
+      await waitFor(() =>
+        expect(h.post).toHaveBeenCalledWith(
+          '/api/org-artifacts/preview',
+          expect.objectContaining({ artifactId: artifact(1).id, organizationId: 'org-1' })
+        )
       );
     });
 

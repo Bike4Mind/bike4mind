@@ -39,7 +39,8 @@ export type OrgArtifactFrameProps = { title: string; document: OrgArtifactDocume
  */
 export function OrgArtifactFrame({ title, document: content }: OrgArtifactFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const [isReady, setIsReady] = useState(false);
+  // Counts instead of a flag: a reloaded frame asks for the page again.
+  const [readyCount, setReadyCount] = useState(0);
   const [enlarged, setEnlarged] = useState<EnlargedImage | null>(null);
 
   useEffect(() => {
@@ -48,7 +49,7 @@ export function OrgArtifactFrame({ title, document: content }: OrgArtifactFrameP
       if (!frameRef.current || event.source !== frameRef.current.contentWindow) return;
       const message = frameMessageSchema.safeParse(event.data);
       if (!message.success) return;
-      if (message.data.type === 'b4m-org-artifact-ready') setIsReady(true);
+      if (message.data.type === 'b4m-org-artifact-ready') setReadyCount(count => count + 1);
       else if (message.data.target === 'link') openLink(content.links[message.data.index]);
       else setEnlarged(findImage(content.html, message.data.index));
     };
@@ -58,10 +59,10 @@ export function OrgArtifactFrame({ title, document: content }: OrgArtifactFrameP
 
   useEffect(() => {
     // An opaque origin cannot be named as the target. The frame has no network access to pass this on.
-    if (isReady) {
+    if (readyCount > 0) {
       frameRef.current?.contentWindow?.postMessage({ type: 'b4m-org-artifact-document', html: content.html }, '*');
     }
-  }, [isReady, content.html]);
+  }, [readyCount, content.html]);
 
   const closeImage = () => setEnlarged(null);
   return (

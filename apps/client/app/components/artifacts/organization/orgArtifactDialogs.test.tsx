@@ -177,6 +177,23 @@ describe('UpdateOrgArtifactDialog', () => {
     expect(h.put).toHaveBeenCalledWith('/api/org-artifacts/copy-1', { artifactId: 'a-1', version: 6, baseVersion: 4 });
   });
 
+  it('says when the artifacts could not load, instead of finding none', async () => {
+    h.get.mockRejectedValue(refusal(400, {}));
+    renderDialog(
+      <UpdateOrgArtifactDialog
+        artifact={COPY}
+        baseVersion={4}
+        onClose={vi.fn()}
+        onUpdated={vi.fn()}
+        onShowTheirs={vi.fn()}
+      />
+    );
+    // The library query retries before it gives up.
+    expect(await screen.findByTestId('org-artifact-load-error', {}, { timeout: 10_000 })).toHaveTextContent(
+      "Couldn't load this."
+    );
+  }, 15_000);
+
   it('never overwrites a newer update; it offers to show that one', async () => {
     const { onUpdated, onShowTheirs } = renderUpdate();
     await chooseArtifact();
@@ -206,7 +223,7 @@ describe('OrgArtifactAccessDialog', () => {
   it('fixes owners and managers at Can manage, and saves each other choice as it is made', async () => {
     h.get.mockResolvedValue(ACCESS);
     h.put.mockResolvedValue({});
-    renderDialog(<OrgArtifactAccessDialog artifact={COPY} onClose={vi.fn()} />);
+    renderDialog(<OrgArtifactAccessDialog artifact={COPY} isSharingOn onClose={vi.fn()} />);
     expect(await screen.findByTestId('org-artifact-access-always-u-1')).toHaveTextContent('Always can manage');
     expect(screen.queryByTestId('org-artifact-access-member-u-1')).not.toBeInTheDocument();
 
@@ -220,9 +237,31 @@ describe('OrgArtifactAccessDialog', () => {
     );
   });
 
+  it('says a change failed even when the dialog was closed first', async () => {
+    h.get.mockResolvedValue(ACCESS);
+    let refuse: (reason: unknown) => void = () => undefined;
+    h.put.mockReturnValue(new Promise((_resolve, reject) => (refuse = reject)));
+    const { unmount } = renderDialog(<OrgArtifactAccessDialog artifact={COPY} isSharingOn onClose={vi.fn()} />);
+    await screen.findByTestId('org-artifact-access-member-u-2');
+    await choose('org-artifact-access-member-u-2', 'Can edit');
+    await waitFor(() => expect(h.put).toHaveBeenCalled());
+    unmount();
+    refuse(refusal(500, {}));
+    await waitFor(() => expect(h.toastError).toHaveBeenCalledWith('Could not change access'));
+  });
+
+  it('only offers to lower access while sharing is off', async () => {
+    const members = [{ id: 'u-2', name: 'Priya', role: 'edit', alwaysManages: false }];
+    h.get.mockResolvedValue({ data: { everyoneRole: null, members } });
+    renderDialog(<OrgArtifactAccessDialog artifact={COPY} isSharingOn={false} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId('org-artifact-access-member-u-2'));
+    const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+    expect(options.map(option => option.textContent)).toEqual(['No access', 'Can view', 'Can edit']);
+  });
+
   it('never offers Can manage to everyone', async () => {
     h.get.mockResolvedValue(ACCESS);
-    renderDialog(<OrgArtifactAccessDialog artifact={COPY} onClose={vi.fn()} />);
+    renderDialog(<OrgArtifactAccessDialog artifact={COPY} isSharingOn onClose={vi.fn()} />);
     fireEvent.click(await screen.findByTestId('org-artifact-access-everyone-select'));
     const options = within(await screen.findByRole('listbox')).getAllByRole('option');
     expect(options.map(option => option.textContent)).toEqual(['No access', 'Can view', 'Can edit']);

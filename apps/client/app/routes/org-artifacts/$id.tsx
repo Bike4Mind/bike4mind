@@ -27,7 +27,6 @@ import type { OrgArtifactReadResponse } from '@bike4mind/common';
 import { isNotFoundError, useOrgArtifact, useOrgArtifactMutations } from '@client/app/hooks/data/orgArtifacts';
 import { useDocumentTitle } from '@client/app/hooks/useDocumentTitle';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
-import { apiErrorMessage } from '@client/app/components/artifacts/library/ArtifactManageAccessModal';
 import { OrgArtifactAccessDialog } from '@client/app/components/artifacts/organization/OrgArtifactAccessDialog';
 import { OrgArtifactConfirmDialog } from '@client/app/components/artifacts/organization/OrgArtifactConfirmDialog';
 import { OrgArtifactFrame } from '@client/app/components/artifacts/organization/OrgArtifactFrame';
@@ -82,7 +81,13 @@ function OrgArtifactView({ id }: { id: string }) {
 
   const showLatest = async () => {
     const latest = await refetch();
-    if (latest.data) setShown(latest.data);
+    // After a failure the query still holds the old version.
+    if (!latest.isSuccess) {
+      toast.error("Couldn't load the latest version. Try again.");
+      return false;
+    }
+    setShown(latest.data);
+    return true;
   };
   return <OrgArtifactContent latest={data} shown={shown} showLatest={showLatest} />;
 }
@@ -94,7 +99,8 @@ function OrgArtifactContent({
 }: {
   latest: OrgArtifactReadResponse;
   shown: OrgArtifactReadResponse;
-  showLatest: () => Promise<void>;
+  /** Whether it is on screen now. */
+  showLatest: () => Promise<boolean>;
 }) {
   const { artifact, isSharingOn } = latest;
   const navigate = useNavigate();
@@ -111,30 +117,31 @@ function OrgArtifactContent({
 
   const onUpdated = async (version: number) => {
     closeDialog();
-    await showLatest();
-    setUpdatedVersion(version);
+    if (await showLatest()) setUpdatedVersion(version);
   };
   const onUndo = (version: number) =>
     undo.mutate(
       { id: artifact.id, version },
       {
-        onSuccess: showLatest,
-        onError: error => toast.error(apiErrorMessage(error, 'Could not undo the update')),
+        onSuccess: () => void showLatest(),
         onSettled: () => setUpdatedVersion(null),
       }
     );
-  const onRestore = () =>
-    restore.mutate(artifact.id, {
-      onSuccess: () => void navigate({ to: '/org-artifacts/$id', params: { id: artifact.id } }),
-      onError: error => toast.error(apiErrorMessage(error, 'Could not restore this artifact')),
-    });
+  // Runs from the toast after this page is gone, when callbacks given to mutate() no longer run.
+  const onRestore = async () => {
+    try {
+      await restore.mutateAsync(artifact.id);
+    } catch {
+      return; // The mutation has already said why.
+    }
+    void navigate({ to: '/org-artifacts/$id', params: { id: artifact.id } });
+  };
   const onDelete = () =>
     remove.mutate(artifact.id, {
       onSuccess: () => {
-        toast.success('Deleted', { action: { label: 'Undo', onClick: onRestore } });
+        toast.success('Deleted', { action: { label: 'Undo', onClick: () => void onRestore() } });
         void navigate(LIST_LINK);
       },
-      onError: error => toast.error(apiErrorMessage(error, 'Could not delete this artifact')),
     });
   const onDeleteVersions = () =>
     deleteEarlierVersions.mutate(artifact.id, {
@@ -143,7 +150,6 @@ function OrgArtifactContent({
         setUpdatedVersion(null);
         closeDialog();
       },
-      onError: error => toast.error(apiErrorMessage(error, 'Could not delete the earlier versions')),
     });
 
   const renderNotice = () => {
@@ -213,7 +219,7 @@ function OrgArtifactContent({
             {artifact.title}
           </Typography>
           <Typography level="body-xs" noWrap data-testid="org-artifact-subtitle">
-            {artifact.organization.name} - Updated {dayjs(artifact.updatedAt).fromNow()}
+            {artifact.organization.name} - Updated {dayjs(shown.artifact.updatedAt).fromNow()}
           </Typography>
         </Box>
         {!isMobile && canUpdate && (
@@ -320,7 +326,10 @@ function OrgArtifactContent({
           }}
         />
       )}
-      {dialog === 'access' && <OrgArtifactAccessDialog artifact={artifact} onClose={closeDialog} />}
+      {/* Managers can lower their own access, which ends this dialog too. */}
+      {dialog === 'access' && canManage && (
+        <OrgArtifactAccessDialog artifact={artifact} isSharingOn={isSharingOn} onClose={closeDialog} />
+      )}
       <OrgArtifactConfirmDialog
         open={dialog === 'delete'}
         title="Delete the organization's copy?"

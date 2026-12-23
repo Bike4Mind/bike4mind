@@ -25,6 +25,7 @@ import {
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { apiErrorMessage } from '@client/app/components/artifacts/library/ArtifactManageAccessModal';
 import { displayTitle } from '@client/app/components/artifacts/library/useArtifactActions';
+import { LoadError } from './LoadError';
 import { OrgArtifactPreviewModal } from './OrgArtifactPreviewModal';
 
 type OwnArtifact = { id: string; title: string; version: number };
@@ -60,7 +61,11 @@ export function UpdateOrgArtifactDialog({
     .flatMap((row): OwnArtifact[] =>
       row.rowKind === 'artifact' ? [{ id: row.id, title: displayTitle(row.title), version: row.version ?? 1 }] : []
     );
-  const versions = useOwnArtifactVersionNumbers(chosen?.id ?? null, chosen?.version ?? 1);
+  const {
+    versions,
+    hasFailed: versionsFailed,
+    retry: retryVersions,
+  } = useOwnArtifactVersionNumbers(chosen?.id ?? null, chosen?.version ?? 1);
   const version = chosenVersion ?? chosen?.version ?? 1;
   const preview = useOrgArtifactPreview(
     chosen ? { artifactId: chosen.id, version, organizationId: artifact.organization.id } : null
@@ -95,7 +100,7 @@ export function UpdateOrgArtifactDialog({
                 value={chosen}
                 inputValue={search}
                 loading={library.isFetching}
-                noOptionsText="No HTML artifacts found"
+                noOptionsText={library.isError ? "Couldn't load this." : 'No HTML artifacts found'}
                 // The server already searched, and two artifacts can share a title.
                 filterOptions={found => found}
                 getOptionLabel={option => option.title}
@@ -108,6 +113,7 @@ export function UpdateOrgArtifactDialog({
                 }}
               />
             </FormControl>
+            {library.isError && <LoadError onRetry={() => void library.refetch()} />}
             {chosen && (
               <FormControl size="sm">
                 <FormLabel>Version</FormLabel>
@@ -132,6 +138,7 @@ export function UpdateOrgArtifactDialog({
                 </Select>
               </FormControl>
             )}
+            {chosen && versionsFailed && <LoadError onRetry={retryVersions} />}
             {(update.error || preview.error) && (
               <Alert
                 color={wasReplaced ? 'warning' : 'danger'}

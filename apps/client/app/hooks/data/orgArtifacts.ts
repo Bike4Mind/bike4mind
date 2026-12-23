@@ -11,7 +11,9 @@ import type {
   OrgArtifactShareRequest,
   OrgArtifactUpdateRequest,
 } from '@bike4mind/common';
+import { toast } from 'sonner';
 import { api } from '@client/app/contexts/ApiContext';
+import { getServerErrorField } from '@client/app/utils/error';
 
 const BASE = '/api/org-artifacts';
 const pathOf = (id: string) => `${BASE}/${encodeURIComponent(id)}`;
@@ -118,10 +120,19 @@ export function useOwnArtifactVersionNumbers(artifactId: string | null, currentV
     enabled: artifactId !== null,
   });
   // Older artifacts can have no stored history; the current version is always there.
-  return [...new Set([currentVersion, ...(query.data ?? [])])].sort((a, b) => b - a);
+  const versions = [...new Set([currentVersion, ...(query.data ?? [])])].sort((a, b) => b - a);
+  return { versions, hasFailed: query.isError, retry: () => void query.refetch() };
 }
 
-/** Every change to an organization's copy. Each one refreshes what it affects, also after a refusal. */
+/** Says why a change failed. On the mutation itself, so it still runs after the dialog or page has closed. */
+const sayWhy = (fallback: string) => (error: unknown) => {
+  toast.error(getServerErrorField(error) || fallback);
+};
+
+/**
+ * Every change to an organization's copy. Each one refreshes what it affects, also after a refusal. Sharing
+ * and updating leave showing a failure to their dialogs.
+ */
 export function useOrgArtifactMutations() {
   const queryClient = useQueryClient();
   const refresh = (id?: string) =>
@@ -149,16 +160,29 @@ export function useOrgArtifactMutations() {
     undo: useMutation({
       mutationFn: async ({ id, version }: { id: string; version: number }) =>
         (await api.post<OrgArtifactChangeResponse>(`${pathOf(id)}/undo`, { version })).data,
+      onError: sayWhy('Could not undo the update'),
       onSettled: (_data, _error, { id }) => refresh(id),
     }),
     changeAccess: useMutation({
       mutationFn: ({ id, change }: { id: string; change: OrgArtifactAccessChange }) =>
         api.put(`${pathOf(id)}/access`, change),
+      onError: sayWhy('Could not change access'),
       onSettled: (_data, _error, { id }) => refresh(id),
     }),
     // Only the lists: the page still showing the copy would read it again and find it gone.
-    remove: useMutation({ mutationFn: (id: string) => api.delete(pathOf(id)), onSettled: () => refresh() }),
-    restore: useMutation({ mutationFn: (id: string) => api.post(`${pathOf(id)}/restore`), onSettled: () => refresh() }),
-    deleteEarlierVersions: useMutation({ mutationFn: (id: string) => api.delete(`${pathOf(id)}/versions`) }),
+    remove: useMutation({
+      mutationFn: (id: string) => api.delete(pathOf(id)),
+      onError: sayWhy('Could not delete this artifact'),
+      onSettled: () => refresh(),
+    }),
+    restore: useMutation({
+      mutationFn: (id: string) => api.post(`${pathOf(id)}/restore`),
+      onError: sayWhy('Could not restore this artifact'),
+      onSettled: () => refresh(),
+    }),
+    deleteEarlierVersions: useMutation({
+      mutationFn: (id: string) => api.delete(`${pathOf(id)}/versions`),
+      onError: sayWhy('Could not delete the earlier versions'),
+    }),
   };
 }

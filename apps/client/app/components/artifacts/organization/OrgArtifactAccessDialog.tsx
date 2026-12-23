@@ -12,34 +12,38 @@ import {
   Typography,
   useTheme,
 } from '@mui/joy';
-import { toast } from 'sonner';
 import {
   ORG_ARTIFACT_EVERYONE_ROLES,
   ORG_ARTIFACT_ROLES,
   type OrgArtifactAccessChange,
+  type OrgArtifactRole,
   type OrgArtifactSummary,
 } from '@bike4mind/common';
 import { useOrgArtifactAccess, useOrgArtifactMutations } from '@client/app/hooks/data/orgArtifacts';
 import { initialsOf } from '@client/app/hooks/useCollaborator';
 import { collaboratorColor } from '@client/app/utils/collaboratorColor';
 import CollaboratorAvatar from '@client/app/components/Session/CollaboratorAvatar';
-import { apiErrorMessage } from '@client/app/components/artifacts/library/ArtifactManageAccessModal';
+import { LoadError } from './LoadError';
 import { OrgArtifactRoleSelect } from './OrgArtifactRoleSelect';
 
-export type OrgArtifactAccessDialogProps = { artifact: OrgArtifactSummary; onClose: () => void };
+export type OrgArtifactAccessDialogProps = {
+  artifact: OrgArtifactSummary;
+  /** While off, access can only be lowered. */
+  isSharingOn: boolean;
+  onClose: () => void;
+};
+
+const upTo = <Role extends OrgArtifactRole>(roles: readonly Role[], current: Role | null): readonly Role[] =>
+  roles.slice(0, current ? roles.indexOf(current) + 1 : 0);
 
 /** Who can open an organization's copy. Each choice is saved as it is made. */
-export function OrgArtifactAccessDialog({ artifact, onClose }: OrgArtifactAccessDialogProps) {
+export function OrgArtifactAccessDialog({ artifact, isSharingOn, onClose }: OrgArtifactAccessDialogProps) {
   const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
   const { data: access, error, refetch } = useOrgArtifactAccess(artifact.id);
   const { changeAccess } = useOrgArtifactMutations();
   const { name } = artifact.organization;
 
-  const change = (next: OrgArtifactAccessChange) =>
-    changeAccess.mutate(
-      { id: artifact.id, change: next },
-      { onError: failure => toast.error(apiErrorMessage(failure, 'Could not change access')) }
-    );
+  const change = (next: OrgArtifactAccessChange) => changeAccess.mutate({ id: artifact.id, change: next });
 
   return (
     <Modal open onClose={onClose}>
@@ -59,7 +63,9 @@ export function OrgArtifactAccessDialog({ artifact, onClose }: OrgArtifactAccess
             <Row label={`Everyone in ${name}`}>
               <OrgArtifactRoleSelect
                 value={access.everyoneRole}
-                roles={ORG_ARTIFACT_EVERYONE_ROLES}
+                roles={
+                  isSharingOn ? ORG_ARTIFACT_EVERYONE_ROLES : upTo(ORG_ARTIFACT_EVERYONE_ROLES, access.everyoneRole)
+                }
                 onChange={role => change({ target: 'everyone', role })}
                 disabled={changeAccess.isPending}
                 aria-label={`Everyone in ${name}`}
@@ -89,7 +95,7 @@ export function OrgArtifactAccessDialog({ artifact, onClose }: OrgArtifactAccess
               ) : (
                 <OrgArtifactRoleSelect
                   value={member.role}
-                  roles={ORG_ARTIFACT_ROLES}
+                  roles={isSharingOn ? ORG_ARTIFACT_ROLES : upTo(ORG_ARTIFACT_ROLES, member.role)}
                   onChange={role => change({ target: 'member', userId: member.id, role })}
                   disabled={changeAccess.isPending}
                   aria-label={`Access for ${member.name}`}
@@ -106,17 +112,6 @@ export function OrgArtifactAccessDialog({ artifact, onClose }: OrgArtifactAccess
         </DialogActions>
       </ModalDialog>
     </Modal>
-  );
-}
-
-function LoadError({ onRetry }: { onRetry: () => void }) {
-  return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 1 }} data-testid="org-artifact-access-error">
-      <Typography level="body-sm">Couldn&apos;t load this.</Typography>
-      <Button size="sm" variant="plain" onClick={onRetry}>
-        Try again
-      </Button>
-    </Box>
   );
 }
 
