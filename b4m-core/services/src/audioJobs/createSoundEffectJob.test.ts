@@ -141,9 +141,9 @@ describe('createSoundEffectJob', () => {
   });
 
   describe('admission and keys', () => {
-    it('tells admission that an API key made the call', async () => {
+    it.each([{ apiKeyId: 'k1' }, { viaApiKey: true }])('tells admission of an API key call: %o', async signal => {
       const { deps } = makeDeps();
-      await createSoundEffectJob({ user, request: validRequest, source: 'api', apiKeyId: 'k1' }, deps);
+      await createSoundEffectJob({ user, request: validRequest, source: 'api', ...signal }, deps);
       expect(vi.mocked(deps.assertModelAdmission).mock.lastCall?.[5]).toBe(true);
     });
 

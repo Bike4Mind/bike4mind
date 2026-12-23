@@ -303,6 +303,11 @@ export interface ToolContext {
    */
   apiKeyId?: string;
   /**
+   * An API key set up the work this turn continues (a mission's charter), though none authenticated the turn
+   * itself. Model admission only; read it through isApiKeyCall.
+   */
+  createdViaApiKey?: boolean;
+  /**
    * Generic retrieval-exclusion filter for the knowledge tools (search + retrieve arms),
    * resolved from the session and threaded down via the tool-builder deps (mirrors
    * entitlementKeys). Keeps excluded/unvectorized lake files out of retrieval AND citations so

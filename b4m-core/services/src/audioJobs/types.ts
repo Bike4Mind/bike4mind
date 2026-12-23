@@ -153,6 +153,8 @@ export type CreateAudioJobInput = {
   request: unknown;
   source: GenerationJobSource;
   apiKeyId?: string;
+  /** Admits the clip as an API key call when no key authenticated it. Model admission only. */
+  viaApiKey?: boolean;
   idempotencyKey?: string;
   /** false keeps the clip outside Files, for a throwaway preview. Defaults to true. */
   saveToFiles?: boolean;

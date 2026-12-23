@@ -2,7 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Logger } from '@bike4mind/observability';
 import type { AgentResult } from '../../types';
 import type { Charter, DriveVector } from '../schemas';
-import { agentResultToActResult, applyAgentToolPolicy, createReActRunAct, type LinkedAgentContext } from './reactAct';
+import {
+  agentResultToActResult,
+  applyAgentToolPolicy,
+  createReActRunAct,
+  type LinkedAgentContext,
+  type ToolMaterializer,
+} from './reactAct';
 import type { ActContext } from './types';
 import {
   resolveToolbeltProfile,
@@ -298,9 +304,26 @@ describe('createReActRunAct sandbox wiring', () => {
       buildTools,
     })(actContext());
 
-    expect(buildTools).toHaveBeenCalledWith(expect.any(Array), actContext().charter.identity.ownerUserId, [
-      actContext().charter.goal.description,
-    ]);
+    expect(buildTools).toHaveBeenCalledWith(
+      expect.any(Array),
+      actContext().charter.identity.ownerUserId,
+      [actContext().charter.goal.description],
+      undefined
+    );
+  });
+
+  it('tells the tool materializer that an API key created the mission', async () => {
+    const ctx = actContext();
+    ctx.charter.identity.createdViaApiKey = true;
+    const buildTools = vi.fn<ToolMaterializer>(async () => []);
+    await createReActRunAct({
+      llm: {} as never,
+      model: 'global.anthropic.claude-sonnet-4-6',
+      logger: logger as unknown as Logger,
+      buildTools,
+    })(ctx);
+
+    expect(buildTools.mock.calls[0][3]).toBe(true);
   });
 
   it('materializes the names an addition appended to the role', async () => {
@@ -319,7 +342,8 @@ describe('createReActRunAct sandbox wiring', () => {
     expect(buildTools).toHaveBeenCalledWith(
       [...TOOLBELT_PROFILES[DEFAULT_TOOLBELT_ROLE].enabledToolNames, 'extra_tool'],
       ctx.charter.identity.ownerUserId,
-      expect.any(Array)
+      expect.any(Array),
+      undefined
     );
   });
 

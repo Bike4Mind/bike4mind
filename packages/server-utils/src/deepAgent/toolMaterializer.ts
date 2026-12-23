@@ -197,7 +197,12 @@ export interface DeepAgentToolMaterializerConfig {
 }
 
 export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterializerConfig): ToolMaterializer {
-  return async (enabledToolNames: string[], ownerUserId: string, trustedText: string[] = []) => {
+  return async (
+    enabledToolNames: string[],
+    ownerUserId: string,
+    trustedText: string[] = [],
+    createdViaApiKey?: boolean
+  ) => {
     if (enabledToolNames.length === 0) return [];
 
     const owner = (await userRepository.findById(ownerUserId)) as IUserDocument | null;
@@ -273,6 +278,7 @@ export function createDeepAgentToolMaterializer(config: DeepAgentToolMaterialize
       apiKeyTable: apiKeyTable as ApiKeyTable,
       // Deep agents wake on their own schedule; no request authenticated the turn.
       authOrigin: 'internal',
+      createdViaApiKey,
     };
 
     // Deep agents are headless (no websocket/quest doc to update). LLM calls are billed by the wake meter;

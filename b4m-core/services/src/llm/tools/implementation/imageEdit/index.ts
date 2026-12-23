@@ -1,5 +1,6 @@
 import { createToolModelAdmission } from '../../helpers/modelAdmission';
 import { toolModelRefusal } from '../../helpers/toolModelRefusal';
+import { isApiKeyCall } from '../../helpers/toolAccessContext';
 import { Logger } from '@bike4mind/observability';
 import { ToolContext, ToolDefinition } from '../../base/types';
 import type { ImageToolCostInput, ImageToolFinishData } from '../../imageToolBilling';
@@ -433,7 +434,7 @@ Please select a supported edit model in your image settings modal.`;
         await createToolModelAdmission(context),
         editModel,
         'edit_image',
-        { feature: 'image', viaApiKey: context.authOrigin === 'apiKey' }
+        { feature: 'image', viaApiKey: isApiKeyCall(context) }
       );
       if (refusal) return refusal;
 
