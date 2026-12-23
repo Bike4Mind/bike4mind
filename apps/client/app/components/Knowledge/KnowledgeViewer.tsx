@@ -534,6 +534,13 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const layout = useSessionLayout(s => s.layout);
   const layoutRestoredOnLoad = useSessionLayout(s => s.layoutRestoredOnLoad);
   const [markdownContent, setMarkdownContent] = useState<string | null>(null);
+  // The text each open file's FileContent rendered, by file id. Copy reads it because a fresh
+  // upload's item has no fileUrl yet, while FileContent waits for the link and loads the text.
+  const loadedFileTextRef = useRef(new Map<string, string>());
+  const handleFileTextLoaded = useCallback((fileId: string, text: string | null) => {
+    if (text === null) loadedFileTextRef.current.delete(fileId);
+    else loadedFileTextRef.current.set(fileId, text);
+  }, []);
   const [migratedArtifactIds] = useState<Set<string>>(new Set());
 
   // Track previous session ID to detect actual session changes
@@ -1347,97 +1354,96 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
     const currentItem = knowledgeItems[selectedTabIndex];
     if (!currentItem) return;
 
-    setIsCopying(true);
+    // copyToClipboard reports a rejected write by returning false, not by throwing.
+    const copyText = async (text: string, successMessage: string) => {
+      const ok = await copyToClipboard(text);
+      if (ok) toast.success(successMessage);
+      else toast.error('Failed to copy to clipboard');
+      return ok;
+    };
 
-    try {
-      switch (currentItem.type) {
-        case 'file':
-          if (currentItem.content.mimeType.startsWith('image/')) {
-            if (!currentItem.content.fileUrl) {
-              toast.error('No file URL available');
-              return;
+    let copied = false;
+    switch (currentItem.type) {
+      case 'file': {
+        const file = currentItem.content;
+        if (file.mimeType.startsWith('image/')) {
+          if (!file.fileUrl) {
+            toast.error('No file URL available');
+            break;
+          }
+          try {
+            const response = await fetch(file.fileUrl);
+            if (!response.ok) {
+              throw new Error(`Failed to fetch image: ${response.status}`);
             }
-            try {
-              const response = await fetch(currentItem.content.fileUrl);
-              if (!response.ok) {
-                throw new Error(`Failed to fetch image: ${response.status}`);
-              }
-              const blob = await response.blob();
+            const blob = await response.blob();
 
-              await navigator.clipboard.write([
-                new ClipboardItem({
-                  [blob.type]: blob,
-                }),
-              ]);
-              toast.success('Image copied to clipboard');
-            } catch (error) {
-              console.error('Error copying image:', error);
-              // Fallback to copying URL if image copy fails
-              await copyToClipboard(currentItem.content.fileUrl);
-              toast.success('Image URL copied to clipboard');
-            }
-          } else {
-            try {
-              if (!currentItem.content.fileUrl) {
-                toast.error('No file URL available');
-                return;
-              }
-              const fetchedContent = await getContentFromFabfile({
-                fileUrl: currentItem.content.fileUrl,
-                mimeType: currentItem.content.mimeType,
-              });
-
-              if (currentItem.content.mimeType === 'application/json') {
-                try {
-                  const contentToCopy = JSON.stringify(JSON.parse(fetchedContent || ''), null, 2);
-                  await copyToClipboard(contentToCopy);
-                } catch (e) {
-                  await copyToClipboard(fetchedContent || '');
-                }
-              } else {
-                await copyToClipboard(fetchedContent || '');
-              }
-              toast.success('Content copied to clipboard');
-            } catch (error) {
-              console.error('Error fetching file content:', error);
-              toast.error('Failed to fetch file content');
-            }
+            await navigator.clipboard.write([
+              new ClipboardItem({
+                [blob.type]: blob,
+              }),
+            ]);
+            toast.success('Image copied to clipboard');
+            copied = true;
+          } catch (error) {
+            console.error('Error copying image:', error);
+            // Fallback to copying URL if image copy fails
+            copied = await copyText(file.fileUrl, 'Image URL copied to clipboard');
           }
           break;
-        case 'code':
-          await copyToClipboard(currentItem.content.code);
-          toast.success('Content copied to clipboard');
-          break;
-        case 'mermaid':
-          await copyToClipboard(currentItem.content.content);
-          toast.success('Content copied to clipboard');
-          break;
-        case 'react':
-          await copyToClipboard(currentItem.content.content);
-          toast.success('React component copied to clipboard');
-          break;
-        case 'html':
-          await copyToClipboard(currentItem.content.content);
-          toast.success('HTML content copied to clipboard');
-          break;
-        case 'svg':
-          await copyToClipboard(currentItem.content.content);
-          toast.success('SVG content copied to clipboard');
-          break;
-        case 'lattice':
-          await copyToClipboard(currentItem.content.content);
-          toast.success('Lattice model JSON copied to clipboard');
-          break;
-        case 'python':
-          await copyToClipboard(currentItem.content.content);
-          toast.success('Python script copied to clipboard');
-          break;
+        }
+
+        let text = loadedFileTextRef.current.get(file.id);
+        if (text === undefined) {
+          if (!file.fileUrl) {
+            toast.error('No file URL available');
+            break;
+          }
+          try {
+            text = (await getContentFromFabfile({ fileUrl: file.fileUrl, mimeType: file.mimeType })) || '';
+          } catch (error) {
+            console.error('Error fetching file content:', error);
+            toast.error('Failed to fetch file content');
+            break;
+          }
+        }
+        if (file.mimeType === 'application/json') {
+          try {
+            text = JSON.stringify(JSON.parse(text), null, 2);
+          } catch {
+            // Not valid JSON: copy it as it is.
+          }
+        }
+        copied = await copyText(text, 'Content copied to clipboard');
+        break;
       }
-    } finally {
-      setTimeout(() => {
-        setIsCopying(false);
-      }, 2000);
+      case 'code':
+        copied = await copyText(currentItem.content.code, 'Content copied to clipboard');
+        break;
+      case 'mermaid':
+        copied = await copyText(currentItem.content.content, 'Content copied to clipboard');
+        break;
+      case 'react':
+        copied = await copyText(currentItem.content.content, 'React component copied to clipboard');
+        break;
+      case 'html':
+        copied = await copyText(currentItem.content.content, 'HTML content copied to clipboard');
+        break;
+      case 'svg':
+        copied = await copyText(currentItem.content.content, 'SVG content copied to clipboard');
+        break;
+      case 'lattice':
+        copied = await copyText(currentItem.content.content, 'Lattice model JSON copied to clipboard');
+        break;
+      case 'python':
+        copied = await copyText(currentItem.content.content, 'Python script copied to clipboard');
+        break;
     }
+
+    // The check mark is the success signal, so it shows only once the clipboard holds the copy.
+    if (!copied) return;
+    setIsCopying(true);
+    setTimeout(() => setIsCopying(false), 2000);
   };
 
   const handleDownload = async () => {
@@ -1974,6 +1980,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
                   currentSession={currentSession}
                   refreshKey={fileRefreshKey}
                   showLineNumbers={showLineNumbers}
+                  onFileTextLoaded={handleFileTextLoaded}
                 />
               </Box>
             </TabPanel>
@@ -2027,7 +2034,8 @@ const KnowledgeContent: React.FC<{
   currentSession: ISessionDocument | null;
   refreshKey?: number;
   showLineNumbers?: boolean;
-}> = ({ item, isLoading, currentSession, refreshKey, showLineNumbers = false }) => {
+  onFileTextLoaded?: (fileId: string, text: string | null) => void;
+}> = ({ item, isLoading, currentSession, refreshKey, showLineNumbers = false, onFileTextLoaded }) => {
   // Saving persists the artifact to the library and can promote it to a tool, so it is an export.
   const exportActionsDisabled = useSessionExportActionsDisabled();
   // Lazy loading state for large code blocks
@@ -2297,6 +2305,7 @@ const KnowledgeContent: React.FC<{
           fetching={isLoading}
           bustCache={refreshKey !== undefined && refreshKey > 0}
           showLineNumbers={showLineNumbers}
+          onTextLoaded={onFileTextLoaded}
           key={refreshKey}
         />
       );
@@ -2504,12 +2513,15 @@ export const FileContent = ({
   fetching,
   bustCache = false,
   showLineNumbers = false,
+  onTextLoaded,
 }: {
   file: IFabFileDocument;
   signedUrl?: string;
   fetching: boolean;
   bustCache?: boolean;
   showLineNumbers?: boolean;
+  /** Gets the text once it is shown, and null while there is none, so a caller never reads stale text. */
+  onTextLoaded?: (fileId: string, text: string | null) => void;
 }) => {
   const [content, setContent] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
@@ -2523,6 +2535,11 @@ export const FileContent = ({
   useEffect(() => {
     const fetchContent = async () => {
       if (!file?.mimeType) return;
+      onTextLoaded?.(file.id, null);
+      const showText = (text: string) => {
+        setContent(text);
+        onTextLoaded?.(file.id, text);
+      };
 
       // These viewers load their own bytes. For text, wait for the URL hook so a separate
       // metadata request cannot keep the viewer loading after the polling window ends.
@@ -2551,7 +2568,7 @@ export const FileContent = ({
               mimeType: file.mimeType,
               bustCache,
             });
-            setContent(fetchedContent || '');
+            showText(fetchedContent || '');
             return;
           }
         }
@@ -2562,7 +2579,7 @@ export const FileContent = ({
           bustCache,
         });
 
-        setContent(fetchedContent || '');
+        showText(fetchedContent || '');
       } catch (error) {
         console.error('Error fetching file content:', error);
         setContent('');
@@ -2572,7 +2589,7 @@ export const FileContent = ({
     };
 
     fetchContent();
-  }, [file?.id, file?.mimeType, file?.fileUrlExpireAt, signedUrl, bustCache]); // specific file properties, not the whole file object
+  }, [file?.id, file?.mimeType, file?.fileUrlExpireAt, signedUrl, bustCache, onTextLoaded]); // specific file properties, not the whole file object
 
   // The player re-signs its own URL, so it does not wait for the file's link below.
   if (file && !fetching && isMediaOnlyMimeType(file.mimeType)) {
