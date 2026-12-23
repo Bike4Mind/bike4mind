@@ -8,7 +8,7 @@ import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
  * reading them, and queues one rebuild under the file OWNER's id. No-op for a never-chunked file.
  *
  * Never throws, because the edit is already saved. If only the send fails, chat reads the raw file
- * and the chunk rescue sweep picks the file up later.
+ * and the chunk rescue sweep picks the file up later (only while `enableAutoChunk` is on).
  */
 export async function rebuildPassagesAfterRewrite(
   file: { id: string; userId: string },

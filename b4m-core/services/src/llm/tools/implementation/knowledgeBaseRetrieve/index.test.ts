@@ -654,6 +654,23 @@ describe('retrieve_knowledge_content zero-chunk wording for inlined attachments 
     expect(ctx.db.fabfilechunks!.findTextsByFabFileId).not.toHaveBeenCalled();
   });
 
+  it('names a file held back for a rebuild when another match was read', async () => {
+    const ctx = makeContext({ retrievalFilter: undefined });
+    (ctx.db as { fabfilechunks: unknown }).fabfilechunks = pagedTextChunkRepo([{ id: 'c1', text: 'READY text' }]);
+    (ctx.db.fabfiles!.search as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: [
+        makeFile({ id: 'ready-file', fileName: 'Ready.pdf' }),
+        makeFile({ id: 'pending-file', fileName: 'Pending.pdf', chunkRebuildRequestedAt: new Date() }),
+      ],
+    });
+
+    const out = (await knowledgeBaseRetrieveTool.implementation(ctx, undefined).toolFn({ query: 'report' })) as string;
+
+    expect(out).toContain('READY text');
+    expect(out).toContain('Retrieved content from 1 of 2 document(s)');
+    expect(out).toContain('Pending.pdf (ID: pending-file)');
+  });
+
   it('two zero-chunk matches: only the inlined one is named as already-available', async () => {
     const ctx = makeContext({ retrievalFilter: undefined, inlinedAttachmentIds: ['inlined-file'] });
     (ctx.db as { fabfilechunks: unknown }).fabfilechunks = zeroChunkRepo();

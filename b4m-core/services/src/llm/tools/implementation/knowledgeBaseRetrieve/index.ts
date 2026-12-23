@@ -914,6 +914,12 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
           // without a prior search, so the delimiter matters more here than on the search path.
           // The count line is ours and stays outside the block.
           const header = `Retrieved content from ${retrievedFiles.length} of ${files.length} document(s):\n`;
+          // Without this a file held back for a rebuild would read as one that does not exist.
+          const heldBack = zeroChunkFiles.map(f => `${toContentLabel(f.fileName)} (ID: ${f.id})`).join(', ');
+          const heldBackNote = heldBack
+            ? `Matched but not included: ${heldBack}. No stored text is available for them yet - indexing may still ` +
+              `be in progress. If their content appears earlier in this conversation, answer from that.\n`
+            : '';
           // Anti-invention rule ahead of the raw document text so it frames how to use it: this tool
           // returns the largest, unclipped block of chunk content, and both patched search surfaces
           // route the model here for "more detail" - the exact moment a leading question tempts it to
@@ -924,6 +930,7 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
           // describes: the documents the caller named disagree, so say so rather than pick a side.
           const result =
             header +
+            heldBackNote +
             '\n' +
             `${GROUNDED_NO_INVENTION_RULE}\n\n` +
             (numberedCitables ? `${INDEXED_TOOL_CITATION_RULE}\n\n` : '') +
