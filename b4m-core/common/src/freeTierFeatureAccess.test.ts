@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FREE_TIER_FEATURES,
   FreeTierFeatureAccessSchema,
+  readStoredFreeTierFeatureAccess,
   resolveFreeTierModels,
   type FreeTierModelSet,
 } from './freeTierFeatureAccess';
@@ -32,6 +33,54 @@ describe('FreeTierFeatureAccessSchema', () => {
     ['a non-boolean switch', { tts: { allowApiKey: 'false' } }],
   ])('rejects %s', (_label, value) => {
     expect(FreeTierFeatureAccessSchema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe('readStoredFreeTierFeatureAccess', () => {
+  const voice = { models: ['elevenlabs'], allowApiKey: false };
+
+  it('reads a valid value like the write schema does, from an object or a JSON string', () => {
+    const value = { voiceConversation: voice, tts: { models: [' a ', 'a'] }, chat: {} };
+    const rules = FreeTierFeatureAccessSchema.parse(value);
+    expect(readStoredFreeTierFeatureAccess(value)).toEqual({ rules, discarded: [] });
+    expect(readStoredFreeTierFeatureAccess(JSON.stringify(value))).toEqual({ rules, discarded: [] });
+  });
+
+  it.each([undefined, null, '', '  ', {}, '{}'])('reads %j as no rules, with nothing discarded', stored => {
+    expect(readStoredFreeTierFeatureAccess(stored)).toEqual({ rules: {}, discarded: [] });
+  });
+
+  it.each([['not json'], [[]], [5]])('reports an unreadable value %j', stored => {
+    expect(readStoredFreeTierFeatureAccess(stored)).toEqual({ rules: {}, discarded: ['(whole value)'] });
+  });
+
+  it('keeps the known fields and features beside unknown ones', () => {
+    const stored = { voiceConversation: { ...voice, futureField: 5 }, futureFeature: { models: ['x'] } };
+    expect(readStoredFreeTierFeatureAccess(stored)).toEqual({
+      rules: { voiceConversation: voice },
+      discarded: ['voiceConversation.futureField', 'futureFeature'],
+    });
+  });
+
+  it.each([[{ models: [] }], [{ models: ['paid', ''] }], [{ models: 'all' }], ['paid'], [null]])(
+    'gives a feature stored as %j the platform allowlist and leaves the other rules alone',
+    malformed => {
+      const { rules, discarded } = readStoredFreeTierFeatureAccess({ tts: malformed, voiceConversation: voice });
+      expect(rules.voiceConversation).toEqual(voice);
+      expect(discarded).toHaveLength(1);
+      expect(resolveFreeTierModels(platform, rules, { feature: 'tts' })).toBe(platform);
+    }
+  );
+
+  it('refuses API keys when the switch is unreadable, and keeps a readable one beside unreadable models', () => {
+    const { rules } = readStoredFreeTierFeatureAccess({
+      tts: { models: ['clip'], allowApiKey: 'false' },
+      image: { models: [], allowApiKey: false },
+    });
+    for (const feature of ['tts', 'image'] as const) {
+      expect(resolveFreeTierModels(platform, rules, { feature, viaApiKey: true }).size).toBe(0);
+    }
+    expect([...resolveFreeTierModels(platform, rules, { feature: 'tts' })]).toEqual(['clip']);
   });
 });
 

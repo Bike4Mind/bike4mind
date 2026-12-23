@@ -34,6 +34,28 @@ describe('getSettingsValue - legacy numeric boolean rows', () => {
   });
 });
 
+describe('getSettingsValue - freeTierFeatureAccess', () => {
+  const voice = { models: ['elevenlabs'], allowApiKey: false };
+
+  it('keeps the readable rules of a value another release wrote, and reports the rest once', () => {
+    const warn = vi.spyOn(Logger.globalInstance, 'warn').mockImplementation(() => {});
+    const read = (value: unknown) =>
+      getSettingsValue('freeTierFeatureAccess', { freeTierFeatureAccess: JSON.stringify(value) });
+
+    expect(read({ voiceConversation: voice })).toEqual({ voiceConversation: voice });
+    expect(getSettingsValue('freeTierFeatureAccess', {})).toEqual({});
+    expect(warn).not.toHaveBeenCalled();
+
+    const newer = { voiceConversation: { ...voice, futureField: 5 }, tts: { models: [] } };
+    expect(read(newer)).toEqual({ voiceConversation: voice, tts: {} });
+    read(newer);
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('voiceConversation.futureField, tts.models'));
+    // Saving it still goes through the strict schema.
+    expect(settingsMap.freeTierFeatureAccess.schema.safeParse(newer).success).toBe(false);
+    warn.mockRestore();
+  });
+});
+
 describe('getSettingsValue - enforceCredits hosted lock', () => {
   afterEach(() => {
     vi.unstubAllEnvs();

@@ -34,6 +34,60 @@ export type FreeTierFeatureRule = z.infer<typeof FreeTierFeatureRuleSchema>;
 export const FreeTierFeatureAccessSchema = z.partialRecord(FreeTierFeatureSchema, FreeTierFeatureRuleSchema);
 export type FreeTierFeatureAccess = z.infer<typeof FreeTierFeatureAccessSchema>;
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+function parseStoredJson(stored: unknown): unknown {
+  if (typeof stored !== 'string') return stored;
+  if (stored.trim() === '') return undefined;
+  try {
+    return JSON.parse(stored);
+  } catch {
+    return stored;
+  }
+}
+
+/**
+ * Reads a stored freeTierFeatureAccess value, which another release may have written: whatever this one cannot
+ * use is dropped on its own and named in `discarded`. An unreadable `models` falls back to the platform
+ * allowlist; an unreadable `allowApiKey` refuses API keys. Writes go through FreeTierFeatureAccessSchema.
+ */
+export function readStoredFreeTierFeatureAccess(stored: unknown): {
+  rules: FreeTierFeatureAccess;
+  discarded: string[];
+} {
+  const value = parseStoredJson(stored);
+  if (value === undefined || value === null) return { rules: {}, discarded: [] };
+  if (!isPlainObject(value)) return { rules: {}, discarded: ['(whole value)'] };
+
+  const rules: FreeTierFeatureAccess = {};
+  const discarded: string[] = [];
+  const { models: modelsSchema, allowApiKey: allowApiKeySchema } = FreeTierFeatureRuleSchema.shape;
+  for (const [key, storedRule] of Object.entries(value)) {
+    const feature = FreeTierFeatureSchema.safeParse(key);
+    if (!feature.success || !isPlainObject(storedRule)) {
+      discarded.push(key);
+      continue;
+    }
+    const rule: FreeTierFeatureRule = {};
+    for (const [field, fieldValue] of Object.entries(storedRule)) {
+      if (field === 'models') {
+        const models = modelsSchema.safeParse(fieldValue);
+        if (models.success) rule.models = models.data;
+        else discarded.push(`${key}.${field}`);
+      } else if (field === 'allowApiKey') {
+        const allowApiKey = allowApiKeySchema.safeParse(fieldValue);
+        rule.allowApiKey = allowApiKey.success ? allowApiKey.data : false;
+        if (!allowApiKey.success) discarded.push(`${key}.${field}`);
+      } else {
+        discarded.push(`${key}.${field}`);
+      }
+    }
+    rules[feature.data] = rule;
+  }
+  return { rules, discarded };
+}
+
 /** Model ids open to free accounts. `textModelsOpen` also opens every model the catalog reports as text. */
 export type FreeTierModelSet = ReadonlySet<string> & { readonly textModelsOpen?: boolean };
 
