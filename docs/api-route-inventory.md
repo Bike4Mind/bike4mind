@@ -560,6 +560,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/ai/elevenlabs-voices` | GET | jwt | - | - | no | - | 1: `hooks/data/ttsVoices.ts` |
 | `/api/ai/generate-image` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/image-generations` | 0 |
 | `/api/ai/generate-video` | any | handler | - | - | no | - | 0 |
+| `/api/ai/llm` | POST | jwt+key | `ai:chat` | - | no | - | 0 |
 | `/api/ai/music` | POST | jwt+key | `ai:generate` | - | yes | - | 0 |
 | `/api/ai/optimize-input` | POST | jwt | - | - | no | - | 1: `components/Session/RephraseButton.tsx` |
 | `/api/ai/rapid-reply` | POST | jwt | - | - | no | - | 1: `components/commands/LLMCommand.tsx` |
