@@ -79,6 +79,16 @@
         "default": "./dist/status/index.cjs"
       }
     },
+    "./slack/userLink": {
+      "import": {
+        "types": "./dist/slack/userLink.d.mts",
+        "default": "./dist/slack/userLink.mjs"
+      },
+      "require": {
+        "types": "./dist/slack/userLink.d.cts",
+        "default": "./dist/slack/userLink.cjs"
+      }
+    },
     "./types/entities/RapidReplyTypes": {
       "import": {
         "types": "./dist/types/entities/RapidReplyTypes.d.mts",
