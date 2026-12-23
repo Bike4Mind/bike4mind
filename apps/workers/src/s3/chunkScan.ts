@@ -7,7 +7,12 @@
  * and the hosted dataLakeBatchReconcile cron. Kept here so the selection filter is unit-testable
  * without importing either boot graph.
  */
-import { CHUNK_STALL_REASONS, LEGACY_CHUNK_STALL_NOTES } from '@bike4mind/common';
+import {
+  CHUNK_STALL_REASONS,
+  LEGACY_CHUNK_STALL_NOTES,
+  MAX_VECTORIZE_REPAIR_ATTEMPTS,
+  OWNER_ACTION_VECTORIZE_CAUSES,
+} from '@bike4mind/common';
 
 /** Only rescue files older than this, to avoid racing a webhook that is about to arrive. */
 export const CHUNK_SCAN_MIN_AGE_MS = 2 * 60_000;
@@ -288,9 +293,9 @@ export const VECTORIZE_ENQUEUE_RESCUE_MIN_AGE_MS = 15 * 60_000;
  * fabFileChunk.ts stamps `vectorizeEnqueueFailedAt` when its enqueue throws.
  *
  * These files are invisible to buildFabFileChunkScanFilter above: that one requires
- * chunkCount: 0, and these files HAVE chunks. Without this sweep the state is terminal by
- * construction - the chunk handler's idempotency guard skips a redelivery and no other filter
- * selects it - leaving a file with chunks, no vectors and nothing looking at it.
+ * chunkCount: 0, and these files HAVE chunks. Nothing else selects them: the chunk handler's
+ * idempotency guard skips a redelivery's re-chunk, and buildVectorRepairScanFilter deliberately
+ * excludes stamped files.
  *
  * Rescue is a chunk-queue re-enqueue, like the un-chunked sweep, and is non-destructive: the
  * chunk handler refuses to re-chunk an already-chunked file and only re-sends the fan-out for
@@ -334,4 +339,28 @@ export const buildStrandedVectorizeScanFilter = (cutoff: Date, staleClaimBefore?
         ],
       }
     : { isChunking: { $ne: true } }),
+});
+
+/** Age before a file still short of vectors counts as stuck rather than in flight. */
+export const VECTOR_REPAIR_MIN_AGE_MS = 6 * 60 * 60_000;
+
+/**
+ * Files whose chunks were committed but never all got vectors, whatever the cause. Selects on
+ * `vectorsPendingSince` (partial index), not on `error`, which may be cleared or never written.
+ * Enqueue failures are left to buildStrandedVectorizeScanFilter so one file is not sent twice.
+ */
+export const buildVectorRepairScanFilter = (cutoff: Date, staleClaimBefore: Date) => ({
+  vectorsPendingSince: { $type: 'date' as const, $lt: cutoff },
+  chunked: true,
+  deletedAt: null,
+  chunkStallReason: null,
+  vectorizeEnqueueFailedAt: null,
+  vectorizeFailureCause: { $nin: OWNER_ACTION_VECTORIZE_CAUSES },
+  vectorizeRepairAttempts: { $not: { $gte: MAX_VECTORIZE_REPAIR_ATTEMPTS } },
+  vectorizeRepairAttemptedAt: { $not: { $gte: cutoff } },
+  $or: [
+    { isChunking: { $ne: true } },
+    { isChunking: true, chunkClaimedAt: { $lt: staleClaimBefore } },
+    { isChunking: true, chunkClaimedAt: null },
+  ],
 });
