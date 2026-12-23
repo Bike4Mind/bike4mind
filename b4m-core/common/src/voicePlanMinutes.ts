@@ -3,7 +3,7 @@ import type { ElevenLabsPlanUsage } from './elevenLabsPlanUsage';
 // The 403 voice_free_paused text. It lifts when the plan cycle rolls over, which need not be a calendar month.
 export const VOICE_FREE_PAUSED_MESSAGE = 'Voice is paused for free accounts for now. Upgrade to keep talking.';
 
-/** The 429 voice_free_daily_limit text; `limitMinutes` is the freeTierDailyVoiceMinutes setting. */
+/** The 429 voice_free_daily_limit text; `limitMinutes` is the free tier's daily voice limit. */
 export const voiceFreeDailyLimitMessage = (limitMinutes: number): string =>
   limitMinutes === 1
     ? "You've used today's 1 free voice minute. It resets at 00:00 UTC."
