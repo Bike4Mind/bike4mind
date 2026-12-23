@@ -137,6 +137,7 @@ export const createMockFabFileRepository = (): IFabFileRepository => ({
   findDriveFileIdsByBatchId: vi.fn(),
   markUploaded: vi.fn(),
   markFailedIfNotAlready: vi.fn(),
+  recordVectorizeFailure: vi.fn(),
   supersedeFailureError: vi.fn(),
   advanceVectorizeProgress: vi.fn(),
   setChunkPolicyConflict: vi.fn(),

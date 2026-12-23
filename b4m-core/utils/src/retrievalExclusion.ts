@@ -1,4 +1,4 @@
-import { isChunkRebuildPending, isChunkStalledFile, type ChunkStallReason } from '@bike4mind/common';
+import { hasChunkContent, isChunkRebuildPending, isChunkStalledFile, type ChunkStallReason } from '@bike4mind/common';
 import { escapeRegex } from './escapeRegex';
 
 /**
@@ -84,6 +84,7 @@ export function isRetrievalExcluded(
   file: {
     fileName?: string | null;
     vectorized?: boolean;
+    chunkCount?: number | null;
     chunkStallReason?: ChunkStallReason | null;
     /** Transitional; read only by `isChunkStalledFile` - see its docblock in `common`. */
     notes?: string | null;
@@ -99,11 +100,8 @@ export function isRetrievalExcluded(
   // while doing it - the exact silent degradation that partition exists to prevent, on the
   // highest-traffic surface. It stays a candidate so it can be REFUSED and named.
   //
-  // EITHER arm, via the shared predicate, not the chunk arm alone. The vectorize arm's file
-  // usually survives this filter anyway because `vectorized` stays true while `vectorizedChunkCount`
-  // is 0 - which is precisely the kind of accident this should not depend on: the two fields are
-  // written by different paths, and the day that flag is corrected to false the exemption would go
-  // missing exactly where the guarantee is advertised as strongest.
+  // EITHER arm, via the shared predicate, not the chunk arm alone: the exemption must not depend on
+  // the vectorize arm's file happening to pass the content check below.
   //
   // Filename-marker exclusion is deliberately NOT exempted below: that one says the surface must
   // never retrieve or NAME this document, which outranks reporting a hole in it.
@@ -114,7 +112,7 @@ export function isRetrievalExcluded(
   // file was dropped here - upstream of the withhold - for the whole window. On a producer that died
   // before its sends, that window never ends.
   const stalledByConvergence = isChunkStalledFile(file) || isChunkRebuildPending(file.chunkRebuildRequestedAt);
-  if (opts.vectorizedOnly && !file.vectorized && !stalledByConvergence) return true;
+  if (opts.vectorizedOnly && !hasChunkContent(file) && !stalledByConvergence) return true;
   const re = buildFilenameMarkerRegex(opts.excludeFilenameMarkers);
   return !!re && re.test((file.fileName ?? '').toLowerCase());
 }
@@ -129,6 +127,7 @@ export function filterRetrievalExcluded<
   T extends {
     fileName?: string | null;
     vectorized?: boolean;
+    chunkCount?: number | null;
     chunkStallReason?: ChunkStallReason | null;
     /** Transitional; read only by `isChunkStalledFile` - see its docblock in `common`. */
     notes?: string | null;

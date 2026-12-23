@@ -411,13 +411,9 @@ export interface IFabFile {
   /** Whether this FabFile is currently being vectorized. */
   isVectorizing?: boolean;
   /**
-   * NOT a completion marker, despite the name: every chunk write sets it (see
-   * fabFileService/vectorize.ts and FabFileModel.advanceVectorizeProgress), so a file one chunk
-   * into a fifty-chunk batch already reads true. `vectorized: true` + `isVectorizing: false` is
-   * also what chunking leaves behind at count 0 - see FabFileModel's advanceVectorizeProgress
-   * comment, which names the consequence: the terminal marker is `chunkEmbeddingModelStampedAt`,
-   * not this field. Read that one to mean "finished"; read this one as "has at least one
-   * vectorized chunk".
+   * True only when every chunk has a vector or is oversized past the embedding model's window
+   * (computeChunkVectorRollup's terminal count). To ask "does this file have searchable chunks",
+   * use hasChunkContent: a partly vectorized file reads false here.
    */
   vectorized?: boolean;
   /**
@@ -443,6 +439,13 @@ export interface IFabFile {
    * fan-out is resumed successfully.
    */
   vectorizeEnqueueFailedAt?: Date | null;
+  /** Set when chunks are committed, cleared when all are vectorized. The repair sweep selects on it. */
+  vectorsPendingSince?: Date | null;
+  /** Automatic repair tries used; the sweep stops at MAX_VECTORIZE_REPAIR_ATTEMPTS. */
+  vectorizeRepairAttempts?: number;
+  vectorizeRepairAttemptedAt?: Date | null;
+  /** Category of the last vectorize failure, so grouping never reads raw error text. */
+  vectorizeFailureCause?: VectorizeFailureCause | null;
 
   system?: boolean;
 
@@ -691,6 +694,17 @@ export interface IFabFile {
 }
 
 export interface IFabFileDocument extends IFabFile, IShareableDocument {}
+
+export const VECTORIZE_FAILURE_CAUSES = ['database', 'provider', 'stopped', 'credits', 'access', 'other'] as const;
+export type VectorizeFailureCause = (typeof VECTORIZE_FAILURE_CAUSES)[number];
+
+/** Causes only the owner can clear, which automatic repair therefore never retries. */
+export const OWNER_ACTION_VECTORIZE_CAUSES: VectorizeFailureCause[] = ['credits', 'access'];
+
+export const MAX_VECTORIZE_REPAIR_ATTEMPTS = 3;
+
+export const hasChunkContent = (file: { vectorized?: boolean; chunkCount?: number | null }): boolean =>
+  Boolean(file.vectorized) || (file.chunkCount ?? 0) > 0;
 
 /**
  * Spread into the `$set` of EVERY update that rewrites a FabFile's bytes in place.
@@ -1429,7 +1443,7 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
       skipOwnership?: boolean; // Allow-list-as-authority: skip the ownership predicate; ignored unless restrictToFileIds is present
       excludeContent?: boolean; // Exclude heavy fields (content, chunks, vector) for list queries
       excludeFilenameMarkers?: string[]; // Generic retrieval exclusion: leading word-boundary marker match (see @bike4mind/utils/retrievalExclusion)
-      vectorizedOnly?: boolean; // Restrict to vectorized files only (excludes unvectorized)
+      vectorizedOnly?: boolean; // Restrict to files with chunk content (hasChunkContent)
       /**
        * NARROW to the files carrying no tag under ANY of these lake prefixes - an
        * "Uncategorized" bucket. Never widens, so it means nothing without `restrictToDataLake`.
@@ -1854,6 +1868,13 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
    */
   markUploaded(fabFileId: string): Promise<void>;
   markFailedIfNotAlready(fabFileId: string, errorMessage: string): Promise<boolean>;
+  /** Records a failure for the current chunk set and returns whether it wrote the first error. */
+  recordVectorizeFailure(
+    fabFileId: string,
+    cause: VectorizeFailureCause,
+    error: string,
+    vectorsPendingSince: Date | null
+  ): Promise<boolean>;
   /**
    * Unconditional counterpart to markFailedIfNotAlready, for a PERMANENT verdict that outranks
    * whatever error the file already carries. Returns the error it replaced (null if there was

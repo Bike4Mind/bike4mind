@@ -37,14 +37,14 @@ describe('FabFileRepository.advanceVectorizeProgress', () => {
     const file = await seed({ vectorized: true, vectorizedChunkCount: 0, isVectorizing: false });
 
     expect(await fabFileRepository.advanceVectorizeProgress(file, 4)).toBe(true);
-    expect(await stateOf(file)).toEqual({ vectorized: true, vectorizedChunkCount: 4, isVectorizing: true });
+    expect(await stateOf(file)).toEqual({ vectorized: false, vectorizedChunkCount: 4, isVectorizing: true });
   });
 
   it('is idempotent for a redelivered message that recomputes the same count', async () => {
     const file = await seed({ vectorized: true, vectorizedChunkCount: 4, isVectorizing: true });
 
     expect(await fabFileRepository.advanceVectorizeProgress(file, 4)).toBe(true);
-    expect(await stateOf(file)).toEqual({ vectorized: true, vectorizedChunkCount: 4, isVectorizing: true });
+    expect(await stateOf(file)).toEqual({ vectorized: false, vectorizedChunkCount: 4, isVectorizing: true });
   });
 
   it('refuses to regress the count when a peer message already wrote a higher one', async () => {
@@ -97,7 +97,7 @@ describe('FabFileRepository.advanceVectorizeProgress', () => {
     );
 
     expect(await fabFileRepository.advanceVectorizeProgress(file, 2)).toBe(true);
-    expect(await stateOf(file)).toEqual({ vectorized: true, vectorizedChunkCount: 2, isVectorizing: true });
+    expect(await stateOf(file)).toEqual({ vectorized: false, vectorizedChunkCount: 2, isVectorizing: true });
   });
 
   it('carries the lake-health rollups through the same guarded write', async () => {
@@ -147,6 +147,6 @@ describe('FabFileRepository.advanceVectorizeProgress', () => {
     });
 
     expect(await fabFileRepository.advanceVectorizeProgress(file, 3)).toBe(true);
-    expect(await stateOf(file)).toEqual({ vectorized: true, vectorizedChunkCount: 3, isVectorizing: true });
+    expect(await stateOf(file)).toEqual({ vectorized: false, vectorizedChunkCount: 3, isVectorizing: true });
   });
 });
