@@ -64,11 +64,15 @@ describe('owner vectorize Retry claim', () => {
   });
 
   it('restores the failure when the send failed', async () => {
-    const { id } = await failed();
+    const { id } = await failed({ chunkStallReason: 'vectorizePaused' });
     const previous = await fabFileRepository.claimVectorizeRetry(id);
 
     await fabFileRepository.restoreVectorizeRetry(id, previous!);
 
-    expect(await FabFile.findById(id).lean()).toMatchObject({ error: 'boom', vectorizeRepairAttempts: 3 });
+    expect(await FabFile.findById(id).lean()).toMatchObject({
+      error: 'boom',
+      vectorizeRepairAttempts: 3,
+      chunkStallReason: 'vectorizePaused',
+    });
   });
 });
