@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -142,6 +142,63 @@ describe('reading a call that brings commits in', () => {
       expect(call?.targets, command).toEqual(['@{u}']);
       expect(call?.directory, command).toBe(command.endsWith('cd .. && git pull') ? project : sub);
     }
+  });
+
+  describe('a folder it cannot place for certain', () => {
+    const arrange = async () => {
+      const folder = join(base, `d${count++}`);
+      await mkdir(join(folder, 'docs'), { recursive: true });
+      await mkdir(join(folder, 'fetch'), { recursive: true });
+      await mkdir(join(folder, 'vendor/docs'), { recursive: true });
+      await writeFile(join(folder, 'a.txt'), 'x\n');
+      await symlink(join(folder, 'docs'), join(folder, 'link'));
+      return folder;
+    };
+
+    it.each([
+      ['a failing part before the move, joined by &&', 'git show nosuchref && cd docs; git pull'],
+      ['a missing component before a ..', 'cd missing/../docs; git pull'],
+      ['a file before a ..', 'cd a.txt/../docs; git pull'],
+      ['a no-break space after the folder', 'cd docs\u00a0; git pull'],
+      ['a no-break space as the separator', 'cd\u00a0docs && git pull'],
+      ['a carriage return', 'cd docs\r&& git pull'],
+      ['a glob in a cd', 'cd do[c]s; git pull'],
+      ['a glob in -C', 'git -C do[c]s pull'],
+      ['-C .. after a symlink move', 'cd link && git -C .. pull'],
+      ['-C through a symlink and ..', 'git -C link/.. pull'],
+    ])('asks instead of guessing: %s', async (_name, command) => {
+      const folder = await arrange();
+      const call = readPullCall(command, folder);
+      expect(call?.unreadable, command).toBe(true);
+      expect(call?.fetches, command).toEqual([]);
+    });
+
+    it('does not follow a relative folder when CDPATH is set, but follows ./ and absolute ones', async () => {
+      const folder = await arrange();
+      const before = process.env.CDPATH;
+      process.env.CDPATH = join(folder, 'vendor');
+      try {
+        expect(readPullCall('cd docs && git pull', folder)?.unreadable).toBe(true);
+        expect(readPullCall('cd ./docs && git pull', folder)?.unreadable).toBe(false);
+        expect(readPullCall(`cd ${join(folder, 'docs')} && git pull`, folder)?.unreadable).toBe(false);
+      } finally {
+        if (before === undefined) delete process.env.CDPATH;
+        else process.env.CDPATH = before;
+      }
+    });
+
+    it('builds the fetch from the subcommand, not from the first word that spells it', async () => {
+      const folder = await arrange();
+      const call = readPullCall('git -C fetch fetch origin && git -C fetch pull', folder);
+      expect(call?.unreadable).toBe(false);
+      expect(call?.fetches[0]).toBe(`git -C '${join(folder, 'fetch')}' fetch origin`);
+    });
+
+    it('still follows a move that is the first step, and a chain of moves', async () => {
+      const folder = await arrange();
+      expect(readPullCall('cd docs && git pull', folder)).toMatchObject({ unreadable: false });
+      expect(readPullCall('cd vendor && cd docs && git pull', folder)?.directory).toBe(join(folder, 'vendor/docs'));
+    });
   });
 
   it('runs a fetch after a folder change in that folder', async () => {

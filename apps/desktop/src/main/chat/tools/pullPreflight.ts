@@ -1,5 +1,5 @@
-import { statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { lstatSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { branchTracksUpstream, incomingPlaceChanges, pullRebases } from './shellWrites';
 
 /**
@@ -23,6 +23,8 @@ export interface PullCall {
 export type PreflightVerdict = { start: true } | { start: false; message: string; asksOnRetry: boolean };
 
 const SHELL_SPECIAL = /[|<>`$(){}\n\\"'*?~!#]/;
+/** Characters the shell may read differently from this parser: anything but tab, space and printable ASCII, and globs. */
+const DOUBTFUL = /[^\t\x20-\x7e]|[[\]]/;
 const REMOTE_OPTIONS = new Set(['-q', '--quiet', '-v', '--verbose', '--prune', '-p', '--tags', '--no-tags']);
 const UPDATE_OPTIONS = new Set([
   '--rebase',
@@ -49,26 +51,75 @@ const UPSTREAM = '@{u}';
 
 const quoted = (path: string): string => `'${path.replace(/'/g, `'\\''`)}'`;
 
-interface GitPart {
+/** A folder, and whether the way to it went through a symlink (after which `..` is not a plain join). */
+interface Place {
   directory: string;
-  sub: string;
-  args: string[];
-  words: string[];
+  viaLink: boolean;
 }
 
-function gitPart(segment: string, cwd: string): GitPart | null {
+/**
+ * Walks `word` from `from` one component at a time, as a shell's `cd` or git's `-C` would. Null when where it lands
+ * could differ from a plain join: a component that is not an existing folder (the move would fail, or a `..` would
+ * be normalized past it), or a `..` after a symlink (the shell goes by the link, git by its target).
+ */
+function walk(from: Place, word: string): Place | null {
+  let { directory, viaLink } = from;
+  if (word.startsWith('/')) {
+    directory = '/';
+    viaLink = false;
+  }
+  for (const part of word.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (viaLink) return null;
+      directory = dirname(directory);
+      continue;
+    }
+    const next = join(directory, part);
+    try {
+      if (lstatSync(next).isSymbolicLink()) {
+        if (!statSync(next).isDirectory()) return null;
+        viaLink = true;
+      } else if (!lstatSync(next).isDirectory()) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+    directory = next;
+  }
+  return { directory, viaLink };
+}
+
+interface GitPart {
+  directory: string;
+  viaLink: boolean;
+  sub: string;
+  /** Where the subcommand sits in `words`. */
+  at: number;
+  args: string[];
+  words: string[];
+  /** A `-C` folder that could not be placed for certain. */
+  doubtful: boolean;
+}
+
+function gitPart(segment: string, from: Place): GitPart | null {
   const words = segment.trim().split(/\s+/);
   if (words[0] !== 'git') return null;
-  let directory = cwd;
+  let place = from;
+  let doubtful = false;
   let at = 1;
   while (words[at] === '-C') {
     const folder = words[at + 1];
     if (folder === undefined) return null;
-    directory = resolve(directory, folder);
+    const landed = walk(place, folder);
+    if (landed === null) doubtful = true;
+    else place = landed;
     at += 2;
   }
   const sub = words[at];
-  return sub === undefined ? null : { directory, sub, args: words.slice(at + 1), words };
+  if (sub === undefined) return null;
+  return { ...place, sub, at, args: words.slice(at + 1), words, doubtful };
 }
 
 /** Reads `command` as a chain of plain parts joined by `&&` or `;`, or null when it holds anything else. */
@@ -77,11 +128,13 @@ export function readPullCall(command: string, cwd: string): PullCall | null {
   const joined = command.replace(/&&/g, ';');
   if (joined.includes('&')) return null;
   const call: PullCall = { fetches: [], targets: [], directory: cwd, modes: [], unreadable: false };
-  let cursor = cwd;
+  let cursor: Place = { directory: cwd, viaLink: false };
   let index = -1;
   let lastUpdate = -1;
   let lastForeign = -1;
   let lastBlind = -1;
+  let lastDoubt = -1;
+  let otherSeen = false;
   let found = false;
   for (const segment of joined.split(';')) {
     index += 1;
@@ -89,8 +142,11 @@ export function readPullCall(command: string, cwd: string): PullCall | null {
     if (moved === null) lastBlind = index;
     if (moved !== undefined) {
       if (moved !== null) cursor = moved;
+      // A part before the move that can fail would, joined by `&&`, stop the move; the chain was split on both.
+      if (moved !== null && otherSeen) lastDoubt = index;
       continue;
     }
+    otherSeen = true;
     if (changesShellState(segment)) {
       lastBlind = index;
       continue;
@@ -101,8 +157,9 @@ export function readPullCall(command: string, cwd: string): PullCall | null {
       continue;
     }
     const { sub, args } = part;
+    if (part.doubtful && ['fetch', 'pull', 'merge', 'rebase'].includes(sub)) lastDoubt = index;
     if (sub === 'fetch') {
-      const own = part.words.slice(part.words.indexOf('fetch'));
+      const own = part.words.slice(part.at);
       call.fetches.push(
         part.directory === cwd ? part.words.join(' ') : ['git', '-C', quoted(part.directory), ...own].join(' ')
       );
@@ -136,26 +193,27 @@ export function readPullCall(command: string, cwd: string): PullCall | null {
   // A plain `cd` or `pushd` of an existing folder is followed. A step that is not plain git before the update leaves
   // the call unread; one that moved the shell where it cannot be followed makes the call unreadable, so it asks.
   if (lastForeign > -1 && lastForeign < lastUpdate) return null;
-  if (lastBlind > -1 && lastBlind < lastUpdate) call.unreadable = true;
+  const blind = lastBlind > -1 && lastBlind < lastUpdate;
+  const doubtful = DOUBTFUL.test(command) || (lastDoubt > -1 && lastDoubt <= lastUpdate);
+  if (blind || doubtful) call.unreadable = true;
+  // Where the call runs is not known for certain, so no check fetch is run in a folder that may be the wrong one.
+  if (blind || doubtful) call.fetches = [];
   if (call.targets.includes('')) call.unreadable = true;
   return call;
 }
 
 /**
- * A plain `cd <folder>` or `pushd <folder>` of an existing folder: the folder it lands in. Null when it cannot be
- * followed (no argument, an option, `-`, a missing folder); undefined when the segment is not a folder change.
+ * A plain `cd <folder>` or `pushd <folder>` that is certain to land where a join says: the place it lands. Null when
+ * it cannot be followed (no argument, an option, `-`, a folder the walk cannot place, or a relative word the
+ * inherited CDPATH could send elsewhere); undefined when the segment is not a folder change.
  */
-function changeDirectory(segment: string, cursor: string): string | null | undefined {
+function changeDirectory(segment: string, cursor: Place): Place | null | undefined {
   const words = segment.trim().split(/\s+/);
   if (words[0] !== 'cd' && words[0] !== 'pushd') return undefined;
   const [, folder, ...rest] = words;
   if (folder === undefined || rest.length > 0 || folder.startsWith('-') || folder.startsWith('+')) return null;
-  const target = resolve(cursor, folder);
-  try {
-    return statSync(target).isDirectory() ? target : null;
-  } catch {
-    return null;
-  }
+  if (process.env.CDPATH && !/^(\/|\.\.?(\/|$))/.test(folder)) return null;
+  return walk(cursor, folder);
 }
 
 /** Builtins and assignments that change the shell's folder or variables, which later git parts are read against. */
