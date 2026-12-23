@@ -97,6 +97,7 @@ vi.mock('@bike4mind/database', () => ({
   fabFileRepository: {
     shareable: { findAccessibleById: h.findAccessibleById },
     markFailedIfNotAlready: h.markFailedIfNotAlready,
+    recordVectorizeFailure: vi.fn(async () => false),
     supersedeFailureError: h.supersedeFailureError,
     update: h.fabFileUpdate,
     markConvergencePaused: h.markConvergencePaused,
