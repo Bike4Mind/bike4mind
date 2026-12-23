@@ -8782,7 +8782,7 @@ export const settingsMap = {
     max: 1000,
     int: true,
     description:
-      'Moved to maxConcurrent of the voiceConversation rule in Free Tier by Feature, and used only while that is unset: free accounts can then hold at most the Voice Call Concurrency Limit minus this many calls at once. 0 lets free accounts use every call. Ignored while the concurrency limit is 0.',
+      'Used only while maxConcurrent of the voiceConversation rule in Free Tier by Feature is unset: free accounts can then hold at most the Voice Call Concurrency Limit minus this many calls at once. 0 lets free accounts use every call. Ignored while the concurrency limit is 0.',
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 18,
