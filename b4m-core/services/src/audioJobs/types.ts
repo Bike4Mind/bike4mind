@@ -115,7 +115,8 @@ type CreateAudioJobExtras = {
     modelId: string,
     adminRoleWithheld?: boolean,
     organizationId?: string | null,
-    orgModelBackend?: ModelBackend | null
+    orgModelBackend?: ModelBackend | null,
+    viaApiKey?: boolean
   ): Promise<void>;
   /**
    * As checkFreeTierDailySpendCap (server-utils billing), checked before the hold when credits are enforced.
@@ -138,7 +139,8 @@ export type CreateSpeechJobDeps = SpeechJobDeps &
       modelId: string,
       adminRoleWithheld?: boolean,
       organizationId?: string | null,
-      orgModelBackend?: ModelBackend | null
+      orgModelBackend?: ModelBackend | null,
+      viaApiKey?: boolean
     ): Promise<boolean>;
   };
 

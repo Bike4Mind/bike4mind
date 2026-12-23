@@ -187,7 +187,7 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
 const mockEmitProcessingFailed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('../processingFailedMetric', () => ({ emitProcessingFailed: mockEmitProcessingFailed }));
 
-import { userRepository } from '@bike4mind/database';
+import { userApiKeyRepository, userRepository } from '@bike4mind/database';
 import { registerExternalRoutes } from './sseRoute';
 import { toPlatformEndUserProviderId } from '@bike4mind/llm-adapters';
 import {
@@ -456,6 +456,20 @@ describe('free-tier daily credit headers', () => {
     const res = await post();
     await res.text();
     expect(res.headers.get('x-daily-credits-remaining')).toBeNull();
+  });
+});
+
+describe('API key signal of the completion', () => {
+  it.each([
+    ['a key with its record', { id: 'key-1', name: 'cli' }, { keyId: 'key-1', keyName: 'cli' }],
+    ['a key whose record is gone', null, undefined],
+  ])('is set for %s', async (_label, record, apiKeyInfo) => {
+    vi.mocked(userApiKeyRepository.findById).mockResolvedValueOnce(record as never);
+    const res = await post();
+    await res.text();
+    expect(mockExecuteCompletion).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ viaApiKey: true, apiKeyInfo })
+    );
   });
 });
 

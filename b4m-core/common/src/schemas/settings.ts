@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
+import { FreeTierFeatureAccessSchema } from '../freeTierFeatureAccess';
 import { CustomMcpPrivateCidrSchema, McpHostPatternListSchema } from './customMcpHosts';
 // The leaf module, not the api-contract barrel, which pulls in every contract.
 import { MinimumClientVersionsSchema } from '../api-contract/clientVersion';
@@ -858,6 +859,7 @@ export const SettingKeySchema = z.enum([
   'freeTierModelGateEnabled',
   'freeTierModelGateScope',
   'freeTierAllowedModels',
+  'freeTierFeatureAccess',
 
   // OAUTH SIGN-UP ABUSE CONTROLS
   'oauthAbuseAutoBlockEnabled',
@@ -3132,6 +3134,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'freeTierModelGateEnabled', order: 1 },
       { key: 'freeTierModelGateScope', order: 2 },
       { key: 'freeTierAllowedModels', order: 3 },
+      { key: 'freeTierFeatureAccess', order: 4 },
     ],
   },
   THINKING_VISIBILITY: {
@@ -5862,12 +5865,25 @@ export const settingsMap = {
       ChatModels.GEMINI_2_5_FLASH_LITE,
     ],
     description:
-      'Model IDs free accounts may call across all modalities while the Free-Tier Model Gate is on, one per line (with the gate scope set to "media", text models pass without being listed). Media models are paid-only unless explicitly listed. Conversational voice uses the ID elevenlabs. A model missing here, including a newly added one and the Default API Model, is paid-only (with the scope set to "media", only a missing media model is). A free account that calls the chat or agent-execution API without a model starts on the first text model listed here that it can use.',
+      'Model IDs free accounts may call across all modalities while the Free-Tier Model Gate is on, one per line (with the gate scope set to "media", text models pass without being listed). Media models are paid-only unless explicitly listed. Conversational voice uses the ID elevenlabs. A model missing here, including a newly added one and the Default API Model, is paid-only (with the scope set to "media", only a missing media model is). Free Tier by Feature can replace this list for one feature or make its API key calls paid-only. A free account that calls the chat or agent-execution API without a model starts on the first text model listed here that it can use.',
     category: 'SecOps',
     group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
     order: 3,
     dependsOn: 'freeTierModelGateEnabled',
     schema: z.array(z.string()),
+  }),
+  freeTierFeatureAccess: makeObjectSetting({
+    key: 'freeTierFeatureAccess',
+    name: 'Free Tier by Feature',
+    defaultValue: {},
+    description:
+      'Per-feature exceptions to the free-tier model allowlist while the Free-Tier Model Gate is on, keyed by feature (chat, voiceConversation, tts, soundEffects, music, image, video). models: "inherit" (the default) uses Free-Tier Allowed Models and the gate scope; a list of model IDs makes only those free for that feature. allowApiKey: false makes API key calls to that feature paid-only. A feature or field left out keeps the platform-wide behavior.',
+    category: 'SecOps',
+    group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
+    order: 4,
+    dependsOn: 'freeTierModelGateEnabled',
+    hideFromSettingsList: true, // no admin editor
+    schema: FreeTierFeatureAccessSchema,
   }),
   // Tiers resolve in b4m-core/services/src/thinkingVisibility.ts. Multi-turn tool replay is
   // unaffected: provider thinking blocks still go back to the provider whatever the level.

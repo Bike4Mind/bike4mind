@@ -124,7 +124,10 @@ const handler = baseApi({ auth: 'jwtOnly' }).post<Request>(async (req, res) => {
   const agentId = getSettingsValue('voiceRealtimeAgentId', settings);
   if (!apiKey || !agentId) throw notConfiguredError();
 
-  const admission = await createModelAdmission(user);
+  const admission = await createModelAdmission(user, undefined, false, {
+    feature: 'voiceConversation',
+    viaApiKey: Boolean(req.apiKeyInfo),
+  });
   await admission.assert(CONVERSATIONAL_VOICE_MODEL_ID);
 
   let session = null;

@@ -1,5 +1,11 @@
 import { withholdAdminRole } from '../auth/apiKeyAdminScope';
-import { NotFoundError, type IUserDocument, type ModelBackend } from '@bike4mind/common';
+import {
+  NotFoundError,
+  type FreeTierCall,
+  type FreeTierFeature,
+  type IUserDocument,
+  type ModelBackend,
+} from '@bike4mind/common';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { createModelAdmission } from './modelAdmission';
 
@@ -9,7 +15,8 @@ export async function assertMediaModelAdmission(
   modelId: string,
   adminRoleWithheld?: boolean,
   organizationId?: string | null,
-  orgModelBackend?: ModelBackend | null
+  orgModelBackend?: ModelBackend | null,
+  call?: FreeTierCall
 ): Promise<void> {
   const loaded = typeof user === 'string' ? await userRepository.findById(user) : user;
   if (!loaded) throw new NotFoundError('User not found');
@@ -17,9 +24,7 @@ export async function assertMediaModelAdmission(
     adminRoleWithheld ? withholdAdminRole(loaded) : loaded,
     undefined,
     false,
-    {
-      organizationId,
-    }
+    { ...call, organizationId }
   );
   await admission.assert(modelId, { orgModelBackend });
 }
@@ -33,7 +38,8 @@ export async function isMediaModelAdmitted(
   modelId: string,
   adminRoleWithheld?: boolean,
   organizationId?: string | null,
-  orgModelBackend?: ModelBackend | null
+  orgModelBackend?: ModelBackend | null,
+  call?: FreeTierCall
 ): Promise<boolean> {
   const loaded = await userRepository.findById(userId);
   if (!loaded) return false;
@@ -41,7 +47,7 @@ export async function isMediaModelAdmitted(
     adminRoleWithheld ? withholdAdminRole(loaded) : loaded,
     undefined,
     false,
-    { organizationId }
+    { ...call, organizationId }
   );
   return admission.admits(modelId, { orgModelBackend });
 }
@@ -49,9 +55,40 @@ export async function isMediaModelAdmitted(
 export async function filterAdmittedMediaModels<Model extends { id: string }>(
   user: IUserDocument,
   models: Model[],
-  organizationId?: string | null
+  organizationId?: string | null,
+  call?: FreeTierCall
 ): Promise<Model[]> {
-  const admission = await createModelAdmission(user, undefined, false, { organizationId });
+  const admission = await createModelAdmission(user, undefined, false, { ...call, organizationId });
   const admitted = await Promise.all(models.map(model => admission.admits(model.id)));
   return models.filter((_model, index) => admitted[index]);
+}
+
+/** assertMediaModelAdmission and isMediaModelAdmitted under one feature's free-tier rule, for service wiring. */
+export function mediaModelAdmissionFor(feature: FreeTierFeature) {
+  return {
+    assert: (
+      user: string | IUserDocument,
+      modelId: string,
+      adminRoleWithheld?: boolean,
+      organizationId?: string | null,
+      orgModelBackend?: ModelBackend | null,
+      viaApiKey?: boolean
+    ): Promise<void> =>
+      assertMediaModelAdmission(user, modelId, adminRoleWithheld, organizationId, orgModelBackend, {
+        feature,
+        viaApiKey,
+      }),
+    isAdmitted: (
+      userId: string,
+      modelId: string,
+      adminRoleWithheld?: boolean,
+      organizationId?: string | null,
+      orgModelBackend?: ModelBackend | null,
+      viaApiKey?: boolean
+    ): Promise<boolean> =>
+      isMediaModelAdmitted(userId, modelId, adminRoleWithheld, organizationId, orgModelBackend, {
+        feature,
+        viaApiKey,
+      }),
+  };
 }

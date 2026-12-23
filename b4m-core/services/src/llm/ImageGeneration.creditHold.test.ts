@@ -146,7 +146,12 @@ const makeService = (
     wsHttpsUrl: 'https://ws.example.com',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a partial db fake for the billing path only
   } as any);
-  const run = (questId: string, adminRoleWithheld?: boolean, completionRun?: CompletionRunAttribution) =>
+  const run = (
+    questId: string,
+    adminRoleWithheld?: boolean,
+    completionRun?: CompletionRunAttribution,
+    apiKeyId?: string
+  ) =>
     service.process({
       body: {
         sessionId: 'session1',
@@ -156,6 +161,7 @@ const makeService = (
         model: MODEL,
         adminRoleWithheld,
         run: completionRun,
+        apiKeyId,
       },
       logger: silentLogger,
     });
@@ -180,10 +186,26 @@ describe('ImageGenerationService credit hold', () => {
     });
     const { run } = makeService(wallet, assertAdmission);
     await run('paid-only', true);
-    expect(assertAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'user1' }), MODEL, true, undefined);
+    expect(assertAdmission).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user1' }),
+      MODEL,
+      true,
+      undefined,
+      undefined,
+      false
+    );
     expect(wallet.state.balance).toBe(10_000);
     expect(wallet.users.incrementCredits).not.toHaveBeenCalled();
     expect(mockGeminiGenerate).not.toHaveBeenCalled();
+  });
+
+  it('tells the queue-side admission that an API key made the request', async () => {
+    const assertAdmission = vi.fn(async (..._args: unknown[]) => {
+      throw new Error('paid plan required');
+    });
+    const { run } = makeService(makeWallet(10_000), assertAdmission);
+    await run('keyed', undefined, undefined, 'key-1');
+    expect(assertAdmission.mock.lastCall?.[5]).toBe(true);
   });
 
   it('refuses a paid-only image before enqueueing and gates the selected model', async () => {
@@ -196,6 +218,7 @@ describe('ImageGenerationService credit hold', () => {
       service.invoke({
         userId: 'user1',
         adminRoleWithheld: true,
+        apiKeyId: 'key-1',
         body: {
           sessionId: 'session1',
           questId: 'quest1',
@@ -204,7 +227,7 @@ describe('ImageGenerationService credit hold', () => {
         },
       })
     ).rejects.toBe(refusal);
-    expect(assertAdmission).toHaveBeenCalledWith('user1', ImageModels.GPT_IMAGE_2, true, undefined);
+    expect(assertAdmission).toHaveBeenCalledWith('user1', ImageModels.GPT_IMAGE_2, true, undefined, undefined, true);
   });
 
   it('lets only as many concurrent generations through as the balance covers', async () => {

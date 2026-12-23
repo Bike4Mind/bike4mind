@@ -2,6 +2,7 @@ import { baseApi } from '@server/middlewares/baseApi';
 import { sessionRepository, agentRepository, sessionAgentConfigRepository } from '@bike4mind/database';
 import { BadRequestError, NotFoundError } from '@bike4mind/utils';
 import { assertSessionAccess } from '@bike4mind/server-utils/utils/sessionAccess';
+import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import type { ISessionAgentConfigDocument, RepositoryPatch } from '@bike4mind/common';
 import { z } from 'zod';
 
@@ -91,6 +92,7 @@ const handler = baseApi()
 
     await assertStillWritable(req.user!, sessionId);
 
+    const adminRoleWithheld = adminRoleWithheldFor(req.apiKeyInfo);
     let config;
     if (existingConfig) {
       // Re-stamp userId to the caller on every update: this config's userId is who the
@@ -104,6 +106,9 @@ const handler = baseApi()
       const patch: RepositoryPatch<ISessionAgentConfigDocument> = {
         id: existingConfig.id,
         userId: req.user!.id,
+        // Re-stamped with userId: a save replaces the whole prompt and schedule, so the last one decides.
+        savedViaApiKey: Boolean(req.apiKeyInfo),
+        adminRoleWithheld,
       };
       for (const [key, value] of Object.entries(proactive)) {
         patch[`proactiveMessaging.${key}`] = value;
@@ -120,6 +125,8 @@ const handler = baseApi()
         agentId,
         userId: req.user!.id,
         proactiveMessaging: validatedData.proactiveMessaging,
+        savedViaApiKey: Boolean(req.apiKeyInfo),
+        adminRoleWithheld,
       });
     }
 

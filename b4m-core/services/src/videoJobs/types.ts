@@ -7,6 +7,7 @@ import type {
   GenerationJobSource,
   IGenerationJobDocumentOf,
   IGenerationJobRepository,
+  ModelBackend,
   UsageEventStatus,
   VideoGenerationSettings,
   VideoInputImageRef,
@@ -78,7 +79,9 @@ export type CreateVideoJobDeps = VideoJobDeps & {
     userId: string,
     modelId: string,
     adminRoleWithheld?: boolean,
-    organizationId?: string | null
+    organizationId?: string | null,
+    orgModelBackend?: ModelBackend | null,
+    viaApiKey?: boolean
   ): Promise<void>;
   engine: Pick<GenerationJobEngine, 'failBeforeStart'>;
 };

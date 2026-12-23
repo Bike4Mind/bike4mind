@@ -562,6 +562,7 @@ export class ChatCompletionInvoke {
         models: modelInfo,
         enforceCredits: enforceCredits === true,
         freeTierAllowedModels,
+        call: { feature: 'chat', viaApiKey: authOrigin === 'apiKey' },
         orgModelPolicy: readOrgModelPolicy(organization?.modelPolicy),
       });
       for (const gatedModelId of [originalModel, ...researchModelIds]) {

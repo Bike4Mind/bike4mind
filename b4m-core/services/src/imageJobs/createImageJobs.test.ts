@@ -288,6 +288,12 @@ describe('createImageJobs', () => {
       expect(holdCredits).not.toHaveBeenCalled();
     });
 
+    it('tells admission that an API key made the call', async () => {
+      const { deps } = makeDeps();
+      await run(deps, validRequest, { apiKeyId: 'key-1' });
+      expect(vi.mocked(deps.assertModelAdmission).mock.lastCall?.[5]).toBe(true);
+    });
+
     it('lets a rejected model admission propagate before any hold', async () => {
       const refusal = new Error('paid plan required');
       const { deps } = makeDeps({ assertModelAdmission: vi.fn().mockRejectedValue(refusal) });

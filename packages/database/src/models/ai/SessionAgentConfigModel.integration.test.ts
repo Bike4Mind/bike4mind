@@ -51,3 +51,34 @@ describe('sessionAgentConfigRepository.updateBySessionAndAgent', () => {
     expect(await repo.findBySessionAndAgent('session-1', 'agent-a')).toMatchObject({ userId: 'owner' });
   });
 });
+
+describe('saved API key scope', () => {
+  const read = async () => (await repo.findBySessionAndAgent('session-1', 'agent-a'))!;
+
+  it('is absent on a config saved without it', async () => {
+    expect(await read()).not.toHaveProperty('savedViaApiKey');
+    expect(await read()).not.toHaveProperty('adminRoleWithheld');
+  });
+
+  it('is stored on create and follows the last save, by id as the queue worker reads it', async () => {
+    const created = await repo.create({ ...config('agent-c'), savedViaApiKey: true, adminRoleWithheld: true });
+    expect(await repo.findById(created.id)).toMatchObject({ savedViaApiKey: true, adminRoleWithheld: true });
+
+    const { id } = await read();
+    for (const auth of [
+      { savedViaApiKey: true, adminRoleWithheld: true },
+      { savedViaApiKey: true, adminRoleWithheld: false },
+      { savedViaApiKey: false, adminRoleWithheld: false },
+    ]) {
+      await repo.update({ id, userId: 'owner', ...auth, 'proactiveMessaging.enabled': true });
+      expect(await repo.findById(id)).toMatchObject({ ...auth, proactiveMessaging: { systemPrompt: 'keep' } });
+    }
+  });
+
+  it('survives the timestamp a sent message writes', async () => {
+    const { id } = await read();
+    await repo.update({ id, savedViaApiKey: true, adminRoleWithheld: true });
+    await repo.updateLastProactiveMessageAt('session-1', 'agent-a', new Date());
+    expect(await repo.findById(id)).toMatchObject({ savedViaApiKey: true, adminRoleWithheld: true });
+  });
+});

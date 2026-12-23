@@ -1,4 +1,10 @@
-import { readOrgModelPolicy, type IUserDocument, type ModelInfo, type ReadOrgModelPolicy } from '@bike4mind/common';
+import {
+  readOrgModelPolicy,
+  type FreeTierCall,
+  type IUserDocument,
+  type ModelInfo,
+  type ReadOrgModelPolicy,
+} from '@bike4mind/common';
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { organizationRepository } from '@bike4mind/database/models/infra/admin/OrganizationModel';
 import {
@@ -18,13 +24,15 @@ import { getUserEntitlements } from '../entitlements/index';
  * executeCompletion and the agent executor). Pass the resolved catalog so a disabled model, or an
  * unpriced text model while credits are enforced, is refused too. `systemModel` skips the per-user
  * picker access rules and the free-tier gate for a model the platform chose (the operations model, a fixed default).
+ * `feature` and `viaApiKey` apply that feature's free-tier rule; without a feature the platform allowlist decides.
  * `organizationId` applies that org's model policy; a system model skips it, since the org did not pick it.
  */
 export async function createModelAdmission(
   user: IUserDocument,
   models?: ModelInfo[],
   systemModel = false,
-  opts: {
+  opts: FreeTierCall & {
+    featureAdminRoleWithheld?: boolean;
     organizationId?: string | null;
     getOrgModelBackend?: ModelAdmissionInput['getOrgModelBackend'];
     /** Trusted parsed snapshot already loaded for this execution; explicit null is unrestricted. */
@@ -46,6 +54,8 @@ export async function createModelAdmission(
     models,
     enforceCredits,
     freeTierAllowedModels,
+    call: { feature: opts.feature, viaApiKey: opts.viaApiKey },
+    featureAdminRoleWithheld: opts.featureAdminRoleWithheld,
     orgModelPolicy: systemModel
       ? null
       : opts.orgModelPolicy === undefined

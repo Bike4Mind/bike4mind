@@ -346,6 +346,8 @@ const handler = baseApi({ auth: true }).post(
         throw new BadRequestError('No LLM models with tool support available.');
       }
       const admission = await createModelAdmission(user, availableModels, false, {
+        feature: 'chat',
+        viaApiKey: Boolean(req.apiKeyInfo),
         organizationId: resolveRequestBillingOrgId(req),
       });
       let modelInfo: ModelInfo | undefined;

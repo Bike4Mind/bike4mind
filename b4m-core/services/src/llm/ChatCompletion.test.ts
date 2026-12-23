@@ -70,6 +70,7 @@ import {
   federatedSharedKeyProviders,
 } from '@bike4mind/llm-adapters';
 import {
+  type FreeTierFeatureAccess,
   ADAPTIVE_THINKING_MAX_TOKENS_FLOOR,
   ADMIN_ASSISTANT_SURFACE,
   ADMIN_ASSISTANT_TOOL_NAMES,
@@ -107,6 +108,7 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
 import { SkillsFeature } from './features/SkillsFeature';
 import { LakeMemoryFeature, KnowledgeRetrievalFeature } from './ChatCompletionFeatures';
+import { QuestStartBodySchema } from './questStartBody';
 import { monthlySpendPeriod } from '@bike4mind/common';
 import type { ISkill, IDataLakeDocument, IUserDocument } from '@bike4mind/common';
 import { runWithFakeTimers } from './__tests__/helpers/fakeTimers';
@@ -1012,7 +1014,7 @@ describe('ChatCompletionProcess', () => {
         } as any); // any: minimal backend shape, as elsewhere in this file
         return { body, complete };
       };
-      const gateOn = async () => {
+      const gateOn = async (featureRules?: FreeTierFeatureAccess) => {
         const [requested] = (await mockedGetAvailableModels()) as unknown as Array<Record<string, unknown>>;
         mockedGetAvailableModels.mockResolvedValue([requested, gatedSuccessor] as never);
         vi.mocked(resolveDeprecatedModelId).mockImplementationOnce(() => ChatModels.GPT4_1);
@@ -1021,7 +1023,9 @@ describe('ChatCompletionProcess', () => {
             ? true
             : key === 'freeTierAllowedModels'
               ? ['some-free-model']
-              : undefined) as typeof getSettingsValue);
+              : key === 'freeTierFeatureAccess'
+                ? featureRules
+                : undefined) as typeof getSettingsValue);
         onTestFinished(() => mockedGetSettingsValue.mockReset());
       };
 
@@ -1037,6 +1041,28 @@ describe('ChatCompletionProcess', () => {
           type: 'error',
           reply: expect.stringContaining('requires a paid plan'),
         });
+      });
+
+      it.each([
+        ['session', 'session', undefined],
+        ['API key', 'apiKey', 'key-1'],
+        ['legacy API key', undefined, 'key-1'],
+      ] as const)('applies the chat rule to a queued %s turn', async (_label, authOrigin, apiKeyId) => {
+        const { body, complete } = turn();
+        await gateOn({ chat: { models: [ChatModels.GPT4_1], allowApiKey: false } });
+        Object.assign(service, { getEntitlements: vi.fn().mockResolvedValue(['base']) });
+
+        const queued = QuestStartBodySchema.parse({ ...body, authOrigin, apiKeyId });
+        await service.process({ body: queued, logger: mockLogger }).catch(() => undefined);
+
+        if (authOrigin === 'session') expect(complete).toHaveBeenCalled();
+        else {
+          expect(complete).not.toHaveBeenCalled();
+          expect(mockDb.quests.update.mock.calls.at(-1)?.[0]).toMatchObject({
+            type: 'error',
+            reply: expect.stringContaining('with an API key requires a paid plan'),
+          });
+        }
       });
 
       it('answers a failed entitlement read with a retryable error, not the upgrade prompt', async () => {
@@ -16866,10 +16892,10 @@ describe('prompt moderation', () => {
     } else {
       expect(completeModel).toHaveBeenCalledTimes(1);
       expect(applyModerationHit).not.toHaveBeenCalled();
-      expect(mockLogger.info).toHaveBeenCalledWith(
-        expect.stringContaining('below the block floor'),
-        { provider: 'openai', categories: ['violence'] }
-      );
+      expect(mockLogger.info).toHaveBeenCalledWith(expect.stringContaining('below the block floor'), {
+        provider: 'openai',
+        categories: ['violence'],
+      });
     }
   });
 

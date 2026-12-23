@@ -1492,6 +1492,8 @@ async function runExecution(
     // Same admission rule as chat (b4m-core/services/src/llm/modelAdmission.ts), after the remap so the
     // model that actually runs is the one checked. Admission only: billing stays per-iteration.
     const modelAdmission = await createModelAdmission(user as IUserDocument, models, false, {
+      feature: 'chat',
+      viaApiKey: executionTurnAuth(execution).authOrigin === 'apiKey',
       organizationId: execution.organizationId,
       orgModelPolicy,
     });
@@ -4923,6 +4925,8 @@ async function processSubagentDispatch(
       : runnableModels;
 
     const modelAdmission = await createModelAdmission(user as IUserDocument, models, false, {
+      feature: 'chat',
+      viaApiKey: executionTurnAuth(child).authOrigin === 'apiKey',
       organizationId: child.organizationId,
       orgModelPolicy,
     });

@@ -172,7 +172,7 @@ re-deciding per endpoint:
 | A run budget change that does not raise it: the new budget is not above the current one, or the run was minted without a budget | `409` | `run_budget_not_raised` |
 | Malformed path/query resource id | `404` | - |
 | Concurrent write lost to another request on the same resource | `409` | - (the loser undoes any side effect, such as refunding a credit reserve; callers retry) |
-| Free-tier account calls a model that needs a paid plan (admin-set free-tier allowlist) | `403` | `model_requires_subscription` (upgrade, or choose a free-tier model from `GET /api/v1/models`) |
+| Free-tier account calls a model that needs a paid plan (admin-set free-tier allowlist and per-feature rules), or calls with an API key a feature whose rule makes key calls paid-only | `403` | `model_requires_subscription` (upgrade, or choose a free-tier model from `GET /api/v1/models`; `reason: "api_key_requires_subscription"` means the feature takes no API key calls from free accounts, so another model does not help) |
 | Org-billed API key names a billing organization other than its own | `403` | `billing_organization_mismatch` |
 | The caller's organization policy does not allow the requested model | `403` | `org_model_not_allowed` (choose a model from `GET /api/v1/models`, which lists only allowed ones) |
 | The request names a built-in tool the caller's organization policy does not allow | `403` | `org_tool_not_allowed` (drop the tool from the request) |

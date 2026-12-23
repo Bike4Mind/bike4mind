@@ -172,9 +172,13 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   const elevenLabsAgentId = voiceAgent.elevenLabsAgentId;
 
   const reasoningModelId = remapVoiceModel((bodyModelId ?? DEFAULT_MODEL) as ChatModelName);
-  const admission = await createModelAdmission(req.user!);
+  const admission = await createModelAdmission(req.user!, undefined, false, {
+    feature: 'voiceConversation',
+    viaApiKey: Boolean(req.apiKeyInfo),
+  });
   await admission.assert(CONVERSATIONAL_VOICE_MODEL_ID);
-  await admission.assert(reasoningModelId);
+  // The reasoning model answers as a chat turn, which the proxy admits under the chat rule.
+  await admission.assert(reasoningModelId, { feature: 'chat' });
 
   // Before the notebook, the provider and the hold, so a refused call leaves nothing behind. A
   // reconnect keeps the slot its call already holds, and is never paused mid-call.

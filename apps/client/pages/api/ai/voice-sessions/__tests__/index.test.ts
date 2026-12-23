@@ -211,7 +211,10 @@ describe('POST /api/ai/voice-sessions upstream failures', () => {
     const { res } = await callRoute();
     expect(res._getStatusCode()).toBe(403);
     expect(assertAdmission).toHaveBeenCalledWith('gpt-realtime-1.5');
-    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'user-1' }));
+    expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'user-1' }), undefined, false, {
+      feature: 'voiceConversation',
+      viaApiKey: false,
+    });
     expect(mockCreateSession).not.toHaveBeenCalled();
     expect(mockOpenVoiceHold).not.toHaveBeenCalled();
     expect(mockPost).not.toHaveBeenCalled();

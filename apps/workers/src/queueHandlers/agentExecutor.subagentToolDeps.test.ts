@@ -4,8 +4,26 @@ vi.mock('@bike4mind/server-utils/utils/thinkingVisibility', () => ({
 }));
 
 // Model admission reads admin settings from the real repository; these tests exercise other gates.
+const createModelAdmissionMock = vi.hoisted(() =>
+  vi.fn(async (..._args: unknown[]) => ({ admits: async () => true, assert: async () => {} }))
+);
 vi.mock('@bike4mind/server-utils/billing/meterPlatformCompletion', () => ({
-  createModelAdmission: async () => ({ admits: async () => true, assert: async () => {} }),
+  createModelAdmission: createModelAdmissionMock,
+}));
+
+vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({
+  keySpendMeterDb: {
+    userApiKeys: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      incrementSpend: vi.fn().mockResolvedValue(undefined),
+    },
+    oauthGrants: {
+      findSpendState: vi.fn().mockResolvedValue(null),
+      findSpendStateById: vi.fn().mockResolvedValue(null),
+      incrementMonthlySpend: vi.fn().mockResolvedValue(undefined),
+      incrementMonthlySpendById: vi.fn().mockResolvedValue(undefined),
+    },
+  },
 }));
 
 // Drives the real `handler` through a `dag_node_dispatch` message and asserts what
@@ -260,6 +278,21 @@ describe('processSubagentDispatch tool deps', () => {
       );
       expect(llm.currentModel).toBe(SUCCESSOR_ID);
       expect(deps.model).toBe(SUCCESSOR_ID);
+    } finally {
+      vi.mocked(agentExecutionRepository.findById).mockResolvedValue(childDoc as never);
+    }
+  });
+
+  it.each([
+    ['a session', { authOrigin: 'session' }, false],
+    ['a key', { authOrigin: 'apiKey', apiKeyId: 'key-1' }, true],
+    ['a key, saved before its origin was', { apiKeyId: 'key-1' }, true],
+  ])('admits the subagent model under the chat rule for %s', async (_label, fields, viaApiKey) => {
+    const { agentExecutionRepository } = await import('@bike4mind/database');
+    vi.mocked(agentExecutionRepository.findById).mockResolvedValue({ ...childDoc, ...fields } as never);
+    try {
+      await dispatchWithSession(baseSession);
+      expect(createModelAdmissionMock.mock.lastCall?.[3]).toMatchObject({ feature: 'chat', viaApiKey });
     } finally {
       vi.mocked(agentExecutionRepository.findById).mockResolvedValue(childDoc as never);
     }

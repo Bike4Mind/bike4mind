@@ -289,7 +289,8 @@ export const imageGenerationTool: ToolDefinition = {
         context,
         await createToolModelAdmission(context),
         model,
-        'image_generation'
+        'image_generation',
+        { feature: 'image', viaApiKey: context.authOrigin === 'apiKey' }
       );
       if (refusal) return refusal;
 

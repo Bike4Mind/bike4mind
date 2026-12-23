@@ -271,6 +271,8 @@ export interface CompletionParams {
     keyId: string;
     keyName: string;
   };
+  /** Whether an API key authenticated the call; needed when `apiKeyInfo` can be absent for one. Defaults to its presence. */
+  viaApiKey?: boolean;
   /**
    * When set, this completion's credits are reserved from and settled to the
    * organization's shared pool (`ownerType: Organization`) instead of the
@@ -809,6 +811,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     models,
     enforceCredits: Boolean(enforceCredits),
     freeTierAllowedModels,
+    call: { feature: 'chat', viaApiKey: params.viaApiKey ?? Boolean(apiKeyInfo) },
     orgModelPolicy,
   }).assert(model);
 

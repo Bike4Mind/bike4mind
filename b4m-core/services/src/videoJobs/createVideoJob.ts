@@ -51,7 +51,9 @@ export async function createVideoJob(
     input.user.id,
     request.model,
     input.user.adminRoleWithheld,
-    input.user.organizationId
+    input.user.organizationId,
+    undefined,
+    Boolean(input.apiKeyId)
   );
   if (!deps.providers.get(caps.provider)) {
     return {

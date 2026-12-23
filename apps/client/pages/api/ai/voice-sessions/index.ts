@@ -135,7 +135,12 @@ const handler = baseApi().post(async (req, res) => {
   const reservedCredits = usdToCredits(REALTIME_VOICE_RESERVE_USD);
 
   const realtimeModel = 'gpt-realtime-1.5';
-  await (await createModelAdmission(req.user!)).assert(realtimeModel);
+  await (
+    await createModelAdmission(req.user!, undefined, false, {
+      feature: 'voiceConversation',
+      viaApiKey: Boolean(req.apiKeyInfo),
+    })
+  ).assert(realtimeModel);
 
   const openaiApiKey = await apiKeyService.getEffectiveApiKey(
     req.user?.id,
