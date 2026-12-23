@@ -67,7 +67,13 @@ function appendVary(res: Response, value: string): void {
   res.setHeader('Vary', `${current}, ${value}`);
 }
 
-export async function sendMaybeGzip(req: Request, res: Response, body: unknown): Promise<void> {
+export async function sendMaybeGzip(
+  req: Request,
+  res: Response,
+  body: unknown,
+  /** Metric label for a route with path params, whose own path would be a new label per id. */
+  routeLabel?: string
+): Promise<void> {
   const serialized = Buffer.from(JSON.stringify(body));
   const uncompressedBytes = serialized.byteLength;
 
@@ -75,9 +81,8 @@ export async function sendMaybeGzip(req: Request, res: Response, body: unknown):
   const shouldCompress =
     !gzipDisabled && uncompressedBytes >= GZIP_THRESHOLD_BYTES && clientAcceptsGzip(req.headers['accept-encoding']);
 
-  // Pathname only: the query string would make the metric dimension unbounded. A route with path
-  // params (/api/x/[id]) would still be high-cardinality here - give it a static label first.
-  const route = requestLogUrl((req.url ?? '').split('?')[0]);
+  // Pathname only: the query string would make the metric dimension unbounded.
+  const route = routeLabel ?? requestLogUrl((req.url ?? '').split('?')[0]);
 
   req.logger.withMetadata({ uncompressedBytes, route, compressed: shouldCompress }).info('api-response-size');
 

@@ -28,7 +28,7 @@ import {
 import { orgArtifactEraseCutoff } from './changes';
 import { prepareOrgArtifactFrame } from './orgArtifactHtml';
 import { loadPeople, UNKNOWN_PERSON } from './people';
-import { readOrgArtifactSource, type OrgArtifactSource } from './source';
+import { refusingTooComplex, readOrgArtifactSource, type OrgArtifactSource } from './source';
 
 type Accessible = { artifact: IOrgArtifact; organization: IOrganizationDocument; role: OrgArtifactRole };
 
@@ -140,7 +140,7 @@ export async function readOrgArtifact(
     artifact: summary,
     isSharingOn: await isOrgArtifactSharingOn(user, organization.id),
     version,
-    document: prepareOrgArtifactFrame(stored.content),
+    document: refusingTooComplex(() => prepareOrgArtifactFrame(stored.content)),
   };
 }
 
@@ -151,7 +151,7 @@ export async function previewOrgArtifact(
 ): Promise<OrgArtifactPreviewResponse> {
   const organization = await loadSharingOrganization(user, organizationId);
   const { html, notes } = await readOrgArtifactSource(user, source, organization.id);
-  return { document: prepareOrgArtifactFrame(html), notes };
+  return { document: refusingTooComplex(() => prepareOrgArtifactFrame(html)), notes };
 }
 
 export async function readOrgArtifactAccess(user: IUserDocument, id: string): Promise<OrgArtifactAccessResponse> {

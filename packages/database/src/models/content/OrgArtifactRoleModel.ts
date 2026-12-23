@@ -44,23 +44,33 @@ export const orgArtifactRoleRepository = {
   },
 
   /**
+   * Write to the organization inside the caller's transaction, and return it, or null once it is deleted.
+   *
+   * The write is the point. Ending a membership, deleting the organization and every change to one of its
+   * artifacts all write here, so two of them running at the same time conflict: one retries and sees the
+   * other, instead of committing on access that has just been taken away.
+   */
+  async holdOrganization(organizationId: string, session: mongoose.mongo.ClientSession) {
+    return Organization.findOneAndUpdate(
+      { _id: organizationId, deletedAt: null },
+      { $set: { updatedAt: new Date() } },
+      { session, returnDocument: 'after', runValidators: true }
+    ).lean();
+  },
+
+  /**
    * Give a current member a role. Returns false, granting nothing, when the person is not a member of the
    * organization or the artifact is not that organization's. Takes the caller's transaction, so a new
    * artifact and its first role can be saved together.
    *
-   * The write to the organization is the point: it makes a grant and a removal running at the same time
-   * conflict, so one retries and sees the other. Without it a grant could commit just after the removal
-   * cleared the person's roles, and that role would come back if they ever rejoined.
+   * Holds the organization, or a grant could commit just after a removal cleared the person's roles, and
+   * that role would come back if they ever rejoined.
    */
   async setForMember(
     { organizationId, orgArtifactId, userId, role }: SetOrgArtifactRoleInput,
     session: mongoose.mongo.ClientSession
   ): Promise<boolean> {
-    const organization = await Organization.findOneAndUpdate(
-      { _id: organizationId, deletedAt: null },
-      { $set: { updatedAt: new Date() } },
-      { session, returnDocument: 'after', runValidators: true }
-    ).lean();
+    const organization = await orgArtifactRoleRepository.holdOrganization(organizationId, session);
     if (!organization || !isOrgMember({ id: userId }, organization)) return false;
 
     const artifact = await OrgArtifactModel.exists({ _id: orgArtifactId, organizationId }).session(session);

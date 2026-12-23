@@ -6,6 +6,7 @@ import { readOrgArtifact } from '@bike4mind/server-utils/orgArtifacts/queries';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { csrfProtection } from '@server/middlewares/csrfProtection';
+import { sendMaybeGzip } from '@server/utils/sendMaybeGzip';
 
 const idSchema = z.string();
 const versionSchema = z.coerce.number().int().min(1).optional();
@@ -17,7 +18,8 @@ const handler = baseApi({ auth: 'jwtOnly' })
     asyncHandler<{}, unknown, unknown, { id?: string; version?: string }>(async (req, res) => {
       const version = versionSchema.parse(req.query.version);
       res.setHeader('Cache-Control', 'private, no-store');
-      res.json(await readOrgArtifact(req.user, idSchema.parse(req.query.id), version));
+      const artifact = await readOrgArtifact(req.user, idSchema.parse(req.query.id), version);
+      return sendMaybeGzip(req, res, artifact, '/api/org-artifacts/[id]');
     })
   )
   .put(

@@ -48,18 +48,20 @@ const audit = (
     targetId: detail ? `${artifact.id}:${detail}` : artifact.id,
   });
 
+/** Every change to a stored copy holds its organization, so it cannot commit on access that just ended. */
+async function holdOrganization(organizationId: string, session: ClientSession): Promise<void> {
+  if (!(await orgArtifactRoleRepository.holdOrganization(organizationId, session))) throw orgArtifactNotFound();
+}
+
 type NewVersion = { version: number; content: string; contentSize: number };
 
-/** Save a version and charge its bytes. The organization is read again here, inside the transaction. */
+/** Save a version and charge its bytes. */
 async function saveVersion(
   user: { id: string },
   artifact: { id: string; organizationId: string },
   { version, content, contentSize }: NewVersion,
   session: ClientSession
 ): Promise<void> {
-  const organization = await organizationRepository.findById(artifact.organizationId);
-  if (!organization) throw orgArtifactNotFound();
-  await checkOrganizationStorageLimit(organization, contentSize);
   await OrgArtifactVersionModel.create(
     [
       {
@@ -76,12 +78,20 @@ async function saveVersion(
   await organizationRepository.incrementCurrentStorage(artifact.organizationId, contentSize, session);
 }
 
+/** The organization is read again here, inside the transaction. */
+async function assertRoomFor(organizationId: string, contentSize: number): Promise<void> {
+  const organization = await organizationRepository.findById(organizationId);
+  if (!organization) throw orgArtifactNotFound();
+  await checkOrganizationStorageLimit(organization, contentSize);
+}
+
 /** Make a new version current, only if the one it replaces still is. */
 async function replaceCurrentVersion(
   user: { id: string },
   artifact: IOrgArtifact,
   next: Omit<NewVersion, 'version'>,
-  session: ClientSession
+  session: ClientSession,
+  { mustFit }: { mustFit: boolean }
 ): Promise<number> {
   const target = { id: String(artifact._id), organizationId: artifact.organizationId };
   const version = artifact.currentVersion + 1;
@@ -92,12 +102,14 @@ async function replaceCurrentVersion(
     { session, runValidators: true }
   );
   if (matchedCount !== 1) throw orgArtifactNotFound();
-  await saveVersion(user, target, { ...next, version }, session);
+  // Before the limit is checked, so a version that takes the place of an old one only needs the difference.
   await deleteOrgArtifactVersions(
     target.organizationId,
     { orgArtifactId: target.id, version: { $lte: version - ORG_ARTIFACT_MAX_VERSIONS } },
     session
   );
+  if (mustFit) await assertRoomFor(target.organizationId, next.contentSize);
+  await saveVersion(user, target, { ...next, version }, session);
   return version;
 }
 
@@ -123,6 +135,7 @@ export async function shareOrgArtifact(
       session
     );
     if (!isMember) throw orgArtifactNotFound();
+    await assertRoomFor(target.id, copy.contentSize);
     await saveVersion(user, created, { version: 1, content: copy.html, contentSize: copy.contentSize }, session);
     await audit(user, created, 'org_artifact.shared');
     return { id: created.id, currentVersion: 1 };
@@ -169,11 +182,13 @@ export async function updateOrgArtifact(
 
   return withTransaction(async session => {
     const { artifact } = await loadForUpdate();
+    await holdOrganization(artifact.organizationId, session);
     const currentVersion = await replaceCurrentVersion(
       user,
       artifact,
       { content: copy.html, contentSize: copy.contentSize },
-      session
+      session,
+      { mustFit: true }
     );
     const changed = { id: String(artifact._id), organizationId: artifact.organizationId };
     await audit(user, changed, 'org_artifact.updated', `version:${currentVersion}`);
@@ -189,6 +204,7 @@ export async function undoOrgArtifactUpdate(
 ): Promise<OrgArtifactChangeResponse> {
   return withTransaction(async session => {
     const { artifact, organization, role } = await loadLiveOrgArtifactAccess(user, id, 'edit');
+    await holdOrganization(artifact.organizationId, session);
     // Turned off is read-only, except that managers can still take something back.
     if (role !== 'manage') await assertOrgArtifactSharingOn(user, organization);
     await assertStillCurrent(artifact, version, name => `${name} updated this again, so it can't be undone.`);
@@ -202,7 +218,9 @@ export async function undoOrgArtifactUpdate(
       user,
       artifact,
       { content: previous.content, contentSize: previous.contentSize },
-      session
+      session,
+      // Taking something back must work in a full organization too. Old versions still make way for it.
+      { mustFit: false }
     );
     const changed = { id: String(artifact._id), organizationId: artifact.organizationId };
     await audit(user, changed, 'org_artifact.update_undone', `version:${currentVersion}`);
@@ -219,6 +237,7 @@ export async function changeOrgArtifactAccess(
 ): Promise<void> {
   await withTransaction(async session => {
     const { artifact, organization } = await loadLiveOrgArtifactAccess(user, id, 'manage');
+    await holdOrganization(artifact.organizationId, session);
     const orgArtifactId = String(artifact._id);
     const userId = change.target === 'member' ? change.userId.toLowerCase() : null;
     const before = userId ? await orgArtifactRoleRepository.findRole(orgArtifactId, userId) : artifact.everyoneRole;
@@ -258,6 +277,7 @@ export async function changeOrgArtifactAccess(
 export async function deleteOrgArtifact(user: IUserDocument, id: string): Promise<void> {
   await withTransaction(async session => {
     const { artifact } = await loadLiveOrgArtifactAccess(user, id, 'manage');
+    await holdOrganization(artifact.organizationId, session);
     await OrgArtifactModel.updateOne(
       { _id: artifact._id, deletedAt: null },
       { $set: { deletedAt: new Date(), deletedBy: user.id } },
@@ -276,6 +296,7 @@ export async function restoreOrgArtifact(user: IUserDocument, id: string): Promi
     if (!artifact.deletedAt) return;
     // Past its 30 days it is gone, even if the clean-up has not reached it yet.
     if (artifact.deletedAt < orgArtifactEraseCutoff()) throw orgArtifactNotFound();
+    await holdOrganization(artifact.organizationId, session);
     await OrgArtifactModel.updateOne(
       { _id: artifact._id },
       { $set: { deletedAt: null, deletedBy: null } },
@@ -289,6 +310,7 @@ export async function restoreOrgArtifact(user: IUserDocument, id: string): Promi
 export async function deleteEarlierOrgArtifactVersions(user: IUserDocument, id: string): Promise<number> {
   return withTransaction(async session => {
     const { artifact } = await loadLiveOrgArtifactAccess(user, id, 'manage');
+    await holdOrganization(artifact.organizationId, session);
     const target = { id: String(artifact._id), organizationId: artifact.organizationId };
     const deleted = await deleteOrgArtifactVersions(
       target.organizationId,

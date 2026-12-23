@@ -3,12 +3,16 @@ import {
   EXTERNAL_SHARING_BLOCKED_ERROR_CODE,
   organizationSharingPolicy,
 } from '@bike4mind/common';
-import { organizationRepository, projectRepository, sessionRepository } from '@bike4mind/database';
+import { organizationRepository, Project, Session } from '@bike4mind/database';
 import { artifactService } from '@bike4mind/services';
 import { ARTIFACT_DB, hideArtifactDenial } from '../artifacts/artifactAccess';
 import { assertNoTemporarySession } from '../sessions/temporarySessionGuard';
+import { isValidObjectId } from '../utils/objectId';
 import { ForbiddenError, NotFoundError, UnprocessableEntityError } from '../utils/errors';
 import { cleanOrgArtifactHtml, OrgArtifactTooComplexError, type CleanOrgArtifactHtml } from './orgArtifactHtml';
+
+/** An image-heavy page barely compresses, and it has to fit in one response of about 6 MB. */
+const ORG_ARTIFACT_MAX_BYTES = 5_000_000;
 
 export type OrgArtifactSource = { artifactId: string; version?: number };
 
@@ -41,13 +45,18 @@ export async function readOrgArtifactSource(
 
   const content = result.content?.content;
   if (!content) throw new UnprocessableEntityError('This version has no content to share.');
-  const cleaned = cleanForSharing(content);
-  return { ...cleaned, title: artifact.title, contentSize: Buffer.byteLength(cleaned.html, 'utf8') };
+  const cleaned = refusingTooComplex(() => cleanOrgArtifactHtml(content));
+  const contentSize = Buffer.byteLength(cleaned.html, 'utf8');
+  if (contentSize > ORG_ARTIFACT_MAX_BYTES) {
+    throw new UnprocessableEntityError('This artifact is too large to share. The limit is 5 MB.');
+  }
+  return { ...cleaned, title: artifact.title, contentSize };
 }
 
-function cleanForSharing(content: string): CleanOrgArtifactHtml {
+/** Answers a page past the cleaner's limits with its reason, not as a server error. */
+export function refusingTooComplex<T>(clean: () => T): T {
   try {
-    return cleanOrgArtifactHtml(content);
+    return clean();
   } catch (error) {
     if (error instanceof OrgArtifactTooComplexError) throw new UnprocessableEntityError(error.message);
     throw error;
@@ -56,18 +65,28 @@ function cleanForSharing(content: string): CleanOrgArtifactHtml {
 
 type SourceLocation = { organizationId?: string | null; sessionId?: string | null; projectId?: string | null };
 
-/** Same sources as publicationOrganizationIds in apps/client/server/services/publish/organizationPolicy.ts. */
+/**
+ * Same sources as publicationOrganizationIds in apps/client/server/services/publish/organizationPolicy.ts,
+ * and also a deleted chat or project: deleting it does not change whose content this is.
+ */
 async function sourceOrganizationIds({ organizationId, sessionId, projectId }: SourceLocation): Promise<Set<string>> {
   const ids = new Set<string>();
   const add = (id?: string | null) => {
     if (id) ids.add(String(id));
   };
   add(organizationId);
-  if (sessionId) {
-    add((await sessionRepository.findById(sessionId))?.organizationId);
-    for (const project of await projectRepository.findAllBySessionId(sessionId)) add(project.organizationId);
+  if (isValidObjectId(sessionId)) {
+    const session = await Session.findOne({ _id: sessionId }).setOptions({ includeDeleted: true });
+    add(session?.organizationId);
+    // Stored references can differ in case from the id.
+    const projects = await Project.find({ sessionIds: new RegExp(`^${sessionId}$`, 'i') }).setOptions({
+      includeDeleted: true,
+    });
+    for (const project of projects) add(project.organizationId);
   }
-  if (projectId) add((await projectRepository.findById(projectId))?.organizationId);
+  if (isValidObjectId(projectId)) {
+    add((await Project.findOne({ _id: projectId }).setOptions({ includeDeleted: true }))?.organizationId);
+  }
   return ids;
 }
 

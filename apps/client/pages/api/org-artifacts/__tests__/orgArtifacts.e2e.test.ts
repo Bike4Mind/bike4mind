@@ -5,10 +5,11 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
-import mongoose from 'mongoose';
+import mongoose, { type ClientSession } from 'mongoose';
 import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 import {
   Permission,
+  organizationStorageLimitBytes,
   type OrgArtifactAccessResponse,
   type OrgArtifactChangeResponse,
   type OrgArtifactListResponse,
@@ -20,7 +21,16 @@ import {
   settleAutoIndexBuilds,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../../packages/database/src/__test__/createMongoServer';
-import { Artifact, ArtifactContent, Organization, OrganizationAuditEventModel, User } from '@bike4mind/database';
+import {
+  Artifact,
+  ArtifactContent,
+  Organization,
+  OrganizationAuditEventModel,
+  Project,
+  Session,
+  User,
+} from '@bike4mind/database';
+import { outsideTransaction, withTransaction } from '@bike4mind/db-core';
 import { OrgArtifactModel } from '@bike4mind/database/models/content/OrgArtifactModel';
 import {
   OrgArtifactRoleModel,
@@ -78,6 +88,8 @@ afterAll(async () => {
   await replSet?.stop();
 });
 
+const requestLogger = { withMetadata: () => ({ info: () => undefined }) };
+
 async function call<T = unknown>(
   route: unknown,
   method: Method,
@@ -85,7 +97,7 @@ async function call<T = unknown>(
   { id, body, query }: { id?: string; body?: unknown; query?: Record<string, string> } = {}
 ): Promise<Result<T>> {
   const { req, res } = createMocks({ method, query: { ...query, ...(id ? { id } : {}) }, body: body as never });
-  Object.assign(req, { user: await User.findById(userId) });
+  Object.assign(req, { user: await User.findById(userId), logger: requestLogger });
   try {
     await (route as Route).routes[method]!(req, res);
   } catch (error) {
@@ -341,6 +353,67 @@ describe('sharing', () => {
     expect((await update('sharer', '<p>y</p>', 1, { organizationId: world.otherOrgId })).status).toBe(403);
   });
 
+  describe('content from an organization that blocks external sharing', () => {
+    const closedOrg = async () =>
+      String(
+        (
+          await Organization.create({
+            name: 'Closed',
+            personal: false,
+            userId: as('outsider'),
+            seats: 5,
+            users: [asMember(as('sharer'))],
+            sharingPolicy: { allowPublicLinks: true, allowExternalSharing: false, allowedDomains: [] },
+          })
+        )._id
+      );
+    // Raw inserts: only the fields the check reads matter here.
+    const insert = async (model: typeof Session | typeof Project, fields: Record<string, unknown>) => {
+      const _id = new mongoose.Types.ObjectId();
+      await (model as typeof Session).collection.insertOne({ _id, ...fields } as never);
+      return String(_id);
+    };
+    const refused = async (extra: Record<string, unknown>) => {
+      const body = { artifactId: await newArtifact(as('sharer'), ['<p>x</p>'], extra), organizationId: world.orgId };
+      expect((await call(preview, 'POST', as('sharer'), { body })).status).toBe(403);
+      expect((await call(collection, 'POST', as('sharer'), { body })).status).toBe(403);
+      expect((await update('sharer', '<p>y</p>', 1, extra)).status).toBe(403);
+    };
+
+    it.each([null, new Date()])('is refused by its chat, deleted at %s', async deletedAt => {
+      const organizationId = await closedOrg();
+      await refused({ sessionId: await insert(Session, { organizationId, deletedAt }) });
+    });
+
+    it.each([null, new Date()])('is refused by a project its chat is in, deleted at %s', async deletedAt => {
+      const sessionId = await insert(Session, { deletedAt: null });
+      await insert(Project, { organizationId: await closedOrg(), sessionIds: [sessionId], deletedAt });
+      await refused({ sessionId });
+    });
+
+    it.each([null, new Date()])('is refused by its project, deleted at %s', async deletedAt => {
+      const organizationId = await closedOrg();
+      await refused({ projectId: await insert(Project, { organizationId, sessionIds: [], deletedAt }) });
+    });
+
+    it('is shared when its chat belongs to nobody else', async () => {
+      const sessionId = await insert(Session, { organizationId: world.orgId, deletedAt: null });
+      expect((await share('sharer', await newArtifact(as('sharer'), ['<p>x</p>'], { sessionId }))).status).toBe(201);
+    });
+
+    it.each([null, new Date()])('refuses a temporary chat, deleted at %s', async deletedAt => {
+      await refused({ sessionId: await insert(Session, { retentionMode: 'temporary', deletedAt }) });
+    });
+  });
+
+  it('refuses a copy too large to send back', async () => {
+    const id = await newArtifact(as('sharer'), [`<p>${'x'.repeat(5_000_001)}</p>`]);
+    expect(await share('sharer', id)).toMatchObject({
+      status: 422,
+      message: 'This artifact is too large to share. The limit is 5 MB.',
+    });
+  });
+
   it('stores the cleaned page and says what was left out, with nothing about the original', async () => {
     const id = await newArtifact(as('sharer'), [
       '<p>Hi</p><script>alert(1)</script><img src="https://example.com/a.png">',
@@ -435,6 +508,68 @@ describe('updating', () => {
   });
 });
 
+describe('in a full organization', () => {
+  it('refuses an update but still undoes one', async () => {
+    await update('editor', '<p>second</p>', 1);
+    await Organization.updateOne({ _id: world.orgId }, { $set: { currentStorageSize: Number.MAX_SAFE_INTEGER } });
+    expect((await update('editor', '<p>third</p>', 2)).status).toBe(400);
+    expect((await call(undo, 'POST', as('editor'), { id: world.id, body: { version: 2 } })).status).toBe(200);
+  });
+
+  it('counts only the difference when a new version replaces the oldest', async () => {
+    for (let base = 1; base < 20; base++) await update('editor', `<p>${'x'.repeat(100)}</p>`, base);
+    await OrgArtifactVersionModel.updateOne({ orgArtifactId: world.id, version: 1 }, { $set: { contentSize: 10_000 } });
+    const limit = organizationStorageLimitBytes((await Organization.findById(world.orgId))!);
+    await Organization.updateOne({ _id: world.orgId }, { $set: { currentStorageSize: limit } });
+    expect((await update('editor', '<p>next</p>', 20)).status).toBe(200);
+    expect(await counter()).toBeLessThan(limit - 9_000);
+  });
+});
+
+describe('running at the same time as something that ends access', () => {
+  /** Runs `change` in the middle of `ending`, after both have read the state from before. */
+  const during = async (
+    ending: (session: ClientSession) => Promise<unknown>,
+    change: () => Promise<Result<unknown>>
+  ) => {
+    let attempts = 0;
+    let result: Result<unknown> | undefined;
+    await withTransaction(async session => {
+      attempts += 1;
+      await OrgArtifactRoleModel.find({ orgArtifactId: world.id }).lean();
+      if (attempts === 1) result = await outsideTransaction(change);
+      await ending(session);
+    });
+    return { attempts, status: result?.status };
+  };
+
+  it('a restore does not outlive the organization', async () => {
+    await remove('owner');
+    const { attempts, status } = await during(
+      async () => {
+        await orgArtifactRoleRepository.endForDeletedOrganization(world.orgId, as('owner'));
+        await Organization.updateOne({ _id: world.orgId, deletedAt: null }, { $set: { deletedAt: new Date() } });
+      },
+      () => call(restore, 'POST', as('owner'), { id: world.id })
+    );
+    expect({ attempts, status }).toEqual({ attempts: 2, status: 204 });
+    expect((await OrgArtifactModel.findById(world.id).lean())?.deletedAt).not.toBeNull();
+  });
+
+  it.each<[string, () => Promise<Result<unknown>>]>([
+    ['delete', () => remove('sharer')],
+    ['delete earlier versions', () => call(versions, 'DELETE', as('sharer'), { id: world.id })],
+    ['update', () => update('sharer', '<p>late</p>', 1)],
+  ])('%s and a revoked role never both use the old state', async (_name, change) => {
+    const { attempts, status } = await during(
+      session => orgArtifactRoleRepository.holdOrganization(world.orgId, session),
+      change
+    );
+    expect(status).toBeLessThan(300);
+    expect(attempts).toBe(2);
+  });
+});
+
 describe('access', () => {
   const change = (person: Person, body: unknown) => call(access, 'PUT', as(person), { id: world.id, body });
 
@@ -463,9 +598,11 @@ describe('access', () => {
 
   it('does not count as an update', async () => {
     const before = (await read('viewer')).data.artifact;
+    const updatedAt = async () => (await OrgArtifactModel.findById(world.id).lean())?.updatedAt;
+    const unchanged = await updatedAt();
     await change('sharer', { target: 'everyone', role: 'edit' });
     expect((await read('viewer')).data.artifact).toEqual({ ...before, role: 'edit' });
-    expect((await OrgArtifactModel.findById(world.id).lean())?.updatedAt.toISOString()).toBeDefined();
+    expect(await updatedAt()).toEqual(unchanged);
   });
 });
 
