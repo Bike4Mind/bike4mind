@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   getContentFromFabfile: vi.fn(),
   getFabFileByIdFromServer: vi.fn(),
   toast: { error: vi.fn(), success: vi.fn() },
+  realGetContentFromFabfile: undefined as undefined | ((args: { fileUrl?: string; mimeType?: string }) => Promise<string>),
 }));
 
 vi.mock('sonner', () => ({ toast: h.toast }));
@@ -47,7 +48,11 @@ vi.mock('@client/app/hooks/usePublishShare', () => ({
 vi.mock('@client/app/hooks/useAdminTools', () => ({ useAdminTools: () => ({ canUseAdminTools: false }) }));
 vi.mock('@client/app/hooks/data/artifacts', () => ({ useArtifact: () => ({ data: undefined }) }));
 vi.mock('@client/app/hooks/useArtifactPersistence', () => ({ useArtifactPersistence: () => ({ isPersisted: false }) }));
-vi.mock('@client/app/utils/fabFileUtils', () => ({ getContentFromFabfile: h.getContentFromFabfile }));
+vi.mock('@client/app/utils/fabFileUtils', async importOriginal => {
+  const actual = await importOriginal<typeof import('@client/app/utils/fabFileUtils')>();
+  h.realGetContentFromFabfile = actual.getContentFromFabfile;
+  return { getContentFromFabfile: h.getContentFromFabfile };
+});
 vi.mock('@client/app/utils/filesAPICalls', () => ({ getFabFileByIdFromServer: h.getFabFileByIdFromServer }));
 
 vi.mock('./EditFileDialog', () => ({ default: () => null }));
@@ -73,6 +78,7 @@ vi.mock('../common/DownloadMenu', () => ({
   copyToClipboard: h.copyToClipboard,
 }));
 
+import axios from 'axios';
 import KnowledgeViewer, { FileContent, setKnowledgeViewer } from './KnowledgeViewer';
 import type { IFabFileDocument } from '@bike4mind/common';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
@@ -188,6 +194,43 @@ describe('KnowledgeViewer copy button', () => {
     expect(h.toast.error).toHaveBeenCalledExactlyOnceWith('Failed to fetch file content');
     expect(h.copyToClipboard).not.toHaveBeenCalled();
     expectNoCheckMark(copyButton);
+  });
+
+  describe('with the real download', () => {
+    const textFile: TestFile = { fileName: 'notes.txt', mimeType: 'text/plain', fileSize: 10, fileUrl: FILE_URL };
+    const bytes = (text: string) => ({ data: new TextEncoder().encode(text).buffer });
+
+    beforeEach(() => {
+      h.getContentFromFabfile.mockImplementation(args => h.realGetContentFromFabfile!(args));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    it('downloads again on copy when the viewer could not download the file', async () => {
+      const get = vi
+        .spyOn(axios, 'get')
+        .mockRejectedValueOnce(new Error('network down'))
+        .mockResolvedValueOnce(bytes('real notes'));
+      await renderViewer(textFile);
+      expect(get).toHaveBeenCalledTimes(1);
+
+      const copyButton = await clickCopy();
+
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(h.copyToClipboard).toHaveBeenCalledExactlyOnceWith('real notes');
+      expect(h.toast.error).not.toHaveBeenCalled();
+      expect(screen.getByLabelText('Copied!')).toContainElement(copyButton);
+    });
+
+    it('shows the fetch error and no check mark when both downloads fail', async () => {
+      vi.spyOn(axios, 'get').mockRejectedValue(new Error('network down'));
+      await renderViewer(textFile);
+
+      const copyButton = await clickCopy();
+
+      expect(h.toast.error).toHaveBeenCalledExactlyOnceWith('Failed to fetch file content');
+      expect(h.copyToClipboard).not.toHaveBeenCalled();
+      expectNoCheckMark(copyButton);
+    });
   });
 
   it('copies the loaded text of a file with a link without fetching it again', async () => {

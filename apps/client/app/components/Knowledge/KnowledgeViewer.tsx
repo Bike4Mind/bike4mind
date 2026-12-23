@@ -1400,7 +1400,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
             break;
           }
           try {
-            text = (await getContentFromFabfile({ fileUrl: file.fileUrl, mimeType: file.mimeType })) || '';
+            text = (await getContentFromFabfile({ fileUrl: file.fileUrl, mimeType: file.mimeType, strict: true })) || '';
           } catch (error) {
             console.error('Error fetching file content:', error);
             toast.error('Failed to fetch file content');
@@ -2567,6 +2567,7 @@ export const FileContent = ({
               fileUrl: refreshedFile.fileUrl,
               mimeType: file.mimeType,
               bustCache,
+              strict: true,
             });
             showText(fetchedContent || '');
             return;
@@ -2577,6 +2578,8 @@ export const FileContent = ({
           fileUrl: signedUrl,
           mimeType: file.mimeType,
           bustCache,
+          // Strict, so a failed download is not saved as loaded text that copy would reuse.
+          strict: true,
         });
 
         showText(fetchedContent || '');
