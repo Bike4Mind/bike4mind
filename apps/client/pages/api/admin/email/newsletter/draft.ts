@@ -7,10 +7,7 @@ import {
   NewsletterIssueSchema,
   requireEnv,
 } from '@bike4mind/common';
-import {
-  ADMIN_EMAIL_MARKETING_TAB_SLUG,
-  EMAIL_MARKETING_SEARCH_KEYS,
-} from '@client/app/components/admin/email/emailMarketingSearch';
+import { buildEmailCampaignLink } from '@client/app/components/admin/email/emailCampaignLink';
 import { saveNewsletterDraft } from '@server/email/saveNewsletterDraft';
 import { adminApi } from '@server/middlewares/adminApi';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
@@ -24,13 +21,6 @@ const DraftBodySchema = z
     offerEndsInHours: z.number().int().min(1).max(EMAIL_COMPUTED_VARIABLE_MAX_OFFSET_HOURS).optional(),
   })
   .strict();
-
-const campaignAdminUrl = (appUrl: string, campaignId: string) => {
-  const url = new URL('/admin', appUrl);
-  url.searchParams.set('tab', ADMIN_EMAIL_MARKETING_TAB_SLUG);
-  url.searchParams.set(EMAIL_MARKETING_SEARCH_KEYS.campaign, campaignId);
-  return url.toString();
-};
 
 /**
  * Saves an authored newsletter issue as a template and a draft campaign, keyed by `issue.id`: posting the
@@ -74,7 +64,7 @@ const handler = adminApi({
     campaignId: job.id,
     status: job.status,
     audienceCount,
-    adminUrl: campaignAdminUrl(appUrl, job.id),
+    adminUrl: buildEmailCampaignLink(appUrl, job.id),
     warnings,
   });
 });
