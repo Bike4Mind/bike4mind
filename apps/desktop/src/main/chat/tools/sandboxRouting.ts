@@ -195,6 +195,8 @@ export function networkReason(scan: ShellScan, includeNpmPack = true): string | 
   if (sending) return sending;
   if (scan.remoteTree) return 'a clone from another computer';
   for (const entry of scan.commands) {
+    // As with xargs, a program find runs stays in the sandbox unless it is an outbound reason above.
+    if (entry.runByFind) continue;
     const reason = commandNetworkReason(entry.text);
     if (reason && (includeNpmPack || reason !== 'npm pack')) return reason;
   }

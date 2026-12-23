@@ -132,6 +132,8 @@ export interface ShellCommand {
   deletes?: true;
   /** For a deleting part: the paths it names and the folder it runs in, so a delete is placed on its own. */
   deletedPlaces?: string[];
+  /** A program a `find` action runs, listed after the find's own part. sandboxRouting.ts routes by the find alone. */
+  runByFind?: true;
   /** This part only reads, by the same test as `ShellScan.readOnly`, which holds when every part does and nothing else writes. */
   readOnly?: true;
 }
@@ -1125,6 +1127,9 @@ function ansiCQuoted(root: Node, command: string): boolean {
 /** Text that starts a command or process substitution. */
 const SUBSTITUTION_START = /^(?:\$\(|`|[<>]\()/;
 
+/** `${x@P}` expands the value as a prompt, which runs the substitutions in it; no other `@` operator evaluates one. */
+const PROMPT_TRANSFORM = /\$\{!?(?:\w+|[@*#?$!-])(?:\[[^]*?\])?@P\}/y;
+
 const isBacktickSubstitution = (node: Node): boolean =>
   node.type === 'command_substitution' && node.text.startsWith('`');
 
@@ -1153,9 +1158,10 @@ function quotedText(node: Node): boolean {
 
 /**
  * Whether the script holds substitution text (`$(`, a backtick, `<(`, `>(`) that no substitution node's own delimiters,
- * quoted string, comment, quoted here-doc body or backslash escape covers. Bash may run such text while the
- * scan lists no command for it, so the call is not fully read. A substitution node covers only its delimiters: its
- * content is checked like any other text, so a substitution nested in it is found too.
+ * quoted string, comment, quoted here-doc body or backslash escape covers, or a prompt transform none of the last
+ * four covers. Bash may run such text while the scan lists no command for it, so the call is not fully read. A
+ * substitution node covers only its delimiters: its content is checked like any other text, so a substitution nested
+ * in it is found too.
  */
 function holdsUncoveredSubstitutionText(root: Node): boolean {
   const base = root.startIndex;
@@ -1206,6 +1212,8 @@ function holdsUncoveredSubstitutionText(root: Node): boolean {
       continue;
     }
     if (SUBSTITUTION_START.test(text.slice(at, at + 2))) return true;
+    PROMPT_TRANSFORM.lastIndex = at;
+    if (PROMPT_TRANSFORM.test(text)) return true;
   }
   return false;
 }
@@ -2663,7 +2671,10 @@ export function findActions(args: readonly string[]): {
   for (let at = 0; at < words.length; at++) {
     const word = words[at] as string;
     if (/^-(exec|execdir|ok|okdir)$/.test(word)) {
-      const end = words.findIndex((value, index) => index > at && (value === ';' || value === '+'));
+      // `+` ends the action only straight after `{}`; anywhere else it is an argument.
+      const end = words.findIndex(
+        (value, index) => index > at && (value === ';' || (value === '+' && words[index - 1] === '{}'))
+      );
       if (end === -1) return { reach: 'write', untrackable: true, writer, removes, reads, runs };
       const inner = args.slice(at + 1, end);
       const values = words.slice(at + 1, end);
@@ -2717,6 +2728,18 @@ export function findActions(args: readonly string[]): {
     }
   }
   return { reach: write ? 'write' : 'read', untrackable, writer, removes, reads, runs };
+}
+
+/**
+ * Whether a jq or gh call has a word the hard floor may hold as a filter that reads the environment or comes from
+ * stdin. Wider than hardFloor.ts `readsEnvironment`, which decides; must stay in sync with it.
+ */
+function mayFilterEnvironment(tokens: readonly string[]): boolean {
+  const [program = '', ...args] = withoutWrappers(tokens);
+  if (!['jq', 'gh'].includes(programName(unquote(program)))) return false;
+  return args.some(
+    arg => /\$'|^\$"/.test(arg) || /\benv\b|\/dev\/(stdin|fd\/)|^(--jq=|-[a-z]*q)?-$/i.test(wordValue(arg))
+  );
 }
 
 /** Programs that delete each operand's whole tree, as `rm -rf` does. */
@@ -10283,6 +10306,25 @@ export async function scanShell(
       commands.push(entry);
       if (runsOpaqueScript(name, wrappedRest)) actingScripts.add(entry);
       entries.set(node.id, { entry, original });
+      for (const found of findRun?.runs ?? []) {
+        // One that only reads is left to the find's own entry, so a rule for find still covers the call.
+        if (found.length === 0 || (onlyReads(found) && !mayFilterEnvironment(found))) continue;
+        const text = commandTokens(found);
+        const [foundProgram = '', ...foundArgs] = withoutWrappers(found);
+        const form = opaqueForm(found);
+        commands.push({
+          text: text.join(' '),
+          always: `${arityPrefix(text).join(' ')} *`,
+          coverable:
+            coverable &&
+            droppedOnlySafeOptions(found) &&
+            gitConfigProgram([foundProgram, ...foundArgs]) === null &&
+            !runsOpaqueScript(programName(unquote(foundProgram)), foundArgs),
+          words: found.join(' '),
+          runByFind: true,
+          ...(form ? { opaque: form } : {}),
+        });
+      }
       const reason =
         [tokens, ...(findRun?.runs ?? [])].map(run => outboundReason(run, readsStdin(node))).find(Boolean) ?? null;
       if (reason || assigns || arithmetic || !containedCommand(tokens)) potentialOutbound = true;
