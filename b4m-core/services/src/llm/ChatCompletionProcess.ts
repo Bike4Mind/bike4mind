@@ -85,6 +85,7 @@ import {
   readOrgModelPolicy,
   createMutex,
   ModerationThrottleError,
+  hasChunkContent,
 } from '@bike4mind/common';
 import { fallbackThinkingVisibility } from '../thinkingVisibility';
 import { resolveUsageProject } from './usageProject';
@@ -970,9 +971,7 @@ export function shouldDeferCorpusToRetrieval(input: {
 
 /**
  * Whether an attached file's chunk TEXT is actually readable by the knowledge tools right now.
- * `vectorized` is set true at CHUNKING completion, not embedding completion (see
- * fabFileService/chunk.ts: `vectorized = chunks.length > 0`, written in the same update as
- * `chunkCount`), and `retrieve_knowledge_content`'s zero-result path is a chunk-TEXT read
+ * Chunk content is enough: `retrieve_knowledge_content`'s zero-result path is a chunk-TEXT read
  * (findTextsByFabFileId) with no embedding dependency. So this is deliberately looser than
  * `resolveCorpusInlinePlan`'s fully-vectorized-and-same-embedding-space bar, which gates semantic
  * RANKING quality, not whether the tool has any text to hand back at all. Do not tighten this to
@@ -984,7 +983,7 @@ export function shouldDeferCorpusToRetrieval(input: {
 export function attachmentHasIndexedContent(
   file: Pick<IFabFileDocument, 'vectorized' | 'chunkCount' | 'deletedAt' | 'archivedAt'>
 ): boolean {
-  return !file.deletedAt && !file.archivedAt && (Boolean(file.vectorized) || (file.chunkCount ?? 0) > 0);
+  return !file.deletedAt && !file.archivedAt && hasChunkContent(file);
 }
 
 /**
