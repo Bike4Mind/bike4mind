@@ -120,19 +120,23 @@ export async function sendToClient(
     connections.map(connection => sendToConnection(connection.connectionId, endpoint, action))
   );
 
-  await Promise.allSettled(
-    result.map((r, i) => {
-      if (r.status === 'rejected') {
-        const connection = connections[i];
-        Logger.info(`Failed to send message to connection ${connection.connectionId}: ${r.reason.message}`);
-        // Only a gone socket is stale. A transient or payload error must not delete a live
-        // connection's row: the row is what keeps its subscriptions alive.
-        if (!(r.reason instanceof GoneException)) return;
-        Logger.log(`Deleting connection ${connection.connectionId}`);
-        return Connection.deleteOne({ connectionId: connection.connectionId });
-      }
-    })
-  );
+  // One at a time: a caller may be inside a transaction (notebook import progress), and MongoDB does
+  // not support parallel operations in one.
+  for (const [i, r] of result.entries()) {
+    if (r.status === 'fulfilled') continue;
+    const { connectionId } = connections[i];
+    Logger.info(`Failed to send message to connection ${connectionId}: ${r.reason.message}`);
+    // Only a gone socket is stale. A transient or payload error must not delete a live
+    // connection's row: the row is what keeps its subscriptions alive.
+    if (!(r.reason instanceof GoneException)) continue;
+    Logger.log(`Deleting connection ${connectionId}`);
+    try {
+      await Connection.deleteOne({ connectionId });
+    } catch (error) {
+      // Best effort: a failed cleanup must not fail the caller or skip the remaining rows.
+      Logger.info(`Failed to delete connection ${connectionId}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
 }
 
 /**

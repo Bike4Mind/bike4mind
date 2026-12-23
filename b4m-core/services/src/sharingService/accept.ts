@@ -235,33 +235,32 @@ export const acceptInvite = async (
       // A legacy invite with no inviterId falls back to the conservative case: only
       // propagate to files the session owner themselves owns.
       if (session.knowledgeIds && session.knowledgeIds.length > 0) {
-        await Promise.all(
-          session.knowledgeIds.map(async knowledgeId => {
-            const fabfile = await db.fabFiles.findById(knowledgeId);
-            if (!fabfile) return;
+        // One at a time: MongoDB does not support parallel operations in a transaction.
+        for (const knowledgeId of session.knowledgeIds) {
+          const fabfile = await db.fabFiles.findById(knowledgeId);
+          if (!fabfile) continue;
 
-            let grantPermissions: Permission[];
-            if (inviter) {
-              // Gate THEN cap. Propagating a file grant is a re-share of that file, so the inviter
-              // must hold share on it, not merely hold the permission being passed on; without the
-              // gate a read-only sharee could launder read onto everyone they invite to a session.
-              grantPermissions = reshareableBy(fabfile, inviter, granted).granted;
-              if (grantPermissions.length === 0) return;
-            } else if (fabfile.userId === session.userId) {
-              // Legacy path: invites minted before `inviterId` existed. Strictly narrower than the
-              // gated branch above, so it fails closed. The backfill-invite-inviter-id migration populates
-              // inviterId from the username every invite already carries; once that has run
-              // everywhere this arm has no remaining input and should be deleted.
-              grantPermissions = granted;
-            } else {
-              return;
-            }
+          let grantPermissions: Permission[];
+          if (inviter) {
+            // Gate THEN cap. Propagating a file grant is a re-share of that file, so the inviter
+            // must hold share on it, not merely hold the permission being passed on; without the
+            // gate a read-only sharee could launder read onto everyone they invite to a session.
+            grantPermissions = reshareableBy(fabfile, inviter, granted).granted;
+            if (grantPermissions.length === 0) continue;
+          } else if (fabfile.userId === session.userId) {
+            // Legacy path: invites minted before `inviterId` existed. Strictly narrower than the
+            // gated branch above, so it fails closed. The backfill-invite-inviter-id migration populates
+            // inviterId from the username every invite already carries; once that has run
+            // everywhere this arm has no remaining input and should be deleted.
+            grantPermissions = granted;
+          } else {
+            continue;
+          }
 
-            await db.fabFiles.shareable.updateUserShares(fabfile.id, {
-              add: [{ userId, permissions: grantPermissions, sessionId: session.id }],
-            });
-          })
-        );
+          await db.fabFiles.shareable.updateUserShares(fabfile.id, {
+            add: [{ userId, permissions: grantPermissions, sessionId: session.id }],
+          });
+        }
       }
       await db.sessions.shareable.updateUserShares(session.id, { add: [{ userId, permissions: granted }] });
       break;
