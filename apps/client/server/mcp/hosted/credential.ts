@@ -1,7 +1,7 @@
 /**
  * Which credential the hosted MCP endpoint (pages/api/mcp/index.ts) takes: an MCP key (`explicitScopeOnly`) or a
- * personal key confined to one admitted scope family, sent as `Authorization: Bearer b4m_...`, or a connector access token from OAuth sign-in (`Bearer b4mc_...`,
- * server/auth/mcpConnector), and nothing else. Each refusal says how to get one. A request with no credential at
+ * personal key confined to one admitted scope family, sent as `Authorization: Bearer b4m_...`, or a connector access
+ * token from OAuth sign-in (`Bearer b4mc_...`, server/auth/mcpConnector), and nothing else. Each refusal says how to get one. A request with no credential at
  * all may still discover the server and call the `about` tools (isKeylessRequest).
  */
 import type { IncomingHttpHeaders } from 'node:http';
@@ -116,8 +116,8 @@ interface KeyInfo {
 /**
  * Refusal message for an authenticated key the hosted endpoint does not take, else null. It takes personal MCP keys,
  * and personal keys whose scopes lie inside one MCP_ROUTE_CONFINED_SCOPE_FAMILIES family (the scope gate already
- * confines those to routes that name the scope, as `explicitScopeOnly` does). Mint refuses an org-owned or exchange MCP key, but an org admin can mint one billed to the org,
- * and this refuses it here.
+ * confines those to routes that name the scope, as `explicitScopeOnly` does). Mint refuses an org-owned or exchange
+ * MCP key, but an org admin can mint one billed to the org, and this refuses it here.
  */
 export function screenKey(info: KeyInfo | undefined): string | null {
   const personal = !info?.billingOwnerType || info.billingOwnerType === CreditHolderType.User;

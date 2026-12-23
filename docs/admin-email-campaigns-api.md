@@ -40,8 +40,8 @@ permissions.
   | `session` | Any other signed-in request, such as the admin console. The only actor not an agent. |
 
 - **Internal-only rule**: an agent may send only to an internal-only audience: the internal staff segment, or listed
-  people and addresses that are all on the staff domains. A test send counts as internal-only when every test address is on a staff domain.
-  Anything else is refused with `403` and `errorCode: "internal_only_for_agents"`. The rule covers every path
+  people and addresses that are all on the staff domains. A test send counts as internal-only when every
+  test address is on a staff domain. Anything else is refused with `403` and `errorCode: "internal_only_for_agents"`. The rule covers every path
   that sends: `send`, `start`, `schedule` and `test-send`.
 
 An agent may still create or edit a campaign with any audience, so a person can review it and send it from the
