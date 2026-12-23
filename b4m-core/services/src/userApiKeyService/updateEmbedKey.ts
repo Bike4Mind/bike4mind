@@ -1,6 +1,7 @@
 import {
   ApiKeyScope,
   EmbedBrandingSchema,
+  EMBED_MAX_DATA_SOURCES,
   EmbedOriginsSchema,
   IAgentRepository,
   IOrganizationRepository,
@@ -26,6 +27,8 @@ const updateEmbedKeySchema = z.object({
   // `[]` explicitly turns identified mode off for the key.
   identifiedClientIds: z.array(z.string().min(1).max(200)).max(10).optional(),
   identifiedOnly: z.boolean().optional(),
+  // Custom MCP connection ids; `[]` clears. Ownership and policy are checked at the route.
+  dataSources: z.array(z.string().min(1).max(64)).max(EMBED_MAX_DATA_SOURCES).optional(),
 });
 
 export type UpdateEmbedKeyParameters = z.infer<typeof updateEmbedKeySchema>;
@@ -51,6 +54,7 @@ export interface UpdateEmbedKeyResult {
   allowedOrigins?: string[];
   identifiedClientIds?: string[];
   identifiedOnly?: boolean;
+  dataSources?: string[];
   branding?: {
     primaryColor?: string;
     logoUrl?: string;
@@ -113,6 +117,7 @@ export const updateEmbedKey = async (
   if (params.branding !== undefined) patch.branding = params.branding;
   if (params.identifiedClientIds !== undefined) patch.identifiedClientIds = [...new Set(params.identifiedClientIds)];
   if (params.identifiedOnly !== undefined) patch.identifiedOnly = params.identifiedOnly;
+  if (params.dataSources !== undefined) patch.dataSources = [...new Set(params.dataSources)];
 
   Object.assign(apiKey, patch);
   await db.userApiKeys.update(patch);
@@ -124,6 +129,7 @@ export const updateEmbedKey = async (
     allowedOrigins: apiKey.allowedOrigins,
     identifiedClientIds: apiKey.identifiedClientIds,
     identifiedOnly: apiKey.identifiedOnly,
+    dataSources: apiKey.dataSources,
     branding: apiKey.branding,
   };
 };

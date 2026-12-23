@@ -74,6 +74,12 @@ const { consumePublish, refundPublish } = vi.hoisted(() => {
   return { refundPublish, consumePublish: vi.fn(async (_actor: unknown) => ({ refund: refundPublish })) };
 });
 vi.mock('@server/services/publish/publishRateLimit', () => ({ consumePublishAction: consumePublish }));
+vi.mock('@server/services/publish/organizationAudience', () => ({
+  organizationAudience: vi.fn(async (page: { tier: string; visibility: string }) => ({
+    ok: true,
+    organizationId: page.visibility === 'organization' && page.tier !== 'organization' ? 'org_owner' : null,
+  })),
+}));
 
 import handler from '../[id]';
 

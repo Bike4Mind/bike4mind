@@ -7787,6 +7787,10 @@ export interface components {
         subject?: string;
         from?: string;
         to: string;
+        /** @description With `to: organization` on a page: the name of the organization the page is shared with. */
+        to_organization?: string;
+        /** @description With `to_organization`: the organization the page was shared with before, when it changes. */
+        from_organization?: string;
       };
       expires_at: string;
       /** @description With `approved`: what the action produced. */
@@ -7812,6 +7816,10 @@ export interface components {
         subject?: string;
         from?: string;
         to: string;
+        /** @description With `to: organization` on a page: the name of the organization the page is shared with. */
+        to_organization?: string;
+        /** @description With `to_organization`: the organization the page was shared with before, when it changes. */
+        from_organization?: string;
       };
       expires_at: string;
       /** @description With `approved`: what the action produced. */
@@ -7848,6 +7856,10 @@ export interface components {
         subject?: string;
         from?: string;
         to: string;
+        /** @description With `to: organization` on a page: the name of the organization the page is shared with. */
+        to_organization?: string;
+        /** @description With `to_organization`: the organization the page was shared with before, when it changes. */
+        from_organization?: string;
       };
       expires_at: string;
       /** @description With `approved`: what the action produced. */
@@ -7884,6 +7896,10 @@ export interface components {
         subject?: string;
         from?: string;
         to: string;
+        /** @description With `to: organization` on a page: the name of the organization the page is shared with. */
+        to_organization?: string;
+        /** @description With `to_organization`: the organization the page was shared with before, when it changes. */
+        from_organization?: string;
       };
       expires_at: string;
       /** @description With `approved`: what the action produced. */
@@ -12501,6 +12517,10 @@ export interface components {
       embeddingModel?: unknown;
       chunkEmbeddingModelStampedAt?: unknown;
       vectorizeEnqueueFailedAt?: unknown;
+      vectorsPendingSince?: unknown;
+      vectorizeRepairAttempts?: unknown;
+      vectorizeRepairAttemptedAt?: unknown;
+      vectorizeFailureCause?: unknown;
       system?: unknown;
       systemPriority?: unknown;
       tags?: unknown;

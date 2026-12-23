@@ -10111,6 +10111,14 @@
               },
               "to": {
                 "type": "string"
+              },
+              "to_organization": {
+                "type": "string",
+                "description": "With `to: organization` on a page: the name of the organization the page is shared with."
+              },
+              "from_organization": {
+                "type": "string",
+                "description": "With `to_organization`: the organization the page was shared with before, when it changes."
               }
             },
             "required": [
@@ -10199,6 +10207,14 @@
               },
               "to": {
                 "type": "string"
+              },
+              "to_organization": {
+                "type": "string",
+                "description": "With `to: organization` on a page: the name of the organization the page is shared with."
+              },
+              "from_organization": {
+                "type": "string",
+                "description": "With `to_organization`: the organization the page was shared with before, when it changes."
               }
             },
             "required": [
@@ -10309,6 +10325,14 @@
               },
               "to": {
                 "type": "string"
+              },
+              "to_organization": {
+                "type": "string",
+                "description": "With `to: organization` on a page: the name of the organization the page is shared with."
+              },
+              "from_organization": {
+                "type": "string",
+                "description": "With `to_organization`: the organization the page was shared with before, when it changes."
               }
             },
             "required": [
@@ -10419,6 +10443,14 @@
               },
               "to": {
                 "type": "string"
+              },
+              "to_organization": {
+                "type": "string",
+                "description": "With `to: organization` on a page: the name of the organization the page is shared with."
+              },
+              "from_organization": {
+                "type": "string",
+                "description": "With `to_organization`: the organization the page was shared with before, when it changes."
               }
             },
             "required": [
@@ -23877,6 +23909,10 @@
             "embeddingModel": {},
             "chunkEmbeddingModelStampedAt": {},
             "vectorizeEnqueueFailedAt": {},
+            "vectorsPendingSince": {},
+            "vectorizeRepairAttempts": {},
+            "vectorizeRepairAttemptedAt": {},
+            "vectorizeFailureCause": {},
             "system": {},
             "systemPriority": {},
             "tags": {},

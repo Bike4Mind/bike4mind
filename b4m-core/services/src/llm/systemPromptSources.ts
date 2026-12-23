@@ -89,7 +89,7 @@ export const PROMPT_SOURCE_ORDER: PromptSourceId[] = [
   // the instruction so the two read as one passage whenever both survive the budget.
   'correction',
   'correctionQuote',
-  // Caller-supplied systemPrompt (no SPA control authors it, but /api/ai/llm reaches it too).
+  // Caller-supplied systemPrompt (no SPA control authors it, but the turns route reaches it too).
   // Appended last, after every source above it -
   // including the caller's own attached files/URLs - so it sits inside the per-caller cached
   // tail (see markShareablePrefixBoundary) rather than in front of anything shareable.

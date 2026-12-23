@@ -43,7 +43,6 @@ export const vectorizeFabFileChunk = async (
   // is built explicitly from locals just below, naming only the fields this function owns. A
   // whole-object `update(fabFile)` (as this used to do) $sets every key including isChunking/
   // chunkClaimedAt, the exact clobber #1802 fixed in chunk.ts - see that file's comment for why.
-  fabFile.vectorized = true;
   fabFile.vectorizedChunkCount = vectorizedChunkCount;
   if (justCompleted) fabFile.isVectorizing = false;
 
@@ -52,7 +51,6 @@ export const vectorizeFabFileChunk = async (
 
   await db.fabFiles.update({
     id: fabFile.id,
-    vectorized: true,
     vectorizedChunkCount,
     ...(justCompleted ? { isVectorizing: false } : {}),
   });

@@ -48,6 +48,7 @@ import {
   PASSWORD_PROTECTED_PDF_MESSAGE,
   QUEST_TIMEOUT_THRESHOLD_MS,
   SupportedFabFileMimeTypes,
+  hasChunkContent,
 } from '@bike4mind/common';
 import { BaseStorage, detectURLs, fetchAndParseURL, hasURLs } from '@bike4mind/fab-pipeline';
 import { getSettingsValue } from '../settings';
@@ -86,6 +87,10 @@ const EDITABLE_IMAGE_KEY_RE = /\.(jpe?g|png|webp|gif)$/i;
  * measuring the served ranking. A copy of the number inside such a harness would let it and the
  * product drift silently.
  */
+/** Stored on a file whose content read 404s; a later successful read clears it. */
+const UNREADABLE_FILE_ERROR =
+  'This file appears to be corrupted or may have been deleted. Please try uploading the file again.';
+
 export const COSINE_SEARCH_TOP_K = 10;
 
 /**
@@ -2107,7 +2112,7 @@ export async function processFabFilesServer(
         // A vectorized file with no usable query vector (the query embedding failed above, or the
         // file was stored under a different embedding model than this turn's default) must NOT be
         // dropped - fall through to the raw-content path so the attachment still reaches the model.
-        const canCosineSearch = file.vectorized && !!userVector && userVector.length > 0;
+        const canCosineSearch = hasChunkContent(file) && !!userVector && userVector.length > 0;
 
         // Whether the cosine path actually put content in front of the model. It can select nothing
         // even on a vectorized file - every chunk embedded under another model, say - and an attachment
@@ -2230,7 +2235,7 @@ export async function processFabFilesServer(
           try {
             logger.info(
               `[processFabFilesServer] Using raw content path for "${file.fileName}" ` +
-                `(vectorized=${!!file.vectorized}, haveQueryVector=${!!userVector}, maxTokens=${maxTokens})`
+                `(vectorized=${hasChunkContent(file)}, haveQueryVector=${!!userVector}, maxTokens=${maxTokens})`
             );
             let errorMsg = null;
 
@@ -2315,7 +2320,17 @@ export async function processFabFilesServer(
               }
             }
 
-            await db.fabfiles.update({ id: file.id, error: errorMsg });
+            // Never overwrite or clear an ingestion error, nor write one onto a file still awaiting
+            // vectors: repair and lake convergence both read this field.
+            const ownsError =
+              !file.error ||
+              file.error.startsWith('Knowledge in the workbench with the fileName') ||
+              file.error === UNREADABLE_FILE_ERROR ||
+              file.error === PASSWORD_PROTECTED_PDF_MESSAGE;
+            const awaitingVectors = (file.vectorizedChunkCount ?? 0) < (file.chunkCount ?? 0);
+            if (ownsError && !awaitingVectors) {
+              await db.fabfiles.update({ id: file.id, error: errorMsg });
+            }
           } catch (e) {
             // Don't throw an error for unsupported file types
             if (e instanceof BadRequestError && e.message.includes('Unsupported file type')) {
@@ -2331,8 +2346,7 @@ export async function processFabFilesServer(
               await sendStatusUpdate(`Skipping file ${file.fileName}. File might be corrupted or deleted`);
               await db.fabfiles.update({
                 id: file.id,
-                error:
-                  'This file appears to be corrupted or may have been deleted. Please try uploading the file again.',
+                error: UNREADABLE_FILE_ERROR,
               });
               fileNotices.push({
                 fabFileId: file.id,

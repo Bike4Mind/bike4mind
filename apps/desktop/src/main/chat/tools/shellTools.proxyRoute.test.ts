@@ -291,6 +291,32 @@ describe.skipIf(process.platform === 'win32')('bash_execute on the sandbox proxy
       expect(bare.unchecked).toBeUndefined();
     });
 
+    // The xargs form lists no program either, so both are routed by the curl.
+    it.each([
+      'aws s3 ls',
+      'docker ps',
+      'npm install',
+      'yarn add zod',
+      'gh pr edit 1 --title a',
+      'gh auth status',
+      'npm pack left-pad@1.3.0',
+      'python3 -m pip install --target ./packages PyYAML==6.0.3',
+    ])('routes a call by its other parts when find runs a program: %s', async program => {
+      const route = async (find: string) => {
+        const command = `${find}; curl -sf https://api.example.com/x`;
+        const { sandboxRoute, sandboxed, proxyDeferred } = await shellApproval(
+          'bash_execute',
+          { command },
+          // Its own session: approval records what a call writes, which would refuse the login to later tests.
+          contextFor({ sessionId: 'find-runs' })
+        );
+        return { sandboxRoute, sandboxed, proxyDeferred };
+      };
+      const byFind = await route(`find . -exec ${program} \\;`);
+      expect(byFind).toEqual({ sandboxRoute: 'proxy', sandboxed: false, proxyDeferred: undefined });
+      expect(byFind).toEqual(await route(`find . | xargs ${program}`));
+    });
+
     it('never puts bash_background on the proxy route', async () => {
       const prompt = await shellApproval(
         'bash_background',

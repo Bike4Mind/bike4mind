@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HyperframesExitError } from './hyperframesCli';
 import type { LocalGenerationRequest } from './LocalGenerator';
 import {
   createRenderedFrameGenerator,
@@ -121,7 +122,7 @@ describe('rendered frame generator', () => {
     const html = await readFile(join(frameDir, 'index.html'), 'utf8');
     expect(html).toContain('data-width="1080" data-height="1920" data-duration="5"');
     expect(html).toContain('data-layout="kinetic-headline"');
-    expect(html).toContain('linear-gradient(135deg, #ff5500 0%, #0066ff 55%');
+    expect(html).toContain('background: #ff5500; }');
     expect(html).toContain('"Inter"');
     expect(html).toContain('src="logo.png"');
     expect(await readFile(join(frameDir, 'logo.png'), 'utf8')).toBe('logo');
@@ -147,14 +148,161 @@ describe('rendered frame generator', () => {
     expect(await readFile(join(frameDir, 'screen.webp'), 'utf8')).toBe('two');
   });
 
-  it('falls back to the default palette when the brand kit cannot be read', async () => {
+  it('moves in on a page capture by its real layout width', async () => {
+    const screen = join(workDir, 'project-page-1.png');
+    const page = tinyPng();
+    page.writeUInt32BE(720, 16);
+    page.writeUInt32BE(1280, 20);
+    await writeFile(screen, page);
+    const options = { title: 'Features', description: 'Plan it all', intent: 'feature', shotIndex: 1, shotCount: 4 };
+    const html = async (screensArePage: boolean) => {
+      const brand = async () => ({ colors: ['#123456'], screenPaths: [screen], screensArePage });
+      await createRenderedFrameGenerator({ runCli: writingRun, brand }).generate(request({ options }));
+      return readFile(join(workDir, 'keyframe-shot-1', 'index.html'), 'utf8');
+    };
+    expect(await html(true)).not.toBe(await html(false));
+  });
+
+  describe('with several product screens', () => {
+    const storyboard = [
+      { title: 'Hook', intent: 'hook', line: 'Every model in one workspace.' },
+      { title: 'Chat', intent: 'feature', line: 'Chat, write and create in one place.' },
+      { title: 'Studio', intent: 'feature', line: 'Make images, video and music in Studio.' },
+      { title: 'CTA', intent: 'call to action', line: 'Try it today.' },
+    ];
+
+    /** The screen each feature shot shows, by its content. */
+    async function shown(labels: (string | undefined)[], shots = storyboard, withStoryboard = true) {
+      const screenPaths = labels.map((_, index) => join(workDir, `brand-screen-${index + 1}.png`));
+      for (const [index, path] of screenPaths.entries()) await writeFile(path, `screen ${index + 1}`);
+      const generator = createRenderedFrameGenerator({
+        runCli: writingRun,
+        brand: async () => ({ colors: ['#123456'], screenPaths, screenLabels: labels }),
+      });
+      const result: string[] = [];
+      for (const [shotIndex, { title, intent, line }] of shots.entries()) {
+        if (intent !== 'feature') continue;
+        const options = { title, intent, captions: true, shotIndex, shotCount: shots.length };
+        await generator.generate(
+          request({ prompt: undefined, line, options: { ...options, ...(withStoryboard && { storyboard: shots }) } })
+        );
+        result.push(await readFile(join(workDir, 'keyframe-shot-1', 'screen.png'), 'utf8'));
+      }
+      return result;
+    }
+
+    it('shows the screen whose name matches the shot, over its position', async () => {
+      expect(await shown(['chat-screen', 'studio-create-screen'])).toEqual(['screen 1', 'screen 2']);
+      expect(await shown(['studio-create-screen', 'chat-screen'])).toEqual(['screen 2', 'screen 1']);
+      expect(await shown(['chat-screen', 'studio-create-screen'], storyboard, false)).toEqual(['screen 1', 'screen 2']);
+    });
+
+    it('repeats no screen while an unused one remains', async () => {
+      const shots = [
+        { title: 'Hook', intent: 'hook', line: 'Start here.' },
+        { title: 'Chat', intent: 'feature', line: 'Ask anything.' },
+        { title: 'More chat', intent: 'feature', line: 'Chat again.' },
+        { title: 'Extra', intent: 'feature', line: 'And the rest.' },
+        { title: 'CTA', intent: 'call to action', line: 'Go.' },
+      ];
+      const screens = await shown(['settings', 'chat', 'library'], shots);
+      expect(screens[0]).toBe('screen 2');
+      expect(new Set(screens).size).toBe(3);
+    });
+
+    it('puts a file name match before a long alt text that shares more words', async () => {
+      const shots = [
+        { title: 'Hook', intent: 'hook', line: 'Start here.' },
+        { title: 'Chat', intent: 'feature', line: 'Ask any model and share answers with your team.' },
+        { title: 'Settings', intent: 'feature', line: 'Set it up your way.' },
+        { title: 'CTA', intent: 'call to action', line: 'Go.' },
+      ];
+      const labels = ['settings.png Pick which model each team can use and share', 'chat.png'];
+      expect(await shown(labels, shots)).toEqual(['screen 2', 'screen 1']);
+      expect(await shown(labels, shots, false)).toEqual(['screen 2', 'screen 1']);
+    });
+
+    it('matches by alt text when the file names say nothing', async () => {
+      const labels = ['IMG_1.png Make images in Studio', 'IMG_2.png Chat with every model'];
+      expect(await shown(labels)).toEqual(['screen 2', 'screen 1']);
+    });
+
+    it('matches a screen named projects to the Projects shot', async () => {
+      const shots = [
+        { title: 'Hook', intent: 'hook', line: 'Start here.' },
+        { title: 'Projects', intent: 'feature', line: 'Keep work together.' },
+        { title: 'CTA', intent: 'call to action', line: 'Go.' },
+      ];
+      expect(await shown(['projects.png', 'billing.png', 'chat.png'], shots)).toEqual(['screen 1']);
+    });
+
+    it('keeps the position order when no screen has a usable name', async () => {
+      expect(await shown([undefined, 'IMG_2041'])).toEqual(['screen 2', 'screen 1']);
+      expect(await shown([undefined, 'project-screen-2'])).toEqual(['screen 2', 'screen 1']);
+      const shots = storyboard.map(shot => ({ ...shot, line: 'This shot says it all.' }));
+      expect(await shown(['Screen Shot 1.png', 'Screen Shot 2.png'], shots)).toEqual(['screen 2', 'screen 1']);
+      expect(await shown(['this.png', 'that.png'], shots)).toEqual(['screen 2', 'screen 1']);
+    });
+  });
+
+  describe('when the snapshot fails', () => {
+    it('tries once more after the CLI exits by itself, and logs why', async () => {
+      const warn = vi.fn();
+      const runCli = vi
+        .fn((args: string[]) => writingRun(args))
+        .mockRejectedValueOnce(new HyperframesExitError('exited with code 1: boom'));
+      const result = await createRenderedFrameGenerator({ runCli, warn }).generate(request());
+      expect(result.mimeType).toBe('image/png');
+      expect(runCli).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('boom'));
+    });
+
+    it('gives up after the second failure', async () => {
+      const runCli = vi.fn(async () => Promise.reject(new HyperframesExitError('exited with code 1: boom')));
+      await expect(createRenderedFrameGenerator({ runCli }).generate(request())).rejects.toThrow('boom');
+      expect(runCli).toHaveBeenCalledTimes(2);
+    });
+
+    it('never retries an abort, a timeout or a missing CLI', async () => {
+      const other = vi.fn(async () => Promise.reject(new Error('hyperframes snapshot timed out')));
+      await expect(createRenderedFrameGenerator({ runCli: other }).generate(request())).rejects.toThrow('timed out');
+      expect(other).toHaveBeenCalledTimes(1);
+      const controller = new AbortController();
+      const aborted = vi.fn(async () => {
+        controller.abort(new Error('stopped'));
+        throw new HyperframesExitError('exited with code 1');
+      });
+      const generator = createRenderedFrameGenerator({ runCli: aborted });
+      await expect(generator.generate(request({ signal: controller.signal }))).rejects.toThrow();
+      expect(aborted).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('takes the background from the shot screen when the brand has no colours', async () => {
+    const screen = join(workDir, 'brand-screen-1.png');
+    await writeFile(screen, 'one');
+    const imageColor = vi.fn(async () => '#102030');
+    const generator = createRenderedFrameGenerator({
+      runCli: writingRun,
+      imageColor,
+      brand: async () => ({ colors: [], screenPaths: [screen] }),
+    });
+    await generator.generate(request());
+    const frameDir = join(workDir, 'keyframe-shot-1');
+    expect(imageColor).toHaveBeenCalledWith(join(frameDir, 'screen.png'));
+    expect(await readFile(join(frameDir, 'index.html'), 'utf8')).toContain('background: #102030; }');
+  });
+
+  it('uses a plain surface when the brand kit cannot be read', async () => {
     const generator = createRenderedFrameGenerator({
       runCli: writingRun,
       brand: async () => Promise.reject(new Error('signed out')),
     });
     const result = await generator.generate(request());
     expect(result.mimeType).toBe('image/png');
-    expect(await readFile(join(workDir, 'keyframe-shot-1', 'index.html'), 'utf8')).toContain('#5b2bff');
+    const html = await readFile(join(workDir, 'keyframe-shot-1', 'index.html'), 'utf8');
+    expect(html).toContain('background: #f5f5f5; }');
+    expect(html).not.toMatch(/5b2bff|ff3d81|ffb703|gradient/i);
   });
 
   it('stops before rendering when the signal is already aborted', async () => {

@@ -29,6 +29,11 @@ import {
   secretPaths,
 } from './sandbox';
 
+vi.mock('./userPath', async importOriginal => ({
+  ...(await importOriginal<typeof import('./userPath')>()),
+  resolveLoginShellVariables: async () => ({}),
+}));
+
 const MAX_UNIX_SOCKET_PATH_BYTES = 104;
 
 describe('buildProfile', () => {

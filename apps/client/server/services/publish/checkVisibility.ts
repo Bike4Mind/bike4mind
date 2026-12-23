@@ -10,7 +10,8 @@ import { ownerHoldsPublication } from './publicationControl';
  *
  * Visibility ladder { private, project, organization, public }:
  *  - public          -> anyone, even anonymous
- *  - organization     -> same-org members (org tier stores org _id as scopeId)
+ *  - organization     -> members of the page's org: scopeId on the org tier, the recorded
+ *                        organizationId on a user or project page (organizationAudience.ts)
  *  - project          -> project owner or member
  *  - private          -> owner / admin only
  *
@@ -29,6 +30,12 @@ export interface VisibilityCheckArtifact {
   tier: PublishScopeTier;
   scopeId: string;
   publishedAs: PublishedAs | null | undefined;
+  /**
+   * The org a user or project page is shared with at `organization` visibility. Required (explicit
+   * `null` when absent) like `accessGate`, so a caller whose projection omits it fails to compile
+   * rather than shutting org members out.
+   */
+  organizationId: string | null;
   /**
    * Gate on top of `public` - passphrase or verified-email-domain.
    * REQUIRED (explicit `null` when absent), NOT optional: an optional field let
@@ -80,8 +87,8 @@ export async function checkVisibility(
   if (await ownerHoldsPublication(artifact, String(user.id))) return { ok: true };
 
   if (artifact.visibility === 'organization') {
-    // org-tier artifacts store the org _id as scopeId.
-    if (user.organizationId && String(artifact.scopeId) === String(user.organizationId)) return { ok: true };
+    const orgId = artifact.tier === 'organization' ? artifact.scopeId : artifact.organizationId;
+    if (orgId && user.organizationId && String(orgId) === String(user.organizationId)) return { ok: true };
     return { ok: false, status: 403, error: 'Not authorized for this organization' };
   }
   if (artifact.visibility === 'project') {

@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AccountSelection, BillingAccount } from '@shared/account';
+import { RENDERED_FRAMES_LABEL, type DirectLocalSteps } from '@shared/directSteps';
 import type {
   ProductionContextAdded,
   ProductionDirectApi,
@@ -487,6 +488,52 @@ describe('DirectButton', () => {
     expect(directApi.start).toHaveBeenCalledWith(
       expect.objectContaining({ brief: 'A 20 second launch ad\n\nBike4Mind: AI studio', productFileIds: [PHOTO] })
     );
+  });
+
+  describe('what local clips take from the linked folder', () => {
+    const available = { available: true };
+    const local: DirectLocalSteps = {
+      images: available,
+      clips: available,
+      voiceover: available,
+      music: available,
+      soundEffects: available,
+    };
+    const localUse = async (overrides: Partial<ProductionDirectState>, scan: object) => {
+      const importProject = vi.fn();
+      await render(api(state({ local, localImageBackend: RENDERED_FRAMES_LABEL, ...overrides })), vi.fn(), {
+        ...library,
+        linkedFolder: vi.fn(async () => ok<string | null>('/work/b4m')),
+        projectScan: vi.fn(async () => ok({ copy: [], colors: [], hasPage: false, ...scan })),
+        importProject,
+      } as Library);
+      await click('studio-production-direct-btn');
+      expect(importProject).not.toHaveBeenCalled();
+      return byTestId('studio-production-project-local-use')?.textContent;
+    };
+    const found = { colors: ['#0B6BCB'], logoName: 'logo.png', screenNames: ['editor.png'] };
+
+    it('names the colours, logo and screens without an import', async () => {
+      const text = await localUse({ modes: { images: 'local', clips: 'local' } }, found);
+      expect(text).toContain('colors, logo (logo.png), product screens (editor.png)');
+      expect(text).not.toContain('No app screenshots');
+    });
+
+    it('says plainly when nothing usable was found', async () => {
+      const text = await localUse({ modes: { images: 'local', clips: 'local' } }, {});
+      expect(text).toContain('Nothing usable for local clips was found');
+      expect(text).toContain('No app screenshots were found');
+    });
+
+    it('promises no screens for clips made from cloud images', async () => {
+      const text = await localUse({ modes: { clips: 'local' } }, found);
+      expect(text).toContain('colors, logo (logo.png)');
+      expect(text).not.toContain('screens');
+    });
+
+    it('is absent when every step is on the cloud', async () => {
+      expect(await localUse({}, found)).toBeUndefined();
+    });
   });
 
   it('merges project text into a brief once', () => {

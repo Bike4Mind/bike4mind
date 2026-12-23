@@ -561,7 +561,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/ai/elevenlabs-voices` | GET | jwt | - | - | no | - | 1: `hooks/data/ttsVoices.ts` |
 | `/api/ai/generate-image` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/image-generations` | 0 |
 | `/api/ai/generate-video` | any | handler | - | - | no | - | 0 |
-| `/api/ai/llm` | POST | jwt+key | `ai:chat` | - | no | - | 1: `components/commands/LLMCommand.tsx` |
+| `/api/ai/llm` | POST | jwt+key | `ai:chat` | - | no | - | 0 |
 | `/api/ai/music` | POST | jwt+key | `ai:generate` | - | yes | - | 0 |
 | `/api/ai/optimize-input` | POST | jwt | - | - | no | - | 1: `components/Session/RephraseButton.tsx` |
 | `/api/ai/rapid-reply` | POST | jwt | - | - | no | - | 1: `components/commands/LLMCommand.tsx` |
@@ -1421,6 +1421,12 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/preview-sleep` | GET, POST | jwt | - | - | no | - | 1: `components/PreviewSleepBanner.tsx` |
 
+### print-sandbox
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/print-sandbox` | GET | handler | - | - | no | - | 1: `utils/printToPdf.ts` |
+
 ### projects
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
@@ -1650,6 +1656,7 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/slack/commands` | any | handler | - | - | no | - | 0 |
+| `/api/slack/connection-status` | GET | jwt | - | - | no | - | 0 |
 | `/api/slack/events` | POST | handler | - | - | no | - | 0 |
 | `/api/slack/export/async` | GET, POST | jwt+key | `admin:*` | POST: `settings:manage`; GET: `settings:manage` | no | - | 1: `components/admin/SlackWorkspacesTab.tsx` |
 | `/api/slack/export/channel` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/SlackWorkspacesTab.tsx` |

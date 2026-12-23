@@ -1,8 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-const { post } = vi.hoisted(() => ({ post: vi.fn() }));
+const { post, sendComposerTurn } = vi.hoisted(() => ({ post: vi.fn(), sendComposerTurn: vi.fn() }));
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post } }));
+vi.mock('@client/app/utils/composerTurns', async importActual => ({
+  ...(await importActual<typeof import('@client/app/utils/composerTurns')>()),
+  sendComposerTurn,
+}));
 
 vi.mock('@client/app/utils/llm', () => ({
   createOptimisticQuest: (_qc: unknown, _sid: unknown, _prompt: unknown, cb: () => unknown) => cb(),
@@ -30,21 +34,19 @@ const args = (currentSession: { id: string } | null): HandlerArgs =>
     sendJsonMessage: vi.fn(),
   }) as unknown as HandlerArgs;
 
-// The composer defaults to turns; this suite covers the legacy /api/ai/llm path.
-beforeEach(() => localStorage.setItem('b4m.composerViaTurns', 'false'));
-
 describe('handleLLMCommand - id-less rapid-reply registration', () => {
   let settleRapidReply: () => void;
 
   beforeEach(() => {
     while (blankRapidReplies.claim());
     post.mockReset();
-    post.mockImplementation((url: string) =>
-      url === '/api/ai/rapid-reply'
-        ? new Promise(resolve => {
-            settleRapidReply = () => resolve({ data: { success: true } });
-          })
-        : Promise.resolve({ data: { quest: { id: 'quest-1' }, session: { id: 'session-1' } } })
+    sendComposerTurn.mockReset();
+    sendComposerTurn.mockResolvedValue({ quest: { id: 'quest-1' }, session: { id: 'session-1' } });
+    post.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          settleRapidReply = () => resolve({ data: { success: true } });
+        })
     );
   });
 
@@ -103,7 +105,9 @@ describe('handleLLMCommand - skipRapidReply', () => {
 
   beforeEach(() => {
     post.mockReset();
-    post.mockResolvedValue({ data: { success: true, quest: { id: 'quest-1' }, session: { id: 'session-1' } } });
+    post.mockResolvedValue({ data: { success: true } });
+    sendComposerTurn.mockReset();
+    sendComposerTurn.mockResolvedValue({ quest: { id: 'quest-1' }, session: { id: 'session-1' } });
   });
 
   it.each(triggers)('acks an ordinary %s send', async (_label, buildArgs) => {
@@ -124,8 +128,8 @@ describe('handleLLMCommand - skipRapidReply', () => {
 
   it('keeps the flag out of the request params', async () => {
     await handleLLMCommand(optiArgs(true));
-    const llmCall = post.mock.calls.find(([url]) => url !== '/api/ai/rapid-reply');
+    const llmCall = sendComposerTurn.mock.calls[0];
     expect(llmCall).toBeDefined();
-    expect(JSON.stringify(llmCall?.[1])).not.toContain('skipRapidReply');
+    expect(JSON.stringify(llmCall?.[0])).not.toContain('skipRapidReply');
   });
 });

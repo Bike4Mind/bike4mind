@@ -15,10 +15,11 @@ export type AdmittedViewerArtifact = {
   publishedAs: PublishedAs | null | undefined;
   visibility: PublishVisibility;
   accessGate?: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
+  organizationId?: string | null;
 };
 
 const ADMISSION_FIELDS =
-  'publicId ownerId tier scopeId publishedAs visibility accessGate.kind accessGate.allowedDomains';
+  'publicId ownerId tier scopeId organizationId publishedAs visibility accessGate.kind accessGate.allowedDomains';
 
 /**
  * Resolve a viewer page path (/p/..., /uc/..., /a/<token>) to its live artifact and re-run the
@@ -48,7 +49,11 @@ export async function findAdmittedViewerArtifact<T extends AdmittedViewerArtifac
     .lean<T | null>();
   if (!artifact) return null;
 
-  const gateArtifact = { ...artifact, accessGate: artifact.accessGate ?? null };
+  const gateArtifact = {
+    ...artifact,
+    accessGate: artifact.accessGate ?? null,
+    organizationId: artifact.organizationId ?? null,
+  };
   const passphraseVerified =
     gateArtifact.accessGate?.kind === 'passphrase' && requestHasGateProof(req, artifact.publicId);
   const access = isShare

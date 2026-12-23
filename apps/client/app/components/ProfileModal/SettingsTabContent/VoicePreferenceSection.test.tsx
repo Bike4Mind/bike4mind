@@ -80,6 +80,12 @@ beforeEach(() => {
 });
 
 describe('VoicePreferenceSection voice test', () => {
+  it('names the assistant voice select after its row title', () => {
+    renderSection();
+
+    expect(screen.getByRole('combobox', { name: 'Assistant Voice' })).toBeInTheDocument();
+  });
+
   it('auditions through /api/ai/tts as a base64 preview that is never saved', async () => {
     mocks.post.mockResolvedValue({ data: { audio: 'AAA=', contentType: 'audio/mpeg' } });
     renderSection();
@@ -192,6 +198,12 @@ describe('VoicePreferenceSection live call voice', () => {
 
     expect(screen.queryByTestId('voice-realtime-select')).toBeNull();
     expect(screen.getByTestId('voice-test-btn')).toBeInTheDocument();
+  });
+
+  it('keeps its own label next to the assistant voice select', () => {
+    renderSection();
+
+    expect(screen.getByRole('combobox', { name: 'Live call voice' })).toBe(select());
   });
 
   it('shows the default voice when none is saved', () => {

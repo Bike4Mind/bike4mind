@@ -19,6 +19,33 @@ export function projectBriefText(scan: ProductionProjectScan): string {
   return [head, about].filter(Boolean).join('. ').replace(/\.\.+/g, '.').slice(0, DIRECT_BRIEF_MAX_LENGTH);
 }
 
+/** What local clips take from the folder: `scenes` also show its screens, `brand` only its colours, font and logo. */
+export type LocalProjectUse = 'scenes' | 'brand';
+
+/** What local clips will take from the linked folder, one line each, as localGeneration/keyFrameBrand.ts reads it. */
+export function localProjectLines(scan: ProductionProjectScan, use: LocalProjectUse): string[] {
+  const screens = scan.hasPage || !!scan.screenNames?.length;
+  const parts = [
+    ...(scan.colors.length ? ['colors'] : []),
+    ...(scan.fontFamily ? ['font'] : []),
+    ...(scan.logoName ? [`logo (${scan.logoName})`] : []),
+    ...(use === 'scenes' && scan.hasPage ? ['page, as product screens'] : []),
+    ...(use === 'scenes' && !scan.hasPage && scan.screenNames?.length
+      ? [`product screens (${scan.screenNames.join(', ')})`]
+      : []),
+  ];
+  const lines = parts.length
+    ? [`Local clips will use this project's ${parts.join(', ')} where the brand kit has none. Nothing is uploaded.`]
+    : ['Nothing usable for local clips was found in this folder. They will use only the brand kit.'];
+  if (use === 'scenes' && !screens) {
+    lines.push(
+      'No app screenshots were found, so local clips cannot show the product UI from this folder. ' +
+        'Add some to docs/screenshots, or add them here as product images.'
+    );
+  }
+  return lines;
+}
+
 /**
  * What the local scan of the linked project folder found, for the user to review and edit before Direct starts:
  * the brief text, colours, font, logo and page screenshots. Nothing is saved until they apply it.
@@ -28,6 +55,7 @@ export function ProjectReview({
   folder,
   api,
   disabled = false,
+  localUse,
   onBrief,
   onImported,
   onBusyChange,
@@ -37,6 +65,8 @@ export function ProjectReview({
   folder: string;
   api: Partial<ProjectReviewApi> | undefined;
   disabled?: boolean;
+  /** Set when key frames or clips are made on this computer. */
+  localUse?: LocalProjectUse;
   onBrief: (brief: string) => void;
   onImported?: (detail: ProductionDetail) => void;
   onBusyChange?: (busy: boolean) => void;
@@ -131,6 +161,15 @@ export function ProjectReview({
   return (
     <Stack spacing={0.75} data-testid="studio-production-project-review">
       <Typography level="title-sm">From the project folder</Typography>
+      {localUse && (
+        <Stack spacing={0.25} data-testid="studio-production-project-local-use">
+          {localProjectLines(scan, localUse).map(line => (
+            <Typography key={line} level="body-xs">
+              {line}
+            </Typography>
+          ))}
+        </Stack>
+      )}
       <Textarea
         minRows={2}
         value={brief}

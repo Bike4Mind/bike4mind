@@ -12,11 +12,14 @@ import {
   copyBrandLogo,
   copyBrandScreen,
   readBrand,
+  readScreen,
   sharedKeyFrameBrand,
   type KeyFrameBrandSource,
 } from './renderedFrameGenerator';
+import { readImageColor, shotImageColor, type ImageColorReader } from './imageColor';
 import { hasSceneMark } from './sceneMark';
 import { overlayWords, pickSceneTemplate, sceneShot } from './sceneStyle';
+import { readScreenPixels, type ScreenPixelsReader } from './screenFocus';
 import { SCENE_FPS, buildSceneHtml } from './sceneTemplates';
 
 const SHORT_SIDE_PX = 1080;
@@ -33,6 +36,8 @@ export interface ClipGeneratorDeps {
   forget: typeof forgetHyperframes;
   run: typeof runHyperframes;
   brand?: KeyFrameBrandSource;
+  imageColor?: ImageColorReader;
+  screenPixels?: ScreenPixelsReader;
   platform?: NodeJS.Platform;
   now?: () => number;
 }
@@ -147,15 +152,21 @@ export function createHyperframesClipGenerator(deps: ClipGeneratorDeps): LocalGe
       const brand = await readBrand(deps.brand, request);
       signal.throwIfAborted();
       const logoFile = await copyBrandLogo(brand, projectDir);
-      const screenFile = source.kind === 'scene' ? await copyBrandScreen(brand, shot, projectDir) : undefined;
+      const screenFile = source.kind === 'scene' ? await copyBrandScreen(brand, request, projectDir) : undefined;
+      const screen = await readScreen(projectDir, screenFile, deps.screenPixels);
+      const shotImage = imageFile ?? screenFile;
+      const imageColor = await shotImageColor(brand.colors, shotImage && join(projectDir, shotImage), deps.imageColor);
       const html = buildSceneHtml({
         template: pickSceneTemplate(shot, { screens: !!screenFile }),
         words: source.kind === 'image' ? overlayWords(request) : shot.text,
         colors: brand.colors,
+        ...(imageColor && { imageColor }),
         ...(brand.fontFamily && { fontFamily: brand.fontFamily }),
         ...(logoFile && { logoFile }),
         ...(imageFile && { imageFile }),
         ...(screenFile && { screenFile }),
+        ...screen,
+        ...(brand.screensArePage && { screenIsPage: true }),
         size,
         durationSeconds: seconds,
       });
@@ -191,4 +202,6 @@ export const hyperframesClipGenerator = createHyperframesClipGenerator({
   forget: forgetHyperframes,
   run: runHyperframes,
   brand: sharedKeyFrameBrand,
+  imageColor: readImageColor,
+  screenPixels: readScreenPixels,
 });

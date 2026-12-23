@@ -566,7 +566,11 @@ const handler = baseApi({ auth: false }).get(async (req: Request, res: Response)
   // Normalize accessGate to explicit null (a lean read of a pre-gate doc may omit
   // it) - VisibilityCheckArtifact now REQUIRES the field so a missing projection
   // can't silently bypass the gate.
-  const gateArtifact = { ...artifact, accessGate: artifact.accessGate ?? null };
+  const gateArtifact = {
+    ...artifact,
+    accessGate: artifact.accessGate ?? null,
+    organizationId: artifact.organizationId ?? null,
+  };
   const access = isShare
     ? await checkShareGrant(gateArtifact, { user: req.user as PublishUser | undefined, passphraseVerified })
     : await checkVisibility(gateArtifact, req.user as PublishUser | undefined, { passphraseVerified });
@@ -1740,6 +1744,8 @@ interface PublishedArtifactLean {
   /** Optional gate on top of `public` (issue #383). passphraseHash is select:false
    *  on the schema, so it never appears in this lean read. */
   accessGate?: { kind: 'passphrase' | 'domain'; allowedDomains?: string[] } | null;
+  /** The org an organization-visible user or project page is shared with (organizationAudience.ts). */
+  organizationId?: string | null;
   /** External https origins allowed to frame this artifact (open-public only).
    *  Appended to frame-ancestors on both the wrapper and the isolated bundle. */
   embedOrigins?: string[];

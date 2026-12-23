@@ -307,6 +307,8 @@ export function bubblewrapArgs(plan: BubblewrapPlan): string[] {
     args.push('--ro-bind', path, path);
   }
   for (const { path, directory } of hidden) {
+    // Already gone with the folder; mounting over it would put an empty file there instead.
+    if (hiddenFolders.some(folder => folder !== path && within(folder, path))) continue;
     if (directory) args.push('--tmpfs', path);
     else args.push('--ro-bind', '/dev/null', path);
   }
