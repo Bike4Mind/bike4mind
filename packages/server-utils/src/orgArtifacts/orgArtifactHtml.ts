@@ -1,5 +1,5 @@
 import * as cheerio from 'cheerio';
-import { Element, Text, isTag, isText, type AnyNode, type ChildNode, type ParentNode } from 'domhandler';
+import { Element, Text, hasChildren, isTag, isText, type AnyNode, type ChildNode, type ParentNode } from 'domhandler';
 import { Parser } from 'parse5';
 import { adapter as domAdapter } from 'parse5-htmlparser2-tree-adapter';
 import { sanitizeCss } from './sanitizeCss';
@@ -63,6 +63,9 @@ const SVG_ELEMENTS = new Set([
   'fespecularlighting', 'fedistantlight', 'fepointlight', 'fespotlight', 'fetile', 'title', 'desc',
 ]); // prettier-ignore
 
+/** Dropped, since they can change an address while the page is shown. */
+const SVG_ANIMATIONS = new Set(['animate', 'animatetransform', 'animatemotion', 'set']);
+
 const MATH_ELEMENTS = new Set([
   'math', 'semantics', 'mrow', 'mi', 'mo', 'mn', 'ms', 'mtext', 'mspace', 'mfrac', 'msqrt', 'mroot', 'mstyle',
   'mpadded', 'mphantom', 'menclose', 'msub', 'msup', 'msubsup', 'munder', 'mover', 'munderover',
@@ -74,7 +77,7 @@ const MATH_ANNOTATIONS = new Set(['annotation', 'annotation-xml']);
 
 const HTML_ATTRIBUTES = new Set([
   'id', 'class', 'title', 'lang', 'dir', 'role', 'hidden', 'alt', 'width', 'height', 'align', 'valign', 'bgcolor',
-  'color', 'face', 'size', 'border', 'cellpadding', 'cellspacing', 'colspan', 'rowspan', 'headers', 'scope', 'span',
+  'text', 'link', 'vlink', 'alink', 'color', 'face', 'size', 'border', 'cellpadding', 'cellspacing', 'colspan', 'rowspan', 'headers', 'scope', 'span',
   'start', 'reversed', 'type', 'value', 'max', 'min', 'low', 'high', 'optimum', 'open', 'datetime', 'cite',
   'for', 'checked', 'disabled', 'popover', 'popovertarget', 'popovertargetaction',
 ]); // prettier-ignore
@@ -99,9 +102,12 @@ const EXECUTABLE_SCRIPT_TYPE = /^(?:|module|importmap|(?:text|application)\/(?:x
 /** Far beyond any real page. */
 const MAX_DEPTH = 512;
 const MAX_ELEMENTS = 100_000;
+const MAX_ATTRIBUTES = 500_000;
 const MAX_BYTES = 10_000_000;
 /** Real pages take well under a second. A few kinds of invalid page make the parser itself slow. */
 const MAX_MILLISECONDS = 3_000;
+/** Longer than on save, so a page saved on a quiet server still opens on a busy one. */
+const MAX_MILLISECONDS_TO_SHOW = 10_000;
 /** How much is parsed between looks at the clock. */
 const PARSED_AT_ONCE = 4_096;
 /** A page settles in one pass, or two when its nesting is invalid. */
@@ -118,8 +124,8 @@ const MATH_NAMESPACE = 'http://www.w3.org/1998/Math/MathML';
  *
  * Throws OrgArtifactTooComplexError for a page too large or deep to clean.
  */
-export function cleanOrgArtifactHtml(source: string): CleanOrgArtifactHtml {
-  const deadline = performance.now() + MAX_MILLISECONDS;
+export function cleanOrgArtifactHtml(source: string, maxMilliseconds = MAX_MILLISECONDS): CleanOrgArtifactHtml {
+  const deadline = performance.now() + maxMilliseconds;
   const first = cleanOnce(source, deadline);
   let html = first.html;
   // Invalid nesting can parse differently once its unknown tags are gone. Repeat until what we keep is what
@@ -140,13 +146,16 @@ function parseWithinLimits(source: string, deadline: number): cheerio.CheerioAPI
   if (Buffer.byteLength(source) > MAX_BYTES) throw new OrgArtifactTooComplexError();
 
   let elements = 0;
+  let attributeCount = 0;
   let attributeLength = 0;
   const treeAdapter: typeof domAdapter = {
     ...domAdapter,
     createElement(name, namespace, attributes) {
       elements += 1;
-      for (const attribute of attributes) attributeLength += attribute.value.length;
-      if (elements > MAX_ELEMENTS || attributeLength > MAX_BYTES) throw new OrgArtifactTooComplexError();
+      attributeCount += attributes.length;
+      for (const { name: attribute, value } of attributes) attributeLength += attribute.length + value.length;
+      if (elements > MAX_ELEMENTS || attributeCount > MAX_ATTRIBUTES || attributeLength > MAX_BYTES)
+        throw new OrgArtifactTooComplexError();
       return domAdapter.createElement(name, namespace, attributes);
     },
   };
@@ -175,7 +184,7 @@ function cleanOnce(source: string, deadline: number): CleanOrgArtifactHtml {
   const clean = (node: ChildNode, depth: number): ChildNode[] => {
     if (isText(node) || isDoctype(node)) return [node];
     if (!isTag(node)) return [];
-    if (depth > MAX_DEPTH) throw new OrgArtifactTooComplexError();
+    if (depth > MAX_DEPTH || performance.now() > deadline) throw new OrgArtifactTooComplexError();
 
     const name = node.name.toLowerCase();
     if (Object.keys(node.attribs).some(attribute => attribute.toLowerCase().startsWith('on'))) notes.interactive = true;
@@ -185,7 +194,8 @@ function cleanOnce(source: string, deadline: number): CleanOrgArtifactHtml {
 
     if (inSvg && (name === 'title' || name === 'desc')) {
       setChildren(node, [new Text(node.children.map(child => wordsOf(child)).join(''))]);
-      node.attribs = {};
+      // An id is how a drawing names its own title for screen readers.
+      node.attribs = keepOnly(node.attribs, attribute => ['id', 'class', 'lang'].includes(attribute));
       return [node];
     }
     if (REMOVED_ELEMENTS.has(name) || (name === 'input' && !isTickBox(node))) {
@@ -200,7 +210,7 @@ function cleanOnce(source: string, deadline: number): CleanOrgArtifactHtml {
       return [node];
     }
     if (name === 'img' || (inSvg && name === 'image')) {
-      const address = (inSvg ? drawingHref(node.attribs) : imageAddress(node.attribs)).trim();
+      const address = (inSvg ? drawingHref(node.attribs) : imageAddress(node)).trim();
       // An image with no address shows nothing: usually an empty slot that a script would have filled.
       if (!address) return [];
       if (!DATA_IMAGE.test(address)) {
@@ -210,7 +220,7 @@ function cleanOnce(source: string, deadline: number): CleanOrgArtifactHtml {
       if (!inSvg) node.attribs.src = address;
     }
 
-    if (inMath && MATH_ANNOTATIONS.has(name)) return [];
+    if (inMath && (name === 'style' || MATH_ANNOTATIONS.has(name))) return [];
     setChildren(
       node,
       node.children.flatMap(child => clean(child, depth + 1))
@@ -227,6 +237,7 @@ function cleanOnce(source: string, deadline: number): CleanOrgArtifactHtml {
       return [node];
     }
     if (inSvg) {
+      if (SVG_ANIMATIONS.has(name)) notes.interactive = true;
       if (!SVG_ELEMENTS.has(name)) return [];
       node.attribs = cleanDrawingAttributes(name, node.attribs, cleanCss);
       return [node];
@@ -263,27 +274,36 @@ function noteRemoved(node: Element, name: string, notes: CleanOrgArtifactHtml['n
  * only a number, and the app looks it up on its own side.
  */
 export function prepareOrgArtifactFrame(stored: string): OrgArtifactFrameDocument {
-  const $ = cheerio.load(cleanOrgArtifactHtml(stored).html);
+  const $ = cheerio.load(cleanOrgArtifactHtml(stored, MAX_MILLISECONDS_TO_SHOW).html);
   const links: string[] = [];
 
-  $('a').each((_, element) => {
-    const href = $(element).attr('href');
-    if (!href || href.startsWith('#')) return;
-    // Still a link, so it looks and focuses like one, but to a place that does not exist.
-    $(element).attr({ href: `#b4m-link-${links.length}`, 'data-b4m-link': String(links.length) });
-    links.push(href);
-  });
-
   let images = 0;
-  $('img').each((_, element) => {
-    // An image inside a link opens the link, and one inside a button is not a control of its own.
-    if ($(element).closest('a, button, summary, label').length > 0) return;
-    $(element).attr({ 'data-b4m-image': String(images), role: 'button', tabindex: '0' });
-    images += 1;
-  });
+
+  const number = (node: AnyNode, inControl: boolean): void => {
+    if (isTag(node)) {
+      const { name, attribs } = node;
+      if (name === 'a' && attribs.href && !attribs.href.startsWith('#')) {
+        links.push(attribs.href);
+        // Still a link, so it looks and focuses like one, but to a place that does not exist.
+        attribs.href = `#b4m-link-${links.length - 1}`;
+        attribs['data-b4m-link'] = String(links.length - 1);
+      }
+      // An image inside a link opens the link, and one inside a button is not a control of its own.
+      if (name === 'img' && !inControl) {
+        Object.assign(attribs, { 'data-b4m-image': String(images), role: 'button', tabindex: '0' });
+        images += 1;
+      }
+      inControl ||= CONTROLS.has(name);
+    }
+    if (hasChildren(node)) node.children.forEach(child => number(child, inControl));
+  };
+  number($.root()[0], false);
 
   return { html: serialize($), links };
 }
+
+/** An image in one of these is part of it. */
+const CONTROLS = new Set(['a', 'button', 'summary', 'label']);
 
 type CleanCss = (css: string) => string;
 
@@ -327,9 +347,17 @@ function cleanDrawingAttributes(element: string, attributes: Record<string, stri
   return withStyle(kept, attributes.style, cleanCss);
 }
 
-/** The image's own address, or the first one it offers when it only has a list for different screens. */
-const imageAddress = (attributes: Record<string, string>): string =>
-  attributes.src?.trim() || (attributes.srcset ?? '').trim().split(/\s/)[0];
+/**
+ * The image's own address, or else the first one offered: by its list for different screens, by the picture
+ * around it, or by the attribute that scripts which load images late read.
+ */
+function imageAddress(image: Element): string {
+  const picture = image.parent && isTag(image.parent) && image.parent.name === 'picture' ? image.parent : null;
+  const offered = [image, ...(picture?.children.filter(isTag) ?? [])].map(({ attribs }) => firstOf(attribs.srcset));
+  return [image.attribs.src?.trim(), ...offered, image.attribs['data-src']].find(Boolean) ?? '';
+}
+
+const firstOf = (srcset: string | undefined): string => (srcset ?? '').trim().split(/\s/)[0];
 
 const drawingHref = (attributes: Record<string, string>): string => attributes.href ?? attributes['xlink:href'] ?? '';
 

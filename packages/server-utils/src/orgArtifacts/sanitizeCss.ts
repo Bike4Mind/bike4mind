@@ -10,7 +10,7 @@ type Token = { type: number; text: string };
 
 const {
   AtKeyword, BadUrl, Comment, Function: FunctionToken, LeftCurlyBracket, LeftParenthesis, LeftSquareBracket,
-  RightCurlyBracket, RightParenthesis, RightSquareBracket, Semicolon, String: StringToken, Url,
+  RightCurlyBracket, RightParenthesis, RightSquareBracket, Semicolon, String: StringToken, Url, WhiteSpace,
 } = csstree.tokenTypes; // prettier-ignore
 
 /** The token that closes each token that opens something. */
@@ -35,6 +35,8 @@ const LATE_VALUE_FUNCTION = /^(?:var|attr|env|if|inherit|--.*)$/;
 
 /** No real stylesheet comes near this, and a browser may handle deeper ones badly. */
 const MAX_NESTING = 64;
+/** About 2 MB of ordinary styling. Each token is an object, so this also bounds memory. */
+const MAX_TOKENS = 500_000;
 
 const REMOVED_AT_RULES = new Set(['import', 'namespace', 'charset', 'document', '-moz-document']);
 
@@ -50,10 +52,12 @@ const NOTHING_KEPT: SanitizedCss = { css: '', outsideReferences: 1 };
  */
 export function sanitizeCss(source: string): SanitizedCss {
   const tokens = tokenize(source);
-  if (tokens.some(isDisguisedUrl) || nestingOf(tokens) > MAX_NESTING) return NOTHING_KEPT;
+  if (tokens.length > MAX_TOKENS || tokens.some(isDisguisedUrl) || nestingOf(tokens) > MAX_NESTING) return NOTHING_KEPT;
 
   let css = '';
   let outsideReferences = 0;
+  /** Up to here an address function has already been checked with everything inside it. */
+  let checkedTo = -1;
   for (let index = 0; index < tokens.length; index += 1) {
     const { type, text } = tokens[index];
     if (type === Comment) {
@@ -65,14 +69,16 @@ export function sanitizeCss(source: string): SanitizedCss {
     } else if (type === AtKeyword && REMOVED_AT_RULES.has(nameOf(text.slice(1)))) {
       if (nameOf(text.slice(1)) === 'import') outsideReferences += 1;
       index = endOfAtRule(tokens, index);
-    } else if (type === FunctionToken && ADDRESS_FUNCTION.test(functionName(text))) {
+      css += '/**/';
+    } else if (type === FunctionToken && index > checkedTo && ADDRESS_FUNCTION.test(functionName(text))) {
       const end = endOfBlock(tokens, index);
-      if (mayNameOutsideAddress(tokens.slice(index + 1, end))) {
+      if (mayNameOutsideAddress(tokens, index + 1, end)) {
         css += EMPTY_URL;
         outsideReferences += 1;
         index = end;
       } else {
         css += text;
+        checkedTo = end;
       }
     } else {
       css += text;
@@ -86,7 +92,9 @@ export function sanitizeCss(source: string): SanitizedCss {
 function tokenize(source: string): Token[] {
   const text = source.replace(/^\uFEFF+/, '');
   const tokens: Token[] = [];
-  csstree.tokenize(text, (type, start, end) => tokens.push({ type, text: text.slice(start, end) }));
+  csstree.tokenize(text, (type, start, end) => {
+    if (tokens.length <= MAX_TOKENS) tokens.push({ type, text: text.slice(start, end) });
+  });
   return tokens;
 }
 
@@ -104,15 +112,23 @@ const functionName = (text: string): string => nameOf(text.slice(0, -1)).replace
 const isDisguisedUrl = ({ type, text }: Token): boolean =>
   type === FunctionToken && functionName(text) === 'url' && text.toLowerCase() !== 'url(';
 
-/** Address functions nest inside each other, so each string is judged by its own innermost function. */
-function mayNameOutsideAddress(tokens: Token[]): boolean {
-  return tokens.some(({ type, text }, index) => {
-    if (type === FunctionToken) return LATE_VALUE_FUNCTION.test(functionName(text));
-    if (type !== StringToken || KEPT_ADDRESS.test(csstree.string.decode(text).trim())) return false;
-    // image-set("..." type("image/png")): a file type, not an address.
-    const before = tokens[index - 1];
-    return !(before?.type === FunctionToken && functionName(before.text) === 'type');
-  });
+/**
+ * Whether anything from `start` to `end` could be an outside address. `end` counts too: when nothing closes the
+ * function, the last token is part of it, and a browser closes the function by itself.
+ */
+function mayNameOutsideAddress(tokens: Token[], start: number, end: number): boolean {
+  let before = tokens[start - 1];
+  for (let index = start; index <= end; index += 1) {
+    const { type, text } = tokens[index];
+    if (type === WhiteSpace || type === Comment) continue;
+    if (type === FunctionToken && LATE_VALUE_FUNCTION.test(functionName(text))) return true;
+    if (type === StringToken && !KEPT_ADDRESS.test(csstree.string.decode(text).trim())) {
+      // image-set("..." type("image/png")): a file type, not an address.
+      if (before.type !== FunctionToken || functionName(before.text) !== 'type') return true;
+    }
+    before = tokens[index];
+  }
+  return false;
 }
 
 /** Index of the token that closes the block opened at `start`, or of the last token when nothing does. */

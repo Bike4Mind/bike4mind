@@ -14,6 +14,7 @@ describe('sanitizeCss', () => {
     '.a{fill:url(#g)}',
     '@font-face{font-family:A;src:url(data:font/woff2;base64,AAAA)format("woff2")}',
     '.a{background:image-set("data:image/png;base64,AAAA" type("image/png") 1x)}',
+    '.a{background:image-set( "data:image/png;base64,AAAA" type( "image/png" ) 1x )}',
     'a::part(image){color:red}',
     '.card{> .hero-image{width:100%}}',
     '.a\\@md{color:red}',
@@ -44,6 +45,11 @@ describe('sanitizeCss', () => {
     '.a{&:hover{background:url(//x.test/a)}}',
     '.a{cursor:url(//x.test/a),auto}',
     '.a{background:url(//x.test/a',
+    '.a{background:url("//x.test/a',
+    ".a{background:url('//x.test/a",
+    '.a{background:url("//x.test/a"',
+    '.a{background:image-set("//x.test/a',
+    '.a{background:-webkit-image-set(url("//x.test/a',
     '.a{color:red;;}}} .b{background:url(//x.test/a)}',
     '.a{background:\u00d7url(//x.test/a)}',
     '.a{background:i\\6d age-set("//x.test/a" 1x)}',
@@ -53,6 +59,15 @@ describe('sanitizeCss', () => {
     '@import ({)};} "//x.test/a.css";',
   ])('leaves no outside address in %s', css => {
     expect(sheet(css).css).not.toContain('x.test');
+  });
+
+  it('does not join what stood on either side of a rule it takes out', () => {
+    const once = sheet('a{b:u@import;rl(//x.test/a)}').css;
+    expect(sheet(once)).toEqual({ css: once, outsideReferences: 0 });
+  });
+
+  it('gives up on far more styling than a real page has', () => {
+    expect(sheet('a,'.repeat(300_000))).toEqual({ css: '', outsideReferences: 1 });
   });
 
   it('counts each outside reference once and keeps the rest of the rule', () => {

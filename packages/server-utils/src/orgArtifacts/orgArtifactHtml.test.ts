@@ -8,6 +8,8 @@ const bodyOf = (html: string) => new DOMParser().parseFromString(clean(html), 't
 
 const ids = (count: number) => Array.from({ length: count }, (_, index) => `<b id=${index}>`).join('');
 
+const numbered = (count: number) => Array.from({ length: count }, (_, index) => `a${index}`).join(' ');
+
 describe('cleanOrgArtifactHtml', () => {
   it('keeps the content, layout and styling of an ordinary page', () => {
     const source = `<!DOCTYPE html><html lang="en"><head><title>T</title><style>.card{color:red}@media (max-width:600px){.card{color:blue}}</style></head>
@@ -225,6 +227,40 @@ describe('cleanOrgArtifactHtml', () => {
     expect(math?.innerHTML).toBe('<mfenced><mi>x</mi></mfenced><mtext>unit</mtext><mn>2</mn>');
   });
 
+  it('leaves the styling of a formula out of its text', () => {
+    expect(clean('<math><style>.a{color:red}</style><mi>x</mi></math>')).not.toContain('color');
+  });
+
+  it('keeps the name a drawing gives itself, and the colours of an old-style page', () => {
+    expect(clean('<svg aria-labelledby="t"><title id="t">Sales</title></svg>')).toContain(
+      '<title id="t">Sales</title>'
+    );
+    expect(clean('<body bgcolor="black" text="white">x</body>')).toContain('<body bgcolor="black" text="white">');
+  });
+
+  it('says so when a drawing no longer moves', () => {
+    const { html, notes } = cleanOrgArtifactHtml('<svg><circle r="1"><animateTransform type="rotate"/></circle></svg>');
+    expect(html).not.toMatch(/animate/i);
+    expect(notes.interactive).toBe(true);
+  });
+
+  it('finds an image that only its picture or a late-loading script names', () => {
+    expect(clean(`<picture><source srcset="${PNG}"><img alt="Sales"></picture>`)).toContain(`src="${PNG}"`);
+    const late = cleanOrgArtifactHtml('<img data-src="https://x.test/a" alt="Sales">');
+    expect(late.notes.missingImages).toBe(1);
+    expect(late.html).toContain('Image not included');
+  });
+
+  it.each([
+    ['repeated tags with many attributes', `<div><b ${numbered(3_000)}></div>${'<div>x</div>'.repeat(5_000)}`],
+    [
+      'repeated tags with a very long attribute',
+      `<div><b data-${'a'.repeat(1_000_000)}></div>${'<div>x</div>'.repeat(700)}`,
+    ],
+  ])('refuses a small page that grows huge: %s', (_, source) => {
+    expect(() => clean(source)).toThrow(OrgArtifactTooComplexError);
+  });
+
   it('keeps the tooltips in a chart', () => {
     const drawing = bodyOf('<svg><g><title>May: <b>4</b></title><path d="M0 0"/></g></svg>').querySelector('svg');
     expect(drawing?.innerHTML).toContain('<title>May: 4</title>');
@@ -270,6 +306,14 @@ describe('prepareOrgArtifactFrame', () => {
     const { html, links } = prepareOrgArtifactFrame('<svg><a xlink:href="https://a.test/"><text>x</text></a></svg>');
     expect(links).toEqual(['https://a.test/']);
     expect(html).toContain('data-b4m-link="0"');
+  });
+
+  it('numbers many images in a deep page quickly', () => {
+    const page = '<div>'.repeat(400) + `<img src="${PNG}">`.repeat(20_000);
+    const started = performance.now();
+    expect(prepareOrgArtifactFrame(page).html).toContain('data-b4m-image="19999"');
+    // Looking up from each image took over ten seconds.
+    expect(performance.now() - started).toBeLessThan(5_000);
   });
 
   it('ignores numbers the page brought itself', () => {

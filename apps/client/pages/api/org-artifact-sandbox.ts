@@ -27,8 +27,10 @@ const FRAME_SCRIPT = `(function () {
     copyAttributes(next.documentElement, document.documentElement);
     copyAttributes(next.body, document.body);
     document.querySelectorAll('head style').forEach(function (style) { style.remove(); });
-    document.head.append.apply(document.head, Array.from(next.head.querySelectorAll('style')));
-    document.body.replaceChildren.apply(document.body, Array.from(next.body.childNodes));
+    next.head.querySelectorAll('style').forEach(function (style) { document.head.append(style); });
+    var content = document.createDocumentFragment();
+    while (next.body.firstChild) content.append(next.body.firstChild);
+    document.body.replaceChildren(content);
   }
 
   function copyAttributes(from, to) {
