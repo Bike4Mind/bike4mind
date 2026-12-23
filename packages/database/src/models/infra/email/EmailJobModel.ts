@@ -458,6 +458,19 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
   }
 
   /**
+   * Fails a scheduled job whose send checks refused it, only while unwritten since `job` was read. No run
+   * started, so the job stays re-savable as a draft unless an earlier real run failed.
+   */
+  async failRefusedSchedule(job: Pick<IEmailJobDocument, 'id' | 'updatedAt' | 'onlyTestRunsFailed'>): Promise<boolean> {
+    const result = await this.model.updateOne(
+      { _id: job.id, status: EmailJobStatus.SCHEDULED, updatedAt: job.updatedAt },
+      { $set: { status: EmailJobStatus.FAILED, onlyTestRunsFailed: job.onlyTestRunsFailed ?? true } },
+      { runValidators: true }
+    );
+    return result.matchedCount > 0;
+  }
+
+  /**
    * Completes a send run from a recount. Matches only while the job is not cancelled, has not been
    * re-claimed for a newer send since `runStartedAt` (its lastSentAt) was read, and is still at
    * `version` (no other recount wrote since); returns whether it matched.

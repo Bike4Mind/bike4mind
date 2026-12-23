@@ -185,7 +185,8 @@ that cannot be used falls back to the global sender, with a warning.
 
 The response has `templateId`, `campaignId`, `status`, `audienceCount` (a count, never addresses), `adminUrl` (opens
 the campaign in the admin console) and `warnings`. `status` stays `completed` after a test send, or
-`failed` after a test send that failed; the campaign can still be saved again.
+`failed` after a test send that failed or a scheduled send that the send checks refused before it started; the
+campaign can still be saved again.
 
 - `201`: a new campaign. `200`: the existing one was updated.
 - `400`: an invalid body (`issues` lists the fields), or `errorCode: "newsletter_not_ready"` with every reason in

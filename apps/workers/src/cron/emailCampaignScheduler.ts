@@ -86,12 +86,7 @@ export async function handler(event: never, context: Context) {
       }
       logger.error(`Scheduled campaign ${job.id} refused by the send checks; marking it failed:`, error);
       try {
-        await emailJobRepository.transitionStatus(
-          job.id,
-          EmailJobStatus.SCHEDULED,
-          EmailJobStatus.FAILED,
-          job.updatedAt
-        );
+        await emailJobRepository.failRefusedSchedule(job);
       } catch (updateError) {
         logger.error(`Failed to mark scheduled campaign ${job.id} failed:`, updateError);
       }

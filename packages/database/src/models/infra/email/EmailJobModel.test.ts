@@ -470,6 +470,32 @@ describe('EmailJobRepository newsletter drafts', () => {
     expect(await emailJobRepository.hasFailedRealRunOnTemplate('tpl-2')).toBe(false);
   });
 
+  it.each([
+    ['no run', undefined, true],
+    ['only failed test runs', true, true],
+    ['a failed real run', false, false],
+  ])('fails a refused schedule after %s with onlyTestRunsFailed %s -> %s', async (_case, before, after) => {
+    const job = await newsletterJob(EmailJobStatus.SCHEDULED, { onlyTestRunsFailed: before });
+
+    expect(await emailJobRepository.failRefusedSchedule(job)).toBe(true);
+
+    expect(await emailJobRepository.findById(job.id)).toMatchObject({
+      status: EmailJobStatus.FAILED,
+      onlyTestRunsFailed: after,
+    });
+    expect(await emailJobRepository.hasFailedRealRunOnTemplate('tpl-1')).toBe(!after);
+  });
+
+  it('leaves a job alone when its refused schedule was cancelled or rewritten since the read', async () => {
+    const cancelled = await newsletterJob(EmailJobStatus.CANCELLED);
+    const rewritten = await newsletterJob(EmailJobStatus.SCHEDULED);
+    await EmailJob.updateOne({ _id: rewritten.id }, { $set: { name: 'Edited' } });
+
+    expect(await emailJobRepository.failRefusedSchedule(cancelled)).toBe(false);
+    expect(await emailJobRepository.failRefusedSchedule(rewritten)).toBe(false);
+    expect((await emailJobRepository.findById(rewritten.id))?.status).toBe(EmailJobStatus.SCHEDULED);
+  });
+
   it('can leave one campaign out of the live check', async () => {
     const live = await newsletterJob(EmailJobStatus.SCHEDULED);
     expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1')).toBe(true);

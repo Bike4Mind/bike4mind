@@ -172,8 +172,8 @@ export interface IEmailJob {
   newsletter?: { issueId: string };
 
   /**
-   * Written by the orchestrator with every FAILED status; false once any real run has failed, and never
-   * true again after that. Absent on a FAILED job, the failed run counts as a real one.
+   * Written with every FAILED status, by the orchestrator and by the scheduler when it refuses a send; false
+   * once any real run has failed, and never true again after that. Absent on a FAILED job, the failed run counts as a real one.
    */
   onlyTestRunsFailed?: boolean;
 
