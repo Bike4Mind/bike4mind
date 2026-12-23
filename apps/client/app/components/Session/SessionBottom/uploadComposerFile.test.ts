@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { QueryClient } from '@tanstack/react-query';
+import { QueryClient } from '@tanstack/react-query';
 import type { IUserDocument } from '@bike4mind/common';
 import { useUser } from '@client/app/contexts/UserContext';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 
 const { mockCreateFabFile, mockDeleteFile, toastMock } = vi.hoisted(() => ({
   mockCreateFabFile: vi.fn(),
@@ -183,6 +184,35 @@ describe('uploadComposerFile', () => {
 
       expect(pending()[0]).toMatchObject({ status: 'error' });
       expect(pending()[0]!.errorMessage).toBeUndefined();
+    });
+  });
+
+  describe('file search lists', () => {
+    const listKey = fabFileKeys.searchPaginated({ page: 1 });
+    const makeSeededContext = () => {
+      const queryClient = new QueryClient();
+      queryClient.setQueryData(listKey, { data: [], total: 0 });
+      return { ...makeContext(), queryClient };
+    };
+
+    it('marks cached lists stale after every upload', async () => {
+      const context = makeSeededContext();
+      mockCreateFabFile.mockResolvedValue({ id: 'f1', fileName: 'roster.pdf', mimeType: 'application/pdf' });
+
+      await uploadComposerFile(pdf(), context);
+      expect(context.queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+
+      context.queryClient.setQueryData(listKey, { data: [], total: 0 });
+      await uploadComposerFile(pdf(), context);
+      expect(context.queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    });
+
+    it('leaves cached lists alone when the upload fails', async () => {
+      const context = makeSeededContext();
+      mockCreateFabFile.mockRejectedValue(new Error('boom'));
+
+      await expect(uploadComposerFile(pdf(), context)).rejects.toThrow('boom');
+      expect(context.queryClient.getQueryState(listKey)?.isInvalidated).toBe(false);
     });
   });
 

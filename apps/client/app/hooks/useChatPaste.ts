@@ -53,6 +53,8 @@ async function uploadPastedFile(file: File, fileName: Promise<string>, deps: Use
     // and the pending upload blocks sending in the meantime.
     const fabFile = await uploadComposerFile(file, deps, { fileName });
     addToFileBrowserCache(queryClient, fabFile);
+    // Repeats uploadComposerFile's refresh: the cache edit above marks every list it matches as fresh again.
+    void queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll });
   } catch {
     // The failure is shown on the file's tile (uploadComposerFile marks it errored).
     queryClient.invalidateQueries({ queryKey: fabFileKeys.all });

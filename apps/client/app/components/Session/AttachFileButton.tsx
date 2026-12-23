@@ -443,6 +443,8 @@ const AttachFileButton = ({
                 }),
               };
             });
+            // Must follow the cache edit above: setQueriesData marks every list it matches as fresh again.
+            void queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll });
 
             // Call the callback (this updates UI components like workbench display)
             onAddFromGoogleDrive(fabFile);

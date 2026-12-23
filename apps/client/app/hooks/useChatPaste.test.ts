@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import type { QueryClient } from '@tanstack/react-query';
+import { QueryClient } from '@tanstack/react-query';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 
 const { mockUploadComposerFile, mockGenerateSmartFileName } = vi.hoisted(() => ({
   mockUploadComposerFile: vi.fn(),
@@ -57,6 +58,19 @@ describe('useChatPaste', () => {
     expect(uploaded).toBe(image);
     expect(context).toMatchObject({ attachScopeMode: 'auto', currentSessionId: 'session-1', queryClient });
     await expect(options.fileName).resolves.toBe('screenshot-chart.png');
+  });
+
+  it('leaves cached file lists stale after the browser cache edit', async () => {
+    mockGenerateSmartFileName.mockResolvedValue('image.png');
+    const listKey = fabFileKeys.searchPaginated({ page: 1 });
+    const realClient = new QueryClient();
+    realClient.setQueryData(listKey, { data: [], total: 0 });
+    const event = pasteEvent([{ type: 'image/png', file: new File(['png'], 'image.png', { type: 'image/png' }) }]);
+    const { result } = renderHook(() => useChatPaste({ ...deps(), queryClient: realClient }));
+
+    await result.current(event);
+
+    expect(realClient.getQueryState(listKey)?.isInvalidated).toBe(true);
   });
 
   it('uploads more than 30 pasted lines as a text file', async () => {

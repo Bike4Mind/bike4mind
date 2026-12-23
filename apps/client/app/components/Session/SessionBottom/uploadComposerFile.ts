@@ -15,6 +15,7 @@ import {
   consumeBufferedModerationStatus,
   patchPendingMessageFileModerationStatus,
 } from '@client/app/hooks/useSessionLayout';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { GearsStatusResponse } from '@client/app/hooks/useGearsStatus';
 import { useUser } from '@client/app/contexts/UserContext';
 import { useFileBrowser } from '@client/app/components/Files/fileBrowserStore';
@@ -238,6 +239,7 @@ export async function uploadComposerFile(
     }
 
     invalidateGearsStatusOnFirstFile(queryClient);
+    void queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll });
 
     return fabFile;
   } catch (err) {

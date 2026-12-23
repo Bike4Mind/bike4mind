@@ -1,9 +1,11 @@
 import { FC, useCallback, useMemo, useState, useRef } from 'react';
 import debounce from 'lodash/debounce';
+import { useQueryClient } from '@tanstack/react-query';
 import { alpha } from '@mui/system';
 import SearchIcon from '@mui/icons-material/Search';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { brand, brandAlpha } from '@client/app/utils/themes/colors';
+import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useRemoveFilesFromProject } from '@client/app/hooks/data/projects';
 import { IFabFileDocument, KnowledgeType } from '@bike4mind/common';
 import ProjectFile from './File';
@@ -32,6 +34,7 @@ const ProjectFiles: FC<{
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const { t } = useTranslation();
   const { mutate: addFilesToProject } = useAddFilesToProject();
+  const queryClient = useQueryClient();
   const projectFileIds = useMemo(() => new Set(files.map(f => f.id)), [files]);
   const [isDragging, setIsDragging] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -154,6 +157,7 @@ const ProjectFiles: FC<{
           fileSize: file.size,
         };
         const newFile = await createFabFileOnServerWithUpload(data, file);
+        void queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll });
         addFilesToProject({ projectId, fileIds: [newFile.id] });
         toast.success(`Uploaded: ${file.name}`);
       } catch (error) {

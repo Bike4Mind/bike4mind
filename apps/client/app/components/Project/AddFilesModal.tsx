@@ -89,6 +89,7 @@ const ProjectAddFilesModal: FC<ProjectAddFilesModalProps> = ({ projectId, onAdd,
     setIsUploading(false);
     if (uploadedIds.length === 0) return;
     setSelectedFileIds(prev => [...prev, ...uploadedIds.filter(id => !prev.includes(id))]);
+    void queryClient.invalidateQueries({ queryKey: fabFileKeys.searchAll });
     await queryClient.invalidateQueries({ queryKey: fabFileKeys.own });
   };
 
