@@ -5002,6 +5002,15 @@ describe('GET /api/publish/serve - official byline', () => {
     expect(html).not.toContain('<span class="b4m-by-author">');
   });
 
+  it('links the name and "More posts" to the feed, when the organization has one', async () => {
+    officialPage.byline = { ...ACME, feedPath: '/o/acme' };
+    const { html } = await serveBundle();
+    expect(html).toContain('<a class="b4m-by-name" href="/o/acme" target="_top">');
+    expect(html).toContain('<a class="b4m-obar-more" href="/o/acme" target="_top">More posts</a>');
+    officialPage.byline = ACME;
+    expect((await serveBundle()).html).not.toContain('More posts');
+  });
+
   it('allows the logo origin, and only when there is a logo', async () => {
     officialPage.byline = { ...ACME, logoUrl: 'https://files.example.com/app/organizations/1/a.png' };
     const withLogo = await serveBundle();
