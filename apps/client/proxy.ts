@@ -285,8 +285,10 @@ export function proxy(request: NextRequest) {
   // applies do not report twice. 'unsafe-eval' is allowed for the same reason: the enforced policy
   // already blocks eval, and a dependency probes for it on every page load. 'report-sample' puts
   // the start of a blocked inline script in the report. Only a production build carries the hashes.
+  // Not sent on self-host: it adds about 1.3 KB to response headers that are already near 4 KB,
+  // a common reverse-proxy header buffer size (nginx's proxy_buffer_size default).
   const shellReportOnlyPolicy =
-    process.env.NODE_ENV === 'production'
+    process.env.NODE_ENV === 'production' && process.env.B4M_SELF_HOST !== 'true'
       ? `script-src 'self' ${shellScriptHashSources(SHELL_SCRIPT_HASHES)} 'unsafe-eval' 'report-sample'${wasmUnsafeEval} ${scriptSrcHosts}${pyodideHost}; worker-src 'self' blob:; report-uri ${CSP_REPORT_PATH};`
       : undefined;
 

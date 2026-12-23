@@ -917,6 +917,13 @@ describe('proxy report-only shell policy', () => {
     }
   );
 
+  it('is not sent on self-host', () => {
+    vi.stubEnv('B4M_SELF_HOST', 'true');
+    const response = proxy(makeRequest('https://app.example.com/'));
+    expect(response.headers.get(REPORT_ONLY)).toBeNull();
+    expect(response.headers.get('Content-Security-Policy')).toContain("'unsafe-inline'");
+  });
+
   it('is not sent outside a production build, where the hashes are not written', () => {
     vi.stubEnv('NODE_ENV', 'development');
     expect(proxy(makeRequest('https://app.example.com/')).headers.get(REPORT_ONLY)).toBeNull();
