@@ -22,11 +22,17 @@ export function unreadShellParts(script: string): string[] {
     .filter(part => part.length > 0);
 }
 
+/** `unreadShellParts` for a script whose quotes are read, so a quoted `|` or `;` does not split its word. */
+export function quotedShellParts(script: string): string[] {
+  const parts = script.match(/(?:'[^']*'|"(?:\\[^]|[^"\\])*"|\\[^]|[^;&|\n`()'"\\])+/g) ?? [];
+  return parts.map(part => part.trim().replace(LEADING_KEYWORDS, '')).filter(part => part.length > 0);
+}
+
 /** `part` as the shell would read it once its quotes and backslashes are removed. */
 export const withoutQuotes = (part: string): string => part.replace(/["'\\]/g, '');
 
 /**
- * `part` split into the words the shell passes on: quotes and backslashes removed, but a quoted word kept
+ * `part` split into the words the shell passes on: quotes and escapes removed as bash does, but a quoted word kept
  * whole, so `git -C "my repo" push` reads `my repo` as -C's value rather than `repo` as git's subcommand.
  * An unclosed quote runs to the end of the part.
  */
@@ -42,7 +48,11 @@ export function shellWords(part: string): string[] {
       else word += char;
     } else if (char === '\\') {
       index += 1;
-      word += part[index] ?? '';
+      const next = part[index] ?? '';
+      if (next === '\n') continue;
+      // Inside double quotes a backslash escapes only these; before any other character it stays.
+      if (quote === '"' && !'$`"\\'.includes(next)) word += char;
+      word += next;
       inWord = true;
     } else if (quote === '"') {
       if (char === '"') quote = null;
@@ -81,6 +91,8 @@ export type UnquotedWord = {
   unquoted: string;
   /** Holds an unquoted brace, `$'...'`, `$"..."` or a backslash, so the word is not what bash passes on. */
   unreadable: boolean;
+  /** Holds `$'...'` or `$"..."`, whose text bash decodes, so `value` may not be what the program receives. */
+  decoded: boolean;
 };
 
 /**
@@ -92,6 +104,7 @@ export function unquotedWords(script: string): UnquotedWord[] {
   let value = '';
   let unquoted = '';
   let unreadable = false;
+  let decoded = false;
   let inWord = false;
   let quote: '"' | "'" | 'ansi' | null = null;
   let redirectTarget = false;
@@ -104,11 +117,12 @@ export function unquotedWords(script: string): UnquotedWord[] {
     value = '';
     unquoted = '';
     unreadable = false;
+    decoded = false;
     inWord = false;
   };
   const end = (): void => {
     if (!inWord) return;
-    if (!redirectTarget) words.push({ value, unquoted, unreadable });
+    if (!redirectTarget) words.push({ value, unquoted, unreadable, decoded });
     redirectTarget = false;
     drop();
   };
@@ -132,6 +146,7 @@ export function unquotedWords(script: string): UnquotedWord[] {
     } else if (char === '$' && (next === "'" || next === '"')) {
       add(char, true);
       unreadable = true;
+      decoded = true;
       quote = next === "'" ? 'ansi' : '"';
       index += 1;
     } else if (char === '"' || char === "'") {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { scanShell } from '../tools/shellScan';
 import type { ApprovalPrompt } from '../tools/types';
 import { hardFloor, refusedShellCommand, shellFloorReasons, type ShellFloorFacts } from './hardFloor';
 
@@ -322,6 +323,77 @@ describe('shellFloorReasons', () => {
 
   it('reads past leading assignments and lists each code once', () => {
     expect(codes(facts({ words: ['NPM_TOKEN=x npm publish', 'pnpm publish'] }))).toEqual(['publish']);
+  });
+});
+
+describe('shellFloorReasons: jq filters as the shell passes them on', () => {
+  const floor = (command: string): string[] => codes({ ...facts({ words: [command] }), script: command });
+
+  const FILTERS = [
+    `'e'nv`,
+    `e"n"v`,
+    String.raw`e\nv`,
+    `'$E'NV`,
+    String.raw`"\$ENV"`,
+    `'. | 'env`,
+    String.raw`"\"x \(env)\""`,
+    String.raw`"\"x \(\$ENV)\""`,
+    'e\\\nnv',
+    '"e\\\nnv"',
+    `'. | 'e\\\nnv`,
+    String.raw`'. | '$'\x65nv'`,
+    `'. | '$"env"`,
+    String.raw`". | "$'\x65nv'`,
+  ];
+
+  it.each(FILTERS)('holds the filter %s for jq and each form of the gh option', filter => {
+    for (const command of [
+      `jq -n ${filter}`,
+      `gh api user --jq ${filter}`,
+      `gh api user --jq=${filter}`,
+      `gh api user -q ${filter}`,
+      `gh api user -q${filter}`,
+    ]) {
+      expect(floor(command), command).toEqual(['environment-dump']);
+    }
+  });
+
+  it.each(FILTERS)('holds the filter %s in the words the scan gives', async filter => {
+    for (const command of [`jq -n ${filter}`, `gh api user --jq=${filter}`, `gh api user -q ${filter}`]) {
+      const scan = await scanShell(command, process.cwd(), [process.cwd()]);
+      const commands = scan?.commands.map(({ words }) => ({ words })) ?? [];
+      expect(codes(facts({ commands, script: command })), command).toEqual(['environment-dump']);
+    }
+  });
+
+  it.each([
+    `jq '.env' f.json`,
+    `jq ".env" f.json`,
+    `jq '.environment' f.json`,
+    `jq '{env: .x}' f.json`,
+    `jq "{env: .x}" f.json`,
+    `jq '"env"' f.json`,
+    `jq '.["env"]' f.json`,
+    `jq '.[] | select(.name=="env")' f.json`,
+    String.raw`jq ".[] | select(.name==\"env\")" f.json`,
+    String.raw`jq "\"\(.name) env \(.x)\"" f.json`,
+    String.raw`jq --arg env prod ".[\$env]" f.json`,
+    `jq -r .version 'my env/package.json'`,
+    `jq '.name' \\\n  env.json`,
+    String.raw`gh pr list --json number,title --jq '.[] | "\(.number) \(.title)"'`,
+    String.raw`gh pr list --json number,title --jq ".[] | \"\(.number) \(.title)\""`,
+    String.raw`jq '"\(.name) env \(.x)"' f.json`,
+    `gh pr list --json number,title --jq '.[] | select(.title | test("env")) | .number'`,
+    `gh pr list --json number,title \\\n  --jq '.[] | .title'`,
+    `gh pr create --title x --body $'env\\nnotes'`,
+    `gh pr list --search 'env in:title' --json number --jq '.[].number'`,
+    `gh run list --json name,status -q '.[] | select(.name=="env")'`,
+    // gh templates have no function that reads the environment.
+    `gh pr view 1 --json title --template '{{.env}}'`,
+    `gh pr view 1 --json title -t '{{env}}'`,
+    `gh pr create -t 'env fix' -b 'the env'`,
+  ])('leaves %s alone', command => {
+    expect(floor(command)).toEqual([]);
   });
 });
 
