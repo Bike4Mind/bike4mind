@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { StudioShot } from '@bike4mind/common';
-import type { LocalGenerationRequest, LocalGenerator } from '../productions/localGeneration/LocalGenerator';
+import type {
+  LocalGenerationRequest,
+  LocalGenerationResult,
+  LocalGenerator,
+} from '../productions/localGeneration/LocalGenerator';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
 import { localAudio, localClip, localTake } from './productionLocal';
 import type { ProductionComposition, ProductionToolContext } from './productionTools';
@@ -27,7 +31,7 @@ function setup(
   current: StudioShot,
   keyFrame: LocalProductionContext['keyFrame'] = async () => ({ path: '/tmp/work/in.png' })
 ) {
-  const generate = vi.fn(async (request: LocalGenerationRequest) => ({
+  const generate = vi.fn(async (request: LocalGenerationRequest): Promise<LocalGenerationResult> => ({
     path: `${request.workDir}/out`,
     mimeType: MIME[request.step] ?? 'audio/wav',
     durationSeconds: request.step === 'voiceover' ? 1 : undefined,
@@ -135,6 +139,57 @@ describe('local results are kept on disk, not uploaded', () => {
       ]
     )[1].timeline;
     expect(timeline.tracks.flatMap(track => track.clips.map(clip => clip.fileId))).toContain(LOCAL_WAV);
+  });
+});
+
+describe('local sound effects', () => {
+  const place = async (seconds: number, shotMs = 4000, tracks: object[] = []) => {
+    const shots = ['shot-1', 'shot-2'].map(id => shot({ id, durationMs: shotMs }));
+    const { production, composition, generate, updateContent } = setup(shots[0]);
+    Object.assign(composition, {
+      shots,
+      timeline: { durationMs: shotMs * 2, outputs: [{ aspectRatio: '9:16' }], tracks },
+    });
+    generate.mockImplementation(async request => ({
+      path: `${request.workDir}/out`,
+      mimeType: 'audio/wav',
+      durationSeconds: Math.min(seconds, request.durationSeconds),
+      assetId: `asset-${request.shotId}`,
+    }));
+    const soundEffects = shots.map(({ id }) => ({ shotId: id, prompt: 'a soft whoosh' }));
+    await localAudio('soundEffects', production, composition, { soundEffects }, new AbortController().signal);
+    const [, saved] = updateContent.mock.calls.at(-1) as unknown as [
+      string,
+      { timeline: { tracks: { id: string; clips: { startMs: number; durationMs: number; volume: number }[] }[] } },
+    ];
+    return { generate, clips: saved.timeline.tracks.find(track => track.id === 'director-sfx')?.clips };
+  };
+
+  it('plays an effect at its own length from the start of its shot', async () => {
+    const { clips } = await place(0.4);
+    expect(clips).toMatchObject([
+      { startMs: 0, durationMs: 400 },
+      { startMs: 4000, durationMs: 400 },
+    ]);
+  });
+
+  it('never lets a long effect fill its shot', async () => {
+    expect((await place(9, 10_000)).clips?.[0].durationMs).toBe(2000);
+    expect((await place(9, 2000)).clips?.[0].durationMs).toBe(1000);
+  });
+
+  it('tells the generator which effects the production already uses', async () => {
+    const { generate } = await place(0.4);
+    expect(generate.mock.calls.map(([request]) => request.options)).toEqual([
+      { usedAssetIds: [] },
+      { usedAssetIds: ['asset-shot-1'] },
+    ]);
+  });
+
+  it('lowers effects under a voiceover', async () => {
+    const voice = { id: 'director-voice', kind: 'voice', enabled: true, clips: [{ startMs: 0, durationMs: 900 }] };
+    const alone = (await place(0.4)).clips?.[0].volume ?? 0;
+    expect((await place(0.4, 4000, [voice])).clips?.[0].volume).toBeLessThan(alone);
   });
 });
 

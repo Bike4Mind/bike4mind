@@ -623,7 +623,7 @@ describe('production tools', () => {
       expect(under?.clips).toEqual([expect.objectContaining({ id: 'music-bed', volume: 0.35 })]);
     });
 
-    it('places a local sound effect at its shot start, capped at five seconds', async () => {
+    it('places a local sound effect at its shot start as a short accent', async () => {
       const { context, current, requests } = withLocal(composition({ shots: [shot({ durationMs: 8000 })] }), {
         soundEffects: 'local',
       });
@@ -631,9 +631,9 @@ describe('production tools', () => {
         { compositionId: ID, voiceover: false, soundEffects: [{ shotId: 'shot-1', prompt: 'whoosh' }] },
         context
       );
-      expect(requests).toEqual([expect.objectContaining({ step: 'soundEffects', durationSeconds: 5 })]);
+      expect(requests).toEqual([expect.objectContaining({ step: 'soundEffects', durationSeconds: 2 })]);
       const sfx = current().timeline.tracks.find(track => track.id === 'director-sfx');
-      expect(sfx?.clips).toEqual([expect.objectContaining({ id: 'shot-1-sfx', startMs: 0, durationMs: 5000 })]);
+      expect(sfx?.clips).toEqual([expect.objectContaining({ id: 'shot-1-sfx', startMs: 0, durationMs: 2000 })]);
     });
 
     it('asks for credits only for the audio left on the cloud, and runs only that in the cloud', async () => {
