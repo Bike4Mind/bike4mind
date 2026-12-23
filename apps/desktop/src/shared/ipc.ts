@@ -190,6 +190,7 @@ import type {
 import type { SimulatorFrame, SimulatorPaneInput, SimulatorViewDevice, SimulatorViewState } from './simulator';
 import type { OrchestrateMiniPayload } from './orchestrateMini';
 import type { WatchDecision, WatchPreferences, WatchPreferencesPatch, WatchSnapshot } from './watch';
+import type { CreateWebProjectRequest, WebProjectMembershipRequest, WebProjectsState } from './webProjects';
 
 /**
  * IPC contract shared by the main process and the preload bridge.
@@ -750,6 +751,15 @@ export const IPC_CHANNELS = {
   /** A session needs the user while the app is in the background; see @shared/attention. */
   attentionNotify: 'attention:notify',
   handoffOpenServerSessions: 'handoff:open-server-sessions',
+  /** Bike4Mind projects for the Chat sidebar; see main/chat/ProjectCatalog.ts. */
+  webProjectsGetState: 'webprojects:get-state',
+  webProjectsRefresh: 'webprojects:refresh',
+  webProjectsCreate: 'webprojects:create',
+  webProjectsAdd: 'webprojects:add',
+  webProjectsRemove: 'webprojects:remove',
+  webProjectsOpenOnWeb: 'webprojects:open-on-web',
+  /** main -> renderer push: the whole WebProjectsState. */
+  webProjectsChanged: 'webprojects:changed',
   attentionClaim: 'attention:claim',
   attentionSetBadge: 'attention:set-badge',
   /** main -> renderer push: the user clicked a notice. */
@@ -1761,6 +1771,20 @@ export interface DesktopApi {
      * the link was opened. Nothing about a link in a reply needs to know.
      */
     openExternal(url: string): Promise<void>;
+  };
+  /** The signed-in account's Bike4Mind projects, for the Chat sidebar. */
+  webProjects: {
+    getState(): Promise<WebProjectsState>;
+    /** Lists the projects again, e.g. after "Try again". */
+    refresh(): Promise<WebProjectsState>;
+    /** Creates a project, with the chat in it when `sessionId` is set; the new project's id, or null. */
+    create(request: CreateWebProjectRequest): Promise<string | null>;
+    /** Adds a web chat to a project; false when it is not a web chat or the server refused. */
+    add(request: WebProjectMembershipRequest): Promise<boolean>;
+    remove(request: WebProjectMembershipRequest): Promise<boolean>;
+    /** Opens the project's page on Bike4Mind web in the default browser. */
+    openOnWeb(projectId: string): Promise<void>;
+    onStateChanged(listener: (state: WebProjectsState) => void): () => void;
   };
   /** OS notices for sessions that need the user while the app is not focused. */
   attention: {
