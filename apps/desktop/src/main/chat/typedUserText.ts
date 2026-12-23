@@ -22,6 +22,23 @@ export async function userTypedText(store: SessionReader, sessionId: string): Pr
   return typedMessages(source);
 }
 
+/**
+ * What the person typed to open the turn now running, for a decision that waives a card on their say-so
+ * (permissions/statedConsent.ts). Null unless the session's latest user message was typed here: a turn opened
+ * by another session, the app, a loop, a skill or a spawn brief carries no instruction, and neither does an
+ * earlier turn. A sub-agent gets null too: its turn was opened by a brief the model wrote.
+ */
+export async function currentTurnTypedText(
+  store: SessionReader,
+  sessionId: string
+): Promise<{ messageId: string; text: string; at: string } | null> {
+  const session = await store.get(sessionId);
+  if (!session || isAgentSession(session)) return null;
+  const latest = session.messages.findLast(message => message.role === 'user');
+  if (!latest || !isTypedHere(latest)) return null;
+  return { messageId: latest.id, text: withoutMentions(latest.typedText ?? ''), at: latest.createdAt };
+}
+
 async function rootChat(store: SessionReader, from: ChatSession): Promise<ChatSession | null> {
   let current = from;
   const seen = new Set([current.id]);

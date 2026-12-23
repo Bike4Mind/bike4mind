@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/agents",
-  "version": "1.11.4",
+  "version": "1.11.13",
   "publishConfig": {
     "access": "restricted"
   },
@@ -43,7 +43,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@aws-sdk/client-cloudwatch": "^3.1150.0",
+    "@aws-sdk/client-cloudwatch": "^3.1196.0",
     "@bike4mind/common": "workspace:*",
     "@bike4mind/llm-adapters": "workspace:*",
     "@bike4mind/observability": "workspace:*",

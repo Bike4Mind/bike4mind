@@ -9,7 +9,7 @@ import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import CloseIcon from '@mui/icons-material/Close';
 import MinimizeIcon from '@mui/icons-material/Minimize';
 import SmartToyIcon from '@mui/icons-material/SmartToy';
-import { realPx } from '@client/app/utils/pxToRem';
+import { realPx, scaledPx } from '@client/app/utils/pxToRem';
 import useSessionLayout, { setSessionLayout } from '@client/app/hooks/useSessionLayout';
 import ChatPanelControls from './ChatPanelControls';
 import type { GetCopyMarkdown } from './useCopySessionMarkdown';
@@ -47,7 +47,8 @@ const expandAnimation = keyframes`
   }
 `;
 
-// Minimum and maximum size constraints
+// Minimum and maximum size constraints. The minimums are design px (scaledPx), so the content still fits
+// at a larger text size; the window's own size is in screen px.
 const MIN_WIDTH = 320;
 const MIN_HEIGHT = 400;
 const MAX_WIDTH_RATIO = 0.9; // 90% of viewport
@@ -241,24 +242,26 @@ const FloatingChatWindow: React.FC<FloatingChatWindowProps> = ({
 
         const maxWidth = window.innerWidth * MAX_WIDTH_RATIO;
         const maxHeight = window.innerHeight * MAX_HEIGHT_RATIO;
+        const minWidth = Math.min(scaledPx(MIN_WIDTH), maxWidth);
+        const minHeight = Math.min(scaledPx(MIN_HEIGHT), maxHeight);
 
         // Calculate new dimensions based on handle position
         if (handlePosition.includes('right')) {
-          newWidth = Math.max(MIN_WIDTH, Math.min(maxWidth, startWidth + deltaX));
+          newWidth = Math.max(minWidth, Math.min(maxWidth, startWidth + deltaX));
         }
         if (handlePosition.includes('left')) {
           const potentialWidth = startWidth - deltaX;
-          if (potentialWidth >= MIN_WIDTH && potentialWidth <= maxWidth) {
+          if (potentialWidth >= minWidth && potentialWidth <= maxWidth) {
             newWidth = potentialWidth;
             newX = startPosX + deltaX;
           }
         }
         if (handlePosition.includes('bottom') || handlePosition === 'bottom') {
-          newHeight = Math.max(MIN_HEIGHT, Math.min(maxHeight, startHeight + deltaY));
+          newHeight = Math.max(minHeight, Math.min(maxHeight, startHeight + deltaY));
         }
         if (handlePosition.includes('top') || handlePosition === 'top') {
           const potentialHeight = startHeight - deltaY;
-          if (potentialHeight >= MIN_HEIGHT && potentialHeight <= maxHeight) {
+          if (potentialHeight >= minHeight && potentialHeight <= maxHeight) {
             newHeight = potentialHeight;
             newY = startPosY + deltaY;
           }
@@ -367,6 +370,10 @@ const FloatingChatWindow: React.FC<FloatingChatWindowProps> = ({
           {...adminSurfaceExcludeProps}
           sx={theme => ({
             position: 'fixed',
+            // Without insets the window starts at its static position (right of the sidebar), while
+            // the drag position and every clamp below are viewport coordinates.
+            top: 0,
+            left: 0,
             width: realPx(localSize.width),
             height: realPx(localSize.height),
             zIndex: theme.zIndex.modal,

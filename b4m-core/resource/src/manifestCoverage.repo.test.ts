@@ -122,6 +122,9 @@ const UNREACHABLE_ON_SELF_HOST: Record<string, string> = {
   tavernHeartbeatQueue: 'premium overlay (b4m-tavern) handler; open core cannot consume it',
   bobRunQueue: 'premium overlay handler; open core cannot consume it',
   libreoncologyAudioRenderQueue: 'premium overlay handler; open core cannot consume it',
+  // Fed only by an SES configuration-set event destination (infra/sesFeedback.ts); self-host sends
+  // no SES mail, so nothing would ever arrive. Read off Resource only by the DLQ console's lookup.
+  sesFeedbackQueue: 'fed only by SES event publishing, which self-host does not use',
 };
 
 /**

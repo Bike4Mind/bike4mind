@@ -32,6 +32,7 @@ describe('OrganizationModel.removeMember', () => {
       userDetails: [details('leaver'), details('stayer')],
       adminUserIds: ['leaver', 'stayer'],
       billingManagerUserIds: ['leaver', 'stayer'],
+      publisherUserIds: ['leaver', 'stayer'],
     });
 
     await organizationRepository.removeMember(created.id, 'leaver');
@@ -41,6 +42,7 @@ describe('OrganizationModel.removeMember', () => {
     expect(after!.userDetails!.map(d => d.id)).toEqual(['stayer']);
     expect(after!.adminUserIds).toEqual(['stayer']);
     expect(after!.billingManagerUserIds).toEqual(['stayer']);
+    expect(after!.publisherUserIds).toEqual(['stayer']);
   });
 
   it('succeeds on an org whose lists are stored as null', async () => {
@@ -48,7 +50,7 @@ describe('OrganizationModel.removeMember', () => {
     // Raw write: the schema defaults would otherwise replace null with [].
     await Organization.collection.updateOne(
       { _id: created._id },
-      { $set: { userDetails: null, adminUserIds: null, billingManagerUserIds: null } }
+      { $set: { userDetails: null, adminUserIds: null, billingManagerUserIds: null, publisherUserIds: null } }
     );
 
     await organizationRepository.removeMember(created.id, 'leaver');
@@ -58,6 +60,7 @@ describe('OrganizationModel.removeMember', () => {
     expect(raw!.userDetails).toEqual([]);
     expect(raw!.adminUserIds).toEqual([]);
     expect(raw!.billingManagerUserIds).toEqual([]);
+    expect(raw!.publisherUserIds).toEqual([]);
   });
 
   it('records the user in removedUserIds only when blocking, without duplicates', async () => {

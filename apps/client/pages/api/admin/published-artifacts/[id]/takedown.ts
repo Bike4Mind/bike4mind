@@ -37,11 +37,12 @@ const oneLine = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
 /** Read the owner inside the lifecycle transaction and bind the write to that checked owner. */
 const checkedOwnerFilter = async (actor: Request['user'], publicId: string) => {
   if (isFullAdmin(actor)) return {};
-  const artifact = await PublishedArtifact.findOne({ publicId }).select('ownerId').lean();
+  const artifact = await PublishedArtifact.findOne({ publicId }).select('ownerId publishedAs').lean();
   if (!artifact) throw new NotFoundError('Artifact not found');
   const owner = await User.findById(artifact.ownerId).select('isAdmin adminPermissions adminRoleIds').lean();
-  if (!owner) throw new NotFoundError('Artifact owner not found');
-  assertCanActOnAdminTarget(actor, owner, 'moderate published pages owned by');
+  // An official post outlives its author's account, so a missing author must not block moderating it.
+  if (!owner && artifact.publishedAs !== 'organization') throw new NotFoundError('Artifact owner not found');
+  if (owner) assertCanActOnAdminTarget(actor, owner, 'moderate published pages owned by');
   return { ownerId: artifact.ownerId };
 };
 
@@ -127,8 +128,19 @@ const handler = adminApi({
         // sort until its reports resolve organically; preferred over erasing history.
         const restored = await PublishedArtifact.findOneAndUpdate(
           { publicId, moderationStatus: 'taken_down', ...ownerFilter },
-          { $set: { moderationStatus: 'active', takedownReason: null, deletedAt: null, deletedBy: null } },
-          { returnDocument: 'after' }
+          // A pipeline, to copy reportCount: Explore counts only the reports made after this review.
+          [
+            {
+              $set: {
+                moderationStatus: 'active',
+                takedownReason: null,
+                deletedAt: null,
+                deletedBy: null,
+                reviewedReportCount: { $ifNull: ['$reportCount', 0] },
+              },
+            },
+          ],
+          { returnDocument: 'after', updatePipeline: true }
         );
         if (!restored) return null;
 

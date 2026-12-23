@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type ReactElement,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -27,6 +28,7 @@ import {
   lastBoundaryIndex,
   RUN_BUDGET_STOP,
   SERVER_CREDENTIALS_STOP,
+  sentWhileWorking,
   SESSION_EXPIRED_STOP,
   type ChatMessage,
   type ChatToolCall,
@@ -43,6 +45,7 @@ import {
 import { ArtifactList } from './ArtifactCard';
 import { presentReply } from './codeStream';
 import { CopyMessageButton, revealCopyButtonSx } from './CopyMessageButton';
+import { ExportReplyButton } from './ExportReplyButton';
 import { DelegatedTaskCard } from './DelegatedTaskCard';
 import { LinkifiedText } from './ExternalLink';
 import { ReasoningRow } from './ReasoningRow';
@@ -51,13 +54,13 @@ import { OPTIMISTIC_ID_PREFIX } from './arrivedMessage';
 import { failureAnchor, type AutoCompaction } from './autoCompaction';
 import { TurnStatus } from './TurnStatus';
 import { AttachmentRow } from './Attachments';
-import { ChevronIcon } from './icons';
+import { ChevronIcon, ClockIcon } from './icons';
 import { contentColumnSx, scrollingColumnHostSx } from './layout';
 import { ReplyMarkdown } from './markdown/ReplyMarkdown';
 import { FindBar } from './FindBar';
 import { FIND_CURRENT_HIGHLIGHT, FIND_HIGHLIGHT } from './findHighlight';
 import { ThreadFindContext, useRevealFindTarget } from './ThreadFindContext';
-import { messageScope, roundScope } from './threadFind';
+import { drawnRoundText, messageScope, roundScope } from './threadFind';
 import { useThreadFind } from './useThreadFind';
 import { SelectionActions } from './SelectionActions';
 import { automaticSummary, displayText, relaySummaryParts } from './relayRows';
@@ -65,6 +68,7 @@ import { MentionedText, SessionLink } from './SessionLink';
 import { ChildReportCard } from './ChildReportCard';
 import { childCardLayout, type ChildCardsLive } from './childCardLayout';
 import { ChildSessionCards } from './ChildSessionCards';
+import { ChangeContextSizeLink } from './localContextLink';
 import { callsIn, roundsOf } from './replyRounds';
 import { skillChipColor, skillSourceLabel } from './skillMenu';
 import { useShowDollarCosts } from './costDisplay';
@@ -75,12 +79,14 @@ import { railGroupId, ReplyStatsRail, turnGridSx, useRailDrawn } from './ReplySt
 import { clampWindow, extendWindow, initialWindow, WINDOW_STEP, type ThreadWindow } from './threadWindow';
 import { ToolCallList, type MoveCallToBackground, type RespondToApproval } from './ToolCallList';
 import { OrphanVideoJobs } from './VideoJobCard';
+import type { ModelSwitch, ModelSwitches } from './modelSources';
+import { ModelSwitchDivider } from './ModelSwitchDivider';
 import { WebFileRow, WebMediaList } from './WebParts';
 import { isWebMirroredId } from '@shared/claudeImport';
-import { stripCitationMarkers } from '@shared/webCitations';
 import { numberTurnSources } from '@shared/webSearch';
 import { TurnSourcesContext } from './CitationChip';
-import { ReplySources, citedSources, withSourcesBlock } from './ReplySources';
+import { citedSources, withSourcesBlock } from '@shared/replySources';
+import { ReplySources } from './ReplySources';
 import { RunBudgetRaiseRow } from './orchestrator/RunBudgetRaiseRow';
 
 /** What each budget the agent loop enforces is called in the thread. See isTurnBudgetStop. */
@@ -114,10 +120,12 @@ function StopReasonRow({
   reason,
   onContinue,
   sessionId,
+  modelId,
 }: {
   reason?: string;
   onContinue?: () => void;
   sessionId?: string | null;
+  modelId?: string | null;
 }) {
   // Continue alone would be refused again: only a raise resumes the run. Offered on the last turn only.
   if (reason === RUN_BUDGET_STOP) {
@@ -148,9 +156,20 @@ function StopReasonRow({
   // way, and a button that cannot work is worse than no button. Says what to do instead.
   if (reason === 'context_limit') {
     return (
-      <Chip size="sm" color="warning" variant="soft" sx={{ mt: 1 }} data-testid="chat-context-limit-chip">
-        Stopped - this conversation filled the model's context. Start a new one to carry on.
-      </Chip>
+      <Stack
+        direction="row"
+        spacing={1}
+        alignItems="center"
+        sx={{ mt: 1 }}
+        flexWrap="wrap"
+        useFlexGap
+        data-testid="chat-context-limit-row"
+      >
+        <Chip size="sm" color="warning" variant="soft" data-testid="chat-context-limit-chip">
+          Stopped - this conversation filled the model's context. Start a new one to carry on.
+        </Chip>
+        <ChangeContextSizeLink modelId={modelId} />
+      </Stack>
     );
   }
   if (reason === SESSION_EXPIRED_STOP) {
@@ -361,7 +380,7 @@ const UserTurn = memo(function UserTurn({
     );
   }
 
-  return (
+  const bubble = (
     <Stack direction="row" justifyContent="flex-end" alignItems="flex-end" spacing={0.5} sx={revealCopyButtonSx}>
       {editable && <EditMessageButton disabled={editDisabled} onClick={() => setEditing(true)} />}
       {copyText && <CopyMessageButton text={copyText} testId="chat-message-user-copy-btn" />}
@@ -448,6 +467,23 @@ const UserTurn = memo(function UserTurn({
           ))
         )}
       </Sheet>
+    </Stack>
+  );
+
+  // Below the bubble, not in it: how the message was delivered, not what the user wrote.
+  if (!sentWhileWorking(message)) return bubble;
+  return (
+    <Stack spacing={0.25}>
+      {bubble}
+      <Typography
+        level="body-xs"
+        textColor="text.tertiary"
+        startDecorator={<ClockIcon size={12} />}
+        sx={{ alignSelf: 'flex-end' }}
+        data-testid="chat-message-user-midturn"
+      >
+        Sent while working
+      </Typography>
     </Stack>
   );
 });
@@ -563,7 +599,9 @@ const AssistantTurn = memo(function AssistantTurn({
   onContinue,
   onRegenerate,
   regenerateWarns = false,
+  onExportReply,
   sessionId,
+  allowHostsIn,
   status,
   live = false,
   skipRounds = 0,
@@ -574,8 +612,15 @@ const AssistantTurn = memo(function AssistantTurn({
   onRegenerate?: () => void;
   /** The reply's tools changed things, so Regenerate asks first. */
   regenerateWarns?: boolean;
+  /** Absent where no toast can report the outcome; see MessageThread. */
+  onExportReply?: (messageId: string) => void;
   /** The open conversation, for the controls a stopped turn offers; absent with none open. */
   sessionId?: string | null;
+  /**
+   * The open conversation, on every stored reply: a row's "Allow <host> for this project" names it. Absent on the
+   * reply still streaming, which main has not stored yet, so it could not find the call.
+   */
+  allowHostsIn?: string;
   onRespond: RespondToApproval;
   /** Absent with no conversation open; the running-command control is then not drawn. */
   onMove?: MoveCallToBackground;
@@ -630,8 +675,8 @@ const AssistantTurn = memo(function AssistantTurn({
       {rounds.slice(first).map((round, offset) => {
         const index = first + offset;
         const streaming = live && index === rounds.length - 1;
-        // A web reply's `[N]` markers have no source to link to here; the stored text keeps them.
-        const presented = presentReply(webMirrored ? stripCitationMarkers(round.text) : round.text, streaming);
+        // Through drawnRoundText so find-in-chat counts the same text this draws.
+        const presented = presentReply(drawnRoundText(message, round.text), streaming);
         return (
           // The gap lives here rather than as a blank line inside the text, so a round that ran
           // tools and said nothing does not leave an empty paragraph behind.
@@ -663,6 +708,7 @@ const AssistantTurn = memo(function AssistantTurn({
               onRespond={onRespond}
               {...(onMove ? { onMove } : {})}
               {...(sessionId ? { sessionId } : {})}
+              {...(allowHostsIn ? { allowHostsIn } : {})}
             />
           </Box>
         );
@@ -685,7 +731,13 @@ const AssistantTurn = memo(function AssistantTurn({
         </Alert>
       )}
 
-      <StopReasonRow reason={message.stopReason} onContinue={onContinue} sessionId={sessionId} />
+      {/* Older stops did not record which model overflowed. */}
+      <StopReasonRow
+        reason={message.stopReason}
+        onContinue={onContinue}
+        sessionId={sessionId}
+        modelId={message.contextLimitModel}
+      />
 
       {/* Last, under the reply it describes, which is where the eye already is while a turn
           runs. It lived in the composer before and read as a property of the input box rather
@@ -701,6 +753,9 @@ const AssistantTurn = memo(function AssistantTurn({
               text={withSourcesBlock(message.content, sources)}
               testId="chat-message-assistant-copy-btn"
             />
+          )}
+          {message.content.trim().length > 0 && !message.error && onExportReply && (
+            <ExportReplyButton onExport={() => onExportReply(message.id)} />
           )}
           {onRegenerate && <RegenerateButton onRegenerate={onRegenerate} changes={regenerateWarns} />}
         </Box>
@@ -1110,6 +1165,7 @@ function WindowedTurns({
   to,
   host,
   turn,
+  leadOf,
   above,
 }: {
   messages: ChatMessage[];
@@ -1117,6 +1173,8 @@ function WindowedTurns({
   to: number;
   host: RefObject<HTMLDivElement | null>;
   turn: RenderTurn;
+  /** Drawn at the end of the turns before a reply (a reply is a grid item of its own, so not inside it). */
+  leadOf?: (message: ChatMessage) => ReactNode;
   above?: ReactNode;
 }) {
   const [held, setHeld] = useState<ThreadWindow>(() =>
@@ -1183,6 +1241,11 @@ function WindowedTurns({
     const node = turn(message, index, index === start ? skip : 0, to);
     if (node === null) continue;
     if (isReplyTurn(message)) {
+      const lead = leadOf?.(message);
+      if (lead) {
+        if (run.length === 0) runKey = groupKey(messages, index);
+        run.push(lead);
+      }
       closeRun();
       items.push(node);
     } else {
@@ -1219,6 +1282,7 @@ export function MessageThread({
   liveTurn = null,
   onEditMessage,
   onRegenerate,
+  onExportReply,
   findable = false,
   childSessions,
   seedPrompt,
@@ -1226,6 +1290,9 @@ export function MessageThread({
   autoCompaction = null,
   onCompactStatusInView,
   scrollToLatest = 0,
+  openFind = null,
+  onFindConsumed,
+  modelSwitches = null,
 }: {
   messages: ChatMessage[];
   /** Needed to read attachment bytes back; they are stored per conversation. */
@@ -1274,6 +1341,8 @@ export function MessageThread({
   onEditMessage?: (messageId: string, text: string) => Promise<boolean>;
   /** Drop the last reply and run its prompt again; absent, there is no Regenerate. */
   onRegenerate?: () => void;
+  /** Save a finished reply to a file; absent, replies have no Export. Keep it stable: AssistantTurn is memoized. */
+  onExportReply?: (messageId: string) => void;
   /** Mod+F opens a find bar over this thread. Only one thread on screen should take it. */
   findable?: boolean;
   /** Live state of the sessions this one started, for their cards; without it a card goes by its latest notice. */
@@ -1287,6 +1356,12 @@ export function MessageThread({
   onCompactStatusInView?: (inView: boolean) => void;
   /** Bumped to bring the foot of the thread into view and follow it again. */
   scrollToLatest?: number;
+  /** Opens the find bar on `query` once the transcript has loaded; one request per `nonce`. */
+  openFind?: { query: string; nonce: number } | null;
+  /** Called once openFind has been applied, so the owner can drop it. */
+  onFindConsumed?: () => void;
+  /** Where the conversation changed model, each drawn as a divider (see modelSwitches). */
+  modelSwitches?: ModelSwitches | null;
 }) {
   const bottom = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -1326,6 +1401,45 @@ export function MessageThread({
     const message = messages[index];
     return !message || !childCards.folded.has(message.id) || index === childCards.anchor;
   };
+  const staleNotice = useCallback(
+    (message: ChatMessage, index: number) =>
+      !!message.hostStopped && !message.sideChatOf && !message.childReport && index < lastSettledReply,
+    [lastSettledReply]
+  );
+  // A switch anchored on a row the thread does not draw (a notice folded into the child cards, a
+  // stale host-stopped notice) moves down to the next row it does; on a reply, see switchLead.
+  const switchesAt = useMemo(() => {
+    const before = modelSwitches?.before;
+    const drawn = new Map<string, ModelSwitch>();
+    if (!before?.size) return drawn;
+    let carried: ModelSwitch | undefined;
+    messages.forEach((message, index) => {
+      carried = before.get(message.id) ?? carried;
+      const hidden =
+        (childCards.folded.has(message.id) && index !== childCards.anchor) ||
+        (message.system && staleNotice(message, index));
+      if (carried && !hidden) {
+        drawn.set(message.id, carried);
+        carried = undefined;
+      }
+    });
+    return drawn;
+  }, [modelSwitches, messages, childCards, staleNotice]);
+  const switchLead = (message: ChatMessage) => {
+    const switched = switchesAt.get(message.id);
+    return switched ? <ModelSwitchDivider key={`switch-${message.id}`} change={switched} /> : null;
+  };
+  const withSwitch = (id: string, node: ReactElement): ReactElement => {
+    const switched = switchesAt.get(id);
+    return switched ? (
+      <Fragment key={node.key ?? id}>
+        <ModelSwitchDivider change={switched} />
+        {node}
+      </Fragment>
+    ) : (
+      node
+    );
+  };
   // Through a ref so UserTurn's memo holds: the callback changes with every thread update.
   const editRef = useRef(onEditMessage);
   editRef.current = onEditMessage;
@@ -1339,23 +1453,26 @@ export function MessageThread({
   // rules rather than a second rendering path that can drift from this one.
   const turn: RenderTurn = (message, index, skipRounds, end) => {
     if (message.boundary) return <BoundaryRow key={message.id} message={message} />;
-    if (message.automatic) return <AutomaticTurn key={message.id} message={message} />;
-    if (message.relay) return <RelayTurn key={message.id} message={message} />;
+    if (message.automatic) return withSwitch(message.id, <AutomaticTurn key={message.id} message={message} />);
+    if (message.relay) return withSwitch(message.id, <RelayTurn key={message.id} message={message} />);
     if (childCards.folded.has(message.id)) {
-      return index === childCards.anchor ? (
-        <ChildSessionCards key="child-session-cards" cards={childCards.cards} />
-      ) : null;
+      return index === childCards.anchor
+        ? withSwitch(message.id, <ChildSessionCards key="child-session-cards" cards={childCards.cards} />)
+        : null;
     }
     if (message.system) {
-      const stale = message.hostStopped && !message.sideChatOf && !message.childReport && index < lastSettledReply;
-      return stale ? null : <SystemTurn key={message.id} message={message} />;
+      return staleNotice(message, index)
+        ? null
+        : withSwitch(message.id, <SystemTurn key={message.id} message={message} />);
     }
     if (message.role === 'user') {
       // An optimistic prompt has no stored id yet for main to rewind to.
       const editWarning = message.id.startsWith(OPTIMISTIC_ID_PREFIX) ? undefined : warnings.get(message.id);
       // Always a fragment, so the prompt is not remounted when the failure row comes and goes.
+      const switched = switchesAt.get(message.id);
       return (
         <Fragment key={message.id}>
+          {switched && <ModelSwitchDivider change={switched} />}
           {message === openingTask ? (
             <DelegatedTaskCard message={message} />
           ) : (
@@ -1393,6 +1510,8 @@ export function MessageThread({
             ? { onContinue, sessionId }
             : {})}
           {...(regenerable?.id === message.id && onRegenerate ? { onRegenerate, regenerateWarns } : {})}
+          {...(onExportReply ? { onExportReply } : {})}
+          {...(sessionId && !(index === messages.length - 1 && streaming) ? { allowHostsIn: sessionId } : {})}
           {...(index === messages.length - 1 && streaming ? { status, live: true } : {})}
           {...(skipRounds > 0 ? { skipRounds } : {})}
           {...(statsRail ? { rail: true } : {})}
@@ -1453,6 +1572,16 @@ export function MessageThread({
     },
   });
 
+  const consumedFind = useRef<number | null>(null);
+  const hasMessages = messages.length > 0;
+  const { openWith } = find;
+  useEffect(() => {
+    if (!openFind || !findable || !hasMessages || consumedFind.current === openFind.nonce) return;
+    consumedFind.current = openFind.nonce;
+    openWith(openFind.query);
+    onFindConsumed?.();
+  }, [openFind, findable, hasMessages, openWith, onFindConsumed]);
+
   const sendAlert = sendError && (
     <Alert size="sm" color="danger" variant="soft" role="alert" data-testid="chat-send-error">
       {sendError}
@@ -1510,10 +1639,18 @@ export function MessageThread({
               to={messages.length}
               host={host}
               turn={turn}
+              leadOf={switchLead}
               above={
                 boundary > 0 && (
                   <EarlierMessages count={boundary}>
-                    <WindowedTurns messages={messages} from={0} to={boundary} host={host} turn={turn} />
+                    <WindowedTurns
+                      messages={messages}
+                      from={0}
+                      to={boundary}
+                      host={host}
+                      turn={turn}
+                      leadOf={switchLead}
+                    />
                   </EarlierMessages>
                 )
               }
@@ -1530,6 +1667,7 @@ export function MessageThread({
               <CompactFailedRow error={autoCompaction.error} />
             )}
             <OrphanVideoJobs messages={messages} />
+            {modelSwitches?.pending && <ModelSwitchDivider change={modelSwitches.pending} />}
             {footer}
             {queuedMessages}
             {sendAlert}

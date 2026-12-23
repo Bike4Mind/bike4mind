@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsScreen } from './SettingsPanel';
+import { readSkipBudgetPrompt, writeSkipBudgetPrompt } from './orchestrator/orchestratorPrefs';
 import type { SettingsSection } from './settingsNavigation';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -48,6 +49,7 @@ afterEach(() => {
   host?.remove();
   root = null;
   host = null;
+  window.localStorage.removeItem('b4m.orchestrator.skipBudgetPrompt');
 });
 
 function mount(props: { section?: SettingsSection; onSection?: (section: SettingsSection) => void } = {}) {
@@ -78,6 +80,18 @@ function search(value: string) {
 }
 
 describe('searching Settings', () => {
+  it('finds the budget prompt setting and restores the dialog after an opt-out', () => {
+    writeSkipBudgetPrompt(true);
+    mount();
+    search('ask for a credit budget');
+    expect(q('settings-results-agents')).not.toBeNull();
+    const prompt = q('settings-orchestration-budget-switch') as HTMLInputElement;
+    expect(prompt.checked).toBe(false);
+    act(() => prompt.click());
+    expect(prompt.checked).toBe(true);
+    expect(readSkipBudgetPrompt()).toBe(false);
+  });
+
   it('shows matches from every page, grouped by page, with the real controls', () => {
     mount();
     search('sound');

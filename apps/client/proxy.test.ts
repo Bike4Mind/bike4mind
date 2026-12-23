@@ -16,6 +16,12 @@ vi.mock('next/server', () => {
       response.forwardedRequestHeaders = init?.request?.headers;
       return response;
     }
+
+    static redirect(url: string | URL, status = 307) {
+      const response = new MockNextResponse(undefined, { status });
+      response.headers.set('Location', String(url));
+      return response;
+    }
   }
   return { NextResponse: MockNextResponse };
 });
@@ -125,6 +131,18 @@ describe('proxy CSP header', () => {
     const csp = response.headers.get('Content-Security-Policy') ?? '';
     const values = (csp.match(new RegExp(`${directive} ([^;]*)`))?.[1] ?? '').split(/\s+/);
     expect(values).toContain('https://*.gstatic.com');
+  });
+
+  // The admin email previews render newsletter HTML in a srcdoc iframe, which inherits this policy;
+  // the newsletter's images are hosted on the marketing site. Images only, so no other directive gets it.
+  it('allows newsletter images from the marketing site in img-src only', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/admin'));
+    const csp = response.headers.get('Content-Security-Policy') ?? '';
+    const values = (directive: string) => (csp.match(new RegExp(`${directive} ([^;]*)`))?.[1] ?? '').split(/\s+/);
+    expect(values('img-src')).toContain('https://bike4mind.com');
+    for (const directive of ['default-src', 'script-src', 'connect-src', 'frame-src', 'media-src']) {
+      expect(values(directive)).not.toContain('https://bike4mind.com');
+    }
   });
 
   // ElevenLabs hosts voice preview clips on regional hosts (api.us.elevenlabs.io). connect-src as
@@ -255,6 +273,44 @@ describe('proxy CSP header', () => {
     const response = proxy(makeRequest('https://app.bike4mind.com/embed/chat?k=b4m_live_x'));
     expect(response.headers.get('Content-Security-Policy')).toBeNull();
     expect(response.headers.get('X-Frame-Options')).toBeNull();
+  });
+
+  it('leaves CSP, framing and Referrer-Policy on a campaign web version to its handler', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/email/view/AbCdEfGhIjKlMnOpQrStUv'));
+    expect(response.headers.get('Content-Security-Policy')).toBeNull();
+    expect(response.headers.get('X-Frame-Options')).toBeNull();
+    expect(response.headers.get('Referrer-Policy')).toBeNull();
+    expect(
+      proxy(makeRequest('https://app.bike4mind.com/email/unsubscribe')).headers.get('Content-Security-Policy')
+    ).not.toBeNull();
+    const direct = proxy(makeRequest('https://app.bike4mind.com/api/email/view/AbCdEfGhIjKlMnOpQrStUv'));
+    expect(direct.headers.get('Referrer-Policy')).toBeNull();
+  });
+
+  it('redirects a mixed-case web version prefix to the lowercase path the rewrite serves, keeping the token as sent', () => {
+    for (const prefix of ['/Email/VIEW', '/EMAIL/VIEW', '/email/View']) {
+      const response = proxy(makeRequest(`https://app.bike4mind.com${prefix}/AbCdEfGhIjKlMnOpQrStUv?utm=x`));
+      expect(response.status).toBe(308);
+      expect(response.headers.get('Location')).toBe(
+        'https://app.bike4mind.com/email/view/AbCdEfGhIjKlMnOpQrStUv?utm=x'
+      );
+    }
+    const deeper = proxy(makeRequest('https://app.bike4mind.com/EMAIL/VIEW/AbCdEfGhIjKlMnOpQrStUv/extra'));
+    expect(deeper.status).not.toBe(308);
+    expect(deeper.headers.get('Content-Security-Policy')).not.toBeNull();
+    expect(deeper.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
+    const upperApi = proxy(makeRequest('https://app.bike4mind.com/API/EMAIL/VIEW/AbCdEfGhIjKlMnOpQrStUv'));
+    expect(upperApi.status).not.toBe(308);
+    expect(upperApi.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
+  });
+
+  it('keeps the app headers on a web version path deeper than one token segment (the rewrite misses it)', () => {
+    const deeper = proxy(makeRequest('https://app.bike4mind.com/email/view/AbCdEfGhIjKlMnOpQrStUv/extra'));
+    expect(deeper.headers.get('Content-Security-Policy')).not.toBeNull();
+    expect(deeper.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
+    expect(deeper.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
+    const deeperApi = proxy(makeRequest('https://app.bike4mind.com/api/email/view/AbCdEfGhIjKlMnOpQrStUv/extra'));
+    expect(deeperApi.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
   });
 
   it('does NOT clobber Referrer-Policy on /embed/ routes (the URL carries the ?k= key)', () => {

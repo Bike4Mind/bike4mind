@@ -14,7 +14,6 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatService } from './ChatService';
 import { SessionStore } from './SessionStore';
-import { LocalHistory } from './LocalHistory';
 import { AccessStore } from './tools/AccessStore';
 import type { ModelCatalog } from './ModelCatalog';
 import type { CompletionRequest } from './completions';
@@ -230,12 +229,12 @@ describe('ChatService', () => {
     expect((await store.get(id))?.historyEnabled).not.toBe(true);
   });
 
-  it('drops indexed history when it is switched off or the session is deleted', async () => {
+  it("drops a chat's pages when its switch goes off and all its rows when it is deleted", async () => {
     const history = {
       scopeKey: () => 'account-a',
       revision: () => 0,
       removeSession: vi.fn(),
-      captureSession: vi.fn(),
+      captureMany: vi.fn(),
       search: vi.fn(() => []),
     };
     const summaryChanged = vi.fn();
@@ -252,88 +251,14 @@ describe('ChatService', () => {
     const { id } = await service.createSession();
     await service.setSessionHistory(id, true);
     expect(summaryChanged).toHaveBeenLastCalledWith(expect.objectContaining({ id, historyEnabled: true }));
-    expect(history.captureSession).toHaveBeenCalledTimes(1);
+    expect(history.captureMany).not.toHaveBeenCalled();
     await service.setSessionHistory(id, false);
     expect(summaryChanged).toHaveBeenLastCalledWith(expect.objectContaining({ id }));
     expect(summaryChanged.mock.calls.at(-1)?.[0].historyEnabled).not.toBe(true);
-    expect(history.removeSession).toHaveBeenCalledWith(id, 'account-a');
+    expect(history.removeSession).toHaveBeenCalledWith(id, 'account-a', 'page');
     history.removeSession.mockClear();
     await service.deleteSession(id);
     expect(history.removeSession).toHaveBeenCalledWith(id, 'account-a');
-  });
-
-  it('keeps the original history namespace through async turn acceptance and reply completion', async () => {
-    let scope = 'account-a';
-    const history = new LocalHistory(':memory:', () => scope);
-    const scopedService = new ChatService({
-      store,
-      history,
-      access: { list: async () => [] } as unknown as AccessStore,
-      logger: { debug: vi.fn(), warn: vi.fn() },
-      getApiClient: () => apiClient,
-      getEnvironmentUrl: () => 'http://localhost:3000',
-      emit: event => events.push(event),
-    });
-    const { id } = await scopedService.createSession();
-    await scopedService.setSessionHistory(id, true);
-    const get = store.get.bind(store);
-    vi.spyOn(store, 'get').mockImplementationOnce(async sessionId => {
-      const session = await get(sessionId);
-      scope = 'account-b';
-      return session;
-    });
-    expect(await scopedService.send(id, 'confidential lunar message')).toMatchObject({ ok: true });
-    await waitFor(events, 'start');
-    stream.write(frame({ type: 'content', text: 'confidential lunar answer', stopReason: 'end_turn' }));
-    stream.write(frame('[DONE]'));
-    await waitFor(events, 'done');
-    expect(history.state()).toEqual({ entries: 0 });
-    expect(history.search('confidential')).toEqual([]);
-    scope = 'account-a';
-    expect(history.state()).toEqual({ entries: 1 });
-    history.close();
-  });
-
-  it('restores the previous opt-in when explicit indexing fails', async () => {
-    const history = new LocalHistory(':memory:');
-    const indexedService = new ChatService({
-      store,
-      history,
-      access: { list: async () => [] } as unknown as AccessStore,
-      logger: { debug: vi.fn(), warn: vi.fn() },
-      getApiClient: () => apiClient,
-      getEnvironmentUrl: () => 'http://localhost:3000',
-      emit: event => events.push(event),
-    });
-    const { id } = await indexedService.createSession();
-    history.close();
-    await expect(indexedService.setSessionHistory(id, true)).rejects.toThrow();
-    expect((await store.get(id))?.historyEnabled).not.toBe(true);
-  });
-
-  it('does not duplicate or fail a persisted reply when background history indexing fails', async () => {
-    const history = new LocalHistory(':memory:');
-    const warn = vi.fn();
-    const indexedService = new ChatService({
-      store,
-      history,
-      access: { list: async () => [] } as unknown as AccessStore,
-      logger: { debug: vi.fn(), warn },
-      getApiClient: () => apiClient,
-      getEnvironmentUrl: () => 'http://localhost:3000',
-      emit: event => events.push(event),
-    });
-    const { id } = await indexedService.createSession();
-    await indexedService.setSessionHistory(id, true);
-    history.close();
-    await indexedService.send(id, 'hello');
-    await waitFor(events, 'start');
-    stream.write(frame({ type: 'content', text: 'one answer', stopReason: 'end_turn' }));
-    stream.write(frame('[DONE]'));
-    await waitFor(events, 'done');
-    expect(events.filter(event => event.type === 'error')).toEqual([]);
-    expect((await store.get(id))?.messages.filter(message => message.role === 'assistant')).toHaveLength(1);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not index conversation history'));
   });
 
   // A window opening a conversation mid-turn has only getSession to go on: replies are stored

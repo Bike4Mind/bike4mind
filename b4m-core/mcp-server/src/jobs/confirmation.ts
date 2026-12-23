@@ -1,4 +1,5 @@
 import { isObjectId, uuidSchema } from '../ids';
+import { lakeFileId } from './lakeFile';
 import { isTransientStatus, type JobKind, type JobStatus } from './types';
 
 // GET /api/v1/mcp-confirmations/{id} (mcpConfirmations.contract.ts in @bike4mind/common). `executing`, and any
@@ -12,12 +13,19 @@ const STATE: Record<string, JobStatus['state']> = {
   withdrawn: 'cancelled',
 };
 
-/** An approved agent run (agentRunConfirmation.ts on the server) names the run it started: wait on it next. */
+/**
+ * An approved agent run (agentRunConfirmation.ts on the server) names the run it started, and an approved lake add
+ * (lakeFileConfirmation.ts) the file now ingesting: wait on it next.
+ */
 function withNextJob(json: unknown): unknown {
-  const body = json as { operation?: unknown; result?: { execution_id?: unknown } } | undefined;
-  const executionId = body?.result?.execution_id;
-  if (body?.operation !== 'startAgentExecution' || !isObjectId(executionId)) return json;
-  return { ...body, next_job: `agent_run:${executionId}` };
+  const body = json as
+    { operation?: unknown; result?: { execution_id?: unknown; lake_id?: unknown; file_id?: unknown } } | undefined;
+  const result = body?.result;
+  if (body?.operation === 'startAgentExecution' && isObjectId(result?.execution_id))
+    return { ...body, next_job: `agent_run:${result.execution_id}` };
+  if (body?.operation === 'addDataLakeFile' && isObjectId(result?.lake_id) && isObjectId(result?.file_id))
+    return { ...body, next_job: `lake_file:${lakeFileId(result.lake_id, result.file_id)}` };
+  return json;
 }
 
 export const confirmationJob: JobKind = {

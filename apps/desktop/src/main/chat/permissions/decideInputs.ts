@@ -21,6 +21,7 @@ const FULL_STOP_EFFECTS: Partial<Record<ApprovalReasonCode, Effect>> = {
 
 /** What a code means when it stops Approve for me only. */
 const AUTO_STOP_EFFECTS: Partial<Record<ApprovalReasonCode, Effect>> = {
+  'sandbox-escape': 'escape',
   'env-file-read': 'secret-read',
   'outbound-write': 'remote-write',
   'mcp-unmarked': 'remote-write',

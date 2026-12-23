@@ -161,6 +161,29 @@ describe('POST /api/data-lakes/drive-sync - org-owned connect (D1)', () => {
     expect(h.verifyOrgPermission).toHaveBeenCalledWith(expect.anything(), 'orgA', 'manageContent');
   });
 
+  it('refuses an MCP key before reading the lake or the Drive credential', async () => {
+    const req = makeReq({ dataLakeId: 'lake1', driveFolderId: FOLDER_ID });
+    Object.assign(req, { apiKeyInfo: { keyId: 'k1', scopes: ['datalake:write'], exposureCeiling: 'private' } });
+
+    await expect(run(req, makeRes().res)).rejects.toBeInstanceOf(ForbiddenError);
+
+    expect(h.dlFindById).not.toHaveBeenCalled();
+    expect(h.userFindById).not.toHaveBeenCalled();
+    expect(h.connCreate).not.toHaveBeenCalled();
+    expect(h.sendToQueue).not.toHaveBeenCalled();
+  });
+
+  it('still connects for a plain key holding datalake:write', async () => {
+    const req = makeReq({ dataLakeId: 'lake1', driveFolderId: FOLDER_ID });
+    Object.assign(req, { apiKeyInfo: { keyId: 'k1', scopes: ['datalake:write'] } });
+    const { res, status } = makeRes();
+
+    await run(req, res);
+
+    expect(status).toHaveBeenCalledWith(202);
+    expect(h.sendToQueue).toHaveBeenCalledWith('queue-url', { connectionId: 'conn1' });
+  });
+
   it('checks the paid plan against the lake organization', async () => {
     const req = makeReq({ dataLakeId: 'lake1', driveFolderId: FOLDER_ID });
     await run(req, makeRes().res);

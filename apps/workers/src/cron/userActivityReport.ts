@@ -1,4 +1,4 @@
-import { ACTIVITY_INSIGHTS_MAX_SUBJECTS } from '@bike4mind/common';
+import { ACTIVITY_INSIGHTS_MAX_SUBJECTS, ACTIVITY_INSIGHTS_SOCKET_TIMEOUT_MS } from '@bike4mind/common';
 import { Context } from 'aws-lambda';
 import { Logger } from '@bike4mind/observability';
 import { randomUUID } from 'crypto';
@@ -70,7 +70,9 @@ export async function handler(event: UserActivityReportEvent, context: Context) 
     const remaining = context.getRemainingTimeInMillis();
     if (!Number.isFinite(remaining) || remaining <= 15_000) throw new Error('Activity report deadline exhausted');
     const deadlineAt = Date.now() + remaining;
-    await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage), logger);
+    await connectDB(Config.MONGODB_URI.replace('%STAGE%', Resource.App.stage), logger, {
+      socketTimeoutMS: ACTIVITY_INSIGHTS_SOCKET_TIMEOUT_MS,
+    });
     logger.log('Connected to database');
 
     let reportParams: { date: string; startDate?: string; endDate?: string };

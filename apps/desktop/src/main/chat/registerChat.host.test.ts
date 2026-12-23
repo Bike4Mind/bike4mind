@@ -107,6 +107,7 @@ describe('registerChat composes the local host', () => {
     expect(keys(options.collaborators)).toEqual([
       'artifacts',
       'attachments',
+      'bob',
       'capabilities',
       'composerDrafts',
       'directModes',
@@ -115,10 +116,13 @@ describe('registerChat composes the local host', () => {
       'local',
       'mcp',
       'media',
+      'messageSearch',
       'modelServerNames',
       'modelSettings',
       'models',
+      'onWebProjectMissing',
       'permissions',
+      'productionMedia',
       'pullRequests',
       'shareableUnderProtected',
       'sidebarSections',
@@ -126,6 +130,7 @@ describe('registerChat composes the local host', () => {
       'spareWorktrees',
       'spawnLocation',
       'videoJobs',
+      'webProjectIdFor',
     ]);
     expect(keys(options.hooks)).toEqual(['releaseSessionTerminals', 'sessionClosed']);
     expect(options.environment.appName).toBe('Bike4Mind Test');

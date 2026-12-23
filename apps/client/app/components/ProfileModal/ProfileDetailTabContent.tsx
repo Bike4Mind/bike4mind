@@ -21,16 +21,17 @@ import SquareSlideToggle from '@client/app/components/SquareSlideToggle';
 import AdminPanelSettings from '@mui/icons-material/AdminPanelSettings';
 import Storage from '@mui/icons-material/Storage';
 import { useGetSeatPlan, useGetSubscriptions } from '@client/app/hooks/data/subscriptions';
-import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
+import { findSubscriptionPlan } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
+import { pickDisplayedUserPlan } from '@bike4mind/server-utils/lib/userSubscriptions/utils';
 import { useGetSubscriptionPlans } from '@client/app/hooks/data/stripe';
 import { useOpenUserStripePortal } from '@client/app/components/subscription/useOpenUserStripePortal';
 import dayjs from 'dayjs';
 import { useTheme } from '@mui/joy';
-import {
-  isDelinquentSubscriptionStatus,
-  pickDisplayedSubscription,
-} from '@bike4mind/server-utils/lib/subscriptions/types';
+import { isDelinquentSubscriptionStatus } from '@bike4mind/server-utils/lib/subscriptions/types';
 import { useToggleShowCreditsUsed } from '@client/app/hooks/data/user';
+
+// The switch's accessible name and the words beside it, kept as one string so they cannot drift.
+const SHOW_CREDITS_USED_LABEL = 'Display credit usage in replies';
 
 function centsToDollars(cents: number | undefined) {
   if (cents === undefined) return 0;
@@ -109,9 +110,10 @@ const AboutTabContent = () => {
                   onChange={event => {
                     toggleShowCreditsUsed.mutate(event.target.checked);
                   }}
+                  aria-label={SHOW_CREDITS_USED_LABEL}
                 />
                 <Typography level="body-xs" sx={{ color: 'text.secondary', fontSize: '12px' }}>
-                  Display credit usage in replies
+                  {SHOW_CREDITS_USED_LABEL}
                 </Typography>
               </Box>
             </Box>
@@ -190,8 +192,8 @@ const SubscriptionCard = () => {
   // is the gate that decides whether the corner button opens Stripe's portal (where
   // they fix the card or cancel) or the upgrade modal.
   const userSubscriptions = subscriptions.data || [];
-  const subscription = pickDisplayedSubscription(userSubscriptions);
-  const subscriptionPlan = SUBSCRIPTION_PLANS.find(plan => plan.priceId === subscription?.priceId);
+  const subscription = pickDisplayedUserPlan(userSubscriptions);
+  const subscriptionPlan = findSubscriptionPlan(subscription?.priceId ?? '');
   const paymentIssue = !!subscription && isDelinquentSubscriptionStatus(subscription.status);
   // A personal plan stays the one shown and managed here; a seat plan only fills in for none.
   const seatPlanQuery = useGetSeatPlan();

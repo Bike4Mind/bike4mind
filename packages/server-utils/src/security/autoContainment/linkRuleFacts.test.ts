@@ -1,18 +1,27 @@
 import { AutoContainmentConfigSchema } from '@bike4mind/common';
 import type { IUserSpendProfile, UserAccountRiskProfile, UserSignupLinkCandidate } from '@bike4mind/database';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadLinkRuleFacts, type LinkRuleFactsDeps } from './linkRuleFacts';
 
 // Plan price ids come from per-stage env vars, so which price counts as paid is a fixture.
 vi.mock('../../entitlements/paidStanding', async importOriginal => ({
   ...(await importOriginal<typeof import('../../entitlements/paidStanding')>()),
-  hasPaidSubscription: (subscriptions: readonly { priceId: string }[]) =>
+  isPayingAccount: (_user: unknown, subscriptions: readonly { priceId: string }[]) =>
     subscriptions.some(subscription => subscription.priceId === 'price_paid'),
 }));
 
 const HOUR_MS = 60 * 60 * 1000;
 const SIGNUP = new Date('2026-11-20T10:00:00Z');
 const config = AutoContainmentConfigSchema.parse({});
+
+// Pin the wall clock near the fixtures so the 30-day spend lookback never depends on the run date.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(SIGNUP.getTime() + 24 * HOUR_MS));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const account = (id: string, over: Partial<UserAccountRiskProfile> = {}): UserAccountRiskProfile => ({
   id,
@@ -74,7 +83,7 @@ describe('loadLinkRuleFacts', () => {
       spendProfileByUsers: vi.fn(async () => ({ u1: spent(30), c1: spent(5) })),
     });
 
-    const [facts] = await loadLinkRuleFacts(['u1'], config, deps);
+    const [facts] = await loadLinkRuleFacts(['u1'], config, deps, undefined, new Date(SIGNUP.getTime() + 24 * HOUR_MS));
 
     expect(deps.spendProfileByUsers).toHaveBeenCalledWith(
       expect.arrayContaining(['u1', 'c1', 'c2']),
@@ -93,9 +102,11 @@ describe('loadLinkRuleFacts', () => {
       paying: false,
       partnerDomain: false,
       creditsSpent: 30,
+      spendKnown: true,
       ownedDomainCluster: { domain: 'corp-example.com', accounts: 3, spenders: 2 },
       adminHeldDomain: null,
       bannedSameDevice: 0,
+      campaign: null,
     });
   });
 
@@ -203,7 +214,7 @@ describe('loadLinkRuleFacts', () => {
       }),
     });
     const [facts] = await loadLinkRuleFacts(['u1'], config, deps, { warn: vi.fn() });
-    expect(facts).toMatchObject({ creditsSpent: 0, bannedSameDevice: null });
+    expect(facts).toMatchObject({ creditsSpent: 0, spendKnown: false, bannedSameDevice: null });
   });
 
   it('reads at most maxAccountsPerDetection accounts', async () => {
@@ -231,9 +242,11 @@ describe('loadLinkRuleFacts', () => {
       paying: true,
       partnerDomain: true,
       creditsSpent: 0,
+      spendKnown: false,
       ownedDomainCluster: null,
       adminHeldDomain: null,
       bannedSameDevice: null,
+      campaign: null,
     });
     expect(logger.warn).toHaveBeenCalled();
     expect(new Set(vi.mocked(deps.recordFactFailure).mock.calls.map(([fact]) => fact))).toEqual(

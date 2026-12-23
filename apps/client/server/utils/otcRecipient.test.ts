@@ -9,14 +9,21 @@ vi.mock('@bike4mind/services', () => ({
   userService: { shouldBlockDisposableEmail: mocks.shouldBlock, domainAcceptsMail: mocks.acceptsMail },
 }));
 vi.mock('@bike4mind/database', () => ({
-  adminSettingsRepository: {},
+  adminSettingsRepository: { findBySettingName: async () => null },
   cacheRepository: {
     findByKey: async (key: string) => (mocks.cache.has(key) ? { result: mocks.cache.get(key) } : null),
     createOrUpdate: async ({ key, result }: { key: string; result: unknown }) => mocks.cache.set(key, result),
   },
 }));
-vi.mock('@bike4mind/server-utils/auth/signupProtection', () => ({ signupProtection: {} }));
+vi.mock('@bike4mind/server-utils/auth/signupProtection', () => ({
+  signupProtection: {
+    repository: { isOrganizationDomain: async () => false },
+    findDomainsRefusingSignups: async (domains: string[]) =>
+      new Set(domains.filter(domain => domain === 'held.example')),
+  },
+}));
 
+import { Logger } from '@bike4mind/observability';
 import { otcRecipientRefusal } from './otcRecipient';
 
 const logger = { warn: vi.fn() } as never;
@@ -38,6 +45,14 @@ describe('otcRecipientRefusal', () => {
     mocks.shouldBlock.mockResolvedValue(true);
     expect(await otcRecipientRefusal('a@burner.example', logger)).toBe('blocked-domain');
     expect(mocks.acceptsMail).not.toHaveBeenCalled();
+  });
+
+  it('refuses a domain whose hold refuses signups, through the shared check', async () => {
+    const { userService } = await vi.importActual<typeof import('@bike4mind/services')>('@bike4mind/services');
+    mocks.shouldBlock.mockImplementation(userService.shouldBlockDisposableEmail);
+    vi.spyOn(Logger, 'info').mockImplementation(() => {});
+    expect(await otcRecipientRefusal('a@sub.held.example', logger)).toBe('blocked-domain');
+    expect(await otcRecipientRefusal('a@ordinary.example', logger)).toBeUndefined();
   });
 
   it('refuses a domain that cannot receive mail, and caches the answer', async () => {

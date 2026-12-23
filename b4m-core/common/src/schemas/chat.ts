@@ -7,6 +7,7 @@ import {
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
   NOTEBOOK_NOT_OWNED_ERROR_CODE,
+  PROJECT_NOT_FOUND_ERROR_CODE,
   REQUEST_TIMEOUT_ERROR_CODE,
   UPGRADE_REQUIRED_ERROR_CODE,
   OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE,
@@ -151,7 +152,7 @@ export const SimplifiedChatRequestSchema = z.object({
   // reach every reader of the quest. Server-authored blocks stay redacted even here.
   includeSystemPrompt: z.boolean().optional(),
   // Caller-supplied system-prompt text. No SPA control authors this, but it is not exclusive to
-  // this route: /api/ai/llm spreads its body into the same invoke params, so the browser-facing
+  // this route: the turns route carries it into the same invoke params, so the browser-facing
   // path reaches the field too.
   //
   // Rendered as a defended, deference-postured block appended after every other system-prompt
@@ -440,6 +441,14 @@ export const CompletionsBadRequestErrorSchema = ApiErrorSchema.extend({
 /** 404 when a completion names a `run` that does not exist or that another user or billing owner minted. */
 export const RunNotFoundErrorSchema = ApiErrorSchema.extend({
   errorCode: z.literal(RUN_NOT_FOUND_ERROR_CODE),
+});
+
+/**
+ * 404 on POST /api/v1/turns: a session the caller cannot write to (no `errorCode`), or a `project_id` that does not
+ * exist, was deleted or that the caller cannot read (`project_not_found`), so a client can tell the two apart.
+ */
+export const SessionTurnNotFoundErrorSchema = ApiErrorSchema.extend({
+  errorCode: z.literal(PROJECT_NOT_FOUND_ERROR_CODE).optional(),
 });
 
 /**

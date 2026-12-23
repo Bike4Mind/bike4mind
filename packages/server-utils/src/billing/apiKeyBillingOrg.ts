@@ -80,7 +80,7 @@ export async function resolveApiKeyBillingOrg({
 
 /**
  * The organization a request bills, or null for personal credits. The v1 media create routes and
- * `/api/ai/llm` use it (under the media routes' name, resolveMediaBillingOrgId).
+ * the turns route use it (under the media routes' name, resolveMediaBillingOrgId).
  *
  * An org-billed API key follows the key, like chat (sseRoute), reserveRequestCredits and the
  * lake search's resolveBillingOrg: its org pays whether or not the body names one. A body

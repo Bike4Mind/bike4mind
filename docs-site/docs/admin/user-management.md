@@ -227,7 +227,7 @@ The **More actions** menu contains **Edit profile**, **Log in as user**, **Send 
 - **Send message** sends the user a message with a subject; both fields are required.
 - **Grant subscription** grants an **Individual Plan** or a **Team Plan**. It is also on the **Grant** button of the Subscription card.
 - **Change role** needs a recent re-verification.
-- **Suspend** signs the user out and cancels their Stripe subscriptions without a refund. It can also wipe their credits. Reinstating the account or undoing the suspension restores neither the subscriptions nor wiped credits.
+- **Suspend** signs the user out and cancels their Stripe subscriptions without a refund. It can also wipe their credits. Clicking **Undo** right after the suspension gives wiped credits back but does not restore the subscriptions. If the [grant limits](./delegated-permissions.md#grant-limits) refuse the credits, the account is still reinstated and you give them back with **Adjust credits**. The **Reinstate** action restores neither the subscriptions nor wiped credits.
 - **Restrict account** turns off AI, email, invites, tools and publishing; the user can still sign in.
 - **Delete user** asks you to type the account's email (or its user ID if it has no email), then click **Delete user permanently**. Deleting returns you to the Users tab.
 
@@ -272,6 +272,12 @@ Select several rows to use **Approve accounts** or **Suspend accounts** on all o
 ## Detections and watches
 
 In **Detections**, open a row with **Review evidence** (it reads **View review** once the row has a verdict), and check the linked accounts and their Activity before you record a verdict. Recording a verdict needs `users:moderate`. **Group detections by account** puts a single account's rows together, and **Save and next** moves through the rows in the order shown. The **How this page works** guide explains the page; hide it with its close button and bring it back with the **How this page works** link. The choice is kept in your browser.
+
+### Accounts still active in confirmed cases
+
+Recording **Confirmed abuse** does not suspend the accounts in a case. When accounts linked directly to a confirmed case detected in the last 30 days are still active, a notice above the filters shows how many. Choose **Review and suspend** to open the bulk suspend dialog for them; nothing changes until you confirm it, which needs `users:moderate`. The same accounts count toward the **Detections** badge in the sidebar.
+
+If an account is fine, open the case's evidence and choose **Keep active** next to the account, then give a reason. The account leaves the notice and the badge, for later cases too, until someone chooses **Undo**. Both changes are recorded in the audit log.
 
 ### Watching a group of accounts
 

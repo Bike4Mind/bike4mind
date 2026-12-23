@@ -29,6 +29,10 @@ export const MCP_CONFIRMATION_OPERATIONS = [
   'deleteSession',
   // An MCP key's agent run that names outbound tools, which the owner approves (agentRunConfirmation.ts).
   'startAgentExecution',
+  // An MCP key's function delete, which always asks (functionDeleteConfirmation.ts).
+  'deleteFunction',
+  // An MCP key's add of a file to a lake it owns that others can read (lakeFileConfirmation.ts).
+  'addDataLakeFile',
 ] as const;
 export type McpConfirmationOperation = (typeof MCP_CONFIRMATION_OPERATIONS)[number];
 
@@ -56,8 +60,14 @@ const PURGE_AFTER_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 
 export interface McpConfirmationSummary {
   title?: string;
+  /** The item the action acts on inside `title`, such as the file a lake add adds. */
+  subject?: string;
   from?: string;
   to: string;
+  /** The organization an `organization`-visible page is shared with after the action, by name. */
+  to_organization?: string;
+  /** With `to_organization`: the organization it was shared with before, when that differs. */
+  from_organization?: string;
 }
 
 export interface McpConfirmation {

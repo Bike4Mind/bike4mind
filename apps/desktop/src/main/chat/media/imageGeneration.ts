@@ -29,6 +29,8 @@ export interface ImageGenerationRequest {
   prompt: string;
   model: string;
   size?: string;
+  /** Uploaded files the image is based on, sent as `reference` inputs the way Studio sends them. */
+  referenceFileIds?: readonly string[];
 }
 
 export interface ImageGenerationOutcome {
@@ -71,6 +73,9 @@ export async function generateImage(
       model: request.model,
       mode: 'generate',
       prompt: request.prompt,
+      ...(request.referenceFileIds?.length
+        ? { inputs: request.referenceFileIds.map(file_id => ({ role: 'reference' as const, file_id })) }
+        : {}),
       count: 1,
       ...(request.size ? { size: request.size } : {}),
     },

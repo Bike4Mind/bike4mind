@@ -7,6 +7,7 @@ import {
 } from '@aws-sdk/client-sesv2';
 import MailComposer from 'nodemailer/lib/mail-composer';
 import addressparser from 'nodemailer/lib/addressparser';
+import { encodeWord } from 'nodemailer/lib/mime-funcs';
 import type Mail from 'nodemailer/lib/mailer';
 import type { MailSendContext, MailSendResult, MailTransport } from './transport';
 
@@ -138,7 +139,10 @@ export function addressList(field: unknown): string[] {
 
 function formatAddress({ name, address }: { name: string; address: unknown }): string[] {
   if (typeof address !== 'string' || !address) return [];
-  return [name ? `"${name.replace(/"/g, '\\"')}" <${address}>` : address];
+  if (!name) return [address];
+  // SES accepts only 7-bit ASCII here, so a non-ASCII display name goes as RFC 2047 encoded-words.
+  if (/[^\x20-\x7e]/.test(name)) return [`${encodeWord(name, 'Q', 52)} <${address}>`];
+  return [`"${name.replace(/[\\"]/g, match => `\\${match}`)}" <${address}>`];
 }
 
 function nonEmpty<K extends string>(key: K, values: string[]): Partial<Record<K, string[]>> {

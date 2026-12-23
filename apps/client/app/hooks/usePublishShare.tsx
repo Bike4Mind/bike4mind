@@ -16,6 +16,10 @@ export interface ExistingPublication {
   /** Whether the prior publication opted into search-engine listing. Seeds the dialog's
    *  switch, so it must stay in the list endpoint's $project to be non-null in practice. */
   discoverable?: boolean;
+  /** Seeds the "Show in Explore" switch. */
+  listedInExplore?: boolean;
+  /** Only the owner can turn the Explore listing on. */
+  ownerId?: string;
 }
 
 interface ShareState {

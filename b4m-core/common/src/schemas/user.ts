@@ -233,6 +233,8 @@ export const SELF_VIEW_PASSTHROUGH_FIELDS = {
   releasedPlatformEmailAddresses: true,
   preferredVoice: true,
   voiceOverrideId: true,
+  preferredRealtimeVoice: true,
+  assistantName: true,
   voiceSystemPromptOverride: true,
   preferredReasoningEffort: true,
   integrationRotation: true,

@@ -52,6 +52,7 @@ const detection = {
   wouldAction: 'contain' as const,
   userIds: ['u1'],
   verdict: null,
+  verdicts: [],
   summary: '9,000 credits in 60 minutes from a 2-hour-old account',
 };
 
@@ -95,6 +96,43 @@ describe('decideContainment', () => {
         config,
       }).kind
     ).toBe('contain');
+  });
+});
+
+describe('decideContainment on a confirmed detection', () => {
+  const confirmedBy = (source: 'suspension' | 'review') => ({
+    ...detection,
+    userIds: ['u1', 'u2', 'u3'],
+    verdict: 'confirmed_abuse' as const,
+    verdicts: [
+      { verdict: 'confirmed_abuse' as const, reason: 'r', reviewerId: 'admin', reviewedAt: new Date(0), source },
+    ],
+  });
+
+  it.each(['shadow', 'enforce'] as const)(
+    'decides only the still-active members, in shadow, when a suspension confirmed it and the mode is %s',
+    mode => {
+      expect(
+        decideContainment({
+          assessment,
+          detection: confirmedBy('suspension'),
+          config: { ...config, mode },
+          stillActiveUserIds: ['u2', 'u3'],
+        })
+      ).toMatchObject({ kind: 'contain', mode: 'shadow', userIds: ['u2', 'u3'] });
+    }
+  );
+
+  it('skips once no member is active', () => {
+    expect(
+      decideContainment({ assessment, detection: confirmedBy('suspension'), config, stillActiveUserIds: [] })
+    ).toEqual({ kind: 'skip', why: 'already_reviewed' });
+  });
+
+  it("leaves an admin's own verdict final, even with members still active", () => {
+    expect(
+      decideContainment({ assessment, detection: confirmedBy('review'), config, stillActiveUserIds: ['u2'] })
+    ).toEqual({ kind: 'skip', why: 'already_reviewed' });
   });
 });
 
@@ -330,6 +368,8 @@ describe('decideIntervention link rules', () => {
     ownedDomainCluster: { domain: 'example.com', accounts: 3, spenders: 2 },
     adminHeldDomain: null,
     bannedSameDevice: 0,
+    spendKnown: true,
+    campaign: null,
     ...over,
   });
   const decide = (
@@ -363,7 +403,9 @@ describe('decideIntervention link rules', () => {
       expiresAt: new Date(NOW.getTime() + 72 * HOUR_MS),
     });
     expect(decision.kind === 'act' && decision.reason).toMatch(
-      /^Automated limit by link rule sharedOwnedDomain \(policy v3\) on youngAccountSpend detection d1: 3 accounts on example\.com, 2 spent credits$/
+      new RegExp(
+        String.raw`^Automated limit by link rule sharedOwnedDomain \(policy v${INTERVENTION_POLICY_VERSION}\) on youngAccountSpend detection d1: 3 accounts on example\.com, 2 spent credits$`
+      )
     );
   });
 
@@ -388,7 +430,9 @@ describe('decideIntervention link rules', () => {
       expiresAt: new Date(NOW.getTime() + 72 * HOUR_MS),
     });
     expect(decision.kind === 'act' && decision.reason).toMatch(
-      /^Automated holdGrant by link rule bannedSameDevice, sharedOwnedDomain \(policy v3\) on youngAccountSpend detection d1: same device as 2 banned account\(s\), no spend yet/
+      new RegExp(
+        String.raw`^Automated holdGrant by link rule bannedSameDevice, sharedOwnedDomain \(policy v${INTERVENTION_POLICY_VERSION}\) on youngAccountSpend detection d1: same device as 2 banned account\(s\), no spend yet`
+      )
     );
   });
 
@@ -426,6 +470,33 @@ describe('decideIntervention link rules', () => {
       tier: 'limit',
       decidedBy: 'link_rule',
       linkRules: ['sharedOwnedDomain'],
+    });
+  });
+
+  describe('on an accountCampaign detection', () => {
+    const campaignDetection = { detector: 'accountCampaign' as const, wouldAction: 'contain' as const };
+    const member = facts({ creditsSpent: 0, ownedDomainCluster: null, campaign: { directMembers: 3, axes: 3 } });
+
+    it.each([
+      ['not_abuse', { result: 'insufficient_evidence' as const, confidence: 0.9 }],
+      ['below_confidence', { result: 'abuse' as const, confidence: 0.5 }],
+    ])('holds the grant of a direct member on every axis when the model skips with %s', (_label, over) => {
+      expect(decide({ detection: campaignDetection, assessment: over, linkFacts: [member] })).toMatchObject({
+        kind: 'act',
+        tier: 'holdGrant',
+        userIds: ['u1'],
+        decidedBy: 'link_rule',
+        linkRules: ['campaignMember'],
+      });
+    });
+
+    it('never overrides a legitimate_automation judgment', () => {
+      const decision = decide({
+        detection: campaignDetection,
+        assessment: { result: 'legitimate_automation', confidence: 0.9 },
+        linkFacts: [member],
+      });
+      expect(decision).toMatchObject({ kind: 'skip' });
     });
   });
 

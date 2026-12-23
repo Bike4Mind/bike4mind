@@ -1,12 +1,14 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { lstat, readFile } from 'node:fs/promises';
+import { lstat, open, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { BackgroundProcessInfo } from '@shared/chat';
 import type { OutputStream } from './outputBuffer';
 import { CappedOutput } from './cappedOutput';
 import { guardForm, isWithin, realpathNearest, resolveWithinRoots, withinGuarded } from './paths';
+import { inspectReadOnlySkill } from './readOnlySkillScript';
 import {
+  deletesFiles,
   inUngrantedDistro,
   scanWritesUnread,
   scanShell,
@@ -32,13 +34,18 @@ import {
   guardSpellingsForDecision,
   protectionFor,
   secretPaths,
+  workingStateConfigFolders,
   type GuardSpellings,
   type SandboxedCommand,
 } from './sandbox';
 import { folderReaches, namesSettingsPlace, shellReachesProtected } from '../permissions/rules';
 import {
+  inWorkingStateFolder,
   isClaudeFolderPath,
   isConfigFolder,
+  isRealFolder,
+  isCreatableWorkingState,
+  fitsSandboxedConfigFolder,
   isProjectSettingsPath,
   placeForm,
   protectedPlaceAt,
@@ -50,7 +57,7 @@ import type { ApprovalReasonCode, SandboxRoute } from '../permissions/approvalRe
 import type { Effect } from '../permissions/decide';
 import { effectOfCode, guardBesideEffects } from '../permissions/decideInputs';
 import { refusedShellCommand, shellFloorReasons, unreadShellFloor } from '../permissions/hardFloor';
-import { unreadPartEntries } from '../permissions/shellText';
+import { shellWords, unreadPartEntries, unreadShellParts } from '../permissions/shellText';
 import { shellEffectReasons } from '../permissions/shellEffects';
 import { commandShape, SHAPE_PLACEHOLDER } from './commandShape';
 import { impliedPushBranch } from './ownRepository';
@@ -61,6 +68,7 @@ import {
   gitUnread,
   githubLoginAllowed,
   githubReadGrant,
+  gitGrantFetches,
   githubLoginUse,
   hasNpmPack,
   hasPipTargetInstall,
@@ -69,6 +77,7 @@ import {
   networkNeed,
   networkReason,
   npmFamilyParts,
+  programOf,
   proxyDeferral,
   rememberNixDaemonCall,
   rememberProxyRoute,
@@ -92,13 +101,14 @@ import {
   withTilde,
   type GitRemoteUrls,
 } from './sandboxRouting';
-import { installDecision, installLaunch } from './sandboxInstalls';
+import { installDecision, installLaunch, installsKeptOutside, installsRunInside } from './sandboxInstalls';
 import { watchDenials, type DenialWatch } from './sandboxDenials';
 import { denialWait, sandboxRunResult, type RunIdentity } from './sandboxRunNote';
 import { wasDeniedRecently } from './sandboxDenialRecord';
 import type { SandboxRunReport } from './sandboxRunNote';
 import {
   networkHosts as networkHostsOf,
+  unlistedHosts as unlistedHostsOf,
   githubRunReport,
   proxiedRunFallback,
   redactLaunchSecrets,
@@ -106,7 +116,7 @@ import {
   type SandboxNetworkAccess,
   type SandboxNetworkReport,
 } from './sandboxNetwork';
-import { gitRemoteUrlsFor } from './sandboxRemotes';
+import { githubUrlsRewritten, gitRemoteUrlsFor } from './sandboxRemotes';
 import { lowerPriority } from './lowPriority';
 import { shownPath, wslLocation } from '../../wsl/wslPath';
 import {
@@ -477,6 +487,9 @@ function foldersReach(scan: ShellScan, guarded: readonly string[], configRoots: 
   );
 }
 
+/** Programs that create folders or print, so they write only new names or their redirect targets (`scan.writes`). */
+const FOLDER_SAFE_WRITERS: ReadonlySet<string> = new Set(['mkdir', 'echo', 'printf', 'cat']);
+
 /**
  * Whether a scanned command reaches a protected location: the app's own folders, a place of the protected-places
  * table in a Claude config folder, a path the file tools refuse to write (sandbox.ts `protectionFor`), a write
@@ -488,16 +501,47 @@ function reachesProtected(
   scan: ShellScan,
   protectedPaths: readonly string[],
   permissionRoots: readonly ProtectedRoot[],
-  spellings: GuardSpellings
+  spellings: GuardSpellings,
+  seatbeltProfile: boolean
 ): boolean {
-  const named = [...(scan.paths ?? []), ...scan.writes].filter(path => !scan.readOnly || !isProjectSettingsPath(path));
   const { trees, configFolders } = splitRoots(permissionRoots);
   const guarded = [...protectedPaths, ...trees];
   const configs = configFolders.map(placeForm);
+  // A missing `~/.claude/todos` reads as a new file in the config folder, and `mkdir -p` of it also names the config
+  // folder, as its nearest existing parent. Neither is a reason to ask under the full Seatbelt profile, which lets a
+  // working-state folder be created and keeps the config folder itself (sandbox.ts `claudeWorkingStateRules`), when
+  // every writer is one that cannot remove or replace a folder it names. Redirect targets stay in `scan.writes`.
+  // Seatbelt does not let `.claude` itself be created, so a missing config folder releases nothing. Bubblewrap
+  // reopens only the working-state folders that already exist.
+  // The config folder is released only when every path in `scan.paths` below it already has a folder or can get one.
+  const onlyMakesFolders =
+    seatbeltProfile &&
+    scan.commands.every(entry => entry.readOnly || FOLDER_SAFE_WRITERS.has(programOf(entry.text)?.raw ?? ''));
+  const opened = workingStateConfigFolders().map(placeForm);
+  const releasing = onlyMakesFolders ? configs.filter(config => opened.includes(config) && isRealFolder(config)) : [];
+  const forms = (scan.paths ?? []).map(placeForm);
+  // A table entry that names the path still protects it, also when another config folder holds the releasing one.
+  const listed = (form: string): boolean =>
+    configs.some(config => {
+      const place = protectedPlaceAt(config, form);
+      return place !== undefined && !('otherFiles' in place.name);
+    });
+  const madeByMkdir = (path: string): boolean => {
+    const form = placeForm(path);
+    if (listed(form)) return false;
+    return releasing.some(config =>
+      isConfigFolder(config, form)
+        ? forms.some(other => inWorkingStateFolder(config, other)) &&
+          forms.every(other => fitsSandboxedConfigFolder(config, other))
+        : isCreatableWorkingState(config, form) && protectedPlaceAt(config, form) !== undefined
+    );
+  };
+  const paths = (scan.paths ?? []).filter(path => !madeByMkdir(path));
+  const named = [...paths, ...scan.writes].filter(path => !scan.readOnly || !isProjectSettingsPath(path));
   const inConfigFolder = (path: string): boolean =>
     configs.some(config => protectedPlaceAt(config, placeForm(path)) !== undefined);
   // The scan names a `.claude` folder itself when a write reaches it whole (`cp x .claude`, `find . -delete`).
-  const replaced = [...scan.writes, ...scan.writtenTrees, ...(scan.readOnly ? [] : (scan.paths ?? []))];
+  const replaced = [...scan.writes, ...scan.writtenTrees, ...(scan.readOnly ? [] : paths)];
   return (
     named.some(
       path =>
@@ -576,6 +620,61 @@ async function readsCatalogedSkills(
     paths.some(path => withinGuarded(folders, [path])) &&
     paths.every(path => withinGuarded(folders, [path]) || withinGuarded(context.roots, [path]))
   );
+}
+
+async function checkedSkillHelper(
+  command: string,
+  context: ToolContext
+): Promise<(NonNullable<ToolContext['checkedSkillHelper']> & { commands: string[] }) | undefined> {
+  if (context.approvalMode !== 'auto' || !context.skills) return;
+  const invocation =
+    /^bash[ \t]+(\/[a-zA-Z0-9._+/-]+\.sh)(?:[ \t]+([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+))?([ \t]+2>&1)?(?:[ \t]*\|[ \t]*(head|tail)[ \t]+(-[cn])[ \t]+(\d+))?$/.exec(
+      command
+    );
+  if (!invocation) return;
+  const [, requested, repository, mergeStderr, filter, filterFlag, filterLimit] = invocation;
+  const source = await realpath(requested);
+  const catalog = await context.skills.available();
+  const folders = await Promise.all(
+    catalog
+      .filter(
+        skill =>
+          skill.source === 'global' &&
+          !skill.untrusted &&
+          !skill.disableModelInvocation &&
+          basename(skill.filePath).toLowerCase() === 'skill.md'
+      )
+      .map(skill => realpath(dirname(skill.filePath)).catch(() => null))
+  );
+  if (!folders.some(folder => folder && isWithin(join(folder, 'scripts'), source))) return;
+  const handle = await open(source, 'r');
+  try {
+    const file = await handle.stat();
+    if (!file.isFile() || file.size > 128 * 1024) return;
+    const script = await handle.readFile('utf8');
+    if (Buffer.byteLength(script) > 128 * 1024) return;
+    const checked = await inspectReadOnlySkill(script);
+    if (!checked) return;
+    const prelude = checked.locals.length ? `unset ${checked.locals.join(' ')}\n` : '';
+    const quote = (text: string) => "'" + text.replaceAll("'", "'\\''") + "'";
+    // Execute the checked bytes, so later file edits cannot change the command that runs.
+    return {
+      command,
+      commands: checked.commands,
+      program: [
+        '/bin/bash',
+        '-p',
+        '-c',
+        quote(prelude + script),
+        quote(source),
+        ...(repository ? [quote(repository)] : []),
+        ...(mergeStderr ? ['2>&1'] : []),
+        ...(filter ? ['|', '/usr/bin/' + filter, filterFlag, filterLimit] : []),
+      ].join(' '),
+    };
+  } finally {
+    await handle.close();
+  }
 }
 
 /** Why one part of a script needs a decision of its own, or undefined when the mode may decide it. */
@@ -681,6 +780,25 @@ export async function shellApproval(
     (inUngrantedDistro(target, context.roots) ? ungranted : directories).push(target);
   }
 
+  if (tool === 'bash_execute' && runDirectory && guardOffered(startDirectory)) {
+    const helper = await checkedSkillHelper(command, context).catch(() => undefined);
+    if (helper) {
+      context.checkedSkillHelper = { command: helper.command, program: helper.program };
+      return {
+        detail,
+        ...summary,
+        key,
+        effects: ['read'],
+        allowOnce: true,
+        always: {
+          namespace: tool,
+          commands: [command, ...helper.commands].map(text => ({ text, pattern: text, coverable: false })),
+          directories: [],
+          followed: true,
+        },
+      };
+    }
+  }
   const scanned = await scanShell(command, startDirectory, context.roots).catch(() => null);
   // A read-only command whose only outside paths are places linked from the shared folders is inside them.
   const scan = await withLinkedRoots(scanned, command, startDirectory, context);
@@ -722,13 +840,22 @@ export async function shellApproval(
     // The hard floor does not depend on the scan: a command padded past the scan's limit, or one that does not
     // parse, still asks when a part of its text is a floor item (`git push --force origin main`, `npm publish`).
     const floorSentences = unreadShellFloor(command, { roots: context.roots, cwd: startDirectory });
+    // The scan's own delete reason is lost with the scan, so a part of the text that deletes keeps it.
+    const deletesByText = unreadShellParts(command).some(part => deletesFiles(shellWords(part)));
     // An unread command may write, so outside a profile that contains it every mode asks (see unreadWrite below).
     const unreadWrite = !containsUnreadWrites(plan);
+    // The scan is lost, but the text may still run a file this session wrote; outside a profile that covers it, ask.
+    const unreadScript = await sessionScriptRun(command, startDirectory, context.sessionId).catch(() => ({}));
+    const unreadSessionCode = unreadScript !== null && !containsSessionCode(plan);
     const lead: { sentence: string; code: ApprovalReasonCode }[] = [
       ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
       ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
       ...floorSentences.map(([code, sentence]) => ({ sentence, code })),
+      ...(deletesByText ? [{ sentence: DELETE_SENTENCE, code: 'recursive-delete' as const }] : []),
       ...(unreadWrite ? [{ sentence: UNREAD_WRITE_SENTENCE, code: 'unread-write' as const }] : []),
+      ...(unreadSessionCode
+        ? [{ sentence: 'Runs code set up in this session outside the sandbox.', code: 'session-code-outside' as const }]
+        : []),
     ];
     return {
       ...unread,
@@ -742,6 +869,7 @@ export async function shellApproval(
               ...(escapeSentence ? ['escape' as const] : []),
               ...(settingsSentence ? ['protected' as const] : []),
               ...(unreadWrite ? ['unread-write' as const] : []),
+              ...(unreadSessionCode ? ['session-code-outside' as const] : []),
               ...(unread.effects ?? []),
             ],
             ...(escapeSentence ? { allowOnce: true as const } : {}),
@@ -807,7 +935,15 @@ export async function shellApproval(
   const gitProgram = gitRunsConfiguredProgram(scan.commands) ?? scan.gitProgram ?? null;
   const protectedPaths = context.protectedPaths ?? [];
   const spellings = guardSpellingsForDecision();
-  const touchesProtected = reachesProtected(command, scan, protectedPaths, context.uncoverablePaths ?? [], spellings);
+  const seatbeltProfile = sandboxPlanFor(planned) === 'full' && process.platform === 'darwin';
+  const touchesProtected = reachesProtected(
+    command,
+    scan,
+    protectedPaths,
+    context.uncoverablePaths ?? [],
+    spellings,
+    seatbeltProfile
+  );
   const written = [...(scan.writtenPlaces ?? scan.paths ?? []), ...scan.writes, ...scan.writtenTrees];
   // Reading a protected location stops a mode only for a secret (`secret`); what a command may write there stops it.
   const writesProtected =
@@ -818,7 +954,8 @@ export async function shellApproval(
         { ...scan, paths: scan.writtenPlaces },
         protectedPaths,
         context.uncoverablePaths ?? [],
-        spellings
+        spellings,
+        seatbeltProfile
       ));
   // A call the user approves on a protected-location card is what they asked for: it runs with no profile.
   const leavesForProtected = writesProtected && !scan.readOnly;
@@ -843,15 +980,17 @@ export async function shellApproval(
   // reason to stay outside; without a login, a call that needs one keeps today's route, as with the preference off.
   // `gh auth` signs in, out or switches account, so a login read before it may no longer be the user's.
   if (namesGhAuth(scan)) context.sandboxNetwork?.forgetGithubLogin?.();
-  // npm-family installs run inside with their store and caches writable, or keep the outside route (design 4.10).
-  const installs = proxyCandidate
-    ? installDecision(
+  // npm-family installs keep the outside route until one can finish inside (design 4.10; `installsRunInside`).
+  const installParts = proxyCandidate ? npmFamilyParts(scan) : [];
+  const installs = !proxyCandidate
+    ? null
+    : ((!installsRunInside() ? installsKeptOutside(installParts) : null) ??
+      installDecision(
         command,
-        npmFamilyParts(scan),
+        installParts,
         { roots: context.roots, protectedPaths: context.protectedPaths ?? [] },
         installCallFacts(scan, startDirectory, context.roots)
-      )
-    : null;
+      ));
   const pipTarget = routable && hasPipTargetInstall(scan);
   // The read grant first (design 4.11): a call whose gh parts only read project repositories runs inside with the
   // login kept in the app. `unsandboxed: true` asks for today's route instead, which a call the grant failed needs.
@@ -864,26 +1003,41 @@ export async function shellApproval(
     // As for the login route: no grant for a call that runs code or hooks this session set up, or could not be checked.
     !sessionHooks &&
     !sessionCode &&
-    githubReadGrant(scan, command, (await context.sandboxNetwork?.chatScope?.(context.sessionId)) ?? new Set()) &&
+    githubReadGrant(
+      scan,
+      command,
+      (await context.sandboxNetwork?.chatScope?.(context.sessionId)) ?? new Set(),
+      process.platform,
+      remoteConfig
+    ) &&
+    // The call's rewrite to the app's git server must be the one git applies (design 4.11).
+    !(gitGrantFetches(scan) && (await githubUrlsRewritten(scan))) &&
     proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
+  const loginCandidate =
+    routable && !npmPack && !pipTarget && !githubRead && githubLoginUse(scan, remoteConfig) !== 'none';
+  const loginShapeAllowed = loginCandidate && githubLoginAllowed(scan, command);
   const githubLogin =
-    routable &&
-    !npmPack &&
-    !pipTarget &&
-    !githubRead &&
-    githubLoginUse(scan, remoteConfig) !== 'none' &&
-    githubLoginAllowed(scan, command) &&
+    loginShapeAllowed &&
     // No login for a call that runs code this session set up, nor for one that could not be checked.
     !sessionHooks &&
     !sessionCode &&
     proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null &&
     (await context.sandboxNetwork?.githubCredentials?.(context.roots).catch(() => false)) === true;
+  // Logged only: a call kept outside for its shape alone says so (`gh-call-shape`) rather than reading as a missing
+  // login. gh is not run to find out: only a login the app already knows is missing keeps `gh-credentials`.
+  const githubShapeRefused =
+    loginCandidate &&
+    !loginShapeAllowed &&
+    githubLoginUse(scan, remoteConfig) === 'required' &&
+    !namesGhAuth(scan) &&
+    context.sandboxNetwork?.githubLoginKnownMissing?.() !== true &&
+    proxyDeferral(scan, context.roots, { github: true, installs }, undefined, undefined, remoteConfig) === null;
   const proxyDeferred = proxyCandidate
     ? proxyDeferral(
         scan,
         context.roots,
-        { github: githubLogin || githubRead, installs, pipTarget },
+        { github: githubLogin || githubRead, githubShapeRefused, installs, pipTarget },
         undefined,
         undefined,
         remoteConfig
@@ -902,8 +1056,10 @@ export async function shellApproval(
       github: githubLogin,
       ...(pipTarget ? { pipTarget: true } : {}),
       ...(sandboxOnly ? { sandboxOnly: true } : {}),
-      // The grant requires a read-only script, so a failed call runs again on the planned route (design 4.11).
+      // The grant requires a read-only script but for git fetches, which are safe to repeat, so a failed call runs
+      // again on the planned route (design 4.11).
       ...(githubRead ? { read: true as const } : {}),
+      ...(githubRead && gitGrantFetches(scan) ? { readGit: true as const } : {}),
       ...(installs?.kind === 'inside'
         ? { install: { stores: installs.stores, pnpm: installs.pnpm, sessionCode: !!script || scriptCheckFailed } }
         : {}),
@@ -914,6 +1070,15 @@ export async function shellApproval(
   // A call holding the Nix daemon socket can fetch through the daemon and pass the socket to child processes.
   const contained = (sandboxed || sandboxOnly) && !gitUnread(scan) && !nixDaemon;
   const secret = readsSecret(scan, protectedPaths, spellings);
+  // Keep the first read confined. A denied worktree read gets one card on the unsandboxed retry.
+  const sandboxedGitRead =
+    sandboxed &&
+    scan.readOnly &&
+    !gitUnread(scan) &&
+    scan.commands.some(entry => entry.gitFolder !== undefined) &&
+    runDirectory !== null &&
+    protectionFor([runDirectory], 'read', spellings) !== undefined &&
+    [...(scan.paths ?? []), ...scan.writes].every(path => isWithin(runDirectory, path));
   const writesWhileUnresolved = (context.unresolvedProtectedPaths?.length ?? 0) > 0 && !scan.readOnly;
   const unreachable = [...new Set([...ungranted, ...scan.ungranted])];
   const named = unreachable.filter(
@@ -952,8 +1117,8 @@ export async function shellApproval(
   // one source: `scriptAsks` and `scriptAsksInFull` are derived from these flags. The file tools refuse
   // the protected writes, and reads of secrets, in every mode, so 'full' stops for those too.
   const reasonList: ShellReason[] = [
-    // Full access stops too: the user turned the sandbox on, and leaving it is the one thing it cannot bound.
-    ...(escape ? [shellReason('sandbox-escape', sandboxEscapeSentence(input), { auto: true, full: true })] : []),
+    // Asks in Ask and Approve for me; Full access runs it (the `escape` effect in permissions/decide.ts).
+    ...(escape ? [shellReason('sandbox-escape', sandboxEscapeSentence(input), { auto: true })] : []),
     ...(scriptCheckFailed
       ? [
           shellReason(
@@ -982,9 +1147,7 @@ export async function shellApproval(
           ),
         ]
       : []),
-    ...(scan.commands.some(entry => entry.deletes)
-      ? [shellReason('recursive-delete', 'Deletes files recursively or forcefully, which cannot be undone.')]
-      : []),
+    ...(scan.commands.some(entry => entry.deletes) ? [shellReason('recursive-delete', DELETE_SENTENCE)] : []),
     ...(script && script.names.length > 0
       ? [
           shellReason(
@@ -1037,7 +1200,7 @@ export async function shellApproval(
           ),
         ]
       : []),
-    ...((touchesProtected && !skillRead) || secret
+    ...(!sandboxedGitRead && ((touchesProtected && !skillRead) || secret)
       ? [
           shellReason(
             'protected-location',
@@ -1138,6 +1301,7 @@ export async function shellApproval(
   );
   const impliedPush = await impliedPushDestination(scan);
   for (const [code, sentence] of shellFloorReasons({
+    script: command,
     commands: scan.commands.map(entry => ({
       words: entry.words,
       // A deleting part the scan could not place is held whenever the script writes outside at all.
@@ -1363,6 +1527,8 @@ function sandboxEscapeSentence(input: Record<string, unknown>): string {
   return `Asks to run outside the sandbox, with network access and writes anywhere you can write${why ? `: ${why}` : '.'}`;
 }
 
+const DELETE_SENTENCE = 'Deletes files recursively or forcefully, which cannot be undone.';
+
 function shellReason(
   code: ApprovalReasonCode,
   sentence: string,
@@ -1565,6 +1731,9 @@ export const bashExecute: ToolDefinition = {
     shellCommandRan(context);
     const requestedTimeout = optionalNumber(input, 'timeout');
     const timeoutMs = Math.min(Math.max(requestedTimeout ?? DEFAULT_TIMEOUT_MS, 1_000), MAX_TIMEOUT_MS);
+    if (context.checkedSkillHelper?.command === command) {
+      return runPlanned(command, cwd, timeoutMs, context, 'guard', false, false, context.checkedSkillHelper.program);
+    }
 
     const planKey = {
       sessionId: context.sessionId,
@@ -1652,9 +1821,10 @@ async function runPlanned(
   context: ToolContext,
   plan: SandboxPlan,
   unsandboxedRequested = false,
-  nixDaemon = false
+  nixDaemon = false,
+  program = command
 ): Promise<string> {
-  const launch = await launchCommand(command, context.roots, context.protectedPaths ?? [], cwd, {
+  const launch = await launchCommand(program, context.roots, context.protectedPaths ?? [], cwd, {
     sandboxed: plan === 'full',
     ...(nixDaemon ? { nixDaemon: true } : {}),
     guarded: plan === 'guard' || plan === 'guard-engine',
@@ -1703,6 +1873,12 @@ async function runPlanned(
   }
 }
 
+/** The report's `unlistedHosts`, left out when the proxy refused no host for being off the list. */
+function unlistedOf(connections: Parameters<typeof unlistedHostsOf>[0]): Pick<SandboxNetworkReport, 'unlistedHosts'> {
+  const hosts = unlistedHostsOf(connections);
+  return hosts.length > 0 ? { unlistedHosts: hosts } : {};
+}
+
 /**
  * A run under the full profile with network through the sandbox proxy (design 4.6 step 5). Returns the result, or,
  * when the run is not one to keep (sandboxNetwork.ts `proxiedRunFallback`), what it reached and why it falls back:
@@ -1724,7 +1900,7 @@ async function runProxied(
     route.github
       ? { github: true, writable: context.roots }
       : route.read
-        ? { grant: 'read', writable: context.roots }
+        ? { grant: 'read', ...(route.readGit ? { git: true as const } : {}), writable: context.roots }
         : {}
   );
   if (!call) {
@@ -1787,6 +1963,7 @@ async function runProxied(
     const connections = call.finish();
     const requests = call.githubRequests();
     const hosts = networkHostsOf(connections);
+    const unlisted = unlistedOf(connections);
     const githubReport: Pick<SandboxNetworkReport, 'github'> = route.read
       ? { github: githubRunReport('read', requests) }
       : {};
@@ -1794,8 +1971,10 @@ async function runProxied(
     const fallback = context.signal.aborted
       ? null
       : proxiedRunFallback({ outcome, connections, denials, install: install !== null, github: requests });
-    if (fallback && !route.sandboxOnly) return { networkHosts: hosts, fallback, ...installReport, ...githubReport };
-    context.reportSandboxNetwork?.({ networkHosts: hosts, ...installReport, ...githubReport });
+    if (fallback && !route.sandboxOnly) {
+      return { networkHosts: hosts, ...unlisted, fallback, ...installReport, ...githubReport };
+    }
+    context.reportSandboxNetwork?.({ networkHosts: hosts, ...unlisted, ...installReport, ...githubReport });
     const result = redactLaunchSecrets(formatOutcome(command, cwd, timeoutMs, outcome), call.launch);
     return capOutputMiddle(fallback ? `${result}\n\nSandbox proxy reported ${fallback}.` : result);
   } finally {

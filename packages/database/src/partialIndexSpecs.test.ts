@@ -4,6 +4,8 @@ import { createMongoServer } from './__test__/createMongoServer';
 import { createModelCollections, createModelIndexes } from './modelStorageSync';
 import { ModalModel } from './models/social/ModalModel';
 import { OrgGitHubConnection } from './models/infra/integrations/OrgGitHubConnectionModel';
+import { EmailJob } from './models/infra/email/EmailJobModel';
+import { EmailTemplate } from './models/infra/email/EmailTemplateModel';
 
 let server: Awaited<ReturnType<typeof createMongoServer>>;
 const logger = { info: vi.fn(), warn: vi.fn() };
@@ -84,6 +86,61 @@ describe('OrgGitHubConnection organization index', () => {
       { isSystemDefault: false },
       { organizationId: null },
       { organizationId: null },
+    ]);
+  });
+});
+
+describe('EmailJob draft key index', () => {
+  const jobs = () => EmailJob.collection;
+
+  it('builds the draft key index', async () => {
+    expect(failedIndexes.filter(name => name.startsWith('emailjobs.'))).toEqual([]);
+    expect((await jobs().indexes()).map(i => i.name)).toContain('draft_key_unique');
+  });
+
+  it('rejects a second job with the same draft key, allows any number without one', async () => {
+    await jobs().insertOne({ name: 'a', draftKey: 'draft-key-1' });
+    await rejectsDuplicate(jobs().insertOne({ name: 'b', draftKey: 'draft-key-1' }));
+    await jobs().insertMany([
+      { name: 'c' },
+      { name: 'd' },
+      { name: 'e', draftKey: null },
+      { name: 'f', draftKey: null },
+    ]);
+  });
+});
+
+describe('newsletter issue indexes', () => {
+  const jobs = () => EmailJob.collection;
+  const templates = () => EmailTemplate.collection;
+
+  it('builds one on campaigns and one on templates', async () => {
+    expect(failedIndexes.filter(name => /^email(jobs|templates)\./.test(name))).toEqual([]);
+    expect((await jobs().indexes()).map(i => i.name)).toContain('newsletter_issue_unique');
+    expect((await templates().indexes()).map(i => i.name)).toContain('newsletter_issue_unique');
+  });
+
+  it('rejects a second campaign for one issue, allows any number without one', async () => {
+    await jobs().insertOne({ name: 'n-a', newsletter: { issueId: 'issue-1' } });
+    await rejectsDuplicate(jobs().insertOne({ name: 'n-b', newsletter: { issueId: 'issue-1' } }));
+    await jobs().insertMany([
+      { name: 'n-c' },
+      { name: 'n-d' },
+      { name: 'n-e', newsletter: null },
+      { name: 'n-f', newsletter: null },
+      { name: 'n-g', newsletter: { issueId: null } },
+      { name: 'n-h', newsletter: { issueId: null } },
+    ]);
+  });
+
+  it('rejects a second template for one issue, allows any number without one', async () => {
+    await templates().insertOne({ slug: 'n-a', newsletterIssueId: 'issue-1' });
+    await rejectsDuplicate(templates().insertOne({ slug: 'n-b', newsletterIssueId: 'issue-1' }));
+    await templates().insertMany([
+      { slug: 'n-c' },
+      { slug: 'n-d' },
+      { slug: 'n-e', newsletterIssueId: null },
+      { slug: 'n-f', newsletterIssueId: null },
     ]);
   });
 });

@@ -493,6 +493,14 @@ describe('published-pages routes', () => {
     expect((await deletePage())._getStatusCode()).toBe(404);
   });
 
+  it('leaves who may delete to the service, whose rule for an official post is wider than managing it', async () => {
+    mockGetPage.mockResolvedValue({ artifact: { ...PAGE_DOC, visibility: 'public' }, isManager: false });
+    expect((await deletePage())._getStatusCode()).toBe(204);
+    expect(mockDeletePage).toHaveBeenCalled();
+    mockDeletePage.mockRejectedValueOnce(new HTTPError(409, 'Confirm first', { errorCode: 'needs_confirmation' }));
+    expect((await deletePage())._getStatusCode()).toBe(409);
+  });
+
   it("answers one identical 404 body for a missing page and another user's private or public page", async () => {
     const bodies: unknown[] = [];
     const strip = (body: Record<string, unknown>) => ({ ...body, request_id: undefined });

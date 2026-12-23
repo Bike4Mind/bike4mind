@@ -329,6 +329,14 @@ export const infraHolders = {
       { path: 'ownerId', matchBy: 'userId', action: 'anonymize' },
     ],
   },
+  // An admin's decision that an account in a confirmed detection may stay active, keyed by that account.
+  DetectionKeepActive: {
+    kind: 'holder',
+    references: [
+      { path: '_id', matchBy: 'userId', action: 'deleteDocument' },
+      { path: 'keptBy', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
   // Activity counters behind platform metrics: the row stays for the aggregates, the person's identity goes.
   CounterLog: {
     kind: 'holder',
@@ -359,6 +367,14 @@ export const infraHolders = {
     kind: 'holder',
     references: [{ path: 'replayedBy', matchBy: 'userId', action: 'anonymize' }],
   },
+  // Shared library image that sent mail keeps pointing at, so erasure drops only the uploading admin.
+  // `originalName` is the uploaded file's name and is not scanned for the person.
+  EmailAsset: {
+    kind: 'holder',
+    references: [{ path: 'uploadedBy', matchBy: 'userId', action: 'anonymize' }],
+    // How the upload authenticated ('session' or 'apiKey'), not a person.
+    unrelatedPaths: ['actor'],
+  },
   EmailJob: {
     kind: 'holder',
     references: [
@@ -376,6 +392,9 @@ export const infraHolders = {
       'recipientFilter.allSubscribers',
       'recipientFilter.subscriberIds',
     ],
+    // The bearer token, frozen campaign content and the winning recipient's attempt are publication-only.
+    // The frozen content is not rewritten; a newsletter's sign-off may name its author.
+    secretPaths: ['webVersionToken', 'webVersionSnapshot', 'webVersionDeliveredAttemptId'],
   },
   EmailPreferences: {
     kind: 'holder',
@@ -402,12 +421,40 @@ export const infraHolders = {
       { path: 'originalRecipient', matchBy: 'email', action: 'deleteDocument' },
       { path: 'sentBy', matchBy: 'userId', action: 'anonymize' },
     ],
-    secretPaths: ['trackingToken'],
+    // Keep the run reference and transport receipt internal. Legacy attempts may hold a candidate
+    // body or link to another recipient's attempt.
+    secretPaths: [
+      'trackingToken',
+      'webVersionCandidateId',
+      'webVersionCandidate',
+      'webVersionSourceAttemptId',
+      'webVersionTransportAcceptedAt',
+    ],
     unrelatedPaths: ['isTestEmail'],
   },
   EmailTemplate: {
     kind: 'holder',
-    references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
+    references: [
+      // A saved newsletter carries its author's name and address as the sender. On any other template they are
+      // the campaign's own, so only a matching address is the person's.
+      {
+        path: 'createdBy',
+        matchBy: 'userId',
+        action: 'anonymize',
+        where: { newsletterIssueId: { notNull: true } },
+        alsoRedact: ['fromName', 'replyTo'],
+      },
+      { path: 'createdBy', matchBy: 'userId', action: 'anonymize', where: { newsletterIssueId: null } },
+      { path: 'replyTo', matchBy: 'email', action: 'anonymize', alsoRedact: ['fromName'] },
+    ],
+    unmatchedPaths: {
+      htmlContent: "The campaign's own copy, not rewritten; a newsletter's sign-off may name its author.",
+      textContent: "The campaign's own copy, not rewritten; a newsletter's sign-off may name its author.",
+    },
+  },
+  EmailWebVersionCandidate: {
+    kind: 'noUserData',
+    note: 'Job-owned neutral campaign render inputs. No recipient identifiers, personalized substitutions, or tracking tokens. A newsletter sign-off in the copy may name its author.',
   },
   // Triage of the person's own mail. The draft's recipient is the third-party sender, which goes with the document.
   EmailTriageItem: {
@@ -542,6 +589,7 @@ export const infraHolders = {
       { path: 'users.userId', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'adminUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'billingManagerUserIds', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'publisherUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'removedUserIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'userDetails.id', matchBy: 'userId', action: 'pullFromArray' },
     ],

@@ -2,7 +2,12 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
 import path from 'path';
-import { ADMIN_GATE, ADMIN_OR_RELEASE_NOTES_WRITE_GATE, blankStringLiterals } from './scopeCoverageHelpers';
+import {
+  ADMIN_GATE,
+  ADMIN_OR_EMAIL_CAMPAIGNS_WRITE_GATE,
+  ADMIN_OR_RELEASE_NOTES_WRITE_GATE,
+  blankStringLiterals,
+} from './scopeCoverageHelpers';
 
 /**
  * `requiredScopes` is opt-in and defaults open (baseApi with no gate calls
@@ -46,6 +51,33 @@ const NO_API_KEY_AUTH = new Set<string>([
  */
 const ADMIN_OR_RELEASE_NOTES_WRITE = new Set<string>(['release-notes/[id].ts', 'release-notes/index.ts']);
 
+/**
+ * The admin routes that also admit an `email-campaigns:write` key, which acts with its owner's `email:manage`
+ * only (apiKeyAdminScope.ts API_KEY_SCOPE_ADMIN_PERMISSIONS). The scope is confined, so this list is its whole
+ * reach. Routes that show recipient data (recipients, preview-for-user, attempts) or send a template to any
+ * address (templates/[id]/test) stay ADMIN-only on purpose.
+ */
+const ADMIN_OR_EMAIL_CAMPAIGNS_WRITE = new Set<string>([
+  'email/assets/upload.ts',
+  'email/jobs/[id]/analytics.ts',
+  'email/jobs/[id]/cancel.ts',
+  'email/jobs/[id]/check-status.ts',
+  'email/jobs/[id]/clone.ts',
+  'email/jobs/[id]/index.ts',
+  'email/jobs/[id]/schedule.ts',
+  'email/jobs/[id]/send.ts',
+  'email/jobs/[id]/start.ts',
+  'email/jobs/[id]/summary.ts',
+  'email/jobs/[id]/test-send.ts',
+  'email/jobs/index.ts',
+  'email/jobs/preview-recipients.ts',
+  'email/newsletter/draft.ts',
+  'email/templates/[id].ts',
+  'email/templates/[id]/clone.ts',
+  'email/templates/index.ts',
+  'email/whats-new-content.ts',
+]);
+
 function routeFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const full = path.join(dir, entry.name);
@@ -71,6 +103,7 @@ const source = (f: string) => {
 };
 const isGated = (f: string) => ADMIN_GATE.test(source(f));
 const isReleaseNotesGated = (f: string) => ADMIN_OR_RELEASE_NOTES_WRITE_GATE.test(source(f));
+const isEmailCampaignsGated = (f: string) => ADMIN_OR_EMAIL_CAMPAIGNS_WRITE_GATE.test(source(f));
 const declaresNoAuth = (f: string) => /\bauth:\s*false\b/.test(source(f));
 // Read with strings intact (the value is itself a literal), so only comments can fake it.
 const JWT_ONLY = /\bauth:\s*['"]jwtOnly['"]/;
@@ -118,6 +151,13 @@ describe('admin routes declare the ADMIN API-key scope gate', () => {
       ).toBe(true);
       return;
     }
+    if (ADMIN_OR_EMAIL_CAMPAIGNS_WRITE.has(r)) {
+      expect(
+        isEmailCampaignsGated(f),
+        `admin route "${r}" must declare [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE]`
+      ).toBe(true);
+      return;
+    }
     expect(
       isGated(f),
       `admin route "${r}" has no requiredScopes gate. Add baseApi({ requiredScopes: [ApiKeyScope.ADMIN] }).`
@@ -127,6 +167,11 @@ describe('admin routes declare the ADMIN API-key scope gate', () => {
   it('every ADMIN_OR_RELEASE_NOTES_WRITE entry exists', () => {
     const present = new Set(files.map(rel));
     expect([...ADMIN_OR_RELEASE_NOTES_WRITE].filter(r => !present.has(r))).toEqual([]);
+  });
+
+  it('every ADMIN_OR_EMAIL_CAMPAIGNS_WRITE entry exists', () => {
+    const present = new Set(files.map(rel));
+    expect([...ADMIN_OR_EMAIL_CAMPAIGNS_WRITE].filter(r => !present.has(r))).toEqual([]);
   });
 
   it('every NO_API_KEY_AUTH entry exists and declares auth: false', () => {

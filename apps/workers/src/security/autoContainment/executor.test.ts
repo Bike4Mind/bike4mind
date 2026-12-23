@@ -175,6 +175,7 @@ function makeDeps(config: Partial<AutoContainmentConfig> = {}, slot = true, deci
   const deps = {
     loadConfig: vi.fn(async () => AutoContainmentConfigSchema.parse(config)),
     findDetection: vi.fn(async (): Promise<ShadowDetectionItem | null> => detection),
+    findStillActiveMembers: vi.fn(async (): Promise<string[]> => []),
     decisions,
     takeHourlySlot: vi.fn(async (_mode: Row['mode'], _maxPerHour: number, _tier?: string) => slot),
     contain: vi.fn(async (): Promise<AdminUsersBulkResult | null> => bulkResult),
@@ -225,6 +226,28 @@ describe('applyAutoContainment', () => {
     });
     expect(stored[0]).toMatchObject({ outcome: 'contained', batchId: 'batch-1', error: null });
     expect(run).toMatchObject({ status: 'decided', decision: { outcome: 'contained', batchId: 'batch-1' } });
+  });
+
+  it('only records a shadow decision for the active members of a suspension-confirmed detection, even in enforce mode', async () => {
+    const { deps, stored } = makeDeps({ mode: 'enforce' });
+    deps.findDetection.mockResolvedValue({
+      ...detection,
+      userIds: ['user-1', 'user-2', 'user-3'],
+      verdict: 'confirmed_abuse',
+      verdicts: [
+        { verdict: 'confirmed_abuse', reason: 'r', reviewerId: 'admin', reviewedAt: NOW, source: 'suspension' },
+      ],
+      revision: 1,
+    });
+    deps.findStillActiveMembers.mockResolvedValue(['user-2', 'user-3']);
+
+    await applyAutoContainment(assessment, deps);
+
+    expect(stored).toEqual([
+      expect.objectContaining({ mode: 'shadow', outcome: 'would_contain', userIds: ['user-2', 'user-3'], revision: 1 }),
+    ]);
+    expect(deps.contain).not.toHaveBeenCalled();
+    expect(deps.applyHold).not.toHaveBeenCalled();
   });
 
   it('records failed when the bulk path fails for an account or throws', async () => {
@@ -836,6 +859,8 @@ describe('applyAutoContainment link rules', () => {
     ownedDomainCluster: null,
     adminHeldDomain: null,
     bannedSameDevice: 1,
+    spendKnown: true,
+    campaign: null,
   };
 
   it('records a shadow would_intervene with the rule, the decider and the model judgment it overrode', async () => {
@@ -887,6 +912,58 @@ describe('applyAutoContainment link rules', () => {
     expect(await applyAutoContainment(abstained, deps)).toEqual({ status: 'skipped', reason: 'already_decided' });
     expect(deps.decisions.reclaim).not.toHaveBeenCalled();
     expect(stored[0]).toMatchObject({ outcome: 'capped', decidedBy: 'model', userIds: ['user-1', 'user-2'] });
+  });
+
+  it('fills the campaign fact from the detection group, so a rule decides for the direct members only', async () => {
+    const member = (userId: string, membership: 'direct' | 'transitive') => ({
+      userId,
+      membership,
+      linkCount: 2,
+      signedUpAt: NOW,
+    });
+    const evidence = (axis: 'affiliation' | 'client' | 'behavior') => ({
+      relationship: 'fingerprint' as const,
+      axis,
+      value: null,
+      label: axis,
+      population: 3,
+      userIds: ['user-1', 'user-2', 'user-3'],
+    });
+    const group = {
+      members: [
+        member('user-1', 'direct'),
+        member('user-2', 'direct'),
+        member('user-3', 'direct'),
+        member('user-4', 'transitive'),
+      ],
+      evidence: [evidence('affiliation'), evidence('client'), evidence('behavior')],
+      lastObservedAt: NOW,
+      totals: { direct: 3, transitive: 1, links: 3 },
+    } as unknown as ShadowDetectionItem['group'];
+    const campaignDetection: ShadowDetectionItem = {
+      ...detection,
+      detector: 'accountCampaign',
+      wouldAction: 'contain',
+      userIds: ['user-1', 'user-2', 'user-3', 'user-4'],
+      group,
+    };
+    const { deps, stored } = makeDeps({
+      mode: 'shadow',
+      tiers: { holdGrant: { mode: 'shadow', rolloutPercent: 100 } },
+    } as Partial<AutoContainmentConfig>);
+    vi.mocked(deps.findDetection).mockResolvedValue(campaignDetection);
+    deps.loadLinkRuleFacts.mockResolvedValue(
+      campaignDetection.userIds.map(userId => ({ ...firing, userId, creditsSpent: 0, bannedSameDevice: 0 }))
+    );
+
+    await applyAutoContainment(abstained, deps);
+
+    expect(stored[0]).toMatchObject({
+      tier: 'holdGrant',
+      userIds: ['user-1', 'user-2', 'user-3'],
+      decidedBy: 'link_rule',
+      linkRules: ['campaignMember'],
+    });
   });
 
   it('does not load facts when link rules are disabled or the detection is already reviewed', async () => {

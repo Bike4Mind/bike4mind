@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -80,6 +81,7 @@ import com.bike4mind.kit.studio.GenerationModel
 import com.bike4mind.kit.studio.RegionEditController
 import com.bike4mind.kit.studio.RegionEditState
 import com.bike4mind.kit.studio.RegionGeometry
+import com.bike4mind.kit.studio.StudioSubmitError
 import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -90,7 +92,14 @@ import kotlinx.coroutines.CancellationException
  * Features/Studio/RegionEditView.swift.
  */
 @Composable
-fun RegionEditScreen(graph: AppGraph, controller: RegionEditController, imageUrl: String, onClose: () -> Unit, onStarted: () -> Unit) {
+fun RegionEditRoute(
+    graph: AppGraph,
+    controller: RegionEditController,
+    imageUrl: String,
+    onClose: () -> Unit,
+    onStarted: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val state by controller.state.collectAsStateWithLifecycle()
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var loadFailed by remember { mutableStateOf(false) }
@@ -110,7 +119,7 @@ fun RegionEditScreen(graph: AppGraph, controller: RegionEditController, imageUrl
         if (state.started) started()
     }
 
-    RegionEditContent(
+    RegionEditScreen(
         state = state,
         image = remember(bitmap) { bitmap?.asImageBitmap() },
         loadFailed = loadFailed,
@@ -123,12 +132,13 @@ fun RegionEditScreen(graph: AppGraph, controller: RegionEditController, imageUrl
         onModel = controller::selectModel,
         onSubmit = controller::submit,
         onClose = onClose,
+        modifier = modifier,
     )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RegionEditContent(
+fun RegionEditScreen(
     state: RegionEditState,
     image: ImageBitmap?,
     loadFailed: Boolean,
@@ -457,14 +467,21 @@ private val PREVIEW_REGIONS = listOf(
     EditRegion("r2", RegionBox(0.55f, 0.5f, 0.9f, 0.9f)),
 )
 
-@Preview(showBackground = true)
+private const val PREVIEW_IMAGE_WIDTH = 400
+private const val PREVIEW_IMAGE_HEIGHT = 300
+
+/** [image] defaults to a blank stand-in for the photo: the canvas behind it is black, so the region outlines still show. */
 @Composable
-private fun RegionEditContentPreview() {
+private fun RegionEditPreview(
+    state: RegionEditState,
+    image: ImageBitmap? = remember { ImageBitmap(PREVIEW_IMAGE_WIDTH, PREVIEW_IMAGE_HEIGHT) },
+    loadFailed: Boolean = false,
+) {
     B4MTheme {
-        RegionEditContent(
-            state = RegionEditState(regions = PREVIEW_REGIONS, selectedId = "r2"),
-            image = null,
-            loadFailed = false,
+        RegionEditScreen(
+            state = state,
+            image = image,
+            loadFailed = loadFailed,
             onRetryLoad = {},
             onAdd = {},
             onSelect = {},
@@ -478,23 +495,46 @@ private fun RegionEditContentPreview() {
     }
 }
 
-@Preview(showBackground = true)
+@Preview(name = "Two regions", showBackground = true)
+@Preview(name = "Two regions, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun RegionEditRegionsPreview() {
+    RegionEditPreview(RegionEditState(regions = PREVIEW_REGIONS, selectedId = "r2"))
+}
+
+@Preview(name = "No regions yet", showBackground = true)
 @Composable
 private fun RegionEditEmptyPreview() {
-    B4MTheme {
-        RegionEditContent(
-            state = RegionEditState(),
-            image = null,
-            loadFailed = true,
-            onRetryLoad = {},
-            onAdd = {},
-            onSelect = {},
-            onMove = { _, _, _, _ -> },
-            onPrompt = { _, _ -> },
-            onRemove = {},
-            onModel = {},
-            onSubmit = {},
-            onClose = {},
-        )
-    }
+    RegionEditPreview(RegionEditState())
+}
+
+@Preview(name = "Loading image", showBackground = true)
+@Composable
+private fun RegionEditLoadingPreview() {
+    RegionEditPreview(RegionEditState(), image = null)
+}
+
+@Preview(name = "Image failed", showBackground = true)
+@Composable
+private fun RegionEditLoadFailedPreview() {
+    RegionEditPreview(RegionEditState(), image = null, loadFailed = true)
+}
+
+@Preview(name = "Submitting", showBackground = true)
+@Composable
+private fun RegionEditSubmittingPreview() {
+    RegionEditPreview(RegionEditState(regions = PREVIEW_REGIONS.take(1), selectedId = "r1", submitting = true))
+}
+
+@Preview(name = "Submit failed", showBackground = true)
+@Preview(name = "Submit failed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun RegionEditErrorPreview() {
+    RegionEditPreview(
+        RegionEditState(
+            regions = PREVIEW_REGIONS.take(1),
+            selectedId = "r1",
+            error = StudioSubmitError.Rejected(code = null, message = "That model cannot edit regions."),
+        ),
+    )
 }

@@ -15,6 +15,10 @@ const h = vi.hoisted(() => ({
   toastError: vi.fn(),
 }));
 
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
+vi.mock('@client/app/hooks/useExploreEnabled', () => ({
+  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
+}));
 vi.mock('@/app/contexts/ApiContext', () => ({ api: { get: h.get, delete: h.delete, put: h.put } }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: h.get, delete: h.delete, put: h.put } }));
 vi.mock('@tanstack/react-router', async () => {
@@ -409,6 +413,42 @@ describe('ArtifactLibrary', () => {
     expect(await screen.findByTestId('artifact-library-grid')).toBeInTheDocument();
     expect(JSON.parse(localStorage.getItem('artifact-library-view') ?? '{}').state.view).toBe('grid');
     expect(localStorage.getItem('published-artifacts-view')).toBeNull();
+  });
+
+  it('marks only the listed pages "In Explore" in the grid', async () => {
+    useArtifactLibraryView.setState({ view: 'grid' });
+    h.get.mockResolvedValue(
+      page(
+        [
+          artifact(1, { live: { ...LIVE, listedInExplore: true } }),
+          artifact(2, { live: { ...LIVE, publicId: 'pub-2', listedInExplore: false } }),
+          artifact(3),
+        ],
+        0,
+        false
+      )
+    );
+    renderLibrary();
+    await screen.findByTestId('artifact-library-grid');
+
+    const chips = screen.getAllByTestId(/^artifact-library-explore-chip-/);
+    expect(chips.map(chip => chip.getAttribute('data-testid'))).toEqual([
+      'artifact-library-explore-chip-artifact_html_item-1_1700000000000_1',
+    ]);
+    expect(chips[0].textContent).toBe('In Explore');
+  });
+
+  it('shows no In Explore chip while Explore is switched off', async () => {
+    Object.assign(exploreFlag, { enabled: false, available: false });
+    try {
+      useArtifactLibraryView.setState({ view: 'grid' });
+      h.get.mockResolvedValue(page([artifact(1, { live: { ...LIVE, listedInExplore: true } })], 0, false));
+      renderLibrary();
+      await screen.findByTestId('artifact-library-grid');
+      expect(screen.queryByTestId(/^artifact-library-explore-chip-/)).not.toBeInTheDocument();
+    } finally {
+      Object.assign(exploreFlag, { enabled: true, available: true });
+    }
   });
 
   describe('delete', () => {

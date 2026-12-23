@@ -14,6 +14,9 @@ const h = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
 }));
 
+vi.mock('@client/app/hooks/useExploreEnabled', () => ({
+  useExploreEnabled: () => ({ ready: true, enabled: true, available: true }),
+}));
 vi.mock('@/app/contexts/ApiContext', () => ({ api: { get: h.get, delete: h.delete, put: h.put } }));
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: h.get, delete: h.delete, put: h.put } }));
 vi.mock('@tanstack/react-router', async () => {

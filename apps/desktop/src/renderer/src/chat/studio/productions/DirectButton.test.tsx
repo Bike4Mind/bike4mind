@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AccountSelection, BillingAccount } from '@shared/account';
+import { RENDERED_FRAMES_LABEL, type DirectLocalSteps } from '@shared/directSteps';
 import type {
   ProductionContextAdded,
   ProductionDirectApi,
@@ -10,7 +12,7 @@ import type {
   ProductionsApi,
   ProductionsResult,
 } from '@shared/productions';
-import { DirectButton, useDirectLauncher, type OnDirected } from './DirectButton';
+import { DirectButton, useDirectLauncher, withProjectBrief, type OnDirected } from './DirectButton';
 
 window.matchMedia ??= ((query: string) => ({
   matches: false,
@@ -70,18 +72,34 @@ function api(initial: ProductionDirectState) {
   } satisfies ProductionDirectApi;
 }
 
-type Library = Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'>;
+type Library = Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'> &
+  Partial<Pick<ProductionsApi, 'projectScan' | 'importProject'>>;
+
+const accountSelection = (payer: BillingAccount | null): AccountSelection => ({
+  accounts: payer ? [payer] : [],
+  selected: payer,
+  droppedOrganizationId: null,
+});
+const selectionWith = (payer: BillingAccount | null) => async () => accountSelection(payer);
 
 function Harness({
   directApi,
   onDirected,
   lib = library,
+  selection,
 }: {
   directApi: ProductionDirectApi;
   onDirected: OnDirected;
   lib?: Library;
+  selection: () => Promise<AccountSelection>;
 }) {
-  const launcher = useDirectLauncher({ productionId: ID, onDirected, api: directApi, library: lib });
+  const launcher = useDirectLauncher({
+    productionId: ID,
+    onDirected,
+    api: directApi,
+    library: lib,
+    selection,
+  });
   return (
     <>
       <DirectButton launcher={launcher} />
@@ -90,14 +108,19 @@ function Harness({
   );
 }
 
-async function render(directApi: ProductionDirectApi, onDirected = vi.fn(), lib: Library = library) {
+async function render(
+  directApi: ProductionDirectApi,
+  onDirected = vi.fn(),
+  lib: Library = library,
+  selection = selectionWith(null)
+) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
     root?.render(
       <CssVarsProvider>
-        <Harness directApi={directApi} onDirected={onDirected} lib={lib} />
+        <Harness directApi={directApi} onDirected={onDirected} lib={lib} selection={selection} />
       </CssVarsProvider>
     );
   });
@@ -178,6 +201,20 @@ describe('DirectButton', () => {
     expect(document.body.textContent).toContain('Not available on your account');
   });
 
+  it('names the local key-frame backend on the images row only', async () => {
+    await render(api(state({ localImageBackend: 'rendered frames (HyperFrames)' })));
+    await click('studio-production-direct-btn');
+    const label = byTestId('studio-production-direct-images-backend');
+    expect(label?.textContent).toBe('Locally: rendered frames (HyperFrames)');
+    expect(document.querySelectorAll('[data-testid="studio-production-direct-images-backend"]')).toHaveLength(1);
+  });
+
+  it('shows no local backend when none is usable', async () => {
+    await render(api(state({ localImageBackend: null })));
+    await click('studio-production-direct-btn');
+    expect(byTestId('studio-production-direct-images-backend')).toBeNull();
+  });
+
   it('runs a step locally at no cost and sends the choice on start', async () => {
     const local = {
       images: { available: false, reason: 'No local generator for this step is installed yet.' },
@@ -201,7 +238,147 @@ describe('DirectButton', () => {
     expect(byTestId('studio-production-direct-local-steps')?.textContent).toContain('Animated clips');
     expect(document.body.textContent).toContain('local steps run without asking');
     await click('studio-production-direct-submit-btn');
-    expect(directApi.start).toHaveBeenCalledWith({ id: ID, brief: 'A shoe ad', steps: {}, modes: { clips: 'local' } });
+    expect(directApi.start).toHaveBeenCalledWith({
+      id: ID,
+      brief: 'A shoe ad',
+      steps: {},
+      modes: { clips: 'local' },
+      voice: 'af_heart',
+    });
+  });
+
+  it('sends a non-default Kokoro voice on start when voiceover runs locally', async () => {
+    const local = {
+      images: { available: false },
+      clips: { available: false },
+      voiceover: { available: true },
+      music: { available: false },
+      soundEffects: { available: false },
+    };
+    const directApi = api(state({ brief: 'A shoe ad', local, modes: { voiceover: 'local' }, voice: 'bf_emma' }));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    expect(byTestId('studio-production-direct-voice-select')).not.toBeNull();
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledWith(
+      expect.objectContaining({ modes: { voiceover: 'local' }, voice: 'bf_emma' })
+    );
+  });
+
+  describe('the director cost', () => {
+    const ALL_LOCAL = {
+      images: 'local',
+      clips: 'local',
+      voiceover: 'local',
+      music: 'local',
+      soundEffects: 'local',
+    } as const;
+    const available = { available: true };
+    const local = {
+      images: available,
+      clips: available,
+      voiceover: available,
+      music: available,
+      soundEffects: available,
+    };
+    const director = { model: 'Claude Opus 5', local: false, holdCredits: 808 };
+    const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director };
+
+    it('counts a cloud director when every step runs locally, and says it is not free', async () => {
+      await render(api(state({ pricing, local, modes: ALL_LOCAL })));
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-estimate')?.textContent).toBe('Estimated cost: about 808 credits');
+      expect(byTestId('studio-production-direct-director-cost')?.textContent).toContain(
+        'runs on Claude Opus 5 and is not free'
+      );
+    });
+
+    const personal = (credits: number | null): BillingAccount => ({ id: 'u1', name: 'Me', personal: true, credits });
+    const organization = (credits: number | null): BillingAccount => ({
+      id: 'o1',
+      name: 'Acme',
+      personal: false,
+      credits,
+    });
+
+    it('warns before submit when the personal balance is below the director estimate', async () => {
+      await render(api(state({ pricing, local, modes: ALL_LOCAL })), vi.fn(), library, selectionWith(personal(761)));
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-balance-warning')?.textContent).toContain(
+        'You have 761 credits. The first director request is estimated to need 808 credits.'
+      );
+    });
+
+    it('warns against the selected organization pool, not the personal balance', async () => {
+      await render(
+        api(state({ pricing, local, modes: ALL_LOCAL })),
+        vi.fn(),
+        library,
+        selectionWith(organization(500))
+      );
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-balance-warning')?.textContent).toContain(
+        'Acme has 500 credits. The first director request is estimated to need 808 credits.'
+      );
+    });
+
+    it('clears the previous payer warning while reopening and refreshing the selected account', async () => {
+      let finishRefresh: (selection: AccountSelection) => void = () => undefined;
+      const nextSelection = new Promise<AccountSelection>(resolve => {
+        finishRefresh = resolve;
+      });
+      const selection = vi
+        .fn<() => Promise<AccountSelection>>()
+        .mockResolvedValueOnce(accountSelection(organization(500)))
+        .mockReturnValueOnce(nextSelection);
+      await render(api(state({ pricing, local, modes: ALL_LOCAL })), vi.fn(), library, selection);
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-balance-warning')?.textContent).toContain('Acme has 500 credits');
+
+      await click('studio-production-direct-cancel-btn');
+      await click('studio-production-direct-btn');
+      expect(selection).toHaveBeenCalledTimes(2);
+      expect(byTestId('studio-production-direct-balance-warning')).toBeNull();
+
+      await act(async () => finishRefresh(accountSelection(personal(250))));
+      expect(byTestId('studio-production-direct-balance-warning')?.textContent).toContain('You have 250 credits');
+    });
+
+    it('does not warn when the selected organization pool covers the run', async () => {
+      await render(
+        api(state({ pricing, local, modes: ALL_LOCAL })),
+        vi.fn(),
+        library,
+        selectionWith(organization(5_000))
+      );
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-balance-warning')).toBeNull();
+    });
+
+    it('does not warn when the payer balance could not be read', async () => {
+      await render(
+        api(state({ pricing, local, modes: ALL_LOCAL })),
+        vi.fn(),
+        library,
+        selectionWith(organization(null))
+      );
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-balance-warning')).toBeNull();
+    });
+
+    it('shows a local director at 0 with no warning', async () => {
+      const localDirector = { ...pricing, director: { model: 'qwen3', local: true, holdCredits: 0 } };
+      await render(
+        api(state({ pricing: localDirector, local, modes: ALL_LOCAL })),
+        vi.fn(),
+        library,
+        selectionWith(personal(0))
+      );
+      await click('studio-production-direct-btn');
+      expect(byTestId('studio-production-direct-estimate')?.textContent).toBe('Estimated cost: about 0 credits');
+      expect(byTestId('studio-production-direct-director-cost')?.textContent).toContain('on this computer (0 credits)');
+      expect(byTestId('studio-production-direct-balance-warning')).toBeNull();
+    });
   });
 
   it('offers no local choice when main reports no availability', async () => {
@@ -285,6 +462,86 @@ describe('DirectButton', () => {
     });
   });
 
+  it('adds the project text after the typed brief and keeps the dropped images on Use in the brief', async () => {
+    const directApi = api(state({ brief: '' }));
+    const projectScan = vi.fn(async () =>
+      ok({ name: 'Bike4Mind', tagline: 'AI studio', copy: [], colors: [], hasPage: false })
+    );
+    const importProject = vi.fn(async () =>
+      ok({ screenFileIds: [], logoFileId: null, skipped: [], detail: {} as never })
+    );
+    await render(directApi, vi.fn(), {
+      ...library,
+      linkedFolder: vi.fn(async () => ok<string | null>('/work/b4m')),
+      projectScan,
+      importProject,
+    } as Library);
+    await click('studio-production-direct-btn');
+    type('studio-production-direct-brief-input', 'A 20 second launch ad');
+    await click('studio-production-direct-context-add-btn');
+    await click('studio-production-project-apply-btn');
+    expect((byTestId('studio-production-direct-brief-input') as HTMLTextAreaElement).value).toBe(
+      'A 20 second launch ad\n\nBike4Mind: AI studio'
+    );
+    expect(byTestId('studio-production-direct-context-list')?.textContent).toContain('shoe.png');
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledWith(
+      expect.objectContaining({ brief: 'A 20 second launch ad\n\nBike4Mind: AI studio', productFileIds: [PHOTO] })
+    );
+  });
+
+  describe('what local clips take from the linked folder', () => {
+    const available = { available: true };
+    const local: DirectLocalSteps = {
+      images: available,
+      clips: available,
+      voiceover: available,
+      music: available,
+      soundEffects: available,
+    };
+    const localUse = async (overrides: Partial<ProductionDirectState>, scan: object) => {
+      const importProject = vi.fn();
+      await render(api(state({ local, localImageBackend: RENDERED_FRAMES_LABEL, ...overrides })), vi.fn(), {
+        ...library,
+        linkedFolder: vi.fn(async () => ok<string | null>('/work/b4m')),
+        projectScan: vi.fn(async () => ok({ copy: [], colors: [], hasPage: false, ...scan })),
+        importProject,
+      } as Library);
+      await click('studio-production-direct-btn');
+      expect(importProject).not.toHaveBeenCalled();
+      return byTestId('studio-production-project-local-use')?.textContent;
+    };
+    const found = { colors: ['#0B6BCB'], logoName: 'logo.png', screenNames: ['editor.png'] };
+
+    it('names the colours, logo and screens without an import', async () => {
+      const text = await localUse({ modes: { images: 'local', clips: 'local' } }, found);
+      expect(text).toContain('colors, logo (logo.png), product screens (editor.png)');
+      expect(text).not.toContain('No app screenshots');
+    });
+
+    it('says plainly when nothing usable was found', async () => {
+      const text = await localUse({ modes: { images: 'local', clips: 'local' } }, {});
+      expect(text).toContain('Nothing usable for local clips was found');
+      expect(text).toContain('No app screenshots were found');
+    });
+
+    it('promises no screens for clips made from cloud images', async () => {
+      const text = await localUse({ modes: { clips: 'local' } }, found);
+      expect(text).toContain('colors, logo (logo.png)');
+      expect(text).not.toContain('screens');
+    });
+
+    it('is absent when every step is on the cloud', async () => {
+      expect(await localUse({}, found)).toBeUndefined();
+    });
+  });
+
+  it('merges project text into a brief once', () => {
+    expect(withProjectBrief('', 'Proj')).toBe('Proj');
+    expect(withProjectBrief('Mine', 'Proj')).toBe('Mine\n\nProj');
+    expect(withProjectBrief('Mine\n\nProj', 'Proj')).toBe('Mine\n\nProj');
+  });
+
   it('removes a file before starting', async () => {
     const directApi = api(state({ brief: 'A shoe ad' }));
     await render(directApi);
@@ -342,5 +599,30 @@ describe('DirectButton', () => {
     await click('studio-production-direct-submit-btn');
     expect(byTestId('studio-production-direct-error')?.textContent).toBe('Nope');
     expect(onDirected).not.toHaveBeenCalled();
+  });
+
+  it('closes the dialog once the session exists, without waiting on its first send', async () => {
+    let release: () => void = () => undefined;
+    const onDirected = vi.fn(
+      () =>
+        new Promise<void>(resolve => {
+          release = resolve;
+        })
+    );
+    await render(api(state({ brief: 'x' })), onDirected);
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-submit-btn');
+    expect(onDirected).toHaveBeenCalledWith('fresh', 'Direct this production: shoe');
+    expect(byTestId('studio-production-direct-dialog')).toBeNull();
+    await act(async () => release());
+  });
+
+  it('shows a failed first send beside the button', async () => {
+    const onDirected = vi.fn(async () => Promise.reject(new Error('Send refused')));
+    await render(api(state({ brief: 'x' })), onDirected);
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-submit-btn');
+    expect(byTestId('studio-production-direct-dialog')).toBeNull();
+    expect(byTestId('studio-production-direct-error')?.textContent).toBe('Send refused');
   });
 });

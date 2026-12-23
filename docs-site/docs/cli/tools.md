@@ -337,10 +337,9 @@ For tools you use often:
 Then choose where to save it:
 
 - **Project settings (local)**: `.bike4mind/local.json`, not committed
-- **Project settings (team-wide)**: `.bike4mind/config.json`, checked in
 - **User settings**: `~/.bike4mind/config.json`
 
-Both project choices need a trusted folder; in an untrusted folder they print `This folder is not trusted` and save nothing, so run `/trust folder` first or choose user settings. The team-wide choice trusts the tool for the current session and adds it to `tools.enabled` in `.bike4mind/config.json`; the CLI does not read `tools.enabled` as trust when it next starts, so use the local or user choice to keep a tool trusted across sessions.
+The project choice needs a trusted folder; in an untrusted folder it prints `This folder is not trusted` and saves nothing, so run `/trust folder` first or choose user settings.
 
 A prompt-always tool cannot be trusted.
 

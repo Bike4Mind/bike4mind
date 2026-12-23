@@ -8,12 +8,14 @@ export type StatTileProps = {
   help?: ReactNode;
   value: ReactNode;
   comparison?: ReactNode;
+  /** Block content under the comparison line, such as a meter or status chips. */
+  footer?: ReactNode;
   sparkline?: ReactNode;
   /** Colors the value by status; reserve it for a value that is itself a status (e.g. risk). */
   valueColor?: string;
 };
 
-export function StatTile({ label, help, value, comparison, sparkline, valueColor }: StatTileProps) {
+export function StatTile({ label, help, value, comparison, footer, sparkline, valueColor }: StatTileProps) {
   const labelText = (
     <Typography level="body-xs" sx={{ color: 'admin.inkMuted' }}>
       {label}
@@ -52,6 +54,7 @@ export function StatTile({ label, help, value, comparison, sparkline, valueColor
           {comparison}
         </Typography>
       )}
+      {footer}
     </Stack>
   );
 }

@@ -126,7 +126,8 @@ Implementation notes that the user pages leave out:
   the OS keychain could store its key. A failed Stop keeps the saved row; on quit Desktop logs the
   failure and continues after the shutdown deadline.
 - **Local history.** The search index is separate from the saved conversations, and clearing it
-  does not disable future capture in opted-in conversations. Local inference does not make a Code
+  does not turn off future capture: message text while Search message text is on, and visited
+  pages in conversations with Keep visited pages in search on. Local inference does not make a Code
   session's tools offline: network tools still run when permitted.
 - **Per-model settings.** They also apply to titles, suggestions and summaries. Draft tokens appears
   only for models with a draft layer or an embedded MTP head. On a saved Ollama server Desktop cannot
@@ -1227,8 +1228,9 @@ temp, git hooks and config stay read-only, and it reaches no other computer. On 
 command has a network namespace of its own, so servers on this computer are out of reach.
 With the setting on, Approve for me no longer asks about commands Desktop cannot follow, except git it
 cannot read. A command that needs the network runs outside the sandbox under the rules above. The
-model can ask to run a command outside with `unsandboxed: true`; that always asks, in every mode and
-whatever allow rules match, and is never remembered.
+model can ask to run a command outside with `unsandboxed: true`; that asks in Ask and Approve for me and
+runs in Full access. No ordinary allow rule or "Allow in this chat" covers it, only the Desktop-wide
+`OutsideSandbox` rule (or the older `SandboxEscape`).
 
 Every command that runs outside the full sandbox still runs under a small write-deny guard profile:
 it cannot write Desktop's own data, its permission and hook files, or the Claude settings files, and has

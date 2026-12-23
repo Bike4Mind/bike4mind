@@ -1,10 +1,11 @@
 import { accessSync, constants, readdirSync, statSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, platform, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
 import {
   CLAUDE_FOLDER_NAME,
+  CLAUDE_WORKING_STATE_FOLDERS,
   configFolderPlaces,
   configFolders,
   homePlaces,
@@ -21,6 +22,7 @@ import { newDenialTag, tagDenyRules } from './sandboxDenials';
 import type { InstallLaunch } from './sandboxInstalls';
 import type { SandboxNetworkLaunch } from './sandboxNetwork';
 import { guardForm, guardFormWithin, withDriveSpellings, withRealPath } from './paths';
+import { resolveLoginShellVariables } from './userPath';
 
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 
@@ -58,6 +60,43 @@ const SECRET_GUARDS: readonly Guard[] = [
   { path: '~/.password-store', readable: false, reason: CREDENTIALS },
   { path: '/etc/shadow', readable: false, reason: CREDENTIALS },
 ];
+
+/**
+ * Login token files only the full sandbox makes unreadable. Kept out of `SECRET_GUARDS`, which the approval check also
+ * reads: a command naming one would then ask. `~/.npmrc` is left readable, since every pnpm command loads it.
+ */
+const LOGIN_TOKEN_FILES = ['~/.git-credentials', '~/.netrc', '~/.docker/config.json'];
+
+type LoginTokenPlaces = {
+  paths: string[];
+  /** gh exits on a config folder it cannot read, so when the user has one a sandboxed gh is given another. */
+  hasGhFolder: boolean;
+};
+
+/**
+ * The login token files and gh's config folders, from the environment a command gets (commandLaunch.ts `commandEnv`).
+ * A gh folder that holds a shared folder, home or temp is covered by its hosts file alone.
+ */
+async function loginTokenPlaces(roots: readonly string[]): Promise<LoginTokenPlaces> {
+  const env = { ...(await resolveLoginShellVariables()), ...process.env };
+  const folders = [
+    expandHome('~/.config/gh'),
+    ...(env.XDG_CONFIG_HOME ? [join(env.XDG_CONFIG_HOME, 'gh')] : []),
+    ...(env.GH_CONFIG_DIR ? [env.GH_CONFIG_DIR] : []),
+  ].filter(folder => isAbsolute(folder));
+  const kept = [...roots, homedir(), tmpdir()].flatMap(withRealPath);
+  const holdsKept = (folder: string): boolean =>
+    withRealPath(folder).some(spelling => kept.some(path => isInside(spelling, path)));
+  return {
+    paths: [
+      ...LOGIN_TOKEN_FILES.map(expandHome),
+      ...folders.filter(folder => !holdsKept(folder)),
+      // Named as well as its folder, for a hosts file that links elsewhere.
+      ...folders.map(folder => join(folder, 'hosts.yml')),
+    ],
+    hasGhFolder: folders.some(isFolder),
+  };
+}
 
 const REASONS: Readonly<Record<PlaceKind, string>> = {
   credentials: CREDENTIALS,
@@ -192,25 +231,20 @@ function protectedPlaceRules(reads: boolean, engine = false): string[] {
 }
 
 /**
- * The folders of a Claude config folder that hold only an agent's working state, which a command may write. A
- * name is added only when nothing loads it as code, settings or instructions; every other folder of the config
- * folder, listed in the protected-places table or not, keeps the ordinary rules. The table's denies come after
- * these allowances, so a name that is later added to the table is refused.
- *
- * - `orchestrations`: not read by the agent CLI at all; only the user's own tooling reads it, as notes.
- * - `todos`: state the agent CLI writes and clears itself, and does not load back as instructions.
+ * The config folders whose working-state folders both profiles open: none that is the home folder or holds it. The
+ * shell check releases a missing working-state folder in these only (shellTools.ts `reachesProtected`).
  */
-export const CLAUDE_WORKING_STATE_FOLDERS: readonly string[] = ['orchestrations', 'todos'];
+export function workingStateConfigFolders(): string[] {
+  const home = homedir();
+  return configFolders(home).filter(folder => !isInside(folder, home));
+}
 
 /**
  * Allowances for the working-state folders in each config folder, matched on the name with any letter case, as
- * the file system compares it. A config folder that is the home folder or holds it is left out. The config folder
- * itself is not matched: it may not be renamed onto or replaced.
+ * the file system compares it. The config folder itself is not matched: it may not be renamed onto or replaced.
  */
 function claudeWorkingStateRules(): string[] {
-  const home = homedir();
-  return configFolders(home)
-    .filter(folder => !isInside(folder, home))
+  return workingStateConfigFolders()
     .flatMap(withRealPath)
     .flatMap(folder =>
       CLAUDE_WORKING_STATE_FOLDERS.map(
@@ -407,6 +441,8 @@ function expandHome(value: string): string {
  * the user's pnpm store and Desktop's npm and pnpm caches, granted before the protected-place denials below.
  *
  * `sockets` is set only for a call with the GitHub read grant (sandboxNetwork.ts): its own gh socket, by exact path.
+ *
+ * `loginTokens` (`loginTokenPlaces`) keep their metadata readable, so a tool that only looks for one is not stopped.
  */
 export function buildProfile(
   writableRoots: readonly string[],
@@ -415,7 +451,8 @@ export function buildProfile(
   socketDirectory?: string,
   nix: NixDaemonAccess | null = null,
   installFolders: readonly string[] = [],
-  sockets: readonly string[] = []
+  sockets: readonly string[] = [],
+  loginTokens: readonly string[] = []
 ): string {
   const shared = [...writableRoots, ...git.writable].flatMap(withRealPath);
   const writable = [...shared, ...withRealPath(tmpdir())];
@@ -497,11 +534,15 @@ export function buildProfile(
   for (const denied of alwaysDenied.flatMap(withRealPath)) {
     lines.push(`(deny file-read* file-write* (subpath "${escapeProfilePath(denied)}"))`);
   }
+  for (const path of new Set(loginTokens.flatMap(withRealPath))) {
+    lines.push(`(deny file-read-data file-write* (subpath "${escapeProfilePath(path)}"))`);
+  }
   // A path rule follows the name, not the folder: renaming a protected path's parent (`mv ~/.config ~/.c`)
   // would carry what is inside out from under it.
   const guarded = [
     ...guards().flatMap(guard => withRealPath(guard.path)),
     ...alwaysDenied.flatMap(withRealPath),
+    ...loginTokens.flatMap(withRealPath),
     ...git.protected.flatMap(withRealPath),
   ];
   for (const ancestor of new Set(guarded.flatMap(ancestorsOf))) {
@@ -585,10 +626,22 @@ export async function sandboxCommand(
   const git = await gitDirectories(writableRoots);
   const denialTag = newDenialTag();
   const nix = nixDaemon ? await nixDaemonAccess() : null;
+  const loginTokens = await loginTokenPlaces(writableRoots);
+  const ghFolder = loginTokens.hasGhFolder ? join(directory, 'gh') : null;
+  if (ghFolder) await mkdir(ghFolder, { mode: 0o700 });
   await writeFile(
     profilePath,
     tagDenyRules(
-      buildProfile(writableRoots, alwaysDenied, git, directory, nix, install?.folders, network?.sockets),
+      buildProfile(
+        writableRoots,
+        alwaysDenied,
+        git,
+        directory,
+        nix,
+        install?.folders,
+        network?.sockets,
+        loginTokens.paths
+      ),
       denialTag
     ),
     {
@@ -604,9 +657,14 @@ export async function sandboxCommand(
     args: ['-f', profilePath, '/bin/bash', '-c', command],
     sandboxed: true,
     denialTag,
-    ...(network || nix || install
+    ...(ghFolder || network || nix || install
       ? {
-          env: { ...network?.env, ...(nix ? { NIX_CACHE_HOME: nix.cacheDirectory } : {}), ...install?.env },
+          env: {
+            ...(ghFolder ? { GH_CONFIG_DIR: ghFolder } : {}),
+            ...network?.env,
+            ...(nix ? { NIX_CACHE_HOME: nix.cacheDirectory } : {}),
+            ...install?.env,
+          },
         }
       : {}),
     ...(network ? { gitConfig: network.gitConfig } : {}),
@@ -730,10 +788,7 @@ function gitControlMounts(git: GitDirectories, nested: readonly string[]): strin
  * CLI keeps there in normal operation and every name the table does not protect.
  */
 function configFolderMounts(engine: boolean): { readOnly: string[]; reopened: string[] } {
-  const home = homedir();
-  const configs = configFolders(home)
-    .filter(folder => !isInside(folder, home))
-    .flatMap(withRealPath);
+  const configs = workingStateConfigFolders().flatMap(withRealPath);
   const reopened = configs.flatMap(folder => CLAUDE_WORKING_STATE_FOLDERS.map(name => join(folder, name)));
   if (engine) {
     for (const folder of configs) {
@@ -759,7 +814,8 @@ async function bubblewrapFullCommand(
   const places = protectedPlaceMounts(true);
   const project = projectFolders(writableRoots);
   const config = configFolderMounts(false);
-  const hidden = [...alwaysDenied.flatMap(withRealPath), ...places.hidden];
+  const loginTokens = await loginTokenPlaces(writableRoots);
+  const hidden = [...alwaysDenied.flatMap(withRealPath), ...places.hidden, ...loginTokens.paths];
   const readOnly = [
     ...places.readOnly,
     ...config.readOnly,

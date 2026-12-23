@@ -2,6 +2,8 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -12,7 +14,9 @@ import {
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
+import Checkbox from '@mui/joy/Checkbox';
 import Chip from '@mui/joy/Chip';
+import Divider from '@mui/joy/Divider';
 import Dropdown from '@mui/joy/Dropdown';
 import IconButton from '@mui/joy/IconButton';
 import Input from '@mui/joy/Input';
@@ -23,7 +27,6 @@ import List from '@mui/joy/List';
 import ListDivider from '@mui/joy/ListDivider';
 import ListItem from '@mui/joy/ListItem';
 import ListItemButton from '@mui/joy/ListItemButton';
-import ListItemContent from '@mui/joy/ListItemContent';
 import ListItemDecorator from '@mui/joy/ListItemDecorator';
 import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
@@ -42,11 +45,13 @@ import {
 } from '@shared/chat';
 import { useHasComposerDraft } from './composerDrafts';
 import { useLocalHistory } from './localHistory';
+import { MessageResultsSections, visibleMessageHits } from './MessageResultsSections';
 import type { SessionCopyKind } from './useSessionCopy';
 import { refLabel } from '@shared/githubRefs';
 import { findSessionsByRef } from './sessionRefSearch';
 import { prAttentionRank } from '@shared/prAttention';
 import type { PrSummary } from '@shared/pullRequest';
+import { titleMatches } from '@shared/sessionPage';
 import { reviewStatusLabel, type ReviewStatus } from '@shared/reviewStatus';
 import { reviewStatusForSession, useReviewRecords } from './reviewRecords';
 import { pendingDecisionOf } from '@shared/orchestration';
@@ -55,16 +60,19 @@ import { capRows, raisedRows, setGroupLimit, useGroupLimit } from './groupCap';
 import {
   descendantsOf,
   groupSessions,
+  type DateGroup,
   orderedSessions,
   parentHints,
   type CustomGroup,
   type ProjectGroup,
+  type WebProjectGroup,
 } from './grouping';
 import { ImportedBadge } from './ImportedBadge';
 import { SessionListFooter, type SessionListPaging } from './SessionListFooter';
 import { withRows } from './sessionPages';
-import { useSessionSearch, type SessionSearchFn } from './useSessionSearch';
+import { NO_SESSION_MATCHES, useSessionSearch, type SessionSearchFn } from './useSessionSearch';
 import { useImportedInline } from './importedInline';
+import { useLocalToday } from './useLocalToday';
 import { usePrAttentionSort } from './prAttentionSort';
 import { keepMenuOpen } from './keepMenuOpen';
 import { MenuShortcut, onMenuShortcutKeyDown } from './menuShortcuts';
@@ -106,7 +114,8 @@ import type { HostListingState } from './useChat';
 import { sessionCapabilities, useHostSessionCapabilities } from '../host/sessionCapabilities';
 import { hostRegistry } from '../host/hostRegistry';
 import { isMac } from './platform';
-import { BulkDeleteDialog } from './BulkDeleteDialog';
+import { BulkDeleteDialog, type BulkDeleteRequest, type BulkDeleteSession } from './BulkDeleteDialog';
+import { SelectionBar, type SelectionBusy } from './SelectionBar';
 import {
   clampSidebarWidth,
   readSidebarWidth,
@@ -116,6 +125,20 @@ import {
   writeSidebarWidth,
 } from './sidebarWidth';
 import type { SidebarSectionActions } from './useSidebarSections';
+import { useSidebarSelection } from './useSidebarSelection';
+import { webNotebookIdOf, type WebProject, type WebProjectsState } from '@shared/webProjects';
+import {
+  AddToProjectEntry,
+  AddToProjectItems,
+  ProjectGroupRow,
+  ProjectNameDialog,
+  ProjectsLabel,
+  ProjectsNote,
+  ShareConfirmDialog,
+} from './ProjectsSidebar';
+import { shareConfirmSkipped, skipShareConfirm } from './useWebProjects';
+
+const NO_HELD_HITS: ReadonlyMap<string, ChatSessionSummary> = new Map();
 
 /**
  * Shared by every session list in the sidebar so the four of them cannot drift apart.
@@ -379,8 +402,6 @@ function OrchestratorGlyph() {
 
 type RowClickModifiers = Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>;
 
-const NO_SELECTION: ReadonlySet<string> = new Set();
-
 /** The rows the sidebar draws right now, in order; folded and "Show more" rows are not among them. */
 function drawnRowIds(root: HTMLElement | null): string[] {
   if (!root) return [];
@@ -394,8 +415,14 @@ function drawnRowIds(root: HTMLElement | null): string[] {
 interface RowActions {
   /** Shift extends the multi-selection, the primary modifier toggles a row in it; plain opens. */
   select: (sessionId: string, modifiers?: RowClickModifiers) => void;
-  bulkPin: () => void;
+  /** Puts the row in the multi-selection, or takes it out. */
+  toggleSelected: (sessionId: string) => void;
   bulkArchive: () => void;
+  /** Moves every selected chat a section can take; null takes them out of their sections. */
+  batchMove: (sectionId: string | null) => void;
+  /** Opens the name dialog for a section the selected chats will be moved into. */
+  batchNewSection: () => void;
+  clearSelection: () => void;
   /** Absent leaves Delete out of the bulk menu. */
   bulkDelete?: () => void;
   remove: (sessionId: string) => void;
@@ -414,6 +441,11 @@ interface RowActions {
   requestNewSection: (sessionId: string) => void;
   /** A row was picked up to drag into, or out of, a section; null when the drag ends. */
   drag: (sessionId: string | null) => void;
+  /** Asks the share confirm (unless skipped for that project), then adds the chat. */
+  addToProject: (sessionId: string, project: WebProject) => void;
+  removeFromProject: (sessionId: string, project: WebProject) => void;
+  /** Opens the New project dialog for a project the chat will be added to. */
+  requestNewProject: (sessionId: string) => void;
 }
 
 interface RowProps extends NestProps {
@@ -435,28 +467,42 @@ interface RowProps extends NestProps {
   orchestratorAutomatic?: boolean;
   /** Badge a remote session's host on the row; off inside a project group, whose header carries it. */
   showHost?: boolean;
+  /** A multi-selection exists, so every row shows its checkbox and Space toggles the row. */
+  selecting?: boolean;
   /** In the multi-selection, which is apart from `selected`, the open session. */
-  multiSelected?: boolean;
+  checked?: boolean;
   /** One of two or more selected rows, whose menu then acts on all of them. */
   bulk?: boolean;
-  /** Every selected session is pinned, so the bulk menu offers Unpin. */
-  bulkUnpin?: boolean;
+  /** How many chats are selected, for the bulk menu's labels. */
+  batchCount?: number;
+  /** Selected chats a section can take (not pinned, not archived); Move is disabled at 0. */
+  batchMovable?: number;
+  /**
+   * The account's Bike4Mind projects, for the Add to project menu; absent (Code, sync off, signed
+   * out) leaves the item out. The catalog's own array, so it is stable between changes.
+   */
+  projects?: readonly WebProject[];
+  /** The project this chat is in. */
+  projectId?: string;
+  /** Selected chats the bulk Archive/Unarchive item would change. */
+  batchArchivable?: number;
   /** Every selected session is archived, so the bulk menu offers Unarchive. */
   bulkUnarchive?: boolean;
 }
 
 /** Shown in place of the main menu items, not as a flyout: Joy has no nested menu. */
 function MoveToItems({
-  session,
   userSections,
   sectionId,
-  actions,
+  onPick,
+  onNew,
   onBack,
 }: {
-  session: ChatSessionSummary;
   userSections: readonly SidebarSection[];
   sectionId: string | undefined;
-  actions: RowActions;
+  /** Null takes the chat out of its section. */
+  onPick: (sectionId: string | null) => void;
+  onNew: () => void;
   onBack: (event: SyntheticEvent) => void;
 }) {
   const current = userSections.find(section => section.id === sectionId);
@@ -473,7 +519,7 @@ function MoveToItems({
         <MenuItem
           key={section.id}
           selected={section.id === sectionId}
-          onClick={() => actions.moveToSection(session.id, section.id)}
+          onClick={() => onPick(section.id)}
           data-testid="chat-move-to-section-btn"
           data-section-id={section.id}
         >
@@ -482,13 +528,13 @@ function MoveToItems({
         </MenuItem>
       ))}
       {current && (
-        <MenuItem onClick={() => actions.moveToSection(session.id, null)} data-testid="chat-move-remove-btn">
+        <MenuItem onClick={() => onPick(null)} data-testid="chat-move-remove-btn">
           <ListItemDecorator />
           Remove from {current.name}
         </MenuItem>
       )}
       {userSections.length > 0 && <ListDivider />}
-      <MenuItem onClick={() => actions.requestNewSection(session.id)} data-testid="chat-move-new-section-btn">
+      <MenuItem onClick={onNew} data-testid="chat-move-new-section-btn">
         <ListItemDecorator>
           <PlusIcon />
         </ListItemDecorator>
@@ -498,21 +544,45 @@ function MoveToItems({
   );
 }
 
-function BulkItems({ unpin, unarchive, actions }: { unpin: boolean; unarchive: boolean; actions: RowActions }) {
+function BulkItems({
+  count,
+  movable,
+  archivable,
+  unarchive,
+  actions,
+  onMove,
+}: {
+  count: number;
+  movable: number;
+  archivable: number;
+  unarchive: boolean;
+  actions: RowActions;
+  onMove: (event: SyntheticEvent) => void;
+}) {
   return (
     <>
-      <MenuItem onClick={actions.bulkPin} data-testid="chat-bulk-pin-btn" data-shortcut="P" aria-keyshortcuts="P">
-        <Box sx={{ flex: 1 }}>{unpin ? 'Unpin' : 'Pin'}</Box>
-        <MenuShortcut letter="P" />
-      </MenuItem>
       <MenuItem
         onClick={actions.bulkArchive}
         data-testid="chat-bulk-archive-btn"
         data-shortcut="A"
         aria-keyshortcuts="A"
       >
-        <Box sx={{ flex: 1 }}>{unarchive ? 'Unarchive' : 'Archive'}</Box>
-        <MenuShortcut letter="A" />
+        <Box
+          sx={{ flex: 1 }}
+        >{`${unarchive ? 'Unarchive' : 'Archive'} ${archivable} ${archivable === 1 ? 'chat' : 'chats'}`}</Box>
+      </MenuItem>
+      <MenuItem
+        onClick={onMove}
+        disabled={movable === 0}
+        data-testid="chat-bulk-move-btn"
+        data-shortcut="M"
+        aria-keyshortcuts="M"
+      >
+        <Box sx={{ flex: 1 }}>{`Move ${movable} to section`}</Box>
+        <ChevronIcon open={false} />
+      </MenuItem>
+      <MenuItem onClick={actions.clearSelection} data-testid="chat-bulk-clear-btn">
+        Clear selection
       </MenuItem>
       {actions.bulkDelete && (
         <>
@@ -524,8 +594,7 @@ function BulkItems({ unpin, unarchive, actions }: { unpin: boolean; unarchive: b
             data-shortcut="D"
             aria-keyshortcuts="D"
           >
-            <Box sx={{ flex: 1 }}>Delete</Box>
-            <MenuShortcut letter="D" />
+            <Box sx={{ flex: 1 }}>{`Delete ${count} chats`}</Box>
           </MenuItem>
         </>
       )}
@@ -656,15 +725,22 @@ const SessionRow = memo(function SessionRow({
   orchestrator = false,
   orchestratorAutomatic = false,
   showHost = false,
-  multiSelected = false,
+  selecting = false,
+  checked = false,
   bulk = false,
-  bulkUnpin = false,
+  batchCount = 0,
+  batchMovable = 0,
+  batchArchivable = 0,
   bulkUnarchive = false,
+  projects,
+  projectId,
 }: RowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuView, setMenuView] = useState<'main' | 'move' | 'export'>('main');
+  const [menuView, setMenuView] = useState<'main' | 'move' | 'export' | 'project'>('main');
   const exportFocus = useExportViewFocus(menuView === 'export' ? 'export' : 'main');
   const [editing, setEditing] = useState(false);
+  // Joy clicks a div button on Space's keyup; a Space that toggled the selection must not also open the row.
+  const spaceToggled = useRef(false);
   const nestHeat: SubActivity =
     status === 'needs-action' || subActivity === 'needs-action'
       ? 'needs-action'
@@ -755,8 +831,29 @@ const SessionRow = memo(function SessionRow({
                 onKeyDown={onMenuShortcutKeyDown}
                 sx={{ minWidth: 200 }}
               >
-                {bulk ? (
-                  <BulkItems unpin={bulkUnpin} unarchive={bulkUnarchive} actions={actions} />
+                {bulk && menuView === 'move' ? (
+                  <MoveToItems
+                    userSections={userSections}
+                    sectionId={undefined}
+                    onPick={actions.batchMove}
+                    onNew={actions.batchNewSection}
+                    onBack={event => {
+                      keepMenuOpen(event);
+                      setMenuView('main');
+                    }}
+                  />
+                ) : bulk ? (
+                  <BulkItems
+                    count={batchCount}
+                    movable={batchMovable}
+                    archivable={batchArchivable}
+                    unarchive={bulkUnarchive}
+                    actions={actions}
+                    onMove={event => {
+                      keepMenuOpen(event);
+                      setMenuView('move');
+                    }}
+                  />
                 ) : menuView === 'export' ? (
                   <SessionExportMenuItems
                     onBack={event => {
@@ -765,12 +862,24 @@ const SessionRow = memo(function SessionRow({
                     }}
                     onExport={format => actions.exportAs(session, format)}
                   />
+                ) : menuView === 'project' && projects ? (
+                  <AddToProjectItems
+                    projects={projects}
+                    currentId={projectId}
+                    onPick={project => actions.addToProject(session.id, project)}
+                    onRemove={project => actions.removeFromProject(session.id, project)}
+                    onNew={() => actions.requestNewProject(session.id)}
+                    onBack={event => {
+                      keepMenuOpen(event);
+                      setMenuView('main');
+                    }}
+                  />
                 ) : menuView === 'move' ? (
                   <MoveToItems
-                    session={session}
                     userSections={userSections}
                     sectionId={sectionId}
-                    actions={actions}
+                    onPick={next => actions.moveToSection(session.id, next)}
+                    onNew={() => actions.requestNewSection(session.id)}
                     onBack={event => {
                       keepMenuOpen(event);
                       setMenuView('main');
@@ -802,6 +911,9 @@ const SessionRow = memo(function SessionRow({
                     >
                       <Box sx={{ flex: 1 }}>Rename</Box>
                       <MenuShortcut letter="R" />
+                    </MenuItem>
+                    <MenuItem onClick={() => actions.toggleSelected(session.id)} data-testid="chat-session-select-btn">
+                      {checked ? 'Deselect' : 'Select'}
                     </MenuItem>
                     <MenuItem
                       disabled={!!session.archived}
@@ -866,6 +978,15 @@ const SessionRow = memo(function SessionRow({
                     {!session.pinned && !session.archived && (
                       <>
                         <ListDivider />
+                        {projects && (
+                          <AddToProjectEntry
+                            webChat={webNotebookIdOf(session) !== undefined}
+                            onOpen={event => {
+                              keepMenuOpen(event);
+                              setMenuView('project');
+                            }}
+                          />
+                        )}
                         <MenuItem
                           onClick={event => {
                             keepMenuOpen(event);
@@ -916,12 +1037,25 @@ const SessionRow = memo(function SessionRow({
         }}
         aria-expanded={subCount > 0 ? !subFolded : undefined}
         onKeyDown={event => {
+          if (editing) return;
+          // Shift+Space always toggles; plain Space only once a selection exists, and opens the row otherwise.
+          if (event.key === ' ' && event.target === event.currentTarget && (event.shiftKey || selecting)) {
+            event.preventDefault();
+            spaceToggled.current = true;
+            actions.toggleSelected(session.id);
+            return;
+          }
           // A tree's own keys: right opens a folded parent, left folds an open one.
-          if (subCount === 0 || !subFoldable || editing) return;
+          if (subCount === 0 || !subFoldable) return;
           if (event.key === (subFolded ? 'ArrowRight' : 'ArrowLeft')) {
             event.preventDefault();
             toggleFolded(session.id);
           }
+        }}
+        onKeyUp={event => {
+          if (event.key !== ' ' || !spaceToggled.current) return;
+          spaceToggled.current = false;
+          (event as typeof event & { defaultMuiPrevented?: boolean }).defaultMuiPrevented = true;
         }}
         // Not while renaming, or selecting text in the input would pick the whole row up.
         draggable={!editing}
@@ -940,28 +1074,45 @@ const SessionRow = memo(function SessionRow({
           // Paired with the opacity the button fades in on, so the title's edge travels with
           // the button instead of snapping the moment the pointer lands.
           transition: 'padding-inline-end 120ms',
-          ...(multiSelected && {
+          ...(checked && {
             bgcolor: 'primary.softBg',
-            boxShadow: 'inset 0 0 0 1px var(--joy-palette-primary-outlinedBorder)',
+            boxShadow: 'inset 2px 0 0 var(--joy-palette-primary-solidBg)',
             '&:hover': { bgcolor: 'primary.softHoverBg' },
           }),
         }}
         data-testid="chat-session-item"
         data-session-id={session.id}
-        data-multi-selected={multiSelected ? 'true' : undefined}
+        data-multi-selected={checked ? 'true' : undefined}
         data-session-status={status}
         data-session-pr-state={pr?.state}
       >
         <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', minWidth: 0, width: '100%' }}>
           {/* One Stack child, so the glyph sits closer to the badge than the Stack's spacing would put it. */}
           <Box sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <SessionBadge
-              status={status}
-              pr={pr}
-              outcome={session.lastOutcome}
-              deciding={pendingDecisionOf(session.workerTask) !== undefined}
-              label={review ? `${reviewStatusLabel(review)}, PR #${review.pr.number}` : undefined}
-            />
+            {selecting ? (
+              // Its own click only toggles; reaching the row's would open the session too.
+              <Box sx={{ display: 'flex' }} onClick={event => event.stopPropagation()}>
+                <Checkbox
+                  size="sm"
+                  checked={checked}
+                  onChange={() => actions.toggleSelected(session.id)}
+                  slotProps={{
+                    checkbox: { sx: { borderRadius: '4px' } },
+                    input: { tabIndex: -1, 'aria-label': `Select ${session.title}` },
+                  }}
+                  sx={{ '--Checkbox-size': '16px' }}
+                  data-testid="chat-session-checkbox"
+                />
+              </Box>
+            ) : (
+              <SessionBadge
+                status={status}
+                pr={pr}
+                outcome={session.lastOutcome}
+                deciding={pendingDecisionOf(session.workerTask) !== undefined}
+                label={review ? `${reviewStatusLabel(review)}, PR #${review.pr.number}` : undefined}
+              />
+            )}
             {orchestrator && <OrchestratorGlyph />}
           </Box>
           {editing ? (
@@ -1077,11 +1228,45 @@ const SessionRow = memo(function SessionRow({
   );
 });
 
-function SectionLabel({ children }: { children: ReactNode }) {
+function SectionLabel({ children, id }: { children: ReactNode; id?: string }) {
   return (
-    <Typography level="body-xs" textColor="text.tertiary" sx={{ ...GROUP_HEADER_SX, fontWeight: 'lg' }}>
+    <Typography id={id} level="body-xs" textColor="text.tertiary" sx={{ ...GROUP_HEADER_SX, fontWeight: 'lg' }}>
       {children}
     </Typography>
+  );
+}
+
+/**
+ * Chat's unfiled conversations under Today / Yesterday / ... headers. The headers are plain text,
+ * never focusable, so row navigation and Shift+click ranges (which read the drawn rows) run
+ * straight across them. `divided` sets the date groups apart from the user's own groups above.
+ */
+function DateGroupLists({
+  groups,
+  divided,
+  row,
+}: {
+  groups: readonly DateGroup[];
+  divided: boolean;
+  row: (session: ChatSessionSummary) => ReactNode[];
+}) {
+  const idPrefix = useId();
+  if (groups.length === 0) return null;
+  return (
+    <>
+      {divided && <Divider sx={{ my: 1 }} data-testid="sidebar-date-groups-divider" />}
+      {groups.map(group => {
+        const headerId = `${idPrefix}-${group.label.replace(/\s+/g, '-')}`;
+        return (
+          <Box key={group.label} data-testid="sidebar-date-group" data-group={group.label}>
+            <SectionLabel id={headerId}>{group.label}</SectionLabel>
+            <List size="sm" sx={SESSION_LIST_SX} aria-labelledby={headerId}>
+              {group.sessions.flatMap(row)}
+            </List>
+          </Box>
+        );
+      })}
+    </>
   );
 }
 
@@ -1249,7 +1434,7 @@ function CappedSessionRows({
   descendants,
 }: {
   groupKey: string;
-  testIdPrefix: 'sidebar-project' | 'sidebar-section';
+  testIdPrefix: 'sidebar-project' | 'sidebar-section' | 'sidebar-web-project';
   sessions: ChatSessionSummary[];
   uncapped: boolean;
   activeId: string | null;
@@ -1298,6 +1483,37 @@ function CappedSessionRows({
   );
 }
 
+/**
+ * The Chat sidebar's Bike4Mind projects and what it can do with them. Absent while web sync is
+ * off or signed out, which draws no Projects block and no Add to project item.
+ */
+export interface SidebarWebProjects {
+  state: Exclude<WebProjectsState, { status: 'off' }>;
+  onRetry: () => void;
+  /** Resolves to the new project's id, or null when it could not be made. */
+  onCreate: (name: string, sessionId?: string) => Promise<string | null>;
+  /** Resolve to whether the server took the change. */
+  onAdd: (sessionId: string, projectId: string) => Promise<boolean>;
+  onRemove: (sessionId: string, projectId: string) => Promise<boolean>;
+  onNewChat: (projectId: string) => void;
+  onOpenOnWeb: (projectId: string) => void;
+}
+
+const NO_PROJECTS: readonly WebProject[] = [];
+
+/** A drawn session row, matched on its dataset so no id needs escaping into a selector. */
+function sessionRowElement(root: HTMLElement | null, sessionId: string): HTMLElement | undefined {
+  return Array.from(root?.querySelectorAll<HTMLElement>('[data-testid="chat-session-item"]') ?? []).find(
+    row => row.dataset.sessionId === sessionId
+  );
+}
+
+/** The row's ... button, where focus goes back after a menu flow ends in a dialog. */
+function focusRowMenuButton(root: HTMLElement | null, sessionId: string): void {
+  const row = sessionRowElement(root, sessionId);
+  row?.closest('li')?.querySelector<HTMLElement>('[data-testid="chat-session-menu-btn"]')?.focus();
+}
+
 /** Where a dragged row would land: a section by id, or the default groups, out of any section. */
 type DropTarget = { kind: 'section'; sectionId: string } | { kind: 'default' };
 
@@ -1306,7 +1522,7 @@ const OWN_CONTEXT_TARGETS = '[data-testid="chat-session-item"], input, textarea,
 
 /**
  * The sidebar of the Chat and Code places: primary nav, a pinned section, then the sessions for
- * the current mode - Code sessions under a header per project, Chat sessions in one flat list.
+ * the current mode - Code sessions under a header per project, Chat sessions under date headers.
  *
  * Configuration (Customize, Models) and the account live in the rail's avatar menu, not here:
  * this column lists where the user works. New behaves identically in both modes.
@@ -1331,6 +1547,7 @@ export function SessionList({
   hostListings,
   onDelete,
   onDeleteMany,
+  onArchiveMany,
   onTogglePin,
   onToggleArchived,
   onSetOrchestratorLabel,
@@ -1348,6 +1565,11 @@ export function SessionList({
   syncHints,
   paging,
   searchSessions,
+  onTurnOnWebSync,
+  onOpenMessageResult,
+  signedIn,
+  webProjects,
+  revealRequest,
 }: {
   sessions: ChatSessionSummary[];
   mode: ChatSessionMode;
@@ -1362,6 +1584,8 @@ export function SessionList({
   collapsed: boolean;
   onToggleCollapsed: () => void;
   onSelect: (sessionId: string) => void;
+  /** Opens a sidebar message-search hit with the chat's find bar filled with the query. */
+  onOpenMessageResult?: (sessionId: string, query: string) => void;
   onCreate: () => void;
   /** Every orchestration at a glance (missionControl/MissionControl.tsx). */
   onOpenMissionControl?: () => void;
@@ -1376,8 +1600,13 @@ export function SessionList({
   /** New session that starts inside the user section with this id. */
   onCreateInSection: (sectionId: string) => void;
   onDelete: (sessionId: string) => void;
-  /** Deletes these sessions without asking again; the list has confirmed. Absent leaves Delete out of the bulk menu. */
-  onDeleteMany?: (sessionIds: string[]) => void;
+  /**
+   * Deletes these sessions without asking again; the list has confirmed. Resolves to the ids that
+   * were not deleted. Absent leaves Delete out of the batch actions.
+   */
+  onDeleteMany?: (requests: BulkDeleteRequest[]) => Promise<string[]>;
+  /** Archives (or unarchives) each session not already that way; resolves to the ids that did not change. */
+  onArchiveMany?: (sessions: ChatSessionSummary[], archive: boolean) => Promise<string[]>;
   onTogglePin: (session: ChatSessionSummary) => void;
   onToggleArchived: (session: ChatSessionSummary) => void;
   /** Overrides the row's orchestrator label; 'auto' hands it back to the automatic rule. */
@@ -1405,6 +1634,14 @@ export function SessionList({
   paging?: SessionListPaging;
   /** Title search across the whole list, for matches no page has loaded yet. */
   searchSessions?: SessionSearchFn;
+  /** Set when web sync is off, so a search can say web chats are not in it. */
+  onTurnOnWebSync?: () => void;
+  /** Signing out clears the multi-selection. */
+  signedIn?: boolean;
+  /** Chat only; see SidebarWebProjects. */
+  webProjects?: SidebarWebProjects;
+  /** Expands the chat's project and scrolls its row into view (the header breadcrumb); `at` makes a repeat count. */
+  revealRequest?: { sessionId: string; at: number };
 }) {
   const [query, setQuery] = useState('');
   const reviewRecords = useReviewRecords();
@@ -1412,7 +1649,7 @@ export function SessionList({
     reviewStatusForSession(reviewRecords.get(session.id), session, statuses.get(session.id), unreadReplies);
   const remoteMatches = useSessionSearch(query, searchSessions);
   const [scrollRoot, setScrollRoot] = useState<HTMLElement | null>(null);
-  const { results: historyResults, error: historyError } = useLocalHistory(query, sessions);
+  const localHistory = useLocalHistory(query, mode);
   // Declared above the collapsed early return, so collapsing and re-expanding comes back
   // to the width the user set rather than to the default.
   const [width, setWidth] = useState(readSidebarWidth);
@@ -1460,23 +1697,122 @@ export function SessionList({
   const [revealId, setRevealId] = useState<string | null>(null);
   const dragFrame = useRef(0);
   const [nameRequest, setNameRequest] = useState<SectionNameRequest | null>(null);
+  const projectsOn = mode === 'chat' && !!webProjects;
+  const projectList = projectsOn && webProjects.state.status === 'ready' ? webProjects.state.projects : NO_PROJECTS;
+  const [openProjects, setOpenProjects] = useState<ReadonlySet<string>>(() => new Set());
+  const [shareRequest, setShareRequest] = useState<{ sessionId: string; project: WebProject } | null>(null);
+  const [projectNameRequest, setProjectNameRequest] = useState<{ sessionId?: string } | null>(null);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const [projectDrop, setProjectDrop] = useState<string | null>(null);
   const [messageTarget, setMessageTarget] = useState<ChatSessionSummary | null>(null);
-  const [selection, setSelection] = useState<ReadonlySet<string>>(NO_SELECTION);
-  const selectionAnchor = useRef<string | null>(null);
-  const [bulkDeleteIds, setBulkDeleteIds] = useState<string[] | null>(null);
+  // Selected title-search hits from pages not loaded yet, so a query change does not drop them.
+  const [heldHits, setHeldHits] = useState<ReadonlyMap<string, ChatSessionSummary>>(NO_HELD_HITS);
+  const knownIds = useMemo(
+    () => new Set([...sessions, ...matching].map(session => session.id).concat([...heldHits.keys()])),
+    [sessions, matching, heldHits]
+  );
+  const {
+    selected: selection,
+    toggle: toggleSelected,
+    extendTo: extendSelection,
+    setAll: selectAll,
+    keepOnly: keepSelected,
+    clear: clearSelection,
+  } = useSidebarSelection({ mode, signedIn, knownIds });
+  const sidebarRoot = useRef<HTMLDivElement>(null);
+  const [bulkDeleteTargets, setBulkDeleteTargets] = useState<BulkDeleteSession[] | null>(null);
+  const [bulkDeleteHidden, setBulkDeleteHidden] = useState(0);
+  // After a failed bulk delete the retry keeps worktrees by default, as the single delete does.
+  const [bulkDeleteKeepWorktree, setBulkDeleteKeepWorktree] = useState(false);
+  const [batchBusy, setBatchBusy] = useState<SelectionBusy>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  // A held hit goes when it is unselected, loads into the list, or an uncapped host reply for a
+  // query its title matches leaves it out (the chat was removed). A reply missing a host is not
+  // proof of removal.
+  useEffect(() => {
+    setHeldHits(current => {
+      const loaded = new Set(sessions.map(session => session.id));
+      const settled =
+        query.trim() !== '' &&
+        remoteMatches !== NO_SESSION_MATCHES &&
+        !remoteMatches.partial &&
+        remoteMatches.sessions.length >= remoteMatches.total;
+      const replied = new Set(remoteMatches.sessions.map(session => session.id));
+      const next = new Map<string, ChatSessionSummary>();
+      for (const [id, hit] of current) {
+        if (!selection.has(id) || loaded.has(id)) continue;
+        if (settled && !replied.has(id) && titleMatches(hit, query)) continue;
+        next.set(id, hit);
+      }
+      for (const session of matching) {
+        if (selection.has(session.id) && !loaded.has(session.id)) next.set(session.id, session);
+      }
+      const same = next.size === current.size && [...next.keys()].every(id => current.has(id));
+      return same ? current : next;
+    });
+  }, [sessions, matching, selection, query, remoteMatches]);
+  // Every selected session, drawn or not: a search that hides a selected row leaves it selected.
+  const selectedSessions = useMemo(() => {
+    const byId = new Map([...heldHits.values(), ...sessions, ...matching].map(session => [session.id, session]));
+    return [...byId.values()].filter(session => selection.has(session.id));
+  }, [heldHits, sessions, matching, selection]);
+  const [allDrawnSelected, setAllDrawnSelected] = useState(false);
   const requestRename = (section: SidebarSection) =>
     setNameRequest({ kind: 'rename', sectionId: section.id, currentName: section.name });
 
   const searching = query.trim() !== '';
+  const today = useLocalToday();
   const sections = useMemo(() => {
     // A search lists matches flat: a tree would hide a match inside a parent that did not match.
     const attentionRank = rankedPrs
       ? (session: ChatSessionSummary) => prAttentionRank(rankedPrs.get(session.id))
       : undefined;
-    const grouped = groupSessions(matching, mode, userSections, importedInline, nested && !searching, attentionRank);
-    // An empty section under a search is only noise; with no query it stays so it can be found.
-    return searching ? { ...grouped, custom: grouped.custom.filter(group => group.sessions.length > 0) } : grouped;
-  }, [matching, mode, userSections, searching, importedInline, nested, rankedPrs]);
+    const grouped = groupSessions(
+      matching,
+      mode,
+      userSections,
+      importedInline,
+      nested && !searching,
+      attentionRank,
+      today,
+      projectList
+    );
+    // An empty section or project under a search is only noise; with no query it stays so it can be found.
+    return searching
+      ? {
+          ...grouped,
+          custom: grouped.custom.filter(group => group.sessions.length > 0),
+          webProjects: grouped.webProjects.filter(group => group.sessions.length > 0),
+        }
+      : grouped;
+  }, [matching, mode, userSections, searching, importedInline, nested, rankedPrs, today, projectList]);
+
+  // A search shows every matching project open; otherwise a project shows its chats when expanded.
+  const isProjectOpen = useCallback(
+    (projectId: string) => searching || openProjects.has(projectId),
+    [searching, openProjects]
+  );
+  const expandProject = useCallback((projectId: string) => {
+    setOpenProjects(current => (current.has(projectId) ? current : new Set(current).add(projectId)));
+  }, []);
+  const projectOfSession = useMemo(() => {
+    const byId = new Map<string, WebProject>();
+    for (const group of sections.webProjects) for (const session of group.sessions) byId.set(session.id, group.project);
+    return byId;
+  }, [sections.webProjects]);
+  // The Add to project menu lists projects in the order the sidebar draws them; a search's hidden ones go last.
+  // Keyed on the order itself, so a session update that leaves it alone does not redraw every memoised row.
+  const projectOrder = sections.webProjects.map(group => group.project.id).join('\n');
+  const menuProjects = useMemo(() => {
+    const rank = new Map(projectOrder.split('\n').map((id, index) => [id, index]));
+    const at = (project: WebProject) => rank.get(project.id) ?? Number.MAX_SAFE_INTEGER;
+    return [...projectList].sort((a, b) => at(a) - at(b));
+  }, [projectOrder, projectList]);
+  // The project holding the open chat opens with it, so the selection is never hidden in a fold.
+  const activeProjectId = activeId ? projectOfSession.get(activeId)?.id : undefined;
+  useEffect(() => {
+    if (activeProjectId) expandProject(activeProjectId);
+  }, [activeProjectId, expandProject]);
 
   // Strings, not the hint objects, reach the memoised rows, so an unrelated session update leaves them be.
   // No hints with nesting off: the setting brings back the plain flat list.
@@ -1534,6 +1870,7 @@ export function SessionList({
     refHits.length === 0 &&
     sections.pinned.length === 0 &&
     sections.custom.length === 0 &&
+    sections.webProjects.length === 0 &&
     sections.projects.length === 0 &&
     sections.loose.length === 0 &&
     sections.archived.length === 0 &&
@@ -1549,16 +1886,210 @@ export function SessionList({
   const ordered = useMemo(
     () => [
       ...refHits.map(hit => hit.session),
-      ...orderedSessions(sections, { isOpen: sessionId => !isFolded(sessionId), includeImported: importedShown }),
+      ...orderedSessions(sections, {
+        isOpen: sessionId => !isFolded(sessionId),
+        includeImported: importedShown,
+        isProjectOpen,
+      }),
     ],
-    [refHits, sections, importedShown, isFolded]
+    [refHits, sections, importedShown, isFolded, isProjectOpen]
   );
+  const messageHits = useMemo(
+    () =>
+      visibleMessageHits(
+        localHistory.messages,
+        new Set([...ordered.map(session => session.id), ...matching.map(session => session.id)])
+      ),
+    [localHistory.messages, ordered, matching]
+  );
+  const searchState = localHistory.messageSearch;
+  const offerMessageSearch =
+    searching && searchState && !searchState.explicit && !searchState.enabled && !searchState.nudgeDismissed;
+  const messageResults = (titlesShown: boolean) => (
+    <MessageResultsSections
+      key={`${mode}\n${query.trim()}`}
+      query={query.trim()}
+      messages={messageHits}
+      pages={localHistory.pages}
+      titlesShown={titlesShown}
+      settled={localHistory.settled}
+      messagesSearched={searchState?.enabled === true}
+      indexing={localHistory.indexing}
+      onSelect={onSelect}
+      onOpenMessageResult={onOpenMessageResult}
+      onTurnOnMessageSearch={
+        offerMessageSearch ? () => void localHistory.setMessageSearch({ enabled: true }) : undefined
+      }
+      onDismissNudge={
+        offerMessageSearch ? () => void localHistory.setMessageSearch({ nudgeDismissed: true }) : undefined
+      }
+      messageSearchError={localHistory.messageSearchError}
+      onTurnOnWebSync={mode === 'chat' ? onTurnOnWebSync : undefined}
+    />
+  );
+
+  // Drawn rows are only known once they are in the DOM; setting the same value again is a no-op.
+  // With nothing selected the bar is not mounted, so the DOM scan is skipped.
+  useLayoutEffect(() => {
+    if (selection.size === 0) {
+      setAllDrawnSelected(false);
+      return;
+    }
+    const rows = drawnRowIds(scrollRoot);
+    setAllDrawnSelected(rows.length > 0 && rows.every(id => selection.has(id)));
+  });
+
+  const selectionAllArchived = selectedSessions.length > 0 && selectedSessions.every(session => session.archived);
+  const movableIds = selectedSessions
+    .filter(session => !session.pinned && !session.archived)
+    .map(session => session.id);
+  const archivableIds = selectedSessions
+    .filter(session => !!session.archived === selectionAllArchived)
+    .map(session => session.id);
+  // Guards every batch entry point (bar, row menu, drop): parallel moveSession writes race, and
+  // the first batch to settle would otherwise re-enable the bar and drop the other's selection.
+  const batchRunning = useRef(false);
+
+  /** Keeps only the failures selected, so Try again acts on just those. */
+  const runBatch = async (
+    kind: NonNullable<SelectionBusy>,
+    verb: string,
+    ids: string[],
+    run: () => Promise<string[]>
+  ) => {
+    if (ids.length === 0 || batchRunning.current) return;
+    batchRunning.current = true;
+    setBatchBusy(kind);
+    setBatchError(null);
+    let failed: string[];
+    try {
+      failed = await run();
+    } catch (cause: unknown) {
+      console.error(`Could not ${verb} the selected chats`, cause);
+      failed = ids;
+    }
+    batchRunning.current = false;
+    keepSelected(failed);
+    setBatchBusy(null);
+    if (failed.length > 0) setBatchError(`Could not ${verb} ${failed.length} of ${ids.length} chats. Try again.`);
+    scrollRoot?.querySelector<HTMLElement>('[data-testid="chat-session-item"]')?.focus();
+  };
+
+  const archiveSelected = () => {
+    const archive = !selectionAllArchived;
+    const changing = selectedSessions.filter(session => !!session.archived !== archive);
+    void runBatch('archive', archive ? 'archive' : 'unarchive', archivableIds, async () => {
+      if (onArchiveMany) return onArchiveMany(changing, archive);
+      for (const session of changing) onToggleArchived(session);
+      return [];
+    });
+  };
+
+  const moveSelected = (sectionId: string | null) => {
+    const ids = movableIds.filter(id => (sectionOf(userSections, id) ?? null) !== sectionId);
+    void runBatch('move', 'move', ids, () => sectionActions.moveMany(ids, sectionId));
+  };
+
+  // Host capabilities are read once at open, not subscribed: the sidebar should not re-render on every host push.
+  const requestDeleteSelected = () => {
+    if (!onDeleteMany || selectedSessions.length === 0 || batchRunning.current) return;
+    const hosts = hostRegistry.entries();
+    const drawn = new Set(drawnRowIds(scrollRoot));
+    setBulkDeleteHidden(selectedSessions.filter(session => !drawn.has(session.id)).length);
+    setBulkDeleteTargets(
+      selectedSessions.map(session => ({
+        id: session.id,
+        title: session.title,
+        webChat: session.importOrigin?.kind === 'b4m-web',
+        inspect: sessionCapabilities(session, hosts).desktopChat,
+      }))
+    );
+  };
+
+  const deleteConfirmed = (targets: readonly BulkDeleteSession[], requests: BulkDeleteRequest[]) => {
+    if (!onDeleteMany) return;
+    // Same verb as the dialog: a mix with any local chat is a delete.
+    const removeOnly = targets.every(session => session.webChat);
+    void runBatch(
+      'delete',
+      removeOnly ? 'remove' : 'delete',
+      requests.map(request => request.id),
+      async () => {
+        try {
+          const failed = await onDeleteMany(requests);
+          setBulkDeleteKeepWorktree(failed.length > 0);
+          return failed;
+        } catch (cause: unknown) {
+          setBulkDeleteKeepWorktree(true);
+          throw cause;
+        }
+      }
+    );
+  };
+
+  const requestBatchSection = () => {
+    if (batchRunning.current) return;
+    setNameRequest({ kind: 'create', sessionIds: movableIds });
+  };
+
+  const [scrollTarget, setScrollTarget] = useState<{ sessionId: string; at: number } | null>(null);
+  const revealInProject = (sessionId: string, projectId: string) => {
+    setRevealId(sessionId);
+    expandProject(projectId);
+    setScrollTarget({ sessionId, at: Date.now() });
+  };
+  useEffect(() => {
+    if (!scrollTarget) return;
+    sessionRowElement(scrollRoot, scrollTarget.sessionId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [scrollTarget, scrollRoot, sections]);
+  useEffect(() => {
+    if (!revealRequest) return;
+    const project = projectOfSession.get(revealRequest.sessionId);
+    if (project) revealInProject(revealRequest.sessionId, project.id);
+    // Only a new request reveals; the project list changing under an old one must not scroll again.
+  }, [revealRequest]);
+
+  const runProjectAdd = async (sessionId: string, project: WebProject, dontAskAgain = false): Promise<void> => {
+    if (!webProjects) return;
+    setProjectError(null);
+    const added = await webProjects.onAdd(sessionId, project.id).catch(() => false);
+    if (!added) {
+      setProjectError(`Could not add the chat to ${project.name}. Try again.`);
+      return;
+    }
+    if (dontAskAgain) skipShareConfirm(project.id);
+    revealInProject(sessionId, project.id);
+  };
+  const requestProjectAdd = (sessionId: string, project: WebProject) => {
+    if (shareConfirmSkipped(project.id)) void runProjectAdd(sessionId, project);
+    else setShareRequest({ sessionId, project });
+  };
+  const removeFromProject = async (sessionId: string, project: WebProject) => {
+    if (!webProjects) return;
+    setProjectError(null);
+    const removed = await webProjects.onRemove(sessionId, project.id).catch(() => false);
+    if (!removed) setProjectError(`Could not remove the chat from ${project.name}. Try again.`);
+    else setRevealId(sessionId);
+  };
+  const submitProjectName = async (name: string): Promise<boolean> => {
+    if (!webProjects || !projectNameRequest) return false;
+    const { sessionId } = projectNameRequest;
+    const projectId = await webProjects.onCreate(name, sessionId);
+    if (!projectId) return false;
+    if (sessionId) revealInProject(sessionId, projectId);
+    else expandProject(projectId);
+    return true;
+  };
 
   // Read inside the key handler so the listener is bound once rather than rebuilt on every
   // keystroke in the search box, which re-orders this list. The row actions read it for the
   // same reason: the shell hands down fresh callbacks on every render, and passing those to
   // the rows would redraw all of them each time.
   const latest = {
+    archiveSelected,
+    moveSelected,
+    requestBatchSection,
+    requestDeleteSelected,
     ordered,
     collapsed,
     activeId,
@@ -1577,40 +2108,27 @@ export function SessionList({
     onExport,
     onCopySession,
     sectionActions,
+    requestProjectAdd,
+    removeFromProject,
   };
   const target = useRef(latest);
   target.current = latest;
 
   const bulk = selection.size > 1;
-  const [allSelectedPinned, allSelectedArchived] = useMemo(() => {
-    if (selection.size < 2) return [false, false];
-    let found = false;
-    let pinned = true;
-    let archived = true;
-    // `ordered` leaves out the Archived block, whose rows can be selected too.
-    for (const session of [...ordered, ...sections.archived]) {
-      if (!selection.has(session.id)) continue;
-      found = true;
-      pinned &&= !!session.pinned;
-      archived &&= !!session.archived;
-    }
-    return [found && pinned, found && archived];
-  }, [ordered, sections.archived, selection]);
-
-  useEffect(() => setSelection(NO_SELECTION), [mode]);
 
   const selecting = selection.size > 0;
   useEffect(() => {
-    if (!selecting || bulkDeleteIds) return;
+    if (!selecting || bulkDeleteTargets) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (!(event.target instanceof Element) || !sidebarRoot.current?.contains(event.target)) return;
       // Escape that shuts a menu or dialog is that surface's own; the selection outlives it.
-      if (event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"]')) return;
-      setSelection(NO_SELECTION);
+      if (event.target.closest('[role="menu"], [role="dialog"]')) return;
+      clearSelection();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selecting, bulkDeleteIds]);
+  }, [selecting, bulkDeleteTargets, clearSelection]);
 
   /**
    * A moved row keeps its updatedAt slot in the group it lands in, which on a long group is past
@@ -1624,66 +2142,29 @@ export function SessionList({
   const canCopy = !!onCopySession;
   const canDeleteMany = !!onDeleteMany;
   const actions = useMemo<RowActions>(() => {
-    // Only selected rows still drawn: a search or a fold since may have taken some out of view.
-    const selectedSessions = (): ChatSessionSummary[] => {
-      const { selection: chosen, scrollRoot: root, sessions: all, matching: shown } = target.current;
-      const byId = new Map([...all, ...shown].map(session => [session.id, session]));
-      return drawnRowIds(root).flatMap(id => {
-        const session = chosen.has(id) ? byId.get(id) : undefined;
-        return session ? [session] : [];
-      });
-    };
     return {
       select: (sessionId, modifiers) => {
         const primary = !!modifiers && (isMac ? modifiers.metaKey : modifiers.ctrlKey);
         if (modifiers?.shiftKey) {
-          const drawn = drawnRowIds(target.current.scrollRoot);
-          const to = drawn.indexOf(sessionId);
-          if (to < 0) return;
-          const { activeId: open } = target.current;
-          let from = selectionAnchor.current ? drawn.indexOf(selectionAnchor.current) : -1;
-          if (from < 0 && open) from = drawn.indexOf(open);
-          if (from < 0) from = to;
-          selectionAnchor.current = drawn[from];
-          const range = drawn.slice(Math.min(from, to), Math.max(from, to) + 1);
-          setSelection(current => new Set(primary ? [...current, ...range] : range));
+          const { scrollRoot: root, activeId: open } = target.current;
+          extendSelection(sessionId, drawnRowIds(root), open, primary);
           return;
         }
-        selectionAnchor.current = sessionId;
         if (primary) {
-          setSelection(current => {
-            const next = new Set(current);
-            if (!next.delete(sessionId)) next.add(sessionId);
-            return next;
-          });
+          toggleSelected(sessionId);
           return;
         }
-        setSelection(NO_SELECTION);
+        // A plain click opens the chat and leaves the selection as it was.
         target.current.onSelect(sessionId);
       },
-      bulkPin: () => {
-        const chosen = selectedSessions();
-        const pin = !chosen.every(session => session.pinned);
-        const hosts = hostRegistry.entries();
-        for (const session of chosen) {
-          if (!!session.pinned === pin) continue;
-          if (!sessionCapabilities({ hostId: summaryHostId(session) }, hosts).sessionActions) continue;
-          target.current.onTogglePin(session);
-        }
-        setSelection(NO_SELECTION);
-      },
-      bulkArchive: () => {
-        const chosen = selectedSessions();
-        const archive = !chosen.every(session => session.archived);
-        for (const session of chosen) if (!!session.archived !== archive) target.current.onToggleArchived(session);
-        setSelection(NO_SELECTION);
-      },
+      toggleSelected,
+      bulkArchive: () => target.current.archiveSelected(),
+      batchMove: sectionId => target.current.moveSelected(sectionId),
+      batchNewSection: () => target.current.requestBatchSection(),
+      clearSelection,
       ...(canDeleteMany
         ? {
-            bulkDelete: () => {
-              const ids = selectedSessions().map(session => session.id);
-              if (ids.length > 0) setBulkDeleteIds(ids);
-            },
+            bulkDelete: () => target.current.requestDeleteSelected(),
           }
         : {}),
       remove: sessionId => target.current.onDelete(sessionId),
@@ -1707,16 +2188,22 @@ export function SessionList({
         // starting one is what opens the empty sections' drop slots.
         dragFrame.current = requestAnimationFrame(() => setDraggedSession(sessionId));
       },
+      addToProject: (sessionId, project) => target.current.requestProjectAdd(sessionId, project),
+      removeFromProject: (sessionId, project) => void target.current.removeFromProject(sessionId, project),
+      requestNewProject: sessionId => setProjectNameRequest({ sessionId }),
     };
-  }, [moveSession, canCopy, canDeleteMany]);
+  }, [moveSession, canCopy, canDeleteMany, extendSelection, toggleSelected, clearSelection]);
 
   const selectionProps = (sessionId: string) => {
     const chosen = selection.has(sessionId);
     return {
-      multiSelected: chosen,
+      selecting,
+      checked: chosen,
       bulk: bulk && chosen,
-      bulkUnpin: allSelectedPinned && chosen,
-      bulkUnarchive: allSelectedArchived && chosen,
+      batchCount: selection.size,
+      batchMovable: movableIds.length,
+      batchArchivable: archivableIds.length,
+      bulkUnarchive: selectionAllArchived && chosen,
     };
   };
 
@@ -1811,6 +2298,8 @@ export function SessionList({
         orchestrator={orchestrators.shown.has(session.id)}
         orchestratorAutomatic={orchestrators.automatic.has(session.id)}
         showHost={showHost}
+        projects={projectsOn ? menuProjects : undefined}
+        projectId={projectOfSession.get(session.id)?.id}
         {...selectionProps(session.id)}
       />,
       ...(folded
@@ -1844,6 +2333,13 @@ export function SessionList({
   );
 
   const draggingSectionId = draggedSession ? sectionOf(userSections, draggedSession) : undefined;
+  // A selected row carries the whole selection, so targets follow the selection, not the row's own section.
+  const batchDrag = !!draggedSession && selection.has(draggedSession) && selection.size > 1;
+  const sectionTakesDrag = (sectionId: string) =>
+    batchDrag ? movableIds.some(id => sectionOf(userSections, id) !== sectionId) : sectionId !== draggingSectionId;
+  const listTakesDrag = batchDrag
+    ? movableIds.some(id => sectionOf(userSections, id) !== undefined)
+    : !!draggingSectionId;
 
   // dragover rather than dragenter, which flickers across a section's children. Stopped here so
   // the list around the section never sees it.
@@ -1851,7 +2347,7 @@ export function SessionList({
     if (!draggedSession || !event.dataTransfer.types.includes(SESSION_DRAG_TYPE)) return;
     event.preventDefault();
     event.stopPropagation();
-    event.dataTransfer.dropEffect = sectionId === draggingSectionId ? 'none' : 'move';
+    event.dataTransfer.dropEffect = sectionTakesDrag(sectionId) ? 'move' : 'none';
     if (dropTarget?.kind !== 'section' || dropTarget.sectionId !== sectionId) {
       setDropTarget({ kind: 'section', sectionId });
     }
@@ -1863,14 +2359,15 @@ export function SessionList({
     event.preventDefault();
     event.stopPropagation();
     actions.drag(null);
-    if (sectionOf(userSections, sessionId) !== sectionId) moveSession(sessionId, sectionId);
+    if (selection.has(sessionId) && selection.size > 1) moveSelected(sectionId);
+    else if (sectionOf(userSections, sessionId) !== sectionId) moveSession(sessionId, sectionId);
   };
 
   // Anywhere in the list outside a section takes a session out of its section; a row in no
   // section has nowhere new to go there, so it is not offered as a target at all.
   const dragOverList = (event: DragEvent<HTMLElement>) => {
     if (!event.dataTransfer.types.includes(SESSION_DRAG_TYPE)) return;
-    if (!draggingSectionId) {
+    if (!listTakesDrag) {
       // Not prevented, so the list is no target; a section lit up on the way here still goes dark.
       event.dataTransfer.dropEffect = 'none';
       if (dropTarget !== null) setDropTarget(null);
@@ -1886,8 +2383,116 @@ export function SessionList({
     if (!sessionId) return;
     event.preventDefault();
     actions.drag(null);
-    if (sectionOf(userSections, sessionId) !== undefined) moveSession(sessionId, null);
+    if (selection.has(sessionId) && selection.size > 1) moveSelected(null);
+    else if (sectionOf(userSections, sessionId) !== undefined) moveSession(sessionId, null);
   };
+
+  // A web chat not already in the project lands in it; anything else is refused, with no highlight.
+  const projectTakesDrag = (projectId: string) => {
+    if (!draggedSession || batchDrag) return false;
+    const dragged = sessions.find(session => session.id === draggedSession);
+    return !!dragged && webNotebookIdOf(dragged) !== undefined && projectOfSession.get(dragged.id)?.id !== projectId;
+  };
+  const dragOverProject = (projectId: string) => (event: DragEvent<HTMLElement>) => {
+    if (!draggedSession || !event.dataTransfer.types.includes(SESSION_DRAG_TYPE)) return;
+    event.stopPropagation();
+    if (dropTarget !== null) setDropTarget(null);
+    if (!projectTakesDrag(projectId)) {
+      event.dataTransfer.dropEffect = 'none';
+      if (projectDrop !== null) setProjectDrop(null);
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    if (projectDrop !== projectId) setProjectDrop(projectId);
+  };
+  const dropOnProject = (project: WebProject) => (event: DragEvent<HTMLElement>) => {
+    const sessionId = event.dataTransfer.getData(SESSION_DRAG_TYPE);
+    if (!sessionId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const takes = projectTakesDrag(project.id);
+    actions.drag(null);
+    setProjectDrop(null);
+    if (takes) requestProjectAdd(sessionId, project);
+  };
+
+  const webProjectGroup = (group: WebProjectGroup) => {
+    const open = isProjectOpen(group.project.id);
+    return (
+      <Box key={group.project.id} data-testid="sidebar-project" data-project-id={group.project.id}>
+        <ProjectGroupRow
+          project={group.project}
+          open={open}
+          onToggle={next =>
+            setOpenProjects(current => {
+              const updated = new Set(current);
+              if (next) updated.add(group.project.id);
+              else updated.delete(group.project.id);
+              return updated;
+            })
+          }
+          onNewChat={() => webProjects?.onNewChat(group.project.id)}
+          onOpenOnWeb={() => webProjects?.onOpenOnWeb(group.project.id)}
+          dropTarget={projectDrop === group.project.id}
+          onDragOver={dragOverProject(group.project.id)}
+          onDrop={dropOnProject(group.project)}
+          onDragLeave={event => {
+            if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+              setProjectDrop(null);
+            }
+          }}
+        />
+        {open &&
+          (group.sessions.length > 0 ? (
+            <Box sx={{ pl: `${NEST_INDENT}px` }}>
+              <CappedSessionRows
+                groupKey={`web-project:${group.project.id}`}
+                testIdPrefix="sidebar-web-project"
+                sessions={group.sessions}
+                uncapped={searching}
+                activeId={activeId}
+                statuses={statuses}
+                revealId={revealId}
+                row={row}
+                descendants={descendants}
+              />
+            </Box>
+          ) : (
+            <ProjectsNote indent>No chats yet</ProjectsNote>
+          ))}
+      </Box>
+    );
+  };
+
+  // Loading and failed draw the label with a note; a ready account with no projects draws nothing.
+  const projectsBlock = (() => {
+    if (!projectsOn || !webProjects) return null;
+    const { state } = webProjects;
+    if (state.status === 'ready' && sections.webProjects.length === 0) return null;
+    if (state.status !== 'ready' && searching) return null;
+    return (
+      <Box data-testid="sidebar-projects">
+        <ProjectsLabel onNewProject={() => setProjectNameRequest({})} />
+        {state.status === 'loading' && <ProjectsNote>Loading projects...</ProjectsNote>}
+        {state.status === 'error' && (
+          <ProjectsNote>
+            Could not load projects.
+            <Button
+              size="sm"
+              variant="plain"
+              onClick={webProjects.onRetry}
+              sx={{ ml: 0.5, minHeight: 0, py: 0, px: 0.5, fontSize: 'inherit' }}
+              data-testid="sidebar-projects-retry-btn"
+            >
+              Try again
+            </Button>
+          </ProjectsNote>
+        )}
+        {sections.webProjects.map(webProjectGroup)}
+      </Box>
+    );
+  })();
 
   const customGroup = (group: CustomGroup) => (
     <Box
@@ -1956,7 +2561,10 @@ export function SessionList({
 
   const submitSectionName = (name: string) => {
     if (!nameRequest) return;
-    if (nameRequest.kind === 'create') sectionActions.create(name, nameRequest.sessionId);
+    if (nameRequest.kind === 'create' && nameRequest.sessionIds) {
+      const ids = nameRequest.sessionIds;
+      void runBatch('move', 'move', ids, () => sectionActions.createWith(name, ids));
+    } else if (nameRequest.kind === 'create') sectionActions.create(name, nameRequest.sessionId);
     else sectionActions.rename(nameRequest.sectionId, name);
   };
 
@@ -1965,6 +2573,7 @@ export function SessionList({
 
   return (
     <Stack
+      ref={sidebarRoot}
       sx={{
         width,
         flexShrink: 0,
@@ -2045,44 +2654,53 @@ export function SessionList({
             onChange={event => setQuery(event.target.value)}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing) return;
-              if (event.key === 'Enter' && query.trim() && ordered[0]) {
+              const titleHit = ordered[0]?.id;
+              const messageHit = messageHits[0]?.sessionId;
+              if (event.key === 'Enter' && query.trim() && (titleHit ?? messageHit)) {
                 event.preventDefault();
-                onSelect(ordered[0].id);
+                if (titleHit) onSelect(titleHit);
+                else if (messageHit && onOpenMessageResult) onOpenMessageResult(messageHit, query.trim());
+                else if (messageHit) onSelect(messageHit);
+              } else if (event.key === 'ArrowDown' && query.trim()) {
+                const row = scrollRoot?.querySelector<HTMLElement>('[role="button"], button, [tabindex="0"]');
+                if (row) {
+                  event.preventDefault();
+                  row.focus();
+                }
               } else if (event.key === 'Escape' && query) {
                 event.preventDefault();
                 setQuery('');
               }
             }}
-            placeholder="Search, or an issue / PR number"
+            placeholder={mode === 'chat' ? 'Search chats and messages' : 'Search, or an issue / PR number'}
             startDecorator={<SearchIcon />}
             slotProps={{ input: { ref: searchInput, 'data-testid': 'chat-search-input' } }}
           />
-          {historyError && (
-            <Alert size="sm" color="danger" data-testid="local-history-error">
-              {historyError}
-            </Alert>
-          )}
-          {historyResults.length > 0 && (
-            <List
+          {localHistory.error && (
+            <Alert
               size="sm"
-              sx={{ maxHeight: '30vh', overflowY: 'auto', ...thinScrollbarSx }}
-              data-testid="local-history-results"
+              color="danger"
+              variant="soft"
+              sx={{ mt: 0.5 }}
+              endDecorator={
+                <Button
+                  size="sm"
+                  variant="plain"
+                  color="danger"
+                  onClick={localHistory.retry}
+                  data-testid="local-history-retry-btn"
+                >
+                  Try again
+                </Button>
+              }
+              data-testid="local-history-error"
             >
-              {historyResults.map(result => (
-                <ListItem key={result.id}>
-                  <ListItemButton onClick={() => onSelect(result.sessionId)} data-testid="local-history-result">
-                    <ListItemContent>
-                      <Typography level="body-xs">
-                        {result.kind === 'page' ? 'Page' : 'Conversation'}: {result.title}
-                      </Typography>
-                      <Typography level="body-xs" textColor="text.tertiary" noWrap>
-                        {result.snippet.replace(/<\/?mark>/g, '')}
-                      </Typography>
-                    </ListItemContent>
-                  </ListItemButton>
-                </ListItem>
-              ))}
-            </List>
+              <Tooltip title={localHistory.error.reason} size="sm">
+                <span tabIndex={0} aria-description={localHistory.error.reason}>
+                  Couldn&apos;t search messages.
+                </span>
+              </Tooltip>
+            </Alert>
           )}
         </Box>
         {renameError && (
@@ -2097,6 +2715,18 @@ export function SessionList({
             {renameError}
           </Alert>
         )}
+        {batchError && (
+          <Alert
+            size="sm"
+            color="danger"
+            variant="soft"
+            sx={{ cursor: 'pointer', mx: 0.5 }}
+            onClick={() => setBatchError(null)}
+            data-testid="sidebar-selection-error"
+          >
+            {batchError}
+          </Alert>
+        )}
         {sectionError && (
           <Alert
             size="sm"
@@ -2107,6 +2737,18 @@ export function SessionList({
             data-testid="chat-section-error"
           >
             {sectionError}
+          </Alert>
+        )}
+        {projectError && (
+          <Alert
+            size="sm"
+            color="danger"
+            variant="soft"
+            sx={{ cursor: 'pointer', mx: 0.5 }}
+            onClick={() => setProjectError(null)}
+            data-testid="chat-project-error"
+          >
+            {projectError}
           </Alert>
         )}
       </Stack>
@@ -2140,6 +2782,14 @@ export function SessionList({
           }
         }}
         data-drop-target={dropTarget?.kind === 'default' ? 'true' : undefined}
+        onKeyDown={event => {
+          if (event.key.toLowerCase() !== 'a' || !(isMac ? event.metaKey : event.ctrlKey)) return;
+          if (event.shiftKey || event.altKey) return;
+          const from = event.target;
+          if (!(from instanceof Element) || from.closest('input, textarea, [role="menu"], [role="dialog"]')) return;
+          event.preventDefault();
+          selectAll(drawnRowIds(scrollRoot));
+        }}
         data-testid="sidebar-session-scroll"
         ref={setScrollRoot}
       >
@@ -2147,8 +2797,10 @@ export function SessionList({
           <Typography level="body-xs" textColor="text.tertiary" sx={{ px: 1 }}>
             Loading conversations...
           </Typography>
+        ) : empty && searching ? (
+          messageResults(false)
         ) : empty ? (
-          searching || !syncHints ? (
+          !syncHints ? (
             emptyLine
           ) : (
             syncHints(true, emptyLine)
@@ -2173,6 +2825,8 @@ export function SessionList({
                 </List>
               </Box>
             )}
+
+            {projectsBlock}
 
             {sections.custom.map(customGroup)}
 
@@ -2212,20 +2866,26 @@ export function SessionList({
               <HostListPlaceholder key={hostId} hostId={hostId} />
             ))}
 
-            {sections.loose.length > 0 && (
-              <Box>
-                {/* In Code mode these are the sessions with no project yet, and they sit under
+            {sections.dated ? (
+              <DateGroupLists
+                groups={sections.dated}
+                divided={sections.pinned.length > 0 || projectsBlock !== null || sections.custom.length > 0}
+                row={row}
+              />
+            ) : (
+              sections.loose.length > 0 && (
+                <Box>
+                  {/* In Code mode these are the sessions with no project yet, and they sit under
                     the project groups - unlabelled they read as belonging to the last one. */}
-                {(refHits.length > 0 ||
-                  sections.pinned.length > 0 ||
-                  sections.custom.length > 0 ||
-                  sections.projects.length > 0) && (
-                  <SectionLabel>{mode === 'code' ? 'No project' : 'Conversations'}</SectionLabel>
-                )}
-                <List size="sm" sx={SESSION_LIST_SX}>
-                  {sections.loose.flatMap(row)}
-                </List>
-              </Box>
+                  {(refHits.length > 0 ||
+                    sections.pinned.length > 0 ||
+                    sections.custom.length > 0 ||
+                    sections.projects.length > 0) && <SectionLabel>No project</SectionLabel>}
+                  <List size="sm" sx={SESSION_LIST_SX}>
+                    {sections.loose.flatMap(row)}
+                  </List>
+                </Box>
+              )
             )}
 
             {/* Shut by default so a first sync of hundreds of transcripts does not bury the
@@ -2275,6 +2935,7 @@ export function SessionList({
                 )}
               </Box>
             )}
+            {searching && messageResults(true)}
           </>
         )}
         {/* Outside the empty check: a mode with no row in the loaded pages may still have older ones. */}
@@ -2291,6 +2952,23 @@ export function SessionList({
           </Typography>
         )}
       </Box>
+
+      {selecting && (
+        <SelectionBar
+          count={selection.size}
+          allSelected={allDrawnSelected}
+          allArchived={selectionAllArchived}
+          movable={movableIds.length}
+          busy={batchBusy}
+          userSections={userSections.sections}
+          onSelectAll={() => selectAll(drawnRowIds(scrollRoot))}
+          onClear={clearSelection}
+          onArchive={archiveSelected}
+          onMove={moveSelected}
+          onNewSection={requestBatchSection}
+          onDelete={onDeleteMany ? requestDeleteSelected : undefined}
+        />
+      )}
 
       {/* Anchored to a zero-size point at the cursor, since a Joy Menu has to hang off a button. */}
       <Dropdown open={contextMenu !== null} onOpenChange={(_event, open) => !open && setContextMenu(null)}>
@@ -2334,6 +3012,11 @@ export function SessionList({
           <MenuItem onClick={() => setNameRequest({ kind: 'create' })} data-testid="sidebar-context-new-section-btn">
             New section
           </MenuItem>
+          {projectsOn && (
+            <MenuItem onClick={() => setProjectNameRequest({})} data-testid="sidebar-context-new-project-btn">
+              New project...
+            </MenuItem>
+          )}
         </Menu>
       </Dropdown>
 
@@ -2341,17 +3024,41 @@ export function SessionList({
         <SectionNameDialog request={nameRequest} onSubmit={submitSectionName} onClose={() => setNameRequest(null)} />
       )}
 
+      {projectNameRequest && (
+        <ProjectNameDialog
+          forChat={!!projectNameRequest.sessionId}
+          onSubmit={submitProjectName}
+          onClose={() => setProjectNameRequest(null)}
+        />
+      )}
+
+      {shareRequest && (
+        <ShareConfirmDialog
+          project={shareRequest.project}
+          onConfirm={async dontAskAgain => {
+            await runProjectAdd(shareRequest.sessionId, shareRequest.project, dontAskAgain);
+            setShareRequest(null);
+          }}
+          onCancel={() => {
+            const { sessionId } = shareRequest;
+            setShareRequest(null);
+            requestAnimationFrame(() => focusRowMenuButton(scrollRoot, sessionId));
+          }}
+        />
+      )}
+
       {messageTarget && <MessageSessionDialog session={messageTarget} onClose={() => setMessageTarget(null)} />}
 
-      {bulkDeleteIds && (
+      {bulkDeleteTargets && (
         <BulkDeleteDialog
-          count={bulkDeleteIds.length}
-          onConfirm={() => {
-            target.current.onDeleteMany?.(bulkDeleteIds);
-            setSelection(NO_SELECTION);
-            setBulkDeleteIds(null);
+          sessions={bulkDeleteTargets}
+          hiddenCount={bulkDeleteHidden}
+          defaultRemoveWorktree={!bulkDeleteKeepWorktree}
+          onConfirm={requests => {
+            deleteConfirmed(bulkDeleteTargets, requests);
+            setBulkDeleteTargets(null);
           }}
-          onClose={() => setBulkDeleteIds(null)}
+          onClose={() => setBulkDeleteTargets(null)}
         />
       )}
     </Stack>

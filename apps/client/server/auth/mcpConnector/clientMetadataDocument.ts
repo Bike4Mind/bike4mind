@@ -14,6 +14,9 @@ import {
   isResponseTooLargeError,
   SsrfError,
 } from '@bike4mind/server-utils/utils/ssrfProtection';
+import { isLoopbackHttp } from './redirectUri';
+
+export { redirectUriMatches } from './redirectUri';
 
 export const CIMD_FETCH_TIMEOUT_MS = 5_000;
 export const CIMD_MAX_BYTES = 64 * 1024;
@@ -21,8 +24,6 @@ export const CIMD_CACHE_TTL_MS = 5 * 60 * 1000;
 const CIMD_CACHE_MAX_ENTRIES = 200;
 const MAX_CLIENT_ID_LENGTH = 2048;
 const MAX_CLIENT_NAME_LENGTH = 100;
-
-const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 export class ClientMetadataError extends Error {
   constructor(message: string) {
@@ -59,8 +60,6 @@ export function isClientMetadataDocumentUrl(clientId: string): boolean {
   return url.href === clientId;
 }
 
-const isLoopbackHttp = (url: URL) => url.protocol === 'http:' && LOOPBACK_HOSTNAMES.has(url.hostname);
-
 /** A registered redirect URI must be https on the client_id's own origin, or http on a loopback host. */
 function isAllowedRegisteredRedirect(redirectUri: string, clientIdUrl: URL): boolean {
   if (/\s/.test(redirectUri) || redirectUri.includes('#')) return false;
@@ -68,26 +67,6 @@ function isAllowedRegisteredRedirect(redirectUri: string, clientIdUrl: URL): boo
   if (!url || url.username || url.password) return false;
   if (url.protocol === 'https:') return url.origin === clientIdUrl.origin;
   return isLoopbackHttp(url);
-}
-
-/**
- * Whether the authorization request's `redirect_uri` matches a registered one: exactly, or for a loopback redirect
- * on any port (RFC 8252 7.3), since a native client binds whatever port is free at sign-in.
- */
-export function redirectUriMatches(requested: string, registered: readonly string[]): boolean {
-  if (registered.includes(requested)) return true;
-  const url = parseUrl(requested);
-  if (!url || !isLoopbackHttp(url) || requested.includes('#')) return false;
-  return registered.some(candidate => {
-    const allowed = parseUrl(candidate);
-    return (
-      !!allowed &&
-      isLoopbackHttp(allowed) &&
-      allowed.hostname === url.hostname &&
-      allowed.pathname === url.pathname &&
-      allowed.search === url.search
-    );
-  });
 }
 
 const DocumentSchema = z.object({

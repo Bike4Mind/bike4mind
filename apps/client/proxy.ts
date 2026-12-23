@@ -13,6 +13,7 @@ import {
 import type { NextRequest } from 'next/server';
 import { allowsUsercontentRequest } from '@bike4mind/server-utils/utils/usercontentRequest';
 import { HOP_PARAM } from '@bike4mind/server-utils/lib/hopNames';
+import { CAMPAIGN_WEB_VERSION_PATH } from '@bike4mind/server-utils/email/campaignWebVersion';
 import { redactTokenPath } from './server/middlewares/requestLogUrl';
 
 // Blocks path traversal and null-byte injection before reaching the ISR cache layer (#7190)
@@ -22,6 +23,13 @@ const BACKSLASH_PATTERN = /\\/;
 // Must match the filenames scripts/copy-pdf-worker.mjs writes: versioned and legacy unversioned.
 const PDF_WORKER_PATH = /^\/pdf\.worker(-\d+\.\d+\.\d+)?\.min\.mjs$/;
 const SIGNED_FILE_CONTENT_PATH = /^\/api\/files\/[^/]+\/content$/;
+// Exactly one token segment, as the next.config rewrite matches; a deeper path falls to the SPA and keeps the app headers.
+// Case-sensitive because the deployed rewrite is: a mixed-case prefix never reaches the handler's own headers.
+const EMAIL_WEB_VERSION_REWRITE_PATH = new RegExp(`^${CAMPAIGN_WEB_VERSION_PATH}/[^/]+$`);
+const EMAIL_WEB_VERSION_ANY_CASE_PATH = new RegExp(`^${CAMPAIGN_WEB_VERSION_PATH}/([^/]+)$`, 'i');
+const EMAIL_WEB_VERSION_API_PATH = new RegExp(`^/api${CAMPAIGN_WEB_VERSION_PATH}/[^/]+$`);
+const isEmailWebVersionPath = (pathname: string) =>
+  EMAIL_WEB_VERSION_REWRITE_PATH.test(pathname) || EMAIL_WEB_VERSION_API_PATH.test(pathname);
 
 // Stamped by the router's viewer-request function on every request it forwards; must stay in
 // sync with ORIGIN_VERIFY_HEADER in infra/router.ts. ORIGIN_VERIFY_SECRET is set only on
@@ -105,6 +113,14 @@ export function proxy(request: NextRequest) {
     return new NextResponse('Not found', { status: 404 });
   }
 
+  // The token is case-sensitive, so only the prefix is normalized.
+  const anyCaseWebVersion = EMAIL_WEB_VERSION_ANY_CASE_PATH.exec(pathname);
+  if (anyCaseWebVersion && !EMAIL_WEB_VERSION_REWRITE_PATH.test(pathname)) {
+    const target = new URL(request.url);
+    target.pathname = `${CAMPAIGN_WEB_VERSION_PATH}/${anyCaseWebVersion[1]}`;
+    return NextResponse.redirect(target, 308);
+  }
+
   // Strip the origin secret before route handlers see it, so nothing that logs headers leaks it.
   let response: NextResponse;
   if (originSecret) {
@@ -170,9 +186,9 @@ export function proxy(request: NextRequest) {
   const scriptSrcPolicy = `'self' 'unsafe-inline'${wasmUnsafeEval}${devUnsafeEval} blob: https://accounts.google.com https://js.stripe.com https://apis.google.com https://cdn.jsdelivr.net https://www.googletagmanager.com https://www.redditstatic.com https://connect.facebook.net https://challenges.cloudflare.com`;
   const styleSrcPolicy = `'self' 'unsafe-inline'`;
 
-  // Deployment's own files subdomain for CSP, derived from the account-tied SERVER_DOMAIN with
-  // no brand fallback (#9310/#9306); empty when unconfigured.
-  const filesOrigin = resolveFilesOrigin(process.env.SERVER_DOMAIN);
+  // The shared-dev stage's files subdomain, derived from the account-tied SERVER_DOMAIN with
+  // no brand fallback (#9310/#9306); empty on every other stage or when unconfigured.
+  const filesOrigin = resolveFilesOrigin(process.env.SERVER_DOMAIN, process.env.SEED_STAGE_NAME);
   const filesHost = filesOrigin ? ` ${filesOrigin}` : '';
 
   // Operator blog host for the optional blog-integration feature, driven by the same
@@ -231,6 +247,9 @@ export function proxy(request: NextRequest) {
   // Source chip favicons: google.com/s2/favicons redirects to a t*.gstatic.com host and CSP checks
   // each redirect hop. connect-src too, for the service worker's re-fetch (see mapTileHost).
   const gstaticHost = ' https://*.gstatic.com';
+  // Newsletter images are hosted on the marketing site. The admin Email Marketing previews render the
+  // email in a srcdoc iframe, which inherits this policy, so the host has to be in img-src here.
+  const newsletterAssetHost = ' https://bike4mind.com';
   // With a status site the in-app status page and banner fetch its /data/v1 files.
   const statusSiteOrigin = resolveStatusSiteOrigin(process.env.NEXT_PUBLIC_STATUS_PAGE_URL);
   const statusSiteHost = statusSiteOrigin ? ` ${statusSiteOrigin}` : '';
@@ -239,7 +258,7 @@ export function proxy(request: NextRequest) {
     default-src 'self';
     script-src ${scriptSrcPolicy}${pyodideHost};
     style-src ${styleSrcPolicy};
-    img-src 'self' blob: data: https://*.amazonaws.com https://www.google.com${gstaticHost} https://*.cloudfront.net${filesHost}${blogHost} https://avatars.githubusercontent.com https://*.google-analytics.com https://alb.reddit.com https://www.facebook.com${mapTileHost}${socialImageHosts}${objectStoreHost}${whatsNewUpstreamHost};
+    img-src 'self' blob: data: https://*.amazonaws.com https://www.google.com${gstaticHost} https://*.cloudfront.net${filesHost}${blogHost} https://avatars.githubusercontent.com https://*.google-analytics.com https://alb.reddit.com https://www.facebook.com${newsletterAssetHost}${mapTileHost}${socialImageHosts}${objectStoreHost}${whatsNewUpstreamHost};
     font-src 'self' https://fonts.gstatic.com https://fonts.googleapis.com data:;
     connect-src 'self' https://*.amazonaws.com wss://*.amazonaws.com https://*.googleapis.com https://*.google.com https://api.bigdatacloud.net https://*.anthropic.com https://*.mail.anthropic.com https://*.stripe.com ws://localhost:* wss://localhost:* http://127.0.0.1:48732 http://localhost:48732 https://*.openai.com https://*.cloudfront.net${filesHost}${blogHost} https://cdn.jsdelivr.net${pyodideHost} https://*.google-analytics.com https://pixel-config.reddit.com https://alb.reddit.com https://www.facebook.com https://challenges.cloudflare.com${elevenLabsHost} wss://*.elevenlabs.io https://*.livekit.cloud wss://*.livekit.cloud${desktopReleasesApiHost}${mapTileHost}${gstaticHost}${socialImageHosts}${objectStoreHost}${whatsNewUpstreamHost}${statusSiteHost};
     frame-src 'self' blob: https://challenges.cloudflare.com https://accounts.google.com https://js.stripe.com https://hooks.stripe.com https://docs.google.com https://drive.google.com https://sheets.google.com https://slides.google.com https://forms.google.com https://www.youtube-nocookie.com;
@@ -274,12 +293,15 @@ export function proxy(request: NextRequest) {
   // The global CSP would clobber that, and `X-Frame-Options: SAMEORIGIN` would block
   // the external framing the feature exists for. Middleware matches the PRE-rewrite
   // path, hence `/embed/` here; `/api/embed/*` is already covered by the `/api/` line.
+  // `/email/view/<token>` (a campaign's web version) rewrites to /api/email/view, which sets a CSP for
+  // untrusted email HTML and its own Referrer-Policy (webVersionPageHeaders).
   if (
     !pathname.startsWith('/api/') &&
     !pathname.startsWith('/p/') &&
     !pathname.startsWith('/uc/') &&
     !pathname.startsWith('/a/') &&
-    !pathname.startsWith('/embed/')
+    !pathname.startsWith('/embed/') &&
+    !isEmailWebVersionPath(pathname)
   ) {
     response.headers.set('Content-Security-Policy', cspHeader);
     response.headers.set('X-Frame-Options', 'SAMEORIGIN');
@@ -299,7 +321,12 @@ export function proxy(request: NextRequest) {
   // A verified-hop landing carries a single-use token in its query until the page takes it off the
   // URL at bootstrap (visitBeacon.ts). `strict-origin` keeps it out of the Referer of everything the
   // page requests before then, same-origin requests included, which the default would send in full.
-  if (!pathname.startsWith('/a/') && !pathname.startsWith('/embed/') && !SIGNED_FILE_CONTENT_PATH.test(pathname)) {
+  if (
+    !pathname.startsWith('/a/') &&
+    !pathname.startsWith('/embed/') &&
+    !isEmailWebVersionPath(pathname) &&
+    !SIGNED_FILE_CONTENT_PATH.test(pathname)
+  ) {
     response.headers.set(
       'Referrer-Policy',
       request.nextUrl.searchParams.has(HOP_PARAM) ? 'strict-origin' : 'strict-origin-when-cross-origin'

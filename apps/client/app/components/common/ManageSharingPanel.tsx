@@ -4,6 +4,8 @@ import { ShareActions } from './ShareActions';
 import { AccessGateEditor } from './AccessGateEditor';
 import { EmbedAllowlistEditor } from './EmbedAllowlistEditor';
 import { DiscoverableToggle } from './DiscoverableToggle';
+import { ExploreListingToggle } from './ExploreListingToggle';
+import { useUser } from '@client/app/contexts/UserContext';
 import { getPublishedManageState, type PublishAccessGateRead } from '@client/app/utils/publishApi';
 
 export interface ManageSharingPanelProps {
@@ -18,7 +20,7 @@ export interface ManageSharingPanelProps {
 }
 
 /**
- * Per-artifact sharing manager: social share row + access gate + embed allowlist,
+ * Per-artifact sharing manager: social share row + access gate + search and Explore listing + embed allowlist,
  * all editable without re-publishing. Mounted (lazily) inside a Live Artifacts row.
  * Seeds the gate + embed list from the live record on mount; the gate and
  * visibility together decide whether the embed editor is offered (open-public only).
@@ -28,6 +30,9 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
   const [gate, setGate] = useState<PublishAccessGateRead>(null);
   const [initialOrigins, setInitialOrigins] = useState<string[]>([]);
   const [initialDiscoverable, setInitialDiscoverable] = useState(false);
+  const [listedInExplore, setListedInExplore] = useState(false);
+  const [ownerId, setOwnerId] = useState<string | null>(null);
+  const currentUserId = useUser(s => s.currentUser?.id);
 
   useEffect(() => {
     let active = true;
@@ -38,6 +43,8 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
         setGate(state.accessGate);
         setInitialOrigins(state.embedOrigins);
         setInitialDiscoverable(state.discoverable);
+        setListedInExplore(state.listedInExplore);
+        setOwnerId(state.ownerId);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -48,6 +55,12 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
   }, [publicId]);
 
   const isOpenPublic = visibility === 'public' && gate === null;
+  // The row's visibility changes only after its write lands, which is when the server clears the listing.
+  const [seenVisibility, setSeenVisibility] = useState(visibility);
+  if (visibility !== seenVisibility) {
+    setSeenVisibility(visibility);
+    if (visibility !== 'public') setListedInExplore(false);
+  }
 
   if (loading) {
     return (
@@ -67,6 +80,8 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
         initialGate={gate}
         onGateChange={next => {
           setGate(next);
+          // A gate that lands clears the listing on the server.
+          if (next !== null) setListedInExplore(false);
           onGateChange?.(next);
         }}
       />
@@ -76,6 +91,15 @@ export function ManageSharingPanel({ publicId, title, shareUrl, visibility, onGa
         initialDiscoverable={initialDiscoverable}
         isOpenPublic={isOpenPublic}
         testIdPrefix="manage-discoverable"
+      />
+      <Divider />
+      <ExploreListingToggle
+        publicId={publicId}
+        listed={listedInExplore}
+        onListedChange={setListedInExplore}
+        eligible={isOpenPublic}
+        isOwner={!!currentUserId && ownerId === String(currentUserId)}
+        testIdPrefix="manage-explore-listing"
       />
       {isOpenPublic && <Divider />}
       <EmbedAllowlistEditor

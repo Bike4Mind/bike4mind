@@ -87,6 +87,7 @@ export const DEEPSEEK_OFF_PEAK: OffPeakPricing = {
  * @see https://api-docs.deepseek.com/api/create-chat-completion
  */
 export class DeepSeekBackend implements ICompletionBackend {
+  readonly supportsSingleAttempt = true;
   private _baseUrl = 'https://api.deepseek.com';
   private _api: OpenAI;
   private logger: Logger;
@@ -164,7 +165,7 @@ export class DeepSeekBackend implements ICompletionBackend {
     callback: (text: (string | null | undefined)[], completionInfo: CompletionInfo) => Promise<void>,
     toolsUsed: Array<RecordableToolUse> = []
   ): Promise<void> {
-    const retrySignal = getAbortAwareRetrySignal(options);
+    const retrySignal = getAbortAwareRetrySignal(options, this.supportsSingleAttempt);
     this.currentModel = model;
 
     const toolCallCount = options._internal?.toolCallCount ?? 0;
@@ -293,7 +294,11 @@ export class DeepSeekBackend implements ICompletionBackend {
       usageArrivedAt = created instanceof Stream ? undefined : Date.now();
       return created;
     };
-    const response = retrySignal ? await retryAbortAware(create, retrySignal) : await create();
+    const response = retrySignal
+      ? await retryAbortAware(create, retrySignal, {
+          ...(options.retryMode === 'single-attempt' ? { maxAttempts: 1 } : {}),
+        })
+      : await create();
     let inputTokens = 0;
     let outputTokens = 0;
 

@@ -139,6 +139,16 @@ describe('FilesSection message-scoped files', () => {
     expect(screen.getByTestId('files-section-message-scope-chip-m1').textContent).toMatch(/one message/i);
   });
 
+  it('tags a system prompt file, and an extensionless text file as plain text', () => {
+    systemFiles = [fab('sys1', 'policy.pdf')];
+    workBenchFiles = [fab('w1', 'notes', 'me', 'text/plain'), fab('w2', 'roster.pdf')];
+    renderPanel();
+
+    expect(screen.getByTestId('files-section-system-chip-sys1').textContent).toBe('System prompt');
+    expect(screen.getByTestId('files-section-plain-text-chip-w1').textContent).toBe('Plain text');
+    expect(screen.queryByTestId('files-section-plain-text-chip-w2')).toBeNull();
+  });
+
   it('promotes through the shared writer, leaving project propagation at its default', () => {
     messageFiles = [fab('m1', 'roster.pdf')];
     renderPanel();
@@ -276,6 +286,28 @@ describe('FilesSection message-scoped files', () => {
     // isChunking:false) and re-arm the button mid-rebuild.
     vi.advanceTimersByTime(5000);
     expect(mockInvalidateQueries).not.toHaveBeenCalled();
+  });
+
+  it('names the remove button after its file, keeping &, / and quotes literal', () => {
+    // An icon-only button needs an accessible name; the name is built from the file's own text.
+    const name = 'A/B & "C".txt';
+    workBenchFiles = [fab('w1', name)];
+
+    renderPanel();
+
+    const btn = screen.getByRole('button', { name: `Remove ${name} from this chat` });
+    expect(btn.getAttribute('data-testid')).toBe('files-section-remove-btn-w1');
+    fireEvent.click(btn);
+    expect(mockRemove).toHaveBeenCalledWith(expect.anything(), 'w1');
+  });
+
+  it('names the remove button with the full file name, not the truncated row label', () => {
+    const name = 'quarterly-board-review-notes-final-v2.pdf';
+    workBenchFiles = [fab('w2', name)];
+
+    renderPanel();
+
+    expect(screen.getByRole('button', { name: `Remove ${name} from this chat` })).toBeTruthy();
   });
 
   it('renders distinct reprocess testids when the same file id appears in both lists', () => {

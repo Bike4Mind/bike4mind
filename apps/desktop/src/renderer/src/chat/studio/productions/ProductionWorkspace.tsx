@@ -15,7 +15,6 @@ import {
   STUDIO_OUTPUT_ASPECT_RATIOS,
   STUDIO_OUTPUT_DEFAULT_SIZES,
   shiftSyncedCaptions,
-  studioTimelineFileIds,
   type ProductionAction,
   type StudioCompositionResponse,
   type StudioTimeline,
@@ -40,6 +39,7 @@ import TimelineTracks, { type AddClipRequest } from './TimelineTracks';
 import { useAutosave, useTimelineAutosave, type AutosaveStatus, type TimelineEditorIssue } from './useAutosave';
 import { usePlaybackClock, usePlaybackTime, type PlaybackClock } from './usePlaybackClock';
 import {
+  timelineMediaFileIds,
   useProductionActions,
   useProductionAssets,
   useProductionEditorState,
@@ -183,6 +183,7 @@ type BodyProps = StageProps & {
   onCopyCreated: (copy: ProductionDetail) => void;
   onExitError: (message: string) => void;
   lockedByDirector: boolean;
+  screens: readonly string[];
 };
 
 function WorkspaceBody({
@@ -197,6 +198,7 @@ function WorkspaceBody({
   onCopyCreated,
   onExitError,
   lockedByDirector,
+  screens,
   renderHeader,
   notices,
   stage,
@@ -217,7 +219,7 @@ function WorkspaceBody({
   const [editError, setEditError] = useState<string | null>(null);
 
   const assetIds = useMemo(() => {
-    const ids = new Set(studioTimelineFileIds(timeline));
+    const ids = new Set(timelineMediaFileIds(timeline));
     for (const shot of shots) {
       const fileId = shotTimelineFileId(shot);
       if (fileId) ids.add(fileId);
@@ -225,7 +227,7 @@ function WorkspaceBody({
     }
     return [...ids];
   }, [timeline, shots]);
-  const assets = useProductionAssets(api, assetIds, syncs);
+  const assets = useProductionAssets(api, assetIds, syncs, id);
   const { files, context, reportDuration } = useTimelineFiles(timeline, assets);
   const clipMeta = useMemo(() => buildClipMeta(timeline, shots, assets), [timeline, shots, assets]);
 
@@ -375,6 +377,7 @@ function WorkspaceBody({
             actionsBlocked={actionsBlocked}
             onShotsChange={setShots}
             onTimelineChange={setTimeline}
+            screens={screens}
           />
         </TabPanel>
         <TabPanel value="edit" keepMounted sx={{ px: 0 }} data-testid="production-stage-edit">
@@ -467,6 +470,8 @@ function WorkspaceBody({
   );
 }
 
+const NO_SCREENS: readonly string[] = [];
+
 /**
  * A production's editor below its title: the header's size chips and save state, then one stage at a time (Brief,
  * Shots, Edit, Export). Shots and timeline are local drafts that autosave on their own. While an AI action runs
@@ -483,6 +488,7 @@ export function ProductionWorkspace({
   onExitError,
   lockedByDirector = false,
   syncSignal = 0,
+  screens = NO_SCREENS,
   ...stageProps
 }: StageProps & {
   api: ProductionsEditingApi;
@@ -497,6 +503,8 @@ export function ProductionWorkspace({
   /** The director is changing the production, so nothing here may be edited or saved. */
   lockedByDirector?: boolean;
   syncSignal?: number;
+  /** Project screenshots (Files ids) a shot can use as its take, best first. */
+  screens?: readonly string[];
 }) {
   const editor = useProductionEditorState(api, id);
   const actions = useProductionActions(api, id, editor.refresh);
@@ -547,6 +555,7 @@ export function ProductionWorkspace({
       onCopyCreated={onCopyCreated}
       onExitError={onExitError}
       lockedByDirector={lockedByDirector}
+      screens={screens}
       {...stageProps}
     />
   );

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createHash } from 'node:crypto';
+import type { McpConfirmation } from '@bike4mind/database';
 import { ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import {
   BadRequestError,
@@ -23,6 +24,7 @@ const m = vi.hoisted(() => ({
   createConfirmation: vi.fn(),
   deleteFile: vi.fn(),
   anyTemporarySession: vi.fn(),
+  audience: vi.fn(),
 }));
 
 vi.mock('@bike4mind/server-utils/sessions/temporarySessionGuard', () => ({
@@ -45,10 +47,14 @@ vi.mock('@bike4mind/database', () => ({
   },
   liveShareTokens: (...a: unknown[]) => m.liveTokens(...a),
   mcpConfirmationRepository: { create: (...a: unknown[]) => m.createConfirmation(...a) },
+  Organization: {
+    findById: (id: string) => ({ select: () => ({ lean: async () => ({ name: id === 'org_a' ? 'Atlas' : 'Acme' }) }) }),
+  },
 }));
 const GATED_FIELDS = [
   'ownerId',
   'visibility',
+  'organizationId',
   'commentPolicy',
   'embedOrigins',
   'gatedToGroupId',
@@ -62,6 +68,7 @@ function projectGated(doc: unknown, fields: string): unknown {
 vi.mock('@server/services/publish/organizationPolicy', () => ({
   assertPublicationPublicLink: (...a: unknown[]) => m.policy(...a),
 }));
+vi.mock('@server/services/publish/organizationAudience', () => ({ organizationAudience: m.audience }));
 vi.mock('@server/services/publish/checkPublishQuota', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, unknown>;
   return { ...actual, checkPublishQuota: (...a: unknown[]) => m.quota(...a) };
@@ -108,6 +115,10 @@ const failure = async (p: Promise<unknown>) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.audience.mockImplementation(async (page: { tier: string; visibility: string }) => ({
+    ok: true,
+    organizationId: page.visibility === 'organization' && page.tier !== 'organization' ? 'org_owner' : null,
+  }));
   m.findOne.mockReset().mockReturnValue(null);
   m.findOneAndUpdate.mockReset().mockReturnValue({ visibility: 'private', publicId: 'pub1' });
   m.download.mockReset();
@@ -366,6 +377,42 @@ describe('finalizeBundle', () => {
     expect(m.policy).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', credential }));
   });
 
+  it('records the org a personal page published at organization visibility is shared with', async () => {
+    setDraft(manifest({ visibility: 'organization' }));
+    await run();
+    expect(m.audience).toHaveBeenCalledWith({
+      tier: 'user',
+      visibility: 'organization',
+      ownerId: 'owner1',
+      current: null,
+    });
+    const set = (m.findOneAndUpdate.mock.calls[0][1] as { $set: Record<string, unknown> }).$set;
+    expect(set).toMatchObject({ visibility: 'organization', organizationId: 'org_owner' });
+  });
+
+  it('keeps the org of a republished page that is already organization-visible, under its owner', async () => {
+    setDraft(manifest({ visibility: 'organization' }));
+    m.findOne.mockReturnValue({
+      publicId: 'p',
+      ownerId: 'page-owner',
+      publishedAt: new Date(),
+      size: {},
+      visibility: 'organization',
+      organizationId: 'org_a',
+    });
+    await run({ user: { ...user, isAdmin: true } });
+    expect(m.audience).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'page-owner', current: 'org_a' }));
+  });
+
+  it('refuses organization visibility with 400 invalid_override when the owner has no org, writing nothing', async () => {
+    m.audience.mockResolvedValueOnce({ ok: false, code: 'invalid_override', error: 'no org' });
+    setDraft(manifest({ visibility: 'organization' }));
+    const err = await failure(run());
+    expect(err?.statusCode).toBe(400);
+    expect(codeOf(err)).toBe('invalid_override');
+    expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+  });
+
   it('answers 409 slug_taken when a create-only draft finds a page that appeared after the upload', async () => {
     setDraft(manifest({ createOnly: true }));
     m.findOne.mockReturnValue({ publicId: 'p', ownerId: 'page-owner', publishedAt: new Date(), size: {} });
@@ -451,10 +498,56 @@ describe('finalizeBundle', () => {
       expect(m.findOneAndUpdate).not.toHaveBeenCalled();
     });
 
+    it('names and freezes the organization an organization publish shares the page with', async () => {
+      setDraft(manifest({ visibility: 'organization', allowanceActionId: 'act-1' }));
+      expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
+      const [pending] = m.createConfirmation.mock.calls[0] as [Record<string, Record<string, unknown>>];
+      expect(pending.frozen).toMatchObject({ visibility: 'organization', organizationId: 'org_owner' });
+      expect(pending.summary).toMatchObject({ to: 'organization', to_organization: 'Acme' });
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
     it('publishes within the ceiling without asking', async () => {
       await run({ credential: key('public') });
       expect(m.createConfirmation).not.toHaveBeenCalled();
       expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+    });
+
+    it('replays an organization move only while both confirmed organizations still match', async () => {
+      const existing = {
+        publicId: 'pub1',
+        ownerId: 'owner1',
+        visibility: 'organization',
+        organizationId: 'org_a',
+      };
+      setDraft(manifest({ visibility: 'organization', allowanceActionId: 'act-1' }));
+      m.findOne.mockReturnValue(existing);
+
+      await expect(run({ credential: key('private') })).rejects.toMatchObject({ statusCode: 202 });
+      const [pending] = m.createConfirmation.mock.calls[0] as [
+        Pick<McpConfirmation, 'operation' | 'frozen' | 'summary'>,
+      ];
+      expect(pending.summary).toMatchObject({ from_organization: 'Atlas', to_organization: 'Acme' });
+      const { operation, frozen } = pending;
+      const credential = key('private', { confirmation: { id: 'conf-1', operation, frozen } });
+      const stale = { statusCode: 409, additionalInfo: { errorCode: 'confirmation_stale' } };
+
+      m.findOne.mockReturnValueOnce({ ...existing, organizationId: 'org_other' });
+      await expect(run({ credential })).rejects.toMatchObject(stale);
+
+      m.audience.mockResolvedValueOnce({ ok: true, organizationId: 'org_other' });
+      await expect(run({ credential })).rejects.toMatchObject(stale);
+      expect(m.upload).not.toHaveBeenCalled();
+      expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+      expect(m.createConfirmation).toHaveBeenCalledTimes(1);
+
+      await run({ credential });
+      expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+      expect(m.findOneAndUpdate).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ $set: expect.objectContaining({ organizationId: 'org_owner' }) }),
+        expect.anything()
+      );
     });
 
     describe('onto a page with a standing agent permission', () => {
@@ -465,6 +558,21 @@ describe('finalizeBundle', () => {
         m.findOne.mockReturnValue({ ...existing, agentUpdatePermission: grant });
         await run({ credential: key('private') });
         expect(m.createConfirmation).not.toHaveBeenCalled();
+        expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
+      });
+
+      it('asks when the republish moves an organization page to another organization, not while it keeps it', async () => {
+        const orgGrant = { ...grant, visibility: 'organization' };
+        const orgPage = { ...existing, visibility: 'organization', agentUpdatePermission: orgGrant };
+        setDraft(manifest({ visibility: 'organization', allowanceActionId: 'act-1' }));
+
+        m.findOne.mockReturnValue({ ...orgPage, organizationId: 'org_a' });
+        expect(await failure(run({ credential: key('private') }))).toMatchObject({ statusCode: 202 });
+        expect(m.findOneAndUpdate).not.toHaveBeenCalled();
+
+        m.findOne.mockReturnValue({ ...orgPage, organizationId: 'org_owner' });
+        await run({ credential: key('private') });
+        expect(m.createConfirmation).toHaveBeenCalledTimes(1);
         expect(m.findOneAndUpdate).toHaveBeenCalledTimes(1);
       });
 
@@ -938,6 +1046,18 @@ describe('finalizeBundle', () => {
       m.findOne.mockReturnValue(prev());
       await run();
       expect(savedSet().commentPolicy).toBe('open');
+    });
+
+    it('clears the Explore listing when a republish leaves public, and leaves it alone on a public one', async () => {
+      m.findOne.mockReturnValue(prev());
+      setDraft(manifest({ visibility: 'private' }));
+      await run();
+      expect(savedSet()).toMatchObject({ visibility: 'private', listedInExplore: false });
+
+      m.findOneAndUpdate.mockClear();
+      setDraft(manifest({ visibility: 'public' }));
+      await run();
+      expect(savedSet()).not.toHaveProperty('listedInExplore');
     });
 
     it('maps a ConflictError from the resolver straight through', async () => {

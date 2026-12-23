@@ -102,7 +102,7 @@ export const CreditUsageChart: React.FC<CreditUsageChartProps> = ({
             dataKey="x"
             ticks={ticks}
             interval={0}
-            height={45}
+            height={style.px(45)}
             tick={style.tick}
             tickLine={style.tickLine}
             tickSize={5}
@@ -112,7 +112,7 @@ export const CreditUsageChart: React.FC<CreditUsageChartProps> = ({
           />
           <YAxis
             domain={['auto', 'auto']}
-            width={60}
+            width={style.px(60)}
             tick={style.tick}
             tickLine={style.tickLine}
             tickSize={5}

@@ -1,5 +1,6 @@
 import type { FabFileNotice } from '@bike4mind/utils';
 import type { IFabFileRepository } from '@bike4mind/common';
+import { canonicalId } from '../utils/objectIds';
 
 export type UnresolvedFileIdsLookup = Pick<
   IFabFileRepository,
@@ -38,10 +39,10 @@ export const classifyUnresolvedFileIds = async (
     fabFiles.findExistingIdsIncludingDeletedByIds(candidates),
     fabFiles.findExistingIdsByIds(candidates),
   ]);
-  const existing = new Set(anyRow);
-  const live = new Set(liveRow);
+  const existing = new Set(anyRow.map(canonicalId));
+  const live = new Set(liveRow.map(canonicalId));
   return {
-    gone: candidates.filter(id => !existing.has(id)),
-    softDeleted: candidates.filter(id => existing.has(id) && !live.has(id)),
+    gone: candidates.filter(id => !existing.has(canonicalId(id))),
+    softDeleted: candidates.filter(id => existing.has(canonicalId(id)) && !live.has(canonicalId(id))),
   };
 };

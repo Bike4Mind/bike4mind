@@ -6,8 +6,7 @@ import type { MinimalLogger } from '../publish/minimalLogger';
 
 /**
  * CloudFront invalidation on the Router distribution, which serves `/p/*` and the app-file
- * prefixes. Best-effort throughout: a failed invalidation is logged and never thrown, so
- * it cannot fail the delete that triggered it. The frontend lambda and the account-deletion sweep
+ * prefixes. Callers normally treat invalidation as best-effort. The frontend lambda and the account-deletion sweep
  * already hold `cloudfront:CreateInvalidation` on this distribution (infra/web.ts, infra/cron.ts).
  */
 
@@ -71,11 +70,12 @@ export async function sendInvalidation(
  * a handful in flight per distribution, shared with publish takedowns. A set over
  * MAX_PATHS_PER_BATCH becomes one `/<first segment>/*` wildcard per prefix, so a large purge spends
  * a few wildcard slots rather than the shared exact-path quota; callers that need exact paths keep
- * each flush within MAX_PATHS_PER_BATCH. Never throws.
+ * each flush within MAX_PATHS_PER_BATCH. With requireSuccess, a rejected CloudFront request throws
+ * so the caller can retain retry state. Deployments without a linked Router still no-op.
  */
 export async function invalidateRouterPaths(
   paths: string[],
-  { label, logger }: { label: string; logger?: MinimalLogger }
+  { label, logger, requireSuccess = false }: { label: string; logger?: MinimalLogger; requireSuccess?: boolean }
 ): Promise<void> {
   const exact = [...new Set(paths.filter(p => p.startsWith('/') && !p.includes('*')))];
   if (exact.length === 0) return;
@@ -89,7 +89,8 @@ export async function invalidateRouterPaths(
       `${logTag} ${exact.length} paths exceed one ${MAX_PATHS_PER_BATCH}-path request for ${label}; invalidating ${batch.join(', ')}`
     );
   }
-  await sendInvalidation(distributionId, label, batch, { logTag, referencePrefix: 'media', logger });
+  const issued = await sendInvalidation(distributionId, label, batch, { logTag, referencePrefix: 'media', logger });
+  if (!issued && requireSuccess) throw new Error('Could not start CDN invalidation');
 }
 
 export interface CdnInvalidationBatch {

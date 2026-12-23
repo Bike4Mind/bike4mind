@@ -125,7 +125,8 @@ export const billingHolders = {
       { path: 'metadata.referredUserId', matchBy: 'userId', action: 'anonymize' },
     ],
     unmatchedPaths: {
-      transactionId: 'Ledger idempotency key embedding the inviter and friend ids; unique and immutable.',
+      transactionId:
+        'Ledger idempotency key embedding the user ids of the reward; unique. A gear claim reset re-keys it, still with the user id.',
     },
   },
   ModelPrice: {
@@ -326,5 +327,10 @@ export const billingHolders = {
   UserSubscription: {
     kind: 'holder',
     references: [{ path: 'userId', matchBy: 'userId', action: 'retain', ...FINANCIAL_RECORD }],
+  },
+  // A finished voice call's times and charge; the charge itself stays on the credit ledger.
+  VoiceCall: {
+    kind: 'holder',
+    references: [{ path: 'userId', matchBy: 'userId', action: 'deleteDocument' }],
   },
 } satisfies DataHolderRegistry;

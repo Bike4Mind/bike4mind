@@ -7,6 +7,7 @@
 import {
   adminSettingsRepository,
   agentRepository,
+  cacheRepository,
   fabFileRepository,
   projectRepository,
   sessionRepository,
@@ -37,7 +38,6 @@ import { createElevenLabsConversationalTransport, type ElevenLabsClientBootstrap
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { createModelAdmission } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
 import {
-  BadGatewayError,
   BadRequestError,
   ConflictError,
   ForbiddenError,
@@ -46,7 +46,17 @@ import {
 } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
+import { admitFreeVoiceCall } from '@bike4mind/server-utils/voice/voiceDailyLimit';
+import { refuseFreeVoiceWhenPlanLow } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import { signVoiceSessionToken } from '@server/voice/voiceSessionToken';
+import { assertVoiceAgentCallLengthCapped } from '@server/voice/realtimeVoiceAgent';
+import {
+  MAX_CONCURRENT_VOICE_CALLS_PER_USER,
+  admitVoiceCall,
+  logVoiceProviderFailure,
+  voiceProviderUnavailableError,
+  voiceUserLimitError,
+} from '@bike4mind/server-utils/voice/voiceCallCapacity';
 import {
   MAX_SESSION_SECONDS,
   voiceSessionTokenExpiresAtMs,
@@ -64,10 +74,6 @@ import { Logger } from '@bike4mind/observability';
 const logger = new Logger({ metadata: { service: 'voiceSessions' } });
 
 const DEFAULT_MODEL = ChatModels.CLAUDE_4_6_SONNET as ChatModelName;
-// Mirror v1's concurrency guard so a user (or a leaked session endpoint) can't
-// open unbounded parallel calls, each holding a credit reservation.
-const MAX_CONCURRENT_VOICE_SESSIONS = 2;
-
 // Temporary remap: Claude Opus 4.7 isn't yet usable because the AWS Marketplace
 // subscription for the Bedrock model isn't active. Falls back to 4.6 per-backend
 // (Anthropic to Anthropic, Bedrock to Bedrock) so we don't silently switch
@@ -106,7 +112,17 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
 
   const settings = await getSettingsMap(
     { adminSettings: adminSettingsRepository },
-    { names: ['voiceV2Enabled', 'enforceCredits', 'elevenLabsServerApiKey'], skipCache: true }
+    {
+      names: [
+        'voiceV2Enabled',
+        'enforceCredits',
+        'elevenLabsServerApiKey',
+        'voicePlatformMaxConcurrentCalls',
+        'voicePaidReservedCalls',
+        'freeTierDailyVoiceMinutes',
+      ],
+      skipCache: true,
+    }
   );
 
   if (!getSettingsValue('voiceV2Enabled', settings)) {
@@ -115,14 +131,24 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
 
   const enforceCredits = getSettingsValue('enforceCredits', settings);
 
-  if (enforceCredits && (req.user?.currentCredits ?? 0) <= 0) {
+  // Resolve the owned notebook before applying new-call limits. A reconnect reuses its reservation
+  // and capacity slot, and the token must keep the original hold's deadline.
+  let session: ISessionDocument | null = null;
+  if (sessionId) {
+    if (!isValidObjectId(sessionId)) throw new NotFoundError('Session not found');
+    session = await sessionRepository.findByIdAndUserId(sessionId, req.user.id);
+    if (!session) throw new NotFoundError('Session not found');
+  }
+  const reuseHold = shouldReuseVoiceHold(isReconnect, session, false);
+
+  if (!reuseHold && enforceCredits && (req.user?.currentCredits ?? 0) <= 0) {
     await recordVoiceRefusal(req.user.id, 1, req.user?.currentCredits ?? 0);
     throw insufficientCreditsError('Out of Credits!');
   }
 
-  const activeVoiceCount = await sessionRepository.countActiveVoiceSessionsByUserId(req.user.id);
-  if (activeVoiceCount >= MAX_CONCURRENT_VOICE_SESSIONS) {
-    throw new ForbiddenError(`Maximum ${MAX_CONCURRENT_VOICE_SESSIONS} concurrent voice sessions allowed`);
+  if (!reuseHold) {
+    const activeVoiceCount = await sessionRepository.countActiveVoiceSessionsByUserId(req.user.id);
+    if (activeVoiceCount >= MAX_CONCURRENT_VOICE_CALLS_PER_USER) throw voiceUserLimitError();
   }
 
   // No slot: the call runs on the provider long after this request returns.
@@ -150,164 +176,191 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   await admission.assert(CONVERSATIONAL_VOICE_MODEL_ID);
   await admission.assert(reasoningModelId);
 
-  // Always resolve to a real session row so transcripts can be persisted to it.
-  // Either attach to an existing notebook or create a new one with a voice-flavored
-  // name. The llm-proxy appends voice_transcript quests to this session as the
-  // conversation progresses, so the session won't stay empty in normal use.
-  let session: ISessionDocument | null = null;
-  if (sessionId) {
-    // A malformed id is a 404, not a CastError from deep in the query (CONVENTIONS.md status table).
-    if (!isValidObjectId(sessionId)) throw new NotFoundError('Session not found');
-    session = await sessionRepository.findByIdAndUserId(sessionId, req.user.id);
-    if (!session) {
-      throw new NotFoundError('Session not found');
-    }
-  } else {
-    session = await sessionService.createSession(
-      req.user,
-      { name: `Voice \u2022 ${reasoningModelId}` },
-      {
-        db: {
-          sessions: sessionRepository,
-          projects: projectRepository,
-          fabFiles: fabFileRepository,
-          agents: agentRepository,
+  // Before the notebook, the provider and the hold, so a refused call leaves nothing behind. A
+  // reconnect keeps the slot its call already holds, and is never paused mid-call.
+  if (!reuseHold) await refuseFreeVoiceWhenPlanLow({ user: req.user, logger: req.logger, route: 'v2' });
+  const { slotId, release: releaseSlot } = reuseHold
+    ? { slotId: null, release: async () => {} }
+    : await admitVoiceCall({
+        user: req.user,
+        limits: {
+          // The schema prefaults both to their defaults; `?? 0` only narrows the type.
+          maxConcurrentCalls: getSettingsValue('voicePlatformMaxConcurrentCalls', settings) ?? 0,
+          paidReservedCalls: getSettingsValue('voicePaidReservedCalls', settings) ?? 0,
         },
-        // Imported at CALL time - see the other call sites.
-        // See resolveRetrievalLakeScopeForUser - request-free so the lake arm of the lake-tag
-        // derivation runs here too, not only on the two session routes that have a `req`.
-        resolveLakeAccess: async () =>
-          (
-            await import('@bike4mind/server-utils/dataLakes/resolveRetrievalLakeScope')
-          ).resolveRetrievalLakeScopeForUser(req.user!),
-      },
-      { origin: resolveSessionOrigin(req) }
-    );
-  }
-
-  if (!session) {
-    return res.status(500).json({ error: 'Failed to create or retrieve session' });
-  }
-  const resolvedSessionId = session.id;
-
-  // A reconnect re-attaches to a session that still holds a live reservation from
-  // the original connect. Reuse that hold: skip the second deduction and keep the
-  // original voiceSessionStartedAt, so the single end-reconciliation covers the
-  // whole call (against MAX_SESSION_SECONDS). Without this, every mobile reconnect
-  // would burn another full reserve that's never refunded. Guarded by an explicit
-  // live hold so a stray flag can't skip a real charge.
-  // ElevenLabs: only a hold without the realtime marker.
-  const reuseHold = shouldReuseVoiceHold(isReconnect, session, false);
-  // Decided before signing so the token names the hold this call bills against.
-  const holdStartedAt =
-    reuseHold && session.voiceSessionStartedAt ? new Date(session.voiceSessionStartedAt) : new Date();
-
-  // Sign a session-bound token the proxy verifies on every turn. The browser
-  // forwards it to ElevenLabs; the proxy trusts only these claims, never raw
-  // request-body fields, so the proxy URL can't be used to impersonate a user.
-  // Coerce ids to strings - req.user.organizationId is a Mongo ObjectId, and the
-  // token schema (and JWT payload) require plain strings.
-  const publicLakeScope = requestPublicLakeScope(Boolean(req.apiKeyInfo), undefined);
-  const sessionToken = signVoiceSessionToken(
-    {
-      userId: String(req.user.id),
-      organizationId: req.user.organizationId ? String(req.user.organizationId) : '',
-      sessionId: String(resolvedSessionId),
-      reasoningModelId,
-      ...requestTurnAuth(req),
-      ...(publicLakeScope ? { publicLakeScope } : {}),
-      fileInputsAllowed: fileInputsAllowedFor(req),
-      ...(req.apiKeyInfo?.billingOwnerType ? { apiKeyBillingOwnerType: req.apiKeyInfo.billingOwnerType } : {}),
-      ...(adminRoleWithheldFor(req.apiKeyInfo) ? { adminRoleWithheld: true } : {}),
-      voiceHoldStartedAt: holdStartedAt.toISOString(),
-    },
-    // Expires with the hold's window, not a fresh window per token: ElevenLabs replays it on every
-    // turn, and a reconnect onto the same hold must not extend the call the reserve covers.
-    Math.ceil((voiceSessionTokenExpiresAtMs(holdStartedAt) - Date.now()) / 1000)
-  );
-
-  const transport = createElevenLabsConversationalTransport({
-    apiKey: elevenLabsApiKey,
-    agentId: elevenLabsAgentId,
-  });
-
-  const estimate = transport.estimateCost(MAX_SESSION_SECONDS);
-  const reservedCredits = estimate.creditsToReserve;
-
-  // The hold read before any credit moves; the new hold is written only over it (or over none).
-  const priorHoldStartedAt = session.voiceSessionStartedAt ? new Date(session.voiceSessionStartedAt) : null;
-  // A fresh call writes its hold over this session's, so an earlier call left open is settled first.
-  if (!reuseHold) {
-    await settlePriorVoiceHold(session);
-  }
-
-  if (enforceCredits && !reuseHold && (req.user?.currentCredits ?? 0) < reservedCredits) {
-    await recordVoiceRefusal(req.user.id, reservedCredits, req.user?.currentCredits ?? 0);
-    throw insufficientCreditsError(`Insufficient credits for voice session (requires ~${reservedCredits} credits)`);
-  }
-
-  let createResult;
+        store: cacheRepository,
+        logger: req.logger,
+        route: 'v2',
+      });
+  // Lets the account's next start in; see admitFreeVoiceCall.
+  let releaseStart = async () => {};
+  // From here until the hold opens, any failure gives the slot back.
   try {
-    createResult = await transport.createSession({
-      userId: req.user.id,
-      organizationId: req.user.organizationId ?? '',
-      sessionId: resolvedSessionId,
+    // Only a reconnect that keeps its open hold skips this; any other start is a new call.
+    if (!reuseHold) {
+      ({ release: releaseStart } = await admitFreeVoiceCall({
+        user: req.user,
+        req,
+        limitMinutes: getSettingsValue('freeTierDailyVoiceMinutes', settings) ?? 0,
+        enforceCredits: enforceCredits === true,
+        store: cacheRepository,
+        logger: req.logger,
+        route: 'v2',
+      }));
+    }
+    try {
+      await assertVoiceAgentCallLengthCapped(elevenLabsApiKey, elevenLabsAgentId);
+    } catch (error) {
+      // An agent that lets a call outlast its hold would be billed by ElevenLabs past what we charge.
+      logVoiceProviderFailure(req.logger, '[voice-v2/sessions] default voice agent cannot take calls', error);
+      throw voiceProviderUnavailableError();
+    }
+
+    if (!session) {
+      session = await sessionService.createSession(
+        req.user,
+        { name: `Voice \u2022 ${reasoningModelId}` },
+        {
+          db: {
+            sessions: sessionRepository,
+            projects: projectRepository,
+            fabFiles: fabFileRepository,
+            agents: agentRepository,
+          },
+          // Imported at CALL time - see the other call sites.
+          // See resolveRetrievalLakeScopeForUser - request-free so the lake arm of the lake-tag
+          // derivation runs here too, not only on the two session routes that have a `req`.
+          resolveLakeAccess: async () =>
+            (
+              await import('@bike4mind/server-utils/dataLakes/resolveRetrievalLakeScope')
+            ).resolveRetrievalLakeScopeForUser(req.user!),
+        },
+        { origin: resolveSessionOrigin(req) }
+      );
+    }
+
+    if (!session) {
+      await Promise.all([releaseSlot(), releaseStart()]);
+      return res.status(500).json({ error: 'Failed to create or retrieve session' });
+    }
+    const resolvedSessionId = session.id;
+    const priorHoldStartedAt = session.voiceSessionStartedAt ? new Date(session.voiceSessionStartedAt) : null;
+    const holdStartedAt = reuseHold && priorHoldStartedAt ? priorHoldStartedAt : new Date();
+
+    // Sign a session-bound token the proxy verifies on every turn. The browser
+    // forwards it to ElevenLabs; the proxy trusts only these claims, never raw
+    // request-body fields, so the proxy URL can't be used to impersonate a user.
+    // Coerce ids to strings - req.user.organizationId is a Mongo ObjectId, and the
+    // token schema (and JWT payload) require plain strings.
+    const publicLakeScope = requestPublicLakeScope(Boolean(req.apiKeyInfo), undefined);
+    const sessionToken = signVoiceSessionToken(
+      {
+        userId: String(req.user.id),
+        organizationId: req.user.organizationId ? String(req.user.organizationId) : '',
+        sessionId: String(resolvedSessionId),
+        reasoningModelId,
+        ...requestTurnAuth(req),
+        ...(publicLakeScope ? { publicLakeScope } : {}),
+        fileInputsAllowed: fileInputsAllowedFor(req),
+        ...(req.apiKeyInfo?.billingOwnerType ? { apiKeyBillingOwnerType: req.apiKeyInfo.billingOwnerType } : {}),
+        ...(adminRoleWithheldFor(req.apiKeyInfo) ? { adminRoleWithheld: true } : {}),
+        voiceHoldStartedAt: holdStartedAt.toISOString(),
+      },
+      // Expires with the hold's window, not a fresh window per token: ElevenLabs replays it on every
+      // turn, and a reconnect onto the same hold must not extend the call the reserve covers.
+      Math.ceil((voiceSessionTokenExpiresAtMs(holdStartedAt) - Date.now()) / 1000)
+    );
+
+    const transport = createElevenLabsConversationalTransport({
+      apiKey: elevenLabsApiKey,
+      agentId: elevenLabsAgentId,
+    });
+
+    const estimate = transport.estimateCost(MAX_SESSION_SECONDS);
+    const reservedCredits = estimate.creditsToReserve;
+
+    // A fresh call writes its hold over this session's, so an earlier call left open is settled first.
+    if (!reuseHold) {
+      await settlePriorVoiceHold(session);
+    }
+
+    if (enforceCredits && !reuseHold && (req.user?.currentCredits ?? 0) < reservedCredits) {
+      await recordVoiceRefusal(req.user.id, reservedCredits, req.user?.currentCredits ?? 0);
+      throw insufficientCreditsError(`Insufficient credits for voice session (requires ~${reservedCredits} credits)`);
+    }
+
+    let createResult;
+    try {
+      createResult = await transport.createSession({
+        userId: req.user.id,
+        organizationId: req.user.organizationId ?? '',
+        sessionId: resolvedSessionId,
+        reasoningModelId,
+        tools: [],
+        systemPrompt: '',
+        sessionToken,
+        ...(req.user.voiceOverrideId ? { voiceOverrideId: req.user.voiceOverrideId } : {}),
+        ...(req.user.voiceSystemPromptOverride ? { systemPromptOverride: req.user.voiceSystemPromptOverride } : {}),
+      });
+    } catch (error) {
+      logVoiceProviderFailure(req.logger, '[voice-v2/sessions] transport.createSession failed', error);
+      throw voiceProviderUnavailableError();
+    }
+
+    // The transport interface types the bootstrap as `unknown`; this assignment pins the ElevenLabs
+    // shape to the published response schema at compile time.
+    const clientBootstrap: VoiceClientBootstrap = createResult.clientBootstrap as ElevenLabsClientBootstrap;
+
+    // The reserve and the hold that records it commit together, after the provider call, so a
+    // failure anywhere before this point has nothing to refund. A reconnect keeps the original hold
+    // so end-reconciliation measures the full call duration, not just the post-reconnect segment.
+    // Drops any realtime marker explicitly: a prior realtime hold with no reserve is never claimed, so
+    // its marker would otherwise survive and this ElevenLabs hold would settle as realtime.
+    if (!reuseHold) {
+      const opened = await reserveVoiceHold({
+        userId: req.user.id,
+        sessionId: session.id,
+        priorStartedAt: priorHoldStartedAt,
+        apiKeyId: req.apiKeyInfo?.keyId,
+        apiKeyBillingOwnerType: req.apiKeyInfo?.billingOwnerType,
+        organizationId,
+        spendFreezes: spendFreezeRepository,
+        reservedCredits: enforceCredits ? reservedCredits : null,
+        startedAt: holdStartedAt,
+        realtime: false,
+        callSlotId: slotId,
+        unaffordable: () => {
+          void recordVoiceRefusal(req.user.id, reservedCredits);
+          return insufficientCreditsError(
+            `Insufficient credits for voice session (requires ~${reservedCredits} credits)`
+          );
+        },
+        newAccountSpendCap: newAccountSpendCapAdaptersWithAlert,
+      });
+      if (!opened) {
+        throw new ConflictError('Another voice call on this session started at the same time; retry');
+      }
+    } else {
+      // Settlement or another start may have replaced the hold while ElevenLabs prepared the URL.
+      const currentSession = await sessionRepository.findByIdAndUserId(resolvedSessionId, req.user.id);
+      if (
+        !shouldReuseVoiceHold(true, currentSession, false) ||
+        currentSession?.voiceSessionStartedAt?.getTime() !== holdStartedAt.getTime()
+      ) {
+        throw new ConflictError('This voice call is no longer open; retry');
+      }
+    }
+
+    await releaseStart();
+    return res.status(200).json({
+      session: { id: session.id, name: session.name },
       reasoningModelId,
-      tools: [],
-      systemPrompt: '',
-      sessionToken,
-      ...(req.user.voiceOverrideId ? { voiceOverrideId: req.user.voiceOverrideId } : {}),
-      ...(req.user.voiceSystemPromptOverride ? { systemPromptOverride: req.user.voiceSystemPromptOverride } : {}),
+      clientBootstrap,
     });
   } catch (error) {
-    const errDetail =
-      error instanceof Error
-        ? { message: error.message, stack: error.stack, name: error.name }
-        : { message: String(error) };
-    // The upstream message can echo provider internals, so it stays in the log, not the body.
-    req.logger.error('[voice-v2/sessions] transport.createSession failed', { err: errDetail });
-    throw new BadGatewayError('Failed to provision voice transport');
+    await Promise.all([releaseSlot(), releaseStart()]);
+    throw error;
   }
-
-  // The transport interface types the bootstrap as `unknown`; this assignment pins the ElevenLabs
-  // shape to the published response schema at compile time.
-  const clientBootstrap: VoiceClientBootstrap = createResult.clientBootstrap as ElevenLabsClientBootstrap;
-
-  // The reserve and the hold that records it commit together, after the provider call, so a
-  // failure anywhere before this point has nothing to refund. A reconnect keeps the original hold
-  // so end-reconciliation measures the full call duration, not just the post-reconnect segment.
-  // Drops any realtime marker explicitly: a prior realtime hold with no reserve is never claimed, so
-  // its marker would otherwise survive and this ElevenLabs hold would settle as realtime.
-  if (!reuseHold) {
-    const opened = await reserveVoiceHold({
-      userId: req.user.id,
-      sessionId: session.id,
-      priorStartedAt: priorHoldStartedAt,
-      apiKeyId: req.apiKeyInfo?.keyId,
-      apiKeyBillingOwnerType: req.apiKeyInfo?.billingOwnerType,
-      organizationId,
-      spendFreezes: spendFreezeRepository,
-      reservedCredits: enforceCredits ? reservedCredits : null,
-      startedAt: holdStartedAt,
-      realtime: false,
-      unaffordable: () => {
-        void recordVoiceRefusal(req.user.id, reservedCredits);
-        return insufficientCreditsError(
-          `Insufficient credits for voice session (requires ~${reservedCredits} credits)`
-        );
-      },
-      newAccountSpendCap: newAccountSpendCapAdaptersWithAlert,
-    });
-    if (!opened) {
-      throw new ConflictError('Another voice call on this session started at the same time; retry');
-    }
-  }
-
-  return res.status(200).json({
-    session: { id: session.id, name: session.name },
-    reasoningModelId,
-    clientBootstrap,
-  });
 });
 
 export default handler;

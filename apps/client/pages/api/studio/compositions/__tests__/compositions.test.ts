@@ -169,7 +169,7 @@ describe('/api/studio/compositions routes', () => {
 
       expect(await call(itemHandler, { method: 'GET', query: { id: ID } })).toEqual({
         status: 200,
-        body: { composition: COMPOSITION_JSON },
+        body: { composition: COMPOSITION_JSON, supportsLocalMedia: true },
       });
       expect(mocks.service.getComposition).toHaveBeenCalledWith(USER.id, ADAPTERS, ID);
 

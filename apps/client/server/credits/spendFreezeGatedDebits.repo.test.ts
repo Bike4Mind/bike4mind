@@ -69,6 +69,7 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
   'apps/client/server/dataLakes/runLakeSemanticSearch.ts': [
     ['recordOperationalUsage(', 'gated-by assertSpendNotFrozen earlier in the search'],
   ],
+  'apps/client/server/services/gears/claimReset.ts': [['decrementCreditsIfCovered(userId, debit', CLAWBACK]],
   'apps/client/server/utils/creditPreflight.ts': [['reserveRequestCredits(', VIA_RESERVE]],
   'apps/client/server/utils/transcriptionCost.ts': [
     ['holdPreflightCredits(', `${VIA_RESERVE}; passes the key as spendFreezeApiKey`],
@@ -82,9 +83,6 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
   'apps/workers/src/dataLakes/runLakeResearch.ts': [
     ['recordOperationalUsage(', 'record-only under the platform principal (no debit)'],
     ['recordOperationalUsage(', 'gated-by assertSpendNotFrozen earlier in the run'],
-  ],
-  'apps/workers/src/emailIngestion/emailAnalyzer.ts': [
-    ['recordOperationalUsage(', 'record-only (bypassCreditBilling)'],
   ],
   'packages/server-utils/src/billing/recordSessionOperationalUsage.ts': [
     [

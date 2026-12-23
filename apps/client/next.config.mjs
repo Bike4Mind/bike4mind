@@ -353,6 +353,11 @@ const nextConfig = {
         source: '/r/:code',
         destination: '/api/referrals/visit/:code',
       },
+      // Public web version of a sent email campaign; the handler sets its own CSP and noindex.
+      {
+        source: '/email/view/:token',
+        destination: '/api/email/view/:token',
+      },
       // Hosted MCP server (pages/api/mcp/index.ts), at the bare path MCP clients are given.
       {
         source: '/mcp',

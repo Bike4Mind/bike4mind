@@ -4,7 +4,6 @@ import GraphicEq from '@mui/icons-material/GraphicEq';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import type { Mode } from '@elevenlabs/client';
 import { useNavigate } from '@tanstack/react-router';
-import { toast } from 'sonner';
 import { estimateElevenLabsConversationalCost } from '@bike4mind/voice';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
 import { useUser } from '@client/app/contexts/UserContext';
@@ -19,6 +18,7 @@ import {
   type Phase,
 } from './useConversationalVoice';
 import { toolbarIconSx } from '@client/app/components/Session/toolbarIconSx';
+import { useShowVoiceErrorToast } from '@client/app/components/Session/RealtimeVoice/voiceErrorToast';
 
 // Same pricing POST /api/voice/v2/sessions reserves against and /end bills pro rata per second,
 // so the hint cannot drift from what a call costs.
@@ -172,6 +172,7 @@ const ConversationalVoiceButton: React.FC<ConversationalVoiceButtonProps> = ({
   const phase = useConversationalVoiceStore(s => s.phase);
   const mode = useConversationalVoiceStore(s => s.mode);
   const errorMessage = useConversationalVoiceStore(s => s.errorMessage);
+  const errorCode = useConversationalVoiceStore(s => s.errorCode);
   const start = useConversationalVoiceStore(s => s.start);
   const end = useConversationalVoiceStore(s => s.end);
   const enforceCredits = !!useGetSettingsValue('enforceCredits');
@@ -184,15 +185,16 @@ const ConversationalVoiceButton: React.FC<ConversationalVoiceButtonProps> = ({
   const hint = needsCredits ? VOICE_HOLD_HINT : VOICE_COST_HINT;
 
   // No modal to surface errors in - show them as a toast (once per error).
+  const showError = useShowVoiceErrorToast();
   const lastErrorRef = useRef<string | null>(null);
   useEffect(() => {
     if (errorMessage && errorMessage !== lastErrorRef.current) {
       lastErrorRef.current = errorMessage;
-      toast.error(errorMessage);
+      showError(errorMessage, errorCode);
     } else if (!errorMessage) {
       lastErrorRef.current = null;
     }
-  }, [errorMessage]);
+  }, [errorMessage, errorCode, showError]);
 
   if (!enabled) return null;
 

@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { signBrowserFileResponse } from '@server/files/signBrowserFileResponse';
 import { ApiKeyScope, IFabFile, KnowledgeType, fabFileResponseSchema } from '@bike4mind/common';
 import {
@@ -69,6 +70,8 @@ const handler = baseApi({ requiredScopes: FILES_READ_OR_WRITE_OR_GENERATE_SCOPES
       ...(req.body.tags?.map(t => t.name) ?? []),
       ...(req.body.primaryTag ? [req.body.primaryTag] : []),
     ];
+    // Any tag can join a lake by prefix, so an MCP key leaves a file's tags alone here.
+    if (req.body.tags !== undefined || req.body.primaryTag !== undefined) refuseMcpKeyLakeJoin(req.apiKeyInfo);
     await assertDataLakeTagWriteScope(req, candidateTagNames);
     // No `members` here: this is a whole-array write, so the payload cannot distinguish a join
     // from a resend, and `reconcileLakeTags` (inside `updateFabFile` below) runs the admission

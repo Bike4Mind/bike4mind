@@ -6,7 +6,8 @@ import { PassThrough } from 'node:stream';
 import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import type { ChatSession, ChatStreamEvent } from '@shared/chat';
 import { LINKED_RUNNING_LEASE_MS } from '@shared/webLinkedChat';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PERSONAL_PAYER, setBillingPayerSource } from '../account/billingPayer';
 import { ChatService } from './ChatService';
 import { AttachmentStore } from './AttachmentStore';
 import { MessageQueue } from './MessageQueue';
@@ -162,6 +163,89 @@ describe('ChatService linked web turns', () => {
     ]);
     expect(stored?.messages.at(-1)?.model).toBe('claude-sonnet');
     expect(stored?.importOrigin?.forkedAt).toBeUndefined();
+  });
+
+  describe('who pays for the turn', () => {
+    afterEach(() => setBillingPayerSource(() => PERSONAL_PAYER));
+
+    it('sends an explicit null for Personal, since an omitted organization bills the home org', async () => {
+      setBillingPayerSource(() => PERSONAL_PAYER);
+      await sendLinked();
+      expect(turnPosts()[0][1]).toHaveProperty('organization_id', null);
+    });
+
+    it('sends the selected organization when one pays', async () => {
+      setBillingPayerSource(() => ({ organization_id: 'org-1' }));
+      await sendLinked();
+      expect(turnPosts()[0][1]).toHaveProperty('organization_id', 'org-1');
+    });
+  });
+
+  describe('the Bike4Mind project the chat is in', () => {
+    it("sends the notebook's project with the turn", async () => {
+      const asked: string[] = [];
+      deps.webProjectIdFor = notebookId => {
+        asked.push(notebookId);
+        return 'project-1';
+      };
+      service = new ChatService(deps);
+      await sendLinked();
+      expect(asked).toHaveLength(1);
+      expect(turnPosts()[0][1]).toHaveProperty('project_id', 'project-1');
+    });
+
+    it('sends no project for a chat in none', async () => {
+      deps.webProjectIdFor = () => undefined;
+      service = new ChatService(deps);
+      await sendLinked();
+      expect(turnPosts()[0][1]).not.toHaveProperty('project_id');
+    });
+
+    const refuseProject = (status: number, body: Record<string, unknown>) =>
+      post.mockRejectedValueOnce(
+        Object.assign(new Error(`Request failed with status code ${status}`), {
+          isAxiosError: true,
+          response: { status, data: JSON.stringify(body) },
+        })
+      );
+
+    it('says the project is gone and re-reads the project list on project_not_found', async () => {
+      const onWebProjectMissing = vi.fn();
+      deps.webProjectIdFor = () => 'project-1';
+      deps.onWebProjectMissing = onWebProjectMissing;
+      service = new ChatService(deps);
+      refuseProject(404, { message: 'Project not found', errorCode: 'project_not_found' });
+
+      expect(await service.send(SESSION_ID, 'new question')).toEqual({
+        ok: false,
+        error:
+          "This chat's project is no longer available to you, so the message was not sent. Send it again to continue without the project.",
+      });
+      expect(onWebProjectMissing).toHaveBeenCalledOnce();
+      expect(post.mock.calls.filter(([url]) => String(url).includes('/projects/'))).toHaveLength(0);
+    });
+
+    it("keeps the server's words and leaves the project alone for a 404 without the project code", async () => {
+      const onWebProjectMissing = vi.fn();
+      deps.webProjectIdFor = () => 'project-1';
+      deps.onWebProjectMissing = onWebProjectMissing;
+      service = new ChatService(deps);
+      refuseProject(404, { message: 'Session not found' });
+      expect(await service.send(SESSION_ID, 'new question')).toMatchObject({
+        ok: false,
+        error: expect.stringMatching(/^Session not found/),
+      });
+      expect(onWebProjectMissing).not.toHaveBeenCalled();
+    });
+
+    it("keeps the server's words for a 403 on a project turn", async () => {
+      deps.webProjectIdFor = () => 'project-1';
+      service = new ChatService(deps);
+      refuseProject(403, { message: 'Account suspended', errorCode: 'account_suspended' });
+      expect(await service.send(SESSION_ID, 'new question')).toMatchObject({
+        error: expect.stringMatching(/^Account suspended/),
+      });
+    });
   });
 
   it.each(['once', 'deny', 'auto'] as const)(

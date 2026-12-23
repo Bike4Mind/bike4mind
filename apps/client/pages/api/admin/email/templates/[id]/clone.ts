@@ -1,15 +1,15 @@
 import { emailTemplateRepository } from '@bike4mind/database';
 import { adminApi } from '@server/middlewares/adminApi';
 import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
 
 /**
  * Clone an existing email template to create a new one
  */
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 }).post(async (req, res) => {
   const { id } = req.query as { id: string };
 
@@ -29,6 +29,9 @@ const handler = adminApi({
     counter++;
   }
 
+  // A newsletter's sender name is its author's, and erasure finds it on a copy only through the reply-to address.
+  const unlinkedAuthorName = existing.newsletterIssueId && !existing.replyTo;
+
   // Create a new template based on the existing one
   const cloned = await emailTemplateRepository.create({
     name: `${existing.name} (Copy)`,
@@ -37,6 +40,10 @@ const handler = adminApi({
     subject: existing.subject,
     htmlContent: existing.htmlContent,
     textContent: existing.textContent,
+    preheader: existing.preheader,
+    fromName: unlinkedAuthorName ? undefined : existing.fromName,
+    fromAddress: existing.fromAddress,
+    replyTo: existing.replyTo,
     category: existing.category,
     variables: existing.variables,
     isActive: false, // Start as inactive so admin can review before activating

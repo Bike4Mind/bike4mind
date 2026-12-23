@@ -7,6 +7,27 @@ export const MAX_SESSION_SECONDS = 5 * 60;
 // The least a call to an agent whose audio skips our servers is billed for, once its token is out.
 export const AGENT_CALL_MINIMUM_SECONDS = 60;
 
+// An agent call is billed from its connect beat, but from no later than this long after its hold
+// opens: enough for a microphone prompt and the provider handshake.
+export const VOICE_CONNECT_GRACE_SECONDS = 120;
+
+// A call is taken to be still running while its last sign of life is this recent: two client beats
+// (RealtimeVoice/callHold.ts, useConversationalVoice.ts) plus the time one takes to arrive.
+export const VOICE_CALL_SILENT_AFTER_SECONDS = 75;
+
+/** The latest possible end of an estimated connected-time span. */
+export function capEstimatedCallEnd(connectedAt: Date, endedAt: Date): Date {
+  const start = connectedAt.getTime();
+  return new Date(Math.max(start, Math.min(endedAt.getTime(), start + MAX_SESSION_SECONDS * 1000)));
+}
+
+/** When a connected call was last running, as far as its beats and provider turns show, up to the longest call. */
+export function observedCallEnd(connectedAt: Date, lastActivityAt: Date | null | undefined, now: Date): Date {
+  const lastSeen = lastActivityAt ?? connectedAt;
+  const running = now.getTime() - lastSeen.getTime() <= VOICE_CALL_SILENT_AFTER_SECONDS * 1000;
+  return capEstimatedCallEnd(connectedAt, running ? now : lastSeen);
+}
+
 // Lifetime of an ElevenLabs call's session token, measured from its hold's start: the call cap plus
 // headroom for the provider's last turns. The llm-proxy refuses any turn past it, so reconnecting
 // onto the same hold can never stretch one reserve past this window.

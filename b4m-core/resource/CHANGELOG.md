@@ -1,5 +1,11 @@
 # @bike4mind/resource
 
+## 3.9.0
+
+### Minor Changes
+
+- [#10709](https://github.com/Bike4Mind/bike4mind/pull/10709) [`982e318`](https://github.com/Bike4Mind/bike4mind/commit/982e3182eaa893bcb6ec1c14346660deb7ad4a6a) Thanks [@onoya](https://github.com/onoya)! - handle SES bounces and complaints
+
 ## 3.8.1
 
 ### Patch Changes

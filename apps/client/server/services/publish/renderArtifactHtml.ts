@@ -1,6 +1,6 @@
 import type { ArtifactType } from '@bike4mind/common';
 import { escapeHtml } from '@client/app/utils/htmlEscape';
-import { buildShareFooterHtml, buildSignupGateHtml } from '@client/app/utils/shareFooter';
+import { buildShareFooterHtml, buildSignupGateHtml, hasFlexRowBody } from '@client/app/utils/shareFooter';
 import { getPublicBrandName } from '@client/config/general';
 
 /**
@@ -32,10 +32,14 @@ export function renderArtifactIndexHtml(type: ArtifactType, content: string, tit
   // The browser-bundle brand, not getBrandName(): server-only APP_NAME/SEED_APP_NAME would
   // otherwise change the bytes of every page the web client used to render itself.
   const brandName = getPublicBrandName();
+  const footer = buildShareFooterHtml({
+    source: 'artifact',
+    brandName,
+    flexRowBody: type === 'html' && hasFlexRowBody(content),
+  });
   // Full HTML doc -> serve as-is, but still inject the lead-gen footer before
   // </body> (fall back to appending) so every published page is branded.
   if (type === 'html' && /<html[\s>]/i.test(content)) {
-    const footer = buildShareFooterHtml({ source: 'artifact', brandName });
     return /<\/body>/i.test(content) ? content.replace(/<\/body>/i, `${footer}</body>`) : content + footer;
   }
 
@@ -47,7 +51,7 @@ export function renderArtifactIndexHtml(type: ArtifactType, content: string, tit
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta property="og:title" content="${t}"><title>${t}</title>
 <style>:root{color-scheme:light dark}body{font-family:ui-sans-serif,system-ui,-apple-system,sans-serif;line-height:1.6;max-width:900px;margin:0 auto;padding:2rem 1.25rem 4rem}pre{background:rgba(127,127,127,.12);padding:1rem;border-radius:8px;overflow-x:auto;white-space:pre-wrap;word-wrap:break-word}img,svg{max-width:100%;height:auto}${extraStyle}${gate.styles}</style>
-</head><body>${inner}${buildShareFooterHtml({ source: 'artifact', brandName })}${gate.html}</body></html>`;
+</head><body>${inner}${footer}${gate.html}</body></html>`;
 
   if (type === 'html') return PAGE(content); // HTML fragment
   if (type === 'svg') return PAGE(content); // inline SVG markup

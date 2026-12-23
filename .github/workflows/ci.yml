@@ -44,7 +44,9 @@ jobs:
   # action. Fails open on all three.
   changes:
     # Root of the whole DAG.
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    # GitHub does not pass vars to fork PR runs, so every runner fallback must be a
+    # standard GitHub-hosted label or fork jobs stay queued.
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     permissions:
       contents: read
     outputs:
@@ -82,7 +84,7 @@ jobs:
   core-build:
     needs: changes
     if: needs.changes.outputs.deployable == 'true'
-    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest' }}
     name: Core Build
     timeout-minutes: 15
     permissions:
@@ -199,7 +201,7 @@ jobs:
   repo-guards:
     needs: changes
     if: needs.changes.outputs.deployable == 'true'
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     name: Repo Guards
     timeout-minutes: 10
     permissions:
@@ -222,6 +224,19 @@ jobs:
           EVENT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: echo "base=$(bash scripts/resolve-guard-base.sh)" >> "$GITHUB_OUTPUT"
+
+      # The AST-based guards import `typescript` from the workspace root, so install just the root
+      # project's dependencies (no scripts, no other workspace package).
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+
+      - name: Install root dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter .
 
       # The same script `pnpm verify` and the pre-push hook run. GUARD_HEAD is empty outside
       # pull_request, which skips the migration-id check: on push the squash commit would make a
@@ -259,7 +274,7 @@ jobs:
   # (docs, `**/*.md`, `**/.env.example`, docs-site/) skips repo-guards, and those are exactly the
   # paths a pasted credential lands in. checkSecretScanJobWired.test.ts pins this.
   secret-scan:
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     name: Secret Scan
     timeout-minutes: 10
     permissions:
@@ -316,7 +331,7 @@ jobs:
   # The restricted-term list is not available here (it is a git-ignored local file), so that rule
   # is skipped and the Restricted Terms workflow remains the authority for it.
   leak-shapes:
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     name: Leak Shapes
     timeout-minutes: 10
     permissions:
@@ -345,7 +360,7 @@ jobs:
     # MEDIUM, not the 2-core tier: typed linting (b4m/no-raw-entity-response) holds the client
     # TypeScript program, so ESLint needs 3-4 GB of heap - past Node's RAM-derived default on a
     # 2-core runner. The heap is pinned in the root lint:* scripts, not inherited from the runner.
-    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest' }}
     name: Lint
     timeout-minutes: 15
     permissions:
@@ -418,7 +433,7 @@ jobs:
   openapi:
     needs: changes
     if: needs.changes.outputs.deployable == 'true'
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     name: OpenAPI Spec
     timeout-minutes: 10
     permissions:
@@ -530,7 +545,7 @@ jobs:
     # RUNNER_LABEL default is the 2-core tier for API, guard and shell-only jobs, and for any
     # leg here marked `tier: light` (none today: the integration lanes ride medium legs).
     # Size full-pool worker budgets for 4 cores.
-    runs-on: ${{ matrix.shard.tier == 'light' && (vars.RUNNER_LABEL || 'ubuntu-latest-m') || (vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m') }}
+    runs-on: ${{ matrix.shard.tier == 'light' && (vars.RUNNER_LABEL || 'ubuntu-latest') || (vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest') }}
     name: Run Tests (${{ matrix.shard.name }})
     # Hard ceiling, not a budget: it costs nothing when a shard finishes early, and its only
     # job is to kill a genuine hang. It was 20, which the client shard's own runtime drifted
@@ -1126,7 +1141,7 @@ jobs:
     # Keep the block scalar: a bare `if: !cancelled() && ...` is a YAML tag indicator.
     if: |
       !cancelled() && needs.changes.outputs.deployable == 'true'
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
@@ -1154,7 +1169,7 @@ jobs:
     needs: core-build
     # Standard runner: builds the CLI and runs the bundle-baseline harness — a
     # light, I/O-bound leg. Off the capped ubuntu-latest-m pool to free a slot.
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1263,7 +1278,7 @@ jobs:
       !cancelled() &&
       needs.changes.outputs.docs-changed == 'true' &&
       needs.core-build.result != 'failure'
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -1337,7 +1352,7 @@ jobs:
     name: Published Declarations
     needs: [changes, core-build]
     if: needs.changes.outputs.published-changed == 'true'
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1415,7 +1430,7 @@ jobs:
     name: Docs Sensitive Scan
     needs: changes
     if: needs.changes.outputs.docs-changed == 'true' && github.event_name == 'pull_request'
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -1496,7 +1511,7 @@ jobs:
       - docs-scan-gate
       - published-dts
     if: ${{ !cancelled() && needs.changes.result != 'skipped' }}
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:

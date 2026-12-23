@@ -369,6 +369,19 @@ describe('BillingModal', () => {
     });
   });
 
+  it.each([
+    [
+      'Professional, not the K2 Plus held beside it',
+      ['price_test_k2plus_monthly', 'price_test_professional'],
+      'Professional',
+    ],
+    ['K2 Plus when it is the only plan', ['price_test_k2plus_monthly'], 'K2 Plus'],
+  ])('names %s', (_case, priceIds, expected) => {
+    state.subscriptions = priceIds.map(priceId => subRow({ subscriptionId: `sub_${priceId}`, priceId }));
+    renderModal();
+    expect(screen.getByTestId('billing-current-plan')).toHaveTextContent(expected);
+  });
+
   describe('Team seat plan', () => {
     it('shows the team plan instead of Free and offers no plans to upgrade to', () => {
       state.seatPlan = { organizationId: 'org-1', organizationName: 'Acme', planName: 'Team' };

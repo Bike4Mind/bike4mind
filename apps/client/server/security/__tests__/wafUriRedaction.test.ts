@@ -11,6 +11,8 @@ describe('maskWafRequestUri', () => {
     `/api/file-links/${SEGMENT}`,
     `/api/email/track/open/${SEGMENT}`,
     `/api/email/track/click/${SEGMENT}`,
+    `/email/view/${SEGMENT}`,
+    `/api/email/view/${SEGMENT}`,
     `/api/publish/serve/a/${SEGMENT}/index.html`,
     `/api/admin/qa/report/run-1/${SEGMENT}/index.html`,
   ])('serves %s as the request logs do', uri => {

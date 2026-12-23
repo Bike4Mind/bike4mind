@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach } from 'vitest';
+import { describe, expect, it, afterEach, vi } from 'vitest';
 import type { ChatProject, ChatSessionSummary } from '@shared/chat';
 import { prAttentionRank } from '@shared/prAttention';
 import { LOCAL_HOST_ID } from '@shared/hostBridge';
@@ -530,6 +530,129 @@ describe('needs-attention order', () => {
   });
 });
 
+describe('Chat date groups', () => {
+  // 09:00 local on Tue 15 Dec 2026; built from local parts so it means the same in any zone.
+  const now = new Date(2026, 11, 15, 9);
+  const at = (...parts: [number, number, number, number?, number?]) =>
+    new Date(parts[0], parts[1], parts[2], parts[3] ?? 12, parts[4] ?? 0).toISOString();
+  const chat = (id: string, updatedAt: string, extra: Partial<ChatSessionSummary> = {}) =>
+    session({ id, updatedAt, createdAt: updatedAt, ...extra });
+  const labels = (sections: ReturnType<typeof groupSessions>) =>
+    sections.dated?.map(group => [group.label, group.sessions.map(entry => entry.id)]);
+
+  it('buckets by local calendar day: Today, Yesterday, 7 and 30 days, then months', () => {
+    const sessions = [
+      chat('midnight', at(2026, 11, 15, 0, 0)),
+      chat('late-yesterday', at(2026, 11, 14, 23, 59)),
+      chat('two-days', at(2026, 11, 13)),
+      chat('seven-days', at(2026, 11, 8)),
+      chat('eight-days', at(2026, 11, 7)),
+      chat('thirty-days', at(2026, 10, 15)),
+      chat('thirty-one-days', at(2026, 10, 14)),
+      chat('january', at(2026, 0, 3)),
+      chat('last-december', at(2025, 11, 31)),
+    ];
+    expect(labels(groupSessions(sessions, 'chat', undefined, false, false, undefined, now))).toEqual([
+      ['Today', ['midnight']],
+      ['Yesterday', ['late-yesterday']],
+      ['Previous 7 Days', ['two-days', 'seven-days']],
+      ['Previous 30 Days', ['eight-days', 'thirty-days']],
+      ['November', ['thirty-one-days']],
+      ['January', ['january']],
+      ['December 2025', ['last-december']],
+    ]);
+  });
+
+  it('names an earlier year across the new-year boundary', () => {
+    const newYear = new Date(2027, 0, 1, 0, 5);
+    const sessions = [chat('eve', at(2026, 11, 31, 23, 50)), chat('old', at(2026, 10, 20))];
+    expect(labels(groupSessions(sessions, 'chat', undefined, false, false, undefined, newYear))).toEqual([
+      ['Yesterday', ['eve']],
+      ['November 2026', ['old']],
+    ]);
+  });
+
+  describe('in another time zone', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it('uses the local day, not the UTC one', () => {
+      vi.stubEnv('TZ', 'America/Los_Angeles');
+      // 20:00 on the 14th in Los Angeles is already the 15th in UTC.
+      const sessions = [chat('evening', '2026-12-15T04:00:00.000Z')];
+      // 02:00 on the 15th in Los Angeles, 19:00 on the 15th in Tokyo.
+      const later = new Date('2026-12-15T10:00:00.000Z');
+      expect(labels(groupSessions(sessions, 'chat', undefined, false, false, undefined, later))).toEqual([
+        ['Yesterday', ['evening']],
+      ]);
+      vi.stubEnv('TZ', 'Asia/Tokyo');
+      // Both instants fall on the 15th in Tokyo.
+      expect(labels(groupSessions(sessions, 'chat', undefined, false, false, undefined, later))).toEqual([
+        ['Today', ['evening']],
+      ]);
+    });
+
+    it('counts a daylight-saving day of 23 hours as one day', () => {
+      vi.stubEnv('TZ', 'America/New_York');
+      // Clocks went forward at 02:00 on Sun 8 Mar 2026.
+      const sessions = [chat('before', '2026-03-08T05:30:00.000Z'), chat('week', '2026-03-02T17:00:00.000Z')];
+      const monday = new Date('2026-03-09T04:30:00.000Z');
+      expect(labels(groupSessions(sessions, 'chat', undefined, false, false, undefined, monday))).toEqual([
+        ['Yesterday', ['before']],
+        ['Previous 7 Days', ['week']],
+      ]);
+    });
+  });
+
+  it('dates a parent by its newest sub-session, so a tree never splits', () => {
+    const sessions = [
+      chat('parent', at(2026, 10, 1)),
+      chat('child', at(2026, 11, 15, 8), { origin: { parentSessionId: 'parent', depth: 1, seedPrompt: 'go' } }),
+      chat('other', at(2026, 11, 14)),
+    ];
+    const sections = groupSessions(sessions, 'chat', undefined, false, true, undefined, now);
+    expect(labels(sections)).toEqual([
+      ['Today', ['parent']],
+      ['Yesterday', ['other']],
+    ]);
+    expect(orderedSessions(sections, { isOpen: () => true }).map(entry => entry.id)).toEqual([
+      'parent',
+      'child',
+      'other',
+    ]);
+  });
+
+  it('ranks PRs within a date group and never moves a row across groups', () => {
+    const sessions = [
+      chat('today-quiet', at(2026, 11, 15, 8)),
+      chat('today-failing', at(2026, 11, 15, 7)),
+      chat('old-failing', at(2026, 11, 1)),
+    ];
+    const failing = new Set(['today-failing', 'old-failing']);
+    const rank = (entry: ChatSessionSummary) => (failing.has(entry.id) ? 0 : 1);
+    const sections = groupSessions(sessions, 'chat', undefined, false, false, rank, now);
+    expect(labels(sections)).toEqual([
+      ['Today', ['today-failing', 'today-quiet']],
+      ['Previous 30 Days', ['old-failing']],
+    ]);
+    expect(orderedSessions(sections).map(entry => entry.id)).toEqual(['today-failing', 'today-quiet', 'old-failing']);
+  });
+
+  it('leaves pinned, filed and archived chats out of the date groups, and Code undated', () => {
+    const sessions = [
+      chat('pin', at(2026, 11, 15), { pinned: true }),
+      chat('gone', at(2026, 11, 15), { archived: true }),
+      chat('loose', at(2026, 11, 15)),
+      session({ id: 'code', mode: 'code' }),
+    ];
+    expect(labels(groupSessions(sessions, 'chat', undefined, false, false, undefined, now))).toEqual([
+      ['Today', ['loose']],
+    ]);
+    expect(groupSessions(sessions, 'code', undefined, false, false, undefined, now).dated).toBeUndefined();
+  });
+});
+
 const rows = (count: number) =>
   Array.from({ length: count }, (_, index) => ({ id: `s${index}`, title: `S${index}` }) as ChatSessionSummary);
 const none = () => false;
@@ -616,5 +739,89 @@ describe('projectKeyOf', () => {
     expect(projectKeyOf(LOCAL_HOST_ID, repo)).toBe('/work/repo');
     expect(projectKeyOf('devbox', repo)).toBe('devbox\n/work/repo');
     expect(projectKeyOf('devbox', repo)).not.toBe(projectKeyOf('nas', repo));
+  });
+});
+
+describe('Bike4Mind projects in the Chat sidebar', () => {
+  const now = new Date(2026, 11, 15, 9);
+  const web = (id: string, notebookId: string, extra: Partial<ChatSessionSummary> = {}) =>
+    session({
+      id,
+      importOrigin: { kind: 'b4m-web', sourceId: notebookId, importedAt: 'x', sourceUpdatedAt: 'x' },
+      ...extra,
+    });
+  const projects = [
+    { id: 'p-old', name: 'Old', sessionIds: ['nb-a'] },
+    { id: 'p-new', name: 'New', sessionIds: ['nb-b', 'nb-c'] },
+    { id: 'p-zeta', name: 'Zeta', sessionIds: [] },
+    { id: 'p-alpha', name: 'Alpha', sessionIds: ['nb-gone'] },
+  ];
+  const group = (sessions: ChatSessionSummary[], userSections = undefined as Parameters<typeof groupSessions>[2]) =>
+    groupSessions(sessions, 'chat', userSections, true, false, undefined, now, projects);
+
+  it('puts project chats under their project and nowhere else', () => {
+    const sections = group([
+      web('a', 'nb-a', { updatedAt: '2026-12-01T00:00:00.000Z' }),
+      web('b', 'nb-b', { updatedAt: '2026-12-10T00:00:00.000Z' }),
+      web('loose', 'nb-loose'),
+    ]);
+    expect(sections.webProjects.map(entry => [entry.project.id, entry.sessions.map(row => row.id)])).toEqual([
+      ['p-new', ['b']],
+      ['p-old', ['a']],
+      ['p-alpha', []],
+      ['p-zeta', []],
+    ]);
+    expect(sections.loose.map(row => row.id)).toEqual(['loose']);
+    expect(sections.dated?.flatMap(entry => entry.sessions.map(row => row.id))).toEqual(['loose']);
+  });
+
+  it('ranks archived and pinned over a project, and a project over a section', () => {
+    const userSections = { sections: [{ id: 'sec', name: 'Reading' }], assignments: { b: 'sec', c: 'sec' } };
+    const sections = group(
+      [web('a', 'nb-a', { archived: true }), web('b', 'nb-b', { pinned: true }), web('c', 'nb-c')],
+      userSections as Parameters<typeof groupSessions>[2]
+    );
+    expect(sections.archived.map(row => row.id)).toEqual(['a']);
+    expect(sections.pinned.map(row => row.id)).toEqual(['b']);
+    expect(sections.webProjects.find(entry => entry.project.id === 'p-new')?.sessions.map(row => row.id)).toEqual([
+      'c',
+    ]);
+    expect(sections.custom[0]?.sessions).toEqual([]);
+  });
+
+  it('leaves a chat on this computer or a local copy out of every project', () => {
+    const forked = web('forked', 'nb-a', {
+      importOrigin: { kind: 'b4m-web', sourceId: 'nb-a', importedAt: 'x', sourceUpdatedAt: 'x', forkedAt: 'y' },
+    });
+    const sections = group([session({ id: 'local' }), forked]);
+    expect(sections.webProjects.every(entry => entry.sessions.length === 0)).toBe(true);
+    expect(sections.loose.map(row => row.id).sort()).toEqual(['forked', 'local']);
+  });
+
+  it('draws no project block in Code mode', () => {
+    const sections = groupSessions(
+      [web('a', 'nb-a', { mode: 'code' })],
+      'code',
+      undefined,
+      true,
+      false,
+      undefined,
+      now,
+      projects
+    );
+    expect(sections.webProjects).toEqual([]);
+  });
+
+  it('counts only expanded projects in the drawn order, between pinned and sections', () => {
+    const userSections = { sections: [{ id: 'sec', name: 'Reading' }], assignments: { filed: 'sec' } };
+    const sections = group(
+      [web('pin', 'nb-pin', { pinned: true }), web('b', 'nb-b'), web('a', 'nb-a'), session({ id: 'filed' })],
+      userSections as Parameters<typeof groupSessions>[2]
+    );
+    expect(orderedSessions(sections, { isProjectOpen: id => id === 'p-old' }).map(row => row.id)).toEqual([
+      'pin',
+      'a',
+      'filed',
+    ]);
   });
 });

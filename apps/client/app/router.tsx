@@ -1,4 +1,5 @@
 import { FC, lazy, LazyExoticComponent, Suspense, useState } from 'react';
+import { GEAR_PROMOTION_KEY_PATTERN } from '@client/lib/gears/promotion';
 import { captureUtmParams } from '@client/app/utils/utmCapture';
 import { holdDiscoveryForCampaign } from '@client/lib/gears/discovery';
 import { beaconVisit } from '@client/app/utils/visitBeacon';
@@ -29,6 +30,7 @@ import { captureCodeFromFragment } from './routes/personas/personaRedeemCode';
 import { captureEmailLinkToken } from './utils/emailLinkToken';
 import { bootstrapSession } from '@client/app/utils/sessionBootstrap';
 import useDataLakeMode from '@client/app/hooks/useDataLakeMode';
+import { QuestPageVisits } from '@client/app/hooks/useQuestPageVisits';
 
 // Keep layout components as eager imports for optimal performance
 import RestrictedPage from './components/common/RestrictedPage';
@@ -53,6 +55,7 @@ import { parseSubscriptionDetailSearch } from './components/admin/Subscriptions/
 import { parseModelDetailSearch } from './components/admin/Models/modelDetailSearch';
 import { parseLakePageSearch } from './components/DataLakeWizard/lakePage/lakePageSearch';
 import { validateArtifactLibrarySearch } from './components/artifacts/library/artifactLibrarySearch';
+import { validateExploreSearch } from './components/explore/exploreSearch';
 import { optionalStringSearchValue } from './utils/optionalStringSearchValue';
 import { parseOAuthAuthorizeSearch } from './routes/oauth/authorizeSearch';
 import {
@@ -113,6 +116,7 @@ const VerifyEmailPage = lazy(() => import('./routes/verify-email'));
 const VerifyEmailChangePage = lazy(() => import('./routes/verify-change'));
 const SubscribePage = lazy(() => import('./routes/subscribe'));
 const ArtifactsPage = lazy(() => import('./routes/artifacts/index'));
+const ExplorePage = lazy(() => import('./routes/explore/index'));
 const ArtifactPage = lazy(() => import('./routes/artifacts/$id'));
 const FunctionsPage = lazy(() => import('./routes/functions/index'));
 const FunctionPage = lazy(() => import('./routes/functions/$id'));
@@ -296,6 +300,8 @@ function RootComponent() {
           </Box>
         )}
       </AccountDeletionPendingGate>
+      {/* At the root so every page a Rounds player opens counts, in or out of the app shell. */}
+      <QuestPageVisits />
       {process.env.NEXT_PUBLIC_ENABLE_DEVTOOLS === 'true' && <TanStackRouterDevtools position="top-right" />}
     </>
   );
@@ -439,6 +445,11 @@ const notebookRoute = createRoute({
 const gearsRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/gears',
+  // `gear`: the campaign bonus a newsletter link names. A malformed key is dropped, not refused,
+  // so a mangled link still opens the page.
+  validateSearch: (search: Record<string, unknown>): { gear?: string } => ({
+    gear: typeof search.gear === 'string' && GEAR_PROMOTION_KEY_PATTERN.test(search.gear) ? search.gear : undefined,
+  }),
   component: () => (
     <Suspense fallback={<RouteLoadingFallback />}>
       <GearsPage />
@@ -1188,6 +1199,18 @@ const artifactsRoute = createRoute({
   validateSearch: validateArtifactLibrarySearch,
 });
 
+// Explore: the gallery of pages their owners listed there.
+const exploreRoute = createRoute({
+  getParentRoute: () => layoutRoute,
+  path: '/explore',
+  component: () => (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <ExplorePage />
+    </Suspense>
+  ),
+  validateSearch: validateExploreSearch,
+});
+
 const artifactRoute = createRoute({
   getParentRoute: () => layoutRoute,
   path: '/artifacts/$id',
@@ -1761,6 +1784,7 @@ const routeTree = rootRoute.addChildren([
     spaceDetailRoute,
     artifactsRoute,
     artifactRoute,
+    exploreRoute,
     functionsRoute,
     functionRoute,
     artifactsDemoRoute,

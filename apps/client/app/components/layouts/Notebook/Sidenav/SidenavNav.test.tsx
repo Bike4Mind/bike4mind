@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within, fireEvent } from '@testing-library/react';
+import { act, cleanup, render, screen, within, fireEvent } from '@testing-library/react';
 import type { ComponentType } from 'react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -56,6 +56,10 @@ const {
   adminSettings: { authedSettingsLoaded: false, spacesOn: false },
 }));
 
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
+vi.mock('@client/app/hooks/useExploreEnabled', () => ({
+  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
+}));
 vi.mock('@client/app/hooks/useFeatureEnabled', () => ({
   useFeatureEnabled: () => ({ isFeatureEnabled: useFeatureEnabledMock }),
 }));
@@ -113,6 +117,7 @@ vi.mock('..', () => ({ useNotebookLayout: () => vi.fn() }));
 vi.mock('@client/app/components/Loops/LoopsGate', () => ({ useLoopsEnabled: () => loopsEnabled.value }));
 
 import SidenavNav from './SidenavNav';
+import { useExploreVisited } from '@client/app/stores/useExploreVisited';
 import { FIXTURE_WORKSPACE_ID } from '@client/__tests__/fixtures/workspaceSurfaces';
 
 vi.mock(
@@ -211,6 +216,63 @@ describe('SidenavNav Loops row', () => {
     const row = screen.getByTestId('sidenav-nav-loops');
     fireEvent.click(row);
     expect(navigate).toHaveBeenCalledWith({ to: '/loops' });
+  });
+});
+
+describe('SidenavNav Explore row', () => {
+  beforeEach(() => useExploreVisited.setState({ visitedBy: {} }));
+
+  it('sits directly below Artifacts and opens Explore', () => {
+    renderNav();
+    const rowIds = screen
+      .getAllByRole('button')
+      .map(row => row.getAttribute('data-testid'))
+      .filter(id => id?.startsWith('sidenav-nav-'));
+    expect(rowIds[rowIds.indexOf('sidenav-nav-artifacts') + 1]).toBe('sidenav-nav-explore');
+    expect(screen.getByTestId('sidenav-nav-explore')).toHaveTextContent('Explore');
+
+    fireEvent.click(screen.getByTestId('sidenav-nav-explore'));
+    expect(navigate).toHaveBeenCalledWith({ to: '/explore' });
+  });
+
+  it('is the current page on /explore', () => {
+    location.pathname = '/explore';
+    renderNav();
+    expect(screen.getByTestId('sidenav-nav-explore')).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('has no Explore row while Explore is switched off', () => {
+    Object.assign(exploreFlag, { enabled: false, available: false });
+    try {
+      renderNav();
+      expect(screen.queryByTestId('sidenav-nav-explore')).not.toBeInTheDocument();
+    } finally {
+      Object.assign(exploreFlag, { enabled: true, available: true });
+    }
+  });
+
+  it('keeps the Explore row hidden from admins too while Explore is switched off', () => {
+    Object.assign(exploreFlag, { enabled: false, available: true });
+    try {
+      renderNav();
+      expect(screen.queryByTestId('sidenav-nav-explore')).not.toBeInTheDocument();
+    } finally {
+      Object.assign(exploreFlag, { enabled: true, available: true });
+    }
+  });
+
+  it('shows NEW until the user first visits, remembered per user', () => {
+    userState.currentUser = { id: 'user-1' };
+    renderNav();
+    expect(screen.getByTestId('sidenav-explore-new')).toHaveTextContent('NEW');
+
+    act(() => useExploreVisited.getState().markVisited('user-1'));
+    expect(screen.queryByTestId('sidenav-explore-new')).not.toBeInTheDocument();
+    cleanup();
+
+    userState.currentUser = { id: 'user-2' };
+    renderNav();
+    expect(screen.getByTestId('sidenav-explore-new')).toBeInTheDocument();
   });
 });
 
@@ -318,6 +380,52 @@ describe('SidenavNav Gears row tag', () => {
     renderNav();
     expect(rewards()).toBeInTheDocument();
     expect(startHere()).not.toBeInTheDocument();
+  });
+});
+
+// At 150% text on a 375px phone the Start here chip took the whole row: the Gears label measured
+// 0px and the chip ran to x=354, past the drawer edge at x=345. jsdom has no layout, so these pin
+// the style contract: the row wraps the tag under the label, and the tag shrinks (ellipsis) only
+// when a line of its own is still too narrow.
+describe('SidenavNav Gears row at 150% text on a 375px phone', () => {
+  const gearsRow = () => screen.getByTestId('sidenav-nav-gears');
+  const expectTagGivesWay = (row: HTMLElement, label: string, tag: HTMLElement) => {
+    expect(getComputedStyle(row).flexWrap).toBe('wrap');
+    expect(getComputedStyle(row).height).toBe('auto');
+    expect(within(row).getByText(label)).toBeInTheDocument();
+    expect(getComputedStyle(tag).minWidth).toMatch(/^0(px)?$/);
+    expect(getComputedStyle(tag).maxWidth).toBe('100%');
+    expect(getComputedStyle(tag.parentElement as HTMLElement).flexShrink).not.toBe('0');
+  };
+
+  it('wraps the Start here chip under the label, keeping the full credits text', () => {
+    useGearsNavSignalMock.mockReturnValue({ startHere: true, startHereCredits: 9250, claimableCount: 0 });
+    renderNav();
+    const chip = screen.getByTestId('sidenav-gears-start-here');
+    expectTagGivesWay(gearsRow(), 'Gears', chip);
+    expect(chip).toHaveTextContent(`Start here, +${(9250).toLocaleString('en')} credits`);
+  });
+
+  it('gives the Claim chip the same room', () => {
+    useGearsNavSignalMock.mockReturnValue({ startHere: false, startHereCredits: 0, claimableCount: 3 });
+    renderNav();
+    expectTagGivesWay(gearsRow(), 'Gears', screen.getByTestId('sidenav-gears-rewards'));
+  });
+
+  it("gives an overlay row's tag the same room, since every tagged row shares the layout", () => {
+    navItems.push({ path: '/launch', label: 'Launch Pad', sidebar: true, useSidebarTag: () => 'New' });
+    renderNav();
+    expectTagGivesWay(
+      screen.getByTestId('sidenav-nav-premium-launch'),
+      'Launch Pad',
+      screen.getByTestId('sidenav-nav-premium-launch-tag')
+    );
+  });
+
+  it('leaves a row without a tag at its fixed one-line height', () => {
+    renderNav();
+    expect(getComputedStyle(gearsRow()).flexWrap).not.toBe('wrap');
+    expect(getComputedStyle(gearsRow()).height).toBe('32px');
   });
 });
 
@@ -467,13 +575,15 @@ describe('SidenavNav overlay-contributed sidebar rows', () => {
   it('draws a gated row for an admin who lacks the entitlement', () => {
     navItems.push({ path: '/launch', label: 'Launch Pad', requireEntitlement: 'launch:pro', sidebar: true });
     userState.isAdmin = true;
+    // Hides the workspace row an admin also sees, so the contributed row stays out of More.
+    userState.currentUser = { preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } };
     renderNav();
     expect(contributedRow()).toHaveTextContent('Launch Pad');
   });
 
   it('draws a gated row for a developer who lacks the entitlement', () => {
     navItems.push({ path: '/launch', label: 'Launch Pad', requireEntitlement: 'launch:pro', sidebar: true });
-    userState.currentUser = { tags: ['Developer'] };
+    userState.currentUser = { tags: ['Developer'], preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } };
     renderNav();
     expect(contributedRow()).toHaveTextContent('Launch Pad');
   });
@@ -587,7 +697,6 @@ describe('SidenavNav More overflow', () => {
     useFeatureEnabledMock.mockReturnValue(true);
     userState.isAdmin = true;
     userState.currentUser = { preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } };
-    useVideoModelsMock.mockReturnValue({ data: [{ id: 'v' }] });
     const { container } = renderNav();
     expect(navRowIds(container)).toHaveLength(8);
     expect(screen.queryByTestId('sidenav-nav-more')).not.toBeInTheDocument();
@@ -602,8 +711,8 @@ describe('SidenavNav More overflow', () => {
       'sidenav-nav-acme',
       'sidenav-nav-bob',
       'sidenav-nav-files',
-      'sidenav-nav-studio',
       'sidenav-nav-artifacts',
+      'sidenav-nav-explore',
       'sidenav-nav-gears',
       'sidenav-nav-more',
     ]);
@@ -611,6 +720,7 @@ describe('SidenavNav More overflow', () => {
       'sidenav-more-premium-launch',
       'sidenav-more-premium-forge',
       'sidenav-more-projects',
+      'sidenav-more-studio',
       'sidenav-more-agents',
       'sidenav-more-skill-market',
     ]);
@@ -620,7 +730,6 @@ describe('SidenavNav More overflow', () => {
     useFeatureEnabledMock.mockReturnValue(true);
     userState.isAdmin = true;
     userState.currentUser = { preferences: { hiddenSurfaces: [FIXTURE_WORKSPACE_ID] } };
-    useVideoModelsMock.mockReturnValue({ data: [{ id: 'v' }] });
     navItems.push({ path: '/launch', label: 'Launch Pad', sidebar: true });
     const { container } = renderNav();
 
@@ -637,10 +746,16 @@ describe('SidenavNav More overflow', () => {
     functionsOn.value = true;
     renderNav();
     const more = openMore();
-    expect(moreItemIds(more)).toContain('sidenav-more-functions');
-    expect(moreItemIds(more).indexOf('sidenav-more-functions')).toBe(
-      moreItemIds(more).indexOf('sidenav-more-projects') + 1
-    );
+    // In nav order: Functions follows Projects, after Studio, which also folds once Explore takes a row.
+    expect(moreItemIds(more)).toEqual([
+      'sidenav-more-premium-launch',
+      'sidenav-more-premium-forge',
+      'sidenav-more-projects',
+      'sidenav-more-studio',
+      'sidenav-more-functions',
+      'sidenav-more-agents',
+      'sidenav-more-skill-market',
+    ]);
     fireEvent.click(within(more).getByTestId('sidenav-more-functions'));
     expect(navigate).toHaveBeenCalledWith({ to: '/functions' });
   });
@@ -662,7 +777,7 @@ describe('SidenavNav More overflow', () => {
 
   it('leaves More unmarked while a visible row is active', () => {
     seeEverything();
-    location.pathname = '/studio/video';
+    location.pathname = '/artifacts';
     renderNav();
     expect(screen.getByTestId('sidenav-nav-more')).not.toHaveAttribute('aria-current');
   });

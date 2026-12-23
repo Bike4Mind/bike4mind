@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { baseApi } from '@server/middlewares/baseApi';
 import {
   DATA_LAKE_READ_SCOPES,
@@ -44,9 +45,10 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
   .get(async (req: Request, res) => {
     const ctx = await toAccessContext(req);
     // The `users` adapter labels lakes the caller does not own with the creator's name: the
-    // manager list is "lakes I can reach", not "lakes I own" (org lakes, others' public lakes,
-    // and - for an admin - every tenant's lakes surface here), so a not-own lake is marked to
-    // prevent an admin from managing someone else's by mistake.
+    // manager list is "lakes I can reach", not "lakes I own": org lakes, lakes shared with the
+    // caller, others' public lakes (with lake follow on, only those the caller follows or reaches
+    // another way) and, for an admin, every tenant's lakes surface here. So a not-own lake is
+    // marked to prevent an admin from managing someone else's by mistake.
     const db = {
       dataLakes: dataLakeRepository,
       users: userRepository,
@@ -148,6 +150,8 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     // validated against their memberships first - never trusted as-is. Undefined -> personal.
     const organizationId =
       params.ownerKind === 'platform' ? undefined : await resolveActiveOrg(req, params.organizationId);
+    // A prefix on an org lake makes every matching file of the owner readable by the org at once.
+    if (params.fileTagPrefix && organizationId) refuseMcpKeyLakeJoin(req.apiKeyInfo);
     await assertLakePlanAllowed(req, organizationId);
 
     const create = () =>

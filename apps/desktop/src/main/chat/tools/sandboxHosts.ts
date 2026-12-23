@@ -1,7 +1,9 @@
 import { domainToASCII, domainToUnicode } from 'node:url';
 import { execFile } from 'node:child_process';
+import { isAbsolute } from 'node:path';
 import { gitArgumentPath, gitCommand, gitCommandEnv, hostGitArgs, quickGitTimeout } from '../../git/hostGitArgs';
 import { parseRemoteLocation } from '../../fleet/repository';
+import { gitPath } from '../project/git';
 import { findAllowedHost, type AllowedHost } from './sandboxProxy';
 import { repoKey } from './githubGrant';
 
@@ -76,6 +78,9 @@ export function remoteHostsFromUrls(urls: readonly string[]): string[] {
 
 type RemoteUrlReader = (project: string) => Promise<string[]>;
 
+/** For reads whose answer is kept (ms): a slow first read must not be recorded as a project with no remotes. */
+const KEPT_READ_TIMEOUT_MS = 10_000;
+
 const readRemoteUrls: RemoteUrlReader = async project => {
   const env = await gitCommandEnv(project);
   const command = await gitCommand(
@@ -87,7 +92,7 @@ const readRemoteUrls: RemoteUrlReader = async project => {
   );
   if (!command) return [];
   return new Promise(resolve => {
-    execFile(command.file, command.args, { env, timeout: quickGitTimeout(env), windowsHide: true }, (error, stdout) => {
+    execFile(command.file, command.args, { env, timeout: KEPT_READ_TIMEOUT_MS, windowsHide: true }, (error, stdout) => {
       if (error) return resolve([]);
       resolve(
         stdout
@@ -122,12 +127,13 @@ export function githubRepoOf(remote: string): string | null {
 export type GitRemoteUrlReader = (folder: string, name: string | null) => Promise<string[] | null>;
 
 /** Runs git in `folder` with the host's git arguments; stdout lines on success, null on any failure or timeout. */
-async function gitLines(folder: string, gitArgs: string[]): Promise<string[] | null> {
+async function gitLines(folder: string, gitArgs: string[], timeoutMs?: number): Promise<string[] | null> {
   const env = await gitCommandEnv(folder);
   const command = await gitCommand(folder, hostGitArgs(['-C', gitArgumentPath(folder, folder), ...gitArgs], folder));
   if (!command) return null;
   return new Promise(resolve => {
-    execFile(command.file, command.args, { env, timeout: quickGitTimeout(env), windowsHide: true }, (error, stdout) =>
+    const timeout = timeoutMs ?? quickGitTimeout(env);
+    execFile(command.file, command.args, { env, timeout, windowsHide: true }, (error, stdout) =>
       resolve(
         error
           ? null
@@ -138,6 +144,18 @@ async function gitLines(folder: string, gitArgs: string[]): Promise<string[] | n
       )
     );
   });
+}
+
+/** The git folder every worktree and subfolder of the project's repository shares; null when git names none. */
+export async function repositoryOf(project: string): Promise<string | null> {
+  const lines = await gitLines(
+    project,
+    ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+    KEPT_READ_TIMEOUT_MS
+  );
+  // git older than 2.31 echoes the option it does not know and prints a relative path.
+  const common = lines?.length === 1 ? gitPath(project, lines[0] as string) : null;
+  return common && isAbsolute(common) ? common : null;
 }
 
 /** Whether `remotes.<name>` is set: `git fetch <name>` then fetches a group of remotes, not the one remote. */
@@ -162,6 +180,21 @@ export const readGitRemoteUrls: GitRemoteUrlReader = async (folder, name) => {
   );
   return urls && urls.length > 0 ? urls : null;
 };
+
+/**
+ * Whether git config in `folder` holds a `url.<base>.insteadOf` rule naming github.com or a `remote.<name>.proxy`, or
+ * cannot be read. git applies one such rule per URL and prefers the user's on a tie, and a remote's proxy beats the
+ * empty one a read-grant call sets, so either may take the fetch away from the call's server (design 4.11).
+ */
+export async function rewritesGitHubUrls(folder: string): Promise<boolean> {
+  const lines = await gitLines(folder, ['config', '--list']);
+  if (lines === null) return true;
+  return lines.some(line => {
+    const key = line.slice(0, Math.max(line.indexOf('='), 0)).toLowerCase();
+    if (key.startsWith('remote.') && key.endsWith('.proxy')) return true;
+    return key.startsWith('url.') && key.endsWith('.insteadof') && line.toLowerCase().includes('github.com');
+  });
+}
 
 /** Whether the proxy would let a call reach the host of a remote URL. */
 export function urlOnAllowlist(allowlist: readonly AllowedHost[], url: string): boolean {

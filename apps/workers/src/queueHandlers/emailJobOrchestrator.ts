@@ -1,56 +1,58 @@
+import { emailJobRepository, emailSendAttemptRepository, emailTemplateRepository } from '@bike4mind/database';
 import {
-  emailJobRepository,
-  emailSendAttemptRepository,
-  emailTemplateRepository,
-  emailPreferencesRepository,
-  userRepository,
-  subscriberRepository,
-} from '@bike4mind/database';
-import { EmailJobStatus, EmailJobOverallStatus, EmailSendStatus } from '@bike4mind/common';
+  EmailJobStatus,
+  EmailJobOverallStatus,
+  EmailSendStatus,
+  EmailRecipientFilterSchema,
+  isInternalStaffEmail,
+} from '@bike4mind/common';
+import {
+  configuredInternalStaffDomains,
+  filterUnsubscribed,
+  resolveRecipientsForUserIds,
+  resolveRecipientsFromFilter,
+  type EmailRecipient,
+} from '@bike4mind/server-utils/email/emailRecipients';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
+import { buildWebVersionSnapshot } from '@bike4mind/server-utils/email/renderCampaign';
+import { campaignBonusVariables } from '@bike4mind/server-utils/gearPromotions/campaignPools';
 import { dedupeTestRecipients } from './emailTestRecipients';
 import { SQSClient, SendMessageBatchCommand } from '@aws-sdk/client-sqs';
 import { Resource } from 'sst';
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 
-const RecipientFilterSchema = z.object({
-  allUsers: z.boolean().optional(),
-  allSubscribers: z.boolean().optional(),
-  userIds: z.array(z.string()).optional(),
-  subscriberIds: z.array(z.string()).optional(),
-  specificEmails: z.array(z.string()).optional(),
-  all: z.boolean().optional(),
-});
-
 const JobStartPayload = z.object({
   jobId: z.string(),
+  newsletterRevision: z.uuid().optional(),
   // Reusable campaign options
   userIds: z.array(z.string()).optional(),
   testMode: z.boolean().optional(),
   testRecipients: z.array(z.string()).optional(),
   testSubjectIndicator: z.boolean().optional(),
+  // Test send that ignores the audience: each test address is rendered as itself (see /test-send).
+  audienceFreeTest: z.boolean().optional(),
   triggeredBy: z.string().optional(),
+  // The route or scheduler authorized an internal-only send, so every final recipient must be on a staff
+  // domain; the audience could have changed between that check and this read.
+  staffOnly: z.boolean().optional(),
   // Recipient filter override (uses current form state instead of stale job data)
-  recipientFilter: RecipientFilterSchema.optional(),
+  recipientFilter: EmailRecipientFilterSchema.optional(),
 });
 
 // Batch sizes for scalable processing
 const EMAILS_PER_BATCH = 25; // Number of emails per SQS message/batch
 const SQS_BATCH_SIZE = 10; // Max SQS messages per SendMessageBatch call (AWS limit)
 
-export interface Recipient {
-  id: string;
-  type: 'user' | 'subscriber' | 'direct';
-  email: string;
-  originalRecipient?: string;
-  isTestEmail?: boolean;
-}
+export type Recipient = EmailRecipient;
 
 interface SendAttemptOptions {
   isTestEmail: boolean;
   testSubjectIndicator: boolean;
+  isStaffOnly: boolean;
   sentBy?: string;
+  staffDomains: readonly string[];
+  webVersionCandidateId: string | null;
 }
 
 export const dispatch = dispatchWithLogger(async (event, context, logger) => {
@@ -58,11 +60,14 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   const payload = JobStartPayload.parse(body);
   const {
     jobId,
+    newsletterRevision,
     userIds,
     testMode,
     testRecipients,
     testSubjectIndicator,
+    audienceFreeTest,
     triggeredBy,
+    staffOnly,
     recipientFilter: payloadRecipientFilter,
   } = payload;
 
@@ -75,41 +80,58 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     logger.error('Job not found');
     return;
   }
+  if (job.newsletterRevision !== newsletterRevision || job.status === EmailJobStatus.CANCELLED) {
+    logger.info('Campaign changed or was cancelled, skipping queued run');
+    return;
+  }
 
   // Note: We don't check if already SENDING here because the /send API endpoint
   // sets the status to SENDING before queuing the message. The API endpoint
   // already prevents concurrent sends by checking overallStatus before allowing a new send.
 
+  // A failed real run stays queued for retry, so a later failed test must not hide it.
+  const realRunFailed = job.status === EmailJobStatus.FAILED && job.onlyTestRunsFailed !== true;
+  const onlyTestRunsFailed = Boolean(testMode) && !realRunFailed && job.onlyTestRunsFailed !== false;
+
   // 2. Get template
   const template = await emailTemplateRepository.findById(job.templateId);
   if (!template) {
     logger.error('Template not found');
-    await emailJobRepository.update({
-      id: jobId,
-      overallStatus: EmailJobOverallStatus.FAILED,
-    });
+    // status too: a /start or scheduler run is still QUEUED here, and a QUEUED job cannot be sent again.
+    await emailJobRepository.failOrchestration(jobId, newsletterRevision, onlyTestRunsFailed);
     return;
   }
 
   // 3. Mark job as processing (overallStatus is already set to SENDING by the API)
-  await emailJobRepository.update({
-    id: jobId,
-    status: EmailJobStatus.PROCESSING,
-  });
+  if (!(await emailJobRepository.markOrchestrationProcessing(jobId, newsletterRevision))) {
+    logger.info('Campaign changed or was cancelled while loading the template, skipping queued run');
+    return;
+  }
 
   try {
+    // A job created before web versions gets its token here, before the batch worker renders {{webVersionUrl}}.
+    if (!job.webVersionToken) await emailJobRepository.ensureWebVersionToken(jobId);
+
     // 4. Build recipient list based on payload options
     let recipients: Recipient[];
 
     // Use payload recipientFilter if provided, otherwise fall back to job's recipientFilter
     const effectiveRecipientFilter = payloadRecipientFilter || job.recipientFilter;
+    // An empty list makes either segment throw, which fails the job loudly below.
+    const staffDomains = configuredInternalStaffDomains();
 
+    // Option 0: Audience-free test - every test address gets one email rendered with its own details
+    // (a matching user or subscriber, else values derived from the address); no real recipient is read.
+    if (testMode && audienceFreeTest) {
+      recipients = await buildAudienceFreeTestRecipients(testRecipients ?? [], staffDomains);
+      logger.info(`Audience-free test: sending ${recipients.length} email(s)`);
+    }
     // Option 1: Test mode with test recipients - redirect all emails to test addresses
-    if (testMode && testRecipients?.length) {
+    else if (testMode && testRecipients?.length) {
       // Build the real recipient list first to get "originalRecipient" info
       const realRecipients = userIds?.length
-        ? await buildRecipientListForUserIds(userIds, logger)
-        : await buildRecipientListFromFilter(effectiveRecipientFilter, logger);
+        ? await resolveRecipientsForUserIds(userIds)
+        : await resolveRecipientsFromFilter(effectiveRecipientFilter, { staffDomains, logger });
 
       const uniqueTestRecipients = dedupeTestRecipients(testRecipients);
       recipients = buildTestRecipients(realRecipients, uniqueTestRecipients);
@@ -119,12 +141,12 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     }
     // Option 2: Specific userIds provided (partial send)
     else if (userIds?.length) {
-      recipients = await buildRecipientListForUserIds(userIds, logger);
+      recipients = await resolveRecipientsForUserIds(userIds);
       logger.info(`Sending to ${recipients.length} specific users`);
     }
     // Option 3: Use recipientFilter (full send)
     else {
-      recipients = await buildRecipientListFromFilter(effectiveRecipientFilter, logger);
+      recipients = await resolveRecipientsFromFilter(effectiveRecipientFilter, { staffDomains, logger });
       logger.info(`Found ${recipients.length} total recipients from filter`);
     }
 
@@ -138,6 +160,18 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       logger.info(`${eligibleRecipients.length} eligible recipients after filtering unsubscribes`);
     }
 
+    if (staffOnly) {
+      const outside = eligibleRecipients.filter(recipient => !isInternalStaffEmail(recipient.email, staffDomains));
+      if (outside.length > 0) {
+        // Deterministic, so retrying cannot help: fail the run and return instead of throwing.
+        logger.error(
+          `Refusing an internal-only send: ${outside.length} final recipient(s) are outside the staff domains`
+        );
+        await emailJobRepository.failOrchestration(jobId, newsletterRevision, onlyTestRunsFailed);
+        return;
+      }
+    }
+
     if (eligibleRecipients.length === 0) {
       logger.info('No eligible recipients, marking send as complete');
       await emailJobRepository.update({
@@ -149,10 +183,40 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       return;
     }
 
+    // Capture the neutral run-start render once. Only a confirmed transport result for one of
+    // this run's outside recipients can make it the stable public version.
+    let webVersionCandidateId: string | null = null;
+    if (
+      !testMode &&
+      !audienceFreeTest &&
+      !staffOnly &&
+      eligibleRecipients.some(
+        recipient => !recipient.isTestEmail && !isInternalStaffEmail(recipient.email, staffDomains)
+      )
+    ) {
+      const appUrl = process.env.APP_URL;
+      const bonus = appUrl
+        ? await campaignBonusVariables({ channel: 'email', id: jobId }, appUrl)
+        : { gearLinks: {}, deadlines: {} };
+      webVersionCandidateId = await emailJobRepository.createWebVersionCandidate(
+        jobId,
+        buildWebVersionSnapshot({
+          job,
+          template,
+          sentAt: job.startedAt ?? new Date(),
+          gearLinks: bonus.gearLinks,
+          bonusDeadlines: bonus.deadlines,
+        })
+      );
+    }
+
     // 6. Create send attempts with test mode info
     const attempts = await createSendAttempts(jobId, eligibleRecipients, {
       isTestEmail: testMode || false,
       testSubjectIndicator: testSubjectIndicator || false,
+      isStaffOnly: staffOnly ?? false,
+      staffDomains,
+      webVersionCandidateId,
       sentBy: triggeredBy,
     });
     logger.info(`Created ${attempts.length} send attempts`);
@@ -181,6 +245,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           Id: `batch-${jobId.slice(-8)}-${globalBatchIndex}`,
           MessageBody: JSON.stringify({
             jobId,
+            newsletterRevision,
             attemptIds: batch.map(a => a.id),
             templateId: template.id,
             batchIndex: globalBatchIndex,
@@ -204,11 +269,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     logger.info(`Successfully queued ${batches.length} batches for parallel processing`);
   } catch (error) {
     logger.error('Failed to orchestrate email job', error);
-    await emailJobRepository.update({
-      id: jobId,
-      status: EmailJobStatus.FAILED,
-      overallStatus: EmailJobOverallStatus.FAILED,
-    });
+    await emailJobRepository.failOrchestration(jobId, newsletterRevision, onlyTestRunsFailed);
     throw error;
   }
 });
@@ -237,188 +298,14 @@ export function buildTestRecipients(realRecipients: Recipient[], testRecipients:
   return recipients;
 }
 
-async function buildRecipientListFromFilter(
-  filter: z.infer<typeof RecipientFilterSchema> | undefined,
-  logger: { info: (msg: string) => void }
+export async function buildAudienceFreeTestRecipients(
+  testRecipients: string[],
+  staffDomains: readonly string[]
 ): Promise<Recipient[]> {
-  const recipients: Recipient[] = [];
-  const seenEmails = new Set<string>();
-
-  if (!filter) {
-    logger.info('No recipient filter provided, returning empty list');
-    return recipients;
-  }
-
-  // All registered users (include all users with emails)
-  // Use pagination to avoid loading all users into memory at once
-  if (filter.allUsers) {
-    logger.info('Fetching all registered users');
-    const PAGE_SIZE = 1000;
-    let page = 0;
-    let hasMore = true;
-
-    while (hasMore) {
-      const users = await userRepository.find({ deletedAt: null }, { skip: page * PAGE_SIZE, limit: PAGE_SIZE });
-
-      for (const user of users) {
-        if (user.email && !seenEmails.has(user.email.toLowerCase())) {
-          recipients.push({ id: user.id, type: 'user', email: user.email });
-          seenEmails.add(user.email.toLowerCase());
-        }
-      }
-
-      hasMore = users.length === PAGE_SIZE;
-      page++;
-    }
-    logger.info(`Found ${recipients.length} registered users with emails`);
-  }
-
-  // Specific users
-  if (filter.userIds?.length) {
-    logger.info(`Fetching ${filter.userIds.length} specific users`);
-    for (const userId of filter.userIds) {
-      const user = await userRepository.findById(userId);
-      if (user?.email && !seenEmails.has(user.email.toLowerCase())) {
-        recipients.push({ id: userId, type: 'user', email: user.email });
-        seenEmails.add(user.email.toLowerCase());
-      }
-    }
-  }
-
-  // All subscribers (newsletter subscribers)
-  // Use pagination to avoid loading all subscribers into memory at once
-  if (filter.allSubscribers || filter.all) {
-    logger.info('Fetching all newsletter subscribers');
-    const PAGE_SIZE = 1000;
-    let page = 0;
-    let hasMore = true;
-    let subCount = 0;
-
-    while (hasMore) {
-      const subs = await subscriberRepository.find({ deletedAt: null }, { skip: page * PAGE_SIZE, limit: PAGE_SIZE });
-
-      for (const sub of subs) {
-        if (sub.email && !seenEmails.has(sub.email.toLowerCase())) {
-          recipients.push({ id: sub.id, type: 'subscriber', email: sub.email });
-          seenEmails.add(sub.email.toLowerCase());
-          subCount++;
-        }
-      }
-
-      hasMore = subs.length === PAGE_SIZE;
-      page++;
-    }
-    logger.info(`Found ${subCount} newsletter subscribers (after deduplication)`);
-  }
-
-  // Specific subscribers
-  if (filter.subscriberIds?.length) {
-    logger.info(`Fetching ${filter.subscriberIds.length} specific subscribers`);
-    for (const subId of filter.subscriberIds) {
-      const sub = await subscriberRepository.findById(subId);
-      if (sub?.email && !seenEmails.has(sub.email.toLowerCase())) {
-        recipients.push({ id: subId, type: 'subscriber', email: sub.email });
-        seenEmails.add(sub.email.toLowerCase());
-      }
-    }
-  }
-
-  // Specific email addresses - check if they match existing users/subscribers first
-  if (filter.specificEmails?.length) {
-    // Flatten array in case any element contains multiple comma/newline separated emails
-    const flattenedEmails = filter.specificEmails.flatMap(email =>
-      email
-        .split(/[\n,;]+/)
-        .map(e => e.trim().toLowerCase())
-        .filter(e => e && e.includes('@'))
-    );
-
-    logger.info(
-      `Processing ${flattenedEmails.length} specific email addresses (from ${filter.specificEmails.length} entries)`
-    );
-    let userCount = 0;
-    let subscriberCount = 0;
-    let directCount = 0;
-
-    for (const normalizedEmail of flattenedEmails) {
-      if (normalizedEmail && normalizedEmail.includes('@') && !seenEmails.has(normalizedEmail)) {
-        // Try to find matching user first (for personalization data)
-        const matchingUser = await userRepository.findByEmail(normalizedEmail);
-        if (matchingUser) {
-          recipients.push({ id: matchingUser.id, type: 'user', email: matchingUser.email! });
-          seenEmails.add(normalizedEmail);
-          userCount++;
-          continue;
-        }
-
-        // Try to find matching subscriber
-        const matchingSubscriber = await subscriberRepository.findByEmail(normalizedEmail);
-        if (matchingSubscriber) {
-          recipients.push({ id: matchingSubscriber.id, type: 'subscriber', email: matchingSubscriber.email });
-          seenEmails.add(normalizedEmail);
-          subscriberCount++;
-          continue;
-        }
-
-        // Fallback to direct email (not in system)
-        recipients.push({ id: randomUUID(), type: 'direct', email: normalizedEmail });
-        seenEmails.add(normalizedEmail);
-        directCount++;
-      }
-    }
-    logger.info(`Added specific emails: ${userCount} users, ${subscriberCount} subscribers, ${directCount} direct`);
-  }
-
-  return recipients;
-}
-
-async function buildRecipientListForUserIds(
-  userIds: string[],
-  logger: { info: (msg: string) => void }
-): Promise<Recipient[]> {
-  const recipients: Recipient[] = [];
-  const seenEmails = new Set<string>();
-
-  logger.info(`Fetching ${userIds.length} specific users by ID`);
-
-  for (const userId of userIds) {
-    const user = await userRepository.findById(userId);
-    if (user?.email && !seenEmails.has(user.email.toLowerCase())) {
-      recipients.push({ id: userId, type: 'user', email: user.email });
-      seenEmails.add(user.email.toLowerCase());
-    }
-  }
-
-  logger.info(`Found ${recipients.length} users with valid emails`);
-  return recipients;
-}
-
-async function filterUnsubscribed(recipients: Recipient[], category: string): Promise<Recipient[]> {
-  const result: Recipient[] = [];
-
-  for (const recipient of recipients) {
-    const prefs = await emailPreferencesRepository.findByEmail(recipient.email);
-
-    // No preferences = subscribed to everything
-    if (!prefs) {
-      result.push(recipient);
-      continue;
-    }
-
-    // Check global unsubscribe
-    if (prefs.globalUnsubscribe) {
-      continue;
-    }
-
-    // Check category-specific unsubscribe
-    if (prefs.unsubscribedCategories.includes(category as any)) {
-      continue;
-    }
-
-    result.push(recipient);
-  }
-
-  return result;
+  const specificEmails = dedupeTestRecipients(testRecipients);
+  if (specificEmails.length === 0) return [];
+  const recipients = await resolveRecipientsFromFilter({ specificEmails }, { staffDomains });
+  return recipients.map(recipient => ({ ...recipient, isTestEmail: true }));
 }
 
 async function createSendAttempts(
@@ -429,6 +316,10 @@ async function createSendAttempts(
   const attempts: Array<{ id: string }> = [];
 
   for (const recipient of recipients) {
+    const webVersionCandidateId =
+      !recipient.isTestEmail && !isInternalStaffEmail(recipient.email, options.staffDomains)
+        ? options.webVersionCandidateId
+        : null;
     const attempt = await emailSendAttemptRepository.create({
       jobId,
       recipientId: recipient.id,
@@ -440,7 +331,9 @@ async function createSendAttempts(
       isTestEmail: recipient.isTestEmail || options.isTestEmail,
       originalRecipient: recipient.originalRecipient,
       testSubjectIndicator: options.testSubjectIndicator,
+      isStaffOnly: options.isStaffOnly,
       sentBy: options.sentBy,
+      webVersionCandidateId,
     });
     attempts.push({ id: attempt.id });
   }

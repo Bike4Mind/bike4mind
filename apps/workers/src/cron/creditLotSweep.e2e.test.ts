@@ -8,6 +8,7 @@ import {
   Organization,
   User,
   creditLotRepository,
+  creditTransactionRepository,
   userRepository,
 } from '@bike4mind/database';
 import {
@@ -278,5 +279,26 @@ describe('credit expiry atomic persisted effects', () => {
       await standalone.stop({ doCleanup: false });
       await mongoose.connect(mongo.getUri(), { autoIndex: false });
     }
+  });
+});
+
+describe('expiredCreditsByLot', () => {
+  it('reads back what the sweep debited for each lot', async () => {
+    const holder = await seedHolder(60, 100);
+    const live = await CreditLot.create({
+      ownerId: holder.ownerId,
+      ownerType: holder.ownerType,
+      source: 'pack',
+      amount: 500,
+      expiresAt: new Date('2027-10-09T04:00:00Z'),
+    });
+    await userRepository.incrementCredits(holder.ownerId, 500);
+    await processHolder(holder, now, logger);
+
+    const lotIds = [holder.lotId, String(live._id)];
+    const read = (ownerId: string) =>
+      creditTransactionRepository.expiredCreditsByLot(ownerId, CreditHolderType.User, lotIds);
+    expect(await read(holder.ownerId)).toEqual(new Map([[holder.lotId, 60]]));
+    expect(await read(String(new mongoose.Types.ObjectId()))).toEqual(new Map());
   });
 });

@@ -1,8 +1,14 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Schema } from 'mongoose';
+import { escapeRegex } from '@bike4mind/utils/escapeRegex';
 
 export type CreditRewardSource =
-  'gear' | 'referral_first_answer' | 'preference_arena' | 'referral_subscription' | 'referral_milestone';
+  | 'gear'
+  | 'gear_promotion'
+  | 'referral_first_answer'
+  | 'preference_arena'
+  | 'referral_subscription'
+  | 'referral_milestone';
 /** `paused` is a blocked account's reward: out of the queue, its heldAt kept so unblock restores its place. */
 export type HeldCreditRewardStatus = 'held' | 'paid' | 'void' | 'paused';
 
@@ -33,7 +39,14 @@ const heldCreditRewardSchema = new Schema<HeldCreditRewardDoc>(
     credits: { type: Number, required: true, min: 1 },
     source: {
       type: String,
-      enum: ['gear', 'referral_first_answer', 'preference_arena', 'referral_subscription', 'referral_milestone'],
+      enum: [
+        'gear',
+        'gear_promotion',
+        'referral_first_answer',
+        'preference_arena',
+        'referral_subscription',
+        'referral_milestone',
+      ],
       required: true,
     },
     reason: { type: String, required: true },
@@ -62,6 +75,8 @@ const toReward = (row: HeldCreditRewardDoc & { _id: unknown }): HeldCreditReward
   return { ...rest, id: String(_id) };
 };
 
+const startsWith = (prefix: string) => new RegExp(`^${escapeRegex(prefix)}`);
+
 /** Structural match for creditService.HeldCreditRewardRepository (b4m-core/services). */
 export const heldCreditRewardRepository = {
   async hold(reward: Omit<HeldCreditReward, 'id' | 'heldAt' | 'status' | 'paidAt'>, heldAt: Date = new Date()) {
@@ -72,6 +87,16 @@ export const heldCreditRewardRepository = {
       { upsert: true }
     );
   },
+  /** Rewards still held whose ledger transactionId starts with `prefix` (one gear promotion's queue). */
+  async countHeldWithTransactionPrefix(prefix: string): Promise<number> {
+    return HeldCreditRewardModel.countDocuments({ transactionId: startsWith(prefix), status: 'held' });
+  },
+  /** Rewards in any status whose ledger transactionId starts with `prefix`. */
+  async findByTransactionIdPrefix(prefix: string): Promise<HeldCreditReward[]> {
+    const rows = await HeldCreditRewardModel.find({ transactionId: startsWith(prefix) }).lean();
+    return rows.map(toReward);
+  },
+
   async findByTransactionIds(transactionIds: string[]): Promise<HeldCreditReward[]> {
     if (transactionIds.length === 0) return [];
     const rows = await HeldCreditRewardModel.find({ transactionId: { $in: transactionIds } }).lean();
@@ -174,5 +199,25 @@ export const heldCreditRewardRepository = {
       { $set: toCredits > 0 ? { credits: toCredits } : { status: 'void' } }
     );
     return modifiedCount;
+  },
+  /**
+   * Moves a reset claim's row off its ledger transactionId so that id can be claimed again, voiding it when it
+   * was never paid. A paid row stays `paid`. Returns the row as it was before the move, or null when there is none.
+   */
+  async rekeyForReset(fromTransactionId: string, toTransactionId: string): Promise<HeldCreditReward | null> {
+    // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; the status written is a literal enum value
+    const before = await HeldCreditRewardModel.findOneAndUpdate(
+      { transactionId: fromTransactionId },
+      [
+        {
+          $set: {
+            transactionId: { $literal: toTransactionId },
+            status: { $cond: [{ $in: ['$status', ['held', 'paused']] }, 'void', '$status'] },
+          },
+        },
+      ],
+      { updatePipeline: true, returnDocument: 'before' }
+    ).lean();
+    return before ? toReward(before) : null;
   },
 };

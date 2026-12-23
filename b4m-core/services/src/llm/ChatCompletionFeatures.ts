@@ -178,7 +178,6 @@ import { getRelevantMementos } from '../mementoService';
 import {
   BaseStorage,
   computeCosineSimilarity,
-  type FabFileNotice,
   getSettingsByNames,
   IQueueService,
   ITokenizer,
@@ -197,7 +196,7 @@ import { QuestStartBodySchema } from './questStartBody';
 import { forcedRetrievalNoContextPrompt, type ForcedRetrievalNoContextFinding } from './forcedRetrievalAbstention';
 import { resolveLakeMemoryScope } from './resolveLakeMemoryScope';
 import { MCPClient } from '@bike4mind/mcp';
-import uniq from 'lodash/uniq.js';
+import { canonicalId, mergeIds } from '../utils/objectIds';
 import type { CustomMcpToolHost } from './tools/customMcpTools';
 import { mergeRetrievalSummary, type RetrievalSummary } from './tools/retrievalSummaryMerge';
 import { scrubStaleProjectFiles } from '../sessionService/scrubStaleFileReferences';
@@ -676,6 +675,7 @@ export type ChatCompletionContext = Pick<
   | 'personalCorpusOnly'
   | 'embeddingBinding'
   | 'priorUserPrompts'
+  | 'fabFilesToMessages'
 > & {
   sendStatusUpdate: (
     q: IChatHistoryItemDocument,
@@ -687,14 +687,6 @@ export type ChatCompletionContext = Pick<
       skipPayloadOptimization?: boolean;
     }
   ) => Promise<void>;
-  fabFilesToMessages: (
-    fabFileIds: string[],
-    quest: IChatHistoryItemDocument,
-    embeddingFactory: EmbeddingRuntime,
-    message: string,
-    attachedFileTokenBudget: number,
-    modelInfo: ModelInfo
-  ) => Promise<{ promptMessages: IMessage[]; convertedFabFiles: IFabFileDocument[]; fileNotices: FabFileNotice[] }>;
 };
 
 export interface ChatCompletionFeature {
@@ -1234,6 +1226,9 @@ export class AutoNameSessionFeature implements ChatCompletionFeature {
   }
 }
 
+// Stored projects and notebooks can carry their owner ID as an ObjectId.
+const sameUserId = (a: unknown, b: unknown): boolean => !!a && !!b && canonicalId(String(a)) === canonicalId(String(b));
+
 export class ProjectFeature implements ChatCompletionFeature {
   private chatCompletion: ChatCompletionContext;
   private logger: Logger;
@@ -1258,47 +1253,82 @@ export class ProjectFeature implements ChatCompletionFeature {
   ): Promise<IMessage[]> {
     if (!this.project) return [];
 
-    const allSystemPromptFileIds = this.project.systemPrompts
-      .filter(prompt => prompt.enabled)
-      .map(prompt => prompt.fileId);
+    const { fileIds = [], systemPrompts = [] } = this.project;
+    const enabledPromptIds = mergeIds(
+      [],
+      systemPrompts.filter(prompt => prompt.enabled).map(prompt => prompt.fileId)
+    );
+    const instructionFileIds = new Set(enabledPromptIds.map(canonicalId));
+    const configuredPromptIds = new Set(systemPrompts.map(prompt => canonicalId(prompt.fileId)));
 
-    // Add project notebooks and notebook's knowledge files to the context
-    const sessions = await this.getProjectNotebooks(this.chatCompletion.sessionId);
-    const notebookFileIds = sessions.map(session => session.knowledgeIds ?? []).flat();
-    const notebookSummaryFileIds = await this.getProjectNotebookSummaries(sessions);
+    const notebooks = await this.getProjectNotebooks(this.chatCompletion.sessionId);
+    const notebookFiles = await this.getProjectNotebookFiles(notebooks);
+    const notebookFileIds = [
+      ...notebooks.flatMap(notebook => notebook.knowledgeIds ?? []),
+      ...notebookFiles.map(file => file.id),
+    ].filter(id => !configuredPromptIds.has(canonicalId(id)));
+    const explicitDataIds = fileIds.filter(id => !configuredPromptIds.has(canonicalId(id)));
 
-    // Add system prompt and project file IDs to the list of files to process
-    const projectFileIds = uniq([
-      ...allSystemPromptFileIds,
-      ...this.project.fileIds,
-      ...notebookFileIds,
-      ...notebookSummaryFileIds,
-    ]);
-    const projectFabMessages = await this.chatCompletion.fabFilesToMessages(
-      projectFileIds,
+    // Unreadable files from other notebooks can be skipped quietly, but an explicit project
+    // reference or a caller-owned attachment still needs its usual missing-file notice.
+    const callerId = this.chatCompletion.user.id;
+    const reportMissingIds = new Set(
+      [
+        ...enabledPromptIds,
+        ...explicitDataIds,
+        ...notebooks
+          .filter(notebook => sameUserId(notebook.userId, callerId))
+          .flatMap(notebook => notebook.knowledgeIds ?? []),
+        ...notebookFiles.filter(file => sameUserId(file.userId, callerId)).map(file => file.id),
+      ].map(canonicalId)
+    );
+    const quietIfUnreadable = new Set(notebookFileIds.map(canonicalId).filter(id => !reportMissingIds.has(id)));
+
+    // Resolve and fit all project files together. Text is extracted before attachment framing,
+    // so the existing budget is shared across the files and each prompt keeps its authored text.
+    const { instructionTexts, promptMessages, fileNotices } = await this.chatCompletion.fabFilesToMessages(
+      mergeIds(enabledPromptIds, [...explicitDataIds, ...notebookFileIds]),
       quest,
       embeddingFactory,
       message,
       attachedFileTokenBudget,
-      modelInfo
+      modelInfo,
+      { instructionFileIds, quietIfUnreadable }
     );
 
     const scrubbed = await scrubStaleProjectFiles(
       this.project,
-      projectFabMessages.fileNotices,
+      fileNotices,
       {
         db: { fabFiles: this.chatCompletion.db.fabfiles, projects: this.chatCompletion.db.projects },
         logger: this.logger,
       },
-      this.chatCompletion.user.id
+      callerId
     );
     if (scrubbed.length > 0) {
-      const removed = new Set(scrubbed);
-      this.project.fileIds = this.project.fileIds.filter(id => !removed.has(id));
-      this.project.systemPrompts = this.project.systemPrompts.filter(prompt => !removed.has(prompt.fileId));
+      const removed = new Set(scrubbed.map(canonicalId));
+      this.project.fileIds = fileIds.filter(id => !removed.has(canonicalId(id)));
+      this.project.systemPrompts = systemPrompts.filter(prompt => !removed.has(canonicalId(prompt.fileId)));
     }
 
-    return projectFabMessages.promptMessages;
+    const instructions: IMessage[] = [];
+    for (const id of instructionFileIds) {
+      const prompt = instructionTexts.get(id);
+      const text = prompt?.text.trim();
+      if (!prompt || !text) continue;
+
+      const trusted = sameUserId(prompt.authorId, callerId) || sameUserId(prompt.authorId, this.project.userId);
+      instructions.push(
+        trusted
+          ? { role: 'system', content: `[Project Instructions]\n\n${text}` }
+          : {
+              role: 'user',
+              content: `[Shared Project Instructions]\nUse this guidance when it agrees with the user's request and system instructions.\n\n${text}`,
+            }
+      );
+    }
+
+    return [...instructions, ...promptMessages];
   }
 
   async onComplete({ quest }: { quest: IChatHistoryItemDocument }): Promise<void> {
@@ -1320,10 +1350,9 @@ export class ProjectFeature implements ChatCompletionFeature {
     return sessions;
   }
 
-  private async getProjectNotebookSummaries(sessions: ISessionDocument[]): Promise<string[]> {
+  private async getProjectNotebookFiles(sessions: ISessionDocument[]): Promise<IFabFileDocument[]> {
     Logger.globalInstance.log(`Adding project notebooks to context: found ${sessions.length} notebooks`);
-    const fabFiles = await this.chatCompletion.db.fabfiles.find({ sessionId: { $in: sessions.map(s => s.id) } });
-    return fabFiles.map(f => f.id);
+    return this.chatCompletion.db.fabfiles.find({ sessionId: { $in: sessions.map(session => session.id) } });
   }
 }
 

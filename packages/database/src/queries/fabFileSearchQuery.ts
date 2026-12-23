@@ -299,13 +299,7 @@ export function buildSessionSummaryExclusionFilter(): Record<string, unknown> {
   };
 }
 
-/** True for a file `buildSessionSummaryExclusionFilter` keeps out of a browse. */
-export function isExcludedSessionSummary(file: {
-  sessionId?: unknown;
-  tags?: ReadonlyArray<{ name: string }> | null;
-}): boolean {
-  return file.sessionId != null && !(file.tags ?? []).some(tag => tag.name === 'curated-notebook');
-}
+export { isExcludedSessionSummary } from '@bike4mind/common';
 
 /**
  * The lake-membership $or arms for a set of access buckets - one arm per `lakeMemberships` scope,
@@ -425,7 +419,7 @@ export interface FabFileSearchParams {
      * whitespace-only is a byte-identical no-op. See @bike4mind/utils/retrievalExclusion.
      */
     excludeFilenameMarkers?: string[];
-    /** When true, restrict results to vectorized files only (excludes unvectorized). */
+    /** When true, restrict results to files with chunk content (see hasChunkContent). */
     vectorizedOnly?: boolean;
     /**
      * Narrow to the files carrying NO tag under ANY of these lake prefixes - what a single-lake
@@ -611,7 +605,7 @@ export function buildFabFileSearchQuery(params: FabFileSearchParams): FabFileSea
     // absent. `$in` over CHUNK_STALL_REASONS so this covers EITHER arm and cannot drift from
     // `isChunkStalled`, which the in-memory arm now calls. Keep the two in sync.
     //
-    // Third arm: a REQUESTED-but-uncommitted rebuild (#1939). The reset writes `vectorized: false`
+    // Rebuild arm: a REQUESTED-but-uncommitted rebuild (#1939). The reset writes `vectorized: false`
     // and clears the stall reason together, so between it and the consumer's marker there is nothing
     // for the arm above to match and the row was dropped here, before the post-filter or the withhold
     // could report it. `$ne: null` also excludes a missing field, so this matches only rows carrying a
@@ -619,6 +613,8 @@ export function buildFabFileSearchQuery(params: FabFileSearchParams): FabFileSea
     andConditions.push({
       $or: [
         { vectorized: true },
+        // A partly vectorized file reads false above but its chunks are still searchable.
+        { chunkCount: { $gt: 0 } },
         { chunkStallReason: { $in: [...CHUNK_STALL_REASONS] } },
         // Transitional fourth arm, the Mongo mirror of `isChunkStalledFile`: rows #2016's migration
         // has not reached yet still carry the marker as prose in `notes` and no `chunkStallReason`.

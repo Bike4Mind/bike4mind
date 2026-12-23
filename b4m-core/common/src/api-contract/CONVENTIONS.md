@@ -141,6 +141,11 @@ re-deciding per endpoint:
 | `end_user_id` sent on a credential other than an API key holding `ai:end-user-id` (a well-formed value) | `400` | `end_user_id_not_allowed` |
 | `end_user_id` that is not 1-64 characters of letters, digits, `_`, `:` and `-` (checked before the credential) | `400` | `invalid_end_user_id` |
 | The model's provider is not configured on this deployment, or the self-hosted model server that lists it (Ollama, local image) is unreachable | `503` | `provider_not_configured` |
+| Every voice call slot on the deployment (or the free-account share) is in use, so a voice call cannot start (`Retry-After`) | `503` | `voice_capacity_reached` |
+| The voice provider failed to open a call, or its agent cannot take calls (`Retry-After`) | `503` | `voice_provider_unavailable` |
+| The caller already has as many voice calls open as one account may | `403` | `voice_user_limit` |
+| Voice is paused for free accounts until the voice plan's minutes reset (paid accounts are not affected) | `403` | `voice_free_paused` |
+| Free account has used its voice minutes for the UTC day, so a voice call cannot start (`Retry-After` is the next UTC midnight; paid accounts are not affected) | `429` | `voice_free_daily_limit` |
 | Insufficient credits | `422` | `insufficient_credits` |
 | Spend cap exceeded | `422` | `spend_cap_exceeded` |
 | An admin paused spending for the account, organization or API key | `403` | `spend_frozen` (the body carries `frozenScope`: `user`, `organization` or `api_key`, and `frozenAt`; never the reason; not retryable) |

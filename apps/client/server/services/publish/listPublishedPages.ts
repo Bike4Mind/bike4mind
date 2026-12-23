@@ -7,7 +7,7 @@ import { buildListVisibilityFilter } from './buildListFilter';
 import { buildListQuery, type ListQueryParams } from './buildListQuery';
 import { excludeNonLiveOwners } from './loadLiveOwner';
 import type { PublishUser } from './checkScopePermission';
-import { ownerLivePublicationsFilter } from './publicationControl';
+import { heldPublicationsFilter, ownerLivePublicationsFilter } from './publicationControl';
 import { finishPageRow, pageRowProjection } from './ownerPageRow';
 import { signOwnerThumbnailUrl } from './thumbnailUrl';
 
@@ -89,8 +89,14 @@ export async function listPublishedPages(input: ListPublishedPagesInput): Promis
   // Owner-scoped: every row is the caller's own live page.
   const ownerScoped = Boolean(sourceArtifactId || sourceMessageId || mine);
   if (ownerScoped) {
-    // Every owner-scoped lookup lists only pages the caller still holds.
-    Object.assign(scope, await ownerLivePublicationsFilter(userId));
+    // Every owner-scoped lookup lists only pages the caller still holds. A by-source lookup finds the caller's
+    // own page to update, so it leaves official posts out; `mine` lists them, marked by `publishedAs`.
+    Object.assign(
+      scope,
+      sourceArtifactId || sourceMessageId
+        ? await ownerLivePublicationsFilter(userId)
+        : { ownerId: userId, ...(await heldPublicationsFilter(userId)) }
+    );
     if (sourceArtifactId) {
       scope['source.artifactId'] = sourceArtifactId;
     } else if (sourceMessageId) {

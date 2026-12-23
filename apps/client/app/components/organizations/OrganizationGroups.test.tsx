@@ -10,6 +10,7 @@ import OrganizationGroups from './OrganizationGroups';
 const fetchOrganizationGroups = vi.fn();
 const unassignGroupMember = vi.fn();
 const setOrganizationAdmins = vi.fn();
+const setOrganizationPublishers = vi.fn();
 const assignGroupMember = vi.fn();
 const renameOrganizationGroup = vi.fn();
 const toastSuccess = vi.hoisted(() => vi.fn());
@@ -23,6 +24,7 @@ vi.mock('@client/app/utils/groupsAPICalls', () => ({
   unassignGroupMember: (...args: unknown[]) => unassignGroupMember(...args),
   renameOrganizationGroup: (...args: unknown[]) => renameOrganizationGroup(...args),
   setOrganizationAdmins: (...args: unknown[]) => setOrganizationAdmins(...args),
+  setOrganizationPublishers: (...args: unknown[]) => setOrganizationPublishers(...args),
   createStandardGroup: (...args: unknown[]) => createStandardGroup(...args),
 }));
 
@@ -90,6 +92,7 @@ describe('OrganizationGroups', () => {
     fetchOrganizationGroups.mockResolvedValue([]);
     unassignGroupMember.mockResolvedValue(undefined);
     setOrganizationAdmins.mockReset().mockResolvedValue(undefined);
+    setOrganizationPublishers.mockReset().mockResolvedValue([]);
     assignGroupMember.mockReset().mockResolvedValue(undefined);
     renameOrganizationGroup
       .mockReset()
@@ -153,6 +156,30 @@ describe('OrganizationGroups', () => {
   it('shows the admins editor when the viewer may set admins', async () => {
     renderGroups(org, true);
     await waitFor(() => expect(screen.getByTestId('org-admins-card')).toBeInTheDocument());
+  });
+
+  describe('official publishers card', () => {
+    const enabledOrg = {
+      ...org,
+      officialPublishing: { enabled: true, verifiedAt: new Date('2026-12-01') },
+    } as unknown as WithId<IOrganizationDocument>;
+
+    it('is hidden while official publishing is off', async () => {
+      renderGroups(org, true);
+      await waitFor(() => expect(screen.getByTestId('org-admins-card')).toBeInTheDocument());
+      expect(screen.queryByTestId('org-publishers-card')).not.toBeInTheDocument();
+    });
+
+    it('is hidden from a viewer who may not set admins', async () => {
+      renderGroups(enabledOrg, false);
+      await waitFor(() => expect(screen.getByTestId('org-groups-section')).toBeInTheDocument());
+      expect(screen.queryByTestId('org-publishers-card')).not.toBeInTheDocument();
+    });
+
+    it('shows under the managers card when on and the viewer may set admins', async () => {
+      renderGroups(enabledOrg, true);
+      await waitFor(() => expect(screen.getByTestId('org-publishers-card')).toBeInTheDocument());
+    });
   });
 
   it('unassigns a member through the API when the chip delete is clicked', async () => {
@@ -435,6 +462,102 @@ describe('OrganizationGroups', () => {
       fireEvent.click(screen.getByTestId('admin-save-confirm-btn'));
 
       await waitFor(() => expect(setOrganizationAdmins).toHaveBeenCalledWith('org1', ['u1', 'u2']));
+    });
+  });
+
+  describe('one save bar for managers and publishers', () => {
+    const publishingOrg = {
+      ...org,
+      officialPublishing: { enabled: true, verifiedAt: new Date('2026-12-01') },
+      publisherUserIds: [],
+    } as unknown as WithId<IOrganizationDocument>;
+
+    const togglePublisher = async (name: string) => {
+      const input = (await screen.findByTestId('org-publishers-input')).querySelector('input')!;
+      fireEvent.focus(input);
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      const option = await waitFor(() => {
+        const found = screen.getAllByRole('option').find(o => o.textContent === name);
+        expect(found).toBeTruthy();
+        return found!;
+      });
+      fireEvent.click(option);
+    };
+
+    it('shows one bar counting both cards', async () => {
+      renderGroups(publishingOrg, true);
+      await toggleManager('Alice');
+      await togglePublisher('Bob');
+
+      await waitFor(() => expect(screen.getByTestId('admin-save-bar')).toHaveTextContent('2 unsaved changes'));
+      expect(screen.getAllByTestId('admin-save-bar')).toHaveLength(1);
+    });
+
+    it('Save sends the managers first, then the publishers', async () => {
+      const order: string[] = [];
+      setOrganizationAdmins.mockImplementation(async () => void order.push('admins'));
+      setOrganizationPublishers.mockImplementation(async () => {
+        order.push('publishers');
+        return [];
+      });
+      renderGroups(publishingOrg, true);
+      await toggleManager('Alice');
+      await togglePublisher('Bob');
+      await waitFor(() => expect(screen.getByTestId('admin-save-bar')).toHaveTextContent('2 unsaved changes'));
+      fireEvent.click(screen.getByTestId('admin-save-confirm-btn'));
+
+      await waitFor(() => expect(setOrganizationPublishers).toHaveBeenCalledWith('org1', ['u2']));
+      expect(setOrganizationAdmins).toHaveBeenCalledWith('org1', ['u1']);
+      expect(order).toEqual(['admins', 'publishers']);
+      await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('Publishers updated'));
+    });
+
+    it('Save with only a managers change does not call the publishers API', async () => {
+      renderGroups(publishingOrg, true);
+      await toggleManager('Alice');
+      await waitFor(() => expect(screen.getByTestId('admin-save-bar')).toHaveTextContent('1 unsaved change'));
+      fireEvent.click(screen.getByTestId('admin-save-confirm-btn'));
+
+      await waitFor(() => expect(setOrganizationAdmins).toHaveBeenCalledWith('org1', ['u1']));
+      expect(setOrganizationPublishers).not.toHaveBeenCalled();
+    });
+
+    it('Discard resets both cards', async () => {
+      renderGroups(publishingOrg, true);
+      await toggleManager('Alice');
+      await togglePublisher('Bob');
+      await waitFor(() => expect(screen.getByTestId('admin-save-bar')).toHaveTextContent('2 unsaved changes'));
+
+      fireEvent.click(screen.getByTestId('admin-save-discard-btn'));
+      await waitFor(() => expect(screen.queryByTestId('admin-save-bar')).toBeNull());
+      expect(screen.getByTestId('org-admins-card')).not.toHaveTextContent('Alice');
+      expect(screen.getByTestId('org-publishers-card')).not.toHaveTextContent('Bob');
+    });
+
+    it('keeps the unsaved publishers and toasts when that save fails, after saving the managers', async () => {
+      setOrganizationPublishers.mockRejectedValue(new Error('boom'));
+      renderGroups(publishingOrg, true);
+      await toggleManager('Alice');
+      await togglePublisher('Bob');
+      await waitFor(() => expect(screen.getByTestId('admin-save-bar')).toHaveTextContent('2 unsaved changes'));
+      fireEvent.click(screen.getByTestId('admin-save-confirm-btn'));
+
+      await waitFor(() => expect(toastError).toHaveBeenCalledWith("Couldn't update publishers. Try again."));
+      expect(setOrganizationAdmins).toHaveBeenCalledWith('org1', ['u1']);
+      expect(screen.getByTestId('org-publishers-card')).toHaveTextContent('Bob');
+    });
+
+    it('keeps the unsaved managers and still saves the publishers when the managers save fails', async () => {
+      setOrganizationAdmins.mockRejectedValue(new Error('nope'));
+      renderGroups(publishingOrg, true);
+      await toggleManager('Alice');
+      await togglePublisher('Bob');
+      await waitFor(() => expect(screen.getByTestId('admin-save-bar')).toHaveTextContent('2 unsaved changes'));
+      fireEvent.click(screen.getByTestId('admin-save-confirm-btn'));
+
+      await waitFor(() => expect(toastError).toHaveBeenCalledWith('nope'));
+      await waitFor(() => expect(setOrganizationPublishers).toHaveBeenCalledWith('org1', ['u2']));
+      expect(screen.getByTestId('org-admins-card')).toHaveTextContent('Alice');
     });
   });
 });

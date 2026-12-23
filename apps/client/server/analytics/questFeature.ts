@@ -6,12 +6,14 @@ import { emitProductEvent, HOST_PRODUCT_ID } from '@bike4mind/server-utils/analy
 import { INTERNAL_MARK, laneMetadata } from '@bike4mind/server-utils/analytics/lane';
 import { requestHasEntitlement, type EntitlementRequest } from '@bike4mind/server-utils/entitlements/index';
 import { entitlementsForEmail, entitlementsForTags } from '@bike4mind/server-utils/lib/entitlements/registry';
+import { cleanLandingPath, PATH_SECRET_PLACEHOLDER } from './visitLanding';
 import { readVisitId } from './visitSession';
 
 // The log-event route's bridge to Overwatch's Rounds, a quest game for the team: a quest card names
 // an event, by default this one with a `metadata.feature`, and Overwatch checks the card off when the
 // player's own event arrives. Forwarding the route's UI actions lets a card name any of them as its
-// feature with no change here.
+// feature with no change here. The quest-page route does the same for the pages a player opens, so a
+// card can name any page (`page_<name>`) with no change here either.
 
 /** The event a Rounds card waits for unless it names another. */
 export const QUEST_FEATURE_EVENT = 'quest_feature_used';
@@ -130,6 +132,32 @@ export function questFeatureName(type: string): string {
     .replace(/^_|_$/g, '');
 }
 
+/** The page name of the app's home, `/`, which has no first segment to name it. */
+const QUEST_HOME_PAGE = 'home';
+
+/**
+ * The `metadata.feature` for a page of the app: `page_` and the path's first segment, named as
+ * questFeatureName names a type, or `page_home` for `/`. `/lakes/<id>` is `page_lakes` and
+ * `/data-lakes` is `page_data_lakes`. Only the first segment counts, so no id or sub-page ever
+ * reaches a name, and a card names a whole area of the app.
+ *
+ * The path is cleaned first, as the page beacons' are (cleanLandingPath). Undefined when the cleaner
+ * refuses it, when its first segment holds a run the cleaner replaced as secret-shaped, or when the name
+ * would not be a feature a card can name (QUEST_FEATURE_PATTERN, so a first segment of at most 59
+ * characters).
+ */
+export function questPageFeature(rawPath: unknown): string | undefined {
+  const path = cleanLandingPath(rawPath);
+  if (path === undefined) return undefined;
+  if (path === '/') return `page_${QUEST_HOME_PAGE}`;
+  const first = path.split('/')[1] ?? '';
+  if (first.includes(PATH_SECRET_PLACEHOLDER)) return undefined;
+  const name = questFeatureName(first);
+  if (name === '') return undefined;
+  const feature = `page_${name}`;
+  return QUEST_FEATURE_PATTERN.test(feature) ? feature : undefined;
+}
+
 /**
  * Forwards a UI action the log-event route has recorded to Overwatch as `quest_feature_used`, for a
  * Rounds player only (hasRoundsAccess). Sent under the host product, with the user's pseudonym and
@@ -151,11 +179,40 @@ export async function forwardQuestFeature(
   type: string,
   now: number = Date.now()
 ): Promise<void> {
+  await forwardQuest(req, () => questFeatureName(type), now);
+}
+
+/**
+ * Forwards a page a Rounds player opened, posted by the quest-page route, as `quest_feature_used`
+ * with its page's feature (questPageFeature), so a card can ask someone to open a page. The same
+ * gate, throttle (per user and page), pseudonym, marks and failure handling as forwardQuestFeature.
+ *
+ * A visit proves the page was opened, not that its feature was used, and a player can post a page
+ * they never opened, as with any action a browser reports.
+ */
+export async function forwardQuestPage(
+  req: Pick<Request, 'user' | 'apiKeyInfo' | 'headers'>,
+  path: string,
+  now: number = Date.now()
+): Promise<void> {
+  await forwardQuest(req, () => questPageFeature(path), now);
+}
+
+/**
+ * Sends `quest_feature_used` with the feature `featureOf` names, for a Rounds player only, at most
+ * once per user and feature per QUEST_FEATURE_THROTTLE_MS. The feature is worked out inside the
+ * guard, after the gate, so nothing about it can throw past this.
+ */
+async function forwardQuest(
+  req: Pick<Request, 'user' | 'apiKeyInfo' | 'headers'>,
+  featureOf: () => string | undefined,
+  now: number
+): Promise<void> {
   try {
     const user = req.user;
     if (!user || !(await hasRoundsAccess(req))) return;
-    const feature = questFeatureName(type);
-    if (!QUEST_FEATURE_PATTERN.test(feature)) return;
+    const feature = featureOf();
+    if (feature === undefined || !QUEST_FEATURE_PATTERN.test(feature)) return;
     if (!claimThrottleSlot(`${user.id}:${feature}`, now)) return;
     // Built apart from the call so `metadataFields` passes type checks against an emitter that does
     // not declare it yet.

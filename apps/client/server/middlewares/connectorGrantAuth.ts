@@ -1,5 +1,16 @@
 import type { NextFunction, Request, Response } from 'express';
-import { CreditHolderType, MCP_CONNECTOR_RATE_LIMIT, type ApiKeyScopeValue } from '@bike4mind/common';
+import {
+  CreditHolderType,
+  MCP_CONNECTOR_RATE_LIMIT,
+  MCP_DCR_UNVERIFIED_CLIENT_MESSAGE,
+  resolveApiCompletionSource,
+  type ApiKeyScopeValue,
+} from '@bike4mind/common';
+import { ApiKeyUsageManager } from '@bike4mind/server-utils/managers/apiKeyUsageManager';
+import { getClientIp } from '@bike4mind/server-utils/utils/ip';
+import { flattenHeaders } from '@bike4mind/server-utils/utils/flattenHeaders';
+import { resolveRequestMcpClient } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
+import { resolveRouteTemplate } from '@bike4mind/server-utils/utils/resolveRouteTemplate';
 import { ForbiddenError, UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
 import { decideScopeGate } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { assertAccountStateUsable } from '@bike4mind/server-utils/auth/assertAccountStateUsable';
@@ -23,6 +34,33 @@ const presentedConnectorToken = (req: Request): string | null => {
   const match = BEARER.exec(req.headers.authorization?.trim() ?? '');
   return match && isConnectorAccessToken(match[1]) ? match[1] : null;
 };
+
+/**
+ * The usage row apiKeyAuth writes for a key, written for a connector's MCP request so report:mcp-usage counts it.
+ * Attribution only: nothing bills or limits from it. `keyId` is the grant id; the MCP fields are read at finish.
+ */
+function logConnectorUsage(req: Request, res: Response, grantId: string, userId: string) {
+  const startTime = Date.now();
+  res.once('finish', () => {
+    ApiKeyUsageManager.logUsage({
+      keyId: grantId,
+      userId,
+      ipAddress: getClientIp(req),
+      endpoint: resolveRouteTemplate(req),
+      method: req.method ?? 'POST',
+      responseTime: Date.now() - startTime,
+      statusCode: res.statusCode || 200,
+      source: resolveApiCompletionSource(flattenHeaders(req.headers)),
+      mcpClient: resolveRequestMcpClient(req),
+      ownerType: CreditHolderType.User,
+      mcpTool: req.mcpTool,
+      mcpOutcome: req.mcpOutcome,
+      mcpErrorCause: req.mcpErrorCause,
+      mcpPage: req.mcpPage,
+      logger: req.logger,
+    }).catch(err => req.logger?.warn('Failed to log connector MCP usage', err));
+  });
+}
 
 export type ConnectorGrantAuthOptions = {
   requiredScopes?: ApiKeyScopeValue[];
@@ -51,7 +89,7 @@ export const connectorGrantAuth =
     acceptConnectorTokens = false,
     spendsCredits = false,
   }: ConnectorGrantAuthOptions = {}) =>
-  async (req: Request, _res: Response, next: NextFunction) => {
+  async (req: Request, res: Response, next: NextFunction) => {
     if (req.user) return next();
     const token = presentedConnectorToken(req);
     if (!token) return next();
@@ -78,11 +116,14 @@ export const connectorGrantAuth =
     if (accessTier === 'none') throw new ForbiddenError(API_KEY_ACCESS_DENIED_MESSAGE);
 
     // Without paid standing a grant keeps only its non-spending scopes, so a grant made before a downgrade stops
-    // spending on its next request.
+    // spending on its next request. A grant to an unverified client is held there whatever the account's standing.
+    const nonSpending = accessTier === 'nonSpending' || grant.clientUnverified;
+    // A paid account is refused only because of the client, so say that rather than asking it to subscribe.
+    const unverifiedOnly = accessTier !== 'nonSpending' && grant.clientUnverified;
     let scopes = grant.scopes as ApiKeyScopeValue[];
     let paidScopes: ApiKeyScopeValue[] = [];
     let exposureCeiling = grant.exposureCeiling;
-    if (accessTier === 'nonSpending') {
+    if (nonSpending) {
       const narrowed = narrowKeyToNonSpending(scopes);
       scopes = narrowed.scopes;
       paidScopes = narrowed.paidScopes;
@@ -100,19 +141,22 @@ export const connectorGrantAuth =
       });
       const routeScopes = [...(requiredScopes ?? []), ...(alsoRequiredScopes ?? [])];
       const refusedScopes = paidScopes.filter(scope => routeScopes.includes(scope));
-      if (refusedScopes.length > 0) throw paidScopesRefusal(refusedScopes);
+      if (refusedScopes.length > 0) {
+        throw unverifiedOnly ? new ForbiddenError(MCP_DCR_UNVERIFIED_CLIENT_MESSAGE) : paidScopesRefusal(refusedScopes);
+      }
       throw new ForbiddenError('Insufficient permissions for this connector', {
         ...(requiredScopes?.length ? { required_scopes: requiredScopes } : {}),
         ...(alsoRequiredScopes?.length ? { also_required_scopes: alsoRequiredScopes } : {}),
       });
     }
 
-    if (accessTier === 'nonSpending' && spendsCredits) {
-      req.logger?.warn('Connector grant rejected: billed route requires paid standing', {
+    if (nonSpending && spendsCredits) {
+      req.logger?.warn('Connector grant rejected: billed route requires paid standing and a verified client', {
         clientId: grant.clientId,
         userId: user.id,
+        clientUnverified: grant.clientUnverified,
       });
-      throw billedRouteRefusal();
+      throw unverifiedOnly ? new ForbiddenError(MCP_DCR_UNVERIFIED_CLIENT_MESSAGE) : billedRouteRefusal();
     }
 
     req.user = Object.assign(user, { clientId: null });
@@ -135,7 +179,8 @@ export const connectorGrantAuth =
       explicitScopeOnly: true,
       exposureCeiling,
       credentialKind: 'connector',
-      ...(accessTier === 'nonSpending' ? { nonSpending: true as const } : {}),
+      // Read by the MCP route to skip step-ups to scopes this grant can never be given.
+      ...(nonSpending ? { nonSpending: true as const } : {}),
     };
     req.ability = ability(user);
     // Once per MCP request, not per route it dispatches. Best effort: a failed write never fails the request.
@@ -143,6 +188,7 @@ export const connectorGrantAuth =
       oauthGrantRepository
         .touchLastUsed(grant.grantId)
         .catch(error => req.logger?.warn('Failed to record connector grant use', { error, clientId: grant.clientId }));
+      logConnectorUsage(req, res, grant.grantId, user.id);
     }
     next();
   };

@@ -1,17 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Callback = (error: (Error & { code?: unknown; killed?: boolean }) | null, stdout: string, stderr: string) => void;
 
 const execFile = vi.fn();
 const findOnPath = vi.fn();
+const loginVariables: Record<string, string> = {};
 
 vi.mock('node:child_process', () => ({ execFile: (...args: unknown[]) => execFile(...args) }));
 vi.mock('../../tools/userPath', () => ({
   resolveUserPath: async () => '/usr/bin',
+  resolveLoginShellVariables: async () => loginVariables,
   findOnPath: (name: string) => findOnPath(name),
 }));
 
-const { findHyperframes, forgetHyperframes, runHyperframes, resetHyperframesLookupForTests } =
+const { findHyperframes, forgetHyperframes, HyperframesExitError, runHyperframes, resetHyperframesLookupForTests } =
   await import('./hyperframesCli');
 
 function answer(error: Parameters<Callback>[0], stdout = '', stderr = '') {
@@ -24,6 +26,11 @@ beforeEach(() => {
   execFile.mockReset();
   findOnPath.mockReset();
   resetHyperframesLookupForTests();
+  for (const key of Object.keys(loginVariables)) delete loginVariables[key];
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe('findHyperframes', () => {
@@ -93,11 +100,46 @@ describe('runHyperframes', () => {
     expect(opts).not.toHaveProperty('shell');
   });
 
+  it("passes the login shell's variables, so a Finder launch still finds HYPERFRAMES_PYTHON", async () => {
+    vi.stubEnv('HYPERFRAMES_PYTHON', undefined);
+    loginVariables.HYPERFRAMES_PYTHON = '/venv/bin/python';
+    answer(null, 'done');
+    await runHyperframes(['tts'], { cwd: '/tmp', signal: new AbortController().signal });
+    const env = (execFile.mock.calls[1][2] as { env: NodeJS.ProcessEnv }).env;
+    expect(env.HYPERFRAMES_PYTHON).toBe('/venv/bin/python');
+    expect(env.PATH).toBe('/usr/bin');
+  });
+
   it('rejects with the tail of stderr when the CLI fails', async () => {
     answer(Object.assign(new Error('Command failed'), { code: 1 }), '', 'Chrome not found\n');
     await expect(runHyperframes(['render'], { cwd: '/tmp', signal: new AbortController().signal })).rejects.toThrow(
       'hyperframes render exited with code 1: Chrome not found'
     );
+  });
+
+  it('reports stdout beside stderr, taking the message out of --json output', async () => {
+    const run = () => runHyperframes(['snapshot'], { cwd: '/tmp', signal: new AbortController().signal });
+    const failed = () => Object.assign(new Error('Command failed'), { code: 1 });
+    answer(failed(), '{"ok":false,"error":{"message":"Navigation failed"}}', 'warning: slow font\n');
+    await expect(run()).rejects.toThrow(
+      'hyperframes snapshot exited with code 1: warning: slow font\nstdout: Navigation failed'
+    );
+    answer(failed(), 'Capturing 1 frame\nBrowser closed', 'warning: slow font\n');
+    await expect(run()).rejects.toThrow(/warning: slow font\nstdout: Capturing 1 frame\nBrowser closed/);
+  });
+
+  it('marks only a run that exited by itself as an exit failure', async () => {
+    const run = () => runHyperframes(['snapshot'], { cwd: '/tmp', signal: new AbortController().signal });
+    answer(Object.assign(new Error('Command failed'), { code: 1 }));
+    await expect(run()).rejects.toBeInstanceOf(HyperframesExitError);
+    for (const other of [{ killed: true }, { code: 'ENOENT' }, { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }]) {
+      forgetHyperframes();
+      findOnPath.mockResolvedValue('/bin/hyperframes');
+      answer(Object.assign(new Error('stopped'), other));
+      const error: unknown = await run().catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(HyperframesExitError);
+    }
   });
 
   it('says when the CLI timed out', async () => {

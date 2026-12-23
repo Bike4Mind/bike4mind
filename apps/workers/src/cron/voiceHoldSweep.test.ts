@@ -1,19 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { findStaleVoiceHolds, claimVoiceHold, incrementCredits, createTransaction, connectDB, emitMetrics } = vi.hoisted(
-  () => ({
-    findStaleVoiceHolds: vi.fn(),
-    claimVoiceHold: vi.fn(),
-    incrementCredits: vi.fn(),
-    createTransaction: vi.fn(),
-    connectDB: vi.fn(async () => undefined),
-    emitMetrics: vi.fn(async () => undefined),
-  })
-);
+const {
+  findStaleVoiceHolds,
+  claimVoiceHold,
+  incrementCredits,
+  createTransaction,
+  connectDB,
+  emitMetrics,
+  countOpenVoiceHolds,
+  readVoicePlanMinuteStatus,
+  readProviderConversation,
+} = vi.hoisted(() => ({
+  countOpenVoiceHolds: vi.fn(async () => 3),
+  readVoicePlanMinuteStatus: vi.fn(),
+  readProviderConversation: vi.fn(),
+  findStaleVoiceHolds: vi.fn(),
+  claimVoiceHold: vi.fn(),
+  incrementCredits: vi.fn(),
+  createTransaction: vi.fn(),
+  connectDB: vi.fn(async () => undefined),
+  emitMetrics: vi.fn(async () => undefined),
+}));
 
 vi.mock('@bike4mind/database', () => ({
   connectDB,
-  sessionRepository: { findStaleVoiceHolds, claimVoiceHold },
+  sessionRepository: { findStaleVoiceHolds, claimVoiceHold, countOpenVoiceHolds },
 }));
 // The settle path imports these from their own modules.
 vi.mock('@bike4mind/db-core', async importOriginal => ({
@@ -24,13 +35,17 @@ vi.mock('@bike4mind/database/models/billing/exchangeAttribution', () => ({
   warmExchangeAttribution: async () => undefined,
 }));
 vi.mock('@bike4mind/database/models/auth/SessionModel', () => ({
-  sessionRepository: { findStaleVoiceHolds, claimVoiceHold },
+  sessionRepository: { findStaleVoiceHolds, claimVoiceHold, countOpenVoiceHolds },
 }));
 vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { incrementCredits } }));
 vi.mock('@bike4mind/database/models/billing/CreditTransactionModel', () => ({
   creditTransactionRepository: { createTransaction },
 }));
 vi.mock('@bike4mind/database/models/billing/UsageEventModel', () => ({ usageEventRepository: { record: vi.fn() } }));
+// Written inside the settlement transaction, so an unmocked write would fail the settle.
+vi.mock('@bike4mind/database/models/billing/VoiceCallModel', () => ({
+  voiceCallRepository: { recordEnded: vi.fn(async () => undefined) },
+}));
 vi.mock('@bike4mind/database/models/billing/newAccountSpendCapAdapters', () => ({ newAccountSpendCapAdapters: {} }));
 vi.mock('@bike4mind/observability', () => ({
   Logger: class {
@@ -40,21 +55,35 @@ vi.mock('@bike4mind/observability', () => ({
   },
 }));
 vi.mock('@bike4mind/server-utils/utils/cloudwatch', () => ({ emitMetrics }));
+vi.mock('@bike4mind/server-utils/voice/voicePlanUsage', () => ({
+  readVoicePlanMinuteStatus,
+  emitVoiceConnectedSeconds: vi.fn(async () => undefined),
+}));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://host/%STAGE%' } }));
 vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
+vi.mock('@bike4mind/server-utils/voice/providerConversation', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  readProviderConversation,
+}));
 
+import { voicePlanMinuteStatus } from '@bike4mind/common';
 import {
   handler,
+  publishVoicePlanMetrics,
   REALTIME_VOICE_HOLD_STALE_AFTER_MS,
   runVoiceHoldSweep,
   VOICE_HOLD_STALE_AFTER_MS,
   VOICE_HOLD_SWEEP_LIMIT,
+  VOICE_HOLD_SWEEP_LOOKUP_BUDGET_MS,
 } from './voiceHoldSweep';
+import { PROVIDER_CONVERSATION_TIMEOUT_MS } from '@bike4mind/server-utils/voice/providerConversation';
+import { PROVIDER_LOOKUP_MIN_MS } from '@bike4mind/server-utils/voice/settleVoiceHold';
 import {
   creditsForElapsed,
   MAX_SESSION_SECONDS,
   REALTIME_VOICE_HOLD_SECONDS,
 } from '@bike4mind/server-utils/voice/voiceSessionLimits';
+import { VOICE_CALL_SLOT_SECONDS } from '@bike4mind/server-utils/voice/voiceCallCapacity';
 
 const NOW = new Date('2026-10-11T12:00:00Z');
 const STARTED = new Date(NOW.getTime() - 60 * 60 * 1000);
@@ -205,8 +234,7 @@ describe('voiceHoldSweep', () => {
 
     await handler();
 
-    expect(emitMetrics).toHaveBeenCalledTimes(1);
-    expect(emitMetrics).toHaveBeenCalledWith('Lumina5/Voice', [
+    expect(emitMetrics).toHaveBeenNthCalledWith(1, 'Lumina5/Voice', [
       { name: 'HoldSweepSettled', value: 1, dimensions: { Stage: 'test' }, unit: 'Count' },
       { name: 'HoldSweepFailed', value: 1, dimensions: { Stage: 'test' }, unit: 'Count' },
     ]);
@@ -240,6 +268,127 @@ describe('voiceHoldSweep', () => {
 
     await runVoiceHoldSweep(NOW);
 
+    expect(emitMetrics).not.toHaveBeenCalled();
+  });
+
+  describe("provider's conversation record", () => {
+    const withConversation = (id: string, connectedAt: Date | null, lastActivityAt: Date | null) => ({
+      ...hold(id, connectedAt, lastActivityAt),
+      voiceProviderConversationId: `conv-${id}`,
+    });
+
+    it('settles a backlog of slow provider reads within the run budget, falling back past it', async () => {
+      const backlog = Array.from({ length: 40 }, (_, i) => withConversation(`h${i}`, at(10), at(160)));
+      findStaleVoiceHolds.mockResolvedValue(backlog);
+      // Every read runs out its full timeout, on a clock the test advances.
+      let clock = NOW.getTime();
+      vi.spyOn(Date, 'now').mockImplementation(() => clock);
+      const timeouts: number[] = [];
+      readProviderConversation.mockImplementation(async (_id: string, options: { timeoutMs: number }) => {
+        timeouts.push(options.timeoutMs);
+        clock += options.timeoutMs;
+        return { kind: 'unavailable', reason: 'TimeoutError' };
+      });
+
+      try {
+        const result = await runVoiceHoldSweep(NOW);
+
+        expect(result).toMatchObject({ candidates: 40, settled: 40, failed: 0 });
+        const budgetedReads =
+          Math.floor((VOICE_HOLD_SWEEP_LOOKUP_BUDGET_MS - PROVIDER_LOOKUP_MIN_MS) / PROVIDER_CONVERSATION_TIMEOUT_MS) +
+          1;
+        expect(readProviderConversation).toHaveBeenCalledTimes(budgetedReads);
+        expect(clock - NOW.getTime()).toBeLessThanOrEqual(VOICE_HOLD_SWEEP_LOOKUP_BUDGET_MS);
+        expect(Math.max(...timeouts)).toBeLessThanOrEqual(PROVIDER_CONVERSATION_TIMEOUT_MS);
+        // Every hold, read or not, still bills its connected time from the connect beats.
+        expect(incrementCredits).toHaveBeenCalledTimes(40);
+        expect(incrementCredits).toHaveBeenLastCalledWith('user-h39', RESERVED - creditsForElapsed(RESERVED, 150));
+      } finally {
+        vi.mocked(Date.now).mockRestore();
+      }
+    });
+
+    it('bills a record still in progress at the sweep from the connect beats, not the whole hold', async () => {
+      findStaleVoiceHolds.mockResolvedValue([withConversation('a', at(10), at(160))]);
+      claimVoiceHold.mockResolvedValue({ billedCredits: null, providerConversationId: 'conv-a' });
+      readProviderConversation.mockResolvedValue({
+        kind: 'found',
+        conversation: { status: 'in-progress', startedAt: at(10), durationSeconds: 0 },
+      });
+
+      await runVoiceHoldSweep(NOW);
+
+      expect(readProviderConversation).toHaveBeenCalledWith('conv-a', expect.anything());
+      expect(incrementCredits).toHaveBeenCalledWith('user-a', RESERVED - creditsForElapsed(RESERVED, 150));
+    });
+
+    it("bills a finished record's duration at the sweep", async () => {
+      findStaleVoiceHolds.mockResolvedValue([withConversation('a', null, null)]);
+      claimVoiceHold.mockResolvedValue({ billedCredits: null, providerConversationId: 'conv-a' });
+      readProviderConversation.mockResolvedValue({
+        kind: 'found',
+        conversation: { status: 'done', startedAt: at(10), durationSeconds: 180 },
+      });
+
+      await runVoiceHoldSweep(NOW);
+
+      expect(incrementCredits).toHaveBeenCalledWith('user-a', RESERVED - creditsForElapsed(RESERVED, 180));
+    });
+  });
+
+  it('publishes the plan minute metrics after the sweep', async () => {
+    readVoicePlanMinuteStatus.mockResolvedValue(
+      voicePlanMinuteStatus({ usedMinutes: 150, planMinutes: 200, warnPercent: 70, pausePercent: 90 })
+    );
+
+    await handler();
+
+    expect(emitMetrics).toHaveBeenCalledTimes(2);
+    expect(emitMetrics).toHaveBeenLastCalledWith('Lumina5/Voice', [
+      { name: 'ActiveCalls', value: 3, dimensions: { Stage: 'test' }, unit: 'Count' },
+      { name: 'PlanMinutesOverWarn', value: 1, dimensions: { Stage: 'test' }, unit: 'Count' },
+      { name: 'FreeVoicePaused', value: 0, dimensions: { Stage: 'test' }, unit: 'Count' },
+      { name: 'PlanMinutesUsedPercent', value: 75, dimensions: { Stage: 'test' }, unit: 'Percent' },
+    ]);
+  });
+});
+
+describe('publishVoicePlanMetrics', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('raises the pause flag and leaves the percent out while the plan minutes are unset', async () => {
+    readVoicePlanMinuteStatus.mockResolvedValueOnce(
+      voicePlanMinuteStatus({ usedMinutes: 190, planMinutes: 200, warnPercent: 70, pausePercent: 90 })
+    );
+    await publishVoicePlanMetrics('production', NOW);
+    expect(emitMetrics).toHaveBeenLastCalledWith(
+      'Lumina5/Voice',
+      expect.arrayContaining([expect.objectContaining({ name: 'FreeVoicePaused', value: 1 })])
+    );
+
+    readVoicePlanMinuteStatus.mockResolvedValueOnce(
+      voicePlanMinuteStatus({ usedMinutes: 190, planMinutes: 0, warnPercent: 70, pausePercent: 90 })
+    );
+    await publishVoicePlanMetrics('production', NOW);
+    const [, metrics] = emitMetrics.mock.lastCall as unknown as [string, { name: string; value: number }[]];
+    expect(metrics.map(m => m.name)).not.toContain('PlanMinutesUsedPercent');
+    expect(metrics).toContainEqual(expect.objectContaining({ name: 'FreeVoicePaused', value: 0 }));
+  });
+
+  it('counts the holds opened within the longest a call can run', async () => {
+    readVoicePlanMinuteStatus.mockResolvedValueOnce(
+      voicePlanMinuteStatus({ usedMinutes: 0, planMinutes: 200, warnPercent: 70, pausePercent: 90 })
+    );
+    await publishVoicePlanMetrics('production', NOW);
+    const [since] = countOpenVoiceHolds.mock.lastCall as unknown as [Date];
+    expect(since.getTime()).toBe(NOW.getTime() - VOICE_CALL_SLOT_SECONDS * 1000);
+  });
+
+  it('never throws when the usage read fails', async () => {
+    readVoicePlanMinuteStatus.mockRejectedValueOnce(new Error('aggregate failed'));
+    await expect(publishVoicePlanMetrics('production', NOW)).resolves.toBeUndefined();
     expect(emitMetrics).not.toHaveBeenCalled();
   });
 });

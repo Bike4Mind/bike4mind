@@ -19,7 +19,7 @@ registerBike4MindTools(server, {
 });
 ```
 
-Tools are filtered by toolset and scope **before** registration, so listing is deterministic and needs no network. A key cannot see what it is missing from the listing; `whoami` (the `account` toolset) reports the tools hidden from it and the scope each needs.
+Tools are filtered by toolset and scope **before** registration, so listing is deterministic and needs no network. A key cannot see what it is missing from the listing; `whoami` (the `account` toolset, with `get_usage` for credit spend under `me:read`) reports the tools hidden from it and the scope each needs.
 
 ## Adding a tool
 
@@ -46,9 +46,14 @@ characters or fewer, no `confirm` input (confirmation is a `needs_confirmation` 
 | `jobs` (always on) | `wait_for_job`, `stop_job`                                            | none                              |
 | `lakes`            | `list_lakes`, `search_lakes`                                          | `datalake:read`, `datalake:query` |
 | `notebooks`        | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` | `notebooks:read`                  |
+| `search_fetch`     | `search`, `fetch`                                                     | `notebooks:read`                  |
 | `skills`           | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    | `skills:write`                    |
 
-All five are in the default set. `search_lakes` and `search_notebooks` with a query spend credits.
+All six are in the default set. `search_lakes`, `search_notebooks` with a query, and `search` spend credits.
+
+`search` and `fetch` are the two-tool shape ChatGPT connectors and deep research call: `search` answers
+`{ results: [{ id, title, url }] }` over notebooks and artifacts, `fetch` takes one of those ids and answers
+`{ id, title, text, url, metadata }`. Both return that bare JSON, not the `{ status, result }` envelope.
 
 The opt-in toolsets (`OPT_IN_TOOLSETS`) are enabled only when named in `?toolsets=` / `--toolsets`, or with `all`;
 `default` leaves them off. `whoami` lists the ones a connection has not enabled under `available_toolsets`.
@@ -58,9 +63,10 @@ The opt-in toolsets (`OPT_IN_TOOLSETS`) are enabled only when named in `?toolset
 | `create`          | `edit_image`, `text_to_speech`, `generate_sound_effect`                                                                                                                                                                                                                                     | `ai:generate`                                                                                    |
 | `artifacts_write` | `create_artifact`, `update_artifact`                                                                                                                                                                                                                                                        | `notebooks:write`                                                                                |
 | `notebook_admin`  | `get_notebook`, `create_notebook`, `rename_notebook`, `clone_notebook`, `delete_notebook` (MCP key: asks the owner first; connector: refused)                                                                                                                                               | `notebooks:read` (`get_notebook`), `notebooks:write`                                             |
-| `files`           | `list_files`, `get_file`, `read_file`, `upload_file`                                                                                                                                                                                                                                        | `files:read`, `files:write` (upload)                                                             |
+| `files`           | `list_files`, `get_file`, `read_file`, `upload_file`, `add_to_lake` (MCP key: a lake others read asks the owner first; connector: refused there)                                                                                                                                              | `files:read`, `files:write` (upload), `datalake:write` (`add_to_lake`)                           |
 | `projects`        | `list_projects`, `get_project`, `create_project`                                                                                                                                                                                                                                            | `projects:read`, `projects:write` (create)                                                       |
 | `functions`       | `list_functions`, `get_function`, `call_function`                                                                                                                                                                                                                                           | `functions:invoke`                                                                               |
+| `functions_author` | `create_function`, `list_my_functions`, `get_function_source`, `save_function_code`, `update_function`, `delete_function` (MCP key: asks the owner first; connector: refused), `set_function_examples`, `run_function_tests`, `pin_function_data`, `unpin_function_data`, `set_function_sources`, `promote_function`, `get_function_share`, `share_function`, `unshare_function`, `find_function_recipient` | `functions:author` |
 | `research`        | `list_research_configs`, `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `get_research_run`, `list_research_runs`, `list_research_proposals`, `decide_research_proposal`, `get_lake_config_history`, `undo_lake_change` | reads: `datalake:read`, `datalake:write` or `datalake:query`; changes and runs: `datalake:write` |
 | `agents`          | `list_agents`, `run_agent` | `agents:read` to list; `ai:chat` (or `ai:generate`) to run |
 | `bob`             | `bob_read_site`, `bob_compare_sites`, `bob_recheck`, `get_bob_report`, `get_bob_comparison`, `list_bob_reports`, `bob_runs_left` | `bob:read` (or `bob:run`) to read; `bob:run` to start |
@@ -113,12 +119,13 @@ by the transport's wait budget) and returns the job only if it has not settled.
 
 | Kind                            | Started by                                                                                  | Polls                                                | Stops                                                                                                                                        |
 | ------------------------------- | ------------------------------------------------------------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `confirmation:<uuid>`           | a publish above the key's exposure ceiling, an unpublish, or an MCP key's `delete_notebook` | `GET /api/v1/mcp-confirmations/{id}`                 | withdraws it                                                                                                                                 |
+| `confirmation:<uuid>`           | a publish above the key's exposure ceiling, an unpublish, or an MCP key's `delete_notebook`, `delete_function`, `add_to_lake` to a shared lake or `run_agent` that needs outbound tools | `GET /api/v1/mcp-confirmations/{id}`                 | withdraws it                                                                                                                                 |
 | `image_job:<id>`                | `generate_image`, `edit_image`                                                              | `GET /api/v1/image-jobs/{id}`                        | `POST .../cancel` requests a cancel (a render already finishing may still complete and be charged); a sync model's is refused once rendering |
 | `chat_reply:<questId>`          | `send_message`                                                                              | `GET /api/v1/quests/{id}`                            | `POST /api/v1/quests/{id}/stop`                                                                                                              |
 | `function_call:<callId>`        | `call_function` (always invoked async)                                                      | `GET /api/v1/functions/calls/{id}`                   | `POST .../cancel`                                                                                                                            |
 | `research_run:<lakeId>.<runId>` | `run_research`                                                                              | `GET /api/v1/data-lakes/{id}/research/runs/{run_id}` | cannot be stopped; the run ends at its own limits                                                                                            |
 | `agent_run:<executionId>` | `run_agent` | `GET /api/v1/agent-executions/{id}` | `POST .../cancel`; a run mid-iteration stops at the end of it |
+| `lake_file:<lakeId>.<fileId>` | `add_to_lake`, when ingest outlasts its wait, or an approved `add_to_lake` confirmation (as `next_job`) | `GET /api/v1/data-lakes/{id}/files/{file_id}` | cannot be stopped; ingest ends on its own |
 | `bob_run:<runId>` | `bob_read_site` | `GET /api/premium-bob/bob-run?id=&view=agent` | cannot be stopped; the read ends on its own |
 | `bob_compare:<comparisonId>` | `bob_compare_sites` | `GET /api/premium-bob/bob-compare?id=&view=agent` | cannot be stopped; the read ends on its own |
 
@@ -142,8 +149,9 @@ A refusal from the job is `-32602`; a timeout or upstream failure during cancell
 The `generate` and `chat` toolsets are on by default but listed only to keys holding `ai:generate` or `ai:chat`,
 scopes an MCP key gets only when its minter opts in. On either transport, a `send_message` turn may name only a
 notebook the key's owner owns, and runs without web, research, blog, delegation, auto-offered or user-connected
-tools, and without the media-generation tools unless the key also holds `ai:generate` (the MCP-key guard in
-`apps/client/pages/api/chat.ts`).
+tools, and without the media-generation tools unless the key also holds `ai:generate`. Stdio starts the turn with
+`POST /api/v1/turns` (and `GET /api/v1/client-config` to pick a model when none is given); hosted runs the chat turn
+route in process. Both routes share one MCP-key policy (`apps/client/server/chatCompletion/turns/turnPolicy.ts`).
 
 `run_agent` follows the same rule through `apps/client/server/services/publish/agentRunConfirmation.ts`: an MCP-key
 run is denied the outbound tools and runs without user integrations. Naming outbound tools in `allowed_tools` holds the

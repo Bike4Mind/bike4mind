@@ -1,12 +1,24 @@
 import { emailTemplateRepository } from '@bike4mind/database';
-import { ApiKeyScope, EmailCategory } from '@bike4mind/common';
+import {
+  ApiKeyScope,
+  EMAIL_CAMPAIGNS_MANAGE,
+  EMAIL_CAMPAIGNS_READ,
+  EmailCategory,
+  PREHEADER_MAX_LENGTH,
+} from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import {
+  campaignSenderSaveProblem,
+  describeCampaignSender,
+  resolveMailSender,
+  resolveSendingPolicy,
+} from '@bike4mind/server-utils/utils/mailer/sender';
 
 const handler = adminApi({
-  adminPermissions: { GET: 'support:read', POST: 'settings:manage' },
-  requiredScopes: [ApiKeyScope.ADMIN],
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ, POST: EMAIL_CAMPAIGNS_MANAGE },
+  requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 })
   .get(async (req, res) => {
     const {
@@ -28,7 +40,14 @@ const handler = adminApi({
       category,
     });
 
-    return res.json(result);
+    // Self-host reads an unset MAIL_FROM as undefined, which resolveSendingPolicy cannot parse.
+    if (result.data.length === 0 || (await resolveMailSender()).from === undefined) return res.json(result);
+
+    const policy = await resolveSendingPolicy();
+    return res.json({
+      ...result,
+      data: result.data.map(template => ({ ...template, resolvedSender: describeCampaignSender(template, policy) })),
+    });
   })
   .post(async (req, res) => {
     const {
@@ -38,9 +57,13 @@ const handler = adminApi({
       subject,
       htmlContent,
       textContent,
+      preheader,
       category,
       variables = [],
       isActive = true,
+      fromName,
+      fromAddress,
+      replyTo,
     } = req.body as {
       name: string;
       slug: string;
@@ -48,14 +71,25 @@ const handler = adminApi({
       subject: string;
       htmlContent: string;
       textContent?: string;
+      preheader?: string;
       category: EmailCategory;
       variables?: string[];
       isActive?: boolean;
+      fromName?: string;
+      fromAddress?: string;
+      replyTo?: string;
     };
 
     if (!name || !slug || !subject || !htmlContent || !category) {
       throw new BadRequestError('Name, slug, subject, htmlContent, and category are required');
     }
+    if (preheader !== undefined && (typeof preheader !== 'string' || preheader.trim().length > PREHEADER_MAX_LENGTH)) {
+      throw new BadRequestError(`preheader must be a string of at most ${PREHEADER_MAX_LENGTH} characters`);
+    }
+
+    const sender = senderFields({ fromName, fromAddress, replyTo });
+    const senderProblem = await campaignSenderSaveProblem(sender);
+    if (senderProblem) throw new BadRequestError(senderProblem);
 
     // Check if slug already exists
     const existing = await emailTemplateRepository.findBySlug(slug);
@@ -70,9 +104,11 @@ const handler = adminApi({
       subject,
       htmlContent,
       textContent,
+      preheader: preheader?.trim() || undefined,
       category,
       variables,
       isActive,
+      ...sender,
       createdBy: req.user.id,
     });
 
@@ -85,6 +121,17 @@ const handler = adminApi({
 
     return res.status(201).json(template);
   });
+
+/** Trimmed sender fields, blanks dropped; a non-string is a 400. */
+function senderFields(raw: Record<'fromName' | 'fromAddress' | 'replyTo', unknown>) {
+  const fields: { fromName?: string; fromAddress?: string; replyTo?: string } = {};
+  for (const [key, value] of Object.entries(raw) as [keyof typeof fields, unknown][]) {
+    if (value === undefined || value === null) continue;
+    if (typeof value !== 'string') throw new BadRequestError(`${key} must be a string`);
+    if (value.trim()) fields[key] = value.trim();
+  }
+  return fields;
+}
 
 export const config = {
   api: {

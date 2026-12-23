@@ -1,6 +1,7 @@
 import '../../registerMongoosePlugins';
 import mongoose from 'mongoose';
 import BaseRepository from '@bike4mind/db-core';
+import { applyAgentExecutionToolRetention } from '../../utils/turnScopedToolRetention';
 
 // --- Status ---
 // Canonical tuple lives in `@bike4mind/common` so the wire schema
@@ -1080,6 +1081,9 @@ const AgentExecutionSchema = new mongoose.Schema(
     toObject: { virtuals: true },
   }
 );
+
+// Checkpoints, in-flight steps and results never store turn-scoped tool output.
+applyAgentExecutionToolRetention(AgentExecutionSchema);
 
 // --- Indexes ---
 

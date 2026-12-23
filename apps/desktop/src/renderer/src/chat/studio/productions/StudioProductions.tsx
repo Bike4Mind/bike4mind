@@ -685,7 +685,27 @@ function ProductionEditor({
         await onDirected(sessionId, prompt);
       }
     : undefined;
-  const launcher = useDirectLauncher({ productionId: id, onDirected: direct ?? (() => undefined) });
+  const launcher = useDirectLauncher({
+    productionId: id,
+    onDirected: direct ?? (() => undefined),
+    // The brand kit changed under the open panels, so their drafts start again from the saved copy.
+    onProjectImported: next => {
+      plannedSave(next);
+      setRevision(value => value + 1);
+    },
+  });
+  // Read from main's local store (no scan, no request), again whenever an import or director change lands.
+  const [screens, setScreens] = useState<string[]>([]);
+  const readScreens = api.projectScreens;
+  useEffect(() => {
+    let live = true;
+    void readScreens?.({ id }).then(result => {
+      if (live && result.ok) setScreens(result.value);
+    });
+    return () => {
+      live = false;
+    };
+  }, [readScreens, id, revision]);
   const [stage, setStage] = useState<ProductionStage | null>(() => rememberedStage(id) ?? null);
   const changeStage = useCallback(
     (next: ProductionStage) => {
@@ -821,11 +841,12 @@ function ProductionEditor({
   const editor = (
     <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto', flex: 1, minWidth: 0 }} data-testid="studio-production-editor">
       <ProductionWorkspace
-        key={`workspace-${revision}`}
+        key={`workspace-${detail.id}-${revision}`}
         api={api}
         id={detail.id}
         lockedByDirector={planningPaused}
         syncSignal={syncSignal}
+        screens={screens}
         onTimelineSaved={() => void refresh().then(saved)}
         onDirtyChange={setEditsUnsaved}
         onUnsaveableChange={setUnsaveable}

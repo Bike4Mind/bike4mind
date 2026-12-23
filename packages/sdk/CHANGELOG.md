@@ -1,5 +1,45 @@
 # @bike4mind/sdk
 
+## 7.15.0
+
+### Minor Changes
+
+- [#10928](https://github.com/Bike4Mind/bike4mind/pull/10928) [`49ce1e7`](https://github.com/Bike4Mind/bike4mind/commit/49ce1e7feaba6becc157c4e8e76ab25bc0fa1497) Thanks [@onoya](https://github.com/onoya)! - accept a project on chat turns
+
+## 7.14.0
+
+### Minor Changes
+
+- [#10817](https://github.com/Bike4Mind/bike4mind/pull/10817) [`4159ede`](https://github.com/Bike4Mind/bike4mind/commit/4159ede233e0ff852a74fffb939af28eb75d2316) Thanks [@onoya](https://github.com/onoya)! - plan-minute metrics, alarms and an automatic free-tier pause
+
+### Patch Changes
+
+- [#10574](https://github.com/Bike4Mind/bike4mind/pull/10574) [`7d290a6`](https://github.com/Bike4Mind/bike4mind/commit/7d290a64d0f830f6fc79a93c0753975bf4cffec9) Thanks [@jebie](https://github.com/jebie)! - send chat and Capture messages through /api/v1/turns
+
+## 7.13.0
+
+### Minor Changes
+
+- [#10638](https://github.com/Bike4Mind/bike4mind/pull/10638) [`2811dc4`](https://github.com/Bike4Mind/bike4mind/commit/2811dc4e6b5fe785e1ec538c8db5293198664e0b) Thanks [@jjmarfa](https://github.com/jjmarfa)! - functions_author toolset, add_to_lake and get_usage
+
+- [#10808](https://github.com/Bike4Mind/bike4mind/pull/10808) [`ccaa300`](https://github.com/Bike4Mind/bike4mind/commit/ccaa3006436a05d3b8f22dabd6abfc43f73d0a7d) Thanks [@onoya](https://github.com/onoya)! - cap concurrent voice calls platform-wide with a friendly busy refusal
+
+## 7.12.0
+
+### Minor Changes
+
+- [#10651](https://github.com/Bike4Mind/bike4mind/pull/10651) [`ab61841`](https://github.com/Bike4Mind/bike4mind/commit/ab61841a311ff097f09df4a33ca86fcca870efff) Thanks [@jebie](https://github.com/jebie)! - accept MCP keys, new_session and tool_mode on POST /api/v1/turns
+
+### Patch Changes
+
+- [#10652](https://github.com/Bike4Mind/bike4mind/pull/10652) [`81b9453`](https://github.com/Bike4Mind/bike4mind/commit/81b94538946afee759d28f5f63eae45f9015181a) Thanks [@jebie](https://github.com/jebie)! - start stdio send_message turns on POST /api/v1/turns
+
+## 7.11.0
+
+### Minor Changes
+
+- [#10637](https://github.com/Bike4Mind/bike4mind/pull/10637) [`43b9e71`](https://github.com/Bike4Mind/bike4mind/commit/43b9e71dc936fd508c66459729f35c170a247474) Thanks [@ken-b4m](https://github.com/ken-b4m)! - serve the lake feed on the public API and MCP
+
 ## 7.10.0
 
 ### Minor Changes

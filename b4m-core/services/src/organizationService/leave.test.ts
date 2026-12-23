@@ -209,6 +209,16 @@ describe('organizationService - leave', () => {
     expect(result.billingManagerUserIds).toEqual(['other-biller']);
   });
 
+  it('drops the departing user from the org publisherUserIds', async () => {
+    mockAdapters.db.organizations.shareable.findAccessibleById.mockResolvedValue(
+      freshOrg({ publisherUserIds: ['user1', 'other-writer'] })
+    );
+
+    const result = await leave(mockMemberUser as IUserDocument, { id: 'org1' }, mockAdapters);
+
+    expect(result.publisherUserIds).toEqual(['other-writer']);
+  });
+
   // Load-bearing: without it this file merely mocks the lake repos away, and the departure-side
   // trigger could be deleted from leave.ts with every test here still green.
   it('lapses the departing user lake grants and passes on a lake they created', async () => {

@@ -104,7 +104,14 @@ export function renderSidebar(
         onRename={() => {}}
         onExport={() => {}}
         userSections={EMPTY_SIDEBAR_SECTIONS}
-        sectionActions={{ create: () => {}, rename: () => {}, remove: () => {}, move: () => {} }}
+        sectionActions={{
+          create: () => {},
+          rename: () => {},
+          remove: () => {},
+          move: () => {},
+          moveMany: async () => [],
+          createWith: async () => [],
+        }}
       />
     </CssVarsProvider>
   );

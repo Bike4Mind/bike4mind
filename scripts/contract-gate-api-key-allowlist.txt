@@ -52,6 +52,7 @@ apps/client/pages/api/admin/dlq/history.ts
 apps/client/pages/api/admin/dlq/messages.ts
 apps/client/pages/api/admin/dlq/queues.ts
 apps/client/pages/api/admin/dlq/replay.ts
+apps/client/pages/api/admin/email/assets/upload.ts # Email library image upload for email-campaigns:write keys, like the other admin email routes; that scope is confined and not on the contract system
 apps/client/pages/api/admin/email/attempts/[id].ts
 apps/client/pages/api/admin/email/jobs/[id]/analytics.ts
 apps/client/pages/api/admin/email/jobs/[id]/cancel.ts
@@ -64,8 +65,10 @@ apps/client/pages/api/admin/email/jobs/[id]/schedule.ts
 apps/client/pages/api/admin/email/jobs/[id]/send.ts
 apps/client/pages/api/admin/email/jobs/[id]/start.ts
 apps/client/pages/api/admin/email/jobs/[id]/summary.ts
+apps/client/pages/api/admin/email/jobs/[id]/test-send.ts # Admin campaign test send beside send.ts: same admin:* key access as the rest of the admin email routes, which are admin-only and not on the contract system
 apps/client/pages/api/admin/email/jobs/index.ts
 apps/client/pages/api/admin/email/jobs/preview-recipients.ts
+apps/client/pages/api/admin/email/newsletter/draft.ts # Saves a newsletter issue as a draft campaign for email-campaigns:write keys, like the other admin email routes; that scope is confined and not on the contract system
 apps/client/pages/api/admin/email/templates/[id].ts
 apps/client/pages/api/admin/email/templates/[id]/clone.ts
 apps/client/pages/api/admin/email/templates/[id]/test.ts
@@ -383,6 +386,7 @@ apps/client/pages/api/email/cancel-change.ts
 apps/client/pages/api/email/lake-digest/one-click.ts # unauthenticated RFC 8058 one-click route, HMAC token in the query
 apps/client/pages/api/email/lake-digest/preferences.ts # unauthenticated email-link route, HMAC token in the body
 apps/client/pages/api/email/lake-digest/unsubscribe.ts # unauthenticated email-link route, HMAC token in the body
+apps/client/pages/api/email/one-click-unsubscribe.ts # unauthenticated RFC 8058 one-click route, send-attempt token in the query
 apps/client/pages/api/email/resend-verification.ts
 apps/client/pages/api/email/send-verification.ts
 apps/client/pages/api/email/send.ts
@@ -391,6 +395,7 @@ apps/client/pages/api/email/track/open/[token].ts
 apps/client/pages/api/email/unsubscribe.ts
 apps/client/pages/api/email/verify-change.ts
 apps/client/pages/api/email/verify.ts
+apps/client/pages/api/email/view/[token].ts # Deliberately public auth:false page: a sent campaign's web version behind an unguessable token, no recipient data
 apps/client/pages/api/embed/branding.ts
 apps/client/pages/api/embed/history.ts
 apps/client/pages/api/embed/serve.ts
@@ -545,6 +550,7 @@ apps/client/pages/api/oauth/jwks.ts
 apps/client/pages/api/oauth/openid-configuration.ts
 apps/client/pages/api/oauth/protected-resource.ts  # public RFC 9728 metadata (auth: false), named by the /mcp 401 challenge
 apps/client/pages/api/oauth/refresh.ts
+apps/client/pages/api/oauth/register.ts  # RFC 7591 dynamic client registration (auth: false): MCP clients register before any sign-in exists; rate limited per IP and globally
 apps/client/pages/api/oauth/token.ts
 apps/client/pages/api/oauth/userinfo.ts
 apps/client/pages/api/organizations/[id]/addUser.ts

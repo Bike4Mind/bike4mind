@@ -274,6 +274,8 @@ export type ScopedRequest = {
     createdAt?: Date;
     oauthExchangeClientId?: string;
     explicitScopeOnly?: boolean;
+    /** Set only on an MCP key (ApiKeyInfo.exposureCeiling). */
+    exposureCeiling?: string;
   };
   logger?: { info: (message: string, context?: Record<string, unknown>) => void };
 };

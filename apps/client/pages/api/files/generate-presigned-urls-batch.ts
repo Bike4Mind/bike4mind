@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createS3Client } from '@bike4mind/fab-pipeline';
@@ -49,6 +50,10 @@ const EXPIRES = 600; // 10 minutes
 const handler = baseApi({ requiredScopes: FILES_WRITE_SCOPES }).post(async (req: Request, res) => {
   const userId = req.user.id;
   const data = BatchPresignedUrlRequestInput.parse(req.body);
+  // A lake, batch or tag can place the new files in a lake, outside the owner-gated add.
+  if (data.dataLakeSlug || data.batchId || data.files.some(f => f.tags?.length)) {
+    refuseMcpKeyLakeJoin(req.apiKeyInfo);
+  }
 
   // When this upload is bound to a data lake, enforce the same feature gate as the
   // dedicated data-lake endpoints (this is the data-lake upload entry door).

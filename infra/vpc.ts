@@ -1,4 +1,5 @@
 import { isPreviewStage } from './constants';
+import { createAppSecurityGroup, transitionalDefaultSecurityGroupIds } from './appSecurityGroup';
 import { restrictNatIngressToVpc } from './natSecurityGroup';
 
 // The VPC is selected via the VPC_ID env var:
@@ -48,16 +49,22 @@ export const gatewayEndpoints = vpc
 // Exactly one of vpcId / vpc is set, so this is always defined.
 export const resolvedVpcId = vpcId ?? vpc!.id;
 
+export const appSecurityGroup = vpcId ? createAppSecurityGroup(vpcId) : undefined;
+
+// Cluster services and VPC Lambdas both carry the app group plus the VPC's default group; see
+// transitionalDefaultSecurityGroupIds for why the default group is still attached.
+const stageSecurityGroups = vpcId
+  ? $resolve([appSecurityGroup!.id, transitionalDefaultSecurityGroupIds(vpcId)]).apply(([app, defaults]): string[] => [
+      app as string,
+      ...(defaults as string[]),
+    ])
+  : undefined;
+
 // Cluster VPC configuration
 const clusterVpcConfig = vpcId
   ? {
       id: vpcId,
-      securityGroups: aws.ec2.getSecurityGroupsOutput({
-        filters: [
-          { name: 'vpc-id', values: [vpcId] },
-          { name: 'group-name', values: ['default'] },
-        ],
-      }).ids,
+      securityGroups: stageSecurityGroups!,
       serviceSubnets: aws.ec2.getSubnetsOutput({
         filters: [
           { name: 'vpc-id', values: [vpcId] },
@@ -76,12 +83,7 @@ const clusterVpcConfig = vpcId
 // Lambda VPC configuration
 const lambdaVpcConfig = vpcId
   ? {
-      securityGroups: aws.ec2.getSecurityGroupsOutput({
-        filters: [
-          { name: 'vpc-id', values: [vpcId] },
-          { name: 'group-name', values: ['default'] },
-        ],
-      }).ids,
+      securityGroups: stageSecurityGroups!,
       privateSubnets: aws.ec2.getSubnetsOutput({
         filters: [
           { name: 'vpc-id', values: [vpcId] },

@@ -64,6 +64,12 @@ export const USERS_FILTER_PARAMS = {
   signupMethod: 'method',
   verified: 'verified',
   hasApiKey: 'keys',
+  isInternal: 'internal',
+  isSynthetic: 'synthetic',
+  lastActiveFrom: 'lastActiveFrom',
+  lastActiveTo: 'lastActiveTo',
+  firstValueFrom: 'firstValueFrom',
+  firstValueTo: 'firstValueTo',
   signedUp: 'signedUp',
   risk: 'risk',
   createdFrom: 'createdFrom',
@@ -133,6 +139,12 @@ export type UsersSearch = {
   method?: UsersListView['signupMethod'];
   verified?: UsersListView['verified'];
   keys?: UsersListView['hasApiKey'];
+  internal?: UsersListView['isInternal'];
+  synthetic?: UsersListView['isSynthetic'];
+  lastActiveFrom?: string;
+  lastActiveTo?: string;
+  firstValueFrom?: string;
+  firstValueTo?: string;
   signedUp?: UsersListView['signedUp'];
   risk?: UsersListView['risk'];
   createdFrom?: string;
@@ -236,6 +248,12 @@ export const USERS_SEARCH_PARSERS: {
   method: oneOf(USER_SIGNUP_METHOD_FILTERS),
   verified: oneOf(YES_NO_FILTERS),
   keys: oneOf(YES_NO_FILTERS),
+  internal: oneOf(YES_NO_FILTERS),
+  synthetic: oneOf(YES_NO_FILTERS),
+  lastActiveFrom: parseInstant,
+  lastActiveTo: parseInstant,
+  firstValueFrom: parseInstant,
+  firstValueTo: parseInstant,
   signedUp: oneOf(USER_SIGNED_UP_FILTERS),
   risk: oneOf(USER_RISK_FILTERS),
   createdFrom: parseInstant,
@@ -265,6 +283,12 @@ function filtersFromSearch(search: Record<string, unknown>): Pick<UsersListView,
     signupMethod: USERS_SEARCH_PARSERS.method(search.method),
     verified: USERS_SEARCH_PARSERS.verified(search.verified),
     hasApiKey: USERS_SEARCH_PARSERS.keys(search.keys),
+    isInternal: USERS_SEARCH_PARSERS.internal(search.internal),
+    isSynthetic: USERS_SEARCH_PARSERS.synthetic(search.synthetic),
+    lastActiveFrom: parseInstant(search.lastActiveFrom),
+    lastActiveTo: parseInstant(search.lastActiveTo),
+    firstValueFrom: parseInstant(search.firstValueFrom),
+    firstValueTo: parseInstant(search.firstValueTo),
     signedUp:
       USERS_SEARCH_PARSERS.signedUp(search.signedUp) ??
       USERS_SEARCH_PARSERS[LEGACY_RECENT_SIGNUPS_PARAM](search[LEGACY_RECENT_SIGNUPS_PARAM]),
@@ -353,6 +377,12 @@ export function usersViewToSearch(params: UsersListView): Omit<UsersSearch, type
     method: params.signupMethod,
     verified: params.verified,
     keys: params.hasApiKey,
+    internal: params.isInternal,
+    synthetic: params.isSynthetic,
+    lastActiveFrom: parseInstant(params.lastActiveFrom),
+    lastActiveTo: parseInstant(params.lastActiveTo),
+    firstValueFrom: parseInstant(params.firstValueFrom),
+    firstValueTo: parseInstant(params.firstValueTo),
     signedUp: params.signedUp,
     risk: params.risk,
     createdFrom: parseInstant(params.createdFrom),
@@ -406,6 +436,8 @@ export const CLEARED_FILTER_PARAMS: Partial<UsersListParams> = {
 const WINDOW_ENDS: Partial<Record<UsersFilterKey, UsersFilterKey>> = {
   createdTo: 'createdFrom',
   activeTo: 'activeFrom',
+  lastActiveTo: 'lastActiveFrom',
+  firstValueTo: 'firstValueFrom',
 };
 
 export const countActiveFilters = (params: UsersListView): number =>

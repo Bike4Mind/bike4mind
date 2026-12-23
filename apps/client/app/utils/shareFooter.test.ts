@@ -439,3 +439,69 @@ describe('buildShareFooterHtml hideCta', () => {
     expect(html).not.toContain('Try Acme');
   });
 });
+
+describe('hasFlexRowBody', () => {
+  const page = (css: string, bodyAttrs = '') =>
+    `<!doctype html><html><head><style>${css}</style></head><body${bodyAttrs}><main>x</main></body></html>`;
+
+  it('is true for a body centered as a flex row', async () => {
+    const { hasFlexRowBody } = await import('./shareFooter');
+    expect(hasFlexRowBody(page('html,body{height:100%;display:flex;align-items:center;justify-content:center}'))).toBe(
+      true
+    );
+    expect(hasFlexRowBody(page('html > body.dark { display: inline-flex !important }'))).toBe(true);
+    expect(hasFlexRowBody(page('@media (min-width:600px){body{display:flex}}'))).toBe(true);
+    expect(hasFlexRowBody(page('', ' class="x" style="display: flex; gap: 1rem"'))).toBe(true);
+  });
+
+  it('is false when a body rule sets a column direction', async () => {
+    const { hasFlexRowBody } = await import('./shareFooter');
+    expect(hasFlexRowBody(page('body{display:flex;flex-direction:column}'))).toBe(false);
+    expect(hasFlexRowBody(page('body{display:flex}body{flex-flow:column wrap}'))).toBe(false);
+    expect(hasFlexRowBody(page('body{display:flex}', ' style="flex-direction:column-reverse"'))).toBe(false);
+  });
+
+  it('ignores rules whose subject is not the body element', async () => {
+    const { hasFlexRowBody } = await import('./shareFooter');
+    expect(hasFlexRowBody(page('.body,tbody,body-x,body .card{display:flex}'))).toBe(false);
+    expect(hasFlexRowBody(page('/* body{display:flex} */ body{margin:0}'))).toBe(false);
+    expect(hasFlexRowBody(page('body{display:grid;place-items:center}'))).toBe(false);
+    expect(hasFlexRowBody('<html><body data-style="display:flex"><p>display:flex</p></body></html>')).toBe(false);
+  });
+
+  it('stays linear on very large pages with no braces or no closing style tag', async () => {
+    const { hasFlexRowBody } = await import('./shareFooter');
+    const started = performance.now();
+    expect(hasFlexRowBody(page('a'.repeat(2_000_000)))).toBe(false);
+    expect(hasFlexRowBody(`<html><body>${'<style>x'.repeat(200_000)}</body></html>`)).toBe(false);
+    expect(hasFlexRowBody(page('/*'.repeat(500_000)))).toBe(false);
+    expect(hasFlexRowBody(`<html>${'<body x="'.repeat(200_000)}`)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe('buildShareFooterHtml flexRowBody', () => {
+  const ACME = { NEXT_PUBLIC_WEBSITE_URL: 'https://acme.example', NEXT_PUBLIC_APP_NAME: 'Acme' };
+
+  it('puts a wrap style right before the unchanged card bytes', async () => {
+    const build = await loadFooter(ACME);
+    const html = build({ source: 'artifact', flexRowBody: true });
+    expect(html).toBe(
+      '<style id="b4m-share-card-css">body{flex-wrap:wrap}body>#b4m-share-card-css+div{box-sizing:border-box;flex:0 1 100%;align-self:flex-start;padding:0 1rem}</style>' +
+        LEGACY_FOOTER_CARD
+    );
+  });
+
+  it('still holds the card in front of the gate on a flex-row page', async () => {
+    const build = await loadFooter(ACME);
+    const { buildSignupGateHtml, holdShareFooterCtaBeforeGate, hasShareFooterCardHtml } = await import('./shareFooter');
+    const footer = build({ source: 'artifact', flexRowBody: true });
+    const gate = buildSignupGateHtml();
+    const page = `<html><body><p>content</p>${footer}${gate.html}</body></html>`;
+    expect(hasShareFooterCardHtml(page)).toBe(true);
+    const style = footer.slice(0, footer.indexOf('<div'));
+    expect(holdShareFooterCtaBeforeGate(page)).toBe(
+      `<html><body><p>content</p>${style}<div id="b4m-footer-held" style="display:none">${LEGACY_FOOTER_CARD}</div>${gate.html}</body></html>`
+    );
+  });
+});

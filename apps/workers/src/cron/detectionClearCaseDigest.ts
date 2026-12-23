@@ -1,14 +1,15 @@
 /**
- * Posts the daily digest of ungraded likely_abuse detections to the security Slack webhook
+ * Posts the daily digest of ungraded likely_abuse detections, and the count of accounts still active in
+ * confirmed abuse cases, to the security Slack webhook
  * (AdminSettings SlackSecurityAlertsWebhookUrl; unset turns it off). The message is built by
  * packages/server-utils/src/security/detectionCaseBrief/clearCaseDigest.ts from the same case briefs
- * the Detections page shows. A failed post, or briefs built without the device baseline (which can
- * never conclude likely_abuse), throws, so the run lands in the DLQ instead of reading as a quiet day.
+ * the Detections page shows. A failed post, or briefs built without all of their evidence (which can
+ * miss likely_abuse), throws, so the run lands in the DLQ instead of reading as a quiet day.
  * Schedule: daily (infra/cron.ts detectionClearCaseDigest); the window ends at the scheduled time, so
  * consecutive runs tile. APP_URL builds the links.
  */
 import { toAbsoluteUrl } from '@bike4mind/common';
-import { adminSettingsRepository, connectDB } from '@bike4mind/database';
+import { adminSettingsRepository, connectDB, shadowDetectionRepository } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
 import { buildClearCaseDigest } from '@bike4mind/server-utils/security/detectionCaseBrief/clearCaseDigest';
 import {
@@ -28,11 +29,12 @@ const HOUR_MS = 60 * 60_000;
 export type ClearCaseDigestResult =
   | { status: 'disabled' }
   | { status: 'nothing_to_report'; scanned: number }
-  | { status: 'posted'; scanned: number; clear: number };
+  | { status: 'posted'; scanned: number; clear: number; stillActive: number };
 
 export type ClearCaseDigestDeps = {
   readWebhookUrl: () => Promise<string>;
   loadBriefs: (since: Date, until: Date) => Promise<UnreviewedCaseBriefs>;
+  countStillActive: () => Promise<number>;
   postMessage: (webhookUrl: string, text: string) => Promise<boolean>;
   appUrl: string | null;
   now: () => Date;
@@ -44,14 +46,16 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
 
   const until = deps.now();
   const since = new Date(until.getTime() - DIGEST_WINDOW_HOURS * HOUR_MS);
-  const { cases, accounts, truncated, deviceBaselineFailed } = await deps.loadBriefs(since, until);
-  if (deviceBaselineFailed) throw new Error('Detection briefs were built without the device baseline');
+  const { cases, accounts, truncated, evidenceReadFailed } = await deps.loadBriefs(since, until);
+  if (evidenceReadFailed) throw new Error('Detection briefs were built without all of their evidence');
+  const stillActive = await deps.countStillActive();
   const { appUrl } = deps;
   const text = buildClearCaseDigest({
     cases,
     accounts,
     truncated,
     windowHours: DIGEST_WINDOW_HOURS,
+    stillActiveCount: stillActive,
     toAppUrl: path => (appUrl ? toAbsoluteUrl(appUrl, path) : null),
   });
   if (!text) return { status: 'nothing_to_report', scanned: cases.length };
@@ -61,6 +65,7 @@ export async function runDetectionClearCaseDigest(deps: ClearCaseDigestDeps): Pr
     status: 'posted',
     scanned: cases.length,
     clear: cases.filter(entry => entry.brief.conclusion === 'likely_abuse').length,
+    stillActive,
   };
 }
 
@@ -82,11 +87,13 @@ export const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
     loadUnreviewedCaseBriefs({
       since,
       until,
-      onDeviceSpreadError: error =>
-        logger.warn('[detectionClearCaseDigest] device baseline unreadable; briefs carry no device links', {
+      onEvidenceReadError: (read, error) =>
+        logger.warn('[detectionClearCaseDigest] case evidence unreadable; briefs are incomplete', {
+          read,
           errorName: error instanceof Error ? error.name : typeof error,
         }),
     }),
+  countStillActive: async () => (await shadowDetectionRepository.findConfirmedStillActive()).userIds.length,
   postMessage: postMessageToSlack,
   appUrl: process.env.APP_URL?.trim() || null,
   now: () => scheduledAt,

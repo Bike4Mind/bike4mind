@@ -18,8 +18,12 @@ export function labelLakeAccessReasons<T extends ReasonRow & Pick<ManageableData
   rows: T[],
   caller: LakeAccessReasonCaller,
   dropUnfollowedPublic: boolean
-): Array<T & { accessReason: LakeAccessReason }> {
-  const labeled = rows.map(row => ({ ...row, accessReason: lakeAccessReason(row, caller) }));
+): Array<T & { accessReason: LakeAccessReason; sharedViaSpace?: { id: string; name: string } }> {
+  const labeled = rows.map(row => {
+    const accessReason = lakeAccessReason(row, caller);
+    const sharedViaSpace = accessReason === 'shared' ? caller.spaceSharedLakes?.[row.id] : undefined;
+    return { ...row, accessReason, ...(sharedViaSpace ? { sharedViaSpace } : {}) };
+  });
   // Registry lakes carry no isPublic, so a gateless built-in is never dropped as a "public" lake.
   return dropUnfollowedPublic ? labeled.filter(r => !(r.accessReason === 'public' && r.isPublic === true)) : labeled;
 }

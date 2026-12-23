@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import Box from '@mui/joy/Box';
 import CircularProgress from '@mui/joy/CircularProgress';
+import Stack from '@mui/joy/Stack';
 import Tooltip from '@mui/joy/Tooltip';
 import { isLocalModel, type ChatPromptCacheStamp } from '@shared/chat';
 import {
@@ -16,6 +17,12 @@ import { promptCacheExpiresAt } from './modelSwitchCost';
 import { describeUsage, type ComposerUsage } from './statusLine';
 import { useShowDollarCosts } from './costDisplay';
 import { useLoadedModelState } from './useLoadedModelState';
+import {
+  ContextSizeAction,
+  isComputerOllamaModel,
+  useLocalContextLink,
+  useOpenLocalContextSettings,
+} from './localContextLink';
 
 /** Re-renders once a second while `active`, so a countdown in an open tooltip stays live. */
 function useSecondTick(active: boolean): void {
@@ -47,7 +54,8 @@ function useRerenderAt(at: number | null): void {
  * The composer's context ring: how full the conversation's context is, and in the tooltip what is
  * known about its cache. Cloud models count down the last reply's prompt-cache stamp; local
  * Ollama models report whether the model is loaded. Nothing is said about the cache mid-turn.
- * A cold cache after an earlier reply also puts an amber dot in the ring's center.
+ * A cold cache after an earlier reply also puts an amber dot in the ring's center. For this
+ * computer's Ollama models the tooltip also says where to change the context size.
  *
  * It is the row's one standing indicator, so the tooltip also carries the credit balance. The
  * composer's own credits ring only appears once the allowance runs low (see Composer).
@@ -60,6 +68,7 @@ export function ContextRing({
   streaming,
   hasReply,
   usage,
+  localSettings = true,
 }: {
   tokens: number | null;
   limit: number | null;
@@ -70,10 +79,17 @@ export function ContextRing({
   /** Whether the conversation has an assistant reply for the cache to have been warmed by. */
   hasReply: boolean;
   usage?: ComposerUsage | null;
+  /** The Settings panel only changes models running on the renderer's host. */
+  localSettings?: boolean;
 }) {
   const local = !!modelId && isLocalModel(modelId);
+  const canHaveSettings = localSettings && isComputerOllamaModel(modelId);
+  const target = useLocalContextLink(localSettings ? modelId : null);
+  const openSettings = useOpenLocalContextSettings();
   const loaded = useLoadedModelState(local ? modelId : null, !streaming);
-  const [open, setOpen] = useState(false);
+  const [triggerOpen, setTriggerOpen] = useState(false);
+  const [overTip, setOverTip] = useState(false);
+  const open = triggerOpen || overTip;
   const showDollars = useShowDollarCosts();
   useSecondTick(open);
 
@@ -94,18 +110,48 @@ export function ContextRing({
 
   return (
     <Tooltip
-      title={<span data-testid="composer-context-tooltip">{title}</span>}
+      title={
+        <Stack gap={0.5} onMouseEnter={() => setOverTip(true)} onMouseLeave={() => setOverTip(false)}>
+          <span data-testid="composer-context-tooltip">{title}</span>
+          <ContextSizeAction target={target} tabIndex={-1} />
+        </Stack>
+      }
+      open={open}
+      describeChild={canHaveSettings}
       placement="top"
       variant="soft"
       size="sm"
+      // Time for the pointer to cross from the ring into the tooltip and reach its link.
+      leaveDelay={target === 'settings' ? 300 : undefined}
       onOpen={() => {
-        setOpen(true);
+        setTriggerOpen(true);
         loaded.refresh();
       }}
-      onClose={() => setOpen(false)}
-      sx={{ whiteSpace: 'pre-line', maxWidth: 360 }}
+      onClose={event => {
+        setTriggerOpen(false);
+        if ('key' in event && event.key === 'Escape') setOverTip(false);
+      }}
+      slotProps={{ root: { open, role: target === 'settings' ? 'group' : 'tooltip' } }}
+      // The pointer must be able to reach the action on the portalled content.
+      sx={{ whiteSpace: 'pre-line', maxWidth: 360, pointerEvents: target === 'settings' ? 'auto' : undefined }}
     >
-      <Box tabIndex={0} sx={{ display: 'inline-flex', position: 'relative' }} data-testid="composer-context">
+      <Box
+        component={canHaveSettings ? 'button' : 'div'}
+        type={canHaveSettings ? 'button' : undefined}
+        tabIndex={0}
+        aria-label={canHaveSettings ? (target === 'settings' ? `${label}. Change context size` : label) : undefined}
+        aria-disabled={canHaveSettings && target !== 'settings' ? true : undefined}
+        onClick={target === 'settings' ? openSettings : undefined}
+        sx={{
+          display: 'inline-flex',
+          position: 'relative',
+          border: 0,
+          p: 0,
+          backgroundColor: 'transparent',
+          cursor: target === 'settings' ? 'pointer' : undefined,
+        }}
+        data-testid="composer-context"
+      >
         <CircularProgress
           determinate
           value={ring.arc}

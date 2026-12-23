@@ -11,7 +11,7 @@ import type { IUserSpendProfile, UserAccountRiskProfile, UserSignupLinkCandidate
 import type { Logger } from '@bike4mind/observability';
 import { Resource } from 'sst';
 import { getActiveSubscriptionsForUser } from '../../entitlements/activeSubscriptions';
-import { hasPaidSubscription, hasPurchasedCredits } from '../../entitlements/paidStanding';
+import { hasPurchasedCredits, isPayingAccount } from '../../entitlements/paidStanding';
 import { accountLinkKeys } from '../accountLinkSignals';
 import { LINK_CANDIDATE_LIMIT } from '../abuseAssessment/accountProfile';
 import { emitMetric } from '../../utils/cloudwatch';
@@ -153,6 +153,7 @@ export async function loadLinkRuleFacts(
         // An unread spend leaves every account at zero, which the spend-gated rules do not fire on; the device
         // rule reads zero as "no spend yet", so it is withheld below when spend is unknown.
         creditsSpent: account.createdAt ? spentOf(account.id) : 0,
+        spendKnown: spend !== null && account.createdAt !== null,
         ownedDomainCluster: cluster && spend ? await clusterFacts(account.id, cluster, spentOf, isPaying) : null,
         adminHeldDomain: email
           ? await read('heldSignupDomain', () => deps.findAdminBlockedDomain(emailDomainCandidates(email)), null)
@@ -161,6 +162,8 @@ export async function loadLinkRuleFacts(
           deviceLinks && spend && account.createdAt
             ? new Set(blockedDevices.map(match => match.blockedUserId).filter(id => !members.has(id))).size
             : null,
+        // Filled by the executor from the detection's stored campaign group.
+        campaign: null,
       };
     })
   );
@@ -196,7 +199,7 @@ async function payingOf(
   if (!stamps) return true;
   if (hasPurchasedCredits({ lastCreditsPurchasedAt: stamps.get(userId) ?? null })) return true;
   const subscriptions = await read('paying', () => deps.findActiveSubscriptions(userId), null);
-  return subscriptions === null || hasPaidSubscription(subscriptions);
+  return subscriptions === null || isPayingAccount({}, subscriptions);
 }
 
 /**

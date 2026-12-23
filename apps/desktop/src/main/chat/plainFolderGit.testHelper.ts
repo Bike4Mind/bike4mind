@@ -25,12 +25,16 @@ function subcommandOf(args: readonly string[]): string | undefined {
  * and in a plain temp folder each spawn costs more than the rest of the turn. Calls that pass `-C`
  * (the shell scan, ownRepository) and every call inside a repository still run real git.
  */
-export function skipGitOutsideRepositories(actual: typeof HostGitArgs): typeof HostGitArgs {
+export function skipGitOutsideRepositories(
+  actual: typeof HostGitArgs,
+  alsoSkip: readonly string[] = []
+): typeof HostGitArgs {
+  const skipped = new Set([...REPOSITORY_READS, ...alsoSkip]);
   return {
     ...actual,
     gitCommand: async (directory, args, platform) => {
       const subcommand = subcommandOf(args);
-      if (subcommand && REPOSITORY_READS.has(subcommand) && !insideRepository(directory)) return null;
+      if (subcommand && skipped.has(subcommand) && !insideRepository(directory)) return null;
       return actual.gitCommand(directory, args, platform);
     },
   };

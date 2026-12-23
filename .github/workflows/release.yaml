@@ -74,7 +74,7 @@ jobs:
   # Manual version bump: creates a changeset file on a new branch and opens a PR
   manual-version-bump:
     if: github.event_name == 'workflow_dispatch' && github.repository == (vars.CANONICAL_REPO || 'MillionOnMars/lumina5')
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       # Use b4m-release-bot App token (not GITHUB_TOKEN) so the manual bump PR
       # triggers CI workflows. PRs from github-actions[bot] (GITHUB_TOKEN)
@@ -194,7 +194,7 @@ jobs:
   # Automated release: creates Version Packages PR or publishes when that PR is merged
   release:
     if: github.event_name == 'push' && github.repository == (vars.CANONICAL_REPO || 'MillionOnMars/lumina5')
-    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest' }}
     timeout-minutes: 20
     permissions:
       contents: write

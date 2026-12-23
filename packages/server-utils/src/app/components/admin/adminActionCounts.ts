@@ -42,7 +42,7 @@ export const ADMIN_ACTION_COUNT_LABELS: Record<AdminActionCountKey, string> = {
   heldSignupGrants: 'held signup grants',
   signupDomainHolds: 'domain holds to review',
   signupRiskReview: 'signups to review',
-  likelyAbuseDetections: 'likely-abuse detections to review',
+  likelyAbuseDetections: 'likely-abuse detections and still-active accounts to review',
   approvals: 'approvals to decide',
   publishedPages: 'reported pages',
   stripeDisputes: 'disputes to resolve',

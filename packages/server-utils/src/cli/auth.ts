@@ -12,6 +12,7 @@ import {
   type ApiKeyExposureCeiling,
   type PayerStanding,
   isAuthSessionActive,
+  NATIVE_APP_OAUTH_CLIENT_IDS,
 } from '@bike4mind/common';
 import { User, userApiKeyRepository, cacheRepository, authSessionRepository } from '@bike4mind/database';
 import { userApiKeyService, cacheService, isTokenVersionCurrent, isTokenTypeAcceptable } from '@bike4mind/services';
@@ -45,6 +46,8 @@ export interface VerifiedUser {
   email: string | null;
   username: string | null;
   user: IUserDocument;
+  /** Set when the session belongs to a first-party native app and the caller opted in with allowNativeAppSession. */
+  nativeAppSession?: true;
 }
 
 export interface ApiKeyInfo {
@@ -94,7 +97,7 @@ export interface ApiKeyInfo {
  */
 export async function verifyJwtToken(
   token: string | undefined,
-  options: { requireApiAccess?: boolean } = {}
+  options: { requireApiAccess?: boolean; allowNativeAppSession?: boolean } = {}
 ): Promise<VerifiedUser> {
   if (!token) {
     throw new Error('No authorization token provided');
@@ -192,10 +195,17 @@ export async function verifyJwtToken(
       throw new ForbiddenError(`${MFA_ENROLLMENT_REQUIRED_MESSAGE} Set it up in the web app to continue.`);
     }
 
-    // Shared web surfaces identify device sessions from the session row loaded above;
-    // dedicated CLI/API surfaces apply the policy to every JWT.
+    // Signed-in native app sessions get the same admission as on /api/chat; device-flow tokens stay gated.
+    const nativeAppSession =
+      !!options.allowNativeAppSession &&
+      !!session?.clientId &&
+      (NATIVE_APP_OAUTH_CLIENT_IDS as readonly string[]).includes(session.clientId);
     try {
-      await assertCliSessionAllowed(user, session, options);
+      await assertCliSessionAllowed(
+        user,
+        session,
+        nativeAppSession ? { ...options, requireApiAccess: false } : options
+      );
     } catch (error) {
       throw toApiKeyAuthError(error);
     }
@@ -207,6 +217,7 @@ export async function verifyJwtToken(
       email: user.email,
       username: user.username,
       user,
+      ...(nativeAppSession && { nativeAppSession: true as const }),
     };
   } catch (error) {
     if (error instanceof jwt.JsonWebTokenError) {
@@ -229,6 +240,10 @@ export interface VerifyApiKeyOptions {
   /** Accept a key minted by the federated AI-token exchange. Off by default: such a key is
    *  confined to the routes that explicitly opt in. */
   allowExchangeKeys?: boolean;
+  /** Accept an MCP key (`explicitScopeOnly`). Off by default: such a key is confined to the routes
+   *  that opt in, and those routes must apply the MCP-key turn policy themselves. The scope check
+   *  still applies. */
+  allowMcpKeys?: boolean;
 }
 
 /**
@@ -392,7 +407,8 @@ export async function verifyApiKey(
     }
 
     // An MCP key is confined to the routes that name its scopes; this verifier has no scope-less route to offer.
-    if (validation.explicitScopeOnly) {
+    // An exchange key that is also explicitScopeOnly stays refused: allowMcpKeys does not admit it.
+    if (validation.explicitScopeOnly && (!options?.allowMcpKeys || validation.oauthExchangeClientId)) {
       Logger.globalInstance.warn('API key rejected: MCP key used on a route that does not accept it', {
         keyId: validation.keyId,
         userId: validation.userId,

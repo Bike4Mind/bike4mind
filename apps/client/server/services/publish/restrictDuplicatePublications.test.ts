@@ -8,6 +8,7 @@ const { findMock, leanMock, updateManyMock, invalidateMock } = vi.hoisted(() => 
 }));
 
 vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
+  PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: {
     find: (filter: unknown) => {
       findMock(filter);
@@ -55,6 +56,7 @@ describe('restrictDuplicatePublications', () => {
 
     expect(findMock).toHaveBeenCalledWith({
       _id: { $ne: 'keep' },
+      publishedAs: { $ne: 'organization' },
       ownerId: 'owner1',
       'source.kind': 'reply',
       'source.messageId': 'msg1',
@@ -63,7 +65,7 @@ describe('restrictDuplicatePublications', () => {
     });
     expect(updateManyMock).toHaveBeenCalledWith(
       { _id: { $in: ['id-old-pub', 'id-old-team'] }, ownerId: 'owner1', deletedAt: null },
-      { $set: { visibility: 'private', discoverable: false } }
+      { $set: { visibility: 'private', discoverable: false, listedInExplore: false } }
     );
     expect(invalidateMock).toHaveBeenCalledTimes(1);
     expect(invalidateMock.mock.calls[0][0]).toMatchObject({ publicId: 'old-pub', sourceKind: 'reply' });

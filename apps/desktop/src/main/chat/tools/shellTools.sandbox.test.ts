@@ -156,7 +156,7 @@ describe('shell approval with the sandbox on', () => {
     expect(prompt.askInAuto).toBe(true);
   });
 
-  it('asks every time for a run outside the sandbox, and never remembers it', async () => {
+  it('asks in Approve for me for a run outside the sandbox, and never remembers it', async () => {
     refusedBefore('ls');
     const prompt = await shellApproval(
       'bash_execute',
@@ -166,7 +166,9 @@ describe('shell approval with the sandbox on', () => {
 
     expect(prompt.sandboxed).toBe(false);
     expect(prompt.askInAuto).toBe(true);
-    expect(prompt.askInFull).toBe(true);
+    expect(prompt.askInFull).toBeUndefined();
+    expect(prompt.stopCodes?.full).toEqual([]);
+    expect(prompt.effects).toContain('escape');
     expect(prompt.allowOnce).toBe(true);
     expect(prompt.reasonCodes).toContain('sandbox-escape');
     expect(prompt.detail).toContain('needs the keychain');

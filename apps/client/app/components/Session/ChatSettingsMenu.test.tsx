@@ -91,7 +91,7 @@ describe('ChatSettingsMenu', () => {
       'Copy chat as Markdown',
       'Expand chat width',
       'Show only pinned replies',
-      'Text sizeApplies to the whole app100%',
+      'App text size100%',
     ]);
   });
 

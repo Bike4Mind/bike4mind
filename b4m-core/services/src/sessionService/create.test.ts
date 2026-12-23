@@ -205,7 +205,7 @@ describe('createSession knowledgeIds validation', () => {
   });
 
   /**
-   * Dropped, not rejected: /api/ai/llm forwards client-supplied fabFileIds straight into session
+   * Dropped, not rejected: the turns route forwards client-supplied fabFileIds straight into session
    * creation, so throwing here would fail the whole chat request over one unusable id.
    */
   it('drops a supplied knowledgeId the caller cannot access', async () => {

@@ -47,7 +47,7 @@ import { checkFederatedGrant } from '@server/auth/federatedGrantGate';
 import { verifyFederatedIdToken, FederatedIdTokenError } from '@server/auth/verifyFederatedIdToken';
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import { getActiveSubscriptionsForUser } from '@bike4mind/server-utils/entitlements/activeSubscriptions';
-import { holdsPaidStanding } from '@bike4mind/server-utils/entitlements/paidStanding';
+import { isPayingAccount } from '@bike4mind/server-utils/entitlements/paidStanding';
 import { logAndRecordSideAppMintRefusal } from '@server/auth/oauthErrorLog';
 import {
   API_KEY_ACCESS_DENIED_MESSAGE,
@@ -276,7 +276,7 @@ const handler = baseApi({ auth: false })
       let payerStanding: PayerStanding | undefined;
       try {
         const subscriptions = await getActiveSubscriptionsForUser(b4mUserId, { strict: true });
-        payerStanding = holdsPaidStanding(user, subscriptions) ? 'paid' : 'unpaid';
+        payerStanding = isPayingAccount(user, subscriptions) ? 'paid' : 'unpaid';
       } catch (err) {
         req.logger.warn(`[OAUTH_AI_TOKEN] payer standing unavailable for client ${client_id}; minting without it`, {
           error: err instanceof Error ? err.message : String(err),

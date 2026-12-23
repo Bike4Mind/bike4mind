@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { baseApi } from '@server/middlewares/baseApi';
 import { DATA_LAKE_READ_SCOPES, assertDataLakeWriteScope } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
 import { requireFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
@@ -63,6 +64,8 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
   .use(requireFeatureEnabled('EnableDataLakes'))
   .put(async (req: Request<{}, unknown, unknown, { id: string; fabFileId: string }>, res) => {
     assertDataLakeWriteScope(req);
+    // A retag can join the file to a co-prefixed third lake, outside the owner-gated add.
+    refuseMcpKeyLakeJoin(req.apiKeyInfo);
     const { id, fabFileId } = req.query;
     const { tags } = SetLakeFileTagsRequestInput.parse(req.body);
     const ctx = await toAccessContext(req);

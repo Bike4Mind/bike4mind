@@ -31,6 +31,8 @@ import {
   moveDataLakeResearchSiteContract,
 } from '@bike4mind/common';
 import { decideScopeGate } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
+import { updateLakeResearchConfig } from '@server/dataLakes/research/researchConfigHandlers';
 
 const h = vi.hoisted(() => ({
   rateLimitOptions: [] as Array<{ bucket?: string }>,
@@ -300,18 +302,20 @@ interface CallOptions {
   body?: unknown;
   /** true for key `k1`, or the id of the key or connector grant the request authenticates as. */
   apiKey?: boolean | string;
+  /** Marks the key as an MCP key or connector (an exposure ceiling). */
+  mcp?: boolean;
 }
 
 type AnyHandler = (req: unknown, res: unknown) => Promise<unknown>;
 
-async function call(handler: unknown, { method = 'GET', query = {}, body, apiKey = false }: CallOptions) {
+async function call(handler: unknown, { method = 'GET', query = {}, body, apiKey = false, mcp = false }: CallOptions) {
   const keyId = typeof apiKey === 'string' ? apiKey : 'k1';
   const { req, res } = createMocks({ method: method as 'GET', query: { id: LAKE_ID, ...query }, body: body as object });
   Object.assign(req, {
     user: { id: 'u1', name: 'Casey' },
     logger,
     headers: {},
-    ...(apiKey ? { apiKeyInfo: { keyId, ownerUntrusted: true } } : {}),
+    ...(apiKey ? { apiKeyInfo: { keyId, ownerUntrusted: true, ...(mcp ? { exposureCeiling: 'private' } : {}) } } : {}),
   });
   try {
     await (handler as AnyHandler)(req, res);
@@ -618,6 +622,107 @@ describe('move a research site', () => {
   });
 });
 
+describe('an MCP key and auto-admit', () => {
+  const mcp = { apiKey: true, mcp: true } as const;
+  const patch = (body: unknown, opts: Partial<CallOptions> = mcp) =>
+    call(configOne, { method: 'PATCH', query: { config_id: CFG }, body, ...opts });
+  const move = (list: string) =>
+    call(configSites, { method: 'POST', query: { config_id: CFG }, body: { domain: 'example.com', list }, ...mcp });
+
+  beforeEach(() => {
+    h.createConfig.mockResolvedValue(configDoc(CFG));
+    h.updateConfig.mockResolvedValue(configDoc(CFG));
+    h.moveSite.mockResolvedValue(configDoc(CFG));
+  });
+
+  const expectRefused = (res: { status: number; body: Record<string, unknown> }) => {
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe(MCP_KEY_LAKE_JOIN_REFUSED);
+  };
+
+  it('refuses turning auto-admit on, on create and update, before any write', async () => {
+    h.store.configs.push(configDoc(CFG));
+    expectRefused(
+      await call(configsIndex, { method: 'POST', body: { name: 'n', query: 'q', auto_admit_trusted: true }, ...mcp })
+    );
+    expectRefused(await patch({ auto_admit_trusted: true }));
+    expect(h.createConfig).not.toHaveBeenCalled();
+    expect(h.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['widening the trusted sites', { trusted_domains: ['example.com'] }],
+    ['raising the cap', { max_auto_admits: 5 }],
+    ['removing a blocked site', { blocked_domains: [] }],
+    ['removing a review site', { review_domains: [] }],
+    ['lowering min_relevance', { min_relevance: 0.1 }],
+    ['dropping item rules', { item_rules: [] }],
+    ['changing the query', { query: 'anything' }],
+    ['resuming the schedule', { schedule_paused: false }],
+  ])('refuses %s on a config that auto-admits, before any write', async (_label, body) => {
+    h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: true, blockedDomains: ['forum.example.com'] }));
+    expectRefused(await patch(body));
+    expect(h.updateConfig).not.toHaveBeenCalled();
+    expect(h.setPaused).not.toHaveBeenCalled();
+  });
+
+  it('refuses the legacy allowed sites, which only the SPA route accepts, in the shared handler', async () => {
+    h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: true }));
+    const { req } = createMocks({ method: 'PATCH' });
+    Object.assign(req, { user: { id: 'u1' }, logger, apiKeyInfo: { keyId: 'k1', exposureCeiling: 'private' } });
+    const ctx = { userId: 'u1', isAdmin: false, userTags: [], organizationIds: [] };
+    await expect(
+      updateLakeResearchConfig(req as never, LAKE_ID, CFG, ctx as never, () => ({ allowedDomains: ['example.com'] }))
+    ).rejects.toMatchObject({ statusCode: 403, message: MCP_KEY_LAKE_JOIN_REFUSED });
+    expect(h.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it.each(['trusted', 'review', 'none'])('refuses moving a site to %s on a config that auto-admits', async list => {
+    h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: true, blockedDomains: ['example.com'] }));
+    expectRefused(await move(list));
+    expect(h.moveSite).not.toHaveBeenCalled();
+  });
+
+  it('lets it narrow or stop an auto-admitting config', async () => {
+    h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: true }));
+    h.setPaused.mockResolvedValue(configDoc(CFG));
+    const any = expect.anything();
+    expect((await move('blocked')).status).toBe(200);
+    expect(h.moveSite).toHaveBeenCalledWith(CFG, any, { domain: 'example.com', list: 'blocked' }, any, any, any);
+    expect((await patch({ schedule_paused: true })).status).toBe(200);
+    expect(h.setPaused).toHaveBeenCalledWith(CFG, any, true, any, any, any);
+    expect((await patch({ auto_admit_trusted: true, name: 'renamed' })).status).toBe(200);
+    expect(h.updateConfig).toHaveBeenLastCalledWith(
+      CFG,
+      any,
+      any,
+      any,
+      { autoAdmitTrusted: true, name: 'renamed' },
+      any
+    );
+    expect((await patch({ auto_admit_trusted: false })).status).toBe(200);
+    expect(h.updateConfig).toHaveBeenLastCalledWith(CFG, any, any, any, { autoAdmitTrusted: false }, any);
+    expect((await patch({ auto_admit_trusted: false, trusted_domains: ['example.com'] })).status).toBe(200);
+    expect(h.updateConfig).toHaveBeenLastCalledWith(
+      CFG,
+      any,
+      any,
+      any,
+      { autoAdmitTrusted: false, trustedDomains: ['example.com'] },
+      any
+    );
+  });
+
+  it('still lets it edit a config that does not auto-admit, and a plain key turn auto-admit on', async () => {
+    h.store.configs.push(configDoc(CFG, { autoAdmitTrusted: false }));
+    expect((await patch({ trusted_domains: ['example.com'], min_relevance: 0.1, blocked_domains: [] })).status).toBe(
+      200
+    );
+    expect((await move('trusted')).status).toBe(200);
+    expect((await patch({ auto_admit_trusted: true }, { apiKey: true })).status).toBe(200);
+  });
+});
+
 describe('runs', () => {
   beforeEach(() => {
     h.startRun.mockImplementation(async () => {
@@ -764,6 +869,30 @@ describe('proposals', () => {
         data: { status: 'approved', admitted_file_id: 'f1' },
         file: { id: 'f1', file_name: 'report.txt' },
       });
+    });
+
+    it('refuses an MCP key approve before the admission, and still lets it decline', async () => {
+      const approve = await call(proposalOne, {
+        method: 'POST',
+        query: { proposal_id: PROP },
+        body: { decision: 'approve' },
+        apiKey: true,
+        mcp: true,
+      });
+      expect(approve.status).toBe(403);
+      expect(approve.body.error).toBe(MCP_KEY_LAKE_JOIN_REFUSED);
+      expect(h.approve).not.toHaveBeenCalled();
+
+      h.decline.mockResolvedValue(proposalDoc(PROP, { status: 'declined' }));
+      const decline = await call(proposalOne, {
+        method: 'POST',
+        query: { proposal_id: PROP },
+        body: { decision: 'decline' },
+        apiKey: true,
+        mcp: true,
+      });
+      expect(decline.status).toBe(200);
+      expect(h.decline).toHaveBeenCalledTimes(1);
     });
 
     it('declines with a reason, file null', async () => {

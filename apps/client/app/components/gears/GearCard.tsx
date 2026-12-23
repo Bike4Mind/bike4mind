@@ -3,6 +3,7 @@ import type { GearStatus } from '@client/app/hooks/useGearsStatus';
 import { gray } from '@client/app/utils/themes/colors';
 import { GearIcon } from './gearIcons';
 import { ClaimButton, PendingRewardNote, RewardChip, rewardState } from './gearReward';
+import { GearPromotionNotes, claimCredits } from './gearPromotion';
 
 interface GearCardProps {
   gear: GearStatus;
@@ -17,7 +18,9 @@ interface GearCardProps {
 /** A Gears card, shared by the Gears page and the discovery modal. */
 export const GearCard = ({ gear, ctaLabel, onActivate, onClaim, cardRef }: GearCardProps) => {
   const reward = rewardState(gear);
-  const claimButton = onClaim && reward === 'claimable' && <ClaimButton gear={gear} onClaim={onClaim} />;
+  // One button covers the gear's own reward and every ready campaign bonus on the card.
+  const credits = claimCredits(gear);
+  const claimButton = onClaim && credits > 0 && <ClaimButton gear={gear} onClaim={onClaim} credits={credits} />;
   return (
     // Every card looks the same whether or not its gear is earned: the page is
     // a place to read about features, and a checkmark grid turns it into a
@@ -86,7 +89,18 @@ export const GearCard = ({ gear, ctaLabel, onActivate, onClaim, cardRef }: GearC
         one state a glance at a colour cannot explain, and there is room here.
         Copy is reason-specific: unverified and too-new accounts see a different
         message from the published rewardCheck case. */}
+      {/* Campaign bonuses need a claim, so the discovery modal (no onClaim) leaves them out. */}
+      {onClaim && <GearPromotionNotes gear={gear} />}
       {reward === 'pending' && <PendingRewardNote gear={gear} />}
+      {/* A call counts once its credit hold settles, which can trail the hang-up (a tab whose
+        end request never lands is settled by the stale-hold sweep), so say so before someone
+        retries the call. Gears page
+        only: the discovery modal passes no onClaim and counts nothing. */}
+      {onClaim && gear.key === 'voice' && (
+        <Typography level="body-xs" data-testid="gear-voice-delay-note" sx={{ mt: '12px', opacity: 0.7 }}>
+          Just finished a call? It can take a few minutes to count here.
+        </Typography>
+      )}
       {/* Pinned to the bottom so the CTAs line up across a row of uneven cards. */}
       <Typography
         level="body-sm"

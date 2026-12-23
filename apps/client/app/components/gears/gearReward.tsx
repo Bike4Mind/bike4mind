@@ -7,9 +7,11 @@ import { grayAlpha } from '@client/app/utils/themes/colors';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { GEAR_TRUST_MIN_AGE_DAYS } from '@client/lib/gears/keys';
 
+/** An amount as prose, e.g. "1,000 credits". */
+export const formatCredits = (credits: number) => `${credits.toLocaleString()} credit${credits === 1 ? '' : 's'}`;
+
 /** The reward as prose, for the tooltips: the chip shows the bare number. */
-export const creditText = (gear: GearStatus) =>
-  `${gear.credits.toLocaleString()} credit${gear.credits === 1 ? '' : 's'}`;
+export const creditText = (gear: GearStatus) => formatCredits(gear.credits);
 
 /** When a queued reward pays: the claim toast and the queued chip's tooltip both say it this way. */
 export const QUEUED_PAYOUT_TEXT = 'pays out as soon as the daily reward budget allows';
@@ -46,9 +48,12 @@ export const RewardChip = ({
   reward: rewardProp,
   onClaim,
   labeled = false,
+  claimCredits,
 }: {
   gear: GearStatus;
   reward: RewardState;
+  /** What the claim button pays, when ready campaign bonuses ride along with the gear's reward. */
+  claimCredits?: number;
   /** Without it a claimable reward reads as locked: nothing here can pay it out. */
   onClaim?: () => void;
   /** For the long-form header, which has the width a card's top row does not. */
@@ -110,7 +115,7 @@ export const RewardChip = ({
   // so a chip beside it would only repeat it. A phone's header keeps the chip, with
   // the button in a strip under the header instead (see the Gears page's renderPanel).
   if (labeled && reward === 'claimable' && onClaim && !isMobile) {
-    return <ClaimButton gear={gear} onClaim={onClaim} compact />;
+    return <ClaimButton gear={gear} onClaim={onClaim} credits={claimCredits} compact />;
   }
 
   return (
@@ -129,8 +134,13 @@ export const RewardChip = ({
               gap: '6px',
               '--Chip-minHeight': '24px',
               fontSize: '13px',
-              // The chip's own text colour, as the green and grey chips are
-              // stroked in theirs.
+              // The soft variant's orange ink is under 2:1 on its own fill in light mode.
+              // plainColor (warning 500) only just clears 4.5:1 there and drops under it
+              // on a hovered card, so light mode takes the next step down; the credit
+              // icon follows through currentColor.
+              color:
+                theme.palette.mode === 'dark' ? theme.vars.palette.warning.plainColor : theme.vars.palette.warning[600],
+              // The orange the chip is filled with, so the stroke stays in the chip's hue.
               border: `1px solid ${theme.palette.warning.softColor}`,
             })}
           >
@@ -211,11 +221,14 @@ export const ClaimButton = ({
   mt = '16px',
   testId,
   compact = false,
+  credits = gear.credits,
 }: {
   gear: GearStatus;
   onClaim: () => void;
   mt?: string;
   testId?: string;
+  /** The amount on the label: the gear's reward plus any ready campaign bonuses claimed with it. */
+  credits?: number;
   /** Sized to its label and as tall as the back button beside it, for the open
    *  card's header, so the header does not change height when the reward is claimed. */
   compact?: boolean;
@@ -262,7 +275,7 @@ export const ClaimButton = ({
         };
       }}
     >
-      Claim {creditText(gear)}
+      Claim {formatCredits(credits)}
     </Typography>
   );
 };
@@ -276,7 +289,7 @@ export const PendingRewardNote = ({ gear }: { gear: GearStatus }) => (
   <Typography
     level="body-xs"
     data-testid={`gear-pending-note-${gear.key}`}
-    sx={{ mt: '16px', fontSize: '13px', color: 'warning.softColor' }}
+    sx={{ mt: '16px', fontSize: '13px', color: 'warning.plainColor' }}
   >
     {gear.pendingReason === 'unverified'
       ? `Verify your email to claim ${creditText(gear)}.`

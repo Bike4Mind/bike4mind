@@ -60,6 +60,8 @@ export type ArtifactLiveState = {
   publishedAt: string | null;
   /** How many live pages link back to the artifact (one artifact may be published under several slugs). */
   liveCount: number;
+  /** The owner chose to show this page in Explore (the server keeps it only while public and ungated). */
+  listedInExplore: boolean;
 };
 
 export type ArtifactListArtifactRow = IArtifactDocument & {
@@ -100,6 +102,8 @@ export type ArtifactLibraryPage = {
   visibility: PublishVisibility;
   commentPolicy?: CommentPolicy;
   discoverable?: boolean;
+  /** Seeds the share dialog's "Show in Explore" switch. */
+  listedInExplore?: boolean;
   agentUpdatePermission?: { visibility: string } | null;
   source: {
     kind: 'bundle' | 'reply' | 'fabfile';
