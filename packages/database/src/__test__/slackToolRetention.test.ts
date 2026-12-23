@@ -65,5 +65,6 @@ describe('Slack tool output is never stored', () => {
       await AgentExecutionModel.collection.findOne({ _id: new mongoose.Types.ObjectId(execution.id) })
     );
     expect(stored).not.toContain(SLACK_CONTENT);
+    expect(stored).toContain('[The output of search_messages is used for one turn only and was not saved.');
   });
 });

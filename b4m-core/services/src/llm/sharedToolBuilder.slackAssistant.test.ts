@@ -8,6 +8,15 @@ import type { ICompletionBackend } from '@bike4mind/llm-adapters';
 import { SLACK_ASSISTANT_READ_TOOL_NAMES, type IUserDocument, type SlackAssistantBackend } from '@bike4mind/common';
 import { buildSharedTools, type ToolBuilderDeps, type ToolBuilderCallbacks } from './sharedToolBuilder';
 import { ServerAgentStore } from './agents/ServerAgentStore';
+import { createDelegateToAgentTool } from './tools/implementation/delegateToAgent';
+
+// Captures the subagents' tool pool (parentTools) without a working subagent backend.
+vi.mock('./tools/implementation/delegateToAgent', () => ({
+  createDelegateToAgentTool: vi.fn(() => ({
+    toolFn: async () => 'stub',
+    toolSchema: { name: 'delegate_to_agent', description: 'stub', parameters: { type: 'object', properties: {} } },
+  })),
+}));
 
 vi.mock('@bike4mind/llm-adapters', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/llm-adapters')>()),
@@ -24,7 +33,7 @@ const slackAssistant: SlackAssistantBackend = {
   searchMessages: vi.fn(async () => ({ messages: [], total: 0 })),
   readMessage: vi.fn(async () => null),
   readThread: vi.fn(async () => ({ messages: [], total: 0 })),
-  findUser: vi.fn(async () => ({ users: [], searchedAllMembers: true })),
+  findUser: vi.fn(async () => ({ users: [], total: 0, searchedAllMembers: true })),
 };
 
 const baseDeps: ToolBuilderDeps = {
@@ -74,5 +83,15 @@ describe('buildSharedTools: Slack read tools', () => {
   it('offers none on an API-key or internal turn, even with a backend', () => {
     expect(offeredSlackTools({ ...baseDeps, slackAssistant, authOrigin: 'apiKey', apiKeyId: 'key-1' })).toEqual([]);
     expect(offeredSlackTools({ ...baseDeps, slackAssistant, authOrigin: 'internal' })).toEqual([]);
+  });
+
+  it('keeps them away from subagents, whose answers are stored as delegate_to_agent output', () => {
+    buildSharedTools({ ...baseDeps, slackAssistant, apiKeyTable: {} as ToolBuilderDeps['apiKeyTable'] }, callbacks, {
+      enabledTools: ['dice_roll', ...SLACK_ASSISTANT_READ_TOOL_NAMES],
+    });
+    const parentTools = vi.mocked(createDelegateToAgentTool).mock.calls.at(-1)?.[0]?.parentTools ?? [];
+    const names = parentTools.map(tool => tool.toolSchema.name);
+    expect(names).toContain('dice_roll');
+    for (const name of SLACK_ASSISTANT_READ_TOOL_NAMES) expect(names).not.toContain(name);
   });
 });

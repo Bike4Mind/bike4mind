@@ -18,6 +18,12 @@ export const SLACK_ASSISTANT_READ_TOOL_NAMES = [
 
 export type SlackAssistantReadToolName = (typeof SLACK_ASSISTANT_READ_TOOL_NAMES)[number];
 
+const SLACK_READ_TOOL_SET: ReadonlySet<string> = new Set(SLACK_ASSISTANT_READ_TOOL_NAMES);
+
+export function isSlackAssistantReadTool(name: string | undefined): name is SlackAssistantReadToolName {
+  return name !== undefined && SLACK_READ_TOOL_SET.has(name);
+}
+
 export const SLACK_SEARCH_DEFAULT_LIMIT = 20;
 export const SLACK_SEARCH_MAX_LIMIT = 50;
 export const SLACK_THREAD_DEFAULT_LIMIT = 50;
@@ -160,6 +166,8 @@ export type SlackSearchMessagesResult = { messages: SlackAssistantMessage[]; tot
 export type SlackReadThreadResult = { messages: SlackAssistantMessage[]; total: number };
 export type SlackFindUserResult = {
   users: SlackAssistantUser[];
+  /** Members matched before the cut to the limit. */
+  total: number;
   /** False when the member directory was larger than the backend searched through. */
   searchedAllMembers: boolean;
 };

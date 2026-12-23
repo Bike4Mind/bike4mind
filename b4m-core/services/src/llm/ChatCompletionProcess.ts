@@ -262,6 +262,7 @@ import { getEffectiveLLMApiKeys, sharedAdminKeyProviders, userKeyProviders } fro
 import { findKeyModerationExceptionCategories, moderationExceptionCovers } from './moderationException';
 import { resolveModerationOpenaiKey } from './moderationOpenaiKey';
 import { resolveToolAvailability } from './toolAvailability';
+import { resolveTurnSlackTools } from './slackAssistantTurn';
 import { resolveToolConfigSafely } from './resolveToolConfigSafely';
 import type { VideoToolConfig } from './tools/implementation/videoGeneration';
 import type { MusicToolConfig } from './tools/implementation/musicGeneration';
@@ -2844,12 +2845,14 @@ export class ChatCompletionProcess {
       for (const tool of adminAssistantPlan.enable) {
         if (!enabledTools.includes(tool) && !deniedTools?.includes(tool)) enabledTools.push(tool);
       }
-      // Connecting Slack is the opt-in: its read tools join every turn while the link is connected.
-      // Per turn and never persisted, like the admin assistant's tools above.
-      if (slackAssistant && !skipAutoOffers) {
-        for (const tool of SLACK_ASSISTANT_READ_TOOL_NAMES) {
-          if (!enabledTools.includes(tool) && !deniedTools?.includes(tool)) enabledTools.push(tool);
-        }
+      const turnSlack = resolveTurnSlackTools({
+        backend: slackAssistant,
+        skipAutoOffers,
+        userIntegrationsDisabled,
+        deniedTools,
+      });
+      for (const tool of turnSlack.offer) {
+        if (!enabledTools.includes(tool)) enabledTools.push(tool);
       }
 
       // The invisible-failure warning ("caller has knowledge but no knowledge tool offered")
@@ -3937,7 +3940,7 @@ export class ChatCompletionProcess {
         onToolPreamble: this.onToolPreamble,
         modelAdmission: this.modelAdmission,
         decide: this.decide,
-        slackAssistant: slackAssistant ?? undefined,
+        slackAssistant: turnSlack.backend,
         toLedgerModel: id => (this.isSubstituteId(id) ? this.shadowSubstitution?.requested : undefined),
       });
 

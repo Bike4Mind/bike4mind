@@ -1415,7 +1415,12 @@ async function runExecution(
         { onLookupError: 'unavailable', logger, llmKeys: apiKeyTable }
       ),
       // Null unless the run was started by the user's own session with Slack connected.
-      resolveRunSlackAssistant({ execution, slackUserId: user.slackSettings?.slackUserId, logger }),
+      resolveRunSlackAssistant({
+        execution,
+        slackUserId: user.slackSettings?.slackUserId,
+        userIntegrationsDisabled: Boolean(session.disableUserIntegrations),
+        logger,
+      }),
     ]);
     // Upgrade a deprecated/retired model id to its modern equivalent before lookup. getAvailableModels
     // filters retired ids out, so an agent/session still pinned to a sunset snapshot would otherwise
@@ -2322,7 +2327,8 @@ async function runExecution(
       // The `decide` tool's seam: same runner, hold and retry as the public route, attributed to
       // the agent surface, preserving the run's principal and active billing account.
       decide: params => runDecisionTool({ ...params, source: 'agent' }),
-      // The parent run only: delegated subagents (processSubagentDispatch) get no Slack access.
+      // The parent run only: buildSharedTools keeps the Slack tools from in-process subagents, and
+      // processSubagentDispatch builds its deps without a backend.
       slackAssistant: slackAssistant ?? undefined,
       db: {
         // usageEvents is deliberately absent: onToolLlmUsage already folds tool COGS into the

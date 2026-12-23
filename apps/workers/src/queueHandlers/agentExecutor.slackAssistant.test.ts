@@ -8,7 +8,13 @@ const logger = { warn: vi.fn() } as unknown as Parameters<typeof resolveRunSlack
 describe('resolveRunSlackAssistant', () => {
   it("passes the run's own auth origin, so a key-started run is never treated as a session", async () => {
     const resolve = vi.fn(async () => null);
-    await resolveRunSlackAssistant({ execution: { userId: 'u1', apiKeyId: 'k1' }, slackUserId: 'U1', logger, resolve });
+    await resolveRunSlackAssistant({
+      execution: { userId: 'u1', apiKeyId: 'k1' },
+      slackUserId: 'U1',
+      userIntegrationsDisabled: false,
+      logger,
+      resolve,
+    });
     expect(resolve).toHaveBeenCalledWith({ userId: 'u1', authOrigin: 'apiKey', slackUserId: 'U1' });
   });
 
@@ -20,10 +26,26 @@ describe('resolveRunSlackAssistant', () => {
       resolveRunSlackAssistant({
         execution: { userId: 'u1', authOrigin: 'session' },
         slackUserId: 'U1',
+        userIntegrationsDisabled: false,
         logger,
         resolve,
       })
     ).resolves.toBeNull();
+  });
+});
+
+describe('resolveRunSlackAssistant on an isolated run', () => {
+  it('gives a run with user integrations off no Slack, without a lookup', async () => {
+    const resolve = vi.fn(async () => backend);
+    const result = await resolveRunSlackAssistant({
+      execution: { userId: 'u1', authOrigin: 'session' },
+      slackUserId: 'U1',
+      userIntegrationsDisabled: true,
+      logger,
+      resolve,
+    });
+    expect(result).toBeNull();
+    expect(resolve).not.toHaveBeenCalled();
   });
 });
 

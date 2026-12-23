@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { loadSlackUserLink } = vi.hoisted(() => ({ loadSlackUserLink: vi.fn() }));
 vi.mock('./slackUserLink', () => ({ loadSlackUserLink }));
 vi.mock('../../../security/tokenEncryption', () => ({ decryptToken: (value: string | null) => value }));
+const { WebClient } = vi.hoisted(() => ({ WebClient: vi.fn() }));
+vi.mock('@slack/web-api', () => ({ WebClient }));
 
 const { resolveSlackAssistant } = await import('./resolveSlackAssistant');
 
@@ -33,5 +35,15 @@ describe('resolveSlackAssistant', () => {
     const backend = await resolveSlackAssistant({ userId: 'u1', authOrigin: 'session', slackUserId: 'U1' });
     expect(backend).not.toBeNull();
     expect(typeof backend?.searchMessages).toBe('function');
+    expect(loadSlackUserLink).toHaveBeenCalledWith('u1');
+    // Fails fast on a throttle instead of sleeping through the turn.
+    expect(WebClient).toHaveBeenCalledWith(
+      'xoxp-test',
+      expect.objectContaining({
+        rejectRateLimitedCalls: true,
+        retryConfig: { retries: 0 },
+        timeout: expect.any(Number),
+      })
+    );
   });
 });

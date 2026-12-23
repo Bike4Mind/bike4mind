@@ -28,7 +28,7 @@ const NOT_CONNECTED_ERRORS = new Set([
   'no_permission',
 ]);
 const NOT_ACCESSIBLE_ERRORS = new Set(['channel_not_found', 'not_in_channel', 'access_denied', 'is_archived']);
-const NOT_FOUND_ERRORS = new Set(['thread_not_found', 'message_not_found']);
+const NOT_FOUND_ERRORS = new Set(['thread_not_found', 'message_not_found', 'user_not_found']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -69,6 +69,26 @@ function capText(text: string): string {
   return `${text.slice(0, MAX_MESSAGE_TEXT_CHARS)} [message cut at ${MAX_MESSAGE_TEXT_CHARS} characters]`;
 }
 
+/**
+ * A message's readable text. Integration posts and file shares often carry no `text`, so fall back
+ * to attachment fallbacks and file names rather than reading as an empty message.
+ */
+function messageText(raw: Record<string, unknown>): string {
+  if (typeof raw.text === 'string' && raw.text.trim().length > 0) return raw.text;
+  const attachments = Array.isArray(raw.attachments) ? raw.attachments : [];
+  const fallbacks = attachments.flatMap(item => {
+    if (!isRecord(item)) return [];
+    const text = stringField(item, 'fallback') ?? stringField(item, 'text');
+    return text ? [text] : [];
+  });
+  const files = Array.isArray(raw.files) ? raw.files : [];
+  const fileNames = files.flatMap(item => {
+    const name = isRecord(item) ? (stringField(item, 'title') ?? stringField(item, 'name')) : undefined;
+    return name ? [`[file: ${name}]`] : [];
+  });
+  return [...fallbacks, ...fileNames].join('\n');
+}
+
 function toMessage(raw: unknown, channelId: string): SlackAssistantMessage | null {
   if (!isRecord(raw)) return null;
   const ts = stringField(raw, 'ts');
@@ -82,7 +102,7 @@ function toMessage(raw: unknown, channelId: string): SlackAssistantMessage | nul
     ts,
     ...(threadTs ? { threadTs } : {}),
     ...(replyCount !== undefined ? { replyCount } : {}),
-    text: capText(typeof raw.text === 'string' ? raw.text : ''),
+    text: capText(messageText(raw)),
   };
 }
 
@@ -113,7 +133,9 @@ function userMatchRank(user: SlackAssistantUser, needle: string): number {
   return -1;
 }
 
-const USER_ID = /^[UW][A-Z0-9]{2,}$/;
+// Slack member ids: U or W, then 8+ uppercase letters and digits with at least one digit, so an
+// all-caps name such as WILL is searched by name instead.
+const USER_ID = /^[UW](?=[A-Z0-9]*\d)[A-Z0-9]{8,}$/;
 
 /**
  * SlackAssistantBackend over the Slack Web API, acting as one user through their user token. The
@@ -189,9 +211,16 @@ export class SlackWebApiAssistantBackend implements SlackAssistantBackend {
   async findUser({ query, limit }: { query: string; limit: number }): Promise<SlackFindUserResult> {
     const trimmed = query.trim().replace(/^@/, '');
     if (USER_ID.test(trimmed)) {
-      const response = await this.call(() => this.client.users.info({ user: trimmed }));
-      const user = toUser(response.user);
-      return { users: user ? [user] : [], searchedAllMembers: true };
+      try {
+        const response = await this.call(() => this.client.users.info({ user: trimmed }));
+        const user = toUser(response.user);
+        return { users: user ? [user] : [], total: user ? 1 : 0, searchedAllMembers: true };
+      } catch (error) {
+        if (error instanceof SlackAssistantError && error.code === 'not_found') {
+          return { users: [], total: 0, searchedAllMembers: true };
+        }
+        throw error;
+      }
     }
 
     const needle = trimmed.toLowerCase();
@@ -214,7 +243,11 @@ export class SlackWebApiAssistantBackend implements SlackAssistantBackend {
     const sorted = [...ranked.values()].sort(
       (a, b) => Number(a.user.deleted) - Number(b.user.deleted) || a.rank - b.rank
     );
-    return { users: sorted.slice(0, limit).map(entry => entry.user), searchedAllMembers: !cursor };
+    return {
+      users: sorted.slice(0, limit).map(entry => entry.user),
+      total: sorted.length,
+      searchedAllMembers: !cursor,
+    };
   }
 
   private async findInHistory(channelId: string, ts: string): Promise<SlackAssistantMessage | null> {
@@ -267,7 +300,11 @@ export class SlackWebApiAssistantBackend implements SlackAssistantBackend {
    * leaves that author as a user id: the messages are the result, a name is a nicety.
    */
   private async withAuthorNames(messages: SlackAssistantMessage[]): Promise<SlackAssistantMessage[]> {
-    const ids = [...new Set(messages.filter(m => !m.userName && m.userId?.startsWith('U')).map(m => m.userId))]
+    const ids = [
+      ...new Set(
+        messages.filter(m => !m.userName && m.userId !== undefined && /^[UW]/.test(m.userId)).map(m => m.userId)
+      ),
+    ]
       .filter((id): id is string => Boolean(id))
       .slice(0, MAX_AUTHOR_LOOKUPS);
     if (ids.length === 0) return messages;

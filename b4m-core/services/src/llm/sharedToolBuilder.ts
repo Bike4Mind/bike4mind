@@ -11,6 +11,7 @@ import {
   scanArtifactTags,
   resolveToolArtifactType,
   SLACK_ASSISTANT_READ_TOOL_NAMES,
+  isSlackAssistantReadTool,
   type IChatHistoryItemDocument,
   type ModelInfo,
   type ReadOrgModelPolicy,
@@ -676,11 +677,16 @@ export function buildSharedTools(
   // denylist applied to that array cannot reach it. Without this, a session-forbidden tool stays
   // callable by a dispatched subagent - the same loophole the delegate gate exists to close.
   // current_model_details is bound to the parent's serving model, so a subagent on another model
-  // must not inherit it (its adapter keeps its own identity line).
+  // must not inherit it (its adapter keeps its own identity line). The Slack read tools stay with the
+  // parent: a subagent's answer comes back as delegate_to_agent output, which is stored and logged,
+  // so Slack content read there would outlive the turn.
   const childTools = [...tools, ...agentOnlyMcpTools];
   const parentTools = applyOrgToolPolicy(
     (options.wrapChildTools ? options.wrapChildTools(childTools) : childTools).filter(
-      tool => !deniedToolNames.has(tool.toolSchema.name) && tool.toolSchema.name !== CURRENT_MODEL_DETAILS_TOOL_NAME
+      tool =>
+        !deniedToolNames.has(tool.toolSchema.name) &&
+        tool.toolSchema.name !== CURRENT_MODEL_DETAILS_TOOL_NAME &&
+        !isSlackAssistantReadTool(tool.toolSchema.name)
     ),
     options.orgToolPolicy,
     options.contributedToolNames

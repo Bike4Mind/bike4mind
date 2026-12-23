@@ -66,6 +66,15 @@ describe('SlackWebApiAssistantBackend', () => {
     });
     expect(message).toMatchObject({ text: 'the reply', userName: 'Sam' });
     expect(client.conversations.history).not.toHaveBeenCalled();
+    expect(client.conversations.replies).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: 'C1',
+        ts: '1.000001',
+        oldest: '1.000003',
+        latest: '1.000003',
+        inclusive: true,
+      })
+    );
   });
 
   it('returns null rather than a neighbour when no message has that ts', async () => {
@@ -137,9 +146,9 @@ describe('SlackWebApiAssistantBackend', () => {
 
   it('looks a user id up directly', async () => {
     const client = fakeClient();
-    const result = await new SlackWebApiAssistantBackend(client).findUser({ query: '@U1AB', limit: 5 });
-    expect(client.users.info).toHaveBeenCalledWith({ user: 'U1AB' });
-    expect(result).toEqual({ users: [expect.objectContaining({ id: 'U1' })], searchedAllMembers: true });
+    const result = await new SlackWebApiAssistantBackend(client).findUser({ query: '@U012AB3CD', limit: 5 });
+    expect(client.users.info).toHaveBeenCalledWith({ user: 'U012AB3CD' });
+    expect(result).toEqual({ users: [expect.objectContaining({ id: 'U1' })], total: 1, searchedAllMembers: true });
   });
 
   it('keeps a thread from search results and the total Slack reports', async () => {
@@ -170,5 +179,40 @@ describe('SlackWebApiAssistantBackend', () => {
     await expect(
       new SlackWebApiAssistantBackend(client).searchMessages({ query: 'x', limit: 1 })
     ).rejects.toBeInstanceOf(SlackAssistantError);
+  });
+
+  it('searches an all-caps name by name, not as a user id', async () => {
+    const client = fakeClient();
+    client.users.list.mockResolvedValue({ members: [{ id: 'U9', name: 'will', profile: {} }] });
+    const result = await new SlackWebApiAssistantBackend(client).findUser({ query: 'WILL', limit: 5 });
+    expect(client.users.info).not.toHaveBeenCalled();
+    expect(result.users.map(u => u.id)).toEqual(['U9']);
+  });
+
+  it('reports an unknown user id as no match', async () => {
+    const client = fakeClient();
+    client.users.info.mockRejectedValue(platformError('user_not_found'));
+    const result = await new SlackWebApiAssistantBackend(client).findUser({ query: 'U012AB3CD', limit: 5 });
+    expect(result).toEqual({ users: [], total: 0, searchedAllMembers: true });
+  });
+
+  it('reads an attachment-only post through its fallback text and file names', async () => {
+    const client = fakeClient();
+    client.conversations.history.mockResolvedValue({
+      messages: [
+        {
+          ts: '1.000003',
+          text: '',
+          bot_id: 'B1',
+          attachments: [{ fallback: 'Alert: disk full' }],
+          files: [{ name: 'log.txt' }],
+        },
+      ],
+    });
+    const message = await new SlackWebApiAssistantBackend(client).readMessage({
+      channelId: 'C1',
+      messageTs: '1.000003',
+    });
+    expect(message?.text).toBe('Alert: disk full\n[file: log.txt]');
   });
 });

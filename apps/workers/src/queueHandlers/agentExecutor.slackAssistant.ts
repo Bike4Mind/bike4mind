@@ -11,10 +11,13 @@ import { resolveSlackAssistant } from '@bike4mind/server-utils/integrations/slac
 export async function resolveRunSlackAssistant(args: {
   execution: { userId: string; authOrigin?: AuthOrigin; apiKeyId?: string };
   slackUserId: string | undefined;
+  /** session.disableUserIntegrations: a curated or MCP-key run gets only its server-owned tools. */
+  userIntegrationsDisabled: boolean;
   logger: Logger;
   resolve?: typeof resolveSlackAssistant;
 }): Promise<SlackAssistantBackend | null> {
-  const { execution, slackUserId, logger, resolve = resolveSlackAssistant } = args;
+  const { execution, slackUserId, userIntegrationsDisabled, logger, resolve = resolveSlackAssistant } = args;
+  if (userIntegrationsDisabled) return null;
   try {
     return await resolve({
       userId: execution.userId,

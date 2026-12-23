@@ -330,7 +330,7 @@ export const getDefaultChatCompletionOptions = (): DefaultChatCompletionOptions 
     },
     decide: runDecideToolSeam,
     // The Slack read tools' seam: the signed-in user's own Slack link, offered only on their session
-    // turns while it is connected. Imported lazily so turns without a Slack link never load it.
+    // turns while it is connected. Imported lazily, so a turn without a Slack link never loads the SDK.
     resolveSlackAssistant: async params => {
       const { resolveSlackAssistant } = await import('../integrations/slack/assistant/resolveSlackAssistant');
       return resolveSlackAssistant(params);

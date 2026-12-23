@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SlackAssistantError, type SlackAssistantBackend } from '@bike4mind/common';
 import type { ToolContext } from '../../base/types';
-import { findUserTool, readMessageTool, readThreadTool, searchMessagesTool } from '.';
+import { findUserTool, MAX_SLACK_RESULT_CHARS, readMessageTool, readThreadTool, searchMessagesTool } from '.';
 
 function backend(overrides: Partial<SlackAssistantBackend> = {}): SlackAssistantBackend {
   return {
     searchMessages: vi.fn(async () => ({ messages: [], total: 0 })),
     readMessage: vi.fn(async () => null),
     readThread: vi.fn(async () => ({ messages: [], total: 0 })),
-    findUser: vi.fn(async () => ({ users: [], searchedAllMembers: true })),
+    findUser: vi.fn(async () => ({ users: [], total: 0, searchedAllMembers: true })),
     ...overrides,
   };
 }
@@ -81,7 +81,30 @@ describe('Slack read tools', () => {
   });
 
   it('say when the member search stopped early', async () => {
-    const findUser = vi.fn(async () => ({ users: [], searchedAllMembers: false }));
+    const findUser = vi.fn(async () => ({ users: [], total: 0, searchedAllMembers: false }));
     expect(await run(findUserTool, backend({ findUser }), { query: 'sam' })).toContain('only part of its member list');
+  });
+
+  it('note people cut to the limit', async () => {
+    const user = { id: 'U1', name: 'sam', isBot: false, deleted: false };
+    const findUser = vi.fn(async () => ({ users: Array(5).fill(user), total: 12, searchedAllMembers: true }));
+    const output = JSON.parse(await run(findUserTool, backend({ findUser }), { query: 'sam' }));
+    expect(output.note).toBe('Showing the best 5 of 12 matching people.');
+  });
+
+  it('answer an out-of-range limit in plain words, without echoing the input', async () => {
+    const output = await run(searchMessagesTool, backend(), { query: 'secret words', limit: 500 });
+    expect(output).toContain('Invalid search_messages input (limit)');
+    expect(output).not.toContain('secret words');
+  });
+
+  it('keep one result under the size cap and say the rest did not fit', async () => {
+    const long = { ...message, text: 'x'.repeat(3900) };
+    const readThread = vi.fn(async () => ({ messages: Array(200).fill(long), total: 200 }));
+    const raw = await run(readThreadTool, backend({ readThread }), { permalink: LINK, limit: 200 });
+    expect(raw.length).toBeLessThanOrEqual(MAX_SLACK_RESULT_CHARS);
+    const output = JSON.parse(raw);
+    expect(output.messages.length).toBeLessThan(200);
+    expect(output.note).toMatch(/^Showing the first \d+ of 200 messages in this thread\. The rest did not fit/);
   });
 });

@@ -247,6 +247,12 @@ export const getStaticOptions = () => {
     customMcp: functionAndConnectorToolHost('chat'),
     // Not spread from getDefaultChatCompletionOptions, so without this web chat never offers `decide`.
     decide: runDecideToolSeam,
+    // Same seam as getDefaultChatCompletionOptions: the Slack read tools on the user's own link.
+    resolveSlackAssistant: async params => {
+      const { resolveSlackAssistant } =
+        await import('@bike4mind/server-utils/integrations/slack/assistant/resolveSlackAssistant');
+      return resolveSlackAssistant(params);
+    },
     logEvent: logEvent,
     cacheRepository: cacheRepository,
     publishTelemetryAlert: publishTelemetryAlertCallback,
