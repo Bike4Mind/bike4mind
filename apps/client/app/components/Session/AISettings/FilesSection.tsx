@@ -603,7 +603,7 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                     </Typography>
                   </Box>
                   <Box sx={ROW_END_SX}>
-                    {file.error && !getVectorRepairState(file) && (
+                    {file.error && !file.vectorized && !getVectorRepairState(file) && (
                       <Tooltip title={file.error} placement="top" arrow>
                         <Box sx={ROW_SLOT_SX} data-testid={`files-section-error-system-${file.id}`}>
                           <WarningIcon sx={{ fontSize: ROW_ICON_SIZE, color: red[400] }} />
@@ -726,7 +726,7 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                         </Chip>
                       </Tooltip>
                     )}
-                    {file.error && !getVectorRepairState(file) && (
+                    {file.error && !file.vectorized && !getVectorRepairState(file) && (
                       <Tooltip title={file.error} placement="top" arrow>
                         <Box sx={ROW_SLOT_SX} data-testid={`files-section-error-workbench-${file.id}`}>
                           <WarningIcon sx={{ fontSize: ROW_ICON_SIZE, color: red[400] }} />
