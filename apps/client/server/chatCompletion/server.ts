@@ -23,7 +23,7 @@ import { createTaskProtection } from './taskProtection';
  * it's named for the general capability rather than quests specifically.
  *
  * Replaces the old EventBridge -> questProcessor Lambda. Serves two surfaces, split by folder:
- *   - internal/route.ts  -> POST /process: the frontend (`/api/v1/turns`, `/api/chat`)
+ *   - internal/route.ts  -> POST /process: the frontend (`/api/ai/llm`, `/api/chat`)
  *     creates the quest, POSTs the QuestStartBody here, and gets a 202 back in ~milliseconds;
  *     we process it in-process (the container outlives the request, unlike a Lambda) and stream
  *     results over WebSocket. Guarded by a shared-secret bearer.
