@@ -121,7 +121,7 @@ per-minute one; the Rate limits section of the [generated API docs](/api/v1/docs
 ### Free-tier daily credits
 
 A Free-tier account also has a daily credit allowance that resets at midnight UTC. It is separate
-from the request ceilings above. \`POST /api/chat\`, \`POST /api/v1/turns\` and the
+from the request ceilings above. \`POST /api/chat\`, \`POST /api/ai/llm\`, \`POST /api/v1/turns\` and the
 streaming completions endpoint report it on every turn a Free-tier account starts:
 
 ${FREE_TIER_DAILY_CREDIT_HEADER_NAMES.map(header => `- \`${header}\`: ${FREE_TIER_DAILY_CREDIT_HEADERS[header]}`).join('\n')}
