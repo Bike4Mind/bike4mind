@@ -4,6 +4,7 @@ import {
   Card,
   Typography,
   Button,
+  DialogTitle,
   Input,
   IconButton,
   Modal,
@@ -79,8 +80,8 @@ const pickDefaultModel = (models: ModelInfo[], recommendedIds: string[]): ModelI
   const enabled = models.filter(m => !m.disabled);
   const current = enabled.filter(m => !m.isSuperseded);
   const candidates = current.length > 0 ? current : enabled;
-  const recommendedId = recommendedIds.find(id => candidates.some(m => m.id === id));
-  return candidates.find(m => m.id === recommendedId) ?? sortModelsForPicker(candidates)[0];
+  const recommended = recommendedIds.map(id => candidates.find(m => m.id === id)).find(Boolean);
+  return recommended ?? sortModelsForPicker(candidates)[0];
 };
 
 export const ResearchConfigPanel: FC<ResearchConfigPanelProps> = ({ index, config, onUpdate, onRemove }) => {
@@ -170,7 +171,7 @@ export const ResearchConfigPanel: FC<ResearchConfigPanelProps> = ({ index, confi
         <>
           {/* Model picker */}
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-            {/* The button is narrow in the 4-across grid and clips the name, so the Tooltip carries it in full. */}
+            {/* The button can clip a long name, so the Tooltip carries it in full. */}
             <Tooltip title={modelName} placement="top" sx={{ maxWidth: 320 }}>
               <Button
                 data-testid="research-model-select"
@@ -242,9 +243,9 @@ export const ResearchConfigPanel: FC<ResearchConfigPanelProps> = ({ index, confi
                     modelFilter="text"
                     hideManageModels
                     stickyHeader={
-                      <Typography level="title-md" sx={{ pr: 5, pb: 1 }}>
+                      <DialogTitle level="title-md" sx={{ pr: 5, pb: 1 }}>
                         Configuration {index + 1} model
-                      </Typography>
+                      </DialogTitle>
                     }
                   />
                 </Box>

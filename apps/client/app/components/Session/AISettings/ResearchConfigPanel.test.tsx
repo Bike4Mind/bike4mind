@@ -1,5 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { ReactNode } from 'react';
 import { render, fireEvent } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -30,7 +31,7 @@ const baseModels = [
 
 const mocks = vi.hoisted(() => ({
   textModels: [] as unknown[],
-  recommendedIds: [] as string[],
+  settings: {} as Record<string, unknown>,
   pickerProps: vi.fn(),
 }));
 
@@ -40,23 +41,26 @@ vi.mock('@client/app/hooks/useAccessibleModels', () => ({
 
 vi.mock('@client/app/contexts/AdminSettingsContext', () => ({
   useAdminSettings: () => ({
-    getSetting: () => undefined,
-    getSettingObject: () => mocks.recommendedIds,
+    getSetting: (key: string) => mocks.settings[key],
+    getSettingObject: (key: string, fallback: unknown) => mocks.settings[key] ?? fallback,
   }),
 }));
 
 vi.mock('@client/app/components/Session/ModelSelection', () => ({
-  default: (props: { setModel: (id: string) => void; onSelectionComplete?: () => void }) => {
+  default: (props: { setModel: (id: string) => void; onSelectionComplete?: () => void; stickyHeader?: ReactNode }) => {
     mocks.pickerProps(props);
     return (
-      <button
-        type="button"
-        data-testid="stub-pick"
-        onClick={() => {
-          props.setModel('picked-model');
-          props.onSelectionComplete?.();
-        }}
-      />
+      <>
+        {props.stickyHeader}
+        <button
+          type="button"
+          data-testid="stub-pick"
+          onClick={() => {
+            props.setModel('picked-model');
+            props.onSelectionComplete?.();
+          }}
+        />
+      </>
     );
   },
 }));
@@ -77,7 +81,7 @@ const makeConfig = (model: ResearchModeConfiguration['model']): ResearchModeConf
 
 beforeEach(() => {
   mocks.textModels = baseModels;
-  mocks.recommendedIds = ['not-in-the-list'];
+  mocks.settings = { recommendedModelIds: ['not-in-the-list'] };
   mocks.pickerProps.mockClear();
 });
 
@@ -118,8 +122,7 @@ describe('ResearchConfigPanel sampling-param gating', () => {
 });
 
 /**
- * The model button is deliberately narrow in the 4-across grid,
- * so a long name like "Claude Opus 4.8" is cut off. The button is
+ * A long name like "Claude Opus 4.8" can be cut off in the model button. The button is
  * wrapped in a Tooltip so the full name stays discoverable on hover.
  */
 describe('ResearchConfigPanel model-name tooltip', () => {
@@ -135,12 +138,13 @@ describe('ResearchConfigPanel model-name tooltip', () => {
 
 describe('ResearchConfigPanel model picker', () => {
   it('opens the shared picker for this slot only on click', () => {
-    const { getByTestId, queryByTestId } = renderPanel(ChatModels.CLAUDE_4_8_OPUS);
+    const { getByTestId, getByRole, queryByTestId } = renderPanel(ChatModels.CLAUDE_4_8_OPUS);
     expect(queryByTestId('stub-pick')).toBeNull();
 
     fireEvent.click(getByTestId('research-model-select'));
 
     expect(getByTestId('stub-pick')).toBeTruthy();
+    expect(getByRole('dialog', { name: 'Configuration 1 model' })).toBeTruthy();
     const props = mocks.pickerProps.mock.calls[0][0];
     expect(props).toMatchObject({
       model: ChatModels.CLAUDE_4_8_OPUS,
@@ -162,6 +166,19 @@ describe('ResearchConfigPanel model picker', () => {
 
     expect(onUpdate.mock.calls).toEqual([[{ model: 'picked-model' }]]);
     expect(queryByTestId('research-model-modal')).toBeNull();
+  });
+
+  it('closes without an update when nothing is picked', () => {
+    const onUpdate = vi.fn();
+    const { getByTestId, queryByTestId } = render(
+      <ResearchConfigPanel index={0} config={makeConfig(ChatModels.GPT4_1)} onUpdate={onUpdate} onRemove={vi.fn()} />,
+      { wrapper: Wrapper }
+    );
+    fireEvent.click(getByTestId('research-model-select'));
+    fireEvent.click(getByTestId('research-model-close'));
+
+    expect(queryByTestId('research-model-modal')).toBeNull();
+    expect(onUpdate).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -200,14 +217,21 @@ describe('ResearchConfigPanel default model for + Add', () => {
 
   it.each([
     ['the recommended model', [older, first, second], ['second'], 'second'],
+    ['by recommended order over list order', [first, second], ['second', 'first'], 'second'],
     ['the next recommended model past an older one', [older, first, second], ['older', 'second'], 'second'],
     ['the next recommended model past a disabled one', [disabled, first, second], ['disabled', 'second'], 'second'],
     ['the top sorted current model with no match', [older, disabled, second, first], ['unknown'], 'first'],
     ['an older model when no current one exists', [disabled, older], ['unknown'], 'older'],
   ])('picks %s', (_case, models, recommendedIds, expected) => {
     mocks.textModels = models;
-    mocks.recommendedIds = recommendedIds;
+    mocks.settings = { recommendedModelIds: recommendedIds };
     expect(add().model).toBe(expected);
+  });
+
+  it('follows the default model setting when no recommended models are set', () => {
+    mocks.textModels = [first, second];
+    mocks.settings = { DefaultAPIModel: 'second' };
+    expect(add().model).toBe('second');
   });
 
   it('leaves the model key out when there are no models', () => {
