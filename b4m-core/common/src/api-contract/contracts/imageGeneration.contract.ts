@@ -133,6 +133,7 @@ export const generateImageContract = defineEndpoint({
       description:
         'Rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`).',
       schema: ApiErrorSchema,
+      headers: { 'Retry-After': 'Seconds to wait before retrying.' },
     },
   },
   // Served by baseApi, so apiKeyRateLimit sets the windowed X-RateLimit-* headers.
