@@ -48,15 +48,37 @@ function shotText(value: unknown): ShotText {
   return text;
 }
 
-/** Each of the screen's words counts once, at the most telling part of the shot that has it. */
-function matchScore(shot: ShotText, screenWords: ReadonlySet<string>): number {
-  const parts = FIELDS.map(field => ({ weight: WEIGHTS[field], words: meaningfulWords(shot[field] ?? '') }));
-  let score = 0;
-  for (const word of screenWords) {
-    score += Math.max(0, ...parts.map(part => (part.words.has(word) ? part.weight : 0)));
-  }
-  return score;
+/** A label is a file name, then any README alt text (keyFrameBrand.ts). */
+const NAME_THEN_ALT = /^(.*?\.(?:png|jpe?g|webp))\s+(.+)$/is;
+
+interface ScreenWords {
+  name: ReadonlySet<string>;
+  alt: ReadonlySet<string>;
 }
+
+function screenWords(label = ''): ScreenWords {
+  const [, name = label, alt = ''] = NAME_THEN_ALT.exec(label) ?? [];
+  return { name: meaningfulWords(name), alt: meaningfulWords(alt) };
+}
+
+/** Compared left to right; the first is 0 when nothing matches. */
+type MatchScore = readonly [best: number, name: number, alt: number];
+
+/**
+ * Each of the screen's words counts once, at the most telling part of the shot that has it. Alt text counts only at
+ * its best word, so a long sentence cannot outscore a file name; the rest of it settles ties.
+ */
+function matchScore(shot: ShotText, screen: ScreenWords): MatchScore {
+  const parts = FIELDS.map(field => ({ weight: WEIGHTS[field], words: meaningfulWords(shot[field] ?? '') }));
+  const weigh = (words: ReadonlySet<string>) =>
+    [...words].map(word => Math.max(0, ...parts.map(part => (part.words.has(word) ? part.weight : 0))));
+  const sum = (weights: number[]) => weights.reduce((total, weight) => total + weight, 0);
+  const name = sum(weigh(screen.name));
+  const alt = weigh(screen.alt);
+  return [Math.max(name, ...alt), name, sum(alt)];
+}
+
+const betterFirst = (a: MatchScore, b: MatchScore) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2];
 
 /**
  * The screen of each shot in `positions`: best name matches first, then by storyboard position. No screen repeats
@@ -67,11 +89,11 @@ function assignScreens(
   positions: readonly number[],
   labels: readonly (string | undefined)[]
 ): Map<number, number> {
-  const screens = labels.map(label => meaningfulWords(label ?? ''));
+  const screens = labels.map(screenWords);
   const matches = positions
     .flatMap(shot => screens.map((words, screen) => ({ shot, screen, score: matchScore(shots[shot]!, words) })))
-    .filter(match => match.score > 0)
-    .sort((a, b) => b.score - a.score || a.shot - b.shot || a.screen - b.screen);
+    .filter(match => match.score[0] > 0)
+    .sort((a, b) => betterFirst(a.score, b.score) || a.shot - b.shot || a.screen - b.screen);
   const chosen = new Map<number, number>();
   while (chosen.size < positions.length) {
     const unused = new Set(screens.keys());
@@ -114,7 +136,8 @@ export function chooseScreen(
     if (screen !== undefined) return screen;
   }
   const own = shotText({ ...request.options, line: request.line, prompt: request.prompt });
-  const scores = labels.map(label => matchScore(own, meaningfulWords(label ?? '')));
-  const best = Math.max(...scores);
-  return best > 0 ? scores.indexOf(best) : screenIndex({ index }, labels.length);
+  const [best] = labels
+    .map((label, screen) => ({ screen, score: matchScore(own, screenWords(label)) }))
+    .sort((a, b) => betterFirst(a.score, b.score));
+  return best && best.score[0] > 0 ? best.screen : screenIndex({ index }, labels.length);
 }

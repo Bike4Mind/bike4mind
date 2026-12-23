@@ -195,6 +195,23 @@ describe('rendered frame generator', () => {
       expect(new Set(screens).size).toBe(3);
     });
 
+    it('puts a file name match before a long alt text that shares more words', async () => {
+      const shots = [
+        { title: 'Hook', intent: 'hook', line: 'Start here.' },
+        { title: 'Chat', intent: 'feature', line: 'Ask any model and share answers with your team.' },
+        { title: 'Settings', intent: 'feature', line: 'Set it up your way.' },
+        { title: 'CTA', intent: 'call to action', line: 'Go.' },
+      ];
+      const labels = ['settings.png Pick which model each team can use and share', 'chat.png'];
+      expect(await shown(labels, shots)).toEqual(['screen 2', 'screen 1']);
+      expect(await shown(labels, shots, false)).toEqual(['screen 2', 'screen 1']);
+    });
+
+    it('matches by alt text when the file names say nothing', async () => {
+      const labels = ['IMG_1.png Make images in Studio', 'IMG_2.png Chat with every model'];
+      expect(await shown(labels)).toEqual(['screen 2', 'screen 1']);
+    });
+
     it('matches a screen named projects to the Projects shot', async () => {
       const shots = [
         { title: 'Hook', intent: 'hook', line: 'Start here.' },
