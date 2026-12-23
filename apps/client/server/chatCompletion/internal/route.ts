@@ -24,7 +24,7 @@ import { emitProcessingFailed, type ProcessingFailureSurface } from '../processi
 /**
  * Internal `/process` surface of the always-on ChatCompletion.
  *
- * Called only by the frontend Lambda (`/api/v1/turns`, `/api/chat`): it creates the quest, POSTs
+ * Called only by the frontend Lambda (`/api/ai/llm`, `/api/chat`): it creates the quest, POSTs
  * the QuestStartBody here, and gets a 202 back in ~milliseconds; we process the quest in-process
  * (the container outlives the request, unlike a Lambda) and stream results over WebSocket.
  *
