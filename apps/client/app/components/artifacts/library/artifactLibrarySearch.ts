@@ -7,7 +7,8 @@ import { ArtifactAccessLevelSchema, type ArtifactListSortBy } from '@bike4mind/c
  * than rejected: a stale link should still open the page.
  */
 
-export const ARTIFACT_LIBRARY_STATUSES = ['all', 'live', 'notPublished'] as const;
+export const ARTIFACT_LIBRARY_STATUSES = ['all', 'live', 'notPublished', 'organization'] as const;
+/** `organization` lists the organizations' own copies; the others filter the user's artifacts. */
 export type ArtifactLibraryStatus = (typeof ARTIFACT_LIBRARY_STATUSES)[number];
 
 export const ARTIFACT_LIBRARY_SORTS = {
