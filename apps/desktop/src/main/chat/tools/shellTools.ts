@@ -671,16 +671,19 @@ function onlyRunsScript(words: string): boolean {
   return !script.startsWith('-') && namesLoadedPlace(script) && !namesLoadedPlace(rest);
 }
 
+/** Syntax that nests a command or changes how quotes pair inside a word: `$(`, `$[`, `$'`, `$"`, `${` beyond a plain name, `<(`, `>(`, a backtick, a backslash-newline. */
+const CAN_NEST_OR_REQUOTE = /\$['"([]|\$\{(?!\w+\})|[<>]\(|`|\\\r?\n/;
+
 /**
  * The words of a command as the shell splits them, with a glob character that is quoted or escaped made literal: a
  * quoted `.*` (a sed script, a grep pattern) is text, not a wildcard, and a run of spaces inside quotes is not a
- * word break. A command with a `$`, a backtick or a backslash-newline is split on whitespace only (the old reading),
- * because the shell closes quotes differently there (ANSI-C quoting, quotes inside a substitution); that asks more,
- * never less.
+ * word break. A command that can nest a command or change quoting inside a word is split on whitespace only (the old
+ * reading), because the shell closes quotes differently there; that asks more, never less. A plain `$NAME` or
+ * `${NAME}` is not one: a variable's value is never re-read for quotes.
  */
 function unquotedWords(command: string): string[] {
   const whitespaceSplit = (): string[] => command.split(/\s+/).filter(word => word !== '');
-  if (/[$`]|\\\n/.test(command)) return whitespaceSplit();
+  if (CAN_NEST_OR_REQUOTE.test(command)) return whitespaceSplit();
   const words: string[] = [];
   let word = '';
   let quote: '"' | "'" | null = null;

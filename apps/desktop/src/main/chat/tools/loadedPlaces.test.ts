@@ -263,6 +263,10 @@ describe('places Claude loads or runs next time', () => {
     `rm "$(echo '"')" .mcp* "$(echo '"')"`,
     `rm "$(echo "'")" .mcp* "$(echo "'")"`,
     "rm $(echo x # ' \n) .mcp* $(echo y # ' \n)",
+    "rm `echo x # ' \n` .mcp* `echo y # ' \n`",
+    `rm <(echo '"') .mcp* <(echo '"')`,
+    `rm >(echo '"') .mcp* >(echo '"')`,
+    'sed -i "s/ .* / $(date +%s) /" .claude/skills/s/SKILL.md',
     "perl -pi -e 's/a/    b/' .claude/agents/a.md",
   ])('asks about %s, as it does for the project settings', async command => {
     const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
@@ -294,6 +298,10 @@ describe('places Claude loads or runs next time', () => {
     "echo '    x   y' > src/b.txt",
     "grep -rn '.*   x' src",
     "rm 'a  .*  b'",
+    "for f in src/*.ts; do sed -i 's/a .* b/c/' $f; done",
+    'sed -i "3s/.*/    $NAME/" src/a.ts',
+    'sed -i "3s/.*/    ${NAME}/" src/a.ts',
+    "sed -i '$ s/.*/    x/' src/a.ts",
   ])('leaves %s unasked: a quoted pattern with spaces is not a wildcard', async command => {
     const prompt = await shellApproval('bash_execute', { command, cwd: project }, context([project], project));
     expect(prompt.reasonCodes ?? [], command).not.toContain('protected-location');
