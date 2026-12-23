@@ -70,6 +70,7 @@ import {
   federatedSharedKeyProviders,
 } from '@bike4mind/llm-adapters';
 import {
+  type FreeTierFeatureAccess,
   ADAPTIVE_THINKING_MAX_TOKENS_FLOOR,
   ADMIN_ASSISTANT_SURFACE,
   ADMIN_ASSISTANT_TOOL_NAMES,
@@ -1012,7 +1013,7 @@ describe('ChatCompletionProcess', () => {
         } as any); // any: minimal backend shape, as elsewhere in this file
         return { body, complete };
       };
-      const gateOn = async () => {
+      const gateOn = async (featureRules?: FreeTierFeatureAccess) => {
         const [requested] = (await mockedGetAvailableModels()) as unknown as Array<Record<string, unknown>>;
         mockedGetAvailableModels.mockResolvedValue([requested, gatedSuccessor] as never);
         vi.mocked(resolveDeprecatedModelId).mockImplementationOnce(() => ChatModels.GPT4_1);
@@ -1021,7 +1022,9 @@ describe('ChatCompletionProcess', () => {
             ? true
             : key === 'freeTierAllowedModels'
               ? ['some-free-model']
-              : undefined) as typeof getSettingsValue);
+              : key === 'freeTierFeatureAccess'
+                ? featureRules
+                : undefined) as typeof getSettingsValue);
         onTestFinished(() => mockedGetSettingsValue.mockReset());
       };
 
@@ -1037,6 +1040,26 @@ describe('ChatCompletionProcess', () => {
           type: 'error',
           reply: expect.stringContaining('requires a paid plan'),
         });
+      });
+
+      it.each([
+        ['session', undefined],
+        ['apiKey', 'key-1'],
+      ] as const)('applies the chat rule to a queued %s turn', async (authOrigin, apiKeyId) => {
+        const { body, complete } = turn();
+        await gateOn({ chat: { models: [ChatModels.GPT4_1], allowApiKey: false } });
+        Object.assign(service, { getEntitlements: vi.fn().mockResolvedValue(['base']) });
+
+        await service.process({ body: { ...body, authOrigin, apiKeyId }, logger: mockLogger }).catch(() => undefined);
+
+        if (authOrigin === 'session') expect(complete).toHaveBeenCalled();
+        else {
+          expect(complete).not.toHaveBeenCalled();
+          expect(mockDb.quests.update.mock.calls.at(-1)?.[0]).toMatchObject({
+            type: 'error',
+            reply: expect.stringContaining('with an API key requires a paid plan'),
+          });
+        }
       });
 
       it('answers a failed entitlement read with a retryable error, not the upgrade prompt', async () => {

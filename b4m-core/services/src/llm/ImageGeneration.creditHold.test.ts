@@ -146,7 +146,12 @@ const makeService = (
     wsHttpsUrl: 'https://ws.example.com',
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a partial db fake for the billing path only
   } as any);
-  const run = (questId: string, adminRoleWithheld?: boolean, completionRun?: CompletionRunAttribution) =>
+  const run = (
+    questId: string,
+    adminRoleWithheld?: boolean,
+    completionRun?: CompletionRunAttribution,
+    apiKeyId?: string
+  ) =>
     service.process({
       body: {
         sessionId: 'session1',
@@ -156,6 +161,7 @@ const makeService = (
         model: MODEL,
         adminRoleWithheld,
         run: completionRun,
+        apiKeyId,
       },
       logger: silentLogger,
     });
@@ -191,6 +197,15 @@ describe('ImageGenerationService credit hold', () => {
     expect(wallet.state.balance).toBe(10_000);
     expect(wallet.users.incrementCredits).not.toHaveBeenCalled();
     expect(mockGeminiGenerate).not.toHaveBeenCalled();
+  });
+
+  it('tells the queue-side admission that an API key made the request', async () => {
+    const assertAdmission = vi.fn(async (..._args: unknown[]) => {
+      throw new Error('paid plan required');
+    });
+    const { run } = makeService(makeWallet(10_000), assertAdmission);
+    await run('keyed', undefined, undefined, 'key-1');
+    expect(assertAdmission.mock.lastCall?.[5]).toBe(true);
   });
 
   it('refuses a paid-only image before enqueueing and gates the selected model', async () => {
