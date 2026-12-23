@@ -1,7 +1,7 @@
 export const SCENE_TEMPLATES = [
   'kinetic-headline',
   'stat-count',
-  'split-shapes',
+  'statement',
   'problem-solution',
   'end-card',
   'product-screen',
@@ -167,11 +167,11 @@ export function pickSceneTemplate(shot: SceneShot, options: { screens?: boolean 
   if (sceneContrast(shot.text)) return 'problem-solution';
   if (sceneStat(shot.text.headline) || (STATS.test(intent) && sceneStat(shot.text.body ?? ''))) return 'stat-count';
   if (HOOK.test(intent)) return 'kinetic-headline';
-  if (SHOWCASE.test(intent)) return 'split-shapes';
+  if (SHOWCASE.test(intent)) return 'statement';
   const index = shot.index ?? 0;
   if (shot.count && shot.count > 1 && index === shot.count - 1) return 'end-card';
   if (index === 0) return 'kinetic-headline';
-  return (hash(shot.text.headline) + index) % 2 === 0 ? 'split-shapes' : 'kinetic-headline';
+  return (hash(shot.text.headline) + index) % 2 === 0 ? 'statement' : 'kinetic-headline';
 }
 
 /** The screenshot a shot shows, spread across shots by storyboard position. */
@@ -180,7 +180,8 @@ export function screenIndex(shot: Pick<SceneShot, 'index'>, screenCount: number)
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
-const DEFAULT_COLORS = ['#5b2bff', '#ff3d81', '#ffb703'];
+/** Only for a scene with no brand colours and no image to take one from. */
+const PLAIN_SURFACE = '#f5f5f5';
 
 const rgb = (hex: string): number[] => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 const toHex = (channels: number[]) =>
@@ -211,65 +212,47 @@ const contrast = (x: string, y: string) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-/** Rotates the hue of `hex` by `degrees`, for a second gradient stop when the brand has one colour. */
-export function rotateHue(hex: string, degrees: number): string {
-  const [r, g, b] = rgb(hex).map(v => v / 255);
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  const d = max - min;
-  if (d === 0) return hex;
-  const s = d / (1 - Math.abs(2 * l - 1));
-  let h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  h = (((h * 60 + degrees) % 360) + 360) % 360;
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = l - c / 2;
-  const [r1, g1, b1] =
-    h < 60
-      ? [c, x, 0]
-      : h < 120
-        ? [x, c, 0]
-        : h < 180
-          ? [0, c, x]
-          : h < 240
-            ? [0, x, c]
-            : h < 300
-              ? [x, 0, c]
-              : [c, 0, x];
-  return toHex([r1, g1, b1].map(v => (v + m) * 255));
-}
+const chroma = (hex: string): number => {
+  const channels = rgb(hex);
+  return Math.max(...channels) - Math.min(...channels);
+};
 
-/** Near-black brand colours are lifted toward white until a gradient built on them reads as colour. */
-const lift = (hex: string, minLuminance: number): string => {
-  let out = hex;
-  for (let t = 0.1; luminance(out) < minLuminance && t <= 1; t += 0.1) out = mixHex(hex, '#ffffff', t);
-  return out;
+const readableOn = (hex: string): string =>
+  contrast('#ffffff', hex) >= contrast('#111111', hex) ? '#ffffff' : '#111111';
+
+/** A near-grey that is very dark or very light, as a product's page background is. */
+const isPageColor = (hex: string): boolean => {
+  const light = luminance(hex);
+  return chroma(hex) <= 40 && (light <= 0.06 || light >= 0.8);
 };
 
 export interface ScenePalette {
-  /** Gradient stops, brightest last. */
-  from: string;
-  via: string;
-  to: string;
+  /** One flat colour behind the whole scene. */
+  background: string;
   ink: string;
-  /** The accent for bars, pills and highlights, readable against `ink`'s opposite. */
+  /** The accent for bars, pills and highlights; `ink` when no brand colour stands out from the background. */
   accent: string;
   accentInk: string;
 }
 
-export function scenePalette(colors: readonly string[]): ScenePalette {
-  const valid = colors.filter(color => HEX.test(color)).map(color => color.toLowerCase());
-  const brand = valid.length > 0 ? valid : DEFAULT_COLORS;
-  const from = lift(brand[0], 0.08);
-  const via = lift(brand[1] ?? rotateHue(brand[0], 40), 0.1);
-  const to = lift(brand[2] ?? mixHex(via, rotateHue(via, 35), 0.6), 0.16);
-  const middle = mixHex(from, via, 0.5);
-  const ink = contrast('#ffffff', middle) >= contrast('#111111', middle) ? '#ffffff' : '#111111';
-  const accent =
-    [brand[2], brand[1], to].find((color): color is string => !!color && contrast(color, middle) >= 1.6) ?? ink;
-  const accentInk = contrast('#ffffff', accent) >= contrast('#111111', accent) ? '#ffffff' : '#111111';
-  return { from, via, to, ink, accent, accentInk };
+export const sceneColors = (colors: readonly string[]): string[] =>
+  colors.filter(color => HEX.test(color)).map(color => color.toLowerCase());
+
+/** Background, text and accent, each one of the brand's own colours where it has a fit. `imageColor` is the shot image's. */
+export function scenePalette(colors: readonly string[], imageColor?: string): ScenePalette {
+  const brand = sceneColors(colors);
+  const background =
+    brand.find(isPageColor) ?? brand[0] ?? sceneColors(imageColor ? [imageColor] : [])[0] ?? PLAIN_SURFACE;
+  const ink = brand.find(color => chroma(color) <= 60 && contrast(color, background) >= 7) ?? readableOn(background);
+  const visible = brand.filter(color => color !== ink && contrast(color, background) >= 2);
+  const accent = visible.find(color => chroma(color) > 60) ?? visible[0] ?? ink;
+  return { background, ink, accent, accentInk: readableOn(accent) };
+}
+
+/** The palette for text over a darkened photo, where a dark accent would vanish. */
+export function overlayPalette(palette: ScenePalette): ScenePalette {
+  const accent = contrast(palette.accent, '#333333') >= 2 ? palette.accent : '#ffffff';
+  return { ...palette, ink: '#ffffff', accent, accentInk: readableOn(accent) };
 }
 
 /** A family name safe inside a quoted CSS string; anything else falls back to the system stack. */

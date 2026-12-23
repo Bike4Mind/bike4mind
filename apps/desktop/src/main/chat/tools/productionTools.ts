@@ -406,7 +406,9 @@ export const productionStoryboardTool: ToolDefinition = {
               intent: { type: 'string', description: 'What the shot is for, e.g. "product reveal".' },
               prompt: {
                 type: 'string',
-                description: 'Image prompt for a new shot: subject, setting, light, camera, product.',
+                description:
+                  'Image prompt for a new shot: subject, setting, light, camera, product. When the system context says ' +
+                  'shots are drawn as motion graphics, the real screen and copy it shows instead.',
               },
               durationSeconds: { type: 'number', minimum: 1, maximum: 30, description: 'Length in the cut.' },
               voiceLine: { type: 'string', description: 'Voiceover and caption, about 2 words per second.' },

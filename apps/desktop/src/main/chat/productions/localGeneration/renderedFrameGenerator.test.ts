@@ -121,7 +121,7 @@ describe('rendered frame generator', () => {
     const html = await readFile(join(frameDir, 'index.html'), 'utf8');
     expect(html).toContain('data-width="1080" data-height="1920" data-duration="5"');
     expect(html).toContain('data-layout="kinetic-headline"');
-    expect(html).toContain('linear-gradient(135deg, #ff5500 0%, #0066ff 55%');
+    expect(html).toContain('background: #ff5500; }');
     expect(html).toContain('"Inter"');
     expect(html).toContain('src="logo.png"');
     expect(await readFile(join(frameDir, 'logo.png'), 'utf8')).toBe('logo');
@@ -147,14 +147,31 @@ describe('rendered frame generator', () => {
     expect(await readFile(join(frameDir, 'screen.webp'), 'utf8')).toBe('two');
   });
 
-  it('falls back to the default palette when the brand kit cannot be read', async () => {
+  it('takes the background from the shot screen when the brand has no colours', async () => {
+    const screen = join(workDir, 'brand-screen-1.png');
+    await writeFile(screen, 'one');
+    const imageColor = vi.fn(async () => '#102030');
+    const generator = createRenderedFrameGenerator({
+      runCli: writingRun,
+      imageColor,
+      brand: async () => ({ colors: [], screenPaths: [screen] }),
+    });
+    await generator.generate(request());
+    const frameDir = join(workDir, 'keyframe-shot-1');
+    expect(imageColor).toHaveBeenCalledWith(join(frameDir, 'screen.png'));
+    expect(await readFile(join(frameDir, 'index.html'), 'utf8')).toContain('background: #102030; }');
+  });
+
+  it('uses a plain surface when the brand kit cannot be read', async () => {
     const generator = createRenderedFrameGenerator({
       runCli: writingRun,
       brand: async () => Promise.reject(new Error('signed out')),
     });
     const result = await generator.generate(request());
     expect(result.mimeType).toBe('image/png');
-    expect(await readFile(join(workDir, 'keyframe-shot-1', 'index.html'), 'utf8')).toContain('#5b2bff');
+    const html = await readFile(join(workDir, 'keyframe-shot-1', 'index.html'), 'utf8');
+    expect(html).toContain('background: #f5f5f5; }');
+    expect(html).not.toMatch(/5b2bff|ff3d81|ffb703|gradient/i);
   });
 
   it('stops before rendering when the signal is already aborted', async () => {
