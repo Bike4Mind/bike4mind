@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { StudioShot } from '@bike4mind/common';
 import type { LocalGenerationRequest, LocalGenerator } from '../productions/localGeneration/LocalGenerator';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
-import { localTake } from './productionLocal';
+import { localAudio, localClip, localTake } from './productionLocal';
 import type { ProductionComposition, ProductionToolContext } from './productionTools';
 
 const shot = (overrides: Partial<StudioShot> = {}): StudioShot => ({
@@ -17,21 +17,35 @@ const shot = (overrides: Partial<StudioShot> = {}): StudioShot => ({
   ...overrides,
 });
 
-function setup(current: StudioShot) {
+const LOCAL_PNG = `local_${'1'.repeat(32)}.png`;
+const LOCAL_MP4 = `local_${'2'.repeat(32)}.mp4`;
+const LOCAL_WAV = `local_${'3'.repeat(32)}.wav`;
+const KEPT: Record<string, string> = { 'image/png': LOCAL_PNG, 'video/mp4': LOCAL_MP4, 'audio/wav': LOCAL_WAV };
+const MIME: Record<string, string> = { images: 'image/png', clips: 'video/mp4' };
+
+function setup(current: StudioShot, located: string | null = '/data/production-media/p1/key.png') {
   const generate = vi.fn(async (request: LocalGenerationRequest) => ({
-    path: `${request.workDir}/k.png`,
-    mimeType: 'image/png',
+    path: `${request.workDir}/out`,
+    mimeType: MIME[request.step] ?? 'audio/wav',
+    durationSeconds: request.step === 'voiceover' ? 1 : undefined,
   }));
   const generator: LocalGenerator = { id: 'fake', step: 'images', probe: async () => ({ available: true }), generate };
+  const upload = vi.fn(async () => 'f'.repeat(24));
+  const keep = vi.fn(async ({ mimeType }: { mimeType: string }) => KEPT[mimeType]);
+  const download = vi.fn(async () => '/tmp/work/in.png');
+  const locate = vi.fn(async () => located);
   const local: LocalProductionContext = {
-    modes: { images: 'local' },
+    modes: { images: 'local', clips: 'local', voiceover: 'local' },
     pick: async () => generator,
     makeWorkDir: async () => '/tmp/work',
     removeWorkDir: async () => undefined,
-    upload: async () => 'file-1',
-    download: async () => '/tmp/work/in.png',
+    upload,
+    keep,
+    locate,
+    download,
   };
   const composition = {
+    supportsLocalMedia: true,
     shots: [current],
     timeline: { outputs: [{ aspectRatio: '9:16' }] },
   } as unknown as ProductionComposition;
@@ -41,8 +55,88 @@ function setup(current: StudioShot) {
     client: { get: async () => composition, updateContent, runAction: vi.fn() },
     local,
   };
-  return { production, composition, generate, updateContent };
+  return { production, composition, generate, updateContent, upload, keep, download, locate };
 }
+
+const savedShots = (updateContent: ReturnType<typeof vi.fn>) =>
+  (updateContent.mock.calls.at(-1) as unknown as [string, { shots: StudioShot[] }])[1].shots;
+
+describe('local results are kept on disk, not uploaded', () => {
+  it('waits for server support before it generates or keeps a file', async () => {
+    const current = shot();
+    const { production, composition, generate, keep, upload, updateContent } = setup(current);
+    const legacy = { ...composition, supportsLocalMedia: undefined };
+    await expect(localTake(production, legacy, current, new AbortController().signal)).rejects.toThrow(
+      /server cannot save local production media/
+    );
+    expect(generate).not.toHaveBeenCalled();
+    expect(keep).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(updateContent).not.toHaveBeenCalled();
+  });
+
+  it('keeps a local key frame image and chooses it', async () => {
+    const current = shot();
+    const { production, composition, updateContent, upload, keep } = setup(current);
+    await localTake(production, composition, current, new AbortController().signal);
+    expect(upload).not.toHaveBeenCalled();
+    expect(keep).toHaveBeenCalledWith(expect.objectContaining({ mimeType: 'image/png' }));
+    expect(savedShots(updateContent)[0]).toMatchObject({ fileIds: [LOCAL_PNG], chosenFileId: LOCAL_PNG });
+  });
+
+  it('keeps a local video clip and reads its local key frame from the store', async () => {
+    const current = shot({ fileIds: [LOCAL_PNG], chosenFileId: LOCAL_PNG });
+    const { production, composition, generate, updateContent, upload, keep, download, locate } = setup(current);
+    await localClip(production, composition, current, new AbortController().signal);
+    expect(locate).toHaveBeenCalledWith(LOCAL_PNG);
+    expect(download).not.toHaveBeenCalled();
+    expect(generate.mock.calls[0][0]).toMatchObject({ step: 'clips', inputPath: '/data/production-media/p1/key.png' });
+    expect(upload).not.toHaveBeenCalled();
+    expect(keep).toHaveBeenCalledWith(expect.objectContaining({ mimeType: 'video/mp4' }));
+    expect(savedShots(updateContent)[0]).toMatchObject({ clipFileId: LOCAL_MP4 });
+  });
+
+  it('still downloads a Library key frame for the clip generator', async () => {
+    const cloud = 'a'.repeat(24);
+    const current = shot({ fileIds: [cloud], chosenFileId: cloud });
+    const { production, composition, download, locate } = setup(current);
+    await localClip(production, composition, current, new AbortController().signal);
+    expect(download).toHaveBeenCalledWith(cloud, '/tmp/work', expect.anything());
+    expect(locate).not.toHaveBeenCalled();
+  });
+
+  it('refuses to animate a local key frame that is not on this computer', async () => {
+    const current = shot({ fileIds: [LOCAL_PNG], chosenFileId: LOCAL_PNG });
+    const { production, composition, updateContent } = setup(current, null);
+    await expect(localClip(production, composition, current, new AbortController().signal)).rejects.toThrow(
+      /only on the computer that made it/
+    );
+    expect(updateContent).not.toHaveBeenCalled();
+  });
+
+  it('keeps local voiceover audio and places it on the timeline', async () => {
+    const current = shot();
+    const { production, composition, updateContent, upload, keep } = setup(current);
+    (composition as unknown as { timeline: object }).timeline = {
+      version: 1,
+      durationMs: 4000,
+      fps: 30,
+      backgroundColor: '#000000',
+      outputs: [{ id: 'o', aspectRatio: '9:16', width: 1080, height: 1920 }],
+      tracks: [],
+    };
+    await localAudio('voiceover', production, composition, {}, new AbortController().signal);
+    expect(upload).not.toHaveBeenCalled();
+    expect(keep).toHaveBeenCalledWith(expect.objectContaining({ mimeType: 'audio/wav' }));
+    const timeline = (
+      updateContent.mock.calls.at(-1) as unknown as [
+        string,
+        { timeline: { tracks: { clips: { fileId: string }[] }[] } },
+      ]
+    )[1].timeline;
+    expect(timeline.tracks.flatMap(track => track.clips.map(clip => clip.fileId))).toContain(LOCAL_WAV);
+  });
+});
 
 describe('localTake', () => {
   it("passes the shot's words for a rendered frame alongside its image prompt", async () => {

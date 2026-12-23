@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { DirectStepModes } from '@shared/directSteps';
 import { MediaApiClient } from '../../media/MediaApiClient';
+import type { ProductionMediaStore } from '../ProductionMediaStore';
 import type { LocalGenerationResult, LocalGenerator, LocalStepKey } from './LocalGenerator';
 import { localGenerators, pickLocalGenerator } from './registry';
 
@@ -19,6 +20,10 @@ export interface LocalProductionContext {
   removeWorkDir(dir: string): Promise<void>;
   /** Uploads a generated file to the user's Files and returns its id. */
   upload(result: LocalGenerationResult): Promise<string>;
+  /** Copies a generated file into the production's local media folder and returns its local file id. */
+  keep(result: LocalGenerationResult): Promise<string>;
+  /** The path of a kept local file of this production, or null when it is not on this computer. */
+  locate(fileId: string): Promise<string | null>;
   /** Downloads one of the user's Files into `workDir` and returns its path; waits out a scan still pending. */
   download(fileId: string, workDir: string, signal?: AbortSignal): Promise<string>;
 }
@@ -47,10 +52,18 @@ export function localProductionContext(
   api: ConstructorParameters<typeof MediaApiClient>[0],
   modes: DirectStepModes,
   generators: readonly LocalGenerator[] = localGenerators,
-  voice?: string
+  voice?: string,
+  kept?: { store: Pick<ProductionMediaStore, 'keep' | 'locate'>; productionId: string }
 ): LocalProductionContext {
   const media = new MediaApiClient(api);
   return {
+    async keep(result) {
+      if (!kept) throw new Error('local media cannot be kept on this computer.');
+      return kept.store.keep(kept.productionId, result.path, result.mimeType);
+    },
+    async locate(fileId) {
+      return kept ? ((await kept.store.locate(kept.productionId, fileId))?.path ?? null) : null;
+    },
     modes,
     ...(voice ? { voice } : {}),
     pick: step => pickLocalGenerator(step, generators),

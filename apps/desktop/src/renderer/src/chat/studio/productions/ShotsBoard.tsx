@@ -11,7 +11,7 @@ import Stack from '@mui/joy/Stack';
 import Textarea from '@mui/joy/Textarea';
 import Tooltip from '@mui/joy/Tooltip';
 import Typography from '@mui/joy/Typography';
-import type { ProductionAction, StudioShot, StudioTimeline } from '@bike4mind/common';
+import { isStudioLocalFileId, type ProductionAction, type StudioShot, type StudioTimeline } from '@bike4mind/common';
 import type { ProductionAsset } from '@shared/productions';
 import { ArrowUpIcon, CloseIcon, PlusIcon, SparkIcon, SpeakerIcon, TrashIcon, VideoIcon } from '../../icons';
 import { studioColor, studioMicroLabelSx, studioPanelSx, studioRadius } from '../design/studioTokens';
@@ -123,6 +123,19 @@ function TakeView({ asset, testId }: { asset: ProductionAsset | undefined; testI
       </Box>
     );
   }
+  if (asset?.localOnly) {
+    return (
+      <Box
+        sx={{ ...frame, flexDirection: 'column', gap: 0.5, p: 1, textAlign: 'center' }}
+        data-testid={`${testId}-local-missing`}
+      >
+        <VideoIcon />
+        <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
+          Only on the computer that made it
+        </Typography>
+      </Box>
+    );
+  }
   return (
     <Box sx={frame} data-testid={`${testId}-placeholder`}>
       <VideoIcon />
@@ -168,6 +181,7 @@ const ShotRow = memo(function ShotRow({
   const isRunning = (kind: ProductionAction['kind']) =>
     running !== null && running.kind === kind && 'shotId' in running && running.shotId === shot.id;
   const actionDisabled = disabled || running !== null || actionsBlocked !== undefined;
+  const localTake = !!shot.chosenFileId && isStudioLocalFileId(shot.chosenFileId);
 
   return (
     <Stack
@@ -318,8 +332,14 @@ const ShotRow = memo(function ShotRow({
             color="neutral"
             startDecorator={<SparkIcon />}
             loading={isRunning('animate_shot')}
-            disabled={actionDisabled || !shot.chosenFileId}
-            title={shot.chosenFileId ? actionsBlocked : 'Choose a take first'}
+            disabled={actionDisabled || !shot.chosenFileId || localTake}
+            title={
+              !shot.chosenFileId
+                ? 'Choose a take first'
+                : localTake
+                  ? 'This take is only on this computer, so Animate (credits) cannot read it. Use Direct with Animated clips set to Generate locally.'
+                  : actionsBlocked
+            }
             onClick={() => onAction({ kind: 'animate_shot', shotId: shot.id })}
             data-testid={`${testId}-animate-btn`}
           >
@@ -465,13 +485,17 @@ export function ShotsBoard({
       ) : (
         shots.map((shot, index) => {
           const fileId = shotTimelineFileId(shot);
+          const shown = fileId ? assets.get(fileId) : undefined;
+          // A clip that is not on this computer falls back to the shot's key frame when that one is.
+          const keyFrame = shot.chosenFileId ? assets.get(shot.chosenFileId) : undefined;
+          const asset = shown?.localOnly && !shown.url && keyFrame?.url ? keyFrame : shown;
           return (
             <ShotRow
               key={shot.id}
               shot={shot}
               index={index}
               count={shots.length}
-              asset={fileId ? assets.get(fileId) : undefined}
+              asset={asset}
               disabled={disabled}
               actionsBlocked={actionsBlocked}
               running={actions.running}

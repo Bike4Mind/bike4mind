@@ -48,7 +48,7 @@ function HookVariationDialog({
       openingPrompt,
       openingTakeFileId: openingTake || undefined,
     });
-    const result = await call(() => api.variation({ body }));
+    const result = await call(() => api.variation({ body, fromId: initial.id }));
     setCreating(false);
     if (result.ok) onCreated(result.value);
     else setError(result.error.message);
