@@ -50,7 +50,7 @@ const migration: MigrationFile = {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const row = await AdminSettings.collection.findOne({ settingName: RULES });
       const rules = parseRules(row?.settingValue);
-      const voice = rules?.voiceConversation ?? {};
+      const voice = rules?.voiceConversation === undefined ? {} : rules.voiceConversation;
       if (!rules || !isPlainObject(voice)) {
         console.warn(`[move-free-voice-limits] ${RULES} is unreadable; left as it is`);
         return;
