@@ -1154,6 +1154,20 @@ describe('POST /api/embed/chat - server-side tools', () => {
     expect(deps?.model).toBe('gpt-4.1-mini-2025-04-14');
   });
 
+  it('accepts a retired model id by resolving it to its successor', async () => {
+    const { getAvailableModels } = await import('@bike4mind/llm-adapters');
+    vi.mocked(getAvailableModels).mockResolvedValueOnce([
+      { id: 'claude-sonnet-5-5', backend: 'anthropic', adapterFamily: 'anthropic-messages' } as never,
+    ]);
+    hydrateWith({ model: 'claude-sonnet-4-5-20250929' });
+
+    const res = await post(CHAT);
+
+    expect(res.status).toBe(200);
+    const deps = mockBuildSharedTools.mock.calls[0]?.[0] as { model: string } | undefined;
+    expect(deps?.model).toBe('claude-sonnet-5-5');
+  });
+
   it('keeps text already streamed when the run fails afterwards', async () => {
     // It was generated and paid for; a later failure must not swallow it.
     mockExecuteCompletion.mockImplementation(

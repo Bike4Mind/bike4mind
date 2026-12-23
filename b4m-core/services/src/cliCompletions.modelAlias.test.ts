@@ -65,6 +65,7 @@ vi.mock('@bike4mind/common', async importOriginal => ({
 }));
 
 import { BadRequestError, ChatModels, ModelBackend } from '@bike4mind/common';
+import { Logger } from '@bike4mind/observability';
 import { executeCompletion, resolveRequestedModelId } from './cliCompletions';
 import { resetReplacedByOverlay, updateReplacedByOverlay } from '@bike4mind/llm-adapters/resolveDeprecatedModel';
 import { getEffectiveLLMApiKeys } from './apiKeyService';
@@ -352,12 +353,15 @@ describe('executeCompletion - retired model ids', () => {
     ['claude-sonnet-4-5-20250929', 'claude-sonnet-5-5'],
   ])('runs %s on its successor %s', async (retired, successor) => {
     vi.mocked(getAvailableModels).mockResolvedValueOnce([{ ...DATED_GPT_4_1, id: successor }] as never);
+    const warn = vi.spyOn(Logger.globalInstance, 'warn');
     const { db } = buildDb();
 
     await executeCompletion({ ...baseParams, model: retired, db });
 
     expect(capturedModelInfoId).toBe(successor);
     expect(capturedCompleteModel).toBe(successor);
+    expect(warn.mock.calls.filter(([line]) => String(line).includes('context: api completions'))).toHaveLength(1);
+    warn.mockRestore();
   });
 
   it('runs a retirement recorded only in the catalog on a cold first request', async () => {
