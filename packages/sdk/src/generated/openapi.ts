@@ -12501,6 +12501,10 @@ export interface components {
       embeddingModel?: unknown;
       chunkEmbeddingModelStampedAt?: unknown;
       vectorizeEnqueueFailedAt?: unknown;
+      vectorsPendingSince?: unknown;
+      vectorizeRepairAttempts?: unknown;
+      vectorizeRepairAttemptedAt?: unknown;
+      vectorizeFailureCause?: unknown;
       system?: unknown;
       systemPriority?: unknown;
       tags?: unknown;
