@@ -144,16 +144,19 @@ async function purgeMatchingPublishedArtifacts(
     return { artifacts: [], annotations: 0, reports: 0, viewAudits: 0 };
   }
 
-  const [annotations, reports, viewAudits] = await Promise.all([
-    Annotation.updateMany({ publicId: { $in: publicIds }, deletedAt: null }, { $set: { deletedAt: now, deletedBy } }),
-    PublishedArtifactReport.updateMany(
-      { publicId: { $in: publicIds }, status: 'open' },
-      { $set: { status: 'actioned', resolvedBy: deletedBy, resolvedAt: now } }
-    ),
-    PublishedArtifactViewAuditModel.deleteMany({ publicId: { $in: publicIds } }),
-    // Explore reactions only mean something on a listed page; a deleted page is never listed again.
-    PublishedArtifactReaction.deleteMany({ publicId: { $in: publicIds } }),
-  ]);
+  // One at a time: the retention cleanup calls this inside a transaction, and MongoDB does not support
+  // parallel operations in one.
+  const annotations = await Annotation.updateMany(
+    { publicId: { $in: publicIds }, deletedAt: null },
+    { $set: { deletedAt: now, deletedBy } }
+  );
+  const reports = await PublishedArtifactReport.updateMany(
+    { publicId: { $in: publicIds }, status: 'open' },
+    { $set: { status: 'actioned', resolvedBy: deletedBy, resolvedAt: now } }
+  );
+  const viewAudits = await PublishedArtifactViewAuditModel.deleteMany({ publicId: { $in: publicIds } });
+  // Explore reactions only mean something on a listed page; a deleted page is never listed again.
+  await PublishedArtifactReaction.deleteMany({ publicId: { $in: publicIds } });
 
   const live = await PublishedArtifact.find({ $and: [filter, { deletedAt: null }] })
     .select('_id publicId tier scopeId slug visibility source.kind')

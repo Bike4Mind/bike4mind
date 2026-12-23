@@ -170,31 +170,30 @@ export const cloneSession = async (
   const messagesToClone = await db.chatHistories.findAllBySessionId(id);
 
   // Clone all messages from the session
-  await Promise.all(
-    messagesToClone.map(async ({ id, correctsQuestId, ...source }) => {
-      const { promptMeta, ...messageData } = redactChatMessageForViewer(source, isOwner);
-      // `correctsQuestId` names a quest in the SOURCE session, so it is dropped rather than copied:
-      // a copied chain link would dereference across the session boundary, and the access that
-      // authorized this copy is not rechecked when the pointer is later read. Remap it through an
-      // old-id to new-id table if preserving copied correction chains is ever wanted. Paired with
-      // the session re-check in resolveCorrectionContext (llm/buildCorrectionContext.ts).
-      await db.chatHistories.create({
-        ...messageData,
-        // The clone is a NEW session owned by the caller, so promptMeta.session must name it -
-        // create() requires session.{id,userId} and databaseSearcher scopes deep research's quest
-        // search by session.userId. See rebindPromptMetaSession.
-        //
-        // redactChatMessageForViewer's generic re-derives functionCalls via Omit<>, which produces
-        // a structurally-identical but nominally distinct type from the zod-inferred PromptMeta
-        // here - TS can't reconcile the two through the generic, so this cast bridges them.
-        promptMeta: rebindPromptMetaSession(promptMeta as PromptMeta | undefined, {
-          sessionId: clonedSession.id,
-          userId,
-        }),
+  // One at a time: MongoDB does not support parallel operations in a transaction.
+  for (const { id, correctsQuestId, ...source } of messagesToClone) {
+    const { promptMeta, ...messageData } = redactChatMessageForViewer(source, isOwner);
+    // `correctsQuestId` names a quest in the SOURCE session, so it is dropped rather than copied:
+    // a copied chain link would dereference across the session boundary, and the access that
+    // authorized this copy is not rechecked when the pointer is later read. Remap it through an
+    // old-id to new-id table if preserving copied correction chains is ever wanted. Paired with
+    // the session re-check in resolveCorrectionContext (llm/buildCorrectionContext.ts).
+    await db.chatHistories.create({
+      ...messageData,
+      // The clone is a NEW session owned by the caller, so promptMeta.session must name it -
+      // create() requires session.{id,userId} and databaseSearcher scopes deep research's quest
+      // search by session.userId. See rebindPromptMetaSession.
+      //
+      // redactChatMessageForViewer's generic re-derives functionCalls via Omit<>, which produces
+      // a structurally-identical but nominally distinct type from the zod-inferred PromptMeta
+      // here - TS can't reconcile the two through the generic, so this cast bridges them.
+      promptMeta: rebindPromptMetaSession(promptMeta as PromptMeta | undefined, {
         sessionId: clonedSession.id,
-      });
-    })
-  );
+        userId,
+      }),
+      sessionId: clonedSession.id,
+    });
+  }
 
   return clonedSession;
 };
