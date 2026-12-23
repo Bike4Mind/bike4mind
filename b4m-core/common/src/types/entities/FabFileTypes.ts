@@ -723,11 +723,12 @@ export const hasChunkContent = (file: { vectorized?: boolean; chunkCount?: numbe
  *
  * Also clears the chunk-derived rollups (`chunkedCharCount`, `maxChunkCharLength`, `embeddedChunkCount`,
  * `embeddedCharCount`) and `serverTextHash`, the admission contract's fingerprint of the extracted text
- * (#1679): each is derived from the file's content, so a byte rewrite invalidates them. Nothing here
- * re-chunks: no rewrite site resets `chunked`, so they are re-stamped only by the next Reprocess /
- * Rebuild / converge pass. Leaving the rollups would grade lake health (#1666) against the PREVIOUS
- * content's chunks - reporting a reachability the current bytes do not have; leaving the hash would
- * let a stale fingerprint claim text the file no longer holds.
+ * (#1679): each is derived from the file's content, so a byte rewrite invalidates them. This patch
+ * itself re-chunks nothing: the user edit paths queue a rebuild after it commits
+ * (apps/client/server/files/rebuildPassagesAfterRewrite.ts), and any other rewrite site is re-stamped
+ * only by the next Reprocess / Rebuild / converge pass. Leaving the rollups would grade lake health
+ * (#1666) against the PREVIOUS content's chunks - reporting a reachability the current bytes do not
+ * have; leaving the hash would let a stale fingerprint claim text the file no longer holds.
  *
  * `documentDate` / `documentDateSource` are deliberately NOT cleared: they describe the chunks still
  * being served, which a rewrite leaves in place, and the re-chunk that replaces those chunks
@@ -2149,9 +2150,13 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
    * both re-detection and the rescue sweep). Shared by the bulk rebuild wave and the per-file
    * reprocess route so the two cannot drift. Returns the number modified.
    *
-   * Preconditioned on `isChunking: {$ne: true}`: the reset WRITES isChunking:false, so without it a
-   * reset would release a live worker's lease and let a second worker into chunkFabfile's
+   * By default preconditioned on `isChunking: {$ne: true}`: the reset WRITES isChunking:false, so
+   * without it a reset would release a live worker's lease and let a second worker into chunkFabfile's
    * delete-then-insert. Returns the ids actually reset, so the caller enqueues exactly what changed.
+   *
+   * `supersedeRunning` is for a content rewrite, where a running worker holds the old text: it resets
+   * mid-run files too and voids the worker's claim, so that run can no longer commit. It matches only
+   * live files that have passages or are getting them; a never-chunked file is left alone.
    *
    * Stamps `chunkRebuildRequestedAt` in the SAME write (#1939), so the state this creates is never
    * unmarked: the send that follows can fail, and the producer can die before it, without leaving a
@@ -2162,7 +2167,10 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
    * (`chunkStallReason`, `noExtractableTextAt`), which is what makes reprocess the documented way
    * back in for a file the rescue sweep has written off.
    */
-  resetChunkStateByIds(ids: string[], options?: { concurrency?: number }): Promise<string[]>;
+  resetChunkStateByIds(
+    ids: string[],
+    options?: { concurrency?: number; supersedeRunning?: boolean }
+  ): Promise<string[]>;
   /**
    * Mark a file as halted by the convergence kill switch's CHUNK arm, choosing between the two
    * chunkless reasons by whether a producer actually removed its passages, and clearing the

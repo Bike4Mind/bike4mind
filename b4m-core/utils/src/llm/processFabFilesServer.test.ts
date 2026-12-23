@@ -288,6 +288,65 @@ describe('processFabFilesServer attached-content budget', () => {
     expect(emittedChars(userMessages)).toBeGreaterThan(0);
   });
 
+  it('reads the raw file, not its stored passages, while a passage rebuild is pending', async () => {
+    const d = deps();
+    d.db.fabfilechunks.findVectorsByFabFileIds
+      .mockResolvedValueOnce([
+        {
+          id: 'c1',
+          fabFileId: 'edited',
+          text: 'OLD passage text',
+          vector: [0.1, 0.2],
+          embeddingModel: 'text-embedding-3-small',
+        },
+      ])
+      .mockResolvedValue([]);
+    d.db.fabfilechunks.countByFabFileId.mockResolvedValue(1);
+    mockGetFileContent.mockResolvedValue('NEW file text');
+
+    const { userMessages } = await processFabFilesServer(
+      embeddingFactory,
+      [{ ...vectorizedTextFile('edited', 'text-embedding-3-small'), chunkRebuildRequestedAt: new Date() }],
+      'prompt',
+      4000,
+      modelInfo,
+      async () => {},
+      d
+    );
+
+    const content = userMessages.map(message => message.content).join('');
+    expect(content).toContain('NEW file text');
+    expect(content).not.toContain('OLD passage text');
+  });
+
+  it.each([
+    ['stores the truncation note on a settled file', null],
+    ['does not write indexing state while a passage rebuild is pending', new Date()],
+  ])('%s', async (_label, chunkRebuildRequestedAt) => {
+    const d = deps();
+    mockGetFileContent.mockResolvedValue('x'.repeat(50_000));
+
+    await processFabFilesServer(
+      embeddingFactory,
+      [{ ...textFile('large'), chunkRebuildRequestedAt }],
+      'prompt',
+      1000,
+      modelInfo,
+      async () => {},
+      d
+    );
+
+    if (chunkRebuildRequestedAt) {
+      expect(d.db.fabfiles.update).not.toHaveBeenCalledWith(expect.objectContaining({ error: expect.anything() }));
+      expect(d.db.fabfiles.update).not.toHaveBeenCalledWith(expect.objectContaining({ error: null }));
+    } else {
+      expect(d.db.fabfiles.update).toHaveBeenLastCalledWith({
+        id: 'large',
+        error: expect.stringContaining('which exceeds the'),
+      });
+    }
+  });
+
   it('does not restore the flat per-file cap when the budget is zero', async () => {
     // The trap: the char caps read a non-positive budget as "no budget supplied" and
     // fall back to MAX_FILE_SIZE *per file*. With three files that is 18k characters,

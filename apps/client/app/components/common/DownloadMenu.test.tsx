@@ -94,6 +94,31 @@ describe('DownloadMenu', () => {
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
   });
 
+  it('waits while disabled, then offers the content it was given, even when that is empty', () => {
+    const { rerender } = renderMenu({ disabled: true });
+    const button = screen.getByRole('button', { name: 'Download' });
+    expect(button).toBeDisabled();
+
+    rerender(<DownloadMenu content="" fileName="reply.md" disabled={false} />);
+    expect(button).toBeEnabled();
+    openMenu();
+    expect(screen.getByText('Markdown')).toBeInTheDocument();
+  });
+
+  it('takes an open menu away while disabled, so it cannot save the wrong content', () => {
+    const { rerender } = renderMenu({ content: 'old', disabled: false });
+    openMenu();
+    expect(screen.getByText('Markdown')).toBeInTheDocument();
+
+    rerender(<DownloadMenu content="" fileName="reply.md" disabled />);
+    expect(screen.queryByText('Markdown')).toBeNull();
+
+    rerender(<DownloadMenu content="new" fileName="reply.md" disabled={false} />);
+    expect(screen.queryByText('Markdown')).toBeNull();
+    openMenu();
+    expect(screen.getByText('Markdown')).toBeInTheDocument();
+  });
+
   it('a python fence produces a detected entry whose filename ends .py', () => {
     renderMenu({ content: PYTHON_REPLY, fileName: 'reply.md' });
     openMenu();

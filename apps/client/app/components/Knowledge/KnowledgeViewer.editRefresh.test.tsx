@@ -15,6 +15,7 @@ const NEW_URL = 'https://f.test/v2';
 const h = vi.hoisted(() => ({
   sessionId: { current: 'session-A' as string | null },
   fetchFile: vi.fn(),
+  readText: vi.fn(),
   post: vi.fn(),
 }));
 
@@ -73,7 +74,7 @@ vi.mock('@client/app/hooks/useAdminTools', () => ({ useAdminTools: () => ({ canU
 vi.mock('@client/app/hooks/useIsMobile', () => ({ useIsMobile: () => false }));
 vi.mock('@client/app/hooks/data/artifacts', () => ({ useArtifact: () => ({ data: undefined }) }));
 vi.mock('@client/app/hooks/useArtifactPersistence', () => ({ useArtifactPersistence: () => ({ isPersisted: false }) }));
-vi.mock('@client/app/utils/fabFileUtils', () => ({ getContentFromFabfile: vi.fn().mockResolvedValue('') }));
+vi.mock('@client/app/utils/fabFileUtils', () => ({ getContentFromFabfile: h.readText }));
 vi.mock('@client/app/utils/filesAPICalls', () => ({ getFabFileByIdFromServer: h.fetchFile }));
 
 vi.mock('./EditFileDialog', () => ({
@@ -106,10 +107,20 @@ vi.mock('../Charts/MermaidChart', () => ({ default: () => null }));
 vi.mock('../Charts/RechartsRenderer', () => ({ default: () => null }));
 vi.mock('../Chess/ChessBoard', () => ({ default: () => null }));
 vi.mock('../Chess/InteractiveChessBoard', () => ({ default: () => null }));
-vi.mock('../common/DownloadMenu', () => ({ default: () => null, downloadFile: vi.fn(), copyToClipboard: vi.fn() }));
+vi.mock('../common/DownloadMenu', () => ({
+  default: ({ content, disabled }: { content: string; disabled?: boolean }) => (
+    <button data-testid="markdown-download" disabled={disabled}>
+      {content}
+    </button>
+  ),
+  downloadFile: vi.fn(),
+  copyToClipboard: vi.fn(async () => true),
+}));
 
+import { toast } from 'sonner';
 import KnowledgeViewer, { setKnowledgeViewer } from './KnowledgeViewer';
 import { useWorkBenchActions } from '@client/app/contexts/SessionsContext';
+import { copyToClipboard } from '../common/DownloadMenu';
 import useSessionLayout from '@client/app/hooks/useSessionLayout';
 
 const docx = (fileUrl: string) =>
@@ -164,9 +175,13 @@ const SOURCES: [string, string | null, () => void][] = [
 
 describe('KnowledgeViewer after an AI edit that moves the file', () => {
   beforeEach(() => {
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+    vi.mocked(copyToClipboard).mockClear();
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     h.post.mockReset().mockResolvedValue({ data: { modified: 'new text' } });
     h.fetchFile.mockReset().mockResolvedValue(docx(NEW_URL));
+    h.readText.mockReset().mockResolvedValue('');
     seedWorkBench('session-A', []);
     seedWorkBench('', []);
     setKnowledgeViewer({ selectedTabIndex: 0, showLineNumbers: false });
@@ -181,6 +196,182 @@ describe('KnowledgeViewer after an AI edit that moves the file', () => {
   });
 
   afterEach(() => cleanup());
+
+  it('updates the Markdown download while the saved file stays open in the same tab', async () => {
+    const markdown = { ...docx(OLD_URL), fileName: 'notes.md', mimeType: 'text/markdown' };
+    h.readText.mockImplementation(async ({ fileUrl }: { fileUrl: string }) =>
+      fileUrl === OLD_URL ? 'old download' : 'new download'
+    );
+    h.sessionId.current = 'session-A';
+    useSessionLayout.setState({ previewFile: markdown });
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <QueryClientProvider client={client}>
+          <KnowledgeViewer />
+        </QueryClientProvider>
+      </CssVarsProvider>
+    );
+    expect(await screen.findByText('old download')).toBeTruthy();
+
+    act(() => useSessionLayout.setState({ previewFile: { ...markdown, fileUrl: NEW_URL } }));
+
+    expect(await screen.findByText('new download')).toBeTruthy();
+  });
+
+  describe('Markdown download', () => {
+    const markdown = { ...docx(OLD_URL), fileName: 'notes.md', mimeType: 'text/markdown' } as IFabFileDocument;
+    const openMarkdown = async () => {
+      h.sessionId.current = 'session-A';
+      useSessionLayout.setState({ previewFile: markdown });
+      render(
+        <CssVarsProvider theme={appTheme}>
+          <QueryClientProvider client={client}>
+            <KnowledgeViewer />
+          </QueryClientProvider>
+        </CssVarsProvider>
+      );
+      await act(async () => {});
+    };
+    const download = () => screen.getByTestId<HTMLButtonElement>('markdown-download');
+
+    it('is disabled until the text for the current link has loaded', async () => {
+      const newText = Promise.withResolvers<string>();
+      h.readText.mockImplementation(({ fileUrl }: { fileUrl: string }) =>
+        fileUrl === OLD_URL ? Promise.resolve('old download') : newText.promise
+      );
+      await openMarkdown();
+      expect(download().disabled).toBe(false);
+
+      act(() => useSessionLayout.setState({ previewFile: { ...markdown, fileUrl: NEW_URL } }));
+      expect(download().disabled).toBe(true);
+
+      await act(async () => newText.resolve('new download'));
+      expect(download().disabled).toBe(false);
+      expect(download().textContent).toBe('new download');
+    });
+
+    it('is enabled for an empty file', async () => {
+      await openMarkdown();
+      expect(download().disabled).toBe(false);
+      expect(download().textContent).toBe('');
+    });
+
+    it('stays disabled when the text cannot be loaded', async () => {
+      h.readText.mockRejectedValue(new Error('network down'));
+      await openMarkdown();
+      expect(download().disabled).toBe(true);
+    });
+
+    it('holds the new text when the edited file came back without a link', async () => {
+      h.readText.mockImplementation(async ({ fileUrl }: { fileUrl: string }) =>
+        fileUrl === OLD_URL ? 'old download' : 'new download'
+      );
+      await openMarkdown();
+      vi.useFakeTimers();
+      try {
+        h.fetchFile.mockResolvedValue({ ...markdown, fileUrl: undefined, moderationStatus: 'scanning' });
+        await click('edit-apply-now-btn');
+        expect(download().disabled).toBe(true);
+
+        h.fetchFile.mockResolvedValue({ ...markdown, fileUrl: NEW_URL });
+        await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
+        expect(download().disabled).toBe(false);
+        expect(download().textContent).toBe('new download');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('copies the new text when the link is not ready for a moment', async () => {
+      await openMarkdown();
+      h.fetchFile.mockResolvedValue({ ...markdown, fileUrl: NEW_URL });
+      h.readText.mockImplementation(async ({ fileUrl }: { fileUrl: string }) => {
+        if (fileUrl === NEW_URL) return 'new text';
+        throw Object.assign(new Error('Not ready'), { isAxiosError: true, response: { status: 404 } });
+      });
+      await click('knowledgeviewer-copy-btn');
+      expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith('new text');
+      expect(toast.success).toHaveBeenCalledOnce();
+    });
+
+    it('copies a file that has no link yet', async () => {
+      await openMarkdown();
+      act(() => useSessionLayout.setState({ previewFile: { ...markdown, fileUrl: undefined } }));
+      h.fetchFile.mockResolvedValue({ ...markdown, fileUrl: NEW_URL });
+      h.readText.mockResolvedValue('new text');
+      await click('knowledgeviewer-copy-btn');
+      expect(copyToClipboard).toHaveBeenCalledExactlyOnceWith('new text');
+    });
+
+    it('says so when the browser refuses the copy', async () => {
+      await openMarkdown();
+      vi.mocked(copyToClipboard).mockResolvedValueOnce(false);
+      await click('knowledgeviewer-copy-btn');
+      expect(toast.error).toHaveBeenCalledExactlyOnceWith('Failed to copy content');
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('reports a copy only once the text has been read', async () => {
+      await openMarkdown();
+      const text = Promise.withResolvers<string>();
+      h.readText.mockReturnValue(text.promise);
+      await click('knowledgeviewer-copy-btn');
+      expect(screen.queryByTestId('CheckIcon')).toBeNull();
+      await act(async () => text.resolve('text'));
+      expect(screen.getByTestId('CheckIcon')).toBeTruthy();
+    });
+
+    it('drops the old text when the refresh after an edit fails', async () => {
+      h.readText.mockResolvedValue('old download');
+      await openMarkdown();
+      const newText = Promise.withResolvers<string>();
+      h.readText.mockReturnValue(newText.promise);
+      h.fetchFile.mockRejectedValue(new Error('network down'));
+      await click('edit-apply-now-btn');
+      expect(download().disabled).toBe(true);
+
+      await act(async () => newText.resolve('new download'));
+      expect(download().textContent).toBe('new download');
+    });
+
+    it('stops asking for the link once the viewer closes', async () => {
+      h.readText.mockRejectedValue(
+        Object.assign(new Error('Not ready'), { isAxiosError: true, response: { status: 404 } })
+      );
+      h.fetchFile.mockResolvedValue({ ...markdown, fileUrl: undefined, moderationStatus: 'scanning' });
+      await openMarkdown();
+      const asked = h.fetchFile.mock.calls.length;
+      expect(asked).toBeGreaterThan(0);
+      cleanup();
+      await new Promise(resolve => setTimeout(resolve, 1_200));
+      expect(h.fetchFile).toHaveBeenCalledTimes(asked);
+    });
+  });
+
+  it.each([
+    ['applied from the preview', ['edit-preview-btn', 'diff-preview-apply-btn']],
+    ['applied immediately', ['edit-apply-now-btn']],
+  ])('reports an edit %s once the viewer has the saved file', async (_, buttons) => {
+    h.sessionId.current = null;
+    await openIn(() => seedWorkBench('', [docx(OLD_URL)]));
+    const saved = Promise.withResolvers<IFabFileDocument>();
+    h.fetchFile.mockReturnValue(saved.promise);
+    for (const button of buttons) await click(button);
+    expect(toast.success).not.toHaveBeenCalled();
+
+    await act(async () => saved.resolve(docx(NEW_URL)));
+    expect(toast.success).toHaveBeenCalledOnce();
+  });
+
+  it('does not report a saved edit as failed when only the refresh fails', async () => {
+    h.sessionId.current = null;
+    await openIn(() => seedWorkBench('', [docx(OLD_URL)]));
+    h.fetchFile.mockRejectedValue(new Error('network down'));
+    await click('edit-preview-btn');
+    await click('diff-preview-apply-btn');
+    expect(toast.success).toHaveBeenCalledOnce();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
 
   it.each(SOURCES)('shows the new version of a %s file once changes are applied', async (_, sessionId, seed) => {
     h.sessionId.current = sessionId;

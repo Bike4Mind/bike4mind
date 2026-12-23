@@ -27,6 +27,7 @@ import {
   completedBatchStatus,
   deferFailureIfRetryable,
 } from '@bike4mind/server-utils/dataLakes/dataLakeBatchProgress';
+import { isNoSuchKeyError } from '@bike4mind/server-utils/s3/noSuchKeyError';
 import { FAB_FILE_CHUNK_MAX_RECEIVE_COUNT } from '@bike4mind/server-utils/utils/sqsDelivery';
 import {
   isChunkClaimLostError,
@@ -97,6 +98,21 @@ async function wasRemovedMidRun(
   if (!isNotFound) return false;
   try {
     return !(await fabFileRepository.shareable.findAccessibleById(user, fabFileId));
+  } catch {
+    return false;
+  }
+}
+
+/** An edit replaced the text mid-run: it moved `filePath` to a new key and deleted the object this run was reading. */
+async function wasReplacedMidRun(
+  err: unknown,
+  user: Parameters<typeof fabFileRepository.shareable.findAccessibleById>[0],
+  fabFile: { id: string; filePath?: string }
+): Promise<boolean> {
+  if (!isNoSuchKeyError(err)) return false;
+  try {
+    const current = await fabFileRepository.shareable.findAccessibleById(user, fabFile.id);
+    return !!current && current.filePath !== fabFile.filePath;
   } catch {
     return false;
   }
@@ -1125,6 +1141,13 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         return null;
       }
 
+      // Not a failure of the file, so no error is stamped on it. Rethrown rather than acknowledged:
+      // a retry reads the new key.
+      if (await wasReplacedMidRun(err, user, fabFile)) {
+        logger.warn(`FabFile ${fabFileId}: text was replaced while it was being chunked - leaving it to a later run`);
+        throw err;
+      }
+
       // A locked PDF is the user's to fix and no retry can open it: fail the file now with a message
       // that says how, and acknowledge the delivery instead of retrying toward the DLQ.
       if (isPasswordProtectedPdfError(err)) {
@@ -1215,9 +1238,11 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       // the rescue sweep never re-enqueues a file that deterministically chunks to zero. Its own
       // field rather than prose in `notes` (#2016), which is the owner's text.
       const stampNoExtractableText = () =>
-        FabFile.updateOne({ _id: fabFileId }, { $set: { noExtractableTextAt: new Date() } }).catch(err =>
-          logger.error(`Failed to flag zero-chunk fabFile ${fabFileId}: ${err}`)
-        );
+        // An edit can replace the claim after the zero-chunk commit. This stamp belongs to those bytes only.
+        FabFile.updateOne(
+          { _id: fabFileId, chunkClaimedAt: claimedAt },
+          { $set: { noExtractableTextAt: new Date() } }
+        ).catch(err => logger.error(`Failed to flag zero-chunk fabFile ${fabFileId}: ${err}`));
       // No reader for this format: tell the user rather than completing it silently, and count it as
       // failed so the batch shows why. Stamped only once the failure is recorded, since the stamp
       // makes a redelivery skip the file.
