@@ -1,4 +1,9 @@
-import { sanitizeTelemetryError, type ToolErrorCategory, type ToolTelemetry } from '@bike4mind/common';
+import {
+  isTurnScopedToolOutput,
+  sanitizeTelemetryError,
+  type ToolErrorCategory,
+  type ToolTelemetry,
+} from '@bike4mind/common';
 import { isErrorToolResult } from '../llm/tools/toolFailureGuard';
 import { categorizeToolError } from './TelemetryBuilder';
 
@@ -55,7 +60,9 @@ export function buildToolInvocationTelemetry(
     const errorCategories: ToolErrorCategory[] | undefined = health.lastError
       ? [categorizeToolError(health.lastError)]
       : undefined;
-    const lastError = health.lastError ? sanitizeTelemetryError(health.lastError, 200) : undefined;
+    // A turn-scoped tool's error text can quote the content it read, and this telemetry is stored on the quest.
+    const lastError =
+      health.lastError && !isTurnScopedToolOutput(toolName) ? sanitizeTelemetryError(health.lastError, 200) : undefined;
     if (existing) {
       existing.failureCount = Math.max(existing.failureCount, health.failureCount);
       existing.successCount = Math.max(0, existing.invocationCount - existing.failureCount);
