@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CreditHolderType,
+  type CreditHoldRecord,
   type GenerationJobKind,
   type GenerationJobState,
   type IUserDocument,
@@ -50,7 +51,7 @@ const spend = (feature: UsageEventFeature, creditsCharged: number, overrides: Re
     creditsCharged,
     ...overrides,
   });
-const holdOf = (reservedCredits: number, ownerType = CreditHolderType.User) => ({
+const holdOf = (reservedCredits: number, ownerType: CreditHoldRecord['ownerType'] = CreditHolderType.User) => ({
   ownerId: user.id,
   ownerType,
   userId: user.id,
@@ -58,7 +59,11 @@ const holdOf = (reservedCredits: number, ownerType = CreditHolderType.User) => (
   reservedCredits,
   balanceAfterHold: 0,
 });
-const startJob = (kind: GenerationJobKind, state: GenerationJobState, ownerType = CreditHolderType.User) =>
+const startJob = (
+  kind: GenerationJobKind,
+  state: GenerationJobState,
+  ownerType: CreditHoldRecord['ownerType'] = CreditHolderType.User
+) =>
   generationJobRepository.createJob({
     kind,
     ownerType,
