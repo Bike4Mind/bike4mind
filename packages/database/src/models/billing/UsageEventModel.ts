@@ -600,7 +600,7 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
         {
           $group: {
             _id: { $dateTrunc: { date: '$createdAt', unit: 'minute' } },
-            credits: { $sum: '$creditsCharged' },
+            credits: { $sum: { $subtract: ['$creditsCharged', { $ifNull: ['$writtenOffCredits', 0] }] } },
             apiEvents: { $sum: { $cond: [nonApi, 0, 1] } },
             nonApiEvents: { $sum: { $cond: [nonApi, 1, 0] } },
           },

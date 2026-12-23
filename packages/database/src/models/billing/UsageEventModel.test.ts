@@ -1387,7 +1387,7 @@ describe('UsageEventRepository API and non-API usage', () => {
     await UsageEvent.collection.updateOne({ _id: doc!._id }, { $set: { createdAt: new Date(createdAt) } });
   };
 
-  it('buckets usage per minute, splitting API from other events and not re-adding write-offs', async () => {
+  it('buckets usage per minute, splitting API from other events and leaving out written-off credits', async () => {
     await at('2026-12-01T10:05:50Z', { apiKeyId: 'key-1', creditsCharged: 20, writtenOffCredits: 5 });
     await at('2026-12-01T10:05:10Z', { creditsCharged: 10 });
     await at('2026-12-01T10:03:00Z', { apiKeyId: 'key-1', creditsCharged: 1 });
@@ -1403,7 +1403,7 @@ describe('UsageEventRepository API and non-API usage', () => {
       )
     ).resolves.toEqual([
       { at: new Date('2026-12-01T10:03:00Z'), credits: 1, apiEvents: 1, nonApiEvents: 0 },
-      { at: new Date('2026-12-01T10:05:00Z'), credits: 30, apiEvents: 1, nonApiEvents: 1 },
+      { at: new Date('2026-12-01T10:05:00Z'), credits: 25, apiEvents: 1, nonApiEvents: 1 },
     ]);
   });
 

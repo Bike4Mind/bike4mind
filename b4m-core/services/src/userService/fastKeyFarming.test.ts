@@ -61,7 +61,7 @@ describe('evaluateFastKeyCorroboration', () => {
     linkDetectors: [],
     sameMailboxAccounts: 0,
     grant: { creditsReleased: 1000, inviteBonusPaid: 0 },
-    purchasedCredits: false,
+    paying: false,
     usage: [],
     ...overrides,
   });
@@ -90,12 +90,15 @@ describe('evaluateFastKeyCorroboration', () => {
     it('needs more than the released grant and invite bonus together', () => {
       const grant = { creditsReleased: 1000, inviteBonusPaid: 200 };
       expect(signals({ grant, usage: spread(1200) })).toEqual([]);
+      const beyond = evaluateFastKeyCorroboration(account({ grant, usage: spread(1500) }), NOW);
+      expect(beyond).toMatchObject({ signals: ['spendBeyondGrants'], spendGrantShare: 1.25 });
+      expect(beyond.explanation).toBe('Backed by: spent 1500 credits against 1200 granted at signup');
       expect(signals({ grant, usage: spread(1204) })).toEqual(['spendBeyondGrants']);
     });
 
-    it('does not hold for an account that bought credits or has no signup grant record', () => {
+    it('does not hold for a paying account or one that has no signup grant record', () => {
       expect(
-        signals({ usage: spread(4000), purchasedCredits: true, grant: { creditsReleased: 1500, inviteBonusPaid: 0 } })
+        signals({ usage: spread(4000), paying: true, grant: { creditsReleased: 1500, inviteBonusPaid: 0 } })
       ).not.toContain('spendBeyondGrants');
       expect(signals({ usage: spread(4000), grant: null })).toEqual([]);
     });
@@ -112,6 +115,20 @@ describe('evaluateFastKeyCorroboration', () => {
       const result = evaluateFastKeyCorroboration(account({ usage: [api(0, 100), api(300, 400), api(320, 250)] }), NOW);
       expect(result.signals).toEqual(['apiOnlyBurst']);
       expect(result.peakBurstGrantShare).toBeCloseTo(0.65);
+      expect(result.explanation).toBe(
+        'Backed by: spent 65% of its released grant within 60 minutes, only through the API'
+      );
+    });
+
+    it('is a share of the released grant alone, and needs one', () => {
+      const usage = [api(10, 700)];
+      expect(signals({ usage, grant: { creditsReleased: 1000, inviteBonusPaid: 500 } })).toEqual(['apiOnlyBurst']);
+      expect(
+        evaluateFastKeyCorroboration(
+          account({ usage: [api(10, 1)], grant: { creditsReleased: 0, inviteBonusPaid: 100 } }),
+          NOW
+        )
+      ).toMatchObject({ signals: [], peakBurstGrantShare: null });
     });
   });
 
@@ -119,8 +136,14 @@ describe('evaluateFastKeyCorroboration', () => {
     const daily = [api(10), api(DAY_MINUTES + 10), api(2 * DAY_MINUTES + 10)];
 
     it('holds with API use on each of the first three days once the account is 72 hours old', () => {
-      expect(signals({ usage: daily }, after(3 * DAY_MINUTES))).toEqual(['sustainedApiOnly']);
+      const sustained = evaluateFastKeyCorroboration(account({ usage: daily }), after(3 * DAY_MINUTES));
+      expect(sustained.signals).toEqual(['sustainedApiOnly']);
+      expect(sustained.explanation).toBe('Backed by: used only the API, on each of its first 3 days');
       expect(signals({ usage: daily }, after(3 * DAY_MINUTES - 1))).toEqual([]);
+    });
+
+    it('counts use in the signup minute, whose row starts before signup, as the first day', () => {
+      expect(signals({ usage: [api(-0.5), ...daily] })).toEqual(['sustainedApiOnly']);
     });
 
     it('does not hold with a day missing, even when used later', () => {

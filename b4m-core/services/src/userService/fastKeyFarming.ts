@@ -76,7 +76,7 @@ export function evaluateFastKeyFarming(
  * scriptedDrainMinShare and scriptedDrainMaxMinutes defaults (common/src/schemas/settings.ts).
  */
 export const FAST_KEY_CORROBORATION_THRESHOLDS = {
-  /** Lifetime spend above this multiple of the signup grants, on an account that never bought credits. */
+  /** Lifetime spend above this multiple of the signup grants, on an account that pays for nothing. */
   spendGrantShare: 1,
   /** At least this share of the released grant spent within burstMinutes. */
   burstGrantShare: 0.6,
@@ -94,7 +94,8 @@ export interface FastKeyCorroborationFacts {
   sameMailboxAccounts: number;
   /** Staged signup grant; null on an account without one, which leaves its spend unmeasurable. */
   grant: { creditsReleased: number; inviteBonusPaid: number } | null;
-  purchasedCredits: boolean;
+  /** Ever bought credits or holds an active plan: its spend is not only what the signup grants gave it. */
+  paying: boolean;
   /** Usage since signup, oldest first. */
   usage: IUsageMinute[];
 }
@@ -173,7 +174,7 @@ export function evaluateFastKeyCorroboration(facts: FastKeyCorroborationFacts, n
     ['link', links.length > 0, `linked to other accounts (${links.join(', ')})`],
     [
       'spendBeyondGrants',
-      !facts.purchasedCredits && grant !== null && spent > spendShare * granted,
+      !facts.paying && grant !== null && spent > spendShare * granted,
       `spent ${spent} credits against ${granted} granted at signup`,
     ],
     [

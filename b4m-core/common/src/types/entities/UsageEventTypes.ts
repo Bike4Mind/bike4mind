@@ -999,7 +999,7 @@ export interface IUserUsageActivity {
 export interface IUsageMinute {
   /** Start of the UTC minute. */
   at: Date;
-  /** Credits charged, write-offs included. */
+  /** Credits the account paid: charged less written off. */
   credits: number;
   apiEvents: number;
   /** Events not made with an API key. */

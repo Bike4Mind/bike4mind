@@ -1,5 +1,6 @@
 import { shadowDetectionRepository, usageEventRepository, User, userRepository } from '@bike4mind/database';
 import type { SignupGrant } from '@bike4mind/common';
+import { getActiveSubscriptionsForUser } from '@bike4mind/server-utils/entitlements/activeSubscriptions';
 import type { userService } from '@bike4mind/services';
 
 /**
@@ -23,10 +24,11 @@ export async function loadFastKeyCorroboration(
   }>();
   if (!user?.createdAt) return null;
   const signedUpAt = user.createdAt;
-  const [linkDetectors, sameMailbox, usage] = await Promise.all([
+  const [linkDetectors, sameMailbox, usage, plans] = await Promise.all([
     shadowDetectionRepository.findLinkDetectors({ userId, signupIp: user.signupMeta?.ip ?? null, signedUpAt }),
     userRepository.countSameMailboxPeers([userId]),
     usageEventRepository.usageTimelineByUser(userId, signedUpAt, now),
+    getActiveSubscriptionsForUser(userId),
   ]);
   return {
     signedUpAt,
@@ -38,7 +40,7 @@ export async function loadFastKeyCorroboration(
           inviteBonusPaid: user.signupGrant.inviteBonusPaid ?? 0,
         }
       : null,
-    purchasedCredits: !!user.lastCreditsPurchasedAt,
+    paying: !!user.lastCreditsPurchasedAt || plans.length > 0,
     usage,
   };
 }

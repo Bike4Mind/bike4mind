@@ -10,9 +10,11 @@ vi.mock('@bike4mind/database', () => ({
 vi.mock('@bike4mind/server-utils/entitlements/activeSubscriptions', () => ({
   getActiveSubscriptionsForUser: vi.fn(async () => []),
 }));
+vi.mock('./fastKeyCorroboration', () => ({ loadFastKeyCorroboration: vi.fn() }));
 vi.mock('@workers/cron/usagePatternSignals', () => ({ PERSONAL_KEY_FILTER: {} }));
 
 import { userService } from '@bike4mind/services';
+import { loadFastKeyCorroboration } from './fastKeyCorroboration';
 import {
   FAST_KEY_FARMING_MAX_AGE_MS,
   liveFastKeyFarmingDeps,
@@ -40,7 +42,7 @@ const corroboration = (
   linkDetectors: ['accountCampaign'],
   sameMailboxAccounts: 0,
   grant: { creditsReleased: 1000, inviteBonusPaid: 0 },
-  purchasedCredits: false,
+  paying: false,
   usage: [],
   ...overrides,
 });
@@ -75,7 +77,9 @@ describe('sweepFastKeyFarming', () => {
         detector: 'fastKeyFarming',
         policyVersion: 2,
         wouldAction: 'none',
-        summary: expect.stringContaining('linked to other accounts (account campaign)'),
+        summary:
+          '2FA enrolled 2 and first API key created 3 minutes after signup, with no usage outside the API. ' +
+          'Backed by: linked to other accounts (account campaign)',
         userIds: ['farm'],
         signals: expect.arrayContaining([
           expect.objectContaining({ key: 'minutesToMfa', observed: 2 }),
@@ -91,6 +95,42 @@ describe('sweepFastKeyFarming', () => {
     );
     // Corroboration is read only for the account whose sequence matched.
     expect(live.loadCorroboration).toHaveBeenCalledExactlyOnceWith('farm', NOW);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('records the measured value and threshold of each corroborating signal', async () => {
+    const live = deps({ farm: facts() });
+    const api = (minute: number, credits: number) => ({ at: after(minute), credits, apiEvents: 1, nonApiEvents: 0 });
+    live.loadCorroboration.mockResolvedValue(
+      corroboration({
+        sameMailboxAccounts: 1,
+        grant: { creditsReleased: 1000, inviteBonusPaid: 600 },
+        usage: [api(5, 700), api(25 * 60, 100)],
+      })
+    );
+
+    await sweepFastKeyFarming({ now: NOW, deps: live, onError: vi.fn() });
+
+    const [recorded] = live.recordOnce.mock.calls[0] as Parameters<FastKeyFarmingDeps['recordOnce']>;
+    expect(recorded.signals.slice(3).map(({ key, observed, threshold }) => [key, observed, threshold])).toEqual([
+      ['accountLinkKinds', 2, 1],
+      ['spendGrantShare', 0.5, 1],
+      ['peakBurstGrantShare', 0.7, 0.6],
+      ['activeApiDays', 2, 3],
+    ]);
+  });
+
+  it('skips an account deleted between the two reads, without counting it as failed', async () => {
+    const live = deps({ farm: facts() });
+    live.loadCorroboration.mockResolvedValue(null);
+    const onError = vi.fn();
+
+    expect(await sweepFastKeyFarming({ now: NOW, deps: live, onError })).toMatchObject({
+      recorded: 0,
+      uncorroborated: 0,
+      failed: 0,
+    });
+    expect(live.recordOnce).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
   });
 
@@ -139,6 +179,10 @@ describe('sweepFastKeyFarming', () => {
 });
 
 describe('liveFastKeyFarmingDeps', () => {
+  it('reads corroboration with the loader the stale-detection grader uses', () => {
+    expect(liveFastKeyFarmingDeps().loadCorroboration).toBe(loadFastKeyCorroboration);
+  });
+
   it.each([
     [73, true],
     [96, true],
