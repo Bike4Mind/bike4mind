@@ -7,6 +7,7 @@ import { resolveReprocessableFabFile } from '@server/files/resolveReprocessableF
 import { BadRequestError, NotFoundError, parseOrBadRequest } from '@bike4mind/server-utils/utils/errors';
 import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
+import { FILES_WRITE_SCOPES } from '@bike4mind/server-utils/files/fileScopes';
 import { Request } from 'express';
 import { z } from 'zod';
 
@@ -22,7 +23,7 @@ const RetryVectorizeInput = z.object({
  * automatic tries. Free, unless the file was refused for credits, access or a spend limit and so was never
  * paid for.
  */
-const handler = baseApi({ auth: 'jwtOnly' }).post(
+const handler = baseApi({ auth: 'jwtOnly', requiredScopes: FILES_WRITE_SCOPES }).post(
   asyncHandler(async (req: Request<unknown, unknown, z.infer<typeof RetryVectorizeInput>>, res) => {
     const { fabFileId, dataLakeId } = parseOrBadRequest(RetryVectorizeInput, req.body);
 
