@@ -33,11 +33,13 @@ function consentWith(set: PermissionRuleSet | null | Error) {
 const answering = (answer: BobConsentAnswer) => vi.fn(async () => answer);
 
 describe('BobSignedInConsent', () => {
-  it('asks with the agent browser key and says cookies stay on the computer', () => {
+  it('says cookies stay on the computer and what always allowing grants', () => {
     const prompt = bobConsentPrompt(URL_);
-    expect(prompt.key).toBe('browser-open-as-you:https://mail.example.com');
+    expect(prompt.message).toBe('Read mail.example.com signed in as you?');
     expect(prompt.detail).toContain('content and screenshots');
     expect(prompt.detail).toContain('cookies never leave this computer');
+    expect(prompt.detail).toContain('agent browser open and act on mail.example.com');
+    expect(prompt.detail).toContain('in every chat');
   });
 
   it('skips the card for a site the user always allowed', async () => {
@@ -54,6 +56,19 @@ describe('BobSignedInConsent', () => {
     );
     expect(await consent.allowed(URL_, ask)).toBe(false);
     expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('refuses when the www or bare twin of the site is denied', async () => {
+    const cases: [URL, string][] = [
+      [new URL('https://example.com/'), 'BrowserSite(domain:www.example.com)'],
+      [new URL('https://www.example.com/'), 'BrowserSite(domain:example.com)'],
+    ];
+    for (const [url, deny] of cases) {
+      const ask = answering('once');
+      const { consent } = consentWith(rules({ deny: [deny] }));
+      expect(await consent.allowed(url, ask)).toBe(false);
+      expect(ask).not.toHaveBeenCalled();
+    }
   });
 
   it('still asks under a wildcard allow or a rule for another site', async () => {

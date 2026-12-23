@@ -4,9 +4,6 @@ import type { PermissionRuleSet } from '../chat/permissions/rules';
 export type BobConsentAnswer = 'once' | 'always' | 'cancel';
 
 export interface BobConsentPrompt {
-  /** The agent browser's approval key for this site (chat/tools/browserTools.ts readAsYouApproval). */
-  key: string;
-  host: string;
   message: string;
   detail: string;
 }
@@ -38,14 +35,16 @@ export function bobSignedInUrl(raw: string): URL | null {
 
 export function bobConsentPrompt(url: URL): BobConsentPrompt {
   return {
-    key: `browser-open-as-you:${url.origin}`,
-    host: url.hostname,
     message: `Read ${url.hostname} signed in as you?`,
     detail:
       `Bob opens ${url.origin} off screen with your imported sign-in, then uploads the pages' content and ` +
-      'screenshots so its readers can read them. Your cookies never leave this computer.',
+      'screenshots so its readers can read them. Your cookies never leave this computer.\n\n' +
+      `"Always allow this site" also lets the agent browser open and act on ${url.hostname} signed in as you, ` +
+      'in every chat.',
   };
 }
+
+const twinOf = (host: string) => (host.startsWith('www.') ? host.slice(4) : `www.${host}`);
 
 /**
  * The per-site consent the agent browser asks before acting on a signed-in page, asked outside a chat.
@@ -58,7 +57,9 @@ export class BobSignedInConsent {
   async allowed(url: URL, ask: BobAskConsent | undefined): Promise<boolean> {
     const rules = await this.deps.rules().catch(() => null);
     const verdict = rules?.evaluate({ tool: SIGNED_IN_TOOL, host: url.hostname });
-    if (verdict?.decision === 'deny') return false;
+    // The capture reads www and the bare host as one site, so a deny on either refuses.
+    const twin = rules?.evaluate({ tool: SIGNED_IN_TOOL, host: twinOf(url.hostname) });
+    if (verdict?.decision === 'deny' || twin?.decision === 'deny') return false;
     if (verdict?.decision === 'allow' && signedInSiteOf(verdict.rule.text) !== null) return true;
     if (!ask) return false;
     const answer = await ask(bobConsentPrompt(url));

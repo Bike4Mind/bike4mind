@@ -14,6 +14,7 @@ vi.mock('../platform', () => ({
   },
   isWindows: false,
 }));
+vi.mock('@shared/signedInReads', () => ({ SIGNED_IN_READS_ENABLED: true }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -144,6 +145,34 @@ describe('the Read signed in switch', () => {
     await typeUrl('acme.io');
     await pastCoveragePause();
     expect(byTestId('bob-signed-in-switch')).toBeNull();
+  });
+
+  it('asks again after an import on the same form, and shows the switch', async () => {
+    const { api, usesImportedCookies } = fakeApi(false);
+    const cookies = api.cookies as unknown as Record<string, unknown>;
+    cookies.state = vi.fn(async () => ({
+      ok: true,
+      state: { supported: true, unsupported: '', sites: [] },
+    }));
+    cookies.profiles = vi.fn(async () => ({ ok: true, profiles: [{ dir: 'Default', name: 'Me', primary: true }] }));
+    cookies.hosts = vi.fn(async () => ({ ok: true, hosts: [{ host: 'mail.example.com', cookies: 3 }] }));
+    cookies.importSites = vi.fn(async () => ({
+      ok: true,
+      state: { supported: true, unsupported: '', sites: [{ host: 'mail.example.com', cookies: 3, profile: 'Me' }] },
+      imported: [{ host: 'mail.example.com', cookies: 3 }],
+      skipped: [],
+    }));
+    await mount(api);
+    await typeUrl('mail.example.com');
+    await pastCoveragePause();
+    expect(byTestId('bob-signed-in-switch')).toBeNull();
+
+    usesImportedCookies.mockResolvedValue({ ok: true, signedIn: true });
+    await act(async () => byTestId('bob-import-cookies')?.click());
+    await act(async () => byTestId('bob-cookies-confirm')?.click());
+    await pastCoveragePause();
+    expect(usesImportedCookies).toHaveBeenCalledTimes(2);
+    expect(byTestId('bob-signed-in-switch')).not.toBeNull();
   });
 
   it('stays hidden off macOS and never asks main', async () => {

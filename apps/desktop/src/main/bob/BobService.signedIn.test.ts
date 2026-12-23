@@ -46,6 +46,7 @@ function setup(
     put?: BobPut;
     startRun?: unknown;
     startCapture?: unknown;
+    covered?: boolean;
   } = {}
 ) {
   const startRun = options.startRun ?? vi.fn().mockResolvedValue(undefined);
@@ -54,17 +55,19 @@ function setup(
   const capture = vi.fn(async () => options.captured ?? CAPTURED);
   const allowed = vi.fn(async () => options.allowed ?? true);
   const put = vi.fn<BobPut>(options.put ?? (async () => ({ ok: true, status: 200 })));
+  const usesImportedCookies = vi.fn(() => ({ ok: true as const, signedIn: options.covered ?? true }));
+  const payer = vi.fn(async () => ({ organization_id: 'org1' as string | null }));
   const service = new BobService({
-    cookies: {} as unknown as BobCookies,
+    cookies: { usesImportedCookies } as unknown as BobCookies,
     client: () => client,
     scopeKey: () => 'srv|u1',
-    payer: vi.fn(async () => ({ organization_id: 'org1' as string | null })),
+    payer,
     poller: {} as unknown as BobRunPoller,
     comparisonPoller: {} as unknown as BobComparisonPoller,
     reportSession: () => null,
     signedIn: { capture, consent: { allowed }, put },
   });
-  return { service, startRun, startCapture, capture, allowed, put };
+  return { service, startRun, startCapture, capture, allowed, put, payer, usesImportedCookies };
 }
 
 const ask: BobAskConsent = async () => 'once';
@@ -186,6 +189,30 @@ describe('BobService.start signed in', () => {
       error: 'No runs left today.',
     });
     expect(put).toHaveBeenCalledTimes(3);
+  });
+
+  it('refuses without asking when the imported cookies no longer cover the site', async () => {
+    const { service, allowed, capture, startRun, usesImportedCookies } = setup({ covered: false });
+    expect(await service.start({ url: 'mail.example.com', signedIn: true }, ask)).toMatchObject({
+      ok: false,
+      kind: 'failed',
+    });
+    expect(usesImportedCookies).toHaveBeenCalledWith({ url: 'https://mail.example.com/' });
+    expect(allowed).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+    expect(startRun).not.toHaveBeenCalled();
+  });
+
+  it('reads the payer before the capture, so a switch mid-capture cannot bill another account', async () => {
+    const { service, payer, capture, startRun } = setup();
+    capture.mockImplementation(async () => {
+      payer.mockResolvedValue({ organization_id: 'org2' });
+      return CAPTURED;
+    });
+    const result = await service.start({ url: 'mail.example.com', signedIn: true }, ask);
+    if (!result.ok) throw new Error(result.error);
+    expect(payer).toHaveBeenCalledOnce();
+    expect(startRun).toHaveBeenCalledWith(expect.objectContaining({ organizationId: 'org1' }));
   });
 
   it('refuses an address it cannot read before asking', async () => {

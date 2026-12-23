@@ -1,5 +1,5 @@
 import { BobApiError, type BobApiClient, type BobCaptureUpload } from './BobApiClient';
-import type { BobCaptureBundle, BobCaptureScreenshots } from './BobSignedInCapture';
+import { bobCaptureSizes, type BobCaptureBundle, type BobCaptureScreenshots } from './BobSignedInCapture';
 
 export type BobPut = (
   url: string,
@@ -21,10 +21,7 @@ export async function uploadBobCapture(
   put: BobPut = fetchPut
 ): Promise<string> {
   const bundleBody = new Uint8Array(Buffer.from(JSON.stringify(bundle), 'utf8'));
-  const { captureId, uploads } = await client.startCapture({
-    bundleBytes: bundleBody.length,
-    pages: screenshots.map(({ desktop, phone }) => ({ desktop: desktop.length, phone: phone.length })),
-  });
+  const { captureId, uploads } = await client.startCapture(bobCaptureSizes(bundle, screenshots));
   const objects: [BobCaptureUpload, Uint8Array][] = [
     [uploads.bundle, bundleBody],
     ...screenshots.flatMap((shots, i): [BobCaptureUpload, Uint8Array][] => [

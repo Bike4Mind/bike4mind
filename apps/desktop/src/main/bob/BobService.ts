@@ -181,6 +181,13 @@ export class BobService {
     const client = this.deps.client();
     if (!client) return SIGNED_OUT;
     const { signedIn, ...fields } = request.data;
+    let organizationId: string | null;
+    try {
+      // Read before a signed-in capture, so switching account mid-capture cannot bill another one.
+      organizationId = (await this.deps.payer()).organization_id;
+    } catch (error) {
+      return failureOf(error, 'Starting the read');
+    }
     let capture: { signedIn: true; captureId: string } | Record<string, never> = {};
     if (signedIn) {
       const prepared = await this.prepareSignedIn(client, fields.url, ask);
@@ -189,8 +196,7 @@ export class BobService {
     }
     const runId = randomUUID();
     try {
-      const { organization_id } = await this.deps.payer();
-      await client.startRun({ ...fields, ...capture, runId, organizationId: organization_id });
+      await client.startRun({ ...fields, ...capture, runId, organizationId });
     } catch (error) {
       return failureOf(error, 'Starting the read');
     }
@@ -207,6 +213,14 @@ export class BobService {
     if (!signedIn) return { ok: false, kind: 'failed', error: 'Signed-in reads are not available in this app.' };
     const url = bobSignedInUrl(rawUrl);
     if (!url) return { ok: false, kind: 'failed', error: 'That is not an address Bob reads.', field: 'url' };
+    const covered = this.deps.cookies.usesImportedCookies({ url: url.href });
+    if (!covered.ok || !covered.signedIn) {
+      return {
+        ok: false,
+        kind: 'failed',
+        error: 'Bob has no imported sign-in for this site. Import it again to read it signed in.',
+      };
+    }
     if (!(await signedIn.consent.allowed(url, ask))) {
       return { ok: false, kind: 'refused', error: 'Bob did not read this site signed in: you did not allow it.' };
     }

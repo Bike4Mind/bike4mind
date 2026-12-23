@@ -91,15 +91,20 @@ export function registerBob(
         isCurrent: () => auth.getSessionBoundApiClient() === session,
       };
     },
-    signedIn: {
-      capture: url => new BobSignedInCapture().capture(url),
-      consent: new BobSignedInConsent({
-        rules: async () => (await options.permissions?.()?.rulesFor({ project: null, workingDirectory: null })) ?? null,
-        remember: async rules => {
-          await options.permissions?.()?.rememberAllows(rules);
-        },
-      }),
-    },
+    ...(SIGNED_IN_READS_ENABLED
+      ? {
+          signedIn: {
+            capture: (url: string) => new BobSignedInCapture().capture(url),
+            consent: new BobSignedInConsent({
+              rules: async () =>
+                (await options.permissions?.()?.rulesFor({ project: null, workingDirectory: null })) ?? null,
+              remember: async rules => {
+                await options.permissions?.()?.rememberAllows(rules);
+              },
+            }),
+          },
+        }
+      : {}),
   });
 
   let scope = bobScopeKeyOf(auth.getState());

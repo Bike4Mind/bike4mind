@@ -28,6 +28,7 @@ import { BobPanels } from './BobPanels';
 import { BobReaders } from './BobReaders';
 import { BobSignedInSites } from './BobSignedInSites';
 import { isMac } from '../platform';
+import { SIGNED_IN_READS_ENABLED } from '@shared/signedInReads';
 import {
   BOB_PACKS,
   DEFAULT_PACK_ID,
@@ -187,10 +188,12 @@ const CLASSIFY_PAUSE_MS = 1500;
 const COVERAGE_PAUSE_MS = 400;
 
 /** Whether Bob's imported cookies cover this site; always false off macOS, where nothing is imported. */
-function useSignedInCoverage(api: BobApi, site: string): boolean {
+function useSignedInCoverage(api: BobApi, site: string, jarVersion: number): boolean {
   const [covered, setCovered] = useState<{ site: string; signedIn: boolean } | null>(null);
+  const enabled = isMac && SIGNED_IN_READS_ENABLED;
   useEffect(() => {
-    if (!isMac || !looksLikeSite(site)) return;
+    setCovered(null);
+    if (!enabled || !looksLikeSite(site)) return;
     let live = true;
     const timer = setTimeout(() => {
       api.cookies.usesImportedCookies({ url: site }).then(
@@ -204,8 +207,8 @@ function useSignedInCoverage(api: BobApi, site: string): boolean {
       live = false;
       clearTimeout(timer);
     };
-  }, [api, site]);
-  return isMac && covered?.site === site && covered.signedIn;
+  }, [api, site, jarVersion, enabled]);
+  return enabled && covered?.site === site && covered.signedIn;
 }
 
 const looksLikeSite = (value: string) => /\S\.\S/.test(value);
@@ -241,6 +244,8 @@ function BobReadStart({
   const [choice, setChoice] = useState<PanelChoice>(DEFAULT_CHOICE);
   const [offer, setOffer] = useState<SuggestionFor | null>(null);
   const [readSignedIn, setReadSignedIn] = useState(false);
+  const [jarVersion, setJarVersion] = useState(0);
+  const jarChanged = useCallback(() => setJarVersion(version => version + 1), []);
   const asked = useRef<{ site: string } | null>(null);
   const latest = useRef(api);
   latest.current = api;
@@ -262,7 +267,7 @@ function BobReadStart({
   const customReaders = !!customPanel?.readers.some(isCustomReaderId);
   const shortPanel = customPanel && customPanel.readers.length < PANEL_READERS_MIN ? customPanel : undefined;
   const { quota, quotaError } = useBobQuota(api, payer?.id, customReaders);
-  const signedInCovered = useSignedInCoverage(api, site);
+  const signedInCovered = useSignedInCoverage(api, site, jarVersion);
   const signedIn = signedInCovered && readSignedIn;
 
   const choose = useCallback((next: PanelChoice) => {
@@ -484,7 +489,7 @@ function BobReadStart({
               </FormHelperText>
             )}
           </FormControl>
-          <BobSignedInSites cookies={api.cookies} />
+          <BobSignedInSites cookies={api.cookies} onChange={jarChanged} />
         </Box>
       </form>
       <FailureAlert
