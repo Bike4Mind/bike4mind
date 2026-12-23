@@ -130,6 +130,8 @@ jobs:
   comment:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # Step-level continue-on-error does not cover a lost runner or a failed action download, which would end this job red and fail CI Complete.
+    continue-on-error: true
     needs: verify-docs-build
     # Fork PRs get a read-only GITHUB_TOKEN, so createComment would 403: skip the job instead.
     if: >-
