@@ -136,4 +136,30 @@ describe('InviteModel — findAllByPendingUserIdOrEmail / countPendingByUserId (
     expect(result.every(invite => !invite.expiresAt || new Date(invite.expiresAt) > new Date())).toBe(true);
     await expect(inviteRepository.countPendingByUserId(userId)).resolves.toBe(2);
   });
+
+  it('pages newest first across all pending invites, not within an arbitrary page', async () => {
+    const userId = await insertUserWithEmail('pager@example.com');
+    // Inserted oldest first, so paging in natural order would put the newest invite last.
+    const ids: string[] = [];
+    for (const day of [1, 2, 3]) {
+      const createdAt = new Date(Date.UTC(2026, 0, day));
+      const { insertedId } = await Invite.collection.insertOne({
+        type: InviteType.Project,
+        documentId: new mongoose.Types.ObjectId().toString(),
+        remaining: 1,
+        recipients: { pending: ['pager@example.com'], accepted: [], refused: [] },
+        createdAt,
+        updatedAt: createdAt,
+      });
+      ids.push(insertedId.toString());
+    }
+
+    const pageIds = async (page: number) => {
+      const invites = await inviteRepository.findAllByPendingUserIdOrEmail(userId, { limit: 2, page });
+      return invites.map(invite => String(invite.id));
+    };
+
+    expect(await pageIds(1)).toEqual([ids[2], ids[1]]);
+    expect(await pageIds(2)).toEqual([ids[0]]);
+  });
 });
