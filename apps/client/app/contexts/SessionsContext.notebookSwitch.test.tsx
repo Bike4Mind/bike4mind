@@ -104,14 +104,14 @@ describe('SessionsContext - deep research auto-disable on notebook switch', () =
     vi.useRealTimers();
   });
 
-  it('drops deep_research from the tools and shows the toast when switching from notebook A to B', () => {
+  it('drops deep_research from the tools and shows the toast when opening notebook B', async () => {
     mockTools = ['deep_research', 'web_search'];
     const { result } = setup();
 
     act(() => result.current.setCurrentSessionId('notebook-a'));
     expect(mockSetLLM).not.toHaveBeenCalled();
 
-    act(() => result.current.setCurrentSessionId('notebook-b'));
+    await act(() => result.current.changeSession('notebook-b'));
     expect(mockSetLLM).toHaveBeenCalledTimes(1);
     expect(mockSetLLM).toHaveBeenCalledWith({ tools: ['web_search'] });
 
@@ -121,6 +121,18 @@ describe('SessionsContext - deep research auto-disable on notebook switch', () =
     act(() => vi.advanceTimersByTime(1));
     expect(mockToast.info).toHaveBeenCalledTimes(1);
     expect(mockToast.info).toHaveBeenCalledWith(DEEP_RESEARCH_TOAST);
+  });
+
+  it('drops deep_research and shows the toast when New Chat clears the saved notebook', () => {
+    mockTools = ['deep_research', 'web_search'];
+    const { result } = setup();
+
+    act(() => result.current.setCurrentSessionId('notebook-a'));
+    act(() => result.current.setCurrentSessionId(null));
+    expect(mockSetLLM).toHaveBeenCalledExactlyOnceWith({ tools: ['web_search'] });
+
+    act(() => vi.advanceTimersByTime(1000));
+    expect(mockToast.info).toHaveBeenCalledExactlyOnceWith(DEEP_RESEARCH_TOAST);
   });
 
   it('keeps deep_research when a new chat swaps its optimistic id for the saved one', () => {
