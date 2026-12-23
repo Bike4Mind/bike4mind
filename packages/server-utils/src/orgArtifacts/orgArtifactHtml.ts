@@ -108,8 +108,8 @@ const MAX_BYTES = 10_000_000;
 const MAX_MILLISECONDS = 3_000;
 /** Longer than on save, so a page saved on a quiet server still opens on a busy one. */
 const MAX_MILLISECONDS_TO_SHOW = 10_000;
-/** How much is parsed between looks at the clock. */
-const PARSED_AT_ONCE = 4_096;
+/** How much is parsed between looks at the clock. Small pieces make one long value, like a big picture, slow. */
+const PARSED_AT_ONCE = 65_536;
 /** A page settles in one pass, or two when its nesting is invalid. */
 const MAX_PASSES = 4;
 

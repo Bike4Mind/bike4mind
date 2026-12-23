@@ -58,7 +58,7 @@ async function summarize(rows: Accessible[]): Promise<OrgArtifactSummary[]> {
 
 /**
  * Copies the caller can open, across every organization they belong to, or a 404 when sharing is off
- * everywhere and there is nothing to read. `deleted` lists the ones they can still restore instead.
+ * everywhere and there is nothing to read or restore. `deleted` lists the ones they can still restore instead.
  */
 export async function listOrgArtifacts(
   user: IUserDocument,
@@ -87,16 +87,16 @@ export async function listOrgArtifacts(
   const roleById = new Map(memberRoles.map(row => [row.orgArtifactId, row.role]));
 
   // Narrows the page only. resolveOrgArtifactRole below decides what is returned.
-  const filter: QueryFilter<IOrgArtifact> = {
+  const filterFor = (onlyDeleted: boolean): QueryFilter<IOrgArtifact> => ({
     organizationId: { $in: [...organizationById.keys()] },
-    deletedAt: deleted ? { $gte: orgArtifactEraseCutoff() } : null,
+    deletedAt: onlyDeleted ? { $gte: orgArtifactEraseCutoff() } : null,
     $or: [
       { organizationId: { $in: managedIds } },
-      { _id: { $in: memberRoles.filter(row => !deleted || row.role === 'manage').map(row => row.orgArtifactId) } },
-      ...(deleted ? [] : [{ everyoneRole: { $ne: null } }]),
+      { _id: { $in: memberRoles.filter(row => !onlyDeleted || row.role === 'manage').map(row => row.orgArtifactId) } },
+      ...(onlyDeleted ? [] : [{ everyoneRole: { $ne: null } }]),
     ],
-  };
-  const found = await OrgArtifactModel.find(filter)
+  });
+  const found = await OrgArtifactModel.find(filterFor(deleted))
     .sort({ updatedAt: -1, _id: -1 })
     .skip((page - 1) * ORG_ARTIFACT_PAGE_SIZE)
     .limit(ORG_ARTIFACT_PAGE_SIZE + 1)
@@ -114,7 +114,9 @@ export async function listOrgArtifacts(
     return role ? [{ artifact, organization, role }] : [];
   });
   const sharable = organizations.filter((_, index) => isOn[index]);
-  if (sharable.length === 0 && rows.length === 0) throw new NotFoundError('Not found');
+  // The list is also the way to the deleted copies, so it stays while there is one to restore.
+  if (sharable.length === 0 && rows.length === 0 && (deleted || !(await OrgArtifactModel.exists(filterFor(true)))))
+    throw new NotFoundError('Not found');
   return {
     organizations: sharable.map(({ id, name }) => ({ id, name })),
     items: await summarize(rows),

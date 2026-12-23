@@ -675,6 +675,20 @@ describe('while sharing is off', () => {
     expect(data.items).toHaveLength(1);
     expect((await call(collection, 'GET', as('member'))).status).toBe(404);
   });
+
+  it('keeps the list for someone whose only copy is deleted but can be restored', async () => {
+    await remove('sharer');
+    setting.on.clear();
+    const { status, data } = await call<OrgArtifactListResponse>(collection, 'GET', as('sharer'));
+    expect({ status, items: data.items }).toEqual({ status: 200, items: [] });
+    expect((await call(collection, 'GET', as('viewer'))).status).toBe(404);
+
+    await OrgArtifactModel.updateOne(
+      { _id: world.id },
+      { $set: { deletedAt: new Date(Date.now() - 31 * 86_400_000) } }
+    );
+    expect((await call(collection, 'GET', as('sharer'))).status).toBe(404);
+  });
 });
 
 it('leaves no role behind for a former member', async () => {
