@@ -126,7 +126,7 @@
     "openapi:generate:deployment": "tsx src/openapi/generateDeployment.ts"
   },
   "devDependencies": {
-    "@asteasolutions/zod-to-openapi": "^9.1.0",
+    "@asteasolutions/zod-to-openapi": "^9.3.0",
     "tsdown": "^0.22.3",
     "tsx": "4.23.0",
     "typescript": "^6.0.3",
@@ -137,6 +137,6 @@
     "axios": "1.21.0",
     "dayjs": "^1.11.23",
     "yaml": "^2.9.1",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   }
 }

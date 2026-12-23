@@ -44,7 +44,7 @@
     "graphql": "^17.1.0",
     "node-pty": "1.2.0-beta.15",
     "unpdf": "^1.6.2",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@bike4mind/agents": "workspace:*",

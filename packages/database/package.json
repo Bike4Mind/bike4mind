@@ -97,7 +97,7 @@
     "mongoose": "^9.13.6",
     "mongoose-lean-virtuals": "^2.1.0",
     "sst": "4.17.1",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^4.1.12",
