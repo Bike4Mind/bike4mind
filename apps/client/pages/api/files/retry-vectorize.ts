@@ -1,0 +1,63 @@
+import { hasChunkContent, isFreeRescue } from '@bike4mind/common';
+import { fabFileRepository } from '@bike4mind/database';
+import { asyncHandler } from '@server/middlewares/asyncHandler';
+import { baseApi } from '@server/middlewares/baseApi';
+import { consumeFileUploadBudget } from '@server/files/fileUploadBudget';
+import { resolveReprocessableFabFile } from '@server/files/resolveReprocessableFabFile';
+import { BadRequestError, NotFoundError, parseOrBadRequest } from '@bike4mind/server-utils/utils/errors';
+import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
+import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
+import { Request } from 'express';
+import { z } from 'zod';
+
+const RetryVectorizeInput = z.object({
+  fabFileId: z.string().min(1),
+  dataLakeId: z.string().min(1).optional(),
+});
+
+/**
+ * POST /api/files/retry-vectorize  { fabFileId, dataLakeId? }
+ *
+ * Embeds only the chunks still missing vectors (no re-chunk) and gives the file a fresh set of
+ * automatic tries. Free, unless the file was refused for credits, access or a spend limit and so was never
+ * paid for.
+ */
+const handler = baseApi({ auth: 'jwtOnly' }).post(
+  asyncHandler(async (req: Request<unknown, unknown, z.infer<typeof RetryVectorizeInput>>, res) => {
+    const { fabFileId, dataLakeId } = parseOrBadRequest(RetryVectorizeInput, req.body);
+
+    const fabFile = await resolveReprocessableFabFile(req, fabFileId, dataLakeId);
+    if (!fabFile) throw new NotFoundError('FabFile not found');
+    if (fabFile.isChunking) throw new BadRequestError('FabFile is currently being chunked');
+    if (!hasChunkContent(fabFile) || fabFile.vectorized) throw new BadRequestError('FabFile has nothing to retry');
+
+    const queueUrl = getSourceQueueUrl('fabFileChunkQueue');
+    if (!queueUrl) throw new Error('Chunk queue URL not found');
+
+    await consumeFileUploadBudget(req, 1);
+
+    const previous = await fabFileRepository.claimVectorizeRetry(fabFileId);
+    if (!previous) throw new BadRequestError('FabFile is already being retried');
+
+    try {
+      const messageId = await sendToQueue(queueUrl, {
+        fabFileId,
+        // The owner, not the caller, so chunk policy and spend attribution do not change.
+        userId: fabFile.userId,
+        repair: isFreeRescue(previous.vectorizeFailureCause),
+      });
+      return res.json({ messageId });
+    } catch (err) {
+      await fabFileRepository.restoreVectorizeRetry(fabFileId, previous);
+      throw err;
+    }
+  })
+);
+
+export const config = {
+  api: {
+    externalResolver: true,
+  },
+};
+
+export default handler;
