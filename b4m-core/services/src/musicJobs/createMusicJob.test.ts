@@ -105,6 +105,27 @@ describe('createMusicJob', () => {
     expect(vi.mocked(deps.assertModelAdmission).mock.lastCall?.[5]).toBe(true);
   });
 
+  it('refuses a free account over its daily limit before holding credits, only while credits are enforced', async () => {
+    const refusal = { message: 'limit reached', retryAfterSeconds: 60 };
+    const checkDailySpendCap = vi.fn(async () => refusal);
+    const { deps } = makeDeps({ checkDailySpendCap });
+    expect(await createMusicJob({ user, request: validRequest, source: 'api' }, deps)).toEqual({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      ...refusal,
+    });
+    expect(checkDailySpendCap).toHaveBeenCalledWith({ userId: user.id, billingOrganizationId: user.organizationId });
+    expect(holdCredits).not.toHaveBeenCalled();
+
+    const { deps: free } = makeDeps({
+      checkDailySpendCap,
+      getSettings: async () => ({ enforceCredits: false, musicGeneration: undefined }),
+    });
+    expect(await createMusicJob({ user, request: validRequest, source: 'api' }, free)).toMatchObject({ ok: true });
+    expect(checkDailySpendCap).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses a paid-only model before holding credits or enqueuing work', async () => {
     const { deps } = makeDeps();
     const refusal = new Error('paid plan required');

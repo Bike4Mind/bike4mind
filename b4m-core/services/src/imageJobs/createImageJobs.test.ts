@@ -554,6 +554,21 @@ describe('createImageJobs', () => {
       expect(result.created).toBe(true);
     });
 
+    it('refuses the whole batch over a daily limit before any hold', async () => {
+      const refusal = { message: 'limit reached', retryAfterSeconds: 60 };
+      const checkDailySpendCap = vi.fn(async () => refusal);
+      const { deps } = makeDeps({ checkDailySpendCap });
+      expect(await run(deps, validRequest, { count: 2 })).toEqual({
+        ok: false,
+        status: 429,
+        code: 'daily_limit_reached',
+        ...refusal,
+      });
+      expect(checkDailySpendCap).toHaveBeenCalledTimes(1);
+      expect(holdCredits).not.toHaveBeenCalled();
+      expect(deps.enqueue).not.toHaveBeenCalled();
+    });
+
     it('refuses with 400 storage_quota_exceeded when the Files quota lacks room, sized per new job', async () => {
       const storage = { limit: 1 } as unknown as StorageLimitErrorInfo;
       const { deps } = makeDeps({ checkStorageFor: vi.fn(async () => storage) });

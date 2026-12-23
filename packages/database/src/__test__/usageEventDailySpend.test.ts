@@ -114,6 +114,27 @@ describe('UsageEventRepository.findDailySpendByUser', () => {
     expect(await usageEventRepository.findDailySpendByUser('user-a', today())).toBe(75);
     expect(await usageEventRepository.findDailySpendByUser('user-b', today())).toBe(0);
   });
+
+  it('narrows the sum to the given features, still personal and since midnight', async () => {
+    const add = (creditsCharged: number, overrides: Record<string, unknown>) =>
+      UsageEvent.create({
+        ...baseEvent,
+        requestId: `req-${++seedIndex}`,
+        userId: 'user-a',
+        ownerId: 'user-a',
+        creditsCharged,
+        ...overrides,
+      });
+    await add(10, { feature: 'image_generation' });
+    await add(5, { feature: 'image_edit' });
+    await add(100, { feature: 'chat' });
+    await add(100, { feature: 'image_edit', ownerId: 'org-1', ownerType: CreditHolderType.Organization });
+    await add(100, { feature: 'image_edit', createdAt: new Date(today().getTime() - 1) });
+    const sum = (features: Parameters<typeof usageEventRepository.findDailySpendByUserForFeatures>[2]) =>
+      usageEventRepository.findDailySpendByUserForFeatures('user-a', today(), features);
+    expect(await sum(['image_generation', 'image_edit'])).toBe(15);
+    expect(await sum(['video_generation'])).toBe(0);
+  });
 });
 
 describe('UsageEventRepository.systemCostUsdByUserSince', () => {

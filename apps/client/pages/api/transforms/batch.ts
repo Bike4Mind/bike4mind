@@ -152,6 +152,7 @@ const handler = baseApi({
 
   const reservation = await reserveCompletionCredits(req, ceilingUsd, 'batch transforms', {
     holdTtlMs: BATCH_CREDIT_HOLD_TTL_MS,
+    freeTierFeature: 'chat',
   });
 
   let submitted: Awaited<ReturnType<typeof service.submitBatch>>;

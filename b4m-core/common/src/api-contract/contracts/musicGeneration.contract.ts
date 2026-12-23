@@ -137,7 +137,11 @@ export const createMusicGenerationContract = defineEndpoint({
         '(`invalid_idempotency_key`, `idempotency_key_reused`).',
       schema: MusicGenerationErrorResponseSchema,
     },
-    429: rateLimited,
+    429: {
+      description:
+        'Rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`).',
+      schema: ApiErrorSchema,
+    },
   },
   emitsRateLimitHeaders: true,
   codeSample: {

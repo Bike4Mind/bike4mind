@@ -1,5 +1,6 @@
 import { keySpendMeterDb } from '../billing/keySpendMeter';
 import { mediaModelAdmissionFor } from '../billing/assertMediaModelAdmission';
+import { featureDailyLimitCheck } from '../billing/freeTierFeatureDailyLimit';
 import { createWriteStream } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -460,6 +461,7 @@ export const getVideoJobDeps = (): VideoJobDeps => {
 export const getCreateVideoJobDeps = (): CreateVideoJobDeps => ({
   ...getVideoJobDeps(),
   assertModelAdmission: mediaModelAdmissionFor('video').assert,
+  checkDailySpendCap: featureDailyLimitCheck('video', logger),
   engine: getGenerationJobEngine(),
 });
 
@@ -493,6 +495,7 @@ export const getMusicJobDeps = (): MusicJobDeps => {
 export const getCreateMusicJobDeps = (): CreateMusicJobDeps => ({
   ...getMusicJobDeps(),
   assertModelAdmission: mediaModelAdmissionFor('music').assert,
+  checkDailySpendCap: featureDailyLimitCheck('music', logger),
   engine: getGenerationJobEngine(),
   checkStorageFor,
 });
@@ -567,6 +570,7 @@ export const getImageJobDeps = (): ImageJobDeps => {
 export const getCreateImageJobsDeps = (): CreateImageJobsDeps => ({
   ...getImageJobDeps(),
   assertModelAdmission: mediaModelAdmissionFor('image').assert,
+  checkDailySpendCap: featureDailyLimitCheck('image', logger),
   engine: getGenerationJobEngine(),
   checkStorageFor,
 });

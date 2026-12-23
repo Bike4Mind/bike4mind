@@ -318,7 +318,9 @@ Return only the edited content without any markdown code blocks or explanations.
           }
           const ceilingUsd = completionRequestCeilingUsd(modelInfo, messages, maxTokens);
           const runCeilingUsd = completionRequestCeilingUsd(runModelInfo, messages, maxTokens);
-          const reservation = await reserveCompletionCredits(req, ceilingUsd, 'AI file editing');
+          const reservation = await reserveCompletionCredits(req, ceilingUsd, 'AI file editing', {
+            freeTierFeature: 'chat',
+          });
 
           let editedContent = '';
           const usage: CompletionUsage = {};

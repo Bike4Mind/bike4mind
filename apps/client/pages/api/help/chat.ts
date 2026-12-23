@@ -192,7 +192,7 @@ const handler = baseApi()
           ) + getTextModelCost(priced, HELP_CONTEXT_TOKEN_ALLOWANCE, 0);
         const ceilingUsd = ceilingFor(modelInfo);
         const runCeilingUsd = ceilingFor(runModelInfo);
-        const reservation = await reserveCompletionCredits(req, ceilingUsd, 'help chat');
+        const reservation = await reserveCompletionCredits(req, ceilingUsd, 'help chat', { freeTierFeature: 'chat' });
 
         let responseText = '';
         let relevantArticles: RelevantArticle[];

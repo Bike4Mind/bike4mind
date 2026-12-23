@@ -323,6 +323,22 @@ describe('POST /api/v1/image-jobs', () => {
     expect(res._getJSONData()).toMatchObject({ errorCode, error: 'refused' });
   });
 
+  it('maps a daily limit refusal to 429 daily_free_limit_reached with Retry-After', async () => {
+    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    createImageJobs.mockResolvedValue({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      message: 'limit reached',
+      retryAfterSeconds: 90,
+    });
+    const { req, res } = post(base);
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(429);
+    expect(res._getJSONData()).toMatchObject({ errorCode: 'daily_free_limit_reached', error: 'limit reached' });
+    expect(String(res.getHeader('Retry-After'))).toBe('90');
+  });
+
   it('maps a storage refusal to 400 storage_limit_exceeded with the quota detail', async () => {
     validateWithScopes([ApiKeyScope.AI_GENERATE]);
     const storage = {

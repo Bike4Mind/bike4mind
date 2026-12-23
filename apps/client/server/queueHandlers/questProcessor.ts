@@ -105,6 +105,7 @@ import {
   checkFreeTierDailySpendCap,
   isFreeTierDailyCapError,
 } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { imageModerationIncidents } from '@bike4mind/server-utils/moderation/imageModerationIncidents';
@@ -397,6 +398,12 @@ export async function processQuest(
         user: storedUser,
         billingOrganizationId: params.organizationId,
         usageEventRepository,
+        logger,
+      });
+      await checkFreeTierFeatureDailyLimit({
+        user: storedUser,
+        feature: 'chat',
+        billingOrganizationId: params.organizationId,
         logger,
       });
     } catch (error) {

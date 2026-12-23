@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { createCutoutJob } from '@bike4mind/services/imageJobs';
 import { requireStudioFeature } from '@bike4mind/server-utils/middlewares/studioFeatureFlag';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { perUserRateLimit } from '@server/middlewares/perUserRateLimit';
@@ -45,7 +46,10 @@ const handler = baseApi({ auth: 'jwtOnly' })
         },
         getCreateImageJobsDeps()
       );
-      if (!result.ok) return res.status(result.status).json(imageJobRefusalBody(result));
+      if (!result.ok) {
+        if (result.code === 'daily_limit_reached') throw dailyLimitError(result);
+        return res.status(result.status).json(imageJobRefusalBody(result));
+      }
       return res.status(result.created ? 202 : 200).json({ job: toStudioImageJob(result.jobs[0]) });
     })
   );

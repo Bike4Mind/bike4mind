@@ -25,6 +25,7 @@ import {
   type IdempotencyKeyReused,
   type JobOwner,
 } from '../generationJobs/createJob';
+import { dailyLimitRefusal } from '../generationJobs/dailyLimit';
 import { resolveBilledImageQuality } from '../imageCost';
 import { estimateImageJobUsd } from './imageJobCost';
 import {
@@ -43,7 +44,7 @@ type Refusal = Extract<CreateImageJobsResult, { ok: false }>;
 
 const refuse = (
   status: 400 | 402 | 422,
-  code: Exclude<Refusal['code'], 'storage_quota_exceeded' | 'unsupported_by_model'>,
+  code: Exclude<Refusal['code'], 'storage_quota_exceeded' | 'unsupported_by_model' | 'daily_limit_reached'>,
   message: string
 ): Refusal => ({ ok: false, status, code, message });
 
@@ -166,6 +167,8 @@ export async function createImageJobs(
   }
 
   const { enforceCredits } = await deps.getSettings();
+  const limited = await dailyLimitRefusal(input.user, enforceCredits, deps);
+  if (limited) return limited;
   const requiredCredits = usdToCredits(estimateImageJobUsd(request));
   const holds = await holdBatch(
     missingIndexes.length,

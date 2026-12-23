@@ -101,6 +101,7 @@ const handler = nextRouteForContract(generateMusicContract).post(async (req, res
     requiredCredits,
     enforceCredits,
     featureLabel: 'music generation',
+    freeTierFeature: 'music',
   });
   const { ownerId: creditOwnerId, ownerType: creditOwnerType } = reservation;
 

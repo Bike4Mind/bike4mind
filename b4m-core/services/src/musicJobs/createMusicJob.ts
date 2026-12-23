@@ -8,6 +8,7 @@ import {
   type StoredMusicRequest,
 } from '@bike4mind/common';
 import { isUsableApiKey } from '../generationJobs/apiKey';
+import { dailyLimitRefusal } from '../generationJobs/dailyLimit';
 import {
   findIdempotentReplay,
   holdJobCredits,
@@ -105,6 +106,9 @@ export async function createMusicJob(
       storage,
     };
   }
+
+  const limited = await dailyLimitRefusal(input.user, settings.enforceCredits, deps);
+  if (limited) return limited;
 
   const held = await holdJobCredits(
     {

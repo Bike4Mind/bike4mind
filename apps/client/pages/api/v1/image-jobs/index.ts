@@ -17,6 +17,7 @@ import {
   type ImageJobRequest,
 } from '@bike4mind/common';
 import { createImageJobs, type CreateImageJobsResult } from '@bike4mind/services/imageJobs';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
@@ -56,8 +57,8 @@ const toDomainRequest = (body: CreateImageJobBody): ImageJobRequest => {
 };
 
 type CreateRefusal = Extract<CreateImageJobsResult, { ok: false }>;
-// toHttpError answers the storage refusal itself; every other refusal carries an ImageJobApiErrorCode.
-type CodedRefusal = Exclude<CreateRefusal, { code: 'storage_quota_exceeded' }>;
+// toHttpError answers the storage and daily-limit refusals itself; every other refusal carries an ImageJobApiErrorCode.
+type CodedRefusal = Exclude<CreateRefusal, { code: 'storage_quota_exceeded' | 'daily_limit_reached' }>;
 
 const toErrorCode = (refusal: CodedRefusal): ImageJobApiErrorCode => {
   if (refusal.code === 'unsupported_by_model') return refusal.failures[0].code;
@@ -70,6 +71,7 @@ const toErrorCode = (refusal: CodedRefusal): ImageJobApiErrorCode => {
 // 402), matching video- and music-generations.
 const toHttpError = (refusal: CreateRefusal) => {
   if (refusal.code === 'storage_quota_exceeded') return new StorageLimitError(refusal.message, refusal.storage);
+  if (refusal.code === 'daily_limit_reached') return dailyLimitError(refusal);
   const message =
     refusal.code === 'unsupported_by_model'
       ? refusal.failures.map(failure => failure.message).join('; ')
