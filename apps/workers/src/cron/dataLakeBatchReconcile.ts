@@ -42,6 +42,7 @@ import { runModerationRescueSweep } from '@workers/s3/moderationRescueSweep';
 import { runVectorRepairSweep } from '@workers/s3/vectorRepairSweep';
 import {
   buildStrandedVectorizeScanFilter,
+  isFreeRescue,
   CHUNK_CLAIM_STALE_MS,
   VECTORIZE_ENQUEUE_RESCUE_MIN_AGE_MS,
 } from '@workers/s3/chunkScan';
@@ -83,7 +84,7 @@ async function rescueStrandedVectorizeFiles(): Promise<number> {
   const cutoff = new Date(now - VECTORIZE_ENQUEUE_RESCUE_MIN_AGE_MS);
   const staleClaimBefore = new Date(now - CHUNK_CLAIM_STALE_MS);
   const candidates = await FabFile.find(buildStrandedVectorizeScanFilter(cutoff, staleClaimBefore))
-    .select('_id userId')
+    .select('_id userId vectorizeFailureCause')
     .limit(CHUNK_RESCUE_MAX_PER_RUN)
     .lean();
 
@@ -112,7 +113,7 @@ async function rescueStrandedVectorizeFiles(): Promise<number> {
       await sendToQueue(queueUrl, {
         fabFileId: String(file._id),
         userId: String(file.userId),
-        repair: true,
+        repair: isFreeRescue(file.vectorizeFailureCause),
       });
       sent += 1;
     } catch (err) {
