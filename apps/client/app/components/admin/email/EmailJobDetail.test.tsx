@@ -1,6 +1,8 @@
-import { useImperativeHandle, type Ref } from 'react';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { Profiler, useImperativeHandle, type Ref } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
@@ -47,6 +49,17 @@ const m = vi.hoisted(() => ({
   })),
   staffCount: { data: undefined as { eligibleCount: number } | undefined, isError: false },
   loggedInCount: { data: undefined as { eligibleCount: number } | undefined, isError: false },
+  // One stable object, as react-query returns: a new array per render would refetch the preview every time.
+  templates: {
+    data: [
+      { id: 't1', name: 'Template one', category: 'marketing', isActive: true, resolvedSender: undefined as unknown },
+      { id: 't2', name: 'Template two', category: 'marketing', isActive: true },
+    ],
+  },
+  templatesLoading: false,
+  templatesFailed: false,
+  // Overridable to hold or fail the template detail query.
+  templateDetail: 'loaded' as 'loaded' | 'loading' | 'error',
 }));
 
 const mutation = (mutateAsync: (...args: unknown[]) => unknown) => ({ mutateAsync, isPending: false });
@@ -54,25 +67,23 @@ const mutation = (mutateAsync: (...args: unknown[]) => unknown) => ({ mutateAsyn
 vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   useEmailJob: () => ({ data: m.job, isLoading: false }),
   useEmailTemplates: () => ({
-    data: {
-      data: [
-        { id: 't1', name: 'Template one', category: 'marketing', isActive: true },
-        { id: 't2', name: 'Template two', category: 'marketing', isActive: true },
-      ],
-    },
+    data: m.templatesLoading || m.templatesFailed ? undefined : m.templates,
+    isLoading: m.templatesLoading,
   }),
   useEmailTemplate: (id: string) => ({
-    data: id
-      ? {
-          id,
-          subject: 'Hi {{userName}}',
-          htmlContent: '<p>Hello {{userName}}</p>',
-          resolvedSender:
-            id === 't2'
-              ? { from: '"Promo" <promo@example.com>', source: 'template' }
-              : { from: '"News" <news@example.org>', replyTo: 'hello@example.net', source: 'template' },
-        }
-      : undefined,
+    isLoading: Boolean(id) && m.templateDetail === 'loading',
+    data:
+      id && m.templateDetail === 'loaded'
+        ? {
+            id,
+            subject: 'Hi {{userName}}',
+            htmlContent: '<p>Hello {{userName}}</p>',
+            resolvedSender:
+              id === 't2'
+                ? { from: '"Promo" <promo@example.com>', source: 'template' }
+                : { from: '"News" <news@example.org>', replyTo: 'hello@example.net', source: 'template' },
+          }
+        : undefined,
   }),
   useCreateEmailJob: () => mutation(m.create),
   useUpdateEmailJob: () => mutation(m.update),
@@ -99,16 +110,23 @@ vi.mock('./reward/RewardSection', () => ({
     ref,
     campaignId,
     onDirtyChange,
+    onRaisedMaxSpendChange,
   }: {
     ref?: Ref<{ save: () => Promise<boolean> }>;
     campaignId?: string;
     onDirtyChange?: (dirty: boolean) => void;
+    onRaisedMaxSpendChange?: (maxSpend: number | null) => void;
   }) => {
     useImperativeHandle(ref, () => ({ save: reward.save }));
     return (
-      <button data-testid="reward-section-stub" data-campaign-id={campaignId} onClick={() => onDirtyChange?.(true)}>
-        edit reward
-      </button>
+      <>
+        <button data-testid="reward-section-stub" data-campaign-id={campaignId} onClick={() => onDirtyChange?.(true)}>
+          edit reward
+        </button>
+        <button data-testid="reward-section-raise-stub" onClick={() => onRaisedMaxSpendChange?.(12345678)}>
+          raise max spend
+        </button>
+      </>
     );
   },
 }));
@@ -159,6 +177,21 @@ const emailCells = (scope: HTMLElement = document.body) => within(scope).queryAl
 // The preview panel's recipient Select keeps its options mounted, so skip them.
 const outsideDialogs = () => emailCells().filter(el => !el.closest('[role="dialog"], [role="option"]'));
 
+const audienceCard = (type: string) => screen.getByTestId(`email-job-audience-${type}`);
+const audienceRadio = (type: string) => within(audienceCard(type)).getByRole('radio');
+const audienceCount = (type: string) => screen.getByTestId(`email-job-audience-${type}-count`);
+const visibleTestIds = (ids: string[]) =>
+  ids.filter(id => getComputedStyle(screen.getByTestId(id)).visibility !== 'hidden');
+const expectPreviewStatus = (status: 'checked' | 'unsaved' | 'loading') => {
+  const testId = (s: string) => `email-compose-preview-status-${s}`;
+  expect(visibleTestIds(['checked', 'unsaved', 'loading'].map(testId))).toEqual([testId(status)]);
+};
+const pickAudience = (type: string) => fireEvent.click(audienceRadio(type));
+const pickTemplate = async (name: RegExp) => {
+  fireEvent.click(screen.getByTestId('email-job-template-select'));
+  fireEvent.click(await screen.findByRole('option', { name }));
+};
+
 const clickNext = (dialog: HTMLElement) =>
   fireEvent.click(within(dialog).getByRole('button', { name: /^next( page)?$/i }));
 const closeDialog = (dialog: HTMLElement) =>
@@ -173,6 +206,10 @@ describe('EmailJobDetail', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     m.job = draftJob();
+    m.templates.data[0].resolvedSender = undefined;
+    m.templatesLoading = false;
+    m.templatesFailed = false;
+    m.templateDetail = 'loaded';
     m.preview.mockResolvedValue(previewResult());
     reward.save.mockResolvedValue(true);
   });
@@ -195,6 +232,119 @@ describe('EmailJobDetail', () => {
     m.job = undefined;
     renderDetail();
     expect(screen.queryByTestId('email-job-sender')).toBeNull();
+  });
+
+  it("shows the list's sender at once while the template detail loads, then the detail's", async () => {
+    m.templateDetail = 'loading';
+    m.templates.data[0].resolvedSender = { from: 'list@example.org', source: 'template' };
+    const { unmount } = renderDetail('job1');
+    expect(screen.getByTestId('email-job-sender-from').textContent).toBe('list@example.org');
+    expect(screen.queryByTestId('email-job-sender-skeleton')).toBeNull();
+    unmount();
+
+    m.templateDetail = 'loaded';
+    renderDetail('job1');
+    expect(screen.getByTestId('email-job-sender-from').textContent).toBe('"News" <news@example.org>');
+  });
+
+  it('holds the sender lines with a skeleton only while a picked template with no known sender loads', async () => {
+    m.job = undefined;
+    m.templateDetail = 'loading';
+    const { unmount } = renderDetail();
+    expect(screen.queryByTestId('email-job-sender-skeleton')).toBeNull();
+    await pickTemplate(/Template one/);
+    expect(screen.getByTestId('email-job-sender-skeleton')).toBeInTheDocument();
+    unmount();
+
+    m.templateDetail = 'error';
+    renderDetail();
+    await pickTemplate(/Template one/);
+    expect(screen.queryByTestId('email-job-sender-skeleton')).toBeNull();
+    expect(screen.queryByTestId('email-job-sender')).toBeNull();
+  });
+
+  describe('opening a saved campaign', () => {
+    const ignoredSender = { from: 'noreply@example.com', source: 'global', ignoredReason: 'Domain not allowed.' };
+    const form = () => screen.queryByTestId('email-job-audience-picker');
+
+    it.each(['list', 'detail'])('waits for the sender, then opens with it once the %s has it', async first => {
+      m.templatesLoading = true;
+      m.templateDetail = 'loading';
+      const { unmount } = renderDetail('job1');
+      expect(form()).toBeNull();
+      unmount();
+
+      if (first === 'list') {
+        m.templatesLoading = false;
+        m.templates.data[0].resolvedSender = ignoredSender;
+      } else {
+        m.templateDetail = 'loaded';
+      }
+      renderDetail('job1');
+      expect(form()).toBeInTheDocument();
+      expect(screen.getByTestId('email-job-sender')).toBeInTheDocument();
+      expect(screen.queryByTestId('email-job-sender-ignored') !== null).toBe(first === 'list');
+      expect(screen.queryByTestId('email-job-sender-skeleton')).toBeNull();
+    });
+
+    it('waits for the detail when the list has no sender for its template', () => {
+      m.templateDetail = 'loading';
+      renderDetail('job1');
+      expect(form()).toBeNull();
+    });
+
+    it('waits for the list when the detail failed', () => {
+      m.templatesLoading = true;
+      m.templateDetail = 'error';
+      renderDetail('job1');
+      expect(form()).toBeNull();
+    });
+
+    it('never shows the form before it is filled, even with every query cached', () => {
+      const commits: { form: boolean; sender: boolean }[] = [];
+      render(
+        <Profiler
+          id="detail"
+          onRender={() =>
+            commits.push({ form: form() !== null, sender: screen.queryByTestId('email-job-sender') !== null })
+          }
+        >
+          <CssVarsProvider theme={appTheme}>
+            <EmailJobDetail jobId="job1" onBack={() => {}} />
+          </CssVarsProvider>
+        </Profiler>
+      );
+      expect(commits.at(-1)).toEqual({ form: true, sender: true });
+      expect(commits).not.toContainEqual({ form: true, sender: false });
+    });
+
+    it('keeps the open form mounted when its template loads again, but waits again for another campaign', () => {
+      m.templateDetail = 'error';
+      const { rerender } = renderDetail('job1');
+      const opened = form();
+      expect(opened).toBeInTheDocument();
+      const rerenderDetail = (jobId: string) =>
+        rerender(
+          <CssVarsProvider theme={appTheme}>
+            <EmailJobDetail jobId={jobId} onBack={() => {}} />
+          </CssVarsProvider>
+        );
+
+      m.templateDetail = 'loading';
+      rerenderDetail('job1');
+      expect(form()).toBe(opened);
+
+      m.job = { ...draftJob(), id: 'job2' };
+      rerenderDetail('job2');
+      expect(form()).toBeNull();
+    });
+
+    it('opens without a sender once both queries settled', () => {
+      m.templateDetail = 'error';
+      renderDetail('job1');
+      expect(form()).toBeInTheDocument();
+      expect(screen.queryByTestId('email-job-sender')).toBeNull();
+    });
   });
 
   it('loads the job into the form and fetches the recipient preview', async () => {
@@ -661,27 +811,26 @@ describe('EmailJobDetail', () => {
     });
   });
 
-  // jsdom's getComputedStyle ignores @media rules, so read the declarations emitted for the element's
-  // classes inside the `min-width` query for a breakpoint (0px is the phone-first base, 900px is md).
-  const declared = (testId: string, minWidth: string) => {
-    const classes = Array.from(screen.getByTestId(testId).classList);
+  // jsdom's getComputedStyle ignores @media and @container rules, so read the declarations emitted for the
+  // element's classes inside the at-rule with this condition.
+  const declaredUnder = (element: Element, condition: string) => {
     const found: Record<string, string> = {};
     for (const sheet of Array.from(document.styleSheets)) {
       for (const rule of Array.from(sheet.cssRules)) {
-        if (
-          !(rule instanceof CSSMediaRule) ||
-          !rule.conditionText.replace(/\s/g, '').includes(`(min-width:${minWidth})`)
-        ) {
-          continue;
-        }
-        for (const inner of Array.from(rule.cssRules)) {
-          if (!(inner instanceof CSSStyleRule) || !classes.some(c => inner.selectorText === `.${c}`)) continue;
+        if (!('conditionText' in rule && 'cssRules' in rule)) continue;
+        if (!String(rule.conditionText).replace(/\s/g, '').includes(condition)) continue;
+        for (const inner of Array.from(rule.cssRules as CSSRuleList)) {
+          if (!(inner instanceof CSSStyleRule)) continue;
+          if (!Array.from(element.classList).some(c => inner.selectorText === `.${c}`)) continue;
           for (const name of Array.from(inner.style)) found[name] = inner.style.getPropertyValue(name);
         }
       }
     }
     return found;
   };
+  // The `min-width` query for a breakpoint: 0px is the phone-first base, 900px is md.
+  const declared = (testId: string, minWidth: string) =>
+    declaredUnder(screen.getByTestId(testId), `(min-width:${minWidth})`);
 
   describe('send me a test', () => {
     beforeEach(() => {
@@ -751,31 +900,41 @@ describe('EmailJobDetail', () => {
       expect(m.preview).not.toHaveBeenCalled();
     });
 
-    it('labels the internal staff option with its live count', () => {
+    it('shows the internal staff count in its slot, beside an unchanged label', () => {
       renderDetail('job1');
-      expect(screen.getByTestId('email-job-audience-internal_staff')).toHaveTextContent('Internal staff (4)');
+      expect(audienceCount('internal_staff').textContent).toBe('4 recipients');
+      expect(audienceRadio('internal_staff')).toHaveAccessibleName('Internal staff, 4 recipients');
+      expect(within(audienceCard('internal_staff')).getByText('Internal staff')).toBeInTheDocument();
     });
 
     it('says when the internal staff count is unavailable', () => {
       m.staffCount = { data: undefined, isError: true };
       renderDetail('job1');
-      expect(screen.getByTestId('email-job-audience-internal_staff')).toHaveTextContent('Internal staff (unavailable)');
+      expect(audienceCount('internal_staff').textContent).toBe('Count unavailable');
+      expect(within(audienceCount('internal_staff')).queryByRole('button')).toBeNull();
+      expect(audienceRadio('internal_staff')).toHaveAccessibleName('Internal staff, Count unavailable');
+      expect(within(audienceCard('internal_staff')).getByText('Internal staff')).toBeInTheDocument();
     });
 
-    it('labels the active users option with its live count', () => {
+    it('shows the active users count in its slot, beside an unchanged label', () => {
       renderDetail('job1');
-      expect(screen.getByTestId('email-job-audience-logged_in_users')).toHaveTextContent('Active users (812)');
+      expect(audienceCount('logged_in_users').textContent).toBe('812 recipients');
+      expect(audienceRadio('logged_in_users')).toHaveAccessibleName('Active users, 812 recipients');
+      expect(within(audienceCard('logged_in_users')).getByText('Active users')).toBeInTheDocument();
     });
 
     it('says when the active users count is unavailable', () => {
       m.loggedInCount = { data: undefined, isError: true };
       renderDetail('job1');
-      expect(screen.getByTestId('email-job-audience-logged_in_users')).toHaveTextContent('Active users (unavailable)');
+      expect(audienceCount('logged_in_users').textContent).toBe('Count unavailable');
+      expect(within(audienceCount('logged_in_users')).queryByRole('button')).toBeNull();
+      expect(audienceRadio('logged_in_users')).toHaveAccessibleName('Active users, Count unavailable');
+      expect(within(audienceCard('logged_in_users')).getByText('Active users')).toBeInTheDocument();
     });
 
     it('previews the active users segment when it is picked', async () => {
       renderDetail('job1');
-      fireEvent.click(screen.getByTestId('email-job-audience-logged_in_users'));
+      pickAudience('logged_in_users');
 
       await waitFor(() =>
         expect(m.preview).toHaveBeenLastCalledWith({
@@ -847,7 +1006,7 @@ describe('EmailJobDetail', () => {
 
     it('previews the internal staff segment when it is picked', async () => {
       renderDetail('job1');
-      fireEvent.click(screen.getByTestId('email-job-audience-internal_staff'));
+      pickAudience('internal_staff');
 
       await waitFor(() =>
         expect(m.preview).toHaveBeenLastCalledWith({
@@ -878,6 +1037,225 @@ describe('EmailJobDetail', () => {
       );
     });
 
+    describe('audience cards', () => {
+      const deferredPreviews = () => {
+        const calls: { resolve: (value: PreviewResult) => void; reject: (error: Error) => void }[] = [];
+        m.preview.mockImplementation(
+          () => new Promise<PreviewResult>((resolve, reject) => void calls.push({ resolve, reject }))
+        );
+        return calls;
+      };
+      const settle = (run: () => void) =>
+        act(async () => {
+          run();
+        });
+      const skeleton = () => screen.queryByTestId('email-job-audience-count-skeleton');
+      const sendButton = () => screen.getByTestId('email-job-send-btn');
+      const emailsInput = () => screen.getByPlaceholderText(/john@example\.com/);
+
+      it('selects through the radio alone, with no second handler on the card', () => {
+        renderDetail('job1');
+        fireEvent.click(audienceCard('both'));
+        expect(audienceRadio('both')).not.toBeChecked();
+        expect(audienceRadio('all_users')).toBeChecked();
+
+        pickAudience('both');
+        expect(audienceRadio('both')).toBeChecked();
+        expect(audienceRadio('all_users')).not.toBeChecked();
+      });
+
+      it('keeps a border on the selected card so picking it does not change its height', () => {
+        renderDetail('job1');
+        const { borderWidth, borderStyle } = getComputedStyle(audienceCard('all_users'));
+        expect({ borderWidth, borderStyle }).toEqual({ borderWidth: '1px', borderStyle: 'solid' });
+      });
+
+      it('takes Specific Emails while the picked template is still loading', async () => {
+        m.job = undefined;
+        m.templateDetail = 'loading';
+        renderDetail();
+        await pickTemplate(/Template one/);
+        pickAudience('specific_emails');
+
+        expect(audienceRadio('specific_emails')).toBeChecked();
+        expect(emailsInput()).toBeInTheDocument();
+        expect(audienceCount('specific_emails')).toHaveTextContent('0 recipients');
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('no eligible recipients');
+      });
+
+      it('shows no count before a template is picked', () => {
+        m.job = undefined;
+        renderDetail();
+        pickAudience('all_users');
+        expect(audienceCount('all_users')).toBeEmptyDOMElement();
+      });
+
+      it.each([
+        [0, '0 recipients'],
+        [1, '1 recipient'],
+        [12480, '12,480 recipients'],
+      ])('shows a count of %i on the selected card only and names the radio with it', async (count, text) => {
+        m.preview.mockResolvedValue(previewResult({ eligibleCount: count, recipients: [] }));
+        renderDetail('job1');
+
+        await waitFor(() => expect(audienceCount('all_users').textContent).toBe(text));
+        expect(audienceRadio('all_users')).toHaveAccessibleName(`All Users, ${text}`);
+        expect(audienceRadio('all_users')).toHaveAccessibleDescription('All registered users with email addresses');
+        expect(audienceCount('both')).toBeEmptyDOMElement();
+        expect(audienceRadio('both')).toHaveAccessibleName('All users and waitlist');
+      });
+
+      it('keeps a segment count in the slot when the card is selected', async () => {
+        renderDetail('job1');
+        expect(audienceRadio('internal_staff')).toHaveAccessibleName('Internal staff, 4 recipients');
+
+        previewOf(4);
+        pickAudience('internal_staff');
+        await waitFor(() => expect(audienceCount('internal_staff')).toHaveTextContent('4 recipients'));
+        expect(audienceRadio('internal_staff')).toHaveAccessibleName('Internal staff, 4 recipients');
+        expect(audienceCount('logged_in_users')).toHaveTextContent('812 recipients');
+      });
+
+      it('asks for a template instead of counting forever when none is picked', () => {
+        m.job = undefined;
+        renderDetail();
+        pickAudience('all_users');
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Pick a template from the list to send.');
+      });
+
+      it('asks for a template when the saved one is not in the list, but not while the list loads', () => {
+        m.job = { ...draftJob(), templateId: 'gone' };
+        m.templatesLoading = true;
+        const { unmount } = renderDetail('job1');
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Counting the audience.');
+        unmount();
+
+        m.templatesLoading = false;
+        renderDetail('job1');
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Pick a template from the list to send.');
+      });
+
+      it('does not ask for a template pick when the list failed to load', () => {
+        m.templatesFailed = true;
+        renderDetail('job1');
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent(
+          'Could not load the templates. Reload the page to send.'
+        );
+      });
+
+      it.each([EmailJobStatus.SCHEDULED, EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING])(
+        'does not ask for a template pick while a %s campaign locks the picker',
+        status => {
+          m.job = { ...draftJob(), status, templateId: 'gone' };
+          renderDetail('job1');
+          expect(screen.getByTestId('email-job-template-select')).toBeDisabled();
+          expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent(
+            "This campaign's template is not in the list, so its audience cannot be counted."
+          );
+        }
+      );
+
+      it("never shows or sends the previous audience's count while a new one loads", async () => {
+        const calls = deferredPreviews();
+        renderDetail('job1');
+        await settle(() => calls[0].resolve(previewResult()));
+        expect(audienceCount('all_users')).toHaveTextContent('30 recipients');
+        expect(sendButton()).not.toBeDisabled();
+
+        pickAudience('both');
+        expect(skeleton()).toBeInTheDocument();
+        expect(audienceCount('both')).not.toHaveTextContent('30');
+        expect(screen.queryByText('Will send to 30 recipients')).toBeNull();
+        expect(sendButton()).toBeDisabled();
+        expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Counting the audience.');
+      });
+
+      it.each(['resolves', 'rejects'])('ignores an earlier audience that %s last', async outcome => {
+        const calls = deferredPreviews();
+        m.job = undefined;
+        renderDetail();
+        fireEvent.change(screen.getByPlaceholderText('Weekly Newsletter - Dec 2024'), { target: { value: 'News' } });
+        await pickTemplate(/Template one/);
+        pickAudience('all_users');
+        pickAudience('both');
+        expect(calls).toHaveLength(2);
+
+        await settle(() => calls[1].resolve(previewResult({ eligibleCount: 7 })));
+        await settle(() =>
+          outcome === 'resolves' ? calls[0].resolve(previewResult()) : calls[0].reject(new Error('Too slow'))
+        );
+
+        expect(audienceCount('both')).toHaveTextContent('7 recipients');
+        expect(sendButton()).not.toBeDisabled();
+        fireEvent.click(sendButton());
+        expect(await screen.findByTestId('email-job-send-confirm-dialog')).toHaveTextContent('emails 7 recipients');
+      });
+
+      it('says when the count failed and counts again on request', async () => {
+        const calls = deferredPreviews();
+        renderDetail('job1');
+        await settle(() => calls[0].reject(new Error('Network Error')));
+        expect(audienceCount('all_users')).toHaveTextContent('Count unavailable');
+        expect(audienceRadio('all_users')).toHaveAccessibleName('All Users, Count unavailable');
+
+        fireEvent.click(screen.getByTestId('email-job-audience-count-retry-btn'));
+        expect(skeleton()).toBeInTheDocument();
+        await settle(() => calls[1].resolve(previewResult()));
+        expect(audienceCount('all_users')).toHaveTextContent('30 recipients');
+      });
+
+      it('keeps the count on a locked audience and disables its radios', async () => {
+        m.job = { ...draftJob(), status: EmailJobStatus.SCHEDULED };
+        renderDetail('job1');
+        await waitFor(() => expect(audienceCount('all_users')).toHaveTextContent('30 recipients'));
+        for (const radio of within(screen.getByTestId('email-job-audience-picker')).getAllByRole('radio')) {
+          expect(radio).toBeDisabled();
+        }
+      });
+
+      describe('with typed addresses', () => {
+        const settleDebounce = () => act(() => vi.advanceTimersByTimeAsync(500));
+        const type = (value: string) => fireEvent.change(emailsInput(), { target: { value } });
+
+        beforeEach(() => {
+          vi.useFakeTimers();
+          m.job = { ...draftJob(), recipientFilter: { specificEmails: ['a@example.com'] } };
+        });
+        afterEach(() => {
+          vi.useRealTimers();
+        });
+
+        it('drops the count as soon as the addresses change, before the next count is requested', async () => {
+          previewOf(1);
+          renderDetail('job1');
+          await settleDebounce();
+          expect(audienceCount('specific_emails')).toHaveTextContent('1 recipient');
+          const requests = m.preview.mock.calls.length;
+
+          type('a@example.com\nb@example.com');
+          expect(m.preview).toHaveBeenCalledTimes(requests);
+          expect(skeleton()).toBeInTheDocument();
+          expect(sendButton()).toBeDisabled();
+
+          previewOf(2);
+          await settleDebounce();
+          expect(audienceCount('specific_emails')).toHaveTextContent('2 recipients');
+        });
+
+        it('ignores a count that arrives after the addresses were cleared', async () => {
+          const calls = deferredPreviews();
+          renderDetail('job1');
+          await settleDebounce();
+          type('');
+          await settleDebounce();
+          await settle(() => calls.forEach(call => call.resolve(previewResult())));
+
+          expect(audienceCount('specific_emails')).toHaveTextContent('0 recipients');
+          expect(screen.queryByText('Eligible')).toBeNull();
+        });
+      });
+    });
+
     describe('on a new, unsaved campaign', () => {
       const fillNewCampaign = async (segment: 'internal_staff' | 'logged_in_users') => {
         m.job = undefined;
@@ -893,7 +1271,7 @@ describe('EmailJobDetail', () => {
         });
         fireEvent.click(screen.getAllByRole('combobox').find(el => el.textContent?.includes('Select a template'))!);
         fireEvent.click(await screen.findByRole('option', { name: /Template one/ }));
-        fireEvent.click(screen.getByTestId(`email-job-audience-${segment}`));
+        pickAudience(segment);
         await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
         expect(screen.getByTestId('email-job-send-btn')).toHaveTextContent('(Save & Send)');
         return { onBack };
@@ -1186,12 +1564,16 @@ describe('EmailJobDetail', () => {
       expect(screen.getByTestId('email-job-schedule-btn')).toBeDisabled();
       expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent('Waiting for the preview');
       expect(screen.getByTestId('email-compose-open-preview-btn')).toBeDisabled();
+      expectPreviewStatus('loading');
     });
 
     it('does not show a new campaign as previewed', () => {
       renderDetail();
 
-      expect(screen.getByTestId('email-compose-preview-status')).toHaveTextContent('Save the campaign to preview it.');
+      expectPreviewStatus('unsaved');
+      // One shared grid cell keeps the tallest status's height, so a status change cannot move the audience cards.
+      const lines = Array.from(screen.getByTestId('email-compose-preview-status').children);
+      expect(lines.map(line => getComputedStyle(line).getPropertyValue('grid-area'))).toEqual(Array(3).fill('1/1'));
       expect(screen.getByTestId('email-compose-step-preview')).not.toHaveTextContent('Checked');
       expect(screen.getByTestId('email-compose-open-preview-btn')).toBeDisabled();
     });
@@ -1200,8 +1582,12 @@ describe('EmailJobDetail', () => {
       renderDetail('job1');
       await waitFor(() => expect(screen.getByTestId('email-job-send-btn')).not.toBeDisabled());
       expect(screen.getByTestId('email-compose-open-preview-btn')).not.toBeDisabled();
+      expectPreviewStatus('checked');
+      expect(screen.queryByTestId('email-job-unsaved-chip')).toBeNull();
 
       fireEvent.change(screen.getByDisplayValue('Draft job'), { target: { value: 'Renamed' } });
+      expectPreviewStatus('unsaved');
+      expect(screen.getByTestId('email-job-unsaved-chip')).toBeVisible();
 
       expect(screen.getByTestId('email-job-send-btn')).toBeDisabled();
       expect(screen.getByTestId('email-job-send-hint')).toHaveTextContent(
@@ -1233,19 +1619,23 @@ describe('EmailJobDetail', () => {
     });
   });
 
-  it('stacks the form and preview columns on a narrow window and keeps the 50/50 split from md up', () => {
+  it('stacks the form and preview columns on a narrow page and splits them 50/50 on a wide one', () => {
     renderDetail('job1');
 
-    expect(declared('email-job-detail-columns', '0px')['flex-direction']).toBe('column');
-    expect(declared('email-job-detail-form-column', '0px')).toMatchObject({ width: '100%' });
-    expect(declared('email-job-detail-preview-column', '0px')).toMatchObject({ width: '100%' });
+    const columns = screen.getByTestId('email-job-detail-columns');
+    const form = screen.getByTestId('email-job-detail-form-column');
+    const preview = screen.getByTestId('email-job-detail-preview-column');
+    expect(getComputedStyle(columns).flexDirection).toBe('column');
+    expect(getComputedStyle(form)).toMatchObject({ width: '100%', minWidth: '0px' });
+    expect(getComputedStyle(preview)).toMatchObject({ width: '100%', minWidth: '0px' });
 
-    expect(getComputedStyle(screen.getByTestId('email-job-detail-form-column')).minWidth).toBe('0px');
-    expect(getComputedStyle(screen.getByTestId('email-job-detail-preview-column')).minWidth).toBe('0px');
-
-    expect(declared('email-job-detail-columns', '900px')['flex-direction']).toBe('row');
-    expect(declared('email-job-detail-form-column', '900px')).toMatchObject({ width: '50%' });
-    expect(declared('email-job-detail-preview-column', '900px')).toMatchObject({ width: '50%' });
+    expect(declaredUnder(columns, 'split(min-width:40rem)')['flex-direction']).toBe('row');
+    expect(declaredUnder(form, 'split(min-width:40rem)').width).toBe('50%');
+    expect(declaredUnder(preview, 'split(min-width:40rem)').width).toBe('50%');
+    // The page is that container only from 900px (56.25rem) up, so a narrower window stacks whatever its page width.
+    const page = screen.getByTestId('email-job-detail');
+    expect(getComputedStyle(page).getPropertyValue('container-name')).toBe('none');
+    expect(declaredUnder(page, '(min-width:56.25rem)')['container-name']).toBe('split');
   });
 
   it('fills the width with the recipient select on phones and floors it at 250px from sm up', () => {
@@ -1255,24 +1645,141 @@ describe('EmailJobDetail', () => {
     expect(declared('email-job-preview-recipient-select', '600px')['min-width']).toBe('250px');
   });
 
-  it('swaps the form column divider from the bottom edge to the right edge at md', () => {
+  it('swaps the form column divider from the bottom edge to the right edge on a wide page', () => {
     renderDetail('job1');
 
-    expect(declared('email-job-detail-form-column', '0px')['border-bottom']).toBe('1px solid');
-    expect(declared('email-job-detail-form-column', '900px')['border-right']).toBe('1px solid');
+    const form = screen.getByTestId('email-job-detail-form-column');
+    expect(getComputedStyle(form).borderBottom).toMatch(/^1px solid/);
+    expect(declaredUnder(form, 'split(min-width:40rem)')).toMatchObject({
+      'border-bottom-style': 'none',
+      'border-right-style': 'solid',
+    });
   });
 
-  it('moves the campaign title to its own row below sm so Save and the chips keep their full size', () => {
+  it('shows the whole campaign name in the header, following the name field', () => {
+    renderDetail('job1');
+
+    const title = within(screen.getByTestId('email-job-detail-title')).getByRole('heading');
+    expect(title).toHaveTextContent(/^Draft job$/);
+    expect(getComputedStyle(title).whiteSpace).not.toBe('nowrap');
+    expect(getComputedStyle(title).textOverflow).not.toBe('ellipsis');
+
+    // Following the field, not the saved job, keeps the title from changing length when a save returns.
+    fireEvent.change(screen.getByDisplayValue('Draft job'), { target: { value: 'Renamed' } });
+    expect(title).toHaveTextContent(/^Renamed$/);
+    fireEvent.change(screen.getByDisplayValue('Renamed'), { target: { value: '  ' } });
+    expect(title).toHaveTextContent(/^Edit Campaign$/);
+  });
+
+  it('keeps the header height the same whatever chips and Save label it shows', () => {
     m.job = { ...draftJob(EmailJobOverallStatus.COMPLETE), isTestMode: true };
     renderDetail('job1');
 
-    expect(getComputedStyle(screen.getByTestId('email-job-detail-header')).flexWrap).toBe('wrap');
-    expect(declared('email-job-detail-title', '0px')).toMatchObject({ order: '1', 'flex-basis': '100%' });
-    const wide = declared('email-job-detail-title', '600px');
-    expect(wide.order).toBe('0');
-    expect(wide['flex-basis']).toMatch(/^0(px|%)?$/);
-    expect(wide['min-width']).toBe('9rem');
-    expect(getComputedStyle(screen.getByTestId('email-job-detail-actions')).flexShrink).toBe('0');
+    const title = screen.getByTestId('email-job-detail-title');
+    const chips = within(title).getByText('TEST').closest('.MuiChip-root')?.parentElement as HTMLElement;
+    expect(chips).not.toContainElement(within(title).getByRole('heading'));
+    expect(getComputedStyle(chips).height).toBe('1.5rem');
+    expect(declaredUnder(chips, '(max-width:16rem)').height).toBe('3rem');
+    expect(getComputedStyle(title).flexBasis).toBe('100%');
+
+    fireEvent.click(screen.getByTestId('reward-section-raise-stub'));
+    const save = screen.getByTestId('email-job-detail-save-btn');
+    expect(save).toHaveTextContent('Save (max spend 12,345,678 credits)');
+    // The long label wraps inside its button, into room the row already keeps.
+    expect(getComputedStyle(save).whiteSpace).not.toBe('nowrap');
+    expect(getComputedStyle(save).lineHeight).toBe('1.25');
+    const actions = screen.getByTestId('email-job-detail-actions');
+    expect(getComputedStyle(actions)).toMatchObject({ flexBasis: '100%', minHeight: '3rem' });
+    expect(declaredUnder(actions, '(max-width:16rem)')).toMatchObject({
+      'flex-direction': 'column',
+      'min-height': '6.75rem',
+    });
+  });
+
+  it('puts the header on one row by its own width in rem, not by the window width', () => {
+    renderDetail('job1');
+
+    expect(getComputedStyle(screen.getByTestId('email-job-detail')).containerType).toBe('inline-size');
+    const actions = screen.getByTestId('email-job-detail-actions');
+    expect(declaredUnder(actions, '(min-width:40rem)')['flex-basis']).toBe('auto');
+    expect(declaredUnder(screen.getByTestId('email-job-detail-title'), '(min-width:40rem)').order).toBe('1');
+    for (const width of ['600px', '900px', '1200px']) {
+      expect(declared('email-job-detail-actions', width)).toEqual({});
+      expect(declared('email-job-detail-title', width)).toEqual({});
+    }
+  });
+
+  it('explains the audience lock above the cards, with the same text before and during the lock', () => {
+    const { unmount } = renderDetail('job1');
+    const picker = screen.getByTestId('email-job-audience-picker');
+    expect(screen.getByTestId('email-job-audience-lock-hint')).toBeVisible();
+    const openText = screen.getByTestId('email-job-audience-lock-hint').textContent;
+    expect(picker).not.toHaveAttribute('aria-describedby');
+    unmount();
+
+    m.job = { ...draftJob(EmailJobOverallStatus.DRAFT), status: EmailJobStatus.SCHEDULED };
+    renderDetail('job1');
+
+    const hint = screen.getByTestId('email-job-audience-lock-hint');
+    expect(hint.textContent).toBe(openText);
+    expect(hint.className).toContain('MuiAlert-variantSoft');
+    const locked = screen.getByTestId('email-job-audience-picker');
+    expect(hint.compareDocumentPosition(locked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(locked).toHaveAccessibleDescription(/locked while the campaign is scheduled, queued or sending/);
+  });
+
+  describe('with the global radio styles loaded', () => {
+    let globals: HTMLStyleElement;
+
+    beforeEach(() => {
+      globals = document.createElement('style');
+      globals.textContent = readFileSync(path.resolve(__dirname, '../../../globals.css'), 'utf8');
+      document.head.appendChild(globals);
+    });
+    afterEach(() => globals.remove());
+
+    // jsdom ignores specificity, so rank the matching rules here: !important, then specificity. A tie goes to
+    // globals.css, since the order of the two sheets is not guaranteed.
+    const cascaded = (element: Element, property: string) => {
+      let winner = { rank: -1, value: '' };
+      for (const sheet of Array.from(document.styleSheets)) {
+        for (const rule of Array.from(sheet.cssRules)) {
+          if (!(rule instanceof CSSStyleRule) || !rule.style.getPropertyValue(property)) continue;
+          for (const selector of rule.selectorText.split(/,(?![^(]*\))/)) {
+            if (!element.matches(selector)) continue;
+            const important = rule.style.getPropertyPriority(property) === 'important';
+            const specificity = (selector.match(/\.[\w-]+|\[[^\]]+\]|:[\w-]+/g) ?? []).length;
+            const rank = (important ? 1000 : 0) + specificity * 2 + (sheet === globals.sheet ? 1 : 0);
+            if (rank >= winner.rank) winner = { rank, value: rule.style.getPropertyValue(property) };
+          }
+        }
+      }
+      return winner.value;
+    };
+
+    it('squares the overlay radio over the global round one', () => {
+      renderDetail('job1');
+
+      expect(globals.sheet?.cssRules.length).toBeGreaterThan(0);
+      expect(cascaded(audienceRadio('both'), 'border-radius')).toMatch(/^0(px)?$/);
+      expect(cascaded(audienceRadio('both'), 'cursor')).toBe('pointer');
+    });
+
+    it('drops the global pointer cursor on a locked card', () => {
+      m.job = { ...draftJob(EmailJobOverallStatus.DRAFT), status: EmailJobStatus.SCHEDULED };
+      renderDetail('job1');
+
+      expect(cascaded(audienceRadio('both'), 'cursor')).toBe('default');
+    });
+  });
+
+  it('rings the whole card on keyboard focus', () => {
+    renderDetail('job1');
+
+    const action = audienceRadio('both').parentElement as HTMLElement;
+    expect(getComputedStyle(action).outlineStyle).not.toBe('solid');
+    action.classList.add('Mui-focusVisible');
+    expect(getComputedStyle(action).outline).toContain('2px solid');
   });
 
   describe('copy link', () => {
@@ -1352,11 +1859,12 @@ describe('EmailJobDetail', () => {
       expect(toast.success).not.toHaveBeenCalled();
     });
 
-    it('shows only the icon below sm', () => {
+    it('shows only the icon when the header is narrow', () => {
       renderDetail('job1');
 
-      expect(declared('email-job-detail-copy-link-label', '0px').display).toBe('none');
-      expect(declared('email-job-detail-copy-link-label', '600px').display).toBe('inline');
+      const label = screen.getByTestId('email-job-detail-copy-link-label');
+      expect(getComputedStyle(label).display).toBe('none');
+      expect(declaredUnder(label, '(min-width:40rem)').display).toBe('inline');
     });
   });
 
