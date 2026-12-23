@@ -4,8 +4,10 @@ import {
   filterUnsubscribed,
   resolveRecipientsFromFilter,
 } from '@bike4mind/server-utils/email/emailRecipients';
+import { campaignSenderOf } from '@bike4mind/server-utils/email/campaignSendSafeguards';
+import { maskExternalAddress } from '@bike4mind/server-utils/email/campaignRedaction';
 import { adminApi } from '@server/middlewares/adminApi';
-import { NotFoundError } from '@bike4mind/server-utils/utils/errors';
+import { ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { ApiKeyScope, EMAIL_CAMPAIGNS_READ } from '@bike4mind/common';
 
 interface RecipientWithStatus {
@@ -17,11 +19,18 @@ interface RecipientWithStatus {
   sendCount: number;
 }
 
+function maskRecipient(recipient: RecipientWithStatus, staffDomains: readonly string[]): RecipientWithStatus {
+  const email = maskExternalAddress(recipient.email, staffDomains);
+  if (email === recipient.email) return recipient;
+  const { name: _name, ...rest } = recipient;
+  return { ...rest, email, id: recipient.type === 'direct' ? email : recipient.id };
+}
+
 /**
  * GET /api/admin/email/jobs/:id/recipients
  *
  * Get list of recipients for a job based on its recipientFilter.
- * Includes send status for each recipient.
+ * Includes send status for each recipient. An agent sees external recipients masked and cannot search.
  */
 const handler = adminApi({
   adminPermissions: { GET: EMAIL_CAMPAIGNS_READ },
@@ -32,6 +41,11 @@ const handler = adminApi({
 
   const pageNum = parseInt(page, 10) || 1;
   const limitNum = Math.min(parseInt(limit, 10) || 50, 100); // Max 100 per page
+
+  const forAgent = campaignSenderOf(req).actor !== 'session';
+  if (forAgent && search) {
+    throw new ForbiddenError('An agent cannot search a campaign by recipient address.');
+  }
 
   const job = await emailJobRepository.findById(id);
   if (!job) {
@@ -51,9 +65,8 @@ const handler = adminApi({
   }
 
   // The resolver the orchestrator sends with, so this list matches what a send reaches.
-  const resolved = await resolveRecipientsFromFilter(recipientFilter, {
-    staffDomains: configuredInternalStaffDomains(),
-  });
+  const staffDomains = configuredInternalStaffDomains();
+  const resolved = await resolveRecipientsFromFilter(recipientFilter, { staffDomains });
   const recipients: RecipientWithStatus[] = resolved.map(recipient => ({
     // Direct addresses have no stable id, so the address stands in for one.
     id: recipient.type === 'direct' ? recipient.email : recipient.id,
@@ -88,7 +101,7 @@ const handler = adminApi({
   const recipientsWithStatus = paginatedRecipients.map(r => {
     const status = sendStatusMap.get(r.id);
     return {
-      ...r,
+      ...(forAgent ? maskRecipient(r, staffDomains) : r),
       sendCount: status?.sendCount || 0,
       lastSentAt: status?.lastSentAt,
     };

@@ -37,6 +37,7 @@ import {
   INTERNAL_ONLY_FOR_AGENTS,
   maskEmailAddress,
 } from './campaignSendSafeguards';
+import { markChatDispatch, markInProcessDispatch } from '../auth/dispatchMarker';
 import { InternalStaffDomainsNotConfiguredError } from './emailRecipients';
 
 const recipients = (...emails: string[]) => emails.map((email, index) => ({ id: `r${index}`, type: 'user', email }));
@@ -221,7 +222,7 @@ describe('the internal-only rule for keys and agents', () => {
     return error;
   };
 
-  it.each(['apiKey', 'mcp', 'chat'] as const)(
+  it.each(['apiKey', 'mcp', 'chat', 'desktop', 'cli'] as const)(
     'refuses a %s send to a non-internal audience with 403 internal_only_for_agents, typed count or not',
     async actor => {
       resolveEligibleRecipients.mockResolvedValue(recipients('a@staff.example', 'c@other.example'));
@@ -311,6 +312,39 @@ describe('the internal-only rule for keys and agents', () => {
 });
 
 describe('campaignSenderOf', () => {
+  const actorOf = (
+    { headers, apiKeyInfo }: { headers?: Record<string, string>; apiKeyInfo?: unknown } = {},
+    ...marks: ((req: object) => void)[]
+  ) => {
+    const req = { headers, apiKeyInfo, user: { isAdmin: true } };
+    marks.forEach(mark => mark(req));
+    return campaignSenderOf(req).actor;
+  };
+  const key = { scopes: ['email-campaigns:write'] };
+  const browser = 'Mozilla/5.0 (Macintosh)';
+
+  it('derives chat, then mcp, then apiKey from what the server knows', () => {
+    expect(actorOf({ apiKeyInfo: key }, markInProcessDispatch, markChatDispatch)).toBe('chat');
+    expect(actorOf({}, markChatDispatch)).toBe('chat');
+    expect(actorOf({ apiKeyInfo: key }, markInProcessDispatch)).toBe('mcp');
+    expect(actorOf({ apiKeyInfo: key, headers: { 'user-agent': 'b4m-mcp/claude-code/1' } })).toBe('mcp');
+    expect(actorOf({ apiKeyInfo: key, headers: { 'user-agent': 'b4m-cli/1.0.0' } })).toBe('apiKey');
+  });
+
+  it.each([
+    ['desktop', { 'user-agent': 'b4m-desktop/1.0.0' }],
+    ['desktop', { 'user-agent': browser, 'x-b4m-client': 'b4m-desktop/1.0.0' }],
+    ['desktop', { 'user-agent': 'b4m-desktop/1.0.0 (darwin)', 'x-b4m-client': 'other' }],
+    ['cli', { 'user-agent': 'B4M-CLI/2.0.0' }],
+    ['cli', { 'user-agent': browser, 'x-b4m-client': 'b4m-cli/2.0.0' }],
+    ['mcp', { 'user-agent': 'b4m-desktop/1.0.0', 'x-b4m-client': 'b4m-mcp/hosted' }],
+    ['session', { 'user-agent': browser }],
+    ['session', { 'user-agent': 'b4m-chat/1.0.0', 'x-b4m-client': 'chat' }],
+    ['session', {}],
+  ])('derives %s for a signed-in user sending %j', (actor, headers) => {
+    expect(actorOf({ headers })).toBe(actor);
+  });
+
   it('treats any API key request as apiKey, whoever owns it', () => {
     expect(campaignSenderOf({ apiKeyInfo: { scopes: ['admin:*'] }, user: { isAdmin: true } })).toEqual({
       actor: 'apiKey',
@@ -388,6 +422,10 @@ describe('assertMayChangeLiveCampaignContent', () => {
     for (const sender of [
       { actor: 'session', mayBroadSend: false },
       { actor: 'apiKey', mayBroadSend: true },
+      { actor: 'mcp', mayBroadSend: true },
+      { actor: 'chat', mayBroadSend: true },
+      { actor: 'desktop', mayBroadSend: true },
+      { actor: 'cli', mayBroadSend: true },
     ] as const) {
       expect(() => assertMayChangeLiveCampaignContent(sender)).toThrow(
         expect.objectContaining({

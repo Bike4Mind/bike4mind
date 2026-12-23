@@ -92,7 +92,7 @@ vi.mock('@bike4mind/utils/imageModeration', async importOriginal => ({
   },
 }));
 
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, EMAIL_ASSET_ACTORS } from '@bike4mind/common';
 import {
   ImageModerationBlockedError,
   ModerationBudgetExceededError,
@@ -127,12 +127,12 @@ function ownerHolds(adminPermissions: string[]) {
   });
 }
 
-async function upload(body: object) {
+async function upload(body: object, headers: Record<string, string> = {}) {
   const { req, res } = createMocks(
     {
       method: 'POST',
       url: '/api/admin/email/assets/upload',
-      headers: { 'x-api-key': 'sk-test-valid-key', 'content-type': 'application/json' },
+      headers: { 'x-api-key': 'sk-test-valid-key', 'content-type': 'application/json', ...headers },
       body,
     } as never,
     { eventEmitter: EventEmitter }
@@ -186,6 +186,17 @@ describe('POST /api/admin/email/assets/upload with an API key', () => {
       expect.anything(),
       expect.objectContaining({ details: expect.objectContaining({ actor: 'apiKey' }) })
     );
+  });
+
+  it('saves the uploading agent as the actor', async () => {
+    const image = { fileName: 'hero.png', contentBase64: PNG_B64 };
+    const res = await upload(image, { 'user-agent': 'b4m-mcp/hosted' });
+    expect(res._getStatusCode()).toBe(201);
+    expect((await emailAssetRepository.list({ limit: 10 })).items[0]).toMatchObject({ actor: 'mcp' });
+  });
+
+  it.each(EMAIL_ASSET_ACTORS)('stores the %s actor', async actor => {
+    await expect(new EmailAsset({ actor }).validate(['actor'])).resolves.toBeUndefined();
   });
 
   it('resolves identical bytes to the same image (200, deduped) and adds the second product', async () => {

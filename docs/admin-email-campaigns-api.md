@@ -1,6 +1,6 @@
 # Admin email campaigns API
 
-How to drive an Email Marketing campaign from a script or an agent with an API key: draft a template, create a
+How to drive an Email Marketing campaign from a script or an agent: draft a template, create a
 campaign, preview its audience, send a test, and send to internal staff. The send to anyone else stays a
 person's click in the admin console.
 
@@ -18,6 +18,8 @@ permissions.
 | Signed-in admin with `settings:manage`, or a full admin | yes                  | yes                    | yes, typed count    |
 | API key with `email-campaigns:write`                    | yes                  | yes                    | no: `403`           |
 | API key with `admin:*`                                  | yes                  | yes                    | no: `403`           |
+| Bike4Mind Desktop or the CLI, as a signed-in admin      | as the admin         | as the admin           | no: `403`           |
+| MCP or chat tool                                        | as its credential    | as its credential      | no: `403`           |
 
 - **`email:manage`** (admin permission): create and edit templates and campaigns, preview audiences, send tests,
   and send to an internal-only audience.
@@ -26,31 +28,45 @@ permissions.
 - **`email-campaigns:write`** (API key scope): provisioned by an admin from the user's admin page, with a reason.
   The key acts with its owner's `email:manage` permission only, and only while the owner holds it. It never
   carries `email:send` or any other admin permission of its owner.
-- **Internal-only rule**: any request authenticated by an API key, whatever its scope and whoever owns it, may
-  send only to an internal-only audience: the internal staff segment, or listed people and addresses that are
-  all on the staff domains. A test send counts as internal-only when every test address is on a staff domain.
+- **Agents**: every request is a person's session or an agent's. The server decides which, first match wins:
+
+  | Actor     | Request                                                                              |
+  | --------- | ------------------------------------------------------------------------------------ |
+  | `chat`    | Dispatched by a chat tool on the server                                              |
+  | `mcp`     | Dispatched by the hosted MCP server, or from a `b4m-mcp/*` client                    |
+  | `apiKey`  | Authenticated by an API key, whatever its scope and whoever owns it                  |
+  | `desktop` | From Bike4Mind Desktop: `User-Agent` or `X-B4M-Client` starts with `b4m-desktop/`    |
+  | `cli`     | From the CLI: `User-Agent` or `X-B4M-Client` starts with `b4m-cli/`                  |
+  | `session` | Any other signed-in request, such as the admin console. The only actor not an agent. |
+
+- **Internal-only rule**: an agent may send only to an internal-only audience: the internal staff segment, or listed
+  people and addresses that are all on the staff domains. A test send counts as internal-only when every test address is on a staff domain.
   Anything else is refused with `403` and `errorCode: "internal_only_for_agents"`. The rule covers every path
   that sends: `send`, `start`, `schedule` and `test-send`.
 
-A key may still create or edit a campaign with any audience, so a person can review it and send it from the
-admin console.
+An agent may still create or edit a campaign with any audience, so a person can review it and send it from the
+admin console. An agent cannot activate a campaign bonus, re-count its max spend, or raise the max spend of a running
+one; a person does that in the console too.
 
 ## Authentication
 
 Send the key as `Authorization: Bearer <key>` or `X-API-Key: <key>`. Examples below use `$APP_URL` for the app
 origin and `$KEY` for the key.
 
+A personal key holding only `email-campaigns:write` can also connect to the hosted MCP endpoint (`/mcp`). MCP keys and
+MCP connectors cannot hold that scope.
+
 ## Errors
 
 Errors share one shape: `{ "error": "<message>", ...details }`.
 
-| Status | When                                                                                                                                                                                                                                                                                                                                                                |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | Invalid body; audience with no eligible recipients; typed count missing or wrong                                                                                                                                                                                                                                                                                    |
-| 401    | Missing, invalid or expired key                                                                                                                                                                                                                                                                                                                                     |
-| 403    | Key lacks the scope (`required_scopes`); owner lacks `email:manage` (`required_any_of`); key send to a non-internal audience (`errorCode: "internal_only_for_agents"`); session user without `email:send` sending to a non-internal audience; changing the content of a scheduled or sending campaign without `email:send` (`errorCode: "campaign_content_locked"`) |
-| 404    | Template or campaign not found                                                                                                                                                                                                                                                                                                                                      |
-| 409    | The campaign already delivered to real recipients; clone it to send again; the campaign changed while a send was being checked (try again); a newsletter draft that can no longer be saved (step 8)                                                                                                                                                                 |
+| Status | When                                                                                                                                                                                                                                                                                                                                                                  |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | Invalid body; audience with no eligible recipients; typed count missing or wrong                                                                                                                                                                                                                                                                                      |
+| 401    | Missing, invalid or expired key                                                                                                                                                                                                                                                                                                                                       |
+| 403    | Key lacks the scope (`required_scopes`); owner lacks `email:manage` (`required_any_of`); agent send to a non-internal audience (`errorCode: "internal_only_for_agents"`); session user without `email:send` sending to a non-internal audience; changing the content of a scheduled or sending campaign without `email:send` (`errorCode: "campaign_content_locked"`) |
+| 404    | Template or campaign not found                                                                                                                                                                                                                                                                                                                                        |
+| 409    | The campaign already delivered to real recipients; clone it to send again; the campaign changed while a send was being checked (try again); a newsletter draft that can no longer be saved (step 8)                                                                                                                                                                   |
 
 ## The flow
 
@@ -95,7 +111,7 @@ edit a draft with `PUT /api/admin/email/jobs/:id`.
 
 `POST /api/admin/email/jobs/preview-recipients` with `{ "recipientFilter": {...}, "category": "newsletter" }`
 returns `totalCount`, `eligibleCount` (after unsubscribes), `excludedCount`, `internalOnly` and up to 100 sample
-`recipients`. For an API key, sample addresses outside an internal-only audience are masked (`j***@example.com`).
+`recipients`. For an agent, sample addresses outside an internal-only audience are masked (`j***@example.com`).
 
 ### 4. Send a test
 
@@ -108,7 +124,7 @@ curl -sS "$APP_URL/api/admin/email/jobs/<job id>/test-send" -H "Authorization: B
 
 Needs no audience. Each address (up to 10; the caller's own address when the list is left out) gets one copy
 with `[TEST]` in the subject, rendered with that address's own details, never with a real recipient's. Test sends
-never count toward the no-resend rule. From a key, every address must be on a staff domain; the same holds for a
+never count toward the no-resend rule. From an agent, every address must be on a staff domain; the same holds for a
 template test (`POST /api/admin/email/templates/:id/test`).
 
 ### 5. Send to internal staff
@@ -120,7 +136,7 @@ checked again on its final recipients when it goes out; if anyone outside the st
 run fails and nothing is sent.
 
 Once a campaign is scheduled or sending, its template's content and its `variables` are locked: only a person with
-`email:send` changes them. A key cancels the schedule first.
+`email:send` changes them. An agent cancels the schedule first.
 
 ### 6. Read the results
 
@@ -128,8 +144,9 @@ Once a campaign is scheduled or sending, its template's content and its `variabl
 - `GET /api/admin/email/jobs/:id/analytics`: delivery, open and click rates.
 - `GET /api/admin/email/jobs/:id`: the campaign, with `overallStatus` (`sending`, `complete`, `partial`, `failed`).
 
-For an API key, addresses outside the staff domains are masked in every campaign response (`analytics` attempts,
-the campaign list and detail), rendered bodies and tracking tokens are left out, and `analytics` takes no `search`.
+For an agent, addresses outside the staff domains are masked in the campaign list and detail, the `analytics` attempts,
+`GET /api/admin/email/jobs/:id/recipients` and `GET /api/admin/email/attempts/:id`. Rendered bodies and tracking
+tokens are left out, and `analytics` and `recipients` take no `search`.
 
 When a send finishes, one summary (name, category, sender, counts) is posted to the email-audit Slack channel.
 
@@ -220,6 +237,6 @@ preserves past attempts. Wait for any test email already being processed to fini
 3. **Test to yourself** (step 4) and read it in your inbox: subject, links, unsubscribe footer, sender.
 4. **Staff wave**: send to `internal_staff` (step 5) and wait for replies or corrections.
 5. **Audience wave**: a person with `email:send` opens the campaign in Admin > Email Marketing, picks the real
-   audience, checks the preview count, clicks Send and types the count. No key can do this step.
+   audience, checks the preview count, clicks Send and types the count. No agent can do this step.
 6. **Results**: check the Slack summary and the campaign's analytics (step 6). A completed campaign is never
    sent again; clone it for next week.

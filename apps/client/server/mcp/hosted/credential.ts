@@ -1,11 +1,11 @@
 /**
- * Which credential the hosted MCP endpoint (pages/api/mcp/index.ts) takes: an MCP key (`explicitScopeOnly`) sent as
- * `Authorization: Bearer b4m_...`, or a connector access token from OAuth sign-in (`Bearer b4mc_...`,
+ * Which credential the hosted MCP endpoint (pages/api/mcp/index.ts) takes: an MCP key (`explicitScopeOnly`) or a
+ * personal key confined to one admitted scope family, sent as `Authorization: Bearer b4m_...`, or a connector access token from OAuth sign-in (`Bearer b4mc_...`,
  * server/auth/mcpConnector), and nothing else. Each refusal says how to get one. A request with no credential at
  * all may still discover the server and call the `about` tools (isKeylessRequest).
  */
 import type { IncomingHttpHeaders } from 'node:http';
-import { CreditHolderType } from '@bike4mind/common';
+import { CreditHolderType, isMcpRouteConfinedScopeSet } from '@bike4mind/common';
 
 export const MCP_KEY_HELP = 'Create an MCP key under Profile > API Keys and send it as "Authorization: Bearer <key>".';
 
@@ -106,6 +106,7 @@ export function screenCredential(req: CredentialCarrier): string | null {
 }
 
 interface KeyInfo {
+  scopes?: readonly string[];
   explicitScopeOnly?: boolean;
   oauthExchangeClientId?: string;
   organizationId?: string;
@@ -113,13 +114,15 @@ interface KeyInfo {
 }
 
 /**
- * Refusal message for an authenticated key that is not a personal MCP key, else null. The hosted endpoint takes only
- * personal MCP keys: mint refuses an org-owned or exchange MCP key, but an org admin can mint one billed to the org,
+ * Refusal message for an authenticated key the hosted endpoint does not take, else null. It takes personal MCP keys,
+ * and personal keys whose scopes lie inside one MCP_ROUTE_CONFINED_SCOPE_FAMILIES family (the scope gate already
+ * confines those to routes that name the scope, as `explicitScopeOnly` does). Mint refuses an org-owned or exchange MCP key, but an org admin can mint one billed to the org,
  * and this refuses it here.
  */
 export function screenKey(info: KeyInfo | undefined): string | null {
   const personal = !info?.billingOwnerType || info.billingOwnerType === CreditHolderType.User;
-  return info?.explicitScopeOnly && personal && !info.oauthExchangeClientId && !info.organizationId
+  const confined = info?.explicitScopeOnly || isMcpRouteConfinedScopeSet(info?.scopes ?? []);
+  return info && confined && personal && !info.oauthExchangeClientId && !info.organizationId
     ? null
     : CREDENTIAL_MESSAGES.notMcpKey;
 }

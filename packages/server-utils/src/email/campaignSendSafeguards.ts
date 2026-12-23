@@ -1,3 +1,4 @@
+import type { IncomingHttpHeaders } from 'node:http';
 import * as z from 'zod';
 import {
   type AdminIdentity,
@@ -12,6 +13,7 @@ import {
 import { emailSendAttemptRepository } from '@bike4mind/database/models/infra/email/EmailSendAttemptModel';
 import { emailTemplateRepository } from '@bike4mind/database/models/infra/email/EmailTemplateModel';
 import { unresolvableCampaignBonusTokens } from '../gearPromotions/campaignPools';
+import { isChatDispatch, isInProcessDispatch } from '../auth/dispatchMarker';
 import { campaignContentTexts } from './campaignContent';
 import { BadRequestError, ConflictError, ForbiddenError } from '../utils/errors';
 import {
@@ -24,12 +26,12 @@ import {
 export const ConfirmRecipientCountSchema = z.number().int().nonnegative().optional();
 
 /**
- * Who asks for a send. Any request authenticated by an API key is `apiKey`, even from a browser; the MCP and chat
- * tools pass their own. Only a `session` user may send outside the staff domains.
+ * Who asks for a send, as campaignSenderOf derives it. Every actor but `session` is an agent; only a `session` user
+ * may send outside the staff domains.
  */
-export type CampaignSendActor = 'session' | 'apiKey' | 'mcp' | 'chat';
+export type CampaignSendActor = 'session' | 'apiKey' | 'mcp' | 'chat' | 'desktop' | 'cli';
 
-/** `errorCode` of the 403 for a key, MCP or chat send that reaches anyone outside the staff domains. */
+/** `errorCode` of the 403 for an agent send that reaches anyone outside the staff domains. */
 export const INTERNAL_ONLY_FOR_AGENTS = 'internal_only_for_agents';
 
 export type CampaignSender = {
@@ -38,10 +40,32 @@ export type CampaignSender = {
   mayBroadSend: boolean;
 };
 
-/** The sender a send route acts for. */
-export function campaignSenderOf(req: { apiKeyInfo?: unknown; user?: AdminIdentity | null }): CampaignSender {
+type CampaignRequest = { apiKeyInfo?: unknown; user?: AdminIdentity | null; headers?: IncomingHttpHeaders };
+
+/**
+ * Whether User-Agent or X-B4M-Client names this first-party client. Both are read, unlike resolveRequestClient, which
+ * stops at the User-Agent. Client headers may only narrow what a request can do, never widen it.
+ */
+function namesClient(headers: IncomingHttpHeaders | undefined, client: 'mcp' | 'desktop' | 'cli'): boolean {
+  const prefix = `b4m-${client}/`;
+  return [headers?.['user-agent'], headers?.['x-b4m-client']]
+    .flat()
+    .some(value => value?.trim().toLowerCase().startsWith(prefix));
+}
+
+/** First match wins: a chat dispatch may also carry the MCP mark, and an MCP dispatch also carries `apiKeyInfo`. */
+function campaignActorOf(req: CampaignRequest): CampaignSendActor {
+  if (isChatDispatch(req)) return 'chat';
+  if (isInProcessDispatch(req) || namesClient(req.headers, 'mcp')) return 'mcp';
+  if (req.apiKeyInfo) return 'apiKey';
+  if (namesClient(req.headers, 'desktop')) return 'desktop';
+  return namesClient(req.headers, 'cli') ? 'cli' : 'session';
+}
+
+/** The sender a send route acts for. Pass the request itself: the dispatch marks are keyed by object identity. */
+export function campaignSenderOf(req: CampaignRequest): CampaignSender {
   return {
-    actor: req.apiKeyInfo ? 'apiKey' : 'session',
+    actor: campaignActorOf(req),
     mayBroadSend: meetsAdminPermissionRequirement(req.user, EMAIL_CAMPAIGNS_BROAD_SEND),
   };
 }
@@ -49,7 +73,7 @@ export function campaignSenderOf(req: { apiKeyInfo?: unknown; user?: AdminIdenti
 function assertMaySendBroadly(sender: CampaignSender, testMode: boolean): void {
   if (sender.actor !== 'session') {
     throw new ForbiddenError(
-      'An API key, MCP or chat tool can only send to internal staff. A person sends to anyone else from the admin console.',
+      'An agent (API key, MCP, chat, Desktop or CLI) can only send to internal staff. A person sends to anyone else from the admin console.',
       { errorCode: INTERNAL_ONLY_FOR_AGENTS }
     );
   }
@@ -67,7 +91,7 @@ export const CAMPAIGN_CONTENT_LOCKED = 'campaign_content_locked';
 /**
  * Once a campaign is scheduled or sending, the worker reads its template and variables at send time, so a
  * change then rewrites what was approved. Only a person who may send to anyone (EMAIL_CAMPAIGNS_BROAD_SEND)
- * changes it; a key, or a person with only email:manage, cancels the schedule first.
+ * changes it; an agent, or a person with only email:manage, cancels the schedule first.
  */
 export function assertMayChangeLiveCampaignContent(sender: CampaignSender): void {
   if (sender.actor === 'session' && sender.mayBroadSend) return;
@@ -92,7 +116,7 @@ export type CampaignSendCheck = {
 
 /**
  * A test send to addresses alone, such as a template test: internal-only when every address is on a staff
- * domain. Anything else needs a session sender; a key, MCP or chat tool gets 403 `internal_only_for_agents`.
+ * domain. Anything else needs a session sender; an agent gets 403 `internal_only_for_agents`.
  */
 export function assertTestAddressesAllowed(
   sender: CampaignSender,
@@ -112,8 +136,8 @@ export function assertTestAddressesAllowed(
  * - a send to anyone outside the staff domains that reaches TYPED_CONFIRM_RECIPIENT_THRESHOLD or more
  *   recipients needs `confirmRecipientCount` equal to the freshly resolved recipient count, so an admin
  *   cannot email the whole user base by a stray click.
- * - a send that reaches anyone outside the staff domains needs a session sender (never a key, MCP or chat
- *   tool: 403 `internal_only_for_agents`) holding EMAIL_CAMPAIGNS_BROAD_SEND.
+ * - a send that reaches anyone outside the staff domains needs a session sender (never an agent:
+ *   403 `internal_only_for_agents`) holding EMAIL_CAMPAIGNS_BROAD_SEND.
  * Test sends go only to the typed test addresses, so they skip the resend and count checks; they count as
  * internal-only when every test address is on a staff domain.
  * campaignSendGate.repo.test.ts fails the build when an emailJobQueue producer calls neither check.

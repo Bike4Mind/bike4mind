@@ -48,7 +48,7 @@ const handler = adminApi({
     staffDomains,
     recipients.map(recipient => recipient.email)
   );
-  // A key (an agent) sees who is in an audience outside the staff domains only as a count and masked samples.
+  // An agent sees who is in an audience outside the staff domains only as a count and masked samples.
   const masked = campaignSenderOf(req).actor !== 'session' && !internalOnly;
 
   return res.json({

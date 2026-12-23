@@ -3,7 +3,7 @@ import { campaignSenderOf, maskEmailAddress } from './campaignSendSafeguards';
 import { configuredInternalStaffDomains } from './emailRecipients';
 
 /**
- * What an API key (an agent) sees of stored campaign data: addresses outside the staff domains masked, the
+ * What an agent (any actor but `session`) sees of stored campaign data: addresses outside the staff domains masked, the
  * same rule `jobs/preview-recipients` applies to an audience preview. A person in the console sees it all.
  */
 export function maskExternalAddress(email: string, staffDomains: readonly string[]): string {
@@ -26,7 +26,7 @@ export function redactJobAddresses<T extends JobAddressFields>(job: T, staffDoma
   };
 }
 
-/** A stored job as the route returns it to this caller: masked for a key, whole for a person. */
+/** A stored job as the route returns it to this caller: masked for an agent, whole for a person. */
 export function jobResponseFor<T extends JobAddressFields>(req: Parameters<typeof campaignSenderOf>[0], job: T): T {
   return campaignSenderOf(req).actor === 'session' ? job : redactJobAddresses(job, configuredInternalStaffDomains());
 }
