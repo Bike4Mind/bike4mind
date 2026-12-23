@@ -112,7 +112,7 @@ it('leaves the other features alone', async () => {
   expect((await stored())[RULES]).toEqual({ chat: { dailyLimit: 5 }, voiceConversation: { dailyLimit: 25 } });
 });
 
-it.each(['not json', { voiceConversation: 'paid' }, ['chat']])(
+it.each(['not json', { voiceConversation: 'paid' }, { voiceConversation: null }, ['chat']])(
   'leaves unreadable rules as they are: %j',
   async value => {
     await store({ ...old(25, 20, 5), [RULES]: value });
