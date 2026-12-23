@@ -73,10 +73,9 @@ const handler = baseApi().post(
         tags: [AppFileReservedTags.OrganizationLogo],
       });
 
-      await Promise.all([
-        file.save({ session }),
-        Organization.updateOne({ _id: orgId }, { logoFileId: file.id }).session(session),
-      ]);
+      // One at a time: MongoDB does not support parallel operations in a transaction.
+      await file.save({ session });
+      await Organization.updateOne({ _id: orgId }, { logoFileId: file.id }).session(session);
 
       // Note: ACL not needed - bucket policy grants public read for organizations/* prefix.
       // Bind ContentType so the caller cannot PUT bytes under a different content type than
