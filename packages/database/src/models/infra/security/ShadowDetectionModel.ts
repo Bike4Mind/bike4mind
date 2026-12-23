@@ -977,10 +977,10 @@ class ShadowDetectionRepository {
   /**
    * An admin undid this account's suspension: removes the confirmed_abuse grade that suspension recorded and
    * restores the verdict the record had before it (null when it had none), so an undone mis-click neither
-   * stands as confirmed abuse nor reads as reviewed legitimate. Acts only on a record whose latest entry is
-   * this account's own suspension grade; a reviewer's verdict, another account's grade, or a record naming
-   * another still-suspended account is left graded.
-   * Returns the records it changed.
+   * stands as confirmed abuse nor reads as reviewed legitimate. Accounts suspended together share one grade,
+   * recorded by the first, so the undo of the last one still suspended removes it whichever account recorded
+   * it. A reviewer's verdict, a record naming another still-suspended account, or a grade recorded by an
+   * account that no longer exists is left graded. Returns the records it changed.
    */
   async revertSuspensionGrades(input: AccountStatusVerdictInput): Promise<ShadowDetectionItem[]> {
     const candidates = await ShadowDetectionModel.find({
@@ -988,11 +988,17 @@ class ShadowDetectionRepository {
       verdict: 'confirmed_abuse',
       $nor: [HAS_REVIEW_VERDICT],
     }).lean<LeanShadowDetection[]>();
+    const eligible = (await this.withoutSuspendedPeers(candidates, input.userId)).filter(
+      doc => doc.verdicts?.at(-1)?.source === 'suspension'
+    );
+    const reinstatedOwners = await this.findReinstatedAccounts(
+      eligible.flatMap(doc => doc.verdicts?.at(-1)?.accountId ?? [])
+    );
     const reverted: ShadowDetectionItem[] = [];
-    for (const doc of await this.withoutSuspendedPeers(candidates, input.userId)) {
+    for (const doc of eligible) {
       const entries = doc.verdicts ?? [];
-      const latest = entries.at(-1);
-      if (latest?.source !== 'suspension' || latest.accountId !== input.userId) continue;
+      const ownerId = entries.at(-1)?.accountId;
+      if (!ownerId || (ownerId !== input.userId && !reinstatedOwners.has(ownerId))) continue;
       const updated = await ShadowDetectionModel.findOneAndUpdate(
         { _id: doc._id, revision: doc.revision },
         { $pop: { verdicts: 1 }, $set: { verdict: entries.at(-2)?.verdict ?? null }, $inc: { revision: 1 } },
@@ -1102,6 +1108,16 @@ class ShadowDetectionRepository {
       if (!done && doc) raced.push(candidate._id.toString());
     }
     return { reverted, raced };
+  }
+
+  /** Which of these accounts still exist and are not suspended. */
+  private async findReinstatedAccounts(accountIds: string[]): Promise<Set<string>> {
+    const ids = [...new Set(accountIds)].filter(id => Types.ObjectId.isValid(id));
+    if (ids.length === 0) return new Set();
+    const accounts = await User.find({ _id: { $in: ids }, isBanned: { $ne: true } }, { _id: 1 }).lean<
+      { _id: Types.ObjectId }[]
+    >();
+    return new Set(accounts.map(({ _id }) => _id.toString()));
   }
 
   /** Drops records that name an account other than `userId` that is still suspended. */
