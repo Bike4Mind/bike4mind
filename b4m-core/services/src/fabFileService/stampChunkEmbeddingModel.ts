@@ -96,6 +96,11 @@ export const stampChunkEmbeddingModel = async (
     isVectorizing?: boolean;
     embeddedChunkCount?: number;
     embeddedCharCount?: number;
+    error?: null;
+    vectorsPendingSince?: null;
+    vectorizeRepairAttempts?: number;
+    vectorizeRepairAttemptedAt?: null;
+    vectorizeFailureCause?: null;
     /** Write the FILE-level `embeddingModel` label as well. Vectorize handler only - see above. */
     stampFile?: boolean;
   } = {}
