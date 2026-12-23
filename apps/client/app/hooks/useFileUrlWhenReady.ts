@@ -14,8 +14,8 @@ export type FileUrlWhenReady = {
 
 /**
  * An upload or an AI edit is scanned first, and until the scan is done the server returns the file
- * without a link, so this asks again until the link arrives, the scan blocks the file, or the poll
- * window runs out.
+ * without a link, so this asks again until the link arrives, the server says none is coming, or the
+ * poll window runs out.
  */
 export function useFileUrlWhenReady(
   file: Pick<IFabFileDocument, 'id' | 'moderationStatus'> | undefined,
@@ -37,12 +37,14 @@ export function useFileUrlWhenReady(
       try {
         const fresh = await getFabFileByIdFromServer(fileId);
         if (cancelled) return;
-        if (fresh.moderationStatus === 'blocked') {
-          setSettled({ fileId });
-          return;
-        }
         if (fresh.fileUrl) {
           setSettled({ fileId, url: fresh.fileUrl });
+          return;
+        }
+        // Only a 'clean' file gets a link (see isImageServeable), so a blocked file, or a clean one the
+        // server still sends without a link (nothing stored), will never get one.
+        if (fresh.moderationStatus === 'blocked' || fresh.moderationStatus === 'clean') {
+          setSettled({ fileId });
           return;
         }
       } catch (error) {

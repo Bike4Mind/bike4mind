@@ -246,6 +246,7 @@ describe('KnowledgeViewer after an AI edit that moves the file', () => {
 
     it.each([
       ['the scan blocks the file', 'blocked', 5_000],
+      ['the file is clean but has no stored content', 'clean', 2_000],
       ['the scan never finishes', 'scanning', 70_000],
     ])('stops asking when %s', async (_, status, ms) => {
       h.fetchFile.mockResolvedValue(held(status));
