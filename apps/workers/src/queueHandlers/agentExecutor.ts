@@ -123,6 +123,7 @@ import {
   type IAgent,
   type IUserDocument,
   isAgentUsableBy,
+  usdToCreditsExpected,
 } from '@bike4mind/common';
 import { usdToCreditsStochastic } from '@bike4mind/utils';
 import {
@@ -134,6 +135,7 @@ import {
   PARENT_DEADLINE_BUFFER_MS,
   spentResultOf,
   type ServerSubagentTracker,
+  type SubagentSpend,
   type SubagentHandoffSignal,
   type ChildExecutionStatus,
   type ToolBuilderDeps,
@@ -255,6 +257,7 @@ import {
   shouldGateIteration,
   stopBlockedAccountIteration,
   stopCappedIteration,
+  createSharedCapReader,
   stopSpendFrozenIteration,
   SPEND_FROZEN_STOP_REASON,
   ACCOUNT_CHECK_FAILED_MESSAGE,
@@ -651,6 +654,28 @@ async function failExecution(
   );
   if (!written) logger.info('[Fail] Execution already terminal, failure write skipped', { executionId });
   return written;
+}
+
+/** What a run has spent against its `creditCap`: its own credits plus those of its background subagents. */
+async function readRunSpend(executionId: string): Promise<number> {
+  const [own, background] = await Promise.all([
+    agentExecutionRepository.findCreditsUsed(executionId),
+    agentExecutionRepository.sumBackgroundChildCredits(executionId),
+  ]);
+  return cappedRunSpend(own?.totalCreditsUsed ?? 0, background);
+}
+
+/**
+ * Stops the background subagents of a run its credit cap just stopped. They are only ever pending or running, and
+ * both poll the flag. The user-abort cascade is apps/client/server/utils/abortAgentExecution.ts.
+ */
+async function abortBackgroundChildrenOf(executionId: string, logger: Logger): Promise<void> {
+  try {
+    const children = await agentExecutionRepository.findBackgroundChildrenOf(executionId);
+    await Promise.all(children.map(child => agentExecutionRepository.setAbortFlag(child.id)));
+  } catch (err) {
+    logger.error('[Credits] Failed to stop background subagents of a capped run', { executionId, err });
+  }
 }
 
 /**
@@ -2106,13 +2131,7 @@ async function runExecution(
 
         const backgroundLoopFields =
           info.isBackground && (execution.loopId ?? execution.loopSpendId)
-            ? backgroundChildLoopFields(
-                execution,
-                cappedRunSpend(
-                  (await agentExecutionRepository.findCreditsUsed(executionId))?.totalCreditsUsed ?? 0,
-                  await agentExecutionRepository.sumBackgroundChildCredits(executionId)
-                )
-              )
+            ? backgroundChildLoopFields(execution, await readRunSpend(executionId))
             : {};
         const child = await agentExecutionRepository.create(
           info.isBackground
@@ -3745,8 +3764,9 @@ async function runExecution(
       }
 
       // A loop run's own spend ceiling (set by the loop scheduler), checked whether or not credits are enforced.
-      // Subagents run uncapped and roll their credits up on resume, so a run can end over its cap by what its
-      // children spent (each bounded by its own maxIterations); the next check stops it.
+      // Synchronous subagents run uncapped and roll their credits up on resume, so a run can end over its cap by
+      // what they spent (each bounded by its own maxIterations); the next check stops it. Background subagents
+      // share the cap and check it themselves (processSubagentDispatch).
       if (execution.creditCap != null && iterationIndex !== aggregationWakeStartIteration) {
         const stopped = await stopCappedIteration(
           {
@@ -3755,11 +3775,7 @@ async function runExecution(
             modelInfo,
             lastInputTokens,
             creditCap: execution.creditCap,
-            readSpent: async () =>
-              cappedRunSpend(
-                (await agentExecutionRepository.findCreditsUsed(executionId))?.totalCreditsUsed ?? 0,
-                await agentExecutionRepository.sumBackgroundChildCredits(executionId)
-              ),
+            readSpent: () => readRunSpend(executionId),
             snapshot: () => {
               const checkpoint = agent.toCheckpoint();
               return { steps: checkpoint.steps, partialAnswer: extractFinalAnswer(checkpoint.steps) };
@@ -3775,7 +3791,10 @@ async function runExecution(
             logger,
           }
         );
-        if (stopped) return;
+        if (stopped) {
+          await abortBackgroundChildrenOf(executionId, logger);
+          return;
+        }
       }
 
       // Run one iteration. The `[ATTACHED FILES]` preamble is gated to
@@ -5101,9 +5120,17 @@ async function processSubagentDispatch(
           : null;
     // Every pre-start refusal fails the child the same way: mark it failed, tell the parent, and
     // terminate its DAG node so the parent's wake is not left waiting on it.
-    const refuseSubagent = async ({ message, error }: { message: string; error: string }) => {
+    const refuseSubagent = async ({
+      message,
+      error,
+      failureReason,
+    }: {
+      message: string;
+      error: string;
+      failureReason?: 'credit_cap';
+    }) => {
       logger.warn('[SubagentDispatch] Refusing to start subagent', { model: childModel, reason: error });
-      await failExecution(logger, childExecutionId, { message }, context);
+      await failExecution(logger, childExecutionId, { message, ...(failureReason && { failureReason }) }, context);
       await sendWs('subagent_failed', { executionId: parentId, childExecutionId, agentName, error, isTimeout: false });
       await fireDagNodeTerminalOnRefusal({
         context,
@@ -5128,6 +5155,22 @@ async function processSubagentDispatch(
     }
     if (refusal) {
       await refuseSubagent(refusal);
+      return;
+    }
+    // A background subagent of a capped loop run spends from that run's cap, not from its own `creditCap`: that is
+    // only what was left when it was spawned, and its siblings were given the same remainder.
+    const spawnerId = child.loopSpendId && child.creditCap != null ? child.spawnedByExecutionId?.toString() : undefined;
+    const readSharedCapDenial = spawnerId
+      ? createSharedCapReader({
+          creditCap: (await agentExecutionRepository.findById(spawnerId))?.creditCap ?? child.creditCap!,
+          modelInfo,
+          readPoolSpent: () => readRunSpend(spawnerId),
+          logger,
+        })
+      : undefined;
+    const sharedCapDenial = await readSharedCapDenial?.(0);
+    if (sharedCapDenial) {
+      await refuseSubagent({ message: sharedCapDenial, error: 'credit_cap', failureReason: 'credit_cap' });
       return;
     }
 
@@ -5393,6 +5436,7 @@ async function processSubagentDispatch(
     };
     // Awaited before either terminal write, so a frozen Lambda cannot drop a grandchild's charge.
     const grandchildCharges: Promise<void>[] = [];
+    let grandchildCredits = 0;
     const settleTokenCost = async (
       model: string,
       completionInfo: Parameters<typeof chargeSubagentTokens>[0]['completionInfo'],
@@ -5493,6 +5537,7 @@ async function processSubagentDispatch(
       // This subagent's own in-process delegations (no tracker is wired here, so the
       // orchestrator never dispatches them and this is their only charge).
       onSubagentCredits: async (credits, meta) => {
+        grandchildCredits += credits;
         const charge = settleTokenCost(
           meta?.model ?? runModel,
           {
@@ -5573,6 +5618,36 @@ async function processSubagentDispatch(
       },
       logger,
     });
+    const createSharedCapCheck = (readCapDenial: NonNullable<typeof readSharedCapDenial>) => {
+      let readSpend: (() => SubagentSpend) | undefined;
+      const check = createSubagentAccountCheck({
+        readAccessDenial: async () => {
+          const spend = readSpend?.();
+          // Everything this subagent will be billed for: the other runners of the shared cap see it before then.
+          await agentExecutionRepository.recordLiveCredits(
+            childExecutionId,
+            (spend?.credits ?? 0) + grandchildCredits + usdToCreditsExpected(pendingMediaUsage.costUsd)
+          );
+          return readCapDenial(lastRequestInputTokens(spend?.turnUsage));
+        },
+        onDenied: reason => {
+          if (accountDenial !== null) return;
+          accountDenial = reason;
+          denialReason = reason === ACCOUNT_CHECK_FAILED_MESSAGE ? 'account_blocked' : 'credit_cap';
+          abortController.abort();
+        },
+        logger,
+      });
+      return (iteration: number, read: () => SubagentSpend) => {
+        readSpend = read;
+        return check(childExecutionId, iteration);
+      };
+    };
+    const checkSharedCap = readSharedCapDenial && createSharedCapCheck(readSharedCapDenial);
+    const denialFailure = (message: string) => ({
+      message,
+      ...(denialReason === 'credit_cap' && { failureReason: 'credit_cap' as const }),
+    });
 
     const builtTools = buildSharedTools({ ...toolDeps, optInTools: subagentLatticeTools }, toolCallbacks, {
       enabledTools: mediaToolNames,
@@ -5609,7 +5684,7 @@ async function processSubagentDispatch(
     // so the orchestrator doesn't create a duplicate doc.
     const streamTracker: ServerSubagentTracker = {
       onStart: async () => childExecutionId,
-      onStep: async ({ step, iteration }) => {
+      onStep: async ({ step, iteration, readSpend }) => {
         const truncatedStep =
           step.content.length > MAX_STEP_CONTENT
             ? { ...step, content: step.content.slice(0, MAX_STEP_CONTENT) + '\n\n...(truncated)' }
@@ -5623,6 +5698,8 @@ async function processSubagentDispatch(
         });
         await checkAccount(childExecutionId, iteration);
         await checkSpendFreeze(childExecutionId, iteration);
+        // Only a tool call means another provider call follows; stopping on the answer itself would discard it.
+        if (step.type === 'action') await checkSharedCap?.(iteration, readSpend);
       },
       onChildProgress: async ({ status }) => {
         await sendWs('subagent_progress', {
@@ -5847,7 +5924,7 @@ async function processSubagentDispatch(
           accountDenial === null &&
           (await agentExecutionRepository.checkAbortFlag(childExecutionId).catch(() => false));
         if (accountDenial !== null) {
-          await failExecution(logger, childExecutionId, { message: accountDenial }, context);
+          await failExecution(logger, childExecutionId, denialFailure(accountDenial), context);
           await sendWs('subagent_failed', {
             executionId: parentId,
             childExecutionId,
@@ -5968,7 +6045,7 @@ async function processSubagentDispatch(
       const wasAborted = accountDenial === null && (signalAborted || isAbortError);
 
       if (accountDenial !== null) {
-        await failExecution(logger, childExecutionId, { message: accountDenial, timedOut: false }, context);
+        await failExecution(logger, childExecutionId, { ...denialFailure(accountDenial), timedOut: false }, context);
         await sendWs('subagent_failed', {
           executionId: parentId,
           childExecutionId,

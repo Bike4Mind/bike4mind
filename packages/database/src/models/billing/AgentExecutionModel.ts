@@ -389,6 +389,11 @@ export interface IAgentExecution {
    * owner's remaining daily budgets. The executor stops before an iteration that would cross it.
    */
   creditCap?: number;
+  /**
+   * What a running background subagent of a capped loop run has spent so far, billed or not. `totalCreditsUsed`
+   * reaches the same figure only once the subagent ends and is billed, so take the higher of the two, never the sum.
+   */
+  liveCreditsUsed?: number;
   /** A loop run's ticket and its priority at dispatch; the p2 daily cap counts runs by `ticketPriority`. */
   workItemId?: string;
   ticketPriority?: WorkItemPriority;
@@ -925,6 +930,7 @@ const AgentExecutionSchema = new mongoose.Schema(
     loopId: { type: String },
     loopSpendId: { type: String },
     creditCap: { type: Number },
+    liveCreditsUsed: { type: Number },
     workItemId: { type: String },
     ticketPriority: { type: String, enum: WORK_ITEM_PRIORITIES },
     escalated: { type: Boolean },
@@ -1332,19 +1338,39 @@ const LOOP_PARKED: mongoose.QueryFilter<IAgentExecution> = {
 };
 const NOT_LOOP_PARKED: mongoose.QueryFilter<IAgentExecution> = { $nor: [LOOP_PARKED, { runner: 'desktop' }] };
 
-/** A run's credits, or its `creditCap` while it is still in flight and that is higher (a budget reservation). */
-/** Created since `since`, or with `inFlight` true also any run still active (each branch has its own index). */
+/** LOOP_PARKED as an aggregation expression; the two must stay in sync. A missing field sorts below null. */
+const IS_LOOP_PARKED = {
+  $and: [{ $eq: ['$status', 'paused'] }, { $gt: ['$loopId', null] }, { $gt: ['$pendingGate', null] }],
+};
+
+/** Created since `since`, or with `inFlight` true also any run still spending (each branch has its own index). */
 const sinceOrInFlight = (since: Date, inFlight: boolean | 'since') =>
   inFlight === true
-    ? { $or: [{ createdAt: { $gte: since } }, { status: { $in: [...ACTIVE_AGENT_EXECUTION_STATUSES] } }] }
+    ? {
+        $or: [
+          { createdAt: { $gte: since } },
+          { status: { $in: [...ACTIVE_AGENT_EXECUTION_STATUSES] }, $nor: [LOOP_PARKED] },
+        ],
+      }
     : { createdAt: { $gte: since } };
 
+const IS_ACTIVE = { $in: ['$status', [...ACTIVE_AGENT_EXECUTION_STATUSES]] };
+
+/**
+ * A run's credits, or its `creditCap` while it is still in flight and that is higher (a budget reservation).
+ * A parked run spends nothing until its owner answers, so it counts at what it spent.
+ */
 const RESERVED_CREDITS = {
   $cond: [
-    { $in: ['$status', [...ACTIVE_AGENT_EXECUTION_STATUSES]] },
-    { $max: ['$totalCreditsUsed', '$creditCap'] },
+    { $and: [IS_ACTIVE, { $not: [IS_LOOP_PARKED] }] },
+    { $max: ['$totalCreditsUsed', '$liveCreditsUsed', '$creditCap'] },
     '$totalCreditsUsed',
   ],
+};
+
+/** A run's credits including what it has spent but not yet been billed for (`liveCreditsUsed`). */
+const LIVE_CREDITS = {
+  $cond: [IS_ACTIVE, { $max: ['$totalCreditsUsed', '$liveCreditsUsed'] }, '$totalCreditsUsed'],
 };
 
 const activeRunnerRun = (id: string, userId: string): mongoose.QueryFilter<IAgentExecution> => ({
@@ -1631,7 +1657,7 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
     }));
   }
 
-  /** Credits spent so far by the background children a run spawned, finished or not. */
+  /** Credits spent so far by the background children a run spawned, finished or not (a running one by `liveCreditsUsed`). */
   async sumBackgroundChildCredits(spawnedByExecutionId: string): Promise<number> {
     const [row] = await this.model.aggregate<{ credits: number }>([
       {
@@ -1640,9 +1666,15 @@ class AgentExecutionRepository extends BaseRepository<IAgentExecution> {
           isBackgroundExecution: true,
         },
       },
-      { $group: { _id: null, credits: { $sum: '$totalCreditsUsed' } } },
+      { $group: { _id: null, credits: { $sum: LIVE_CREDITS } } },
     ]);
     return row?.credits ?? 0;
+  }
+
+  /** `$max`, so writes that land out of order never lower the figure. */
+  async recordLiveCredits(id: string, credits: number): Promise<void> {
+    if (!Number.isFinite(credits) || credits <= 0) return;
+    await this.model.updateOne({ _id: id }, { $max: { liveCreditsUsed: credits } }, { runValidators: true });
   }
 
   /**

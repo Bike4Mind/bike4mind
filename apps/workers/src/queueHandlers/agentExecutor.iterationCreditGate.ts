@@ -166,6 +166,11 @@ export interface IterationCapGateArgs extends Omit<
   readSpent: () => Promise<number>;
 }
 
+export const RUN_CREDIT_CAP_MESSAGE = "Stopped at this run's credit cap";
+
+const crossesCreditCap = (spent: number, next: number, creditCap: number): boolean =>
+  spent >= creditCap || spent + next > creditCap;
+
 /**
  * Stops the run before an iteration that could take its spend past its `creditCap`, whether or not
  * credits are enforced. An iteration already started settles in full, and in-process subagent spend is
@@ -174,7 +179,7 @@ export interface IterationCapGateArgs extends Omit<
 export async function stopCappedIteration(args: IterationCapGateArgs, deps: IterationCreditGateDeps): Promise<boolean> {
   const spent = await args.readSpent();
   const next = args.modelInfo ? nextIterationCredits(args.modelInfo, args.lastInputTokens) : 0;
-  if (spent < args.creditCap && spent + next <= args.creditCap) return false;
+  if (!crossesCreditCap(spent, next, args.creditCap)) return false;
 
   deps.logger.warn('[Credits] Next iteration could cross the run credit cap; stopping execution', {
     spent,
@@ -183,11 +188,35 @@ export async function stopCappedIteration(args: IterationCapGateArgs, deps: Iter
     iterationIndex: args.iterationIndex,
   });
   await stopRun(args, deps, {
-    message: "Stopped at this run's credit cap",
+    message: RUN_CREDIT_CAP_MESSAGE,
     failureReason: 'credit_cap',
     stopped: "Stopped: reached this run's credit cap.",
   });
   return true;
+}
+
+/**
+ * The `stopCappedIteration` rule for a background subagent, which shares the cap of the loop run that spawned it
+ * with that run and its other background subagents (`readPoolSpent`). Resolves to the refusal message, or null.
+ * Subagents check on their own schedules, so each can end up to about one iteration past the cap.
+ */
+export function createSharedCapReader(deps: {
+  creditCap: number;
+  modelInfo: ModelInfo | null | undefined;
+  readPoolSpent: () => Promise<number>;
+  logger: Pick<Logger, 'warn'>;
+}): (lastInputTokens: number) => Promise<string | null> {
+  return async lastInputTokens => {
+    const spent = await deps.readPoolSpent();
+    const next = deps.modelInfo ? nextIterationCredits(deps.modelInfo, lastInputTokens) : 0;
+    if (!crossesCreditCap(spent, next, deps.creditCap)) return null;
+    deps.logger.warn('[Credits] Next iteration could cross the shared run credit cap; stopping subagent', {
+      spent,
+      nextIterationCredits: next,
+      creditCap: deps.creditCap,
+    });
+    return RUN_CREDIT_CAP_MESSAGE;
+  };
 }
 
 async function stopRun(
@@ -275,7 +304,7 @@ export function createSubagentAccountCheck(deps: {
     }
     if (!reason || denied) return;
     denied = true;
-    deps.logger.warn('[Account] Account can no longer use AI; stopping subagent', { childExecutionId });
+    deps.logger.warn('[Account] Spend refused; stopping subagent', { childExecutionId, reason });
     deps.onDenied(reason);
   };
 }

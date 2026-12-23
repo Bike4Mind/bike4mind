@@ -243,6 +243,68 @@ describe('AgentExecutionRepository', () => {
       expect(await agentExecutionRepository.sumLoopCreditsForUser('u1', since)).toBe(0);
       expect(await agentExecutionRepository.sumLoopCreditsForUser('u1', since, true)).toBe(8);
     });
+
+    it.each([
+      ['today', 0, 5],
+      ['on an earlier day', 48 * 3_600_000, 0],
+    ])('counts a run parked %s for its owner at what it spent that day, not at its cap', async (_, age, expected) => {
+      const since = new Date(Date.now() - 60_000);
+      const run = await agentExecutionRepository.create(
+        makeBaseExecution({
+          sessionId: 'sa',
+          loopId: 'loopA',
+          userId: 'u1',
+          status: 'paused',
+          pendingGate: { iteration: 1, confidence: 0.2, reason: 'unsure', requestedAt: new Date() },
+          creditCap: 50,
+          totalCreditsUsed: 5,
+        })
+      );
+      const _id = new mongoose.Types.ObjectId(run.id);
+      await AgentExecutionModel.collection.updateOne({ _id }, { $set: { createdAt: new Date(Date.now() - age) } });
+      const sums = async () => [
+        (await agentExecutionRepository.sumCreditsByLoop(['loopA'], ['sa'], since, true)).loopA ?? 0,
+        await agentExecutionRepository.sumLoopCreditsForUser('u1', since, true),
+      ];
+
+      expect(await sums()).toEqual([expected, expected]);
+
+      // The owner's answer clears the gate and the run spends again.
+      await AgentExecutionModel.collection.updateOne(
+        { _id },
+        { $set: { status: 'running' }, $unset: { pendingGate: 1 } }
+      );
+      expect(await sums()).toEqual([50, 50]);
+    });
+
+    it('counts a running background subagent at its live spend, and a finished one at what it was billed', async () => {
+      const since = new Date(Date.now() - 60_000);
+      const parent = await agentExecutionRepository.create(
+        makeBaseExecution({ sessionId: 'sa', userId: 'u1', loopId: 'loopA', status: 'completed', totalCreditsUsed: 4 })
+      );
+      const child = await agentExecutionRepository.create(
+        makeBaseExecution({
+          sessionId: 'sa',
+          userId: 'u1',
+          loopSpendId: 'loopA',
+          isBackgroundExecution: true,
+          spawnedByExecutionId: parent.id,
+          status: 'running',
+          creditCap: 10,
+          totalCreditsUsed: 2,
+        })
+      );
+      await agentExecutionRepository.recordLiveCredits(child.id, 30);
+      // An older write that lands late does not lower it.
+      await agentExecutionRepository.recordLiveCredits(child.id, 20);
+
+      expect(await agentExecutionRepository.sumBackgroundChildCredits(parent.id)).toBe(30);
+      expect(await agentExecutionRepository.sumLoopCreditsForUser('u1', since, true)).toBe(34);
+
+      await agentExecutionRepository.incrementCreditsUsed(child.id, 27);
+      await agentExecutionRepository.markFailedIfActive(child.id, { message: 'cap', failureReason: 'credit_cap' });
+      expect(await agentExecutionRepository.sumBackgroundChildCredits(parent.id)).toBe(29);
+    });
   });
 
   describe('sumLoopCreditsForUser', () => {

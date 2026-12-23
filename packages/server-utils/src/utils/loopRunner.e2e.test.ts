@@ -36,6 +36,7 @@ import {
   releaseExpiredRunnerLeases,
   resolveLoopRunTag,
 } from './loopRunner';
+import { loopAdmission } from './loopBudget';
 import { buildLoopQuery } from './loopMemory';
 import type { RunnerClaim } from '@bike4mind/common';
 
@@ -821,5 +822,26 @@ describe('resolveLoopRunTag', () => {
       statusCode: 422,
       additionalInfo: { errorCode: 'insufficient_credits' },
     });
+  });
+});
+
+describe('loopAdmission', () => {
+  it('admits a run while earlier runs wait parked for the owner', async () => {
+    const loop = await createLoop({ budgetCreditsPerDay: 100 });
+    const yesterday = new Date(NOW.getTime() - 24 * 60 * 60_000);
+    const parked = Array.from({ length: 2 }, () => ({
+      _id: new mongoose.Types.ObjectId(),
+      userId: USER,
+      sessionId: loop.sessionId,
+      loopId: loop.id,
+      status: 'paused',
+      pendingGate: { iteration: 1, confidence: 0.2, reason: 'unsure', requestedAt: yesterday },
+      creditCap: 50,
+      totalCreditsUsed: 5,
+      createdAt: yesterday,
+    }));
+    await AgentExecution.collection.insertMany(parked);
+
+    expect(await loopAdmission(loop, 'loop-model', NOW)).toMatchObject({ ok: true });
   });
 });

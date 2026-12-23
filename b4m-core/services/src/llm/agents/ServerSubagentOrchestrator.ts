@@ -7,6 +7,8 @@ import {
   getTurnsCost,
   type ModelInfo,
   type ThinkingVisibility,
+  type TurnUsage,
+  usdToCreditsExpected,
 } from '@bike4mind/common';
 import { resolveDeprecatedModelId } from '@bike4mind/llm-adapters';
 import type { ICompletionBackend, ICompletionOptionTools } from '@bike4mind/llm-adapters';
@@ -166,6 +168,12 @@ export interface SubagentHandoffSignal {
   };
 }
 
+/** What a running subagent has spent on its own model calls, and the requests that make it up. */
+export interface SubagentSpend {
+  credits: number;
+  turnUsage?: TurnUsage[];
+}
+
 /**
  * Lifecycle hooks that let a caller (e.g., the Agent Executor Lambda) persist
  * subagent execution state alongside the parent's. Optional - when omitted, the
@@ -210,8 +218,17 @@ export interface ServerSubagentTracker {
    * Best-effort delivery: the orchestrator dispatches step events with
    * fire-and-forget `.catch()` so a slow consumer cannot stall the agent loop.
    * Implementations must tolerate out-of-order arrival under backpressure.
+   *
+   * `readSpend` prices what the run has spent up to the moment it is called. It copies the agent's state, so
+   * call it at most once per iteration.
    */
-  onStep?(info: { childExecutionId: string; agentName: string; step: AgentStep; iteration: number }): Promise<void>;
+  onStep?(info: {
+    childExecutionId: string;
+    agentName: string;
+    step: AgentStep;
+    iteration: number;
+    readSpend: () => SubagentSpend;
+  }): Promise<void>;
 
   /**
    * Called for each token delta emitted by the subagent's streaming LLM call
@@ -426,6 +443,11 @@ export class InsufficientSubagentCreditsError extends Error {
   }
 }
 
+type PricedUsage = Pick<
+  AgentResult['completionInfo'],
+  'totalInputTokens' | 'totalOutputTokens' | 'totalCacheReadTokens' | 'totalCacheWriteTokens' | 'turnUsage'
+>;
+
 const SPENT_RESULT = Symbol('subagentSpentResult');
 
 /** The usage a delegateToAgent run spent before it threw, so the caller can bill it. */
@@ -561,31 +583,36 @@ export class ServerSubagentOrchestrator {
     }
   }
 
-  /** Fills `totalCredits` from token usage when the agent did not report it (priced on the requested model for a substituted run, else `model`). */
+  /** The USD cost of a run's token usage (priced on the requested model for a substituted run, else `effectiveModel`); undefined for an unknown model. */
+  private usageCostUsd(usage: PricedUsage, effectiveModel: string): number | undefined {
+    const sub = this.deps.substituteIdentity;
+    const modelInfo =
+      sub?.chargedModel && effectiveModel === sub.substituteId
+        ? sub.chargedModel
+        : this.deps.availableModels?.find(m => m.id === effectiveModel);
+    if (!modelInfo) return undefined;
+    const { totalInputTokens, totalOutputTokens, totalCacheReadTokens, totalCacheWriteTokens, turnUsage } = usage;
+    // Cache-aware so this fallback stays on the same basis as the cache-aware
+    // costUsd recorded by delegateToAgent's onCredits (see #151) - otherwise a
+    // fallback-computed credit sits next to a cache-aware cost in the same row.
+    // Per request when the agent reports it: long-context tiers are chosen per request.
+    return turnUsage?.length
+      ? getTurnsCost(modelInfo, turnUsage)
+      : getTextModelCost(
+          modelInfo,
+          totalInputTokens,
+          totalOutputTokens,
+          totalCacheReadTokens ?? 0,
+          totalCacheWriteTokens ?? 0,
+          totalInputTokens + (totalCacheReadTokens ?? 0) + (totalCacheWriteTokens ?? 0)
+        );
+  }
+
+  /** Fills `totalCredits` from token usage when the agent did not report it. */
   private priceCompletion(completionInfo: AgentResult['completionInfo'], effectiveModel: string): void {
     if (completionInfo.totalCredits === undefined) {
-      const sub = this.deps.substituteIdentity;
-      const modelInfo =
-        sub?.chargedModel && effectiveModel === sub.substituteId
-          ? sub.chargedModel
-          : this.deps.availableModels?.find(m => m.id === effectiveModel);
-      if (modelInfo) {
-        const { totalInputTokens, totalOutputTokens, totalCacheReadTokens, totalCacheWriteTokens, turnUsage } =
-          completionInfo;
-        // Cache-aware so this fallback stays on the same basis as the cache-aware
-        // costUsd recorded by delegateToAgent's onCredits (see #151) - otherwise a
-        // fallback-computed credit sits next to a cache-aware cost in the same row.
-        // Per request when the agent reports it: long-context tiers are chosen per request.
-        const usdCost = turnUsage?.length
-          ? getTurnsCost(modelInfo, turnUsage)
-          : getTextModelCost(
-              modelInfo,
-              totalInputTokens,
-              totalOutputTokens,
-              totalCacheReadTokens ?? 0,
-              totalCacheWriteTokens ?? 0,
-              totalInputTokens + (totalCacheReadTokens ?? 0) + (totalCacheWriteTokens ?? 0)
-            );
+      const usdCost = this.usageCostUsd(completionInfo, effectiveModel);
+      if (usdCost !== undefined) {
         completionInfo.totalCredits = usdToCreditsStochastic(usdCost);
       } else if (this.deps.availableModels) {
         // Model absent from availableModels: credits stay unset and the delegation's
@@ -775,6 +802,16 @@ export class ServerSubagentOrchestrator {
       const tracker = this.deps.tracker;
       const childId = childExecutionId;
       const agentName = agentDef.name;
+      const readSpend = (): SubagentSpend => {
+        const usage = agent.toCheckpoint();
+        return {
+          credits:
+            usage.totalCredits > 0
+              ? usage.totalCredits
+              : usdToCreditsExpected(this.usageCostUsd(usage, effectiveModel) ?? 0),
+          turnUsage: usage.turnUsage,
+        };
+      };
       const forwardStep = (step: AgentStep) => {
         // `getIteration()` is a cheap accessor - `toCheckpoint()` would
         // deep-clone messages/steps/confidenceLog on every step event.
@@ -783,7 +820,7 @@ export class ServerSubagentOrchestrator {
         // convention (mirrored in `agentExecutor.ts` parent emission) is
         // 0-indexed, so subtract 1 to keep parent and child on the same axis.
         const iteration = Math.max(0, agent.getIteration() - 1);
-        tracker.onStep!({ childExecutionId: childId, agentName, step, iteration }).catch(err => {
+        tracker.onStep!({ childExecutionId: childId, agentName, step, iteration, readSpend }).catch(err => {
           this.deps.logger.warn(`🤖⚠️ [SubagentOrchestrator] tracker.onStep failed: ${err}`);
         });
       };
