@@ -43,6 +43,9 @@ export const DIRECT_STEPS: readonly { key: DirectStepKey; label: string; detail:
 export const isOptionalDirectStep = (key: DirectStepKey): key is DirectorOptionalStep =>
   key !== 'storyboard' && key !== 'images' && key !== 'timeline';
 
+/** Names the key-frame backend that draws scenes from the brand and real screens, rather than generating an image. */
+export const RENDERED_FRAMES_LABEL = 'rendered frames (HyperFrames)';
+
 /** Steps that can run on this computer; must match LocalStepKey in main/chat/productions/localGeneration. */
 export const DIRECT_LOCAL_STEPS = ['images', 'clips', 'voiceover', 'music', 'soundEffects'] as const;
 export type DirectLocalStep = (typeof DIRECT_LOCAL_STEPS)[number];

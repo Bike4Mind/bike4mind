@@ -40,7 +40,7 @@ export const DIRECT_ONE_TURN_RULE =
 /**
  * The system message with the director context appended to its per-session tail, after everything sessions share,
  * so the cached prefix is untouched. Unchanged for an undirected session. `projectKit` (projectKit.ts) is added for
- * a production linked to a project folder.
+ * a production linked to a project folder. `localScenes`: the key frames are rendered scenes, not generated images.
  */
 export function withDirectorContext(
   message: CompletionMessage,
@@ -48,10 +48,12 @@ export function withDirectorContext(
   briefing: StudioDirectorBriefing | undefined,
   localSteps: readonly string[] = [],
   linkedFolder?: string | null,
-  projectKit?: string
+  projectKit?: string,
+  localScenes = false
 ): CompletionMessage {
   if (!compositionId || typeof message.content !== 'string') return message;
   const local = localSteps.length > 0 ? ` ${directLocalStepsRule(localSteps)}` : '';
+  const scenes = localScenes ? ` ${LOCAL_SCENES_RULE}` : '';
   const folderLine = linkedFolder
     ? ` The user linked a project folder on this computer as product context: ${linkedFolder}. You have no file ` +
       (projectKit
@@ -61,9 +63,21 @@ export function withDirectorContext(
   const kit = projectKit ? `\n\n${projectKit}` : '';
   return {
     ...message,
-    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}${folderLine}${local}${kit}`,
+    content: `${message.content}\n\n${buildDirectorSystemContext(compositionId, briefing)} ${DIRECT_ONE_TURN_RULE}${folderLine}${local}${scenes}${kit}`,
   };
 }
+
+/** Must match what sceneStyle.ts draws: the template from `intent`, the headline from the voice line, screens by position. */
+export const LOCAL_SCENES_RULE =
+  'The shots are drawn on this computer as motion graphics, not generated pictures: only on-screen text, the logo, ' +
+  "the product's brand colors and its real screenshots in an app window can appear. People, places, objects, camera " +
+  'moves and abstract imagery cannot be drawn, so plan none, whatever the tools say about image prompts. ' +
+  'Set intent to "hook" for the opening text shot, "feature" for each shot that shows a product screen and "call to ' +
+  'action" for the logo end card. Use one feature shot per real screen; shot N shows screen N, starting over after ' +
+  'the last one. Product images in the brand kit are used before screens from the project folder. With no screen ' +
+  'available, make feature shots plain text about real features and never describe an interface. Start each voice ' +
+  'line with a complete phrase of at most 9 words, because it becomes the headline. In prompt, write only which ' +
+  'screen and copy the shot shows.';
 
 /** Told only when some step runs locally, so a cloud-only production's prompt is unchanged. */
 export const directLocalStepsRule = (localSteps: readonly string[]): string =>

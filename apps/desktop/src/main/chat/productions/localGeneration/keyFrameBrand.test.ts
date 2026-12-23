@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StudioBrandKit } from '@bike4mind/common';
 import { createKeyFrameBrandSource, type KeyFrameBrandDeps } from './keyFrameBrand';
+import { memoizeBrandSource } from './renderedFrameGenerator';
 
 const LOGO = 'f'.repeat(24);
 let workDir: string;
@@ -73,6 +74,74 @@ describe('a linked project folder', () => {
     expect(await readFile(brand.screenPaths![0]!)).toEqual(screen);
     expect(getFile).not.toHaveBeenCalled();
     expect(openDownload).not.toHaveBeenCalled();
+  });
+
+  it('keeps what the brand kit sets and fills only the rest', async () => {
+    const folder = await linkedProject({
+      'styles.css': ':root { --brand-primary: #0b6bcb; --font-body: "Inter", sans-serif; }',
+      'public/logo.png': png(256, 256),
+      'docs/images/app-screenshot.png': png(1440, 900),
+    });
+    const brand = await createKeyFrameBrandSource(
+      deps({ getBrandKit: async () => kit({ logoFileId: LOGO }), getLinkedFolder: () => folder })
+    )('p1', join(workDir, 'brand'), new AbortController().signal);
+    expect(brand.colors).toEqual(['#123456']);
+    expect(await readFile(brand.logoPath!, 'utf8')).toBe('logo');
+    expect(brand.fontFamily).toBe('Inter');
+    expect(brand.screenPaths).toHaveLength(1);
+  });
+
+  it('never copies an image that resolves outside the folder', async () => {
+    const outside = join(workDir, 'outside.png');
+    await writeFile(outside, png(1440, 900));
+    const folder = await linkedProject({ 'public/.keep': '', 'docs/images/.keep': '' });
+    await symlink(outside, join(folder, 'public/logo.png'));
+    await symlink(outside, join(folder, 'docs/images/app-screenshot.png'));
+    const brand = await createKeyFrameBrandSource(
+      deps({ getBrandKit: async () => kit({ colors: [] }), getLinkedFolder: () => folder })
+    )('p1', join(workDir, 'brand'), new AbortController().signal);
+    expect(brand).toEqual({ colors: [] });
+  });
+
+  it('says why a scan failed and still returns the brand kit', async () => {
+    const warn = vi.fn();
+    const brand = await createKeyFrameBrandSource(
+      deps({ getBrandKit: async () => kit(), getLinkedFolder: () => join(workDir, 'gone'), warn })
+    )('p1', join(workDir, 'brand'), new AbortController().signal);
+    expect(brand).toEqual({ colors: ['#123456'] });
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/linked project's folder.*ENOENT/));
+  });
+
+  it('falls back to screenshot files when the page capture fails', async () => {
+    const folder = await linkedProject({
+      'index.html': '<body><h1>Plan hikes</h1></body>',
+      'docs/images/app-screenshot.png': png(1440, 900),
+    });
+    const warn = vi.fn();
+    const capture = async () => Promise.reject(new Error('too slow'));
+    const brand = await createKeyFrameBrandSource(
+      deps({ getBrandKit: async () => kit(), getLinkedFolder: () => folder, capture, warn })
+    )('p1', join(workDir, 'brand'), new AbortController().signal);
+    expect(brand.screenPaths).toEqual([join(workDir, 'brand', 'project-screen-1.png')]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('too slow'));
+  });
+
+  it('captures the page once for a four shot run', async () => {
+    const folder = await linkedProject({ 'index.html': '<body><h1>Plan hikes</h1></body>' });
+    const capture = vi.fn(async () => [png(1280, 720)]);
+    const source = createKeyFrameBrandSource(
+      deps({ getBrandKit: async () => kit(), getLinkedFolder: () => folder, capture })
+    );
+    const shared = memoizeBrandSource(() => source);
+    const signal = new AbortController().signal;
+    const shots = [];
+    for (let shot = 0; shot < 4; shot++) shots.push(await shared('four-shots', workDir, signal, 'same'));
+    try {
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(new Set(shots.map(brand => brand.screenPaths?.[0])).size).toBe(1);
+    } finally {
+      await rm(dirname(shots[0]!.screenPaths![0]!), { recursive: true, force: true });
+    }
   });
 });
 

@@ -277,6 +277,7 @@ import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { localProductionContext } from './productions/localGeneration/localContext';
 import type { ProductionMediaForScope } from './productions/ProductionMediaStore';
+import { rendersLocalScenes } from './productions/localGeneration/keyFrameBackend';
 import { usableLocalModes } from './productions/localGeneration/registry';
 import { localDirectSteps } from '@shared/directSteps';
 import { normalizeProductionId } from './SessionStore';
@@ -6103,6 +6104,7 @@ export class ChatService {
               })
           : {};
       const localSteps = localDirectSteps(directModes);
+      const localScenes = await rendersLocalScenes(localSteps);
       const directVoice =
         productionId && localSteps.includes('voiceover') && this.deps.directModes?.readVoice
           ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
@@ -6135,7 +6137,7 @@ export class ChatService {
       const [directorBriefing, projectKit] = production
         ? await Promise.all([
             loadDirectorBriefing(production, line => this.deps.logger.warn(line)),
-            loadProjectKit(production.compositionId, line => this.deps.logger.warn(line)),
+            loadProjectKit(production.compositionId, line => this.deps.logger.warn(line), localScenes),
           ])
         : [undefined, undefined];
       // Set by a paid tool the run's budget refused. The round still records every call's
@@ -6464,7 +6466,8 @@ export class ChatService {
           directorBriefing,
           localSteps,
           production && toolsSupported ? getLinkedFolder(production.compositionId) : null,
-          projectKit
+          projectKit,
+          localScenes
         );
       wire.unshift(
         deferred
@@ -6474,7 +6477,8 @@ export class ChatService {
               directorBriefing,
               localSteps,
               production ? getLinkedFolder(production.compositionId) : null,
-              projectKit
+              projectKit,
+              localScenes
             )
           : systemMessage()
       );

@@ -11,7 +11,10 @@ import {
   parseCssTheme,
   parseHtml,
   parseReadme,
+  pageHasContent,
   parseTailwindConfig,
+  parseThemeModules,
+  readmeImages,
   scanProjectFolder,
   scanProjectFolderCached,
 } from './projectScan';
@@ -22,7 +25,16 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map(path => rm(path, { recursive: true, force: true })));
 });
 
-async function project(files: Record<string, string>): Promise<string> {
+/** A PNG signature and IHDR: enough for the size checks. */
+function png(width: number, height: number): Buffer {
+  const bytes = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes);
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes;
+}
+
+async function project(files: Record<string, string | Buffer>): Promise<string> {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'project-scan-')));
   cleanup.push(root);
   for (const [name, text] of Object.entries(files)) {
@@ -183,6 +195,9 @@ describe('parsers', () => {
     parseTailwindConfig(fill('a'));
     parseTailwindConfig(fill('fontFamily:{'));
     parseReadme(fill('<!--'));
+    for (const unit of ['a', 'const a', 'a:', '{', '/*', 'fontFamily:{', '// ']) parseThemeModules([fill(unit)]);
+    for (const unit of ['![', '![a](', '<img ']) readmeImages(fill(unit));
+    for (const unit of ['<body', '<!--', '<noscript>']) pageHasContent(fill(unit));
     expect(performance.now() - started).toBeLessThan(2000);
   });
 
@@ -283,6 +298,53 @@ describe('scanProjectFolder', () => {
       join(root, 'apps/web/public/screenshots/editor.webp'),
       join(root, 'packages/ui/assets/demo.jpg'),
     ]);
+  });
+
+  it("reads a design token package's accent, page, text and font through ramp references", async () => {
+    const root = await project({
+      'packages/app/src/theme.ts': "export const brand = { 500: '#00ff00' };",
+      'packages/design-tokens/src/tokens/primitives.ts':
+        "/** ramps */\nexport const brand = {\n  100: '#D1E4F4',\n  800: '#0B6BCB', // main\n};\nexport const gray = { 900: '#0E1214', 10: '#FBFCFE' };\nexport const red = { 500: '#ff0000' };",
+      'packages/design-tokens/src/tokens/schemes.ts':
+        'export const darkScheme: Scheme = {\n  text: { primary: brand[100] },\n  danger: { main: red[500] },\n  background: { body: gray[900] },\n};\n' +
+        'export const lightScheme: Scheme = { background: { body: gray[10] } };',
+      'packages/design-tokens/src/tokens/typography.ts':
+        'export const typography = { fontFamily: { body: \'"Libre Franklin", -apple-system, sans-serif\' } };',
+    });
+    const scan = await scanProjectFolder(root);
+    expect(scan.colors).toEqual(['#0b6bcb', '#0e1214', '#d1e4f4']);
+    expect(scan.fontFamily).toBe('Libre Franklin');
+  });
+
+  it('falls back to a package or docs stylesheet that names a brand colour', async () => {
+    const root = await project({
+      'apps/web/app/globals.css': ':root { --radio-green: #10b981; }',
+      'docs-site/src/css/custom.css': ':root { --ifm-color-primary: #0b6bcb; }',
+    });
+    expect((await scanProjectFolder(root)).colors).toEqual(['#0b6bcb']);
+  });
+
+  it('takes app-sized screens, README images first, and leaves diagrams and crops out', async () => {
+    const root = await project({
+      'README.md': '# App\n\n![The editor](docs/editor.png) ![Flow](docs/architecture.png) ![b](https://x/b.png)',
+      'docs/editor.png': png(1440, 900),
+      'docs/architecture.png': png(1410, 1416),
+      'docs/tooltip-screenshot.png': png(592, 387),
+      'docs/chart-screenshot.png': png(1200, 383),
+      'docs/app-screenshot.png': png(1280, 800),
+    });
+    expect((await scanProjectFolder(root)).screenPaths).toEqual([
+      join(root, 'docs/editor.png'),
+      join(root, 'docs/app-screenshot.png'),
+    ]);
+  });
+
+  it('does not offer an unbuilt app shell as a page to capture', async () => {
+    const shell =
+      '<html><head><title>App</title></head><body><!-- app --><div id="root"></div><noscript>Needs JS</noscript><script src="/src/main.tsx"></script></body></html>';
+    const root = await project({ 'index.html': shell });
+    expect((await scanProjectFolder(root)).pagePath).toBeUndefined();
+    expect(pageHasContent(SITE['index.html'])).toBe(true);
   });
 
   it('falls back to a package favicon for the logo', async () => {
