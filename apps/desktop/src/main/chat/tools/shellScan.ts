@@ -165,8 +165,8 @@ export interface ShellScan {
   sends: { reason: string; target: RepositoryWrite | null }[];
   /**
    * True when every command only reads: a contained program that writes nothing, or a git
-   * subcommand that only reports (see `readOnlyGit`), with no redirect, in-place edit or
-   * environment change. Lets a worktree session read its main checkout unasked.
+   * subcommand that only reports (see `readOnlyGit`), with no redirect, in-place edit,
+   * environment change or form that sets or unsets a variable. Lets a worktree session read its main checkout unasked.
    */
   readOnly: boolean;
   /** Files the script writes by redirect, `tee`, a copy or download destination, or in place (see shellWrites). */
@@ -210,6 +210,12 @@ export interface ShellScan {
   programPathUnplaced?: true;
   /** Set when the script exports or rebinds an environment variable every later part inherits, so its parts are not decided one by one. */
   setsEnvironment?: true;
+  /**
+   * Each `unset`, `[ ]`, `[[ ]]`, `(( ))` and `case` in the script, which `commands` need not list. A consumer that needs
+   * the call to be made only of `commands` refuses any of them; one that asks whether a later part may run
+   * differently reads `changesState`.
+   */
+  unlistedForms?: UnlistedForm[];
   /** A `git config` key the script sets that makes git run a program, such as `core.fsmonitor`. */
   gitProgram?: string;
   /** Set when a git part uses a variable the script sets that names a program for it, such as `GIT_SSH_COMMAND`. */
@@ -218,6 +224,19 @@ export interface ShellScan {
   gitPathUnplaced?: true;
   /** Set when a command checks out a tree from another computer, whose files no scan can list beforehand. */
   remoteTree?: true;
+}
+
+/** A shell form that is not a command of its own (see `ShellScan.unlistedForms`). */
+export interface UnlistedForm {
+  /** As written; for `case`, the header before its first pattern. */
+  text: string;
+  /** It unsets or assigns a variable, which later parts then run with. */
+  changesState: boolean;
+}
+
+/** Whether a form in the script may change what a later part runs, as an assignment does. */
+export function formsChangeState(scan: ShellScan): boolean {
+  return scan.unlistedForms?.some(form => form.changesState) === true;
 }
 
 /**
@@ -1598,6 +1617,32 @@ function descriptorVariable(node: Node): string | null {
     child => child?.type === 'file_redirect' && child.startIndex === last.endIndex
   );
   return touching ? name : null;
+}
+
+/** `(( ))` parses as a `test_command` too. */
+const UNLISTED_FORMS: ReadonlySet<string> = new Set(['unset_command', 'test_command', 'case_statement']);
+
+/**
+ * `node` as an unlisted form. The branches of a `case` are parts of their own and a substitution runs in a subshell,
+ * so what either assigns is not the form's.
+ */
+function unlistedForm(node: Node, set: readonly VariableSet[]): UnlistedForm {
+  const items = node.type === 'case_statement' ? node.namedChildren.filter(child => child?.type === 'case_item') : [];
+  const text = node.text.slice(0, (items[0]?.startIndex ?? node.endIndex) - node.startIndex).trim();
+  if (node.type === 'unset_command') return { text, changesState: true };
+  const inside = set.filter(({ startIndex }) => startIndex >= node.startIndex && startIndex < node.endIndex);
+  if (inside.length === 0) return { text, changesState: false };
+  const apart = [
+    ...items.map(item => ({ from: item?.childrenForFieldName('value').at(-1)?.endIndex, to: item?.endIndex })),
+    ...node
+      .descendantsOfType(['command_substitution', 'process_substitution'])
+      .map(inner => ({ from: inner?.startIndex, to: inner?.endIndex })),
+  ];
+  const own = inside.filter(
+    ({ startIndex }) =>
+      !apart.some(({ from, to }) => from !== undefined && to !== undefined && startIndex >= from && startIndex < to)
+  );
+  return { text, changesState: own.length > 0 };
 }
 
 export function scriptVariables(root: Node): ScriptVariables {
@@ -8297,6 +8342,7 @@ export async function scanShell(
     let potentialOutbound = false;
     const sends: ShellScan['sends'] = [];
     let setsEnvironment = false;
+    const unlistedForms: UnlistedForm[] = [];
     const writtenCommands = new Set<number>();
     // A list's or pipeline's command that a write redirect on the whole statement feeds, with that redirect's text.
     const redirectedWords = new Map<number, string>();
@@ -11307,6 +11353,7 @@ export async function scanShell(
       }
       if (inner.unreadCode) unreadCode = true;
       if (inner.startupCode) startupCode = true;
+      unlistedForms.push(...(inner.unlistedForms ?? []));
       for (const path of inner.paths ?? []) addPath(path);
       for (const path of inner.writes) writes.add(path);
       for (const path of inner.writtenTrees) writtenTrees.add(path);
@@ -11739,6 +11786,7 @@ export async function scanShell(
 
     const visit = async (node: Node): Promise<void> => {
       if (expired) return;
+      if (UNLISTED_FORMS.has(node.type)) unlistedForms.push(unlistedForm(node, variables.set));
       if (braceExpandedWords(node).some(braceScanDiffers)) unreadOperands++;
       // A loop or function body may run a git call again after a later one in it moved a ref.
       if (REPEATS.has(node.type) && /\bgit\b/.test(node.text)) gitScript.refsMoved = true;
@@ -11855,7 +11903,7 @@ export async function scanShell(
       outbound: [...outbound],
       potentialOutbound: potentialOutbound || commands.length === 0,
       sends: setsEnvironment ? sends.map(({ reason }) => ({ reason, target: null })) : sends,
-      readOnly: readOnly && !setsEnvironment && commands.length > 0,
+      readOnly: readOnly && !setsEnvironment && !unlistedForms.some(form => form.changesState) && commands.length > 0,
       writes: [...writes],
       writtenTrees: [...writtenTrees],
       writtenPlaces: [...writtenPlaces],
@@ -11867,6 +11915,7 @@ export async function scanShell(
       ...(programPathUnplaced ? { programPathUnplaced: true as const } : {}),
       ...(unplacedWrite ? { unplacedWrite: true as const } : {}),
       ...(setsEnvironment ? { setsEnvironment: true as const } : {}),
+      ...(unlistedForms.length > 0 ? { unlistedForms } : {}),
       ...(gitProgram ? { gitProgram } : {}),
       ...(gitProgramEnvironment ? { gitProgramEnvironment: true as const } : {}),
       ...(pathUnplaced ? { gitPathUnplaced: true as const } : {}),

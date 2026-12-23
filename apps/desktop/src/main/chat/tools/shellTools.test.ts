@@ -768,6 +768,7 @@ describe('shellApproval for a force push that names no branch', () => {
     expect(await floorsForcePush('git push --force-with-lease & git checkout main')).toBe(true);
     expect(await floorsForcePush('git push --force-with-lease & git config push.default matching')).toBe(true);
     expect(await floorsForcePush('git push --force-with-lease --tags')).toBe(true);
+    expect(await floorsForcePush('unset X; git push --force-with-lease')).toBe(true);
     git('switch', '-q', 'main');
     git('branch', '-q', '--set-upstream-to', 'origin/main');
     expect(await floorsForcePush('git push --force-with-lease')).toBe(true);

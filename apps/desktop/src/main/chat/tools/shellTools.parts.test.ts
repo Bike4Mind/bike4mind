@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
-import { permissionSubject } from '../permissions/subject';
+import { everySessionRules, permissionSubject } from '../permissions/subject';
+import { ApprovalGate } from './ApprovalGate';
 import { runsCheckedInAuto } from './shellApproval.testHelper';
 import { shellApproval } from './shellTools';
 import * as sessionScripts from './sessionScripts';
@@ -92,6 +93,59 @@ describe('shellApproval per part', () => {
     const subject = permissionSubject({ name: 'bash_execute', input: { command } }, prompt, context);
     const covered = rules(['Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git merge-base:*)']).shellParts(subject);
     expect(covered?.every(rule => rule !== null)).toBe(true);
+  });
+
+  describe('a form that is not a command of its own', () => {
+    const cover = async (command: string) => {
+      const prompt = await approve(command);
+      const subject = permissionSubject({ name: 'bash_execute', input: { command } }, prompt, context);
+      const saved = rules(['Bash(ls:*)', 'Bash(npm test:*)']).shellParts(subject);
+      const gate = new ApprovalGate();
+      for (const each of ['ls', 'npm test']) {
+        let id = '';
+        const { key, always } = await approve(each);
+        const answer = gate.request('s', key, new AbortController().signal, given => (id = given), { always });
+        gate.resolve(id, { decision: 'always' });
+        await answer;
+      }
+      return {
+        prompt,
+        byRule: saved?.every(rule => rule !== null) === true,
+        byChat: prompt.always !== undefined && gate.coversCommands('s', prompt.always),
+        offered: everySessionRules(subject, prompt),
+      };
+    };
+
+    it.each([
+      'unset PATH; ls',
+      '((1,N=0)); ls',
+      '[[ 1 -eq "N=0" ]]; ls',
+      "[ -v 'a[N=0]' ]; ls",
+      'case $((N=1)) in 1) ls;; esac',
+    ])('needs its own approval when it changes shell state: %s', async command => {
+      const { prompt, byRule, byChat, offered } = await cover(command);
+      expect(prompt.repeatSafe).toBeUndefined();
+      expect(prompt.byPart).toBeUndefined();
+      expect({ byRule, byChat, offered }).toEqual({ byRule: false, byChat: false, offered: [] });
+    });
+
+    it.each([
+      '[ -f a ] && @',
+      '[[ -f a ]] && @',
+      'if [ -f a ]; then @; fi',
+      'while [ -f a ]; do @; done',
+      'case a in a) @;; esac',
+    ])('leaves the commands it only chooses between covered: %s', async shape => {
+      const test = await cover(shape.replace('@', 'npm test'));
+      expect({ byRule: test.byRule, byChat: test.byChat }).toEqual({ byRule: true, byChat: true });
+      expect((await cover(shape.replace('@', 'ls'))).prompt.repeatSafe).toBe(true);
+    });
+
+    it('lets a deny rule name an unset', async () => {
+      const command = 'unset PATH; ls';
+      const subject = permissionSubject({ name: 'bash_execute', input: { command } }, await approve(command), context);
+      expect(rules([], ['Bash(unset:*)']).evaluate(subject).decision).toBe('deny');
+    });
   });
 
   it('names an .env read as the ask of the part that reads it', async () => {
@@ -269,6 +323,12 @@ describe('shellApproval per part', () => {
 
     it('decides a script that sets the environment whole', async () => {
       const prompt = await approve('export X=1 && gh pr review 5 --approve --body x');
+      expect(prompt.byPartWithRules).toBeUndefined();
+      expect(prompt.always?.commands.some(part => part.needsRule)).toBe(false);
+    });
+
+    it('decides a script that unsets a variable whole', async () => {
+      const prompt = await approve('unset X; gh pr review 5 --approve --body x');
       expect(prompt.byPartWithRules).toBeUndefined();
       expect(prompt.always?.commands.some(part => part.needsRule)).toBe(false);
     });

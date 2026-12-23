@@ -56,6 +56,46 @@ describe('scanShell', () => {
     });
   });
 
+  describe('forms that are not commands of their own', () => {
+    it.each([
+      ['unset PATH; ls', [{ text: 'unset PATH', changesState: true }]],
+      ['unset -f gh; ls', [{ text: 'unset -f gh', changesState: true }]],
+      ['[ -f x ]; ls', [{ text: '[ -f x ]', changesState: false }]],
+      ['[ -n "${N:=1}" ]; ls', [{ text: '[ -n "${N:=1}" ]', changesState: true }]],
+      ["[ -v 'a[N=0]' ]; ls", [{ text: "[ -v 'a[N=0]' ]", changesState: true }]],
+      ['[[ -f x ]]; ls', [{ text: '[[ -f x ]]', changesState: false }]],
+      ['[[ 1 -eq "N=0" ]]; ls', [{ text: '[[ 1 -eq "N=0" ]]', changesState: true }]],
+      ['((1,N=0)); ls', [{ text: '((1,N=0))', changesState: true }]],
+      ['case x in x) ls;; esac', [{ text: 'case x in', changesState: false }]],
+      ['case $((N=1)) in 1) ls;; esac', [{ text: 'case $((N=1)) in', changesState: true }]],
+      ['case x in ${N:=x}) ls;; esac', [{ text: 'case x in', changesState: true }]],
+    ])('records %s beside the commands', async (command, forms) => {
+      const result = await scan(command);
+      expect(result.unlistedForms).toEqual(forms);
+      expect(result.commands.map(entry => entry.text)).toEqual(['ls']);
+      expect(result.readOnly).toBe(!forms.some(form => form.changesState));
+    });
+
+    it('leaves what a substitution or a case branch assigns to the parts inside it', async () => {
+      expect((await scan('[ "$(LC_ALL=C sort a)" = x ]')).unlistedForms).toEqual([
+        { text: '[ "$(LC_ALL=C sort a)" = x ]', changesState: false },
+      ]);
+      expect((await scan('case x in x) N=1;; esac')).unlistedForms).toEqual([
+        { text: 'case x in', changesState: false },
+      ]);
+    });
+
+    it('carries the forms of a nested script up', async () => {
+      const result = await scan("bash -c 'unset PATH; ls'");
+      expect(result.unlistedForms).toEqual([{ text: 'unset PATH', changesState: true }]);
+      expect(result.readOnly).toBe(false);
+    });
+
+    it('records none for a script without them', async () => {
+      expect(await scan("echo 'unset [ x ] case'; ls")).not.toHaveProperty('unlistedForms');
+    });
+  });
+
   describe('splitting a script into commands', () => {
     it('finds each side of &&, ||, ; and a pipe', async () => {
       expect(await texts('git add . && git commit -m x || echo no; ls | wc -l')).toEqual([
