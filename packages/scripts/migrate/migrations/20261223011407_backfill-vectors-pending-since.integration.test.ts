@@ -67,3 +67,23 @@ it('marks short files for repair, recounts complete ones, and can rerun', async 
   expect(await read(missingRows)).toMatchObject({ vectorized: false });
   expect(await read(paused)).toMatchObject({ vectorizeFailureCause: 'access' });
 });
+
+it('leaves a file that finishes indexing between the count and the write', async () => {
+  const error = 'File indexing was not run: indexing files outside a data lake is paused by an administrator.';
+  const id = await seed([[1], []], { vectorizedChunkCount: 1, error });
+  const aggregate = FabFileChunk.aggregate.bind(FabFileChunk);
+  const spy = vi.spyOn(FabFileChunk, 'aggregate').mockImplementationOnce((async (pipeline: never) => {
+    const rows = await aggregate(pipeline);
+    await FabFile.updateOne({ _id: id }, { $set: { vectorized: true, vectorizedChunkCount: 2, error: null } });
+    return rows;
+  }) as never);
+
+  const result = await migration.up();
+  spy.mockRestore();
+
+  expect(result).toMatchObject({ incomplete: true });
+  expect(await read(id)).toMatchObject({ vectorized: true, vectorizedChunkCount: 2 });
+  expect((await read(id))!.vectorsPendingSince).toBeNull();
+  expect((await read(id))!.vectorizeFailureCause).toBeNull();
+  await expect(migration.up()).resolves.toBeUndefined();
+});
