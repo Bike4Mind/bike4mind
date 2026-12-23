@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { branchTracksUpstream, incomingPlaceChanges, pullRebases } from './shellWrites';
 
@@ -76,21 +77,40 @@ export function readPullCall(command: string, cwd: string): PullCall | null {
   const joined = command.replace(/&&/g, ';');
   if (joined.includes('&')) return null;
   const call: PullCall = { fetches: [], targets: [], directory: cwd, modes: [], unreadable: false };
-  const chain: (GitPart | null)[] = [];
+  let cursor = cwd;
+  let index = -1;
   let lastUpdate = -1;
+  let lastForeign = -1;
+  let lastBlind = -1;
   let found = false;
   for (const segment of joined.split(';')) {
-    const part = gitPart(segment, cwd);
-    chain.push(part);
-    if (part === null) continue;
+    index += 1;
+    const moved = changeDirectory(segment, cursor);
+    if (moved === null) lastBlind = index;
+    if (moved !== undefined) {
+      if (moved !== null) cursor = moved;
+      continue;
+    }
+    if (changesShellState(segment)) {
+      lastBlind = index;
+      continue;
+    }
+    const part = gitPart(segment, cursor);
+    if (part === null) {
+      lastForeign = index;
+      continue;
+    }
     const { sub, args } = part;
     if (sub === 'fetch') {
-      call.fetches.push(part.words.join(' '));
+      const own = part.words.slice(part.words.indexOf('fetch'));
+      call.fetches.push(
+        part.directory === cwd ? part.words.join(' ') : ['git', '-C', quoted(part.directory), ...own].join(' ')
+      );
       continue;
     }
     if (sub !== 'pull' && sub !== 'merge' && sub !== 'rebase') continue;
     if (args.some(arg => IN_PROGRESS.has(arg))) continue;
-    lastUpdate = chain.length - 1;
+    lastUpdate = index;
     call.modes.push(updateMode(sub, args));
     if (found && part.directory !== call.directory) call.unreadable = true;
     if (!found) call.directory = part.directory;
@@ -113,11 +133,38 @@ export function readPullCall(command: string, cwd: string): PullCall | null {
     }
   }
   if (!found) return null;
-  // The folder and refs of an update are read from the call as written, which a `cd`, `pushd` or assignment before it
-  // would change; such a call is left to run as it did.
-  if (chain.slice(0, lastUpdate).some(part => part === null)) return null;
+  // A plain `cd` or `pushd` of an existing folder is followed. A step that is not plain git before the update leaves
+  // the call unread; one that moved the shell where it cannot be followed makes the call unreadable, so it asks.
+  if (lastForeign > -1 && lastForeign < lastUpdate) return null;
+  if (lastBlind > -1 && lastBlind < lastUpdate) call.unreadable = true;
   if (call.targets.includes('')) call.unreadable = true;
   return call;
+}
+
+/**
+ * A plain `cd <folder>` or `pushd <folder>` of an existing folder: the folder it lands in. Null when it cannot be
+ * followed (no argument, an option, `-`, a missing folder); undefined when the segment is not a folder change.
+ */
+function changeDirectory(segment: string, cursor: string): string | null | undefined {
+  const words = segment.trim().split(/\s+/);
+  if (words[0] !== 'cd' && words[0] !== 'pushd') return undefined;
+  const [, folder, ...rest] = words;
+  if (folder === undefined || rest.length > 0 || folder.startsWith('-') || folder.startsWith('+')) return null;
+  const target = resolve(cursor, folder);
+  try {
+    return statSync(target).isDirectory() ? target : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Builtins and assignments that change the shell's folder or variables, which later git parts are read against. */
+function changesShellState(segment: string): boolean {
+  const first = segment.trim().split(/\s+/)[0] ?? '';
+  return (
+    /^[A-Za-z_][A-Za-z0-9_]*=/.test(first) ||
+    ['popd', 'eval', 'source', '.', 'export', 'unset', 'set', 'exec'].includes(first)
+  );
 }
 
 function updateMode(sub: string, args: readonly string[]): 'merge' | 'rebase' | 'config' {

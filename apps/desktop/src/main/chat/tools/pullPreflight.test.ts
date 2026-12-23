@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { requireOutsideSandbox } from '../../../../vitest.sandboxGuard';
@@ -116,10 +116,38 @@ describe('reading a call that brings commits in', () => {
   it.each([
     'cd sub && git pull',
     'pushd sub; git pull',
-    'X=1; git pull',
-    'cd sub && git fetch && git merge origin/main',
-  ])('leaves %s unread: a folder change before the update moves what it compares', command => {
-    expect(readPullCall(command, '/p')).toBeNull();
+    'cd && git pull',
+    'cd - && git pull',
+    'cd -P /tmp && git pull',
+  ])('cannot follow the folder change in %s, so the call asks instead of running blind', command => {
+    expect(readPullCall(command, '/p')?.unreadable).toBe(true);
+  });
+
+  it.each(['X=1; git pull', 'popd && git pull', 'export A=b && git pull'])(
+    'treats a shell-state step before the update in %s as unreadable',
+    command => {
+      expect(readPullCall(command, '/p')?.unreadable).toBe(true);
+    }
+  );
+
+  it('reads a plain cd or pushd of an existing folder against that folder', async () => {
+    const { project } = await fixture({ 'x.txt': 'x\n' });
+    const sub = join(project, 'docs');
+    await mkdir(sub, { recursive: true });
+    const fromParent = dirname(project);
+    const rel = `${basename(project)}/docs`;
+    for (const command of [`cd ${rel} && git pull`, `pushd ${rel}; git pull`, `cd ${rel} && cd .. && git pull`]) {
+      const call = readPullCall(command, fromParent);
+      expect(call?.unreadable, command).toBe(false);
+      expect(call?.targets, command).toEqual(['@{u}']);
+      expect(call?.directory, command).toBe(command.endsWith('cd .. && git pull') ? project : sub);
+    }
+  });
+
+  it('runs a fetch after a folder change in that folder', async () => {
+    const { project } = await fixture({ 'x.txt': 'x\n' });
+    const call = readPullCall(`cd ${basename(project)} && git fetch origin && git merge origin/main`, dirname(project));
+    expect(call?.fetches).toEqual([`git -C '${project}' fetch origin`]);
   });
 
   it('reads parts after the update, and plain git parts before it', () => {
@@ -313,5 +341,28 @@ describe.skipIf(!seatbeltAvailable())('a pull run through the shell tool', () =>
     const result = await run('git pull --rebase', contextFor(project));
     expect(result).toContain('[exit 0]');
     expect(await readFile(join(project, 'src/index.ts'), 'utf8')).toBe('two\n');
+  });
+  it('does not start a pull that follows a folder change and brings a place, and leaves every file as it was', async () => {
+    const { project } = await fixture({ 'src/index.ts': 'two\n', '.claude/skills/s/SKILL.md': 'two\n' });
+    const result = await run('cd src && git pull', contextFor(project));
+    expect(result).toContain('Not run');
+    expect(result).toContain('.claude/skills/s/SKILL.md');
+    expect(await readFile(join(project, 'src/index.ts'), 'utf8')).toBe('one\n');
+    expect(await readFile(join(project, '.claude/skills/s/SKILL.md'), 'utf8')).toBe('one\n');
+    expect(await git(project, 'status', '--porcelain')).toBe('');
+  });
+
+  it('pulls whole after a folder change when nothing it brings is a place', async () => {
+    const { project } = await fixture({ 'src/index.ts': 'two\n' });
+    const result = await run('cd src && git pull', contextFor(project));
+    expect(result).toContain('[exit 0]');
+    expect(await readFile(join(project, 'src/index.ts'), 'utf8')).toBe('two\n');
+  });
+
+  it('asks instead of running blind when the folder change cannot be followed', async () => {
+    const { project } = await fixture({ 'src/index.ts': 'two\n', '.claude/skills/s/SKILL.md': 'two\n' });
+    const result = await run('cd - && git pull', contextFor(project));
+    expect(result).toContain('Not run');
+    expect(await readFile(join(project, 'src/index.ts'), 'utf8')).toBe('one\n');
   });
 });

@@ -185,6 +185,9 @@ Under a project folder:
   first, then compares the incoming file names with these places. If none is touched the call runs unchanged under
   the same sandbox profile. If one is, the call is not started; the model is told which files, and sending the same
   call again in that turn asks first.
+  A plain `cd` or `pushd` into an existing folder before the pull is followed, so the check reads the repository
+  the pull runs in. A folder change or shell-state step it cannot follow (`cd -`, a missing folder, an assignment)
+  makes the call not start, and sending it again asks first.
 
 Unchanged: a command the scan cannot follow that names `.claude` anywhere still asks every time
 (`settings-write-unfollowable`); a followed command is judged by the paths it reaches. A write the
