@@ -189,12 +189,20 @@ function sendsOverNetwork(reason: string): boolean {
   return NETWORK_PROGRAMS.has(program) || NETWORK_SUBCOMMANDS.has(program) || SENDING_PROGRAMS.has(program);
 }
 
+/**
+ * The parts the route is read from. As with xargs, a program find runs does not choose the route: it stays where the
+ * rest of the call runs, unless it is an outbound reason. Checks that grant or refuse a login read every part instead.
+ */
+function routingCommands(scan: ShellScan): ShellScan['commands'] {
+  return scan.commands.filter(entry => !entry.runByFind);
+}
+
 /** Why `scan` needs the network, or null when nothing in it plainly does. */
 export function networkReason(scan: ShellScan, includeNpmPack = true): string | null {
   const sending = scan.outbound.find(reason => sendsOverNetwork(reason) && (includeNpmPack || reason !== 'npm pack'));
   if (sending) return sending;
   if (scan.remoteTree) return 'a clone from another computer';
-  for (const entry of scan.commands) {
+  for (const entry of routingCommands(scan)) {
     const reason = commandNetworkReason(entry.text);
     if (reason && (includeNpmPack || reason !== 'npm pack')) return reason;
   }
@@ -392,7 +400,7 @@ export function networkNeed(scan: ShellScan, remotes?: GitRemoteUrls, sandboxOnl
     if (NOT_PROXYABLE_PROGRAMS.has(program) || program === 'git') return 'not-proxyable';
   }
   if (scan.remoteTree) return 'not-proxyable';
-  for (const entry of scan.commands) {
+  for (const entry of routingCommands(scan)) {
     const parsed = programOf(entry.text);
     if (!parsed) continue;
     const networked = commandNetworkReason(entry.text) !== null || NOT_PROXYABLE_PROGRAMS.has(parsed.program);
@@ -433,7 +441,7 @@ const OPTIONAL_LOGIN_COMPANIONS = new Set(['cd']);
 export function githubLoginUse(scan: ShellScan, remotes?: GitRemoteUrls): GitHubLoginUse {
   let use: GitHubLoginUse = 'none';
   let gitAlone = true;
-  for (const entry of scan.commands) {
+  for (const entry of routingCommands(scan)) {
     const parsed = programOf(entry.text);
     if (!parsed) {
       gitAlone = false;
@@ -1403,14 +1411,14 @@ function pipTargetInstall(rawProgram: string, rawArgs: readonly string[]): boole
 }
 
 export function hasPipTargetInstall(scan: ShellScan): boolean {
-  return scan.commands.some(entry => {
+  return routingCommands(scan).some(entry => {
     const part = programOf(entry.text);
     return part !== null && pipTargetInstall(part.program, part.args);
   });
 }
 
 export function hasNpmPack(scan: ShellScan): boolean {
-  return scan.commands.some(entry => commandNetworkReason(entry.text) === 'npm pack');
+  return routingCommands(scan).some(entry => commandNetworkReason(entry.text) === 'npm pack');
 }
 
 /** Managers whose installs and one-off runs may run inside (design 4.10). */
@@ -1422,7 +1430,7 @@ const NPM_FAMILY = new Set(['npm', 'pnpm']);
  * options before the subcommand (`npm --prefix /x install`).
  */
 export function npmFamilyParts(scan: ShellScan): NpmFamilyPart[] {
-  return scan.commands.flatMap(entry => {
+  return routingCommands(scan).flatMap(entry => {
     const part = programOf(entry.text);
     const manager = part ? storeManager(part.program, part.args) : null;
     if (!part || !manager || !NPM_FAMILY.has(manager)) return [];
@@ -1499,8 +1507,9 @@ export function proxyDeferral(
   home = homedir(),
   remotes?: GitRemoteUrls
 ): ProxyDeferral | null {
-  const parts = scan.commands.map(entry => programOf(entry.text)).filter(part => part !== null);
-  if (namesGhAuth(scan)) return 'gh-credentials';
+  const commands = routingCommands(scan);
+  const parts = commands.map(entry => programOf(entry.text)).filter(part => part !== null);
+  if (namesGhAuth({ ...scan, commands })) return 'gh-credentials';
   if (!options.github && githubLoginUse(scan, remotes) === 'required') {
     return options.githubShapeRefused ? 'gh-call-shape' : 'gh-credentials';
   }
