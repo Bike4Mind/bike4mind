@@ -541,11 +541,10 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           db: { adminSettings: adminSettingsRepository, cache: cacheRepository },
           logger,
         });
-        let billable = false;
+        let requiresBillingAdmission = false;
         try {
           billingOrganization = user.organizationId ? await organizationRepository.findById(user.organizationId) : null;
-          billable =
-            !payload.repair &&
+          requiresBillingAdmission =
             missCostUsd > 0 &&
             (await isOperationalBillingEnabled({ adminSettings: adminSettingsRepository }, logger, {
               user,
@@ -560,17 +559,20 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           await releaseFileEmbeddingWindow(fileWindowGrant, 'billing check failure', logger);
           throw new Error('File indexing is temporarily unavailable. Re-index the file to try again.', { cause: err });
         }
-        if (billable) {
+        if (requiresBillingAdmission) {
           try {
-            creditReservation = await reserveRequestCredits({
+            // An owner Retry inside the window still needs daily cap and key spend admission.
+            // The zero-credit path runs those checks without holding or debiting credits.
+            const reservation = await reserveRequestCredits({
               req: { user, logger },
-              requiredCredits: usdToCredits(missCostUsd),
-              enforceCredits: true,
+              requiredCredits: payload.repair ? 0 : usdToCredits(missCostUsd),
+              enforceCredits: !payload.repair,
               featureLabel: 'file indexing',
               ...(existingFabFile.apiKeyId && { spendFreezeApiKey: { keyId: existingFabFile.apiKeyId } }),
             });
+            if (!payload.repair) creditReservation = reservation;
           } catch (err) {
-            await releaseFileEmbeddingWindow(fileWindowGrant, 'credit refusal', logger);
+            await releaseFileEmbeddingWindow(fileWindowGrant, 'billing admission refusal', logger);
             throw err;
           }
         }

@@ -1176,7 +1176,10 @@ describe('fabFileChunk handler - a failed vectorize enqueue must not strand the 
     expect(h.chunkFabfile).not.toHaveBeenCalled();
   });
 
-  it('resumes the current owned claim even when a legacy row has no chunked flag', async () => {
+  it.each([
+    { repair: false, enforceSpendWindow: false },
+    { repair: true, enforceSpendWindow: true },
+  ])('preserves Retry policy %o when resuming a legacy row without the chunked flag', async policy => {
     const attemptedAt = new Date();
     h.findAccessibleById.mockResolvedValue({
       id: 'ff1',
@@ -1186,16 +1189,13 @@ describe('fabFileChunk handler - a failed vectorize enqueue must not strand the 
     h.findVectorlessChunkIds.mockResolvedValue(['c2']);
 
     await dispatch(
-      makeEvent({ ...payload, repair: false, retryAttemptedAt: attemptedAt.getTime() }),
+      makeEvent({ ...payload, ...policy, retryAttemptedAt: attemptedAt.getTime() }),
       {} as never,
       mockLogger
     );
 
     expect(h.chunkFabfile).not.toHaveBeenCalled();
-    expect(h.sendToQueue).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ repair: false, chunkIds: ['c2'] })
-    );
+    expect(h.sendToQueue).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ ...policy, chunkIds: ['c2'] }));
   });
 
   it('re-sends only the chunks that still lack a vector', async () => {
