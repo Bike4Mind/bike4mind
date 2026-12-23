@@ -125,6 +125,37 @@ describe('ShareChatDialog', () => {
     expect(query('share-chat-create-link-btn')).not.toBeNull();
   });
 
+  it('runs Create link and Turn off links one at a time', async () => {
+    let finishCreate: (value: { ok: true; link: string }) => void = () => {};
+    api.createLink.mockImplementationOnce(() => new Promise(resolve => (finishCreate = resolve)));
+    await render();
+    await click('share-chat-create-link-btn');
+    expect(element('share-chat-turn-off-btn').hasAttribute('disabled')).toBe(true);
+    await act(async () => finishCreate({ ok: true, link: 'https://web.test/invite/abc' }));
+    expect(element('share-chat-turn-off-btn').hasAttribute('disabled')).toBe(false);
+
+    let finishTurnOff: (value: { ok: true; outcome: 'off' }) => void = () => {};
+    api.turnOffLinks.mockImplementationOnce(() => new Promise(resolve => (finishTurnOff = resolve)));
+    await click('share-chat-turn-off-btn');
+    await click('share-chat-turn-off-confirm-btn');
+    expect(element('share-chat-turn-off-btn').hasAttribute('disabled')).toBe(true);
+    await act(async () => finishTurnOff({ ok: true, outcome: 'off' }));
+    expect(api.createLink).toHaveBeenCalledTimes(1);
+    expect(element('share-chat-link-notice').textContent).toBe('Links to this chat no longer work.');
+    expect(query('share-chat-link')).toBeNull();
+  });
+
+  it('keeps Create link disabled while turning links off', async () => {
+    let finishTurnOff: (value: { ok: true; outcome: 'off' }) => void = () => {};
+    api.turnOffLinks.mockImplementationOnce(() => new Promise(resolve => (finishTurnOff = resolve)));
+    await render();
+    await click('share-chat-turn-off-btn');
+    await click('share-chat-turn-off-confirm-btn');
+    expect(element('share-chat-create-link-btn').hasAttribute('disabled')).toBe(true);
+    await act(async () => finishTurnOff({ ok: true, outcome: 'off' }));
+    expect(element('share-chat-create-link-btn').hasAttribute('disabled')).toBe(false);
+  });
+
   it("reports the server's recipient count, and a failure in the server's words or the network copy", async () => {
     await render();
     await type('share-chat-invite-input', 'sam@example.com, lee');

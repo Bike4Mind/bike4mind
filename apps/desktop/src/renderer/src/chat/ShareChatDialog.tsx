@@ -209,7 +209,9 @@ function SharePanel({
   const [copied, setCopied] = useState(false);
   const copyButton = useRef<HTMLButtonElement>(null);
 
-  const busy = link.status === 'loading' || inviting || turningOff;
+  // Create link and Turn off links run one at a time, so a late link never lands beside "no longer work".
+  const linkRequestPending = link.status === 'loading' || turningOff;
+  const busy = linkRequestPending || inviting;
   useEffect(() => onBusyChange(busy), [busy, onBusyChange]);
 
   // A hint only: nothing waits on it, and the server enforces both rules on every write.
@@ -247,6 +249,7 @@ function SharePanel({
   const externalNote = externalSharingNote(policy);
 
   const createLink = async () => {
+    if (linkRequestPending) return;
     setLink({ status: 'loading' });
     setLinkNotice(null);
     const result = await settle(window.b4m.chatShare.createLink(sessionId));
@@ -274,6 +277,7 @@ function SharePanel({
   };
 
   const turnOffLinks = async () => {
+    if (linkRequestPending) return;
     setTurningOff(true);
     setLinkNotice(null);
     const result = await settle(window.b4m.chatShare.turnOffLinks(sessionId));
@@ -370,7 +374,7 @@ function SharePanel({
               data-share-autofocus
               size="sm"
               loading={link.status === 'loading'}
-              disabled={linksBlocked || !online}
+              disabled={linksBlocked || !online || turningOff}
               onClick={() => void createLink()}
               data-testid="share-chat-create-link-btn"
             >
@@ -387,7 +391,7 @@ function SharePanel({
               variant="plain"
               color="danger"
               onClick={() => setConfirmingTurnOff(true)}
-              disabled={turningOff || !online}
+              disabled={linkRequestPending || !online}
               data-testid="share-chat-turn-off-btn"
             >
               Turn off links
