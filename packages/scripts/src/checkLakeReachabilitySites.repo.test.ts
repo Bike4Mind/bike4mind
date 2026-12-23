@@ -189,6 +189,10 @@ const NOT_THIS_RULE: { pattern: RegExp; reason: string }[] = [
       'only visible to `bindsBothCounters` because the object literal names both counters.',
   },
   {
+    pattern: /projection:\s*\{[^}]*\bvectorizedChunkCount:\s*1\b/,
+    reason: 'A query projection naming both counters. It selects fields and compares nothing.',
+  },
+  {
     pattern: /vectorizedChunkCount\s*===\s*null/,
     reason:
       'Lake-health P3 (b4m-core/common/src/constants/lakeHealth.ts) asking whether indexing has ' +
