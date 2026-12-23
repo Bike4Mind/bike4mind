@@ -73,6 +73,11 @@ vi.mock('@client/app/hooks/data/fabFiles', () => ({
   useChunkFile: () => ({ mutate: mockChunkMutate }),
   useReprocessFile: () => ({ mutate: mockReprocessMutate }),
 }));
+const mockRetryMutate = vi.fn();
+vi.mock('@client/app/hooks/data/useRetryVectorize', () => ({
+  markRetrying: (file: unknown) => file,
+  useRetryVectorize: () => ({ mutate: mockRetryMutate, isPending: false }),
+}));
 vi.mock('@client/app/hooks/useEmbeddingMismatchStatus', () => ({
   useEmbeddingMismatchStatus: () => ({ hasEmbeddingMismatch: () => false }),
 }));
@@ -118,6 +123,36 @@ describe('FilesSection message-scoped files', () => {
     settingsValues = {};
     effectiveEmbeddingModel = undefined;
     mockGetFabFileByIdFromServer.mockReset();
+  });
+
+  const shortFile = (id: string) =>
+    ({ ...fab(id, 'notes.pdf'), chunkCount: 4, error: 'boom', vectorizeRepairAttempts: 3 }) as IFabFileDocument;
+
+  it('offers Retry on a message file that gave up', () => {
+    messageFiles = [shortFile('m1')];
+    renderPanel();
+
+    fireEvent.click(screen.getByTestId('files-section-retry-btn-message-m1'));
+
+    expect(mockRetryMutate).toHaveBeenCalledWith('m1', expect.anything());
+  });
+
+  it('refetches a retried file when its run fails again', async () => {
+    workBenchFiles = [shortFile('w1')];
+    mockRetryMutate.mockImplementation((_id: string, options: { onSuccess: () => void }) => options.onSuccess());
+    mockGetFabFileByIdFromServer.mockResolvedValue(shortFile('w1'));
+    renderPanel();
+
+    fireEvent.click(screen.getByTestId('files-section-retry-btn-workbench-w1'));
+    await act(async () => {
+      await getSubscribedHandler()({
+        action: 'update_file_chunk_vector_status',
+        fabFileId: 'w1',
+        vectorizeStatus: 'failed',
+      });
+    });
+
+    expect(mockGetFabFileByIdFromServer).toHaveBeenCalledWith('w1');
   });
 
   it('renders when the notebook has ONLY message-scoped files', () => {
