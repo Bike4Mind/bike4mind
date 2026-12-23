@@ -178,13 +178,14 @@ export function setKeyFrameBrandSource(source: KeyFrameBrandSource | null): void
 }
 
 /**
- * A production's brand is fetched once for a few minutes, not per shot. The logo and screen files live in the work
- * dir of the run that fetched them, so a cached brand whose files are gone is fetched again.
+ * A production's brand is fetched once for a few minutes, not per shot. Each generation's work dir is removed when it
+ * ends, so the files go to a folder of the production's own; a cached brand whose files are gone is fetched again.
  */
 export function memoizeBrandSource(source: () => KeyFrameBrandSource | null): KeyFrameBrandSource {
-  return async (productionId, workDir, signal) => {
+  return async (productionId, _workDir, signal) => {
     const current = source();
     if (!current) return { colors: [] };
+    const workDir = join(tmpdir(), 'b4m-studio-brand', fileSlug(productionId));
     const brand = await brands.get(productionId, () => current(productionId, workDir, signal));
     const files = [...(brand.logoPath ? [brand.logoPath] : []), ...(brand.screenPaths ?? [])];
     const present = await Promise.all(
