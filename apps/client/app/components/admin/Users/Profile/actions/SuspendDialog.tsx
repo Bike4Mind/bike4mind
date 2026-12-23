@@ -53,7 +53,8 @@ export const SuspendDialog: React.FC<ProfileDialogProps> = ({ user, onClose, onA
           // useAdminUserUpdate already toasted why. Resolving closes the Undo toast: retrying would
           // reinstate an active account again and hit the same cap.
           toast.warning(
-            `Account reinstated, but its ${formatCredits(removed)} credits were not given back. Give them back with Adjust credits.`
+            `Account reinstated, but its ${formatCredits(removed)} credits were not given back. Give them back with Adjust credits.`,
+            { duration: Infinity }
           );
         }
       },

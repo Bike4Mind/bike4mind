@@ -197,7 +197,8 @@ describe('SuspendDialog', () => {
 
     await waitFor(() =>
       expect(mocks.toastWarning).toHaveBeenCalledWith(
-        'Account reinstated, but its 123,456 credits were not given back. Give them back with Adjust credits.'
+        'Account reinstated, but its 123,456 credits were not given back. Give them back with Adjust credits.',
+        { duration: Infinity }
       )
     );
     expect(mocks.update).toHaveBeenNthCalledWith(2, {
