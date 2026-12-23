@@ -186,6 +186,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
   [ApiKeyScope.AI_DECIDE]: ['GET /api/v1/credits', 'GET /api/v1/decision-models', 'POST /api/v1/decisions'],
   [ApiKeyScope.AI_CHAT]: [
     'GET /api/agent-executions/:id',
+    'POST /api/ai/llm',
     'POST /api/ai/v1/completions',
     'POST /api/briefcase/catalog',
     'POST /api/chat',
