@@ -406,6 +406,7 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     vi.clearAllMocks();
     h.settings.freeTierDailyVoiceMinutes = 10;
     delete h.settings.enforceCredits;
+    delete h.settings.freeTierFeatureAccess;
     h.countActive.mockReset().mockResolvedValue(0);
     h.admitCall.mockResolvedValue({ slotId: 'slot-1', release: h.releaseSlot });
     h.admitDaily.mockResolvedValue({ release: h.releaseStart });
@@ -420,7 +421,13 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
 
   it('takes a slot before the notebook, stores it on the hold, and keeps it for the call', async () => {
     await start();
-    expect(h.admitCall).toHaveBeenCalledWith(expect.objectContaining({ route: 'v2', store: { cache: true } }));
+    expect(h.admitCall).toHaveBeenCalledWith(
+      expect.objectContaining({
+        limits: { maxConcurrentCalls: 10, freeMaxConcurrentCalls: 8 },
+        route: 'v2',
+        store: { cache: true },
+      })
+    );
     expect(h.reserve).toHaveBeenCalledWith(expect.objectContaining({ callSlotId: 'slot-1' }));
     expect(h.releaseSlot).not.toHaveBeenCalled();
   });
@@ -445,6 +452,18 @@ describe('POST /api/v1/voice/sessions - platform call cap', () => {
     expect(h.createSession).not.toHaveBeenCalled();
     expect(h.transportCreate).not.toHaveBeenCalled();
     expect(h.reserve).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ dailyLimit: 30, maxConcurrent: 4 }, 30, 4],
+    [{ dailyLimit: 0, maxConcurrent: 0 }, 0, 0],
+  ])('holds free callers to the limits of the voice rule %j', async (voiceConversation, limitMinutes, freeMax) => {
+    h.settings.freeTierFeatureAccess = { voiceConversation };
+    await start();
+    expect(h.admitDaily).toHaveBeenCalledWith(expect.objectContaining({ limitMinutes }));
+    expect(h.admitCall).toHaveBeenCalledWith(
+      expect.objectContaining({ limits: { maxConcurrentCalls: 10, freeMaxConcurrentCalls: freeMax } })
+    );
   });
 
   it('checks the daily voice limit with the slot taken, before the provider', async () => {

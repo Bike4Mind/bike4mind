@@ -487,6 +487,7 @@ describe('POST /api/v1/voice/sessions', () => {
             'voicePlatformMaxConcurrentCalls',
             'voicePaidReservedCalls',
             'freeTierDailyVoiceMinutes',
+            'freeTierFeatureAccess',
           ],
           skipCache: true,
         },

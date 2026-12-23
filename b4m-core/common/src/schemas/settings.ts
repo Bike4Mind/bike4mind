@@ -5877,7 +5877,7 @@ export const settingsMap = {
     name: 'Free Tier by Feature',
     defaultValue: {},
     description:
-      'Per-feature exceptions to the free-tier model allowlist while the Free-Tier Model Gate is on, keyed by feature (chat, voiceConversation, tts, soundEffects, music, image, video). models: "inherit" (the default) uses Free-Tier Allowed Models and the gate scope; a list of model IDs makes only those free for that feature. allowApiKey: false makes API key calls to that feature paid-only. dailyLimit (every feature but voiceConversation) is the credits a free account may spend on it per UTC day while credits are enforced; 0 is no limit, and it applies with the gate off too. A feature or field left out keeps the platform-wide behavior.',
+      'Per-feature exceptions to the free-tier model allowlist while the Free-Tier Model Gate is on, keyed by feature (chat, voiceConversation, tts, soundEffects, music, image, video). models: "inherit" (the default) uses Free-Tier Allowed Models and the gate scope; a list of model IDs makes only those free for that feature. allowApiKey: false makes API key calls to that feature paid-only. dailyLimit is what a free account may use of it per UTC day while credits are enforced, in credits, or in minutes for voiceConversation; 0 is no limit. maxConcurrent (voiceConversation only) is how many calls free accounts together may hold open; 0 is none. Both limits apply with the gate off too. A feature or field left out keeps the platform-wide behavior.',
     category: 'SecOps',
     group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
     order: 4,
@@ -8776,12 +8776,13 @@ export const settingsMap = {
   voicePaidReservedCalls: makeNumberSetting({
     key: 'voicePaidReservedCalls',
     name: 'Voice Calls Reserved for Paid Accounts',
+    hideFromSettingsList: true, // replaced by freeTierFeatureAccess
     defaultValue: 2,
     min: 0,
     max: 1000,
     int: true,
     description:
-      'Of the Voice Call Concurrency Limit, how many calls only paid accounts (and admins) may take: free accounts can hold at most the limit minus this many calls at once. 0 lets free accounts use every call. Ignored while the concurrency limit is 0.',
+      'Moved to maxConcurrent of the voiceConversation rule in Free Tier by Feature, and used only while that is unset: free accounts can then hold at most the Voice Call Concurrency Limit minus this many calls at once. 0 lets free accounts use every call. Ignored while the concurrency limit is 0.',
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 18,
@@ -8815,12 +8816,13 @@ export const settingsMap = {
   freeTierDailyVoiceMinutes: makeNumberSetting({
     key: 'freeTierDailyVoiceMinutes',
     name: 'Free daily voice minutes',
+    hideFromSettingsList: true, // replaced by freeTierFeatureAccess
     defaultValue: 10,
     min: 0,
     max: 1440,
     int: true,
     description:
-      'Minutes of ElevenLabs voice calls (realtime and Voice v2) a free account can use per UTC day. A call in progress is never cut off. 0 turns the limit off.',
+      'Moved to dailyLimit of the voiceConversation rule in Free Tier by Feature, and used only while that is unset: minutes of ElevenLabs voice calls (realtime and Voice v2) a free account can use per UTC day. A call in progress is never cut off. 0 turns the limit off.',
     category: 'AI',
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 21,

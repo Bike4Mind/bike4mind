@@ -37,7 +37,13 @@ export const FreeTierFeatureRuleSchema = z.strictObject({
 });
 export type FreeTierFeatureRule = z.infer<typeof FreeTierFeatureRuleSchema>;
 
-export const FreeTierVoiceRuleSchema = z.strictObject(accessFields);
+export const FreeTierVoiceRuleSchema = z.strictObject({
+  ...accessFields,
+  /** Call minutes a free account may use per UTC day; 0 is no limit. */
+  dailyLimit: z.int().min(0).max(1440).optional(),
+  /** Calls all free accounts together may hold open; 0 is none. Ignored while the platform has no call cap. */
+  maxConcurrent: z.int().min(0).max(1000).optional(),
+});
 
 const FEATURE_RULE_SCHEMAS = {
   chat: FreeTierFeatureRuleSchema,
@@ -68,8 +74,8 @@ function parseStoredJson(stored: unknown): unknown {
 const usableModelIds = (stored: unknown): string[] =>
   (Array.isArray(stored) ? stored : []).flatMap(id => (typeof id === 'string' && id.trim() ? [id.trim()] : []));
 
-/** What an unreadable field becomes. The smallest limit stands in for an unreadable one, since 0 is no limit. */
-const STRICTEST = { allowApiKey: false, dailyLimit: 1 } as const;
+/** What an unreadable field becomes: a dailyLimit reads as 1, since 0 would lift the limit. */
+const STRICTEST = { allowApiKey: false, dailyLimit: 1, maxConcurrent: 0 } as const;
 
 function strictestRule(feature: FreeTierFeature) {
   const { shape } = FEATURE_RULE_SCHEMAS[feature];
