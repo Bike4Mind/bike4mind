@@ -609,6 +609,7 @@ describe('free-tier rules per feature', () => {
   const clip = { id: 'clip', type: 'image' } as unknown as ModelInfo;
   const text = { ...priced, id: 'text' } as ModelInfo;
   const customList: FreeTierFeatureAccess = { tts: { models: ['clip'], allowApiKey: false } };
+  const modelListOnly: FreeTierFeatureAccess = { tts: { models: ['clip'] } };
   const inheritNoKeys: FreeTierFeatureAccess = { tts: { models: 'inherit', allowApiKey: false } };
   const admissionFor = (
     featureRules: FreeTierFeatureAccess | undefined,
@@ -661,6 +662,29 @@ describe('free-tier rules per feature', () => {
     await expect(admission.admits('clip', { feature: 'tts' })).resolves.toBe(false);
     await expect(admission.admits('clip', { feature: 'tts', viaApiKey: false })).resolves.toBe(true);
   });
+
+  it.each([
+    ['a browser session', inheritNoKeys, false, false, [], [], 'listed', true],
+    ['an admin-scoped key', inheritNoKeys, true, false, [], [], 'listed', true],
+    ['a key with no admin scope', inheritNoKeys, true, true, [], [], 'listed', false],
+    ['a paid key owner', inheritNoKeys, true, true, [PAID_PLAN_ENTITLEMENT_KEY], [], 'listed', true],
+    ['a developer key owner', inheritNoKeys, true, true, [], ['Developer'], 'listed', true],
+    ['a key under a custom list', modelListOnly, true, true, [], [], 'listed', false],
+    ['a key with no feature rule', {}, true, true, [], [], 'clip', true],
+  ] as const)(
+    'applies the configured feature rule for %s with a queued admin owner',
+    async (_label, featureRules, viaApiKey, featureAdminRoleWithheld, keys, tags, id, allowed) => {
+      const admission = createModelAdmission({
+        user: { isAdmin: true, tags: [...tags] },
+        configs: [],
+        freeTierAllowedModels: Object.assign(new Set(['listed']), { featureRules }),
+        call: { feature: 'tts', viaApiKey },
+        featureAdminRoleWithheld,
+        getEntitlements: async () => [...keys],
+      });
+      await expect(admission.admits(id)).resolves.toBe(allowed);
+    }
+  );
 
   it('names the API key for every model once the rule refuses keys, and the model otherwise', async () => {
     const refusal = (id: string, call: FreeTierCall) => admissionFor(customList, call).assert(id);

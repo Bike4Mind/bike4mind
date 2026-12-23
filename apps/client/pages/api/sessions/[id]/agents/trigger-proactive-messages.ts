@@ -5,6 +5,7 @@ import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { assertSessionAccess } from '@bike4mind/server-utils/utils/sessionAccess';
 import { assertOwnerCanAfford } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
+import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 
 const handler = baseApi().post(async (req, res) => {
   const { id: sessionId } = req.query;
@@ -51,7 +52,7 @@ const handler = baseApi().post(async (req, res) => {
     try {
       await sendToQueue(getSourceQueueUrl('agentProactiveMessageQueue'), {
         sessionAgentConfigId: config.id,
-        ...(req.apiKeyInfo && { viaApiKey: true }),
+        ...(req.apiKeyInfo && { viaApiKey: true, adminRoleWithheld: adminRoleWithheldFor(req.apiKeyInfo) }),
       });
 
       results.push({

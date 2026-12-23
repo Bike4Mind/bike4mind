@@ -212,7 +212,7 @@ describe('API key signal of media admissions', () => {
       );
     expect(values.length).toBeGreaterThan(0);
     const fromAuth =
-      /viaApiKey: Boolean\((?:req\.|billingRequest\?\.)?apiKeyInfo\)|\(req\.apiKeyInfo && \{ viaApiKey: true \}\)/;
+      /viaApiKey: Boolean\((?:req\.|billingRequest\?\.)?apiKeyInfo\)|\(req\.apiKeyInfo && \{ viaApiKey: true(?:, adminRoleWithheld: adminRoleWithheldFor\(req\.apiKeyInfo\))? \}\)/;
     expect(values.filter(value => !fromAuth.test(value))).toEqual([]);
   });
 });

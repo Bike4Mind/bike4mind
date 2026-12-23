@@ -24,6 +24,7 @@ const SessionAgentConfigSchema = new Schema<ISessionAgentConfig, ISessionAgentCo
       lastProactiveMessageAt: { type: Date, required: false },
     },
     savedViaApiKey: { type: Boolean, required: false },
+    adminRoleWithheld: { type: Boolean, required: false },
   },
   {
     timestamps: true,

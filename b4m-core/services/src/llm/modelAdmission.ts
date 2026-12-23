@@ -47,6 +47,8 @@ export type ModelAdmissionInput = {
   freeTierAllowedModels?: FreeTierAllowedModels;
   /** What this admission is for, so the feature's free-tier rule applies; absent uses the allowlist as is. */
   call?: FreeTierCall;
+  /** Use the key's admin scope for feature rules when queued work runs under the billing owner's identity. */
+  featureAdminRoleWithheld?: boolean;
   /**
    * The caller's organization policy (readOrgModelPolicy of IOrganization.modelPolicy); undefined or null is
    * unrestricted. Admins are held to it too: it is the org's compliance choice, not a platform gate.
@@ -176,6 +178,7 @@ export function createModelAdmission({
   enforceCredits,
   freeTierAllowedModels,
   call,
+  featureAdminRoleWithheld,
   orgModelPolicy,
   getOrgModelBackend,
 }: ModelAdmissionInput): ModelAdmission {
@@ -195,14 +198,18 @@ export function createModelAdmission({
     model: ModelInfo | undefined,
     options: ModelAdmissionCallOptions | undefined
   ): Promise<'model' | 'apiKey' | null> => {
-    if (!freeTierAllowedModels || isFreeTierExempt(user)) return null;
+    if (!freeTierAllowedModels) return null;
     const feature = options?.feature ?? call?.feature;
     const viaApiKey = options?.viaApiKey ?? call?.viaApiKey;
     const { featureRules } = freeTierAllowedModels;
+    const rule = feature ? featureRules?.[feature] : undefined;
+    const keysRefused = viaApiKey === true && rule?.allowApiKey === false;
+    const useKeyRole = featureAdminRoleWithheld && viaApiKey && (keysRefused || Array.isArray(rule?.models));
+    if (isFreeTierExempt(useKeyRole ? { tags: user.tags } : user)) return null;
+
     const openModels = resolveFreeTierModels(freeTierAllowedModels, featureRules, { feature, viaApiKey });
     if (isFreeTierModel(modelId, openModels, model)) return null;
     if (holdsPaidPlan(await resolveEntitlements())) return null;
-    const keysRefused = viaApiKey && feature && featureRules?.[feature]?.allowApiKey === false;
     return keysRefused ? 'apiKey' : 'model';
   };
 

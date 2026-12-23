@@ -38,6 +38,7 @@ const agentProactiveMessageQueuePayload = z.object({
   sessionAgentConfigId: z.string(),
   /** Set when an API key triggered the message; absent from the cron and from browser triggers. */
   viaApiKey: z.boolean().optional(),
+  adminRoleWithheld: z.boolean().optional(),
 });
 
 /**
@@ -118,6 +119,11 @@ async function processAgentProactiveMessage(
     );
 
     const recentMessages = await questRepository.getMostRecentChatHistory(config.sessionId, 10);
+    const viaApiKey = Boolean(payload.viaApiKey || config.savedViaApiKey);
+    // Both authoring and triggering must preserve the admin scope for the feature exemption to apply.
+    const featureAdminRoleWithheld =
+      (payload.viaApiKey === true && payload.adminRoleWithheld !== false) ||
+      (config.savedViaApiKey === true && config.adminRoleWithheld !== false);
 
     try {
       await agentProactiveMessagingService.generateAndSendProactiveMessage({
@@ -151,7 +157,8 @@ async function processAgentProactiveMessage(
         meter: createCompletionMeter(user, logger, 'proactive agent messages', {
           sessionId: config.sessionId,
           orgModelPolicy,
-          viaApiKey: Boolean(payload.viaApiKey || config.savedViaApiKey),
+          viaApiKey,
+          featureAdminRoleWithheld,
         }),
         orgModelPolicy,
       });

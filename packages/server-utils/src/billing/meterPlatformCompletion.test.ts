@@ -3,6 +3,7 @@ import {
   CreditHolderType,
   getTextModelCost,
   ModelBackend,
+  PAID_PLAN_ENTITLEMENT_KEY,
   type ModelInfo,
   type ReadOrgModelPolicy,
 } from '@bike4mind/common';
@@ -904,6 +905,28 @@ describe('createModelAdmission', () => {
 
       await expect(system.assert('premium-model')).resolves.toBeUndefined();
       expect(m.loadFreeTierAllowedModels).not.toHaveBeenCalled();
+    });
+
+    it('consults paid standing for a queued key whose admin role is withheld', async () => {
+      m.loadFreeTierAllowedModels.mockResolvedValue(
+        Object.assign(new Set([model.id]), { featureRules: { chat: { allowApiKey: false } } })
+      );
+      m.enforceCredits = false;
+      const principal = user({ isAdmin: true });
+      const meter = createCompletionMeter(principal, logger as never, 'proactive messages', {
+        viaApiKey: true,
+        featureAdminRoleWithheld: true,
+      });
+
+      await expect(meter(model, [], 10)).rejects.toMatchObject({
+        additionalInfo: { errorCode: 'model_requires_subscription', reason: 'api_key_requires_subscription' },
+      });
+      expect(m.findFreeze).not.toHaveBeenCalled();
+
+      m.getUserEntitlements.mockResolvedValue([PAID_PLAN_ENTITLEMENT_KEY]);
+      await expect(meter(model, [], 10)).resolves.toBeDefined();
+      expect(m.findFreeze).toHaveBeenCalled();
+      expect(principal).toMatchObject({ id: 'u1', isAdmin: true });
     });
   });
 });

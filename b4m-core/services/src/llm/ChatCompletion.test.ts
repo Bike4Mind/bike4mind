@@ -108,6 +108,7 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
 import { SkillsFeature } from './features/SkillsFeature';
 import { LakeMemoryFeature, KnowledgeRetrievalFeature } from './ChatCompletionFeatures';
+import { QuestStartBodySchema } from './questStartBody';
 import { monthlySpendPeriod } from '@bike4mind/common';
 import type { ISkill, IDataLakeDocument, IUserDocument } from '@bike4mind/common';
 import { runWithFakeTimers } from './__tests__/helpers/fakeTimers';
@@ -1043,14 +1044,16 @@ describe('ChatCompletionProcess', () => {
       });
 
       it.each([
-        ['session', undefined],
-        ['apiKey', 'key-1'],
-      ] as const)('applies the chat rule to a queued %s turn', async (authOrigin, apiKeyId) => {
+        ['session', 'session', undefined],
+        ['API key', 'apiKey', 'key-1'],
+        ['legacy API key', undefined, 'key-1'],
+      ] as const)('applies the chat rule to a queued %s turn', async (_label, authOrigin, apiKeyId) => {
         const { body, complete } = turn();
         await gateOn({ chat: { models: [ChatModels.GPT4_1], allowApiKey: false } });
         Object.assign(service, { getEntitlements: vi.fn().mockResolvedValue(['base']) });
 
-        await service.process({ body: { ...body, authOrigin, apiKeyId }, logger: mockLogger }).catch(() => undefined);
+        const queued = QuestStartBodySchema.parse({ ...body, authOrigin, apiKeyId });
+        await service.process({ body: queued, logger: mockLogger }).catch(() => undefined);
 
         if (authOrigin === 'session') expect(complete).toHaveBeenCalled();
         else {
@@ -16889,10 +16892,10 @@ describe('prompt moderation', () => {
     } else {
       expect(completeModel).toHaveBeenCalledTimes(1);
       expect(applyModerationHit).not.toHaveBeenCalled();
-      expect(mockLogger.info).toHaveBeenCalledWith(
-        expect.stringContaining('below the block floor'),
-        { provider: 'openai', categories: ['violence'] }
-      );
+      expect(mockLogger.info).toHaveBeenCalledWith(expect.stringContaining('below the block floor'), {
+        provider: 'openai',
+        categories: ['violence'],
+      });
     }
   });
 
