@@ -85,7 +85,7 @@ export function normalizedPart(part: string): string {
 }
 
 export type UnquotedWord = {
-  /** The word as shellWords would read it. */
+  /** The word as shellWords would read it, but with every backslash inside double quotes dropped. */
   value: string;
   /** `value` with quoted and escaped characters blanked to `_`, leaving what bash may still rewrite. */
   unquoted: string;
