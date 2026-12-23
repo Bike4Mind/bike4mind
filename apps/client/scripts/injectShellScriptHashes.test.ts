@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -108,6 +109,23 @@ describe('injectShellScriptHashes', () => {
   it('fails when the shell has no inline script', () => {
     writeTree(nextDir, { shell: '<html><body><script src="/a.js"></script></body></html>' });
     expect(() => injectShellScriptHashes({ nextDir })).toThrow(/no inline script/);
+  });
+
+  it('skips a self-host build from the command line, which has no placeholder to replace', () => {
+    const script = path.join(__dirname, 'injectShellScriptHashes.mjs');
+    const run = (selfHost: string) =>
+      spawnSync(process.execPath, [script, nextDir], {
+        encoding: 'utf8',
+        env: { ...process.env, B4M_SELF_HOST: selfHost },
+      });
+
+    const selfHost = run('true');
+    expect(selfHost.status).toBe(0);
+    expect(selfHost.stdout).toContain('skipped');
+
+    const hosted = run('');
+    expect(hosted.status).not.toBe(0);
+    expect(hosted.stderr).toMatch(/no prerendered shell/);
   });
 
   it('fails when there is no prerendered shell', () => {

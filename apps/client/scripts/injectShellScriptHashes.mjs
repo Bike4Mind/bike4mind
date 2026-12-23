@@ -10,8 +10,10 @@
 // OpenNext packages the standalone tree's copy of each compiled file, and `next start` the .next
 // root's, so both are patched and both must hold the placeholder. Fails the build when a page has
 // no inline script (the parser no longer matches Next's output), when the two trees' pages differ
-// (including a page only one tree has),
-// or when a tree has no placeholder left to replace.
+// (including a page only one tree has), or when a tree has no placeholder left to replace.
+//
+// A self-host build (B4M_SELF_HOST=true) is skipped: proxy.ts sends no report-only policy there,
+// and with the condition inlined at build time the compiler drops the placeholder with it.
 //
 // Usage: node injectShellScriptHashes.mjs [--standalone-next=<dir>] <path-to-.next-dir>
 //   Run it first in postbuild, before dedupeServerChunks.mjs, so patched chunks are compared as shipped.
@@ -101,6 +103,10 @@ export function injectShellScriptHashes({ nextDir, standaloneNextDir }) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  if (process.env.B4M_SELF_HOST === 'true') {
+    console.log('injectShellScriptHashes: skipped, a self-host build sends no shell hashes');
+    process.exit(0);
+  }
   const args = process.argv.slice(2);
   const standaloneArg = args.find(arg => arg.startsWith('--standalone-next='));
   const nextDir = args.find(arg => !arg.startsWith('--'));

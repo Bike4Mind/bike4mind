@@ -752,6 +752,12 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/credits/balance` | GET | jwt | - | - | no | - | 1: `hooks/data/credits.ts` |
 | `/api/credits/transactions` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 1: `hooks/data/credits.ts` |
 
+### csp-report
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/csp-report` | POST | handler | - | - | no | - | 0 |
+
 ### data-lakes
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |

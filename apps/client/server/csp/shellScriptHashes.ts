@@ -2,8 +2,9 @@
  * The sha256 hashes of every inline script in the prebuilt app shell pages, as space-separated
  * base64 values without quotes. The value here is a placeholder: after `next build`,
  * scripts/injectShellScriptHashes.mjs writes the real hashes over it in the compiled server output
- * (both `.next` and the standalone copy), and fails the build if it finds nothing to replace. Only
- * `next dev` ever sees the placeholder, and proxy.ts sends no hash-based policy there.
+ * (both `.next` and the standalone copy), and fails a hosted build if it finds nothing to replace.
+ * A self-host build skips that step: proxy.ts sends no hash-based policy there, nor under `next dev`,
+ * the only other place the placeholder survives.
  *
  * Nothing may compare against this value: the compiler could evaluate the comparison at build
  * time, before the hashes are written.

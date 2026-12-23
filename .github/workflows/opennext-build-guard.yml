@@ -46,6 +46,9 @@ on:
       - apps/client/scripts/dedupeServerChunks.mjs
       # Patches the compiled proxy in the tree this build packages; fails the build if it cannot.
       - apps/client/scripts/injectShellScriptHashes.mjs
+      # Hold the placeholder that script replaces.
+      - apps/client/proxy.ts
+      - apps/client/server/csp/shellScriptHashes.ts
       - .github/workflows/opennext-build-guard.yml
 
 env:
