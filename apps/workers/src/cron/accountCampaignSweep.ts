@@ -7,7 +7,7 @@
  * It then runs the ban-evasion device rule over the same window; that rule hands its detections to
  * the abuse assessment and automated containment, which act only as autoContainmentConfig allows.
  *
- * The same run also auto-grades stale signup bursts: see apps/workers/src/security/shadowDetectionAutoGrade.ts.
+ * The same run also auto-grades stale signup bursts and fast-key detections: see apps/workers/src/security/shadowDetectionAutoGrade.ts.
  */
 
 import { Context } from 'aws-lambda';
@@ -38,7 +38,11 @@ import {
   liveDeviceLinkDeps,
   sweepDeviceLinks,
 } from '@workers/security/autoContainment/deviceLink';
-import { gradeStaleSignupBursts, liveStaleDetectionGradeDeps } from '@workers/security/shadowDetectionAutoGrade';
+import {
+  AUTO_GRADED_DETECTORS,
+  gradeStaleDetections,
+  liveStaleDetectionGradeDeps,
+} from '@workers/security/shadowDetectionAutoGrade';
 import { systemAuditWriter } from '@workers/utils/systemAuditWriter';
 import { liveFastKeyFarmingDeps, sweepFastKeyFarming } from '@workers/security/fastKeyFarming';
 
@@ -143,19 +147,22 @@ export async function handler(_event: unknown, context: Context) {
   );
 
   // Before the recording gate: detections already recorded still go stale with recording switched off.
-  // A failure is logged and never stops the campaign sweep.
-  try {
-    const autoGrade = await gradeStaleSignupBursts({
-      afterDays: getSettingsValue('shadowDetectionAutoGradeAfterDays', settings, AUTO_GRADE_DEFAULT_DAYS),
-      now: new Date(),
-      deps: liveStaleDetectionGradeDeps({
-        writeAudit: systemAuditWriter(AUTO_GRADE_ACTOR, 'cron/accountCampaignSweep', logger),
-        logger,
-      }),
-    });
-    logger.log('Stale shadow detection auto-grade finished', autoGrade);
-  } catch (error) {
-    logger.error('Stale shadow detection auto-grade failed', { error: String(error) });
+  // A failure is logged and never stops the next detector's grading or the campaign sweep.
+  const afterDays = getSettingsValue('shadowDetectionAutoGradeAfterDays', settings, AUTO_GRADE_DEFAULT_DAYS);
+  for (const detector of AUTO_GRADED_DETECTORS) {
+    try {
+      const autoGrade = await gradeStaleDetections({
+        afterDays,
+        now: new Date(),
+        deps: liveStaleDetectionGradeDeps(detector, {
+          writeAudit: systemAuditWriter(AUTO_GRADE_ACTOR, 'cron/accountCampaignSweep', logger),
+          logger,
+        }),
+      });
+      logger.log('Stale shadow detection auto-grade finished', { detector, ...autoGrade });
+    } catch (error) {
+      logger.error('Stale shadow detection auto-grade failed', { detector, error: String(error) });
+    }
   }
 
   if (!getSettingsValue('shadowDetectionRecordingEnabled', settings, true)) {

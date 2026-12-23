@@ -1,19 +1,26 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AbuseAssessmentResult, ShadowDetectionItem } from '@bike4mind/common';
 
-const { creditsSpentByUsers } = vi.hoisted(() => ({ creditsSpentByUsers: vi.fn() }));
+const { creditsSpentByUsers, loadCorroboration, listUngradedBefore, flaggedByOthers } = vi.hoisted(() => ({
+  creditsSpentByUsers: vi.fn(),
+  loadCorroboration: vi.fn(),
+  listUngradedBefore: vi.fn(),
+  flaggedByOthers: vi.fn(),
+}));
+
+vi.mock('./fastKeyCorroboration', () => ({ loadFastKeyCorroboration: loadCorroboration }));
 
 vi.mock('@bike4mind/database', () => ({
   abuseAssessmentRepository: {},
   AdminAuditLogModel: {},
-  shadowDetectionRepository: {},
+  shadowDetectionRepository: { listUngradedBefore, findUsersFlaggedByOtherDetectors: flaggedByOthers },
   usageEventRepository: { creditsSpentByUsers },
   User: {},
 }));
 
 import {
   autoGradeReason,
-  gradeStaleSignupBursts,
+  gradeStaleDetections,
   liveStaleDetectionGradeDeps,
   type StaleDetectionGradeDeps,
 } from './shadowDetectionAutoGrade';
@@ -89,9 +96,9 @@ const run = (
   deps: StaleDetectionGradeDeps,
   afterDays = 7,
   limits: { limit?: number; scanLimit?: number; gradeLimit?: number } = {}
-) => gradeStaleSignupBursts({ afterDays, now: NOW, deps, ...limits });
+) => gradeStaleDetections({ afterDays, now: NOW, deps, ...limits });
 
-describe('gradeStaleSignupBursts', () => {
+describe('gradeStaleDetections', () => {
   it('grades an uncorroborated stale burst insufficient evidence as automation and audits it', async () => {
     const deps = makeDeps([detection('d1', ['u1', 'u2'])]);
 
@@ -292,7 +299,7 @@ describe('gradeStaleSignupBursts', () => {
 describe('liveStaleDetectionGradeDeps', () => {
   it('counts only accounts with a credit total above zero as having spent', async () => {
     creditsSpentByUsers.mockResolvedValue({ u1: 0, u2: 5 });
-    const deps = liveStaleDetectionGradeDeps({ writeAudit: vi.fn(), logger: { error: vi.fn() } });
+    const deps = liveStaleDetectionGradeDeps('signupNetworkBurst', { writeAudit: vi.fn(), logger: { error: vi.fn() } });
 
     await expect(deps.usersWithSpend(['u1', 'u2', 'u3'])).resolves.toEqual(new Set(['u2']));
     expect(creditsSpentByUsers).toHaveBeenCalledWith(['u1', 'u2', 'u3']);
@@ -300,8 +307,71 @@ describe('liveStaleDetectionGradeDeps', () => {
 
   it('rejects when the spend read fails, so a failure never reads as zero spend', async () => {
     creditsSpentByUsers.mockRejectedValue(new Error('read failed'));
-    const deps = liveStaleDetectionGradeDeps({ writeAudit: vi.fn(), logger: { error: vi.fn() } });
+    const deps = liveStaleDetectionGradeDeps('signupNetworkBurst', { writeAudit: vi.fn(), logger: { error: vi.fn() } });
 
     await expect(deps.usersWithSpend(['u1'])).rejects.toThrow('read failed');
+  });
+});
+
+describe('stale fast-key farming detections', () => {
+  const fastKey = (id: string, userId: string) =>
+    detection(id, [userId], { detector: 'fastKeyFarming', wouldAction: 'none' });
+  const facts = {
+    signedUpAt: DETECTED_AT,
+    linkDetectors: [],
+    sameMailboxAccounts: 0,
+    grant: null,
+    purchasedCredits: false,
+    usage: [{ at: DETECTED_AT, credits: 0, apiEvents: 1, nonApiEvents: 4 }],
+  };
+  const live = () => liveStaleDetectionGradeDeps('fastKeyFarming', { writeAudit: vi.fn(), logger: { error: vi.fn() } });
+  const makeFastKeyDeps = (stale: ShadowDetectionItem[], known?: Parameters<typeof makeDeps>[1]) => ({
+    ...makeDeps(stale, known),
+    recheck: live().recheck,
+  });
+
+  it('grades a standalone detection, giving the current usage outside the API', async () => {
+    loadCorroboration.mockResolvedValue(facts);
+    const deps = makeFastKeyDeps([fastKey('d1', 'u1')]);
+
+    expect(await run(deps)).toMatchObject({ graded: 1, skipped: { corroborated: 0 } });
+
+    const reason = expect.stringMatching(/^No suspension.*Usage events outside the API now: 4$/);
+    expect(deps.grade).toHaveBeenCalledWith(expect.objectContaining({ verdict: 'insufficient_evidence', reason }));
+    expect(deps.writeAudit).toHaveBeenCalledWith(expect.objectContaining({ reason }));
+  });
+
+  it('leaves a detection that is corroborated now for a person', async () => {
+    loadCorroboration.mockResolvedValue({ ...facts, linkDetectors: ['signupNetworkBurst'] });
+    const deps = makeFastKeyDeps([fastKey('d1', 'u1')]);
+
+    expect(await run(deps)).toMatchObject({ graded: 0, skipped: { corroborated: 1 } });
+    expect(deps.grade).not.toHaveBeenCalled();
+  });
+
+  it('counts a failed corroboration read, grades nothing for it and goes on', async () => {
+    loadCorroboration.mockRejectedValueOnce(new Error('read failed')).mockResolvedValue(facts);
+    const deps = makeFastKeyDeps([fastKey('d1', 'u1'), fastKey('d2', 'u2')]);
+
+    expect(await run(deps)).toMatchObject({ graded: 1, failed: 1 });
+    expect(deps.grade).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'd2' }));
+  });
+
+  it('does not read corroboration for a detection already left for a person', async () => {
+    loadCorroboration.mockReset();
+    await run(makeFastKeyDeps([fastKey('d1', 'u1')], { flagged: ['u1'] }));
+    expect(loadCorroboration).not.toHaveBeenCalled();
+  });
+
+  it('reads its own detector, and only this detector is rechecked', async () => {
+    const deps = live();
+    await deps.listStale(NOW, 10);
+    await deps.flaggedByOtherDetectors(['u1']);
+
+    expect(listUngradedBefore).toHaveBeenCalledWith(expect.objectContaining({ detector: 'fastKeyFarming' }));
+    expect(flaggedByOthers).toHaveBeenCalledWith(['u1'], 'fastKeyFarming');
+    expect(
+      liveStaleDetectionGradeDeps('signupNetworkBurst', { writeAudit: vi.fn(), logger: { error: vi.fn() } }).recheck
+    ).toBeUndefined();
   });
 });
