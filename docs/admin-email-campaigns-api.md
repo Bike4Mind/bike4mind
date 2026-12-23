@@ -30,14 +30,14 @@ permissions.
   carries `email:send` or any other admin permission of its owner.
 - **Agents**: every request is a person's session or an agent's. The server decides which, first match wins:
 
-  | Actor     | Request                                                                              |
-  | --------- | ------------------------------------------------------------------------------------ |
-  | `chat`    | Dispatched by a chat tool on the server                                              |
-  | `mcp`     | Dispatched by the hosted MCP server, or from a `b4m-mcp/*` client                    |
-  | `apiKey`  | Authenticated by an API key, whatever its scope and whoever owns it                  |
-  | `desktop` | From Bike4Mind Desktop: `User-Agent` or `X-B4M-Client` starts with `b4m-desktop/`    |
-  | `cli`     | From the CLI: `User-Agent` or `X-B4M-Client` starts with `b4m-cli/`                  |
-  | `session` | Any other signed-in request, such as the admin console. The only actor not an agent. |
+  | Actor     | Request                                                                                                                 |
+  | --------- | ----------------------------------------------------------------------------------------------------------------------- |
+  | `chat`    | Dispatched by a chat tool on the server                                                                                 |
+  | `mcp`     | Dispatched by the hosted MCP server, or from a `b4m-mcp/*` client                                                       |
+  | `apiKey`  | Authenticated by an API key, whatever its scope and whoever owns it                                                     |
+  | `desktop` | From Bike4Mind Desktop: `User-Agent` or `X-B4M-Client` starts with `b4m-desktop/`, or `b4m-host/` for its headless host |
+  | `cli`     | From the CLI: `User-Agent` or `X-B4M-Client` starts with `b4m-cli/`                                                     |
+  | `session` | Any other signed-in request, such as the admin console. The only actor not an agent.                                    |
 
 - **Internal-only rule**: an agent may send only to an internal-only audience: the internal staff segment, or listed
   people and addresses that are all on the staff domains. A test send counts as internal-only when every
@@ -60,13 +60,13 @@ MCP connectors cannot hold that scope.
 
 Errors share one shape: `{ "error": "<message>", ...details }`.
 
-| Status | When                                                                                                                                                                                                                                                                                                                                                                  |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | Invalid body; audience with no eligible recipients; typed count missing or wrong                                                                                                                                                                                                                                                                                      |
-| 401    | Missing, invalid or expired key                                                                                                                                                                                                                                                                                                                                       |
-| 403    | Key lacks the scope (`required_scopes`); owner lacks `email:manage` (`required_any_of`); agent send to a non-internal audience (`errorCode: "internal_only_for_agents"`); session user without `email:send` sending to a non-internal audience; changing the content of a scheduled or sending campaign without `email:send` (`errorCode: "campaign_content_locked"`) |
-| 404    | Template or campaign not found                                                                                                                                                                                                                                                                                                                                        |
-| 409    | The campaign already delivered to real recipients; clone it to send again; the campaign changed while a send was being checked (try again); a newsletter draft that can no longer be saved (step 8)                                                                                                                                                                   |
+| Status | When                                                                                                                                                                                                                                                                                                                                                                                              |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | Invalid body; audience with no eligible recipients; typed count missing or wrong                                                                                                                                                                                                                                                                                                                  |
+| 401    | Missing, invalid or expired key                                                                                                                                                                                                                                                                                                                                                                   |
+| 403    | Key lacks the scope (`required_scopes`); owner lacks `email:manage` (`required_any_of`); agent send to a non-internal audience (`errorCode: "internal_only_for_agents"`); session user without `email:send` sending to a non-internal audience; changing the content of a scheduled or sending campaign as an agent, or as a person without `email:send` (`errorCode: "campaign_content_locked"`) |
+| 404    | Template or campaign not found                                                                                                                                                                                                                                                                                                                                                                    |
+| 409    | The campaign already delivered to real recipients; clone it to send again; the campaign changed while a send was being checked (try again); a newsletter draft that can no longer be saved (step 8)                                                                                                                                                                                               |
 
 ## The flow
 
@@ -145,8 +145,10 @@ Once a campaign is scheduled or sending, its template's content and its `variabl
 - `GET /api/admin/email/jobs/:id`: the campaign, with `overallStatus` (`sending`, `complete`, `partial`, `failed`).
 
 For an agent, addresses outside the staff domains are masked in the campaign list and detail, the `analytics` attempts,
-`GET /api/admin/email/jobs/:id/recipients` and `GET /api/admin/email/attempts/:id`. Rendered bodies and tracking
-tokens are left out, and `analytics` and `recipients` take no `search`.
+`GET /api/admin/email/jobs/:id/recipients` and `GET /api/admin/email/attempts/:id`. An API key needs `admin:*` for
+those last two; `email-campaigns:write` does not reach them. Attempts leave out the rendered body and tracking token,
+and for a recipient outside the staff domains also the rendered subject and clicked links. `analytics` and `recipients` take no `search`.
+`GET /api/admin/email/jobs/:id/preview-for-user` returns the rendered email for the one user it is given.
 
 When a send finishes, one summary (name, category, sender, counts) is posted to the email-audit Slack channel.
 

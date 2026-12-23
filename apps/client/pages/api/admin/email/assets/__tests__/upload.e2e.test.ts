@@ -92,7 +92,7 @@ vi.mock('@bike4mind/utils/imageModeration', async importOriginal => ({
   },
 }));
 
-import { ApiKeyScope, EMAIL_ASSET_ACTORS } from '@bike4mind/common';
+import { ApiKeyScope } from '@bike4mind/common';
 import {
   ImageModerationBlockedError,
   ModerationBudgetExceededError,
@@ -195,7 +195,7 @@ describe('POST /api/admin/email/assets/upload with an API key', () => {
     expect((await emailAssetRepository.list({ limit: 10 })).items[0]).toMatchObject({ actor: 'mcp' });
   });
 
-  it.each(EMAIL_ASSET_ACTORS)('stores the %s actor', async actor => {
+  it.each(['session', 'apiKey', 'mcp', 'chat', 'desktop', 'cli'])('stores the %s actor', async actor => {
     await expect(new EmailAsset({ actor }).validate(['actor'])).resolves.toBeUndefined();
   });
 

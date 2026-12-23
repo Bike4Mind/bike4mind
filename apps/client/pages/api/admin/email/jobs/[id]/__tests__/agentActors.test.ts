@@ -67,6 +67,7 @@ const desktop: Caller = { headers: { 'user-agent': 'b4m-desktop/1.0.0' } };
 const agents: [string, Caller][] = [
   ['Desktop', desktop],
   ['Desktop beside a browser user agent', { headers: { 'user-agent': BROWSER, 'x-b4m-client': 'b4m-desktop/1.0.0' } }],
+  ['Desktop headless host', { headers: { 'user-agent': 'b4m-host/1.0.0', 'x-b4m-client': 'b4m-host/1.0.0' } }],
   ['CLI', { headers: { 'user-agent': 'b4m-cli/1.0.0' } }],
   ['MCP dispatch', { mark: markInProcessDispatch }],
   // Stands in for the server-side chat adapter, which marks the request it dispatches.

@@ -43,14 +43,13 @@ export type CampaignSender = {
 type CampaignRequest = { apiKeyInfo?: unknown; user?: AdminIdentity | null; headers?: IncomingHttpHeaders };
 
 /**
- * Whether User-Agent or X-B4M-Client names this first-party client. Both are read, unlike resolveRequestClient, which
+ * Whether User-Agent or X-B4M-Client names one of these first-party clients. Both are read, unlike resolveRequestClient, which
  * stops at the User-Agent. Client headers may only narrow what a request can do, never widen it.
  */
-function namesClient(headers: IncomingHttpHeaders | undefined, client: 'mcp' | 'desktop' | 'cli'): boolean {
-  const prefix = `b4m-${client}/`;
+function namesClient(headers: IncomingHttpHeaders | undefined, ...clients: string[]): boolean {
   return [headers?.['user-agent'], headers?.['x-b4m-client']]
     .flat()
-    .some(value => value?.trim().toLowerCase().startsWith(prefix));
+    .some(value => clients.some(client => value?.trim().toLowerCase().startsWith(`b4m-${client}/`)));
 }
 
 /** First match wins: a chat dispatch may also carry the MCP mark, and an MCP dispatch also carries `apiKeyInfo`. */
@@ -58,7 +57,8 @@ function campaignActorOf(req: CampaignRequest): CampaignSendActor {
   if (isChatDispatch(req)) return 'chat';
   if (isInProcessDispatch(req) || namesClient(req.headers, 'mcp')) return 'mcp';
   if (req.apiKeyInfo) return 'apiKey';
-  if (namesClient(req.headers, 'desktop')) return 'desktop';
+  // `host` is Desktop's headless host (apps/desktop/src/host/headless).
+  if (namesClient(req.headers, 'desktop', 'host')) return 'desktop';
   return namesClient(req.headers, 'cli') ? 'cli' : 'session';
 }
 

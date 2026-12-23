@@ -335,6 +335,7 @@ describe('campaignSenderOf', () => {
     ['desktop', { 'user-agent': 'b4m-desktop/1.0.0' }],
     ['desktop', { 'user-agent': browser, 'x-b4m-client': 'b4m-desktop/1.0.0' }],
     ['desktop', { 'user-agent': 'b4m-desktop/1.0.0 (darwin)', 'x-b4m-client': 'other' }],
+    ['desktop', { 'user-agent': 'b4m-host/1.0.0', 'x-b4m-client': 'b4m-host/1.0.0' }],
     ['cli', { 'user-agent': 'B4M-CLI/2.0.0' }],
     ['cli', { 'user-agent': browser, 'x-b4m-client': 'b4m-cli/2.0.0' }],
     ['mcp', { 'user-agent': 'b4m-desktop/1.0.0', 'x-b4m-client': 'b4m-mcp/hosted' }],

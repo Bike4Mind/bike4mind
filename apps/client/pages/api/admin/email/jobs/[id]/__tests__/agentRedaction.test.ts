@@ -52,6 +52,18 @@ import listHandler from '../../index';
 const asKey = { apiKeyInfo: { scopes: ['email-campaigns:write'] } };
 const asDesktop = { headers: { 'user-agent': 'b4m-desktop/1.0.0' } };
 
+const agents = [
+  ['key', asKey],
+  ['Desktop', asDesktop],
+] as const;
+const maskedAttempt = {
+  id: 'a-1',
+  recipientEmail: 'b***@outside.example',
+  originalRecipient: 'b***@outside.example',
+  errorMessage: '550 <b***@outside.example>: user unknown',
+  status: 'sent',
+};
+
 const job = {
   id: 'job-1',
   name: 'Launch',
@@ -71,9 +83,18 @@ const attempts = [
     originalRecipient: 'bob@outside.example',
     trackingToken: 'secret-token',
     renderedHtml: '<p>Hi Bob</p>',
+    renderedSubject: 'This week, bob',
+    clickedLinks: ['https://example.com/?e=bob@outside.example'],
+    errorMessage: '550 <bob@outside.example>: user unknown',
     status: 'sent',
   },
-  { id: 'a-2', recipientEmail: 'ann@staff.example', trackingToken: 'secret-2', status: 'sent' },
+  {
+    id: 'a-2',
+    recipientEmail: 'ann@staff.example',
+    trackingToken: 'secret-2',
+    renderedSubject: 'This week, ann',
+    status: 'sent',
+  },
 ];
 
 const get = async (handler: unknown, query: Record<string, string>, extra: Record<string, unknown> = {}) => {
@@ -97,18 +118,18 @@ afterEach(() => {
 });
 
 describe('GET /api/admin/email/jobs/:id/analytics', () => {
-  it('masks external recipients and drops tracking tokens and bodies for a key', async () => {
-    const body = await get(analyticsHandler, { id: 'job-1' }, asKey);
+  it.each(agents)('masks external recipients and drops what identifies them for a %s', async (_caller, extra) => {
+    const body = await get(analyticsHandler, { id: 'job-1' }, extra);
 
     expect(body.attempts.data).toEqual([
-      { id: 'a-1', recipientEmail: 'b***@outside.example', originalRecipient: 'b***@outside.example', status: 'sent' },
-      { id: 'a-2', recipientEmail: 'ann@staff.example', status: 'sent' },
+      maskedAttempt,
+      { id: 'a-2', recipientEmail: 'ann@staff.example', renderedSubject: 'This week, ann', status: 'sent' },
     ]);
     expect(body.attempts.meta.total).toBe(2);
   });
 
-  it('refuses a key searching by address', async () => {
-    await expect(get(analyticsHandler, { id: 'job-1', search: 'bob@' }, asKey)).rejects.toMatchObject({
+  it.each(agents)('refuses a %s searching by address', async (_caller, extra) => {
+    await expect(get(analyticsHandler, { id: 'job-1', search: 'bob@' }, extra)).rejects.toMatchObject({
       statusCode: 403,
     });
     expect(h.findByJob).not.toHaveBeenCalled();
@@ -131,10 +152,7 @@ describe('GET /api/admin/email/jobs/:id/recipients', () => {
     h.sendStatus.mockResolvedValue(new Map([['jane@outside.example', { sendCount: 2 }]]));
   });
 
-  it.each([
-    ['key', asKey],
-    ['Desktop', asDesktop],
-  ])('masks external recipients for a %s, after the send status is looked up', async (_caller, extra) => {
+  it.each(agents)('masks external recipients for a %s, after the send status is looked up', async (_caller, extra) => {
     const body = await get(recipientsHandler, { id: 'job-1' }, extra);
 
     expect(body.recipients).toEqual([
@@ -166,16 +184,8 @@ describe('GET /api/admin/email/attempts/:id', () => {
     h.findAttempt.mockResolvedValue(attempts[0]);
   });
 
-  it.each([
-    ['key', asKey],
-    ['Desktop', asDesktop],
-  ])('masks the recipient and drops the token and body for a %s', async (_caller, extra) => {
-    expect(await get(attemptHandler, { id: 'a-1' }, extra)).toEqual({
-      id: 'a-1',
-      recipientEmail: 'b***@outside.example',
-      originalRecipient: 'b***@outside.example',
-      status: 'sent',
-    });
+  it.each(agents)('masks the recipient and drops what identifies them for a %s', async (_caller, extra) => {
+    expect(await get(attemptHandler, { id: 'a-1' }, extra)).toEqual(maskedAttempt);
   });
 
   it('shows a person the attempt whole', async () => {
@@ -184,8 +194,8 @@ describe('GET /api/admin/email/attempts/:id', () => {
 });
 
 describe('GET /api/admin/email/jobs', () => {
-  it('masks external addresses on every campaign for a key', async () => {
-    const body = await get(listHandler, {}, asKey);
+  it.each(agents)('masks external addresses on every campaign for a %s', async (_caller, extra) => {
+    const body = await get(listHandler, {}, extra);
 
     expect(body.data[0].testEmailAddresses).toEqual(['j***@outside.example']);
     expect(body.data[0].recipientFilter.specificEmails).toEqual(['b***@outside.example', 'ann@staff.example']);
