@@ -209,6 +209,17 @@ describe.each(cases)('MailService over $kind', ({ kind, make, resolveSend, rejec
     expect(sentRecipients()).toEqual(['user@test.com']);
   });
 
+  it('fails the send when a requested From is refused and there is no global sender', async () => {
+    resolveSend('<msg-g>');
+    Object.assign(configValues, { MAIL_FROM: undefined });
+    const mailer = await createMailService();
+
+    const result = await mailer.sendEmail('user@test.com', { subject: 'News', html: '<p>Hi</p>', from: 'a@b.test' });
+
+    expect(result).toBe(false);
+    expect(sentRecipients()).toEqual([]);
+  });
+
   it('keeps a requested From on a configured sending domain and drops one on a blocked domain', async () => {
     resolveSend('<msg-e>');
     const lists: Record<string, string[]> = {

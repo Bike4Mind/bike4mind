@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   publish: vi.fn(),
   smtpSendEmail: vi.fn(),
   hasLiveJobForTemplate: vi.fn(),
+  findSetting: vi.fn(),
 }));
 
 vi.mock('@server/middlewares/adminApi', () => ({
@@ -43,6 +44,7 @@ vi.mock('@bike4mind/database', () => ({
     listTemplates: vi.fn(),
   },
   emailJobRepository: { hasLiveJobForTemplate: h.hasLiveJobForTemplate },
+  adminSettingsRepository: { findOne: h.findSetting },
 }));
 // The real queuedMailer runs: the event bus is the seam, and the SMTP mailer must stay untouched.
 vi.mock('@bike4mind/server-utils/utils/eventBus', () => ({ EmailEvents: { Send: { publish: h.publish } } }));
@@ -93,6 +95,7 @@ beforeEach(() => {
   h.update.mockImplementation(async (input: Record<string, unknown>) => ({ ...template, ...input }));
   h.remove.mockResolvedValue(undefined);
   h.hasLiveJobForTemplate.mockResolvedValue(false);
+  h.findSetting.mockResolvedValue(null);
   h.publish.mockResolvedValue({ FailedEntryCount: 0, Entries: [{ EventId: 'event-1' }] });
 });
 
@@ -230,9 +233,22 @@ describe('POST /api/admin/email/templates/:id/test', () => {
 });
 
 describe('POST /api/admin/email/templates/:id/test with no global sender', () => {
-  it('refuses with the reason and sends nothing', async () => {
+  beforeEach(() => {
     vi.spyOn(Config, 'MAIL_FROM', 'get').mockReturnValue(undefined as unknown as string);
+  });
 
+  it('sends from an allowed template address', async () => {
+    h.findSetting.mockImplementation(async ({ settingName }: { settingName: string }) =>
+      settingName === 'campaignSenderDomains' ? { settingName, settingValue: ['example.org'] } : null
+    );
+    h.findById.mockResolvedValue({ ...template, fromAddress: 'news@example.org' });
+
+    await call(testHandler, 'POST', { email: 'qa@example.com' });
+
+    expect(h.publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ from: 'news@example.org' }));
+  });
+
+  it('refuses with the reason and sends nothing', async () => {
     await expect(call(testHandler, 'POST', { email: 'qa@example.com' })).rejects.toMatchObject({
       statusCode: 400,
       message: 'Failed to send test email: No global sender is configured',

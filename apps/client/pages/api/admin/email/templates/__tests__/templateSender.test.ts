@@ -140,6 +140,15 @@ describe('template sender fields', () => {
     expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ fromAddress: 'news@example.org' }));
   });
 
+  it('saves a from name alone when no global sender is configured at all', async () => {
+    unsetMailFrom();
+
+    const res = await call(indexHandler, 'POST', { ...newTemplate, fromName: 'News' });
+
+    expect(res._getStatusCode()).toBe(201);
+    expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ fromName: 'News' }));
+  });
+
   it('refuses a from address on a blocked domain even when it is configured', async () => {
     h.settings.campaignSenderDomains = ['example.org'];
     h.settings.campaignBlockedSenderDomains = ['example.org'];

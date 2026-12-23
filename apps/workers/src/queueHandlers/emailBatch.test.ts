@@ -622,6 +622,20 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sendMocks.publish).toHaveBeenCalledWith(expect.objectContaining({ from: 'news@example.org' }));
   });
 
+  it('sends from an allowed template address when there is no global sender', async () => {
+    resolveSendingPolicy.mockResolvedValue(buildSendingPolicy('', { allowed: ['example.org'] }));
+    mockFindTemplateById.mockResolvedValue({
+      id: 'template-1',
+      subject: 'Hi',
+      htmlContent: '<p>Hello</p>',
+      fromAddress: 'news@example.org',
+    });
+
+    await expect(run()).resolves.toEqual({ batchItemFailures: [] });
+
+    expect(sendMocks.publish).toHaveBeenCalledWith(expect.objectContaining({ from: 'news@example.org' }));
+  });
+
   it('falls back to the global sender when the template address is off the sending domain', async () => {
     vi.spyOn(Logger, 'warn').mockImplementation(() => {});
     mockFindTemplateById.mockResolvedValue({
