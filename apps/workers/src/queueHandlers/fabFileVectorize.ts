@@ -94,6 +94,8 @@ const VectorizePayload = z.object({
   batchSize: z.number().optional(),
   // A server-initiated repair: runs like any vectorize but charges the owner no credits.
   repair: z.boolean().optional(),
+  // A free run that must still fit the owner's embedding window: a Retry of a refused file.
+  enforceSpendWindow: z.boolean().optional(),
   // Provenance for the convergence kill switch (#1676), forwarded from the chunk handler. Absent
   // => user work, which is never halted.
   ...provenancePayloadShape,
@@ -521,13 +523,13 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       let creditReservation: CreditReservation | null = null;
       let billingOrganization: Awaited<ReturnType<typeof organizationRepository.findById>> = null;
       let fileWindowGrant: fileEmbeddingService.FileEmbeddingWindowGrant | null = null;
-      // A repair charges the owner nothing, so it must not use up their window either; the account
-      // block and the administrator pause are still asserted directly.
+      // An automatic repair charges the owner nothing and skips their window; the account block and
+      // the administrator pause are still asserted directly. A Retry of a refused file keeps the window.
       if (!spendScope && payload.repair) {
         assertAiAccessAllowed(user);
         await fileEmbeddingService.assertFileEmbeddingNotPaused({ adminSettings: adminSettingsRepository }, logger);
       }
-      if (!spendScope && !payload.repair) {
+      if (!spendScope && (!payload.repair || payload.enforceSpendWindow)) {
         // Per-user window, reserved before any credit hold so a refused file is never charged.
         // Released on every caught failure before the embed succeeds; a crash before release is
         // covered by the reservation id, which a redelivery of the same job reuses.
@@ -543,6 +545,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         try {
           billingOrganization = user.organizationId ? await organizationRepository.findById(user.organizationId) : null;
           billable =
+            !payload.repair &&
             missCostUsd > 0 &&
             (await isOperationalBillingEnabled({ adminSettings: adminSettingsRepository }, logger, {
               user,
