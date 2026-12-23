@@ -2510,27 +2510,15 @@ export const FileContent = ({
 }) => {
   const [content, setContent] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
-  const [readyToShow, setReadyToShow] = useState(false);
-  const signedUrl = useFileUrlWhenReady(file, initialSignedUrl);
+  const { fileUrl: signedUrl, waiting: waitingForUrl } = useFileUrlWhenReady(file, initialSignedUrl);
+  // A fresh upload has no link until its scan is done; hold the spinner until the link arrives or the
+  // hook stops asking, rather than reporting the content as missing.
+  const readyToShow = !!signedUrl || !waitingForUrl;
   // The passage a citation click asked us to mark (#3038), narrowed to THIS file. The anchor is a
   // single store slot shared by every open tab, so without the id guard a citation into one
   // document would mark whatever text happens to collide in the others.
   const citedAnchor = useSessionLayout(s => s.citedPassage);
   const citedPassage = citedPassageForFile(citedAnchor, file?.id);
-
-  // The signed URL takes a while to be ready; wait for it before showing content.
-  useEffect(() => {
-    setReadyToShow(false);
-    let timeoutId: NodeJS.Timeout | null = null;
-    if (signedUrl) {
-      setReadyToShow(true);
-      return;
-    }
-    timeoutId = setTimeout(() => setReadyToShow(true), 10000);
-    return () => {
-      if (timeoutId) clearTimeout(timeoutId);
-    };
-  }, [file?.id, signedUrl]);
 
   useEffect(() => {
     const fetchContent = async () => {
@@ -2584,7 +2572,7 @@ export const FileContent = ({
     fetchContent();
   }, [file?.id, file?.mimeType, file?.fileUrlExpireAt, file?.fileUrl, signedUrl, bustCache]); // specific file properties, not the whole file object
 
-  // The player re-signs its own URL, so it does not wait for the signed-URL grace period below.
+  // The player re-signs its own URL, so it does not wait for the file's link below.
   if (file && !fetching && isMediaOnlyMimeType(file.mimeType)) {
     return (
       <Stack spacing={2} sx={{ p: 2, height: '100%', overflow: 'auto' }}>

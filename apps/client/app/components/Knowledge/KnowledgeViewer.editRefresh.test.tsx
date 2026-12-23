@@ -233,11 +233,12 @@ describe('KnowledgeViewer after an AI edit that moves the file', () => {
       expect(screen.getByTestId('docx-url').textContent).toBe(NEW_URL);
     });
 
-    it('recovers when the scan outlasts the not-available message', async () => {
+    it('keeps loading instead of reporting the file missing while a long scan runs', async () => {
       h.fetchFile.mockResolvedValue(held('pending'));
       await applyEdit();
       await wait(15_000);
-      expect(screen.getByText('Error: DOCX content not available')).toBeTruthy();
+      expect(screen.queryByText('Error: DOCX content not available')).toBeNull();
+      expect(screen.getByRole('progressbar')).toBeTruthy();
       h.fetchFile.mockResolvedValue(docx(NEW_URL));
       await wait(1_000);
       expect(screen.getByTestId('docx-url').textContent).toBe(NEW_URL);
@@ -255,5 +256,57 @@ describe('KnowledgeViewer after an AI edit that moves the file', () => {
       expect(h.fetchFile.mock.calls.length).toBe(calls);
       expect(screen.getByText('Error: DOCX content not available')).toBeTruthy();
     });
+  });
+});
+
+describe('KnowledgeViewer opening a freshly uploaded file', () => {
+  const xlsx = {
+    ...docx(NEW_URL),
+    fileName: 'sheet.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  } as unknown as IFabFileDocument;
+  const scanning = (file: IFabFileDocument) =>
+    ({ ...file, fileUrl: undefined, moderationStatus: 'pending' }) as unknown as IFabFileDocument;
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+  beforeEach(() => {
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    h.sessionId.current = null;
+    seedWorkBench('', []);
+    setKnowledgeViewer({ selectedTabIndex: 0, showLineNumbers: false });
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['DOCX', docx(NEW_URL)],
+    ['Excel', xlsx],
+  ])('keeps loading a %s file until its scan is done, then shows it', async (kind, file) => {
+    h.fetchFile.mockReset().mockResolvedValue(scanning(file));
+    useSessionLayout.setState({
+      layout: 'vertical',
+      recentArtifacts: [],
+      previewFile: null,
+      pendingMessageFiles: [{ fabFile: scanning(file), uploadProgress: 100, status: 'complete' }],
+    });
+    render(
+      <CssVarsProvider theme={appTheme}>
+        <QueryClientProvider client={client}>
+          <KnowledgeViewer />
+        </QueryClientProvider>
+      </CssVarsProvider>
+    );
+    await wait(20_000);
+    expect(screen.queryByText(`Error: ${kind} content not available`)).toBeNull();
+    expect(screen.getByRole('progressbar')).toBeTruthy();
+
+    h.fetchFile.mockResolvedValue(file);
+    await wait(1_000);
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByText(`Error: ${kind} content not available`)).toBeNull();
   });
 });
