@@ -8624,7 +8624,8 @@ export class ChatCompletionProcess {
     embeddingFactory: EmbeddingRuntime,
     message: string,
     attachedFileTokenBudget: number,
-    modelInfo: ModelInfo
+    modelInfo: ModelInfo,
+    quietIfUnreadable?: Set<string>
   ) {
     const scope = this.getScopeFilter(this.user, Permission.read, 'FabFile');
     const lakeAccess = await this.attachmentLakeAccess();
@@ -8682,13 +8683,15 @@ When using tools that require file IDs (like edit_image), use the ID shown above
     // it can only be reported here. The file name is unknown by definition - the id is what the user
     // and an operator can match against the attachment.
     const allNotices: FabFileNotice[] = [
-      ...missingIds.map(id => ({
-        fabFileId: id,
-        fileName: id,
-        band: 'unresolved' as const,
-        message: `An attached file (id ${id}) could not be found or is no longer accessible, so its content was not sent.`,
-        delivered: false,
-      })),
+      ...missingIds
+        .filter(id => !quietIfUnreadable?.has(id))
+        .map(id => ({
+          fabFileId: id,
+          fileName: id,
+          band: 'unresolved' as const,
+          message: `An attached file (id ${id}) could not be found or is no longer accessible, so its content was not sent.`,
+          delivered: false,
+        })),
       ...fileNotices,
     ];
 
