@@ -1,14 +1,17 @@
 import { type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createInstance } from 'i18next';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { IFabFileDocument } from '@bike4mind/common';
+import enTranslations from '@client/app/locales/en.json';
 
 // The add toast's placement while a tour walks: a step right after adding a file says "Press Send", and the
-// default bottom-right toast lands on Send. Content's data hooks and heavy children are mocked as in
-// Content.embedded.test.tsx; the real bottom bar is kept so its Add button is clicked.
+// default bottom-right toast lands on Send. Also its text: names must show as typed, not with HTML entities.
+// Content's data hooks and heavy children are mocked as in Content.embedded.test.tsx; the real bottom bar is
+// kept so its Add button is clicked.
 
 const testFile = {
   id: 'f1',
@@ -28,6 +31,14 @@ const mockToast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 const mockWalk = vi.hoisted(() => ({ active: false }));
 const mockSession = vi.hoisted(() => ({ current: null as { id: string; name: string } | null }));
 vi.mock('sonner', () => ({ toast: mockToast }));
+
+// Real English strings with i18next's default interpolation, which entity-escapes values.
+const i18n = createInstance();
+void i18n.init({ lng: 'en', resources: { en: { translation: enTranslations } }, initAsync: false });
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: i18n.t.bind(i18n) }),
+}));
+
 vi.mock('../../tutorial/core/walkActive', () => ({ isCoreTutorialWalkActive: () => mockWalk.active }));
 
 vi.mock('@client/app/hooks/data/fabFiles', () => ({
@@ -123,6 +134,7 @@ describe('FileBrowserContent add toast', () => {
     mockToast.success.mockReset();
     mockWalk.active = false;
     mockSession.current = null;
+    testFile.fileName = 'File 1';
   });
 
   it('raises the add toast at the top during a tour, off the Send button the next step names', () => {
@@ -144,5 +156,15 @@ describe('FileBrowserContent add toast', () => {
   it("keeps the toaster's own placement outside a tour", () => {
     addFile();
     expect(mockToast.success).toHaveBeenCalledWith(expect.any(String), undefined);
+  });
+
+  it('shows file and notebook names as typed', () => {
+    testFile.fileName = 'Q&A notes.pdf';
+    mockSession.current = { id: 's1', name: 'A/B' };
+    addFile();
+    expect(mockToast.success.mock.calls.map(([message]) => message)).toEqual([
+      'Adding file: Q&A notes.pdf to A/B',
+      'Adding file: Q&A notes.pdf',
+    ]);
   });
 });
