@@ -76,7 +76,7 @@ describe('GET /api/slack/connection-status', () => {
     devFind.mockResolvedValue({ name: 'Acme' });
     const res = await get();
     const body = res._getJSONData();
-    expect(body).toMatchObject({ status: 'connected', workspaceName: 'Acme' });
+    expect(body).toEqual({ status: 'connected', workspaceName: 'Acme', toolCount: 4 });
     expect(JSON.stringify(body)).not.toContain('encrypted-token');
     expect(res.getHeader('Cache-Control')).toBe('no-store');
   });

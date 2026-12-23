@@ -32,7 +32,12 @@ export const SLACK_ASSISTANT_TOOL_NAMES = [
 export type SlackAssistantToolName = (typeof SLACK_ASSISTANT_TOOL_NAMES)[number];
 
 /** Contract tools the assistant is offered today; the connection-status API reports this count. */
-export const OFFERED_SLACK_ASSISTANT_TOOLS: readonly SlackAssistantToolName[] = [];
+export const OFFERED_SLACK_ASSISTANT_TOOLS: readonly SlackAssistantToolName[] = [
+  'search_messages',
+  'read_message',
+  'read_thread',
+  'find_user',
+];
 
 export const SlackConnectionStatusSchema = z.enum([
   'not_connected',

@@ -89,6 +89,16 @@
         "default": "./dist/slack/userLink.cjs"
       }
     },
+    "./slack/assistantTools": {
+      "import": {
+        "types": "./dist/slack/assistantTools.d.mts",
+        "default": "./dist/slack/assistantTools.mjs"
+      },
+      "require": {
+        "types": "./dist/slack/assistantTools.d.cts",
+        "default": "./dist/slack/assistantTools.cjs"
+      }
+    },
     "./types/entities/RapidReplyTypes": {
       "import": {
         "types": "./dist/types/entities/RapidReplyTypes.d.mts",

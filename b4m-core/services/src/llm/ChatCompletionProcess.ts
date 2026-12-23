@@ -86,6 +86,9 @@ import {
   createMutex,
   ModerationThrottleError,
   hasChunkContent,
+  SLACK_ASSISTANT_READ_TOOL_NAMES,
+  type AuthOrigin,
+  type SlackAssistantBackend,
 } from '@bike4mind/common';
 import { fallbackThinkingVisibility } from '../thinkingVisibility';
 import { resolveUsageProject } from './usageProject';
@@ -1012,6 +1015,7 @@ export const AUTO_ADDED_TOOL_NAMES = [
   CURRENT_MODEL_DETAILS_TOOL_NAME,
   'skill',
   ...DATA_LAKE_TOOL_NAMES,
+  ...SLACK_ASSISTANT_READ_TOOL_NAMES,
 ];
 
 /**
@@ -1372,6 +1376,7 @@ export class ChatCompletionProcess {
   private onStatusUpdate?: IChatCompletionServiceOptions['onStatusUpdate'];
   private injectedClientMessageSender?: IChatCompletionServiceOptions['clientMessageSender'];
   private decide?: IChatCompletionServiceOptions['decide'];
+  private resolveSlackAssistant?: IChatCompletionServiceOptions['resolveSlackAssistant'];
   private verbose: boolean = false;
   // Per-name queue of each tool call's reserved credits, in call order (see
   // ToolBuilder.reserveToolCredits). Settled per-call below so a tool invoked more
@@ -1462,6 +1467,7 @@ export class ChatCompletionProcess {
     this.onStatusUpdate = options.onStatusUpdate;
     this.injectedClientMessageSender = options.clientMessageSender;
     this.decide = options.decide;
+    this.resolveSlackAssistant = options.resolveSlackAssistant;
     this.statusManager = null;
     this.userAbility = null;
     this.systemFilesCache = null;
@@ -1554,6 +1560,29 @@ export class ChatCompletionProcess {
    */
   public async userHasAccessibleKnowledgeLake(): Promise<boolean> {
     return (await this.getAccessibleDataLakeAccess()).dataLakeTags.length > 0;
+  }
+
+  /**
+   * This turn's Slack backend, or null. Never rejects: a failed lookup costs the Slack tools for
+   * this turn, not the turn itself.
+   */
+  private async resolveTurnSlackAssistant(
+    authOrigin: AuthOrigin,
+    logger: Logger
+  ): Promise<SlackAssistantBackend | null> {
+    if (!this.resolveSlackAssistant || authOrigin !== 'session') return null;
+    try {
+      return await this.resolveSlackAssistant({
+        userId: this.user.id,
+        authOrigin,
+        slackUserId: this.user.slackSettings?.slackUserId,
+      });
+    } catch (error) {
+      logger.warn('[SlackAssistant] Could not resolve the Slack link; Slack tools are off for this turn', {
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+      return null;
+    }
   }
 
   /**
@@ -2566,7 +2595,7 @@ export class ChatCompletionProcess {
         );
       };
 
-      const [loadedSession, organization, apiKeyTable, toolAvailability] = await Promise.all([
+      const [loadedSession, organization, apiKeyTable, toolAvailability, slackAssistant] = await Promise.all([
         timeCall('session', Promise.resolve(prefetchedSession ?? this.db.sessions.findById(sessionId))),
         timeCall(
           'organization',
@@ -2585,6 +2614,8 @@ export class ChatCompletionProcess {
           'toolAvailability',
           resolveToolAvailability(this.user.id, { db: this.db }, { onLookupError: 'unavailable', logger })
         ),
+        // Never rejects either; null unless this is the user's own session with Slack connected.
+        timeCall('slackAssistant', this.resolveTurnSlackAssistant(parsedBody.authOrigin, logger)),
       ]);
 
       if (!loadedSession) {
@@ -2812,6 +2843,13 @@ export class ChatCompletionProcess {
       // Added per turn, never persisted to session.autoAddedTools; still subject to the denylist.
       for (const tool of adminAssistantPlan.enable) {
         if (!enabledTools.includes(tool) && !deniedTools?.includes(tool)) enabledTools.push(tool);
+      }
+      // Connecting Slack is the opt-in: its read tools join every turn while the link is connected.
+      // Per turn and never persisted, like the admin assistant's tools above.
+      if (slackAssistant && !skipAutoOffers) {
+        for (const tool of SLACK_ASSISTANT_READ_TOOL_NAMES) {
+          if (!enabledTools.includes(tool) && !deniedTools?.includes(tool)) enabledTools.push(tool);
+        }
       }
 
       // The invisible-failure warning ("caller has knowledge but no knowledge tool offered")
@@ -3899,6 +3937,7 @@ export class ChatCompletionProcess {
         onToolPreamble: this.onToolPreamble,
         modelAdmission: this.modelAdmission,
         decide: this.decide,
+        slackAssistant: slackAssistant ?? undefined,
         toLedgerModel: id => (this.isSubstituteId(id) ? this.shadowSubstitution?.requested : undefined),
       });
 

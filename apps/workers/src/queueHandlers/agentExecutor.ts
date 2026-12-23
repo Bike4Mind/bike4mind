@@ -95,6 +95,7 @@ import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpace
 import { getUserEntitlements } from '@bike4mind/server-utils/entitlements/index';
 import { resolveThinkingVisibility } from '@bike4mind/server-utils/utils/thinkingVisibility';
 import { runDecisionTool } from '@bike4mind/server-utils/decisions/runDecisionTool';
+import { resolveRunSlackAssistant, withSlackAssistantTools } from './agentExecutor.slackAssistant';
 import { executionPublicLakeScope, executionTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
 import { ownerWithheldUsers, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
@@ -1406,13 +1407,15 @@ async function runExecution(
     // the loop to add a missing key, so a tool this lookup couldn't confirm works should not reach
     // the model. Resolved per-user because that is the identity the tools themselves use for their
     // keys at call time (toolDeps.userId below).
-    const [models, toolAvailability] = await Promise.all([
+    const [models, toolAvailability, slackAssistant] = await Promise.all([
       getAvailableModels(apiKeyTable as ApiKeyTable),
       resolveToolAvailability(
         execution.userId,
         { db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository } },
         { onLookupError: 'unavailable', logger, llmKeys: apiKeyTable }
       ),
+      // Null unless the run was started by the user's own session with Slack connected.
+      resolveRunSlackAssistant({ execution, slackUserId: user.slackSettings?.slackUserId, logger }),
     ]);
     // Upgrade a deprecated/retired model id to its modern equivalent before lookup. getAvailableModels
     // filters retired ids out, so an agent/session still pinned to a sunset snapshot would otherwise
@@ -2319,6 +2322,8 @@ async function runExecution(
       // The `decide` tool's seam: same runner, hold and retry as the public route, attributed to
       // the agent surface, preserving the run's principal and active billing account.
       decide: params => runDecisionTool({ ...params, source: 'agent' }),
+      // The parent run only: delegated subagents (processSubagentDispatch) get no Slack access.
+      slackAssistant: slackAssistant ?? undefined,
       db: {
         // usageEvents is deliberately absent: onToolLlmUsage already folds tool COGS into the
         // agent_execution event (billIteration), so wiring it would make
@@ -2743,7 +2748,10 @@ async function runExecution(
     // `chat_completion` gives it. See `agentExecutor.sessionToolPolicy.ts` for why
     // `session.enabledTools` is deliberately not unioned here.
     const resolvedToolNames = applySessionToolPolicy({
-      toolNames: [...new Set([...profileEnabledTools, ...MISSION_CHAT_TOOL_NAMES, ...latticeEnabledTools])],
+      toolNames: withSlackAssistantTools(
+        [...new Set([...profileEnabledTools, ...MISSION_CHAT_TOOL_NAMES, ...latticeEnabledTools])],
+        slackAssistant
+      ),
       session,
       profileDeniedTools: orchestrationProfile?.deniedTools ?? execution.profileDeniedTools,
       hasAttachments: runHasAttachments(execution, runSessionKnowledgeIds(execution, session.knowledgeIds)),

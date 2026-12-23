@@ -10,6 +10,7 @@ import {
   parseToolArtifactAttributes,
   scanArtifactTags,
   resolveToolArtifactType,
+  SLACK_ASSISTANT_READ_TOOL_NAMES,
   type IChatHistoryItemDocument,
   type ModelInfo,
   type ReadOrgModelPolicy,
@@ -110,6 +111,8 @@ export interface ToolBuilderDeps {
   onToolLlmUsage?: ToolContext['onToolLlmUsage'];
   /** The `decide` tool's execution seam, forwarded to the tool context (see ToolContext.decide). */
   decide?: ToolContext['decide'];
+  /** The Slack tools' backend, forwarded to the tool context (see ToolContext.slackAssistant). */
+  slackAssistant?: ToolContext['slackAssistant'];
   /** Maps a restricted-tier substitute id to the id recorded in usage events (see ToolContext.toLedgerModel). */
   toLedgerModel?: ToolContext['toLedgerModel'];
   storage: BaseStorage;
@@ -474,6 +477,7 @@ export function buildSharedTools(
       slackDestination: callbacks.slackDestination,
       numberCitables: callbacks.numberCitables,
       decide: deps.decide,
+      slackAssistant: deps.slackAssistant,
       toLedgerModel: deps.toLedgerModel,
       getAbortSignal,
     },
@@ -517,6 +521,14 @@ export function buildSharedTools(
     // `decide` runs on its host's injected seam; a host that omits it must not offer a tool whose
     // every call would throw. Derived here, not in the deps literals, so no call site can forget.
     decide: toolAvailability?.decide !== false && deps.decide !== undefined,
+    // Explicit both ways, since isToolOfferable fails open on an absent entry: the Slack tools exist
+    // only for a person's own session turn with a connected Slack link (the host's backend).
+    ...Object.fromEntries(
+      SLACK_ASSISTANT_READ_TOOL_NAMES.map(name => [
+        name,
+        deps.slackAssistant !== undefined && deps.authOrigin === 'session',
+      ])
+    ),
   };
 
   // Filter to enabled tools only

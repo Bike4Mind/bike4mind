@@ -1,22 +1,6 @@
 import { baseApi } from '@server/middlewares/baseApi';
-import { User } from '@bike4mind/database/auth';
-import { orgSlackWorkspaceRepository, slackDevWorkspaceRepository } from '@bike4mind/database/infra';
-import {
-  OFFERED_SLACK_ASSISTANT_TOOLS,
-  resolveSlackConnectionStatus,
-  type SlackConnectionStatusResponse,
-} from '@bike4mind/common/slack/userLink';
-
-type InstalledWorkspace = { name: string | null };
-
-async function findInstalledWorkspace(slackTeamId: string | undefined): Promise<InstalledWorkspace | null> {
-  if (!slackTeamId) return null;
-  const systemWorkspace = await slackDevWorkspaceRepository.findBySlackTeamId(slackTeamId);
-  if (systemWorkspace) return { name: systemWorkspace.name ?? null };
-  const orgWorkspace = await orgSlackWorkspaceRepository.findBySlackTeamId(slackTeamId);
-  if (orgWorkspace) return { name: orgWorkspace.slackTeamName ?? null };
-  return null;
-}
+import { loadSlackUserLink } from '@bike4mind/server-utils/integrations/slack/assistant/slackUserLink';
+import { OFFERED_SLACK_ASSISTANT_TOOLS, type SlackConnectionStatusResponse } from '@bike4mind/common/slack/userLink';
 
 /**
  * GET /api/slack/connection-status
@@ -28,23 +12,11 @@ async function findInstalledWorkspace(slackTeamId: string | undefined): Promise<
 const handler = baseApi({ auth: 'jwtOnly' }).get(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
 
-  const user = await User.findById(req.user.id).select(
-    'slackSettings.slackUserId slackSettings.slackTeamId slackSettings.slackUserScopes +slackSettings.slackUserToken'
-  );
-  const slackSettings = user?.slackSettings;
-  const workspace = slackSettings?.slackUserId ? await findInstalledWorkspace(slackSettings.slackTeamId) : null;
-
-  const status = resolveSlackConnectionStatus({
-    slackUserId: slackSettings?.slackUserId,
-    slackTeamId: slackSettings?.slackTeamId,
-    hasUserToken: Boolean(slackSettings?.slackUserToken),
-    grantedScopes: slackSettings?.slackUserScopes,
-    workspaceInstalled: workspace !== null,
-  });
+  const { status, workspaceName } = await loadSlackUserLink(req.user.id);
 
   const body: SlackConnectionStatusResponse = {
     status,
-    workspaceName: workspace?.name ?? null,
+    workspaceName,
     toolCount: status === 'connected' ? OFFERED_SLACK_ASSISTANT_TOOLS.length : 0,
   };
   return res.status(200).json(body);

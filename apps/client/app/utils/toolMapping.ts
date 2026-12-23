@@ -61,6 +61,11 @@ export type PublicTools = Exclude<
   | 'create_data_lake'
   // Offered server-side on every tool-capable turn; there is nothing to toggle.
   | 'current_model_details'
+  // Offered server-side while the user's Slack link is connected; connecting Slack is the toggle.
+  | 'search_messages'
+  | 'read_message'
+  | 'read_thread'
+  | 'find_user'
   | SlackLlmTools
 >;
 
