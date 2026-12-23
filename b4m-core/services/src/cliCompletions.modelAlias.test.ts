@@ -66,6 +66,7 @@ vi.mock('@bike4mind/common', async importOriginal => ({
 
 import { BadRequestError, ChatModels, ModelBackend } from '@bike4mind/common';
 import { executeCompletion, resolveRequestedModelId } from './cliCompletions';
+import { resetReplacedByOverlay, updateReplacedByOverlay } from '@bike4mind/llm-adapters/resolveDeprecatedModel';
 import { getEffectiveLLMApiKeys } from './apiKeyService';
 import { getAvailableModels, getLlmByModel, isModelProviderConfigured } from '@bike4mind/llm-adapters';
 
@@ -357,6 +358,25 @@ describe('executeCompletion - retired model ids', () => {
 
     expect(capturedModelInfoId).toBe(successor);
     expect(capturedCompleteModel).toBe(successor);
+  });
+
+  it('runs a retirement recorded only in the catalog on a cold first request', async () => {
+    // getAvailableModels is what installs the catalog's successor map, so the request id must be
+    // resolved after it, not before.
+    vi.mocked(getAvailableModels).mockImplementationOnce(async () => {
+      updateReplacedByOverlay({ 'catalog-retired-model': 'catalog-successor-model' });
+      return [{ ...DATED_GPT_4_1, id: 'catalog-successor-model' }] as never;
+    });
+    const { db } = buildDb();
+
+    try {
+      await executeCompletion({ ...baseParams, model: 'catalog-retired-model', db });
+    } finally {
+      resetReplacedByOverlay();
+    }
+
+    expect(capturedModelInfoId).toBe('catalog-successor-model');
+    expect(capturedCompleteModel).toBe('catalog-successor-model');
   });
 
   it('gives catalog lookups the id executeCompletion runs', () => {

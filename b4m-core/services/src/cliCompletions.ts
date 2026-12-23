@@ -699,8 +699,6 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       { errorCode: UNKNOWN_MODEL_ERROR_CODE }
     );
   }
-  // Same value as resolveRequestedModelId; this call also logs and counts the sunset redirect.
-  const model = resolveDeprecatedModelId(resolveOpenAiBareModelAlias(params.model), 'api completions');
   // Callers write multimodal parts in whichever dialect their SDK speaks and the wire
   // schema accepts any of them (z.array(z.any())). Canonicalize once, here, so the
   // token estimate below and every backend translator read the same shape.
@@ -780,6 +778,10 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
 
   let failedListings: readonly ModelBackend[] = [];
   const models = await getAvailableModels(apiKeys, { onFailedListings: failed => (failedListings = failed) });
+  // After getAvailableModels: it installs the catalog's own successor map, so a retirement recorded
+  // only in the catalog resolves on a cold worker's first request. Same value as
+  // resolveRequestedModelId; this call also logs and counts the sunset redirect.
+  const model = resolveDeprecatedModelId(resolveOpenAiBareModelAlias(params.model), 'api completions');
   const requestedModelInfo = models.find(m => m.id === (model as ChatModels));
   const catalogued = CHAT_MODELS.includes(model as ChatModels);
 
