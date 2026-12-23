@@ -1,6 +1,9 @@
 import { exec } from 'node:child_process';
+import { lookup as dnsLookupCallback } from 'node:dns';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { BlockList, isIP, isIPv4 } from 'node:net';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { BlockList, isIP, isIPv4, type LookupFunction } from 'node:net';
 import type { PrMergeMethod, PrRef, PrSnapshot } from '@shared/pullRequest';
 import {
   DEFAULT_HOLD_LABELS,
@@ -256,17 +259,54 @@ export async function runDeployCheck(
 const SMOKE_TIMEOUT_MS = 5 * 60_000;
 
 export interface SmokeDeps {
+  /** With `publicOnly`, refuses to connect to a host that resolves to a private address. */
   fetch(
     url: string,
-    init: { signal: AbortSignal; redirect: 'manual' }
+    init: { signal: AbortSignal; redirect: 'manual'; publicOnly: boolean }
   ): Promise<{ status: number; headers?: { get(name: string): string | null } }>;
   run(command: string, cwd: string, timeoutMs: number): Promise<void>;
   /** Every address `host` resolves to; without it a web smoke URL's host is checked only as written. */
   lookup?(host: string): Promise<string[]>;
 }
 
+/** A DNS lookup for a socket that fails when any answer is private, so the address checked is the one connected to. */
+export const publicOnlyLookup =
+  (resolve: typeof dnsLookupCallback = dnsLookupCallback): LookupFunction =>
+  (host, options, callback) =>
+    resolve(host, { ...options, all: true }, (err, addresses) => {
+      const failure =
+        err ??
+        (addresses.length === 0 || addresses.some(({ address }) => isPrivateAddress(address))
+          ? new Error(`${host} does not resolve to a public address`)
+          : null);
+      if (failure) callback(failure, []);
+      else if (options.all) callback(null, addresses);
+      else callback(null, addresses[0].address, addresses[0].family);
+    });
+
+/** `fetch` cannot be given a lookup, so a web smoke URL is requested through node:http(s). Redirects are not followed. */
+const publicFetch = (url: string, signal: AbortSignal): ReturnType<SmokeDeps['fetch']> =>
+  new Promise((resolve, reject) => {
+    const request = url.startsWith('https:') ? httpsRequest : httpRequest;
+    request(
+      url,
+      { signal, lookup: publicOnlyLookup(), agent: false, headers: { accept: '*/*', 'user-agent': 'node' } },
+      response => {
+        response.on('error', () => undefined);
+        response.destroy();
+        const { location } = response.headers;
+        resolve({
+          status: response.statusCode ?? 0,
+          headers: { get: name => (name === 'location' ? (location ?? null) : null) },
+        });
+      }
+    )
+      .on('error', reject)
+      .end();
+  });
+
 export const realSmokeDeps: SmokeDeps = {
-  fetch: (url, init) => fetch(url, init),
+  fetch: (url, init) => (init.publicOnly ? publicFetch(url, init.signal) : fetch(url, init)),
   lookup: async host => (await dnsLookup(host, { all: true })).map(entry => entry.address),
   run: (command, cwd, timeoutMs) =>
     new Promise((resolve, reject) => {
@@ -279,15 +319,15 @@ const MAX_SMOKE_REDIRECTS = 5;
 /** Follows redirects itself so a public smoke URL cannot hop to an address webSmokeUrlRefusal refuses. */
 async function smokeUrl(url: string, deps: SmokeDeps): Promise<CheckResult> {
   const signal = AbortSignal.timeout(60_000);
-  const guarded = (await webSmokeUrlRefusal(url, deps.lookup?.bind(deps))) === null;
+  const publicOnly = (await webSmokeUrlRefusal(url, deps.lookup?.bind(deps))) === null;
   let current = url;
   for (let hop = 0; hop <= MAX_SMOKE_REDIRECTS; hop++) {
-    const response = await deps.fetch(current, { signal, redirect: 'manual' });
+    const response = await deps.fetch(current, { signal, redirect: 'manual', publicOnly });
     if (response.status >= 200 && response.status < 300) return { ok: true };
     const location = response.status >= 300 && response.status < 400 ? response.headers?.get('location') : null;
     if (!location) return { ok: false, reason: `smoke check failed: ${current} answered ${response.status}` };
     current = new URL(location, current).toString();
-    if (guarded && (await webSmokeUrlRefusal(current, deps.lookup?.bind(deps))))
+    if (publicOnly && (await webSmokeUrlRefusal(current, deps.lookup?.bind(deps))))
       return { ok: false, reason: `smoke check failed: ${url} redirected to an address this Mac does not fetch` };
   }
   return { ok: false, reason: `smoke check failed: ${url} redirected more than ${MAX_SMOKE_REDIRECTS} times` };

@@ -926,5 +926,9 @@ describe('claimFingerprint', () => {
     const changed = claimFingerprint(claimWith(wrapUntrustedSkillBody('s', 'other body', 'another user')));
     expect(a).toBe(b);
     expect(a).not.toBe(changed);
+    // Only the 16 hex characters a real nonce has are ignored; any other marker is part of the text.
+    expect(claimFingerprint(claimWith('<<<UNTRUSTED_SKILL_CONTENT a>>>'))).not.toBe(
+      claimFingerprint(claimWith('<<<UNTRUSTED_SKILL_CONTENT b>>>'))
+    );
   });
 });

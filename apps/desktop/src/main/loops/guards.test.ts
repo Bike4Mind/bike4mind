@@ -1,3 +1,6 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_HOLD_LABELS } from '@shared/loopRunner';
 import { check, REF, snapshot } from '../pr/prTestSupport';
@@ -6,6 +9,8 @@ import {
   localSmokeOnly,
   loopRunnerToolRefusal,
   mergeDecision,
+  publicOnlyLookup,
+  realSmokeDeps,
   repoSlug,
   runDeployCheck,
   runSmoke,
@@ -205,6 +210,48 @@ describe('runSmoke', () => {
       ok: false,
       reason: expect.stringMatching(/redirected more than/),
     });
+  });
+
+  it('asks for a public address on every hop, except for a URL this Mac named itself', async () => {
+    const fetch = vi.fn(async () => ({ status: 200 }));
+    const smoke = { fetch, run: async () => undefined, lookup: async () => ['93.184.216.34'] };
+    await runSmoke({ url: 'https://example.com/' }, '/', smoke);
+    expect(fetch).toHaveBeenLastCalledWith('https://example.com/', expect.objectContaining({ publicOnly: true }));
+    await runSmoke({ url: 'http://localhost:3000/' }, '/', smoke);
+    expect(fetch).toHaveBeenLastCalledWith('http://localhost:3000/', expect.objectContaining({ publicOnly: false }));
+  });
+
+  it('requests a web smoke URL from the address it checked', async () => {
+    const server = createServer((_req, res) => res.writeHead(200).end('ok')).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    const init = { signal: AbortSignal.timeout(5_000), redirect: 'manual' as const };
+    try {
+      const url = `http://localhost:${port}/`;
+      expect((await realSmokeDeps.fetch(url, { ...init, publicOnly: false })).status).toBe(200);
+      await expect(realSmokeDeps.fetch(url, { ...init, publicOnly: true })).rejects.toThrow(
+        'localhost does not resolve to a public address'
+      );
+      // A literal address needs no lookup; webSmokeUrlRefusal judges it as written.
+      expect((await realSmokeDeps.fetch(`http://127.0.0.1:${port}/`, { ...init, publicOnly: true })).status).toBe(200);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('hands the socket only public addresses, in the shape it asked for', () => {
+    const answer = [{ address: '93.184.216.34', family: 4 }];
+    const resolve = ((_host: string, _options: unknown, done: (err: null, addresses: typeof answer) => void) =>
+      done(null, answer)) as unknown as Parameters<typeof publicOnlyLookup>[0];
+    const callback = vi.fn();
+    publicOnlyLookup(resolve)('example.com', { all: true }, callback);
+    expect(callback).toHaveBeenLastCalledWith(null, answer);
+    publicOnlyLookup(resolve)('example.com', {}, callback);
+    expect(callback).toHaveBeenLastCalledWith(null, '93.184.216.34', 4);
+
+    answer.push({ address: '10.0.0.1', family: 4 });
+    publicOnlyLookup(resolve)('example.com', { all: true }, callback);
+    expect(callback).toHaveBeenLastCalledWith(expect.any(Error), []);
   });
 
   it('checks a command for exit 0', async () => {
