@@ -56,6 +56,7 @@ vi.mock('@bike4mind/server-utils/utils/chatCompletionDefaults', () => ({
   getSharedTokenizer: () => ({}),
   publishTelemetryAlertCallback: vi.fn(),
   publishModerationEscalation: vi.fn(),
+  runDecideToolSeam: vi.fn(),
 }));
 
 vi.mock('@bike4mind/services/llm', async () => {
@@ -207,6 +208,13 @@ describe('questProcessor getStaticOptions', () => {
     expect(getStaticOptions().customMcp?.listConnections).toBeTypeOf('function');
     expect(getStaticOptions().workspaceDeniedTools).toBe(premiumWorkspaceDeniedTools);
     expect(getStaticOptions().workspaceSessionSettings).toBe(premiumWorkspaceSessionSettings);
+  }, 120_000);
+
+  it('wires the decide tool seam, so web chat can offer decide', async () => {
+    const { getStaticOptions } = await import('./questProcessor');
+    const { runDecideToolSeam } = await import('@bike4mind/server-utils/utils/chatCompletionDefaults');
+
+    expect(getStaticOptions().decide).toBe(runDecideToolSeam);
   }, 120_000);
 });
 
