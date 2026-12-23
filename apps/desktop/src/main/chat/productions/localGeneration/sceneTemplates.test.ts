@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   SCENE_TEMPLATES,
-  luminance,
   overlayWords,
   pickSceneTemplate,
   sceneContrast,
@@ -176,11 +175,25 @@ describe('scene words and stats', () => {
 });
 
 describe('scenePalette', () => {
-  it('uses the brand colours as the gradient and lifts near-black ones', () => {
-    expect(scenePalette(['#ff5500', '#0066ff'])).toMatchObject({ from: '#ff5500', via: '#0066ff' });
-    const dark = scenePalette(['#000000', 'not-a-colour']);
-    expect(luminance(dark.from)).toBeGreaterThanOrEqual(0.08);
-    expect(scenePalette([]).from).toBe('#5b2bff');
+  it("reads as the product's own background, text and accent", () => {
+    expect(scenePalette(['#0b6bcb', '#0e1214', '#d1e4f4'])).toEqual({
+      background: '#0e1214',
+      ink: '#d1e4f4',
+      accent: '#0b6bcb',
+      accentInk: '#ffffff',
+    });
+    expect(scenePalette(['#FF5500', 'not-a-colour'])).toMatchObject({ background: '#ff5500', ink: '#111111' });
+  });
+
+  it('takes the background from the shot image only without brand colours, else a plain surface', () => {
+    expect(scenePalette([], '#102030')).toMatchObject({ background: '#102030', ink: '#ffffff', accent: '#ffffff' });
+    expect(scenePalette(['#0b6bcb'], '#102030').background).toBe('#0b6bcb');
+    expect(scenePalette([])).toEqual({
+      background: '#f5f5f5',
+      ink: '#111111',
+      accent: '#111111',
+      accentInk: '#ffffff',
+    });
   });
 });
 
@@ -206,11 +219,21 @@ describe('buildSceneHtml', () => {
     }
   });
 
-  it('paints a brand gradient with the brand font and escapes the words', () => {
+  it.each([[[]], [['#0b6bcb', '#0e1214']]])('draws a flat background with no built-in palette for %j', colors => {
+    for (const template of SCENE_TEMPLATES) {
+      const html = buildSceneHtml(scene({ template, words: sampleWords[template], colors }));
+      expect(html).not.toMatch(/5b2bff|ff3d81|ffb703|gradient|class="(blob|glow|sheen|bg)/i);
+      expect(html).toContain(`background: ${colors.length ? '#0e1214' : '#f5f5f5'}; }`);
+    }
+    const overlay = buildSceneHtml(scene({ imageFile: 'keyframe.jpg', colors }));
+    expect(overlay).not.toMatch(/5b2bff|ff3d81|ffb703/i);
+  });
+
+  it('paints the brand background with the brand font and escapes the words', () => {
     const html = buildSceneHtml(
       scene({ words: { headline: '<b>Hi</b> & "you"', body: '<i>x</i>' }, fontFamily: 'Inter"; x' })
     );
-    expect(html).toContain('linear-gradient(135deg, #ff5500 0%, #0066ff 55%');
+    expect(html).toContain('background: #ff5500; }');
     expect(html).toContain('"Inter x"');
     expect(html).toContain('&lt;b&gt;Hi&lt;/b&gt;');
     expect(html).toContain('&amp;');
@@ -280,7 +303,6 @@ describe('buildSceneHtml', () => {
     expect(html).toContain('data-layout="product-screen"');
     expect(html).toMatch(/<div class="viewport"><img src="screen\.png" alt="" style="animation: ui-pan 4s linear 0s/);
     expect(html).toMatch(/class="device" style="animation: device-in /);
-    expect(html).toMatch(/class="glow" style="animation: glow-in /);
     expect(html).toContain(`showcase ${width > height ? 'row' : 'col'}`);
     expect(html).toMatch(/<h1 class="headline"/);
     const [, w, h] = /class="device-wrap" style="width: (\d+)px; height: (\d+)px;/.exec(html) ?? [];

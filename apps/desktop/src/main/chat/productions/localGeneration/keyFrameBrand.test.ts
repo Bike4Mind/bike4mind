@@ -1,6 +1,6 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StudioBrandKit } from '@bike4mind/common';
@@ -25,6 +25,55 @@ const deps = (overrides: Partial<KeyFrameBrandDeps> = {}): KeyFrameBrandDeps => 
   getFile: async () => ({ download_url: 'https://cdn.example.test/logo.png', mime_type: 'image/png', file_size: 4 }),
   openDownload: async () => ({ stream: Readable.from([Buffer.from('logo')]), contentType: 'image/png' }),
   ...overrides,
+});
+
+/** A PNG signature and IHDR: enough for the type and size checks. */
+const png = (width: number, height: number): Buffer => {
+  const bytes = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes);
+  bytes.writeUInt32BE(13, 8);
+  bytes.write('IHDR', 12, 'latin1');
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  return bytes;
+};
+
+async function linkedProject(files: Record<string, string | Buffer>): Promise<string> {
+  const root = join(workDir, 'linked');
+  for (const [name, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, name)), { recursive: true });
+    await writeFile(join(root, name), content);
+  }
+  return root;
+}
+
+describe('a linked project folder', () => {
+  it('fills an empty brand kit from disk without touching Files', async () => {
+    const logo = png(256, 256);
+    const screen = png(1440, 900);
+    const folder = await linkedProject({
+      'styles.css': ':root { --brand-primary: #0b6bcb; --font-body: "Inter", sans-serif; }',
+      'public/logo.png': logo,
+      'docs/images/app-screenshot.png': screen,
+    });
+    const getFile = vi.fn();
+    const openDownload = vi.fn();
+    const brand = await createKeyFrameBrandSource(
+      deps({
+        getBrandKit: async () => kit({ colors: [] }),
+        getFile,
+        openDownload,
+        getLinkedFolder: () => folder,
+      })
+    )('p1', join(workDir, 'brand'), new AbortController().signal);
+    expect(brand.colors).toEqual(['#0b6bcb']);
+    expect(brand.fontFamily).toBe('Inter');
+    expect(await readFile(brand.logoPath!)).toEqual(logo);
+    expect(brand.screenPaths).toHaveLength(1);
+    expect(await readFile(brand.screenPaths![0]!)).toEqual(screen);
+    expect(getFile).not.toHaveBeenCalled();
+    expect(openDownload).not.toHaveBeenCalled();
+  });
 });
 
 describe('key frame brand source', () => {

@@ -1,4 +1,3 @@
-import { realpath } from 'node:fs/promises';
 import { basename } from 'node:path';
 import {
   STUDIO_COMPOSITION_LIMITS,
@@ -8,13 +7,12 @@ import {
 } from '@bike4mind/common';
 import type { ProductionProjectImport, ProductionProjectScan } from '@shared/productions';
 import { MediaApiClient } from '../media/MediaApiClient';
-import { readRegularFile, sniffImageMime } from '../media/uploadPickedImage';
+import { sniffImageMime } from '../media/imageFile';
 import { getLinkedFolder } from './linkedFolder';
+import { MAX_PROJECT_IMAGE_BYTES, readProjectImage } from './projectImage';
 import { getProjectRefs, setProjectRefs, type ProjectRefs } from './projectRefs';
-import { isInsideFolder, scanProjectFolderCached, type ProjectScan } from './projectScan';
+import { scanProjectFolderCached, type ProjectScan } from './projectScan';
 import type { ProductionsClient } from './ProductionsClient';
-
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
 export function toScanView(scan: ProjectScan): ProductionProjectScan {
   return {
@@ -84,24 +82,6 @@ export function withProjectReferences(
   };
 }
 
-/** Reads a folder image only if it still resolves inside the folder; O_NOFOLLOW refuses a symlink swapped in since. */
-async function readProjectImage(
-  folder: string,
-  imagePath: string,
-  what: string
-): Promise<{ path: string; bytes: Buffer; mime: 'image/png' | 'image/jpeg' | 'image/webp' }> {
-  const root = await realpath(folder);
-  const path = await realpath(imagePath);
-  if (!isInsideFolder(root, path)) throw new Error(`the ${what} is outside the linked folder.`);
-  const bytes = await readRegularFile(path, MAX_IMAGE_BYTES, {
-    tooBig: `the ${what} is empty or over 20 MB.`,
-    changed: `the ${what} changed while it was read.`,
-  });
-  const mime = sniffImageMime(bytes);
-  if (!mime) throw new Error(`the ${what} is not a PNG, JPEG or WebP image.`);
-  return { path, bytes, mime };
-}
-
 export async function uploadProjectLogo(folder: string, logoPath: string, files: MediaApiClient): Promise<string> {
   const { path, bytes, mime } = await readProjectImage(folder, logoPath, 'logo');
   return (await files.uploadFile(basename(path), mime, bytes)).id;
@@ -162,7 +142,7 @@ export async function importProject(
         const uploaded: string[] = [];
         for (const [index, png] of fitting.entries()) {
           assertCurrent();
-          if (png.length > MAX_IMAGE_BYTES) continue;
+          if (png.length > MAX_PROJECT_IMAGE_BYTES) continue;
           const mime = sniffImageMime(png) ?? 'image/png';
           const extension = mime === 'image/jpeg' ? 'jpg' : mime.slice('image/'.length);
           uploaded.push((await files.uploadFile(`project-screen-${index + 1}.${extension}`, mime, png)).id);

@@ -1,9 +1,11 @@
 import { createWriteStream } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { FileResponse, StudioBrandKit } from '@bike4mind/common';
+import { readProjectImage } from '../projectImage';
+import { scanProjectFolderCached, type ProjectScan } from '../projectScan';
 import type { KeyFrameBrand, KeyFrameBrandSource } from './renderedFrameGenerator';
 
 /** bytes. A logo is a small image; anything bigger is left off the frame. */
@@ -42,6 +44,10 @@ export interface KeyFrameBrandDeps {
   getBrandKit(productionId: string): Promise<StudioBrandKit>;
   getFile(fileId: string): Promise<Pick<FileResponse, 'download_url' | 'mime_type' | 'file_size'>>;
   openDownload(url: string, signal: AbortSignal): Promise<{ stream: Readable; contentType: string }>;
+  /** The production's linked project folder; what the brand kit lacks is read from it on disk. */
+  getLinkedFolder?(productionId: string): string | null;
+  /** PNG stills of the linked folder's static page, best first. */
+  capture?(page: { folder: string; pagePath: string }): Promise<Buffer[]>;
   /** Says why a brand image was left off; never given the download URL. */
   warn?: (message: string) => void;
 }
@@ -85,9 +91,78 @@ async function download(
   }
 }
 
+type BrandField = 'colors' | 'fontFamily' | 'logoPath' | 'screenPaths';
+
+/** The `lacking` fields read from the linked folder on disk. Nothing is uploaded, and a failure only leaves a field out. */
+async function projectBrand(
+  deps: KeyFrameBrandDeps,
+  productionId: string,
+  lacking: ReadonlySet<BrandField>,
+  workDir: string,
+  signal: AbortSignal
+): Promise<Partial<KeyFrameBrand>> {
+  if (lacking.size === 0) return {};
+  const attempt = async <T>(what: string, work: () => Promise<T>): Promise<T | undefined> => {
+    signal.throwIfAborted();
+    try {
+      return await work();
+    } catch (error) {
+      signal.throwIfAborted();
+      const reason = error instanceof Error ? error.message : String(error);
+      deps.warn?.(`[studio] could not read the linked project's ${what} for a local scene: ${reason}`);
+      return undefined;
+    }
+  };
+  const save = async (name: string, bytes: Buffer): Promise<string> => {
+    await mkdir(workDir, { recursive: true });
+    const path = join(workDir, name);
+    await writeFile(path, bytes, { flag: 'wx' });
+    return path;
+  };
+  const copy = (scan: ProjectScan, source: string, name: string, what: string) =>
+    attempt(what, async () => {
+      const { bytes, mime } = await readProjectImage(scan.folder, source, what);
+      return save(`${name}${SCREEN_EXTENSION[mime]}`, bytes);
+    });
+  const readScreens = async (scan: ProjectScan): Promise<string[]> => {
+    const { pagePath } = scan;
+    const { capture } = deps;
+    const paths: string[] = [];
+    if (pagePath && capture) {
+      const stills = await attempt('page', () => capture({ folder: scan.folder, pagePath }));
+      for (const [index, png] of (stills ?? []).slice(0, MAX_SCREENS).entries()) {
+        const path = await attempt('page', () => save(`project-page-${index + 1}.png`, png));
+        if (path) paths.push(path);
+      }
+    }
+    if (paths.length > 0) return paths;
+    for (const [index, source] of (scan.screenPaths ?? []).slice(0, MAX_SCREENS).entries()) {
+      const path = await copy(scan, source, `project-screen-${index + 1}`, 'screenshot');
+      if (path) paths.push(path);
+    }
+    return paths;
+  };
+
+  const scan = await attempt('folder', async () => {
+    const folder = deps.getLinkedFolder?.(productionId);
+    return folder ? scanProjectFolderCached(folder) : undefined;
+  });
+  if (!scan) return {};
+  const logoPath =
+    lacking.has('logoPath') && scan.logoPath ? await copy(scan, scan.logoPath, 'project-logo', 'logo') : undefined;
+  const screenPaths = lacking.has('screenPaths') ? await readScreens(scan) : [];
+  return {
+    ...(lacking.has('colors') && { colors: scan.colors }),
+    ...(lacking.has('fontFamily') && scan.fontFamily && { fontFamily: scan.fontFamily }),
+    ...(logoPath && { logoPath }),
+    ...(screenPaths.length > 0 && { screenPaths }),
+  };
+}
+
 /**
  * The brand kit's colours and font, plus the logo and product images (the user's own, or a project import's
- * screenshots) downloaded into `workDir`; one that fails is left off. Nothing is uploaded.
+ * screenshots) downloaded into `workDir`; one that fails is left off. Fields the kit does not set come from the
+ * production's linked project folder. Nothing is uploaded.
  */
 export function createKeyFrameBrandSource(deps: KeyFrameBrandDeps): KeyFrameBrandSource {
   return async (productionId, workDir, signal) => {
@@ -122,8 +197,14 @@ export function createKeyFrameBrandSource(deps: KeyFrameBrandDeps): KeyFrameBran
       );
       if (path) screenPaths.push(path);
     }
+    const lacking = new Set<BrandField>();
+    if (!kit.colors.length) lacking.add('colors');
+    if (!kit.fontFamily) lacking.add('fontFamily');
+    if (!kit.logoFileId) lacking.add('logoPath');
+    if (!screenIds.length) lacking.add('screenPaths');
     return {
       ...brand,
+      ...(await projectBrand(deps, productionId, lacking, workDir, signal)),
       ...(logoPath && { logoPath }),
       ...(screenPaths.length && { screenPaths }),
       ...(pending ? { pending: true } : {}),
