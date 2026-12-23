@@ -709,7 +709,7 @@ export const VECTOR_REPAIR_MIN_AGE_MS = 6 * 60 * 60_000;
 /** The fields an owner Retry overwrites, as they were before it. */
 export type VectorizeRetrySnapshot = Pick<
   IFabFile,
-  'vectorizeFailureCause' | 'vectorizeRepairAttempts' | 'vectorizeRepairAttemptedAt'
+  'vectorizeFailureCause' | 'vectorizeRepairAttempts' | 'vectorizeRepairAttemptedAt' | 'chunkStallReason'
 >;
 
 /** A rescue is free unless the file was also refused for a reason only its owner can clear. */
