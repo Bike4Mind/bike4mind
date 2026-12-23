@@ -64,17 +64,22 @@ it.each<[string, Record<string, unknown>, unknown]>([
   ['nothing stored', {}, undefined],
   ['only the platform cap', old(undefined, 20), undefined],
   ['blank and invalid values', old('', 20, 'many'), undefined],
-  ['all three', old(25, 20, 5), { dailyLimit: 25, maxConcurrent: 15 }],
-  ['numbers stored as text', old('25', '20', '5'), { dailyLimit: 25, maxConcurrent: 15 }],
-  ['zeros', old(0, 10, 0), { dailyLimit: 0, maxConcurrent: 10 }],
-  ['a reserve without a stored cap', old(undefined, undefined, 3), { maxConcurrent: 7 }],
-  ['a reserve over the cap', old(undefined, 2, 5), { maxConcurrent: 0 }],
+  ['all three', old(25, 20, 5), { dailyLimit: 25 }],
+  ['numbers stored as text', old('25', '20', '5'), { dailyLimit: 25 }],
+  ['zeros', old(0, 10, 0), { dailyLimit: 0 }],
+  ['only a paid reserve', old(undefined, undefined, 3), undefined],
+  ['a reserve over the cap', old(undefined, 2, 5), undefined],
   ['no platform cap', old(15, 0, 2), { dailyLimit: 15 }],
   ['an empty rules object', { ...old(25), [RULES]: {} }, { dailyLimit: 25 }],
   [
-    'a rule that sets one limit',
+    'a rule that sets the minutes',
     { ...old(25, 20, 5), [RULES]: { voiceConversation: { allowApiKey: false, dailyLimit: 0 } } },
-    { allowApiKey: false, dailyLimit: 0, maxConcurrent: 15 },
+    { allowApiKey: false, dailyLimit: 0 },
+  ],
+  [
+    'a rule that sets the free calls',
+    { ...old(25, 20, 5), [RULES]: { voiceConversation: { maxConcurrent: 4 } } },
+    { maxConcurrent: 4, dailyLimit: 25 },
   ],
   [
     'rules stored as text',
@@ -92,6 +97,13 @@ it.each<[string, Record<string, unknown>, unknown]>([
   if (voiceRule) expect(FreeTierFeatureAccessSchema.safeParse(after[RULES]).success).toBe(true);
   await migration.up();
   expect(await stored()).toEqual(after);
+});
+
+it('keeps the paid reserve when the platform cap changes later', async () => {
+  await store(old(25, 20, 5));
+  await migration.up();
+  await settings().updateOne({ settingName: 'voicePlatformMaxConcurrentCalls' }, { $set: { settingValue: 8 } });
+  expect(effective(await stored())).toEqual({ dailyMinutes: 25, platform: 8, free: 3 });
 });
 
 it('leaves the other features alone', async () => {
@@ -117,12 +129,18 @@ it.each<[string, Record<string, unknown>]>([
   const collection = settings();
   const findOne = collection.findOne.bind(collection);
   vi.spyOn(mongoose.connection, 'collection').mockReturnValue(collection);
-  vi.spyOn(collection, 'findOne').mockImplementationOnce((async (filter: Record<string, unknown>) => {
+  let raced = false;
+  const spy = vi.spyOn(collection, 'findOne').mockImplementation((async (filter: Record<string, unknown>) => {
     const row = await findOne(filter);
-    await collection.updateOne(filter, { $set: { settingValue: { chat: { dailyLimit: 9 } } } }, { upsert: true });
+    if (filter.settingName === RULES && !raced) {
+      raced = true;
+      await collection.updateOne(filter, { $set: { settingValue: { chat: { dailyLimit: 9 } } } }, { upsert: true });
+    }
     return row;
   }) as never);
   await migration.up();
+  spy.mockRestore();
   vi.mocked(mongoose.connection.collection).mockRestore();
+  expect(raced).toBe(true);
   expect((await stored())[RULES]).toEqual({ chat: { dailyLimit: 9 }, voiceConversation: { dailyLimit: 25 } });
 });
