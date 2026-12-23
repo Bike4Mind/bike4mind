@@ -13,9 +13,20 @@ import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { BadRequestError, HTTPError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { commitAndMarkPassagesStale, queuePassageRebuild } from '@server/files/rebuildPassagesAfterRewrite';
-import { deleteDroppedVersions, getAiEditVersionRetention } from '@server/utils/aiEditVersionRetention';
+import {
+  deleteDroppedVersions,
+  deleteReplacedObject,
+  getAiEditVersionRetention,
+} from '@server/utils/aiEditVersionRetention';
 import { TEXT_EDIT_BACKUP_PREFIX } from '@bike4mind/server-utils/utils/textEditBackupPrefix';
-import { isAiEditableOfficeMime, applyEditedText, appendEditedVersion, MAX_OFFICE_EDIT_BYTES } from '@bike4mind/utils';
+import {
+  isAiEditableOfficeMime,
+  applyEditedText,
+  appendEditedVersion,
+  MAX_OFFICE_EDIT_BYTES,
+  nextVersionNumber,
+  versionedFileKey,
+} from '@bike4mind/utils';
 
 const rewriteStorageDb = {
   fabFiles: fabFileRepository,
@@ -150,8 +161,8 @@ const handler = baseApi()
           });
         }
 
-        // Text files: keep the existing overwrite-with-single-backup behavior. The quota check runs
-        // first so a refused edit writes nothing, not even the backup.
+        // Text files: a single backup, no version history. The quota check runs first so a refused
+        // edit writes nothing, not even the backup.
         await fabFilesService.assertRewriteFits(file, contentSize, rewriteStorageDb, user);
         const backupId = crypto.randomUUID();
         const backupPath = `${TEXT_EDIT_BACKUP_PREFIX}${user.id}/${backupId}_${file.fileName}`;
@@ -174,21 +185,33 @@ const handler = baseApi()
           },
         });
 
-        // Apply the new content (using the same s3Key we extracted earlier)
-        await getFilesStorage().upload(newContent, s3Key, {
+        // A new key, never the live one: a rolled-back commit cannot undo a storage overwrite.
+        const newFilePath = versionedFileKey({
+          userId: String(file.userId),
+          fabFileId: String(file._id),
+          fileName: file.fileName,
+          version: nextVersionNumber(file.versions),
+          nonce: crypto.randomUUID(),
+        });
+        await getFilesStorage().upload(newContent, newFilePath, {
           ContentType: file.mimeType || 'text/plain',
         });
 
-        const { stale } = await commitAndMarkPassagesStale(String(file._id), () =>
+        const { committed, stale } = await commitAndMarkPassagesStale(String(file._id), () =>
           fabFilesService.commitContentRewrite(
             {
               fabFileId: String(file._id),
               newSize: contentSize,
-              set: { updatedAt: new Date(), ...FAB_FILE_CONTENT_REWRITE_PATCH },
+              filter: { filePath: s3Key },
+              set: { filePath: newFilePath, updatedAt: new Date(), ...FAB_FILE_CONTENT_REWRITE_PATCH },
             },
             rewriteStorageDb
           )
         );
+        if (!committed) {
+          throw new BadRequestError('File was modified by another edit. Please reload and try again.');
+        }
+        await deleteReplacedObject(file);
         if (stale) await queuePassageRebuild({ id: String(file._id), userId: String(file.userId) }, req.logger);
 
         return res.json({

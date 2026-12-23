@@ -149,7 +149,6 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
         expect.objectContaining({ fabFileId: FILE_ID, newSize: 12 }),
         expect.anything()
       );
-      expect(h.commitContentRewrite.mock.calls[0][0].filter).toBeUndefined();
     });
 
     it('refuses growth past the quota before writing anything, not even the backup', async () => {
@@ -170,12 +169,68 @@ describe('POST /api/fabfiles/[id]/apply-edit storage accounting', () => {
       expect(h.upload).not.toHaveBeenCalled();
     });
 
-    it('backs up the original before overwriting it', async () => {
+    it('backs up the original before writing the new text', async () => {
       await call('new content!');
 
       expect(h.upload.mock.calls.map(([content]) => content)).toEqual(['original', 'new content!']);
-      expect(h.upload.mock.calls[0][1]).not.toBe('files/u1/doc');
-      expect(h.upload.mock.calls[1][1]).toBe('files/u1/doc');
+    });
+
+    it('uploads to a new key and repoints the row in the commit that marks it stale', async () => {
+      await call('new content!');
+
+      const [content, key] = h.upload.mock.calls[1];
+      expect(content).toBe('new content!');
+      expect(key).toMatch(/^files\/u1\/ff1\/v1_.+_doc$/);
+      const [args] = h.commitContentRewrite.mock.calls[0];
+      expect(args).toMatchObject({ filter: { filePath: 'files/u1/doc' }, set: { filePath: key } });
+    });
+
+    it('leaves the live object alone when the reset fails after the upload', async () => {
+      h.markStale.mockRejectedValue(new Error('db down'));
+
+      await expect(call('new content!')).rejects.toThrow('db down');
+
+      expect(h.upload.mock.calls.map(([content]) => content)).toContain('new content!');
+      expect(h.upload.mock.calls.map(([, key]) => key)).not.toContain('files/u1/doc');
+      expect(h.deleteObject).not.toHaveBeenCalled();
+      expect(h.queueRebuild).not.toHaveBeenCalled();
+    });
+
+    it('deletes the replaced object only once the commit is done', async () => {
+      h.markStale.mockImplementation(async () => {
+        expect(h.deleteObject).not.toHaveBeenCalled();
+        return true;
+      });
+
+      await call('new content!');
+
+      expect(h.deleteObject).toHaveBeenCalledExactlyOnceWith('files/u1/doc');
+    });
+
+    it('keeps the replaced object when the version history still lists it', async () => {
+      h.file = { ...h.file, versions: [{ version: 1, filePath: 'files/u1/doc' }] };
+
+      await call('new content!');
+
+      expect(h.queueRebuild).toHaveBeenCalledOnce();
+      expect(h.deleteObject).not.toHaveBeenCalled();
+    });
+
+    it('still succeeds when the replaced object cannot be deleted', async () => {
+      h.deleteObject.mockRejectedValueOnce(new Error('S3 down'));
+
+      await call('new content!');
+
+      expect(h.deleteObject).toHaveBeenCalledOnce();
+      expect(h.queueRebuild).toHaveBeenCalledOnce();
+    });
+
+    it('reports a lost race and deletes nothing', async () => {
+      h.commitContentRewrite.mockResolvedValue(false);
+
+      await expect(call('new content!')).rejects.toThrow('modified by another edit');
+      expect(h.deleteObject).not.toHaveBeenCalled();
+      expect(h.queueRebuild).not.toHaveBeenCalled();
     });
 
     it('writes nothing when the original cannot be read', async () => {

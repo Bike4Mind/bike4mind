@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   file: undefined as Record<string, unknown> | undefined,
   upload: vi.fn(),
   getSignedUrl: vi.fn(),
+  deleteObject: vi.fn(),
   assertRewriteFits: vi.fn(),
   commitContentRewrite: vi.fn(),
   markStale: vi.fn(),
@@ -26,7 +27,7 @@ vi.mock('@server/middlewares/baseApi', () => {
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
 vi.mock('@bike4mind/server-utils/utils/objectId', () => ({ isValidObjectId: () => true }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
-  getFilesStorage: () => ({ upload: h.upload, getSignedUrl: h.getSignedUrl }),
+  getFilesStorage: () => ({ upload: h.upload, getSignedUrl: h.getSignedUrl, delete: h.deleteObject }),
 }));
 vi.mock('@server/files/rebuildPassagesAfterRewrite', () => ({
   commitAndMarkPassagesStale: async (id: string, commit: () => Promise<boolean>) => {
@@ -168,6 +169,64 @@ describe('POST /api/fabfiles/[id]/edit (applyImmediately) storage accounting', (
       expect(h.queueRebuild).not.toHaveBeenCalled();
       expect(h.upload).not.toHaveBeenCalled();
       expect(h.commitContentRewrite).not.toHaveBeenCalled();
+    });
+
+    it('uploads to a new key and repoints the row in the commit that marks it stale', async () => {
+      await call();
+
+      const [content, key] = h.upload.mock.calls[0];
+      expect(content).toBe('a much longer body');
+      expect(key).toMatch(/^files\/u1\/ff1\/v1_.+_doc$/);
+      const [args] = h.commitContentRewrite.mock.calls[0];
+      expect(args).toMatchObject({ filter: { filePath: 'files/u1/doc' }, set: { filePath: key } });
+    });
+
+    it('leaves the live object alone when the reset fails after the upload', async () => {
+      h.markStale.mockRejectedValue(new Error('db down'));
+
+      await expect(call()).rejects.toThrow('db down');
+
+      expect(h.upload.mock.calls.map(([content]) => content)).toContain('a much longer body');
+      expect(h.upload.mock.calls.map(([, key]) => key)).not.toContain('files/u1/doc');
+      expect(h.deleteObject).not.toHaveBeenCalled();
+      expect(h.queueRebuild).not.toHaveBeenCalled();
+    });
+
+    it('deletes the replaced object only once the commit is done', async () => {
+      h.markStale.mockImplementation(async () => {
+        expect(h.deleteObject).not.toHaveBeenCalled();
+        return true;
+      });
+
+      await call();
+
+      expect(h.deleteObject).toHaveBeenCalledExactlyOnceWith('files/u1/doc');
+    });
+
+    it('keeps the replaced object when the version history still lists it', async () => {
+      h.file = { ...h.file, versions: [{ version: 1, filePath: 'files/u1/doc' }] };
+
+      await call();
+
+      expect(h.queueRebuild).toHaveBeenCalledOnce();
+      expect(h.deleteObject).not.toHaveBeenCalled();
+    });
+
+    it('still succeeds when the replaced object cannot be deleted', async () => {
+      h.deleteObject.mockRejectedValueOnce(new Error('S3 down'));
+
+      await call();
+
+      expect(h.deleteObject).toHaveBeenCalledOnce();
+      expect(h.queueRebuild).toHaveBeenCalledOnce();
+    });
+
+    it('reports a lost race and deletes nothing', async () => {
+      h.commitContentRewrite.mockResolvedValue(false);
+
+      await expect(call()).rejects.toThrow('modified by another edit');
+      expect(h.deleteObject).not.toHaveBeenCalled();
+      expect(h.queueRebuild).not.toHaveBeenCalled();
     });
 
     it('leaves the stored passages alone when the upload fails', async () => {

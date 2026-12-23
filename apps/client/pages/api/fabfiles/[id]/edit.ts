@@ -26,7 +26,11 @@ import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { BadRequestError, HTTPError, NotFoundError } from '@bike4mind/utils';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { commitAndMarkPassagesStale, queuePassageRebuild } from '@server/files/rebuildPassagesAfterRewrite';
-import { deleteDroppedVersions, getAiEditVersionRetention } from '@server/utils/aiEditVersionRetention';
+import {
+  deleteDroppedVersions,
+  deleteReplacedObject,
+  getAiEditVersionRetention,
+} from '@server/utils/aiEditVersionRetention';
 import { buildEditDiff } from '@server/utils/editDiff';
 import { getSettingsByNames } from '@bike4mind/utils';
 import {
@@ -34,6 +38,8 @@ import {
   extractEditableText,
   applyEditedText,
   appendEditedVersion,
+  nextVersionNumber,
+  versionedFileKey,
   MAX_OFFICE_EDIT_BYTES,
 } from '@bike4mind/utils';
 import { getAvailableModels, getLlmByModel } from '@bike4mind/llm-adapters';
@@ -450,20 +456,34 @@ Return only the edited content without any markdown code blocks or explanations.
             } else {
               const newSize = Buffer.byteLength(editedContent, 'utf8');
               await fabFilesService.assertRewriteFits(file, newSize, rewriteStorageDb, user);
-              await getFilesStorage().upload(editedContent, s3Key, {
+              // A new key, never the live one: a rolled-back commit cannot undo a storage overwrite.
+              const newFilePath = versionedFileKey({
+                userId: String(file.userId),
+                fabFileId: String(file._id),
+                fileName: file.fileName,
+                version: nextVersionNumber(file.versions),
+                nonce: crypto.randomUUID(),
+              });
+              await getFilesStorage().upload(editedContent, newFilePath, {
                 ContentType: file.mimeType || 'text/plain',
               });
 
-              ({ stale } = await commitAndMarkPassagesStale(String(file._id), () =>
+              const { committed, stale: isStale } = await commitAndMarkPassagesStale(String(file._id), () =>
                 fabFilesService.commitContentRewrite(
                   {
                     fabFileId: String(file._id),
                     newSize,
-                    set: { updatedAt: new Date(), ...FAB_FILE_CONTENT_REWRITE_PATCH },
+                    filter: { filePath: s3Key },
+                    set: { filePath: newFilePath, updatedAt: new Date(), ...FAB_FILE_CONTENT_REWRITE_PATCH },
                   },
                   rewriteStorageDb
                 )
-              ));
+              );
+              if (!committed) {
+                throw new BadRequestError('File was modified by another edit. Please reload and try again.');
+              }
+              stale = isStale;
+              await deleteReplacedObject(file);
             }
 
             if (stale) await queuePassageRebuild({ id: String(file._id), userId: String(file.userId) }, req.logger);

@@ -81,6 +81,13 @@ describe('versionedFileKey', () => {
     const base = { userId: 'u1', fabFileId: 'f9', fileName: 'report.docx', version: 3 };
     expect(versionedFileKey({ ...base, nonce: 'n1' })).not.toBe(versionedFileKey({ ...base, nonce: 'n2' }));
   });
+
+  it('stays inside the 1024-byte key limit for a very long name, keeping the extension', () => {
+    const fileName = `${'\u{1F600}'.repeat(400)}.txt`;
+    const key = versionedFileKey({ userId: 'u1', fabFileId: 'f9', fileName, version: 1, nonce: 'n1' });
+    expect(Buffer.byteLength(key)).toBeLessThan(1024);
+    expect(key).toMatch(/^files\/u1\/f9\/v1_n1_\u{1F600}+\.txt$/u);
+  });
 });
 
 describe('appendEditedVersion', () => {

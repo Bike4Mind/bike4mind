@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   txnOpen: false,
+  txnSession: { id: 'txn' },
+  deleteObject: vi.fn(),
   updateFabFile: vi.fn(),
   markStale: vi.fn(),
   queueRebuild: vi.fn(),
@@ -15,10 +17,10 @@ vi.mock('@bike4mind/database', () => ({
   scopedSettingsRepository: {},
   userRepository: {},
   organizationRepository: {},
-  withTransaction: async (fn: () => unknown) => {
+  withTransaction: async (fn: (session: unknown) => unknown) => {
     h.txnOpen = true;
     try {
-      return await fn();
+      return await fn(h.txnSession);
     } finally {
       h.txnOpen = false;
     }
@@ -26,7 +28,9 @@ vi.mock('@bike4mind/database', () => ({
 }));
 vi.mock('@bike4mind/services', () => ({ fabFilesService: { updateFabFile: h.updateFabFile } }));
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEventSafe: vi.fn() }));
-vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({ getFilesStorage: vi.fn() }));
+vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
+  getFilesStorage: () => ({ delete: h.deleteObject }),
+}));
 vi.mock('@bike4mind/server-utils/dataLakes/lakeConfigAuditDb', () => ({ lakeConfigAuditDb: {} }));
 vi.mock('@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb', () => ({ lakeMembershipAuditDb: {} }));
 vi.mock('@bike4mind/server-utils/dataLakes/dataLakeScopes', () => ({ assertDataLakeWriteScope: vi.fn() }));
@@ -66,6 +70,15 @@ describe('updateFileForUser passage rebuild', () => {
     ]);
     expect(h.markStale).toHaveBeenCalledExactlyOnceWith('f1');
     expect(h.queueRebuild).toHaveBeenCalledExactlyOnceWith({ id: 'f1', userId: 'owner' }, req.logger);
+  });
+
+  it('hands the service its transaction session and a delete on the files bucket', async () => {
+    await save({ fileContent: 'x' });
+
+    const adapters = h.updateFabFile.mock.calls[0][2];
+    expect(adapters.session).toBe(h.txnSession);
+    await adapters.storage.delete('old/key');
+    expect(h.deleteObject).toHaveBeenCalledExactlyOnceWith('old/key');
   });
 
   it('fails the save when the passages cannot be marked stale', async () => {

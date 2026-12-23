@@ -915,11 +915,21 @@ export const knowledgeBaseRetrieveTool: ToolDefinition = {
           // The count line is ours and stays outside the block.
           const header = `Retrieved content from ${retrievedFiles.length} of ${files.length} document(s):\n`;
           // Without this a file held back for a rebuild would read as one that does not exist.
-          const heldBack = zeroChunkFiles.map(f => `${toContentLabel(f.fileName)} (ID: ${f.id})`).join(', ');
-          const heldBackNote = heldBack
-            ? `Matched but not included: ${heldBack}. No stored text is available for them yet - indexing may still ` +
-              `be in progress. If their content appears earlier in this conversation, answer from that.\n`
-            : '';
+          // Only a pending rebuild will finish by itself; a file with no stored text may never have any.
+          const heldBackNote = [true, false]
+            .map(pending => {
+              const names = zeroChunkFiles
+                .filter(f => isChunkRebuildPending(f.chunkRebuildRequestedAt) === pending)
+                .map(f => `${toContentLabel(f.fileName)} (ID: ${f.id})`)
+                .join(', ');
+              if (!names) return '';
+              const reason = pending ? 'Their search index is being rebuilt' : 'No stored text is available for them';
+              return (
+                `Matched but not included: ${names}. ${reason}. ` +
+                `If their content appears earlier in this conversation, answer from that.\n`
+              );
+            })
+            .join('');
           // Anti-invention rule ahead of the raw document text so it frames how to use it: this tool
           // returns the largest, unclipped block of chunk content, and both patched search surfaces
           // route the model here for "more detail" - the exact moment a leading question tempts it to

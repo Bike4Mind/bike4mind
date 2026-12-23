@@ -38,7 +38,7 @@ export async function updateFileForUser(
   params: Omit<UpdateFabFileParams, keyof LakeTagParams> & { [K in keyof LakeTagParams]?: never },
   gatedLakeTags?: LakeTagParams
 ) {
-  const { updated, stale } = await withTransaction(async () => {
+  const { updated, stale } = await withTransaction(async session => {
     try {
       const updated = await fabFilesService.updateFabFile(
         req.user,
@@ -68,7 +68,9 @@ export async function updateFileForUser(
           // join. Mirrors the toggle route's identical gate.
           assertWriteScope: () => assertDataLakeWriteScope(req),
           logger: req.logger,
+          session,
           storage: {
+            delete: path => getFilesStorage().delete(path),
             upload: (filepath, content, option) => getFilesStorage().upload(content, filepath, option),
             generateSignedUrl: (path: string, expireInSeconds: number) =>
               getFilesStorage().getSignedUrl(path, undefined, { expiresIn: expireInSeconds }),
