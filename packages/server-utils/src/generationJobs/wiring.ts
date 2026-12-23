@@ -34,7 +34,7 @@ import {
 import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendCapWithAlert';
 import { recordInsufficientCredits } from '../billing/userLimitEvents';
 import { claimPaidCallRunBudget, releaseRunBudgetClaim } from '../billing/runBudgetClaim';
-import { checkDailySpendCap } from './dailySpendCap';
+import { checkDailySpendCap, dailySpendCapFor } from './dailySpendCap';
 import { discardJobInputFiles } from './discardJobInputFiles';
 import { Logger } from '@bike4mind/observability';
 import {
@@ -466,7 +466,7 @@ export const getCreateVideoJobDeps = (origin?: RequestOrigin): CreateVideoJobDep
   ...getVideoJobDeps(),
   ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
   assertModelAdmission: mediaModelAdmissionFor('video').assert,
-  checkDailySpendCap,
+  checkDailySpendCap: dailySpendCapFor('video'),
   engine: getGenerationJobEngine(),
 });
 
@@ -502,7 +502,7 @@ export const getCreateMusicJobDeps = (origin?: RequestOrigin): CreateMusicJobDep
   ...getMusicJobDeps(),
   ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
   assertModelAdmission: mediaModelAdmissionFor('music').assert,
-  checkDailySpendCap,
+  checkDailySpendCap: dailySpendCapFor('music'),
   engine: getGenerationJobEngine(),
   checkStorageFor,
 });
@@ -577,7 +577,7 @@ export const getImageJobDeps = (): ImageJobDeps => {
 export const getCreateImageJobsDeps = (): CreateImageJobsDeps => ({
   ...getImageJobDeps(),
   assertModelAdmission: mediaModelAdmissionFor('image').assert,
-  checkDailySpendCap,
+  checkDailySpendCap: dailySpendCapFor('image'),
   engine: getGenerationJobEngine(),
   checkStorageFor,
 });

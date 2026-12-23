@@ -14,8 +14,7 @@ export const FREE_TIER_FEATURES = [
 export const FreeTierFeatureSchema = z.enum(FREE_TIER_FEATURES);
 export type FreeTierFeature = z.infer<typeof FreeTierFeatureSchema>;
 
-/** Every field is optional; an absent one keeps the platform-wide free-tier behaviour. */
-export const FreeTierFeatureRuleSchema = z.strictObject({
+const accessFields = {
   /** 'inherit' uses freeTierAllowedModels; a list replaces it for this feature. */
   models: z
     .union([
@@ -28,10 +27,29 @@ export const FreeTierFeatureRuleSchema = z.strictObject({
     .optional(),
   /** false refuses free accounts calling with an API key; absent allows them. */
   allowApiKey: z.boolean().optional(),
+};
+
+/** Every field is optional; an absent one keeps the platform-wide free-tier behaviour. */
+export const FreeTierFeatureRuleSchema = z.strictObject({
+  ...accessFields,
+  /** Credits a free account may spend on this feature per UTC day; 0 is no limit. */
+  dailyLimit: z.int().min(0).optional(),
 });
 export type FreeTierFeatureRule = z.infer<typeof FreeTierFeatureRuleSchema>;
 
-export const FreeTierFeatureAccessSchema = z.partialRecord(FreeTierFeatureSchema, FreeTierFeatureRuleSchema);
+export const FreeTierVoiceRuleSchema = z.strictObject(accessFields);
+
+const FEATURE_RULE_SCHEMAS = {
+  chat: FreeTierFeatureRuleSchema,
+  voiceConversation: FreeTierVoiceRuleSchema,
+  tts: FreeTierFeatureRuleSchema,
+  soundEffects: FreeTierFeatureRuleSchema,
+  music: FreeTierFeatureRuleSchema,
+  image: FreeTierFeatureRuleSchema,
+  video: FreeTierFeatureRuleSchema,
+} satisfies Record<FreeTierFeature, z.ZodObject>;
+
+export const FreeTierFeatureAccessSchema = z.strictObject(FEATURE_RULE_SCHEMAS).partial();
 export type FreeTierFeatureAccess = z.infer<typeof FreeTierFeatureAccessSchema>;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -50,11 +68,20 @@ function parseStoredJson(stored: unknown): unknown {
 const usableModelIds = (stored: unknown): string[] =>
   (Array.isArray(stored) ? stored : []).flatMap(id => (typeof id === 'string' && id.trim() ? [id.trim()] : []));
 
+/** What an unreadable field becomes. The smallest limit stands in for an unreadable one, since 0 is no limit. */
+const STRICTEST = { allowApiKey: false, dailyLimit: 1 } as const;
+
+function strictestRule(feature: FreeTierFeature) {
+  const { shape } = FEATURE_RULE_SCHEMAS[feature];
+  return Object.fromEntries(Object.entries(STRICTEST).filter(([field]) => field in shape));
+}
+
 /**
  * Reads a stored freeTierFeatureAccess value, which another release may have written: whatever this one cannot
  * use is dropped on its own and named in `discarded`. An unreadable `models` keeps only its usable ids, so it
- * never opens more than the list it stands for. An unreadable switch, rule or whole value refuses API keys;
- * a rule or value unreadable as a whole keeps the platform allowlist. Writes go through FreeTierFeatureAccessSchema.
+ * never opens more than the list it stands for; any other unreadable field takes its STRICTEST value, as every
+ * field but `models` does when the rule or the whole value is unreadable (those keep the platform allowlist).
+ * Writes go through FreeTierFeatureAccessSchema.
  */
 export function readStoredFreeTierFeatureAccess(stored: unknown): {
   rules: FreeTierFeatureAccess;
@@ -63,13 +90,12 @@ export function readStoredFreeTierFeatureAccess(stored: unknown): {
   const value = parseStoredJson(stored);
   if (value === undefined || value === null) return { rules: {}, discarded: [] };
   if (!isPlainObject(value)) {
-    const rules = Object.fromEntries(FREE_TIER_FEATURES.map(feature => [feature, { allowApiKey: false }]));
+    const rules = Object.fromEntries(FREE_TIER_FEATURES.map(feature => [feature, strictestRule(feature)]));
     return { rules, discarded: ['(whole value)'] };
   }
 
   const rules: FreeTierFeatureAccess = {};
   const discarded: string[] = [];
-  const { models: modelsSchema, allowApiKey: allowApiKeySchema } = FreeTierFeatureRuleSchema.shape;
   for (const [key, storedRule] of Object.entries(value)) {
     const feature = FreeTierFeatureSchema.safeParse(key);
     if (!feature.success) {
@@ -77,25 +103,23 @@ export function readStoredFreeTierFeatureAccess(stored: unknown): {
       continue;
     }
     if (!isPlainObject(storedRule)) {
-      rules[feature.data] = { allowApiKey: false };
+      Object.assign(rules, { [feature.data]: strictestRule(feature.data) });
       discarded.push(key);
       continue;
     }
-    const rule: FreeTierFeatureRule = {};
+    const shape: Record<string, z.ZodType> = FEATURE_RULE_SCHEMAS[feature.data].shape;
+    const rule: Record<string, unknown> = {};
     for (const [field, fieldValue] of Object.entries(storedRule)) {
-      if (field === 'models') {
-        const models = modelsSchema.safeParse(fieldValue);
-        rule.models = models.success ? models.data : usableModelIds(fieldValue);
-        if (!models.success) discarded.push(`${key}.${field}`);
-      } else if (field === 'allowApiKey') {
-        const allowApiKey = allowApiKeySchema.safeParse(fieldValue);
-        rule.allowApiKey = allowApiKey.success ? allowApiKey.data : false;
-        if (!allowApiKey.success) discarded.push(`${key}.${field}`);
-      } else {
-        discarded.push(`${key}.${field}`);
+      const parsed = Object.hasOwn(shape, field) ? shape[field].safeParse(fieldValue) : undefined;
+      if (parsed?.success) {
+        rule[field] = parsed.data;
+        continue;
       }
+      discarded.push(`${key}.${field}`);
+      if (parsed)
+        rule[field] = field === 'models' ? usableModelIds(fieldValue) : STRICTEST[field as keyof typeof STRICTEST];
     }
-    rules[feature.data] = rule;
+    Object.assign(rules, { [feature.data]: rule });
   }
   return { rules, discarded };
 }

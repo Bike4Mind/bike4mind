@@ -20,6 +20,7 @@ import {
   IUserUsageActivity,
   INonApiUsage,
   IUsageMinute,
+  UsageEventFeature,
   IOwnerSpendDay,
   IOwnerSpendFeature,
   IOwnerSpendMember,
@@ -1628,6 +1629,19 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
         },
       },
       { $project: { _id: 0, total: 1 } },
+    ]);
+    return result?.total ?? 0;
+  }
+
+  /** findDailySpendByUser narrowed to `features`; the same index covers it. */
+  async findDailySpendByUserForFeatures(
+    userId: string,
+    since: Date,
+    features: readonly UsageEventFeature[]
+  ): Promise<number> {
+    const [result] = await this.model.aggregate<{ total: number }>([
+      { $match: { ownerId: userId, ownerType: 'User', createdAt: { $gte: since }, feature: { $in: [...features] } } },
+      { $group: { _id: null, total: { $sum: '$creditsCharged' } } },
     ]);
     return result?.total ?? 0;
   }

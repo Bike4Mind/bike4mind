@@ -116,6 +116,7 @@ import {
   cheapLaneProcessOption,
   type CheapLaneAdmission,
 } from '@bike4mind/server-utils/billing/cheapLane';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { imageModerationIncidents } from '@bike4mind/server-utils/moderation/imageModerationIncidents';
@@ -447,6 +448,12 @@ export async function processQuest(
         usageEventRepository,
         logger,
         ...(cheapLane?.turn ? { cheapLane: cheapLane.turn } : {}),
+      });
+      await checkFreeTierFeatureDailyLimit({
+        user: storedUser,
+        feature: 'chat',
+        billingOrganizationId: params.organizationId,
+        logger,
       });
     } catch (error) {
       const frozen = isSpendFrozenError(error);

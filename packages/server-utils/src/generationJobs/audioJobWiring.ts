@@ -45,7 +45,7 @@ import { newAccountSpendCapAdaptersWithAlert } from '../billing/newAccountSpendC
 import { recordInsufficientCredits } from '../billing/userLimitEvents';
 import { getFilesStorage, getGeneratedImageStorage } from '../utils/storage/index';
 import { resolveApiKeyOrTest, withTestAudioFallback } from './audioTestFallback';
-import { checkDailySpendCap } from './dailySpendCap';
+import { dailySpendCapFor } from './dailySpendCap';
 import { withJobOrigin, type RequestOrigin } from './requestOrigin';
 import {
   checkStorageFor,
@@ -258,7 +258,7 @@ export function getCreateSpeechJobDeps(
     ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
     assertModelAdmission: admission.assert,
     isModelAdmitted: admission.isAdmitted,
-    checkDailySpendCap,
+    checkDailySpendCap: dailySpendCapFor('tts'),
     engine: getGenerationJobEngine(),
     checkStorageFor,
   };
@@ -273,7 +273,7 @@ export function getCreateSoundEffectJobDeps(
     ...getSoundEffectJobDeps(),
     ...(origin && { repository: withJobOrigin(generationJobRepository, origin) }),
     assertModelAdmission: mediaModelAdmissionFor('soundEffects', featureAdminRoleWithheld).assert,
-    checkDailySpendCap,
+    checkDailySpendCap: dailySpendCapFor('soundEffects'),
     engine: getGenerationJobEngine(),
     checkStorageFor,
   };

@@ -316,6 +316,7 @@ export async function generateAgentAvatar(
     requiredCredits,
     enforceCredits: getSettingsValue('enforceCredits', billingSettings),
     featureLabel: 'avatar generation',
+    freeTierFeature: 'image',
   });
   let generatedImages: string[];
   try {
