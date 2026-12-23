@@ -44,9 +44,9 @@ const FEATURES: Record<string, string[]> = {
   'packages/server-utils/src/billing/modelAdmission.ts': ['opts.feature'],
 };
 
-/** The argument list of every `createModelAdmission(` in the source, to its balanced closing parenthesis. */
-function admissionCalls(source: string): string[] {
-  return [...source.matchAll(/\bcreate(?:Shared)?ModelAdmission\(/g)].map(match => {
+/** The argument list of every call the pattern matches (it ends at the opening parenthesis), to its balanced close. */
+function callArguments(source: string, pattern: RegExp): string[] {
+  return [...source.matchAll(pattern)].map(match => {
     const start = match.index + match[0].length;
     let depth = 1;
     let end = start;
@@ -58,6 +58,8 @@ function admissionCalls(source: string): string[] {
     return source.slice(start, end - 1);
   });
 }
+
+const admissionCalls = (source: string) => callArguments(source, /\bcreate(?:Shared)?ModelAdmission\(/g);
 
 const isSystemModel = (args: string) => /,\s*true\s*$/.test(args);
 const namedFeature = (args: string) => args.match(/\bfeature:\s*'?([\w.]+)/)?.[1];
@@ -155,6 +157,55 @@ function refusingContracts(): common.EndpointContract[] {
   }
   return [...found];
 }
+
+/** Direct calls of the media admission helpers, by file, with the feature each names. Lists name none: they admit no call. */
+const MEDIA_ADMISSION_CALLS: Record<string, (string | undefined)[]> = {
+  'apps/client/pages/api/v1/music-models.ts': [undefined],
+  'apps/client/pages/api/v1/video-models.ts': [undefined],
+  'apps/client/server/agents/authoring/generateAgentAvatar.ts': ['image'],
+  'apps/client/server/utils/callerImageModels.ts': [undefined],
+  'packages/server-utils/src/musicGenerations/listUsableMusicModels.ts': [undefined],
+  'packages/server-utils/src/videoGenerations/listUsableVideoModels.ts': [undefined],
+};
+
+describe('API key signal of media admissions', () => {
+  it('has a known feature, or none for a list, at every direct call of the media helpers', () => {
+    const helpers = '(assertMediaModelAdmission|isMediaModelAdmitted|filterAdmittedMediaModels)\\(';
+    const calls: Record<string, (string | undefined)[]> = {};
+    for (const file of grepFiles(helpers, 'apps/**/*.ts', 'packages/**/*.ts')) {
+      if (file === 'packages/server-utils/src/billing/assertMediaModelAdmission.ts') continue;
+      const source = readFileSync(join(root, file), 'utf8');
+      calls[file] = callArguments(source, new RegExp(`\\b${helpers}`, 'g')).map(namedFeature);
+    }
+    expect(calls).toEqual(MEDIA_ADMISSION_CALLS);
+  });
+
+  it('reaches the job service from every route that accepts API keys', () => {
+    const entries = `(${Object.values(SERVICE_ENTRY_POINTS).join('|')})\\(`;
+    const files = grepFiles(entries, 'apps/client/pages/**/*.ts');
+    expect(files.length).toBeGreaterThan(0);
+    const unsignalled = files.filter(file => {
+      const source = readFileSync(join(root, file), 'utf8');
+      if (/baseApi\(\{ auth: 'jwtOnly' \}\)/.test(source)) return false;
+      // getImageEdit() and getImageGeneration() take their input in the chained invoke().
+      const inputs = callArguments(source, new RegExp(`\\b${entries}(?:\\)\\.invoke\\()?`, 'g'));
+      return inputs.length === 0 || inputs.some(args => !/\bapiKeyId: req\.apiKeyInfo\?\.keyId\b/.test(args));
+    });
+    expect(unsignalled).toEqual([]);
+  });
+
+  it('comes from how the request was authenticated, never from its input', () => {
+    const values = grepFiles('viaApiKey: ', 'apps/client/pages/**/*.ts', 'apps/client/server/**/*.ts').flatMap(file =>
+      readFileSync(join(root, file), 'utf8')
+        .split('\n')
+        .filter(line => /\bviaApiKey: (?!boolean\b)/.test(line))
+        .map(line => `${file}: ${line.trim()}`)
+    );
+    expect(values.length).toBeGreaterThan(0);
+    const fromAuth = /viaApiKey: Boolean\((?:\w+\??\.)?apiKeyInfo\)|\(req\.apiKeyInfo && \{ viaApiKey: true \}\)/;
+    expect(values.filter(value => !fromAuth.test(value))).toEqual([]);
+  });
+});
 
 describe('free-tier refusal in the public contracts', () => {
   it('knows every service that takes the admission as a dependency', () => {
