@@ -1879,7 +1879,7 @@ export function takeNixDaemonCall(key: PlanKey): boolean {
 }
 
 /** A file or folder that the contents of a session script write; `plain` as in `recordSessionWrite`. */
-export type ContentWrite = { path: string; kind: 'file' | 'tree'; plain: boolean };
+export type ContentWrite = { path: string; kind: 'file' | 'tree' | 'restored'; plain: boolean };
 
 /**
  * Holds what the contents of the scripts a call runs write, until the call runs: a call that is declined writes

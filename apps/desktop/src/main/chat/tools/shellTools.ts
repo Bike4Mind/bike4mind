@@ -646,10 +646,11 @@ const PASS_THROUGH = new Set(['command', 'nohup', 'nice']);
  * Whether every typed command other than the runs of the listed files leaves file contents alone: read-only by the
  * scan, or on `LEAVES_CONTENTS` by its bare name. A run may follow `PASS_THROUGH` words. Any other program (`find -exec`, xargs, a script that was there before the session,
  * git with its hooks) may rewrite a listed file before it runs, whether or not the scan sees a write. A git or gh
- * command counts as a run when every listed file is a hook.
+ * command counts as a run when every listed file is a hook. With no file listed there are no contents to change.
  */
 function typedLeavesCodeAlone(typed: ShellScan, files: readonly SessionScriptBody[]): boolean {
-  const onlyHooks = files.length > 0 && files.every(file => file.hook);
+  if (files.length === 0) return true;
+  const onlyHooks = files.every(file => file.hook);
   const plain = (name: string): string => name.replace(/^(\.\/)+/, '');
   const names = new Set(files.map(file => plain(file.name)));
   return typed.commands.every(entry => {
@@ -666,6 +667,48 @@ function typedLeavesCodeAlone(typed: ShellScan, files: readonly SessionScriptBod
     if (names.has(plain(first))) return true;
     if (['bash', 'sh', 'source', '.'].includes(program) && names.has(plain(second))) return true;
     return (program === 'git' || program === 'gh') && onlyHooks;
+  });
+}
+
+/** The folders of `outside` a script may write in, delete from, or write above. */
+function placesWrittenOutside(scan: ShellScan, outside: readonly string[]): string[] {
+  const written = [...(scan.writtenPlaces ?? scan.paths ?? []), ...scan.writes, ...scan.writtenTrees];
+  return outside.filter(directory => written.some(place => isWithin(directory, place) || isWithin(place, directory)));
+}
+
+/**
+ * The floor items a script's scan gives, for a typed command and for the contents of a script it runs alike.
+ * `outside`: the folders it reaches outside the shared ones.
+ */
+async function scanFloorReasons(
+  script: string,
+  scan: ShellScan,
+  outside: readonly string[]
+): Promise<ReturnType<typeof shellFloorReasons>> {
+  const reachesOutside = (places: readonly string[]): boolean =>
+    outside.some(directory => places.some(place => isWithin(directory, place) || isWithin(place, directory)));
+  const writesOutside = placesWrittenOutside(scan, outside).length > 0;
+  const impliedPush = await impliedPushDestination(scan);
+  return shellFloorReasons({
+    script,
+    commands: scan.commands.map(entry => ({
+      words: entry.words,
+      // A deleting part the scan could not place is held whenever the script writes outside at all.
+      ...((entry.deletedPlaces ? reachesOutside(entry.deletedPlaces) : entry.deletes && writesOutside)
+        ? { deletesOutside: true as const }
+        : {}),
+      ...(entry.outbound?.target?.kind === 'push'
+        ? {
+            push: {
+              destinations: impliedPush?.entry === entry ? [impliedPush.branch] : entry.outbound.target.destinations,
+              force: entry.outbound.target.force,
+            },
+          }
+        : {}),
+    })),
+    envFiles: scan.envFiles,
+    outbound: scan.outbound,
+    writes: scan.writes,
   });
 }
 
@@ -744,7 +787,11 @@ async function sessionBodyReasons(
       const plain = gitWritesArePlain(scan.commands, scan);
       bodyWrites.push(
         ...scan.writes.map(path => ({ path, kind: 'file' as const, plain })),
-        ...scan.writtenTrees.map(path => ({ path, kind: 'tree' as const, plain }))
+        ...scan.writtenTrees.map(path => ({
+          path,
+          kind: scan.restoredTrees?.includes(path) ? ('restored' as const) : ('tree' as const),
+          plain,
+        }))
       );
       // With more than one file to run, an earlier one may change a later one in ways the scan does not report
       // (git rewriting the work tree), so each must only read. A file that writes code the call runs is not read.
@@ -770,7 +817,7 @@ async function sessionBodyReasons(
           // The contents run outside the sandbox, so no Seatbelt profile releases a working-state folder.
           false
         );
-      if (writesProtected || readsSecret(scan, protectedPaths, spellings) || scan.envFiles.length > 0) {
+      if (writesProtected || readsSecret(scan, protectedPaths, spellings)) {
         add(
           shellReason(
             'protected-location',
@@ -778,19 +825,11 @@ async function sessionBodyReasons(
             { auto: true, full: true }
           )
         );
+      } else if (scan.envFiles.length > 0) {
+        // As for the typed command, only reading a .env file does not stop Full access.
+        checks(`Runs ${file.name}, written in this session, which reads a file that usually holds secrets.`);
       }
-      for (const [code, sentence] of shellFloorReasons({
-        commands: scan.commands.map(entry => ({
-          words: entry.words,
-          ...(entry.deletes ? { deletesOutside: true as const } : {}),
-          ...(entry.outbound?.target?.kind === 'push'
-            ? { push: { destinations: entry.outbound.target.destinations, force: entry.outbound.target.force } }
-            : {}),
-        })),
-        envFiles: scan.envFiles,
-        outbound: scan.outbound,
-        writes: scan.writes,
-      })) {
+      for (const [code, sentence] of await scanFloorReasons(body, scan, scan.directories)) {
         add(shellReason(code, `In ${file.name}: ${sentence}`, { auto: true, full: true }));
       }
       for (const [code, sentence] of shellEffectReasons(scan.commands)) {
@@ -816,7 +855,7 @@ async function sessionBodyReasons(
 /** Records what the contents an approved call runs write, so a later call that runs one of those files sees it. */
 export async function recordContentWrites(context: ToolContext, key: PlanKey): Promise<void> {
   for (const { path, kind, plain } of takeContentWrites(key)) {
-    if (kind === 'tree') await recordSessionTreeWrite(context, path);
+    if (kind !== 'file') await recordSessionTreeWrite(context, path, { restored: kind === 'restored' });
     else await recordSessionWrite(context, path, { plain });
   }
 }
@@ -1172,7 +1211,9 @@ export async function shellApproval(
   const plainWrites = gitWritesArePlain(scan.commands, scan);
   // Recorded before the check, so a script written and run by this same command counts.
   for (const written of scan.writes) await recordSessionWrite(context, written, { plain: plainWrites });
-  for (const tree of scan.writtenTrees) await recordSessionTreeWrite(context, tree);
+  for (const tree of scan.writtenTrees) {
+    await recordSessionTreeWrite(context, tree, { restored: scan.restoredTrees?.includes(tree) === true });
+  }
   let scriptCheckFailed = false;
   const script = await sessionScriptRun(command, startDirectory, context.sessionId, scan.writes).catch(() => {
     scriptCheckFailed = true;
@@ -1190,7 +1231,6 @@ export async function shellApproval(
     spellings,
     seatbeltProfile
   );
-  const written = [...(scan.writtenPlaces ?? scan.paths ?? []), ...scan.writes, ...scan.writtenTrees];
   // Reading a protected location stops a mode only for a secret (`secret`); what a command may write there stops it.
   const writesProtected =
     touchesProtected &&
@@ -1560,33 +1600,8 @@ export async function shellApproval(
   // not reaching outside the project, so it does not need that folder granted first.
   const main = scan.readOnly && context.workingDirectory ? await mainCheckoutOf(context.workingDirectory) : null;
   const outside = main ? scan.directories.filter(directory => !isWithin(main, directory)) : scan.directories;
-  const reachesOutside = (places: readonly string[]): boolean =>
-    outside.some(directory => places.some(place => isWithin(directory, place) || isWithin(place, directory)));
-  const writtenOutside = outside.filter(directory =>
-    written.some(place => isWithin(directory, place) || isWithin(place, directory))
-  );
-  const impliedPush = await impliedPushDestination(scan);
-  for (const [code, sentence] of shellFloorReasons({
-    script: command,
-    commands: scan.commands.map(entry => ({
-      words: entry.words,
-      // A deleting part the scan could not place is held whenever the script writes outside at all.
-      ...((entry.deletedPlaces ? reachesOutside(entry.deletedPlaces) : entry.deletes && writtenOutside.length > 0)
-        ? { deletesOutside: true as const }
-        : {}),
-      ...(entry.outbound?.target?.kind === 'push'
-        ? {
-            push: {
-              destinations: impliedPush?.entry === entry ? [impliedPush.branch] : entry.outbound.target.destinations,
-              force: entry.outbound.target.force,
-            },
-          }
-        : {}),
-    })),
-    envFiles: scan.envFiles,
-    outbound: scan.outbound,
-    writes: scan.writes,
-  })) {
+  const writtenOutside = placesWrittenOutside(scan, outside);
+  for (const [code, sentence] of await scanFloorReasons(command, scan, outside)) {
     reasonList.push(shellReason(code, sentence, { auto: true, full: true }));
   }
   // Report metadata edits for the standing rule without changing how the scan groups those commands.

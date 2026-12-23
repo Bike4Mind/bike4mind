@@ -45,6 +45,8 @@ interface SessionWrites {
   files: Map<string, number>;
   /** Folders whose contents a command may have rewritten (an archive extracted, `git checkout -- dir`), the same way. */
   trees: Map<string, number>;
+  /** The `trees` that hold nothing new beyond `files` (`InPlaceWrites.restored`); see `ownRecord`. */
+  restored: Set<string>;
   /** Repositories whose `.git` or `.husky` folder was written, so git there can run new hooks. */
   hooks: Map<string, number>;
   /**
@@ -58,7 +60,12 @@ interface SessionWrites {
    * what it does not find as unknown, never as not written.
    */
   overflowed: boolean;
+  /** The folders the forgotten files were in, so a check can rule a folder out. Null when they are not all known. */
+  forgottenIn: Set<string> | null;
 }
+
+/** A path in a `.git` folder, which git restores nothing into. */
+const GIT_DIR_PATH = /[\\/]\.git([\\/]|$)/;
 
 /** A file named as git names a system, global or repository config file. */
 const GIT_CONFIG_FILE = /(^|[\\/])(\.?gitconfig|\.?git[\\/]config)$/;
@@ -75,6 +82,10 @@ export interface StoredSessionWrites {
   /** A record kept before `counted`: files whose latest write was git's own. */
   plainConfig?: [string, number][];
   overflowed: boolean;
+  /** Absent in a record kept before it existed, whose trees all count as the session's own. */
+  restored?: string[];
+  /** Absent when the folders of the forgotten files are not all known, as in a record kept before it existed. */
+  forgottenIn?: string[];
 }
 
 /** Where each session's writes are kept, so a resumed session still asks. See SessionStore. */
@@ -126,9 +137,11 @@ function forgottenRecord(): SessionWrites {
   return {
     files: new Map(),
     trees: new Map(),
+    restored: new Set(),
     hooks: new Map(),
     counted: new Map([[FORGOTTEN_CONFIG, 0]]),
     overflowed: true,
+    forgottenIn: null,
   };
 }
 
@@ -139,12 +152,19 @@ function fromStored(value: unknown): SessionWrites | null {
   const files = entries(stored.files);
   const trees = entries(stored.trees ?? []);
   const hooks = entries(stored.hooks);
+  const readable = files !== null && trees !== null && hooks !== null;
+  const folders = stored.overflowed === false ? [] : stored.forgottenIn;
+  const foldersKnown = readable && Array.isArray(folders) && folders.every(folder => typeof folder === 'string');
   const record: SessionWrites = {
     files: new Map(files ?? []),
     trees: new Map(trees ?? []),
+    restored: new Set(
+      Array.isArray(stored.restored) ? stored.restored.filter((tree): tree is string => typeof tree === 'string') : []
+    ),
     hooks: new Map(hooks ?? []),
     counted: new Map(entries(stored.counted ?? []) ?? []),
-    overflowed: stored.overflowed === true || !files || !trees || !hooks,
+    overflowed: stored.overflowed === true || !readable,
+    forgottenIn: foldersKnown ? new Set(folders as string[]) : null,
   };
   if (!files || !trees || !entries(stored.counted ?? [])) record.counted.set(FORGOTTEN_CONFIG, 0);
   if (stored.counted === undefined) {
@@ -199,6 +219,8 @@ function save(sessionId: string, record: SessionWrites): Promise<void> {
       hooks: [...record.hooks],
       counted: [...record.counted],
       overflowed: record.overflowed,
+      ...(record.restored.size > 0 ? { restored: [...record.restored] } : {}),
+      ...(record.overflowed && record.forgottenIn ? { forgottenIn: [...record.forgottenIn] } : {}),
     })
   ).catch(() => undefined);
 }
@@ -207,7 +229,7 @@ async function recordWrite(
   context: ToolContext,
   target: string,
   kind: 'files' | 'trees',
-  plain = false
+  { plain = false, restored = false }: { plain?: boolean; restored?: boolean } = {}
 ): Promise<void> {
   const id = context.sessionId;
   if (!id) return;
@@ -217,10 +239,22 @@ async function recordWrite(
     (await sessionRecord(id)) ??
       (evicted.has(id)
         ? forgottenRecord()
-        : { files: new Map(), trees: new Map(), hooks: new Map(), counted: new Map(), overflowed: false })
+        : {
+            files: new Map(),
+            trees: new Map(),
+            restored: new Set(),
+            hooks: new Map(),
+            counted: new Map(),
+            overflowed: false,
+            forgottenIn: new Set(),
+          })
   );
   const generation = ++writes;
   const paths = record[kind];
+  if (kind === 'trees') {
+    if (!restored || GIT_DIR_PATH.test(physical)) record.restored.delete(physical);
+    else if (!paths.has(physical)) record.restored.add(physical);
+  }
   paths.delete(physical);
   paths.set(physical, generation);
   if (kind === 'files' && !plain) {
@@ -230,8 +264,15 @@ async function recordWrite(
   if (paths.size > MAX_FILES_PER_SESSION) {
     const oldest = paths.keys().next().value as string;
     paths.delete(oldest);
-    if (kind === 'trees') record.counted.set(FORGOTTEN_CONFIG, 0);
-    else if (!GIT_CONFIG_FILE.test(oldest)) record.counted.delete(oldest);
+    if (kind === 'trees') {
+      record.restored.delete(oldest);
+      record.counted.set(FORGOTTEN_CONFIG, 0);
+      record.forgottenIn = null;
+    } else {
+      if (!GIT_CONFIG_FILE.test(oldest)) record.counted.delete(oldest);
+      record.forgottenIn?.add(dirname(oldest));
+      if ((record.forgottenIn?.size ?? 0) > MAX_FILES_PER_SESSION) record.forgottenIn = null;
+    }
     record.overflowed = true;
   }
   const repository = /^(.*?)[\\/]\.(git|husky)([\\/]|$)/.exec(physical)?.[1];
@@ -251,12 +292,88 @@ export function recordSessionWrite(
   target: string,
   options: { plain?: boolean } = {}
 ): Promise<void> {
-  return recordWrite(context, target, 'files', options.plain === true);
+  return recordWrite(context, target, 'files', { plain: options.plain === true });
 }
 
-/** A folder whose contents a command may have rewritten, so any file under it counts as written. */
-export function recordSessionTreeWrite(context: ToolContext, target: string): Promise<void> {
-  return recordWrite(context, target, 'trees');
+/**
+ * A folder whose contents a command may have rewritten, so any file under it counts as written. `restored`: it
+ * holds nothing new beyond the files recorded, as after `git restore .` (see `ownRecord`).
+ */
+export function recordSessionTreeWrite(
+  context: ToolContext,
+  target: string,
+  options: { restored?: boolean } = {}
+): Promise<void> {
+  return recordWrite(context, target, 'trees', { restored: options.restored === true });
+}
+
+/** The last folder of `diskGitDirs`, which every worktree of a repository shares, as a physical path. */
+async function commonGitDir(repository: string): Promise<string | null> {
+  const common = (await diskGitDirs(repository)).at(-1);
+  return common === undefined ? null : hostPhysicalTarget(common).catch(() => common);
+}
+
+/**
+ * `record` without the folders git restored, for `SessionScriptRun.bodies`: like a branch switch or `reset --hard`,
+ * which record nothing, a restore brings back committed text rather than code of this session. A file the session wrote
+ * itself stays in `files`, committed or not; one it wrote in another worktree of the repository, from where a commit may
+ * have brought it, is added at the same place under the restored folder.
+ */
+async function ownRecord(record: SessionWrites): Promise<SessionWrites> {
+  const restored = [...record.restored];
+  const files = new Map(record.files);
+  const trees = new Map([...record.trees].filter(([tree]) => !record.restored.has(tree)));
+  const forgottenIn = record.forgottenIn && new Set(record.forgottenIn);
+  const roots = [...new Set(await Promise.all(restored.map(repositoryRoot)))];
+  const commons = new Map<string, Promise<string | null>>();
+  const commonOf = (root: string): Promise<string | null> => {
+    const common = commons.get(root) ?? commonGitDir(root);
+    commons.set(root, common);
+    return common;
+  };
+  /** Where a commit made around `path` may have put it in a restored folder. */
+  const counterparts = async (path: string): Promise<string[]> => {
+    const own = await repositoryRoot(dirname(path));
+    const gone = !(await stat(dirname(path)).catch(() => null));
+    const places: string[] = [];
+    for (const root of roots) {
+      if (gone) {
+        // A worktree removed since no longer says where its root was, so every ending that is there now counts.
+        const parts = path.split(/[\\/]/).filter(Boolean);
+        for (let at = 1; at < parts.length; at++) {
+          const place = join(root, ...parts.slice(at));
+          if (await stat(place).catch(() => null)) places.push(place);
+        }
+      } else if (own !== root && isWithin(own, path) && (await commonOf(own)) === (await commonOf(root))) {
+        places.push(join(root, relative(own, path)));
+      }
+    }
+    return places.filter(place => !GIT_DIR_PATH.test(place) && restored.some(tree => isWithin(tree, place)));
+  };
+  for (const [from, into] of [
+    [record.files, files],
+    [new Map(trees), trees],
+  ] as const) {
+    for (const [path, generation] of from) {
+      for (const place of await counterparts(path)) if (!into.has(place)) into.set(place, generation);
+    }
+  }
+  for (const folder of record.forgottenIn ?? []) {
+    for (const place of await counterparts(join(folder, 'x'))) forgottenIn?.add(dirname(place));
+  }
+  // `recordWrite` keeps a hooks entry for a folder holding a repository; without the restore it stands only for a write
+  // that is still recorded there.
+  const wrote = [...files.keys(), ...trees.keys()];
+  const hooks = new Map(
+    [...record.hooks].filter(
+      ([repository]) =>
+        !record.restored.has(repository) ||
+        record.overflowed ||
+        [...trees.keys()].some(tree => isWithin(tree, repository)) ||
+        wrote.some(path => isWithin(repository, path) && /[\\/]\.(git|husky)([\\/]|$)/.test(path))
+    )
+  );
+  return { ...record, files, trees, hooks, forgottenIn, restored: new Set() };
 }
 
 export async function forgetSessionWrites(sessionId: string): Promise<void> {
@@ -372,6 +489,9 @@ function pathsIn(word: string): string[] {
     .map(piece => piece.replace(/^['"]+|['"]+$/g, ''))
     .filter(Boolean);
 }
+
+/** How much a glob among `pathsIn(word)` says: a piece of a longer word may hold text that is no part of the pattern. */
+const patternOf = (word: string): 'whole' | 'part' => (/[\s$`]/.test(unquote(word)) ? 'part' : 'whole');
 
 function launcherLength(tokens: readonly string[], start: number): number {
   const launch = packageCommand(tokens.slice(start));
@@ -567,6 +687,42 @@ function globRegex(glob: string, folder: string): RegExp {
   }
 }
 
+/**
+ * Whether `glob` may match a file or folder on disk from `folder`. A forgotten write bash could run by a pattern has to
+ * be there, so a pattern that matches nothing (`rg "foo.*bar"`) names none. True for a pattern this cannot walk
+ * exactly: an extended glob, `**`, a brace with a slash or a range, a negated or named class, or non-ASCII text, which
+ * a disk may spell another way. Case and leading dots are ignored, as bash may too.
+ */
+async function globMayMatch(glob: string, folder: string): Promise<boolean> {
+  if (/[@!+*?]\(|\*\*|\{[^}]*(\/|\.\.)|\\|\[[\]!^]|\[[:.=]|[^\x20-\x7e]/.test(glob)) return true;
+  let places = [glob.startsWith('/') ? '/' : folder];
+  for (const segment of glob.split('/').filter(Boolean)) {
+    if (!/[*?[{]/.test(segment)) {
+      places = places.map(place => join(place, segment));
+      continue;
+    }
+    const pattern = new RegExp(globRegex(segment, '/').source, 'i');
+    // An unclosed `[` is a plain character to bash.
+    if (pattern.source === '^$') {
+      if (/[*?{]/.test(segment)) return true;
+      places = places.map(place => join(place, segment));
+      continue;
+    }
+    const next: string[] = [];
+    for (const place of places) {
+      const names = await readdir(place).catch((error: NodeJS.ErrnoException) =>
+        error.code === 'ENOENT' || error.code === 'ENOTDIR' ? [] : null
+      );
+      if (names === null) return true;
+      next.push(...names.filter(name => pattern.test(`/${name}`)).map(name => join(place, name)));
+    }
+    if (next.length > MAX_EXPANSIONS) return true;
+    places = next;
+  }
+  for (const place of places) if (await stat(place).catch(() => null)) return true;
+  return false;
+}
+
 /** At most this many spellings of one word, as variables with several values multiply. Above what one glob can match. */
 const MAX_EXPANSIONS = 256;
 
@@ -683,17 +839,50 @@ export async function sessionScriptRun(
   const configWrites = new Map<string, number>();
   const own = new Set(await Promise.all(ownWrites.map(path => physicalFrom(startDirectory, path))));
   const assumed = new Set(await Promise.all(assumedWrites.map(path => physicalFrom(startDirectory, path))));
-  const notes: ScanNotes = { gitTreeWrite: false, cdUncertain: false, assumed };
-  await scanScripts(command, startDirectory, sessionId, found, hooks, own, hookWrites, configWrites, notes);
+  const record = sessionId
+    ? ((await sessionRecord(sessionId)) ?? (evicted.has(sessionId) ? forgottenRecord() : null))
+    : null;
+  if (record === null) return null;
+  const notes: ScanNotes = { gitTreeWrite: false, cdUncertain: false, assumed, record };
+  await scanScripts(command, startDirectory, found, hooks, own, hookWrites, configWrites, notes);
   if (found.size === 0 && hooks.size === 0 && configWrites.size === 0) return null;
   const stateChanged = await callChangesShellState(command);
-  const all = [...found.entries()];
-  const runs = all.filter(([, run]) => !run.hook).map(([, run]) => run);
+  const runs = [...found.values()].filter(run => !run.hook);
+  let read = { found, hooks, configWrites, notes };
+  if (record.restored.size > 0) {
+    read = {
+      found: new Map(),
+      hooks: new Map(),
+      configWrites: new Map(),
+      notes: { gitTreeWrite: false, cdUncertain: false, assumed, record: await ownRecord(record) },
+    };
+    await scanScripts(command, startDirectory, read.found, read.hooks, own, new Set(), read.configWrites, read.notes);
+  }
+  return {
+    names: [...new Set(runs.map(run => run.name))],
+    hooks: [...hooks],
+    hookWrites: [...hookWrites],
+    configWrites: [...configWrites.keys()],
+    untracked: runs.some(run => run.generation === '*'),
+    generation: [...runs.map(run => run.generation), ...hooks.values(), ...configWrites.values()].join(','),
+    bodies: bodiesOf(read, own, stateChanged),
+    stateChanged,
+  };
+}
+
+/** `SessionScriptRun.bodies` from what a scan found. `own`: the files the call itself writes. */
+function bodiesOf(
+  read: { found: FoundRuns; hooks: Map<string, number>; configWrites: Map<string, number>; notes: ScanNotes },
+  own: ReadonlySet<string>,
+  stateChanged: boolean
+): SessionScriptRun['bodies'] {
+  const { found, hooks, configWrites, notes } = read;
   const files: SessionScriptBody[] = [];
-  let unlisted = configWrites.size > 0 || notes.gitTreeWrite || notes.cdUncertain;
+  // Git rewriting the work tree matters only to a file found above, whose contents it may replace.
+  let unlisted = configWrites.size > 0 || (notes.gitTreeWrite && found.size > 0) || notes.cdUncertain;
   // A file the call itself rewrites before running it would be read here as it was before the call.
   const rewritten = (path: string): boolean => [...own].some(written => isWithin(written, path));
-  for (const [path, run] of all) {
+  for (const [path, run] of found) {
     const role = run.roles.size === 1 ? [...run.roles][0] : undefined;
     if ((role === 'shell' || role === 'direct') && run.directories.size > 0 && !rewritten(path)) {
       files.push({
@@ -705,17 +894,8 @@ export async function sessionScriptRun(
       });
     } else unlisted = true;
   }
-  return {
-    names: [...new Set(runs.map(run => run.name))],
-    hooks: [...hooks],
-    hookWrites: [...hookWrites],
-    configWrites: [...configWrites.keys()],
-    untracked: runs.some(run => run.generation === '*'),
-    generation: [...runs.map(run => run.generation), ...hooks.values(), ...configWrites.values()].join(','),
-    // git there may run hooks or config from places nothing listed, so none of it is read.
-    bodies: { files, unlisted: unlisted || (stateChanged && hooks.size > 0) },
-    stateChanged,
-  };
+  // git there may run hooks or config from places nothing listed, so none of it is read.
+  return { files, unlisted: unlisted || (stateChanged && hooks.size > 0) };
 }
 
 type FoundRuns = Map<
@@ -862,8 +1042,11 @@ const BASH_BUILTINS = new Set(
   ).split(' ')
 );
 
-/** Builtins that change nothing a later program inherits; `cd` is followed by the scan itself. */
-const HARMLESS_BUILTINS = new Set(['cd', 'echo', 'printf', 'test', '[', 'true', 'false', ':', 'pwd', 'wait']);
+/** Builtins that change nothing a later program inherits; `cd` is followed by the scan itself, and `exit` only ends. */
+const HARMLESS_BUILTINS = new Set(['cd', 'echo', 'printf', 'test', '[', 'true', 'false', ':', 'pwd', 'wait', 'exit']);
+
+/** Builtins that set only a name they spell out, or none, so what they may change is read off the call's words. */
+const NAMING_BUILTINS = new Set(['read', 'break', 'continue', 'return', 'shift']);
 
 /** The `set -o` names a fresh shell does not inherit and that, in a sourced script, can only stop it or trace it. */
 const LOCAL_SET_OPTIONS = new Set(['pipefail', 'errexit', 'nounset', 'xtrace']);
@@ -1032,12 +1215,39 @@ function changesShellState(root: Node, { assignments = true } = {}): boolean {
   });
 }
 
-/** `changesShellState` for state the scan does not follow: assignments it reads are left out. */
+/**
+ * Whether a call that changes shell state may change what git reads. A loop, a `[[ ]]`, a negation or a `read` that
+ * names no variable git or a shell looks at does not, so git's own config writes there stay plain ones. Any builtin
+ * past `NAMING_BUILTINS`, a function, a name built at run time or a parse error may.
+ */
+function mayChangeGitReads(root: Node): boolean {
+  if (root.hasError || root.descendantsOfType(['function_definition', 'ansi_c_string']).length > 0) return true;
+  // `$HOME` and `${HOME}` only read; any other mention may set it, as may arithmetic or `${!x:=}` on a computed name.
+  const text = root.text.replace(/\$(\w+|\{\w+\})/g, '$').replace(/["'\\]/g, '');
+  if (/\b(GIT_\w*|BASH\w*|ENV|IFS)\b/i.test(text) || /\$\{!|\(\([^]*\$|\$\[/.test(text)) return true;
+  // Bash evaluates these as arithmetic, which can assign a name a variable's value holds.
+  if (/\[\[[^]*\s-(eq|ne|lt|le|gt|ge|v|R)\b|\$\{\w+(\[|@|:[^-+=?])/.test(text)) return true;
+  if (GIT_READS.some(name => new RegExp(`\\b${name}\\b`, 'i').test(text))) return true;
+  const declarations = root.descendantsOfType('declaration_command').filter((node): node is Node => node !== null);
+  if (!declarations.every(plainDeclaration)) return true;
+  const commands = root.descendantsOfType('command').filter((command): command is Node => command !== null);
+  return commands.some(command => {
+    const run = builtinRun(words(command));
+    if (run === null || KEYWORD_NAMES.has(run.name)) return true;
+    if (run.name === 'read') return run.args.some(arg => /[$`]/.test(arg));
+    if (run.name === 'printf')
+      return run.args.some(arg => unquote(arg).startsWith('-')) || /[$`]/.test(run.args[0] ?? '');
+    if (run.name === 'set') return !setsOnlyLocalOptions(run.args.map(unquote));
+    return BASH_BUILTINS.has(run.name) && !HARMLESS_BUILTINS.has(run.name) && !NAMING_BUILTINS.has(run.name);
+  });
+}
+
+/** `changesShellState` for state the scan does not follow and git may read: assignments it reads are left out. */
 async function callChangesShellState(command: string): Promise<boolean> {
   const tree = await parseBash(command);
   if (!tree) return true;
   try {
-    return changesShellState(tree.rootNode, { assignments: false });
+    return changesShellState(tree.rootNode, { assignments: false }) && mayChangeGitReads(tree.rootNode);
   } finally {
     tree.delete();
   }
@@ -1100,13 +1310,14 @@ interface ScanNotes {
   gitTreeWrite: boolean;
   cdUncertain: boolean;
   assumed: ReadonlySet<string>;
+  /** The session's writes the scan reads. */
+  record: SessionWrites;
 }
 
 /** Adds what `command` runs to `found`, `hooks` and `hookWrites`; a nested `sh -c` string adds to the same maps. */
 async function scanScripts(
   command: string,
   startDirectory: string,
-  sessionId: string | undefined,
   found: FoundRuns,
   hooks: Map<string, number>,
   ownWrites: ReadonlySet<string>,
@@ -1116,9 +1327,7 @@ async function scanScripts(
   /** Set when an enclosing call already changes what a shell it starts inherits (`changesShellState`). */
   inherited = false
 ): Promise<void> {
-  const stored = sessionId ? await sessionRecord(sessionId) : undefined;
-  const record = stored ?? (sessionId && evicted.has(sessionId) ? forgottenRecord() : null);
-  if (record === null) return;
+  const { record } = notes;
   const written = new Map<string, number>(record.files);
   for (const path of notes.assumed) written.set(path, Math.max(0, ...written.values()) + 1);
   const { trees, overflowed } = record;
@@ -1170,7 +1379,9 @@ async function scanScripts(
   /**
    * `skip`: files a candidate may not be, here the files this same call writes. `program`: the word is the program a
    * part runs or an interpreter's script, so a variable in it is followed to the literal values the call gives it.
-   * `role`: how the call runs the file, for `SessionScriptRun.bodies`.
+   * `role`: how the call runs the file, for `SessionScriptRun.bodies`. `pattern`: what a glob in it can say about a
+   * forgotten file. A `whole` word is looked up on disk, a `part` cut from a longer word may be any file, and one that
+   * is only `read` names none. One that matches a listed write always counts.
    */
   const consider = async (
     raw: string,
@@ -1178,7 +1389,8 @@ async function scanScripts(
     exact = false,
     skip: ReadonlySet<string> = new Set(),
     program = false,
-    role: RunRole = 'unknown'
+    role: RunRole = 'unknown',
+    pattern: 'whole' | 'part' | 'read' = 'whole'
   ): Promise<void> => {
     const text = expandHome(unquote(raw), home).replace(PWD_PREFIX, '.');
     if (!text) return;
@@ -1186,9 +1398,9 @@ async function scanScripts(
     // against the names of the files the session wrote.
     const last = unquote(raw).split('/').pop() ?? '';
     if (/[*?[{]/.test(last) && /[$`]|^~/.test(unquote(raw).slice(0, unquote(raw).length - last.length))) {
-      const pattern = globRegex(last, '/');
+      const names = globRegex(last, '/');
       for (const [file, generation] of written) {
-        if (!skip.has(file) && pattern.test(`/${basename(file)}`)) matchedRun(file, text, generation);
+        if (!skip.has(file) && names.test(`/${basename(file)}`)) matchedRun(file, text, generation);
       }
       if (overflowed) unknownRun(text);
     }
@@ -1204,18 +1416,26 @@ async function scanScripts(
     // wrote under the folder it names, in case the pattern is wider than this reads.
     if (/[*?[{]/.test(text)) {
       for (const base of new Set(exact ? [directory] : [directory, startDirectory])) {
-        const pattern = globRegex(text, await physicalFrom(base, base));
+        const paths = globRegex(text, await physicalFrom(base, base));
         for (const [file, generation] of written) {
-          if (!skip.has(file) && pattern.test(file)) matchedRun(file, text, generation);
+          if (!skip.has(file) && paths.test(file)) matchedRun(file, text, generation);
         }
         for (const [folder, generation] of trees) {
-          if (pattern.test(folder) || isWithin(folder, resolve(base, text.replace(/[*?[{].*$/, '')))) {
+          if (paths.test(folder) || isWithin(folder, resolve(base, text.replace(/[*?[{].*$/, '')))) {
             matchedRun(folder, text, generation);
           }
         }
       }
-      // `{}`, as `xargs -I{}` and `find -exec` take it, is no pattern.
-      if (overflowed && text !== '{}') unknownRun(text);
+      // `{}`, as `xargs -I{}` and `find -exec` take it, is no pattern. A folder change the scan cannot be sure of may
+      // move the pattern to files it did not look at.
+      if (overflowed && pattern !== 'read' && text !== '{}') {
+        // Files this call itself writes may match by the time the pattern runs.
+        let mayMatch = pattern === 'part' || notes.cdUncertain || process.platform === 'win32' || ownWrites.size > 0;
+        for (const base of new Set(exact ? [directory] : [directory, startDirectory])) {
+          mayMatch ||= await globMayMatch(text, base);
+        }
+        if (mayMatch) unknownRun(text);
+      }
       // With no match bash passes the word as written, so it is also read as a literal name.
     }
     for (const base of new Set(exact ? [directory] : [directory, startDirectory])) {
@@ -1390,13 +1610,19 @@ async function scanScripts(
 
   /**
    * Lists the hooks this session wrote in `place`'s hooks folders for `SessionScriptRun.bodies`: git runs each as a
-   * program from the repository. A rewritten folder, a forgotten write or an unresolved hooks folder lists as unplaced.
+   * program from the repository. A rewritten folder, a forgotten write that may be one of them or an unresolved hooks
+   * folder lists as unplaced.
    */
   const listHooks = (place: GitPlace, generation: number): void => {
     const { repository, hooksFolders, resolved, gitDirs } = place;
     const inHooks = (path: string): boolean => hooksFolders.some(folder => isWithin(folder, path));
+    const forgotHook =
+      overflowed &&
+      (!resolved ||
+        record.forgottenIn === null ||
+        [...record.forgottenIn].some(folder => hooksFolders.some(hooks => isWithin(hooks, folder))));
     const unlistable =
-      overflowed ||
+      forgotHook ||
       [...trees.keys()].some(tree => hooksFolders.some(folder => isWithin(folder, tree) || isWithin(tree, folder))) ||
       (!resolved &&
         [...written.keys(), ...trees.keys()].some(path => gitDirs.some(dir => isWithin(dir, path)) && !inHooks(path)));
@@ -1498,25 +1724,15 @@ async function scanScripts(
     const folders = [directory, ...named];
     await gitHooks(folders);
     for (const value of leadingOptionValues(args, ['-c'])) {
-      for (const path of pathsIn(value)) await consider(path, directory);
+      for (const path of pathsIn(value))
+        await consider(path, directory, false, undefined, false, 'unknown', patternOf(value));
     }
     // `rebase -x CMD` runs CMD after each commit it replays, and `bisect run CMD...` at each step.
     const runCommands = args.includes('rebase') ? optionValues(args, ['-x', '--exec']) : [];
     const bisect = args.indexOf('bisect');
     if (bisect !== -1 && args[bisect + 1] === 'run') runCommands.push(args.slice(bisect + 2).join(' '));
     for (const runCommand of runCommands) {
-      await scanScripts(
-        runCommand,
-        directory,
-        sessionId,
-        found,
-        hooks,
-        ownWrites,
-        hookWrites,
-        configWrites,
-        notes,
-        inherits
-      );
+      await scanScripts(runCommand, directory, found, hooks, ownWrites, hookWrites, configWrites, notes, inherits);
     }
     const assigned = (variable: string): (string | null)[] => gitAssigned.get(variable) ?? [];
     // git reads config and hooks from its git dir, runs an editor, pager or askpass the environment names, and
@@ -1533,7 +1749,8 @@ async function scanScripts(
         await considerFolder(config === null ? '$XDG_CONFIG_HOME' : posix.join(config, 'git'), folder);
       }
       for (const program of GIT_PROGRAMS.flatMap(assigned)) {
-        for (const path of pathsIn(program ?? '')) await consider(path, folder);
+        for (const path of pathsIn(program ?? ''))
+          await consider(path, folder, false, undefined, false, 'unknown', patternOf(program ?? ''));
       }
       for (const value of assigned('PATH')) {
         const entries =
@@ -1548,18 +1765,7 @@ async function scanScripts(
     const tokens = words(node).map(spelled);
     const split = splitString(words(node));
     if (split)
-      await scanScripts(
-        split.command,
-        cwd,
-        sessionId,
-        found,
-        hooks,
-        ownWrites,
-        hookWrites,
-        configWrites,
-        notes,
-        inherits
-      );
+      await scanScripts(split.command, cwd, found, hooks, ownWrites, hookWrites, configWrites, notes, inherits);
     const { start, wrapped, launched, launchers } = skipWrappers(tokens);
     // A wrapper that sets the environment (`env BASH_ENV=f`, `env -S`) changes the shell a program starts in.
     commandFresh = !inherits && !tokens.slice(0, start).some(word => word.includes('=') || programName(word) === 'env');
@@ -1615,18 +1821,7 @@ async function scanScripts(
         if (runName === 'git') await visitGit(command.slice(at), from);
         // What it runs may name a file itself, and an interpreter or a `{}` program runs whatever find reaches.
         // find may run it from another folder (`-execdir`), so its script is not read as run from here.
-        await scanScripts(
-          run.join(' '),
-          from,
-          sessionId,
-          found,
-          hooks,
-          ownWrites,
-          hookWrites,
-          configWrites,
-          notes,
-          true
-        );
+        await scanScripts(run.join(' '), from, found, hooks, ownWrites, hookWrites, configWrites, notes, true);
         if (INTERPRETER.test(runName) || /[{$`]/.test(command[at] ?? '')) {
           for (const root of roots.length > 0 ? roots : ['.']) await considerFolder(unquote(root), from);
         }
@@ -1641,7 +1836,6 @@ async function scanScripts(
         await scanScripts(
           raw.map(wordValue).join(' '),
           from,
-          sessionId,
           found,
           hooks,
           ownWrites,
@@ -1695,13 +1889,25 @@ async function scanScripts(
       const role = !/^(sh|bash|source|\.)$/.test(name) ? 'other' : shellRun ? 'shell' : 'unknown';
       for (const word of expanded) await consider(word, from, false, new Set(), true);
       if (script !== undefined) await consider(script, from, false, new Set(), true, role);
+      // `timeout 60 rg x src/*.ts`: only when the wrapper's words up to the program are plain, so the reader is the program.
+      const readsOperands =
+        wrapped &&
+        !launched &&
+        /^timeout (-\S+ )*[\d.]+[smhd]? (cat|ls|wc|grep|head|tail|stat|rg) /.test(operands.join(' ')) &&
+        !operands.some(word => /^["']?--(pre|hostname-bin)\b/.test(word));
       // Behind a wrapper the program is not reliably the first word, so every word is a candidate.
       for (const word of code === -1 || expanded.length > 0 ? operands : body === undefined ? [] : [body]) {
-        // Already considered above in the role it runs in.
-        if (word === script || (programConsidered && word === executable)) continue;
+        // Already considered above in the role it runs in, but for a word an expansion fills in (`$(ls x.sh | head -1)`),
+        // whose pieces may still name a file.
+        if (!/[$`]/.test(word) && (word === script || (programConsidered && word === executable))) continue;
         // `eval` in the string can run a file it just wrote, which the scan of the string does not find.
         const skip = word === inlineScript && !/\beval\b/.test(word) ? ownWrites : undefined;
-        for (const path of pathsIn(word)) await consider(path, from, false, skip);
+        // Inline code that holds no string (`print(d[0] * 3)`) names no file.
+        const stringless = word === body && /^(python[\d.]*|node|nodejs)$/.test(name) && !/["'`]/.test(unquote(word));
+        const pattern = stringless || readsOperands ? 'read' : word === body ? 'part' : patternOf(word);
+        for (const path of pathsIn(word)) {
+          await consider(path, from, false, skip, false, 'unknown', pattern);
+        }
       }
       for (const target of inputRedirects(node)) await consider(target, cwd);
     }
@@ -1710,29 +1916,22 @@ async function scanScripts(
       for (const word of args) {
         for (const path of pathsIn(word)) {
           const mode = (await stat(resolve(from, path)).catch(() => null))?.mode ?? 0;
-          if (RUNNABLE_FILE.test(path) || (mode & 0o111) !== 0) await consider(path, from);
+          if (RUNNABLE_FILE.test(path) || (mode & 0o111) !== 0)
+            await consider(path, from, false, undefined, false, 'unknown', patternOf(word));
         }
       }
     }
     if (runs || PROJECT_FILES.has(name)) {
       for (const child of node.namedChildren) {
         if (child?.type !== 'variable_assignment') continue;
-        for (const path of pathsIn(child.childForFieldName('value')?.text ?? '')) await consider(path, from);
+        const value = child.childForFieldName('value')?.text ?? '';
+        for (const path of pathsIn(value)) {
+          await consider(path, from, false, undefined, false, 'unknown', patternOf(value));
+        }
       }
     }
     if (inlineScript !== undefined)
-      await scanScripts(
-        inlineScript,
-        cwd,
-        sessionId,
-        found,
-        hooks,
-        ownWrites,
-        hookWrites,
-        configWrites,
-        notes,
-        inherits
-      );
+      await scanScripts(inlineScript, cwd, found, hooks, ownWrites, hookWrites, configWrites, notes, inherits);
     const project = PROJECT_FILES.get(runner);
     if (project) {
       const named = [...directoryOptionValues(tokens.slice(start)), ...cwdOptionValues(args)];
@@ -1797,25 +1996,15 @@ async function scanScripts(
     for (const { name, value } of scriptVariables(tree.rootNode).set) {
       if (name !== 'PS4' || (typeof value === 'string' && !/[$`]/.test(value))) continue;
       if (typeof value === 'string') {
-        await scanScripts(
-          value,
-          startDirectory,
-          sessionId,
-          found,
-          hooks,
-          ownWrites,
-          hookWrites,
-          configWrites,
-          notes,
-          true
-        );
+        await scanScripts(value, startDirectory, found, hooks, ownWrites, hookWrites, configWrites, notes, true);
       }
       found.set('$PS4', { name: '$PS4', generation: newestWrite(), ...unplaced() });
     }
     await visit(tree.rootNode, false);
     if (wordsMayRun) {
       for (const word of tree.rootNode.descendantsOfType(['word', 'string', 'raw_string', 'concatenation'])) {
-        for (const path of pathsIn(word?.text ?? '')) await consider(path, cwd);
+        for (const path of pathsIn(word?.text ?? ''))
+          await consider(path, cwd, false, undefined, false, 'unknown', patternOf(word?.text ?? ''));
       }
     }
   } finally {

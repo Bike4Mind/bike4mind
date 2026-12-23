@@ -962,6 +962,51 @@ describe('session writes across a restart', () => {
     expect(await after.sessionScriptRun('bash setup.sh', root, 'corrupt')).toMatchObject({ untracked: true });
   });
 
+  it('keeps the folders of forgotten writes, and treats a record without them as unknown', async () => {
+    const repo = join(root, 'hooked');
+    execFileSync('git', ['init', '-q', repo]);
+    await writeFile(join(repo, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n', { mode: 0o755 });
+    const before = await relaunch();
+    for (const id of ['elsewhere', 'hook']) {
+      const context = { sessionId: id } as ToolContext;
+      if (id === 'hook') await before.recordSessionWrite(context, join(repo, '.git', 'hooks', 'pre-push'));
+      for (let index = 0; index <= 201; index++) await before.recordSessionWrite(context, join(root, `f-${index}.txt`));
+    }
+    const unlisted = async (id: string): Promise<boolean | undefined> =>
+      (await (await relaunch()).sessionScriptRun('git push', repo, id))?.bodies.unlisted;
+    expect(await unlisted('elsewhere')).toBe(false);
+    expect(await unlisted('hook')).toBe(true);
+    const older = structuredClone(saved.get('elsewhere')) as Record<string, unknown>;
+    delete older.forgottenIn;
+    saved.set('older', older);
+    expect(await unlisted('older')).toBe(true);
+    saved.set('unreadable', { ...older, forgottenIn: [1] });
+    expect(await unlisted('unreadable')).toBe(true);
+  });
+
+  it('keeps which folders git restored, and treats a record without them as rewritten', async () => {
+    const repo = join(root, 'restored');
+    execFileSync('git', ['init', '-q', repo]);
+    await writeFile(join(repo, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n', { mode: 0o755 });
+    const before = await relaunch();
+    const context = { sessionId: 'restored' } as ToolContext;
+    await before.recordSessionTreeWrite(context, repo, { restored: true });
+    const run = async (id: string) => (await relaunch()).sessionScriptRun('git push', repo, id);
+    const kept = await run('restored');
+    expect(kept?.hooks).toHaveLength(1);
+    expect(kept?.bodies.unlisted).toBe(false);
+    const older = structuredClone(saved.get('restored')) as Record<string, unknown>;
+    delete older.restored;
+    saved.set('older', older);
+    expect((await run('older'))?.bodies.unlisted).toBe(true);
+    saved.set('unreadable', { ...older, restored: 'x' });
+    expect((await run('unreadable'))?.bodies.unlisted).toBe(true);
+    // Another write of the folder outweighs the restore, in either order.
+    await before.recordSessionTreeWrite(context, repo);
+    await before.recordSessionTreeWrite(context, repo, { restored: true });
+    expect((await run('restored'))?.bodies.unlisted).toBe(true);
+  });
+
   it('removes the stored record when the session is deleted', async () => {
     const before = await relaunch();
     await before.recordSessionWrite({ sessionId: 'deleted' } as ToolContext, join(root, 'setup.sh'));
