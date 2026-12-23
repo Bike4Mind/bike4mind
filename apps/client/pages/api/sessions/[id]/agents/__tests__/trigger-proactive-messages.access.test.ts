@@ -61,11 +61,12 @@ import '../trigger-proactive-messages';
 // node-mocks-http's mock doesn't structurally satisfy Express's Request/Response (the real
 // handler signature, per baseApi's Req/Res generics) - one cast is unavoidable, kept to this
 // single helper so every call site gets the real types back instead of `any`.
-function invoke(userId: string): { req: Request; res: Response } {
+function invoke(userId: string, auth: object = {}): { req: Request; res: Response } {
   const { req, res } = createMocks({ method: 'POST', query: { id: 'aaaaaaaaaaaaaaaaaaaaaaaa' } });
   const typedReq = req as unknown as Request;
   typedReq.user = { id: userId, groups: [] } as Request['user'];
   typedReq.logger = { info: vi.fn(), error: vi.fn() } as unknown as Request['logger'];
+  Object.assign(typedReq, auth);
   return { req: typedReq, res: res as unknown as Response };
 }
 
@@ -88,6 +89,21 @@ describe('POST /api/sessions/[id]/agents/trigger-proactive-messages', () => {
     expect(mockRefs.sendToQueue).toHaveBeenCalledWith('queue-url', { sessionAgentConfigId: 'cfg-1' });
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toMatchObject({ success: true, triggeredCount: 1, totalEnabledAgents: 1 });
+  });
+
+  it('marks the message of an API key request as an API key call', async () => {
+    mockRefs.findById.mockResolvedValue({ id: 'aaaaaaaaaaaaaaaaaaaaaaaa', userId: 'owner', users: [] });
+    mockRefs.findBySessionId.mockResolvedValue([
+      { id: 'cfg-1', agentId: 'agent-1', userId: 'owner', proactiveMessaging: { enabled: true } },
+    ]);
+    const { req, res } = invoke('owner', { apiKeyInfo: { keyId: 'key-1' } });
+
+    await mockRefs.postHandler!(req, res);
+
+    expect(mockRefs.sendToQueue).toHaveBeenCalledExactlyOnceWith('queue-url', {
+      sessionAgentConfigId: 'cfg-1',
+      viaApiKey: true,
+    });
   });
 
   it('lets an update-permission sharee trigger their OWN config', async () => {

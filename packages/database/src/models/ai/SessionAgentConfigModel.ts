@@ -23,6 +23,7 @@ const SessionAgentConfigSchema = new Schema<ISessionAgentConfig, ISessionAgentCo
       minIntervalHours: { type: Number, required: false, default: 24, min: 1 },
       lastProactiveMessageAt: { type: Date, required: false },
     },
+    savedViaApiKey: { type: Boolean, required: false },
   },
   {
     timestamps: true,

@@ -873,6 +873,17 @@ describe('createModelAdmission', () => {
       ['queued work', () => createCompletionMeter(user(), logger as never, 'f'), true],
       ['queued work of a key', () => createCompletionMeter(user(), logger as never, 'f', { apiKeyId: 'k1' }), false],
       [
+        'queued work an API key asked for',
+        () => createCompletionMeter(user(), logger as never, 'f', { viaApiKey: true }),
+        false,
+      ],
+      [
+        'record-only work an API key asked for',
+        () =>
+          createCompletionMeter(user(), logger as never, 'f', { viaApiKey: true, recordOnly: { dataLakeId: 'l1' } }),
+        false,
+      ],
+      [
         'a platform-chosen model',
         () => createRequestCompletionMeter(req({ keyId: 'k1' }), 'f', { systemModel: true }),
         true,

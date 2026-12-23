@@ -51,6 +51,7 @@ const handler = baseApi().post(async (req, res) => {
     try {
       await sendToQueue(getSourceQueueUrl('agentProactiveMessageQueue'), {
         sessionAgentConfigId: config.id,
+        ...(req.apiKeyInfo && { viaApiKey: true }),
       });
 
       results.push({

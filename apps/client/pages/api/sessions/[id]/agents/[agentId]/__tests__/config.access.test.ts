@@ -189,10 +189,31 @@ describe('/api/sessions/[id]/agents/[agentId]/config', () => {
       expect(data).toEqual({
         id: expect.any(String),
         userId: 'owner',
+        savedViaApiKey: false,
         'proactiveMessaging.enabled': true,
         'proactiveMessaging.activeHours': { startHour: 9, endHour: 17 },
       });
       expect(options).toEqual({ unset: ['proactiveMessaging.systemPrompt', 'proactiveMessaging.minIntervalHours'] });
+    });
+
+    it.each([
+      ['an API key', { keyId: 'key-1' }, true],
+      ['a browser session', undefined, false],
+    ])('stamps a config created or updated with %s', async (_label, apiKeyInfo, savedViaApiKey) => {
+      mockRefs.sessionFindById.mockResolvedValue(OWNED_SESSION);
+      const save = async () => {
+        const { req, res } = invoke('PUT', 'owner', body);
+        Object.assign(req, { apiKeyInfo });
+        await mockRefs.putHandler!(req, res);
+      };
+      mockRefs.findBySessionAndAgent.mockResolvedValue({ id: 'config-1', userId: 'owner', savedViaApiKey: true });
+      await save();
+      expect(mockRefs.update).toHaveBeenCalledWith(expect.objectContaining({ savedViaApiKey }), expect.anything());
+
+      mockRefs.findBySessionAndAgent.mockResolvedValue(null);
+      mockRefs.create.mockResolvedValue({ id: 'config-2' });
+      await save();
+      expect(mockRefs.create).toHaveBeenCalledWith(expect.objectContaining({ savedViaApiKey }));
     });
 
     it('allows an update-permission sharee and re-stamps userId to the sharee, not the original owner', async () => {

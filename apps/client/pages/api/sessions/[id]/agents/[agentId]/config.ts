@@ -104,6 +104,8 @@ const handler = baseApi()
       const patch: RepositoryPatch<ISessionAgentConfigDocument> = {
         id: existingConfig.id,
         userId: req.user!.id,
+        // Re-stamped with userId: a save replaces the whole prompt and schedule, so the last one decides.
+        savedViaApiKey: Boolean(req.apiKeyInfo),
       };
       for (const [key, value] of Object.entries(proactive)) {
         patch[`proactiveMessaging.${key}`] = value;
@@ -120,6 +122,7 @@ const handler = baseApi()
         agentId,
         userId: req.user!.id,
         proactiveMessaging: validatedData.proactiveMessaging,
+        savedViaApiKey: Boolean(req.apiKeyInfo),
       });
     }
 

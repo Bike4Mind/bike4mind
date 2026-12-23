@@ -21,7 +21,7 @@ import { signingKey } from '@bike4mind/server-utils/security/signingKeys';
 import { apiKeyService } from '@bike4mind/services';
 import { isTerminalCreditRefusal, readOrgModelPolicy } from '@bike4mind/common';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
-import { isOrgModelNotAllowedError } from '@bike4mind/services/llm/modelAdmission';
+import { isApiKeyRequiresSubscriptionError, isOrgModelNotAllowedError } from '@bike4mind/services/llm/modelAdmission';
 import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
 import { createCompletionMeter } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
 import * as agentProactiveMessagingService from '@bike4mind/services/agentProactiveMessagingService';
@@ -36,12 +36,17 @@ import {
 
 const agentProactiveMessageQueuePayload = z.object({
   sessionAgentConfigId: z.string(),
+  /** Set when an API key triggered the message; absent from the cron and from browser triggers. */
+  viaApiKey: z.boolean().optional(),
 });
 
 /**
  * Processes a proactive message task from the queue
  */
-async function processAgentProactiveMessage(payload: { sessionAgentConfigId: string }, logger: Logger): Promise<void> {
+async function processAgentProactiveMessage(
+  payload: z.infer<typeof agentProactiveMessageQueuePayload>,
+  logger: Logger
+): Promise<void> {
   try {
     logger.info(`Processing proactive message for config ${payload.sessionAgentConfigId}`);
 
@@ -146,13 +151,21 @@ async function processAgentProactiveMessage(payload: { sessionAgentConfigId: str
         meter: createCompletionMeter(user, logger, 'proactive agent messages', {
           sessionId: config.sessionId,
           orgModelPolicy,
+          viaApiKey: Boolean(payload.viaApiKey || config.savedViaApiKey),
         }),
         orgModelPolicy,
       });
     } catch (err) {
       // Refused before any provider call; retrying cannot help until the owner adds credits, the daily cap
-      // resets, an admin restores the account's AI access, or the org allows the model again.
-      if (!isTerminalCreditRefusal(err) && !isAiAccessRefusal(err) && !isOrgModelNotAllowedError(err)) throw err;
+      // resets, an admin restores the account's AI access, the org allows the model again, or the plan or the
+      // feature's rule admits API key calls.
+      if (
+        !isTerminalCreditRefusal(err) &&
+        !isAiAccessRefusal(err) &&
+        !isOrgModelNotAllowedError(err) &&
+        !isApiKeyRequiresSubscriptionError(err)
+      )
+        throw err;
       logger.warn(`Skipping proactive message for agent ${config.agentId}: ${(err as Error).message}`);
       return;
     }
