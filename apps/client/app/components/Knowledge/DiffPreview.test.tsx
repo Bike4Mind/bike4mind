@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { describe, expect, it, vi } from 'vitest';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -28,11 +28,13 @@ const renderPreview = () =>
 
 // jsdom does no layout, so these pin the flex rules that keep the header readable.
 describe('DiffPreview header', () => {
-  it('keeps the counters whole, on their own line when the row is too narrow', () => {
+  it('lets the counter group and the chips inside it wrap on narrow rows', () => {
     renderPreview();
     const counters = screen.getByTestId('diff-preview-counters');
 
     expect(getComputedStyle(counters).flexShrink).toBe('0');
+    expect(getComputedStyle(counters).flexWrap).toBe('wrap');
+    expect(getComputedStyle(counters).maxWidth).toBe('100%');
     for (const label of ['+1', '-1', '~2 changes']) {
       expect(within(counters).getByText(label)).toBeInTheDocument();
     }
@@ -46,12 +48,21 @@ describe('DiffPreview header', () => {
     expect(getComputedStyle(row).paddingRight).toBe(appTheme.spacing(5));
   });
 
-  it('truncates a long title and keeps the full file name on hover', () => {
+  it('uses the full title as the accessible dialog name', () => {
     renderPreview();
-    const text = within(screen.getByTestId('diff-preview-title')).getByTitle(FILE_NAME);
+    const name = `Diff Preview - ${FILE_NAME}`;
+    expect(screen.getByRole('dialog', { name })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name })).toBeInTheDocument();
+  });
 
-    expect(text).toHaveTextContent(`Diff Preview - ${FILE_NAME}`);
+  it('offers the full file name in a tooltip and includes the title in the tab order', async () => {
+    renderPreview();
+    const text = within(screen.getByTestId('diff-preview-title')).getByText(`Diff Preview - ${FILE_NAME}`);
     expect(getComputedStyle(text).textOverflow).toBe('ellipsis');
     expect(getComputedStyle(text).whiteSpace).toBe('nowrap');
+    expect(text).toHaveAttribute('tabindex', '0');
+
+    fireEvent.mouseOver(text);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(FILE_NAME);
   });
 });
