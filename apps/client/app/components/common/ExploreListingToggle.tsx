@@ -1,15 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { Box, FormControl, FormHelperText, FormLabel, Switch } from '@mui/joy';
+import { Box, Button, FormControl, FormHelperText, FormLabel, Switch, Typography } from '@mui/joy';
 import ExploreOutlinedIcon from '@mui/icons-material/ExploreOutlined';
 import { useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
+import type { ExploreAudience } from '@bike4mind/common';
+import { getBrandName } from '@client/config/general';
 import { updatePublishedListedInExplore } from '@client/app/utils/publishApi';
 import { useExploreEnabled } from '@client/app/hooks/useExploreEnabled';
 
 export const EXPLORE_LISTING_COPY = {
   label: 'Show in Explore',
   helper: 'Anyone signed in to Bike4Mind can find this page in Explore, shown with your name and avatar.',
+  // The next three apply once Explore is open to signed-out visitors.
+  everyoneHelper: 'Anyone can find this page in Explore, even without signing in. It shows your name and avatar.',
+  membersHelper: (brand: string) =>
+    `People signed in to ${brand} can find this page in Explore. It shows your name and avatar.`,
+  membersNote: "Visitors who aren't signed in can't find it yet.",
+  showToEveryone: 'Show to everyone',
+  everyoneToast: 'Now shown to everyone',
   ineligibleHelper: 'Make the page public with no passphrase to show it in Explore.',
   ownerOnlyHelper: "Only the page's owner can show it in Explore.",
   listedToast: 'Listed in Explore',
@@ -22,6 +31,9 @@ export interface ExploreListingToggleProps {
   publicId?: string;
   listed: boolean;
   onListedChange: (next: boolean) => void;
+  /** Who a listed page is shown to. A page listed before Explore opened to signed-out visitors stays at `members`. */
+  audience: ExploreAudience;
+  onAudienceChange: (next: ExploreAudience) => void;
   /** Public with no access gate: the only state the server keeps a listing in (exploreListedFilter). */
   eligible: boolean;
   /** The card shows the owner's name and avatar, so only the owner can turn it on; anyone managing it can turn it off. */
@@ -51,6 +63,8 @@ export function ExploreListingToggle({
   publicId,
   listed,
   onListedChange,
+  audience,
+  onAudienceChange,
   eligible,
   isOwner,
   disabled = false,
@@ -58,7 +72,8 @@ export function ExploreListingToggle({
 }: ExploreListingToggleProps) {
   const queryClient = useQueryClient();
   const [saving, setSaving] = useState(false);
-  const { available: exploreAvailable } = useExploreEnabled();
+  const [widening, setWidening] = useState(false);
+  const { available: exploreAvailable, publicOpen } = useExploreEnabled();
 
   // A held choice must not re-arm itself if the page is widened again later. A saved listing is the
   // parent's to clear, once its visibility or gate write has succeeded (the server clears it then).
@@ -70,30 +85,65 @@ export function ExploreListingToggle({
   if (!exploreAvailable) return null;
 
   const blockedForNonOwner = !isOwner && !listed;
+  const membersOnly = publicOpen && eligible && listed && audience === 'members';
+  const busy = saving || widening;
   const helper = !eligible
     ? EXPLORE_LISTING_COPY.ineligibleHelper
     : blockedForNonOwner
       ? EXPLORE_LISTING_COPY.ownerOnlyHelper
-      : EXPLORE_LISTING_COPY.helper;
+      : !publicOpen
+        ? EXPLORE_LISTING_COPY.helper
+        : membersOnly
+          ? EXPLORE_LISTING_COPY.membersHelper(getBrandName())
+          : EXPLORE_LISTING_COPY.everyoneHelper;
+
+  // Explore's first page counts the caller's pages that are still for signed-in people only.
+  const refreshLists = () => {
+    void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
+    void queryClient.invalidateQueries({ queryKey: ['explore'] });
+  };
 
   const onToggle = async (next: boolean) => {
-    if (saving) return;
+    if (busy) return;
+    // The text beside the switch says who will see the page, so turning it on agrees to exactly that.
+    const nextAudience: ExploreAudience = next && publicOpen ? 'everyone' : 'members';
     onListedChange(next);
+    onAudienceChange(nextAudience);
     if (!publicId) return;
     setSaving(true);
     try {
-      await updatePublishedListedInExplore(publicId, next);
+      await updatePublishedListedInExplore(publicId, next, nextAudience === 'everyone' ? nextAudience : undefined);
       toast.success(next ? EXPLORE_LISTING_COPY.listedToast : EXPLORE_LISTING_COPY.removedToast);
-      void queryClient.invalidateQueries({ queryKey: ['artifact-library'] });
+      refreshLists();
     } catch (err) {
       onListedChange(!next);
+      onAudienceChange(audience);
       toast.error(failureMessage(err));
     } finally {
       setSaving(false);
     }
   };
 
-  return (
+  const onShowToEveryone = async () => {
+    if (busy) return;
+    if (!publicId) {
+      onAudienceChange('everyone');
+      return;
+    }
+    setWidening(true);
+    try {
+      await updatePublishedListedInExplore(publicId, true, 'everyone');
+      onAudienceChange('everyone');
+      toast.success(EXPLORE_LISTING_COPY.everyoneToast);
+      refreshLists();
+    } catch (err) {
+      toast.error(failureMessage(err));
+    } finally {
+      setWidening(false);
+    }
+  };
+
+  const control = (
     <FormControl
       orientation="horizontal"
       sx={{
@@ -121,7 +171,7 @@ export function ExploreListingToggle({
       </Box>
       <Switch
         checked={listed && eligible}
-        disabled={disabled || saving || !eligible || blockedForNonOwner}
+        disabled={disabled || busy || !eligible || blockedForNonOwner}
         sx={{ flexShrink: 0 }}
         data-testid={`${testIdPrefix}-switch`}
         onChange={e => void onToggle(e.target.checked)}
@@ -129,6 +179,45 @@ export function ExploreListingToggle({
         slotProps={{ input: { 'data-testid': `${testIdPrefix}-toggle` } }}
       />
     </FormControl>
+  );
+  if (!membersOnly) return control;
+
+  return (
+    <Box>
+      {control}
+      <Box
+        data-testid={`${testIdPrefix}-audience-note`}
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 1.25,
+          mt: 1.25,
+          px: 1.5,
+          py: 1.25,
+          borderRadius: 'md',
+          bgcolor: 'background.surface2',
+        }}
+      >
+        <Typography level="body-xs" textColor="text.secondary" sx={{ flex: 1, minWidth: 0 }}>
+          {EXPLORE_LISTING_COPY.membersNote}
+        </Typography>
+        {/* Only the owner can agree to a wider audience for their name and avatar. */}
+        {isOwner && (
+          <Button
+            size="sm"
+            variant="outlined"
+            color="neutral"
+            loading={widening}
+            disabled={disabled || busy}
+            onClick={() => void onShowToEveryone()}
+            data-testid={`${testIdPrefix}-show-to-everyone-btn`}
+            sx={{ flexShrink: 0 }}
+          >
+            {EXPLORE_LISTING_COPY.showToEveryone}
+          </Button>
+        )}
+      </Box>
+    </Box>
   );
 }
 

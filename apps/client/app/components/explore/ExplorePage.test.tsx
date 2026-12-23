@@ -5,6 +5,7 @@ import { act, createEvent, fireEvent, render, screen, within } from '@testing-li
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import type { ExploreItem, ExploreRail, ExploreResponse } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { useUser } from '@client/app/contexts/UserContext';
 import type { ExploreSearch } from './exploreSearch';
 
 const h = vi.hoisted(() => ({ useExplorePages: vi.fn() }));
@@ -12,6 +13,8 @@ const h = vi.hoisted(() => ({ useExplorePages: vi.fn() }));
 vi.mock('@client/app/hooks/data/explore', () => ({
   useExplorePages: h.useExplorePages,
   useToggleReaction: () => ({ mutate: vi.fn() }),
+  isExploreClosedError: () => false,
+  useShowMyPagesToEveryone: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock('@tanstack/react-router', async () => {
   const ReactModule = await import('react');
@@ -20,6 +23,7 @@ vi.mock('@tanstack/react-router', async () => {
       ({ to, ...rest }, ref) => <a ref={ref} href={to} {...rest} />
     ),
     useNavigate: () => vi.fn(),
+    createLink: (component: unknown) => component,
   };
 });
 vi.mock('@client/app/components/BottomScrollObserver', () => ({
@@ -177,6 +181,32 @@ describe('ExplorePage', () => {
       mockQuery({ data: pages([]) });
       renderPage();
       expect(screen.getByText(/^See what people are building with .+\.$/)).toBeTruthy();
+    });
+  });
+
+  describe('audience callout', () => {
+    beforeEach(() => useUser.setState({ currentUser: { id: 'u1' } as never }));
+    afterEach(() => useUser.setState({ currentUser: null }));
+    const withCount = (membersOnlyCount: number) => {
+      const data = pages([item('a')]);
+      data.pages[0].membersOnlyCount = membersOnlyCount;
+      return { data };
+    };
+
+    it('sits between the header and the tabs while some of the pages are for signed-in people only', () => {
+      mockQuery(withCount(2));
+      renderPage();
+      const callout = screen.getByTestId('explore-audience-callout');
+      const follows = (a: Element, b: Element) =>
+        Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(follows(screen.getByTestId('explore-search-input'), callout)).toBe(true);
+      expect(follows(callout, screen.getByTestId('explore-tab-new'))).toBe(true);
+    });
+
+    it('is absent when none are', () => {
+      mockQuery(withCount(0));
+      renderPage();
+      expect(screen.queryByTestId('explore-audience-callout')).toBeNull();
     });
   });
 

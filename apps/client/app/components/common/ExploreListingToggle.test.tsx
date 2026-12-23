@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ExploreAudience } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes/themePrimitives';
+import { getBrandName } from '@client/config/general';
 import { ExploreListingToggle, EXPLORE_LISTING_COPY } from './ExploreListingToggle';
 
-const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
+const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true, publicOpen: false }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
-  useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
+  useExploreEnabled: () => ({ ready: true, ...exploreFlag }),
 }));
 vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn().mockResolvedValue({ data: {} }), delete: vi.fn() },
@@ -23,12 +25,14 @@ const appTheme = extendTheme({ ...getThemeConfig() });
 
 type HarnessProps = Partial<React.ComponentProps<typeof ExploreListingToggle>> & {
   initialListed?: boolean;
+  initialAudience?: ExploreAudience;
   onChangeSpy?: (next: boolean) => void;
 };
 
 /** Holds the value the way both sharing surfaces do, so the switch's rollback is observable. */
-function Harness({ initialListed = false, onChangeSpy, ...props }: HarnessProps) {
+function Harness({ initialListed = false, initialAudience = 'members', onChangeSpy, ...props }: HarnessProps) {
   const [listed, setListed] = useState(initialListed);
+  const [audience, setAudience] = useState(initialAudience);
   return (
     <ExploreListingToggle
       publicId="pub-1"
@@ -40,6 +44,8 @@ function Harness({ initialListed = false, onChangeSpy, ...props }: HarnessProps)
         onChangeSpy?.(next);
         setListed(next);
       }}
+      audience={audience}
+      onAudienceChange={setAudience}
     />
   );
 }
@@ -196,5 +202,93 @@ describe('ExploreListingToggle', () => {
     const textColumn = getComputedStyle(screen.getByTestId('explore-listing-text'));
     expect(textColumn.flexGrow).toBe('1');
     expect(textColumn.minWidth).toBe('0px');
+  });
+});
+
+describe('ExploreListingToggle once Explore is open to signed-out visitors', () => {
+  const EVERYONE = 'Anyone can find this page in Explore, even without signing in. It shows your name and avatar.';
+  const MEMBERS = EXPLORE_LISTING_COPY.membersHelper(getBrandName());
+  const helper = () => screen.getByTestId('explore-listing-helper').textContent;
+  const note = () => screen.queryByTestId('explore-listing-audience-note');
+  const showToEveryone = () => screen.getByTestId('explore-listing-show-to-everyone-btn') as HTMLButtonElement;
+
+  beforeEach(() => {
+    exploreFlag.publicOpen = true;
+  });
+  afterEach(() => {
+    exploreFlag.publicOpen = false;
+  });
+
+  it('says anyone can find the page before it is turned on, and lists it for everyone', async () => {
+    renderToggle();
+    expect(helper()).toBe(EVERYONE);
+    fireEvent.click(toggle());
+    await waitFor(() =>
+      expect(apiPatch).toHaveBeenCalledWith('/api/publish/artifacts/pub-1', {
+        listedInExplore: true,
+        exploreAudience: 'everyone',
+      })
+    );
+    expect(helper()).toBe(EVERYONE);
+    expect(note()).toBeNull();
+  });
+
+  it('keeps a page listed earlier for signed-in people only, and says so', () => {
+    renderToggle({ initialListed: true });
+    expect(helper()).toBe(MEMBERS);
+    expect(note()).toHaveTextContent("Visitors who aren't signed in can't find it yet.");
+    expect(apiPatch).not.toHaveBeenCalled();
+  });
+
+  it('shows such a page to everyone only when its owner asks', async () => {
+    const { invalidate } = renderToggle({ initialListed: true });
+    fireEvent.click(showToEveryone());
+    expect(showToEveryone().disabled).toBe(true);
+    expect(toggle().disabled).toBe(true);
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('Now shown to everyone'));
+    expect(apiPatch.mock.calls).toEqual([
+      ['/api/publish/artifacts/pub-1', { listedInExplore: true, exploreAudience: 'everyone' }],
+    ]);
+    expect(note()).toBeNull();
+    expect(helper()).toBe(EVERYONE);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['explore'] });
+  });
+
+  it('keeps the note when showing it to everyone fails', async () => {
+    apiPatch.mockRejectedValueOnce(new Error('nope'));
+    renderToggle({ initialListed: true });
+    fireEvent.click(showToEveryone());
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("Couldn't update Explore. Try again."));
+    expect(helper()).toBe(MEMBERS);
+    expect(note()).toBeInTheDocument();
+  });
+
+  it('puts the earlier audience back when turning the listing off fails', async () => {
+    apiPatch.mockRejectedValueOnce(new Error('nope'));
+    renderToggle({ initialListed: true, initialAudience: 'everyone' });
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+    expect(toggle().checked).toBe(true);
+    expect(helper()).toBe(EVERYONE);
+    expect(note()).toBeNull();
+  });
+
+  it('does not let someone else who manages the page widen its audience', () => {
+    renderToggle({ initialListed: true, isOwner: false });
+    expect(note()).toBeInTheDocument();
+    expect(screen.queryByTestId('explore-listing-show-to-everyone-btn')).toBeNull();
+  });
+
+  it('before the first publish only holds the wider audience', () => {
+    renderToggle({ publicId: undefined, initialListed: true });
+    fireEvent.click(showToEveryone());
+    expect(note()).toBeNull();
+    expect(apiPatch).not.toHaveBeenCalled();
+  });
+
+  it('shows no note on a page that cannot be listed', () => {
+    renderToggle({ initialListed: true, eligible: false });
+    expect(note()).toBeNull();
+    expect(helper()).toBe(EXPLORE_LISTING_COPY.ineligibleHelper);
   });
 });
