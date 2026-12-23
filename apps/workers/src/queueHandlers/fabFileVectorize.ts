@@ -158,8 +158,8 @@ function classifyVectorizeFailure(err: unknown, fromProvider: boolean): Vectoriz
   if (
     isTerminalCreditRefusal(err) ||
     isAiAccessRefusal(err) ||
-    // A closed or paused window clears without the owner; only an oversized request does not.
-    (err instanceof fileEmbeddingService.FileEmbeddingSpendDeniedError && err.reason === 'oversized') ||
+    // Every window refusal: a free repair takes no reservation, so retrying one would lift the limit.
+    err instanceof fileEmbeddingService.FileEmbeddingSpendDeniedError ||
     (err instanceof dataLakeService.EmbeddingSpendDeniedError && !err.retryable)
   ) {
     return 'access';
@@ -493,8 +493,11 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       let billingOrganization: Awaited<ReturnType<typeof organizationRepository.findById>> = null;
       let fileWindowGrant: fileEmbeddingService.FileEmbeddingWindowGrant | null = null;
       // A repair charges the owner nothing, so it must not use up their window either; the account
-      // block that the credit reservation would have enforced is asserted directly.
-      if (!spendScope && payload.repair) assertAiAccessAllowed(user);
+      // block and the administrator pause are still asserted directly.
+      if (!spendScope && payload.repair) {
+        assertAiAccessAllowed(user);
+        await fileEmbeddingService.assertFileEmbeddingNotPaused({ adminSettings: adminSettingsRepository }, logger);
+      }
       if (!spendScope && !payload.repair) {
         // Per-user window, reserved before any credit hold so a refused file is never charged.
         // Released on every caught failure before the embed succeeds; a crash before release is
