@@ -1,11 +1,27 @@
-import { FC } from 'react';
-import { Box, Card, Typography, Button, Input, IconButton, Stack, Select, Option, Divider, Tooltip } from '@mui/joy';
+import { FC, useState } from 'react';
+import {
+  Box,
+  Card,
+  Typography,
+  Button,
+  Input,
+  IconButton,
+  Modal,
+  ModalClose,
+  ModalDialog,
+  Stack,
+  Divider,
+  Tooltip,
+} from '@mui/joy';
 import CloseIcon from '@mui/icons-material/Close';
 import KeyboardArrowDown from '@mui/icons-material/KeyboardArrowDown';
 import { ResearchModeConfiguration } from '@client/app/types/ResearchMode';
-import { ChatModelName, ChatModels, NO_TEMPERATURE_MODELS } from '@bike4mind/common';
+import { ChatModelName, NO_TEMPERATURE_MODELS, type ModelInfo } from '@bike4mind/common';
 import { useAccessibleModels } from '@client/app/hooks/useAccessibleModels';
-import { menuSurfaceSx, selectListboxSx } from '@client/app/components/layouts/Notebook/Sidenav/menuSurfaceSx';
+import { useAdminSettings } from '@client/app/contexts/AdminSettingsContext';
+import { sortModelsForPicker } from '@client/app/utils/modelRanking';
+import { resolveRecommendedModelIds } from '@client/app/utils/recommendedModels';
+import ModelSelection from '../ModelSelection';
 
 interface ResearchConfigPanelProps {
   index: number;
@@ -58,16 +74,32 @@ const ParameterField: FC<{
   </Box>
 );
 
+// Superseded models are considered only when no current one is available.
+const pickDefaultModel = (models: ModelInfo[], recommendedIds: string[]): ModelInfo | undefined => {
+  const enabled = models.filter(m => !m.disabled);
+  const current = enabled.filter(m => !m.isSuperseded);
+  const candidates = current.length > 0 ? current : enabled;
+  const recommendedId = recommendedIds.find(id => candidates.some(m => m.id === id));
+  return candidates.find(m => m.id === recommendedId) ?? sortModelsForPicker(candidates)[0];
+};
+
 export const ResearchConfigPanel: FC<ResearchConfigPanelProps> = ({ index, config, onUpdate, onRemove }) => {
   const { accessibleTextModels } = useAccessibleModels();
+  const { getSetting, getSettingObject } = useAdminSettings();
+  const [pickerOpen, setPickerOpen] = useState(false);
   const isEmpty = !config;
 
   // Use accessible text models only (filtered by user role/permissions)
   const textModels = accessibleTextModels || [];
 
-  // Full name of the currently-selected model, for the hover tooltip below (the Select
-  // is deliberately narrow and clips the label - see the Tooltip around it).
+  const defaultModel = pickDefaultModel(
+    textModels,
+    resolveRecommendedModelIds(getSettingObject<string[]>('recommendedModelIds', []), getSetting('DefaultAPIModel'))
+  );
+
+  // A retired model is missing from textModels, so fall back to what the saved slot knows.
   const selectedModel = config ? textModels.find(m => m.id === config.model) : undefined;
+  const modelName = selectedModel?.name ?? config?.label ?? config?.model ?? '';
 
   // Newer Anthropic models (Opus 4.7/4.8, Sonnet 5, Fable 5) reject temperature/
   // top_p/top_k with a 400 - hide the sampling-parameter inputs for them, matching
@@ -110,7 +142,8 @@ export const ResearchConfigPanel: FC<ResearchConfigPanelProps> = ({ index, confi
                 enabled: true,
                 // Cast is safe today: the catalog has no row for the dated snapshots supportedChatModels
                 // excludes, so they never reach textModels. Add a supportedChatModels.safeParse here if one is added.
-                model: (textModels[0]?.id as ChatModelName) || ChatModels.GPT4_1,
+                // With no model, omit the key: the parent spreads this over the chat's current model.
+                ...(defaultModel && { model: defaultModel.id as ChatModelName }),
                 parameters: {
                   temperature: 0.7,
                   maxTokens: 4096,
@@ -135,46 +168,35 @@ export const ResearchConfigPanel: FC<ResearchConfigPanelProps> = ({ index, confi
         </Box>
       ) : (
         <>
-          {/* Model Dropdown */}
+          {/* Model picker */}
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-            {/* The Select is deliberately narrow (minWidth 0) in the 4-across grid, so the
-                selected label hard-clips (SelectButton is nowrap + overflow:hidden). Wrap the
-                whole Select in a Tooltip so the full model name is discoverable on hover.
-                Wrapping the control - rather than the value inside the button via renderValue -
-                keeps the hover target reliable (a Tooltip nested in the button doesn't fire). */}
-            <Tooltip
-              title={selectedModel?.name ?? ''}
-              placement="top"
-              disableHoverListener={!selectedModel?.name}
-              sx={{ maxWidth: 320 }}
-            >
-              <Select
+            {/* The button is narrow in the 4-across grid and clips the name, so the Tooltip carries it in full. */}
+            <Tooltip title={modelName} placement="top" sx={{ maxWidth: 320 }}>
+              <Button
                 data-testid="research-model-select"
+                variant="outlined"
+                color="neutral"
                 size="sm"
-                value={config.model || ''}
-                onChange={(_, value) => value && onUpdate({ model: value as ChatModelName })}
-                indicator={<KeyboardArrowDown sx={{ color: 'text.primary', fontSize: '12px' }} />}
-                placeholder="Select a model"
+                aria-haspopup="dialog"
+                aria-label={`Model: ${modelName}`}
+                onClick={() => setPickerOpen(true)}
+                endDecorator={<KeyboardArrowDown sx={{ color: 'text.primary', fontSize: '12px' }} />}
                 sx={{
                   fontSize: '14px',
-                  // minWidth: 0 lets the Select shrink inside the narrow 4-across card so
-                  // the fixed-size close button beside it stays in-bounds (was minWidth 120px +
-                  // mr 16px, which overflowed the card and clipped the X).
+                  fontWeight: 'normal',
+                  justifyContent: 'space-between',
+                  // minWidth: 0 lets the button shrink so the close button beside it stays in-bounds.
                   minWidth: 0,
                   flex: 1,
                 }}
-                slotProps={{
-                  listbox: {
-                    sx: theme => ({ ...menuSurfaceSx(theme), ...selectListboxSx(theme) }),
-                  },
-                }}
               >
-                {textModels.map(model => (
-                  <Option key={model.id} value={model.id}>
-                    {model.name}
-                  </Option>
-                ))}
-              </Select>
+                <Box
+                  component="span"
+                  sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                >
+                  {modelName}
+                </Box>
+              </Button>
             </Tooltip>
 
             {/* Close button */}
@@ -192,6 +214,43 @@ export const ResearchConfigPanel: FC<ResearchConfigPanelProps> = ({ index, confi
               <CloseIcon sx={{ fontSize: '18px' }} />
             </IconButton>
           </Box>
+
+          {pickerOpen && (
+            <Modal
+              open
+              onClose={() => setPickerOpen(false)}
+              sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            >
+              <ModalDialog
+                data-testid="research-model-modal"
+                sx={{
+                  width: 'min(820px, 92vw)',
+                  height: '85vh',
+                  maxWidth: '92vw',
+                  maxHeight: 'none',
+                  p: 0,
+                  overflow: 'hidden',
+                }}
+              >
+                <ModalClose data-testid="research-model-close" />
+                <Box sx={{ overflowY: 'auto', height: '100%', p: 3 }}>
+                  <ModelSelection
+                    model={config.model}
+                    setModel={id => onUpdate({ model: id as ChatModelName })}
+                    onSelectionComplete={() => setPickerOpen(false)}
+                    imageModel={false}
+                    modelFilter="text"
+                    hideManageModels
+                    stickyHeader={
+                      <Typography level="title-md" sx={{ pr: 5, pb: 1 }}>
+                        Configuration {index + 1} model
+                      </Typography>
+                    }
+                  />
+                </Box>
+              </ModalDialog>
+            </Modal>
+          )}
 
           <Stack spacing={3}>
             {/* Context and Max Output */}
