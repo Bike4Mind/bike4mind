@@ -57,6 +57,8 @@ const ChunkFabFilePayload = z.object({
   chunkSize: z.coerce.number().int().positive().optional().catch(undefined),
   // A free repair does not charge the owner for resumed fan-out.
   repair: z.boolean().optional(),
+  // Forwarded to the vectorize handler: free, but still counted against the owner's embedding window.
+  enforceSpendWindow: z.boolean().optional(),
   // Binds an automatic repair to the sweep claim for these chunks.
   repairAttemptedAt: z.number().int().positive().optional(),
   // Binds an owner Retry to its claim regardless of whether it is billed.
@@ -132,8 +134,9 @@ async function enqueueVectorizeBatches(params: {
   origin?: string;
   lakeId?: string;
   repair?: boolean;
+  enforceSpendWindow?: boolean;
 }): Promise<number> {
-  const { fabFileId, userId, embeddingModel, chunkIds, batchSize, origin, lakeId, repair } = params;
+  const { fabFileId, userId, embeddingModel, chunkIds, batchSize, origin, lakeId, repair, enforceSpendWindow } = params;
   const queueUrl = Resource.fabFileVectorizeQueue.url;
   if (!queueUrl) throw new Error('Vectorize queue URL not found');
 
@@ -154,6 +157,7 @@ async function enqueueVectorizeBatches(params: {
         origin,
         lakeId,
         repair,
+        enforceSpendWindow,
       })
     )
   );
@@ -699,7 +703,7 @@ async function resumeVectorizeEnqueue(
   },
   userId: string,
   defaultEmbeddingModel: string,
-  provenance: { origin?: string; lakeId?: string; repair?: boolean },
+  provenance: { origin?: string; lakeId?: string; repair?: boolean; enforceSpendWindow?: boolean },
   isAutomaticRepair: boolean,
   isOwnerRetry: boolean
 ): Promise<void> {
@@ -823,8 +827,17 @@ async function resumeVectorizeEnqueue(
 
 export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   const body = event.Records[0].body;
-  const { fabFileId, userId, chunkSize, origin, lakeId, repair, repairAttemptedAt, retryAttemptedAt } =
-    ChunkFabFilePayload.parse(JSON.parse(body));
+  const {
+    fabFileId,
+    userId,
+    chunkSize,
+    origin,
+    lakeId,
+    repair,
+    enforceSpendWindow,
+    repairAttemptedAt,
+    retryAttemptedAt,
+  } = ChunkFabFilePayload.parse(JSON.parse(body));
   const isAutomaticRepair = repair === true && repairAttemptedAt !== undefined;
   const isOwnerRetry = retryAttemptedAt !== undefined;
 
@@ -1037,7 +1050,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
           fabFile,
           userId,
           defaultEmbeddingModel,
-          { origin, lakeId, repair: repair && !rechunkedSinceSend },
+          { origin, lakeId, repair: repair && !rechunkedSinceSend, enforceSpendWindow },
           isAutomaticRepair,
           isOwnerRetry
         );
