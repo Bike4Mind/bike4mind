@@ -210,7 +210,7 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
       return (
         <Stack>
           <Tooltip title={formatUtc(date)}>
-            <Typography component="time" dateTime={date.toISOString()} tabIndex={0} level="body-sm" noWrap>
+            <Typography component="time" dateTime={date.toISOString()} tabIndex={0} level="body-sm">
               {relativeTime(date, now)}
             </Typography>
           </Tooltip>

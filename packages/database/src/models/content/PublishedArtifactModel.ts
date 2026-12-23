@@ -241,6 +241,8 @@ const PublishedArtifactSchema = new Schema(
       enum: ['private', 'project', 'organization', 'public'],
       default: 'private',
     },
+    // The organization an organization-visible user or project page is shared with (organizationAudience.ts).
+    organizationId: { type: String, default: null },
     gatedToGroupId: { type: String },
 
     /** The share links minted for this artifact, revoked ones included (a revoked entry is
@@ -444,6 +446,11 @@ for (const period of ['day', 'week', 'month'] as const) {
 }
 PublishedArtifactSchema.index({ moderationStatus: 1, reportCount: -1 }); // admin moderation queue
 PublishedArtifactSchema.index({ tier: 1, scopeId: 1, deletedAt: 1 }); // org-scope quota aggregation
+// Personal and project pages shared with an organization, for that org's members' page list.
+PublishedArtifactSchema.index(
+  { organizationId: 1, visibility: 1 },
+  { partialFilterExpression: { organizationId: { $type: 'string' }, deletedAt: null } }
+);
 // Multikey over tags[] for the management tab's tag filter, which is owner-scoped - hence the
 // ownerId prefix. Its rows+total query applies the filter in a LEADING $match for exactly this
 // reason; a narrowing inside a $facet sub-pipeline cannot reach an index at all.
