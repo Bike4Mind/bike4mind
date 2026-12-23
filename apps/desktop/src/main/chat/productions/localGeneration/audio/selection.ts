@@ -34,7 +34,7 @@ const SOUND_WORDS = wordTable<SfxKind>({
   click: 'click tap tick switch toggle snap shutter',
   pop: 'pop drop plop bubble blip pluck',
   hit: 'hit impact thud thump boom slam punch knock bang clink clang clank rumble',
-  chime: 'chime bell ding ting ping jingle sparkle shimmer twinkle',
+  chime: 'chime bell ding ting ping beep ringing ringtone jingle sparkle shimmer twinkle',
   riser: 'riser swell buildup uplifter crescendo',
   keyboard: 'keyboard keystroke keypress typewriter typing',
 });

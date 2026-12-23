@@ -60,6 +60,8 @@ describe('sound effect variety', () => {
     ['kind:ding', 'chime'],
     ['no loud whoosh, just a soft click', 'click'],
     ['not too loud whoosh', 'whoosh'],
+    ['soft beep', 'chime'],
+    ['a phone ringing', 'chime'],
   ])('reads "%s" as a %s', (prompt, kind) => {
     expect(sfx(prompt).sfxKind).toBe(kind);
   });
