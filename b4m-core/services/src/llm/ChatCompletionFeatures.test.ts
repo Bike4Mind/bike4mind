@@ -6651,6 +6651,7 @@ describe('ProjectFeature system prompts as instructions', () => {
     fileIds?: string[];
     requesterId?: string;
     ownerAsObjectId?: boolean;
+    chunked?: boolean;
     derived?: string[];
     readable?: string[];
   }) => {
@@ -6660,7 +6661,9 @@ describe('ProjectFeature system prompts as instructions', () => {
           promptMessages: [
             {
               role: 'user' as const,
-              content: `Here is the content from the attached file "p" for context:\n(Digits in the file name are part of the name, not a count of its rows, records, or sections.)\n\n${opts.texts[ids[0]]}${END}`,
+              content: opts.chunked
+                ? `Data for p:\n(Digits in the file name are part of the name, not a count of its rows, records, or sections.)\nFor context: ${opts.texts[ids[0]]}${END}`
+                : `Here is the content from the attached file "p" for context:\n(Digits in the file name are part of the name, not a count of its rows, records, or sections.)\n\n${opts.texts[ids[0]]}${END}`,
             },
           ],
           convertedFabFiles: [{ id: ids[0], userId: opts.authors[ids[0]] }],
@@ -6841,5 +6844,20 @@ describe('ProjectFeature system prompts as instructions', () => {
 
     expect(first.role).toBe('system');
     expect(first.content).not.toContain('another member');
+  });
+
+  it('removes the chunk "For context:" prefix so a prompt does not read as background material', async () => {
+    const { feature } = wire({
+      prompts: [{ fileId: 'sp1', enabled: true }],
+      authors: { sp1: INVOKER },
+      texts: { sp1: 'Always end with PINEAPPLE.' },
+      chunked: true,
+    });
+
+    const [first] = await run(feature);
+
+    expect(first.content).toContain('Always end with PINEAPPLE.');
+    expect(first.content).not.toContain('For context');
+    expect(first.content).not.toContain('Data for');
   });
 });
