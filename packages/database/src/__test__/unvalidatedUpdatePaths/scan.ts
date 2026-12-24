@@ -26,7 +26,10 @@ export interface ScannedWrite {
   constraints: Constraint[];
   /** `relative/file.ts#Class.method` (or `#function`). */
   writer: string;
-  /** The call carries `runValidators` (directly or through the McpConnection `withValidators` helper). */
+  /**
+   * The call carries `runValidators` (directly or through the McpConnection `withValidators` helper) and is not an
+   * aggregation-pipeline update, which Mongoose never validates.
+   */
   runValidators: boolean;
   /**
    * Every value this writer stores at the path, when all of them are literals in the source (a fixed
@@ -274,7 +277,11 @@ export function scanUpdateWrites(
         const paths = model ? byModel.get(model) : undefined;
         if (model && paths) {
           const options = node.arguments[2];
-          const runValidators = options ? VALIDATED_OPTIONS.test(options.getText(source)) : false;
+          // Mongoose skips update validators on an aggregation-pipeline update, whatever the options say.
+          const runValidators =
+            !ts.isArrayLiteralExpression(node.arguments[1]!) &&
+            !!options &&
+            VALIDATED_OPTIONS.test(options.getText(source));
           const writer = `${rel}#${className ? `${className}.` : ''}${member ?? '<anonymous>'}`;
           for (const { path: key, value } of writtenKeys(node.arguments[1]!)) {
             // A key writes its own path and, when it sets a whole subdocument, every constrained path below it.

@@ -2,7 +2,12 @@ import { describe, it, expect, vi } from 'vitest';
 import type { AgentStep, ServerAgentDefinition } from '@bike4mind/agents';
 import type { ICompletionBackend } from '@bike4mind/llm-adapters';
 import type { Logger } from '@bike4mind/observability';
-import { ServerSubagentOrchestrator, type ServerSubagentTracker } from './ServerSubagentOrchestrator';
+import { getTurnsCost, usdToCreditsExpected, type ModelInfo } from '@bike4mind/common';
+import {
+  ServerSubagentOrchestrator,
+  type ServerSubagentTracker,
+  type SubagentSpend,
+} from './ServerSubagentOrchestrator';
 
 /**
  * Regression coverage for issue #35: a long streamed no-tool subagent reply
@@ -122,5 +127,35 @@ describe('ServerSubagentOrchestrator step streaming (issue #35)', () => {
     expect(finalAnswerSteps).toHaveLength(1);
     expect(finalAnswerSteps[0].step.content).toBe(FINAL_MARKDOWN);
     expect(finalAnswerSteps[0].iteration).toBe(0);
+  });
+
+  it('prices what the run has spent so far when a step handler asks', async () => {
+    const spends: SubagentSpend[] = [];
+    const tracker: ServerSubagentTracker = {
+      onStart: vi.fn().mockResolvedValue('child-exec-id'),
+      onStep: vi.fn(async ({ step, readSpend }) => {
+        if (step.type === 'final_answer') spends.push(readSpend());
+      }),
+      onComplete: vi.fn().mockResolvedValue(undefined),
+      onFailure: vi.fn().mockResolvedValue(undefined),
+    };
+    const model = {
+      id: 'claude-sonnet-4-6',
+      pricing: { 1_000_000: { input: 0.003, output: 0.015 } },
+    } as unknown as ModelInfo;
+    const orchestrator = new ServerSubagentOrchestrator({
+      userId: 'u1',
+      llm: makeStreamingLlm(),
+      logger: makeLogger(),
+      parentTools: [],
+      availableModels: [model],
+      tracker,
+    });
+
+    await orchestrator.delegateToAgent({ task: 'Write a summary with findings', agentDef: makeAgentDef() });
+
+    const turnUsage = [{ inputTokens: 100, outputTokens: 500 }];
+    expect(spends).toEqual([{ credits: usdToCreditsExpected(getTurnsCost(model, turnUsage)), turnUsage }]);
+    expect(spends[0].credits).toBeGreaterThan(0);
   });
 });

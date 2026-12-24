@@ -6,7 +6,7 @@
  */
 
 import { visibleReplyText, type AgentExecutionStatusResponse, type AgentExecutionStep } from '@bike4mind/common';
-import type { AgentExecutionTrace } from '@server/utils/loadAgentExecutionTrace';
+import type { AgentExecutionTrace } from '@bike4mind/server-utils/utils/loadAgentExecutionTrace';
 
 // `visibleReplyText` keeps interior whitespace for slot joining, so whatever follows a
 // stripped </think> would otherwise lead the published text.

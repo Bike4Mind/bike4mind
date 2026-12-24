@@ -7,7 +7,7 @@ import {
   recordAdminNonMemberBilling,
   type BillingAuditTransport,
 } from '@bike4mind/server-utils/utils/orgBillingAudit';
-import { MISMATCH_MESSAGE, apiKeyBillingOrgId } from './apiKeyBillingOrg';
+import { MISMATCH_MESSAGE, apiKeyBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 
 type CompletionBillingApiKey = Pick<Express.ApiKeyInfo, 'billingOwnerType' | 'organizationId' | 'scopes'>;
 

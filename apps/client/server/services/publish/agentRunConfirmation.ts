@@ -29,7 +29,7 @@ import {
   startAgentExecution,
   type StartAgentExecutionInput,
   type StartAgentExecutionResult,
-} from '@server/utils/startAgentExecution';
+} from '@bike4mind/server-utils/utils/startAgentExecution';
 import { ConfirmationRequiredError } from './exposureCeiling';
 
 /**

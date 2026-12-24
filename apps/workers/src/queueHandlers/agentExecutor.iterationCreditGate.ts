@@ -71,7 +71,10 @@ export interface IterationCreditGateArgs {
 }
 
 export interface IterationCreditGateDeps {
-  markFailed(executionId: string, error: { message: string }): Promise<void>;
+  markFailed(
+    executionId: string,
+    error: { message: string; failureReason?: 'insufficient_credits' | 'credit_cap' | 'spend_cap' }
+  ): Promise<void>;
   sendWs(action: string, payload: Record<string, unknown>): Promise<void>;
   persistRunAsQuest(executionId: string, message: string): Promise<void>;
   logger: Pick<Logger, 'warn'>;
@@ -100,7 +103,12 @@ export async function stopUnfundedIteration(
 
   const spendCapMessage = await args.checkSpendCap(nextIterationCredits(args.modelInfo, args.lastInputTokens));
   if (spendCapMessage === null) return false;
-  await stopRun(args, deps, spendCapMessage, `Stopped: ${spendCapMessage}`);
+  // Not insufficient_credits: the payer has credits; the new account's spend cap stopped the run.
+  await stopRun(args, deps, {
+    message: spendCapMessage,
+    failureReason: 'spend_cap',
+    stopped: `Stopped: ${spendCapMessage}`,
+  });
   return true;
 }
 
@@ -112,22 +120,11 @@ export async function stopOutOfCredits(
   args: Pick<IterationCreditGateArgs, 'executionId' | 'snapshot'>,
   deps: IterationCreditGateDeps
 ): Promise<void> {
-  await stopRun(args, deps, 'Insufficient credits to continue agent execution', 'Stopped: out of credits.');
-}
-
-async function stopRun(
-  args: Pick<IterationCreditGateArgs, 'executionId' | 'snapshot'>,
-  deps: IterationCreditGateDeps,
-  failureMessage: string,
-  stoppedMessage: string
-): Promise<void> {
-  const { steps, partialAnswer } = args.snapshot();
-  await deps.markFailed(args.executionId, { message: failureMessage });
-  await deps.sendWs('failed', { executionId: args.executionId, reason: 'insufficient_credits', partialResult: steps });
-  await deps.persistRunAsQuest(
-    args.executionId,
-    partialAnswer ? `${stoppedMessage} Partial response:\n\n${partialAnswer}` : stoppedMessage
-  );
+  await stopRun(args, deps, {
+    message: 'Insufficient credits to continue agent execution',
+    failureReason: 'insufficient_credits',
+    stopped: 'Stopped: out of credits.',
+  });
 }
 
 export interface IterationAccountGateArgs {
@@ -155,6 +152,92 @@ export async function stopBlockedAccountIteration(
   await deps.sendWs('failed', { executionId: args.executionId, reason: 'account_blocked', partialResult: steps });
   await deps.persistRunAsQuest(args.executionId, `Stopped: ${denial}`);
   return true;
+}
+
+export interface IterationCapGateArgs extends Omit<
+  IterationCreditGateArgs,
+  'readBalance' | 'checkSpendCap' | 'modelInfo'
+> {
+  /** Unknown model: the next iteration is priced at 0, so the run stops once its spend reaches the cap. */
+  modelInfo: ModelInfo | null | undefined;
+  /** The run's `creditCap`, set by the loop scheduler at dispatch. */
+  creditCap: number;
+  /** The run's live `totalCreditsUsed`, re-read so it includes the iteration that just settled. */
+  readSpent: () => Promise<number>;
+}
+
+export const RUN_CREDIT_CAP_MESSAGE = "Stopped at this run's credit cap";
+
+const crossesCreditCap = (spent: number, next: number, creditCap: number): boolean =>
+  spent >= creditCap || spent + next > creditCap;
+
+/**
+ * Stops the run before an iteration that could take its spend past its `creditCap`, whether or not
+ * credits are enforced. An iteration already started settles in full, and in-process subagent spend is
+ * only seen at the next check, so a run can end above its cap by that much.
+ */
+export async function stopCappedIteration(args: IterationCapGateArgs, deps: IterationCreditGateDeps): Promise<boolean> {
+  const spent = await args.readSpent();
+  const next = args.modelInfo ? nextIterationCredits(args.modelInfo, args.lastInputTokens) : 0;
+  if (!crossesCreditCap(spent, next, args.creditCap)) return false;
+
+  deps.logger.warn('[Credits] Next iteration could cross the run credit cap; stopping execution', {
+    spent,
+    nextIterationCredits: next,
+    creditCap: args.creditCap,
+    iterationIndex: args.iterationIndex,
+  });
+  await stopRun(args, deps, {
+    message: RUN_CREDIT_CAP_MESSAGE,
+    failureReason: 'credit_cap',
+    stopped: "Stopped: reached this run's credit cap.",
+  });
+  return true;
+}
+
+/**
+ * The `stopCappedIteration` rule for a background subagent, which shares the cap of the loop run that spawned it
+ * with that run and its other background subagents (`readPoolSpent`). Resolves to the refusal message, or null.
+ * Subagents check on their own schedules, so each can end about one iteration past the cap, plus whatever its own
+ * in-process delegations spent: those are only seen once they finish.
+ */
+export function createSharedCapReader(deps: {
+  creditCap: number;
+  modelInfo: ModelInfo | null | undefined;
+  readPoolSpent: () => Promise<number>;
+  logger: Pick<Logger, 'warn'>;
+}): (lastInputTokens: number) => Promise<string | null> {
+  return async lastInputTokens => {
+    const spent = await deps.readPoolSpent();
+    const next = deps.modelInfo ? nextIterationCredits(deps.modelInfo, lastInputTokens) : 0;
+    if (!crossesCreditCap(spent, next, deps.creditCap)) return null;
+    deps.logger.warn('[Credits] Next iteration could cross the shared run credit cap; stopping subagent', {
+      spent,
+      nextIterationCredits: next,
+      creditCap: deps.creditCap,
+    });
+    return RUN_CREDIT_CAP_MESSAGE;
+  };
+}
+
+async function stopRun(
+  args: Pick<IterationCreditGateArgs, 'executionId' | 'snapshot'>,
+  deps: IterationCreditGateDeps,
+  stop: { message: string; failureReason: 'insufficient_credits' | 'credit_cap' | 'spend_cap'; stopped: string }
+): Promise<void> {
+  const { steps, partialAnswer } = args.snapshot();
+  await deps.markFailed(args.executionId, { message: stop.message, failureReason: stop.failureReason });
+  await deps.sendWs('failed', {
+    executionId: args.executionId,
+    reason: stop.failureReason,
+    // The client renders a spend cap stop by its message (IterationStream); the others have fixed copy.
+    ...(stop.failureReason === 'spend_cap' && { message: stop.message }),
+    partialResult: steps,
+  });
+  await deps.persistRunAsQuest(
+    args.executionId,
+    partialAnswer ? `${stop.stopped} Partial response:\n\n${partialAnswer}` : stop.stopped
+  );
 }
 
 /** The `failed` event reason (and subagent error) for a run stopped by a spend freeze. */
@@ -222,7 +305,7 @@ export function createSubagentAccountCheck(deps: {
     }
     if (!reason || denied) return;
     denied = true;
-    deps.logger.warn('[Account] Account can no longer use AI; stopping subagent', { childExecutionId });
+    deps.logger.warn('[Account] Spend refused; stopping subagent', { childExecutionId, reason });
     deps.onDenied(reason);
   };
 }

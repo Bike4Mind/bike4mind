@@ -20,7 +20,7 @@ import { getOrCreateSession } from '@bike4mind/server-utils/managers/sessionMana
 import { fileInputsAllowedFor } from '@bike4mind/server-utils/files/fileScopes';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
-import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
+import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';

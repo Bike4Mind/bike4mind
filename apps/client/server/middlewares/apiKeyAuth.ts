@@ -19,7 +19,7 @@ import { ApiKeyUsageManager } from '@bike4mind/server-utils/managers/apiKeyUsage
 import { getClientIp } from '@bike4mind/server-utils/utils/ip';
 import { flattenHeaders } from '@bike4mind/server-utils/utils/flattenHeaders';
 import { resolveRequestMcpClient } from '@bike4mind/server-utils/utils/resolveRequestUsageSource';
-import { exchangeAttribution, resolveApiKeyOwnerType } from '@server/utils/resolveApiKeyOwnerType';
+import { exchangeAttribution, resolveApiKeyOwnerType } from '@bike4mind/server-utils/utils/resolveApiKeyOwnerType';
 import { extractApiKeyFromHeaders } from '@bike4mind/server-utils/utils/apiKeyRateLimitCheck';
 import { createHash } from 'crypto';
 import type { z } from 'zod';

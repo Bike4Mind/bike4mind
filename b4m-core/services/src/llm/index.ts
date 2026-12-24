@@ -57,6 +57,7 @@ export {
 } from './agents/ServerSubagentOrchestrator';
 export type {
   ServerSubagentTracker,
+  SubagentSpend,
   SubagentHandoffSignal,
   SubagentDispatchConfig,
   ChildExecutionStatus,

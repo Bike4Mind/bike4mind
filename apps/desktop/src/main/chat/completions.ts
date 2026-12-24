@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isAxiosError, type AxiosInstance, type AxiosResponse } from 'axios';
 import {
   isToolChangeMessage,
+  LOOP_RUN_HEADER,
   RUN_BUDGET_EXHAUSTED_ERROR_CODE,
   type CompletionRunAttribution,
   type PromptCacheTtl,
@@ -173,9 +174,17 @@ export interface CompletionRequest {
   run?: CompletionRunAttribution;
   /** Set when the tools were left out because the model's fixed context cannot hold them: Desktop's prompt plus tools. */
   toolPromptTokens?: number;
+  /**
+   * The loop run this request works for, sent as LOOP_RUN_HEADER so the server counts its credits
+   * against the loop's daily budget. Set only in a loop runner session.
+   */
+  loopRunId?: string;
   /** Set when the tools were left out because the listed model reports no tool support. */
   toolsUnsupported?: true;
 }
+
+/** The contract's header; the server adds the call's credits to that loop run. */
+export { LOOP_RUN_HEADER };
 
 /**
  * Stream one completion, calling `onEvent` for each decoded SSE event.
@@ -312,7 +321,10 @@ async function streamOnce(
           responseType: 'stream',
           signal,
           timeout: COMPLETION_HEADER_TIMEOUT_MS,
-          headers: { 'X-Request-ID': requestId },
+          headers: {
+            'X-Request-ID': requestId,
+            ...(request.loopRunId ? { [LOOP_RUN_HEADER]: request.loopRunId } : {}),
+          },
         }
       );
     } catch (err) {
@@ -332,7 +344,7 @@ async function streamOnce(
           throw exhausted;
         }
       }
-      const failure = toRequestError(err, body?.message);
+      const failure = toRequestError(err, body?.message, body?.errorCode);
       logError(failure, 'request', context, {
         ...(isAxiosError(err) && err.response?.status ? { status: err.response.status } : {}),
         ...(isAxiosError(err) && !err.response?.status && err.code ? { code: err.code } : {}),
@@ -489,6 +501,17 @@ export class RunNotFoundError extends Error {
   }
 }
 
+/** No connection to the server opened at all, so the request never reached it and nothing was billed. */
+export class Bike4MindUnreachableError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('Cannot reach the Bike4Mind server. Check the environment and your connection.', options);
+    this.name = 'Bike4MindUnreachableError';
+  }
+}
+
+/** Connect-phase codes only: a reset or timeout may have reached the server, so those stay ordinary failures. */
+const UNREACHABLE_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH']);
+
 export function isRunNotFound(error: unknown, body: ErrorBody | undefined): boolean {
   return isAxiosError(error) && error.response?.status === 404 && body?.errorCode === 'run_not_found';
 }
@@ -543,7 +566,13 @@ export async function withRunFallback<T>(
  * 401 that does arrive is one whose body says the credential was accepted, and a 403 is "not
  * allowed", so neither is described as an expiry.
  */
-function toRequestError(error: unknown, body?: string): Error {
+function toRequestError(error: unknown, body?: string, errorCode?: string): Error {
+  const failure = toStatusError(error, body);
+  if (errorCode && failure !== error) Object.assign(failure, { errorCode });
+  return failure;
+}
+
+function toStatusError(error: unknown, body?: string): Error {
   if (isAxiosError(error)) {
     const status = error.response?.status;
     if (status === 403) {
@@ -552,9 +581,7 @@ function toRequestError(error: unknown, body?: string): Error {
     if (status) {
       return new Error(body ? `${body} (status ${status})` : `The completion request failed with status ${status}.`);
     }
-    if (error.code === 'ECONNREFUSED') {
-      return new Error('Cannot reach the Bike4Mind server. Check the environment and your connection.');
-    }
+    if (error.code && UNREACHABLE_CODES.has(error.code)) return new Bike4MindUnreachableError({ cause: error });
     // Not retried here: the server does not cancel on disconnect, so the abandoned request may
     // still run and bill, and a silent resend could charge the turn twice.
     if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {

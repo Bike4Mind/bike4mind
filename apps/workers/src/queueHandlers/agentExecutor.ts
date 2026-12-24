@@ -20,6 +20,7 @@ import {
  * 3. Direct Lambda invocation with ContinuationSchema - resumes after permission response
  */
 
+import { backgroundChildLoopFields, cappedRunSpend } from './agentExecutor.loopSpend';
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
 import '@bike4mind/server-utils/lib/toolSideEffects/registerContributedToolSideEffects';
 import {
@@ -41,6 +42,7 @@ import {
   fallbackLakeSettingsRepository,
   mongoose,
   agentExecutionRepository,
+  Connection,
   agentRepository,
   mementoRepository,
   questRepository,
@@ -120,6 +122,8 @@ import {
   OrchestrationDefaultsSchema,
   type IAgent,
   type IUserDocument,
+  isAgentUsableBy,
+  usdToCreditsExpected,
 } from '@bike4mind/common';
 import { usdToCreditsStochastic } from '@bike4mind/utils';
 import {
@@ -131,6 +135,7 @@ import {
   PARENT_DEADLINE_BUFFER_MS,
   spentResultOf,
   type ServerSubagentTracker,
+  type SubagentSpend,
   type SubagentHandoffSignal,
   type ChildExecutionStatus,
   type ToolBuilderDeps,
@@ -154,6 +159,10 @@ import { createAttachmentLakeAccess } from '@bike4mind/server-utils/dataLakes/at
 // definitions); see that module's header for the Next-tracing split and the
 // continuation-fallback rationale.
 import { resolveLatticeTools, buildSubagentLatticeToolPool } from './agentExecutor.latticeTools';
+import { resolveLoopTicketTools } from './agentExecutor.loopTicketTools';
+import { resolveLoopDirectiveTools } from './agentExecutor.loopDirectiveTools';
+import { LOOP_REFLECT_TIMEOUT_MS, reflectLoopRun } from './agentExecutor.loopReflection';
+import { requestLoopDispatch } from '@bike4mind/server-utils/utils/loopDispatch';
 // Artifact launch-gate. Same admin-AND-caller resolution the chat pipeline uses; see that module's
 // header for why the start-payload/doc precedence is the part worth pinning in a test.
 import {
@@ -177,6 +186,7 @@ import {
   evaluateConfidenceGate,
   formatConfidenceGateReason,
   decideIterationConfidencePause,
+  gateThresholdFor,
   evaluateLowConfidenceCompletion,
   DEFAULT_LOW_CONFIDENCE_COMPLETION,
 } from './agentExecutorUtils/confidenceGate';
@@ -246,6 +256,8 @@ import {
   refusesUnrunnableModel,
   shouldGateIteration,
   stopBlockedAccountIteration,
+  stopCappedIteration,
+  createSharedCapReader,
   stopSpendFrozenIteration,
   SPEND_FROZEN_STOP_REASON,
   ACCOUNT_CHECK_FAILED_MESSAGE,
@@ -298,9 +310,10 @@ import {
 } from './agentExecutor.schemas';
 import { enforceCheckpointDepth } from './agentExecutor.checkpointDepth';
 import { createInflightStepPersister } from './agentExecutor.inflightSteps';
-import { markFailedWithRetry } from './agentExecutor.failureCleanup';
+import { MARK_FAILED_MIN_REMAINING_MS, markFailedWithRetry } from './agentExecutor.failureCleanup';
 import { runIterationWithDeadlineGuard } from './agentExecutor.iterationDeadline';
 import { Config } from '@bike4mind/server-utils/utils/config';
+import { isGoneError } from '@bike4mind/server-utils/websocket/goneError';
 import { createModelAdmission } from '@bike4mind/server-utils/billing/meterPlatformCompletion';
 import { admitAgentDefinitions } from './agentExecutor.modelAdmission';
 import {
@@ -462,42 +475,134 @@ const sqsClient = new SQSClient({});
 // WebSocket streaming helpers
 // ---------------------------------------------------------------------------
 
+/** Viewer list cache lifetime (ms). Only these high-rate actions use the cache; every other frame
+ * (steps, status changes) re-reads the list so a new viewer never misses one. */
+const VIEWER_CACHE_MS = 2_000;
+const VIEWER_CACHED_ACTIONS = new Set(['agent_text_delta', 'subagent_text_delta', 'progress', 'subagent_progress']);
+/** An empty viewer read (most runs) is reused this long (ms) for every frame except VIEWER_FRESH_ACTIONS. A step a new
+ * viewer misses meanwhile is repaired by the client's gap re-subscribe (useAgentExecution, `gapResubscribes`). */
+const VIEWER_EMPTY_CACHE_MS = 5_000;
+const VIEWER_FRESH_ACTIONS = new Set([
+  'completed',
+  'failed',
+  'confidence_gate',
+  'low_confidence_completion',
+  'permission_request',
+]);
+/** Frames only the run's owner can act on: sent to the owner's own viewer connections, never to other viewers,
+ * matching the subscribe snapshot (apps/client/server/websocket/agentExecute.ts, `withPermission`). */
+const OWNER_ONLY_ACTIONS = new Set(['permission_request']);
+
 /**
- * Exported for `agentExecutor.headless.test.ts`: the headless short-circuit below is
- * the only thing standing between a REST-started run and a failed `PostToConnection`
- * on every single step - which this sender swallows, so the failure would be invisible.
+ * Exported for `agentExecutor.headless.test.ts` and `agentExecutor.viewers.test.ts`: the
+ * headless short-circuit below is the only thing standing between a REST-started run and
+ * a failed `PostToConnection` on every single step - which this sender swallows, so the
+ * failure would be invisible.
+ *
+ * With `viewerExecutionId`, every frame is also sent to that execution's
+ * `viewerConnectionIds` (the WS `subscribe` command in `apps/client/server/websocket/agentExecute.ts`),
+ * even on a headless run. Viewers never change `connectionId` or `hasApprover`.
+ * A desktop loop run's frames reach viewers through relayToViewers (packages/server-utils/src/utils/relayToViewers.ts)
+ * instead: keep the frame shapes in sync.
  */
-export function createWsSender(connectionId: string, logger: Logger) {
+export function createWsSender(connectionId: string, logger: Logger, viewerExecutionId?: string) {
   // A REST-dispatched run has no WebSocket peer. Sending to the sentinel id would fail
   // on every single step - and this sender swallows send errors, so those failures
   // would be invisible noise rather than a signal. Short-circuit instead, with one log
   // line so "no events streamed" stays distinguishable from "events were sent and
   // dropped". See `headlessConnection.ts` for why a later reconnect does not promote
   // a headless run to a streaming one.
-  if (isHeadlessConnection(connectionId)) {
-    logger.info('[WS] Headless execution: streaming disabled; poll GET /api/v1/agent-executions/{id}');
-    // Same signature as the real sender, so a call site that starts passing a new
-    // argument cannot silently type-check against a narrower no-op.
-    return async (_action: string, _payload: Record<string, unknown> = {}) => {};
+  const headless = isHeadlessConnection(connectionId);
+  if (headless) {
+    logger.info('[WS] Headless execution: streaming to viewers only; poll GET /api/v1/agent-executions/{id}');
+    if (!viewerExecutionId) {
+      // Same signature as the real sender, so a call site that starts passing a new
+      // argument cannot silently type-check against a narrower no-op.
+      return async (_action: string, _payload: Record<string, unknown> = {}) => {};
+    }
   }
 
   const wsEndpoint = Resource.websocket.managementEndpoint;
   const client = new ApiGatewayManagementApiClient({ endpoint: wsEndpoint });
 
-  return async (action: string, payload: Record<string, unknown> = {}) => {
+  const viewers: { ids: string[]; at: number; refresh?: Promise<void> } = { ids: [], at: 0 };
+  const post = async (target: string, action: string, data: Buffer) => {
     try {
-      await client.send(
-        new PostToConnectionCommand({
-          ConnectionId: connectionId,
-          Data: Buffer.from(JSON.stringify({ action, ...payload })),
-        })
-      );
+      await client.send(new PostToConnectionCommand({ ConnectionId: target, Data: data }));
     } catch (err) {
+      if (viewerExecutionId && target !== connectionId && isGoneError(err)) {
+        viewers.ids = viewers.ids.filter(id => id !== target);
+        agentExecutionRepository.removeViewer(viewerExecutionId, target).catch(() => {});
+        return;
+      }
       // Connection may be stale - log but don't fail the execution
-      logger.warn(`[WS] Failed to send ${action} to ${connectionId}:`, {
+      logger.warn(`[WS] Failed to send ${action} to ${target}:`, {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  };
+
+  const viewerTargets = async (action: string): Promise<string[]> => {
+    if (!viewerExecutionId) return [];
+    const age = Date.now() - viewers.at;
+    const cached = VIEWER_CACHED_ACTIONS.has(action)
+      ? age <= VIEWER_CACHE_MS
+      : viewers.ids.length === 0 && age <= VIEWER_EMPTY_CACHE_MS && !VIEWER_FRESH_ACTIONS.has(action);
+    if (!cached) {
+      // Single-flight: frames emitted in the same tick share one read and keep their emit order.
+      // A step joining a read already in flight can miss a viewer added meanwhile; the client's
+      // gap re-subscribe repairs that.
+      viewers.refresh ??= agentExecutionRepository
+        .findViewerConnectionIds(viewerExecutionId)
+        .then(
+          ids => {
+            viewers.ids = ids;
+          },
+          err => {
+            logger.warn('[WS] Failed to read viewers; keeping the last list', {
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        )
+        .finally(() => {
+          viewers.at = Date.now();
+          viewers.refresh = undefined;
+        });
+      // A headless run's quiet-period refresh runs behind the frame: nobody is waiting on its ordering.
+      const backgroundRefresh =
+        headless && viewers.at > 0 && viewers.ids.length === 0 && !VIEWER_FRESH_ACTIONS.has(action);
+      if (!backgroundRefresh) await viewers.refresh;
+    }
+    // A tab viewing its own chat run already gets the frame as the owner connection.
+    return viewers.ids.filter(id => id !== connectionId);
+  };
+
+  let ownerUserId: Promise<string | undefined> | undefined;
+  /** The viewer connections opened by the run's owner; none when that cannot be read. */
+  const ownerViewers = async (targets: string[]): Promise<string[]> => {
+    if (targets.length === 0) return [];
+    try {
+      ownerUserId ??= agentExecutionRepository.findById(viewerExecutionId!).then(execution => execution?.userId);
+      const userId = await ownerUserId;
+      if (!userId) return [];
+      const rows = await Connection.find({ connectionId: { $in: targets }, userId }, { connectionId: 1 }).lean();
+      return rows.map(row => row.connectionId);
+    } catch (err) {
+      ownerUserId = undefined;
+      logger.warn('[WS] Failed to read the owner viewers; sending owner-only frame to no viewer', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return [];
+    }
+  };
+
+  return async (action: string, payload: Record<string, unknown> = {}) => {
+    const data = Buffer.from(JSON.stringify({ action, ...payload }));
+    // The owner's send starts before the viewer read, so its frames keep today's timing and order.
+    const ownerSend = headless ? undefined : post(connectionId, action, data);
+    const viewing = await viewerTargets(action);
+    const targets = OWNER_ONLY_ACTIONS.has(action) ? await ownerViewers(viewing) : viewing;
+    await Promise.all([ownerSend, ...targets.map(target => post(target, action, data))]);
   };
 }
 
@@ -549,6 +654,28 @@ async function failExecution(
   );
   if (!written) logger.info('[Fail] Execution already terminal, failure write skipped', { executionId });
   return written;
+}
+
+/** What a run has spent against its `creditCap`: its own credits plus those of its background subagents. */
+async function readRunSpend(executionId: string): Promise<number> {
+  const [own, background] = await Promise.all([
+    agentExecutionRepository.findCreditsUsed(executionId),
+    agentExecutionRepository.sumBackgroundChildCredits(executionId),
+  ]);
+  return cappedRunSpend(own?.totalCreditsUsed ?? 0, background);
+}
+
+/**
+ * Stops the background subagents of a run its credit cap just stopped. They are only ever pending or running, and
+ * both poll the flag. The user-abort cascade is apps/client/server/utils/abortAgentExecution.ts.
+ */
+async function abortBackgroundChildrenOf(executionId: string, logger: Logger): Promise<void> {
+  try {
+    const children = await agentExecutionRepository.findBackgroundChildrenOf(executionId);
+    await Promise.all(children.map(child => agentExecutionRepository.setAbortFlag(child.id)));
+  } catch (err) {
+    logger.error('[Credits] Failed to stop background subagents of a capped run', { executionId, err });
+  }
 }
 
 /**
@@ -699,6 +826,18 @@ function isStartPayload(event: Record<string, unknown>): boolean {
 // ---------------------------------------------------------------------------
 // Main handler
 // ---------------------------------------------------------------------------
+
+/**
+ * Merges the tools a loop run called but did not have, or that threw, into its execution for the loop stats.
+ * Taken per iteration, so a continuation (a new agent) adds to the same lists. Never fails the run.
+ */
+async function persistLoopToolFailures(executionId: string, agent: ReActAgent, logger: Logger): Promise<void> {
+  const failures = agent.takeToolFailures();
+  if (failures.unavailable.length === 0 && failures.errored.length === 0) return;
+  await agentExecutionRepository
+    .addLoopToolFailures(executionId, failures)
+    .catch(error => logger.warn('[Loops] Could not record the run tool failures', { executionId, error }));
+}
 
 export const handler = async (event: Record<string, unknown> | SQSEvent, context: Context) => {
   const logger = new Logger({ metadata: { handler: 'agentExecutor' } });
@@ -1153,7 +1292,7 @@ async function processExecution(
   // Every terminal frame of a top-level run also publishes its push, and progress frames feed its live
   // activity (agentExecutor.push.ts). A completed top-level run also starts an event brief.
   const sendWs = withAgentBriefTrigger(
-    withAgentTerminalPush(createWsSender(connectionId, logger), createAgentPushDeps(logger), logger),
+    withAgentTerminalPush(createWsSender(connectionId, logger, executionId), createAgentPushDeps(logger), logger),
     createAgentBriefTriggerDeps(),
     logger
   );
@@ -1208,6 +1347,7 @@ async function runExecution(
     logger,
     emitMetric,
   });
+  let loopId: string | undefined;
 
   try {
     // Load execution document
@@ -1215,6 +1355,7 @@ async function runExecution(
     if (!execution) {
       throw new Error(`AgentExecution ${executionId} not found`);
     }
+    loopId = execution.loopId;
 
     // Check abort before starting
     if (execution.abortedAt) {
@@ -1557,6 +1698,7 @@ async function runExecution(
         executionId,
         {
           message: 'Insufficient credits to run agent execution',
+          failureReason: 'insufficient_credits',
         },
         context
       );
@@ -1607,10 +1749,12 @@ async function runExecution(
         executionId,
         {
           message: creditService.MEMBER_CREDIT_CAP_MESSAGE,
+          failureReason: 'spend_cap',
         },
         context
       );
-      await sendWs('failed', { executionId, reason: 'insufficient_credits' });
+      // The member has credits; the org's per-member cap stopped the run, so it is not "out of credits".
+      await sendWs('failed', { executionId, reason: 'spend_cap', message: creditService.MEMBER_CREDIT_CAP_MESSAGE });
       return;
     }
 
@@ -1699,15 +1843,8 @@ async function runExecution(
           try {
             const stored = await agentRepository.findById(id);
             if (!stored) return null;
-            // Reject soft-deleted records - `IAgent.deletedAt` is the soft-delete
-            // marker; the persisted-agent path should not resurrect them.
-            if (stored.deletedAt) return null;
-            // Authz: user-scoped records require an owner match; org-scoped records
-            // require an org match. System agents (`isSystem: true`) have neither
-            // `userId` nor `organizationId` set and are intentionally accessible
-            // to any caller - both guards short-circuit on the falsy side.
-            if (stored.userId && stored.userId !== execution.userId) return null;
-            if (stored.organizationId && stored.organizationId !== execution.organizationId) return null;
+            // Authz + soft-delete: the same rule the loop routes check at write time.
+            if (!isAgentUsableBy(stored, execution)) return null;
             return stored;
           } catch (err) {
             logger.warn('[Orchestration] Failed to load IAgent; falling back to synthetic profile', {
@@ -1726,10 +1863,7 @@ async function runExecution(
     // profile, then the schema defaults).
     const persistedGate = isNewExecution ? undefined : execution.confidenceGate;
     const confidenceGateSettings = {
-      threshold:
-        persistedGate?.threshold ??
-        orchestrationProfile?.confidenceGateThreshold ??
-        CONFIDENCE_GATE_FALLBACK.confidenceGateThreshold,
+      threshold: persistedGate?.threshold ?? gateThresholdFor(orchestrationProfile, execution),
       mode:
         persistedGate?.mode ?? orchestrationProfile?.confidenceGateMode ?? CONFIDENCE_GATE_FALLBACK.confidenceGateMode,
       selfReport:
@@ -1997,10 +2131,15 @@ async function runExecution(
         // for the heuristic that picks the path.
         const initialStatus = info.willDispatchToLambda ? 'pending' : 'running';
 
+        const backgroundLoopFields =
+          info.isBackground && (execution.loopId ?? execution.loopSpendId)
+            ? backgroundChildLoopFields(execution, await readRunSpend(executionId))
+            : {};
         const child = await agentExecutionRepository.create(
           info.isBackground
             ? {
                 ...baseFields,
+                ...backgroundLoopFields,
                 status: initialStatus,
                 isBackgroundExecution: true,
                 spawnedByExecutionId: executionId,
@@ -2614,6 +2753,23 @@ async function runExecution(
       startPayloadEnableLattice: startPayload?.enableLattice,
       executionEnableLattice: execution.enableLattice,
     });
+    // Loop runs get the loop_ticket_* and directive tools, appended like Lattice; see
+    // agentExecutor.loopTicketTools.ts and agentExecutor.loopDirectiveTools.ts.
+    const loopsEnabled = execution.loopId
+      ? (await adminSettingsRepository.getSettingsValue('EnableLoops')) === true
+      : false;
+    const { loopTicketEnabledTools, loopTicketExternalTools } = await resolveLoopTicketTools({
+      loopId: execution.loopId,
+      loopsEnabled,
+      userId: execution.userId,
+      executionId,
+    });
+    const { loopDirectiveEnabledTools, loopDirectiveExternalTools } = await resolveLoopDirectiveTools({
+      loopId: execution.loopId,
+      loopsEnabled,
+      userId: execution.userId,
+      executionId,
+    });
 
     // The production tools drive the same capped image, video and music jobs, so they need those configs even
     // when the toolbelt does not name the plain media tools (the media tools are offered only when named).
@@ -2743,7 +2899,15 @@ async function runExecution(
     // `chat_completion` gives it. See `agentExecutor.sessionToolPolicy.ts` for why
     // `session.enabledTools` is deliberately not unioned here.
     const resolvedToolNames = applySessionToolPolicy({
-      toolNames: [...new Set([...profileEnabledTools, ...MISSION_CHAT_TOOL_NAMES, ...latticeEnabledTools])],
+      toolNames: [
+        ...new Set([
+          ...profileEnabledTools,
+          ...MISSION_CHAT_TOOL_NAMES,
+          ...latticeEnabledTools,
+          ...loopTicketEnabledTools,
+          ...loopDirectiveEnabledTools,
+        ]),
+      ],
       session,
       profileDeniedTools: orchestrationProfile?.deniedTools ?? execution.profileDeniedTools,
       hasAttachments: runHasAttachments(execution, runSessionKnowledgeIds(execution, session.knowledgeIds)),
@@ -2769,7 +2933,13 @@ async function runExecution(
         orchestrationProfile?.deniedTools,
         execution.profileDeniedTools
       ),
-      externalTools: { ...guardedPremiumTools, ...missionChatTools, ...latticeExternalTools },
+      externalTools: {
+        ...guardedPremiumTools,
+        ...missionChatTools,
+        ...latticeExternalTools,
+        ...loopTicketExternalTools,
+        ...loopDirectiveExternalTools,
+      },
       config: subagentToolConfig,
       mcpToolsByServer,
       agentOnlyMcpServers,
@@ -3595,6 +3765,40 @@ async function runExecution(
         if (stopped) return;
       }
 
+      // A loop run's own spend ceiling (set by the loop scheduler), checked whether or not credits are enforced.
+      // Synchronous subagents run uncapped and roll their credits up on resume, so a run can end over its cap by
+      // what they spent (each bounded by its own maxIterations); the next check stops it. Background subagents
+      // share the cap and check it themselves (processSubagentDispatch).
+      if (execution.creditCap != null && iterationIndex !== aggregationWakeStartIteration) {
+        const stopped = await stopCappedIteration(
+          {
+            executionId,
+            iterationIndex,
+            modelInfo,
+            lastInputTokens,
+            creditCap: execution.creditCap,
+            readSpent: () => readRunSpend(executionId),
+            snapshot: () => {
+              const checkpoint = agent.toCheckpoint();
+              return { steps: checkpoint.steps, partialAnswer: extractFinalAnswer(checkpoint.steps) };
+            },
+          },
+          {
+            markFailed: async (id, error) => {
+              await failExecution(logger, id, error, context);
+            },
+            sendWs,
+            persistRunAsQuest: (id, message) =>
+              persistRunAsQuest(id, message, logger, generatedImages, undefined, allSideEffects, retrievalSummary),
+            logger,
+          }
+        );
+        if (stopped) {
+          await abortBackgroundChildrenOf(executionId, logger);
+          return;
+        }
+      }
+
       // Run one iteration. The `[ATTACHED FILES]` preamble is gated to
       // iteration 0 of a new execution - continuation Lambdas replay the
       // checkpoint, which already embeds the preamble in the first user
@@ -3692,12 +3896,11 @@ async function runExecution(
         // query (not the augmented string) so the preambles above never confuse
         // the mention parser. Gated to iteration 0 by the enclosing block, so the
         // expansion is baked into the checkpointed first message for continuations.
-        const skillsPreamble = await getFirstIterationSkillsPreamble(
-          execution.query,
-          execution.userId,
-          skillRepository,
-          logger
-        );
+        // Not for loop runs: their query already holds the stage's rendered skills (whose headers and bodies hold
+        // `/name` text) plus ticket text, and a mention there must not pull in another skill.
+        const skillsPreamble = execution.loopId
+          ? undefined
+          : await getFirstIterationSkillsPreamble(execution.query, execution.userId, skillRepository, logger);
         if (skillsPreamble) firstIterationQuery = `${firstIterationQuery}${skillsPreamble}`;
 
         // Attachment problems ride the query as text, like every other preamble. Chat says the
@@ -3879,6 +4082,7 @@ async function runExecution(
         iterationResult.checkpoint,
         ledgerForWrite(optiPlanState)
       );
+      if (execution.loopId) await persistLoopToolFailures(executionId, agent, logger);
       await billIterationIfNeeded(iterationIndex, iterationResult.checkpoint, counters);
       lastInputTokens = lastRequestInputTokens(iterationResult.checkpoint.turnUsage) || lastInputTokens;
 
@@ -4065,8 +4269,8 @@ async function runExecution(
       // complete by definition; pausing it would discard the answer). Failed tool calls
       // do not count toward it - see `evaluateConfidenceGate`. It pauses on a streak of
       // low iterations (`LOW_CONFIDENCE_STREAK_TO_PAUSE`) persisted on the execution doc
-      // so it survives continuations. A threshold of 0 disables it (confidence is never
-      // < 0) for unattended loops.
+      // so it survives continuations. A profile threshold of 0 disables it (confidence is
+      // never < 0), except on loop runs (`gateThresholdFor`).
       // Always evaluate + record, whatever the mode: the streak must advance even when
       // only the answer-site gate is active, otherwise gateMode 'answer' is dead.
       // `gateMode` controls which site actually pauses.
@@ -4267,6 +4471,13 @@ async function runExecution(
       return;
     }
 
+    if (execution.loopId) {
+      await reflectLoopRun(
+        { executionId, outcome: 'completed', answer: displayAnswer ?? '', steps: finalCheckpoint.steps },
+        logger
+      );
+    }
+
     await agentExecutionRepository.markComplete(executionId, {
       answer: displayAnswer,
       steps: finalCheckpoint.steps,
@@ -4319,6 +4530,20 @@ async function runExecution(
 
     logger.error('[Error] Agent execution failed', { error: errorMessage, stack: errorStack });
 
+    // The reflection can take LOOP_REFLECT_TIMEOUT_MS, and the failure write after it must still fit in the Lambda.
+    if (loopId && context.getRemainingTimeInMillis() > LOOP_REFLECT_TIMEOUT_MS + MARK_FAILED_MIN_REMAINING_MS) {
+      await reflectLoopRun(
+        {
+          executionId,
+          outcome: 'failed',
+          answer: '',
+          failureReason: toUserFacingFailureMessage(errorMessage, err),
+          error: err,
+        },
+        logger
+      );
+    }
+
     try {
       const markedFailed = await markFailedWithRetry(
         () => agentExecutionRepository.markFailedIfActive(executionId, { message: errorMessage, stack: errorStack }),
@@ -4347,6 +4572,9 @@ async function runExecution(
     }
   } finally {
     await inflightSteps.drain();
+    // A loop run ended, paused or handed off: ask for the loop's fold and next run now rather than on the
+    // scheduler tick. A hand-off or a run still going makes the dispatch a no-op (its claim fails).
+    if (loopId) await requestLoopDispatch(loopId, logger);
   }
 }
 
@@ -4606,6 +4834,19 @@ async function chargeSubagentTokens(
   }
 }
 
+const ROOT_EXECUTION_IDS_CACHED = 1_000;
+const rootExecutionIds = new Map<string, string>();
+/** A child's top-level run, which never changes: walked once per child per warm container, not per invocation. */
+async function rootExecutionIdOf(childExecutionId: string): Promise<string> {
+  const known = rootExecutionIds.get(childExecutionId);
+  if (known) return known;
+  const root = await agentExecutionRepository.findRootExecutionId(childExecutionId);
+  const oldest = rootExecutionIds.keys().next().value;
+  if (oldest !== undefined && rootExecutionIds.size >= ROOT_EXECUTION_IDS_CACHED) rootExecutionIds.delete(oldest);
+  rootExecutionIds.set(childExecutionId, root);
+  return root;
+}
+
 /**
  * Runs a subagent that was dispatched to its own Lambda (either via `background: true`
  * or via the parent's mid-poll handoff when running out of time). The child doc
@@ -4644,7 +4885,9 @@ async function processSubagentDispatch(
   depth?: number
 ): Promise<void> {
   logger.updateMetadata({ executionId: childExecutionId, role: 'subagent_dispatch' });
-  const sendWs = createWsSender(connectionId, logger);
+  // Viewers subscribe to the top-level run, so child frames fan out to the root's viewers.
+  const rootExecutionId = await rootExecutionIdOf(childExecutionId).catch(() => undefined);
+  const sendWs = createWsSender(connectionId, logger, rootExecutionId);
 
   let parentId: string | undefined;
   let agentName: string | undefined;
@@ -4879,9 +5122,17 @@ async function processSubagentDispatch(
           : null;
     // Every pre-start refusal fails the child the same way: mark it failed, tell the parent, and
     // terminate its DAG node so the parent's wake is not left waiting on it.
-    const refuseSubagent = async ({ message, error }: { message: string; error: string }) => {
+    const refuseSubagent = async ({
+      message,
+      error,
+      failureReason,
+    }: {
+      message: string;
+      error: string;
+      failureReason?: 'credit_cap';
+    }) => {
       logger.warn('[SubagentDispatch] Refusing to start subagent', { model: childModel, reason: error });
-      await failExecution(logger, childExecutionId, { message }, context);
+      await failExecution(logger, childExecutionId, { message, ...(failureReason && { failureReason }) }, context);
       await sendWs('subagent_failed', { executionId: parentId, childExecutionId, agentName, error, isTimeout: false });
       await fireDagNodeTerminalOnRefusal({
         context,
@@ -4906,6 +5157,22 @@ async function processSubagentDispatch(
     }
     if (refusal) {
       await refuseSubagent(refusal);
+      return;
+    }
+    // A background subagent of a capped loop run spends from that run's cap, not from its own `creditCap`: that is
+    // only what was left when it was spawned, and its siblings were given the same remainder.
+    const spawnerId = child.loopSpendId && child.creditCap != null ? child.spawnedByExecutionId?.toString() : undefined;
+    const readSharedCapDenial = spawnerId
+      ? createSharedCapReader({
+          creditCap: (await agentExecutionRepository.findById(spawnerId))?.creditCap ?? child.creditCap!,
+          modelInfo,
+          readPoolSpent: () => readRunSpend(spawnerId),
+          logger,
+        })
+      : undefined;
+    const sharedCapDenial = await readSharedCapDenial?.(0);
+    if (sharedCapDenial) {
+      await refuseSubagent({ message: sharedCapDenial, error: 'credit_cap', failureReason: 'credit_cap' });
       return;
     }
 
@@ -5173,6 +5440,7 @@ async function processSubagentDispatch(
     };
     // Awaited before either terminal write, so a frozen Lambda cannot drop a grandchild's charge.
     const grandchildCharges: Promise<void>[] = [];
+    let grandchildCredits = 0;
     const settleTokenCost = async (
       model: string,
       completionInfo: Parameters<typeof chargeSubagentTokens>[0]['completionInfo'],
@@ -5273,6 +5541,7 @@ async function processSubagentDispatch(
       // This subagent's own in-process delegations (no tracker is wired here, so the
       // orchestrator never dispatches them and this is their only charge).
       onSubagentCredits: async (credits, meta) => {
+        grandchildCredits += credits;
         const charge = settleTokenCost(
           meta?.model ?? runModel,
           {
@@ -5353,6 +5622,36 @@ async function processSubagentDispatch(
       },
       logger,
     });
+    const createSharedCapCheck = (readCapDenial: NonNullable<typeof readSharedCapDenial>) => {
+      let readSpend: (() => SubagentSpend) | undefined;
+      const check = createSubagentAccountCheck({
+        readAccessDenial: async () => {
+          const spend = readSpend?.();
+          // Everything this subagent will be billed for: the other runners of the shared cap see it before then.
+          await agentExecutionRepository.recordLiveCredits(
+            childExecutionId,
+            (spend?.credits ?? 0) + grandchildCredits + usdToCreditsExpected(pendingMediaUsage.costUsd)
+          );
+          return readCapDenial(lastRequestInputTokens(spend?.turnUsage));
+        },
+        onDenied: reason => {
+          if (accountDenial !== null) return;
+          accountDenial = reason;
+          denialReason = reason === ACCOUNT_CHECK_FAILED_MESSAGE ? 'account_blocked' : 'credit_cap';
+          abortController.abort();
+        },
+        logger,
+      });
+      return (iteration: number, read: () => SubagentSpend) => {
+        readSpend = read;
+        return check(childExecutionId, iteration);
+      };
+    };
+    const checkSharedCap = readSharedCapDenial && createSharedCapCheck(readSharedCapDenial);
+    const denialFailure = (message: string) => ({
+      message,
+      ...(denialReason === 'credit_cap' && { failureReason: 'credit_cap' as const }),
+    });
 
     const builtTools = buildSharedTools({ ...toolDeps, optInTools: subagentLatticeTools }, toolCallbacks, {
       enabledTools: mediaToolNames,
@@ -5389,7 +5688,7 @@ async function processSubagentDispatch(
     // so the orchestrator doesn't create a duplicate doc.
     const streamTracker: ServerSubagentTracker = {
       onStart: async () => childExecutionId,
-      onStep: async ({ step, iteration }) => {
+      onStep: async ({ step, iteration, readSpend }) => {
         const truncatedStep =
           step.content.length > MAX_STEP_CONTENT
             ? { ...step, content: step.content.slice(0, MAX_STEP_CONTENT) + '\n\n...(truncated)' }
@@ -5403,6 +5702,8 @@ async function processSubagentDispatch(
         });
         await checkAccount(childExecutionId, iteration);
         await checkSpendFreeze(childExecutionId, iteration);
+        // Only a tool call means another provider call follows; stopping on the answer itself would discard it.
+        if (step.type === 'action') await checkSharedCap?.(iteration, readSpend);
       },
       onChildProgress: async ({ status }) => {
         await sendWs('subagent_progress', {
@@ -5627,7 +5928,7 @@ async function processSubagentDispatch(
           accountDenial === null &&
           (await agentExecutionRepository.checkAbortFlag(childExecutionId).catch(() => false));
         if (accountDenial !== null) {
-          await failExecution(logger, childExecutionId, { message: accountDenial }, context);
+          await failExecution(logger, childExecutionId, denialFailure(accountDenial), context);
           await sendWs('subagent_failed', {
             executionId: parentId,
             childExecutionId,
@@ -5748,7 +6049,7 @@ async function processSubagentDispatch(
       const wasAborted = accountDenial === null && (signalAborted || isAbortError);
 
       if (accountDenial !== null) {
-        await failExecution(logger, childExecutionId, { message: accountDenial, timedOut: false }, context);
+        await failExecution(logger, childExecutionId, { ...denialFailure(accountDenial), timedOut: false }, context);
         await sendWs('subagent_failed', {
           executionId: parentId,
           childExecutionId,

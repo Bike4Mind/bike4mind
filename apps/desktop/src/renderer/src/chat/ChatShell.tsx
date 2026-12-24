@@ -237,6 +237,9 @@ import { ThreadDock, type ThreadDockMode } from './orchestrator/ThreadDock';
 import { useOrchestratorPrefs } from './orchestrator/useOrchestrator';
 import { useFillWindow } from './orchestrator/useFillWindow';
 import { useNeedsYouAlerts } from './orchestrator/useNeedsYouAlerts';
+import { loopNeedsYouCount } from '@shared/needsYou';
+import { LoopsScreen } from '../localLoops/LoopsScreen';
+import { useLocalLoopList, useLocalLoopsEnabled } from '../localLoops/useLocalLoops';
 import { SidebarSyncHints } from './SyncHints';
 import { useClaudeImport } from './ClaudeImportSettings';
 import { useNewChatRequests } from '../appMenu/newChatRequests';
@@ -345,7 +348,7 @@ function SessionHeader({ title, onRename }: { title: string; onRename: (title: s
  * What the main pane is showing. One value rather than a flag per screen, so the screens
  * cannot both be up and nothing has to remember to shut the other one.
  */
-type ChatScreen = 'conversation' | 'mission-control' | 'customize' | 'skill-market' | 'models';
+type ChatScreen = 'conversation' | 'mission-control' | 'customize' | 'skill-market' | 'models' | 'loops';
 
 /**
  * The rail's account slot, given the turn dot and the screens this shell owns.
@@ -1591,6 +1594,9 @@ export function ChatShell({
     // The dock is a global preference, so a plain session's notice must not reopen one the user hid.
     else if (alertableSessions(sessions, 'agents').has(rootId)) setDockOpen(true);
   };
+  const localLoops = useLocalLoopList();
+  const loopsEnabled = useLocalLoopsEnabled();
+  const loopsNeedYou = loopNeedsYouCount(localLoops.summaries);
   // Only the conversation screen shows the session asking; Artifacts, Models and the rest hide it.
   useNeedsYouAlerts(
     sessions,
@@ -1598,7 +1604,8 @@ export function ChatShell({
     statusesLoaded,
     openNotice,
     screen === 'conversation' ? activeId : null,
-    unreadReplies
+    unreadReplies,
+    loopsNeedYou
   );
   const clearAgentFocus = useCallback(() => setAgentFocus(null), []);
   const changeOrchestratorLayout = useCallback(
@@ -2823,6 +2830,8 @@ export function ChatShell({
             onOpenMessageResult={openMessageResult}
             onCreate={() => void onCreate()}
             onOpenMissionControl={() => setScreen('mission-control')}
+            onOpenLoops={loopsEnabled ? () => setScreen('loops') : undefined}
+            loopsNeedYou={loopsNeedYou}
             onCreateInProject={(hostId, directory) => void onCreateInProject(hostId, directory)}
             onCreateInSection={sectionId => void onCreateInSection(sectionId)}
             onNewSessionOnHost={hostId => void startOnHost(hostId)}
@@ -2865,7 +2874,14 @@ export function ChatShell({
       </Box>
 
       {screen !== 'conversation' && updateNotice}
-      {screen === 'mission-control' ? (
+      {screen === 'loops' ? (
+        <LoopsScreen
+          list={localLoops}
+          models={catalog.models}
+          onClose={() => setScreen('conversation')}
+          onOpenSession={selectSession}
+        />
+      ) : screen === 'mission-control' ? (
         <Suspense fallback={placeFallback}>
           <MissionControl
             sessions={sessions}

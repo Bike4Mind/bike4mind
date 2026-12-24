@@ -110,7 +110,9 @@ vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({
   NO_COMPLETION_QUOTA: { release: () => Promise.resolve() },
   admitRequestCompletion: vi.fn(async () => ({ release: quotaRelease })),
 }));
-vi.mock('@server/billing/apiKeyBillingOrg', () => ({ resolveRequestBillingOrgId: vi.fn().mockResolvedValue(null) }));
+vi.mock('@bike4mind/server-utils/billing/apiKeyBillingOrg', () => ({
+  resolveRequestBillingOrgId: vi.fn().mockResolvedValue(null),
+}));
 vi.mock('@server/managers/sessionOrigin', () => ({ resolveSessionOrigin: () => ({ channel: 'api' }) }));
 const processQuest = vi.hoisted(() => vi.fn());
 vi.mock('@server/queueHandlers/questProcessor', () => ({
@@ -145,7 +147,7 @@ import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames
 import { recommendTools } from '@client/app/utils/toolRecommender';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
 import { checkRateLimit } from '@bike4mind/server-utils/cli/auth';
-import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
+import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/apiKeyBillingOrg';
 import { registerTurnsRoutes } from './turnsRoute';
 
 const SESSION_ID = 'a'.repeat(24);

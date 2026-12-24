@@ -154,6 +154,7 @@ import {
   pickLocalModel,
   RUN_BUDGET_STOP,
   SERVER_CREDENTIALS_STOP,
+  SERVER_UNREACHABLE_STOP,
   SESSION_EXPIRED_STOP,
   sessionEngineOf,
 } from '@shared/chat';
@@ -194,7 +195,8 @@ import {
   type McpServerState,
 } from '@shared/mcp';
 import { activeTodos, latestTodos, TODO_TOOL_NAME, todoProgress } from '@shared/todos';
-import { autoFixToolRefusal } from '../pr/autoFix';
+import { autoFixToolRefusal, pushedBranches, SHELL_TOOLS } from '../pr/autoFix';
+import { loopRunnerToolRefusal } from '../loops/guards';
 import { autoReviewToolRefusal } from '../pr/autoReview';
 import type { PrMonitor } from '../pr/PrMonitor';
 import type { PrBinding } from '@shared/pullRequest';
@@ -211,6 +213,7 @@ import {
   containerDirectory,
   currentBranch,
   defaultBaseBranch,
+  git,
   isGitDirectory,
   isGitRepository,
   listWorktrees,
@@ -220,6 +223,7 @@ import {
   unusableProjectReason,
 } from './project/git';
 import type { DependencyInstaller } from './project/dependencyInstall';
+import { resolveCwd } from './tools/shellTools';
 import { defaultUserInstructionsRoot } from './project/instructions';
 import { type MemoryStore, memoryStoreFor } from './project/memory';
 import { ProjectContextCache } from './project/projectContext';
@@ -289,6 +293,7 @@ import { devLog } from '../devlog/DevLogSink';
 import { CHAT_STREAM_TAG } from './devLogTag';
 import {
   DEFAULT_COMPLETIONS_PATH,
+  Bike4MindUnreachableError,
   payerOption,
   streamCompletion,
   supportsPromptCache,
@@ -818,6 +823,10 @@ export interface ChatServiceDeps {
   modelMemory?: ModelMemory;
   /** Absent in tests that exercise tools needing no consent; a gated tool then never runs. */
   approvals?: ApprovalGate;
+  /** Merges for loop_merge_pr; see main/loops. Absent in tests and builds without the runner. */
+  loopMerge?: (sessionId: string, prUrl: string) => Promise<string>;
+  /** The loop_ticket_* tools of a Desktop loop run; see main/loops/local. Absent in tests and builds without it. */
+  localLoopTickets?: (sessionId: string, tool: string, input: Record<string, unknown>) => Promise<string>;
   /**
    * Standing allow, ask and deny rules - the desktop's and Claude Code's. Read here, and written
    * only by the approval card's "Always allow"; no tool can reach it.
@@ -1454,6 +1463,20 @@ export class ChatService {
 
   /** Sessions whose running turn auto-fix started; their tool calls go through autoFixToolRefusal. */
   private readonly autoFixTurns = new Set<string>();
+  /**
+   * Loop runner sessions, and every session they spawned, to the run id they work for. Unlike
+   * autoFixTurns it lasts the session's life. It alone decides the runner-only behaviour: the
+   * loopRunnerToolRefusal guard, loop_merge_pr, low process priority, the credit tag on
+   * completions and unattended approval cards. A `local` run (a Desktop-owned loop) gets all of it but the credit
+   * tag: its id means nothing to the server.
+   */
+  private readonly loopRuns = new Map<string, { runId: string; local?: true }>();
+  /**
+   * The mode a loop run gave a session, reset to 'ask' when the run ends unless the user changed it. A session
+   * that inherited it (a spawned session or side chat) names the session it inherited from, so ending the run
+   * reaches it at any depth, whether or not it counts as a loop run session.
+   */
+  private readonly loopRunApprovalModes = new Map<string, { mode: ChatApprovalMode; inheritedFrom?: string }>();
 
   /** Sessions whose running turn auto review started; their tool calls go through autoReviewToolRefusal. */
   private readonly autoReviewTurns = new Set<string>();
@@ -2669,6 +2692,18 @@ export class ChatService {
     }
     this.emitSummary(updated);
     return this.liveSummary(updated);
+  }
+
+  /** A loop run's approval mode, from its loop. Unlike setApprovalMode it is not remembered as the user's pick. */
+  async setLoopRunApprovalMode(sessionId: string, mode: ChatApprovalMode): Promise<ChatSessionSummary | null> {
+    const updated = await this.deps.store.setLoopRunApprovalMode(sessionId, mode);
+    if (updated) this.loopRunApprovalModes.set(sessionId, { mode });
+    return updated;
+  }
+
+  /** A loop run's model, from its claim. Unlike setSessionModel it is not remembered as the user's pick. */
+  setLoopRunModel(sessionId: string, model: string): Promise<ChatSessionSummary | null> {
+    return this.deps.store.setModel(sessionId, model);
   }
 
   /** Reasoning effort, or thinking On/Off for an Ollama model with a thinking switch. */
@@ -4129,6 +4164,8 @@ export class ChatService {
     const scopeKey = this.deps.store.scopeKey() ?? 'local';
     const decisionScope = expectedScope;
     const approvalsForgotten = this.deps.approvals?.forgetSession(sessionId);
+    this.loopRuns.delete(sessionId);
+    this.loopRunApprovalModes.delete(sessionId);
     this.deps.history?.removeSession(sessionId, historyScope);
     this.livePlans.delete(sessionId);
     this.contextNotices.forget(sessionId);
@@ -4231,6 +4268,65 @@ export class ChatService {
       this.launchInterrupts.set(sessionId, 'stopped');
     }
     this.active.get(sessionId)?.abort();
+  }
+
+  private markLoopRun(sessionId: string, run: { runId: string; local?: true }): void {
+    this.loopRuns.set(sessionId, run);
+    this.deps.approvals?.setUnattended(sessionId, true);
+  }
+
+  /** The loop run a session works for, its own or the one of the runner session that spawned it. */
+  loopRunOf(sessionId: string): string | undefined {
+    return this.loopRuns.get(sessionId)?.runId;
+  }
+
+  /** Whether the session works for a Desktop-owned loop's run. */
+  isLocalLoopRun(sessionId: string): boolean {
+    return this.loopRuns.get(sessionId)?.local === true;
+  }
+
+  /** Every session working for this run: the runner's own and any it spawned, at any depth. */
+  loopRunSessions(runId: string): string[] {
+    return [...this.loopRuns].filter(([, run]) => run.runId === runId).map(([sessionId]) => sessionId);
+  }
+
+  /**
+   * The run is over. Its sessions, which the runner keeps while their PR is open, become ordinary
+   * conversations the user can pick up: no runner guard, priority, credit tag or unattended cards.
+   */
+  endLoopRun(runId: string): void {
+    const sessions = new Set(this.loopRunSessions(runId));
+    // Sessions that inherited the run's mode from one of these, at any depth.
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const [sessionId, entry] of this.loopRunApprovalModes) {
+        if (entry.inheritedFrom && sessions.has(entry.inheritedFrom) && !sessions.has(sessionId)) {
+          sessions.add(sessionId);
+          grew = true;
+        }
+      }
+    }
+    for (const sessionId of sessions) {
+      this.loopRuns.delete(sessionId);
+      this.deps.approvals?.setUnattended(sessionId, false);
+      // The runner set auto or full for the run; a later wake must not inherit it.
+      const loopMode = this.loopRunApprovalModes.get(sessionId)?.mode;
+      this.loopRunApprovalModes.delete(sessionId);
+      if (loopMode) void this.deps.store.setLoopRunApprovalMode(sessionId, 'ask', loopMode).catch(() => undefined);
+    }
+  }
+
+  /**
+   * A session created from `parentId` starts in its mode. When a loop run set that mode, the run's end resets it
+   * here too, and the store marks it so a crash cannot leave it on.
+   */
+  private async inheritLoopRunApprovalMode(parentId: string, childId: string): Promise<void> {
+    const parent = this.loopRunApprovalModes.get(parentId);
+    if (!parent) return;
+    this.loopRunApprovalModes.set(childId, { mode: parent.mode, inheritedFrom: parentId });
+    if (parent.mode !== 'ask' && (await this.deps.store.approvalMode(childId)) === parent.mode) {
+      await this.deps.store.setLoopRunApprovalMode(childId, parent.mode).catch(() => undefined);
+    }
   }
 
   dispose(): void {
@@ -5188,6 +5284,9 @@ export class ChatService {
 
     if (released?.automatic?.kind === 'auto-fix') this.autoFixTurns.add(sessionId);
     else this.autoFixTurns.delete(sessionId);
+    if (released?.automatic?.kind === 'loop-runner') this.markLoopRun(sessionId, { runId: released.automatic.runId });
+    if (released?.automatic?.kind === 'local-loop')
+      this.markLoopRun(sessionId, { runId: released.automatic.runId, local: true });
     if (released?.automatic?.kind === 'auto-review') this.autoReviewTurns.add(sessionId);
     else this.autoReviewTurns.delete(sessionId);
     // A relay, an automatic turn and a spawn's seed prompt all start a turn nobody typed here.
@@ -6240,6 +6339,9 @@ export class ChatService {
             keepScreenshot: (bytes, caption) => this.keepScreenshot(sessionId, bytes, caption),
           }
         : undefined;
+      const loopRun = this.loopRuns.get(sessionId);
+      // The server's run id only: it tags explore and completion calls for the run's credits (X-B4M-Loop-Run).
+      const loopRunId = loopRun && !loopRun.local ? loopRun.runId : undefined;
       const simulatorDeps = this.deps.simulator;
       const simulator: SimulatorContext | undefined = simulatorDeps
         ? {
@@ -6269,6 +6371,7 @@ export class ChatService {
               endpoint: serverConfig.endpoint,
               models: catalog?.models ?? [],
               sessionModel: session.model,
+              ...(loopRunId ? { loopRunId } : {}),
               run: () => (run ? { ...run, purpose: 'explore' } : undefined),
               runBudgeted,
               onRunRejected: dropRun,
@@ -6335,6 +6438,8 @@ export class ChatService {
               mcp: mcpTools.map(binding => binding.definition.schema),
               mcpServers: !!this.deps.mcp,
               pullRequest: session.mode === 'code' && !!this.deps.pullRequests,
+              loopMerge: !!loopRun && !!this.deps.loopMerge,
+              localLoopTickets: !!loopRun?.local && !!this.deps.localLoopTickets,
               production: !!production,
             });
       const toolsFor = (granted: readonly string[]) =>
@@ -6754,6 +6859,7 @@ export class ChatService {
                           // Ties the turn's ledger row to this session. See CompletionRequest.sessionId.
                           sessionId,
                           ...(attribution ? { run: attribution } : {}),
+                          ...(loopRunId ? { loopRunId } : {}),
                           ...effortField,
                           ...generationField,
                           ...cacheTtlField,
@@ -7141,19 +7247,30 @@ export class ChatService {
             ? 'CHAT: reply paused: the run budget is used up'
             : `CHAT: reply failed: ${message}`
       );
+      const thrownCode: unknown = err instanceof Error ? (err as Error & { errorCode?: unknown }).errorCode : undefined;
+      const errorCode = typeof thrownCode === 'string' ? thrownCode : undefined;
       const stop = expired
         ? { stopReason: SESSION_EXPIRED_STOP }
         : budgetStopped
           ? { stopReason: RUN_BUDGET_STOP }
           : err instanceof ServerCredentialsError
             ? { stopReason: SERVER_CREDENTIALS_STOP }
-            : {};
+            : err instanceof Bike4MindUnreachableError
+              ? { stopReason: SERVER_UNREACHABLE_STOP }
+              : {};
 
       if (segmentSettled) {
         // settleSegment already stored this reply whole, rounds and artifacts included; a
         // rewrite from the raw stream would drop them, so only the failure is added.
         await this.deps.store.updateMessage(sessionId, replyId, { error: message, ...stop });
-        this.emit({ type: 'error', sessionId, messageId: replyId, message, ...stop });
+        this.emit({
+          type: 'error',
+          sessionId,
+          messageId: replyId,
+          message,
+          ...stop,
+          ...(errorCode ? { errorCode } : {}),
+        });
         return expired ? 'expired' : 'failed';
       }
       const stats = replyStats(Date.now());
@@ -7201,6 +7318,7 @@ export class ChatService {
         message,
         ...(failedModel ? { model: failedModel } : {}),
         ...stop,
+        ...(errorCode ? { errorCode } : {}),
         ...(contextSnapshot ? { contextSnapshot } : {}),
         ...(stats ? { stats } : {}),
       });
@@ -7689,6 +7807,9 @@ export class ChatService {
       attended,
     } = scope;
     const pullRequests = this.deps.pullRequests;
+    const loopRun = this.loopRuns.get(sessionId);
+    const loopMerge = this.deps.loopMerge;
+    const localLoopTickets = this.deps.localLoopTickets;
     return Promise.all(
       requested.map(async request => {
         const call: ChatToolCall = {
@@ -7742,11 +7863,22 @@ export class ChatService {
           return unknown;
         }
 
+        const pushGuarded =
+          (this.autoFixTurns.has(sessionId) || this.loopRuns.has(sessionId)) && SHELL_TOOLS.has(request.name);
+        const head = pushGuarded
+          ? await pushedBranches(
+              typeof call.input.command === 'string' ? call.input.command : '',
+              await resolveCwd(call.input, roots, workingDirectory).catch(() => null),
+              git
+            )
+          : null;
         const refusal = this.autoFixTurns.has(sessionId)
-          ? autoFixToolRefusal(request.name, call.input)
-          : this.autoReviewTurns.has(sessionId)
-            ? autoReviewToolRefusal(request.name, call.input)
-            : null;
+          ? autoFixToolRefusal(request.name, call.input, head)
+          : this.loopRuns.has(sessionId)
+            ? loopRunnerToolRefusal(request.name, call.input, head)
+            : this.autoReviewTurns.has(sessionId)
+              ? autoReviewToolRefusal(request.name, call.input)
+              : null;
         if (refusal) {
           const refused: ChatToolCall = { ...call, status: 'denied', error: refusal };
           this.emit({ type: 'tool-start', sessionId, messageId, call });
@@ -7876,6 +8008,15 @@ export class ChatService {
           ...(web ? { web } : {}),
           ...(bob ? { bob } : {}),
           ...(this.deps.mcp ? { mcp: this.deps.mcp } : {}),
+          ...(loopRun ? { lowPriority: true } : {}),
+          ...(loopRun && loopMerge ? { loopMerge: { merge: (url: string) => loopMerge(sessionId, url) } } : {}),
+          ...(loopRun?.local && localLoopTickets
+            ? {
+                localLoopTickets: {
+                  call: (tool: string, input: Record<string, unknown>) => localLoopTickets(sessionId, tool, input),
+                },
+              }
+            : {}),
           // Not on the declaration alone: an undeclared tool still resolves by name, and in a turn
           // the user did not type nobody can have asked for the change.
           ...(pullRequests && attended
@@ -8486,6 +8627,7 @@ export class ChatService {
         // Inherited as a spawn inherits it; see spawnSessionWithWorkspaceLease.
         approvalMode: parent.approvalMode,
       });
+      await this.inheritLoopRunApprovalMode(parent.id, child.id);
       const stored = await this.deps.store.appendMessage(child.id, {
         id: randomUUID(),
         role: 'user',
@@ -9301,6 +9443,9 @@ export class ChatService {
       // Registered before anything is sent: `send` resolves once the turn is accepted, and the
       // reply can finish - and look for its watch entry - before launchSpawned sees it return.
       this.spawnWatch.set(child.id, { parentSessionId: parent.id });
+      const loopRun = this.loopRuns.get(parent.id);
+      if (loopRun) this.markLoopRun(child.id, loopRun);
+      await this.inheritLoopRunApprovalMode(parent.id, child.id);
       const seedHops = this.turnRelay.get(parent.id)?.hops ?? 0;
       lease.launched = true;
       void this.launchSpawned(parent.id, project.directory, child, brief, worktree, {
@@ -13092,6 +13237,8 @@ function deniedMessage(decidedBy: ChatApprovalDecidedBy): string {
       return 'Not run: the app quit before this was approved.';
     case 'moved-on':
       return 'Not run: the user moved on before this was approved.';
+    case 'unattended':
+      return 'Not run: nobody is present to approve it. The ticket is handed back to the user; stop here.';
     case 'error':
       return `Not run: ${decidedBy.detail ?? 'the approval could not be completed'}.`;
   }
@@ -13483,6 +13630,10 @@ function automaticDisplay(automatic: ChatAutomaticOrigin): string {
       return `Background command finished: ${automatic.summary}`;
     case 'agents-settled':
       return `Agents finished: ${automatic.summary}`;
+    case 'loop-runner':
+      return `Loop ticket: ${automatic.summary}`;
+    case 'local-loop':
+      return `Loop: ${automatic.summary}`;
     case 'auto-fix':
       return `Auto-fix: ${automatic.summary}`;
     case 'auto-review':

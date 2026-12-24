@@ -122,6 +122,7 @@ The three handlers declared in `infra/queues.ts` whose source is generated outsi
 | `apps/workers/src/cron/lakeHealthSweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/lakeInconsistencySweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/lakePlaceholderSweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
+| `apps/workers/src/cron/loopScheduler.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `agentExecutor`, `websocketApi`, `eventBus` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/modelDiscovery.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/modelDiscoveryStaleness.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/oauthAbuseAutoBlock.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
@@ -215,6 +216,7 @@ The three handlers declared in `infra/queues.ts` whose source is generated outsi
 | `apps/workers/src/queueHandlers/imageGeneration.dispatch` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `websocketApi`, `generatedImagesBucket`, `fabFileBucket`, `appFilesBucket`, `imageProcessor`, `eventBus`, `generationCallbackQueue` | Yes | Connects to MongoDB. |
 | `apps/workers/src/queueHandlers/lakeInconsistencyModelDetection.dispatch` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `websocketApi` | Yes | Connects to MongoDB. |
 | `apps/workers/src/queueHandlers/lakeMemoryExtraction.dispatch` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `websocketApi`, `lakeMemoryQueue` | Yes | Connects to MongoDB. |
+| `apps/workers/src/queueHandlers/loopDispatch.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `agentExecutor`, `websocketApi`, `eventBus` | Yes | Connects to MongoDB. |
 | `apps/workers/src/queueHandlers/notebookCuration.dispatch` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `websocketApi`, `eventBus`, `fabFileBucket`, `generatedImagesBucket`, `appFilesBucket` | Yes | Connects to MongoDB. |
 | `apps/workers/src/queueHandlers/publishThumbnail.dispatch` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `publishedArtifactsBucket` | Yes | Connects to MongoDB. |
 | `apps/workers/src/queueHandlers/questExport.dispatch` | `infra/queues.ts` | MongoDB; linked: `allSecrets`, `websocketApi`, `fabFileBucket`, `generatedImagesBucket`, `appFilesBucket` | Yes | Connects to MongoDB. |

@@ -1,7 +1,7 @@
 import { FeedbackSubject } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { questRepository, sessionRepository } from '@bike4mind/database';
-import { isSessionOwnedByUser } from '@server/utils/sessionOwnership';
+import { isSessionOwnedByUser } from '@bike4mind/server-utils/utils/sessionOwnership';
 import mongoose from 'mongoose';
 
 export interface ResolvedFeedbackContext {

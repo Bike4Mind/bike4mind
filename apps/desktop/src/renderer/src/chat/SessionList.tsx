@@ -93,6 +93,7 @@ import {
   MoreIcon,
   PanelLeftIcon,
   PlusIcon,
+  ReloadIcon,
   SearchIcon,
   SubSessionsIcon,
 } from './icons';
@@ -1579,6 +1580,8 @@ export function SessionList({
   onDismissSectionError,
   userSections,
   sectionActions,
+  onOpenLoops,
+  loopsNeedYou = 0,
   syncHints,
   paging,
   searchSessions,
@@ -1641,6 +1644,10 @@ export function SessionList({
   /** The user's own sections and which sessions sit in them; see useSidebarSections. */
   userSections: SidebarSectionsState;
   sectionActions: SidebarSectionActions;
+  /** The Desktop Loops screen; absent where main has no Desktop-loops surface. */
+  onOpenLoops?: () => void;
+  /** Desktop loop tickets waiting on the user, shown on the Loops row. */
+  loopsNeedYou?: number;
   /** The sidebar's sync hint; `fallback` is the plain empty-list line, for it to replace or keep. */
   syncHints?: (empty: boolean, fallback: ReactNode) => ReactNode;
   /** Set when `sessions` is the loaded pages of a longer list; the end of the list loads more. */
@@ -2643,6 +2650,21 @@ export function SessionList({
         <NavItem icon={<PlusIcon />} label="New" onClick={onCreate} testId="chat-new-session-btn" />
         {onNewSessionOnHost && onAddProject && (
           <HostNewMenu onNewSessionOnHost={onNewSessionOnHost} onAddProject={onAddProject} />
+        )}
+        {onOpenLoops && (
+          <NavItem
+            icon={<ReloadIcon />}
+            label="Loops"
+            onClick={onOpenLoops}
+            end={
+              loopsNeedYou > 0 ? (
+                <Chip size="sm" variant="solid" color="warning" data-testid="chat-loops-needs-you">
+                  {loopsNeedYou}
+                </Chip>
+              ) : undefined
+            }
+            testId="chat-loops-btn"
+          />
         )}
         {onOpenMissionControl && (
           <NavItem

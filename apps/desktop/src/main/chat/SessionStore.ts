@@ -96,7 +96,7 @@ export function deriveTitle(prompt: string): string {
  * `orchestrate` is not stamped: it stays on across relaunches until the user turns it off. Older
  * files may still carry an `orchestrateLaunch` stamp, which is ignored and dropped on the next write.
  */
-type StoredSession = ChatSession & { approvalModeLaunch?: string };
+type StoredSession = ChatSession & { approvalModeLaunch?: string; loopRunLaunch?: string };
 
 /**
  * The approval mode a stored session actually gets, which is not always the one on disk.
@@ -113,6 +113,22 @@ type StoredSession = ChatSession & { approvalModeLaunch?: string };
 function normalizeApprovalMode(value: unknown, stamp: unknown, launchId: string): ChatApprovalMode {
   if (value === 'full') return stamp === launchId ? 'full' : 'ask';
   return value === 'auto' ? 'auto' : 'ask';
+}
+
+/**
+ * The approval mode a stored session reads back as, and the loop run mode still marked on it. A mode a loop run
+ * set is the run's: one written by an earlier launch belongs to a run that died with that launch, so the session
+ * reads back as 'ask'. The marker is dropped once the mode no longer matches it (the user changed it).
+ */
+function restoredLoopRunApproval(
+  parsed: StoredSession,
+  launchId: string
+): { approvalMode: ChatApprovalMode; loopRunApprovalMode?: ChatApprovalMode } {
+  const approvalMode = normalizeApprovalMode(parsed.approvalMode, parsed.approvalModeLaunch, launchId);
+  const marked = parsed.loopRunApprovalMode;
+  if ((marked !== 'auto' && marked !== 'full') || marked !== approvalMode) return { approvalMode };
+  if (parsed.loopRunLaunch !== launchId) return { approvalMode: 'ask' };
+  return { approvalMode, loopRunApprovalMode: marked };
 }
 
 /** Everything about a new session other than its model. */
@@ -455,6 +471,7 @@ function changePromptCacheTtl(session: ChatSession, ttl: PromptCacheTtl): boolea
 
 function changeApprovalMode(session: ChatSession, approvalMode: ChatApprovalMode): boolean {
   session.approvalMode = approvalMode;
+  delete session.loopRunApprovalMode;
   return true;
 }
 
@@ -1505,8 +1522,8 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
   /**
    * How much this conversation may do without asking.
    *
-   * The ONLY writer of this field, and it is reached from exactly one place: the IPC channel
-   * the composer pill calls. No tool, no MCP server and no model output has a path to it -
+   * The ONLY user-facing writer of this field (the loop runner uses setLoopRunApprovalMode), and it
+   * is reached from exactly one place: the IPC channel the composer pill calls. No tool, no MCP server and no model output has a path to it -
    * ToolContext carries no mode and HostContext has no setter - because a tool that could
    * raise its own mode would let one crafted prompt grant itself the rest of the disk.
    *
@@ -1520,6 +1537,24 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     // one. The clamp on 'full' lives in the preference itself.
     if (updated) await this.approvalModes?.record(approvalMode);
     return updated;
+  }
+
+  /**
+   * A loop run's mode, set by the runner rather than picked by the user, so it is not remembered for the next
+   * conversation. With `onlyIf`, it is left alone when the session's mode is no longer that one.
+   */
+  async setLoopRunApprovalMode(
+    id: string,
+    approvalMode: ChatApprovalMode,
+    onlyIf?: ChatApprovalMode
+  ): Promise<ChatSessionSummary | null> {
+    return this.mutate(id, session => {
+      if (onlyIf !== undefined && (session.approvalMode ?? 'ask') !== onlyIf) return false;
+      session.approvalMode = approvalMode;
+      if (approvalMode === 'ask') delete session.loopRunApprovalMode;
+      else session.loopRunApprovalMode = approvalMode;
+      return true;
+    });
   }
 
   /**
@@ -2291,6 +2326,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     const grantedDirectories = Array.isArray(parsed.grantedDirectories)
       ? parsed.grantedDirectories.filter((entry): entry is string => typeof entry === 'string' && isAbsolute(entry))
       : [];
+    const loopRunApproval = restoredLoopRunApproval(parsed as StoredSession, this.launchId);
     return {
       id: parsed.id ?? id,
       title: parsed.title || UNTITLED,
@@ -2303,11 +2339,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
       // than being downgraded: it keeps the chips that can re-point it, and it is safe only
       // because such a session is granted no roots at all - see ChatService.resolveToolScope.
       mode: parsed.mode === 'code' || parsed.mode === 'studio' ? parsed.mode : 'chat',
-      approvalMode: normalizeApprovalMode(
-        parsed.approvalMode,
-        (parsed as StoredSession).approvalModeLaunch,
-        this.launchId
-      ),
+      ...loopRunApproval,
       // A file with no stored effort keeps behaving the way it did before the picker existed:
       // it takes the launch default, which is the environment variable or nothing at all.
       reasoningEffort: storedReasoningEffortSetting(parsed.reasoningEffort) ?? this.defaultReasoningEffort,
@@ -2353,6 +2385,7 @@ export class SessionStore implements SessionWritesStore, ChatAllowanceStore, App
     const record: StoredSession = {
       ...session,
       ...(session.approvalMode === 'full' ? { approvalModeLaunch: this.launchId } : {}),
+      ...(session.loopRunApprovalMode ? { loopRunLaunch: this.launchId } : {}),
     };
     await mkdir(directory, { recursive: true });
     // Write-then-rename, as the auth vault does: a crash mid-write would otherwise truncate a

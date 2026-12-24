@@ -125,7 +125,7 @@ vi.mock('@bike4mind/server-utils/utils/generatedFiles', () => ({ toGeneratedFile
 vi.mock('@bike4mind/server-utils/chatCompletion/questTimeoutRecovery', () => ({
   resolveQuestTimeoutRecovery: () => null,
 }));
-vi.mock('@server/utils/sessionOwnership', () => ({ isSessionOwnedByUser: () => true }));
+vi.mock('@bike4mind/server-utils/utils/sessionOwnership', () => ({ isSessionOwnedByUser: () => true }));
 vi.mock('@bike4mind/server-utils/utils/invokeMcpHandler', () => ({ invokeMcpHandler: () => Promise.resolve([]) }));
 vi.mock('@bike4mind/mcp', () => ({ MCPClient: class {}, findForbiddenMcpEnvKeys: () => [] }));
 vi.mock('@bike4mind/server-utils/security/tokenEncryption', () => ({

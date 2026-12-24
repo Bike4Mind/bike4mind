@@ -383,7 +383,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'function:infra/agentExecutor.ts:AgentExecutor',
-    'bacd159292f781029d0d8cec37622788daa91f69ea80807d456dc63ad4489fb6',
+    'd2a50829807767c2009a3e8fc303b828fb87f6ad7676af9a86c63a1456d78b49',
     [
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
@@ -528,9 +528,13 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'queue:infra/eventBus.ts:telemetryAlertRuleDLQ',
     '65f5b9e522854e4e0dc8eab7245b7e37acfc5ad1be8139a52be0d75d981b46a0'
   ),
+  broker(
+    'queue:infra/loopSchedulerDeadLetter.ts:loopSchedulerDlq',
+    '5b85259ddd18160448733c9a2bd2ef7c29d0e10e07bf4e7f251839b86ff91994'
+  ),
   gap(
     'queue:infra/queues.ts:agentContinuationQueue',
-    'f69884b71ed0a62f2e9e150437eeb3bbf0e14d7b7f788bd2f60d24042cd4bead',
+    '14dfdc2e8eeb648aa1a9840b5d5a427bb19564d6c5c2f6a65518132df313d4f9',
     [
       'bedrock:InvokeModel',
       'bedrock:InvokeModelWithResponseStream',
@@ -782,6 +786,16 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   broker(
     'queue:infra/queues.ts:libreoncologyAudioRenderQueueDLQ',
     '2ee2385d94d02b314ad0029cadb2c26a937f5a674ff43eb5a82816c228b00b6c'
+  ),
+  gapBecause(
+    'queue:infra/queues.ts:loopDispatchQueue',
+    '9ae7fccce5765c9b24d5797bf273152fc97c5b9d7a66bb63af7e1442b1515553',
+    'Loop routes and the agent executor request an immediate loop dispatch here. Self-host runs neither this consumer nor the loop scheduler it complements (loopSchedulerCron), and the request skips quietly without a queue URL, so it is not registered in the self-host manifest. Wire both together.',
+    ['execute-api:ManageConnections', 'lambda:InvokeFunction']
+  ),
+  broker(
+    'queue:infra/queues.ts:loopDispatchQueueDLQ',
+    '0ebdf7d8c466377b782c34b6a97e71824fc03db0ddcd74183d27791d363342d6'
   ),
   wired(
     'queue:infra/queues.ts:notebookCurationQueue',
@@ -1214,6 +1228,10 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     },
     ['cloudwatch:PutMetricData', 'import:@aws-sdk/client-cloudwatch']
   ),
+  gap('schedule:infra/cron.ts:loopSchedulerCron', 'a5ffbfbb139549e03ba11374d144925bc6e41e60e3a3cebe793ce296f91f0c34', [
+    'execute-api:ManageConnections',
+    'lambda:InvokeFunction',
+  ]),
   wired(
     'schedule:infra/cron.ts:modelDiscoveryCron',
     '4ea3219af0c823afc35e74c63ec8b5ba1758913bba612f7b1d596bd20c803568',

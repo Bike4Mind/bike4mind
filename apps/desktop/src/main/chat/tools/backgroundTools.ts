@@ -187,6 +187,7 @@ export const bashBackground: ToolDefinition = {
       guarded: plan === 'guard' || plan === 'guard-engine',
       ...(plan === 'guard-engine' ? { engineState: true } : {}),
       wakeOnExit: true,
+      ...(context.lowPriority ? { lowPriority: true } : {}),
       longRunning: input.keeps_running === true,
     });
 

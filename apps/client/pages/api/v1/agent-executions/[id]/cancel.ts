@@ -10,7 +10,10 @@
 import { ForbiddenError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { ACTIVE_AGENT_EXECUTION_STATUSES, cancelAgentExecutionContract } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
-import { loadAgentExecutionTrace, loadAgentExecutionWithTrace } from '@server/utils/loadAgentExecutionTrace';
+import {
+  loadAgentExecutionTrace,
+  loadAgentExecutionWithTrace,
+} from '@bike4mind/server-utils/utils/loadAgentExecutionTrace';
 import { abortAgentExecution } from '@server/utils/abortAgentExecution';
 import { toAgentExecutionStatusResponse } from '@server/utils/agentExecutionStatusResponse';
 
