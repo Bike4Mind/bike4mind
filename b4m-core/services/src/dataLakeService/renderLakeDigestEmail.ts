@@ -63,10 +63,11 @@ export function renderLakeDigestEmail(input: LakeDigestEmailInput): LakeDigestEm
       ? `${section.files.length}+ new files`
       : plural(section.files.length, 'new file', 'new files');
 
-    const researchLine =
-      section.researchFoundCount > 0
-        ? `<p>Research found ${section.capped ? 'at least ' : ''}${section.researchFoundCount} of these files.</p>`
-        : '';
+    const researchText =
+      !section.capped && section.files.length === 1 && section.researchFoundCount === 1
+        ? 'Research found this file.'
+        : `Research found ${section.capped ? 'at least ' : ''}${section.researchFoundCount} of these files.`;
+    const researchLine = section.researchFoundCount > 0 ? `<p>${researchText}</p>` : '';
 
     const items = shown
       .map(file => {

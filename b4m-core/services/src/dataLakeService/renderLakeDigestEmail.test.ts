@@ -52,6 +52,12 @@ describe('renderLakeDigestEmail', () => {
     expect(html).toContain('Research found 3 of these files.');
     expect(html.indexOf('Lake One')).toBeLessThan(html.indexOf('Research found'));
     expect(render([section({ researchFoundCount: 1 })]).html).toContain('Research found 1 of these files.');
+    const single = render([section({ files: files(1), researchFoundCount: 1 })]).html;
+    expect(single).toContain('Research found this file.');
+    expect(single).not.toContain('of these files');
+    expect(render([section({ files: files(1), researchFoundCount: 1, capped: true })]).html).toContain(
+      'Research found at least 1 of these files.'
+    );
   });
 
   it('says at least when the read was capped and shows no line for zero', () => {

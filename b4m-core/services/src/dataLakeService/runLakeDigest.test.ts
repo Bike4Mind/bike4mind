@@ -240,6 +240,33 @@ describe('runLakeDigest', () => {
     expect(html).toContain('Research found 4 of these files.');
   });
 
+  it('counts research-found files only inside the subscriber window', async () => {
+    const research = (id: string, at: Date) => ({
+      ...fileItem(id, at),
+      source: { foundByResearch: true, admission: 'auto' as const },
+    });
+    feed.mockResolvedValue({
+      items: [
+        research('newer', minutesAgo(2)),
+        research('in1', minutesAgo(10)),
+        research('in2', minutesAgo(20)),
+        research('in3', minutesAgo(30)),
+        research('in4', minutesAgo(40)),
+        research('older', minutesAgo(30 * 60)),
+      ],
+      hasMore: false,
+    });
+    const t = setup({
+      subs: [sub('u1', 'A'), sub('u2', 'A', { coveredThrough: new Date(NOW.getTime() - 48 * 3600_000) })],
+    });
+    await runLakeDigest(t.deps);
+    const htmlFor = (email: string) => {
+      const call = t.sendEmail.mock.calls.find(c => c[0] === email);
+      return (call?.[1] as { html: string }).html;
+    };
+    expect(htmlFor('u1@example.test')).toContain('Research found 4 of these files.');
+  });
+
   it('shows no research line when no file came from research, and says at least when capped', async () => {
     feed.mockResolvedValue({ items: [fileItem('f0', minutesAgo(10))], hasMore: false });
     const none = setup({ subs: [sub('u1', 'A')] });
