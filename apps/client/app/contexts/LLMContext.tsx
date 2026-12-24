@@ -132,7 +132,7 @@ export interface LLMContextProps {
    * has zero behavioral impact.
    *
    * `source`: provenance of the current `enabled` value, threaded through
-   * to telemetry / `/api/ai/llm` so future per-decision routing logs can
+   * to telemetry / the turns route so future per-decision routing logs can
    * distinguish manual toggles from classifier- or complexity-driven
    * auto-routing. Kept in sync with the `agentMode.source` zod enum in
    * `@bike4mind/common` (llm.ts).

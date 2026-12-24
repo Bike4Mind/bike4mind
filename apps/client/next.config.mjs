@@ -36,6 +36,24 @@ const HELP_EMBEDDINGS = ['./app/generated/help-embeddings.json', './app/generate
 
 const selfHostResolveAlias = process.env.B4M_SELF_HOST === 'true' ? { sst: '@bike4mind/resource' } : {};
 
+// The same list as app/(spa)/isStaticAssetPath.ts: a missing asset-shaped path must stay a 404
+// rather than get the app shell. server/__tests__/appShellFallbackRouting.test.ts fails if they differ.
+export const STATIC_ASSET_EXTENSIONS =
+  'js|mjs|cjs|wasm|json|css|map|jpe?g|png|gif|svg|webp|avif|ico|woff2?|ttf|otf|eot';
+
+// OpenNext matches rewrite sources case-sensitively and `next start` case-insensitively, so every
+// letter is spelled as a two-case class to mean the same under both (`.PNG` is an asset either way).
+// Only for letters outside escapes: the pattern below has none.
+const anyCase = pattern => pattern.replace(/[a-z]/g, letter => `[${letter}${letter.toUpperCase()}]`);
+
+// Serves every client route the one prebuilt `/` page. A fallback rewrite runs only after every page,
+// route handler, public file, afterFiles rewrite and dynamic route has failed to match, so none of
+// those needs listing here. The QA test pages take arbitrary keys that can look like file names.
+const APP_SHELL_FALLBACK_REWRITE = {
+  source: `/:path(${anyCase(`(?!_next/)(?:(?:admin/qa/tests|status/tests)/.*|(?!.*\\.(?:${STATIC_ASSET_EXTENSIONS})$).+)`)})`,
+  destination: '/',
+};
+
 /** @type {import("next").NextConfig} */
 // isolated-vm is a native addon loaded through `createRequire(...)` inside
 // @bike4mind/agents, which keeps it out of every Lambda that never touches the
@@ -274,91 +292,101 @@ const nextConfig = {
   },
 
   async rewrites() {
-    return [
-      // OIDC discovery endpoints — required for Cognito OIDC IdP and other relying parties
-      {
-        source: '/.well-known/openid-configuration',
-        destination: '/api/oauth/openid-configuration',
-      },
-      {
-        source: '/.well-known/jwks.json',
-        destination: '/api/oauth/jwks',
-      },
-      // MCP connector sign-in: RFC 8414 authorization-server and RFC 9728 protected-resource metadata
-      {
-        source: '/.well-known/oauth-authorization-server',
-        destination: '/api/oauth/authorization-server',
-      },
-      {
-        source: '/.well-known/oauth-protected-resource/mcp',
-        destination: '/api/oauth/protected-resource',
-      },
-      // Digital Asset Links: verifies the Android app's https sign-in redirect as an App Link
-      {
-        source: '/.well-known/assetlinks.json',
-        destination: '/api/well-known/assetlinks',
-      },
-      // Apple app site association: lets the iOS app use its https sign-in callback and universal links
-      {
-        source: '/.well-known/apple-app-site-association',
-        destination: '/api/well-known/apple-app-site-association',
-      },
-      // Client ID Metadata Document for custom MCP connector sign-in
-      {
-        source: '/.well-known/oauth-client/mcp-client.json',
-        destination: '/api/mcp-connections/oauth/client-metadata',
-      },
-      // Published-artifact public viewer. Pretty `/p/*` URLs are served by the
-      // gated serve handler (auth-bypass + per-request visibility check + CSP).
-      // Routing to /api keeps it out of the SPA and out of proxy.ts's global CSP
-      // so the handler sets its own per-response CSP.
-      {
-        source: '/p/:path*',
-        destination: '/api/publish/serve/:path*',
-      },
-      // Root path because robots.txt disallows /api/.
-      { source: '/sitemap-published.xml', destination: '/api/publish/sitemap' },
-      // Approach B (#9383): per-artifact isolated-origin bundle content. Served by the
-      // SAME handler but only on `{publicId}.usercontent.app.<domain>`; the distinct `/uc`
-      // path (vs `/p`) keeps the app-origin wrapper and the isolated bundle from colliding
-      // in a CDN cache that doesn't key on Host. `__uc=1` flags the handler into isolated mode.
-      {
-        source: '/uc/:path*',
-        destination: '/api/publish/serve/:path*?__uc=1',
-      },
-      // No-sign-in share links: `/a/<shareToken>[/asset]` resolve to the same serve
-      // handler by capability token. `:path*` so bundle asset sub-paths route through
-      // too. Served same-origin, sandboxed, always noindex/no-store (see the handler).
-      {
-        source: '/a/:path*',
-        destination: '/api/publish/serve/a/:path*',
-      },
-      // Public embeddable chat widget. Pretty `/embed/*` URLs (the iframe src on
-      // customer sites) are served by the unauth embed serve handler, which sets
-      // its own per-response CSP with frame-ancestors derived from the embed
-      // key's allowedOrigins. Routing to /api keeps it out of the SPA and out of
-      // proxy.ts's global CSP so the handler's own headers win.
-      {
-        source: '/embed/:path*',
-        destination: '/api/embed/serve',
-      },
-      // Browser composer send: same-origin passthrough to the ChatCompletion turns route for local
-      // dev and self-host. Hosted never reaches it (CloudFront serves /api/v1/turns before the app).
-      {
-        source: '/api/v1/turns',
-        destination: '/api/turns-proxy',
-      },
-      // Share links: sets the referral cookie and redirects to signup (apps/client/server/referrals/shareLink.ts).
-      {
-        source: '/r/:code',
-        destination: '/api/referrals/visit/:code',
-      },
-      // Hosted MCP server (pages/api/mcp/index.ts), at the bare path MCP clients are given.
-      {
-        source: '/mcp',
-        destination: '/api/mcp',
-      },
-    ];
+    return {
+      beforeFiles: [],
+      // Checked after pages and public files, before dynamic routes.
+      afterFiles: [
+        // OIDC discovery endpoints — required for Cognito OIDC IdP and other relying parties
+        {
+          source: '/.well-known/openid-configuration',
+          destination: '/api/oauth/openid-configuration',
+        },
+        {
+          source: '/.well-known/jwks.json',
+          destination: '/api/oauth/jwks',
+        },
+        // MCP connector sign-in: RFC 8414 authorization-server and RFC 9728 protected-resource metadata
+        {
+          source: '/.well-known/oauth-authorization-server',
+          destination: '/api/oauth/authorization-server',
+        },
+        {
+          source: '/.well-known/oauth-protected-resource/mcp',
+          destination: '/api/oauth/protected-resource',
+        },
+        // Digital Asset Links: verifies the Android app's https sign-in redirect as an App Link
+        {
+          source: '/.well-known/assetlinks.json',
+          destination: '/api/well-known/assetlinks',
+        },
+        // Apple app site association: lets the iOS app use its https sign-in callback and universal links
+        {
+          source: '/.well-known/apple-app-site-association',
+          destination: '/api/well-known/apple-app-site-association',
+        },
+        // Client ID Metadata Document for custom MCP connector sign-in
+        {
+          source: '/.well-known/oauth-client/mcp-client.json',
+          destination: '/api/mcp-connections/oauth/client-metadata',
+        },
+        // Published-artifact public viewer. Pretty `/p/*` URLs are served by the
+        // gated serve handler (auth-bypass + per-request visibility check + CSP).
+        // Routing to /api keeps it out of the SPA and out of proxy.ts's global CSP
+        // so the handler sets its own per-response CSP.
+        {
+          source: '/p/:path*',
+          destination: '/api/publish/serve/:path*',
+        },
+        // Root path because robots.txt disallows /api/.
+        { source: '/sitemap-published.xml', destination: '/api/publish/sitemap' },
+        // Approach B (#9383): per-artifact isolated-origin bundle content. Served by the
+        // SAME handler but only on `{publicId}.usercontent.app.<domain>`; the distinct `/uc`
+        // path (vs `/p`) keeps the app-origin wrapper and the isolated bundle from colliding
+        // in a CDN cache that doesn't key on Host. `__uc=1` flags the handler into isolated mode.
+        {
+          source: '/uc/:path*',
+          destination: '/api/publish/serve/:path*?__uc=1',
+        },
+        // No-sign-in share links: `/a/<shareToken>[/asset]` resolve to the same serve
+        // handler by capability token. `:path*` so bundle asset sub-paths route through
+        // too. Served same-origin, sandboxed, always noindex/no-store (see the handler).
+        {
+          source: '/a/:path*',
+          destination: '/api/publish/serve/a/:path*',
+        },
+        // Public embeddable chat widget. Pretty `/embed/*` URLs (the iframe src on
+        // customer sites) are served by the unauth embed serve handler, which sets
+        // its own per-response CSP with frame-ancestors derived from the embed
+        // key's allowedOrigins. Routing to /api keeps it out of the SPA and out of
+        // proxy.ts's global CSP so the handler's own headers win.
+        {
+          source: '/embed/:path*',
+          destination: '/api/embed/serve',
+        },
+        // Browser composer send: same-origin passthrough to the ChatCompletion turns route for local
+        // dev and self-host. Hosted never reaches it (CloudFront serves /api/v1/turns before the app).
+        {
+          source: '/api/v1/turns',
+          destination: '/api/turns-proxy',
+        },
+        // Share links: sets the referral cookie and redirects to signup (apps/client/server/referrals/shareLink.ts).
+        {
+          source: '/r/:code',
+          destination: '/api/referrals/visit/:code',
+        },
+        // Public web version of a sent email campaign; the handler sets its own CSP and noindex.
+        {
+          source: '/email/view/:token',
+          destination: '/api/email/view/:token',
+        },
+        // Hosted MCP server (pages/api/mcp/index.ts), at the bare path MCP clients are given.
+        {
+          source: '/mcp',
+          destination: '/api/mcp',
+        },
+      ],
+      fallback: [APP_SHELL_FALLBACK_REWRITE],
+    };
   },
   poweredByHeader: false,
   // This is to hide the Next.js dev indicator floating element, which tends to overlay on top of the buttons in our app

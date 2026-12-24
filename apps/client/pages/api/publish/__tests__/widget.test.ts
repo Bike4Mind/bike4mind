@@ -52,6 +52,7 @@ describe('publish comment widget', () => {
     );
     document.head.innerHTML = '';
     document.documentElement.style.removeProperty('--b4m-chrome');
+    document.documentElement.style.removeProperty('--b4m-top');
     document.body.innerHTML =
       '<iframe></iframe>' +
       '<div id="b4m-annotate-root" data-public-id="abc123" data-comment-policy="open" data-title="T"></div>';
@@ -68,7 +69,7 @@ describe('publish comment widget', () => {
     expect(css).toContain('#b4m-ov{position:fixed;z-index:2147483000;bottom:calc(20px + var(--b4m-chrome,0px))');
     expect(css).toContain('#b4m-panel{position:fixed;z-index:2147483000;bottom:calc(20px + var(--b4m-chrome,0px))');
     // The panel must also shrink by the bar height, else a full thread overflows past the top.
-    expect(css).toContain('max-height:min(640px,calc(100vh - 40px - var(--b4m-chrome,0px)))');
+    expect(css).toContain('max-height:min(640px,calc(100vh - 40px - var(--b4m-chrome,0px) - var(--b4m-top,0px)))');
   });
 
   it('measures the livery bar and exposes it as --b4m-chrome', () => {
@@ -80,6 +81,33 @@ describe('publish comment widget', () => {
     runWidget();
 
     expect(chromeVar()).toBe('52px');
+  });
+
+  it('clears the floating action row on a page without the livery bar', () => {
+    const actions = document.createElement('div');
+    actions.className = 'b4m-actions';
+    document.body.appendChild(actions);
+    stubHeight(actions, 21);
+
+    runWidget();
+
+    expect(chromeVar()).toBe('21px');
+  });
+
+  it('keeps the panel and the pin hint below the bar on top of an official page', () => {
+    const topVar = () => document.documentElement.style.getPropertyValue('--b4m-top');
+    runWidget();
+    expect(topVar()).toBe('0px');
+
+    const bar = document.createElement('header');
+    bar.className = 'b4m-obar';
+    document.body.appendChild(bar);
+    stubHeight(bar, 56);
+    window.dispatchEvent(new Event('resize'));
+
+    expect(topVar()).toBe('56px');
+    expect(chromeVar()).toBe('0px');
+    expect(getWidgetJs()).toContain('#b4m-hint{position:fixed;top:calc(14px + var(--b4m-top,0px))');
   });
 
   it('falls back to a zero offset when the page renders no livery bar', () => {
@@ -210,6 +238,7 @@ describe('publish comment widget - rendered behaviour', () => {
     vi.useFakeTimers();
     document.head.innerHTML = '';
     document.documentElement.style.removeProperty('--b4m-chrome');
+    document.documentElement.style.removeProperty('--b4m-top');
     document.body.innerHTML =
       '<iframe></iframe>' +
       '<div id="b4m-annotate-root" data-public-id="abc123" data-comment-policy="open" data-title="T"></div>';

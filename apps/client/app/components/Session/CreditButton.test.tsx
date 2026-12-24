@@ -55,7 +55,9 @@ vi.mock('@client/app/contexts/LLMContext', () => ({
 }));
 vi.mock('./SessionBottom/ComposerStatusLine', () => ({
   STATUS_ITEM_HEIGHT: 24,
+  statusItemVars: () => ({}),
   useStatusLineCompact: () => state.compact,
+  useStatusWarningColor: () => 'orange',
 }));
 vi.mock('@client/app/hooks/data/useModelInfo', () => ({ useModelInfo: () => ({ data: models }) }));
 vi.mock('@client/app/hooks/useSelectedModelCreditEstimate', async () => {

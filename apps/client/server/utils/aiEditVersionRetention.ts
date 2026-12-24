@@ -1,4 +1,9 @@
-import { resolveAiEditVersionRetention, type IFabFileVersion } from '@bike4mind/common';
+import {
+  isModerationEvidenceHold,
+  resolveAiEditVersionRetention,
+  type IFabFile,
+  type IFabFileVersion,
+} from '@bike4mind/common';
 import { adminSettingsRepository } from '@bike4mind/database';
 import { getSettingsByNames } from '@bike4mind/utils';
 import { Logger } from '@bike4mind/observability';
@@ -21,14 +26,27 @@ export async function getAiEditVersionRetention(): Promise<number> {
  * orphans the object, it never fails the edit. `async` in the map turns a synchronous throw from
  * `getFilesStorage()` into a rejection that `allSettled` absorbs.
  */
-export async function deleteDroppedVersions(dropped: IFabFileVersion[]): Promise<void> {
+export async function deleteDroppedVersions(dropped: Pick<IFabFileVersion, 'filePath'>[]): Promise<void> {
   const results = await Promise.allSettled(dropped.map(async v => getFilesStorage().delete(v.filePath)));
   results.forEach((result, i) => {
     if (result.status === 'rejected') {
       Logger.globalInstance.warn(
-        `[aiEditVersionRetention] failed to delete trimmed version ${dropped[i].filePath}`,
+        `[aiEditVersionRetention] failed to delete superseded object ${dropped[i].filePath}`,
         result.reason
       );
     }
   });
+}
+
+/**
+ * Best-effort delete of the object a text edit moved `filePath` off, which nothing would remove later.
+ * `file` is the row as read BEFORE the edit. Call only after the repoint has committed. A key that
+ * `versions[]` still lists is kept. The manual save does the same in fabFileService/update.ts.
+ */
+export async function deleteReplacedObject(
+  file: Pick<IFabFile, 'filePath' | 'versions' | 'moderationStatus' | 'blockReason'>
+): Promise<void> {
+  const { filePath, versions } = file;
+  if (!filePath || isModerationEvidenceHold(file) || versions?.some(v => v.filePath === filePath)) return;
+  await deleteDroppedVersions([{ filePath }]);
 }

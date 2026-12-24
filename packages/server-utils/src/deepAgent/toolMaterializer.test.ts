@@ -1,6 +1,7 @@
 import { createHmac } from 'crypto';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Resource } from 'sst';
+import { ImageModels } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { usdToCredits } from '@bike4mind/utils';
 import type { ICompletionBackend } from '@bike4mind/llm-adapters';
@@ -13,6 +14,7 @@ import { URL_NOT_IN_CONVERSATION_MESSAGE, type ToolBuilderDeps } from '@bike4min
 // b4m-core/services/src/llm/toolAvailability.test.ts already covers.
 const resolveToolAvailabilityMock = vi.fn();
 const buildSharedToolsSpy = vi.hoisted(() => vi.fn());
+const settingRows = vi.hoisted(() => vi.fn(async (): Promise<unknown[]> => []));
 const resolveFollowedLakeIds = vi.hoisted(() => vi.fn());
 const getUserEntitlements = vi.hoisted(() => vi.fn(async (_user: unknown) => ['plan:paid']));
 vi.mock('../entitlements/index', () => ({ getUserEntitlements }));
@@ -38,7 +40,12 @@ vi.mock('@bike4mind/database', () => ({
     incrementCurrentStorage: vi.fn().mockResolvedValue(undefined),
   },
   // Lakes disabled, so the save tool answers right after its adapter gate without writing.
-  adminSettingsRepository: { getSettingsValue: vi.fn().mockResolvedValue(false) },
+  adminSettingsRepository: {
+    getSettingsValue: vi.fn().mockResolvedValue(false),
+    findOne: vi.fn().mockResolvedValue(null),
+    findAll: settingRows,
+    findBySettingNames: settingRows,
+  },
   apiKeyRepository: {},
   spendFreezeRepository: { findActiveForSubject: vi.fn().mockResolvedValue(null) },
   cacheRepository: {},
@@ -74,7 +81,14 @@ vi.mock('@bike4mind/llm-adapters', async importOriginal => {
   const actual = (await importOriginal()) as Record<string, unknown>;
   return { ...actual, getAvailableModels: vi.fn().mockResolvedValue([]) };
 });
-vi.mock('../generationJobs/audioJobWiring', () => ({ buildAudioToolJobs: () => ({}) }));
+const audioJobs = vi.hoisted(() => ({
+  createSpeechJob: vi.fn(),
+  createSoundEffectJob: vi.fn(),
+  runInline: vi.fn(),
+  readOutput: vi.fn(),
+  cancel: vi.fn(),
+}));
+vi.mock('../generationJobs/audioJobWiring', () => ({ buildAudioToolJobs: () => audioJobs }));
 vi.mock('./resolveBackend', () => ({
   buildSystemApiKeyTable: vi.fn().mockResolvedValue({}),
 }));
@@ -310,6 +324,49 @@ describe('deep agent media tools', () => {
 
   // image_generation with no preset model answers with its model picker before onToolStart, so the
   // standing check has to sit on the tool call itself; these drive the materialized tool, not the callbacks.
+  it.each([
+    ['speech', 'createSpeechJob', true, true],
+    ['speech', 'createSpeechJob', undefined, undefined],
+    ['sound_effect', 'createSoundEffectJob', true, true],
+  ] as const)('admits %s through %s by who created the mission (%s)', async (kind, create, viaKey, signal) => {
+    audioJobs[create].mockReset().mockResolvedValue({ ok: false, code: 'invalid_request', message: 'stop here' });
+    const [tool] = await materialize()(
+      ['audio_generation'],
+      'owner-1',
+      [],
+      viaKey ? { adminRoleWithheld: true } : undefined
+    );
+    await tool.toolFn({ kind, text: 'a door slams' });
+
+    const input = audioJobs[create].mock.calls[0][0];
+    expect(input.viaApiKey).toBe(signal);
+    // No key authenticated the wake, so none is named for billing or attribution.
+    expect(input.apiKeyId).toBeUndefined();
+  });
+
+  it.each([
+    [{ adminRoleWithheld: true }, true],
+    [{ adminRoleWithheld: false }, false],
+    [undefined, false],
+  ] as const)('uses the enrolled key scope for the image model rule (%j)', async (apiKeyModelAdmission, refused) => {
+    const rows = [
+      { settingName: 'freeTierModelGateEnabled', settingValue: true },
+      { settingName: 'freeTierAllowedModels', settingValue: [ImageModels.GPT_IMAGE_1_5] },
+      { settingName: 'freeTierFeatureAccess', settingValue: { image: { allowApiKey: false } } },
+    ];
+    settingRows.mockResolvedValue(rows);
+    getUserEntitlements.mockResolvedValue([]);
+    vi.mocked(userRepository.findById).mockResolvedValueOnce({ id: 'owner-1', isAdmin: true } as never);
+    try {
+      const [tool] = await materialize()(['edit_image'], 'owner-1', [], apiKeyModelAdmission);
+      const answer = await tool.toolFn({ prompt: 'brighter', image: 'data:image/png;base64,AAAA' }).catch(String);
+      expect(/with this or another model, will be refused/.test(String(answer))).toBe(refused);
+    } finally {
+      settingRows.mockResolvedValue([]);
+      getUserEntitlements.mockResolvedValue(['plan:paid']);
+    }
+  });
+
   describe('the materialized image_generation call', () => {
     it('refuses a restricted owner', async () => {
       const tool = await toolNamed('image_generation');

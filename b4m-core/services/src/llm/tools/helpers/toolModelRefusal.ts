@@ -1,6 +1,7 @@
 import type { ForbiddenError } from '@bike4mind/common';
 import type { ToolContext } from '../base/types';
 import {
+  isApiKeyRequiresSubscriptionError,
   isModelNotAccessibleError,
   isModelRequiresSubscriptionError,
   isOrgModelNotAllowedError,
@@ -51,6 +52,10 @@ const ORG_POLICY_MODEL_NOTE =
   'again will be refused the same way. Do not retry it this turn: tell the user, who can pick a model their ' +
   'organization allows in their settings.';
 
+const API_KEY_MODEL_NOTE =
+  ' Calling the tool again, with this or another model, will be refused the same way. Do not retry it this turn: ' +
+  'tell the user, who can upgrade their plan.';
+
 /**
  * Asserts a tool's model is admitted; null when it is, the refusal text per paidPlanRefusalOrRethrow when not.
  * For tools whose model is not a tool argument (see SETTINGS_MODEL_NOTE).
@@ -71,13 +76,17 @@ export async function toolModelRefusal(
   }
 }
 
-/** paidPlanRefusalOrRethrow for a model taken from the user's settings (see SETTINGS_MODEL_NOTE / ORG_POLICY_MODEL_NOTE). */
+/** paidPlanRefusalOrRethrow for a model taken from the user's settings (see the *_MODEL_NOTE texts above). */
 export function settingsModelRefusalOrRethrow(
   context: Pick<ToolContext, 'logger'>,
   error: unknown,
   modelId: string,
   toolName: string
 ): string {
-  const note = isOrgModelNotAllowedError(error) ? ORG_POLICY_MODEL_NOTE : SETTINGS_MODEL_NOTE;
+  const note = isOrgModelNotAllowedError(error)
+    ? ORG_POLICY_MODEL_NOTE
+    : isApiKeyRequiresSubscriptionError(error)
+      ? API_KEY_MODEL_NOTE
+      : SETTINGS_MODEL_NOTE;
   return paidPlanRefusalOrRethrow(context, error, modelId, toolName) + note;
 }

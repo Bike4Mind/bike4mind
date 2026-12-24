@@ -51,6 +51,12 @@ export enum ApiKeyScope {
   OVERWATCH_INGEST_WRITE = 'overwatch-ingest:write',
   /** Server-to-server credit grants for partner games. Admin-provisioned only - never shown in user-facing key creation UI. */
   REWARDS_GRANT = 'rewards:grant',
+  /**
+   * Draft, preview, test and send Email Marketing campaigns to internal staff (pages/api/admin/email). Admin-provisioned
+   * only. The key acts with its owner's `email:manage` admin permission alone, never `email:send`, and any send it makes
+   * must reach an internal-only audience (campaignSendSafeguards.ts).
+   */
+  EMAIL_CAMPAIGNS_WRITE = 'email-campaigns:write',
   /** Authorizes only embedded-widget chat against the single agent the key is
    *  bound to (`agentId`). Like CC_BRIDGE, a leaked embed key has a narrow blast
    *  radius: it can talk to one agent from allow-listed origins, nothing else. */
@@ -258,7 +264,7 @@ export const isWellFormedApiKeyScope = (value: unknown): value is ApiKeyScopeVal
 
 /**
  * Scopes bound to a single dedicated flow: bridge pairing, the embed widget,
- * Overwatch ingest, QA run ingest, release-note automation, skill reads, Slack posting, function calls. A key carrying ANY of these is *confined* and
+ * Overwatch ingest, QA run ingest, release-note automation, email campaigns, skill reads, Slack posting, function calls. A key carrying ANY of these is *confined* and
  * both ends of the system say the same thing about it in the same words:
  *  - at mint (createUserApiKey): a confined scope must be the key's only scope, so
  *    a confined key is never persisted alongside reach it would then lose;
@@ -275,6 +281,7 @@ export const CONFINED_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.SKILLS_READ,
   ApiKeyScope.RELEASE_NOTES_WRITE,
   ApiKeyScope.REWARDS_GRANT,
+  ApiKeyScope.EMAIL_CAMPAIGNS_WRITE,
   ApiKeyScope.SLACK_POST,
   ApiKeyScope.FUNCTIONS_INVOKE,
   ApiKeyScope.FUNCTIONS_AUTHOR,
@@ -691,6 +698,11 @@ export interface IUserApiKey {
    * an identified one paid by the signed-in user. Absent or false = anonymous allowed.
    */
   identifiedOnly?: boolean;
+  /**
+   * Custom MCP connection ids (at most 3, all owned by the key's user) the embed bubble may read
+   * from. Only reviewed, read-only, never-ask tools are offered; see server/embed/embedDataSources.ts.
+   */
+  dataSources?: string[];
   /**
    * Lake ids this key is bound to for the manage-but-not-member session admission (see
    * `preauthorizedLakeIds` on the session, and its containment check at

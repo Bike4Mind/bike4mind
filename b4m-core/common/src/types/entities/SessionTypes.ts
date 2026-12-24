@@ -1107,6 +1107,25 @@ export interface ISession {
    * Absent for a hold billed by connected time alone.
    */
   voiceMinimumCredits?: number;
+
+  /**
+   * Latest point the open voice hold's billing starts, connect beat or not; set and cleared with
+   * voiceHoldUserId. Absent for a hold billed from its first connect signal alone.
+   */
+  voiceConnectBy?: Date;
+
+  /**
+   * The open voice call's lease id in the platform call cap (voiceCallCapacity.ts), set and cleared
+   * with voiceHoldUserId, so ending the call frees its own slot. Absent when no cap applied.
+   */
+  voiceCallSlotId?: string;
+
+  /**
+   * The provider's id for the open voice hold's conversation, learned server-side when the call's
+   * token was minted; set and cleared with voiceHoldUserId. Settlement bills the duration the
+   * provider recorded for it (settleVoiceHold.ts). Absent for a hold whose provider gave none.
+   */
+  voiceProviderConversationId?: string;
 }
 
 ///////////
@@ -1453,6 +1472,29 @@ export interface ISessionRepository extends IBaseRepository<ISessionDocument> {
    * @returns The count of active voice sessions
    */
   countActiveVoiceSessionsByUserId: (userId: string) => Promise<number>;
+
+  /**
+   * Count open voice holds platform-wide that started after `startedAfter` (pass the longest a call can
+   * run, so holds left open by calls that never ended drop out). Feeds the ActiveCalls voice metric.
+   */
+  countOpenVoiceHolds: (startedAfter: Date) => Promise<number>;
+
+  /**
+   * The user's open ElevenLabs voice holds that started after `startedAfter`, deleted notebooks
+   * included. Leaves out realtime holds (billed per response) and holds that reserved no credits.
+   */
+  findOpenAgentVoiceHoldsByUserId: (
+    userId: string,
+    startedAfter: Date
+  ) => Promise<
+    Array<{
+      sessionId: string;
+      voiceSessionStartedAt: Date;
+      voiceConnectedAt: Date | null;
+      voiceLastActivityAt: Date | null;
+      voiceProviderConversationId: string | null;
+    }>
+  >;
 
   /**
    * Add `credits` to the billed total of the voice hold that started at `startedAt`. Resolves the

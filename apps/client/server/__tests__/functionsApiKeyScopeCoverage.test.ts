@@ -175,7 +175,8 @@ describe('public /api/v1/functions routes gate on one functions scope through th
     ]);
   });
 
-  it('opens exactly the hosted MCP endpoint and the seventeen authoring operations to a functions:author key', () => {
+  // The confirmation route lets the key poll or withdraw the delete its owner must approve (functionDeleteConfirmation.ts).
+  it('opens exactly the hosted MCP endpoint, the seventeen authoring operations and its delete confirmations to a functions:author key', () => {
     expect(DERIVED_API_KEY_SCOPE_ENDPOINTS[ApiKeyScope.FUNCTIONS_AUTHOR]).toEqual([
       'POST /api/mcp',
       'POST /api/v1/functions',
@@ -192,6 +193,7 @@ describe('public /api/v1/functions routes gate on one functions scope through th
       'PUT /api/v1/functions/:id/sources',
       'POST /api/v1/functions/:id/test-runs',
       'GET /api/v1/functions/mine',
+      'GET|DELETE /api/v1/mcp-confirmations/:id',
     ]);
   });
 });

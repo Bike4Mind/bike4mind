@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import { baseApi } from '@server/middlewares/baseApi';
 import {
   DATA_LAKE_READ_SCOPES,
@@ -149,6 +150,8 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_READ_SCOPES })
     // validated against their memberships first - never trusted as-is. Undefined -> personal.
     const organizationId =
       params.ownerKind === 'platform' ? undefined : await resolveActiveOrg(req, params.organizationId);
+    // A prefix on an org lake makes every matching file of the owner readable by the org at once.
+    if (params.fileTagPrefix && organizationId) refuseMcpKeyLakeJoin(req.apiKeyInfo);
     await assertLakePlanAllowed(req, organizationId);
 
     const create = () =>

@@ -13,7 +13,7 @@ import {
   type MailTransportKind,
 } from './transport';
 import { getMailConfigStatus, isUnauthenticatedSmtpRelay, type EmailConfigStatus } from './configStatus';
-import { resolveMailSender } from './sender';
+import { enforceSendingDomain, resolveMailSender, resolveSendingPolicy } from './sender';
 
 export {
   SMTP_DNS_TIMEOUT_MS,
@@ -39,6 +39,9 @@ export interface SendEmailOptions {
   /** Lets the transport route the category through its own SES configuration set. */
   category?: MailCategory;
 }
+
+export type MailSendOutcome =
+  { ok: true; result: MailSendResult } | { ok: false; error: unknown; loggedRecipient: string; subject: string };
 
 export interface TestEmailResult {
   success: boolean;
@@ -136,25 +139,50 @@ export class MailService {
   /**
    * `mirror: false` skips the email-audit Slack copy and `logRecipient: false` keeps the address out
    * of the delivery logs, for mail whose recipients or existence should stay in the mailbox.
+   * Never throws: a refused send is logged here and returns false.
    */
   async sendEmail(
     to: string | string[],
     data: unknown,
     options: SendEmailOptions = {}
   ): Promise<MailSendResult | false> {
+    const outcome = await this.trySendEmail(to, data, options);
+    if (outcome.ok) return outcome.result;
+    const e = outcome.error as { message?: string; code?: string; name?: string; command?: string; stack?: string };
+    Logger.error(
+      `Email delivery failed to ${outcome.loggedRecipient} (subject: ${outcome.subject}). ` +
+        `Transport: ${this.transport.describe()}. ` +
+        `Error: ${e?.message}`,
+      e?.code ? `SMTP code: ${e.code}` : e?.name && e.name !== 'Error' ? `Error: ${e.name}` : '',
+      e?.command ? `SMTP command: ${e.command}` : '',
+      e?.stack ? `\nStack: ${e.stack}` : ''
+    );
+    return false;
+  }
+
+  /**
+   * sendEmail without its failure log: a refused send comes back with the transport's error, for a caller
+   * that decides itself whether the failure is final (apps/workers/src/events/sendEmail.ts).
+   */
+  async trySendEmail(to: string | string[], data: unknown, options: SendEmailOptions = {}): Promise<MailSendOutcome> {
     const { mirror = true, logRecipient = true, category } = options;
     const recipient = to instanceof Array ? to.join(', ') : to;
     const loggedRecipient = logRecipient ? recipient : '[redacted]';
     const subject = (data as { subject?: string })?.subject || 'unknown';
 
-    // try/catch here (not delegating the error) so the API call still succeeds even when mail fails
     try {
-      const { from } = await resolveMailSender();
+      const { from: requestedFrom, ...content } = (typeof data === 'object' && data !== null ? data : {}) as {
+        from?: unknown;
+      } & Record<string, unknown>;
       const result = await this.transport.send(
         {
-          from,
+          ...content,
+          // Only a requested From needs the domain lists; every other send keeps the one settings read.
+          from:
+            typeof requestedFrom === 'string'
+              ? enforceSendingDomain(requestedFrom, await resolveSendingPolicy())
+              : (await resolveMailSender()).from,
           to: recipient,
-          ...(typeof data === 'object' && data),
         },
         { category }
       );
@@ -175,19 +203,9 @@ export class MailService {
         });
       }
 
-      return result;
-      // eslint-disable-next-line
-    } catch (e: any) {
-      // "Email delivery failed" is the metric filter pattern in infra/mailAlarms.ts.
-      Logger.error(
-        `Email delivery failed to ${loggedRecipient} (subject: ${subject}). ` +
-          `Transport: ${this.transport.describe()}. ` +
-          `Error: ${e.message}`,
-        e.code ? `SMTP code: ${e.code}` : e.name && e.name !== 'Error' ? `Error: ${e.name}` : '',
-        e.command ? `SMTP command: ${e.command}` : '',
-        e.stack ? `\nStack: ${e.stack}` : ''
-      );
-      return false;
+      return { ok: true, result };
+    } catch (error) {
+      return { ok: false, error, loggedRecipient, subject };
     }
   }
 }

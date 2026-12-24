@@ -89,7 +89,7 @@ import SaveAltIcon from '@mui/icons-material/SaveAlt';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import ShareOutlinedIcon from '@mui/icons-material/ShareOutlined';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
-import { findPublishedByReply, replyPublisher } from '@client/app/utils/publishApi';
+import { findOfficialPost, findPublishedByReply, replyPublisher } from '@client/app/utils/publishApi';
 import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
 import PushPinIcon from '@mui/icons-material/PushPin';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
@@ -195,7 +195,6 @@ export interface ContentProps {
 const MessageContent: React.FC<ContentProps> = memo(
   ({
     messageData,
-    index,
     onDelete,
     onPinToggle,
     onSendMessage,
@@ -688,6 +687,7 @@ const MessageContent: React.FC<ContentProps> = memo(
       void publishAndShareReply({
         publish: replyPublisher({ sessionId, messageId: messageData.id, orgId: teamOrg?.id }),
         resolvePublished: () => findPublishedByReply(replyId),
+        resolveOfficialPost: organizationId => findOfficialPost(organizationId, { sourceMessageId: replyId }),
         policySource: { sessionId },
         ...(teamOrg ? { orgOption: { label: 'Team', hint: `Members of ${teamOrg.name}` } } : {}),
         title: messageData.prompt?.slice(0, 80) || (APP_NAME ? `Shared from ${APP_NAME}` : 'Shared reply'),
@@ -889,9 +889,6 @@ const MessageContent: React.FC<ContentProps> = memo(
           gap: 2,
           width: '100%',
           maxWidth: '100%',
-          // The rule that used to separate messages carried the space as well as the line;
-          // the virtualized row around this adds none of its own.
-          ...(index !== 0 && { mt: 6 }),
           px: isMobile ? '0px' : '20px',
           overflow: 'visible',
           // The footer belongs to the reply, and stays out of the way until the pointer is

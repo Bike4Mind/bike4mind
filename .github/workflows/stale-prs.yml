@@ -11,7 +11,7 @@ permissions:
 jobs:
   stale:
     name: Mark and Close Stale PRs
-    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
     steps:
       - uses: actions/stale@v10
         with:

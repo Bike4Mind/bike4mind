@@ -1,6 +1,7 @@
 import { ContextNotices } from './ContextNotices';
 import type { SandboxRoute } from './permissions/approvalReasons';
 import type { SandboxNetworkAccess, SandboxNetworkReport } from './tools/sandboxNetwork';
+import { refusedHostsOf } from './refusedHostAction';
 import type { SandboxRunReport } from './tools/sandboxRunNote';
 import type { GitHubGrant } from './tools/githubGrant';
 import type { ProxyDeferral } from './tools/sandboxRouting';
@@ -45,7 +46,7 @@ import { LoopScheduler, type LoopOutcome } from './LoopScheduler';
 import { TurnMarkers } from './turnMarkers';
 import { realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { NotAuthenticatedError, SessionRevokedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
 import {
   COMPLETION_RUN_MAX_BUDGET_CREDITS,
@@ -58,6 +59,7 @@ import {
   type SessionTurnDesktopDirectoryEvent,
   type SessionTurnDesktopShellEvent,
   type SessionTurnDesktopToolEvent,
+  PROJECT_NOT_FOUND_ERROR_CODE,
 } from '@bike4mind/common';
 import { localRunSettlement, type RunSpend } from '@shared/runSpend';
 import { readReplyStats } from '@shared/replyStats';
@@ -125,7 +127,7 @@ import type {
 } from '@shared/chat';
 import {
   OUTBOUND_WRITE_RULE,
-  SANDBOX_ESCAPE_RULE,
+  OUTSIDE_SANDBOX_RULE,
   isDesktopWideShellRule,
   type RememberedLaunch,
 } from '@shared/permissions';
@@ -144,6 +146,7 @@ import {
   localBackend,
   MAX_SPAWN_DEPTH,
   messagesSinceBoundary,
+  MID_TURN_NOTE,
   modelSupportsTools,
   NO_LOCAL_MODEL,
   orchestratesAgents,
@@ -268,14 +271,17 @@ import { createPhaseTracker, RESPONDING, THINKING, WAITING } from './modelPhase'
 import { createRoundProbe, startRoundTimer, type RoundPhases } from './turnTiming';
 import { buildReplyStats } from './replyStats';
 import { loadDirectorBriefing, withDirectorContext } from './directedSession';
+import { loadProjectKit } from './productions/projectKit';
 import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { localProductionContext } from './productions/localGeneration/localContext';
+import type { ProductionMediaForScope } from './productions/ProductionMediaStore';
+import { rendersLocalScenes } from './productions/localGeneration/keyFrameBackend';
 import { usableLocalModes } from './productions/localGeneration/registry';
 import { localDirectSteps } from '@shared/directSteps';
 import { normalizeProductionId } from './SessionStore';
-import { userTypedText } from './typedUserText';
+import { currentTurnTypedText, userTypedText } from './typedUserText';
 import { RUN_HERE_PREAMBLE } from '@shared/runHere';
 import { isUserAuthored } from '@shared/threadRewind';
 import type { ProductionToolContext } from './tools/productionTools';
@@ -327,6 +333,9 @@ import { findStaleResults, historyRounds, sentHistory, toolResultContent } from 
 import { stalePlanReminder, unfinishedPlanReminder } from './planReminder';
 import { buildExploreContext, shouldOfferExplore } from './explore';
 import { MediaApiClient, type MediaRun } from './media/MediaApiClient';
+import type { BobApiClient } from '../bob/BobApiClient';
+import type { BobAvailability } from '@shared/bob';
+import { bobSleep } from './tools/bobTools';
 import type { BillingPayer } from '@shared/account';
 import { currentBillingPayer } from '../account/billingPayer';
 import { type MediaStore, parseMediaUrl } from './media/MediaStore';
@@ -334,6 +343,7 @@ import { fitToolImage, MAX_TOOL_IMAGE_INPUT_BYTES, sniffImageType } from './tool
 import { withLateDenialNotes } from './tools/sandboxDenialRecord';
 import type { VideoJobScheduler } from './media/VideoJobScheduler';
 import type { MessageQueue } from './MessageQueue';
+import { ArrivalBell } from './ArrivalBell';
 import { resolveDefaultModel, type ModelCatalog } from './ModelCatalog';
 import type { ClientRequestRouter } from '../../host/server/ClientRequestRouter';
 import { PhaseTimer } from './PhaseTimer';
@@ -433,6 +443,10 @@ import { FLOOR_ASK_PREFIX } from './permissions/hardFloor';
 import { askedParts, type Decision, type DecisionStep, type Effect } from './permissions/decide';
 import { askedForOf, chipOf, effectSentence, type LoggedPart, loggedParts } from './permissions/approvalWhy';
 import { type CallDecision, decideCall, isOutsideSandboxShell, isShellOutboundWrite } from './permissions/decideCall';
+import type { ChatPlace, TypedTurn } from './permissions/statedConsent';
+import { gitOriginUrl } from '../fleet/repository';
+import { githubRepoOf } from './tools/sandboxHosts';
+import { repositoryConfigChangedSince, writesOwnRepository } from './tools/ownRepository';
 import { resolveSubject } from './permissions/resolveSubject';
 import {
   CLAUDE_CODE_TOOLS,
@@ -453,6 +467,7 @@ import {
   type ExploreContext,
   type HostContext,
   type HostSessionView,
+  type AttachedImage,
   type MediaContext,
   type RelayOutcome,
   type QuestReadiness,
@@ -476,6 +491,7 @@ import {
   type ToolReporter,
   type ToolSchema,
   type WebContext,
+  type BobContext,
 } from './tools/types';
 import {
   appendLiveToolChange,
@@ -567,10 +583,6 @@ function recordedServerRun(policy: RootPolicy | undefined): ServerRun | undefine
   if (!policy?.serverRunId) return undefined;
   return { runId: policy.serverRunId, payer: { organization_id: policy.serverRunOrganizationId ?? null } };
 }
-
-/** Rides with a message typed while the turn ran, so the model answers it without dropping the task. */
-const MID_TURN_NOTE =
-  'The user sent this while you were still working. Answer or act on it now, then carry on with the task unless it changes what they want.';
 
 /** Rides with a relay that reached a running turn; the relay's own framing says whose words they are. */
 const RELAY_MID_TURN_NOTE =
@@ -771,6 +783,13 @@ export interface ChatServiceDeps {
   attachments?: AttachmentStore;
   /** Uploads a synced web chat's attachments to the web files store. Replaced in tests. */
   uploadWebFile?: typeof uploadWebFile;
+  /**
+   * The Bike4Mind project a web notebook is in (ProjectCatalog), sent with each of its turns so
+   * the reply gets the project's files and instructions. Absent sends none.
+   */
+  webProjectIdFor?: (notebookId: string) => string | undefined;
+  /** The server could not find the project a turn named: re-read the project list so membership catches up. */
+  onWebProjectMissing?: () => void;
   deleteWebFile?: typeof deleteWebFile;
   /** Unsent composer text; a deleted conversation's draft goes with it. Absent in tests. */
   composerDrafts?: Pick<ComposerDraftStore, 'forget'>;
@@ -823,6 +842,12 @@ export interface ChatServiceDeps {
   dependencies?: DependencyInstaller;
   /** A checkout kept ready per recently used project, so cutting a worktree is a switch. */
   spareWorktrees?: SpareWorktrees;
+  /** Bob for agents. Absent in tests; the Bob tools are then not offered. */
+  bob?: {
+    peekAvailability(): BobAvailability | undefined;
+    client(): BobApiClient | null;
+    baseUrl(): string;
+  };
   /** Where generated images and audio land. Absent in tests, which then have no generation tools. */
   media?: MediaStore;
   /**
@@ -831,7 +856,9 @@ export interface ChatServiceDeps {
    */
   videoJobs?: VideoJobScheduler;
   /** Each production's local/cloud choice per Direct step. Absent in tests, which then run every step in the cloud. */
-  directModes?: Pick<DirectModeStore, 'read'>;
+  directModes?: Pick<DirectModeStore, 'read'> & Partial<Pick<DirectModeStore, 'readVoice'>>;
+  /** Where local Direct steps keep their results. Absent in tests, which then cannot keep local media. */
+  productionMedia?: ProductionMediaForScope;
   /**
    * The user's MCP servers. Absent in tests and in a build without them, which then declares no
    * MCP tools at all - the same "an undeclared tool is a cleaner no" rule the local tools follow.
@@ -842,7 +869,9 @@ export interface ChatServiceDeps {
   /** Each conversation's PR binding. Absent in tests that do not exercise it; set_session_pull_request is then not declared. */
   pullRequests?: Pick<PrMonitor, 'bindForAgent' | 'dismiss'>;
   /** A conversation's PR binding, read without refreshing it; for the note a parent gets when its child is archived. */
-  pullRequestOf?(sessionId: string): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role'> | null>;
+  pullRequestOf?(
+    sessionId: string
+  ): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role' | 'dismissed' | 'boundAt'> | null>;
   /** Other apps' windows, for screen_capture. Absent in tests that do not exercise it; the tool is then not declared. */
   screen?: ScreenCapturer;
   /**
@@ -945,6 +974,8 @@ export interface ChatServiceDeps {
    * has one sequence. The service creates its own when absent.
    */
   eventLog?: SessionEventLog;
+  /** Rung when the user queues a message a running turn will take; one is made when absent. */
+  arrivalBell?: ArrivalBell;
   loopChanged?(sessionId: string, state: LoopState | null): void;
   /**
    * A session's stored summary changed outside any reply, such as its title or worktree binding.
@@ -1063,6 +1094,11 @@ export class ChatService {
   studioDisposed?: () => void;
   studioWithSessionDeletion?: <T>(sessionId: string, remove: () => Promise<T>) => Promise<T>;
   private readonly loopRequests = new Map<string, AbortController>();
+  /**
+   * Per session: the always-ask targets the user's latest typed message already ran without a card
+   * (permissions/statedConsent.ts). One instruction runs each target once; a repeat asks.
+   */
+  private readonly spentInstructions = new Map<string, { messageId: string; targets: Set<string> }>();
   private readonly loops = new LoopScheduler(
     id => this.hasTurnInFlight(id) || this.queuedMessages(id).length > 0,
     (id, state) => this.deps.loopChanged?.(id, state)
@@ -1316,6 +1352,10 @@ export class ChatService {
    * See sendQueuedNow.
    */
   private readonly promoted = new Map<string, ChatQueuedMessage>();
+  /** Rung by a typed message the running turn can take mid-turn; see takeArrivals and bash_output. */
+  private readonly arrivalBell: ArrivalBell;
+  /** The model each running turn is on, which a mid-session model switch does not change. */
+  private readonly turnModels = new Map<string, string>();
   private readonly doomLoop = new DoomLoopTracker();
   private readonly webSearches = new WebSearchLimiter();
 
@@ -1470,6 +1510,7 @@ export class ChatService {
   constructor(private readonly deps: ChatServiceDeps) {
     this.turnMarkers = new TurnMarkers(deps.store, deps.logger);
     this.eventLog = deps.eventLog ?? new SessionEventLog();
+    this.arrivalBell = deps.arrivalBell ?? new ArrivalBell();
     this.wake = deps.background
       ? new BackgroundWake(
           deps.background,
@@ -1772,34 +1813,16 @@ export class ChatService {
     if (enabled && !this.deps.history) throw new Error('Local history is unavailable. Restart the app and try again.');
     const historyScope = this.deps.history?.scopeKey() ?? null;
     const storeScope = this.deps.store.scopeKey();
-    const historyRevision = this.deps.history?.revision();
     const key = `${storeScope}:${sessionId}`;
     const operation = Symbol();
     this.historySettings.set(key, operation);
     const isCurrentOperation = () => this.historySettings.get(key) === operation;
     try {
-      const previous = enabled ? await this.deps.store.get(sessionId) : null;
-      const previouslyEnabled = previous?.historyEnabled === true;
       const summary = await this.deps.store.setHistoryEnabled(sessionId, enabled, storeScope, isCurrentOperation);
       if (!isCurrentOperation()) return null;
-      if (!enabled) this.deps.history?.removeSession(sessionId, historyScope);
-      const session = summary && enabled ? await this.deps.store.get(sessionId) : null;
-      if (!isCurrentOperation()) return null;
-      if (session) {
-        try {
-          this.deps.history?.captureSession(session, historyScope, historyRevision);
-        } catch (error) {
-          if (this.deps.history?.scopeKey() === historyScope && this.deps.history?.revision() === historyRevision) {
-            try {
-              await this.deps.store.setHistoryEnabled(sessionId, previouslyEnabled, storeScope, isCurrentOperation);
-            } catch (rollbackError) {
-              this.deps.logger.warn(`CHAT: could not restore history preference: ${String(rollbackError)}`);
-            }
-          }
-          throw error;
-        }
-      }
-      if (summary && isCurrentOperation()) this.emitSummary(summary);
+      // A chat's own switch keeps the pages it visits; its messages follow the app-wide preference.
+      if (!enabled) this.deps.history?.removeSession(sessionId, historyScope, 'page');
+      if (summary) this.emitSummary(summary);
       return this.liveSummary(summary);
     } finally {
       if (isCurrentOperation()) this.historySettings.delete(key);
@@ -1895,6 +1918,15 @@ export class ChatService {
   async createDirectedSession(productionId: string, title: string): Promise<ChatSessionSummary> {
     const catalog = await this.listModels();
     return this.deps.store.create(await this.startModel(catalog.models), { productionId, title });
+  }
+
+  /** The model createDirectedSession would start on now, with its catalog entry, for the Direct estimate. */
+  async directorModel(): Promise<{ id: string; option?: ChatModelOption } | null> {
+    const catalog = await this.listModels();
+    const id = await this.startModel(catalog.models);
+    if (!id) return null;
+    const option = findModelOption(catalog.models, id);
+    return option ? { id, option } : { id };
   }
 
   /**
@@ -2932,7 +2964,8 @@ export class ChatService {
     if (serverRun && policy.budgetCredits === undefined) {
       return {
         ok: false,
-        error: 'This run started without a budget. Turn Orchestrate off and on to start a budgeted run.',
+        error:
+          'This run started without a budget. Enable "Ask for a credit budget" in Settings > Agents and code, then turn Orchestrate off and on.',
       };
     }
     if (serverRun) {
@@ -3732,7 +3765,7 @@ export class ChatService {
     for (const event of live.events) {
       messages =
         event.type === 'start'
-          ? startReply(messages, event.messageId)
+          ? startReply(messages, event.messageId, event.model)
           : messages.map(message => applyLiveEvent(message, event));
     }
     return {
@@ -3858,7 +3891,7 @@ export class ChatService {
     return this.studioWithSessionDeletion ? this.studioWithSessionDeletion(sessionId, remove) : remove();
   }
 
-  /** `alsoDeleting` are nested sessions deleted with this one, so they do not count as owners. */
+  /** `alsoDeleting` are other chats selected for deletion, so they do not count as owners in the preview. */
   async inspectSessionWorktreeRemoval(sessionId: string, alsoDeleting: readonly string[] = []) {
     const session = await this.deps.store.get(sessionId);
     // The scan parses every stored conversation; most deletes have no app worktree to inspect.
@@ -4127,6 +4160,7 @@ export class ChatService {
       ?.forgetSession?.(sessionId)
       .catch(error => this.deps.logger.warn(`BROWSER: could not clear the browser profile: ${String(error)}`));
     await this.deps.attachments?.deleteSession(sessionId);
+    this.spentInstructions.delete(sessionId);
     for (const key of [...this.webFileIds.keys()]) {
       if (key.startsWith(`${sessionId}:`)) this.webFileIds.delete(key);
     }
@@ -4158,6 +4192,8 @@ export class ChatService {
       );
     });
     this.promoted.delete(sessionId);
+    this.arrivalBell.forget(sessionId);
+    this.turnModels.delete(sessionId);
     this.wake?.forget(sessionId);
     // A deleted session is neither a child that can still report nor a parent that can still be
     // told. Dropping the watch here is also what gives its concurrency slot back, so deleting a
@@ -4254,7 +4290,6 @@ export class ChatService {
     attachments: readonly ChatAttachment[],
     options: SendOptions
   ): Promise<SendMessageResult> {
-    const historyScope = this.deps.history?.scopeKey() ?? null;
     const { released } = options;
     const prompt = text.trim();
     // An attachment is a message on its own: "look at this" with a screenshot needs no prose.
@@ -4377,11 +4412,12 @@ export class ChatService {
       if (pending + attachments.length > MAX_ATTACHMENTS_PER_TURN) {
         return { ok: false, error: `Only ${MAX_ATTACHMENTS_PER_TURN} attachments fit in one message.` };
       }
-      return {
-        ok: true,
-        queued: true,
-        message: this.deps.queue.enqueue(sessionId, prompt, attachments, turnOptions.notes, options.typedText),
-      };
+      const queued = this.deps.queue.enqueue(sessionId, prompt, attachments, turnOptions.notes, options.typedText);
+      // Against the merged entry, with takeArrivals' own test, so the bell never rings for a
+      // message the turn would then leave in the queue.
+      const turnModel = this.turnModels.get(sessionId) ?? existing.model;
+      if (!this.promoted.has(sessionId) && this.takesMidTurn(queued, turnModel)) this.arrivalBell.ring(sessionId);
+      return { ok: true, queued: true, message: queued };
     }
 
     // Claimed with no await since the isBusy check above, so a second turn arriving during the
@@ -4399,8 +4435,7 @@ export class ChatService {
         existing,
         invocation,
         skillCommand,
-        turnOptions,
-        historyScope
+        turnOptions
       );
     } finally {
       this.accepting.delete(sessionId);
@@ -4500,7 +4535,7 @@ export class ChatService {
     let applying = Promise.resolve();
     const begin = (id: string): string => {
       replyId = id;
-      this.emit({ type: 'start', sessionId, messageId: id });
+      this.emit({ type: 'start', sessionId, messageId: id, model: session.model });
       report({ kind: 'started', replyId: id });
       return id;
     };
@@ -4531,6 +4566,7 @@ export class ChatService {
       if (!posted || questId !== null) stream.abort();
     });
 
+    const projectId = sourceId ? this.deps.webProjectIdFor?.(sourceId) : undefined;
     try {
       if (!sourceId) throw new Error('This chat is not linked to a web session.');
       const { endpoint } = await this.resolveServerConfig(api);
@@ -4552,10 +4588,12 @@ export class ChatService {
           session_id: sourceId,
           message: prompt,
           model: session.model,
-          ...(organizationId ? { organization_id: organizationId } : {}),
+          // Always sent: an omitted organization_id makes /api/v1/turns bill the caller's home org.
+          organization_id: organizationId,
           ...(uploaded.fileIds.length > 0 ? { message_file_ids: uploaded.fileIds } : {}),
           ...(localToolsAvailable ? { desktop_shell: true as const, desktop_directory: true as const } : {}),
           client_submitted_at: Date.parse(promptAt),
+          ...(projectId ? { project_id: projectId } : {}),
         },
         event => {
           applying = applying.then(async () => {
@@ -4635,7 +4673,7 @@ export class ChatService {
         const unoffered = failedCode ? null : await this.unofferedWebChatModel(session.model);
         const message = unoffered ?? (slots.text || 'The server could not complete this reply.');
         await storeReply({ content: '', error: message });
-        this.emit({ type: 'error', sessionId, messageId, message });
+        this.emit({ type: 'error', sessionId, messageId, message, model: session.model });
         return 'failed';
       }
       const stopReason = controller.signal.aborted ? 'aborted' : undefined;
@@ -4667,15 +4705,27 @@ export class ChatService {
           err instanceof SessionTurnRequestError && (err.status === 400 || err.status === 403 || err.status === 422)
             ? await this.unofferedWebChatModel(session.model)
             : null;
-        report({ kind: 'refused', error: refusedModel ?? reason });
+        report({ kind: 'refused', error: refusedModel ?? this.projectRefusal(err, projectId) ?? reason });
         return 'failed';
       }
       // A quest that started and never settled keeps running on the server after the stream is
       // lost, so the chat stays busy until a sync sees it settle.
       await storeReply({ error: reason }, !settled);
-      this.emit({ type: 'error', sessionId, messageId: replyId, message: reason });
+      this.emit({ type: 'error', sessionId, messageId: replyId, message: reason, model: session.model });
       return 'failed';
     }
+  }
+
+  /**
+   * Words for a turn the server refused because it cannot find or read the chat's project. Only the
+   * `project_not_found` code counts: the turns route also answers 404 for a session the caller cannot
+   * write. The project list is re-read so membership catches up; nothing is removed on the server.
+   */
+  private projectRefusal(err: unknown, projectId: string | undefined): string | null {
+    if (!projectId || !(err instanceof SessionTurnRequestError) || err.errorCode !== PROJECT_NOT_FOUND_ERROR_CODE)
+      return null;
+    this.deps.onWebProjectMissing?.();
+    return "This chat's project is no longer available to you, so the message was not sent. Send it again to continue without the project.";
   }
 
   private async runLinkedDesktopTool(
@@ -4806,6 +4856,7 @@ export class ChatService {
         memory: undefined,
         skills: undefined,
         web: undefined,
+        bob: undefined,
         patchEdits: false,
         ask: false,
         attended: true,
@@ -4928,6 +4979,11 @@ export class ChatService {
     return catalog && !catalog.error ? webChatModelRefusal(model, catalog.models) : null;
   }
 
+  /** Awaited wherever a turn or a worktree install starts, so the record predates anything the session can run. */
+  private async fixRemoteHosts(session: Pick<ChatSession, 'project'>): Promise<void> {
+    if (session.project?.directory) await this.deps.sandboxNetwork?.fixRemoteHosts?.(session.project.directory);
+  }
+
   /** The rest of acceptTurn, run with the session claimed so nothing else starts a turn in it. */
   private async startAcceptedTurn(
     sessionId: string,
@@ -4936,8 +4992,7 @@ export class ChatService {
     claimed: ChatSession,
     invocation: ReturnType<typeof parseSkillInvocation>,
     skillCommand: Awaited<ReturnType<SkillCatalog['get']>>,
-    options: SendOptions,
-    historyScope: string | null
+    options: SendOptions
   ): Promise<SendMessageResult> {
     const { released, seedHops } = options;
     const userFollowUp = isUserFollowUp(options);
@@ -4965,6 +5020,7 @@ export class ChatService {
     // The GitHub read grant's scope is the project's repositories as they are now, before any tool of this chat runs
     // in this run of the app (tools/sandboxNetwork.ts `fixChatScope`); a later turn changes nothing.
     if (existing.project?.directory) this.deps.sandboxNetwork?.fixChatScope?.(sessionId, existing.project.directory);
+    await this.fixRemoteHosts(existing);
     // First turns only: they are where a session start spends its time.
     const timer = existing.messages.length === 0 ? new PhaseTimer() : undefined;
 
@@ -5152,7 +5208,6 @@ export class ChatService {
     const replyId = this.startReply(
       session,
       api,
-      historyScope,
       undefined,
       released?.relay?.hops ?? seedHops ?? 0,
       options.loop?.settled,
@@ -5191,7 +5246,6 @@ export class ChatService {
    * this can never be the thing that makes a finished conversation spend another turn.
    */
   async continueReply(sessionId: string): Promise<SendMessageResult> {
-    const historyScope = this.deps.history?.scopeKey() ?? null;
     const refusal = this.rerunRefusal(sessionId);
     if (refusal) return { ok: false, error: refusal, busy: true };
 
@@ -5199,7 +5253,7 @@ export class ChatService {
     // conversation and in the Agent view, and a second click must find this one's claim.
     this.accepting.add(sessionId);
     try {
-      return await this.startContinue(sessionId, historyScope);
+      return await this.startContinue(sessionId);
     } finally {
       this.accepting.delete(sessionId);
       this.flushQueue(sessionId);
@@ -5207,7 +5261,7 @@ export class ChatService {
     }
   }
 
-  private async startContinue(sessionId: string, historyScope: string | null): Promise<SendMessageResult> {
+  private async startContinue(sessionId: string): Promise<SendMessageResult> {
     const api = this.deps.getApiClient();
     const session = await this.deps.store.get(sessionId);
     if (!session) return { ok: false, error: 'That conversation no longer exists.' };
@@ -5218,6 +5272,7 @@ export class ChatService {
     if (!last || last.role !== 'assistant' || !isResumableStop(last.stopReason)) {
       return { ok: false, error: 'There is nothing to continue here.' };
     }
+    await this.fixRemoteHosts(session);
 
     const unready = await this.resumeWorker(sessionId, session);
     if (unready) return { ok: false, error: unready };
@@ -5228,7 +5283,7 @@ export class ChatService {
     // A reply stored before it was stamped still says what it started on in its context snapshot.
     const startedOn = last.model ?? last.contextSnapshot?.model;
     const earlierStats = readReplyStats(last.stats);
-    const replyId = this.startReply(session, api, historyScope, {
+    const replyId = this.startReply(session, api, {
       id: last.id,
       content: last.content,
       // A message stored before rounds were recorded resumes as one round holding everything it
@@ -5336,7 +5391,6 @@ export class ChatService {
    * cannot drop a reply it never saw.
    */
   async regenerateReply(sessionId: string, expectedReplyId?: string): Promise<SendMessageResult> {
-    const historyScope = this.deps.history?.scopeKey() ?? null;
     if (!isValidSessionId(sessionId)) return { ok: false, error: 'That conversation no longer exists.' };
     const refusal = this.rerunRefusal(sessionId);
     if (refusal) return { ok: false, error: refusal, busy: true };
@@ -5359,6 +5413,7 @@ export class ChatService {
       if (expectedReplyId !== undefined && reply.id !== expectedReplyId) {
         return { ok: false, error: 'That reply is no longer the last one in this conversation.' };
       }
+      await this.fixRemoteHosts(session);
       const unready = await this.resumeWorker(sessionId, session);
       if (unready) return { ok: false, error: unready };
       // Before the truncation, so quitting never drops a reply it then does not regenerate.
@@ -5373,7 +5428,7 @@ export class ChatService {
       this.eventLog.rotate(sessionId);
       void this.pruneAttachments(truncated);
       this.attendedTurns.add(sessionId);
-      return { ok: true, messageId: this.startReply(truncated, api, historyScope) };
+      return { ok: true, messageId: this.startReply(truncated, api) };
     } finally {
       this.accepting.delete(sessionId);
       this.flushQueue(sessionId);
@@ -5652,7 +5707,6 @@ export class ChatService {
   private startReply(
     session: ChatSession,
     api: AuthenticatedApiClient | null,
-    historyScope: string | null,
     resume?: ResumedReply & { id: string },
     /**
      * How far down an agent-to-agent chain this turn is: 0 for one the user typed, and the
@@ -5678,7 +5732,6 @@ export class ChatService {
       replyId,
       api,
       controller,
-      historyScope,
       resume,
       reply => {
         finalReply = reply;
@@ -5923,12 +5976,22 @@ export class ChatService {
     firstReplyId: string,
     api: AuthenticatedApiClient | null,
     controller: AbortController,
-    historyScope: string | null,
     resume?: ResumedReply,
     completed?: (reply: { content: string; stopReason?: string }) => void,
     isLoopTurn = false
   ): Promise<TurnOutcome> {
     const sessionId = session.id;
+    const turnScope = this.deps.store.scopeKey();
+    // A ring left over from before this turn answers nothing in it, but a typed entry still queued
+    // that this turn will take (typed while it was being accepted, or behind an automatic entry
+    // that went first) rings again. A relay is taken mid-turn too, but never cuts a wait short.
+    this.turnModels.set(sessionId, session.model);
+    this.arrivalBell.rearm(sessionId);
+    if (
+      !this.promoted.has(sessionId) &&
+      (this.deps.queue?.list(sessionId) ?? []).some(entry => !entry.relay && this.takesMidTurn(entry, session.model))
+    )
+      this.arrivalBell.ring(sessionId);
     // A new id from each mid-turn message on: see takeArrivals and the round loop below.
     let replyId = firstReplyId;
     const limits = { ...TURN_LIMITS, ...this.deps.turnLimits };
@@ -5946,6 +6009,8 @@ export class ChatService {
       sessionId,
       messageId: replyId,
       ...(resume?.usage ? { baseUsage: resume.usage } : {}),
+      // A resumed reply keeps the model it was stored with.
+      ...(resume ? {} : { model: session.model }),
     });
 
     // Seeded from the interrupted run on a resume, so `done` carries the whole reply: the
@@ -6034,7 +6099,7 @@ export class ChatService {
       const mediaRun: MediaRun | undefined = attribution
         ? { current: () => run, budgeted: runBudgeted, onRejected: dropRun, payer: attribution.payer }
         : undefined;
-      const media = api ? this.buildMediaContext(api, mediaRun) : undefined;
+      const media = api ? this.buildMediaContext(api, sessionId, mediaRun) : undefined;
       const productionId = normalizeProductionId(session.productionId);
       const directModes =
         api && productionId && this.deps.directModes
@@ -6047,12 +6112,28 @@ export class ChatService {
               })
           : {};
       const localSteps = localDirectSteps(directModes);
+      const localScenes = await rendersLocalScenes(localSteps);
+      const directVoice =
+        productionId && localSteps.includes('voiceover') && this.deps.directModes?.readVoice
+          ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
+          : undefined;
+      const mediaStore = turnScope ? this.deps.productionMedia?.(turnScope) : undefined;
       const production: ProductionToolContext | undefined =
         api && productionId
           ? {
               compositionId: productionId,
               client: new ProductionsClient(api),
-              ...(localSteps.length > 0 ? { local: localProductionContext(api, directModes) } : {}),
+              ...(localSteps.length > 0
+                ? {
+                    local: localProductionContext(
+                      api,
+                      directModes,
+                      undefined,
+                      directVoice,
+                      mediaStore ? { store: mediaStore, productionId } : undefined
+                    ),
+                  }
+                : {}),
             }
           : undefined;
       if (productionId && !production) {
@@ -6061,9 +6142,12 @@ export class ChatService {
         );
       }
       // Read per turn, so a brief or step change made in the editor reaches the next turn.
-      const directorBriefing = production
-        ? await loadDirectorBriefing(production, line => this.deps.logger.warn(line))
-        : undefined;
+      const [directorBriefing, projectKit] = production
+        ? await Promise.all([
+            loadDirectorBriefing(production, line => this.deps.logger.warn(line)),
+            loadProjectKit(production.compositionId, line => this.deps.logger.warn(line), localScenes),
+          ])
+        : [undefined, undefined];
       // Set by a paid tool the run's budget refused. The round still records every call's
       // result, then the turn stops as a completion refusal would (pauseRunForBudget).
       const budgetStop: { error?: RunBudgetExhaustedError } = {};
@@ -6075,6 +6159,7 @@ export class ChatService {
             log: line => this.deps.logger.warn(line),
           })
         : undefined;
+      const bob = this.buildBobContext();
       // Started now and awaited where the tool list is built, so it overlaps the reads below.
       // Asked every turn that can generate, from a short cache: a server with no video model gets
       // no generate_video at all rather than one that fails when called.
@@ -6237,6 +6322,7 @@ export class ChatService {
               memory: !!memory,
               skills: !!skills,
               web: !!web,
+              bob: !!bob,
               // See ToolDefinition.interactive.
               ask,
               suggestions: !session.origin && !orchestrating,
@@ -6387,7 +6473,9 @@ export class ChatService {
           production && toolsSupported ? production.compositionId : undefined,
           directorBriefing,
           localSteps,
-          production && toolsSupported ? getLinkedFolder(production.compositionId) : null
+          production && toolsSupported ? getLinkedFolder(production.compositionId) : null,
+          projectKit,
+          localScenes
         );
       wire.unshift(
         deferred
@@ -6396,7 +6484,9 @@ export class ChatService {
               production ? production.compositionId : undefined,
               directorBriefing,
               localSteps,
-              production ? getLinkedFolder(production.compositionId) : null
+              production ? getLinkedFolder(production.compositionId) : null,
+              projectKit,
+              localScenes
             )
           : systemMessage()
       );
@@ -6458,6 +6548,7 @@ export class ChatService {
             ? { cachedAt: lastTiming.firstTokenAt ?? lastTiming.endedAt, ttl: cacheTtl, model: session.model }
             : undefined;
         const stats = replyStats();
+        const contextLimitModel = stopReason === 'context_limit' ? session.model : undefined;
 
         const message: ChatMessage = {
           id: replyId,
@@ -6466,6 +6557,7 @@ export class ChatService {
           createdAt: new Date().toISOString(),
           model: resume ? resume.model : session.model,
           stopReason,
+          ...(contextLimitModel !== undefined ? { contextLimitModel } : {}),
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
           ...(keepRounds ? { rounds } : {}),
           ...(keepRounds ? {} : plainRequestOf(rounds)),
@@ -6479,7 +6571,7 @@ export class ChatService {
           // A stopped reply is cut off mid-summary, so it cannot stand as the final one.
           ...(stopReason !== 'aborted' && marksQuestComplete(toolCalls) ? { questComplete: true as const } : {}),
         };
-        await this.settleReply(sessionId, !!resume, historyScope, message);
+        await this.settleReply(sessionId, !!resume, message);
         this.emit({
           type: 'done',
           sessionId,
@@ -6487,6 +6579,7 @@ export class ChatService {
           content: finalContent,
           model: message.model,
           stopReason,
+          ...(contextLimitModel !== undefined ? { contextLimitModel } : {}),
           usage,
           ...(contextSnapshot ? { contextSnapshot } : {}),
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
@@ -6802,6 +6895,7 @@ export class ChatService {
                 memory,
                 skills,
                 web,
+                bob,
                 patchEdits,
                 ask,
                 attended,
@@ -6956,7 +7050,10 @@ export class ChatService {
             segmentSettled = true;
             for (const arrival of arrivals) {
               const updated = await this.deps.store.appendMessage(sessionId, arrival.message);
-              if (updated) session = updated;
+              if (updated) {
+                session = updated;
+                this.turnModels.set(sessionId, session.model);
+              }
               unaccepted.shift();
               if (arrival.queuedId) this.deps.queue?.sent(sessionId, arrival.queuedId, arrival.message);
               else this.emit({ type: 'message', sessionId, message: arrival.message });
@@ -6985,7 +7082,7 @@ export class ChatService {
           // New input is new information: repeating the last round may be the right answer to it.
           stalled = 0;
           previousRound = null;
-          this.emit({ type: 'start', sessionId, messageId: replyId });
+          this.emit({ type: 'start', sessionId, messageId: replyId, model: session.model });
           for (const arrival of arrivals) {
             const turn = await this.arrivalWire(session, arrival.message);
             if (turn) wire.push(turn);
@@ -7055,20 +7152,20 @@ export class ChatService {
       if (segmentSettled) {
         // settleSegment already stored this reply whole, rounds and artifacts included; a
         // rewrite from the raw stream would drop them, so only the failure is added.
-        const updated = await this.deps.store.updateMessage(sessionId, replyId, { error: message, ...stop });
-        if (updated) this.captureSessionHistory(updated, historyScope);
+        await this.deps.store.updateMessage(sessionId, replyId, { error: message, ...stop });
         this.emit({ type: 'error', sessionId, messageId: replyId, message, ...stop });
         return expired ? 'expired' : 'failed';
       }
       const stats = replyStats(Date.now());
+      const failedModel = resume ? resume.model : session.model;
       // Persisted even though it failed: a thread that silently drops the turn leaves the
       // user's own prompt sitting there with no explanation next time they open it.
-      await this.settleReply(sessionId, !!resume, historyScope, {
+      await this.settleReply(sessionId, !!resume, {
         id: replyId,
         role: 'assistant',
         content,
         createdAt: new Date().toISOString(),
-        model: resume ? resume.model : session.model,
+        model: failedModel,
         error: message,
         ...stop,
         // A resumed reply is rewritten in place, so whatever it already held must be passed back
@@ -7102,6 +7199,7 @@ export class ChatService {
         sessionId,
         messageId: replyId,
         message,
+        ...(failedModel ? { model: failedModel } : {}),
         ...stop,
         ...(contextSnapshot ? { contextSnapshot } : {}),
         ...(stats ? { stats } : {}),
@@ -7157,27 +7255,22 @@ export class ChatService {
    * short" chip stranded between them would describe the loop's bookkeeping rather than what
    * the model did.
    */
-  private async settleReply(
-    sessionId: string,
-    resumed: boolean,
-    historyScope: string | null,
-    message: ChatMessage
-  ): Promise<void> {
+  private async settleReply(sessionId: string, resumed: boolean, message: ChatMessage): Promise<void> {
     // Dropped before the write, never after: a read that saw both the stored reply and the live
     // one would fold the stream onto the finished text twice. A read in the gap sees neither,
     // and the 'done' that follows hands the reply over whole.
     this.live.delete(sessionId);
     if (!resumed) {
-      const updated = await this.deps.store.appendMessage(sessionId, message);
-      if (updated) this.captureSessionHistory(updated, historyScope);
+      await this.deps.store.appendMessage(sessionId, message);
       return;
     }
     // stopReason and error are set explicitly, undefined included: a resumed run that finishes
     // must clear the budget stop the previous one left behind, and `Partial` would keep it.
-    const updated = await this.deps.store.updateMessage(sessionId, message.id, {
+    await this.deps.store.updateMessage(sessionId, message.id, {
       content: message.content,
       model: message.model,
       stopReason: message.stopReason,
+      contextLimitModel: message.contextLimitModel,
       error: message.error,
       toolCalls: message.toolCalls,
       rounds: message.rounds,
@@ -7195,15 +7288,6 @@ export class ChatService {
       // Never cleared: rounds a deferred run already sent keep replaying as they were sent.
       ...(message.deferred ? { deferred: true } : {}),
     });
-    if (updated) this.captureSessionHistory(updated, historyScope);
-  }
-
-  private captureSessionHistory(session: ChatSession, historyScope: string | null): void {
-    try {
-      this.deps.history?.captureSession(session, historyScope);
-    } catch (error) {
-      this.deps.logger.warn(`CHAT: could not index conversation history: ${String(error)}`);
-    }
   }
 
   /**
@@ -7249,6 +7333,15 @@ export class ChatService {
     void this.strandRelay(sessionId, stranded).catch(() => undefined);
   }
 
+  /** Whether a running turn takes this queued entry between rounds. Shared with the arrival bell. */
+  private takesMidTurn(entry: ChatQueuedMessage, model: string): boolean {
+    return (
+      !entry.automatic &&
+      !(this.deps.skills && !entry.relay && parseSkillInvocation(entry.text.trim())) &&
+      !this.refuseUnreadableImages(model, entry.attachments ?? [])
+    );
+  }
+
   /**
    * What reached a running turn since its last request, taken for the next one: whatever the
    * user typed ahead, messages relayed from other sessions, and any background-exit notice. Two
@@ -7268,14 +7361,12 @@ export class ChatService {
   private async takeArrivals(sessionId: string, model: string): Promise<MidTurnArrival[]> {
     const queue = this.deps.queue;
     const queued = queue?.list(sessionId) ?? [];
+    // Every call, even one that takes nothing, and before the take with no await between: a ring
+    // already answered by this take must not cut the next round's wait short.
+    this.arrivalBell.rearm(sessionId);
     // "Send now" already has it in hand and is about to interrupt this turn.
     if (this.promoted.has(sessionId)) return [];
-    const eligible = queued.filter(
-      entry =>
-        !entry.automatic &&
-        !(this.deps.skills && !entry.relay && parseSkillInvocation(entry.text.trim())) &&
-        !this.refuseUnreadableImages(model, entry.attachments ?? [])
-    );
+    const eligible = queued.filter(entry => this.takesMidTurn(entry, model));
     if (eligible.length === 0 && !this.wake?.has(sessionId)) return [];
 
     // Taken before any await, so a cancel or a "send now" racing this finds nothing to act on.
@@ -7546,6 +7637,7 @@ export class ChatService {
       memory: MemoryStore | undefined;
       skills: SkillContext | undefined;
       web: WebContext | undefined;
+      bob: BobContext | undefined;
       /** Whether this turn's model edits with apply_patch rather than file_edit and file_write. */
       patchEdits: boolean;
       /** Whether a user is present to answer an ask_user card. */
@@ -7591,6 +7683,7 @@ export class ChatService {
       memory,
       skills,
       web,
+      bob,
       patchEdits,
       ask,
       attended,
@@ -7706,8 +7799,11 @@ export class ChatService {
           },
         };
         let startedAt = Date.now();
+        // Hosts the proxy refused for not being on the list, offered as "Allow <host> for this project" on its row.
+        let refusedHosts: string[] = [];
         const decorate = (settled: ChatToolCall): ChatToolCall => ({
           ...settled,
+          ...(refusedHosts.length > 0 ? { refusedHosts } : {}),
           startedAt,
           endedAt: Date.now(),
           ...(detail ? { detail } : {}),
@@ -7765,6 +7861,7 @@ export class ChatService {
           background: this.deps.background,
           foreground: this.deps.foreground,
           ...(scope.clock ? { pauseTurnClock: scope.clock.pause } : {}),
+          messageArrived: this.arrivalBell.signal(sessionId),
           ...(media ? { media } : {}),
           ...(scope.production ? { production: scope.production } : {}),
           ...(host ? { host } : {}),
@@ -7777,6 +7874,7 @@ export class ChatService {
           ...(memory ? { memory } : {}),
           ...(skills ? { skills } : {}),
           ...(web ? { web } : {}),
+          ...(bob ? { bob } : {}),
           ...(this.deps.mcp ? { mcp: this.deps.mcp } : {}),
           // Not on the declaration alone: an undeclared tool still resolves by name, and in a turn
           // the user did not type nobody can have asked for the change.
@@ -7895,6 +7993,8 @@ export class ChatService {
           reportNetwork(undefined);
           reportSandboxRun(undefined);
         });
+        // Resolved by now: the finally above settles it if the tool never reported. A project list needs a project.
+        if (scope.permissions?.project) refusedHosts = refusedHostsOf((await networkReport)?.unlistedHosts);
         let settled: ChatToolCall;
         if (outcome.kind === 'abandoned') {
           abandoned = true;
@@ -9250,6 +9350,7 @@ export class ChatService {
     try {
       let text = seed;
       if (worktree) {
+        await this.fixRemoteHosts(child);
         const unprepared = await this.ensureWorkspace(child, seed, timer);
         if (unprepared) failure = `The worktree could not be created: ${unprepared.error}`;
         else {
@@ -9752,7 +9853,9 @@ export class ChatService {
     await this.wakeParentUnlessWaiting(parentId);
   }
 
-  private async pullRequestOfChild(sessionId: string): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role'> | null> {
+  private async pullRequestOfChild(
+    sessionId: string
+  ): Promise<Pick<PrBinding, 'url' | 'lastState' | 'role' | 'dismissed' | 'boundAt'> | null> {
     try {
       return (await this.deps.pullRequestOf?.(sessionId)) ?? null;
     } catch (error) {
@@ -10089,7 +10192,7 @@ export class ChatService {
    *
    * Built per turn so the client is the one for this turn's signed-in session.
    */
-  private buildMediaContext(api: AuthenticatedApiClient, run?: MediaRun): MediaContext | undefined {
+  private buildMediaContext(api: AuthenticatedApiClient, sessionId: string, run?: MediaRun): MediaContext | undefined {
     const store = this.deps.media;
     const models = this.deps.models;
     if (!store) return undefined;
@@ -10100,7 +10203,45 @@ export class ChatService {
       listImageModels: () => models?.listImageModels() ?? Promise.resolve([]),
       listVideoModels: async () => (await models?.listVideoModels()) ?? [],
       ...(this.deps.videoJobs ? { videoJobs: this.deps.videoJobs } : {}),
+      ...(this.deps.attachments
+        ? { attachedImage: (reference: string) => this.findAttachedImage(sessionId, reference) }
+        : {}),
     };
+  }
+
+  /**
+   * Matched against this conversation's own messages, so a path into another conversation's
+   * attachment folder finds nothing. A name shared by several attachments means the latest.
+   */
+  private async findAttachedImage(sessionId: string, reference: string): Promise<AttachedImage | null> {
+    const store = this.deps.attachments;
+    const session = store ? await this.deps.store.get(sessionId) : null;
+    if (!store || !session) return null;
+
+    const images = session.messages
+      .flatMap(message => message.attachments ?? [])
+      .filter(attachment => attachment.kind === 'image');
+    const id = basename(reference);
+    const match =
+      images.find(attachment => attachment.id === id) ??
+      images.filter(attachment => attachment.name === reference).at(-1);
+    if (!match) return null;
+
+    const path = await store.locate(sessionId, match.id);
+    return path ? { name: match.name, path, mediaType: match.mediaType, size: match.byteSize } : null;
+  }
+
+  /**
+   * The Bob tools' door, only when this server serves Bob for the signed-in account. Reads the
+   * cached answer and never waits on the probe, so a reply is not held up; the tools appear from
+   * the turn after the probe lands.
+   */
+  private buildBobContext(): BobContext | undefined {
+    const bob = this.deps.bob;
+    if (!bob || bob.peekAvailability() !== 'available') return undefined;
+    const client = bob.client();
+    if (!client) return undefined;
+    return { client, baseUrl: bob.baseUrl(), payer: currentBillingPayer, sleep: bobSleep };
   }
 
   /** The conversation's approval mode, or undefined (with a warning) when it cannot be read. */
@@ -10224,6 +10365,47 @@ export class ChatService {
   }
 
   /**
+   * The chat's github.com repository and the pull request the app tracks for it, which an instruction to merge
+   * must name (permissions/statedConsent.ts). No repository when the call runs in another folder than the chat's.
+   */
+  private async chatPlace(
+    sessionId: string,
+    call: ChatToolCall,
+    context: ToolContext,
+    turn: TypedTurn
+  ): Promise<ChatPlace> {
+    const none: ChatPlace = { repo: null, trackedPr: null, ghPicksOrigin: false };
+    const folder = context.workingDirectory;
+    const cwd = call.input.cwd;
+    if (!folder || (typeof cwd === 'string' && cwd.length > 0 && cwd !== folder)) return none;
+    const typedAt = Date.parse(turn.at);
+    // Remotes or gh's default set after the message was typed could point the merge somewhere else.
+    if (!Number.isFinite(typedAt) || (await repositoryConfigChangedSince(folder, typedAt).catch(() => true))) {
+      return none;
+    }
+    const origin = await gitOriginUrl(folder).catch(() => null);
+    const repo = origin ? githubRepoOf(origin) : null;
+    if (!repo) return none;
+    const ghPicksOrigin = await writesOwnRepository({ kind: 'github', cwd: folder }).catch(() => false);
+    const binding = await this.pullRequestOfChild(sessionId);
+    // "Merge it" means the PR tracked when the user typed it; one bound since then was not what they saw.
+    const boundBefore = binding !== null && Date.parse(binding.boundAt) <= typedAt;
+    const tracked =
+      binding && boundBefore && !binding.dismissed && binding.role !== 'reviewer'
+        ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/i.exec(binding.url)
+        : null;
+    return { repo, trackedPr: tracked && tracked[1].toLowerCase() === repo ? tracked[2] : null, ghPicksOrigin };
+  }
+
+  /** Marks targets the user's latest typed message ran without a card, so the same instruction runs each once. */
+  private spendInstruction(sessionId: string, by: { messageId: string; targets: readonly string[] }): void {
+    const held = this.spentInstructions.get(sessionId);
+    const spent = held?.messageId === by.messageId ? held.targets : new Set<string>();
+    for (const target of by.targets) spent.add(target);
+    this.spentInstructions.set(sessionId, { messageId: by.messageId, targets: spent });
+  }
+
+  /**
    * Hold a tool at the approval gate, if it declares one.
    *
    * Returns a SETTLED call when the tool must not run - the user declined it, or redirected the
@@ -10308,6 +10490,13 @@ export class ChatService {
     // A redirect option is never offered as a standing answer, so it is never looked up as one
     // either - only the options that actually run the call can have been remembered.
     const runnable = (gatedPrompt?.choice?.options ?? []).filter(option => !option.redirect);
+    // Read only for a floor ask in a mode that can waive it, once the mode is known.
+    let turn: TypedTurn | null = null;
+    let place: ChatPlace = { repo: null, trackedPr: null, ghPicksOrigin: false };
+    const spentTargets = (): ReadonlySet<string> => {
+      const spent = this.spentInstructions.get(sessionId);
+      return spent && turn && spent.messageId === turn.messageId ? spent.targets : new Set();
+    };
     const decideIn = (
       mode: ChatApprovalMode,
       currentRules: PermissionRuleSet | undefined,
@@ -10325,6 +10514,9 @@ export class ChatService {
         sessionId,
         optionIds: runnable.map(option => option.id),
         allowRules: !linkedShell,
+        turn,
+        spentTargets: spentTargets(),
+        place,
       });
     // What no mode changes is settled before the mode is read, with no await in between, so the calls of one
     // round that need no card start in the order they came: a deny rule or a floor refusal, an interactive
@@ -10360,6 +10552,10 @@ export class ChatService {
     const mode = linkedShell && selectedMode !== 'auto' ? 'ask' : selectedMode;
     // This conversation's "Allow in this chat" answers, kept from an earlier launch.
     if (gatedPrompt) await gate.ready(sessionId);
+    if (unmoded.floor.kind === 'ask' && (mode === 'auto' || mode === 'full')) {
+      turn = await currentTurnTypedText(this.deps.store, sessionId).catch(() => null);
+      if (turn) place = await this.chatPlace(sessionId, call, context, turn);
+    }
     // The mode is read once per call and kept for a recheck, so a card is reconsidered on what changed
     // while it waited (rules, chat answers), not on a mode switch.
     const decideNow = (currentRules: PermissionRuleSet | undefined, currentSubject: PermissionSubject): CallDecision =>
@@ -10396,8 +10592,12 @@ export class ChatService {
     if (decision.verdict === 'allow') {
       const allowed = allowedBy(decided, prompt, mode);
       // An aborted turn does not run a call on the mode's own say-so; the card below settles it as stopped.
-      const byModeAlone = allowed.decidedBy.kind === 'mode' || allowed.decidedBy.kind === 'named-site';
+      const byModeAlone =
+        allowed.decidedBy.kind === 'mode' ||
+        allowed.decidedBy.kind === 'named-site' ||
+        allowed.decidedBy.kind === 'instructed';
       if (!(signal.aborted && mode === 'auto' && byModeAlone)) {
+        if (allowed.decidedBy.kind === 'instructed') this.spendInstruction(sessionId, allowed.decidedBy);
         return {
           input: allowed.standing
             ? applyOption(call.input, findOption(prompt, allowed.standing.optionId), allowed.standing.value)
@@ -10405,6 +10605,7 @@ export class ChatService {
           approval: {
             ...approvalRecord('allowed', allowed.decidedBy),
             ...(allowed.coveredParts ? { coveredParts: allowed.coveredParts } : {}),
+            ...(allowed.coveredFloor ? { coveredFloor: allowed.coveredFloor } : {}),
           },
           mode,
           patterns,
@@ -10508,7 +10709,10 @@ export class ChatService {
         ...askedReasons,
         ...(floorHeld ? [`${FLOOR_ASK_PREFIX} ${floorReasons.join(' ')}`] : []),
         ...(modeStop ? [modeStop] : []),
-        ...(fullAccessStops.length > 0 ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`] : []),
+        // An ask rule also draws a card for a call Full access would run; the tool's reasons did not cause that one.
+        ...(toolStopped && fullAccessStops.length > 0
+          ? [`${FULL_ACCESS_ASK_PREFIX} ${loggedFullAccessExplanation}`]
+          : []),
       ].join(' ') || undefined;
     const approvalReasons = [...visibleToolReasons, ...askedReasons];
     let requestedAt: string | undefined;
@@ -10522,12 +10726,17 @@ export class ChatService {
         ? { shown: prompt.alwaysCovers, full: prompt.alwaysCovers }
         : undefined;
     // An ask rule outranks any allow, so a rule saved from its card would never apply.
-    const canSaveSandboxEscape =
-      !decided.sandboxEscapeRule && !floorHeld && !prompt.irreversible && isOutsideSandboxShell(call.name, prompt);
+    // A legacy SandboxEscape rule covers only an escape, so a session-code call still gets the OutsideSandbox offer.
+    const canSaveOutsideSandbox =
+      !decided.outsideSandboxRule &&
+      !floorHeld &&
+      !prompt.irreversible &&
+      isOutsideSandboxShell(call.name, prompt) &&
+      (!decided.sandboxEscapeRule || prompt.effects?.includes('session-code-outside'));
     const canSaveOutboundWrite =
       !decided.outboundWriteRule && !floorHeld && !prompt.irreversible && isShellOutboundWrite(call.name, prompt);
     const desktopWideRules = [
-      ...(canSaveSandboxEscape ? [SANDBOX_ESCAPE_RULE] : []),
+      ...(canSaveOutsideSandbox ? [OUTSIDE_SANDBOX_RULE] : []),
       ...(canSaveOutboundWrite ? [OUTBOUND_WRITE_RULE] : []),
     ];
     const everywhere =
@@ -10561,10 +10770,11 @@ export class ChatService {
             ...(asked.parts ? { approvalParts: asked.parts } : {}),
             ...(prompt.diff ? { approvalDiff: prompt.diff } : {}),
             ...(prompt.diffs ? { approvalDiffs: prompt.diffs } : {}),
+            ...(prompt.appAction ? { approvalAppAction: prompt.appAction } : {}),
             ...(prompt.irreversible ? { approvalIrreversible: true } : {}),
             ...(prompt.allowOnce ? { approvalOnceOnly: true } : {}),
             ...(approvalWhy ? { approvalWhy } : {}),
-            ...(asked.prompt.askInFull ? { approvalInAppOnly: true } : {}),
+            ...(asked.prompt.askInFull || asked.prompt.effects?.includes('escape') ? { approvalInAppOnly: true } : {}),
             ...(alwaysScope
               ? {
                   approvalAlways: alwaysScope.shown,
@@ -10601,14 +10811,22 @@ export class ChatService {
             }
             if (
               prompt.irreversible ||
-              (intrinsicAllowOnce && !again.sandboxEscapeRule && !again.outboundWriteRule) ||
+              (intrinsicAllowOnce &&
+                !again.sandboxEscapeRule &&
+                !again.outsideSandboxRule &&
+                !again.outboundWriteRule) ||
               askedByRule ||
               again.decision.verdict !== 'allow'
             )
               return null;
             const allowed = allowedBy(again, prompt, mode);
             // Only a rule or a chat answer that appeared while the card waited settles it.
-            if (allowed.decidedBy.kind === 'mode' || allowed.decidedBy.kind === 'named-site') return null;
+            if (
+              allowed.decidedBy.kind === 'mode' ||
+              allowed.decidedBy.kind === 'named-site' ||
+              allowed.decidedBy.kind === 'instructed'
+            )
+              return null;
             coveredBy = allowed.decidedBy;
             if (allowed.standing) {
               return {
@@ -12027,7 +12245,9 @@ const WEB_GUIDANCE: readonly string[] = [
 
 const MEDIA_GUIDANCE: readonly string[] = [
   'You can also generate images and audio on the Bike4Mind server with generate_image,',
-  'generate_speech, generate_sound_effect and generate_music.',
+  'generate_speech, generate_sound_effect and generate_music. generate_image can start from existing',
+  'images passed as references, which is how to change or restyle a picture the user already has.',
+  'An image the user attached to a message goes in referenceAttachedImages.',
   'Each of these SPENDS THE USER CREDITS and each asks them to approve it first, so use one only',
   'when the user has asked for that thing - never to check whether it works, and never as a',
   'flourish alongside a text answer. If they decline, do not try a variation; ask what they want.',
@@ -12714,6 +12934,7 @@ interface AllowedBy {
   /** The "Allow in this chat" answer for this exact call whose option the call runs with. */
   standing?: StandingApproval;
   coveredParts?: NonNullable<ChatToolApproval['coveredParts']>;
+  coveredFloor?: NonNullable<ChatToolApproval['coveredFloor']>;
 }
 
 /**
@@ -12725,7 +12946,21 @@ interface AllowedBy {
 function allowedBy(decided: CallDecision, prompt: ApprovalPrompt, mode: ChatApprovalMode): AllowedBy {
   const { decision, parts, verdict, partRules, perPart, standing, namedSite } = decided;
   const steps = new Set(decision.parts.map(part => part.step));
+  const { floorCover } = decided;
+  if (floorCover?.by === 'saved-rule' && steps.has('floor-rule') && decided.floorRule) {
+    return {
+      decidedBy: ruleDecider(decided.floorRule),
+      coveredFloor: { by: 'saved-rule', codes: floorCover.codes },
+    };
+  }
+  if (floorCover?.by === 'instructed' && steps.has('instructed')) {
+    return {
+      decidedBy: { kind: 'instructed', targets: floorCover.targets, messageId: floorCover.messageId },
+      coveredFloor: { by: 'instructed', codes: floorCover.codes },
+    };
+  }
   if (verdict.decision === 'allow' && steps.has('allow-rule')) return { decidedBy: ruleDecider(verdict.rule) };
+  if (decided.outsideSandboxRule) return { decidedBy: ruleDecider(decided.outsideSandboxRule) };
   if (decided.sandboxEscapeRule) return { decidedBy: ruleDecider(decided.sandboxEscapeRule) };
   if (decided.outboundWriteRule) return { decidedBy: ruleDecider(decided.outboundWriteRule) };
   if (standing) return { decidedBy: { kind: 'chat-allowance' }, standing };

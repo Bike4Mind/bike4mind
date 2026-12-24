@@ -256,6 +256,30 @@ describe('artifact list - live state', () => {
     }
   });
 
+  it('says whether the newest live page is listed in Explore, on artifact and page rows', async () => {
+    await seedArtifacts([seedArtifact('listed'), seedArtifact('unlisted')]);
+    await publish('listed', { listedInExplore: true });
+    await publish('unlisted');
+    await publish('', {
+      title: 'listed reply',
+      source: { kind: 'reply', sessionId: 's1', messageId: 'm1' },
+      listedInExplore: true,
+    });
+
+    for (const params of [{}, { includePages: true }, { includePages: true, liveStatus: 'live' }]) {
+      const result = await list(params);
+      const byTitle = Object.fromEntries(result.artifacts.map(row => [row.title, row]));
+
+      expect(byTitle.listed.live?.listedInExplore).toBe(true);
+      expect(byTitle.unlisted.live?.listedInExplore).toBe(false);
+      if (params.includePages) {
+        const reply = byTitle['listed reply'];
+        expect(reply.live?.listedInExplore).toBe(true);
+        expect(reply.rowKind === 'page' && reply.page.listedInExplore).toBe(true);
+      }
+    }
+  });
+
   it('zero-fills the trend of a page with no recorded views', async () => {
     await seedArtifacts([seedArtifact('quiet')]);
     await publish('quiet');

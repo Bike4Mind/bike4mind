@@ -87,6 +87,17 @@ describe('logCompletionAnalytics - OpenAI bare model alias resolution', () => {
     expect(completedMetadata().creditsUsed).toBe(CREDITS_PER_USD_COST);
   });
 
+  it('estimates a retired id from its successor', async () => {
+    vi.mocked(getAvailableModels).mockResolvedValueOnce([{ id: 'claude-sonnet-5-5', backend: 'anthropic' }] as never);
+
+    await logCompletionAnalytics({
+      ...baseParams,
+      body: { model: 'claude-sonnet-4-5-20250929', messages: [] } as CompletionBody,
+    });
+
+    expect(completedMetadata().creditsUsed).toBe(CREDITS_PER_USD_COST);
+  });
+
   it('still logs "model not found" for a genuinely unknown model', async () => {
     const logger = { error: vi.fn() };
 

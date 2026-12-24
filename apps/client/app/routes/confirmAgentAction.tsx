@@ -26,13 +26,30 @@ const OPERATION_LABELS: Record<string, string> = {
   updateComment: 'Edit a comment on the page',
   deleteSession: 'Delete the notebook, with the files you uploaded to it',
   startAgentExecution: 'Start an agent run that may use these tools',
+  deleteFunction: 'Delete the function, with its pinned code, data files and shares',
+  addDataLakeFile: 'Add a file to the data lake',
 };
 
 const REMOVALS = new Set(['unpublish', 'unpublishStored']);
 // Deletes that take something away from its owner rather than open or close a page to an audience.
-const DELETES = new Set(['deleteSession']);
+const DELETES = new Set(['deleteSession', 'deleteFunction']);
 // Not a page at all: an agent run whose outbound tools the owner approves (agentRunConfirmation.ts).
 const AGENT_RUNS = new Set(['startAgentExecution']);
+// A file added to a lake others can read (lakeFileConfirmation.ts); `summary.to` is its audience.
+const LAKE_ADDS = new Set(['addDataLakeFile']);
+
+const SUBJECTS: Record<string, string> = {
+  deleteSession: 'Notebook',
+  deleteFunction: 'Function',
+  addDataLakeFile: 'Data lake',
+  startAgentExecution: 'Outbound tools',
+};
+
+const LAKE_AUDIENCES: Record<string, string> = {
+  public: 'Everyone (public lake)',
+  organization: 'Your organization',
+  shared: 'People the lake is shared with',
+};
 
 const audienceLabel = (visibility?: string) =>
   (visibility && PUBLISH_ACCESS_META[visibility as PublishAccess]?.label) || visibility || 'Unknown';
@@ -137,8 +154,12 @@ export default function ConfirmAgentActionPage() {
   const action = query.data;
   const isDelete = DELETES.has(action.operation);
   const isAgentRun = AGENT_RUNS.has(action.operation);
+  const isLakeAdd = LAKE_ADDS.has(action.operation);
   const removal = REMOVALS.has(action.operation);
-  const widens = !removal && !!action.summary.from && action.summary.from !== action.summary.to;
+  const { from_organization: fromOrganization, to_organization: toOrganization } = action.summary;
+  const movesOrganization = !removal && !!fromOrganization && fromOrganization !== toOrganization;
+  const widens =
+    !removal && ((!!action.summary.from && action.summary.from !== action.summary.to) || movesOrganization);
   const answer = (choice: 'approve' | 'deny') =>
     decide.mutate(choice, {
       onError: error => {
@@ -152,10 +173,12 @@ export default function ConfirmAgentActionPage() {
     <Stack spacing={1.5}>
       <Box>
         <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
-          {isAgentRun ? 'Outbound tools' : isDelete ? 'Notebook' : 'Page'}
+          {SUBJECTS[action.operation] ?? 'Page'}
         </Typography>
         <Typography level="title-md" data-testid="confirm-agent-action-title">
-          {action.summary.title || action.public_id || (isDelete ? 'Untitled notebook' : 'Untitled page')}
+          {action.summary.title ||
+            action.public_id ||
+            `Untitled ${(SUBJECTS[action.operation] ?? 'Page').toLowerCase()}`}
         </Typography>
       </Box>
       <Box>
@@ -166,7 +189,29 @@ export default function ConfirmAgentActionPage() {
           {OPERATION_LABELS[action.operation] ?? action.operation}
         </Typography>
       </Box>
-      {!isDelete && !isAgentRun && (
+      {isLakeAdd && (
+        <Box>
+          <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
+            File
+          </Typography>
+          <Typography level="title-sm" data-testid="confirm-agent-action-subject">
+            {action.summary.subject || 'Unnamed file'}
+          </Typography>
+        </Box>
+      )}
+      {isLakeAdd && (
+        <Box>
+          <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
+            Who can read it
+          </Typography>
+          <Stack direction="row" spacing={1} alignItems="center" data-testid="confirm-agent-action-audience">
+            <Chip size="sm" variant="soft" color="warning">
+              {LAKE_AUDIENCES[action.summary.to] ?? action.summary.to}
+            </Chip>
+          </Stack>
+        </Box>
+      )}
+      {!isDelete && !isAgentRun && !isLakeAdd && (
         <Box>
           <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
             {removal ? 'Who can see it now' : 'Who can see it'}
@@ -176,6 +221,7 @@ export default function ConfirmAgentActionPage() {
               <>
                 <Chip size="sm" variant="soft">
                   {audienceLabel(action.summary.from)}
+                  {action.summary.from === 'organization' && fromOrganization ? `: ${fromOrganization}` : ''}
                 </Chip>
                 <Typography level="body-sm" aria-label="becomes">
                   {'->'}
@@ -184,6 +230,7 @@ export default function ConfirmAgentActionPage() {
             )}
             <Chip size="sm" variant="soft" color={widens ? 'warning' : 'neutral'}>
               {audienceLabel(removal ? (action.summary.from ?? action.summary.to) : action.summary.to)}
+              {!removal && action.summary.to === 'organization' && toOrganization ? `: ${toOrganization}` : ''}
             </Chip>
           </Stack>
         </Box>
@@ -211,10 +258,12 @@ export default function ConfirmAgentActionPage() {
         {isAgentRun
           ? 'One of your API keys asked to start an agent run with these tools. They reach the open web or publish for you, so an API key always needs your approval to use them.'
           : isDelete
-            ? 'One of your API keys asked to do this. Deleting a notebook always needs your approval, and it cannot be undone.'
-            : removal
-              ? 'One of your API keys asked to do this. Taking a page down always needs your approval.'
-              : 'One of your API keys asked to do this. It needs your approval because it would show the page to more people than the key may reach on its own.'}
+            ? `One of your API keys asked to do this. Deleting a ${(SUBJECTS[action.operation] ?? 'notebook').toLowerCase()} always needs your approval, and it cannot be undone.`
+            : isLakeAdd
+              ? 'One of your API keys asked to add a file to a data lake other people can read. That always needs your approval.'
+              : removal
+                ? 'One of your API keys asked to do this. Taking a page down always needs your approval.'
+                : 'One of your API keys asked to do this. It needs your approval because it would show the page to more people than the key may reach on its own.'}
       </Typography>
       {details}
       <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>

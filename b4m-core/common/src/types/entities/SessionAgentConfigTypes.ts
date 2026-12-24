@@ -72,6 +72,15 @@ export interface ISessionAgentConfig {
   proactiveMessaging: ISessionAgentConfigProactiveMessaging;
 
   /**
+   * Whether an API key authenticated the last save; its messages are then admitted as API key calls.
+   * Absent on configs saved before the field existed, which are not.
+   */
+  savedViaApiKey?: boolean;
+
+  /** Whether the key that last saved the config carried no admin role. */
+  adminRoleWithheld?: boolean;
+
+  /**
    * When this config was created
    */
   createdAt: Date;

@@ -235,10 +235,21 @@ vi.mock('@server/mcp/hosted/operationHandlers', async orig => {
       }),
     };
   };
+  // get_live_artifact dispatches getPublishedPage: the stub answers that the page is gone.
+  const getPublishedPage = async () => {
+    const { baseApi } = await import('@server/middlewares/baseApi');
+    return {
+      default: baseApi({ requiredScopes: ['artifacts:publish'] as never }).get((req, res) => {
+        innerRoute(req);
+        res.status(404).json({ error: 'not found' });
+      }),
+    };
+  };
   return {
     ...actual,
     OPERATION_HANDLERS: {
       ...actual.OPERATION_HANDLERS,
+      getPublishedPage,
       listWhatsNew,
       createImageJob,
       getImageJob,
@@ -875,9 +886,16 @@ describe('protocol 2026-07-28', () => {
       createdAt: IMAGE_JOB_DATES.created_at,
       lastUpdatedAt: IMAGE_JOB_DATES.updated_at,
     });
+    const outcomes = () =>
+      mockLogUsage.mock.calls
+        .map(([p]) => p)
+        .filter(p => p.endpoint === '/api/mcp')
+        .map(p => p.mcpOutcome);
+    expect(outcomes()).toEqual(['pending']);
 
     const plain = await modern('tools/call', args, { name: 'generate_image', tasks: false });
     expect(plain.json.result).toMatchObject({ structuredContent: { status: 'pending', job: IMAGE_JOB } });
+    expect(outcomes()).toEqual(['pending', 'pending']);
     expect(innerRoute.mock.calls.map(([request]) => request.method)).toEqual(['POST', 'GET', 'POST']);
   }, 60_000);
 
@@ -988,6 +1006,47 @@ describe('connector access token (OAuth sign-in)', () => {
     expect(mockRegister).not.toHaveBeenCalled();
   }, 60_000);
 
+  it('logs a usage row under the grant id for a connector tool call, with its outcome', async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    await post(toolCall('whoami'), { headers: { authorization: CONNECTOR } });
+    const rows = mockLogUsage.mock.calls.map(([p]) => p).filter(p => p.endpoint === '/api/mcp');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      keyId: '65a0000000000000000000aa',
+      userId: USER_ID,
+      source: 'mcp',
+      mcpTool: 'whoami',
+      mcpOutcome: 'ok',
+    });
+  }, 60_000);
+
+  it('logs the page a connector live-artifact call acted on, with its cause', async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ARTIFACTS_PUBLISH]));
+    await post(toolCall('get_live_artifact', { page: 'aB3dE5gH7jK9' }), { headers: { authorization: CONNECTOR } });
+    const rows = mockLogUsage.mock.calls.map(([p]) => p).filter(p => p.endpoint === '/api/mcp');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      keyId: '65a0000000000000000000aa',
+      mcpTool: 'get_live_artifact',
+      mcpOutcome: 'tool_error',
+      mcpErrorCause: 'not_found',
+      mcpPage: 'aB3dE5gH7jK9',
+    });
+  }, 60_000);
+
+  it('logs a connector step-up refusal as a missing-scope protocol error', async () => {
+    mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
+    await post(toolCall('list_artifacts'), { headers: { authorization: CONNECTOR } });
+    const rows = mockLogUsage.mock.calls.map(([p]) => p).filter(p => p.endpoint === '/api/mcp');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      keyId: '65a0000000000000000000aa',
+      statusCode: 403,
+      mcpOutcome: 'protocol_error',
+      mcpErrorCause: 'missing_scope',
+    });
+  }, 60_000);
+
   it('sends no step-up for a tool gated on a scope no connector may request', async () => {
     mockResolveConnector.mockResolvedValue(grant([ApiKeyScope.ME_READ]));
     const res = await post(toolCall('admin_about_fixture'), { headers: { authorization: CONNECTOR } });
@@ -1018,6 +1077,12 @@ describe('connector access token (OAuth sign-in)', () => {
     expect(res.status).toBe(200);
     expect(res.headers['www-authenticate']).toBeUndefined();
     expect(mockAcquire).toHaveBeenCalled();
+    const row = mockLogUsage.mock.calls.map(([p]) => p).find(p => p.endpoint === '/api/mcp');
+    expect(row).toMatchObject({
+      mcpTool: 'list_artifacts',
+      mcpOutcome: 'protocol_error',
+      mcpErrorCause: 'missing_scope',
+    });
   }, 60_000);
 
   it('answers a revoked grant with a 401 that sends the client back to sign-in', async () => {
@@ -1277,6 +1342,35 @@ describe('tools/call', () => {
     });
   }, 60_000);
 
+  it('logs an ok outcome for a tool that succeeds', async () => {
+    await post(toolCall('whats_new'));
+    const row = mockLogUsage.mock.calls.map(([p]) => p).find(p => p.endpoint === '/api/mcp');
+    expect(row).toMatchObject({ mcpTool: 'whats_new', mcpOutcome: 'ok' });
+    expect(row.mcpErrorCause).toBeUndefined();
+  }, 60_000);
+
+  it('logs a tool error caused by a missing scope on the route the tool dispatched', async () => {
+    // whats_new is visible to any key; its route stub requires me:read, which this key lacks.
+    withKey({ scopes: [ApiKeyScope.READ_FILES] });
+    const res = await post(toolCall('whats_new'));
+    expect(res.json.result.isError).toBe(true);
+    const row = mockLogUsage.mock.calls.map(([p]) => p).find(p => p.endpoint === '/api/mcp');
+    expect(row).toMatchObject({ mcpTool: 'whats_new', mcpOutcome: 'tool_error', mcpErrorCause: 'missing_scope' });
+  }, 60_000);
+
+  it('logs the page a live-artifact call acted on, with its cause', async () => {
+    const res = await post(toolCall('get_live_artifact', { page: 'aB3dE5gH7jK9' }));
+    expect(res.json.result.isError).toBe(true);
+    expect(innerRoute.mock.calls[0][0].query).toMatchObject({ public_id: 'aB3dE5gH7jK9' });
+    const row = mockLogUsage.mock.calls.map(([p]) => p).find(p => p.endpoint === '/api/mcp');
+    expect(row).toMatchObject({
+      mcpTool: 'get_live_artifact',
+      mcpOutcome: 'tool_error',
+      mcpErrorCause: 'not_found',
+      mcpPage: 'aB3dE5gH7jK9',
+    });
+  }, 60_000);
+
   it('logs an unknown tool name as unknown', async () => {
     await post(toolCall('no_such_tool'));
     expect(mockLogUsage).toHaveBeenCalledWith(expect.objectContaining({ mcpTool: 'unknown' }));
@@ -1292,6 +1386,10 @@ describe('tools/call', () => {
     expect(mockRegister).not.toHaveBeenCalled();
     expect(mockLogUsage).toHaveBeenCalledTimes(1);
     expect(mockLogUsage.mock.calls[0][0].mcpTool).toBeUndefined();
+    expect(mockLogUsage.mock.calls[0][0]).toMatchObject({
+      mcpOutcome: 'protocol_error',
+      mcpErrorCause: 'rate_limited',
+    });
   }, 60_000);
 
   it('charges the key rate limit for a tool call but not for the handshake', async () => {
@@ -1316,7 +1414,7 @@ describe('hosted model catalog authorization', () => {
     expect(mockValidate).toHaveBeenCalledTimes(2);
     expect(mockCallerModels).toHaveBeenCalledTimes(1);
     expect(mockCallerModels.mock.calls[0][0].id).toBe(USER_ID);
-    expect(mockCallerModels.mock.calls[0][2]).toEqual({ organizationId: undefined });
+    expect(mockCallerModels.mock.calls[0][2]).toEqual({ organizationId: undefined, viaApiKey: true });
   }, 60_000);
 
   it('keeps a different mintable MCP scope from reading the account catalog', async () => {

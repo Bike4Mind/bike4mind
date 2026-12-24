@@ -115,7 +115,7 @@ describe('WhatsNewSection', () => {
     expect(shownVersions()).toEqual(['0.5.0', '0.4.0', '0.3.0', '0.2.0']);
     expect(byTestId('whats-new-show-older-btn')).toBeNull();
     expect(document.querySelector('[data-version="0.3.0"]')?.textContent).toContain(
-      'No user-facing changes in this version.'
+      'Behind-the-scenes updates; nothing new to try in this version.'
     );
   });
 

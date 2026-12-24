@@ -919,19 +919,28 @@ describe('imageEditTool - generation lineage', () => {
 });
 
 describe('imageEdit model admission', () => {
-  it('refuses before provider execution and admits the selected model', async () => {
-    const refusal = new Error('paid plan required');
-    const assertAdmission = vi.fn(async (_modelId: string) => {
-      throw refusal;
-    });
-    vi.mocked(createToolModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => false });
-    const context = createFakeContext();
-    const { toolFn } = imageEditTool.implementation(context, {
-      model: ImageModels.GPT_IMAGE_2,
-      editModel: ImageModels.GPT_IMAGE_2,
-    });
-    await expect(toolFn({ prompt: 'an image', image: 'data:image/png;base64,AAAA' })).rejects.toBe(refusal);
-    expect(createToolModelAdmission).toHaveBeenLastCalledWith(context);
-    expect(assertAdmission).toHaveBeenCalledWith(ImageModels.GPT_IMAGE_2);
-  });
+  it.each([
+    ['session', undefined, undefined, false],
+    ['apiKey', 'key-1', undefined, true],
+    ['internal', undefined, undefined, false],
+    ['internal', undefined, true, true],
+  ] as const)(
+    'refuses before provider execution and admits the selected model for a %s turn (key %s, created via key %s)',
+    async (authOrigin, apiKeyId, createdViaApiKey, viaApiKey) => {
+      const refusal = new Error('paid plan required');
+      const assertAdmission = vi.fn(async (_modelId: string) => {
+        throw refusal;
+      });
+      vi.mocked(createToolModelAdmission).mockResolvedValueOnce({ assert: assertAdmission, admits: async () => false });
+      const apiKeyModelAdmission = createdViaApiKey ? { adminRoleWithheld: true } : undefined;
+      const context = { ...createFakeContext(), authOrigin, apiKeyId, apiKeyModelAdmission };
+      const { toolFn } = imageEditTool.implementation(context, {
+        model: ImageModels.GPT_IMAGE_2,
+        editModel: ImageModels.GPT_IMAGE_2,
+      });
+      await expect(toolFn({ prompt: 'an image', image: 'data:image/png;base64,AAAA' })).rejects.toBe(refusal);
+      expect(createToolModelAdmission).toHaveBeenLastCalledWith(context);
+      expect(assertAdmission).toHaveBeenCalledWith(ImageModels.GPT_IMAGE_2, { feature: 'image', viaApiKey });
+    }
+  );
 });

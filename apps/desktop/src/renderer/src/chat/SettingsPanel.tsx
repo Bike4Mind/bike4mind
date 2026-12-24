@@ -28,6 +28,11 @@ import type { ClaudeImportKind, ClaudeImportState } from '@shared/claudeImport';
 import { ClaudeImportSettings, claudeImportSummary, useClaudeImport } from './ClaudeImportSettings';
 import type { LocalContextFit, LocalContextSetting } from '@shared/localContextSetting';
 import { LocalContextSettings, localContextSummary, useLocalContextSetting } from './LocalContextSettings';
+import {
+  LocalImageEndpointSettings,
+  localImageEndpointSummary,
+  useLocalImageEndpoint,
+} from './LocalImageEndpointSettings';
 import { LocalHistorySettings } from './LocalHistorySettings';
 import type { ModelServerView } from '@shared/modelServers';
 import { ConnectionsSettings, connectionsAttention, connectionsSummary } from './ConnectionsSettings';
@@ -72,7 +77,10 @@ import {
   SparkIcon,
   StatsIcon,
   SubSessionsIcon,
+  TextSizeIcon,
 } from './icons';
+import { TextSizeStepper } from './TextSizeStepper';
+import type { TextSize } from '@bike4mind/common';
 import { nestedSessionsSummary, useNestedSessions } from './nestedSessions';
 import { prAttentionSortSummary, usePrAttentionSort } from './prAttentionSort';
 import { useMenuBarSetting } from './menuBarSetting';
@@ -81,6 +89,7 @@ import { notifyScopeSummary, useNotifyScope } from './notifyScopeSetting';
 import { spawnLocationSummary, useSpawnLocation } from './spawnLocationSetting';
 import { SPAWN_LOCATIONS, SPAWN_LOCATION_TEXT, type SpawnLocation } from '@shared/spawnLocation';
 import { useOrchestratorSound } from './orchestrator/chime';
+import { readSkipBudgetPrompt, writeSkipBudgetPrompt } from './orchestrator/orchestratorPrefs';
 import { SoundMixControl } from './orchestrator/SoundMixControl';
 import { columnStackSx, contentColumnSx, thinScrollbarSx } from './layout';
 import { useCostDisplayPreference } from './costDisplay';
@@ -112,6 +121,7 @@ import {
   type SettingsSection,
 } from './settingsNavigation';
 import { ambientGlow, useAmbientGlow, useAmbientGlowPreference } from '../ambientGlow';
+import { useTextSizePreference } from '../textSize';
 
 /** Centred over the page column rather than the window, since the nav takes the left. */
 const SETTINGS_GLOW = ambientGlow('60%');
@@ -162,6 +172,17 @@ function appearanceEntry(
         ))}
       </ToggleButtonGroup>
     ),
+  };
+}
+
+function textSizeEntry(size: TextSize, setSize: (size: TextSize) => void): ConfigEntry {
+  return {
+    id: 'text-size',
+    icon: <TextSizeIcon />,
+    label: 'Text size',
+    summary: `${size}%`,
+    description: 'Make text across the app larger or smaller. Click the percentage to go back to 100%.',
+    control: <TextSizeStepper size={size} onChange={setSize} testId="settings-text-size" />,
   };
 }
 
@@ -566,6 +587,22 @@ function localContextEntry(
   };
 }
 
+function localImageEndpointEntry(
+  endpoint: string | null | undefined,
+  onSave: (endpoint: string) => void,
+  error: string | null
+): ConfigEntry {
+  return {
+    id: 'local-image-endpoint',
+    icon: <SlidersIcon />,
+    label: 'Local image server',
+    summary: localImageEndpointSummary(endpoint),
+    description:
+      'An SD.Next or other AUTOMATIC1111-compatible server Direct uses for key frames when images run locally. Leave it empty to render key frames with HyperFrames instead.',
+    control: <LocalImageEndpointSettings endpoint={endpoint} onSave={onSave} error={error} />,
+  };
+}
+
 function curatedListEntry(
   settings: CuratedListSettingsState | null,
   onEnabled: (enabled: boolean) => void,
@@ -594,9 +631,9 @@ function localHistoryEntry(): ConfigEntry {
   return {
     id: 'local-history',
     icon: <FolderIcon />,
-    label: 'Keep history on this device',
-    summary: 'Opted-in conversations and pages stay on this device and remain searchable offline.',
-    description: 'Conversations you opt in stay on this device and are never uploaded.',
+    label: 'Search message text',
+    summary: 'Index your chats on this device so sidebar search finds words inside them. Nothing is uploaded.',
+    description: 'Turning it off removes the indexed message text from this device.',
     control: <LocalHistorySettings />,
   };
 }
@@ -705,7 +742,7 @@ function sandboxNetworkEntry(): ConfigEntry {
     label: 'Sandbox network',
     summary: 'Hosts a sandboxed command may reach through the local proxy.',
     description:
-      'The hosts a sandboxed command will be able to reach through a local proxy: git hosts and package registries by default, plus the hosts you add. An exact name or a *.suffix (any depth below it, not the name itself). Not enforced yet: this list is stored now and takes effect in a later update.',
+      'The hosts a sandboxed command will be able to reach through a local proxy: git hosts and package registries by default, plus the hosts you add. An exact name or a *.suffix (any depth below it, not the name itself).',
     control: <SandboxNetworkControl />,
   };
 }
@@ -887,6 +924,8 @@ function useSettingsEntries(
   const showDollarCosts = useCostDisplayPreference(state => state.showDollarCosts);
   const glowEnabled = useAmbientGlowPreference(state => state.enabled);
   const chooseAmbientGlow = useAmbientGlowPreference(state => state.choose);
+  const textSize = useTextSizePreference(state => state.size);
+  const setTextSize = useTextSizePreference(state => state.setSize);
   const setShowDollarCosts = useCostDisplayPreference(state => state.setShowDollarCosts);
   const replyStatsPrefs = useReplyStatsPrefs();
   const update = useAppUpdate();
@@ -902,6 +941,7 @@ function useSettingsEntries(
   const sortByAttention = usePrAttentionSort(state => state.sortByAttention);
   const setSortByAttention = usePrAttentionSort(state => state.setSortByAttention);
   const [orchestratorSound, toggleOrchestratorSound] = useOrchestratorSound();
+  const [showBudgetPrompt, setShowBudgetPrompt] = useState(() => !readSkipBudgetPrompt());
   const [autoFixAttempts, setAutoFixAttempts, autoFixAttemptsError] = useAutoFixAttempts();
   const [prDefaults, setPrDefault, prDefaultsError] = usePrAutomationDefaults();
   const [turnExtensions, setTurnExtensions, turnExtensionsError] = useTurnExtensions();
@@ -910,6 +950,7 @@ function useSettingsEntries(
   const [notifyScope, setNotifyScope] = useNotifyScope();
   const [spawnLocation, setSpawnLocation] = useSpawnLocation();
   const [localContext, setLocalContext, localContextError, localContextFit] = useLocalContextSetting();
+  const [localImageEndpoint, setLocalImageEndpoint, localImageEndpointError] = useLocalImageEndpoint();
   const [modelServers, setModelServers, modelServersError] = useModelServers();
   const curatedList = useCuratedListSettings();
   const hosts = useHostEntries();
@@ -917,6 +958,7 @@ function useSettingsEntries(
   const entries: ConfigEntry[] = [
     launchPlaceEntry(launchPlace, setLaunchPlace),
     appearanceEntry(mode, setMode, theme.palette.mode),
+    textSizeEntry(textSize, setTextSize),
     ambientGlowEntry(glowEnabled, chooseAmbientGlow),
     menuBarEntry(menuBar, toggleMenuBar),
     suggestionsEntry(suggestions, toggleSuggestions, suggestionModel),
@@ -930,6 +972,26 @@ function useSettingsEntries(
     prAutomationDefaultsEntry(prDefaults, (option, enabled) => void setPrDefault(option, enabled), prDefaultsError),
     autoFixAttemptsEntry(autoFixAttempts, next => void setAutoFixAttempts(next), autoFixAttemptsError),
     turnExtensionsEntry(turnExtensions, next => void setTurnExtensions(next), turnExtensionsError),
+    {
+      id: 'orchestration-budget-prompt',
+      icon: <AgentsIcon />,
+      label: 'Ask for a credit budget',
+      summary: showBudgetPrompt ? 'Ask when Orchestrate is turned on' : 'Start without a budget',
+      description: 'Show the credit budget dialog when turning on Orchestrate.',
+      control: (
+        <Switch
+          size="sm"
+          checked={showBudgetPrompt}
+          onChange={event => {
+            setShowBudgetPrompt(event.target.checked);
+            writeSkipBudgetPrompt(!event.target.checked);
+          }}
+          slotProps={{
+            input: { 'aria-label': 'Ask for a credit budget', 'data-testid': 'settings-orchestration-budget-switch' },
+          }}
+        />
+      ),
+    },
     {
       id: 'orchestration-policy',
       icon: null,
@@ -954,6 +1016,7 @@ function useSettingsEntries(
     },
     replyStatsEntry(replyStatsPrefs),
     localContextEntry(localContext, next => void setLocalContext(next), localContextError, localContextFit),
+    localImageEndpointEntry(localImageEndpoint, next => void setLocalImageEndpoint(next), localImageEndpointError),
     curatedListEntry(
       curatedList.settings,
       enabled => void curatedList.setEnabled(enabled),

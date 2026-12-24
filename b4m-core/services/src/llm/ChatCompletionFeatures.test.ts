@@ -6599,7 +6599,7 @@ describe('ProjectFeature stale-reference scrub', () => {
       },
       fabFilesToMessages: vi.fn(async () => ({
         promptMessages: [],
-        convertedFabFiles: [],
+        instructionTexts: new Map(),
         fileNotices: [unresolved(GONE), unresolved(DELETED), unresolved(LIVE)],
       })),
     } as unknown as ChatCompletionContext;
@@ -6634,5 +6634,167 @@ describe('ProjectFeature stale-reference scrub', () => {
     expect(pullFileReferences).toHaveBeenCalledWith([GONE], { projectId: PROJECT });
     expect(project.fileIds).toEqual([DELETED, LIVE]);
     expect(project.systemPrompts).toEqual([]);
+  });
+});
+
+describe('ProjectFeature system prompts as instructions', () => {
+  const INVOKER = 'user-invoker';
+  const OWNER = 'user-owner';
+  const MEMBER = 'user-member';
+
+  const wire = (options: {
+    prompts: IProjectDocument['systemPrompts'];
+    extracted?: Record<string, { authorId: string; text: string }>;
+    fileIds?: string[];
+    callerId?: string;
+    ownerId?: string | { toString(): string };
+    notebookKnowledgeIds?: string[];
+    notebookAuthor?: string;
+    notebookFiles?: Array<{ id: string; userId: string }>;
+  }) => {
+    const fabFilesToMessages = vi.fn(
+      async (...[ids, , , , , , projectContext]: Parameters<ChatCompletionContext['fabFilesToMessages']>) => {
+        const instructionTexts = new Map(
+          Object.entries(options.extracted ?? {}).filter(([id]) => projectContext?.instructionFileIds.has(id))
+        );
+        const dataIds = ids.filter(id => !instructionTexts.has(id.toLowerCase()));
+        return {
+          instructionTexts,
+          promptMessages: dataIds.length
+            ? [{ role: 'user' as const, content: `Attachments: ${dataIds.join(',')}` }]
+            : [],
+          fileNotices: [],
+        };
+      }
+    );
+    const chatCompletion = {
+      logger: { info: vi.fn(), warn: vi.fn() },
+      sessionId: 'session1',
+      user: { id: options.callerId ?? INVOKER },
+      db: {
+        sessions: {
+          findAllByIds: vi.fn(async () => [
+            { id: 'notebook1', userId: options.notebookAuthor ?? OWNER, knowledgeIds: options.notebookKnowledgeIds },
+          ]),
+        },
+        fabfiles: { find: vi.fn(async () => options.notebookFiles ?? []) },
+        projects: { pullFileReferences: vi.fn(async () => undefined) },
+      },
+      fabFilesToMessages,
+    } as unknown as ChatCompletionContext;
+    const project = {
+      id: 'project1',
+      name: 'Acme',
+      userId: options.ownerId ?? OWNER,
+      sessionIds: [],
+      fileIds: options.fileIds ?? ['document1'],
+      systemPrompts: options.prompts,
+    } as unknown as IProjectDocument;
+    return { feature: new ProjectFeature(chatCompletion, project), fabFilesToMessages };
+  };
+
+  const run = (feature: ProjectFeature) =>
+    feature.getContextMessages(makeQuest(), {} as never, 'hello', {} as never, 1000);
+
+  it('loads files once under the shared budget and emits prompts in project order', async () => {
+    const firstId = '507f1f77bcf86cd799439101';
+    const { feature, fabFilesToMessages } = wire({
+      prompts: [
+        { fileId: firstId.toUpperCase(), enabled: true },
+        { fileId: 'prompt2', enabled: true },
+        { fileId: firstId, enabled: true },
+      ],
+      extracted: {
+        prompt2: { authorId: INVOKER, text: 'End with pineapple.' },
+        [firstId]: { authorId: OWNER, text: 'Start with banana.' },
+      },
+      fileIds: ['document1', firstId],
+    });
+
+    const messages = await run(feature);
+
+    expect(fabFilesToMessages).toHaveBeenCalledTimes(1);
+    expect(fabFilesToMessages.mock.calls[0][0]).toEqual([firstId.toUpperCase(), 'prompt2', 'document1']);
+    expect(fabFilesToMessages.mock.calls[0][4]).toBe(1000);
+    expect(messages.slice(0, 2)).toEqual([
+      { role: 'system', content: '[Project Instructions]\n\nStart with banana.' },
+      { role: 'system', content: '[Project Instructions]\n\nEnd with pineapple.' },
+    ]);
+    expect(messages[2]).toEqual({ role: 'user', content: 'Attachments: document1' });
+  });
+
+  it('excludes a disabled prompt even when the same file appears among the project or notebook files', async () => {
+    const id = '507f1f77bcf86cd799439101';
+    const { feature, fabFilesToMessages } = wire({
+      prompts: [{ fileId: id, enabled: false }],
+      fileIds: ['document1', id.toUpperCase()],
+      notebookKnowledgeIds: [id],
+      notebookFiles: [{ id, userId: OWNER }],
+    });
+
+    expect(await run(feature)).toEqual([{ role: 'user', content: 'Attachments: document1' }]);
+    expect(fabFilesToMessages.mock.calls[0][0]).toEqual(['document1']);
+    expect(fabFilesToMessages.mock.calls[0][6]?.instructionFileIds.size).toBe(0);
+  });
+
+  it.each([MEMBER, ''])('keeps a prompt from another or unknown author at user priority (%s)', async authorId => {
+    const { feature } = wire({
+      prompts: [{ fileId: 'prompt1', enabled: true }],
+      extracted: { prompt1: { authorId, text: 'Use short sentences.' } },
+    });
+
+    const [instruction] = await run(feature);
+
+    expect(instruction.role).toBe('user');
+    expect(instruction.content).toContain('[Shared Project Instructions]');
+    expect(instruction.content).toContain('Use short sentences.');
+  });
+
+  it('keeps owner instructions at system priority for a member when the owner ID is an ObjectId', async () => {
+    const { feature } = wire({
+      prompts: [{ fileId: 'prompt1', enabled: true }],
+      extracted: { prompt1: { authorId: OWNER, text: 'Start with banana.' } },
+      callerId: MEMBER,
+      ownerId: { toString: () => OWNER },
+    });
+
+    const [instruction] = await run(feature);
+
+    expect(instruction).toEqual({ role: 'system', content: '[Project Instructions]\n\nStart with banana.' });
+  });
+
+  it('reports missing project files and caller-owned notebook files, including summaries', async () => {
+    const { feature, fabFilesToMessages } = wire({
+      prompts: [{ fileId: 'prompt1', enabled: true }],
+      notebookAuthor: MEMBER,
+      notebookKnowledgeIds: ['attachment1', 'document1', 'prompt1'],
+      notebookFiles: [
+        { id: 'summary1', userId: MEMBER },
+        { id: 'summary2', userId: INVOKER },
+      ],
+    });
+
+    await run(feature);
+
+    expect(fabFilesToMessages.mock.calls[0][0]).toEqual([
+      'prompt1',
+      'document1',
+      'attachment1',
+      'summary1',
+      'summary2',
+    ]);
+    expect(fabFilesToMessages.mock.calls[0][6]?.quietIfUnreadable).toEqual(new Set(['attachment1', 'summary1']));
+  });
+
+  it("still reports the caller's own missing notebook attachments", async () => {
+    const { feature, fabFilesToMessages } = wire({
+      prompts: [],
+      callerId: OWNER,
+      notebookKnowledgeIds: ['attachment1'],
+    });
+
+    await run(feature);
+
+    expect(fabFilesToMessages.mock.calls[0][6]?.quietIfUnreadable.size).toBe(0);
   });
 });

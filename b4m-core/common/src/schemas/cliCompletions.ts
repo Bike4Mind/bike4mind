@@ -481,7 +481,10 @@ export const CompletionRunUsageSchema = z.object({
   ),
   byModel: z
     .array(CompletionRunSpendSchema.extend({ model: z.string() }))
-    .describe('Grouped by the model each request asked for, which is not always the model that ran.'),
+    .describe(
+      'Grouped by the model each request asked for, with a retired id counted under its successor. ' +
+        'This is not always the model that ran.'
+    ),
   byAttempt: z
     .array(
       CompletionRunSpendSchema.extend({

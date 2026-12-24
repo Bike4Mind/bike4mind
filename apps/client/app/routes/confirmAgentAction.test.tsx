@@ -155,6 +155,40 @@ describe('ConfirmAgentActionPage', () => {
     expect(screen.getByText(/Deleting a notebook always needs your approval, and it cannot be undone/)).toBeTruthy();
   });
 
+  it('explains a function delete as irreversible, naming the function', () => {
+    m.query = {
+      isPending: false,
+      isError: false,
+      data: action({ operation: 'deleteFunction', public_id: null, summary: { title: 'span', to: 'private' } }),
+    };
+    renderPage();
+    expect(screen.getByTestId('confirm-agent-action-title').textContent).toBe('span');
+    expect(screen.getByText('Function')).toBeTruthy();
+    expect(screen.getByTestId('confirm-agent-action-operation').textContent).toBe(
+      'Delete the function, with its pinned code, data files and shares'
+    );
+    expect(screen.queryByTestId('confirm-agent-action-audience')).toBeNull();
+    expect(screen.getByText(/Deleting a function always needs your approval, and it cannot be undone/)).toBeTruthy();
+  });
+
+  it('names the file and who reads the lake it would be added to', () => {
+    m.query = {
+      isPending: false,
+      isError: false,
+      data: action({
+        operation: 'addDataLakeFile',
+        public_id: null,
+        summary: { title: 'Research', subject: 'contract.pdf', to: 'organization' },
+      }),
+    };
+    renderPage();
+    expect(screen.getByTestId('confirm-agent-action-title').textContent).toBe('Research');
+    expect(screen.getByTestId('confirm-agent-action-subject').textContent).toBe('contract.pdf');
+    expect(screen.getByText('Data lake')).toBeTruthy();
+    expect(screen.getByTestId('confirm-agent-action-audience').textContent).toBe('Your organization');
+    expect(screen.getByText(/add a file to a data lake other people can read/)).toBeTruthy();
+  });
+
   it('labels an agent run by its outbound tools, without an audience', () => {
     m.query = {
       isPending: false,
@@ -173,6 +207,37 @@ describe('ConfirmAgentActionPage', () => {
     );
     expect(screen.queryByTestId('confirm-agent-action-audience')).toBeNull();
     expect(screen.getByText(/an API key always needs your approval to use them/)).toBeTruthy();
+  });
+
+  it('names the organization a page would be shared with', () => {
+    m.query = {
+      isPending: false,
+      isError: false,
+      data: action({ summary: { title: 'x', from: 'private', to: 'organization', to_organization: 'Acme' } }),
+    };
+    renderPage();
+    expect(screen.getByTestId('confirm-agent-action-audience').textContent).toContain('Team: Acme');
+  });
+
+  it('shows a move between organizations as a change, under the same visibility', () => {
+    m.query = {
+      isPending: false,
+      isError: false,
+      data: action({
+        summary: {
+          title: 'x',
+          from: 'organization',
+          to: 'organization',
+          from_organization: 'Acme',
+          to_organization: 'Globex',
+        },
+      }),
+    };
+    renderPage();
+    const audience = screen.getByTestId('confirm-agent-action-audience').textContent;
+    expect(audience).toContain('Team: Acme');
+    expect(audience).toContain('Team: Globex');
+    expect(screen.getByLabelText('becomes')).toBeTruthy();
   });
 
   it('shows no arrow when the audience does not change', () => {

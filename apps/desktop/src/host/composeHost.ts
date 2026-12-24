@@ -4,7 +4,10 @@ import { currentBillingPayer } from '../main/account/billingPayer';
 import { AttachmentStore } from '../main/chat/AttachmentStore';
 import type { ShrinkImage } from '../main/chat/attachments';
 import type { ChatServiceLogger } from '../main/chat/ChatService';
+import { MessageIndexer } from '../main/chat/MessageIndexer';
+import { createMessageSearchPreference, type MessageSearchPreference } from '../main/chat/messageSearchPreference';
 import { ModelCatalog, type ModelCatalogDeps } from '../main/chat/ModelCatalog';
+import { resolveMessageSearch } from '@shared/messageSearch';
 import { clientScreenCapturer } from './clientScreenCapturer';
 import { HostRuntime } from './HostRuntime';
 import { detectNativePieces, type NativePieces } from './nativePieces';
@@ -34,14 +37,18 @@ export type AppCollaborators = Pick<
   | 'spawnLocation'
   | 'capabilities'
   | 'media'
+  | 'bob'
   | 'videoJobs'
   | 'directModes'
+  | 'productionMedia'
   | 'sidebarSections'
   | 'mcp'
   | 'local'
   | 'artifacts'
   | 'spareWorktrees'
   | 'discardUnsentWebNotebook'
+  | 'webProjectIdFor'
+  | 'onWebProjectMissing'
   | 'pullRequests'
   | 'modelServerNames'
 >;
@@ -56,9 +63,10 @@ export type AppMachineTools = Omit<HostMachineTools, 'simulator' | 'screen' | 'c
 export type OptionalHostPieces = {
   /**
    * A store that fails to open leaves history off rather than failing the host. `changed` is the
-   * index's change signal; the host fans it out to its clients.
+   * index's change signal; the host fans it out to its clients. `messagesEnabled` is the app-wide
+   * "search message text" preference, which gates capturing chat messages.
    */
-  history?(changed: () => void): NonNullable<HostCollaborators['history']>;
+  history?(changed: () => void, messagesEnabled: () => boolean): NonNullable<HostCollaborators['history']>;
   /** Offered only where the simulator toolchain exists. */
   simulator?: NonNullable<HostMachineTools['simulator']>;
   /** True when node-pty can be found; see NativePieceProbes.resolvePty. */
@@ -98,6 +106,7 @@ export type ComposedHost = {
   readonly attachments: AttachmentStore;
   readonly models: ModelCatalog;
   readonly history: HostCollaborators['history'];
+  readonly messageSearch: MessageSearchPreference;
   /** Stops the server, the runtime's work, the uploads and the permission stack, in that order. */
   dispose(): void;
 };
@@ -118,12 +127,16 @@ function availableCapabilities(
   });
 }
 
-function openHistory(options: ComposeHostOptions, changed: () => void): HostCollaborators['history'] {
+function openHistory(
+  options: ComposeHostOptions,
+  changed: () => void,
+  messagesEnabled: () => boolean
+): HostCollaborators['history'] {
   const create = options.optional?.history;
   if (!create) return undefined;
   // History is an opt-in, rebuildable index: an unopenable file must not take chat down with it.
   try {
-    return create(changed);
+    return create(changed, messagesEnabled);
   } catch (err) {
     options.logger.warn(`CHAT: local history is unavailable: ${err instanceof Error ? err.message : err}`);
     return undefined;
@@ -160,8 +173,26 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
   const clientRequests = new ClientRequestRouter();
   const relay = new HostEventRelay(error => logger.warn(`HOST: a protocol listener failed: ${String(error)}`));
   const events = relay.tee(options.events);
-  const history = openHistory(options, () => events.historyChanged?.());
-  const runtime = new HostRuntime({
+  const messageSearch = createMessageSearchPreference(environment.dataDirectory);
+  const messageSearchLoaded = messageSearch.load();
+  const history = openHistory(
+    options,
+    () => events.historyChanged?.(),
+    () => resolveMessageSearch(messageSearch.current().messageSearch)
+  );
+  // Built before the runtime so it can be passed in; it reaches the store only once one exists.
+  const indexer =
+    history &&
+    new MessageIndexer({
+      history,
+      store: { list: () => runtime.store.list(), get: id => runtime.store.get(id) },
+      preference: messageSearch,
+      progress: progress => events.historyIndexing?.(progress),
+      stateChanged: state => events.messageSearchChanged?.(state),
+      warn: message => logger.warn(message),
+    });
+  // Annotated: indexer's store closures reference runtime, an inference cycle classic tsc rejects (TS7022).
+  const runtime: HostRuntime = new HostRuntime({
     environment,
     events,
     auth,
@@ -180,6 +211,7 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
       permissions,
       skills,
       ...(history ? { history } : {}),
+      ...(indexer ? { messageSearch: indexer } : {}),
       // Attachments sit inside the data directory but hold only what the user attached, so the
       // agent may be given a folder of them to hand to another tool; the file tools still refuse
       // every write there.
@@ -196,6 +228,10 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
     ),
   });
   const server = new HostServer(runtime, relay, logger, control, clientRequests);
+  if (indexer) {
+    runtime.store.setWriteObserver(indexer);
+    void messageSearchLoaded.then(() => indexer.start());
+  }
 
   return {
     runtime,
@@ -208,12 +244,15 @@ export function composeHost(options: ComposeHostOptions): ComposedHost {
     attachments,
     models,
     history,
+    messageSearch,
     dispose: () => {
       server.dispose();
       runtime.service.dispose();
       void runtime.uploads?.dispose();
       skills.dispose();
       permissions.dispose();
+      runtime.store.setWriteObserver(null);
+      indexer?.dispose();
       history?.close();
     },
   };

@@ -280,6 +280,8 @@ describe('POST /api/ai/music', () => {
     await promise;
     expect(res._getStatusCode()).toBe(403);
     expect(createModelAdmission).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), undefined, false, {
+      feature: 'music',
+      viaApiKey: false,
       organizationId: undefined,
     });
     expect(assertAdmission).toHaveBeenCalledWith('music_v1', { orgModelBackend: null });

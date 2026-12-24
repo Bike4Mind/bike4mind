@@ -4,7 +4,7 @@ import { ASK_USER_TOOL_NAME } from '@shared/questions';
 import { isDesktopWideShellRule } from '@shared/permissions';
 import { askPhrase } from '@shared/toolPhrases';
 import type { ApprovalPendingDecision, PendingDecision, PendingDecisionKind } from '@shared/pendingDecisions';
-import { chatAllowLabel, defaultsToChatApproval } from '../../approvalModes';
+import { chatApprovalScope, defaultsToChatApproval } from '../../approvalModes';
 import { summarizeInput } from '../../toolRows';
 
 /*
@@ -58,8 +58,6 @@ export interface CommandApproval {
   /** Allow in this chat is offered (the card would offer it too). */
   allowInChat: boolean;
   chatByDefault: boolean;
-  /** What that option is called; an always-ask card says it covers the exact call only. */
-  allowLabel: string;
   /** What "Allow in this chat" covers, as the card's scope line says it. */
   scope?: string;
   /** The full card has choices this box leaves out (in this project, always allow). */
@@ -107,8 +105,7 @@ function plainApproval({ call, approvalId, collectsSecrets }: ApprovalPendingDec
     text,
     allowInChat,
     chatByDefault: defaultsToChatApproval(call),
-    allowLabel: chatAllowLabel(call),
-    scope: allowInChat ? call.approvalAlways : undefined,
+    scope: allowInChat ? chatApprovalScope(call) : undefined,
     moreInDetails:
       allowInChat && ((call.approvalProjectRules?.length ?? 0) > 0 || (call.approvalRules?.length ?? 0) > 0),
   };

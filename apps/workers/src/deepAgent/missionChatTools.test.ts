@@ -22,9 +22,9 @@ vi.mock('@bike4mind/server-utils/deepAgent/wakeMetering', () => ({ assertOwnerCa
 import { insufficientCreditsError } from '@bike4mind/common';
 import { missionChatTools } from './missionChatTools';
 
-const run = (user: { id: string; isAdmin?: boolean; tags?: string[] }) =>
+const run = (user: { id: string; isAdmin?: boolean; tags?: string[] }, authOrigin = 'session') =>
   missionChatTools.create_mission
-    .implementation({ userId: user.id, user } as never)
+    .implementation({ userId: user.id, user, authOrigin } as never)
     .toolFn({ agentName: 'Cerebo', goal: 'Draft copy weekly' });
 
 describe('create_mission chat tool', () => {
@@ -59,6 +59,21 @@ describe('create_mission chat tool', () => {
     );
     expect(m.runMissionFirstWake).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ['apiKey', { adminRoleWithheld: true }],
+    ['session', undefined],
+    ['internal', undefined],
+  ])(
+    'enrolls from a turn of origin %s with the matching model admission context',
+    async (authOrigin, apiKeyModelAdmission) => {
+      await run({ id: 'u1', tags: ['Developer'] }, authOrigin);
+      expect(m.enrollMissionForAgent).toHaveBeenCalledWith(
+        expect.objectContaining({ apiKeyModelAdmission }),
+        expect.anything()
+      );
+    }
+  );
 
   it('discards the just-enrolled mission and surfaces the error when the first wake fails', async () => {
     const failure = insufficientCreditsError('Insufficient credits');

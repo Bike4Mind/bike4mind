@@ -7,6 +7,7 @@ import {
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
   NOTEBOOK_NOT_OWNED_ERROR_CODE,
+  PROJECT_NOT_FOUND_ERROR_CODE,
   REQUEST_TIMEOUT_ERROR_CODE,
   UPGRADE_REQUIRED_ERROR_CODE,
   OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE,
@@ -151,7 +152,7 @@ export const SimplifiedChatRequestSchema = z.object({
   // reach every reader of the quest. Server-authored blocks stay redacted even here.
   includeSystemPrompt: z.boolean().optional(),
   // Caller-supplied system-prompt text. No SPA control authors this, but it is not exclusive to
-  // this route: /api/ai/llm spreads its body into the same invoke params, so the browser-facing
+  // this route: the turns route carries it into the same invoke params, so the browser-facing
   // path reaches the field too.
   //
   // Rendered as a defended, deference-postured block appended after every other system-prompt
@@ -443,6 +444,14 @@ export const RunNotFoundErrorSchema = ApiErrorSchema.extend({
 });
 
 /**
+ * 404 on POST /api/v1/turns: a session the caller cannot write to (no `errorCode`), or a `project_id` that does not
+ * exist, was deleted or that the caller cannot read (`project_not_found`), so a client can tell the two apart.
+ */
+export const SessionTurnNotFoundErrorSchema = ApiErrorSchema.extend({
+  errorCode: z.literal(PROJECT_NOT_FOUND_ERROR_CODE).optional(),
+});
+
+/**
  * The completions route's 422: a body that failed validation (no `errorCode`), a balance or member cap
  * the caller cannot afford, or a `run` whose budget is used up (both QUEST_ERROR_CODES).
  */
@@ -521,25 +530,56 @@ export const MeteredForbiddenErrorSchema = ScopeForbiddenErrorSchema.extend({
   ...SpendFrozenDetailShape,
 });
 
+/** Extra 403 body field of a free-tier refusal; the value is set in services/src/llm/modelAdmission.ts. */
+const FreeTierRefusalDetailShape = {
+  reason: z
+    .string()
+    .optional()
+    .describe(
+      'With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a ' +
+        'paid plan whatever the model. Absent when a free-tier model would be accepted.'
+    ),
+};
+
+const FREE_TIER_ERROR_CODE_DESCRIPTION =
+  `\`${MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE}\`: a free-tier account used a model that is not free, or not free to API ` +
+  'key calls.';
+
+/** Sentence appended to the 403 description of a route that admits a model under the free-tier gate. */
+export const FREE_TIER_FORBIDDEN_NOTE =
+  `Also \`403\` (\`errorCode: ${MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE}\`) when a free-tier account uses a model that ` +
+  'is not free, or not free to API key calls; with `reason: "api_key_requires_subscription"` only a paid plan helps.';
+
+/** 403 on a metered route that also refuses a model that is not free to the caller. */
+export const FreeTierMeteredForbiddenErrorSchema = MeteredForbiddenErrorSchema.extend({
+  errorCode: z
+    .enum([ACCOUNT_SUSPENDED_ERROR_CODE, MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE, SPEND_FROZEN_ERROR_CODE])
+    .optional(),
+  ...FreeTierRefusalDetailShape,
+});
+
 /**
  * 403 on the v1 media create routes and POST /api/v1/agent-executions: the scope refusal above, an
  * organization-billed API key sent with another billing organization
- * (apps/client/server/billing/resolveMediaBillingOrgId.ts), or a model or built-in tool the
- * organization policy does not allow.
+ * (apps/client/server/billing/resolveMediaBillingOrgId.ts), a model or built-in tool the
+ * organization policy does not allow, or (media routes only) a model that is not free to the caller.
  */
 export const BillingOrganizationForbiddenErrorSchema = ScopeForbiddenErrorSchema.extend({
   errorCode: z
     .enum([
       ACCOUNT_SUSPENDED_ERROR_CODE,
       BILLING_ORGANIZATION_MISMATCH_ERROR_CODE,
+      MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
       ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
       ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
     ])
-    .optional(),
+    .optional()
+    .describe(FREE_TIER_ERROR_CODE_DESCRIPTION),
+  ...FreeTierRefusalDetailShape,
 });
 
 /**
- * 403 on the completions route: the scope refusal above, a model outside the free-tier allowlist, a
+ * 403 on the completions route: the scope refusal above, a model that is not free to the caller, a
  * model the organization policy does not allow, or a spend freeze.
  */
 export const ModelPolicyForbiddenErrorSchema = MeteredForbiddenErrorSchema.extend({
@@ -552,6 +592,7 @@ export const ModelPolicyForbiddenErrorSchema = MeteredForbiddenErrorSchema.exten
       SPEND_FROZEN_ERROR_CODE,
     ])
     .optional(),
+  ...FreeTierRefusalDetailShape,
 });
 
 /**
@@ -569,6 +610,7 @@ export const ChatForbiddenErrorSchema = MeteredForbiddenErrorSchema.extend({
       SPEND_FROZEN_ERROR_CODE,
     ])
     .optional(),
+  ...FreeTierRefusalDetailShape,
 });
 
 /** BillingOrganizationForbiddenErrorSchema on a route that also refuses a spend freeze before answering. */
@@ -577,10 +619,12 @@ export const MeteredBillingOrganizationForbiddenErrorSchema = BillingOrganizatio
     .enum([
       ACCOUNT_SUSPENDED_ERROR_CODE,
       BILLING_ORGANIZATION_MISMATCH_ERROR_CODE,
+      MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
       ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
       ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
       SPEND_FROZEN_ERROR_CODE,
     ])
-    .optional(),
+    .optional()
+    .describe(FREE_TIER_ERROR_CODE_DESCRIPTION),
   ...SpendFrozenDetailShape,
 });

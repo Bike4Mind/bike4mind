@@ -2,7 +2,8 @@ import WarningIcon from '@mui/icons-material/Warning';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
 import { gray, red } from '@client/app/utils/themes/colors';
-import { Badge, Box, Chip, CircularProgress, Divider, IconButton, Tooltip, Typography } from '@mui/joy';
+import { Box, Chip, chipClasses, CircularProgress, IconButton, Tooltip, Typography } from '@mui/joy';
+import type { Theme } from '@mui/joy/styles';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -27,16 +28,14 @@ import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
 import { renameDuplicateFiles } from '@client/app/utils/fabFileUtils';
 import { buildSortedKnowledgeItems } from '@client/app/utils/knowledgeViewerSorting';
 import { HEADER_ICON_BUTTON_SX } from './headerIconButtonSx';
+import { neutralFrame } from '@client/app/components/common/gearRewardStyles';
 import { useQueryClient } from '@tanstack/react-query';
 
-import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
 import CodeIcon from '@mui/icons-material/Code';
 import DescriptionIcon from '@mui/icons-material/Description';
 import ErrorIcon from '@mui/icons-material/Error';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
 import LinkIcon from '@mui/icons-material/Link';
-import PersonIcon from '@mui/icons-material/Person';
-import PublicIcon from '@mui/icons-material/Public';
 import TableChartIcon from '@mui/icons-material/TableChart';
 import MarkdownIcon from '@mui/icons-material/TextSnippet';
 
@@ -52,7 +51,8 @@ const FileItemContainer = React.forwardRef<HTMLDivElement, { children: React.Rea
         borderRadius: 5,
         display: 'flex',
         alignItems: 'center',
-        p: '8px 12px',
+        // 8px on the right, like the top and bottom: the row's tags and buttons end there.
+        p: '8px 8px 8px 12px',
         gap: 2,
         '&:hover': {
           bgcolor: theme.palette.notebooklist.hoverBg,
@@ -79,6 +79,54 @@ const ROW_ACTION_SX = {
   m: 0,
 } as const;
 
+// A row's status marks (processing error, reprocess, spinners) take the same 24px slots as its
+// buttons, in one group at the row's end, so they line up from row to row.
+const ROW_END_SX = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: '4px',
+  ml: 'auto',
+  flexShrink: 0,
+  // A tag keeps 8px from the marks and buttons after it.
+  [`& > .${chipClasses.root}:not(:last-child)`]: { mr: '4px' },
+} as const;
+const ROW_SLOT_SX = {
+  width: 24,
+  height: 24,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexShrink: 0,
+} as const;
+const ROW_ICON_SIZE = '0.875rem';
+const ROW_SPINNER_SX = {
+  '--CircularProgress-size': '14px',
+  '--CircularProgress-trackThickness': '2px',
+  '--CircularProgress-progressThickness': '2px',
+} as const;
+// Like the row's other buttons (no frame on hover), in red: it deepens on hover.
+const REPROCESS_BUTTON_SX = {
+  ...ROW_ACTION_SX,
+  '--variant-plainColor': red[400],
+  '--variant-plainHoverColor': red[600],
+  '--variant-plainHoverBg': 'transparent',
+  '--variant-plainActiveBg': 'transparent',
+  color: red[400],
+  '&:hover': { backgroundColor: 'transparent', color: red[600] },
+} as const;
+
+// A row's tag ("One message", "System prompt"): the neutral frame of the sidenav's and Gears
+// page's tags (gearRewardStyles), as tall as the row's buttons.
+const ROW_TAG_SX = (theme: Theme) =>
+  ({
+    ...neutralFrame(theme),
+    '--Chip-minHeight': '24px',
+    fontSize: '13px',
+    fontWeight: 400,
+    color: 'text.secondary',
+    flexShrink: 0,
+  }) as const;
+
 const mimeTypeToIcon: Record<MimeType | 'default', React.JSX.Element | undefined> = {
   'text/plain': <DescriptionIcon />,
   'application/pdf': <InsertDriveFileIcon />,
@@ -91,7 +139,7 @@ const mimeTypeToIcon: Record<MimeType | 'default', React.JSX.Element | undefined
 
 const getIconForMimeType = (mimeType?: MimeType | string, file?: IFabFileDocument): React.ReactNode => {
   // All icons/images will be wrapped in a fixed-size container for alignment
-  const containerSize = 24;
+  const containerSize = 20;
   if (mimeType?.startsWith('image/') && file && (file.fileUrl || file.presignedUrl)) {
     const imageUrl = file.fileUrl || file.presignedUrl;
     return (
@@ -137,7 +185,7 @@ const getIconForMimeType = (mimeType?: MimeType | string, file?: IFabFileDocumen
         ? React.cloneElement(icon, {
             sx: {
               color: (theme: any) => `${theme.palette.text.primary}80`,
-              fontSize: '1.25rem',
+              fontSize: '16px',
               flexShrink: 0,
             },
           })
@@ -356,9 +404,9 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
     [modelInfo]
   );
 
-  // Remove from notebook context. This does NOT delete the file - it reappears under
-  // "Attached to a message" if it was ever sent - so the affordance says "remove from
-  // notebook", not "delete".
+  // Remove from notebook context. This does NOT delete the file - it reappears with the
+  // "One message" tag if it was ever sent - so the affordance says "remove from notebook",
+  // not "delete".
   const handleRemove = useCallback(
     (id: string) => {
       setLoadingChip(prev => ({ ...prev, [id]: true }));
@@ -493,65 +541,67 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                     }}
                     onClick={() => handleSystemFileClick(file)}
                   >
-                    <Box sx={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      {getIconForMimeType(file.mimeType, file)}
-                      <Badge
-                        anchorOrigin={{
-                          vertical: 'bottom',
-                          horizontal: 'right',
-                        }}
-                        size="sm"
-                        sx={{ position: 'absolute', top: -2, right: -2 }}
-                      >
-                        {systemType === 'global' ? (
-                          <PublicIcon sx={{ fontSize: '0.75rem', color: 'primary.500' }} />
-                        ) : (
-                          <PersonIcon sx={{ fontSize: '0.75rem', color: 'primary.500' }} />
-                        )}
-                      </Badge>
-                    </Box>
+                    {getIconForMimeType(file.mimeType, file)}
                     <Typography level="body-sm" noWrap sx={{ color: theme => theme.palette.text.primary, flex: 1 }}>
                       {file.fileName.length > 30 ? `${file.fileName.slice(0, 30)}...` : file.fileName}
                     </Typography>
+                  </Box>
+                  <Box sx={ROW_END_SX}>
                     {file.error && (
                       <Tooltip title={file.error} placement="top" arrow>
-                        <WarningIcon sx={{ fontSize: '0.875rem', color: red[400] }} />
+                        <Box sx={ROW_SLOT_SX} data-testid={`files-section-error-system-${file.id}`}>
+                          <WarningIcon sx={{ fontSize: ROW_ICON_SIZE, color: red[400] }} />
+                        </Box>
                       </Tooltip>
                     )}
-                  </Box>
-                  {embeddingMismatch && (
+                    {embeddingMismatch && (
+                      <Tooltip
+                        title="Click here to reprocess this system file for better search and analysis results."
+                        placement="top"
+                        arrow
+                      >
+                        <IconButton
+                          data-testid={`files-section-reprocess-btn-system-${file.id}`}
+                          size="sm"
+                          variant="plain"
+                          color="danger"
+                          disabled={isAnyFileReprocessing || file.isChunking || file.isVectorizing}
+                          onClick={e => {
+                            e.stopPropagation();
+                            handleReprocessFile(file);
+                          }}
+                          sx={REPROCESS_BUTTON_SX}
+                        >
+                          {reprocessingFiles[file.id] || file.isChunking ? (
+                            <CircularProgress size="sm" sx={ROW_SPINNER_SX} />
+                          ) : (
+                            <ErrorIcon sx={{ fontSize: ROW_ICON_SIZE }} />
+                          )}
+                        </IconButton>
+                      </Tooltip>
+                    )}
                     <Tooltip
-                      title="Click here to reprocess this system file for better search and analysis results."
+                      title={
+                        systemType === 'duplicate'
+                          ? "In your organization's system prompt and your own, sent with every chat"
+                          : systemType === 'user'
+                            ? 'From your system prompt settings, sent with every chat'
+                            : "From your organization's system prompt, sent with every chat"
+                      }
                       placement="top"
                       arrow
                     >
-                      <IconButton
-                        data-testid={`files-section-reprocess-btn-system-${file.id}`}
+                      <Chip
                         size="sm"
-                        variant="plain"
-                        color="danger"
-                        disabled={isAnyFileReprocessing || file.isChunking || file.isVectorizing}
-                        onClick={e => {
-                          e.stopPropagation();
-                          handleReprocessFile(file);
-                        }}
-                        sx={{
-                          width: 24,
-                          height: 24,
-                          minWidth: 24,
-                          minHeight: 24,
-                          p: 0,
-                          m: 0,
-                        }}
+                        variant="soft"
+                        color="neutral"
+                        data-testid={`files-section-system-chip-${file.id}`}
+                        sx={ROW_TAG_SX}
                       >
-                        {reprocessingFiles[file.id] || file.isChunking ? (
-                          <CircularProgress size="sm" />
-                        ) : (
-                          <ErrorIcon sx={{ fontSize: '0.75rem' }} />
-                        )}
-                      </IconButton>
+                        System prompt
+                      </Chip>
                     </Tooltip>
-                  )}
+                  </Box>
                 </FileItemContainer>
               </Tooltip>
             );
@@ -559,10 +609,7 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
         </Box>
       )}
 
-      {/* Divider between system and session files */}
-      {systemFiles.length > 0 && workBenchFiles.length > 0 && <Divider sx={{ my: 1 }} />}
-
-      {/* Session Files Section */}
+      {/* Notebook files section */}
       {workBenchFiles.length > 0 && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
           {renameDuplicateFiles(workBenchFiles).map((file, index) => {
@@ -594,21 +641,7 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                     }}
                     onClick={() => handleClick(index)}
                   >
-                    <Box sx={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                      {getIconForMimeType(file.mimeType, file)}
-                      {autoDetected && (
-                        <Badge
-                          anchorOrigin={{
-                            vertical: 'bottom',
-                            horizontal: 'right',
-                          }}
-                          size="sm"
-                          sx={{ position: 'absolute', top: -2, right: -2 }}
-                        >
-                          <AutoFixHighIcon sx={{ fontSize: '0.75rem', color: 'warning.500' }} />
-                        </Badge>
-                      )}
-                    </Box>
+                    {getIconForMimeType(file.mimeType, file)}
                     <Typography
                       level="body-sm"
                       noWrap
@@ -617,65 +650,76 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                     >
                       {file.fileName.length > 30 ? `${file.fileName.slice(0, 30)}...` : file.fileName}
                     </Typography>
-                    {file.error && (
-                      <Tooltip title={file.error} placement="top" arrow>
-                        <WarningIcon sx={{ fontSize: '0.875rem', color: red[400] }} />
+                  </Box>
+                  <Box sx={ROW_END_SX}>
+                    {autoDetected && (
+                      <Tooltip title="Read as plain text" placement="top" arrow>
+                        <Chip
+                          size="sm"
+                          variant="soft"
+                          color="neutral"
+                          data-testid={`files-section-plain-text-chip-${file.id}`}
+                          sx={ROW_TAG_SX}
+                        >
+                          Plain text
+                        </Chip>
                       </Tooltip>
                     )}
-                  </Box>
-                  {embeddingMismatch && (
-                    <Tooltip
-                      title="Click here to reprocess this file for better search and analysis results."
-                      placement="top"
-                      arrow
-                    >
-                      <IconButton
-                        data-testid={`files-section-reprocess-btn-workbench-${file.id}`}
-                        size="sm"
-                        variant="plain"
-                        color="danger"
-                        disabled={isAnyFileReprocessing || file.isChunking || file.isVectorizing}
-                        onClick={e => {
-                          e.stopPropagation();
-                          handleReprocessFile(file);
-                        }}
-                        sx={{
-                          width: 24,
-                          height: 24,
-                          minWidth: 24,
-                          minHeight: 24,
-                          p: 0,
-                          m: 0,
-                        }}
+                    {file.error && (
+                      <Tooltip title={file.error} placement="top" arrow>
+                        <Box sx={ROW_SLOT_SX} data-testid={`files-section-error-workbench-${file.id}`}>
+                          <WarningIcon sx={{ fontSize: ROW_ICON_SIZE, color: red[400] }} />
+                        </Box>
+                      </Tooltip>
+                    )}
+                    {embeddingMismatch && (
+                      <Tooltip
+                        title="Click here to reprocess this file for better search and analysis results."
+                        placement="top"
+                        arrow
                       >
-                        {reprocessingFiles[file.id] || file.isChunking ? (
-                          <CircularProgress size="sm" />
-                        ) : (
-                          <ErrorIcon sx={{ fontSize: '0.75rem' }} />
-                        )}
-                      </IconButton>
-                    </Tooltip>
-                  )}
-                  {(file.userId === currentUser?.id || isOwnNotebook) && (
-                    <Box sx={{ display: 'flex', alignItems: 'center', ml: 'auto' }}>
-                      {loadingChip[file?.id] ? (
-                        <CircularProgress size="sm" sx={{ width: 20, height: 20 }} />
+                        <IconButton
+                          data-testid={`files-section-reprocess-btn-workbench-${file.id}`}
+                          size="sm"
+                          variant="plain"
+                          color="danger"
+                          disabled={isAnyFileReprocessing || file.isChunking || file.isVectorizing}
+                          onClick={e => {
+                            e.stopPropagation();
+                            handleReprocessFile(file);
+                          }}
+                          sx={REPROCESS_BUTTON_SX}
+                        >
+                          {reprocessingFiles[file.id] || file.isChunking ? (
+                            <CircularProgress size="sm" sx={ROW_SPINNER_SX} />
+                          ) : (
+                            <ErrorIcon sx={{ fontSize: ROW_ICON_SIZE }} />
+                          )}
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                    {(file.userId === currentUser?.id || isOwnNotebook) &&
+                      (loadingChip[file?.id] ? (
+                        <Box sx={ROW_SLOT_SX}>
+                          <CircularProgress size="sm" sx={ROW_SPINNER_SX} />
+                        </Box>
                       ) : (
                         <IconButton
                           size="sm"
                           variant="plain"
                           color="neutral"
+                          data-testid={`files-section-remove-btn-${file.id}`}
+                          aria-label={`Remove ${file.fileName} from this chat`}
                           onClick={e => {
                             e.stopPropagation();
                             handleRemove(file.id);
                           }}
-                          sx={{ ...ROW_ACTION_SX, ml: 0.5 }}
+                          sx={ROW_ACTION_SX}
                         >
-                          <DeleteOutline sx={{ fontSize: '0.875rem' }} />
+                          <DeleteOutline sx={{ fontSize: ROW_ICON_SIZE }} />
                         </IconButton>
-                      )}
-                    </Box>
-                  )}
+                      ))}
+                  </Box>
                 </FileItemContainer>
               </Tooltip>
             );
@@ -683,12 +727,9 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
         </Box>
       )}
 
+      {/* In the same list as the notebook's files, no heading: the "One message" tag says how they differ. */}
       {messageFiles.length > 0 && (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }} data-testid="files-section-message-files-group">
-          <Divider />
-          <Typography level="body-xs" sx={{ color: 'text.tertiary' }}>
-            Attached to a message
-          </Typography>
           {messageFiles.map((file: IFabFileDocument) => (
             <Tooltip
               key={file.id}
@@ -699,25 +740,33 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
               <FileItemContainer>
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1, minWidth: 0 }}>
                   {getIconForMimeType(file.mimeType, file)}
-                  <Typography level="body-sm" noWrap data-testid="session-file-list">
+                  <Typography
+                    level="body-sm"
+                    noWrap
+                    data-testid="session-file-list"
+                    sx={{ color: 'text.primary', flex: 1, minWidth: 0 }}
+                  >
                     {file.fileName}
                   </Typography>
-                  <Chip
-                    size="sm"
-                    variant="outlined"
-                    color="neutral"
-                    data-testid={`files-section-message-scope-chip-${file.id}`}
-                  >
-                    One message
-                  </Chip>
                 </Box>
-                {(file.userId === currentUser?.id || isOwnNotebook) && (
-                  <Box sx={{ display: 'flex', alignItems: 'center', ml: 'auto' }}>
+                <Box sx={ROW_END_SX}>
+                  <Tooltip title="Sent only with the message it was attached to" placement="top" arrow>
+                    <Chip
+                      size="sm"
+                      variant="soft"
+                      color="neutral"
+                      data-testid={`files-section-message-scope-chip-${file.id}`}
+                      sx={ROW_TAG_SX}
+                    >
+                      One message
+                    </Chip>
+                  </Tooltip>
+                  {(file.userId === currentUser?.id || isOwnNotebook) && (
                     <Tooltip
                       title={
                         isImageAttachment(file.mimeType)
-                          ? 'Use in this notebook - images are re-sent with every message and cost tokens each turn'
-                          : 'Use in this notebook'
+                          ? 'Send with every message in this chat. An image costs tokens each time it is sent.'
+                          : 'Send with every message in this chat'
                       }
                       placement="top"
                       arrow
@@ -735,14 +784,14 @@ const FilesSection: React.FC<FilesSectionProps> = ({ model, onEmbeddingMismatchC
                         sx={ROW_ACTION_SX}
                       >
                         {isPending(file.id) ? (
-                          <CircularProgress size="sm" sx={{ width: 20, height: 20 }} />
+                          <CircularProgress size="sm" sx={ROW_SPINNER_SX} />
                         ) : (
-                          <PushPinOutlinedIcon sx={{ fontSize: '0.875rem' }} />
+                          <PushPinOutlinedIcon sx={{ fontSize: ROW_ICON_SIZE }} />
                         )}
                       </IconButton>
                     </Tooltip>
-                  </Box>
-                )}
+                  )}
+                </Box>
               </FileItemContainer>
             </Tooltip>
           ))}

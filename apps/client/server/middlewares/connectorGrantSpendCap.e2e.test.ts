@@ -62,7 +62,7 @@ async function chargeId(token: string): Promise<string> {
   const next = vi.fn();
   await connectorGrantAuth({ requiredScopes: [ApiKeyScope.AI_CHAT], spendsCredits: true, acceptConnectorTokens: true })(
     req as never,
-    {} as never,
+    { once: vi.fn() } as never,
     next
   );
   expect(next).toHaveBeenCalled();

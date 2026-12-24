@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { FileEvents } from '@bike4mind/common';
+import { FileEvents, type FabFileChargeState } from '@bike4mind/common';
 import { SCOPE_STAGING_ENV_VAR } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { logEventSafe } from '@bike4mind/server-utils/utils/analyticsLog';
+import { MCP_KEY_LAKE_JOIN_REFUSED } from '@server/dataLakes/mcpKeyLakeJoin';
 
 const h = vi.hoisted(() => ({
   signUrl: vi.fn(),
@@ -17,8 +18,7 @@ const h = vi.hoisted(() => ({
   find: vi.fn(),
   setStats: vi.fn(),
   activateIfDraft: vi.fn(),
-  // A fileContent PUT runs the rewrite-storage path. No stored charge row means no quota check, and a
-  // missed commit leaves the owner's counter alone, so userRepository can stay empty.
+  // A fileContent PUT reads the charge state and gets the row's pre-image from the rewrite.
   findChargeState: vi.fn().mockResolvedValue(null),
   commitContentRewrite: vi.fn().mockResolvedValue(null),
   // The config-audit half. Stubbed because this spec spreads the REAL @bike4mind/database, so an
@@ -49,7 +49,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
 
 vi.mock('@bike4mind/server-utils/utils/analyticsLog', () => ({ logEventSafe: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
-  getFilesStorage: () => ({ upload: vi.fn(), getSignedUrl: h.signUrl, getMetadata: vi.fn() }),
+  getFilesStorage: () => ({ upload: vi.fn(), delete: vi.fn(), getSignedUrl: h.signUrl, getMetadata: vi.fn() }),
 }));
 
 // Only `dataLakeRepository.findByDatalakeTag` and the fabFile persistence collaborators are
@@ -114,6 +114,11 @@ vi.mock('@bike4mind/database/models/ai/LakeConfigChangeEventModel', async import
   lakeConfigChangeEventRepository: { record: h.recordConfigChange },
 }));
 
+vi.mock('@server/files/rebuildPassagesAfterRewrite', () => ({
+  markPassagesStale: vi.fn(async () => false),
+  queuePassageRebuild: vi.fn(),
+}));
+
 // Stubbed so the real one's entitlement + org-admin Mongo reads stay out of this spec; the actor
 // identity still comes from req.user, never the body.
 vi.mock('@bike4mind/server-utils/dataLakes/toAccessContext', () => ({
@@ -151,7 +156,12 @@ const makeRes = () => {
 // a real 24-hex ObjectId string rather than a readable slug.
 const FILE_ID = '507f1f77bcf86cd799439011';
 
-const req = (body: unknown, id: string = FILE_ID, userId = 'u1', apiKeyInfo?: { keyId: string; scopes?: string[] }) =>
+const req = (
+  body: unknown,
+  id: string = FILE_ID,
+  userId = 'u1',
+  apiKeyInfo?: { keyId: string; scopes?: string[]; exposureCeiling?: string }
+) =>
   ({
     method: 'PUT',
     user: { id: userId, isAdmin: false },
@@ -432,6 +442,24 @@ describe('PUT /api/files/[id] - scope gate', () => {
     expect(json).toHaveBeenCalled();
   });
 
+  it('refuses an MCP key a tag write, and still lets it rename', async () => {
+    h.findUpdateAccessById.mockResolvedValue(fabFile({ tags: [{ name: 'notes', strength: 1 }] }));
+    const mcpKey = { keyId: 'k', scopes: ['files:write'], exposureCeiling: 'private' };
+    const put = (body: unknown, res: unknown) =>
+      (handler as (req: unknown, res: unknown) => Promise<void>)(req(body, FILE_ID, 'u1', mcpKey), res);
+
+    await expect(put({ tags: [{ name: 'acme-2026', strength: 1 }] }, makeRes().res)).rejects.toMatchObject({
+      statusCode: 403,
+      message: MCP_KEY_LAKE_JOIN_REFUSED,
+    });
+    await expect(put({ primaryTag: 'acme-2026' }, makeRes().res)).rejects.toMatchObject({ statusCode: 403 });
+    expect(h.update).not.toHaveBeenCalled();
+
+    const { res, json } = makeRes();
+    await put({ fileName: 'renamed.txt' }, res);
+    expect(json).toHaveBeenCalled();
+  });
+
   it('honors API_KEY_SCOPE_STAGING, so a files:read-only key is not rejected by the gate', async () => {
     process.env[SCOPE_STAGING_ENV_VAR] = 'files:read,files:write';
     const previousTags = [{ name: 'notes', strength: 1 }];
@@ -473,17 +501,28 @@ it('returns the stable content URL after an authorized edit without updating the
 afterEach(() => vi.unstubAllEnvs());
 
 describe('PUT response file-read scope', () => {
+  const updatedText = 'updated text';
+  // Same-size replacement exercises a successful commit without changing the owner's storage counter.
+  const chargeState: FabFileChargeState = {
+    userId: 'u1',
+    fileSize: Buffer.byteLength(updatedText),
+    storageChargedAt: new Date(0),
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.stubEnv('API_KEY_SCOPE_STAGING', '');
     vi.stubEnv('S3_PRESIGN_ENDPOINT', 'https://public.test');
     h.findUpdateAccessById.mockResolvedValue(
       fabFile({
+        ...chargeState,
         filePath: 'owned/notes.txt',
         fileUrl: 'http://private.test/notes',
         fileUrlExpireAt: new Date(Date.now() + 3600000),
       })
     );
+    h.findChargeState.mockResolvedValue(chargeState);
+    h.commitContentRewrite.mockResolvedValue(chargeState);
     h.find.mockResolvedValue([]);
     h.findByDatalakeTag.mockResolvedValue(null);
     h.update.mockResolvedValue(undefined);
@@ -492,7 +531,7 @@ describe('PUT response file-read scope', () => {
     );
   });
 
-  it.each([{ fileName: 'renamed.txt' }, { fileContent: 'updated text' }])(
+  it.each([{ fileName: 'renamed.txt' }, { fileContent: updatedText }])(
     'returns metadata without a readable URL for a write-only key: %s',
     async body => {
       const { res, json } = makeRes();

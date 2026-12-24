@@ -1,6 +1,7 @@
 package com.bike4mind.kit.capture
 
 import com.bike4mind.kit.chat.ChatReceipt
+import com.bike4mind.kit.networking.ApiException
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -40,6 +41,7 @@ class CaptureEngineTest {
         var createFailure: Exception? = null
         var status: RemoteFileStatus = RemoteFileStatus.CLEAN
         var lookup: SentTurnLookup = SentTurnLookup.NotFound
+        var lookupFailure: Exception? = null
 
         /** When set, a scan poll waits on it, which holds a run in the middle of its network work. */
         var scanGate: CompletableDeferred<Unit>? = null
@@ -65,6 +67,7 @@ class CaptureEngineTest {
 
         override suspend fun findSentTurn(sessionId: String, message: String): SentTurnLookup {
             calls += "find:$sessionId"
+            lookupFailure?.let { throw it }
             return lookup
         }
     }
@@ -75,8 +78,20 @@ class CaptureEngineTest {
         val sent = mutableListOf<Sent>()
         val outcomes = ArrayDeque<() -> ChatReceipt>()
 
-        override suspend fun send(message: String, sessionId: String?, fileIds: List<String>): ChatReceipt {
+        /** Fails the way a model lookup or a session create does: before the turn request starts. */
+        var failBeforeTheTurn: Exception? = null
+
+        override suspend fun send(
+            message: String,
+            sessionId: String?,
+            fileIds: List<String>,
+            beforeSessionRequest: suspend () -> Unit,
+            onTurnRequest: suspend (sessionId: String) -> Unit,
+        ): ChatReceipt {
+            if (sessionId == null) beforeSessionRequest()
             sent += Sent(message, sessionId, fileIds)
+            failBeforeTheTurn?.let { failBeforeTheTurn = null; throw it }
+            onTurnRequest(sessionId ?: "new-session")
             val outcome = outcomes.removeFirstOrNull() ?: return ChatReceipt.Accepted("q1", sessionId ?: "new-session")
             return outcome()
         }
@@ -84,8 +99,6 @@ class CaptureEngineTest {
 
     private fun TestScope.engine(maxFailures: Int = 10, maxPolls: Int = 2, dir: CaptureJobStore = store) = CaptureEngine(
         dir,
-        api,
-        sender,
         now = { clock++ },
         pollIntervalMs = 0,
         maxPollsPerPass = maxPolls,
@@ -93,8 +106,23 @@ class CaptureEngineTest {
         io = UnconfinedTestDispatcher(testScheduler),
     )
 
+    private suspend fun CaptureEngine.runPending() = runPending(api, sender) { true }
+
     private fun incoming(name: String, bytes: ByteArray, mime: String = "image/png") =
         IncomingFile(name, mime) { ByteArrayInputStream(bytes) }
+
+    @Test
+    fun anEndedPassLeavesTheNextLoginQueueForItsOwnWorker() = runTest {
+        val engine = engine()
+        val job = engine.enqueue(CaptureDestination.NewChat, "A queued note", emptyList())
+
+        assertEquals(CaptureEngine.RunResult.RETRY_LATER, engine.runPending(api, sender) { false })
+        assertTrue(sender.sent.isEmpty())
+        assertEquals(CaptureStage.PENDING, store.load(job.id)?.stage)
+
+        assertEquals(CaptureEngine.RunResult.SETTLED, engine.runPending())
+        assertEquals(CaptureStage.DONE, store.load(job.id)?.stage)
+    }
 
     private val session = CaptureDestination.Session("s1", "Notes")
 
@@ -151,6 +179,153 @@ class CaptureEngineTest {
         val job = engine.onlyJob()
         assertEquals(CaptureStage.DONE, job.stage)
         assertEquals("new-session", job.sessionId)
+        assertNotNull(job.sendAttemptedAtMs)
+    }
+
+    @Test
+    fun aFailureBeforeTheTurnRequestRecordsNoSendAndJustRetries() = runTest {
+        sender.failBeforeTheTurn = IOException("no model")
+        val engine = engine()
+        engine.enqueueOne(CaptureDestination.NewChat)
+
+        assertEquals(CaptureEngine.RunResult.RETRY_LATER, engine.runPending())
+
+        val saved = store.loadAll().single()
+        assertEquals(CaptureStage.PENDING, saved.stage)
+        assertNull(saved.sendAttemptedAtMs)
+        assertNull(saved.sessionId)
+
+        assertEquals(CaptureEngine.RunResult.SETTLED, engine.runPending())
+
+        assertEquals(CaptureStage.DONE, engine.onlyJob().stage)
+        assertFalse(api.calls.any { it.startsWith("find") })
+    }
+
+    @Test
+    fun aLostAnswerOnANewChatRecordsItsSessionAndAFoundTurnIsNotSentAgain() = runTest {
+        sender.outcomes += { throw IOException("dropped") }
+        val engine = engine()
+        engine.enqueueOne(CaptureDestination.NewChat)
+        engine.runPending()
+        assertEquals("new-session", engine.onlyJob().sessionId)
+        api.lookup = SentTurnLookup.Found("q5")
+
+        engine.runPending()
+
+        assertEquals(1, sender.sent.size)
+        assertTrue("find:new-session" in api.calls)
+        val job = engine.onlyJob()
+        assertEquals(CaptureStage.DONE, job.stage)
+        assertEquals("new-session", job.sessionId)
+    }
+
+    @Test
+    fun aLostAnswerOnANewChatThatIsNotFoundIsSentAgainIntoTheSameSession() = runTest {
+        sender.outcomes += { throw IOException("dropped") }
+        val engine = engine()
+        engine.enqueueOne(CaptureDestination.NewChat)
+        engine.runPending()
+        api.lookup = SentTurnLookup.NotFound
+
+        engine.runPending()
+
+        assertEquals(listOf(null, "new-session"), sender.sent.map { it.sessionId })
+        val job = engine.onlyJob()
+        assertEquals(CaptureStage.DONE, job.stage)
+        assertEquals("new-session", job.sessionId)
+    }
+
+    @Test
+    fun anInconclusiveLookupOnANewChatFailsAsDeliveryUnknown() = runTest {
+        sender.outcomes += { throw IOException("dropped") }
+        val engine = engine()
+        engine.enqueueOne(CaptureDestination.NewChat)
+        engine.runPending()
+        api.lookup = SentTurnLookup.Inconclusive
+
+        engine.runPending()
+
+        assertEquals(1, sender.sent.size)
+        assertEquals(CaptureFailure.DeliveryUnknown, engine.onlyJob().lastFailure)
+    }
+
+    @Test
+    fun aRefusedTurnOnANewChatClearsTheSendAndTheSessionItCreated() = runTest {
+        sender.outcomes += { throw ApiException(422) }
+        val engine = engine()
+        engine.enqueueOne(CaptureDestination.NewChat)
+
+        engine.runPending()
+
+        val job = engine.onlyJob()
+        assertEquals(CaptureStage.FAILED, job.stage)
+        assertNull(job.sendAttemptedAtMs)
+        assertNull(job.sessionId)
+    }
+
+    @Test
+    fun aRefusedTurnKeepsItsTransientClassification() = runTest {
+        sender.outcomes += { throw ApiException(429) }
+        val engine = engine()
+        engine.enqueueOne(CaptureDestination.NewChat)
+
+        assertEquals(CaptureEngine.RunResult.RETRY_LATER, engine.runPending())
+
+        val job = engine.onlyJob()
+        assertEquals(CaptureStage.PENDING, job.stage)
+        assertNull(job.sendAttemptedAtMs)
+        assertNull(job.sessionId)
+    }
+
+    @Test
+    fun aRefusedResendIntoTheRecordedNewChatSessionClearsItSoARetryStartsFresh() = runTest {
+        sender.outcomes += { throw IOException("dropped") }
+        sender.outcomes += { throw ApiException(404) }
+        val engine = engine()
+        val job = engine.enqueueOne(CaptureDestination.NewChat)
+        engine.runPending()
+        api.lookup = SentTurnLookup.NotFound
+
+        engine.runPending()
+
+        val failed = engine.onlyJob()
+        assertEquals(CaptureStage.FAILED, failed.stage)
+        assertNull(failed.sendAttemptedAtMs)
+        assertNull(failed.sessionId)
+
+        engine.retry(job.id)
+        engine.runPending()
+
+        assertEquals(listOf(null, "new-session", null), sender.sent.map { it.sessionId })
+        assertEquals(CaptureStage.DONE, engine.onlyJob().stage)
+    }
+
+    @Test
+    fun aRefusedLookupDoesNotClearTheRecordedSend() = runTest {
+        sender.outcomes += { throw IOException("dropped") }
+        val engine = engine()
+        engine.enqueueOne(CaptureDestination.NewChat)
+        engine.runPending()
+        api.lookupFailure = ApiException(404)
+
+        engine.runPending()
+
+        val job = engine.onlyJob()
+        assertEquals(CaptureStage.FAILED, job.stage)
+        assertNotNull(job.sendAttemptedAtMs)
+        assertEquals("new-session", job.sessionId)
+        assertEquals(1, sender.sent.size)
+    }
+
+    @Test
+    fun aRefusedTurnIntoASessionKeepsTheRecordedSend() = runTest {
+        sender.outcomes += { throw ApiException(422) }
+        val engine = engine()
+        engine.enqueueOne()
+
+        engine.runPending()
+
+        assertNotNull(engine.onlyJob().sendAttemptedAtMs)
     }
 
     @Test
@@ -216,15 +391,15 @@ class CaptureEngineTest {
     }
 
     @Test
-    fun aNewChatWithARecordedSendFailsAsDeliveryUnknownUntilTheUserRetries() = runTest {
-        sender.outcomes += { throw IOException("dropped") }
+    fun aNewChatSavedWithARecordedSendAndNoSessionFailsAsDeliveryUnknownUntilTheUserRetries() = runTest {
         val engine = engine()
         val job = engine.enqueueOne(CaptureDestination.NewChat)
-        engine.runPending()
+        store.save(job.copy(sendAttemptedAtMs = 5))
+        engine.load()
 
         assertEquals(CaptureEngine.RunResult.SETTLED, engine.runPending())
 
-        assertEquals(1, sender.sent.size)
+        assertTrue(sender.sent.isEmpty())
         assertFalse(api.calls.any { it.startsWith("find") })
         val failed = engine.onlyJob()
         assertEquals(CaptureStage.FAILED, failed.stage)
@@ -239,7 +414,7 @@ class CaptureEngineTest {
 
         engine.runPending()
 
-        assertEquals(2, sender.sent.size)
+        assertEquals(1, sender.sent.size)
         assertEquals(CaptureStage.DONE, engine.onlyJob().stage)
     }
 
@@ -376,7 +551,7 @@ class CaptureEngineTest {
 
     @Test
     fun anOldDoneJobIsPruned() = runTest {
-        val engine = CaptureEngine(store, api, sender, now = { clock }, pollIntervalMs = 0, doneRetentionMs = 100)
+        val engine = CaptureEngine(store, now = { clock }, pollIntervalMs = 0, doneRetentionMs = 100)
         engine.enqueueOne()
         engine.runPending()
         assertEquals(1, engine.jobs.value.size)

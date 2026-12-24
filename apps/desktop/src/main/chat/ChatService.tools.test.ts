@@ -629,6 +629,20 @@ describe('ChatService tool loop', () => {
       expect(finished?.rounds?.[0].model).toBe('test-model');
     });
 
+    it('attributes an empty context-limit round to the model that overflowed', async () => {
+      const id = await stopThenSwitch(() => streams[0].write(frame({ type: 'content', text: 'Reading the config.' })));
+      streams[1].destroy(new Error('context window exceeded'));
+
+      const expected = {
+        model: 'test-model',
+        stopReason: 'context_limit',
+        contextLimitModel: ChatModels.CLAUDE_5_SONNET,
+        rounds: [{ model: 'test-model' }],
+      };
+      expect(await waitFor(events, 'done')).toMatchObject(expected);
+      expect(await reply(id)).toMatchObject(expected);
+    });
+
     it('when the continued run fails', async () => {
       const id = await stopThenSwitch(() => streams[0].write(frame({ type: 'content', text: 'Reading the config.' })));
       streams[1].destroy(new Error('the server fell over'));

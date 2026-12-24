@@ -9,7 +9,7 @@ vi.mock('@bike4mind/server-utils/billing/assertMediaModelAdmission', () => ({
  * and the repository are mocked: their behaviour is covered in services and database.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiKeyScope } from '@bike4mind/common';
+import { ApiKeyScope, CreditHolderType } from '@bike4mind/common';
 import { fire, h, resetHarness, validateWithScopes } from '@server/generations/__test__/routeHarness';
 
 vi.mock('@bike4mind/server-utils/utils/apiKeyTrust', () => ({
@@ -37,6 +37,9 @@ vi.mock('@bike4mind/services/userApiKeyService/validate', async orig =>
 vi.mock('@bike4mind/database', async orig =>
   (await import('@server/generations/__test__/routeHarness')).databaseMock(orig)
 );
+vi.mock('@bike4mind/database/models/infra/admin/OrganizationModel', async orig =>
+  (await import('@server/generations/__test__/routeHarness')).organizationModelMock(orig)
+);
 vi.mock('@bike4mind/database/connect', async () =>
   (await import('@server/generations/__test__/routeHarness')).connectMock()
 );
@@ -63,8 +66,12 @@ import handler from '../image-models';
 describe('GET /api/v1/image-models', () => {
   beforeEach(resetHarness);
 
-  it('lists the enabled image models of the caller and returns what is usable', async () => {
-    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+  it.each([
+    ['a personal key', {}],
+    ['an organization key', { billingOwnerType: CreditHolderType.Organization, organizationId: 'd'.repeat(24) }],
+  ] as const)('lists the enabled image models for %s under the billed scope', async (_label, billing) => {
+    const organizationId = 'organizationId' in billing ? billing.organizationId : null;
+    validateWithScopes([ApiKeyScope.AI_GENERATE], 'user-1', billing);
     h.getCallerModelList.mockResolvedValue({
       models: [
         { id: 'flux-3-image', name: 'Flux 3', type: 'image', disabled: false },
@@ -77,9 +84,16 @@ describe('GET /api/v1/image-models', () => {
     await handler(req, res);
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toEqual({ models: [{ id: 'flux-3-image' }] });
-    expect(filterAdmittedMediaModels).toHaveBeenCalledWith(expect.objectContaining({ id: 'user-1' }), [
-      { id: 'flux-3-image' },
-    ]);
+    expect(filterAdmittedMediaModels).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user-1' }),
+      [{ id: 'flux-3-image' }],
+      organizationId,
+      { feature: 'image', viaApiKey: true }
+    );
+    expect(h.getCallerModelList).toHaveBeenCalledWith(expect.objectContaining({ id: 'user-1' }), expect.anything(), {
+      organizationId,
+      viaApiKey: true,
+    });
     expect(h.listUsableImageModels).toHaveBeenCalledWith(
       'user-1',
       [expect.objectContaining({ id: 'flux-3-image', name: 'Flux 3' })],
@@ -92,5 +106,19 @@ describe('GET /api/v1/image-models', () => {
     const { req, res } = fire({ url: '/api/v1/image-models' });
     await handler(req, res);
     expect(res._getStatusCode()).toBe(403);
+  });
+
+  it('rejects a key whose billing organization no longer exists before reading the catalog', async () => {
+    validateWithScopes([ApiKeyScope.AI_GENERATE], 'user-1', {
+      billingOwnerType: CreditHolderType.Organization,
+      organizationId: 'd'.repeat(24),
+    });
+    h.orgFindById.mockResolvedValueOnce(null);
+    const { req, res } = fire({ url: '/api/v1/image-models' });
+
+    await handler(req, res);
+
+    expect(res._getStatusCode()).toBe(400);
+    expect(h.getCallerModelList).not.toHaveBeenCalled();
   });
 });

@@ -89,6 +89,7 @@ import {
   isModelProviderConfigured,
   isAdaptiveThinkingByDefault,
 } from '@bike4mind/llm-adapters';
+import { resolveDeprecatedModelId, resolveSuccessorChain } from '@bike4mind/llm-adapters/resolveDeprecatedModel';
 import { sentBelowReasoningFloor } from '@bike4mind/llm-adapters/model-sizing';
 import { WORKFLOW_REMINDER_MARKER } from '@bike4mind/agents';
 import { Logger } from '@bike4mind/observability';
@@ -271,6 +272,8 @@ export interface CompletionParams {
     keyId: string;
     keyName: string;
   };
+  /** Whether an API key authenticated the call; needed when `apiKeyInfo` can be absent for one. Defaults to its presence. */
+  viaApiKey?: boolean;
   /**
    * When set, this completion's credits are reserved from and settled to the
    * organization's shared pool (`ownerType: Organization`) instead of the
@@ -634,13 +637,19 @@ const OPENAI_BARE_MODEL_ALIASES: ReadonlyMap<string, ChatModels> = new Map([
   ['gpt-4.1-nano', ChatModels.GPT4_1_NANO],
 ]);
 
-/**
- * Exported so callers that do their own catalog lookup against the raw request model
- * (logCompletionAnalytics' credit-estimate lookup) resolve the same alias executeCompletion
- * does, rather than independently missing it once the request itself starts succeeding.
- */
-export function resolveOpenAiBareModelAlias(modelId: string): string {
+function resolveOpenAiBareModelAlias(modelId: string): string {
   return OPENAI_BARE_MODEL_ALIASES.get(modelId) ?? modelId;
+}
+
+/**
+ * The model id executeCompletion runs and bills: a bare OpenAI alias expanded, then a retired id
+ * followed to its successor. Callers that look up the request model in the catalog themselves
+ * (logCompletionAnalytics, the embed route) use this so they find the same row. Silent: only
+ * executeCompletion logs the sunset redirect, once per request. Call it after getAvailableModels,
+ * which installs the catalog's successor map.
+ */
+export function resolveRequestedModelId(modelId: string): string {
+  return resolveSuccessorChain(resolveOpenAiBareModelAlias(modelId));
 }
 
 async function resolveCallerThinkingVisibility(
@@ -688,7 +697,6 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       { errorCode: UNKNOWN_MODEL_ERROR_CODE }
     );
   }
-  const model = resolveOpenAiBareModelAlias(params.model);
   // Callers write multimodal parts in whichever dialect their SDK speaks and the wire
   // schema accepts any of them (z.array(z.any())). Canonicalize once, here, so the
   // token estimate below and every backend translator read the same shape.
@@ -768,6 +776,10 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
 
   let failedListings: readonly ModelBackend[] = [];
   const models = await getAvailableModels(apiKeys, { onFailedListings: failed => (failedListings = failed) });
+  // After getAvailableModels: it installs the catalog's own successor map, so a retirement recorded
+  // only in the catalog resolves on a cold worker's first request. Same value as
+  // resolveRequestedModelId; this call also logs and counts the sunset redirect.
+  const model = resolveDeprecatedModelId(resolveOpenAiBareModelAlias(params.model), 'api completions');
   const requestedModelInfo = models.find(m => m.id === (model as ChatModels));
   const catalogued = CHAT_MODELS.includes(model as ChatModels);
 
@@ -809,6 +821,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     models,
     enforceCredits: Boolean(enforceCredits),
     freeTierAllowedModels,
+    call: { feature: 'chat', viaApiKey: params.viaApiKey ?? Boolean(apiKeyInfo) },
     orgModelPolicy,
   }).assert(model);
 

@@ -30,6 +30,7 @@ import {
   usdToCreditsStochastic,
   type PersistedCreditHold,
   type ISpendFreezeRepository,
+  type ModelBackend,
 } from '@bike4mind/common';
 import {
   isImageServeable,
@@ -179,7 +180,9 @@ interface IImageEditServiceOptions {
     user: string | IUserDocument,
     modelId: string,
     adminRoleWithheld?: boolean,
-    organizationId?: string | null
+    organizationId?: string | null,
+    orgModelBackend?: ModelBackend | null,
+    viaApiKey?: boolean
   ) => Promise<void>;
   deleteFabFile: (userId: string, fileId: string) => Promise<void>;
   wsHttpsUrl: string;
@@ -290,7 +293,7 @@ export class ImageEditService {
     if (rest.background === 'transparent' && !supportsTransparentBackgroundByCatalog(model)) {
       throw new BadRequestError(transparentBackgroundUnsupportedMessage(model));
     }
-    await this.assertModelAdmission(userId, model, adminRoleWithheld, organizationId);
+    await this.assertModelAdmission(userId, model, adminRoleWithheld, organizationId, undefined, Boolean(apiKeyId));
     const session = await this.db.sessions.findById(sessionId);
     if (!session) throw new NotFoundError('Session not found');
     // Before the quest exists, so the common refusal is the route's own 422 rather than a failed quest.
@@ -603,7 +606,7 @@ export class ImageEditService {
         organizationId ? this.db.organizations.findById(organizationId) : Promise.resolve(null),
       ]);
       if (!user) throw new NotFoundError('User not found');
-      await this.assertModelAdmission(user, model, adminRoleWithheld, organizationId);
+      await this.assertModelAdmission(user, model, adminRoleWithheld, organizationId, undefined, Boolean(apiKeyId));
 
       // skipCache: enforceCredits gates money (and ModerationEnabled below gates content safety),
       // and this host may outlive the admin's write to either.

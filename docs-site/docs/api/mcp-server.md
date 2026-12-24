@@ -13,7 +13,7 @@ To serve your own live functions as MCP tools instead, see [Functions over MCP](
 
 ## Before you connect
 
-You need an **MCP key**. It is a Bike4Mind API key made for MCP clients, and it is the credential this page covers: the endpoint refuses sessions, other API keys and a key sent anywhere but the `Authorization` header. A client that supports MCP OAuth can instead sign in from the endpoint's `401` challenge, which names the OAuth metadata; that sign-in is listed under Connected apps in your profile and is not covered here.
+You need an **MCP key**, or a client that signs you in (see [Sign in from ChatGPT, Cursor or VS Code](#sign-in-from-chatgpt-cursor-or-vs-code)). An MCP key is a Bike4Mind API key made for MCP clients. The endpoint refuses sessions, other API keys and a key sent anywhere but the `Authorization` header.
 
 1. Sign in to Bike4Mind and open **Profile**, then **API Keys**.
 2. Create a key and choose the **MCP** access level.
@@ -27,11 +27,11 @@ A new MCP key holds `me:read`, `notebooks:read`, `files:read`, `datalake:read` a
 - **Also use AI chat (chat turns in your notebooks; uses credits)** (`ai:chat`), for `send_message`.
 - **Also use AI generation (images, video, music and audio; uses credits)** (`ai:generate`), for `generate_image`.
 - **Also read and update your skills, and submit new Skill Market versions.** (`skills:write`), for the four skill tools. The label goes on to describe the exposure ceiling.
-- **Also call your functions** and **Also author your functions** (`functions:invoke`, `functions:author`), where callable functions are enabled for your organization.
+- **Also call your functions** and **Also write, test, promote and share your functions (each delete waiting for your approval)** (`functions:invoke`, `functions:author`), where callable functions are enabled for your organization.
 - **Also create, rename, clone, share and delete your notebooks (one at a time, each delete waiting for your approval), and create, edit and delete your artifacts.** (`notebooks:write`).
 - **Also upload, change and delete files in your library** (`files:write`).
 - **Also read your projects, with their members and invites** (`projects:read`), and **Also create, change, share and delete your projects.** (`projects:write`).
-- **Also create, change and delete data lakes you can edit and their files, connect and sync GitHub repos and Google Drive folders into them, and manage their research: configure it, start runs (uses credits) and decide proposals** (`datalake:write`).
+- **Also create, change and delete data lakes you can edit and their files, sync the GitHub repos already connected to them, and manage their research: configure it, start runs (uses credits) and decide proposals. The key adds files only to lakes you own, and an add to a lake others can read waits for your approval.** (`datalake:write`).
 - **Also list your agents. With AI chat, the key can run them; a run that needs web or other outbound tools waits for your approval** (`agents:read`), for `list_agents`. `run_agent` needs `ai:chat` or `ai:generate`.
 - **Also read your Bob reports and the runs you have left** (`bob:read`), and **Also start Bob site reads, comparisons and re-checks. Each read uses credits and publishes its report as you.** (`bob:run`), for the `bob` tools.
 
@@ -75,6 +75,18 @@ Send the key only in the `Authorization` header. A key in the URL or in an `x-ap
 
 The `b4m mcp serve` command of the Bike4Mind command line tool serves the same core tools from your machine, over stdio by default, plus tools of its own that this page does not cover. Its `--toolsets` option takes the toolset ids on this page.
 
+### Sign in from ChatGPT, Cursor or VS Code
+
+Clients that support MCP sign-in need no key. Add `https://app.bike4mind.com/mcp` as a server, and the client opens a Bike4Mind page where you sign in and approve it:
+
+- **ChatGPT**: add the URL as a connector (developer mode) and choose OAuth.
+- **Cursor**: add the URL as a remote MCP server.
+- **VS Code**: add the URL as an HTTP MCP server.
+
+The approval page names the client, lists what it is asking for, and lets you pick its [exposure ceiling](#exposure-ceiling-and-confirmation). Scopes that spend credits and ceilings above private need a paid plan. To disconnect a client, open **Profile**, then **Connected apps**.
+
+These clients register themselves with Bike4Mind the first time they connect. A client is verified when every address it asks Bike4Mind to send you back to is one of ChatGPT's, Cursor's, VS Code's or your own computer's. A client with an `https` address outside that list can still connect, but the approval page marks it as not verified and shows where it sends you back to. It is not given scopes that spend credits, even if it asks for them, and cannot publish beyond private, whatever your plan. Any other address, such as another app's own link scheme or `http` to another computer, is refused. A registration that never completes a sign-in is removed after 24 hours.
+
 ### Self-hosted deployments
 
 A self-hosted deployment serves the endpoint at its own origin: `https://<your-host>/mcp`. Use that URL in place of the hosted one in every example on this page.
@@ -99,10 +111,12 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | Tool | Toolset | Scope | What it does |
 | --- | --- | --- | --- |
 | `about_bike4mind`                 | `about`          | none                | Explains what Bike4Mind is, how to get an MCP key and how to connect.                           |
+| `fetch`                           | `search_fetch`   | `notebooks:read`    | Reads one `search` result by its id: a notebook's latest turns or an artifact's content.        |
 | `generate_image`                  | `generate`       | `ai:generate`       | Generates one image from a prompt and saves it to your Files. Spends credits.                   |
 | `get_artifact`                    | `notebooks`      | `notebooks:read`    | Reads one artifact and its content, the current version or one you name.                        |
 | `get_live_artifact` | `live_artifacts` | `artifacts:publish` | Reads one of your pages: settings, open comment count, versions, files and share-link view counts. |
 | `get_skill`                       | `skills`         | `skills:write`      | Returns one of your skills as the text of its SKILL.md, ready to edit.                                   |
+| `get_usage`                       | `account`        | `me:read`           | Totals the credits you spent over the last days, by day and by source (web, CLI, MCP, API and more), as recorded on each ledger row. Chat turns sent with `send_message` are recorded as web. |
 | `list_artifacts`                  | `notebooks`      | `notebooks:read`    | Lists the artifacts you own, newest first, or searches them by text.                            |
 | `list_lakes`                      | `lakes`          | `datalake:read`     | Lists the data lakes your key can reach.                                                        |
 | `list_live_artifact_comments` | `live_artifacts` | `artifacts:publish` | Lists the comments on one page, or your inbox of comments across all your pages, paginated. |
@@ -113,6 +127,7 @@ Tools are listed in alphabetical order. A key sees only the tools its scopes all
 | `publish_live_artifact`           | `live_artifacts` | `artifacts:publish` | Publishes a page, private by default, then reads it back and checks the served bytes.           |
 | `read_notebook`                   | `notebooks`      | `notebooks:read`    | Reads the turns of a notebook, newest first.                                                    |
 | `reply_to_live_artifact_comment` | `live_artifacts` | `artifacts:publish` | Replies to a comment on your page, resolves it or reopens it. |
+| `search`                          | `search_fetch`   | `notebooks:read`    | Searches your notebooks and artifacts for `fetch`. The notebook part spends credits.            |
 | `search_lakes`                    | `lakes`          | `datalake:query`    | Searches up to two data lakes for matching passages. Spends credits.                            |
 | `search_notebooks`                | `notebooks`      | `notebooks:read`    | Lists your notebooks, or ranks them against a query. A query spends credits.                    |
 | `send_message`                    | `chat`           | `ai:chat`           | Sends a message to an AI model and returns its reply. Spends credits.                           |
@@ -158,6 +173,8 @@ The client also gets the `triage-comments` prompt, which walks through the comme
 
 The client also gets the `b4m://notebook/{id}` resource, the most recent turns of a notebook as Markdown, and the `continue-notebook` prompt, which picks a notebook up where it left off. Both need `notebooks:read`.
 
+`search` and `fetch` are the pair ChatGPT calls for connectors and deep research. `search` returns `{ "results": [{ "id", "title", "url" }] }` across your notebooks and artifacts, and `fetch` takes one of those ids and returns `{ "id", "title", "text", "url", "metadata" }`. The notebook part of `search` spends credits; without a paid plan, or from a client that is not verified, `search` returns artifacts only. If one half of the search fails for another reason, `search` returns the other half's results with a note naming the failure. When notebooks fail for too few credits, a reached spend cap or too many requests and no artifact matches, `search` reports that instead, and it reports an error when neither half can be searched. A long notebook is cut to its newest text. Data lakes are not included.
+
 `list_lakes` lists the data lakes your key can reach. `search_lakes` searches one or two of them by id or slug and returns the best passages from each. Each lake searched spends credits and counts toward a limit of 10 lake searches a minute, shared with the app. An id and a slug of the same lake are searched, and billed, twice, so name each lake once.
 
 ### Generate images and chat
@@ -195,16 +212,17 @@ https://app.bike4mind.com/mcp?toolsets=about,account,live_artifacts
 | Toolset          | Contains                                                              |
 | ---------------- | --------------------------------------------------------------------- |
 | `about`          | `about_bike4mind`, `list_public_models`, `whats_new`                  |
-| `account`        | `whoami`                                                              |
+| `account`        | `whoami`, `get_usage`                                                 |
 | `chat`           | `send_message`                                                        |
 | `generate`       | `generate_image`                                                      |
 | `jobs`           | `wait_for_job`, `stop_job`. Always on.                                |
 | `lakes`          | `list_lakes`, `search_lakes`                                          |
 | `live_artifacts` | The nine Live Artifact tools                                          |
 | `notebooks`      | `search_notebooks`, `read_notebook`, `list_artifacts`, `get_artifact` |
+| `search_fetch`   | `search`, `fetch`                                                     |
 | `skills`         | `list_skills`, `get_skill`, `update_skill`, `submit_skill_version`    |
 
-Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the nine toolsets above; the nine opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool in the enabled toolsets. An unknown id answers `400` and names the valid ids.
+Separate ids with commas or spaces. `default` enables the default set and `all` enables every toolset. The default set is the ten toolsets above; the ten opt-in toolsets below are never in it. `generate`, `chat` and `skills` are in it, but a key lists their tools only when it holds `ai:generate`, `ai:chat` or `skills:write`. A request without a key lists every tool in the enabled toolsets. An unknown id answers `400` and names the valid ids.
 
 ### Opt-in toolsets
 
@@ -215,14 +233,21 @@ These toolsets are never in the default set. Name them, or use `all`, to enable 
 | `create`          | `edit_image`, `text_to_speech`, `generate_sound_effect`. These spend credits.                                                                                                                                                                                   | `ai:generate`                                     |
 | `artifacts_write` | `create_artifact`, `update_artifact`                                                                                                                                                                                                                            | `notebooks:write`                                 |
 | `notebook_admin`  | `get_notebook`, `create_notebook`, `rename_notebook`, `clone_notebook`, `delete_notebook` (MCP key: asks the owner first; connector: refused) | `notebooks:read` for `get_notebook`; `notebooks:write` for the rest |
-| `files`           | `list_files`, `get_file`, `read_file`, `upload_file` | `files:read`; `files:write` to upload |
+| `files`           | `list_files`, `get_file`, `read_file`, `upload_file`, `add_to_lake` | `files:read`; `files:write` to upload; `datalake:write` to add to a lake |
 | `projects`        | `list_projects`, `get_project`, `create_project`                                                                                                                                                                                                                | `projects:read`; `projects:write` to create       |
 | `functions`       | `list_functions`, `get_function`, `call_function`                                                                                                                                                                                                               | `functions:invoke`                                |
+| `functions_author` | `create_function`, `list_my_functions`, `get_function_source`, `save_function_code`, `update_function`, `delete_function` (MCP key: asks the owner first; connector: refused), `set_function_examples`, `run_function_tests`, `pin_function_data`, `unpin_function_data`, `set_function_sources`, `promote_function`, `get_function_share`, `share_function`, `unshare_function`, `find_function_recipient` | `functions:author` |
 | `research`        | `list_research_configs`, `create_research_config`, `update_research_config`, `move_research_site`, `delete_research_config`, `run_research`, `get_research_run`, `list_research_runs`, `list_research_proposals`, `decide_research_proposal`, `get_lake_config_history`, `undo_lake_change`. Runs spend credits. | `datalake:read`, `datalake:write` or `datalake:query` to read; `datalake:write` to change or run |
 | `agents`          | `list_agents`, `run_agent`. Runs spend credits. | `agents:read` to list; `ai:chat` or `ai:generate` to run |
 | `bob`             | `bob_read_site`, `bob_compare_sites`, `bob_recheck`, `get_bob_report`, `get_bob_comparison`, `list_bob_reports`, `bob_runs_left`. Reads spend credits and publish their reports as you. | `bob:read` (or `bob:run`) to read; `bob:run` to read a site, compare or re-check |
 
 `upload_file` returns a presigned URL: your client uploads the bytes to it directly. `get_file` returns a short-lived download URL the same way. `read_file` fetches a text file (plain text, markdown, CSV, JSON, XML, YAML, source code) for you and returns up to its first 256 KB as text, with `truncated` set when the file is longer. `get_notebook` returns a notebook's details without its turns; `read_notebook` reads the turns. `delete_notebook` never deletes on its own: from an MCP key it returns `needs_confirmation` with a `confirm_url` where you approve the delete, and `wait_for_job` reports the outcome; a connector cannot delete notebooks. `call_function` and `run_research` wait up to `wait_seconds`, then return a job for `wait_for_job`. `stop_job` cancels a function call; a research run cannot be stopped and ends at its own limits, including the config's `cost_ceiling_micro_usd`.
+
+`add_to_lake` adds a file to a data lake you own: pass the `file_id` of a file you uploaded, or send up to 4 MB of text or base64 `content` with a `file_name` and `mime_type`, which needs `files:write` too. A key cannot add to a lake it does not own, even one you manage. Adding to a lake other people can read (public, your organization, a gated lake or one shared with anyone else) returns `needs_confirmation` with a `confirm_url`, and the file is added only once you approve it there; a connector cannot add to such a lake. A direct add waits up to `wait_seconds` for ingest and returns a `lake_file` job for `wait_for_job` if the file is still indexing; an approved held add continues as a `lake_file` job, named as the confirmation's `next_job`. Files uploaded from an MCP key or connector are tagged `source:mcp`. Apart from research runs on a config whose owner turned auto-admit on, this is the only way an MCP key or connector puts a file into a data lake: routes that would do it some other way, such as tagging a file, approving a research proposal, turning on a research config's auto-admit or, while it is on, changing anything but its name, pause or auto-admit-off or moving a site to blocked (an Undo on such a config may only rename, pause or remove it or turn auto-admit off), undoing a file removal, connecting a Google Drive folder or filing an obligation into a lake, refuse it with a 403. A chat turn or agent run made with an MCP key is not offered the tools that create a data lake or save content to one.
+
+`functions_author` writes and maintains your own Python functions: create one as a draft, run the tests its contract declares, add worked examples, pin data files or sources, then `promote_function` to make it live and `share_function` to share it. Any edit returns the function to draft; a live function stays callable at its last promotion. `save_function_code` takes the `pin_version` you read and is refused if the function changed since. Test runs and promotions have 45 seconds on the server; on the hosted server, which waits less, name a few tests at a time. `delete_function` from an MCP key asks you first, like `delete_notebook`.
+
+`get_usage` reads up to 2,000 of your spend transactions in the window and sets `truncated` when there were more. It covers your personal credits, not organization pools.
 
 `run_agent` runs one of your agents (or the default agent) on a message in a notebook you own; without `notebook_id` it starts a new notebook, which needs `notebooks:write` or `ai:generate`. It waits up to `wait_seconds`, then returns an `agent_run` job; `stop_job` stops the run at the end of its current iteration. Web search, web fetch, deep research and blog tools are off unless you name them in `allowed_tools`: then, from an MCP key, `run_agent` returns `needs_confirmation` with a `confirm_url`, and the run starts only once you approve it there. A connector cannot give a run these tools. Agent delegation is never available, media-generation tools need `ai:generate`, and your own connected MCP servers are not used. A run that calls a tool it was not given fails, and the error names the tool. No tool answers a run's permission prompts: a run that stops to ask returns its notebook's `web_url`, where you answer in the app.
 
@@ -233,7 +258,7 @@ These toolsets are never in the default set. Name them, or use `all`, to enable 
 A tool is listed only when your key holds the scope it needs. The `about`, `account` and `jobs` tools need no scope, so every key lists them. The other tools need:
 
 - `artifacts:publish` for the nine Live Artifact tools.
-- `notebooks:read` for the `notebooks` tools, the notebook resource and the `continue-notebook` prompt.
+- `notebooks:read` for the `notebooks` and `search_fetch` tools, the notebook resource and the `continue-notebook` prompt.
 - `datalake:read` for `list_lakes`, and `datalake:query` for `search_lakes`.
 - `ai:generate` for `generate_image`, and `ai:chat` for `send_message`.
 - `skills:write` for the four skill tools.
@@ -280,7 +305,7 @@ A key with a ceiling never withdraws a listing, or deletes a skill that has one:
 ## Jobs and limits
 
 - `wait_for_job` waits up to `max_wait_seconds` and returns each job as `pending`, `done`, `failed` or `cancelled`. A job still running comes back as `pending`: call again with the same ids to keep waiting. The server caps one wait at 25 seconds.
-- A job id names its kind: `confirmation:<id>` for a held action, `image_job:<id>` from `generate_image` or `edit_image`, `chat_reply:<id>` from `send_message`, `function_call:<id>` from `call_function`, `research_run:<id>` from `run_research`, `agent_run:<id>` from `run_agent`, and `bob_run:<id>` and `bob_compare:<id>` from `bob_read_site` and `bob_compare_sites`. An approved agent-run confirmation names its run as `next_job`.
+- A job id names its kind: `confirmation:<id>` for a held action, `image_job:<id>` from `generate_image` or `edit_image`, `chat_reply:<id>` from `send_message`, `function_call:<id>` from `call_function`, `research_run:<id>` from `run_research`, `agent_run:<id>` from `run_agent`, `lake_file:<lakeId>.<fileId>` from `add_to_lake`, and `bob_run:<id>` and `bob_compare:<id>` from `bob_read_site` and `bob_compare_sites`. An approved agent-run or lake-add confirmation names the run or file as `next_job` (`agent_run:<id>` or `lake_file:<lakeId>.<fileId>`).
 - A request body can be at most 6 MiB.
 - A key can have at most four tool calls in flight at once.
 - Requests without a key are limited to 120 per minute for each client IP address.

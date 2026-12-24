@@ -32,6 +32,7 @@ import {
   PersistedSessionSummaryTrigger,
   type PersistedCreditHold,
   type ISpendFreezeRepository,
+  type ModelBackend,
   type BFLImageModel,
 } from '@bike4mind/common';
 import {
@@ -195,7 +196,9 @@ interface IImageGenerationServiceOptions {
     user: string | IUserDocument,
     modelId: string,
     adminRoleWithheld?: boolean,
-    organizationId?: string | null
+    organizationId?: string | null,
+    orgModelBackend?: ModelBackend | null,
+    viaApiKey?: boolean
   ) => Promise<void>;
   wsHttpsUrl: string;
   abilityGetter: (user: IUserDocument | undefined) => MongoAbility;
@@ -347,7 +350,7 @@ export class ImageGenerationService {
     if (rest.background === 'transparent' && !supportsTransparentBackgroundByCatalog(model)) {
       throw new BadRequestError(transparentBackgroundUnsupportedMessage(model));
     }
-    await this.assertModelAdmission(userId, model, adminRoleWithheld, organizationId);
+    await this.assertModelAdmission(userId, model, adminRoleWithheld, organizationId, undefined, Boolean(apiKeyId));
     const session = await this.db.sessions.findById(sessionId);
     if (!session) throw new NotFoundError('Session not found');
     // Before the quest exists, so the common refusal is the route's own 422 rather than a failed quest.
@@ -964,7 +967,7 @@ export class ImageGenerationService {
         organizationId ? this.db.organizations.findById(organizationId) : Promise.resolve(null),
       ]);
       if (!user) throw new NotFoundError('User not found');
-      await this.assertModelAdmission(user, model, adminRoleWithheld, organizationId);
+      await this.assertModelAdmission(user, model, adminRoleWithheld, organizationId, undefined, Boolean(apiKeyId));
 
       // Owner-wide lake access for scoping the input-image lookup: a lake-only image the workbench
       // admitted must still resolve here. Absent resolver (or a resolution outage) degrades to

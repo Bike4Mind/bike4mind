@@ -58,6 +58,58 @@ describe('sessionRepository voice holds', () => {
     expect(holds[0].voiceSessionStartedAt).toBeInstanceOf(Date);
   });
 
+  it('counts only live holds started after the cutoff', async () => {
+    // beforeEach only soft-deletes, and countDocuments is not filtered by softDeletePlugin.
+    await Session.collection.deleteMany({});
+    await seed('recent', 100, minutesAgo(1));
+    await seed('recent-realtime', 100, minutesAgo(5), 0);
+    await seed('old', 100, minutesAgo(30));
+    await seed('no-reservation', null, minutesAgo(1));
+    await seed('zero-reservation', 0, minutesAgo(1));
+    await seed('settled', null, null);
+
+    expect(await sessionRepository.countOpenVoiceHolds(minutesAgo(10))).toBe(2);
+  });
+
+  it("returns only the user's own open agent holds started after the cutoff", async () => {
+    // beforeEach only soft-deletes, and this query includes deleted notebooks.
+    await Session.collection.deleteMany({});
+    const connectedAt = minutesAgo(2);
+    const startedAt = minutesAgo(3);
+    const live = await seed('live', 100, startedAt);
+    await Session.updateOne({ _id: live }, { $set: { voiceProviderConversationId: 'conv_1' } });
+    await sessionRepository.recordVoiceActivity(live, connectedAt, startedAt);
+    await seed('realtime', 100, minutesAgo(2), 0);
+    await seed('no-reservation', null, minutesAgo(2));
+    await seed('older', 100, minutesAgo(20));
+    const claimedStart = minutesAgo(4);
+    await sessionRepository.claimVoiceHold(await seed('claimed', 100, claimedStart), claimedStart);
+    const other = await seed('other-user', 100, minutesAgo(2));
+    await Session.updateOne({ _id: other }, { $set: { userId: 'user-2' } });
+
+    expect(await sessionRepository.findOpenAgentVoiceHoldsByUserId('user-1', minutesAgo(10))).toEqual([
+      {
+        sessionId: live,
+        voiceSessionStartedAt: startedAt,
+        voiceConnectedAt: connectedAt,
+        voiceLastActivityAt: connectedAt,
+        voiceProviderConversationId: 'conv_1',
+      },
+    ]);
+  });
+
+  it('still returns an open agent hold after its notebook is deleted', async () => {
+    await Session.collection.deleteMany({});
+    const startedAt = minutesAgo(3);
+    const id = await seed('deleted', 100, startedAt);
+    await Session.deleteOne({ _id: id });
+
+    expect(await Session.findById(id)).toBeNull();
+    expect(await sessionRepository.findOpenAgentVoiceHoldsByUserId('user-1', minutesAgo(10))).toMatchObject([
+      { voiceSessionStartedAt: startedAt, voiceConnectedAt: null, voiceProviderConversationId: null },
+    ]);
+  });
+
   it('holds a realtime hold (billed per response) to its own, later cutoff', async () => {
     const elevenLabs = await seed('elevenlabs', 100, minutesAgo(45));
     await seed('live-realtime', 100, minutesAgo(45), 30);
@@ -224,7 +276,7 @@ describe('sessionRepository voice holds', () => {
     expect(await Session.findById(id).lean()).not.toHaveProperty('voiceHoldUserId');
   });
 
-  it('opens an agent call connected from its start, and hands its minimum charge to the one claim', async () => {
+  it('opens an agent call not yet connected, and hands its minimum charge to the one claim', async () => {
     const id = await seed('call', null, null);
     const startedAt = minutesAgo(0);
 
@@ -233,10 +285,10 @@ describe('sessionRepository voice holds', () => {
       voiceSessionStartedAt: startedAt,
       realtime: false,
       payerId: 'payer-1',
-      connectedAt: startedAt,
       minimumCredits: 20,
     });
-    expect(await Session.findById(id).lean()).toMatchObject({ voiceConnectedAt: startedAt, voiceMinimumCredits: 20 });
+    // Only the call's first activity signal marks it connected, so time before it is never billed.
+    expect(await Session.findById(id).lean()).toMatchObject({ voiceConnectedAt: null, voiceMinimumCredits: 20 });
 
     expect(await sessionRepository.claimVoiceHold(id, startedAt)).toEqual({
       billedCredits: null,
@@ -267,6 +319,75 @@ describe('sessionRepository voice holds', () => {
       minimumCredits: null,
     });
     expect(await Session.findById(id).lean()).not.toHaveProperty('voiceHoldApiKeyId');
+  });
+
+  it("stores the call's slot lease with its hold, drops it when a call without one opens over it, and clears it on claim", async () => {
+    const id = await seed('call', null, null);
+    const first = minutesAgo(1);
+    // No reserve (credits off), so this hold is never claimed before the next call opens over it.
+    await sessionRepository.openVoiceHold(id, null, {
+      voiceReservedCredits: null,
+      voiceSessionStartedAt: first,
+      realtime: false,
+      payerId: 'payer-1',
+      callSlotId: 'slot-1',
+    });
+    expect(await Session.findById(id).lean()).toMatchObject({ voiceCallSlotId: 'slot-1' });
+
+    const second = minutesAgo(0);
+    await sessionRepository.openVoiceHold(id, first, {
+      voiceReservedCredits: 100,
+      voiceSessionStartedAt: second,
+      realtime: false,
+      payerId: 'payer-1',
+    });
+    expect(await Session.findById(id).lean()).not.toHaveProperty('voiceCallSlotId');
+
+    await Session.updateOne({ _id: id }, { $set: { voiceCallSlotId: 'slot-2' } });
+    await sessionRepository.claimVoiceHold(id, second);
+    expect(await Session.findById(id).lean()).not.toHaveProperty('voiceCallSlotId');
+  });
+
+  it("binds the provider's conversation id to a hold, hands it to the one claim, and drops it after", async () => {
+    const id = await seed('call', null, null);
+    const first = minutesAgo(1);
+    await sessionRepository.openVoiceHold(id, null, {
+      voiceReservedCredits: null,
+      voiceSessionStartedAt: first,
+      realtime: false,
+      payerId: 'payer-1',
+      providerConversationId: 'conv_1',
+    });
+    expect(await Session.findById(id).lean()).toMatchObject({ voiceProviderConversationId: 'conv_1' });
+    const [stale] = await sessionRepository.findStaleVoiceHolds(minutesAgo(-1), minutesAgo(-1), 10);
+    // A no-reserve hold is not swept; the stale query is checked on a reserved one below.
+    expect(stale).toBeUndefined();
+
+    // A call opened over an unclaimed hold without an id of its own never inherits the old one.
+    const second = minutesAgo(0);
+    await sessionRepository.openVoiceHold(id, first, {
+      voiceReservedCredits: 100,
+      voiceSessionStartedAt: second,
+      realtime: false,
+      payerId: 'payer-1',
+    });
+    expect(await Session.findById(id).lean()).not.toHaveProperty('voiceProviderConversationId');
+
+    const other = await seed('other', null, null);
+    const startedAt = minutesAgo(30);
+    await sessionRepository.openVoiceHold(other, null, {
+      voiceReservedCredits: 100,
+      voiceSessionStartedAt: startedAt,
+      realtime: false,
+      payerId: 'payer-1',
+      providerConversationId: 'conv_2',
+    });
+    const swept = await sessionRepository.findStaleVoiceHolds(minutesAgo(15), minutesAgo(15), 10);
+    expect(swept).toEqual([expect.objectContaining({ id: other, voiceProviderConversationId: 'conv_2' })]);
+    expect(await sessionRepository.claimVoiceHold(other, startedAt)).toMatchObject({
+      providerConversationId: 'conv_2',
+    });
+    expect(await Session.findById(other).lean()).not.toHaveProperty('voiceProviderConversationId');
   });
 
   it('drops the key of an unclaimed hold when a JWT call opens over it', async () => {

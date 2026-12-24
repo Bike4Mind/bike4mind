@@ -129,7 +129,7 @@ const fabFileBucketLifecycle = new aws.s3.BucketLifecycleConfigurationV2('fabFil
       },
     },
     {
-      // Pre-overwrite backups from a text AI edit (apply-edit.ts); nothing reads them back.
+      // Pre-edit backups from a text AI edit (apply-edit.ts); nothing reads them back.
       // Prefix must stay in sync with TEXT_EDIT_BACKUP_PREFIX (packages/server-utils/src/utils/textEditBackupPrefix.ts).
       id: 'expire-text-edit-backups',
       status: 'Enabled',
@@ -293,6 +293,14 @@ if (router && !isSharedRouterConsumer) {
     rewrite: {
       regex: `^${routePrefix}/profile-photos/(.*)$`,
       to: '/profile-photos/$1',
+    },
+  });
+
+  // Images embedded in marketing emails. Never expired: sent mail keeps pointing at them.
+  router.routeBucket(`${routePrefix}/email-assets`, appFilesBucket, {
+    rewrite: {
+      regex: `^${routePrefix}/email-assets/(.*)$`,
+      to: '/email-assets/$1',
     },
   });
 

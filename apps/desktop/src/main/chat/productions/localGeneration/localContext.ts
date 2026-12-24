@@ -1,10 +1,13 @@
 import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { isStudioLocalFileId } from '@bike4mind/common';
 import type { DirectStepModes } from '@shared/directSteps';
 import { MediaApiClient } from '../../media/MediaApiClient';
+import type { ProductionMediaStore } from '../ProductionMediaStore';
 import type { LocalGenerationResult, LocalGenerator, LocalStepKey } from './LocalGenerator';
 import { localGenerators, pickLocalGenerator } from './registry';
+import { hasSceneMark, type SceneOrigin } from './sceneMark';
 
 /**
  * What the production tools need to run a step locally (productionTools.ts `ProductionToolContext.local`).
@@ -12,23 +15,49 @@ import { localGenerators, pickLocalGenerator } from './registry';
  */
 export interface LocalProductionContext {
   modes: DirectStepModes;
+  /** The Kokoro voice chosen for this production's local voiceover; absent uses the generator's default. */
+  voice?: string;
   pick(step: LocalStepKey): Promise<LocalGenerator | null>;
   makeWorkDir(): Promise<string>;
   removeWorkDir(dir: string): Promise<void>;
   /** Uploads a generated file to the user's Files and returns its id. */
   upload(result: LocalGenerationResult): Promise<string>;
-  /** Downloads one of the user's Files into `workDir` and returns its path; waits out a scan still pending. */
-  download(fileId: string, workDir: string, signal?: AbortSignal): Promise<string>;
+  /**
+   * Copies a generated file into the production's local media folder and returns its local file id. A stand-in is a
+   * clip rendered from the shot's words because its chosen image was not downloadable; a later run replaces it.
+   */
+  keep(result: LocalGenerationResult, options?: { standIn?: boolean }): Promise<string>;
+  /** The path of a kept local file of this production, or null when it is not on this computer. */
+  locate(fileId: string): Promise<string | null>;
+  /** True for a clip kept as a stand-in. */
+  isStandIn(fileId: string): Promise<boolean>;
+  /**
+   * A shot's chosen take as a clip input: a kept local take is read in place, a Library take is downloaded into
+   * `workDir` after waiting out a pending scan. No `path` means the clip renders the shot's scene instead: for a scene
+   * key frame of this shot, or a Library image still not downloadable (said in `note`).
+   */
+  keyFrame(
+    fileId: string,
+    workDir: string,
+    origin: SceneOrigin,
+    signal?: AbortSignal
+  ): Promise<{ path?: string; note?: string }>;
 }
 
-// A file just uploaded is scanned before it can be downloaded; a take made a moment ago is usually clean within seconds.
+// A file just uploaded is scanned before it can be downloaded; a Library image is usually clean within seconds.
 const SCAN_WAIT_MS = 60_000;
 const SCAN_POLL_MS = 1_000;
 
 const wait = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise(resolve => {
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener('abort', () => (clearTimeout(timer), resolve()), { once: true });
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    if (signal?.aborted) finish();
+    else signal?.addEventListener('abort', finish, { once: true });
   });
 
 // Uploads read the whole file into memory; a local clip of a few seconds is far below this.
@@ -38,17 +67,31 @@ const EXTENSIONS: Record<string, string> = {
   'image/png': '.png',
   'image/jpeg': '.jpg',
   'image/webp': '.webp',
+  'image/gif': '.gif',
   'video/mp4': '.mp4',
 };
 
 export function localProductionContext(
   api: ConstructorParameters<typeof MediaApiClient>[0],
   modes: DirectStepModes,
-  generators: readonly LocalGenerator[] = localGenerators
+  generators: readonly LocalGenerator[] = localGenerators,
+  voice?: string,
+  kept?: { store: Pick<ProductionMediaStore, 'keep' | 'locate' | 'isStandIn'>; productionId: string }
 ): LocalProductionContext {
   const media = new MediaApiClient(api);
+  const locate = async (fileId: string): Promise<string | null> =>
+    kept ? ((await kept.store.locate(kept.productionId, fileId))?.path ?? null) : null;
   return {
+    async keep(result, options) {
+      if (!kept) throw new Error('local media cannot be kept on this computer.');
+      return kept.store.keep(kept.productionId, result.path, result.mimeType, options);
+    },
+    locate,
+    async isStandIn(fileId) {
+      return kept ? kept.store.isStandIn(kept.productionId, fileId) : false;
+    },
     modes,
+    ...(voice ? { voice } : {}),
     pick: step => pickLocalGenerator(step, generators),
     makeWorkDir: () => mkdtemp(join(tmpdir(), 'b4m-direct-')),
     removeWorkDir: dir => rm(dir, { recursive: true, force: true }),
@@ -60,9 +103,15 @@ export function localProductionContext(
       const uploaded = await media.uploadFile(basename(result.path), result.mimeType, await readFile(result.path));
       return uploaded.id;
     },
-    async download(fileId, workDir, signal) {
-      const deadline = Date.now() + SCAN_WAIT_MS;
+    async keyFrame(fileId, workDir, origin, signal) {
+      if (isStudioLocalFileId(fileId)) {
+        const path = await locate(fileId);
+        if (!path) throw new Error('the key frame is only on the computer that made it.');
+        // Rendered from this shot's words (sceneMark.ts), so the clip renders the same scene again.
+        return hasSceneMark(await readFile(path), origin) ? {} : { path };
+      }
       let file = await media.getFile(fileId);
+      const deadline = Date.now() + SCAN_WAIT_MS;
       while (
         !file.download_url &&
         (file.moderation_status === 'pending' || file.moderation_status === 'scanning') &&
@@ -72,17 +121,18 @@ export function localProductionContext(
         signal?.throwIfAborted();
         file = await media.getFile(fileId);
       }
+      if (file.moderation_status === 'blocked') throw new Error('the key frame was blocked and cannot be animated.');
       if (!file.download_url) {
-        throw new Error(
-          file.moderation_status === 'blocked'
-            ? 'the key frame was blocked and cannot be animated.'
-            : 'the key frame is not downloadable yet; try again shortly.'
-        );
+        return {
+          note:
+            "its chosen image is not downloadable yet, so its clip is rendered from the shot's words; call " +
+            'production_generate_shot again later to animate the image.',
+        };
       }
       const { bytes } = await media.fetchGenerated(file.download_url, 'Downloading the key frame');
       const path = join(workDir, `input-${fileId.replace(/[^A-Za-z0-9]/g, '')}${EXTENSIONS[file.mime_type] ?? ''}`);
       await writeFile(path, bytes);
-      return path;
+      return { path };
     },
   };
 }

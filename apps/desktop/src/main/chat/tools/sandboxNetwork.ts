@@ -1,10 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { platform } from 'node:os';
 import { socatPath } from './sandboxBubblewrap';
 import { startProxyBridge, type ProxyBridge } from './sandboxBridge';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { GITHUB_API_HOST, type GitHubGrant, type GitHubScope } from './githubGrant';
+import { GITHUB_API_HOST, GITHUB_GIT_HOST, type GitHubGrant, type GitHubScope } from './githubGrant';
+import { openGitHubGitServer, type GitHubGitServer } from './githubGit';
 import { connectThroughProxy, openGitHubSocket, type GitHubRequestRecord, type GitHubSocket } from './githubSocket';
 import { GitHubTokenCache, type GitHubCredentialSource, type GitHubCredentials } from './githubToken';
 import { registerProtectedWrite } from './sandbox';
@@ -118,6 +119,26 @@ function githubReadLaunch(configDirectory: string, socket: string): Pick<Sandbox
   };
 }
 
+/**
+ * What a read-grant call's git gets (design 4.11): command-scope config that sends every github.com remote, https or
+ * ssh, to the call's loopback server, never through the proxy (`http.<url>.proxy` empty), with no credential helper
+ * for github.com or the server (the keychain is never asked), and no prompt. git applies one `insteadOf` per URL, so
+ * each spelling maps straight to the server. The login is attached by the app.
+ */
+export function githubGitLaunch(port: number, secret: string): Pick<SandboxNetworkLaunch, 'env' | 'gitConfig'> {
+  const origin = `http://127.0.0.1:${port}`;
+  const rewrite = `url.${origin}/${secret}/.insteadOf`;
+  return {
+    env: { GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' },
+    gitConfig: [
+      [`http.${origin}/.proxy`, ''],
+      [`credential.${GITHUB_HTTPS.slice(0, -1)}.helper`, ''],
+      [`credential.${origin}.helper`, ''],
+      ...[GITHUB_HTTPS, ...GITHUB_SSH_PREFIXES].map(prefix => [rewrite, prefix] as const),
+    ],
+  };
+}
+
 /** gh's config for a read-grant call: no aliases, no prompts, every request to the socket. */
 function githubReadConfig(socket: string): string {
   return [
@@ -177,6 +198,12 @@ export type ProxyFallbackReason =
  */
 export type SandboxNetworkReport = {
   networkHosts: NetworkHost[];
+  /**
+   * Hosts refused on an HTTPS tunnel (443) only because no list entry matched them (`refused-host`): the ones adding
+   * to the project list would let through. A port, address or rate refusal, a plain-HTTP or other-port request, or a
+   * failed connection to a listed host, is not one.
+   */
+  unlistedHosts?: string[];
   fallback?: ProxyFallbackReason;
   install?: InstallRunReport;
   github?: GitHubRunReport;
@@ -207,6 +234,20 @@ function withheldFailed(record: GitHubRequestRecord): boolean {
 }
 
 export type InstallRunReport = { proxyWrites: string[]; sessionCode: boolean };
+
+/**
+ * The hosts the proxy refused for not being on the list, each once; see `SandboxNetworkReport.unlistedHosts`. Only
+ * an HTTPS tunnel on 443 counts: the entry the allow action adds has no plain-HTTP opt-in, so it admits only 443, and
+ * adding the host for a refusal on 80 or 8443 would not let the next try through.
+ */
+export function unlistedHosts(
+  entries: readonly Pick<SandboxNetworkLogEntry, 'host' | 'decision' | 'port' | 'kind'>[]
+): string[] {
+  const refused = entries.filter(
+    entry => entry.decision === 'refused-host' && entry.kind === 'connect' && entry.port === 443
+  );
+  return [...new Set(refused.map(entry => entry.host))];
+}
 
 export function networkHosts(entries: readonly Pick<SandboxNetworkLogEntry, 'host' | 'decision'>[]): NetworkHost[] {
   const hosts = new Map<string, boolean>();
@@ -252,8 +293,9 @@ export function proxiedRunFallback({
   if (outcome.watchStopped || outcome.timedOut) return null;
   // A gh request the read grant did not cover reached GitHub without the login and failed (a private repository
   // answers 404), whatever the exit code: a loop or a pipe can still exit 0. Running again repeats only the local
-  // effects of the call's other parts. That is sound only while the scan reads every part of a read-grant call; a
-  // stage that lets unread code take this route must not run it again outside on its own.
+  // effects of the call's other parts, and a git fetch again, which only updates the same refs. That is sound only
+  // while the scan reads every part of a read-grant call; a stage that lets unread code take this route must not run
+  // it again outside on its own.
   if (github.some(withheldFailed)) return 'login-withheld';
   const refused = connections.filter(entry => entry.decision !== 'allowed');
   if (outcome.exitCode === 0 && install) {
@@ -307,6 +349,13 @@ export type SandboxNetworkAccess = {
   allowedHosts?: (project: string) => Promise<readonly AllowedHost[] | null>;
   /** Drops the cached GitHub login, so the next call reads it again (after a `gh auth` call). */
   forgetGithubLogin?: () => void;
+  /** Whether the last login read, still current, found none. Reads nothing and runs nothing; logging only. */
+  githubLoginKnownMissing?: () => boolean;
+  /**
+   * Records the project's git remote hosts for the allowlist the first time the project is used
+   * (SandboxNetworkStore `fixRemoteHosts`). Awaited before a turn's first tool can run. Never throws.
+   */
+  fixRemoteHosts?: (project: string) => Promise<void>;
   /**
    * Fixes a chat's read-grant scope (design 4.11): the GitHub repositories of its project's remotes, read once, at
    * the chat's first turn in this run of the app. Later calls to it for the same chat change nothing, so a remote
@@ -326,11 +375,13 @@ export type SandboxNetworkAccess = {
 
 export type SandboxCallRequest = { sessionId?: string; callId?: string; project?: string };
 
-export type SandboxCallOptions = { github?: boolean; grant?: GitHubGrant; writable?: readonly string[] };
+/** `git`: a read-grant call with a git fetch part, which also gets a loopback server for git (`githubGitLaunch`). */
+export type SandboxCallOptions = { github?: boolean; grant?: GitHubGrant; git?: boolean; writable?: readonly string[] };
 
 type AllowlistSource = {
   enabled: () => Promise<boolean>;
   effectiveAllowlist: (project?: string) => Promise<AllowedHost[]>;
+  fixRemoteHosts?: (project: string) => Promise<void>;
 };
 
 type CallRecord = { allowlist: readonly AllowedHost[]; entries: SandboxNetworkLogEntry[] };
@@ -376,6 +427,14 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     private readonly socketOptions: Pick<GitHubSocketOptionsBase, 'send'> & { base?: string } = {}
   ) {}
 
+  async fixRemoteHosts(project: string): Promise<void> {
+    try {
+      await this.source.fixRemoteHosts?.(project);
+    } catch (error) {
+      this.warn(`SANDBOX-NET: could not record the project's git remote hosts: ${String(error)}`);
+    }
+  }
+
   fixChatScope(sessionId: string, project: string): void {
     // A chat's scope is read once: one dropped from the cache keeps an empty scope rather than a fresh read.
     if (this.seenChats.has(sessionId)) return;
@@ -401,6 +460,10 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
 
   forgetGithubLogin(): void {
     this.github.forget?.();
+  }
+
+  githubLoginKnownMissing(): boolean {
+    return this.github.knownMissing?.() ?? false;
   }
 
   allowedHosts(project: string): Promise<readonly AllowedHost[] | null> {
@@ -435,9 +498,7 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
     this.calls.set(call.callId, record);
     const url = proxy.registerCall(call);
     const socket =
-      grant === 'read'
-        ? await this.openSocket(call, url, allowlist, identity.sessionId, options.writable ?? [], record, requests)
-        : undefined;
+      grant === 'read' ? await this.openSocket(call, url, allowlist, identity, options, record, requests) : undefined;
     if (socket === null) {
       proxy.revokeCall(call.callId);
       if (this.calls.get(call.callId) === record) this.calls.delete(call.callId);
@@ -457,7 +518,14 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
       ...(this.bridge ? { bridge: { socketPath: this.bridge.socketPath, port: proxy.port } } : {}),
     };
     return {
-      launch: socket ? { ...base, env: { ...base.env, ...socket.launch.env }, sockets: socket.launch.sockets } : base,
+      launch: socket
+        ? {
+            ...base,
+            env: { ...base.env, ...socket.launch.env },
+            gitConfig: [...base.gitConfig, ...socket.launch.gitConfig],
+            sockets: socket.launch.sockets,
+          }
+        : base,
       grant,
       finish: () => {
         release();
@@ -469,18 +537,24 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
   }
 
   /**
-   * A read-grant call's gh socket and config folder, in the app's own folder outside every root. Null when that
-   * cannot be made, or when the call could write there, so the call keeps its other route.
+   * A read-grant call's gh socket and config folder, in the app's own folder outside every root, and with `git` its
+   * loopback git server. Null when any of them cannot be made, or when the call could write the folder, so the call
+   * keeps its other route.
    */
   private async openSocket(
     call: SandboxCallIdentity,
     proxyUrl: string,
     allowlist: readonly AllowedHost[],
-    sessionId: string | undefined,
-    writable: readonly string[],
+    { sessionId }: SandboxCallRequest,
+    options: SandboxCallOptions,
     record: CallRecord,
     requests: GitHubRequestRecord[]
-  ): Promise<{ launch: Pick<SandboxNetworkLaunch, 'env' | 'sockets'>; close: () => Promise<void> } | null> {
+  ): Promise<{
+    launch: Pick<SandboxNetworkLaunch, 'env' | 'gitConfig' | 'sockets'>;
+    close: () => Promise<void>;
+  } | null> {
+    const writable = options.writable ?? [];
+    let server: GitHubSocket | undefined;
     try {
       const folder = await this.ensureSocketFolder();
       if (writable.some(root => isWithinFolder(root, folder))) return null;
@@ -492,28 +566,49 @@ export class SandboxNetworkGateway implements SandboxNetworkAccess {
       await writeFile(join(configDirectory, 'config.yml'), githubReadConfig(path), { mode: 0o600 });
       const scope = sessionId ? await this.chatScope(sessionId) : new Set<string>();
       const startedAt = this.now();
-      const server: GitHubSocket = await openGitHubSocket({
+      const login = async (): Promise<string | null> =>
+        (await this.github.get(writable).catch(() => null))?.token ?? null;
+      const onRequest = (request: GitHubRequestRecord): void => {
+        requests.push(request);
+        // Another host went through the proxy, which records that connection itself.
+        if (request.host === GITHUB_API_HOST || request.host === GITHUB_GIT_HOST) {
+          record.entries.push(socketEntry(call, request, startedAt, this.now()));
+        }
+      };
+      const socket = await openGitHubSocket({
         path,
         grant: 'read',
         scope,
-        login: async () => (await this.github.get(writable).catch(() => null))?.token ?? null,
+        login,
         apiAllowed: findAllowedHost(allowlist, GITHUB_API_HOST) !== undefined,
-        onRequest: request => {
-          requests.push(request);
-          // Another host went through the proxy, which records that connection itself.
-          if (request.host === GITHUB_API_HOST) record.entries.push(socketEntry(call, request, startedAt, this.now()));
-        },
+        onRequest,
         connectOther: host => connectThroughProxy(proxyUrl, host),
         ...(this.socketOptions.send ? { send: this.socketOptions.send } : {}),
       });
+      server = socket;
+      const secret = randomBytes(24).toString('base64url');
+      const gitServer: GitHubGitServer | undefined = options.git
+        ? await openGitHubGitServer({
+            secret,
+            scope,
+            login,
+            allowed: findAllowedHost(allowlist, GITHUB_GIT_HOST) !== undefined,
+            onRequest,
+            ...(this.socketOptions.send ? { send: this.socketOptions.send } : {}),
+          })
+        : undefined;
+      const gh = githubReadLaunch(configDirectory, path);
+      const git = gitServer ? githubGitLaunch(gitServer.port, secret) : { env: {}, gitConfig: [] };
       return {
-        launch: githubReadLaunch(configDirectory, path),
+        launch: { env: { ...gh.env, ...git.env }, gitConfig: git.gitConfig, sockets: gh.sockets },
         close: async () => {
-          await server.close().catch(() => undefined);
+          await socket.close().catch(() => undefined);
+          await gitServer?.close().catch(() => undefined);
           await rm(configDirectory, { recursive: true, force: true }).catch(() => undefined);
         },
       };
     } catch (error) {
+      await server?.close().catch(() => undefined);
       this.warn(`SANDBOX-NET: could not open the gh socket, so the call keeps its other route: ${String(error)}`);
       return null;
     }

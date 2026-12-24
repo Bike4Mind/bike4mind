@@ -8,11 +8,14 @@ import { ANNOTATION_ANCHOR_TEXT_MAX } from '@bike4mind/common';
  * there), which is why both features below live in this one file. The serve handler
  * emits it on every non-embed wrapper.
  *
- * Five independent parts, in order:
+ * Six independent parts, in order:
  *  1. The PRINT binder - shows the wrapper's "Save as PDF" button and asks the artifact
  *     frame to print ITSELF (printing the wrapper captures only the frame's visible first
  *     screen). The in-frame half is packages/server-utils/src/services/publish/printBridge.ts. It runs for
  *     every wrapper, including artifacts with comments turned off.
+ *  1b. The Page theme control - reveals the bar's System / Light / Dark menu once the frame
+ *     reports prefers-color-scheme rules, remembers the pick in localStorage and sends it to the
+ *     frame. The in-frame half is packages/server-utils/src/services/publish/themeBridge.ts.
  *  2. The signed-in-viewer gate drop - hides the sign-up gate in a frame marked
  *     `data-b4m-gate` and reveals the bar's "Try" link. The in-frame half is
  *     server/services/publish/signupGateBridge.ts.
@@ -74,6 +77,111 @@ const WIDGET_JS = String.raw`(function () {
       e.preventDefault();
       requestPrint();
     });
+  })();
+
+  // ---- Page theme ----
+  // Before the comment overlay for the same reason as printing. The menu stays hidden until the
+  // frame's theme bridge reports light + dark rules, and the pick is (re)sent on every
+  // 'theme-ready' so a reload or sub-page navigation inside the frame keeps it. Message contract
+  // in packages/server-utils/src/services/publish/themeBridge.ts.
+  (function () {
+    var frame = document.querySelector('iframe');
+    var wrap = document.querySelector('.b4m-theme');
+    if (!frame || !wrap) return;
+    var button = wrap.querySelector('.b4m-bar-theme');
+    var menu = wrap.querySelector('.b4m-theme-menu');
+    if (!button || !menu) return;
+    var items = menu.querySelectorAll('[data-b4m-theme]');
+    // Shared by every published page on this origin, so the pick follows the viewer across pages.
+    var KEY = 'b4m-publish-theme';
+    var FO = (function () { try { return frame.src ? new URL(frame.src).origin : '*'; } catch (e) { return '*'; } })();
+    function stored() {
+      try {
+        var v = window.localStorage.getItem(KEY);
+        return v === 'light' || v === 'dark' ? v : 'system';
+      } catch (e) { return 'system'; }
+    }
+    var mode = stored();
+    function paint() {
+      button.setAttribute('data-b4m-theme-mode', mode);
+      for (var i = 0; i < items.length; i++) {
+        items[i].setAttribute('aria-checked', String(items[i].getAttribute('data-b4m-theme') === mode));
+      }
+    }
+    function send() {
+      // The message carries only the scheme name; the bridge validates the sender itself.
+      try { frame.contentWindow.postMessage({ b4m: 'theme', scheme: mode }, FO); } catch (e) {}
+    }
+    function isOpen() { return !menu.hidden; }
+    function focusItem(index) {
+      var n = items.length;
+      items[((index % n) + n) % n].focus();
+    }
+    function checkedIndex() {
+      for (var i = 0; i < items.length; i++) if (items[i].getAttribute('data-b4m-theme') === mode) return i;
+      return 0;
+    }
+    function open() {
+      // The phones-only "More actions" menu is a CSS checkbox; close it so two menus never overlap.
+      var more = document.getElementById('b4m-more');
+      if (more) more.checked = false;
+      menu.hidden = false;
+      button.setAttribute('aria-expanded', 'true');
+      focusItem(checkedIndex());
+    }
+    function close(refocus) {
+      if (!isOpen()) return;
+      menu.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+      if (refocus) button.focus();
+    }
+    function pick(next) {
+      mode = next;
+      try {
+        if (mode === 'system') window.localStorage.removeItem(KEY);
+        else window.localStorage.setItem(KEY, mode);
+      } catch (e) {}
+      paint();
+      send();
+    }
+    button.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (isOpen()) close(false); else open();
+    });
+    for (var i = 0; i < items.length; i++) {
+      items[i].addEventListener('click', function (e) {
+        e.stopPropagation();
+        pick(this.getAttribute('data-b4m-theme'));
+        close(true);
+      });
+    }
+    menu.addEventListener('keydown', function (e) {
+      var at = Array.prototype.indexOf.call(items, document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); focusItem(at + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); focusItem(at - 1); }
+      else if (e.key === 'Home') { e.preventDefault(); focusItem(0); }
+      else if (e.key === 'End') { e.preventDefault(); focusItem(items.length - 1); }
+      else if (e.key === 'Escape') { e.preventDefault(); close(true); }
+      else if (e.key === 'Tab') { close(false); }
+    });
+    document.addEventListener('click', function (e) {
+      if (!wrap.contains(e.target)) close(false);
+    });
+    // A click inside the artifact never reaches this document; it moves focus into the frame,
+    // which blurs this window.
+    window.addEventListener('blur', function () { close(false); });
+    window.addEventListener('message', function (e) {
+      if (e.source !== frame.contentWindow) return;
+      if (FO !== '*' && e.origin !== FO) return;
+      var d = e.data || {};
+      if (d.b4m !== 'theme-ready' && d.b4m !== 'theme-state') return;
+      if (d.adaptive === true) wrap.hidden = false;
+      // Only a fresh frame document is sent the pick again; 'theme-state' is the bridge's reply.
+      if (d.b4m === 'theme-ready') send();
+    });
+    paint();
+    // The frame may have announced itself before this script loaded; its reply covers that.
+    send();
   })();
 
   // The app's persisted, non-sensitive session flag - not a credential. Read once for the two
@@ -396,7 +504,7 @@ const WIDGET_JS = String.raw`(function () {
     '#b4m-launch{display:flex;align-items:center;gap:8px;background:#1a1a2e;color:#fff;border:0;border-radius:999px;padding:11px 16px;font-size:14px;font-weight:600;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.28)}',
     '#b4m-launch:hover{background:#2a2a44}',
     '#b4m-launch .dot{background:#8ab4ff;color:#0f0f1a;border-radius:999px;min-width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:0 5px}',
-    '#b4m-panel{position:fixed;z-index:2147483000;bottom:calc(20px + var(--b4m-chrome,0px));right:20px;width:360px;max-width:calc(100vw - 32px);max-height:min(640px,calc(100vh - 40px - var(--b4m-chrome,0px)));background:#fff;color:#1a1a2e;border-radius:14px;box-shadow:0 12px 48px rgba(0,0,0,.32);display:none;flex-direction:column;overflow:hidden}',
+    '#b4m-panel{position:fixed;z-index:2147483000;bottom:calc(20px + var(--b4m-chrome,0px));right:20px;width:360px;max-width:calc(100vw - 32px);max-height:min(640px,calc(100vh - 40px - var(--b4m-chrome,0px) - var(--b4m-top,0px)));background:#fff;color:#1a1a2e;border-radius:14px;box-shadow:0 12px 48px rgba(0,0,0,.32);display:none;flex-direction:column;overflow:hidden}',
     '#b4m-panel.b4m-open{display:flex}',
     '#b4m-head{display:flex;align-items:center;justify-content:space-between;padding:13px 15px;border-bottom:1px solid #ececf3}',
     '#b4m-head b{font-size:15px}',
@@ -421,7 +529,7 @@ const WIDGET_JS = String.raw`(function () {
     '#b4m-signin a{color:#3949d4;font-weight:600;text-decoration:none}',
     '#b4m-foot{padding:9px 12px;border-top:1px solid #ececf3;text-align:center;font-size:11px;color:#9a9ab0}',
     '#b4m-foot a{color:#3949d4;text-decoration:none;font-weight:600}',
-    '#b4m-hint{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#1a1a2e;color:#fff;padding:8px 16px;border-radius:999px;font-size:13px;z-index:2147483600;box-shadow:0 6px 24px rgba(0,0,0,.3)}'
+    '#b4m-hint{position:fixed;top:calc(14px + var(--b4m-top,0px));left:50%;transform:translateX(-50%);background:#1a1a2e;color:#fff;padding:8px 16px;border-radius:999px;font-size:13px;z-index:2147483600;box-shadow:0 6px 24px rgba(0,0,0,.3)}'
   ].join('\n');
   document.head.appendChild(css);
 
@@ -466,9 +574,13 @@ const WIDGET_JS = String.raw`(function () {
   // The bottom livery bar is present only on own-tab open-public renders, and its height
   // grows when its contents wrap on narrow viewports - so measure rather than hardcode 52px.
   function syncChrome() {
-    var bar = document.querySelector('.b4m-bar');
+    // A page without the bottom bar has the same actions in a floating row instead.
+    var bar = document.querySelector('.b4m-bar,.b4m-actions');
     var h = bar ? bar.getBoundingClientRect().height : 0;
     document.documentElement.style.setProperty('--b4m-chrome', h + 'px');
+    // An official page has its bar on top instead (.b4m-obar).
+    var top = document.querySelector('.b4m-obar');
+    document.documentElement.style.setProperty('--b4m-top', (top ? Math.ceil(top.getBoundingClientRect().height) : 0) + 'px');
   }
   syncChrome();
   window.addEventListener('resize', syncChrome);

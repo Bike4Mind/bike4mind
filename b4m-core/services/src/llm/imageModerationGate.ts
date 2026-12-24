@@ -1,5 +1,9 @@
 import { ImageModerationIncident as ImageModerationIncidentInput, IncidentSurface } from '@bike4mind/common';
-import { ImageModerationBlockedError, ImageModerationService } from '@bike4mind/utils/imageModeration';
+import {
+  CheckImageOptions,
+  ImageModerationBlockedError,
+  ImageModerationService,
+} from '@bike4mind/utils/imageModeration';
 import { Logger } from '@bike4mind/observability';
 
 /**
@@ -33,6 +37,8 @@ export interface ModerateImageOrThrowParams {
   mimeType: string;
   incidentMeta: ImageModerationIncidentMeta;
   logger: Logger;
+  /** Passed through to `checkImage`, e.g. a per-user detector budget. */
+  checkOptions?: CheckImageOptions;
 }
 
 /**
@@ -52,7 +58,7 @@ export interface ModerateImageOrThrowParams {
  *   the existing optional/backwards-compatible behavior (moderation is opt-in via DI)
  *   while making the "missing DI" case observable instead of silently invisible.
  * - `service` present but `!enabled`: skip the check entirely (admin setting off).
- * - Otherwise: call `service.checkImage(buffer, mimeType)`.
+ * - Otherwise: call `service.checkImage(buffer, mimeType, checkOptions)`.
  *   - On `ImageModerationBlockedError`: attempt to record the incident. Recording is
  *     wrapped in its own try/catch - a DB failure while recording must never mask the
  *     original block error - then the original `ImageModerationBlockedError` is
@@ -61,7 +67,7 @@ export interface ModerateImageOrThrowParams {
  *     re-throw unchanged. No incident is recorded - it wasn't a confirmed block.
  */
 export async function moderateImageOrThrow(params: ModerateImageOrThrowParams): Promise<void> {
-  const { service, enabled, incidents, buffer, mimeType, incidentMeta, logger } = params;
+  const { service, enabled, incidents, buffer, mimeType, incidentMeta, logger, checkOptions } = params;
 
   if (process.env.B4M_SELF_HOST === 'true') {
     logger.debug(
@@ -83,7 +89,7 @@ export async function moderateImageOrThrow(params: ModerateImageOrThrowParams): 
   }
 
   try {
-    await service.checkImage(buffer, mimeType);
+    await service.checkImage(buffer, mimeType, checkOptions);
   } catch (err) {
     if (err instanceof ImageModerationBlockedError) {
       try {

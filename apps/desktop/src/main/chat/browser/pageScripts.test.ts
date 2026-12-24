@@ -307,6 +307,13 @@ describe('scrolling', () => {
     });
   });
 
+  it('leaves the scroll position unchanged when the expected address no longer matches', () => {
+    expect(run<ElementOutcome>(SCROLL_PAGE, { direction: 'down' }, 'http://localhost:3000/other')).toMatchObject({
+      ok: false,
+    });
+    expect(inPage("document.querySelector('main').scrollTop")).toBe(0);
+  });
+
   it('falls back to the largest scrolling panel when nothing scrolls under the middle', () => {
     inPage(`document.elementFromPoint = () => null;`);
     expect(run<ElementOutcome>(SCROLL_PAGE, { direction: 'down' })).toMatchObject({

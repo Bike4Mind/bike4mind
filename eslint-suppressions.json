@@ -9,7 +9,6 @@
   "apps/client/pages/api/admin/organizations/[id]/convert-to-paid.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/admin/published-artifacts/[id]/takedown.ts": { "b4m/require-update-validators": { "count": 3 } },
   "apps/client/pages/api/admin/release-notes/config.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/admin/signup-domain-holds.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/admin/subscriptions/[id]/comp.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/admin/users/[userId]/role.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/admin/whats-new-highlights-config.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -231,7 +230,6 @@
   "packages/database/src/models/infra/admin/OrganizationModel.ts": { "b4m/require-update-validators": { "count": 14 } },
   "packages/database/src/models/infra/admin/SpaceModel.ts": { "b4m/require-update-validators": { "count": 3 } },
   "packages/database/src/models/infra/email/EmailJobModel.ts": { "b4m/require-update-validators": { "count": 4 } },
-  "packages/database/src/models/infra/email/EmailPreferencesModel.ts": { "b4m/require-update-validators": { "count": 4 } },
   "packages/database/src/models/infra/email/EmailSendAttemptModel.ts": { "b4m/require-update-validators": { "count": 3 } },
   "packages/database/src/models/infra/email/IngestedEmailModel.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/infra/integrations/GitHubLakeAuthGrantModel.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -678,11 +676,6 @@
       "count": 1
     }
   },
-  "apps/client/app/components/Session/AttachFileButton.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "apps/client/app/components/Session/CodeBlockPlugin.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
@@ -919,11 +912,6 @@
     }
   },
   "apps/client/app/components/artifacts/ArtifactCreator.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "apps/client/app/components/artifacts/ArtifactEditor.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
     }
@@ -1459,7 +1447,7 @@
   },
   "apps/client/pages/api/admin/email/jobs/index.ts": {
     "b4m/no-raw-entity-response": {
-      "count": 1
+      "count": 2
     }
   },
   "apps/client/pages/api/admin/email/templates/[id].ts": {
@@ -2079,11 +2067,6 @@
   "apps/client/pages/api/fabfiles/[id]/apply-auto-rename.ts": {
     "b4m/require-update-validators": { "count": 1 },
     "b4m/no-raw-entity-response": {
-      "count": 1
-    }
-  },
-  "apps/client/pages/api/fabfiles/[id]/edit.ts": {
-    "@typescript-eslint/no-explicit-any": {
       "count": 1
     }
   },
@@ -2927,7 +2910,7 @@
   },
   "apps/client/pages/api/users/[id]/__tests__/userInvites.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 8
+      "count": 6
     }
   },
   "apps/client/pages/api/users/[id]/collections/__tests__/index.test.ts": {
@@ -3434,11 +3417,6 @@
   "apps/workers/src/organizations/retentionCleanup.ts": {
     "b4m/require-update-validators": { "count": 7 }
   },
-  "apps/workers/src/queueHandlers/emailJobOrchestrator.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "apps/workers/src/queueHandlers/notebookCuration.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 3
@@ -3904,7 +3882,7 @@
   },
   "b4m-core/services/src/llm/ChatCompletion.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 619
+      "count": 615
     }
   },
   "b4m-core/services/src/llm/ChatCompletionInvoke.test.ts": {

@@ -115,7 +115,8 @@ type CreateAudioJobExtras = {
     modelId: string,
     adminRoleWithheld?: boolean,
     organizationId?: string | null,
-    orgModelBackend?: ModelBackend | null
+    orgModelBackend?: ModelBackend | null,
+    viaApiKey?: boolean
   ): Promise<void>;
   /**
    * As checkFreeTierDailySpendCap (server-utils billing), checked before the hold when credits are enforced.
@@ -138,7 +139,8 @@ export type CreateSpeechJobDeps = SpeechJobDeps &
       modelId: string,
       adminRoleWithheld?: boolean,
       organizationId?: string | null,
-      orgModelBackend?: ModelBackend | null
+      orgModelBackend?: ModelBackend | null,
+      viaApiKey?: boolean
     ): Promise<boolean>;
   };
 
@@ -151,6 +153,8 @@ export type CreateAudioJobInput = {
   request: unknown;
   source: GenerationJobSource;
   apiKeyId?: string;
+  /** Admits the clip as an API key call when no key authenticated it. Model admission only. */
+  viaApiKey?: boolean;
   idempotencyKey?: string;
   /** false keeps the clip outside Files, for a throwaway preview. Defaults to true. */
   saveToFiles?: boolean;

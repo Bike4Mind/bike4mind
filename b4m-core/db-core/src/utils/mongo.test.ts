@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import mongoose from 'mongoose';
+import { Logger } from '@bike4mind/observability';
 import { ChunkClaimLostError } from '@bike4mind/common';
 import {
   compareMongoIds,
@@ -8,6 +9,7 @@ import {
   usableObjectIds,
   mongoExportedRecordConverter,
   isTransientTransactionError,
+  isStaleSessionClientError,
   isConnectionLostError,
   isMongoNetworkError,
   withTransaction,
@@ -93,6 +95,31 @@ describe('MongoDB Utility Functions', () => {
       };
 
       expect(mongoExportedRecordConverter(input)).toEqual(expected);
+    });
+  });
+
+  describe('isStaleSessionClientError', () => {
+    it('matches the driver refusal of a session from another MongoClient', () => {
+      const error = Object.assign(new Error('ClientSession must be from the same MongoClient'), {
+        name: 'MongoInvalidArgumentError',
+      });
+      expect(isStaleSessionClientError(error)).toBe(true);
+    });
+
+    it('does not match other driver argument errors, other errors, or non-errors', () => {
+      const other = Object.assign(new Error('Invalid read preference'), { name: 'MongoInvalidArgumentError' });
+      const sameText = new Error('ClientSession must be from the same MongoClient');
+      expect(isStaleSessionClientError(other)).toBe(false);
+      expect(isStaleSessionClientError(sameText)).toBe(false);
+      expect(isStaleSessionClientError(null)).toBe(false);
+      expect(isStaleSessionClientError('ClientSession must be from the same MongoClient')).toBe(false);
+    });
+
+    it('does not match another argument error that quotes the driver message', () => {
+      const error = new mongoose.mongo.MongoInvalidArgumentError(
+        'Unexpected error: ClientSession must be from the same MongoClient'
+      );
+      expect(isStaleSessionClientError(error)).toBe(false);
     });
   });
 
@@ -432,6 +459,103 @@ describe('MongoDB Utility Functions', () => {
       expect(mockTransaction).toHaveBeenCalledTimes(2);
     });
 
+    describe('session from a replaced client', () => {
+      const uri = 'mongodb://127.0.0.1:27017';
+      const staleSession = () =>
+        new mongoose.mongo.MongoInvalidArgumentError('ClientSession must be from the same MongoClient');
+      let currentClient: mongoose.mongo.MongoClient;
+
+      beforeEach(() => {
+        currentClient = new mongoose.mongo.MongoClient(uri);
+        vi.spyOn(mongoose.connection, 'getClient').mockImplementation(() => currentClient);
+        mockTransaction.mockImplementation(work => currentClient.withSession(work));
+      });
+
+      function replaceClientAndReject(error = staleSession()) {
+        currentClient = new mongoose.mongo.MongoClient(uri);
+        throw error;
+      }
+
+      function writeAfterSwap() {
+        return vi
+          .fn<() => Promise<string>>()
+          .mockImplementationOnce(async () => replaceClientAndReject())
+          .mockResolvedValue('recorded');
+      }
+
+      it('does not replay a callback on a client mismatch when the transaction client has not changed', async () => {
+        const error = staleSession();
+        const write = vi.fn().mockRejectedValue(error);
+
+        await expect(withTransaction(write)).rejects.toBe(error);
+        expect(write).toHaveBeenCalledTimes(1);
+      });
+
+      it('retries on a fresh session and succeeds', async () => {
+        const startClient = currentClient;
+        const write = vi
+          .fn(async (session: mongoose.mongo.ClientSession) => {
+            expect(session).toBeInstanceOf(mongoose.mongo.ClientSession);
+            expect(currentClient).not.toBe(startClient);
+            return 'recorded';
+          })
+          .mockImplementationOnce(async () => replaceClientAndReject());
+
+        await expect(withTransaction(write)).resolves.toBe('recorded');
+        expect(mockTransaction).toHaveBeenCalledTimes(2);
+        expect(write.mock.calls[0]?.[0]).not.toBe(write.mock.calls[1]?.[0]);
+      });
+
+      it('waits for the replacement client to connect before opening the new session', async () => {
+        const order: string[] = [];
+        vi.spyOn(mongoose.connection, 'asPromise').mockImplementation(async () => {
+          order.push('connected');
+          return mongoose.connection;
+        });
+        const write = vi
+          .fn(async () => {
+            order.push('retry');
+            return 'recorded';
+          })
+          .mockImplementationOnce(async () => {
+            order.push('stale');
+            return replaceClientAndReject();
+          });
+
+        await withTransaction(write);
+        expect(order).toEqual(['stale', 'connected', 'retry']);
+      });
+
+      it('retries again if the replacement client cannot connect', async () => {
+        vi.spyOn(mongoose.connection, 'asPromise').mockRejectedValue(new Error('connect failed'));
+        await expect(withTransaction(writeAfterSwap())).resolves.toBe('recorded');
+      });
+
+      it('reports the retry to the global logger when the caller passes none', async () => {
+        const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => undefined);
+        await withTransaction(writeAfterSwap());
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('replaced MongoClient'), {
+          attempt: 1,
+          maxRetries: 2,
+        });
+      });
+
+      it('reports the retry to the caller logger when one is passed', async () => {
+        const globalWarn = vi.spyOn(Logger, 'warn').mockImplementation(() => undefined);
+        const logger = { warn: vi.fn(), info: vi.fn(), debug: vi.fn() } as unknown as Logger;
+        await withTransaction(writeAfterSwap(), { logger });
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('replaced MongoClient'), expect.anything());
+        expect(globalWarn).not.toHaveBeenCalled();
+      });
+
+      it('gives up after maxRetries and surfaces the driver error', async () => {
+        const error = staleSession();
+
+        await expect(withTransaction(async () => replaceClientAndReject(error), { maxRetries: 1 })).rejects.toBe(error);
+        expect(mockTransaction).toHaveBeenCalledTimes(2);
+      });
+    });
+
     describe('connection loss', () => {
       const bufferingTimeout = Object.assign(new Error('Connection operation buffering timed out after 10000ms'), {
         name: 'MongooseError',
@@ -511,6 +635,16 @@ describe('MongoDB Utility Functions', () => {
         mockTransaction.mockRejectedValue(bufferingTimeout);
 
         await expect(withTransaction(async () => 'never')).rejects.toBe(bufferingTimeout);
+        expect(mockTransaction).toHaveBeenCalledTimes(1);
+        expect(ping).not.toHaveBeenCalled();
+      });
+
+      it('propagates a lost commit response even when connection loss retries are enabled', async () => {
+        const error = new mongoose.mongo.MongoNetworkError('Lost the commit response');
+        error.addErrorLabel('UnknownTransactionCommitResult');
+        mockTransaction.mockRejectedValueOnce(error);
+
+        await expect(withTransaction(async () => 'written', { retryOnConnectionLoss: true })).rejects.toBe(error);
         expect(mockTransaction).toHaveBeenCalledTimes(1);
         expect(ping).not.toHaveBeenCalled();
       });

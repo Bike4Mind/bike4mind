@@ -62,7 +62,15 @@ async function readSignupGrantGuardSettings(): Promise<SignupGrantGuardSettings>
   return Object.fromEntries(rows.map(row => [row.settingName, row.settingValue]));
 }
 
+// Stored as plain strings and filtered on read, so the write is where an invalid entry is refused.
+const DOMAIN_LIST_KEYS: ReadonlySet<string> = new Set([
+  'blockedEmailDomains',
+  'campaignSenderDomains',
+  'campaignBlockedSenderDomains',
+]);
+
 // Update Admin Setting
+
 const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
   asyncHandler<
     unknown,
@@ -129,12 +137,13 @@ const handler = adminApi({ adminPermissions: { PUT: 'settings:manage' } }).put(
       value = valid;
     }
 
-    if (key === 'blockedEmailDomains') {
+    if (DOMAIN_LIST_KEYS.has(key)) {
       const { valid, invalid } = partitionDomainList(value);
       if (invalid.length > 0) {
         throw new BadRequestError(`Not a valid domain: ${invalid.map(d => JSON.stringify(d)).join(', ')}`);
       }
-      // Entries match every subdomain, so a bare public suffix (co.uk, github.io) would block everyone on it.
+      // Block lists match every subdomain, so a bare public suffix (co.uk, github.io) would block everyone on it;
+      // nobody owns one to send from either.
       const suffixes = valid.filter(d => registrableDomain(d, { allowPrivateDomains: true }) === null);
       if (suffixes.length > 0) {
         throw new BadRequestError(

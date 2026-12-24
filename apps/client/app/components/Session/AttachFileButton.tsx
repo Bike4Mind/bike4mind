@@ -57,6 +57,7 @@ import CountBadge from '@client/app/components/common/CountBadge';
 import BottomSheet, { BottomSheetHeader } from '@client/app/components/common/BottomSheet';
 import { useActiveTools } from '@client/app/components/Session/AISettings/useActiveTools';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
+import { invalidateFabFileQueries } from '@client/app/hooks/data/invalidateFabFileQueries';
 import { ensureGoogleDrivePickerStyles } from '@client/app/utils/googleDrivePickerStyles';
 import { isImageModel } from '@client/app/utils/commands';
 import { BriefcasePanel } from '@client/app/components/Briefcase/BriefcasePanel';
@@ -399,6 +400,8 @@ const AttachFileButton = ({
               fileSize: file.size,
             };
             const fabFile = await createFabFileOnServerWithUpload(data, file);
+            void invalidateFabFileQueries(queryClient);
+            void invalidateFabFileQueries(queryClient, fabFileKeys.own);
 
             // Add to workbench files first (this makes files available to LLM)
             setWorkBenchFiles(currentSessionId ?? '', prev => [...prev, fabFile]);
@@ -425,24 +428,6 @@ const AttachFileButton = ({
               toast.success(`Added "${fabFile.fileName}" to your workbench`);
               setIsOpen(false);
             }
-
-            // Optimistically add to file browser cache
-            queryClient.setQueriesData({ queryKey: fabFileKeys.all }, (oldData: any) => {
-              if (!oldData?.pages?.[0]?.data) return oldData;
-              return {
-                ...oldData,
-                pages: oldData.pages.map((page: any, index: number) => {
-                  if (index === 0) {
-                    return {
-                      ...page,
-                      data: [fabFile, ...page.data],
-                      total: page.total + 1,
-                    };
-                  }
-                  return page;
-                }),
-              };
-            });
 
             // Call the callback (this updates UI components like workbench display)
             onAddFromGoogleDrive(fabFile);

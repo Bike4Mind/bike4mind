@@ -137,6 +137,7 @@ export const createMockFabFileRepository = (): IFabFileRepository => ({
   findDriveFileIdsByBatchId: vi.fn(),
   markUploaded: vi.fn(),
   markFailedIfNotAlready: vi.fn(),
+  recordVectorizeFailure: vi.fn(),
   supersedeFailureError: vi.fn(),
   advanceVectorizeProgress: vi.fn(),
   setChunkPolicyConflict: vi.fn(),
@@ -253,6 +254,8 @@ export const createMockSessionRepository = (): MockedObject<ISessionRepository> 
     claimVoiceHold: vi.fn(),
     openVoiceHold: vi.fn(),
     recordVoiceActivity: vi.fn(),
+    countOpenVoiceHolds: vi.fn(),
+    findOpenAgentVoiceHoldsByUserId: vi.fn(),
   });
 
 export const createMockAuthSessionRepository = (): MockedObject<IAuthSessionRepository> =>
@@ -382,6 +385,7 @@ export const createMockOrganizationRepository = (): MockedObject<IOrganizationRe
     removeMember: vi.fn(),
     clearRemovedMember: vi.fn(),
     setMemberRole: vi.fn(),
+    setOfficialPublishing: vi.fn(),
     setMemberMaxCredits: vi.fn(),
     updateUserDetails: vi.fn(),
     findMembershipOrgIds: vi.fn(),

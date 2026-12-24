@@ -4,6 +4,7 @@ import { createMongoServer } from '../../__test__/createMongoServer';
 import { User } from '../auth/UserModel';
 import { Annotation } from './AnnotationModel';
 import { PublishedArtifact, shareTokenFilter } from './PublishedArtifactModel';
+import { PublishedArtifactReaction } from './PublishedArtifactReactionModel';
 import { PublishedArtifactReport } from './PublishedArtifactReportModel';
 import { PublishedArtifactViewAuditModel } from './PublishedArtifactViewAuditModel';
 import { purgeOwnerPublishedArtifacts, purgeOwnerPublishedArtifactsBySource } from './purgeOwnerPublishedArtifacts';
@@ -86,6 +87,18 @@ describe('purgeOwnerPublishedArtifacts', () => {
     expect(await PublishedArtifactViewAuditModel.countDocuments({ publicId: a.publicId })).toBe(0);
   });
 
+  it('deletes the Explore reactions on those artifacts only', async () => {
+    const a = await makeArtifact('owner1');
+    const kept = await makeArtifact('owner2');
+    await PublishedArtifactReaction.create({ publicId: a.publicId, userId: 'viewer1', type: 'hot' });
+    await PublishedArtifactReaction.create({ publicId: kept.publicId, userId: 'viewer1', type: 'hot' });
+
+    await purgeOwnerPublishedArtifacts('owner1', { deletedBy: 'admin1' });
+
+    expect(await PublishedArtifactReaction.countDocuments({ publicId: a.publicId })).toBe(0);
+    expect(await PublishedArtifactReaction.countDocuments({ publicId: kept.publicId })).toBe(1);
+  });
+
   it("leaves other owners' artifacts and children alone", async () => {
     const other = await makeArtifact('owner2');
     await seedChildren(other.publicId);
@@ -156,6 +169,7 @@ describe('purgeOwnerPublishedArtifacts - org pages', () => {
   it('hands an org page to a still-existing last publisher and leaves it and its children live', async () => {
     const teammate = await liveUser();
     const a = await orgArtifact('owner1', teammate);
+    await PublishedArtifact.updateOne({ publicId: a.publicId }, { $set: { listedInExplore: true } });
     await seedChildren(a.publicId);
 
     const result = await purgeOwnerPublishedArtifacts('owner1', { deletedBy: 'admin1' });
@@ -164,7 +178,7 @@ describe('purgeOwnerPublishedArtifacts - org pages', () => {
     expect(result.transferred).toEqual([expect.objectContaining({ publicId: a.publicId, ownerId: teammate })]);
     expect(result).toMatchObject({ annotations: 0, reports: 0, viewAudits: 0 });
     const row = await PublishedArtifact.findOne({ publicId: a.publicId }).lean();
-    expect(row).toMatchObject({ ownerId: teammate, deletedAt: null });
+    expect(row).toMatchObject({ ownerId: teammate, deletedAt: null, listedInExplore: false });
     expect(await Annotation.countDocuments({ publicId: a.publicId, deletedAt: null })).toBe(1);
     expect(await PublishedArtifactViewAuditModel.countDocuments({ publicId: a.publicId })).toBe(1);
 

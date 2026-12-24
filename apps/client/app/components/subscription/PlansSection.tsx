@@ -18,8 +18,9 @@ import {
 import {
   professionalPriceIdForStage,
   SUBSCRIPTION_PLANS,
+  SUBSCRIPTION_PLANS_MAP,
 } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
-import { SubscriptionPlanDetail } from '@bike4mind/server-utils/lib/userSubscriptions/types';
+import type { IUserSubscription, SubscriptionPlanDetail } from '@bike4mind/server-utils/lib/userSubscriptions/types';
 import { Box, Button, Skeleton, Stack, Tab, tabClasses, TabList, Tabs, Tooltip, Typography } from '@mui/joy';
 import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -40,6 +41,10 @@ const PROFESSIONAL_PLAN = SUBSCRIPTION_PLANS.find(plan => plan.name === 'Profess
 if (!PROFESSIONAL_PLAN) {
   throw new Error("PlansSection: no 'Professional' entry in SUBSCRIPTION_PLANS (userSubscriptions/constants)");
 }
+
+// The portal route refuses admin-granted plans, so only Stripe-managed rows get Manage.
+const isStripeManagedRow = (sub: IUserSubscription | undefined): boolean =>
+  !!sub && resolveSubscriptionSource(sub) === SubscriptionSource.Stripe;
 
 function centsToDollars(cents: number | undefined) {
   if (cents === undefined) return 0;
@@ -124,6 +129,15 @@ export const PlansSection = ({ onSubscriptionChanged }: { onSubscriptionChanged?
         ? subscriptionPlans.filter(plan => activePlans.find(p => p.id === plan.priceId))
         : [],
     [activePlans, audience, subscriptionPlans]
+  );
+
+  // A hidden plan has no card here, so its member would have no way to the Stripe portal. One portal
+  // covers every plan, so this stays out when a card already offers Manage.
+  const hiddenPlanRows = cancellableSubscriptions.filter(
+    sub => SUBSCRIPTION_PLANS_MAP[sub.priceId]?.hidden && isStripeManagedRow(sub)
+  );
+  const cardOffersManage = availablePlans.some(plan =>
+    isStripeManagedRow(pickSubscriptionByPrice(cancellableSubscriptions, plan.priceId))
   );
 
   if (subscriptions.isPending || plans.isPending) {
@@ -218,9 +232,7 @@ export const PlansSection = ({ onSubscriptionChanged }: { onSubscriptionChanged?
             // mark the plan the user is actually paying for as payment-failed.
             const isCurrentPlan = pickSubscriptionByPrice(cancellableSubscriptions, plan.priceId);
             const hasPaymentIssue = !!isCurrentPlan && isDelinquentSubscriptionStatus(isCurrentPlan.status);
-            // The portal route refuses admin-granted plans, so only Stripe-managed rows get Manage.
-            const isStripeManaged =
-              !!isCurrentPlan && resolveSubscriptionSource(isCurrentPlan) === SubscriptionSource.Stripe;
+            const isStripeManaged = isStripeManagedRow(isCurrentPlan);
             return (
               <PlanCard
                 key={plan.priceId}
@@ -239,7 +251,7 @@ export const PlansSection = ({ onSubscriptionChanged }: { onSubscriptionChanged?
                 priceId={plan.priceId}
                 actionButton={
                   <Stack gap={1} direction={{ xs: 'column', sm: 'row' }} sx={{ '& > *': { flex: 1 } }}>
-                    {isStripeManaged && hasPaymentIssue && isCurrentPlan.subscriptionId && (
+                    {isStripeManaged && hasPaymentIssue && isCurrentPlan?.subscriptionId && (
                       <PayNowButton subscriptionId={isCurrentPlan.subscriptionId} testId="plan-card-pay-now-btn" />
                     )}
                     {isStripeManaged && <ManageSubscriptionButton isPrimaryAction={hasPaymentIssue} />}
@@ -255,6 +267,22 @@ export const PlansSection = ({ onSubscriptionChanged }: { onSubscriptionChanged?
               />
             );
           })}
+          {hiddenPlanRows.length > 0 && !cardOffersManage && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              justifyContent="space-between"
+              gap={1.5}
+              data-testid="hidden-plan-manage-row"
+            >
+              <Typography level="title-sm">
+                {[...new Set(hiddenPlanRows.map(sub => SUBSCRIPTION_PLANS_MAP[sub.priceId].name))].join(', ')}
+              </Typography>
+              <ManageSubscriptionButton
+                isPrimaryAction={hiddenPlanRows.some(sub => isDelinquentSubscriptionStatus(sub.status))}
+              />
+            </Stack>
+          )}
         </Stack>
       )}
 

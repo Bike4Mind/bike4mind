@@ -81,7 +81,8 @@ export const createResearchConfig = defineTool({
   title: 'Create a research config',
   description:
     'Saves what a lake researches: a query plus the rules for what a run proposes. Nothing a run finds enters the ' +
-    'lake directly unless auto_admit_trusted admits it; the rest become proposals for a person. ' +
+    'lake directly unless auto_admit_trusted admits it, which this key cannot turn on; the rest become proposals for ' +
+    'a person. ' +
     `${HISTORY_NOTE} ${ON_USER_REQUEST} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,
@@ -134,7 +135,8 @@ export const moveResearchSite = defineTool({
   title: 'Move a research site',
   description:
     "Puts one site on a config's trusted (Always use), review (Ask me) or blocked (Never use) list, or on none; it " +
-    'leaves whichever list held it. Refused when the list is full or a blocked entry already covers the site. ' +
+    'leaves whichever list held it. Refused when the list is full, a blocked entry already covers the site, or the ' +
+    'config auto-admits and the move is to any list but blocked. ' +
     `${HISTORY_NOTE} ${ON_USER_REQUEST} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,
@@ -287,7 +289,8 @@ export const decideResearchProposal = defineTool({
   title: 'Decide a research proposal',
   description:
     'approve admits a pending proposal into the lake as a file; decline rejects it (optional reason); restore ' +
-    `returns a declined one to pending. ${HISTORY_NOTE} Decide only what the user asked for. ${UNTRUSTED_NOTE}`,
+    'returns a declined one to pending. An MCP key cannot approve (it adds a file to the lake outside add_to_lake): ' +
+    `the user approves in the app. ${HISTORY_NOTE} Decide only what the user asked for. ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
@@ -354,7 +357,8 @@ export const undoLakeChange = defineTool({
   description:
     'Undoes one History row (event_id from get_lake_config_history, undoable true): a setting change, a config ' +
     'create or delete, a proposal decision, or a file add or remove. Refused when a later change touched the same ' +
-    'item. An undo can turn a wider trust setting back on. The undo is itself recorded. ' +
+    'item. An MCP key cannot undo a file removal, and on a config that auto-admits its undo may only rename, ' +
+    'pause or remove the config or turn auto-admit off. The undo is recorded. ' +
     `${ON_USER_REQUEST} ${UNTRUSTED_NOTE}`,
   toolset: 'research',
   scope: WRITE,

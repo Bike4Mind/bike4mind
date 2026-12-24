@@ -37,6 +37,7 @@ export const economyFlowExpression = {
             'payment_failed_clawback',
             'abuse_clawback',
             'referral_reward_takeback',
+            'gear_claim_reset',
           ]
         ),
         then: 'reversed',

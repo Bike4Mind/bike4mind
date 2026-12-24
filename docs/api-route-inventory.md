@@ -143,25 +143,36 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/dlq/replay` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 2: `components/admin/DlqTriageRecommendation.tsx`, `hooks/data/dlqManagement.ts` |
 | `/api/admin/dlq/triage` | GET, POST | jwt | - | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/DlqTriageRecommendation.tsx` |
 | `/api/admin/elevenlabs-usage` | GET | jwt | `admin:*` | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useElevenLabsUsage.ts` |
-| `/api/admin/email/attempts/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/email/EmailPreviewModal.tsx` |
-| `/api/admin/email/jobs` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]` | GET, PUT | jwt+key | `admin:*` | GET: `support:read`; PUT: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/analytics` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/cancel` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/check-status` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 0 |
-| `/api/admin/email/jobs/[id]/clone` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/preview-for-user` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/recipients` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/schedule` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/send` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/start` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/[id]/summary` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/jobs/preview-recipients` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/templates` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/templates/[id]` | GET, PUT, DELETE | jwt+key | `admin:*` | GET: `support:read`; PUT: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/templates/[id]/clone` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
-| `/api/admin/email/templates/[id]/test` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/email/EmailTemplateEditor.tsx` |
-| `/api/admin/email/whats-new-content` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 2: `components/admin/email/EmailTemplateEditor.tsx`, `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/assets` | GET, POST | jwt | - | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 2: `components/admin/email/EmailAssetLibraryDialog.tsx`, `components/admin/email/EmailImageUploadButton.tsx` |
+| `/api/admin/email/assets/[id]` | DELETE | jwt | - | DELETE: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
+| `/api/admin/email/assets/[id]/purge` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
+| `/api/admin/email/assets/[id]/restore` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
+| `/api/admin/email/assets/[id]/usage` | GET | jwt | - | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `components/admin/email/EmailAssetLibraryDialog.tsx` |
+| `/api/admin/email/assets/upload` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 0 |
+| `/api/admin/email/attempts/[id]` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `components/admin/email/EmailPreviewModal.tsx` |
+| `/api/admin/email/census` | GET | jwt | - | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/image-preflight` | POST | jwt | - | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailImagePreflightPanel.tsx` |
+| `/api/admin/email/jobs` | GET, POST | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]` | GET, PUT | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/analytics` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/cancel` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/check-status` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 0 |
+| `/api/admin/email/jobs/[id]/clone` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/preview-for-user` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/recipients` | GET | jwt+key | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/schedule` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/send` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/start` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/summary` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/[id]/test-send` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/jobs/preview-recipients` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/newsletter/draft` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 0 |
+| `/api/admin/email/newsletter/render` | POST | jwt | - | POST: `support:read` or `email:manage` or `email:send` | no | - | 0 |
+| `/api/admin/email/templates` | GET, POST | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/templates/[id]` | GET, PUT, DELETE | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage`; DELETE: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/templates/[id]/clone` | POST | jwt+key | `admin:*`, `email-campaigns:write` | POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/emailMarketing.ts` |
+| `/api/admin/email/templates/[id]/test` | POST | jwt+key | `admin:*` | POST: `settings:manage` or `email:manage` | no | - | 1: `components/admin/email/EmailTemplateEditor.tsx` |
+| `/api/admin/email/whats-new-content` | GET | jwt+key | `admin:*`, `email-campaigns:write` | GET: `support:read` or `email:manage` or `email:send` | no | - | 2: `components/admin/email/EmailTemplateEditor.tsx`, `hooks/data/emailMarketing.ts` |
 | `/api/admin/embedding-limits` | GET | jwt+key | `admin:*` | GET: `settings:manage` | no | - | 1: `components/admin/EmbeddingProviderLimits.tsx` |
 | `/api/admin/emergency-login` | POST | handler | - | - | no | - | 1: `routes/admin-emergency.tsx` |
 | `/api/admin/event-metrics` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `components/admin/EventMetrics/hooks/useEventMetrics.ts` |
@@ -172,6 +183,15 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/feedback/[id]/reporter` | GET | jwt | - | GET: `support:read` or `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
 | `/api/admin/feedback/[id]/status` | PATCH | jwt | - | PATCH: `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
 | `/api/admin/feedback/routing` | GET, POST, DELETE | jwt | - | GET: `users:moderate`; POST: `users:moderate`; DELETE: `users:moderate` | no | - | 1: `utils/feedbackAPICalls.ts` |
+| `/api/admin/gear-promotions` | GET, POST | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send`; POST: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]` | PATCH, DELETE | jwt | `admin:*` | PATCH: `settings:manage` or `email:manage`; DELETE: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]/activate` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]/end` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]/pause` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/[id]/recount` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 0 |
+| `/api/admin/gear-promotions/[id]/resume` | POST | jwt | `admin:*` | POST: `settings:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/campaigns/[channel]` | GET | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send` | no | - | 1: `hooks/data/gearPromotions.ts` |
+| `/api/admin/gear-promotions/campaigns/[channel]/[id]` | GET, PUT | jwt | `admin:*` | GET: `support:read` or `email:manage` or `email:send`; PUT: `settings:manage` or `email:manage` | no | - | 1: `hooks/data/gearPromotions.ts` |
 | `/api/admin/gears` | GET, PUT | jwt+key | `admin:*` | GET: `support:read` or `settings:manage`; PUT: `settings:manage` | no | - | 1: `components/admin/ManageGearsTab.tsx` |
 | `/api/admin/gears/[key]` | DELETE | jwt+key | `admin:*` | DELETE: `settings:manage` | no | - | 1: `components/admin/ManageGearsTab.tsx` |
 | `/api/admin/generate-highlights` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `hooks/data/whatsNewModals.ts` |
@@ -234,6 +254,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/organizations/[id]/group-types` | PUT | jwt+key | `admin:*` | PUT: `settings:manage` | no | - | 1: `utils/groupsAPICalls.ts` |
 | `/api/admin/organizations/[id]/members` | POST | jwt | - | POST: `orgs:manage` | no | - | 1: `components/admin/Users/Profile/actions/useAdminUserOrgMembership.ts` |
 | `/api/admin/organizations/[id]/members/[userId]` | PATCH, DELETE | jwt | - | DELETE: `orgs:manage`; PATCH: `orgs:manage` | no | - | 0 |
+| `/api/admin/organizations/[id]/official-publishing` | GET, PUT | jwt | - | GET: `orgs:manage`; PUT: `orgs:manage` | no | - | 1: `utils/organizationAPICalls.tsx` |
 | `/api/admin/organizations/[id]/revoke` | POST | jwt+key | `admin:*` | POST: `credits:adjust` | no | - | 1: `hooks/data/adminOrganizations.ts` |
 | `/api/admin/organizations/[id]/seats` | PATCH | jwt+key | `admin:*` | PATCH: `credits:adjust` | no | - | 1: `hooks/data/adminOrganizations.ts` |
 | `/api/admin/organizations/[id]/segment` | PUT | jwt | - | PUT: `settings:manage` | no | - | 1: `utils/organizationAPICalls.tsx` |
@@ -316,6 +337,8 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/shadow-detections/eval-sets/[id]` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/verdictEvalSets.ts` |
 | `/api/admin/shadow-detections/eval-sets/[id]/runs` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 1: `hooks/data/verdictEvalSets.ts` |
 | `/api/admin/shadow-detections/eval-sets/[id]/verdict` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 1: `hooks/data/verdictEvalSets.ts` |
+| `/api/admin/shadow-detections/keep-active` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 1: `hooks/data/shadowDetections.ts` |
+| `/api/admin/shadow-detections/still-active` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/shadowDetections.ts` |
 | `/api/admin/shadow-detections/verdict` | POST | jwt | `admin:*` | POST: `users:moderate` | no | - | 1: `hooks/data/shadowDetections.ts` |
 | `/api/admin/shadow-detections/verdict-eval` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/shadowDetections.ts` |
 | `/api/admin/side-apps` | GET | jwt | - | GET: `analytics:read` | no | - | 1: `components/admin/CreditAnalysis/hooks/useSideApps.ts` |
@@ -434,10 +457,13 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/users/[userId]/data-export` | GET, POST | jwt | `admin:*` | GET: `users:export`; POST: `users:export` | no | - | 1: `components/admin/Users/Profile/actions/useAdminDataExports.ts` |
 | `/api/admin/users/[userId]/data-export/[jobId]` | GET | jwt | `admin:*` | GET: `users:export` | no | - | 0 |
 | `/api/admin/users/[userId]/detection-links` | GET | jwt | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/adminUserTimeline.ts` |
+| `/api/admin/users/[userId]/email-preferences` | GET, POST | jwt | - | GET: `support:read`; POST: `users:moderate` | no | - | 2: `components/admin/Users/Profile/actions/EmailPreferencesDialog.tsx`, `hooks/data/adminUserEmailPreferences.ts` |
 | `/api/admin/users/[userId]/entitlements` | GET | jwt+key | `admin:*` | GET: `support:read` or `credits:adjust` | no | - | 1: `hooks/data/entitlements.ts` |
 | `/api/admin/users/[userId]/erasure` | GET, POST | jwt | `admin:*` | GET: `users:delete`; POST: `users:delete` | no | - | 1: `components/admin/Users/Profile/actions/useAdminErasure.ts` |
 | `/api/admin/users/[userId]/erasure/preview` | POST | jwt | `admin:*` | POST: `users:delete` | no | - | 0 |
 | `/api/admin/users/[userId]/file-embedding-window` | POST | jwt | - | POST: `settings:manage` | no | - | 0 |
+| `/api/admin/users/[userId]/gear-claims` | GET | jwt | - | GET: `support:read` or `credits:adjust` or `gears:reset_claims` | no | - | 1: `hooks/data/adminGearClaims.ts` |
+| `/api/admin/users/[userId]/gear-claims/reset` | POST | jwt | - | POST: `gears:reset_claims` | no | - | 0 |
 | `/api/admin/users/[userId]/generate-api-key` | POST | jwt+key | `admin:*` | POST: `keys:revoke` | no | - | 1: `hooks/data/userApiKeys.ts` |
 | `/api/admin/users/[userId]/grant-subscription` | POST | jwt+key | `admin:*` | POST: `credits:adjust` | no | - | 1: `hooks/data/subscriptions.ts` |
 | `/api/admin/users/[userId]/home-organization` | GET, DELETE | jwt | - | GET: `users:moderate`; DELETE: `users:moderate` | no | - | 1: `components/admin/Users/Profile/actions/useAdminUserOrgMembership.ts` |
@@ -488,6 +514,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/admin/users/tags` | GET | jwt | - | GET: `support:read` or `settings:manage` | no | - | 1: `hooks/data/adminModels.ts` |
 | `/api/admin/voice-agents` | GET, POST | jwt+key | `admin:*` | GET: `support:read`; POST: `settings:manage` | no | - | 1: `components/admin/VoiceSettingsTab.tsx` |
 | `/api/admin/voice-agents/[id]` | GET, PATCH, DELETE | jwt+key | `admin:*` | GET: `settings:manage`; PATCH: `settings:manage`; DELETE: `settings:manage` | no | - | 1: `components/admin/VoiceSettingsTab.tsx` |
+| `/api/admin/voice-realtime/agent-voices` | GET | jwt | - | GET: `settings:manage` | no | - | 1: `components/admin/RealtimeVoicesSetting.tsx` |
 | `/api/admin/webhook-logs` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
 | `/api/admin/webhook-logs/[deliveryId]` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
 | `/api/admin/webhook-logs/stats` | GET | jwt+key | `admin:*` | GET: `support:read` | no | - | 1: `hooks/data/webhookAuditLogs.ts` |
@@ -534,7 +561,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/ai/elevenlabs-voices` | GET | jwt | - | - | no | - | 1: `hooks/data/ttsVoices.ts` |
 | `/api/ai/generate-image` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/image-generations` | 0 |
 | `/api/ai/generate-video` | any | handler | - | - | no | - | 0 |
-| `/api/ai/llm` | POST | jwt+key | `ai:chat` | - | no | - | 1: `components/commands/LLMCommand.tsx` |
+| `/api/ai/llm` | POST | jwt+key | `ai:chat` | - | no | - | 0 |
 | `/api/ai/music` | POST | jwt+key | `ai:generate` | - | yes | - | 0 |
 | `/api/ai/optimize-input` | POST | jwt | - | - | no | - | 1: `components/Session/RephraseButton.tsx` |
 | `/api/ai/rapid-reply` | POST | jwt | - | - | no | - | 1: `components/commands/LLMCommand.tsx` |
@@ -590,12 +617,12 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/artifacts` | GET, POST | jwt+key | `admin:*`, `notebooks:read`, `notebooks:write` | - | no | - | 6: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactCreator.tsx`, `components/artifacts/ArtifactGallery.tsx` +3 more |
-| `/api/artifacts/[id]` | GET, PUT, DELETE | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 7: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactEditor.tsx`, `components/artifacts/ArtifactGallery.tsx` +4 more |
+| `/api/artifacts/[id]` | GET, PUT, DELETE | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 6: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactGallery.tsx`, `components/artifacts/library/useArtifactActions.tsx` +3 more |
 | `/api/artifacts/[id]/versions` | GET, POST | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 1: `hooks/data/artifacts.ts` |
 | `/api/artifacts/[id]/versions/[version]` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 3: `components/Knowledge/PythonArtifactViewer.tsx`, `components/Knowledge/ReactArtifactViewer.tsx`, `hooks/data/artifacts.ts` |
 | `/api/artifacts/by-identifier` | GET | jwt | - | - | no | - | 1: `utils/artifactPersistence.ts` |
 | `/api/artifacts/search` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 0 |
-| `/api/artifacts/types` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 3: `components/artifacts/ArtifactCreator.tsx`, `components/artifacts/ArtifactEditor.tsx`, `components/artifacts/ArtifactGallery.tsx` |
+| `/api/artifacts/types` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 2: `components/artifacts/ArtifactCreator.tsx`, `components/artifacts/ArtifactGallery.tsx` |
 
 ### auth
 
@@ -725,6 +752,12 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/credits/balance` | GET | jwt | - | - | no | - | 1: `hooks/data/credits.ts` |
 | `/api/credits/transactions` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 1: `hooks/data/credits.ts` |
 
+### csp-report
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/csp-report` | POST | handler | - | - | no | - | 0 |
+
 ### data-lakes
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
@@ -800,7 +833,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/data-lakes/public` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/research-assist` | POST | jwt | - | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/rlm-answer` | POST | jwt+key | `datalake:query` | - | no | - | 0 |
-| `/api/data-lakes/semantic-search` | POST | jwt+key | `datalake:query` | - | no | - | 0 |
+| `/api/data-lakes/semantic-search` | POST | jwt+key | `datalake:query` | - | no | - | 1: `components/Session/RealtimeVoice/userDataLookup.ts` |
 | `/api/data-lakes/slug-preview` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
 | `/api/data-lakes/tag-counts` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 0 |
 | `/api/data-lakes/transitional` | GET | jwt+key | `datalake:query`, `datalake:read`, `datalake:write` | - | no | - | 1: `hooks/data/dataLakes.ts` |
@@ -840,6 +873,8 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/email/lake-digest/one-click` | GET, POST | handler | - | - | no | - | 0 |
 | `/api/email/lake-digest/preferences` | POST | handler | - | - | no | - | 1: `routes/email/lakeDigestUnsubscribe.tsx` |
 | `/api/email/lake-digest/unsubscribe` | POST | handler | - | - | no | - | 1: `routes/email/lakeDigestUnsubscribe.tsx` |
+| `/api/email/one-click-unsubscribe` | GET, POST | handler | - | - | no | - | 0 |
+| `/api/email/preferences` | GET, PATCH | jwt | - | - | no | - | 1: `hooks/data/emailPreferences.ts` |
 | `/api/email/resend-verification` | POST | jwt+key | - | - | no | - | 4: `components/EmailVerificationBanner.tsx`, `components/Session/ZeroCreditWarning.tsx`, `components/profile/ChangeEmailCard.tsx` +1 more |
 | `/api/email/send` | POST | jwt+key | - | - | no | - | 2: `components/common/ShareModal.tsx`, `hooks/data/notebooks.ts` |
 | `/api/email/send-verification` | POST | jwt+key | - | - | no | - | 1: `hooks/data/auth.ts` |
@@ -848,6 +883,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/email/unsubscribe` | GET, POST | handler | - | - | no | - | 1: `routes/email/unsubscribe.tsx` |
 | `/api/email/verify` | POST | handler | - | - | no | - | 1: `components/VerifyEmail.tsx` |
 | `/api/email/verify-change` | POST | handler | - | - | no | - | 1: `components/VerifyEmailChange.tsx` |
+| `/api/email/view/[token]` | GET | handler | - | - | no | - | 0 |
 
 ### embed
 
@@ -864,6 +900,12 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/entitlements` | GET | jwt+key | - | - | no | - | 1: `hooks/data/entitlements.ts` |
+
+### explore
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/explore` | GET | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 
 ### external-image
 
@@ -1240,6 +1282,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/oauth/openid-configuration` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/protected-resource` | GET | handler | - | - | no | - | 0 |
 | `/api/oauth/refresh` | POST | handler | - | - | no | - | 0 |
+| `/api/oauth/register` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/token` | POST | handler | - | - | no | - | 0 |
 | `/api/oauth/userinfo` | GET | jwt+key | `admin:*`, `me:read` | - | no | - | 0 |
 
@@ -1318,6 +1361,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/organizations/[id]/model-policy` | GET, PUT, DELETE | jwt | - | - | no | - | 1: `hooks/data/useOrgModelPolicy.ts` |
 | `/api/organizations/[id]/my-notification-prefs` | GET, PUT | jwt | - | - | no | - | 1: `hooks/data/organizations.ts` |
 | `/api/organizations/[id]/pendingUsers` | GET | jwt+key | - | - | no | - | 1: `hooks/data/user.ts` |
+| `/api/organizations/[id]/publishers` | PUT | jwt | - | - | no | - | 1: `utils/groupsAPICalls.ts` |
 | `/api/organizations/[id]/retention` | GET, POST, PUT | jwt | - | - | no | - | 1: `components/organizations/OrganizationRetentionSection.tsx` |
 | `/api/organizations/[id]/spaces` | GET | jwt | - | - | no | - | 1: `hooks/data/orgSpaces.ts` |
 | `/api/organizations/[id]/spaces/[spaceId]` | GET | jwt | - | - | no | - | 0 |
@@ -1383,6 +1427,12 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/preview-sleep` | GET, POST | jwt | - | - | no | - | 1: `components/PreviewSleepBanner.tsx` |
 
+### print-sandbox
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/print-sandbox` | GET | handler | - | - | no | - | 1: `utils/printToPdf.ts` |
+
 ### projects
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
@@ -1421,6 +1471,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/publish/artifact/upload-url` | POST | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/artifacts` | GET, DELETE | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 2: `components/artifacts/library/ArtifactManageAccessModal.tsx`, `utils/publishApi.ts` |
 | `/api/publish/artifacts/[id]` | GET, PATCH, DELETE | jwt+key | `admin:*`, `artifacts:publish` | - | no | - | 1: `utils/publishApi.ts` |
+| `/api/publish/artifacts/[id]/reactions/[type]` | PUT, DELETE | jwt | - | - | no | - | 1: `hooks/data/explore.ts` |
 | `/api/publish/artifacts/[id]/report` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |
 | `/api/publish/event` | POST | optional | - | - | no | - | 0 |
 | `/api/publish/fabfile` | POST | jwt+key | - | - | no | - | 1: `utils/publishApi.ts` |
@@ -1611,6 +1662,7 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/slack/commands` | any | handler | - | - | no | - | 0 |
+| `/api/slack/connection-status` | GET | jwt | - | - | no | - | 0 |
 | `/api/slack/events` | POST | handler | - | - | no | - | 0 |
 | `/api/slack/export/async` | GET, POST | jwt+key | `admin:*` | POST: `settings:manage`; GET: `settings:manage` | no | - | 1: `components/admin/SlackWorkspacesTab.tsx` |
 | `/api/slack/export/channel` | POST | jwt+key | `admin:*` | POST: `settings:manage` | no | - | 1: `components/admin/SlackWorkspacesTab.tsx` |
@@ -1828,7 +1880,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/users/[id]/revoke-sessions` | POST | jwt+key | `admin:*` | - | no | - | 1: `hooks/data/adminUserSessions.ts` |
 | `/api/users/[id]/slack-settings` | GET, PATCH | jwt+key | - | - | no | - | 2: `components/ProfileModal/SettingsTabContent/GitHubNotificationsSection.tsx`, `components/ProfileModal/SettingsTabContent/SlackIntegrationSection.tsx` |
 | `/api/users/[id]/telemetry-export` | GET | jwt+key | - | - | no | - | 1: `components/ProfileModal/ExperimentalFeatureToggle.tsx` |
-| `/api/users/[id]/update` | PUT | jwt+key | `admin:*` | - | no | - | 4: `components/AgentList/VoiceCustomizeModal.tsx`, `components/ProfileModal/SettingsTabContent/VoicePreferenceSection.tsx`, `components/Session/AISettings/AdvancedAIModal.tsx` +1 more |
+| `/api/users/[id]/update` | PUT | jwt+key | `admin:*` | - | no | - | 5: `components/AgentList/VoiceCustomizeModal.tsx`, `components/ProfileModal/SettingsTabContent/VoicePreferenceSection.tsx`, `components/Session/AISettings/AdvancedAIModal.tsx` +2 more |
 | `/api/users/[id]/upload-photo` | POST | jwt | - | - | no | - | 1: `utils/userAPICalls.tsx` |
 | `/api/users/[id]/userInvites` | GET | jwt+key | - | - | no | - | 1: `utils/invitesAPICalls.ts` |
 | `/api/users/active-session` | POST | jwt | - | - | no | - | 1: `hooks/useSignupGrantHeartbeat.ts` |
@@ -1946,7 +1998,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/v1/installed-apps` | GET, POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/installed-apps/[appId]` | DELETE | jwt | - | - | yes | - | 0 |
 | `/api/v1/installed-apps/[appId]/bundle` | GET | jwt | - | - | yes | - | 0 |
-| `/api/v1/mcp-confirmations/[id]` | GET, DELETE | jwt+key | `ai:chat`, `ai:generate`, `artifacts:publish` | - | yes | - | 1: `hooks/data/mcpConfirmations.ts` |
+| `/api/v1/mcp-confirmations/[id]` | GET, DELETE | jwt+key | `ai:chat`, `ai:generate`, `artifacts:publish`, `datalake:write`, `functions:author` | - | yes | - | 1: `hooks/data/mcpConfirmations.ts` |
 | `/api/v1/mcp-confirmations/[id]/approve` | POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/mcp-confirmations/[id]/deny` | POST | jwt | - | - | yes | - | 0 |
 | `/api/v1/me` | GET | jwt+key | `me:read` | - | yes | - | 0 |
@@ -2045,8 +2097,10 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/voice/realtime/memory` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/callerMemory.ts` |
 | `/api/voice/realtime/sessions` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/useRealtimeVoice.ts` |
 | `/api/voice/realtime/sessions/[id]/turns` | POST | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/callTranscript.ts` |
+| `/api/voice/realtime/voices` | GET | jwt | - | - | no | - | 1: `components/Session/RealtimeVoice/useRealtimeVoices.ts` |
 | `/api/voice/v2/agents` | GET | jwt+key | `ai:generate` | - | no | - | 0 |
 | `/api/voice/v2/llm-proxy/chat/completions` | POST | handler | - | - | no | - | 0 |
 | `/api/voice/v2/sessions` | POST | jwt+key | `ai:generate` | - | yes | `/api/v1/voice/sessions` | 1: `components/Session/ConversationalVoice/useConversationalVoice.ts` |

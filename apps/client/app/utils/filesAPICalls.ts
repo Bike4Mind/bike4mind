@@ -281,8 +281,11 @@ export const chunkFileUtility = async (fabFileId: string, chunkSize: number) => 
   return await chunkFabFileFromServer(fabFileId, chunkSize);
 };
 
-export const getFabFileByIdFromServer = async (fabFileId: string): Promise<IFabFileDocument> => {
-  const response = await api.get<IFabFileDocument>(`/api/files/${fabFileId}`);
+export const getFabFileByIdFromServer = async (
+  fabFileId: string,
+  signal?: AbortSignal
+): Promise<IFabFileDocument> => {
+  const response = await api.get<IFabFileDocument>(`/api/files/${fabFileId}`, { signal });
 
   if (response.status === 200 && response.data) {
     return response.data;

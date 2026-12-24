@@ -1,7 +1,6 @@
-// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { ORCHESTRATOR_VIEWS } from '../orchestratorViews';
-import { ORCHESTRATOR_VIEW_INFO } from '../ViewSwitcher';
+import { ORCHESTRATOR_VIEW_INFO } from '../viewInfo';
 import { ORCHESTRATOR_VIEW_COMPONENTS } from '../viewRegistry';
 import { SCENE_VIEW_IDS } from './registeredScenes';
 import { sceneViewOf } from './SceneStage';

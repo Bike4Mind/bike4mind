@@ -469,6 +469,16 @@ describe('ChatService reply stats', () => {
     expect(end).toMatchObject({ type: 'error', stats: reply?.stats });
   });
 
+  it("names the session's model on the start and error events of a failed turn", async () => {
+    post.mockImplementationOnce(() => Promise.reject(new Error('upstream exploded')));
+    const id = await session();
+    await services[0].send(id, 'go');
+    const end = await settled();
+
+    expect(events.find(event => event.type === 'start')).toMatchObject({ model: 'test-model' });
+    expect(end).toMatchObject({ type: 'error', model: 'test-model' });
+  });
+
   it('carries a continued reply on from the stats it stopped with', async () => {
     const id = await session();
     await store.appendMessage(id, { id: 'u1', role: 'user', content: 'go', createdAt: new Date().toISOString() });

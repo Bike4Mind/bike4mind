@@ -2,8 +2,10 @@ vi.mock('./reserveRequestCredits', () => ({ reserveRequestCredits: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+  MUSIC_MODEL_IDS,
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   PAID_PLAN_ENTITLEMENT_KEY,
+  VIDEO_MODEL_IDS,
 } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({
@@ -32,10 +34,14 @@ vi.mock('@bike4mind/utils/settings', async importOriginal => ({
   getSettingsMap: mocks.settings,
 }));
 vi.mock('../entitlements/index', () => ({ getUserEntitlements: mocks.entitlements }));
+import { createModelAdmission } from './modelAdmission';
+import { listUsableMusicModels, type MusicModelAvailabilityDeps } from '../musicGenerations/listUsableMusicModels';
+import { listUsableVideoModels, type VideoModelAvailabilityDeps } from '../videoGenerations/listUsableVideoModels';
 import {
   assertMediaModelAdmission,
   filterAdmittedMediaModels,
   isMediaModelAdmitted,
+  mediaModelAdmissionFor,
 } from './assertMediaModelAdmission';
 
 describe('media model admission', () => {
@@ -149,5 +155,90 @@ describe('media model admission', () => {
         'org-1'
       )
     ).toEqual([{ id: 'lyria-3.5' }, { id: 'lyria-3-clip-preview' }]);
+  });
+});
+
+describe('media model admission under a feature rule', () => {
+  const user = { id: 'user-1' } as Parameters<typeof filterAdmittedMediaModels>[0];
+  const refused = { additionalInfo: { errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE } };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.user.mockResolvedValue(user);
+    mocks.entitlements.mockResolvedValue(['base']);
+    mocks.settings.mockResolvedValue({
+      freeTierModelGateEnabled: 'true',
+      freeTierAllowedModels: '["cheap-text"]',
+      freeTierFeatureAccess: '{"music":{"models":["music_v1"],"allowApiKey":false}}',
+    });
+  });
+
+  it('binds the feature, and refuses an API key call the rule closes', async () => {
+    const music = mediaModelAdmissionFor('music');
+    await expect(music.assert('user-1', 'music_v1')).resolves.toBeUndefined();
+    await expect(music.assert('user-1', 'music_v1', false, null, undefined, true)).rejects.toMatchObject(refused);
+    await expect(music.isAdmitted('user-1', 'music_v1')).resolves.toBe(true);
+    await expect(music.isAdmitted('user-1', 'music_v1', false, null, undefined, true)).resolves.toBe(false);
+
+    const video = mediaModelAdmissionFor('video');
+    await expect(video.assert('user-1', 'music_v1')).rejects.toMatchObject(refused);
+    await expect(video.isAdmitted('user-1', 'music_v1')).resolves.toBe(false);
+  });
+
+  it('applies the rule to a listing only when the feature is named', async () => {
+    const models = [{ id: 'music_v1' }, { id: 'cheap-text' }];
+    expect(await filterAdmittedMediaModels(user, models)).toEqual([{ id: 'cheap-text' }]);
+    expect(await filterAdmittedMediaModels(user, models, null, { feature: 'music' })).toEqual([{ id: 'music_v1' }]);
+    expect(await filterAdmittedMediaModels(user, models, null, { feature: 'music', viaApiKey: true })).toEqual([]);
+  });
+
+  const usableDeps = {
+    providers: { get: () => ({}) },
+    getSettings: async () => ({
+      musicGeneration: { enabledModels: Object.fromEntries(MUSIC_MODEL_IDS.map(id => [id, true])) },
+      videoGeneration: { enabledModels: Object.fromEntries(VIDEO_MODEL_IDS.map(id => [id, true])) },
+    }),
+    resolveApiKey: async () => 'k',
+  };
+  const listings = {
+    music: () => listUsableMusicModels('user-1', usableDeps as unknown as MusicModelAvailabilityDeps),
+    video: () => listUsableVideoModels('user-1', usableDeps as unknown as VideoModelAvailabilityDeps),
+  };
+
+  it.each(
+    (['music', 'video'] as const).flatMap(feature =>
+      [{}, { models: 'custom' }, { allowApiKey: false }, { models: 'custom', allowApiKey: false }].map(rule => ({
+        feature,
+        rule,
+      }))
+    )
+  )('lists the $feature models a job may use under $rule', async ({ feature, rule }) => {
+    mocks.settings.mockResolvedValue({ freeTierModelGateEnabled: 'false' });
+    const all = (await listings[feature]()).map(model => model.id);
+    expect(all.length).toBeGreaterThan(1);
+    const [first, ...rest] = all;
+    mocks.settings.mockResolvedValue({
+      freeTierModelGateEnabled: 'true',
+      freeTierAllowedModels: JSON.stringify([first]),
+      freeTierFeatureAccess: JSON.stringify({ [feature]: { ...rule, ...('models' in rule && { models: rest }) } }),
+    });
+
+    const listed = (await listings[feature]()).map(({ id }) => ({ id }));
+    for (const viaApiKey of [false, true]) {
+      const offered = await filterAdmittedMediaModels(user, listed, null, { feature, viaApiKey });
+      const admitted: string[] = [];
+      for (const id of all) {
+        const verdict = mediaModelAdmissionFor(feature).isAdmitted('user-1', id, false, null, undefined, viaApiKey);
+        if (await verdict) admitted.push(id);
+      }
+      expect(offered.map(model => model.id)).toEqual(admitted);
+      if (!viaApiKey) expect(listed).toEqual(offered);
+    }
+  });
+
+  it('keeps the platform allowlist for a two-argument admission', async () => {
+    const admission = await createModelAdmission(user, undefined);
+    await expect(admission.admits('music_v1')).resolves.toBe(false);
+    await expect(admission.admits('cheap-text')).resolves.toBe(true);
   });
 });

@@ -141,6 +141,11 @@ re-deciding per endpoint:
 | `end_user_id` sent on a credential other than an API key holding `ai:end-user-id` (a well-formed value) | `400` | `end_user_id_not_allowed` |
 | `end_user_id` that is not 1-64 characters of letters, digits, `_`, `:` and `-` (checked before the credential) | `400` | `invalid_end_user_id` |
 | The model's provider is not configured on this deployment, or the self-hosted model server that lists it (Ollama, local image) is unreachable | `503` | `provider_not_configured` |
+| Every voice call slot on the deployment (or the free-account share) is in use, so a voice call cannot start (`Retry-After`) | `503` | `voice_capacity_reached` |
+| The voice provider failed to open a call, or its agent cannot take calls (`Retry-After`) | `503` | `voice_provider_unavailable` |
+| The caller already has as many voice calls open as one account may | `403` | `voice_user_limit` |
+| Voice is paused for free accounts until the voice plan's minutes reset (paid accounts are not affected) | `403` | `voice_free_paused` |
+| Free account has used its voice minutes for the UTC day, so a voice call cannot start (`Retry-After` is the next UTC midnight; paid accounts are not affected) | `429` | `voice_free_daily_limit` |
 | Insufficient credits | `422` | `insufficient_credits` |
 | Spend cap exceeded | `422` | `spend_cap_exceeded` |
 | An admin paused spending for the account, organization or API key | `403` | `spend_frozen` (the body carries `frozenScope`: `user`, `organization` or `api_key`, and `frozenAt`; never the reason; not retryable) |
@@ -167,7 +172,7 @@ re-deciding per endpoint:
 | A run budget change that does not raise it: the new budget is not above the current one, or the run was minted without a budget | `409` | `run_budget_not_raised` |
 | Malformed path/query resource id | `404` | - |
 | Concurrent write lost to another request on the same resource | `409` | - (the loser undoes any side effect, such as refunding a credit reserve; callers retry) |
-| Free-tier account calls a model that needs a paid plan (admin-set free-tier allowlist) | `403` | `model_requires_subscription` (upgrade, or choose a free-tier model from `GET /api/v1/models`) |
+| Free-tier account calls a model that needs a paid plan (admin-set free-tier allowlist and per-feature rules), or calls with an API key a feature whose rule makes key calls paid-only | `403` | `model_requires_subscription` (upgrade, or choose a free-tier model from `GET /api/v1/models`; `reason: "api_key_requires_subscription"` means the feature takes no API key calls from free accounts, so another model does not help) |
 | Org-billed API key names a billing organization other than its own | `403` | `billing_organization_mismatch` |
 | The caller's organization policy does not allow the requested model | `403` | `org_model_not_allowed` (choose a model from `GET /api/v1/models`, which lists only allowed ones) |
 | The request names a built-in tool the caller's organization policy does not allow | `403` | `org_tool_not_allowed` (drop the tool from the request) |

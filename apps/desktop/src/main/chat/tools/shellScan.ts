@@ -132,6 +132,8 @@ export interface ShellCommand {
   deletes?: true;
   /** For a deleting part: the paths it names and the folder it runs in, so a delete is placed on its own. */
   deletedPlaces?: string[];
+  /** A program a `find` action runs, listed after the find's own part. sandboxRouting.ts routes by the find alone. */
+  runByFind?: true;
   /** This part only reads, by the same test as `ShellScan.readOnly`, which holds when every part does and nothing else writes. */
   readOnly?: true;
 }
@@ -1120,6 +1122,250 @@ const BRACED_ASSIGNMENT = { test: (word: string): boolean => /,|\.\./.test(BRACE
 function ansiCQuoted(root: Node, command: string): boolean {
   if (root.hasError) return command.includes("$'");
   return root.descendantsOfType('ansi_c_string').length > 0;
+}
+
+/** Text that starts a command or process substitution. */
+const SUBSTITUTION_START = /^(?:\$\(|`|[<>]\()/;
+
+/** `${x@P}` expands the value as a prompt, which runs the substitutions in it; no other `@` operator evaluates one. */
+const PROMPT_TRANSFORM = /\$\{!?(?:\w+|[@*#?$!-])(?:\[[^]*?\])?@P\}/y;
+
+const isBacktickSubstitution = (node: Node): boolean =>
+  node.type === 'command_substitution' && node.text.startsWith('`');
+
+/** Whether a backtick substitution sits somewhere above `node`. */
+function insideBackticks(node: Node): boolean {
+  for (let up = node.parent; up !== null; up = up.parent) {
+    if (isBacktickSubstitution(up)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether bash reads a single-quoted or ANSI-C string node as quoted text. Inside double quotes, or a here-doc body,
+ * its quotes are not quoting for every parameter-expansion operator. Inside backticks bash removes backslashes and
+ * ends a substitution at the next backtick before the inner shell reads the text, so the parse does not say where a
+ * quote ends and none counts.
+ */
+function quotedText(node: Node): boolean {
+  if (insideBackticks(node)) return false;
+  for (let up = node.parent; up !== null; up = up.parent) {
+    if (up.type === 'string' || up.type === 'heredoc_body') return false;
+    if (up.type === 'command_substitution' || up.type === 'process_substitution') return true;
+  }
+  return true;
+}
+
+/** The here-doc bodies bash does not expand, as their delimiter is quoted. */
+function quotedHeredocBodies(root: Node): Node[] {
+  return root
+    .descendantsOfType('heredoc_redirect')
+    .filter(redirect => /['"\\]/.test(redirect?.descendantsOfType('heredoc_start')[0]?.text ?? ''))
+    .flatMap(redirect => redirect?.descendantsOfType('heredoc_body') ?? [])
+    .filter((body): body is Node => body !== null);
+}
+
+/**
+ * Whether the script holds substitution text (`$(`, a backtick, `<(`, `>(`) that no substitution node's own delimiters,
+ * quoted string, comment, quoted here-doc body or backslash escape covers, or a prompt transform none of the last
+ * four covers. Bash may run such text while the scan lists no command for it, so the call is not fully read. A
+ * substitution node covers only its delimiters: its content is checked like any other text, so a substitution nested
+ * in it is found too.
+ */
+function holdsUncoveredSubstitutionText(root: Node): boolean {
+  const base = root.startIndex;
+  const text = root.text;
+  const covered = new Uint8Array(text.length);
+  const cover = (from: number, to: number): void => {
+    covered.fill(1, Math.max(0, from - base), Math.max(0, to - base));
+  };
+  for (const node of root.descendantsOfType(['raw_string', 'ansi_c_string'])) {
+    if (node !== null && quotedText(node)) cover(node.startIndex, node.endIndex);
+  }
+  // Bash ends a backtick substitution at the next backtick even inside a comment, so one there hides nothing.
+  for (const node of root.descendantsOfType('comment')) {
+    if (node !== null && !insideBackticks(node)) cover(node.startIndex, node.endIndex);
+  }
+  // A backtick substitution has one delimiter at each end; the others open with two characters.
+  const backticked = new Set<number>();
+  for (const node of root.descendantsOfType(['command_substitution', 'process_substitution'])) {
+    if (node === null) continue;
+    if (node.text.startsWith('`')) {
+      // A backtick inside a backtick substitution ends it for bash, so the parse's nesting is not trusted.
+      if (!insideBackticks(node)) {
+        cover(node.startIndex, node.startIndex + 1);
+        cover(node.endIndex - 1, node.endIndex);
+      }
+      for (let at = node.startIndex + 1; at < node.endIndex - 1; at++) backticked.add(at - base);
+    } else {
+      cover(node.startIndex, node.startIndex + 2);
+    }
+  }
+  // `$((` opens arithmetic, whose own substitutions are nodes inside it.
+  for (const node of root.descendantsOfType('arithmetic_expansion')) {
+    if (node !== null) cover(node.startIndex, node.startIndex + 3);
+  }
+  for (const body of quotedHeredocBodies(root)) cover(body.startIndex, body.endIndex);
+  for (let at = 0; at < text.length; at++) {
+    if (covered[at] === 1) continue;
+    if (text[at] === '\\') {
+      // Inside backticks bash removes the backslash first, so what follows it is read as written.
+      if (!backticked.has(at)) at++;
+      continue;
+    }
+    if (SUBSTITUTION_START.test(text.slice(at, at + 2))) return true;
+    PROMPT_TRANSFORM.lastIndex = at;
+    if (PROMPT_TRANSFORM.test(text)) return true;
+  }
+  return false;
+}
+
+/** The start of an ANSI-C string that is empty or holds anything but the listed plain characters and `\n`, `\t`, `\r`. */
+const UNLISTED_ANSI_C = /\$'(?!(?:[\w .,:/+%-]|\\[ntr])+')/;
+
+const ESCAPED_BRACE = /(?<!\\)(?:\\\\)*\\\}/;
+
+const BRACELESS_QUOTES = /'[^'}]*'|"[^"}]*"/g;
+
+/**
+ * Whether bash may read the expansion `text` on past the `}` the parse ends it at: a `}` in it is escaped or quoted, a
+ * quote in it is escaped or left open, it opens more expansions than it closes, or it holds a `$[ ]` or a function
+ * substitution (`${ cmd; }`, `${|cmd; }`), which may hold a `}`.
+ */
+const mayReadOn = (text: string): boolean =>
+  ESCAPED_BRACE.test(text) ||
+  /\\['"]/.test(text) ||
+  /['"]/.test(text.replace(BRACELESS_QUOTES, '')) ||
+  text.split('${').length > text.split('}').length ||
+  text.includes('$[') ||
+  /\$\{[\s|]/.test(text);
+
+/**
+ * Whether an expansion holds an ANSI-C string (`$'...'`) with content off the list above; such a call is not fully
+ * read. Matched on source text, because the parse gives a pattern operand, or the right side of `=~`, as one `regex`
+ * token with no string node in it. So a `$` closing a plain quoted string counts too, unless the parse has a node for
+ * that string and bash reads it as quoted. After an expansion bash may read on past, or one inside backticks that hold
+ * a backslash, the parse's quoting is not trusted: every `$'` from there to the end of the script counts. The same goes
+ * for a `${` the parse has no node for, as in `"$${x}"` and some here-doc bodies.
+ */
+function holdsUnlistedAnsiCInExpansion(root: Node): boolean {
+  const base = root.startIndex;
+  const source = root.text;
+  const chars = source.split('');
+  for (const node of root.descendantsOfType('raw_string')) {
+    // The opening quote stays, so a `$` just before it still counts.
+    if (node !== null && quotedText(node)) chars.fill(' ', node.startIndex + 1 - base, node.endIndex - base);
+  }
+  const unquoted = chars.join('');
+  let end = -1;
+  for (const node of root.descendantsOfType(['expansion', 'regex'])) {
+    // Preorder: a node starting before `end` sits inside one already checked.
+    if (node === null || node.startIndex < end) continue;
+    const open = node.text.indexOf('${');
+    if (open === -1) continue;
+    end = node.endIndex;
+    const from = node.startIndex - base + open;
+    chars.fill(' ', from, end - base);
+    const text = source.slice(from, end - base);
+    const close = text.lastIndexOf('}') + 1;
+    const openEnded = close === 0 || mayReadOn(text.slice(0, close));
+    if (UNLISTED_ANSI_C.test(openEnded ? source.slice(from) : unquoted.slice(from, from + close))) return true;
+  }
+  // Bash removes a level of backslashes inside backticks before it reads the text, so `\${` opens an expansion there.
+  for (const node of root.descendantsOfType('command_substitution')) {
+    if (node === null || !isBacktickSubstitution(node) || !node.text.includes('\\')) continue;
+    const open = node.text.indexOf('${');
+    if (open !== -1 && UNLISTED_ANSI_C.test(source.slice(node.startIndex - base + open))) return true;
+  }
+  const comments = root.descendantsOfType('comment').filter(node => node !== null && !insideBackticks(node));
+  for (const node of [...comments, ...quotedHeredocBodies(root)]) {
+    if (node !== null) chars.fill(' ', node.startIndex - base, node.endIndex - base);
+  }
+  const uncovered = chars.join('').indexOf('${');
+  return uncovered !== -1 && UNLISTED_ANSI_C.test(source.slice(uncovered));
+}
+
+/**
+ * Node types a comment may sit under and still be a comment to every bash: statement containers, the words
+ * and redirects that carry a substitution, and the array literal. Any other ancestor (a subscript, an
+ * arithmetic expansion, a `[[ ]]` test) is text bash scans for its own closing bracket, so a `#` there may
+ * not be a comment and the text after it may run unlisted.
+ */
+const COMMENT_CONTAINERS = new Set([
+  'program',
+  'list',
+  'pipeline',
+  'command',
+  'negated_command',
+  'redirected_statement',
+  'subshell',
+  'compound_statement',
+  'if_statement',
+  'elif_clause',
+  'else_clause',
+  'for_statement',
+  'while_statement',
+  'case_statement',
+  'case_item',
+  'do_group',
+  'function_definition',
+  'array',
+  'variable_assignment',
+  'declaration_command',
+  'string',
+  'concatenation',
+  'file_redirect',
+  'command_substitution',
+]);
+
+/**
+ * Whether the script has a comment bash may not read as one. Allowlist: every ancestor up to the root must be
+ * a container above, none may be a process substitution, and the
+ * character before the `#` must be the start of the script or a blank (space, tab, newline), or, outside any
+ * substitution, one of `; & | (`. Bash starts a comment only where a word starts, and bash 3.2, the macOS
+ * `/bin/bash`, takes a `#` glued to a character inside `$( )` or `<( )` as an ordinary character. In a `${ }`
+ * operand the parse has no comment node; the operand-substitution rule reads those.
+ */
+function holdsUntrustedComment(root: Node, command: string): boolean {
+  return root.descendantsOfType('comment').some(comment => {
+    if (comment === null) return false;
+    let insideSubstitution = false;
+    for (let up = comment.parent; up !== null; up = up.parent) {
+      if (!COMMENT_CONTAINERS.has(up.type)) return true;
+      if (up.type === 'command_substitution') insideSubstitution = true;
+      // Bash 3.2 ends a process substitution at the first `)`, even inside a comment.
+      if (up.type === 'process_substitution') return true;
+    }
+    if (comment.startIndex === 0) return false;
+    const before = command.charAt(comment.startIndex - 1);
+    if (' \t\n'.includes(before)) return false;
+    return insideSubstitution || !';&|('.includes(before);
+  });
+}
+
+/**
+ * Whether a process substitution follows an assignment with no blank between, as in `x=a<(k1) k0`. Bash reads the
+ * whole word as the value and runs `k0` as the program; the parse names the substitution as the program.
+ */
+function processSubstitutionGluedToAssignment(root: Node): boolean {
+  return root.descendantsOfType('command').some(command => {
+    const name = command?.childForFieldName('name');
+    if (!command || !name || !/^[<>]\(/.test(name.text)) return false;
+    return command.namedChildren.some(
+      child => child?.type === 'variable_assignment' && child.endIndex === name.startIndex
+    );
+  });
+}
+
+/** The process substitutions in `node` that no other substitution in it encloses. */
+function outermostProcessSubstitutions(node: Node): Node[] {
+  return node.descendantsOfType('process_substitution').filter((inner): inner is Node => {
+    if (inner === null) return false;
+    for (let up = inner.parent; up !== null && up.id !== node.id; up = up.parent) {
+      if (up.type === 'process_substitution' || up.type === 'command_substitution') return false;
+    }
+    return true;
+  });
 }
 
 /**
@@ -2492,7 +2738,10 @@ export function findActions(args: readonly string[]): {
   for (let at = 0; at < words.length; at++) {
     const word = words[at] as string;
     if (/^-(exec|execdir|ok|okdir)$/.test(word)) {
-      const end = words.findIndex((value, index) => index > at && (value === ';' || value === '+'));
+      // `+` ends the action only straight after `{}`; anywhere else it is an argument.
+      const end = words.findIndex(
+        (value, index) => index > at && (value === ';' || (value === '+' && words[index - 1] === '{}'))
+      );
       if (end === -1) return { reach: 'write', untrackable: true, writer, removes, reads, runs };
       const inner = args.slice(at + 1, end);
       const values = words.slice(at + 1, end);
@@ -2546,6 +2795,18 @@ export function findActions(args: readonly string[]): {
     }
   }
   return { reach: write ? 'write' : 'read', untrackable, writer, removes, reads, runs };
+}
+
+/**
+ * Whether a jq or gh call has a word the hard floor may hold as a filter that reads the environment or comes from
+ * stdin. Wider than hardFloor.ts `readsEnvironment`, which decides; must stay in sync with it.
+ */
+function mayFilterEnvironment(tokens: readonly string[]): boolean {
+  const [program = '', ...args] = withoutWrappers(tokens);
+  if (!['jq', 'gh'].includes(programName(unquote(program)))) return false;
+  return args.some(
+    arg => /\$'|^\$"/.test(arg) || /\benv\b|\/dev\/(stdin|fd\/)|^(--jq=|-[a-z]*q)?-$/i.test(wordValue(arg))
+  );
 }
 
 /** Programs that delete each operand's whole tree, as `rm -rf` does. */
@@ -9334,7 +9595,10 @@ export async function scanShell(
         toplevels.set(state.cwd, wslLocation(state.cwd) ? null : await gitToplevel(state.cwd));
       }
       for (const child of node.children) {
-        if (child && child.type !== 'command_name') await visit(child);
+        if (!child) continue;
+        if (child.type !== 'command_name') await visit(child);
+        // Bash runs a process substitution in the program's place before it looks the program up.
+        else for (const inner of outermostProcessSubstitutions(child)) await visit(inner);
       }
 
       const tokens = node.children.some(child => child?.type === 'command_name') ? words(node) : [];
@@ -10109,6 +10373,25 @@ export async function scanShell(
       commands.push(entry);
       if (runsOpaqueScript(name, wrappedRest)) actingScripts.add(entry);
       entries.set(node.id, { entry, original });
+      for (const found of findRun?.runs ?? []) {
+        // One that only reads is left to the find's own entry, so a rule for find still covers the call.
+        if (found.length === 0 || (onlyReads(found) && !mayFilterEnvironment(found))) continue;
+        const text = commandTokens(found);
+        const [foundProgram = '', ...foundArgs] = withoutWrappers(found);
+        const form = opaqueForm(found);
+        commands.push({
+          text: text.join(' '),
+          always: `${arityPrefix(text).join(' ')} *`,
+          coverable:
+            coverable &&
+            droppedOnlySafeOptions(found) &&
+            gitConfigProgram([foundProgram, ...foundArgs]) === null &&
+            !runsOpaqueScript(programName(unquote(foundProgram)), foundArgs),
+          words: found.join(' '),
+          runByFind: true,
+          ...(form ? { opaque: form } : {}),
+        });
+      }
       const reason =
         [tokens, ...(findRun?.runs ?? [])].map(run => outboundReason(run, readsStdin(node))).find(Boolean) ?? null;
       if (reason || assigns || arithmetic || !containedCommand(tokens)) potentialOutbound = true;
@@ -11214,9 +11497,12 @@ export async function scanShell(
       );
     };
 
+    // `node.parent` costs the node's depth, so asking it of every node is quadratic on a deeply nested script.
+    const topLevel = new Set(tree.rootNode.children.map(child => child?.id));
+
     const visitNode = async (node: Node): Promise<void> => {
       if (!state.lost) visited.add(state.cwd);
-      if (node.parent?.type === 'program') {
+      if (topLevel.has(node.id)) {
         for (const [name, statement] of tempBindings) {
           if (statement === node.id) continue;
           literalBindings.delete(name);
@@ -11531,6 +11817,15 @@ export async function scanShell(
       }
     }
     if (homeGuessed) return null;
+    if (
+      holdsUncoveredSubstitutionText(tree.rootNode) ||
+      holdsUnlistedAnsiCInExpansion(tree.rootNode) ||
+      holdsUntrustedComment(tree.rootNode, command) ||
+      processSubstitutionGluedToAssignment(tree.rootNode)
+    ) {
+      unreadCode = true;
+      unreadOperands++;
+    }
     const unreadScript = unreadOperands > claimedUnread || (unreadOperands > 0 && ranLost);
     // Anywhere in the script, whatever statement it is on, or in a script it runs.
     const argumentsAfterRedirect =

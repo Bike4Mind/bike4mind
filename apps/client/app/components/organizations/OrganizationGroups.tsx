@@ -1,13 +1,16 @@
-import { FC, useMemo, useState } from 'react';
+import { FC, useMemo } from 'react';
 import { Autocomplete, Card, FormControl, FormHelperText, FormLabel, Stack, Typography } from '@mui/joy';
 import { IOrganizationDocument, IUserDocument, WithId, orgAclRowConfersMembership } from '@bike4mind/common';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useGetOrganizationUsers } from '@client/app/hooks/data/user';
-import { setOrganizationAdmins } from '@client/app/utils/groupsAPICalls';
+import { setOrganizationAdmins, setOrganizationPublishers } from '@client/app/utils/groupsAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
+import { useUser } from '@client/app/contexts/UserContext';
 import { OrganizationGroupsList } from './OrganizationGroupsList';
+import OrgPublishersEditor from './OrgPublishersEditor';
 import OrgFormSaveBar from './OrgFormSaveBar';
+import { useStagedIds } from './useStagedIds';
 
 interface OrganizationGroupsProps {
   organization: WithId<IOrganizationDocument>;
@@ -27,6 +30,7 @@ const OrganizationGroups: FC<OrganizationGroupsProps> = ({ organization, canSetA
   const orgId = organization.id;
 
   const { data: members = [] } = useGetOrganizationUsers(orgId);
+  const { currentUser } = useUser();
 
   // The admins route validates against organization.users alone (the billing owner is never a
   // member row), so the picker must offer only real members or the owner would 400. Mirrors the
@@ -55,14 +59,64 @@ const OrganizationGroups: FC<OrganizationGroupsProps> = ({ organization, canSetA
     onError: error => toast.error(getErrorMessage(error)),
   });
 
+  const publishersMutation = useMutation({
+    mutationFn: (publisherUserIds: string[]) => setOrganizationPublishers(orgId, publisherUserIds),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['organizations'] });
+      toast.success('Publishers updated');
+    },
+    onError: () => toast.error("Couldn't update publishers. Try again."),
+  });
+
+  // Both cards share ONE save bar: it assumes one form per tab, and two bars would stack and double-guard.
+  const admins = useStagedIds(organization.adminUserIds ?? []);
+  const publishers = useStagedIds(organization.publisherUserIds ?? []);
+  const showsPublishers = canSetAdmins && organization.officialPublishing?.enabled === true;
+  const adminsChangeCount = canSetAdmins ? admins.changeCount : 0;
+  const publishersChangeCount = showsPublishers ? publishers.changeCount : 0;
+
+  const saveChanges = async () => {
+    // Each mutation's onError already toasts; a failed list keeps its edits (they only reset on a
+    // persisted change) and must not stop the other list from saving.
+    if (adminsChangeCount > 0) {
+      await adminsMutation.mutateAsync(admins.selected).catch(() => undefined);
+    }
+    if (publishersChangeCount > 0) {
+      await publishersMutation.mutateAsync(publishers.selected).catch(() => undefined);
+    }
+  };
+
   return (
     <Stack spacing={3} data-testid="org-groups-section">
       {canSetAdmins && (
         <OrgAdminsEditor
+          members={members}
+          assignableMembers={assignableMembers}
+          selected={admins.selected}
+          onSelectedChange={admins.setSelected}
+        />
+      )}
+
+      {showsPublishers && (
+        <OrgPublishersEditor
           organization={organization}
           members={members}
           assignableMembers={assignableMembers}
-          adminsMutation={adminsMutation}
+          viewerIsOwner={currentUser?.id === organization.userId}
+          selected={publishers.selected}
+          onSelectedChange={publishers.setSelected}
+        />
+      )}
+
+      {canSetAdmins && (
+        <OrgFormSaveBar
+          count={adminsChangeCount + publishersChangeCount}
+          pending={adminsMutation.isPending || publishersMutation.isPending}
+          onSave={saveChanges}
+          onDiscard={() => {
+            admins.discard();
+            publishers.discard();
+          }}
         />
       )}
 
@@ -73,30 +127,13 @@ const OrganizationGroups: FC<OrganizationGroupsProps> = ({ organization, canSetA
 
 /** Add/remove org managers (stored as `adminUserIds`; billing owner + platform admin only). */
 const OrgAdminsEditor: FC<{
-  organization: WithId<IOrganizationDocument>;
   /** The whole org roster - resolves the CURRENT appointments to chips, eligible or not. */
   members: IUserDocument[];
   /** The subset that may be newly appointed (see `orgAclRowConfersMembership` at the call site). */
   assignableMembers: IUserDocument[];
-  adminsMutation: { mutate: (ids: string[]) => void; isPending: boolean };
-}> = ({ organization, members, assignableMembers, adminsMutation }) => {
-  const current = organization.adminUserIds ?? [];
-  const [selected, setSelected] = useState<string[]>(current);
-
-  // Resync when the persisted set changes underneath us. PUT /admins is a FULL REPLACE, so without
-  // this a stale `selected` would (a) display the wrong roster and (b) mark itself dirty on its
-  // own - one click then silently de-appoints whoever was added elsewhere. Adjust-during-render
-  // rather than an effect so the first paint after a refetch is already correct.
-  const currentKey = [...current].sort().join(',');
-  const [syncedKey, setSyncedKey] = useState(currentKey);
-  if (currentKey !== syncedKey) {
-    setSyncedKey(currentKey);
-    setSelected(current);
-  }
-
-  // Appointments added plus appointments removed: the number the save bar reports.
-  const changeCount =
-    selected.filter(id => !current.includes(id)).length + current.filter(id => !selected.includes(id)).length;
+  selected: string[];
+  onSelectedChange: (ids: string[]) => void;
+}> = ({ members, assignableMembers, selected, onSelectedChange }) => {
   // Eligibility narrows the OPTIONS only; the chips resolve against the full roster. Narrowing both
   // would turn a display filter into a write: an admin appointed before the eligibility rule existed
   // stays in `selected` but renders no chip, so the next unrelated edit rebuilds `selected` from the
@@ -109,38 +146,30 @@ const OrgAdminsEditor: FC<{
   ];
 
   return (
-    <>
-      <Card variant="outlined" sx={{ p: 2 }} data-testid="org-admins-card">
-        <Stack spacing={1.5}>
-          <Typography level="title-md">Team Managers</Typography>
-          <FormControl>
-            <FormLabel>Managers</FormLabel>
-            <Autocomplete
-              multiple
-              options={options}
-              value={selectedMembers}
-              getOptionLabel={member => member.name || member.email || member.id}
-              isOptionEqualToValue={(option, value) => option.id === value.id}
-              onChange={(_event, value) => setSelected(value.map(member => member.id))}
-              placeholder={selectedMembers.length ? '' : 'Add managers'}
-              data-testid="org-admins-input"
-            />
-            <FormHelperText>
-              Managers manage members, groups, team policies, API keys and team content (including GitHub and Drive
-              sources for team data lakes), and can view usage and the audit trail. Billing stays with the billing owner
-              and billing managers, and integrations and their secrets with the billing owner. Adding a billing manager
-              here makes them a manager instead.
-            </FormHelperText>
-          </FormControl>
-        </Stack>
-      </Card>
-      <OrgFormSaveBar
-        count={changeCount}
-        pending={adminsMutation.isPending}
-        onSave={() => adminsMutation.mutate(selected)}
-        onDiscard={() => setSelected(current)}
-      />
-    </>
+    <Card variant="outlined" sx={{ p: 2 }} data-testid="org-admins-card">
+      <Stack spacing={1.5}>
+        <Typography level="title-md">Team Managers</Typography>
+        <FormControl>
+          <FormLabel>Managers</FormLabel>
+          <Autocomplete
+            multiple
+            options={options}
+            value={selectedMembers}
+            getOptionLabel={member => member.name || member.email || member.id}
+            isOptionEqualToValue={(option, value) => option.id === value.id}
+            onChange={(_event, value) => onSelectedChange(value.map(member => member.id))}
+            placeholder={selectedMembers.length ? '' : 'Add managers'}
+            data-testid="org-admins-input"
+          />
+          <FormHelperText>
+            Managers manage members, groups, team policies, API keys and team content (including GitHub and Drive
+            sources for team data lakes), and can view usage and the audit trail. Billing stays with the billing owner
+            and billing managers, and integrations and their secrets with the billing owner. Adding a billing manager
+            here makes them a manager instead.
+          </FormHelperText>
+        </FormControl>
+      </Stack>
+    </Card>
   );
 };
 

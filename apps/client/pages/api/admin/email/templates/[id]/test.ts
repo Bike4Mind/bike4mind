@@ -2,12 +2,14 @@ import { emailTemplateRepository } from '@bike4mind/database';
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { queuedMailer } from '@bike4mind/server-utils/utils/mailer/queuedMailer';
-import { escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
-import { ApiKeyScope } from '@bike4mind/common';
+import { personalizeCampaignContent } from '@bike4mind/server-utils/email/renderCampaign';
+import { resolveCampaignSender, resolveSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
+import { ApiKeyScope, EMAIL_CAMPAIGNS_MANAGE } from '@bike4mind/common';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { assertTestAddressesAllowed, campaignSenderOf } from '@bike4mind/server-utils/email/campaignSendSafeguards';
 
 const handler = adminApi({
-  adminPermissions: { POST: 'settings:manage' },
+  adminPermissions: { POST: EMAIL_CAMPAIGNS_MANAGE },
   auth: true,
   requiredScopes: [ApiKeyScope.ADMIN],
 }).post(async (req, res) => {
@@ -24,40 +26,37 @@ const handler = adminApi({
     throw new BadRequestError('Invalid email address format');
   }
 
+  // A key (even `admin:*`) sends a template test to staff addresses only, like every other key send.
+  assertTestAddressesAllowed(campaignSenderOf(req), [email]);
+
   const template = await emailTemplateRepository.findById(id);
   if (!template) {
     throw new NotFoundError('Template not found');
   }
 
-  // Render template with test data
-  let htmlContent = template.htmlContent;
-  let subject = template.subject;
-
-  const testData: Record<string, string> = {
-    userName: 'Test User',
-    userFirstName: 'Test',
-    userEmail: email,
-    appName: process.env.APP_NAME || '',
-    date: new Date().toLocaleDateString(),
+  const rendered = personalizeCampaignContent({
+    template,
+    variables: {
+      userName: 'Test User',
+      userFirstName: 'Test',
+      userEmail: email,
+      appName: process.env.APP_NAME || '',
+      date: new Date().toLocaleDateString(),
+    },
     unsubscribeUrl: '#unsubscribe-test',
-  };
-
-  // Replace variables
-  Object.entries(testData).forEach(([key, value]) => {
-    const regex = new RegExp(`{{${key}}}`, 'g');
-    // Function replacers so a `$` in a value is not read as a replacement pattern.
-    htmlContent = htmlContent.replace(regex, () => escapeHtml(value));
-    subject = subject.replace(regex, () => value);
+    webVersionUrl: '#web-version-test',
   });
 
   // Add test indicator to subject
-  subject = `[TEST] ${subject}`;
+  const subject = `[TEST] ${rendered.subject}`;
 
   try {
     const result = await queuedMailer.sendEmail(email, {
       subject,
-      html: htmlContent,
-      text: template.textContent || undefined,
+      html: rendered.html,
+      text: rendered.text,
+      // The same From and Reply-To a campaign from this template sends with (emailBatch.ts).
+      ...resolveCampaignSender(template, await resolveSendingPolicy()),
     });
 
     if (result === false) {

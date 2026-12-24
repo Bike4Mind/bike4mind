@@ -24,7 +24,7 @@ import HighlanderFocus from '@client/app/components/HighlanderFocus';
 import VoiceDebugDrawer from '@client/app/components/Session/VoiceSessionModal/VoiceDebugDrawer';
 import { SessionBottomModals } from './SessionBottomModals';
 import { SessionFilePond } from './SessionFilePond';
-import { cancelComposerUpload } from './uploadComposerFile';
+import { cancelComposerUpload, deleteComposerFile } from './uploadComposerFile';
 import { SessionToolbar } from './SessionToolbar';
 import { useAdvancedAISettings } from '@client/app/components/Session/AdvancedAISettings';
 import { MessageFileThumbnails } from '@client/app/components/Session/MessageFileThumbnails';
@@ -56,7 +56,7 @@ import { useSessionContextUsage } from '@client/app/hooks/useSessionContextUsage
 import { useAttachmentFitWarning } from '@client/app/hooks/useAttachmentFitWarning';
 import { MemberCreditBudgetNote } from '../MemberCreditBudgetNote';
 import { buildSortedKnowledgeItems } from '@client/app/utils/knowledgeViewerSorting';
-import { deleteFileUtility, getFabFilesFromServerByIds } from '@client/app/utils/filesAPICalls';
+import { getFabFilesFromServerByIds } from '@client/app/utils/filesAPICalls';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -100,6 +100,7 @@ import ComposerStatusLine from './ComposerStatusLine';
 import NotebookFilesChip from './NotebookFilesChip';
 import CreditBalanceChip from '@client/app/components/Session/CreditButton';
 import ResearchModeIndicator from '@client/app/components/Session/AISettings/ResearchModeIndicator';
+import DeepResearchIndicator from '@client/app/components/Session/AISettings/DeepResearchIndicator';
 import { pickerAttachedAgents } from './resolveDispatchAgent';
 import { SlashCommandSuggestions } from '@client/app/components/common/CommandSuggestions';
 import { useContentTransformDetector } from '@client/app/hooks/useContentTransformDetector';
@@ -119,9 +120,12 @@ type Props = {
   enableFileAttachments?: boolean;
   /** The session the host shows (SessionContainer's currentSessionId); see composerDraftSessionId. */
   openingSessionId?: string;
+  /** Size the composer to its parent instead of the screen on phones; for hosts narrower than the viewport. */
+  fillParent?: boolean;
 };
 
-const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments = true, openingSessionId }, ref) => {
+const SessionBottom = forwardRef<HTMLDivElement, Props>((props, ref) => {
+  const { enableFileAttachments = true, openingSessionId, fillParent = false } = props;
   const { t } = useTranslation();
   const { mutate: logEvent } = useLogEvent();
   const { currentSession, currentSessionId, setCurrentSession, workBenchAgents } = useSessions();
@@ -703,6 +707,7 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
                 setOpen={setFilesDropdownOpen}
               />
               <ResearchModeIndicator />
+              <DeepResearchIndicator />
             </>
           }
           right={
@@ -717,19 +722,27 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
               {/* The expired-cache hint hangs off the TTL chip, which every Claude chat has. */}
               {promptCache.ttlChip && (
                 <PromptCacheExpiryHint credits={creditUi.replaceComposer ? null : promptCache.cacheExpiryCredits}>
-                  <PromptCacheTtlChip {...promptCache.ttlChip} />
+                  <PromptCacheTtlChip
+                    {...promptCache.ttlChip}
+                    showTooltip={creditUi.replaceComposer || promptCache.cacheExpiryCredits === null}
+                  />
                 </PromptCacheExpiryHint>
               )}
               <CreditBalanceChip session={currentSession} />
             </>
           }
-          sx={aboveBoxSx}
+          // Phones, docked and floating draw the box without side frames (its sx below), so there the
+          // line meets the box's content instead, at its inner padding.
+          sx={[
+            aboveBoxSx,
+            (isCompactLayout || isMobile || isDockedLayout || isFloatingLayout) && { px: isPWA ? '24px' : '12px' },
+          ]}
         />
         <Stack
           className="session-bottom-container"
           data-testid="session-bottom-container"
           sx={theme => ({
-            width: isMobile ? '100vw' : '100%',
+            width: isMobile && !fillParent && !isDockedLayout && !isFloatingLayout ? '100vw' : '100%',
             // Docked/floating panels are already width-constrained; capping the input
             // at 950px would leave visible panel-background gutters beside it.
             maxWidth: promptBarMaxWidth,
@@ -865,11 +878,11 @@ const SessionBottom = forwardRef<HTMLDivElement, Props>(({ enableFileAttachments
                                   ? removeFromNotebookContext(currentSessionId, fileId).catch(() => {})
                                   : Promise.resolve();
 
-                              void stripped.then(() =>
-                                deleteFileUtility(fileId).catch(err => {
+                              void stripped
+                                .then(() => deleteComposerFile(fileId, queryClient))
+                                .catch(err => {
                                   console.error('Failed to delete file:', err);
-                                })
-                              );
+                                });
                             }}
                             onClick={file => {
                               // First ensure the KnowledgeViewer is open by setting layout to vertical

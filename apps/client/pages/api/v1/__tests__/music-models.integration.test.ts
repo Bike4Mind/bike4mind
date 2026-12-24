@@ -53,6 +53,7 @@ vi.mock('@bike4mind/server-utils/musicGenerations/listUsableMusicModels', async 
 );
 vi.mock('@server/auth/auth', async orig => (await import('@server/generations/__test__/routeHarness')).authMock(orig));
 
+import { filterAdmittedMediaModels } from '@bike4mind/server-utils/billing/assertMediaModelAdmission';
 import handler from '../music-models';
 
 describe('GET /api/v1/music-models', () => {
@@ -66,6 +67,12 @@ describe('GET /api/v1/music-models', () => {
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toEqual({ models: [{ id: 'lyria-3.5' }] });
     expect(h.listUsableMusicModels).toHaveBeenCalledWith('user-1', expect.anything());
+    expect(filterAdmittedMediaModels).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user-1' }),
+      expect.any(Array),
+      null,
+      { feature: 'music', viaApiKey: true }
+    );
   });
 
   it('403s a key without ai:generate', async () => {

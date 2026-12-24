@@ -232,6 +232,17 @@ describe('first-session feature defaults', () => {
   });
 });
 
+describe('Explore platform switch', () => {
+  it('ships off, so a new install has no Explore until an admin turns it on', () => {
+    expect(settingsMap.EnableExplore.defaultValue).toBe(false);
+    expect(settingsMap.EnableExplore.schema.parse(undefined)).toBe(false);
+  });
+
+  it('is readable by signed-in users, who need it to show or hide Explore', () => {
+    expect(userReadableSettingKeys()).toContain('EnableExplore');
+  });
+});
+
 describe('public settings projection (M2.5 security boundary)', () => {
   describe('userReadableSettingKeys', () => {
     it('excludes admin-only operational config a non-admin has no claim to', () => {
@@ -1765,5 +1776,21 @@ describe('ReferralMilestones', () => {
     expect(schema.safeParse('5 friends: 500').success).toBe(false);
     expect(schema.safeParse('5:500, 5:900').success).toBe(false);
     expect(schema.safeParse(500).success).toBe(false);
+  });
+});
+
+describe('freeTierFeatureAccess', () => {
+  const { schema, defaultValue } = settingsMap.freeTierFeatureAccess;
+
+  it('defaults to no rules', () => {
+    expect(schema.parse(defaultValue)).toEqual({});
+  });
+
+  it('reads a value stored as a JSON string', () => {
+    expect(schema.parse('{"tts":{"models":["tts-1"]}}')).toEqual({ tts: { models: ['tts-1'] } });
+  });
+
+  it('rejects an array', () => {
+    expect(schema.safeParse([]).success).toBe(false);
   });
 });

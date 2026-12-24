@@ -167,7 +167,9 @@ describe('POST /api/agents/[id]/generate-avatar - storage quota', () => {
       expect.objectContaining({ id: 'u1' }),
       'test-image-model',
       true,
-      undefined
+      undefined,
+      undefined,
+      { feature: 'image', viaApiKey: false }
     );
     const operations = await h.getOperationsModel.mock.results[0].value;
     expect(operations.llm.complete).not.toHaveBeenCalled();
@@ -193,7 +195,9 @@ describe('POST /api/agents/[id]/generate-avatar - storage quota', () => {
       expect.objectContaining({ id: 'u1' }),
       'test-image-model',
       true,
-      'billing-org'
+      'billing-org',
+      undefined,
+      { feature: 'image', viaApiKey: true }
     );
     expect(reserveRequestCredits).toHaveBeenCalledWith(
       expect.objectContaining({

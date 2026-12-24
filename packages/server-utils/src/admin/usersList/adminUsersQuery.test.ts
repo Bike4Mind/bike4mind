@@ -136,6 +136,60 @@ describe('buildAdminUsersMatch', () => {
       { createdAt: { $lt: new Date('2026-10-27T11:00:00.000Z') } },
     ]);
   });
+
+  it('maps the internal and synthetic flags, an absent flag counting as no', () => {
+    expect(conditionsOf(buildAdminUsersMatch({ isInternal: 'yes', isSynthetic: 'no' }, context))).toEqual([
+      { isInternal: true },
+      { isSynthetic: { $ne: true } },
+    ]);
+    expect(conditionsOf(buildAdminUsersMatch({ isInternal: 'no', isSynthetic: 'yes' }, context))).toEqual([
+      { isInternal: { $ne: true } },
+      { isSynthetic: true },
+    ]);
+  });
+
+  it('maps the last-active and first-value windows, end exclusive', () => {
+    const from = '2026-10-01T00:00:00.000Z';
+    const to = '2026-10-08T00:00:00.000Z';
+    expect(
+      conditionsOf(
+        buildAdminUsersMatch(
+          { lastActiveFrom: from, lastActiveTo: to, firstValueFrom: from, firstValueTo: to },
+          context
+        )
+      )
+    ).toEqual([
+      { lastActiveAt: { $gte: new Date(from), $lt: new Date(to) } },
+      { firstValueAt: { $gte: new Date(from), $lt: new Date(to) } },
+    ]);
+  });
+});
+
+describe('AdminUsersQuerySchema date ranges', () => {
+  const from = '2026-10-01T00:00:00.000Z';
+  const to = '2026-10-08T00:00:00.000Z';
+
+  it.each([
+    ['lastActiveFrom', 'lastActiveTo'],
+    ['firstValueFrom', 'firstValueTo'],
+  ])('accepts a %s..%s window and rejects a half, empty, malformed or reversed one', (fromKey, toKey) => {
+    expect(AdminUsersQuerySchema.safeParse({ [fromKey]: from, [toKey]: to }).success).toBe(true);
+    expect(AdminUsersQuerySchema.safeParse({ [fromKey]: from }).success).toBe(false);
+    expect(AdminUsersQuerySchema.safeParse({ [toKey]: to }).success).toBe(false);
+    expect(AdminUsersQuerySchema.safeParse({ [fromKey]: '', [toKey]: to }).success).toBe(false);
+    expect(AdminUsersQuerySchema.safeParse({ [fromKey]: '2026-10-01', [toKey]: to }).success).toBe(false);
+    expect(AdminUsersQuerySchema.safeParse({ [fromKey]: to, [toKey]: from }).success).toBe(false);
+    expect(AdminUsersQuerySchema.safeParse({ [fromKey]: from, [toKey]: from }).success).toBe(false);
+  });
+
+  it('accepts only yes or no for the internal and synthetic flags', () => {
+    expect(AdminUsersQuerySchema.parse({ isInternal: 'yes', isSynthetic: 'no' })).toMatchObject({
+      isInternal: 'yes',
+      isSynthetic: 'no',
+    });
+    expect(AdminUsersQuerySchema.safeParse({ isInternal: 'true' }).success).toBe(false);
+    expect(AdminUsersQuerySchema.safeParse({ isSynthetic: '' }).success).toBe(false);
+  });
 });
 
 describe('organizationNamesOf', () => {

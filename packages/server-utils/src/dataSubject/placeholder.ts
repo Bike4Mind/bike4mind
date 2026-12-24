@@ -1,5 +1,8 @@
 import { createHash } from 'crypto';
 import { mongoose } from '@bike4mind/database';
+import { DELETED_USER_EMAIL } from './deletedUserEmail';
+
+export { DELETED_USER_EMAIL };
 
 /**
  * What an anonymized reference to an erased person becomes. Fixed values rather than an unset, since
@@ -7,7 +10,6 @@ import { mongoose } from '@bike4mind/database';
  */
 export const DELETED_USER_ID = '0'.repeat(24);
 export const DELETED_USER_OBJECT_ID = new mongoose.Types.ObjectId(DELETED_USER_ID);
-export const DELETED_USER_EMAIL = 'deleted-user@deleted.invalid';
 export const DELETED_USER_NAME = 'Deleted user';
 export const REDACTED_IP = '0.0.0.0';
 export const REDACTED_VALUE = 'redacted';

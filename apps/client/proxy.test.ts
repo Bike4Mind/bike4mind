@@ -16,9 +16,21 @@ vi.mock('next/server', () => {
       response.forwardedRequestHeaders = init?.request?.headers;
       return response;
     }
+
+    static redirect(url: string | URL, status = 307) {
+      const response = new MockNextResponse(undefined, { status });
+      response.headers.set('Location', String(url));
+      return response;
+    }
   }
   return { NextResponse: MockNextResponse };
 });
+
+// What the postbuild step writes over the placeholder (scripts/injectShellScriptHashes.mjs).
+vi.mock('./server/csp/shellScriptHashes', async importOriginal => ({
+  ...(await importOriginal<typeof import('./server/csp/shellScriptHashes')>()),
+  SHELL_SCRIPT_HASHES: 'aGFzaE9uZQ== aGFzaFR3bw==',
+}));
 
 import { proxy } from './proxy';
 import { bypassesServiceWorker } from './app/swRoutes';
@@ -125,6 +137,18 @@ describe('proxy CSP header', () => {
     const csp = response.headers.get('Content-Security-Policy') ?? '';
     const values = (csp.match(new RegExp(`${directive} ([^;]*)`))?.[1] ?? '').split(/\s+/);
     expect(values).toContain('https://*.gstatic.com');
+  });
+
+  // The admin email previews render newsletter HTML in a srcdoc iframe, which inherits this policy;
+  // the newsletter's images are hosted on the marketing site. Images only, so no other directive gets it.
+  it('allows newsletter images from the marketing site in img-src only', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/admin'));
+    const csp = response.headers.get('Content-Security-Policy') ?? '';
+    const values = (directive: string) => (csp.match(new RegExp(`${directive} ([^;]*)`))?.[1] ?? '').split(/\s+/);
+    expect(values('img-src')).toContain('https://bike4mind.com');
+    for (const directive of ['default-src', 'script-src', 'connect-src', 'frame-src', 'media-src']) {
+      expect(values(directive)).not.toContain('https://bike4mind.com');
+    }
   });
 
   // ElevenLabs hosts voice preview clips on regional hosts (api.us.elevenlabs.io). connect-src as
@@ -255,6 +279,44 @@ describe('proxy CSP header', () => {
     const response = proxy(makeRequest('https://app.bike4mind.com/embed/chat?k=b4m_live_x'));
     expect(response.headers.get('Content-Security-Policy')).toBeNull();
     expect(response.headers.get('X-Frame-Options')).toBeNull();
+  });
+
+  it('leaves CSP, framing and Referrer-Policy on a campaign web version to its handler', () => {
+    const response = proxy(makeRequest('https://app.bike4mind.com/email/view/AbCdEfGhIjKlMnOpQrStUv'));
+    expect(response.headers.get('Content-Security-Policy')).toBeNull();
+    expect(response.headers.get('X-Frame-Options')).toBeNull();
+    expect(response.headers.get('Referrer-Policy')).toBeNull();
+    expect(
+      proxy(makeRequest('https://app.bike4mind.com/email/unsubscribe')).headers.get('Content-Security-Policy')
+    ).not.toBeNull();
+    const direct = proxy(makeRequest('https://app.bike4mind.com/api/email/view/AbCdEfGhIjKlMnOpQrStUv'));
+    expect(direct.headers.get('Referrer-Policy')).toBeNull();
+  });
+
+  it('redirects a mixed-case web version prefix to the lowercase path the rewrite serves, keeping the token as sent', () => {
+    for (const prefix of ['/Email/VIEW', '/EMAIL/VIEW', '/email/View']) {
+      const response = proxy(makeRequest(`https://app.bike4mind.com${prefix}/AbCdEfGhIjKlMnOpQrStUv?utm=x`));
+      expect(response.status).toBe(308);
+      expect(response.headers.get('Location')).toBe(
+        'https://app.bike4mind.com/email/view/AbCdEfGhIjKlMnOpQrStUv?utm=x'
+      );
+    }
+    const deeper = proxy(makeRequest('https://app.bike4mind.com/EMAIL/VIEW/AbCdEfGhIjKlMnOpQrStUv/extra'));
+    expect(deeper.status).not.toBe(308);
+    expect(deeper.headers.get('Content-Security-Policy')).not.toBeNull();
+    expect(deeper.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
+    const upperApi = proxy(makeRequest('https://app.bike4mind.com/API/EMAIL/VIEW/AbCdEfGhIjKlMnOpQrStUv'));
+    expect(upperApi.status).not.toBe(308);
+    expect(upperApi.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
+  });
+
+  it('keeps the app headers on a web version path deeper than one token segment (the rewrite misses it)', () => {
+    const deeper = proxy(makeRequest('https://app.bike4mind.com/email/view/AbCdEfGhIjKlMnOpQrStUv/extra'));
+    expect(deeper.headers.get('Content-Security-Policy')).not.toBeNull();
+    expect(deeper.headers.get('X-Frame-Options')).toBe('SAMEORIGIN');
+    expect(deeper.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
+    const deeperApi = proxy(makeRequest('https://app.bike4mind.com/api/email/view/AbCdEfGhIjKlMnOpQrStUv/extra'));
+    expect(deeperApi.headers.get('Referrer-Policy')).toBe('strict-origin-when-cross-origin');
   });
 
   it('does NOT clobber Referrer-Policy on /embed/ routes (the URL carries the ?k= key)', () => {
@@ -803,5 +865,67 @@ describe('proxy [SECURITY] log lines redact share-link tokens', () => {
     expect(proxy(makeRequest(`https://app.bike4mind.com/a/${token}/%25zz`)).status).toBe(400);
     expect(warned()).toContain('Blocked malformed URL encoding');
     expect(warned()).not.toContain(token);
+  });
+});
+
+describe('proxy report-only shell policy', () => {
+  const REPORT_ONLY = 'Content-Security-Policy-Report-Only';
+  const scriptSrc = (policy: string | null) =>
+    policy
+      ?.split(';')
+      .find(d => d.trim().startsWith('script-src'))
+      ?.trim();
+
+  beforeEach(() => {
+    vi.stubEnv('NODE_ENV', 'production');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('allows the shell scripts by hash instead of unsafe-inline, and reports instead of blocking', () => {
+    const response = proxy(makeRequest('https://app.example.com/notebooks/abc'));
+    const reportOnly = response.headers.get(REPORT_ONLY);
+    expect(scriptSrc(reportOnly)).toBe(
+      "script-src 'self' 'sha256-aGFzaE9uZQ==' 'sha256-aGFzaFR3bw==' 'unsafe-eval' 'report-sample' blob: https://accounts.google.com https://js.stripe.com https://apis.google.com https://cdn.jsdelivr.net https://www.googletagmanager.com https://www.redditstatic.com https://connect.facebook.net https://challenges.cloudflare.com"
+    );
+    expect(reportOnly).toContain('report-uri /api/csp-report;');
+    // The enforced policy is unchanged.
+    expect(scriptSrc(response.headers.get('Content-Security-Policy'))).toContain("'unsafe-inline'");
+  });
+
+  it('carries only script-src and worker-src, so it reports nothing the enforced policy already applies', () => {
+    const response = proxy(makeRequest('https://app.example.com/'));
+    const directives = (response.headers.get(REPORT_ONLY) ?? '')
+      .split(';')
+      .map(d => d.trim().split(' ')[0])
+      .filter(Boolean);
+    expect(directives).toEqual(['script-src', 'worker-src', 'report-uri']);
+    const enforcedWorkerSrc = response.headers
+      .get('Content-Security-Policy')
+      ?.split(';')
+      .find(d => d.trim().startsWith('worker-src'))
+      ?.trim();
+    expect(response.headers.get(REPORT_ONLY)).toContain(`${enforcedWorkerSrc};`);
+  });
+
+  it.each(['/status/incidents/abc', '/status/products/abc', '/api/user', '/p/page'])(
+    'is not sent on %s, which does not serve the prebuilt shell',
+    pathname => {
+      expect(proxy(makeRequest(`https://app.example.com${pathname}`)).headers.get(REPORT_ONLY)).toBeNull();
+    }
+  );
+
+  it('is not sent on self-host', () => {
+    vi.stubEnv('B4M_SELF_HOST', 'true');
+    const response = proxy(makeRequest('https://app.example.com/'));
+    expect(response.headers.get(REPORT_ONLY)).toBeNull();
+    expect(response.headers.get('Content-Security-Policy')).toContain("'unsafe-inline'");
+  });
+
+  it('is not sent outside a production build, where the hashes are not written', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    expect(proxy(makeRequest('https://app.example.com/')).headers.get(REPORT_ONLY)).toBeNull();
   });
 });

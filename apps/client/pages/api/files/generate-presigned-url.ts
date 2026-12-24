@@ -1,3 +1,4 @@
+import { refuseMcpKeyLakeJoin } from '@server/dataLakes/mcpKeyLakeJoin';
 import {
   FileGeneratePresignedUrlRequestInput,
   FileGeneratePresignedUrlRequestInputType,
@@ -25,6 +26,8 @@ const handler = baseApi({ requiredScopes: FILES_WRITE_OR_GENERATE_SCOPES }).post
       const bare = isBareGenerateUpload(req);
       if (bare) assertBareGenerateUploadBody(req.body);
       const data = FileGeneratePresignedUrlRequestInput.parse(req.body);
+      // A tag or a batch can place the new file in a lake (meta-tag or prefix), outside the owner-gated add.
+      if (data.tags?.length || data.batchId) refuseMcpKeyLakeJoin(req.apiKeyInfo);
       const { url, fileId, fileKey } = await createPresignedUpload(
         req,
         data,

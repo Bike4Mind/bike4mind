@@ -9,6 +9,7 @@ import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import {
   ApiErrorSchema,
   BillingOrganizationForbiddenErrorSchema,
+  FREE_TIER_FORBIDDEN_NOTE,
   ScopeForbiddenErrorSchema,
   StorageLimitErrorSchema,
 } from '../../schemas/chat';
@@ -102,7 +103,7 @@ export const createImageJobContract = defineEndpoint({
     403: {
       description:
         `The API key lacks the \`ai:generate\` scope, the model is not allowed for you or your organization, or ` +
-        BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION,
+        `${BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION} ${FREE_TIER_FORBIDDEN_NOTE}`,
       schema: BillingOrganizationForbiddenErrorSchema,
     },
     404: {

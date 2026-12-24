@@ -33,6 +33,13 @@ describe('resolveContractAuth', () => {
     expect(verifyApiKey).toHaveBeenLastCalledWith(headers, expect.objectContaining({ allowExchangeKeys: undefined }));
   });
 
+  it('passes allowMcpKeys through only when the caller sets it', async () => {
+    await resolveContractAuth(headers, chatContract, { allowMcpKeys: true });
+    expect(verifyApiKey).toHaveBeenLastCalledWith(headers, expect.objectContaining({ allowMcpKeys: true }));
+    await resolveContractAuth(headers, chatContract);
+    expect(verifyApiKey).toHaveBeenLastCalledWith(headers, expect.objectContaining({ allowMcpKeys: undefined }));
+  });
+
   it('falls back to undefined requiredScopes when the contract declares none', async () => {
     // A synthetic apiKeyOrJwt contract with no scopes must not send an empty array
     // (verifyApiKey treats [] and its default differently).
@@ -46,6 +53,29 @@ describe('resolveContractAuth', () => {
     const result = await resolveContractAuth(headers, chatContract);
     expect(result).toEqual({ method: 'jwt', userId: 'u2', user: { id: 'u2' } });
     expect(verifyJwtToken).toHaveBeenCalledWith('b4m_live_key', { requireApiAccess: true });
+  });
+
+  it('passes allowNativeAppSession to the JWT check on the apiKeyOrJwt path only when set', async () => {
+    verifyApiKey.mockRejectedValue(new Error('Invalid or expired API key'));
+    await resolveContractAuth(headers, chatContract, { allowNativeAppSession: true });
+    expect(verifyJwtToken).toHaveBeenLastCalledWith('b4m_live_key', {
+      requireApiAccess: true,
+      allowNativeAppSession: true,
+    });
+    await resolveContractAuth(headers, chatContract);
+    expect(verifyJwtToken).toHaveBeenLastCalledWith('b4m_live_key', { requireApiAccess: true });
+  });
+
+  it('passes allowNativeAppSession to the JWT check on the jwtOnly path only when set', async () => {
+    const jwtOnly = { ...chatContract, auth: 'jwtOnly' as const };
+    await resolveContractAuth(headers, jwtOnly, { allowNativeAppSession: true });
+    expect(verifyJwtToken).toHaveBeenLastCalledWith('b4m_live_key', {
+      requireApiAccess: true,
+      allowNativeAppSession: true,
+    });
+    await resolveContractAuth(headers, jwtOnly);
+    expect(verifyJwtToken).toHaveBeenLastCalledWith('b4m_live_key', { requireApiAccess: true });
+    expect(verifyApiKey).not.toHaveBeenCalled();
   });
 
   it('surfaces a forbidden key owner over the JWT failure when both fail', async () => {

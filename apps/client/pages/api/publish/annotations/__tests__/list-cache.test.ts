@@ -13,7 +13,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const dbMocks = vi.hoisted(() => ({
   artifactLean: vi.fn(),
   annotationLean: vi.fn(),
-  loadLiveOwner: vi.fn(),
+  loadLivePublisher: vi.fn(),
 }));
 const limitMock = vi.hoisted(() => vi.fn());
 vi.mock('@bike4mind/server-utils/middlewares/rateLimit', () => ({
@@ -65,7 +65,7 @@ vi.mock('@server/services/publish', () => ({
   authorDisplayName: () => 'User',
   toAnnotationDto: (a: unknown) => a,
   requestHasGateProof: () => false,
-  loadLiveOwner: dbMocks.loadLiveOwner,
+  loadLivePublisher: dbMocks.loadLivePublisher,
 }));
 
 import handler from '../[publicId]';
@@ -108,7 +108,7 @@ describe('GET annotations list - cache posture', () => {
     vi.clearAllMocks();
     limitMock.mockImplementation((_req, _res, next) => next());
     dbMocks.annotationLean.mockResolvedValue([]);
-    dbMocks.loadLiveOwner.mockResolvedValue({ name: 'Owner' });
+    dbMocks.loadLivePublisher.mockResolvedValue({ name: 'Owner' });
   });
 
   it('shared-caches an open-public list briefly, with no stale-while-revalidate', async () => {
@@ -194,12 +194,12 @@ describe('GET annotations list - cache posture', () => {
       commentPolicy: 'open',
       accessGate: null,
     });
-    dbMocks.loadLiveOwner.mockResolvedValue(null);
+    dbMocks.loadLivePublisher.mockResolvedValue(null);
 
     const res = await run();
 
     expect(res.statusCode).toBe(404);
-    expect(dbMocks.loadLiveOwner).toHaveBeenCalledWith('o1');
+    expect(dbMocks.loadLivePublisher).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'o1' }));
     expect(dbMocks.annotationLean).not.toHaveBeenCalled();
   });
 

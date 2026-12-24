@@ -25,6 +25,7 @@ describe('hideFromSettingsList', () => {
         'RapidReplySettings',
         'SystemFiles',
         'contextTelemetryAlerts',
+        'freeTierFeatureAccess',
         'logoSettings',
         'modelAccessRevision',
         'modelListRevision',
@@ -35,6 +36,7 @@ describe('hideFromSettingsList', () => {
         'prReportWebhookUrl',
         'releaseNotesConfig',
         'sreAgentConfig',
+        'voiceRealtimeVoices',
       ].sort()
     );
   });

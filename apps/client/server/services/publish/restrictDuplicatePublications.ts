@@ -1,5 +1,8 @@
 import type { Types } from 'mongoose';
-import { PublishedArtifact } from '@bike4mind/database/models/content/PublishedArtifactModel';
+import {
+  PERSONAL_PUBLICATION_FILTER,
+  PublishedArtifact,
+} from '@bike4mind/database/models/content/PublishedArtifactModel';
 import {
   VISIBILITY_ORDER,
   type PublishScopeTier,
@@ -24,7 +27,8 @@ export interface DuplicateKeeper {
  * above `keep` in VISIBILITY_ORDER (so a project keeper also narrows organization siblings) is set
  * to private - the one rung every tier allows
  * (SCOPE_POLICY) - and, if it was public, purged from the CDN. Bundles
- * are skipped - several publications of one notebook artifact are legitimate there.
+ * are skipped - several publications of one notebook artifact are legitimate there. So are official posts:
+ * they belong to the organization, whatever their author does with a personal copy.
  * Returns how many siblings were changed. Never throws on the purge (invalidatePublishCdn).
  */
 export async function restrictDuplicatePublications(keep: DuplicateKeeper, logger?: MinimalLogger): Promise<number> {
@@ -41,6 +45,7 @@ export async function restrictDuplicatePublications(keep: DuplicateKeeper, logge
   const siblings = await PublishedArtifact.find({
     _id: { $ne: keep._id },
     ownerId: keep.ownerId,
+    ...PERSONAL_PUBLICATION_FILTER,
     'source.kind': keep.source.kind,
     ...key,
     deletedAt: null,
@@ -62,7 +67,7 @@ export async function restrictDuplicatePublications(keep: DuplicateKeeper, logge
 
   await PublishedArtifact.updateMany(
     { _id: { $in: siblings.map(s => s._id) }, ownerId: keep.ownerId, deletedAt: null },
-    { $set: { visibility: 'private', discoverable: false } }
+    { $set: { visibility: 'private', discoverable: false, listedInExplore: false } }
   );
   // Awaited, not fire-and-forget: a Lambda can freeze before a dangling promise sends.
   for (const sibling of siblings) {

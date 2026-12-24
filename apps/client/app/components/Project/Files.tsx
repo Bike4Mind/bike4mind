@@ -1,9 +1,11 @@
 import { FC, useCallback, useMemo, useState, useRef } from 'react';
 import debounce from 'lodash/debounce';
+import { useQueryClient } from '@tanstack/react-query';
 import { alpha } from '@mui/system';
 import SearchIcon from '@mui/icons-material/Search';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { brand, brandAlpha } from '@client/app/utils/themes/colors';
+import { invalidateFabFileQueries } from '@client/app/hooks/data/invalidateFabFileQueries';
 import { useRemoveFilesFromProject } from '@client/app/hooks/data/projects';
 import { IFabFileDocument, KnowledgeType } from '@bike4mind/common';
 import ProjectFile from './File';
@@ -32,6 +34,7 @@ const ProjectFiles: FC<{
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const { t } = useTranslation();
   const { mutate: addFilesToProject } = useAddFilesToProject();
+  const queryClient = useQueryClient();
   const projectFileIds = useMemo(() => new Set(files.map(f => f.id)), [files]);
   const [isDragging, setIsDragging] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -154,6 +157,7 @@ const ProjectFiles: FC<{
           fileSize: file.size,
         };
         const newFile = await createFabFileOnServerWithUpload(data, file);
+        void invalidateFabFileQueries(queryClient);
         addFilesToProject({ projectId, fileIds: [newFile.id] });
         toast.success(`Uploaded: ${file.name}`);
       } catch (error) {
@@ -222,85 +226,6 @@ const ProjectFiles: FC<{
             endDecorator={isFetching && <CircularProgress size="sm" />}
           />
 
-          <Tooltip title={`Sort by Name ${sortField === 'fileName' && sortDirection === 'desc' ? 'Z → A' : 'A → Z'}`}>
-            <IconButton
-              className="project-files-sort-name-button"
-              variant={sortField === 'fileName' ? 'solid' : 'outlined'}
-              onClick={() => {
-                if (sortField === 'fileName') {
-                  setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
-                } else {
-                  setSortField('fileName');
-                  setSortDirection('asc');
-                }
-              }}
-              sx={
-                sortField === 'fileName'
-                  ? {
-                      borderColor: brand[800],
-                      borderWidth: 1,
-                      background: brandAlpha[800][8],
-                      '&:hover': {
-                        borderColor: brand[800],
-                        background: brandAlpha[800][12],
-                      },
-                    }
-                  : {
-                      '&:hover': {
-                        background: brandAlpha[400][8],
-                      },
-                    }
-              }
-            >
-              <SortByAlphaIcon
-                sx={{
-                  fontSize: 20,
-                  transform: sortField === 'fileName' && sortDirection === 'desc' ? 'scaleY(-1)' : 'none',
-                }}
-              />
-            </IconButton>
-          </Tooltip>
-
-          <Tooltip
-            title={`Sort by Date: ${sortField === 'createdAt' && sortDirection === 'asc' ? 'Oldest' : 'Newest'}`}
-          >
-            <IconButton
-              className="project-files-sort-date-button"
-              variant={sortField === 'createdAt' ? 'solid' : 'outlined'}
-              onClick={() => {
-                if (sortField === 'createdAt') {
-                  setSortDirection(sortDirection === 'desc' ? 'asc' : 'desc');
-                } else {
-                  setSortField('createdAt');
-                  setSortDirection('desc');
-                }
-              }}
-              sx={
-                sortField === 'createdAt'
-                  ? {
-                      borderColor: brand[800],
-                      borderWidth: 1,
-                      background: brandAlpha[800][8],
-                      '&:hover': {
-                        borderColor: brand[800],
-                        background: brandAlpha[800][12],
-                      },
-                    }
-                  : {
-                      '&:hover': {
-                        background: brandAlpha[400][8],
-                      },
-                    }
-              }
-            >
-              {sortField === 'createdAt' && sortDirection === 'asc' ? (
-                <AccessTimeIcon sx={{ fontSize: 20, transform: 'rotate(180deg)' }} />
-              ) : (
-                <AccessTimeIcon sx={{ fontSize: 20 }} />
-              )}
-            </IconButton>
-          </Tooltip>
-
           <input
             type="file"
             className="project-files-file-input"
@@ -310,24 +235,114 @@ const ProjectFiles: FC<{
             multiple
           />
 
-          <Divider orientation="vertical" sx={{ height: '40px', mx: '8px' }} />
-
-          <Tooltip title="Refresh">
-            <IconButton
-              className="project-files-refresh-button"
-              variant="outlined"
-              onClick={handleProjectRefresh}
-              disabled={isRefreshing || !onRefresh}
-              data-testid="refresh-files-btn"
-              sx={{
-                '&:hover': {
-                  background: 'rgba(51, 95, 112, 0.08)',
-                },
-              }}
+          <Box
+            data-testid="project-files-toolbar-actions"
+            sx={{ display: 'flex', flexDirection: 'row', alignSelf: 'flex-start', gap: '12px' }}
+          >
+            <Tooltip
+              title={`Sort by Name ${sortField === 'fileName' && sortDirection === 'desc' ? 'Z \u2192 A' : 'A \u2192 Z'}`}
             >
-              {isRefreshing ? <CircularProgress size="sm" /> : <RefreshIcon sx={{ fontSize: 20 }} />}
-            </IconButton>
-          </Tooltip>
+              <IconButton
+                className="project-files-sort-name-button"
+                variant={sortField === 'fileName' ? 'solid' : 'outlined'}
+                onClick={() => {
+                  if (sortField === 'fileName') {
+                    setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc');
+                  } else {
+                    setSortField('fileName');
+                    setSortDirection('asc');
+                  }
+                }}
+                sx={
+                  sortField === 'fileName'
+                    ? {
+                        borderColor: brand[800],
+                        borderWidth: 1,
+                        background: brandAlpha[800][8],
+                        '&:hover': {
+                          borderColor: brand[800],
+                          background: brandAlpha[800][12],
+                        },
+                      }
+                    : {
+                        '&:hover': {
+                          background: brandAlpha[400][8],
+                        },
+                      }
+                }
+              >
+                <SortByAlphaIcon
+                  sx={{
+                    fontSize: 20,
+                    transform: sortField === 'fileName' && sortDirection === 'desc' ? 'scaleY(-1)' : 'none',
+                  }}
+                />
+              </IconButton>
+            </Tooltip>
+
+            <Tooltip
+              title={`Sort by Date: ${sortField === 'createdAt' && sortDirection === 'asc' ? 'Oldest' : 'Newest'}`}
+            >
+              <IconButton
+                className="project-files-sort-date-button"
+                variant={sortField === 'createdAt' ? 'solid' : 'outlined'}
+                onClick={() => {
+                  if (sortField === 'createdAt') {
+                    setSortDirection(sortDirection === 'desc' ? 'asc' : 'desc');
+                  } else {
+                    setSortField('createdAt');
+                    setSortDirection('desc');
+                  }
+                }}
+                sx={
+                  sortField === 'createdAt'
+                    ? {
+                        borderColor: brand[800],
+                        borderWidth: 1,
+                        background: brandAlpha[800][8],
+                        '&:hover': {
+                          borderColor: brand[800],
+                          background: brandAlpha[800][12],
+                        },
+                      }
+                    : {
+                        '&:hover': {
+                          background: brandAlpha[400][8],
+                        },
+                      }
+                }
+              >
+                {sortField === 'createdAt' && sortDirection === 'asc' ? (
+                  <AccessTimeIcon sx={{ fontSize: 20, transform: 'rotate(180deg)' }} />
+                ) : (
+                  <AccessTimeIcon sx={{ fontSize: 20 }} />
+                )}
+              </IconButton>
+            </Tooltip>
+
+            <Divider
+              orientation="vertical"
+              data-testid="project-files-toolbar-divider"
+              sx={{ height: '40px', mx: '8px', display: { xs: 'none', sm: 'block' } }}
+            />
+
+            <Tooltip title="Refresh">
+              <IconButton
+                className="project-files-refresh-button"
+                variant="outlined"
+                onClick={handleProjectRefresh}
+                disabled={isRefreshing || !onRefresh}
+                data-testid="refresh-files-btn"
+                sx={{
+                  '&:hover': {
+                    background: 'rgba(51, 95, 112, 0.08)',
+                  },
+                }}
+              >
+                {isRefreshing ? <CircularProgress size="sm" /> : <RefreshIcon sx={{ fontSize: 20 }} />}
+              </IconButton>
+            </Tooltip>
+          </Box>
 
           <IconButton
             className="project-files-upload-button"

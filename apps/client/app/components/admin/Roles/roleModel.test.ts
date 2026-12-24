@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { isSensitivePermission, SENSITIVE_ROLE_PERMISSIONS } from './roleModel';
 
 describe('roleModel sensitive permissions', () => {
-  it('flags exactly the data and identity permissions', () => {
+  it('flags exactly the data, identity and mass-email permissions', () => {
     expect([...SENSITIVE_ROLE_PERMISSIONS].sort()).toEqual([
+      'email:send',
       'identity:manage',
       'logs:read_restricted',
       'orgs:manage',

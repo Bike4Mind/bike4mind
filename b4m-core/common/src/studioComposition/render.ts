@@ -129,4 +129,6 @@ export const StudioRenderCreateResponseSchema = z.object({ groupId: z.string(), 
 export const StudioRenderCreateInputSchema = z.strictObject({
   outputIds: z.array(z.string().min(1).max(64)).min(1).max(STUDIO_RENDER_MAX_OUTPUTS_PER_EXPORT),
   organization_id: z.string().trim().min(1).nullable().optional(),
+  // Render without clips kept only on a desktop instead of refusing with `local_media`.
+  skipLocalMedia: z.boolean().optional(),
 });

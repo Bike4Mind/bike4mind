@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearch, useRouter } from '@tanstack/react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { Box, Button, Checkbox, Container, Sheet, Stack, Typography, Link } from '@mui/joy';
 import GppGoodIcon from '@mui/icons-material/GppGood';
 import Image from 'next/image';
@@ -33,6 +34,7 @@ const SUBMIT_RETRY_DELAY_MS = 1000;
 const AcceptPoliciesPage = () => {
   const navigate = useNavigate();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const search = useSearch({ strict: false });
   const { currentUser, setCurrentUser } = useUser();
   const { accessToken, mfaPending } = useAccessToken();
@@ -136,6 +138,9 @@ const AcceptPoliciesPage = () => {
       // Update currentUser so the consent gate clears (both the server field and this client state).
       logEvent({ type: FirstRunEvents.POLICIES_ACCEPTED, metadata: { path: 'interstitial' } });
       setCurrentUser(response.data.user);
+      // Queries that ran behind the consent gate failed with a 403 and don't retry a 4xx, so
+      // they would stay failed until reload (e.g. client-config, which carries the websocket URL).
+      void queryClient.invalidateQueries({ predicate: query => query.state.status === 'error' });
       applyRedirect(router.history, redirectTo, '/', true);
     } catch (err: unknown) {
       const message =

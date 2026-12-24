@@ -1,13 +1,25 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { buildPrintDocument, printHtmlForPdf } from './printToPdf';
+import { buildPrintDocument, printHtmlForPdf, PRINT_SANDBOX_PATH } from './printToPdf';
 
 describe('buildPrintDocument', () => {
-  it('injects the print trigger just before </body>', () => {
-    const doc = buildPrintDocument('<html><body><h1>Hi</h1></body></html>');
-    expect(doc).toContain('window.print()');
-    // The trigger precedes the closing body so it runs after the artifact's content.
-    expect(doc.indexOf('window.print()')).toBeLessThan(doc.indexOf('</body>'));
-    expect(doc).toContain('<h1>Hi</h1>');
+  it('appends the print trigger after the whole document', () => {
+    const html = '<html><body><h1>Hi</h1></body></html>';
+    const doc = buildPrintDocument(html);
+    expect(doc.startsWith(html)).toBe(true);
+    expect(doc.slice(html.length)).toContain('window.print()');
+  });
+
+  it('leaves an embedded full-page artifact intact and keeps the trigger outside it', () => {
+    const artifact = '<!DOCTYPE html><html><body class="report"><p>Chart &amp; data</p></body></html>';
+    // Same escaping as srcdocFrame in pages/api/publish/serve/[...path].ts.
+    const srcdoc = artifact.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    const html = `<!DOCTYPE html><html><body><p>Reply</p><iframe srcdoc="${srcdoc}"></iframe></body></html>`;
+
+    const parsed = new DOMParser().parseFromString(buildPrintDocument(html), 'text/html');
+
+    expect(parsed.querySelector('iframe')?.getAttribute('srcdoc')).toBe(artifact);
+    const triggers = [...parsed.querySelectorAll('script')].filter(s => s.textContent?.includes('window.print()'));
+    expect(triggers).toHaveLength(1);
   });
 
   it('appends the trigger when there is no body tag (e.g. a bare fragment)', () => {
@@ -37,7 +49,7 @@ describe('printHtmlForPdf', () => {
 
   const frame = () => document.querySelector('iframe');
 
-  it('mounts an opaque-origin sandboxed frame carrying the print document', () => {
+  it('mounts an opaque-origin sandboxed frame on the print route, with no content in the URL', () => {
     printHtmlForPdf('<html><body>doc</body></html>');
     const f = frame();
     expect(f).not.toBeNull();
@@ -46,8 +58,32 @@ describe('printHtmlForPdf', () => {
     expect(sandbox).toContain('allow-modals');
     // No allow-same-origin: the frame cannot reach app cookies/DOM.
     expect(sandbox).not.toContain('allow-same-origin');
-    expect(f!.getAttribute('srcdoc')).toContain('doc');
-    expect(f!.getAttribute('srcdoc')).toContain('window.print()');
+    expect(f!.getAttribute('src')).toBe(PRINT_SANDBOX_PATH);
+    expect(f!.hasAttribute('srcdoc')).toBe(false);
+  });
+
+  it('posts the print document to the frame once it reports ready, and only once', () => {
+    printHtmlForPdf('<html><body>doc</body></html>');
+    const f = frame()!;
+    const post = vi.spyOn(f.contentWindow!, 'postMessage');
+
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'b4m-print-ready' }, source: f.contentWindow }));
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'b4m-print-ready' }, source: f.contentWindow }));
+
+    expect(post).toHaveBeenCalledTimes(1);
+    const [message, targetOrigin] = post.mock.calls[0] as [{ type: string; html: string }, string];
+    expect(message.type).toBe('b4m-print-document');
+    expect(message.html).toContain('doc');
+    expect(message.html).toContain('window.print()');
+    expect(targetOrigin).toBe('*');
+  });
+
+  it('does not send the document to a window other than its own frame', () => {
+    printHtmlForPdf('<html><body>doc</body></html>');
+    const f = frame()!;
+    const post = vi.spyOn(f.contentWindow!, 'postMessage');
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'b4m-print-ready' }, source: window }));
+    expect(post).not.toHaveBeenCalled();
   });
 
   it('removes the frame when it reports completion from its own window', () => {

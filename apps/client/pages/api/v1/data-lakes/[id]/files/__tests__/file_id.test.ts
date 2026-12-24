@@ -9,6 +9,7 @@ import {
   DATA_LAKES,
   BadRequestError,
   DataLakeFileMembershipResponseSchema,
+  ForbiddenError,
   DataLakeFileResponseSchema,
   NotFoundError,
 } from '@bike4mind/common';
@@ -24,8 +25,10 @@ const {
   mockRateLimitOptions,
   mockMethodNotAllowed,
   mockTouchIfStable,
+  mockGate,
   txLog,
 } = vi.hoisted(() => ({
+  mockGate: vi.fn(),
   mockAssertLakeAccess: vi.fn(),
   mockAssertLakeAccessWithGrants: vi.fn(),
   mockCanManageLake: vi.fn(),
@@ -69,6 +72,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
     return chain;
   },
 }));
+vi.mock('@server/services/publish/lakeFileConfirmation', () => ({ gateMcpKeyLakeAdd: mockGate }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({
   requireFeatureEnabled:
     () => (_req: unknown, res: { status: (n: number) => { json: (b: unknown) => void } }, next: () => void) =>
@@ -161,9 +165,14 @@ const memberFile = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-async function run(method: 'GET' | 'POST' | 'DELETE' | 'PATCH', fileId: string = FILE_ID, id = 'handbook') {
+async function run(
+  method: 'GET' | 'POST' | 'DELETE' | 'PATCH',
+  fileId: string = FILE_ID,
+  id = 'handbook',
+  apiKeyInfo?: Record<string, unknown>
+) {
   const { req, res } = createMocks({ method, query: { id, file_id: fileId } });
-  Object.assign(req, { user: { id: 'u1' }, logger });
+  Object.assign(req, { user: { id: 'u1' }, logger, ...(apiKeyInfo && { apiKeyInfo }) });
   await handler(req as never, res as never);
   return res;
 }
@@ -270,6 +279,46 @@ describe('POST /api/v1/data-lakes/{id}/files/{file_id}', () => {
       FILE_ID,
       expect.anything()
     );
+  });
+
+  it('runs the MCP-key lake gate for an MCP credential before adding', async () => {
+    const res = await run('POST', FILE_ID, 'handbook', { keyId: 'key-1', exposureCeiling: 'private' });
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockGate).toHaveBeenCalledWith(
+      expect.objectContaining({ lakeIdOrSlug: 'handbook', rawFileId: FILE_ID, userId: 'u1', credentialKeyId: 'key-1' })
+    );
+    expect(mockAddFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks the MCP-key gate inside the membership transaction before the write', async () => {
+    const refusal = new ForbiddenError('The lake changed before the file was added.');
+    const checkLake = vi.fn(() => {
+      expect(txLog).toEqual(['enter']);
+      throw refusal;
+    });
+    mockGate.mockResolvedValueOnce(checkLake);
+
+    await expect(run('POST', FILE_ID, 'handbook', { keyId: 'key-1', exposureCeiling: 'private' })).rejects.toBe(
+      refusal
+    );
+    expect(checkLake).toHaveBeenCalledWith(LAKE, []);
+    expect(mockAddFile).not.toHaveBeenCalled();
+    expect(mockTouchIfStable).not.toHaveBeenCalled();
+  });
+
+  it('adds nothing when the MCP-key lake gate refuses or asks for confirmation', async () => {
+    mockGate.mockRejectedValueOnce(new ForbiddenError('not yours'));
+    await expect(run('POST', FILE_ID, 'handbook', { keyId: 'key-1', exposureCeiling: 'private' })).rejects.toThrow(
+      'not yours'
+    );
+    expect(mockAddFile).not.toHaveBeenCalled();
+  });
+
+  it('skips the MCP-key lake gate for a session or a plain API key', async () => {
+    await run('POST');
+    await run('POST', FILE_ID, 'handbook', { keyId: 'key-1' });
+    expect(mockGate).not.toHaveBeenCalled();
+    expect(mockAddFile).toHaveBeenCalledTimes(2);
   });
 
   it('passes the canonical lowercase file id to the service', async () => {

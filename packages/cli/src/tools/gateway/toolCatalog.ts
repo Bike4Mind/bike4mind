@@ -53,6 +53,11 @@ export class ToolCatalog {
     this.registered.set(toolName, descriptor);
   }
 
+  /** Drop a registered descriptor, e.g. a feature-module tool that a /config hot-reload removed. */
+  unregister(toolName: string): void {
+    this.registered.delete(toolName);
+  }
+
   /**
    * Record that a tool came from an MCP server (the tool object's `_isMcpTool`), whatever its
    * name. The MCP descriptor replaces any earlier registration of that name.

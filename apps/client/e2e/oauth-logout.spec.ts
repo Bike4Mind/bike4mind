@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { test, expect, openPageAs } from './fixtures';
 import { TIMEOUTS } from './constants';
 import { apiAcceptPolicies, apiCreateThrowawayUser } from './helpers/api';
-import { getTestUsers } from './helpers/test-users';
+import { cleanupOAuthClient } from './helpers/oauth-clients';
 import { installWafBypass } from './helpers/waf-bypass';
 
 // OIDC RP-Initiated Logout: an admin registers a post-logout redirect URI, then /oauth/logout
@@ -108,17 +108,8 @@ test.describe.serial('OAuth RP-Initiated Logout', () => {
 
   test.afterAll(async ({ browser, baseURL }) => {
     if (!clientId) return;
-    const { page, close } = await openPageAs(browser, baseURL, getTestUsers().admin);
-    try {
-      await page.goto('/admin?tab=oauth-clients');
-      await page.getByTestId(`oauth-client-toggle-${clientId}`).click({ timeout: TIMEOUTS.NAVIGATION });
-      // Deactivate stays disabled until an admin reason is picked; without one this click waits out the
-      // hook timeout and the client is left active.
-      await page.getByTestId('oauth-client-deactivate-modal-reason-input-preset-0').click();
-      await page.getByTestId('oauth-client-deactivate-confirm-btn').click();
-      await expect(page.getByTestId(`oauth-client-toggle-${clientId}`)).not.toBeChecked();
-    } finally {
-      await close();
-    }
+    // Room for a fresh admin page to hydrate and list the clients on a loaded stage.
+    test.setTimeout(2 * TIMEOUTS.TEST);
+    await cleanupOAuthClient(browser, baseURL, clientId);
   });
 });

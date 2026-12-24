@@ -44,6 +44,7 @@ const {
   mockOrgFindById,
   mockSystemPromptText,
   mockTerminalError,
+  mockResolvedProjectId,
   mockCreateSession,
   mockFindByIdAndUpdate,
   mockDeleteSession,
@@ -85,6 +86,7 @@ const {
   // persisted. Holds a value only for the tests that opt in.
   mockSystemPromptText: { value: undefined as unknown },
   mockTerminalError: { value: undefined as Error | undefined },
+  mockResolvedProjectId: { value: undefined as string | undefined },
   // The wait=true deadline's settle and credit-refund edges (see the over-budget describe).
   mockSettleIfUnfinished: vi.fn(),
   // The persisted row the deadline path decides the recovery from; null falls back to the
@@ -218,6 +220,7 @@ vi.mock('@bike4mind/services/llm', async orig => {
   class MockChatCompletionInvoke {
     prefetchedSession = undefined;
     prefetchedOrganization = undefined;
+    resolvedProjectId = mockResolvedProjectId.value;
     invoke = (...a: unknown[]) => mockInvoke(...a);
   }
   // The wait=true path constructs this directly; the async-path tests never reach it.
@@ -630,6 +633,20 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
     );
   });
 
+  it('runs a wait=true process() in the project invoke() resolved', async () => {
+    mockResolvedProjectId.value = 'project-1';
+    try {
+      const { req, res } = fire({ apiKey: null, body: { message: 'hello', sessionId: 'sess-1', wait: true } });
+      await handler(req, res);
+      expect(res._getStatusCode()).toBe(200);
+    } finally {
+      mockResolvedProjectId.value = undefined;
+    }
+    expect(mockProcess.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ body: expect.objectContaining({ projectId: 'project-1' }) })
+    );
+  });
+
   it.each([
     ['withholds', [ApiKeyScope.AI_CHAT], true],
     ['keeps', [ApiKeyScope.AI_CHAT, ApiKeyScope.ADMIN], false],
@@ -935,7 +952,7 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
       expect.objectContaining({ id: 'user-1' }),
       expect.anything(),
       // The billing org (none here) whose model policy the default must respect.
-      { organizationId: undefined }
+      { organizationId: undefined, viaApiKey: true }
     );
     expect((mockInvoke.mock.calls[0][0] as { body: { params: { model?: string } } }).body.params.model).toBe(
       'allowlisted-model'
@@ -1120,6 +1137,20 @@ describe('POST /api/chat (integration — scope enforcement via real middleware 
           'production_add_audio',
           'production_assemble',
         ])
+      );
+    });
+
+    it.each([
+      ['hosted', true],
+      ['stdio', false],
+    ])('%s: denies the lake-write tools to an MCP key holding datalake:write', async (_label, hosted) => {
+      await fireMcp(SMART, {
+        hosted,
+        scopes: [ApiKeyScope.AI_CHAT, ApiKeyScope.DATALAKE_WRITE, ApiKeyScope.READ_FILES],
+        key: { ...MCP_KEY, exposureCeiling: 'private' },
+      });
+      expect(invokedBody().deniedTools).toEqual(
+        expect.arrayContaining(['create_data_lake', 'save_content_to_data_lake'])
       );
     });
 

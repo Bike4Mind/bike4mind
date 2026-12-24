@@ -1,10 +1,4 @@
-import {
-  emailJobRepository,
-  emailSendAttemptRepository,
-  emailTemplateRepository,
-  userRepository,
-  subscriberRepository,
-} from '@bike4mind/database';
+import { emailJobRepository, emailSendAttemptRepository, emailTemplateRepository } from '@bike4mind/database';
 import {
   EmailJobStatus,
   EmailSendStatus,
@@ -14,13 +8,27 @@ import {
 } from '@bike4mind/common';
 import { dispatchWithLogger } from '@bike4mind/server-utils/queueHandlers/utils';
 import { queuedMailer } from '@bike4mind/server-utils/utils/mailer/queuedMailer';
-import { escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
+import { resolveCampaignSender, resolveSendingPolicy } from '@bike4mind/server-utils/utils/mailer/sender';
+import { campaignUnsubscribeHeaders } from '@bike4mind/server-utils/email/campaignUnsubscribe';
+import { renderCampaignForRecipient } from '@bike4mind/server-utils/email/renderCampaign';
 import { reconcileEmailJob } from '@bike4mind/server-utils/email/reconcileEmailJob';
-import { SQSBatchResponse } from 'aws-lambda';
+import {
+  campaignBonusVariables,
+  findUnresolvedBonusTokens,
+  unresolvableBonusTokens,
+} from '@bike4mind/server-utils/gearPromotions/campaignPools';
+import { campaignContentTexts } from '@bike4mind/server-utils/email/campaignContent';
+import {
+  acquireSendSlot,
+  CAMPAIGN_RATE_SHARE,
+  EMAIL_PUBLISH_RATE_KEY,
+} from '@bike4mind/server-utils/utils/mailer/sendRateLimiter';
+import type { Context, SQSBatchResponse } from 'aws-lambda';
 import { z } from 'zod';
 
 const BatchPayload = z.object({
   jobId: z.string(),
+  newsletterRevision: z.uuid().optional(),
   attemptIds: z.array(z.string()),
   templateId: z.string(),
   batchIndex: z.number().optional(),
@@ -34,8 +42,19 @@ const RETRY_DELAY_MS = 1000; // 1 second delay between retries
 // An attempt's send lease (ms). Longer than the emailBatchQueue Lambda timeout, and the queue's visibility
 // timeout must cover timeout + lease (both in infra/emailMarketing.ts).
 export const SEND_LEASE_MS = 150_000;
+// The furthest out a publish slot is taken; also capped by the invocation's remaining time.
+const PUBLISH_SLOT_MAX_WAIT_MS = 20_000;
+// Time kept back from slot waits for the publishes, status writes and the reconciliation (ms).
+const INVOCATION_TAIL_MS = 30_000;
 
 type AttemptOutcome = 'sent' | 'failed' | 'busy' | 'skipped';
+
+/** Longest slot wait this invocation can still afford; 0 or less means stop taking slots. */
+function publishWaitBudgetMs(context: Partial<Context> | undefined): number {
+  const remaining =
+    typeof context?.getRemainingTimeInMillis === 'function' ? context.getRemainingTimeInMillis() : Infinity;
+  return Math.min(PUBLISH_SLOT_MAX_WAIT_MS, remaining - INVOCATION_TAIL_MS);
+}
 
 export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, context, logger) => {
   // Process all SQS records in this invocation (supports batch processing). The queue is
@@ -45,7 +64,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
   for (const record of event.Records) {
     try {
       const body = JSON.parse(record.body);
-      const { jobId, attemptIds, templateId, batchIndex, totalBatches } = BatchPayload.parse(body);
+      const { jobId, newsletterRevision, attemptIds, templateId, batchIndex, totalBatches } = BatchPayload.parse(body);
 
       logger.updateMetadata({
         jobId,
@@ -61,8 +80,8 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         continue;
       }
 
-      if (job.status === EmailJobStatus.CANCELLED) {
-        logger.info('Job was cancelled, skipping batch');
+      if (job.newsletterRevision !== newsletterRevision || job.status === EmailJobStatus.CANCELLED) {
+        logger.info('Campaign changed or was cancelled, skipping batch');
         continue;
       }
 
@@ -71,6 +90,35 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         logger.error('Template not found');
         continue;
       }
+      // The template can be rewritten between the two reads. Confirm they belong to the same revision.
+      if (template.newsletterIssueId || newsletterRevision) {
+        const current = await emailJobRepository.findById(jobId);
+        if (
+          !current ||
+          current.newsletterRevision !== newsletterRevision ||
+          current.status === EmailJobStatus.CANCELLED
+        ) {
+          logger.info('Campaign changed or was cancelled while loading the template, skipping batch');
+          continue;
+        }
+      }
+
+      // Read once per record: the global sender and the campaign domain lists are admin settings.
+      const sender = resolveCampaignSender(template, await resolveSendingPolicy());
+
+      // Once per batch: the campaign's bonus links and deadlines ({{gearLink}}, {{bonusEndsAt}}, ...).
+      // Without APP_URL nothing renders anyway (renderCampaignForRecipient requires it per attempt).
+      const appUrl = process.env.APP_URL;
+      const bonusVariables = appUrl
+        ? await campaignBonusVariables({ channel: 'email', id: jobId }, appUrl)
+        : { gearLinks: {}, deadlines: {} };
+      // A bonus can change after the send routes validated it. Only a successful bonus lookup can
+      // prove the content is invalid. Missing APP_URL is a retriable configuration error at render.
+      const unresolvedTokens = appUrl
+        ? unresolvableBonusTokens(bonusVariables.deadlines, ...campaignContentTexts(job, template))
+        : [];
+      if (unresolvedTokens.length) logger.error(unresolvedBonusMessage(unresolvedTokens));
+      const bonusContent = { ...bonusVariables, unresolvedTokens };
 
       // Fetch all attempts upfront for efficiency
       const attempts = await Promise.all(attemptIds.map(id => emailSendAttemptRepository.findById(id)));
@@ -94,9 +142,16 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       let unresolvedCount = 0;
 
       for (let i = 0; i < openAttempts.length; i += PARALLEL_SEND_SIZE) {
+        const publishMaxWaitMs = publishWaitBudgetMs(context);
+        if (publishMaxWaitMs <= 0) {
+          unresolvedCount += openAttempts.length - i;
+          break;
+        }
         const chunk = openAttempts.slice(i, i + PARALLEL_SEND_SIZE);
 
-        const results = await Promise.allSettled(chunk.map(attempt => processAttempt(attempt, job, template, logger)));
+        const results = await Promise.allSettled(
+          chunk.map(attempt => processAttempt(attempt, job, template, sender, logger, publishMaxWaitMs, bonusContent))
+        );
 
         for (const result of results) {
           if (result.status === 'rejected') {
@@ -119,7 +174,8 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       await reconcileEmailJob(jobId);
 
       if (unresolvedCount > 0) {
-        // Redelivery picks the unresolved attempts up again (see claimForSend).
+        // Redeliver the original record. Attempts that already published are skipped on the next
+        // invocation, and SQS bounds retries for batches that repeatedly run out of time or fail.
         throw new Error(`${unresolvedCount} attempt(s) unresolved in this batch`);
       }
     } catch (error) {
@@ -139,9 +195,12 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
  */
 async function processAttempt(
   attempt: IEmailSendAttemptDocument,
-  job: { variables?: Record<string, string> },
+  job: Parameters<typeof renderCampaignForRecipient>[0]['job'] & { startedAt?: Date | null },
   template: IEmailTemplateDocument,
-  logger: { error: (msg: string) => void; info: (msg: string) => void }
+  sender: { from?: string; replyTo?: string },
+  logger: { error: (msg: string) => void; info: (msg: string) => void },
+  publishMaxWaitMs: number,
+  bonusContent: Awaited<ReturnType<typeof campaignBonusVariables>> & { unresolvedTokens: readonly string[] }
 ): Promise<AttemptOutcome> {
   const startRetryCount = attempt.retryCount || 0;
 
@@ -151,28 +210,49 @@ async function processAttempt(
     return 'sent';
   }
 
+  if (bonusContent.unresolvedTokens.length) {
+    return failForUnresolvedBonus(attempt.id, bonusContent.unresolvedTokens);
+  }
+
   // Render once, outside the retry loop. In test mode, personalize with originalRecipient
   // (so {{userEmail}} shows the real recipient) but the email is actually sent to
   // attempt.recipientEmail (the test address).
   const emailForPersonalization = attempt.originalRecipient || attempt.recipientEmail;
 
-  const recipientData = await getRecipientData(attempt.recipientId, attempt.recipientType);
-
-  const rendered = renderTemplate(
+  const rendered = await renderCampaignForRecipient({
+    job,
     template,
-    {
-      ...Object.fromEntries(Object.entries(job.variables || {}).map(([k, v]) => [k, v])),
-      recipientEmail: emailForPersonalization,
-      userEmail: emailForPersonalization,
-      userName: recipientData.name || emailForPersonalization.split('@')[0],
-      userFirstName: recipientData.firstName || emailForPersonalization.split('@')[0],
-      appName: process.env.APP_NAME || '', // no brand fallback
-      date: new Date().toLocaleDateString(),
-    },
-    attempt.trackingToken
+    recipientId: attempt.recipientId,
+    recipientType: attempt.recipientType,
+    email: emailForPersonalization,
+    trackingToken: attempt.trackingToken,
+    baseUrl: requireEnv('APP_URL', process.env.APP_URL),
+    sendStartedAt: job.startedAt,
+    gearLinks: bonusContent.gearLinks,
+    bonusDeadlines: bonusContent.deadlines,
+  });
+
+  // Rendering can introduce a bonus token that is absent from the saved campaign text.
+  const unresolvedTokens = findUnresolvedBonusTokens(
+    rendered.subject,
+    rendered.preheader,
+    rendered.html,
+    rendered.text
   );
+  if (unresolvedTokens.length) {
+    logger.error(unresolvedBonusMessage(unresolvedTokens));
+    return failForUnresolvedBonus(attempt.id, unresolvedTokens);
+  }
 
   const finalSubject = attempt.testSubjectIndicator ? `[TEST] ${rendered.subject}` : rendered.subject;
+
+  // Pace before the claim so a deferred attempt holds no lease. The bounded number of consumers
+  // normally lets every attempt take a slot; any refusal leaves the original record for redelivery.
+  await acquireSendSlot({
+    key: EMAIL_PUBLISH_RATE_KEY,
+    maxWaitMs: publishMaxWaitMs,
+    rateShare: CAMPAIGN_RATE_SHARE,
+  });
 
   // Written before the publish because the worker's outcome write can land before markQueued.
   const now = new Date();
@@ -200,8 +280,15 @@ async function processAttempt(
     try {
       const result = await queuedMailer.sendEmail(
         attempt.recipientEmail,
-        { subject: finalSubject, html: rendered.html },
-        { ref: { kind: 'emailAttempt', attemptId: attempt.id } }
+        {
+          subject: finalSubject,
+          html: rendered.html,
+          text: rendered.text,
+          headers: campaignUnsubscribeHeaders(requireEnv('APP_URL', process.env.APP_URL), attempt.trackingToken),
+          ...sender,
+        },
+        // One summary per campaign run replaces the per-recipient email-audit copy (reconcileEmailJob).
+        { ref: { kind: 'emailAttempt', attemptId: attempt.id }, mirror: false, logRecipient: false }
       );
       if (!result) throw new Error('Mailer returned false');
       accepted = { at: new Date(), queued: 'queued' in result };
@@ -210,14 +297,14 @@ async function processAttempt(
       lastError = errorMessage(error);
 
       if (retryAttempt < MAX_RETRY_ATTEMPTS - 1) {
-        logger.info(`Retry ${retryAttempt + 1}/${MAX_RETRY_ATTEMPTS} for ${attempt.recipientEmail}: ${lastError}`);
+        logger.info(`Retry ${retryAttempt + 1}/${MAX_RETRY_ATTEMPTS} for attempt ${attempt.id}: ${lastError}`);
         await sleep(RETRY_DELAY_MS * (retryAttempt + 1)); // linear backoff
       }
     }
   }
 
   if (!accepted) {
-    logger.error(`Failed to send to ${attempt.recipientEmail} after ${MAX_RETRY_ATTEMPTS} attempts: ${lastError}`);
+    logger.error(`Failed to send attempt ${attempt.id} after ${MAX_RETRY_ATTEMPTS} attempts: ${lastError}`);
     await emailSendAttemptRepository.markSendFailed(attempt.id, {
       errorMessage: `Failed after ${MAX_RETRY_ATTEMPTS} attempts: ${lastError}`,
       retryCount: startRetryCount + MAX_RETRY_ATTEMPTS,
@@ -226,7 +313,7 @@ async function processAttempt(
   }
 
   if (sendTries > 0) {
-    logger.info(`Email to ${attempt.recipientEmail} succeeded after ${sendTries} retries`);
+    logger.info(`Email for attempt ${attempt.id} succeeded after ${sendTries} retries`);
   }
 
   try {
@@ -240,6 +327,20 @@ async function processAttempt(
     );
   }
   return 'sent';
+}
+
+function unresolvedBonusMessage(tokens: readonly string[]): string {
+  return `[EMAIL_UNRESOLVED_BONUS_TOKEN] ${tokens.join(', ')}`;
+}
+
+async function failForUnresolvedBonus(attemptId: string, tokens: readonly string[]): Promise<AttemptOutcome> {
+  const failed = await emailSendAttemptRepository.failSendBeforeClaim(attemptId, {
+    staleBefore: new Date(Date.now() - SEND_LEASE_MS),
+    errorMessage: unresolvedBonusMessage(tokens),
+  });
+  if (failed) return 'failed';
+  const status = (await emailSendAttemptRepository.findById(attemptId))?.status;
+  return status === EmailSendStatus.PENDING || status === EmailSendStatus.PROCESSING ? 'busy' : 'skipped';
 }
 
 /** Writes the status for mail the mailer accepted, retrying the write alone. */
@@ -275,111 +376,4 @@ function errorMessage(error: unknown): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
-}
-
-/**
- * Fetch recipient data for personalization variables
- * Returns name and firstName for use in email templates
- */
-async function getRecipientData(
-  recipientId: string,
-  recipientType: string
-): Promise<{ name?: string; firstName?: string }> {
-  try {
-    if (recipientType === 'user') {
-      const user = await userRepository.findById(recipientId);
-      if (user) {
-        const firstName = user.name?.split(' ')[0];
-        return { name: user.name, firstName };
-      }
-    } else if (recipientType === 'subscriber') {
-      const subscriber = await subscriberRepository.findById(recipientId);
-      if (subscriber) {
-        const fullName = [subscriber.firstName, subscriber.lastName].filter(Boolean).join(' ');
-        return { name: fullName || undefined, firstName: subscriber.firstName };
-      }
-    }
-  } catch {
-    // Ignore errors - will fall back to email-based defaults
-  }
-  return {};
-}
-
-export function renderTemplate(
-  template: IEmailTemplateDocument,
-  variables: Record<string, string>,
-  trackingToken: string
-): { subject: string; html: string } {
-  const baseUrl = requireEnv('APP_URL', process.env.APP_URL);
-
-  // Function replacers, not string replacements: a string replacement expands `$&`, `$1`,
-  // etc. in the value, so a substitution value containing those splices raw template text
-  // (and, in HTML, past escapeHtml). A replacer function receives the value verbatim.
-
-  // 1. Substitute variables in subject (plain text, no HTML escaping needed)
-  let subject = template.subject;
-  for (const [key, value] of Object.entries(variables)) {
-    const regex = new RegExp(`{{${key}}}`, 'g');
-    subject = subject.replace(regex, () => value);
-  }
-
-  // 2. Substitute variables in HTML (escape values to prevent XSS)
-  let html = template.htmlContent;
-  for (const [key, value] of Object.entries(variables)) {
-    const regex = new RegExp(`{{${key}}}`, 'g');
-    const escaped = escapeHtml(value);
-    html = html.replace(regex, () => escaped);
-  }
-
-  // 3. Inject tracking pixel (1x1 transparent GIF) before </body>
-  const trackingPixel = `<img src="${baseUrl}/api/email/track/open/${trackingToken}" width="1" height="1" style="display:none;" alt="" />`;
-  if (html.includes('</body>')) {
-    html = html.replace('</body>', () => `${trackingPixel}</body>`);
-  } else {
-    html = html + trackingPixel;
-  }
-
-  // 4. Wrap links for click tracking
-  html = wrapLinksForTracking(html, trackingToken, baseUrl);
-
-  // 5. Inject unsubscribe link variable
-  // Fragment, not query: the token stays out of the unsubscribe URL sent to a server (app/utils/emailLinkToken.ts).
-  const unsubscribeUrl = `${baseUrl}/email/unsubscribe#token=${trackingToken}`;
-  html = html.replace(/{{unsubscribeUrl}}/g, () => unsubscribeUrl);
-  subject = subject.replace(/{{unsubscribeUrl}}/g, () => unsubscribeUrl);
-
-  return { subject, html };
-}
-
-function wrapLinksForTracking(html: string, token: string, baseUrl: string): string {
-  // Match href with double quotes, single quotes, or no quotes
-  // Handles: href="url", href='url', href=url
-  return html.replace(
-    /href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi,
-    (match, doubleQuoted, singleQuoted, unquoted) => {
-      const url = doubleQuoted || singleQuoted || unquoted;
-
-      // Only wrap http/https URLs
-      if (!url || !url.match(/^https?:\/\//i)) {
-        return match;
-      }
-
-      // Don't wrap tracking URLs or unsubscribe URLs
-      if (url.includes('/api/email/track/') || url.includes('/email/unsubscribe')) {
-        return match;
-      }
-
-      const encodedUrl = encodeURIComponent(url);
-      const trackingUrl = `${baseUrl}/api/email/track/click/${token}?url=${encodedUrl}`;
-
-      // Preserve the original quote style
-      if (doubleQuoted) {
-        return `href="${trackingUrl}"`;
-      } else if (singleQuoted) {
-        return `href='${trackingUrl}'`;
-      } else {
-        return `href="${trackingUrl}"`; // Use double quotes for unquoted
-      }
-    }
-  );
 }

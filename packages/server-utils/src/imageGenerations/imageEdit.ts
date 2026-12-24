@@ -1,4 +1,4 @@
-import { assertMediaModelAdmission } from '../billing/assertMediaModelAdmission';
+import { mediaModelAdmissionFor } from '../billing/assertMediaModelAdmission';
 import { keySpendMeterDb } from '../billing/keySpendMeter';
 import {
   adminSettingsRepository,
@@ -61,7 +61,7 @@ export const getImageEdit = (): ImageEditService => {
       // lake-only anchor the workbench admitted must still resolve as an edit input.
       resolveLakeAccess: (user: IUserDocument, logger: Logger) => createAttachmentLakeAccess(user, logger)(),
       creditHolds: imageCreditHolds,
-      assertModelAdmission: assertMediaModelAdmission,
+      assertModelAdmission: mediaModelAdmissionFor('image').assert,
       startImageEditProcess: async body => {
         const queue = new SQSService();
         const queueUrl = getSourceQueueUrl('imageEditQueue');

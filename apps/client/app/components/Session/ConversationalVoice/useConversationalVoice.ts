@@ -2,7 +2,11 @@ import { create } from 'zustand';
 import { Conversation } from '@elevenlabs/client';
 import type { Mode } from '@elevenlabs/client';
 import { api } from '@client/app/contexts/ApiContext';
-import axios from 'axios';
+import { settleHoldAsPageCloses } from '@client/app/components/Session/RealtimeVoice/callHold';
+import {
+  formatVoiceStartError,
+  voiceStartErrorCode,
+} from '@client/app/components/Session/RealtimeVoice/voiceStartError';
 
 export interface ConversationalClientBootstrap {
   transport: 'elevenlabs-conversational';
@@ -45,6 +49,8 @@ export interface StartVoiceOptions {
 interface ConversationalVoiceState {
   phase: Phase;
   errorMessage: string | null;
+  /** The server's code for `errorMessage`, when it refused the start with one. */
+  errorCode: string | null;
   /** Server-confirmed reasoning model for the active session. */
   reasoningModelId: string | null;
   /** Whether the agent is currently speaking or listening (standby). */
@@ -144,6 +150,16 @@ async function reconcileVoiceSession(sessionId: string | null): Promise<void> {
   }
 }
 
+// Closing or reloading the tab runs no end(), so the live call's hold is settled as the page goes,
+// rather than waiting for the stale-hold sweep. Registered once; reads the live id when it fires.
+function settleOnPageHide(): void {
+  settleHoldAsPageCloses(activeSessionId);
+}
+
+function watchPageHide(): void {
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', settleOnPageHide);
+}
+
 // Connected-time billing reads these reports: the first marks the call connected, each one
 // advances its last activity, so a tab closed mid-call is billed up to its last beat. Best-effort -
 // a lost beat only shortens the billed time.
@@ -192,23 +208,6 @@ async function ensureMicrophone(): Promise<void> {
   if (state === 'granted') return;
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   stream.getTracks().forEach(track => track.stop());
-}
-
-function formatSessionsError(err: unknown): string {
-  if (axios.isAxiosError(err)) {
-    const status = err.response?.status;
-    const data = err.response?.data as { error?: string; detail?: string } | string | undefined;
-    let detail: string;
-    if (typeof data === 'string') {
-      detail = data;
-    } else if (data && typeof data === 'object') {
-      detail = data.detail ? `${data.error ?? ''} — ${data.detail}` : (data.error ?? JSON.stringify(data));
-    } else {
-      detail = '(no body)';
-    }
-    return `Sessions endpoint returned ${status}: ${detail}`;
-  }
-  return err instanceof Error ? err.message : String(err);
 }
 
 function formatConnectError(err: unknown): string {
@@ -304,7 +303,8 @@ async function establishConnection(
     settleDeferredHolds();
     set({
       phase: 'error',
-      errorMessage: `Failed to ${isReconnect ? 'reconnect' : 'create'} voice session: ${formatSessionsError(err)}`,
+      errorMessage: formatVoiceStartError(err),
+      errorCode: voiceStartErrorCode(err),
     });
     void queueSettle(sid);
     return;
@@ -332,6 +332,7 @@ async function establishConnection(
   }
 
   activeSessionId = resolvedId;
+  watchPageHide();
   if (!isReconnect) {
     if (liveStart) liveStart.bootstrapped = true;
     settleDeferredHolds();
@@ -364,7 +365,7 @@ async function establishConnection(
         reconnectAttempts = 0;
         clearReconnectTimer();
         startHeartbeat(activeSessionId, bootstrap.clientBootstrap.sessionToken);
-        set({ phase: 'connected', errorMessage: null });
+        set({ phase: 'connected', errorMessage: null, errorCode: null });
       },
       onDisconnect: details => {
         if (isStale()) return;
@@ -445,6 +446,7 @@ export const getCallFrequencyData = (source: 'input' | 'output'): Uint8Array | n
 export const useConversationalVoiceStore = create<ConversationalVoiceState>(set => ({
   phase: 'idle',
   errorMessage: null,
+  errorCode: null,
   reasoningModelId: null,
   mode: null,
   lastUserMessage: null,
@@ -455,7 +457,7 @@ export const useConversationalVoiceStore = create<ConversationalVoiceState>(set 
     reconnectAttempts = 0;
     const myGen = ++startGen;
     liveStart = { sessionId, bootstrapped: false };
-    set({ phase: 'requesting-session', errorMessage: null, mode: null, lastUserMessage: null });
+    set({ phase: 'requesting-session', errorMessage: null, errorCode: null, mode: null, lastUserMessage: null });
     try {
       await ensureMicrophone();
     } catch (err) {

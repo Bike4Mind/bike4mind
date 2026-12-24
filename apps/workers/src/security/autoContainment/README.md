@@ -32,7 +32,12 @@ verdict, so the assessment stays advisory everywhere else.
 | `blockEmailDomains`       | false    | Owned domains only; public mailbox providers are never blocked. It refuses every new signup on the domain, so one false positive on a shared corporate or campus network blocks the whole domain: leave it off until shadow precision is known. |
 | `strongLinkWindowHours`   | 72       | 0 turns the signup rule off.                                                                                                                                                                                                                    |
 
-Only detections whose `wouldAction` is contain or suspend, with no admin verdict yet, are
+A detection whose confirmation was recorded by the suspension of one of its accounts is still decided
+for its other direct members that are active and not marked "Keep active", under the same gates and
+caps. That decision is always recorded in shadow, whatever `mode` says, and only for Contain:
+suspending those accounts is an admin action on the Detections page.
+
+Otherwise only detections whose `wouldAction` is contain or suspend, with no admin verdict yet, are
 eligible, and the verdict is re-read right before the Contain runs (a late ruling records
 `withdrawn`).
 
@@ -64,7 +69,12 @@ signup grant is never limited because another account on the detection was.
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
 | `bannedSameDevice`  | Same uncommon device as a banned account.                                                                                       | limit if it spent, else holdGrant |
 | `sharedOwnedDomain` | 3+ accounts on one owned mail domain within the strong-link window, 2+ of them spent credits, and no spending member is paying. | limit if it spent, else holdGrant |
+| `campaignMember`    | Direct member of an account campaign with 3+ direct members, its own evidence on all 3 axes.                                    | limit if it spent, else holdGrant |
 | `heldSignupDomain`  | The address's domain (or a parent) was confirmed blocked by an admin, not by automation.                                        | holdGrant                         |
+
+`campaignMember` never acts on a transitive member, and an axis shared only with transitive members does not
+count. Its fact comes from the detection's stored campaign group, not a database read, so a group last seen
+more than 24 hours ago does not fire it.
 
 Decisions record `decidedBy` (`model` or `link_rule`), every rule that fired for the acted accounts in
 `linkRules` (rule-decided rows only), and the model's own

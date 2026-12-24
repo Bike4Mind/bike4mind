@@ -46,10 +46,24 @@ export default $config({
           region: 'us-east-2',
         },
         random: '4.18.3',
+        // Same version SST's own platform depends on; infra/nextServerImage.ts runs docker through it.
+        command: '1.0.1',
       },
     };
   },
   async run() {
+    // Registered ahead of every resource so the transform reaches all roles; a role that sets its own boundary keeps it.
+    const { workloadBoundaryEnabled, workloadBoundaryArn } = await import('./infra/workloadBoundary');
+    if (workloadBoundaryEnabled()) {
+      const callerIdentity = aws.getCallerIdentityOutput({});
+      $transform(aws.iam.Role, args => {
+        args.permissionsBoundary =
+          args.permissionsBoundary ??
+          $util
+            .all([aws.getPartitionOutput().partition, callerIdentity.accountId])
+            .apply(([partition, accountId]) => workloadBoundaryArn(partition, accountId));
+      });
+    }
     // Optional native/heavy peer deps that libraries lazy-import but which no
     // runtime path exercises today — marked external for EVERY Lambda Function
     // so esbuild never tries to bundle/resolve them (external-only, no
@@ -200,6 +214,7 @@ export default $config({
       bobRunQueueSubscription,
       cluster,
       resolvedVpcId,
+      appSecurityGroup,
       PRODUCTION_STAGES,
       wafReadPermissions,
       wafWebAclArn,
@@ -315,6 +330,7 @@ export default $config({
       registerDlqConsumer,
       cluster,
       resolvedVpcId,
+      appSecurityGroupId: appSecurityGroup?.id,
       isProductionScaleStage: PRODUCTION_STAGES.includes($app.stage),
     };
     contributeOptiInfra(optiInfraContext);

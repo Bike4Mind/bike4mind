@@ -109,6 +109,8 @@ const handler = baseApi({
     if (imageModelInfo)
       await (
         await createModelAdmission(req.user!, [imageModelInfo], false, {
+          feature: 'image',
+          viaApiKey: Boolean(req.apiKeyInfo),
           organizationId: resolveRequestBillingOrgId(req),
         })
       ).assert(imageModelInfo.id);

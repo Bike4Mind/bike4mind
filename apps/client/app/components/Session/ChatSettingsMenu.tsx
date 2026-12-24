@@ -1,15 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  Box,
-  IconButton,
-  List,
-  ListDivider,
-  ListItem,
-  ListItemButton,
-  ListItemDecorator,
-  Tooltip,
-  Typography,
-} from '@mui/joy';
+import { Box, IconButton, List, ListItem, ListItemButton, ListItemDecorator, Tooltip } from '@mui/joy';
 import { useTheme } from '@mui/joy/styles';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -41,7 +31,7 @@ const ROW_ICON_SX = { color: 'text.primary50', fontSize: '18px' } as const;
  * switch. Rows and switches match the composer's + menu (AttachFileButton, via menuListSx), and on a
  * phone it opens as a bottom sheet like that menu. A switch leaves the menu open so its new state can
  * be read back. Text size is the one app-wide setting here, the same account preference as in the
- * profile menu, so it sits apart and says so.
+ * profile menu, so its label says so.
  */
 const ChatSettingsMenu: React.FC<ChatSettingsMenuProps> = ({ compact = false, fullWidth, onFullWidthChange }) => {
   const theme = useTheme();
@@ -139,19 +129,17 @@ const ChatSettingsMenu: React.FC<ChatSettingsMenuProps> = ({ compact = false, fu
         setShowPinnedOnly,
         'chat-settings-pinned-only'
       )}
-      <ListDivider />
+      {/* 9px matches a row button's 1px border and 8px padding, 4px where the switches end. */}
       <ListItem
         data-testid="chat-settings-text-size"
-        sx={{ px: 1, flexWrap: 'wrap', rowGap: 0.5, fontSize: 'sm', color: 'text.primary' }}
+        sx={{ pl: '9px', pr: '4px', flexWrap: 'wrap', rowGap: 0.5, fontSize: '14px', color: 'text.primary' }}
       >
         <ListItemDecorator>
           <FormatSizeIcon sx={ROW_ICON_SX} />
         </ListItemDecorator>
-        <Box sx={{ flex: '1 0 auto' }}>
-          {t('textSize.title', 'Text size')}
-          <Typography level="body-xs">{t('textSize.scope', 'Applies to the whole app')}</Typography>
-        </Box>
-        <TextSizeStepper testId="chat-settings-text-size" />
+        <Box sx={{ flex: '1 0 auto' }}>{t('textSize.appTitle', 'App text size')}</Box>
+        {/* The phone sheet keeps the full-size buttons, to tap. */}
+        <TextSizeStepper testId="chat-settings-text-size" dense={!compact} />
       </ListItem>
     </List>
   );
@@ -190,7 +178,7 @@ const ChatSettingsMenu: React.FC<ChatSettingsMenuProps> = ({ compact = false, fu
               top: '100%',
               right: 0,
               mt: '8px',
-              // Fits the Text size row, the widest, on one line.
+              // Keeps the text size stepper clear of the longest label above it, Show only pinned replies.
               width: '320px',
               backgroundColor: 'background.surface',
               border: '1px solid',

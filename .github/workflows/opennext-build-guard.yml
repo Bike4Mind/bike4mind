@@ -44,6 +44,11 @@ on:
       - apps/client/scripts/pruneServerTrace.mjs
       # Deletes chunks from the tree this build packages and repoints the traces at the copy kept.
       - apps/client/scripts/dedupeServerChunks.mjs
+      # Patches the compiled proxy in the tree this build packages; fails the build if it cannot.
+      - apps/client/scripts/injectShellScriptHashes.mjs
+      # Hold the placeholder that script replaces.
+      - apps/client/proxy.ts
+      - apps/client/server/csp/shellScriptHashes.ts
       - .github/workflows/opennext-build-guard.yml
 
 env:
@@ -56,7 +61,7 @@ concurrency:
 jobs:
   build:
     name: OpenNext build
-    runs-on: ${{ vars.RUNNER_LABEL_HEAVY || 'ubuntu-latest-m' }}
+    runs-on: ${{ vars.RUNNER_LABEL_HEAVY || 'ubuntu-latest' }}
     timeout-minutes: 40
     permissions:
       contents: read

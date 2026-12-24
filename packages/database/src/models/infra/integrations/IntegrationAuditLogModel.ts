@@ -87,6 +87,9 @@ export interface CustomMcpAuditMetadata {
   changedCount?: number;
   /** A description edit records the new length (0 when cleared), never the text. */
   descriptionLength?: number;
+  /** An embed bubble's call: the embed key and the visitor's session (when it has one). */
+  keyId?: string;
+  sessionId?: string;
 }
 
 /**

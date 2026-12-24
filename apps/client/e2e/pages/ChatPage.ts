@@ -16,11 +16,7 @@ import {
 } from '../ai-latency-budget';
 
 /** Items of a message's More options menu (MessageContent.tsx) that ChatPage drives. */
-type MessageMenuItem =
-  | 'message-menu-edit'
-  | 'message-menu-try-again'
-  | 'message-menu-reprompt'
-  | 'message-menu-delete';
+type MessageMenuItem = 'message-menu-edit' | 'message-menu-try-again' | 'message-menu-reprompt' | 'message-menu-delete';
 
 export class ChatPage extends BasePage {
   readonly chatInput = this.page.getByTestId('lexical-chat-input-container');
@@ -72,7 +68,7 @@ export class ChatPage extends BasePage {
   }
 
   /**
-   * Feeds `recorder` every `POST /api/ai/llm` this page answers until the returned function is
+   * Feeds `recorder` every `POST /api/v1/turns` this page answers until the returned function is
    * awaited, which also waits for bodies still being read. Scoped to this page, so other cells
    * cannot reach it. Capture never throws: an unreadable body is just not recorded.
    */
@@ -81,11 +77,11 @@ export class ChatPage extends BasePage {
     const pending: Promise<void>[] = [];
     const onResponse = (response: Response) => {
       const request = response.request();
-      if (request.method() !== 'POST' || !new URL(response.url()).pathname.endsWith('/api/ai/llm')) return;
+      if (request.method() !== 'POST' || !new URL(response.url()).pathname.endsWith('/api/v1/turns')) return;
       const receivedAt = new Date().toISOString();
       pending.push(
         response
-          .json()
+          .text()
           .catch(() => null)
           .then(body =>
             recorder.record(

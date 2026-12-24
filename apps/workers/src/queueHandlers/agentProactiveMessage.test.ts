@@ -206,6 +206,39 @@ describe('agentProactiveMessage consumer', () => {
     expect(h.generateAndSendProactiveMessage).toHaveBeenCalledWith(expect.objectContaining({ meter }));
   });
 
+  it.each([
+    ['a legacy config', {}, {}, false, false],
+    ['a browser save', { savedViaApiKey: false, adminRoleWithheld: false }, {}, false, false],
+    ['a key save without recorded scope', { savedViaApiKey: true }, {}, true, true],
+    ['an admin-scoped key save', { savedViaApiKey: true, adminRoleWithheld: false }, {}, true, false],
+    ['a regular key trigger', {}, { viaApiKey: true, adminRoleWithheld: true }, true, true],
+    [
+      'an admin-scoped key trigger of a regular key save',
+      { savedViaApiKey: true, adminRoleWithheld: true },
+      { viaApiKey: true, adminRoleWithheld: false },
+      true,
+      true,
+    ],
+  ])(
+    'keeps the authentication scope of %s when metering the message',
+    async (_label, config, message, viaApiKey, featureAdminRoleWithheld) => {
+      h.configFindById.mockResolvedValue({ ...CONFIG, ...config });
+      await dispatch(makeEvent({ ...payload, ...message }), {}, logger);
+      expect(h.createCompletionMeter.mock.calls[0][3]).toMatchObject({ viaApiKey, featureAdminRoleWithheld });
+    }
+  );
+
+  it('skips a message refused only as an API key call, and still retries other plan refusals', async () => {
+    const refusal = (additionalInfo: object) =>
+      new ForbiddenError('paid plan required', { errorCode: 'model_requires_subscription', ...additionalInfo });
+    h.generateAndSendProactiveMessage.mockRejectedValue(refusal({ reason: 'api_key_requires_subscription' }));
+    await expect(dispatch(makeEvent(payload), {}, logger)).resolves.toBeUndefined();
+    expect(h.sendToClient).not.toHaveBeenCalled();
+
+    h.generateAndSendProactiveMessage.mockRejectedValue(refusal({}));
+    await expect(dispatch(makeEvent(payload), {}, logger)).rejects.toThrow('paid plan required');
+  });
+
   it('skips without retrying or notifying when the owner has insufficient credits', async () => {
     h.generateAndSendProactiveMessage.mockRejectedValue(insufficientCreditsError('Insufficient credits'));
 

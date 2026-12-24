@@ -51,6 +51,10 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
+vi.mock('@server/files/rebuildPassagesAfterRewrite', () => ({
+  commitAndMarkPassagesStale: vi.fn(),
+  queuePassageRebuild: vi.fn(),
+}));
 vi.mock('@bike4mind/database', () => ({
   FabFile: { findById: m.findById },
   withTransaction: (fn: () => unknown) => fn(),

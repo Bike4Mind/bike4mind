@@ -7,7 +7,7 @@ import { FIRST_STEPS_STEPS } from '@bike4mind/server-utils/tutorials/modules/fir
 import { GROUNDED_ANSWERS_STEPS } from '@bike4mind/server-utils/tutorials/modules/grounded-answers/steps';
 import { CoachMark, type Rect } from './CoachMark';
 
-// The steps that ask about a file just added: the "1 notebook file" chip on the status line above the composer is
+// The steps that ask about a file just added: the "1 file" chip on the status line above the composer is
 // the only sign it is attached, so the card must leave it in view.
 const askFile = FIRST_STEPS_STEPS.find(step => step.id === 'first-steps-ask-file')!;
 const groundedAsk = GROUNDED_ANSWERS_STEPS.find(step => step.id === 'grounded-answers-ask')!;
@@ -17,14 +17,14 @@ const overlaps = (a: Rect, b: Rect) => a.left < b.right && b.left < a.right && a
 const appTheme = extendTheme({ ...getThemeConfig() });
 
 const boxes = new Map<string, Rect>();
-const realRect = HTMLElement.prototype.getBoundingClientRect;
 const realWidth = window.innerWidth;
 const realHeight = window.innerHeight;
 
 afterEach(() => {
   vi.restoreAllMocks();
   boxes.clear();
-  HTMLElement.prototype.getBoundingClientRect = realRect;
+  // Deleted, not reassigned: the real one lives on Element.prototype, and a copy left here would hide later files' stubs of it.
+  Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: realWidth });
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: realHeight });
 });
@@ -54,7 +54,7 @@ const renderStep = (step: TutorialStep) =>
         </div>
       </div>
       <div data-testid="session-bottom">
-        <button data-testid="session-files-btn">1 notebook file</button>
+        <button data-testid="session-files-btn">1 file</button>
         <div data-testid="session-bottom-container">
           <button data-testid="send-message-btn">Send</button>
         </div>

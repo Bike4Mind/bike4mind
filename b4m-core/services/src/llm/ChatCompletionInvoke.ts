@@ -63,6 +63,11 @@ export class ChatCompletionInvoke {
   public prefetchedSession: ISessionDocument | null = null;
   /** Organization fetched during invoke; exposed for the wait=true path to avoid a re-fetch in process. */
   public prefetchedOrganization: IOrganizationDocument | null = null;
+  /**
+   * The project this turn runs in: the one the body named, else the one looked up from the notebook.
+   * A caller that runs process() itself must pass it on, since process() reads only its own body.
+   */
+  public resolvedProjectId: string | undefined;
 
   public get autoNameDispatched(): boolean {
     return this.turnStartAutoNameDispatched;
@@ -160,7 +165,7 @@ export class ChatCompletionInvoke {
       deniedTools,
       systemPrompt,
       tools,
-      projectId,
+      projectId: requestedProjectId,
       organizationId,
       toolPromptId,
       researchMode,
@@ -190,10 +195,13 @@ export class ChatCompletionInvoke {
     const messageFileIds = admittedFileInputs ? requestedMessageFileIds : [];
     const fabFileIds = admittedFileInputs ? requestedFabFileIds : [];
 
-    // Parallelize independent operations: API keys, session, organization, and the correction
+    // An API key must name its project: that is where its `projects:read` scope is checked.
+    const looksUpProject = !requestedProjectId && authOrigin === 'session' && this.user?.id === userId && !promptMode;
+
+    // Parallelize independent operations: API keys, session, organization, project, and the correction
     // target. The correction lookup rides this batch rather than the quest batch below because its
     // validation has to settle BEFORE the quest is created - a refused correction must not mint one.
-    const [apiKeyTable, session, organization, correctedTurn] = await Promise.all([
+    const [apiKeyTable, session, organization, correctedTurn, sessionProjects] = await Promise.all([
       this.apiKeyTableCache ||
         getEffectiveLLMApiKeys(userId, { db: this.db, getSettingsByNames }, { logger: new Logger() }),
       this.db.sessions.findById(sessionId),
@@ -202,7 +210,12 @@ export class ChatCompletionInvoke {
       // BadRequestError, and `correctsQuestId` carries no ObjectId-shape constraint, so fetching it
       // here would let a malformed id raise a CastError out of this batch ahead of that refusal.
       correctsQuestId && !questId ? this.db.quests.findById(correctsQuestId) : Promise.resolve(null),
+      looksUpProject ? this.db.projects.findAccessibleReferencing(this.user, { sessionId }) : Promise.resolve([]),
     ]);
+
+    // With several candidates there is no telling which one the user means, so none is used.
+    const projectId = requestedProjectId || (sessionProjects.length === 1 ? sessionProjects[0].id : undefined);
+    this.resolvedProjectId = projectId;
 
     if (!this.apiKeyTableCache) {
       this.apiKeyTableCache = apiKeyTable;
@@ -549,6 +562,7 @@ export class ChatCompletionInvoke {
         models: modelInfo,
         enforceCredits: enforceCredits === true,
         freeTierAllowedModels,
+        call: { feature: 'chat', viaApiKey: authOrigin === 'apiKey' },
         orgModelPolicy: readOrgModelPolicy(organization?.modelPolicy),
       });
       for (const gatedModelId of [originalModel, ...researchModelIds]) {

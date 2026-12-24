@@ -7,14 +7,24 @@ import { createStudioDiagnostics } from './studio/StudioDiagnostics';
 import { registerStudio } from './studio/registerStudio';
 import { homedir } from 'node:os';
 import { registerLibrary } from './library/registerLibrary';
+import { registerFiles } from './files/registerFiles';
+import { registerDictation } from '../dictation/registerDictation';
 import { registerProductions } from './productions/registerProductions';
 import { registerDirect } from './productions/registerDirect';
 import { configureLinkedFolderStore } from './productions/linkedFolder';
+import { configureProjectRefsStore } from './productions/projectRefs';
 import { ProductionsClient, ProductionsError } from './productions/ProductionsClient';
 import { readDirectPricing } from './productions/directPricing';
 import { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { probeLocalSteps } from './productions/localGeneration/registry';
 import { changedProductionId, isProductionTool } from './productions/productionChanged';
+import { localImageEndpoint } from './productions/localGeneration/LocalImageEndpointPreference';
+import { registerLocalImageEndpointIpc } from './productions/localGeneration/localImageEndpointIpc';
+import { getLinkedFolder } from './productions/linkedFolder';
+import { captureProjectPage } from './productions/projectCapture';
+import { createKeyFrameBrandSource } from './productions/localGeneration/keyFrameBrand';
+import { setKeyFrameBrandSource } from './productions/localGeneration/renderedFrameGenerator';
+import { localImageBackendLabel } from './productions/localGeneration/keyFrameBackend';
 import { copyFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { PERMISSION_LISTS, type PermissionRuleLists, type PermissionScope } from '@shared/permissions';
@@ -91,6 +101,9 @@ import { registerSessionExportIpc } from './sessionExportIpc';
 import { registerLocalDataExportIpc } from './localDataExportIpc';
 import { confirmArchiveFromIpc } from './sessionArchive';
 import { registerSessionCreateIpc } from './sessionCreateIpc';
+import { ProjectCatalog } from './ProjectCatalog';
+import { registerWebProjectsIpc } from './webProjectsIpc';
+import { openProjectOnWeb } from '../handoff';
 import { registerTemporarySessionIpc } from './temporarySessionIpc';
 import { registerSessionOrchestrateIpc } from './sessionOrchestrateIpc';
 import { placeNewSession, registerSidebarIpc } from './sidebarIpc';
@@ -118,8 +131,10 @@ import { MediaStore } from './media/MediaStore';
 import { VideoJobScheduler } from './media/VideoJobScheduler';
 import { VideoJobStore } from './media/VideoJobStore';
 import { registerMediaProtocol } from './media/protocol';
+import { ProductionMediaStore } from './productions/ProductionMediaStore';
+import { registerProductionMediaProtocol } from './productions/productionMediaProtocol';
 import type { SessionStore } from './SessionStore';
-import { LocalHistory } from './LocalHistory';
+import { openLocalHistory } from './LocalHistory';
 import { captureHistoryPage } from './captureHistoryPage';
 import { forgetLocalContexts, forgetLocalContextOf, OllamaLocal } from './OllamaLocal';
 import { registerModelServersIpc } from '../modelServers/ipc';
@@ -368,6 +383,8 @@ export function registerChat(
     pinnedProjectors?(): ReadonlyMap<string, number>;
     /** The curated family sampling for an installed local model; see ModelHubService.catalogSampling. */
     catalogSampling?: CatalogSamplingHook;
+    /** Bob's service, so agents get the Bob tools where the server serves it. */
+    bob?: ChatServiceDeps['bob'];
   } = {}
 ): RegisteredChat {
   const logger = createMainLogger(VERBOSE);
@@ -390,6 +407,7 @@ export function registerChat(
   const composerDraftsLoaded = composerDrafts.load();
   const media = new MediaStore(join(userData, 'media'));
   configureLinkedFolderStore(join(userData, 'production-linked-folders.json'));
+  configureProjectRefsStore(join(userData, 'production-project-refs.json'));
   registerMediaProtocol(media);
   registerArtifactProtocol();
   registerModelProtocol();
@@ -398,6 +416,8 @@ export function registerChat(
     const scope = sessionScopeFor(auth.getState());
     return scope ? sessionScopeKey(scope) : null;
   };
+  const productionMedia = (scope: string) => new ProductionMediaStore(join(userData, 'production-media'), scope);
+  registerProductionMediaProtocol(productionMedia, accountScopeKey);
   const artifactLibrary = new ArtifactLibrary(() => auth.getApiClient(), accountScopeKey, logger, {
     writeFile: (path, content) => writeFile(path, content, 'utf8'),
   });
@@ -481,6 +501,14 @@ export function registerChat(
   };
 
   const historyScopeKey = () => sessionScopeKeyForChat(auth.getState());
+
+  const projectCatalog = new ProjectCatalog({
+    api: () => auth.getApiClient(),
+    scopeKey: accountScopeKey,
+    publish: state => send(IPC_CHANNELS.webProjectsChanged, state),
+    logger,
+  });
+  onAuthStateChanged(() => projectCatalog.syncScope());
 
   // Windows get stream events from the host protocol (HostServer); this is main's own reaction to them.
   const observeStreamEvent = (event: ChatStreamEvent) => {
@@ -638,8 +666,10 @@ export function registerChat(
       },
       spareWorktrees,
       media,
+      bob: hooks.bob,
       videoJobs,
       directModes,
+      productionMedia,
       sidebarSections,
       mcp,
       pullRequests: () => pullRequests,
@@ -647,13 +677,18 @@ export function registerChat(
       artifacts,
       modelServerNames: async () => new Map((await modelServers.views()).map(server => [server.id, server.name])),
       discardUnsentWebNotebook: notebookId => claudeImport.discardUnsentWebNotebook(notebookId),
+      webProjectIdFor: notebookId => projectCatalog.projectIdForNotebook(notebookId),
+      onWebProjectMissing: () => void projectCatalog.refresh(),
     },
     hooks: {
       sessionClosed: hooks.sessionClosed,
       releaseSessionTerminals: hooks.releaseSessionTerminals,
     },
     optional: {
-      history: changed => new LocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed),
+      history: (changed, messagesEnabled) =>
+        openLocalHistory(join(userData, 'local-history.sqlite'), historyScopeKey, changed, messagesEnabled, reason =>
+          logger.warn(`CHAT: local history file was unreadable (${reason}); set it aside and started a new one`)
+        ),
       simulator: { driver: simulatorDriver, view: simulatorView },
       resolvePty: nodePtyResolves,
     },
@@ -723,10 +758,16 @@ export function registerChat(
     changed: event => send(IPC_CHANNELS.studioChanged, event),
   });
   registerLibrary({ ipc: ipcMain, directory: userData, sessions: store, media, auth });
+  const filesService = registerFiles({ ipc: ipcMain, userData, sessions: store, media, auth, send });
+  onAuthStateChanged(() => filesService.syncScope());
+  registerDictation({ ipc: ipcMain, auth });
   const productions = registerProductions({
     ipc: ipcMain,
     sessions: store,
     media,
+    productionMedia,
+    productionMediaScope: accountScopeKey,
+    warn: message => logger.warn(message),
     auth,
     reveal: path => shell.showItemInFolder(path),
   });
@@ -743,6 +784,8 @@ export function registerChat(
       directClient().updateContent(id, { directorSteps }, 'Saving the Direct steps'),
     readModes: id => directModes.read(id),
     saveModes: (id, modes) => directModes.write(id, modes),
+    readVoice: id => directModes.readVoice(id),
+    saveVoice: (id, voice) => directModes.writeVoice(id, voice),
     probeLocal: () => probeLocalSteps(),
     warn: line => logger.warn(line),
     saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),
@@ -755,10 +798,37 @@ export function registerChat(
             const api = auth.getApiClient();
             return api ? new MediaApiClient(api).listMusicModels() : [];
           },
+          directorModel: () => service.directorModel(),
         },
         line => logger.warn(line)
       ),
+    localImageBackend: () => localImageBackendLabel(),
   });
+  localImageEndpoint.useFile(join(userData, 'local-image-endpoint.json'));
+  registerLocalImageEndpointIpc(ipcMain, localImageEndpoint);
+  setKeyFrameBrandSource(
+    async (productionId, workDir, signal) => {
+      const api = auth.getSessionBoundApiClient();
+      if (!api) throw new ProductionsError('signed-out', 'Sign in to direct a production.');
+      const files = new MediaApiClient(api);
+      const productions = new ProductionsClient(api);
+      return createKeyFrameBrandSource({
+        getBrandKit: async id => (await productions.get(id)).brandKit,
+        getFile: id => files.getFile(id),
+        openDownload: (url, abort) => files.openVideoDownload(url, abort),
+        getLinkedFolder,
+        capture: async page => {
+          const { timeline } = await productions.get(productionId);
+          return captureProjectPage({ ...page, aspectRatio: timeline.outputs[0]?.aspectRatio ?? '16:9' });
+        },
+        warn: line => logger.warn(line),
+      })(productionId, workDir, signal);
+    },
+    {
+      scope: () => (auth.getSessionBoundApiClient() ? accountScopeKey() : null),
+      warn: line => logger.warn(line),
+    }
+  );
   service.studioDisposed = studioIntegration.dispose;
   service.studioWithSessionDeletion = studioIntegration.withSessionDeletion;
 
@@ -851,7 +921,7 @@ export function registerChat(
     runtime.turnExtensions.record(extensions)
   );
   registerShellSandboxIpc(ipcMain, runtime.shellSandbox);
-  registerSandboxNetworkIpc(ipcMain, runtime.sandboxNetwork);
+  registerSandboxNetworkIpc(ipcMain, runtime.sandboxNetwork, store);
   registerModelSettingsIpc(ipcMain, modelSettings, {
     offer: (modelId, draftTokens) => local.loadOffer(modelId, draftTokens),
     changed: modelSettingsChanged({
@@ -987,15 +1057,33 @@ export function registerChat(
   ipcMain.handle(IPC_CHANNELS.capabilitiesGetState, () => capabilityIpc.getState());
   ipcMain.handle(IPC_CHANNELS.capabilitiesRevoke, (_event, grantId: unknown) => capabilityIpc.revoke(grantId));
   registerTemporarySessionIpc(ipcMain, service);
+  registerWebProjectsIpc(ipcMain, {
+    catalog: projectCatalog,
+    getSession: sessionId => store.get(sessionId),
+    openProjectOnWeb: projectId => openProjectOnWeb(auth, projectId),
+    logger,
+  });
   registerSessionCreateIpc(ipcMain, {
     createSession: (mode, options) => runtime.createSession(mode, options),
     createWebSession: async request => {
+      let created: Awaited<ReturnType<typeof claudeImport.createWebChat>>;
       try {
-        return (await service.firstSendStaysLocal(request)) ? null : await claudeImport.createWebChat(request);
+        created = (await service.firstSendStaysLocal(request)) ? null : await claudeImport.createWebChat(request);
       } catch (error) {
         logger.warn(`CHAT: starting a local chat, as a web chat could not start: ${String(error)}`);
         return null;
       }
+      // "New chat in project": in the project before its first turn, so that turn carries it. A
+      // failed add leaves an ordinary web chat, which the sidebar then draws outside the project.
+      const notebookId = created?.importOrigin?.sourceId;
+      if (created && request.projectId && notebookId) {
+        await projectCatalog
+          .add(request.projectId, notebookId)
+          .catch((error: unknown) =>
+            logger.warn(`PROJECTS: could not add a new chat to its project: ${String(error)}`)
+          );
+      }
+      return created;
     },
     place: (sessionId, sectionId) =>
       placeNewSession(sidebarSections, sessionId, sectionId, error =>
@@ -1157,6 +1245,7 @@ export function registerChat(
       typeof content === 'string' ? writeFile(path, content, 'utf8') : writeFile(path, content),
     downloadsDirectory: () => app.getPath('downloads'),
     reveal: path => shell.showItemInFolder(path),
+    logError: (message, error) => logger.error(message, error),
   });
 
   registerLocalDataExportIpc(ipcMain, {
@@ -1458,6 +1547,7 @@ export function registerChat(
     },
     send,
     logger,
+    onWebSyncPass: () => void projectCatalog.refresh(),
     webApi: () => auth.getApiClient(),
     notebookApi: () => auth.getApiClient(),
     isReplying: sessionId => service.isReplying(sessionId),

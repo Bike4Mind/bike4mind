@@ -1,5 +1,7 @@
 import type { StudioShot, StudioTimeline } from '@bike4mind/common';
 
+export const PRODUCTION_ASSEMBLE_TOOL_NAME = 'production_assemble';
+
 export const PRODUCTION_STAGES = ['brief', 'shots', 'edit', 'export'] as const;
 export type ProductionStage = (typeof PRODUCTION_STAGES)[number];
 

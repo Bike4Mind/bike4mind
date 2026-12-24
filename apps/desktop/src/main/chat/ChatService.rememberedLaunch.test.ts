@@ -16,17 +16,16 @@ const launchKey = (launch: Launch) => [launch.directory, launch.command, launch.
 
 const DEV: Launch = { directory: '/work/app', command: 'pnpm dev', script: 'electron-vite dev' };
 
-/** The prompt app_launch builds: asks in every mode and is never remembered by an ordinary allowance. */
+/** The prompt app_launch builds: asks in Ask and Approve for me, and no ordinary allowance remembers it. */
 const launchPrompt = (launch: Launch): ApprovalPrompt => ({
   detail: `$ ${launch.command}\n\nin ${launch.directory}`,
   key: `app_launch\x00${launchKey(launch)}`,
   launch,
   reasons: ['It runs outside the shell sandbox.'],
   reasonCodes: ['sandbox-escape'],
-  stopCodes: { auto: ['sandbox-escape'], full: ['sandbox-escape'] },
+  stopCodes: { auto: ['sandbox-escape'], full: [] },
   effects: ['escape'],
   askInAuto: true,
-  askInFull: true,
   sandboxed: false,
   allowOnce: true,
 });
@@ -120,6 +119,21 @@ describe('ChatService remembered app launches', () => {
 
     expect(card.approvalLaunch).toEqual({ directory: DEV.directory, command: DEV.command });
     expect(rememberLaunch).not.toHaveBeenCalled();
+  });
+
+  it('keeps the launch on a card of its own, never batched or answered from the menu bar', async () => {
+    const { card } = await askAndAnswer(DEV, { decision: 'once' });
+
+    expect(card.approvalInAppOnly).toBe(true);
+  });
+
+  it('runs a launch without a card in Full access', async () => {
+    await service.setApprovalMode(sessionId, 'full');
+
+    const outcome = await run(DEV);
+
+    expect(cards()).toHaveLength(0);
+    expect(outcome.approval?.decidedBy).toEqual({ kind: 'mode', mode: 'full' });
   });
 
   it.each(['ask'] as const)(

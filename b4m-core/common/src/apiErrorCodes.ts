@@ -10,6 +10,11 @@ export const BILLING_ORGANIZATION_MISMATCH_ERROR_CODE = 'billing_organization_mi
 export const REQUEST_TIMEOUT_ERROR_CODE = 'request_timeout';
 export const TOKEN_RATE_LIMIT_EXCEEDED_ERROR_CODE = 'token_rate_limit_exceeded';
 export const CONCURRENCY_LIMIT_EXCEEDED_ERROR_CODE = 'concurrency_limit_exceeded';
+export const VOICE_CAPACITY_REACHED_ERROR_CODE = 'voice_capacity_reached';
+export const VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE = 'voice_provider_unavailable';
+export const VOICE_USER_LIMIT_ERROR_CODE = 'voice_user_limit';
+export const VOICE_FREE_PAUSED_ERROR_CODE = 'voice_free_paused';
+export const VOICE_FREE_DAILY_LIMIT_ERROR_CODE = 'voice_free_daily_limit';
 export const API_KEY_RATE_LIMIT_EXCEEDED_ERROR_CODE = 'api_key_rate_limit_exceeded';
 export const API_KEY_DAILY_LIMIT_EXCEEDED_ERROR_CODE = 'api_key_daily_limit_exceeded';
 export const OUTPUT_BUDGET_EXHAUSTED_ERROR_CODE = 'output_budget_exhausted';
@@ -23,6 +28,7 @@ export const RUN_NOT_FOUND_ERROR_CODE = 'run_not_found';
 export const ORG_MODEL_NOT_ALLOWED_ERROR_CODE = 'org_model_not_allowed';
 export const ORG_TOOL_NOT_ALLOWED_ERROR_CODE = 'org_tool_not_allowed';
 export const NOTEBOOK_NOT_OWNED_ERROR_CODE = 'notebook_not_owned';
+export const PROJECT_NOT_FOUND_ERROR_CODE = 'project_not_found';
 export const RUN_BUDGET_EXHAUSTED_ERROR_CODE = 'run_budget_exhausted';
 export const RUN_BUDGET_NOT_RAISED_ERROR_CODE = 'run_budget_not_raised';
 export const MCP_ACTION_REPLACED_ERROR_CODE = 'action_replaced';
@@ -87,7 +93,7 @@ export const API_ERROR_CODES = [
   'provider_rejected',
   /** The `model` is not one this caller can use; remediation is choosing an id from GET /api/v1/models. */
   UNKNOWN_MODEL_ERROR_CODE,
-  /** The model is outside the free-tier allowlist; remediation is a paid plan or a model from GET /api/v1/models. */
+  /** The free-tier rule of the feature refuses the model or the API key call; remediation is a paid plan, or another model unless `reason` says API keys need one. */
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
   /** No longer raised: kept because quests that settled before the in-chat QuestMaster plan was retired carry it. */
   FREE_QUEST_LIMIT_REACHED_ERROR_CODE,
@@ -116,6 +122,8 @@ export const API_ERROR_CODES = [
   ORG_TOOL_NOT_ALLOWED_ERROR_CODE,
   /** A 403: a call made with an MCP key named a notebook the caller does not own; omit it to start a new one. */
   NOTEBOOK_NOT_OWNED_ERROR_CODE,
+  /** A 404: a turn named a `project_id` that does not exist, was deleted or that the caller cannot read; the three are one answer on purpose. */
+  PROJECT_NOT_FOUND_ERROR_CODE,
   /** A 422: the completion's `run` has no budget left for it; remediation is raising the run budget (POST /api/v1/completion-runs/{runId}/budget), not buying credits. */
   RUN_BUDGET_EXHAUSTED_ERROR_CODE,
   /** A 409: a run budget change that is not a raise - the new budget is not above the current one, or the run was minted without one. */
@@ -264,6 +272,22 @@ export const API_ERROR_CODES = [
    * withdraws a listing, which a key with a ceiling never does. Remediation is the browser or a wider key.
    */
   EXPOSURE_CEILING_EXCEEDED_ERROR_CODE,
+  /** A 503 on starting a voice call: every voice call slot on the platform (or the free-account share) is in use; retry shortly. */
+  VOICE_CAPACITY_REACHED_ERROR_CODE,
+  /** A 503 on starting a voice call: the voice provider refused or failed to open the conversation; retry shortly. */
+  VOICE_PROVIDER_UNAVAILABLE_ERROR_CODE,
+  /** A 403 on starting a voice call: the caller already has as many voice calls open as one account may; end one first. */
+  VOICE_USER_LIMIT_ERROR_CODE,
+  /**
+   * A 403 on starting a voice call: free accounts may not start voice calls until the voice plan's minutes reset;
+   * paid accounts are unaffected. Remediation is upgrading or waiting for the next plan cycle.
+   */
+  VOICE_FREE_PAUSED_ERROR_CODE,
+  /**
+   * A 429 on starting a voice call: the free account has used its voice minutes for the UTC day; paid accounts
+   * are unaffected. Remediation is upgrading or waiting for the next UTC midnight (`Retry-After`).
+   */
+  VOICE_FREE_DAILY_LIMIT_ERROR_CODE,
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];

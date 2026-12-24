@@ -31,6 +31,7 @@ import {
   ILakeConfigChangeEventRepository,
   ILakeMembershipChangeEventRepository,
   ModelInfo,
+  type ApiKeyModelAdmission,
   type AuthOrigin,
   type CitableSource,
   type DecisionResponse,
@@ -296,12 +297,16 @@ export interface ToolContext {
    */
   authOrigin: AuthOrigin;
   /**
-   * The `b4m_live_` key that authenticated the turn, when one did (`/api/chat`, `/api/ai/llm`).
+   * The `b4m_live_` key that authenticated the turn, when one did (`/api/chat`, `/api/v1/turns`).
    * Server-derived from `req.apiKeyInfo`, never from a request body. Attribution only: a lake
    * write the tool drives is audited under the key (see buildToolAccessContext), while
    * authorization still runs as `userId`. Present exactly when `authOrigin` is `apiKey`.
    */
   apiKeyId?: string;
+  /**
+   * Model admission context from the key that enrolled a mission. Wake permissions and billing use the owner.
+   */
+  apiKeyModelAdmission?: ApiKeyModelAdmission;
   /**
    * Generic retrieval-exclusion filter for the knowledge tools (search + retrieve arms),
    * resolved from the session and threaded down via the tool-builder deps (mirrors

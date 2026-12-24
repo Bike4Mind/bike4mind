@@ -113,8 +113,10 @@ export const OPERATIONS = {
   createImageJob: { method: 'POST', path: '/api/v1/image-jobs', sdkOperationId: 'createImageJob' },
   getImageJob: { method: 'GET', path: '/api/v1/image-jobs/{id}', sdkOperationId: 'getImageJob' },
   cancelImageJob: { method: 'POST', path: '/api/v1/image-jobs/{id}/cancel', sdkOperationId: 'cancelImageJob' },
-  // send_message and the `chat_reply` job kind.
+  // send_message and the `chat_reply` job kind. Stdio starts the turn with createSessionTurn, hosted with sendChatMessage.
   sendChatMessage: { method: 'POST', path: '/api/chat', sdkOperationId: 'sendChatMessage' },
+  createSessionTurn: { method: 'POST', path: '/api/v1/turns', sdkOperationId: 'createSessionTurn' },
+  getClientConfig: { method: 'GET', path: '/api/v1/client-config', sdkOperationId: 'getClientConfig' },
   getQuest: { method: 'GET', path: '/api/v1/quests/{id}', sdkOperationId: 'getQuest' },
   stopQuest: { method: 'POST', path: '/api/v1/quests/{id}/stop', sdkOperationId: 'stopQuest' },
   listMySkills: { method: 'GET', path: '/api/v1/skills/mine', sdkOperationId: 'listMySkills' },
@@ -130,7 +132,7 @@ export const OPERATIONS = {
     path: '/api/v1/skills/market/listings/{id}/versions',
     sdkOperationId: 'submitSkillMarketListingVersion',
   },
-  // The opt-in toolsets (toolsets.ts): create, artifacts_write, notebook_admin, files, projects, functions, research.
+  // The opt-in toolsets (OPT_IN_TOOLSETS in toolsets.ts).
   synthesizeSpeech: { method: 'POST', path: '/api/ai/tts', sdkOperationId: 'synthesizeSpeech' },
   generateSoundEffect: { method: 'POST', path: '/api/ai/sound-effects', sdkOperationId: 'generateSoundEffect' },
   createArtifact: { method: 'POST', path: '/api/v1/artifacts', sdkOperationId: 'createArtifact' },
@@ -154,6 +156,49 @@ export const OPERATIONS = {
     method: 'POST',
     path: '/api/v1/functions/calls/{call_id}/cancel',
     sdkOperationId: 'cancelFunctionCall',
+  },
+  // The `functions_author` toolset.
+  createFunction: { method: 'POST', path: '/api/v1/functions', sdkOperationId: 'createFunction' },
+  listAuthoredFunctions: { method: 'GET', path: '/api/v1/functions/mine', sdkOperationId: 'listAuthoredFunctions' },
+  getAuthoredFunction: {
+    method: 'GET',
+    path: '/api/v1/functions/{id}/source',
+    sdkOperationId: 'getAuthoredFunction',
+  },
+  saveFunctionCode: { method: 'PUT', path: '/api/v1/functions/{id}/code', sdkOperationId: 'saveFunctionCode' },
+  updateFunction: { method: 'PATCH', path: '/api/v1/functions/{id}', sdkOperationId: 'updateFunction' },
+  // An MCP key's delete waits for the owner (the `confirmation` job kind).
+  deleteFunction: { method: 'DELETE', path: '/api/v1/functions/{id}', sdkOperationId: 'deleteFunction' },
+  setFunctionExamples: {
+    method: 'PUT',
+    path: '/api/v1/functions/{id}/examples',
+    sdkOperationId: 'setFunctionExamples',
+  },
+  runFunctionTests: { method: 'POST', path: '/api/v1/functions/{id}/test-runs', sdkOperationId: 'runFunctionTests' },
+  pinFunctionData: { method: 'POST', path: '/api/v1/functions/{id}/data', sdkOperationId: 'pinFunctionData' },
+  unpinFunctionData: {
+    method: 'DELETE',
+    path: '/api/v1/functions/{id}/data/{name}',
+    sdkOperationId: 'unpinFunctionData',
+  },
+  setFunctionSources: { method: 'PUT', path: '/api/v1/functions/{id}/sources', sdkOperationId: 'setFunctionSources' },
+  promoteFunction: { method: 'POST', path: '/api/v1/functions/{id}/promote', sdkOperationId: 'promoteFunction' },
+  getFunctionShare: { method: 'GET', path: '/api/v1/functions/{id}/share', sdkOperationId: 'getFunctionShare' },
+  shareFunction: { method: 'PUT', path: '/api/v1/functions/{id}/share', sdkOperationId: 'shareFunction' },
+  unshareFunction: { method: 'DELETE', path: '/api/v1/functions/{id}/share', sdkOperationId: 'unshareFunction' },
+  findFunctionRecipient: {
+    method: 'GET',
+    path: '/api/v1/functions/{id}/recipient',
+    sdkOperationId: 'findFunctionRecipient',
+  },
+  // add_to_lake and the `lake_file` job kind; an MCP key's add to a shared lake waits for the owner.
+  addDataLakeFile: { method: 'POST', path: `${LAKE}/files/{file_id}`, sdkOperationId: 'addDataLakeFile' },
+  getDataLakeFile: { method: 'GET', path: `${LAKE}/files/{file_id}`, sdkOperationId: 'getDataLakeFile' },
+  // get_usage.
+  listCreditTransactions: {
+    method: 'GET',
+    path: '/api/v1/credits/transactions',
+    sdkOperationId: 'listCreditTransactions',
   },
   // The `agents` toolset and the `agent_run` job kind.
   listAgents: { method: 'GET', path: '/api/v1/agents', sdkOperationId: 'listAgents' },

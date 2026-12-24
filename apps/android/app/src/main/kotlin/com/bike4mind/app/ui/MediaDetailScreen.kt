@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import android.content.res.Configuration
 import android.content.ActivityNotFoundException
 import android.graphics.Bitmap
 import android.net.Uri
@@ -60,7 +61,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bike4mind.app.AppGraph
 import com.bike4mind.app.R
 import com.bike4mind.app.media.CreateExportDocument
-import com.bike4mind.app.media.MediaImageLoader
 import com.bike4mind.app.media.copy
 import com.bike4mind.app.media.shareIntent
 import com.bike4mind.kit.media.FileLineage
@@ -70,12 +70,15 @@ import com.bike4mind.kit.media.LineageNode
 import com.bike4mind.kit.media.LineageRole
 import com.bike4mind.kit.media.LineageState
 import com.bike4mind.kit.media.MediaDestination
+import com.bike4mind.kit.media.MediaDetailState
+import com.bike4mind.kit.media.MediaError
 import com.bike4mind.kit.media.MediaExportController
 import com.bike4mind.kit.media.MediaExportError
 import com.bike4mind.kit.media.MediaExportState
 import com.bike4mind.kit.media.MediaItem
 import com.bike4mind.kit.media.MediaKind
 import java.io.IOException
+import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -83,14 +86,17 @@ import kotlinx.coroutines.launch
  * One generated file full screen: a zoomable image, or a video/audio player, with Share and Save in the top bar and
  * the files it was made from and into below. Storage URLs are short-lived, so the controller refetches the detail
  * when one lapses or fails to load. Twin of apps/ios Features/Media/MediaDetailView.swift.
+ *
+ * Owns the session's controllers and the export hand-off to the share sheet or folder picker; [MediaDetailScreen]
+ * draws the file.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MediaDetailScreen(
+fun MediaDetailRoute(
     graph: AppGraph,
     session: MediaDetailSession,
     onBack: () -> Unit,
     onOpen: (MediaItem) -> Unit,
+    modifier: Modifier = Modifier,
     onEditRegions: ((imageUrl: String) -> Unit)? = null,
     /** Starts a Scene from the shown video or track; absent elsewhere, which hides it. */
     onScene: ((MediaItem) -> Unit)? = null,
@@ -101,12 +107,66 @@ fun MediaDetailScreen(
     val state by controller.state.collectAsStateWithLifecycle()
     val export by session.export.state.collectAsStateWithLifecycle()
     val lineage by session.lineage.state.collectAsStateWithLifecycle()
-    val shown = state.item
     val snackbar = remember { SnackbarHostState() }
 
     ExportHandOff(export, session.export, snackbar)
 
+    MediaDetailScreen(
+        state = state,
+        export = export,
+        lineage = lineage,
+        galleryAvailable = graph.mediaGallerySaver.isAvailable,
+        onBack = onBack,
+        onOpen = onOpen,
+        onExport = { session.export.start(it, state.item) },
+        onRetryExport = {
+            session.export.reset()
+            session.export.start(it, state.item)
+        },
+        onDismissExport = session.export::reset,
+        onRetry = controller::retry,
+        onPlaybackSucceeded = controller::playbackSucceeded,
+        onPlaybackFailed = controller::playbackFailed,
+        fullImage = graph.mediaImages::full,
+        modifier = modifier,
+        onEditRegions = onEditRegions,
+        onScene = onScene,
+        turnInto = turnInto,
+        snackbarHostState = snackbar,
+    )
+}
+
+/**
+ * The file, its export progress and its lineage chips. Stateless: [MediaDetailRoute] supplies the state and handles
+ * every callback. [fullImage] loads an image at full size and throws an IOException when it can't; the playback
+ * callbacks report whether the loaded URL actually worked, so the route can refetch a lapsed one.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MediaDetailScreen(
+    state: MediaDetailState,
+    export: MediaExportState,
+    lineage: LineageState,
+    galleryAvailable: Boolean,
+    onBack: () -> Unit,
+    onOpen: (MediaItem) -> Unit,
+    onExport: (MediaDestination) -> Unit,
+    onRetryExport: (MediaDestination) -> Unit,
+    onDismissExport: () -> Unit,
+    onRetry: () -> Unit,
+    onPlaybackSucceeded: () -> Unit,
+    onPlaybackFailed: () -> Unit,
+    fullImage: suspend (String) -> Bitmap,
+    modifier: Modifier = Modifier,
+    onEditRegions: ((imageUrl: String) -> Unit)? = null,
+    onScene: ((MediaItem) -> Unit)? = null,
+    turnInto: (@Composable (MediaItem) -> Unit)? = null,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+) {
+    val shown = state.item
+
     Scaffold(
+        modifier = modifier,
         topBar = {
             TopAppBar(
                 title = { TopBarTitle(shown.displayTitle ?: kindName(shown.kind)) },
@@ -135,16 +195,16 @@ fun MediaDetailScreen(
                     }
                     ExportActions(
                         enabled = export !is MediaExportState.Preparing,
-                        galleryAvailable = graph.mediaGallerySaver.isAvailable,
-                        onStart = { session.export.start(it, shown) },
+                        galleryAvailable = galleryAvailable,
+                        onStart = onExport,
                     )
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            ExportStatus(export, onRetry = { session.export.reset(); session.export.start(it, shown) }, onDismiss = session.export::reset)
+            ExportStatus(export, onRetry = onRetryExport, onDismiss = onDismissExport)
             Box(modifier = Modifier.weight(1f).fillMaxWidth().testTag("media-detail"), contentAlignment = Alignment.Center) {
                 val url = state.playableUrl
                 val error = state.error
@@ -155,7 +215,7 @@ fun MediaDetailScreen(
                         body = errorMessage(error),
                         tag = "media-detail-error",
                         liveRegion = LiveRegionMode.Assertive,
-                        action = stringResource(R.string.action_try_again) to controller::retry,
+                        action = stringResource(R.string.action_try_again) to onRetry,
                         actionTag = "media-detail-retry-btn",
                     )
                     url == null -> Notice(
@@ -166,8 +226,8 @@ fun MediaDetailScreen(
                     // Keyed on the URL: a refetched one starts a fresh loader or player.
                     else -> key(url) {
                         when (shown.kind) {
-                            MediaKind.IMAGE -> ZoomableImage(url, graph.mediaImages, onLoaded = controller::playbackSucceeded, onFailed = controller::playbackFailed)
-                            MediaKind.VIDEO, MediaKind.AUDIO -> Player(url, onReady = controller::playbackSucceeded, onFailed = controller::playbackFailed)
+                            MediaKind.IMAGE -> ZoomableImage(url, fullImage, onLoaded = onPlaybackSucceeded, onFailed = onPlaybackFailed)
+                            MediaKind.VIDEO, MediaKind.AUDIO -> Player(url, onReady = onPlaybackSucceeded, onFailed = onPlaybackFailed)
                         }
                     }
                 }
@@ -360,13 +420,13 @@ private fun roleName(role: LineageRole): String? = when (role) {
 }
 
 @Composable
-private fun ZoomableImage(url: String, images: MediaImageLoader, onLoaded: () -> Unit, onFailed: () -> Unit) {
+private fun ZoomableImage(url: String, fullImage: suspend (String) -> Bitmap, onLoaded: () -> Unit, onFailed: () -> Unit) {
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     val loaded by rememberUpdatedState(onLoaded)
     val failed by rememberUpdatedState(onFailed)
     LaunchedEffect(url) {
         try {
-            bitmap = images.full(url)
+            bitmap = fullImage(url)
             loaded()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -462,4 +522,84 @@ private fun LineageChipsPreview() {
             onOpen = {},
         )
     }
+}
+
+private val PREVIEW_IMAGE = MediaItem("img1", MediaKind.IMAGE, "Harbor at dawn.png", "image/png", Instant.EPOCH)
+private val PREVIEW_LINEAGE = FileLineage(
+    fileId = "img1",
+    ancestors = listOf(LineageNode("img0", kind = MediaKind.IMAGE, fileName = "harbor.png")),
+    children = listOf(LineageNode("vid1", kind = MediaKind.VIDEO, fileName = "harbor.mp4")),
+    edges = listOf(
+        LineageEdge("img0", "img1", LineageRole.EDIT_SOURCE),
+        LineageEdge("img1", "vid1", LineageRole.FIRST_FRAME),
+    ),
+)
+
+// No URL, so the file area shows a notice and no loader or player runs in the preview.
+@Composable
+private fun MediaDetailPreview(
+    state: MediaDetailState = MediaDetailState(PREVIEW_IMAGE),
+    export: MediaExportState = MediaExportState.Idle,
+    lineage: LineageState = LineageState.Loaded(PREVIEW_LINEAGE),
+) {
+    B4MTheme {
+        MediaDetailScreen(
+            state = state,
+            export = export,
+            lineage = lineage,
+            galleryAvailable = true,
+            onBack = {},
+            onOpen = {},
+            onExport = {},
+            onRetryExport = {},
+            onDismissExport = {},
+            onRetry = {},
+            onPlaybackSucceeded = {},
+            onPlaybackFailed = {},
+            fullImage = { throw IOException("preview") },
+            onEditRegions = {},
+            onScene = {},
+        )
+    }
+}
+
+@Preview(name = "Processing", showBackground = true)
+@Preview(name = "Processing, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun MediaDetailProcessingPreview() {
+    MediaDetailPreview()
+}
+
+@Preview(name = "Refreshing the link", showBackground = true)
+@Composable
+private fun MediaDetailRefreshingPreview() {
+    MediaDetailPreview(state = MediaDetailState(PREVIEW_IMAGE, refreshing = true))
+}
+
+@Preview(name = "Open failed", showBackground = true)
+@Preview(name = "Open failed, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun MediaDetailFailedPreview() {
+    MediaDetailPreview(state = MediaDetailState(PREVIEW_IMAGE, error = MediaError.Offline), lineage = LineageState.Failed)
+}
+
+@Preview(name = "Preparing an export", showBackground = true)
+@Composable
+private fun MediaDetailPreparingPreview() {
+    MediaDetailPreview(export = MediaExportState.Preparing(MediaDestination.SHARE))
+}
+
+@Preview(name = "Export failed", showBackground = true)
+@Composable
+private fun MediaDetailExportFailedPreview() {
+    MediaDetailPreview(export = MediaExportState.Failed(MediaDestination.FOLDER, MediaExportError.NoSpace))
+}
+
+@Preview(name = "Video", showBackground = true)
+@Composable
+private fun MediaDetailVideoPreview() {
+    MediaDetailPreview(
+        state = MediaDetailState(MediaItem("vid1", MediaKind.VIDEO, "Waves at dusk.mp4", "video/mp4", Instant.EPOCH)),
+        lineage = LineageState.Loading,
+    )
 }

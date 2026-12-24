@@ -1,5 +1,24 @@
-import { draftCanStartOnWeb, isLinkedChatBusy, isLinkedWebSession, LINKED_OFFLINE_REASON } from '@shared/webLinkedChat';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { BulkDeleteRequest } from './BulkDeleteDialog';
+import {
+  draftCanStartOnWeb,
+  isLinkedChatBusy,
+  isLinkedWebSession,
+  LINKED_OFFLINE_REASON,
+  localCopyExplanation,
+} from '@shared/webLinkedChat';
+import { projectByNotebook, webNotebookIdOf } from '@shared/webProjects';
+import { ProjectBreadcrumb } from './ProjectsSidebar';
+import { useWebProjects } from './useWebProjects';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import Alert from '@mui/joy/Alert';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
@@ -43,7 +62,6 @@ import { useHostSessionCapabilities, useSessionCapabilities } from '../host/sess
 import { summaryHostId } from '../host/sessionDirectory';
 import { useSessionHost } from '../host/sessionHost';
 import { useHostSendBlock } from '../host/useHostSendBlock';
-import { LocalCopyDialog } from './LocalCopyDialog';
 import { useOnline } from './useOnline';
 import { HostComposerChip } from './HostBadge';
 import { sessionHostMemory } from '../host/sessionHostMemory';
@@ -56,16 +74,11 @@ import type { ModelSettings } from '@shared/modelSettings';
 import { alertableSessions, needsYouBadgeCount, rootSessionOf } from '@shared/needsYou';
 import { activeTodos } from '@shared/todos';
 import { artifactAttachment } from './artifactLibrary';
-import { ArtifactsMain } from './rail/ArtifactsPlace';
-import { MissionControl } from './missionControl/MissionControl';
 import { useMissionControlActions } from './missionControl/useMissionControlActions';
 import { BlankChat, BlankChatGreeting } from './BlankChat';
-import { SkillMarketPanel } from './SkillMarketPanel';
 import { BackgroundTaskChip, BackgroundTaskPanel } from './BackgroundTaskPanel';
 import { readPanelFlag, spawnedSessions, writePanelFlag } from './backgroundTasks';
-import { BrowserPane } from './BrowserPane';
-import { SimulatorPane } from './SimulatorPane';
-import { ModelPane, type PartEditTurn } from './ModelPane';
+import type { PartEditTurn } from './ModelPane';
 import { useModelBackgroundBuilds } from './model3d/useModelBackgroundBuilds';
 import { useModelEngine } from './model3d/useModelEngine';
 import { useSimulatorView } from './useSimulatorView';
@@ -80,7 +93,6 @@ import { ApprovalModePill } from './ApprovalModePill';
 import { Composer } from './Composer';
 import { LoopHeaderControls, useLoop } from './LoopBar';
 import { CustomizeScreen, useCustomizeAttention } from './CustomizePanel';
-import { AgentsPlace } from './rail/AgentsPlace';
 import { agentsBoard } from './rail/agentsBoard';
 import { PlaceRail, type RailAccountContext } from './rail/PlaceRail';
 import {
@@ -94,13 +106,13 @@ import {
 } from './rail/places';
 import { STUDIO_STARTING, useStudioSession } from './rail/studioSession';
 import { usePlaceShortcuts } from './rail/shortcuts';
-import { StudioMain } from './rail/StudioPlace';
-import { LibraryMain, LibrarySidebar } from './rail/LibraryPlace';
-import type { LibraryFilter } from './library/libraryFeed';
+import type { LibraryView } from './rail/LibraryPlace';
+import { dismissFilesIntro, filesIntroVisible, initFilesIntro, recordFilesVisit } from './files/filesIntro';
+import { useFileUploads } from './files/useFileUploads';
+import { useBobAvailability } from './bob/useBobAvailability';
 import { readSidebarWidth } from './sidebarWidth';
 import type { ModelsInUse } from '../models/InstalledTab';
 import type { ComposerFill } from './composerInput';
-import { ModelsScreen } from '../models/ModelsScreen';
 import { ComposerOllamaNotice } from '../models/OllamaNotRunning';
 import { useModelServers } from '../models/useModelHub';
 import { ConversationIcon, PanelRightIcon, StatsIcon, TemporaryChatIcon } from './icons';
@@ -109,10 +121,7 @@ import { useSessionCopy } from './useSessionCopy';
 import { PresenterPendingNotice } from './PresenterPendingNotice';
 import { OpenPaneButtons, PanesMenu, type PaneControl } from './PanesMenu';
 import { artifactVersionIndex, sessionArtifacts, type SessionArtifact } from './sessionArtifacts';
-import { ArtifactPane } from './ArtifactPane';
 import { openAt, resolveShown, returnFocus, type ArtifactPaneState } from './artifactPaneState';
-import { StudioPane } from './studio/StudioPane';
-import { StudioProductions } from './studio/productions/StudioProductions';
 import { onOpenProduction } from './studio/productions/productionNavigation';
 import type { StudioController } from './studio/controller';
 import { useStudioController } from './studio/useStudioController';
@@ -128,6 +137,7 @@ import {
   SESSION_PANEL_SPACE_VAR,
 } from './layout';
 import { ModelPicker } from './ModelPicker';
+import { useModelSwitches } from './modelSources';
 import { modelSwitchCredits } from './modelSwitchCost';
 import { ReasoningEffortPicker } from './ReasoningEffortPicker';
 import { GenerationSettingsPicker } from './GenerationSettingsPicker';
@@ -142,11 +152,9 @@ import { createPullRequestPrompt } from './changesBarModel';
 import { useWorkspaceChanges } from './useWorkspaceChanges';
 import { openInSessionBrowser } from './prLinks';
 import { usePrSummaries, usePullRequest } from './usePullRequest';
-import { SessionList } from './SessionList';
-import { DeleteSessionDialog } from './DeleteSessionDialog';
+import { SessionList, type SidebarWebProjects } from './SessionList';
 import { isUntouchedImport, nestedSessionsOf, projectForGroup, projectKeyOf } from './grouping';
 import { useImportedInline } from './importedInline';
-import { TerminalPanel } from './TerminalPanel';
 import {
   isTerminalToggle,
   readTerminalOpenSessions,
@@ -180,7 +188,7 @@ import { describeActivity, latestReply, writingProse, type ComposerUsage } from 
 import { useAccountCredits } from './useAccountCredits';
 import { ImageMenuProvider } from './ImageContextMenu';
 import { FilePathLinkProvider, type ShowFile } from './FilePathLink';
-import { FilePane, type TextFileView } from './FilePane';
+import type { TextFileView } from './FilePane';
 import { toAttachmentInputs, useAttachmentDraft } from './useAttachments';
 import { useBackgroundProcesses } from './useBackgroundProcesses';
 import { useVideoJobs, VideoJobsContext } from './useVideoJobs';
@@ -204,7 +212,7 @@ import { markSessionViewed } from './markSessionViewed';
 import { ambientHeld, isEditable, isPrintableKey, useAmbientSettle } from './orchestrator/ambient';
 import { inSceneDialogue } from './orchestrator/scene/dialogue';
 import type { AgentActions, InnkeeperDesk, StageAmbient } from './orchestrator/OrchestratorStage';
-import { OrchestratorSurface } from './orchestrator/OrchestratorSurface';
+import type { OrchestratorSurface as OrchestratorSurfaceComponent } from './orchestrator/OrchestratorSurface';
 import { agentsSurfaceAvailable as isAgentsSurfaceAvailable } from './orchestrator/agentsSurface';
 import { archivedAgentsOf } from '@shared/spawnTree';
 import {
@@ -219,8 +227,7 @@ import {
   writeSurface,
 } from './orchestrator/orchestratorPrefs';
 import { singlePaneLayout, type OrchestratorLayout } from './orchestrator/orchestratorLayout';
-import { renderOrchestratorView } from './orchestrator/viewRegistry';
-import { ORCHESTRATOR_VIEW_INFO, useSceneStageCopy } from './orchestrator/ViewSwitcher';
+import { ORCHESTRATOR_VIEW_INFO, useSceneStageCopy } from './orchestrator/viewInfo';
 import { latestQuestReport } from './orchestrator/finale';
 import { agentStates, descendantIds } from './orchestrator/roster';
 import { prefersReducedMotion } from './orchestrator/motion';
@@ -234,6 +241,47 @@ import { useNewChatRequests } from '../appMenu/newChatRequests';
 import type { ClaudeImportKind } from '@shared/claudeImport';
 import { ipcErrorDetail } from './ipcErrorDetail';
 import { AMBIENT_WASH, ambientGlow, EMPTY_STATE_ATTRIBUTE, useAmbientGlow } from '../ambientGlow';
+import { lazyPanel } from './lazyPanel';
+
+// Everything below is off screen in a blank chat, so it loads when first shown rather than with the shell.
+const LocalCopyDialog = lazyPanel(() => import('./LocalCopyDialog').then(m => m.LocalCopyDialog));
+const DeleteSessionDialog = lazyPanel(() => import('./DeleteSessionDialog').then(m => m.DeleteSessionDialog));
+const MissionControl = lazyPanel(() => import('./missionControl/MissionControl').then(m => m.MissionControl));
+const ModelsScreen = lazyPanel(() => import('../models/ModelsScreen').then(m => m.ModelsScreen));
+const SkillMarketPanel = lazyPanel(() => import('./SkillMarketPanel').then(m => m.SkillMarketPanel));
+const StudioMain = lazyPanel(() => import('./rail/StudioPlace').then(m => m.StudioMain));
+const StudioProductions = lazyPanel(() =>
+  import('./studio/productions/StudioProductions').then(m => m.StudioProductions)
+);
+const LibraryMain = lazyPanel(() => import('./rail/LibraryPlace').then(m => m.LibraryMain));
+const LibrarySidebar = lazyPanel(() => import('./rail/LibraryPlace').then(m => m.LibrarySidebar));
+const ArtifactsMain = lazyPanel(() => import('./rail/ArtifactsPlace').then(m => m.ArtifactsMain));
+const AgentsPlace = lazyPanel(() => import('./rail/AgentsPlace').then(m => m.AgentsPlace));
+const FilesPlace = lazyPanel(() => import('./files/FilesPlace').then(m => m.FilesPlace));
+const BobMain = lazyPanel(() => import('./bob/BobPlace').then(m => m.BobMain));
+const TerminalPanel = lazyPanel(() => import('./TerminalPanel').then(m => m.TerminalPanel));
+const StudioPane = lazyPanel(() => import('./studio/StudioPane').then(m => m.StudioPane));
+const SimulatorPane = lazyPanel(() => import('./SimulatorPane').then(m => m.SimulatorPane));
+const FilePane = lazyPanel(() => import('./FilePane').then(m => m.FilePane));
+const ArtifactPane = lazyPanel(() => import('./ArtifactPane').then(m => m.ArtifactPane));
+const ModelPane = lazyPanel(() => import('./ModelPane').then(m => m.ModelPane));
+const BrowserPane = lazyPanel(() => import('./BrowserPane').then(m => m.BrowserPane));
+
+type OrchestratorSurfaceProps = Omit<ComponentProps<typeof OrchestratorSurfaceComponent>, 'renderView'>;
+
+// The view registry pulls in every stage view, so it travels with the surface.
+const OrchestratorSurface = lazyPanel(async () => {
+  const [{ OrchestratorSurface: Surface }, { renderOrchestratorView }] = await Promise.all([
+    import('./orchestrator/OrchestratorSurface'),
+    import('./orchestrator/viewRegistry'),
+  ]);
+  function LoadedOrchestratorSurface(props: OrchestratorSurfaceProps) {
+    return <Surface {...props} renderView={renderOrchestratorView} />;
+  }
+  return LoadedOrchestratorSurface;
+});
+
+const placeFallback = <Box sx={{ flex: 1, minWidth: 0 }} />;
 
 /** How long the orchestrator's "Read the report" keeps the summary highlighted (ms). */
 const REPORT_HIGHLIGHT_MS = 2400;
@@ -320,6 +368,8 @@ type IntroPhase = 'off' | 'playing' | 'shown';
 /** Key of the Add folder alert for a failure before any chat existed. */
 const NO_CHAT = '';
 
+const BOB_PLACES: readonly Place[] = ['bob'];
+
 /** An Add folder failure, or the warning that came back from a share into a chat that was not open. */
 interface AddFolderAlert {
   text: string;
@@ -330,6 +380,10 @@ interface AddFolderAlert {
 function failure(lead: string, error: unknown): AddFolderAlert {
   const detail = ipcErrorDetail(error);
   return { text: detail ? `${lead}: ${detail}` : lead, color: 'danger' };
+}
+
+function isFulfilledTrue(result: PromiseSettledResult<boolean> | undefined): boolean {
+  return result?.status === 'fulfilled' && result.value;
 }
 
 export function ChatShell({
@@ -352,6 +406,8 @@ export function ChatShell({
   launch?: LaunchRequest;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
+  // Before anything writes the place memory: the intro is only for a profile that already had one.
+  const [filesIntro, setFilesIntro] = useState(initFilesIntro);
   const [placeMemory] = useState(readPlaceMemory);
   const [launch] = useState(() =>
     resolveLaunch({
@@ -526,7 +582,13 @@ export function ChatShell({
   const localMode = isLocalMode(auth);
   const catalog = useModelCatalog(localMode);
   const sessionCopy = useSessionCopy(catalog.models);
-  const { copyText, engineOf, notifyFailure } = sessionCopy;
+  const { copyText, engineOf, notifyFailure, exportReply } = sessionCopy;
+  const onExportReply = useCallback(
+    (messageId: string) => {
+      if (ipcSessionId) void exportReply(ipcSessionId, messageId);
+    },
+    [ipcSessionId, exportReply]
+  );
   const agentDevTools = useMemo(() => ({ copyText, engineOf, notifyFailure }), [copyText, engineOf, notifyFailure]);
   const noLocal = localMode ? noLocalModels(catalog) : null;
   // A remote host is signed in to this environment (HostLink checks it), so it offers the same
@@ -535,6 +597,9 @@ export function ChatShell({
   const linkedWebChat = !!conversation.session && isLinkedWebSession(conversation.session);
   const [importState] = useClaudeImport();
   const webSyncOn = !!importState?.signedIn && importState.web.settings.enabled;
+  const projectsOn = webSyncOn && mode === 'chat';
+  const webProjectsState = useWebProjects(projectsOn);
+  const [projectReveal, setProjectReveal] = useState<{ sessionId: string; at: number } | undefined>(undefined);
   const draftMayStartOnWeb =
     !!draftSession && activeHost === LOCAL_HOST_ID && webSyncOn && draftCanStartOnWeb(draftSession);
   const webChatCatalog = useWebChatModelCatalog(linkedWebChat || draftMayStartOnWeb);
@@ -551,6 +616,14 @@ export function ChatShell({
   }, [capabilities.models, catalog, linkedWebChat, webChatCatalog]);
   const modelServers = useModelServers();
   const savedServers = useMemo(() => modelServers?.filter(server => !server.local), [modelServers]);
+  const switchServers = useMemo(
+    () => (capabilities.models ? (savedServers ?? []) : []),
+    [capabilities.models, savedServers]
+  );
+  const modelSwitches = useModelSwitches(conversation.messages, conversation.session ?? null, {
+    models: pickerCatalog.models,
+    servers: switchServers,
+  });
   const {
     statuses,
     preparing,
@@ -621,7 +694,11 @@ export function ChatShell({
   // The conversation's side panels (tasks, browser, files, model, simulator) belong to Chat and Code.
   const inSessionPlace = isSessionPlace(place);
   const inLibrary = place === 'library';
-  const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>('all');
+  const [libraryFilter, setLibraryFilter] = useState<LibraryView>('files');
+  const inFiles = inLibrary && libraryFilter === 'files';
+  useEffect(() => {
+    if (inLibrary) setFilesIntro(recordFilesVisit);
+  }, [inLibrary]);
   const inArtifacts = place === 'artifacts';
   // Bumped by the place's refresh button: the list and the filter counts re-read together.
   const [artifactsReload, setArtifactsReload] = useState(0);
@@ -635,6 +712,13 @@ export function ChatShell({
     [studioRegion]
   );
   const studioAccountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
+  const fileUploads = useFileUploads(window.b4m.accountFiles, studioAccountKey, inLibrary);
+  const startFileUploads = fileUploads.start;
+  const bobAvailability = useBobAvailability(window.b4m.bob, studioAccountKey);
+  const inBob = place === 'bob' && bobAvailability === 'available';
+  useEffect(() => {
+    if (place === 'bob' && bobAvailability !== null && bobAvailability !== 'available') setPlace(mode);
+  }, [place, bobAvailability, mode]);
   // The Studio place saves into its own session; the pane beside a conversation saves into that one.
   const studioSession = useStudioSession({
     active: inStudio,
@@ -949,13 +1033,15 @@ export function ChatShell({
     if (shownArtifact === 'gone') closeArtifact();
   }, [shownArtifact, closeArtifact]);
 
+  // In All files a drop uploads; in Generated media it does nothing; anywhere else it attaches.
   const onFilesDropped = useCallback(
     (files: File[]) => {
-      void toAttachmentInputs(files).then(inputs => draft.add(inputs));
+      if (inFiles) void toAttachmentInputs(files).then(startFileUploads);
+      else if (!inLibrary) void toAttachmentInputs(files).then(inputs => draft.add(inputs));
     },
-    [draft]
+    [draft, inFiles, inLibrary, startFileUploads]
   );
-  const drop = useFileDrop(onFilesDropped, !!activeId && capabilities.attachments);
+  const drop = useFileDrop(onFilesDropped, inFiles || (!inLibrary && !!activeId && capabilities.attachments));
 
   /**
    * Whether the conversation's model is known NOT to read images.
@@ -1467,6 +1553,25 @@ export function ChatShell({
     },
     [inSessionPlace, viewerVisible, rosterIds, wakeAmbient, selectSession, sessions, screen]
   );
+  // A sidebar message hit opens its chat with the find bar on the query. Leaving for a third chat
+  // before it loads drops the request, so it never fires on a later visit.
+  const [pendingFind, setPendingFind] = useState<{
+    sessionId: string;
+    from: string | null;
+    query: string;
+    nonce: number;
+  } | null>(null);
+  if (pendingFind && activeId !== pendingFind.sessionId && activeId !== pendingFind.from) setPendingFind(null);
+  const findNonce = useRef(0);
+  const openMessageResult = useCallback(
+    (sessionId: string, query: string) => {
+      findNonce.current += 1;
+      setPendingFind({ sessionId, from: activeId, query, nonce: findNonce.current });
+      selectSessionInSurface(sessionId);
+    },
+    [activeId, selectSessionInSurface]
+  );
+  const clearPendingFind = useCallback(() => setPendingFind(null), []);
   const openNotice = ({ sessionId, rootId }: AttentionOpenEvent) => {
     // A notice outlives its session in the OS notification centre; a deleted one has nothing to open.
     if (!sessions.some(session => session.id === rootId)) return;
@@ -1500,6 +1605,8 @@ export function ChatShell({
   const pickScene = (scene: PickableScene) => {
     // The first-run intro forces Tavern, so bypass it when the user picks another scene.
     if (scene !== 'tavern') writeIntroSeen();
+    fillWindow.setOn(false);
+    setComposerFocus(request => request + 1);
     changeOrchestratorLayout(singlePaneLayout(scene));
     setOrchestratorSurface('orchestrate');
   };
@@ -1874,7 +1981,12 @@ export function ChatShell({
     },
     [sessions, activeSessionMode]
   );
-  usePlaceShortcuts({ onPlace: selectPlace, onToggleSidebar: () => setCollapsed(current => !current) });
+  usePlaceShortcuts({
+    onPlace: next => {
+      if (next !== 'bob' || bobAvailability === 'available') selectPlace(next);
+    },
+    onToggleSidebar: () => setCollapsed(current => !current),
+  });
 
   /**
    * A rail click also drives the sidebar, so a collapsed one is always a click away: any icon
@@ -1921,6 +2033,40 @@ export function ChatShell({
     if (created) setActiveId(created);
     setComposerFocus(request => request + 1);
   }, [startSession, markSessionStart]);
+  const startDraft = sessionDraft.start;
+  const onNewChatInProject = useCallback(
+    (projectId: string) => {
+      setScreen('conversation');
+      markSessionStart('new');
+      clearCodeError();
+      const created = startDraft('chat', {}, undefined, LOCAL_HOST_ID, projectId);
+      if (created) setActiveId(created);
+      setComposerFocus(request => request + 1);
+    },
+    [startDraft, markSessionStart, clearCodeError]
+  );
+  const sidebarProjects = useMemo<SidebarWebProjects | undefined>(() => {
+    if (!projectsOn || webProjectsState.status === 'off') return undefined;
+    const api = window.b4m.webProjects;
+    return {
+      state: webProjectsState,
+      onRetry: () => void api.refresh(),
+      onCreate: (name, sessionId) => api.create({ name, ...(sessionId ? { sessionId } : {}) }),
+      onAdd: (sessionId, projectId) => api.add({ sessionId, projectId }),
+      onRemove: (sessionId, projectId) => api.remove({ sessionId, projectId }),
+      onNewChat: onNewChatInProject,
+      onOpenOnWeb: projectId => void api.openOnWeb(projectId),
+    };
+  }, [projectsOn, webProjectsState, onNewChatInProject]);
+  // The open chat's project, from the project's own session list: a draft started from a project
+  // shows it before its first send, which adds it there.
+  const headerProject = useMemo(() => {
+    if (webProjectsState.status !== 'ready' || !projectsOn) return undefined;
+    const { projects } = webProjectsState;
+    if (draftActive) return projects.find(project => project.id === sessionDraft.webProjectId);
+    const notebookId = activeSummary ? webNotebookIdOf(activeSummary) : undefined;
+    return notebookId ? projectByNotebook(projects).get(notebookId) : undefined;
+  }, [webProjectsState, projectsOn, draftActive, sessionDraft.webProjectId, activeSummary]);
   // The app menu's New Chat (Cmd+N), once the last conversation is restored.
   useNewChatRequests(onCreate, !settling);
 
@@ -2191,18 +2337,22 @@ export function ChatShell({
       sessionId: string,
       removeWorktree: boolean,
       nestedIds: readonly string[] = [],
-      nestedWorktreeIds: readonly string[] = []
-    ) => {
+      nestedWorktreeIds: readonly string[] = [],
+      { quiet = false, allowDiscard = true }: { quiet?: boolean; allowDiscard?: boolean } = {}
+    ): Promise<boolean> => {
       const ids = [sessionId, ...nestedIds];
       const pending = pendingDeletions.current;
-      const reportFailure = (message: string) =>
+      // Quiet for a batch, whose sidebar alert counts the failures instead.
+      const reportFailure = (message: string) => {
+        if (quiet) return;
         setDeleteFailures(current => [
           ...current,
           { id: sessionId, title: sessions.find(session => session.id === sessionId)?.title ?? '', message },
         ]);
+      };
       if (ids.some(id => pending.has(id))) {
         reportFailure('One of these conversations is already being deleted.');
-        return;
+        return Promise.resolve(false);
       }
       for (const id of ids) pending.add(id);
       setDeletingIds(new Set(pending));
@@ -2214,11 +2364,15 @@ export function ChatShell({
         }
         setActiveId(current => (current && deleted.includes(current) ? null : current));
       };
-      void remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds)
-        .then(settle)
+      return remove(sessionId, removeWorktree, nestedIds, nestedWorktreeIds, allowDiscard)
+        .then(deleted => {
+          settle(deleted);
+          return true;
+        })
         .catch((err: unknown) => {
           if (err instanceof Error && 'deleted' in err && Array.isArray(err.deleted)) settle(err.deleted);
           reportFailure(err instanceof Error ? err.message : 'Could not delete the conversation');
+          return false;
         })
         .finally(() => {
           for (const id of ids) pending.delete(id);
@@ -2228,11 +2382,34 @@ export function ChatShell({
     [remove, clearAddFolderAlert, clearDefaultsReadFailure, sessions]
   );
 
+  // Each id is deleted alone, so a selected parent's nested sessions move to the top level.
   const onDeleteMany = useCallback(
-    (sessionIds: readonly string[]) => {
-      for (const id of sessionIds) if (!pendingDeletions.current.has(id)) onDelete(id, false);
+    async (requests: readonly BulkDeleteRequest[]) => {
+      // An id already being deleted is skipped, not counted as a failure: its own delete settles it.
+      const starting = requests.filter(({ id }) => !pendingDeletions.current.has(id));
+      const deleteGroup = async (removeWorktree: boolean) => {
+        const group = starting.filter(request => request.removeWorktree === removeWorktree);
+        const results = await Promise.allSettled(
+          group.map(({ id, allowDiscard = false }) =>
+            onDelete(id, removeWorktree, [], [], { quiet: true, allowDiscard })
+          )
+        );
+        return group.filter((_, index) => !isFulfilledTrue(results[index])).map(({ id }) => id);
+      };
+      // A shared checkout can only be removed after its other selected owners are deleted.
+      const failed = await deleteGroup(false);
+      return [...failed, ...(await deleteGroup(true))];
     },
     [onDelete]
+  );
+
+  const onArchiveMany = useCallback(
+    async (targets: readonly ChatSessionSummary[], archive: boolean) => {
+      const changing = targets.filter(session => !!session.archived !== archive);
+      const results = await Promise.allSettled(changing.map(session => toggleArchived(session)));
+      return changing.filter((_, index) => !isFulfilledTrue(results[index])).map(session => session.id);
+    },
+    [toggleArchived]
   );
 
   function openDeleteDialog(id: string, keepWorktree = false) {
@@ -2272,6 +2449,7 @@ export function ChatShell({
                     // after React drops it.
                     key={`thread-${activeId ?? 'none'}`}
                     messages={conversation.messages}
+                    modelSwitches={modelSwitches}
                     findable
                     childSessions={paneSessions}
                     {...(taskOrigin && { seedPrompt: taskOrigin.seedPrompt })}
@@ -2359,6 +2537,7 @@ export function ChatShell({
                       onRegenerate: () => void conversation.regenerate(),
                     })}
                     {...(capabilities.background && { onMove: background.moveToBackground })}
+                    {...(ipcSessionId ? { onExportReply } : {})}
                     {...(capabilities.desktopChat && {
                       onReplyToSelection,
                       onSideChatFromSelection: (text: string) => void onSideChatFromSelection(text),
@@ -2369,6 +2548,8 @@ export function ChatShell({
                     autoCompaction={conversation.autoCompaction}
                     onCompactStatusInView={setCompactRowInView}
                     scrollToLatest={latestRequest}
+                    openFind={pendingFind?.sessionId === activeId ? pendingFind : null}
+                    onFindConsumed={clearPendingFind}
                     queuedMessages={
                       conversation.queued.length > 0 && (
                         <QueuedMessageList
@@ -2376,6 +2557,7 @@ export function ChatShell({
                           onCancel={conversation.cancelQueued}
                           onSendNow={conversation.sendQueuedNow}
                           canSendNow={turnOpen}
+                          showHint
                         />
                       )
                     }
@@ -2474,26 +2656,33 @@ export function ChatShell({
       <SpawnFailureToast />
       {sessionCopy.toast}
       {conversation.localCopy && conversation.localCopy.sessionId === activeId && (
-        <LocalCopyDialog
-          key={conversation.localCopy.sessionId}
-          reason={conversation.localCopy.reason}
-          explanation={conversation.localCopy.explanation}
-          onCancel={keepSynced}
-          onContinue={openLocalCopy}
-        />
+        <Suspense fallback={null}>
+          <LocalCopyDialog
+            key={conversation.localCopy.sessionId}
+            reason={conversation.localCopy.reason}
+            explanation={conversation.localCopy.explanation}
+            onCancel={keepSynced}
+            onContinue={openLocalCopy}
+            {...(headerProject && {
+              explanation: `${conversation.localCopy.explanation ?? localCopyExplanation(conversation.localCopy.reason)} The copy is not part of ${headerProject.name}.`,
+            })}
+          />
+        </Suspense>
       )}
       {deleteSessionId && (
-        <DeleteSessionDialog
-          key={deleteSessionId}
-          sessionId={deleteSessionId}
-          title={deleteTarget?.title ?? ''}
-          nested={deleteNested}
-          inspectWorktrees={deleteCapabilities.desktopChat}
-          defaultRemoveWorktree={!deleteRequest?.keepWorktree}
-          webChat={deleteTarget?.importOrigin?.kind === 'b4m-web'}
-          onDelete={onDelete}
-          onClose={() => setDeleteRequest(null)}
-        />
+        <Suspense fallback={null}>
+          <DeleteSessionDialog
+            key={deleteSessionId}
+            sessionId={deleteSessionId}
+            title={deleteTarget?.title ?? ''}
+            nested={deleteNested}
+            inspectWorktrees={deleteCapabilities.desktopChat}
+            defaultRemoveWorktree={!deleteRequest?.keepWorktree}
+            webChat={deleteTarget?.importOrigin?.kind === 'b4m-web'}
+            onDelete={onDelete}
+            onClose={() => setDeleteRequest(null)}
+          />
+        </Suspense>
       )}
       {deletingCount > 0 && !deleteFailure && (
         <Snackbar
@@ -2567,7 +2756,7 @@ export function ChatShell({
           }}
           data-testid="chat-drop-overlay"
         >
-          <Typography level="title-md">Drop to attach</Typography>
+          <Typography level="title-md">{inFiles ? 'Drop to upload' : 'Drop to attach'}</Typography>
         </Box>
       )}
 
@@ -2578,6 +2767,8 @@ export function ChatShell({
           sidebarCollapsed={collapsed}
           onSelect={selectPlaceFromRail}
           needsYou={needsYou}
+          filesIntro={filesIntroVisible(filesIntro)}
+          optionalPlaces={bobAvailability === 'available' ? BOB_PLACES : undefined}
           account={account?.({
             status: (
               <TurnDot
@@ -2594,23 +2785,28 @@ export function ChatShell({
         {/* Studio and Artifacts, like web's, carry their own header and filters in the main pane: no sidebar. */}
         {inStudio || inArtifacts ? null : inLibrary ? (
           !collapsed && (
-            <LibrarySidebar
-              width={readSidebarWidth()}
-              filter={libraryFilter}
-              onSelectFilter={filter => {
-                setScreen('conversation');
-                setLibraryFilter(filter);
-              }}
-              onToggleCollapsed={() => setCollapsed(current => !current)}
-            />
+            <Suspense fallback={<Box sx={{ width: readSidebarWidth(), flexShrink: 0 }} />}>
+              <LibrarySidebar
+                width={readSidebarWidth()}
+                filter={libraryFilter}
+                onSelectFilter={filter => {
+                  setScreen('conversation');
+                  setLibraryFilter(filter);
+                }}
+                onToggleCollapsed={() => setCollapsed(current => !current)}
+              />
+            </Suspense>
           )
-        ) : inAgents ? null : (
+        ) : inAgents || inBob ? null : (
           <SessionList
+            webProjects={sidebarProjects}
+            revealRequest={projectReveal}
             sessions={sessions}
             mode={mode}
             loading={loading}
             paging={sessionPaging}
             searchSessions={searchSessions}
+            signedIn={importState?.signedIn}
             activeId={selectedRosterId ?? activeId}
             statuses={statuses}
             prSummaries={prSummaries}
@@ -2618,6 +2814,7 @@ export function ChatShell({
             collapsed={collapsed}
             onToggleCollapsed={() => setCollapsed(current => !current)}
             onSelect={selectSessionInSurface}
+            onOpenMessageResult={openMessageResult}
             onCreate={() => void onCreate()}
             onOpenMissionControl={() => setScreen('mission-control')}
             onCreateInProject={(hostId, directory) => void onCreateInProject(hostId, directory)}
@@ -2627,6 +2824,7 @@ export function ChatShell({
             hostListings={hostListings}
             onDelete={openDeleteDialog}
             onDeleteMany={onDeleteMany}
+            onArchiveMany={onArchiveMany}
             onTogglePin={session => void togglePin(session)}
             onSetOrchestratorLabel={(session, label) => void setOrchestratorLabel(session, label)}
             onToggleArchived={session => void toggleArchived(session)}
@@ -2651,37 +2849,48 @@ export function ChatShell({
                   )
                 : undefined
             }
+            onTurnOnWebSync={
+              importState?.signedIn && !webSyncOn && onOpenImportSettings
+                ? () => onOpenImportSettings('b4m-web')
+                : undefined
+            }
           />
         )}
       </Box>
 
       {screen !== 'conversation' && updateNotice}
       {screen === 'mission-control' ? (
-        <MissionControl
-          sessions={sessions}
-          statuses={statuses}
-          background={backgroundJobs}
-          presenting={orchestratorPrefs.presenter}
-          onOpen={missionControl.open}
-          onOpenBeside={missionControl.openBeside}
-          onClose={() => setScreen('conversation')}
-        />
+        <Suspense fallback={placeFallback}>
+          <MissionControl
+            sessions={sessions}
+            statuses={statuses}
+            background={backgroundJobs}
+            presenting={orchestratorPrefs.presenter}
+            onOpen={missionControl.open}
+            onOpenBeside={missionControl.openBeside}
+            onClose={() => setScreen('conversation')}
+          />
+        </Suspense>
       ) : screen === 'models' ? (
-        <ModelsScreen
-          onClose={() => {
-            setChatOnError(null);
-            setScreen('conversation');
-          }}
-          inUse={modelsInUse}
-          onOpenModelServers={onOpenModelServers}
-          chatWith={chatWith}
-          modelWith={modelWith}
-          catalog={catalog}
-          chatError={chatOnError}
-          onDismissChatError={() => setChatOnError(null)}
-        />
+        <Suspense fallback={placeFallback}>
+          <ModelsScreen
+            onClose={() => {
+              setChatOnError(null);
+              setScreen('conversation');
+            }}
+            inUse={modelsInUse}
+            onOpenModelServers={onOpenModelServers}
+            chatWith={chatWith}
+            modelWith={modelWith}
+            catalog={catalog}
+            chatError={chatOnError}
+            onDismissChatError={() => setChatOnError(null)}
+          />
+        </Suspense>
       ) : screen === 'skill-market' ? (
-        <SkillMarketPanel initial={marketListing} onClose={() => setScreen('customize')} />
+        <Suspense fallback={placeFallback}>
+          <SkillMarketPanel initial={marketListing} onClose={() => setScreen('customize')} />
+        </Suspense>
       ) : screen === 'customize' ? (
         <CustomizeScreen
           sessionId={activeId}
@@ -2689,55 +2898,86 @@ export function ChatShell({
           onOpenSkillMarket={openSkillMarket}
         />
       ) : inStudio ? (
-        <StudioMain
-          area={studioArea}
-          onAreaChange={setStudioArea}
-          kind={studioKind}
-          onKindChange={setStudioKind}
-          controller={studio && studio.sessionId === studioSession.sessionId ? studio : undefined}
-          ready={!!studioSession.sessionId}
-          unavailableReason={studioPlaceReason}
-          productions={
-            <StudioProductions
-              onDirected={sendDirectedTurn}
-              onOpenInChat={openDirectedInChat}
-              directingProductionIds={directingProductionIds}
-              directedSessions={directedSessions}
-            />
-          }
-          library={
-            <LibraryMain
-              filter="all"
-              accountKey={studioAccountKey}
-              api={window.b4m.library}
-              onOpenSession={selectSession}
-              onOpenStudio={() => setStudioArea('create')}
-            />
-          }
-        />
+        <Suspense fallback={placeFallback}>
+          <StudioMain
+            area={studioArea}
+            onAreaChange={setStudioArea}
+            kind={studioKind}
+            onKindChange={setStudioKind}
+            controller={studio && studio.sessionId === studioSession.sessionId ? studio : undefined}
+            ready={!!studioSession.sessionId}
+            unavailableReason={studioPlaceReason}
+            productions={
+              <Suspense fallback={placeFallback}>
+                <StudioProductions
+                  onDirected={sendDirectedTurn}
+                  onOpenInChat={openDirectedInChat}
+                  directingProductionIds={directingProductionIds}
+                  directedSessions={directedSessions}
+                />
+              </Suspense>
+            }
+            library={
+              <Suspense fallback={placeFallback}>
+                <LibraryMain
+                  filter="all"
+                  accountKey={studioAccountKey}
+                  api={window.b4m.library}
+                  onOpenSession={selectSession}
+                  onOpenStudio={() => setStudioArea('create')}
+                />
+              </Suspense>
+            }
+          />
+        </Suspense>
       ) : inArtifacts ? (
-        <ArtifactsMain
-          auth={auth}
-          accountKey={studioAccountKey}
-          reload={artifactsReload}
-          onRefresh={() => setArtifactsReload(current => current + 1)}
-          onOpenInChat={openArtifactInChat}
-        />
+        <Suspense fallback={placeFallback}>
+          <ArtifactsMain
+            auth={auth}
+            accountKey={studioAccountKey}
+            reload={artifactsReload}
+            onRefresh={() => setArtifactsReload(current => current + 1)}
+            onOpenInChat={openArtifactInChat}
+          />
+        </Suspense>
       ) : inAgents ? (
-        <AgentsPlace
-          groups={board}
-          onOpen={selectSessionInSurface}
-          onMarkRead={markSessionViewed}
-          onOpenMissionControl={() => setScreen('mission-control')}
-        />
-      ) : inLibrary ? (
-        <LibraryMain
-          filter={libraryFilter}
-          accountKey={studioAccountKey}
-          api={window.b4m.library}
-          onOpenSession={selectSession}
-          onOpenStudio={() => selectPlace('studio')}
-        />
+        <Suspense fallback={placeFallback}>
+          <AgentsPlace
+            groups={board}
+            onOpen={selectSessionInSurface}
+            onMarkRead={markSessionViewed}
+            onOpenMissionControl={() => setScreen('mission-control')}
+          />
+        </Suspense>
+      ) : inFiles ? (
+        <Suspense fallback={placeFallback}>
+          <FilesPlace
+            key={studioAccountKey}
+            api={window.b4m.accountFiles}
+            uploads={fileUploads}
+            online={online}
+            introVisible={filesIntroVisible(filesIntro)}
+            onDismissIntro={() => setFilesIntro(dismissFilesIntro)}
+            onShowGenerated={() => {
+              setFilesIntro(dismissFilesIntro);
+              setLibraryFilter('all');
+            }}
+          />
+        </Suspense>
+      ) : inLibrary && libraryFilter !== 'files' ? (
+        <Suspense fallback={placeFallback}>
+          <LibraryMain
+            filter={libraryFilter}
+            accountKey={studioAccountKey}
+            api={window.b4m.library}
+            onOpenSession={selectSession}
+            onOpenStudio={() => selectPlace('studio')}
+          />
+        </Suspense>
+      ) : inBob ? (
+        <Suspense fallback={placeFallback}>
+          <BobMain api={window.b4m.bob} accountKey={studioAccountKey} />
+        </Suspense>
       ) : (
         <Box
           ref={setStudioRegion}
@@ -2772,6 +3012,12 @@ export function ChatShell({
                     >
                       Temporary
                     </Chip>
+                  )}
+                  {headerProject && activeId && (
+                    <ProjectBreadcrumb
+                      name={headerProject.name}
+                      onReveal={() => setProjectReveal({ sessionId: activeId, at: Date.now() })}
+                    />
                   )}
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     {/* A failed open is read-only, the copy last seen included, so its title cannot be renamed. */}
@@ -2964,73 +3210,74 @@ export function ChatShell({
                 }}
               >
                 {orchestratorShown && (
-                  <OrchestratorSurface
-                    // Keyed so a switch between orchestrating parents resets selection and sort, and never reuses sprites.
-                    key={activeId}
-                    rootId={activeId}
-                    sessions={sessions}
-                    statuses={statuses}
-                    preparing={preparing}
-                    background={backgroundJobs}
-                    prSummaries={prSummaries}
-                    unreadReplies={unreadReplies}
-                    devTools={agentDevTools}
-                    canStartAgents={orchestrateCapable}
-                    layout={orchestratorLayout}
-                    onLayoutChange={changeOrchestratorLayout}
-                    actions={agentActions}
-                    onOpenPrLink={(_sessionId, url) => openInBrowserPane(url)}
-                    introPlaying={introPhase === 'playing'}
-                    renderView={renderOrchestratorView}
-                    onParentFocus={focusParentChat}
-                    onParentToggle={toggleParentChat}
-                    report={parentReport}
-                    onReadReport={readParentReport}
-                    selection={{ id: selectedRosterId, onChange: setSelectedAgentId }}
-                    focusAgent={agentFocus?.rootId === activeId ? agentFocus.agentId : null}
-                    onFocusAgentConsumed={clearAgentFocus}
-                    desk={innkeeperDesk}
-                    ambient={stageAmbient}
-                    focus={stageFocus}
-                    composer={stageComposer}
-                    conversationRequest={conversationRequest}
-                    presenter={stagePresenter}
-                    hideDoneBubbles={stageHideDoneBubbles}
-                    paneSessions={paneSessions}
-                    fillWindow={fillWindow}
-                    dockControl={
-                      <Tooltip
-                        size="sm"
-                        variant="soft"
-                        placement="bottom-end"
-                        title={orchestratorPrefs.dockOpen ? 'Hide the conversation' : 'Show the conversation'}
-                      >
-                        <IconButton
+                  <Suspense fallback={null}>
+                    <OrchestratorSurface
+                      // Keyed so a switch between orchestrating parents resets selection and sort, and never reuses sprites.
+                      key={activeId}
+                      rootId={activeId}
+                      sessions={sessions}
+                      statuses={statuses}
+                      preparing={preparing}
+                      background={backgroundJobs}
+                      prSummaries={prSummaries}
+                      unreadReplies={unreadReplies}
+                      devTools={agentDevTools}
+                      canStartAgents={orchestrateCapable}
+                      layout={orchestratorLayout}
+                      onLayoutChange={changeOrchestratorLayout}
+                      actions={agentActions}
+                      onOpenPrLink={(_sessionId, url) => openInBrowserPane(url)}
+                      introPlaying={introPhase === 'playing'}
+                      onParentFocus={focusParentChat}
+                      onParentToggle={toggleParentChat}
+                      report={parentReport}
+                      onReadReport={readParentReport}
+                      selection={{ id: selectedRosterId, onChange: setSelectedAgentId }}
+                      focusAgent={agentFocus?.rootId === activeId ? agentFocus.agentId : null}
+                      onFocusAgentConsumed={clearAgentFocus}
+                      desk={innkeeperDesk}
+                      ambient={stageAmbient}
+                      focus={stageFocus}
+                      composer={stageComposer}
+                      conversationRequest={conversationRequest}
+                      presenter={stagePresenter}
+                      hideDoneBubbles={stageHideDoneBubbles}
+                      paneSessions={paneSessions}
+                      fillWindow={fillWindow}
+                      dockControl={
+                        <Tooltip
                           size="sm"
-                          variant={orchestratorPrefs.dockOpen ? 'soft' : 'plain'}
-                          color="neutral"
-                          aria-pressed={orchestratorPrefs.dockOpen}
-                          aria-label={orchestratorPrefs.dockOpen ? 'Hide the conversation' : 'Show the conversation'}
-                          ref={dockToggle}
-                          data-conversation-toggle
-                          onClick={() => {
-                            if (
-                              sceneConversation &&
-                              threadHost.current?.parentElement?.querySelector('[data-agent-details-open="true"]')
-                            ) {
-                              focusParentChat();
-                            } else {
-                              setDockOpen(!orchestratorPrefs.dockOpen);
-                              if (!orchestratorPrefs.dockOpen) setConversationRequest(request => request + 1);
-                            }
-                          }}
-                          data-testid="orchestrator-dock-toggle-btn"
+                          variant="soft"
+                          placement="bottom-end"
+                          title={orchestratorPrefs.dockOpen ? 'Hide the conversation' : 'Show the conversation'}
                         >
-                          <ConversationIcon />
-                        </IconButton>
-                      </Tooltip>
-                    }
-                  />
+                          <IconButton
+                            size="sm"
+                            variant={orchestratorPrefs.dockOpen ? 'soft' : 'plain'}
+                            color="neutral"
+                            aria-pressed={orchestratorPrefs.dockOpen}
+                            aria-label={orchestratorPrefs.dockOpen ? 'Hide the conversation' : 'Show the conversation'}
+                            ref={dockToggle}
+                            data-conversation-toggle
+                            onClick={() => {
+                              if (
+                                sceneConversation &&
+                                threadHost.current?.parentElement?.querySelector('[data-agent-details-open="true"]')
+                              ) {
+                                focusParentChat();
+                              } else {
+                                setDockOpen(!orchestratorPrefs.dockOpen);
+                                if (!orchestratorPrefs.dockOpen) setConversationRequest(request => request + 1);
+                              }
+                            }}
+                            data-testid="orchestrator-dock-toggle-btn"
+                          >
+                            <ConversationIcon />
+                          </IconButton>
+                        </Tooltip>
+                      }
+                    />
+                  </Suspense>
                 )}
                 <ThreadDock
                   mode={threadDockMode}
@@ -3345,6 +3592,7 @@ export function ChatShell({
                     streaming={turnOpen}
                     hasReply={hasReply}
                     usage={composerUsage}
+                    localSettings={activeHost === LOCAL_HOST_ID}
                   />
                 }
                 placeholder={composerPlaceholder}
@@ -3362,6 +3610,7 @@ export function ChatShell({
                     ? { onClick: () => void addFolder(), disabled: opening || openFailed }
                     : null
                 }
+                dictation={{ signedIn: auth?.status === 'signed-in' && !auth.reauthRequired }}
                 sessionMode={conversation.session?.mode ?? 'chat'}
                 suggestion={nextPrompt.suggestion}
                 onSuggestionDismissed={nextPrompt.dismiss}
@@ -3418,6 +3667,7 @@ export function ChatShell({
                             servers={capabilities.models ? savedServers : []}
                             hasHistory={conversation.messages.length > 0}
                             sessionId={activeId}
+                            session={conversation.session ?? null}
                           />
                           {indicators}
                         </>
@@ -3466,29 +3716,33 @@ export function ChatShell({
             </Box>
 
             {terminalOpen && capabilities.terminal && activeId && (
-              <TerminalPanel
-                key={activeId}
-                sessionId={activeId}
-                column={conversationColumn}
-                focusRequest={terminalFocus?.sessionId === activeId ? terminalFocus.seq : 0}
-                onHide={hideTerminal}
-                onOpenLink={openInBrowserPane}
-              />
+              <Suspense fallback={null}>
+                <TerminalPanel
+                  key={activeId}
+                  sessionId={activeId}
+                  column={conversationColumn}
+                  focusRequest={terminalFocus?.sessionId === activeId ? terminalFocus.seq : 0}
+                  onHide={hideTerminal}
+                  onOpenLink={openInBrowserPane}
+                />
+              </Suspense>
             )}
           </Stack>
           {studioOpen && (
-            <StudioPane
-              key={`${studioAccountKey}:${activeId ?? ''}:${studio?.workspaceId ?? ''}`}
-              controller={studio?.sessionId === persistedId ? studio : undefined}
-              unavailableReason={
-                !persistedId ? 'Send a message to start a conversation, then open Studio to create media.' : undefined
-              }
-              variant={studioPaneLayout(studioWidth)}
-              onClose={() => {
-                setStudioOpen(false);
-                panesMenuButtonRef.current?.focus();
-              }}
-            />
+            <Suspense fallback={null}>
+              <StudioPane
+                key={`${studioAccountKey}:${activeId ?? ''}:${studio?.workspaceId ?? ''}`}
+                controller={studio?.sessionId === persistedId ? studio : undefined}
+                unavailableReason={
+                  !persistedId ? 'Send a message to start a conversation, then open Studio to create media.' : undefined
+                }
+                variant={studioPaneLayout(studioWidth)}
+                onClose={() => {
+                  setStudioOpen(false);
+                  panesMenuButtonRef.current?.focus();
+                }}
+              />
+            </Suspense>
           )}
         </Box>
       )}
@@ -3513,21 +3767,25 @@ export function ChatShell({
 
       {/* macOS only: `available` is false elsewhere, so the pane and its button never draw. */}
       {simulatorOpen && simulatorView.available && screen === 'conversation' && inSessionPlace && (
-        <SimulatorPane state={simulatorView} onClose={toggleSimulator} />
+        <Suspense fallback={null}>
+          <SimulatorPane state={simulatorView} onClose={toggleSimulator} />
+        </Suspense>
       )}
 
       {openFile && openFile.sessionId === activeId && screen === 'conversation' && inSessionPlace && (
-        <FilePane
-          key={openFile.sessionId}
-          sessionId={openFile.sessionId}
-          requested={openFile.requested}
-          view={openFile.view}
-          // A settled turn may have rewritten the file it is showing.
-          refreshKey={conversation.settledTurns}
-          conversation={conversationColumn}
-          onOpenExternally={openFileExternally}
-          onClose={closeFile}
-        />
+        <Suspense fallback={null}>
+          <FilePane
+            key={openFile.sessionId}
+            sessionId={openFile.sessionId}
+            requested={openFile.requested}
+            view={openFile.view}
+            // A settled turn may have rewritten the file it is showing.
+            refreshKey={conversation.settledTurns}
+            conversation={conversationColumn}
+            onOpenExternally={openFileExternally}
+            onClose={closeFile}
+          />
+        </Suspense>
       )}
 
       {openArtifact &&
@@ -3536,29 +3794,33 @@ export function ChatShell({
         shownArtifact !== 'gone' &&
         screen === 'conversation' &&
         inSessionPlace && (
-          <ArtifactPane
-            key={openArtifact.sessionId}
-            entry={shownArtifact.entry}
-            shownId={openArtifact.pinnedId}
-            conversation={conversationColumn}
-            onSelect={selectArtifactVersion}
-            onClose={closeArtifact}
-            onOpenInBrowser={openArtifactInBrowserPane}
-            focusOnOpen={openArtifact.focusOnOpen}
-            onOpenFocused={artifactOpenFocused}
-          />
+          <Suspense fallback={null}>
+            <ArtifactPane
+              key={openArtifact.sessionId}
+              entry={shownArtifact.entry}
+              shownId={openArtifact.pinnedId}
+              conversation={conversationColumn}
+              onSelect={selectArtifactVersion}
+              onClose={closeArtifact}
+              onOpenInBrowser={openArtifactInBrowserPane}
+              focusOnOpen={openArtifact.focusOnOpen}
+              onOpenFocused={artifactOpenFocused}
+            />
+          </Suspense>
         )}
 
       {modelOpen && modelAvailable && inSessionPlace && (
-        <ModelPane
-          engine={modelEngine}
-          dark={darkMode}
-          onClose={toggleModel}
-          onExamplePrompt={fillComposer}
-          onSendEdit={sendModelEdit}
-          replying={turnOpen && modelSessionId === conversationId}
-          conversation={conversationColumn}
-        />
+        <Suspense fallback={null}>
+          <ModelPane
+            engine={modelEngine}
+            dark={darkMode}
+            onClose={toggleModel}
+            onExamplePrompt={fillComposer}
+            onSendEdit={sendModelEdit}
+            replying={turnOpen && modelSessionId === conversationId}
+            conversation={conversationColumn}
+          />
+        </Suspense>
       )}
 
       {/* Last in the row, so the web page is at the window's own right edge.
@@ -3569,16 +3831,18 @@ export function ChatShell({
         page floating over them would be unreachable - and it is told to stand down while the
         drop overlay is up, which is drawn in the React tree and so would be behind it. */}
       {browserOpen && browserAvailable && screen === 'conversation' && inSessionPlace && (
-        <BrowserPane
-          sessionId={activeId}
-          suspended={drop.over || (panelShown && !panelDocked)}
-          conversation={studioContainer}
-          historyEnabled={
-            !opening && conversation.session && !temporaryChat ? conversation.session.historyEnabled === true : null
-          }
-          onHistory={onHistory}
-          agentTurn={turnOpen}
-        />
+        <Suspense fallback={null}>
+          <BrowserPane
+            sessionId={activeId}
+            suspended={drop.over || (panelShown && !panelDocked)}
+            conversation={studioContainer}
+            historyEnabled={
+              !opening && conversation.session && !temporaryChat ? conversation.session.historyEnabled === true : null
+            }
+            onHistory={onHistory}
+            agentTurn={turnOpen}
+          />
+        </Suspense>
       )}
       {/* Last in the document, so Tab from the composer reaches Undo while the toast is open. */}
       <TemporaryChatToast {...temporaryLeave} />

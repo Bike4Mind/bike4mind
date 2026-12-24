@@ -57,6 +57,7 @@ vi.mock('@bike4mind/server-utils/videoGenerations/listUsableVideoModels', async 
 );
 vi.mock('@server/auth/auth', async orig => (await import('@server/generations/__test__/routeHarness')).authMock(orig));
 
+import { filterAdmittedMediaModels } from '@bike4mind/server-utils/billing/assertMediaModelAdmission';
 import handler from '../video-models';
 
 describe('GET /api/v1/video-models', () => {
@@ -70,6 +71,12 @@ describe('GET /api/v1/video-models', () => {
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toEqual({ models: [{ id: 'gemini-omni-1.1-flash' }] });
     expect(h.listUsableVideoModels).toHaveBeenCalledWith('user-1', expect.anything());
+    expect(filterAdmittedMediaModels).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'user-1' }),
+      expect.any(Array),
+      null,
+      { feature: 'video', viaApiKey: true }
+    );
   });
 
   it('403s a key without ai:generate', async () => {

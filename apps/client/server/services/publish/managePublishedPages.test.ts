@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   aggregate: vi.fn(),
   projectFind: vi.fn(),
   assertOutbound: vi.fn(async (_user: unknown, _req: unknown) => undefined as void),
-  loadLiveOwner: vi.fn(async (_ownerId: string) => ({ name: 'Owner' }) as { name: string } | null),
+  loadLivePublisher: vi.fn(async (_ownerId: string) => ({ name: 'Owner' }) as { name: string } | null),
   excludeNonLiveOwners: vi.fn(async () => null as unknown),
   resolveVisibility: vi.fn((_tier: string, _v: string) => ({ ok: true }) as Record<string, unknown>),
   validateEmbedOrigins: vi.fn(
@@ -19,15 +19,19 @@ const mocks = vi.hoisted(() => ({
   assertPublicationPublicLink: vi.fn(async () => undefined),
   refund: vi.fn(async () => undefined),
   consume: vi.fn(),
+  exploreEnabled: vi.fn(async (_key: string) => true),
   createConfirmation: vi.fn(async () => ({ _id: 'conf-1', expiresAt: new Date('2026-01-01T01:00:00Z') })),
+  organizationAudience: vi.fn(),
 }));
 mocks.consume.mockImplementation(async () => ({ refund: mocks.refund }));
 
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActionAllowed: mocks.assertOutbound }));
+vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled: mocks.exploreEnabled }));
 vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({
   deletePublishThumbnails: mocks.deletePublishThumbnails,
 }));
 vi.mock('@bike4mind/database', () => ({
+  PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: { findOne: mocks.findOne, aggregate: mocks.aggregate, updateOne: mocks.updateOne },
   Project: { find: mocks.projectFind },
   Organization: {
@@ -43,14 +47,23 @@ vi.mock('@bike4mind/database', () => ({
 vi.mock('./publishRateLimit', () => ({ consumePublishAction: mocks.consume }));
 // listPublishedPages (re-exported from ./listPublishedPages) imports these per file.
 vi.mock('@bike4mind/database/models/content/PublishedArtifactModel', () => ({
+  PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: { aggregate: mocks.aggregate },
 }));
 vi.mock('@bike4mind/database/models/content/ProjectModel', () => ({ Project: { find: mocks.projectFind } }));
 vi.mock('./loadLiveOwner', () => ({
   excludeNonLiveOwners: mocks.excludeNonLiveOwners,
-  loadLiveOwner: mocks.loadLiveOwner,
+  loadLivePublisher: mocks.loadLivePublisher,
 }));
 vi.mock('./organizationPolicy', () => ({ assertPublicationPublicLink: mocks.assertPublicationPublicLink }));
+vi.mock('./organizationAudience', () => ({
+  organizationAudience: mocks.organizationAudience.mockImplementation(
+    async (page: { tier: string; visibility: string }) => ({
+      ok: true,
+      organizationId: page.visibility === 'organization' && page.tier !== 'organization' ? 'org_owner' : null,
+    })
+  ),
+}));
 vi.mock('./thumbnailUrl', () => ({ signOwnerThumbnailUrl: vi.fn(async () => 'https://thumb.test/x') }));
 vi.mock('@server/services/publish', async () => {
   const filter = await import('./buildListFilter');
@@ -59,7 +72,7 @@ vi.mock('@server/services/publish', async () => {
     buildListVisibilityFilter: filter.buildListVisibilityFilter,
     buildListQuery: query.buildListQuery,
     excludeNonLiveOwners: mocks.excludeNonLiveOwners,
-    loadLiveOwner: mocks.loadLiveOwner,
+    loadLivePublisher: mocks.loadLivePublisher,
     resolveVisibility: mocks.resolveVisibility,
     validateEmbedOrigins: mocks.validateEmbedOrigins,
     invalidatePublishCdn: mocks.invalidatePublishCdn,
@@ -93,6 +106,7 @@ function makeArtifact(overrides: Record<string, unknown> = {}) {
     embedOrigins: undefined as string[] | undefined,
     save: vi.fn().mockResolvedValue(undefined),
     softDelete: vi.fn().mockResolvedValue(undefined),
+    markModified: vi.fn(),
     toJSON() {
       return {
         publicId: this.publicId,
@@ -117,7 +131,7 @@ async function errorOf(promise: Promise<unknown>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.loadLiveOwner.mockResolvedValue({ name: 'Owner' });
+  mocks.loadLivePublisher.mockResolvedValue({ name: 'Owner' });
   mocks.resolveVisibility.mockReturnValue({ ok: true });
   mocks.validateEmbedOrigins.mockReturnValue({ ok: true, value: [] });
   mocks.projectFind.mockReturnValue({ select: () => ({ lean: async () => [] }) });
@@ -290,7 +304,7 @@ describe('getPublishedPage', () => {
     expect((await errorOf(getPublishedPage({ user: OTHER, publicId: 'pub-1' }))).statusCode).toBe(404);
 
     mocks.findOne.mockReturnValue(lean(publicRow()));
-    mocks.loadLiveOwner.mockResolvedValue(null);
+    mocks.loadLivePublisher.mockResolvedValue(null);
     expect((await errorOf(getPublishedPage({ user: OTHER, publicId: 'pub-1' }))).statusCode).toBe(404);
   });
 });
@@ -300,6 +314,43 @@ describe('updatePublishedPage', () => {
     mocks.findOne.mockResolvedValue(artifact);
     return updatePublishedPage({ user, logger, publicId: 'pub-1', patch });
   };
+
+  it('records the org a personal page is shared with when it moves to organization visibility', async () => {
+    const artifact = makeArtifact({ visibility: 'private', organizationId: null });
+    await run({ visibility: 'organization' }, artifact);
+    expect(mocks.organizationAudience).toHaveBeenCalledWith({
+      tier: 'user',
+      visibility: 'organization',
+      ownerId: 'owner-1',
+      current: null,
+    });
+    expect(artifact.organizationId).toBe('org_owner');
+    expect(artifact.save).toHaveBeenCalled();
+  });
+
+  it('offers the current org only while the page is organization-visible, and clears it on leaving', async () => {
+    const shared = makeArtifact({ visibility: 'organization', organizationId: 'org_a' });
+    await run({ visibility: 'organization' }, shared);
+    expect(mocks.organizationAudience).toHaveBeenLastCalledWith(expect.objectContaining({ current: 'org_a' }));
+
+    const stale = makeArtifact({ visibility: 'private', organizationId: 'org_a' });
+    await run({ visibility: 'organization' }, stale);
+    expect(mocks.organizationAudience).toHaveBeenLastCalledWith(expect.objectContaining({ current: null }));
+
+    const leaving = makeArtifact({ visibility: 'organization', organizationId: 'org_a' });
+    await run({ visibility: 'private' }, leaving);
+    expect(leaving.organizationId).toBeNull();
+  });
+
+  it('refuses organization visibility with 400 invalid_override when the owner has no org, saving nothing', async () => {
+    mocks.organizationAudience.mockResolvedValueOnce({ ok: false, code: 'invalid_override', error: 'no org' });
+    const artifact = makeArtifact({ visibility: 'private' });
+    const error = await errorOf(run({ visibility: 'organization' }, artifact));
+    expect(error.statusCode).toBe(400);
+    expect(error.additionalInfo.errorCode).toBe('invalid_override');
+    expect(artifact.visibility).toBe('private');
+    expect(artifact.save).not.toHaveBeenCalled();
+  });
 
   it('applies the patch, saves and returns the document without the thumbnail', async () => {
     const artifact = makeArtifact();
@@ -424,6 +475,137 @@ describe('updatePublishedPage', () => {
     expect(isManagePublishedPageError(trust)).toBe(false);
     mocks.assertOutbound.mockRejectedValueOnce(trust);
     await expect(run({ discoverable: true }, makeArtifact())).rejects.toBe(trust);
+  });
+});
+
+describe('listing a page in Explore', () => {
+  const patchPage = async (
+    patch: Record<string, unknown>,
+    page: Record<string, unknown> = {},
+    user: object = OWNER
+  ) => {
+    const artifact = makeArtifact({ listedInExplore: false, ...page }) as ReturnType<typeof makeArtifact> & {
+      listedInExplore: boolean;
+    };
+    mocks.findOne.mockResolvedValue(artifact);
+    await updatePublishedPage({ user: user as never, logger, publicId: 'pub-1', patch: patch as never });
+    return artifact;
+  };
+
+  it('lists and unlists a public ungated page', async () => {
+    expect((await patchPage({ listedInExplore: true })).listedInExplore).toBe(true);
+    expect((await patchPage({ listedInExplore: false }, { listedInExplore: true })).listedInExplore).toBe(false);
+  });
+
+  it.each([
+    ['private', { visibility: 'private' }],
+    ['project', { visibility: 'project' }],
+    ['organization', { visibility: 'organization' }],
+    ['passphrase-gated', { accessGate: { kind: 'passphrase' } }],
+    ['domain-gated', { accessGate: { kind: 'domain', allowedDomains: ['acme.com'] } }],
+  ])('does not list a %s page', async (_label, page) => {
+    expect((await patchPage({ listedInExplore: true }, page)).listedInExplore).toBe(false);
+  });
+
+  it.each([
+    ['leaves public', { visibility: 'private' }],
+    ['gains a passphrase', { accessGate: { kind: 'passphrase', passphrase: 'long-enough' } }],
+    ['gains a domain gate', { accessGate: { kind: 'domain', allowedDomains: ['acme.com'] } }],
+    [
+      'gains a gate in the request that lists it',
+      { listedInExplore: true, accessGate: { kind: 'passphrase', passphrase: 'long-enough' } },
+    ],
+  ])('clears the listing in the same save when the page %s', async (_label, patch) => {
+    const artifact = await patchPage(patch, { listedInExplore: true });
+    expect(artifact.listedInExplore).toBe(false);
+    expect(artifact.save).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the listing through an unrelated edit', async () => {
+    expect((await patchPage({ title: 'New' }, { listedInExplore: true })).listedInExplore).toBe(true);
+  });
+
+  it('does not restore the listing when the page goes private and then public again', async () => {
+    const artifact = await patchPage({ visibility: 'private' }, { listedInExplore: true });
+    await updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { visibility: 'public' } });
+    expect(artifact.visibility).toBe('public');
+    expect(artifact.listedInExplore).toBe(false);
+  });
+
+  it('treats listing as widening exposure, and unlisting as not', async () => {
+    await patchPage({ listedInExplore: true });
+    expect(mocks.assertOutbound).toHaveBeenCalledOnce();
+    expect(mocks.consume).toHaveBeenCalledOnce();
+
+    vi.clearAllMocks();
+    await patchPage({ listedInExplore: false }, { listedInExplore: true });
+    expect(mocks.assertOutbound).not.toHaveBeenCalled();
+    expect(mocks.consume).not.toHaveBeenCalled();
+  });
+
+  it('lets only the owner list a page, while any manager may unlist it', async () => {
+    const admin = { id: 'admin-1', isAdmin: true };
+    const artifact = makeArtifact({ listedInExplore: false });
+    mocks.findOne.mockResolvedValue(artifact);
+    const error = await errorOf(
+      updatePublishedPage({ user: admin as never, logger, publicId: 'pub-1', patch: { listedInExplore: true } })
+    );
+    expect(error.statusCode).toBe(403);
+    expect(artifact.save).not.toHaveBeenCalled();
+
+    expect((await patchPage({ listedInExplore: false }, { listedInExplore: true }, admin)).listedInExplore).toBe(false);
+  });
+
+  it("refuses the owner's API key, which may still unlist", async () => {
+    const credential = { keyId: 'key-1' } as never;
+    mocks.findOne.mockResolvedValue(makeArtifact({ listedInExplore: false }));
+    const patchWithKey = (listedInExplore: boolean) =>
+      updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { listedInExplore }, credential });
+    expect((await errorOf(patchWithKey(true))).statusCode).toBe(403);
+
+    const listed = makeArtifact({ listedInExplore: true });
+    mocks.findOne.mockResolvedValue(listed);
+    await patchWithKey(false);
+    expect(listed).toMatchObject({ listedInExplore: false });
+  });
+
+  it('answers 409 and refunds the allowance when the page changed under the save', async () => {
+    const artifact = makeArtifact({
+      listedInExplore: false,
+      save: vi.fn().mockRejectedValue(Object.assign(new Error('gone'), { name: 'DocumentNotFoundError' })),
+    });
+    mocks.findOne.mockResolvedValue(artifact);
+    const error = await errorOf(
+      updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { listedInExplore: true } })
+    );
+    expect(error.statusCode).toBe(409);
+    expect(mocks.refund).toHaveBeenCalledOnce();
+  });
+
+  it('refuses to list a page while Explore is switched off, but still unlists one', async () => {
+    mocks.exploreEnabled.mockResolvedValue(false);
+    try {
+      mocks.findOne.mockResolvedValue(makeArtifact({ listedInExplore: false }));
+      const error = await errorOf(
+        updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { listedInExplore: true } })
+      );
+      expect(error.statusCode).toBe(403);
+      expect(error.additionalInfo.errorCode).toBe('feature_disabled');
+      expect(mocks.exploreEnabled).toHaveBeenCalledWith('EnableExplore');
+      expect((await patchPage({ listedInExplore: false }, { listedInExplore: true })).listedInExplore).toBe(false);
+    } finally {
+      mocks.exploreEnabled.mockResolvedValue(true);
+    }
+  });
+
+  it('lets an admin list their own page while Explore is switched off, to seed it', async () => {
+    mocks.exploreEnabled.mockResolvedValue(false);
+    try {
+      const admin = { id: 'owner-1', isAdmin: true };
+      expect((await patchPage({ listedInExplore: true }, {}, admin)).listedInExplore).toBe(true);
+    } finally {
+      mocks.exploreEnabled.mockResolvedValue(true);
+    }
   });
 });
 
@@ -609,6 +791,47 @@ describe('exposure ceiling', () => {
     });
     expect(moved.save).not.toHaveBeenCalled();
     expect(mocks.createConfirmation).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a move to another organization under the same visibility, naming and freezing both', async () => {
+    const artifact = makeArtifact({ visibility: 'organization', organizationId: 'org_a' });
+    await expect(update({ visibility: 'organization' }, key('private'), artifact)).rejects.toMatchObject({
+      statusCode: 202,
+    });
+    const created = (mocks.createConfirmation.mock.calls[0] as unknown as [Record<string, Record<string, unknown>>])[0];
+    expect(created.summary).toMatchObject({
+      from: 'organization',
+      to: 'organization',
+      from_organization: 'org_a',
+      to_organization: 'org_owner',
+    });
+    expect(created.frozen).toMatchObject({ organizationId: 'org_owner', before: { organizationId: 'org_a' } });
+    expect(artifact.save).not.toHaveBeenCalled();
+  });
+
+  it('lets an organization page that keeps its organization through without asking', async () => {
+    const artifact = makeArtifact({ visibility: 'organization', organizationId: 'org_owner' });
+    await update({ visibility: 'organization' }, key('private'), artifact);
+    expect(mocks.createConfirmation).not.toHaveBeenCalled();
+    expect(artifact.save).toHaveBeenCalled();
+  });
+
+  it('runs a replay only while it would reach the organization that was approved', async () => {
+    await expect(update({ visibility: 'organization' }, key('private'))).rejects.toMatchObject({ statusCode: 202 });
+    const { operation, frozen } = (mocks.createConfirmation.mock.calls[0] as unknown as [Record<string, never>])[0];
+    const confirmation = { id: 'conf-1', operation, frozen };
+
+    mocks.organizationAudience.mockResolvedValueOnce({ ok: true, organizationId: 'org_other' });
+    const elsewhere = makeArtifact({ visibility: 'private' });
+    await expect(
+      update({ visibility: 'organization' }, key('private', { confirmation }), elsewhere)
+    ).rejects.toMatchObject({ statusCode: 409, additionalInfo: { errorCode: 'confirmation_stale' } });
+    expect(elsewhere.save).not.toHaveBeenCalled();
+
+    const same = makeArtifact({ visibility: 'private' });
+    await update({ visibility: 'organization' }, key('private', { confirmation }), same);
+    expect(same.save).toHaveBeenCalled();
+    expect(same.organizationId).toBe('org_owner');
   });
 
   it('does not hold opening comments on a page only the owner can see', async () => {

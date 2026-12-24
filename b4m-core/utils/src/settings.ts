@@ -4,6 +4,7 @@ import {
   IAdminSettingsRepository,
   IScopedSettingsRepository,
   isEnforceCreditsLocked,
+  readStoredFreeTierFeatureAccess,
   ScopeRef,
   SettingKey,
   settingsMap,
@@ -72,6 +73,19 @@ export function invalidateScopedSettingsCache(scope?: ScopeRef): void {
   }
 }
 
+let lastReportedFeatureAccess: string | undefined;
+
+/** Read on every admission, so one stored value is reported once per process. */
+function readFreeTierFeatureAccess(stored: unknown) {
+  const { rules, discarded } = readStoredFreeTierFeatureAccess(stored);
+  const report = discarded.join(', ');
+  if (report && report !== lastReportedFeatureAccess) {
+    Logger.globalInstance.warn(`freeTierFeatureAccess: ignored unreadable entries: ${report}`);
+  }
+  lastReportedFeatureAccess = report;
+  return rules;
+}
+
 // Function overload for when defaultValue is provided
 export function getSettingsValue<K extends SettingKey>(
   key: K,
@@ -101,6 +115,9 @@ export function getSettingsValue<K extends SettingKey>(
   }
 
   const rawValue = settings[key];
+  if (key === 'freeTierFeatureAccess' && rawValue !== undefined) {
+    return readFreeTierFeatureAccess(rawValue) as z.output<(typeof settingsMap)[K]['schema']>;
+  }
   const parsed = (key === 'adminAiConfig' ? AdminAiStoredConfigSchema : settingConfig.schema).safeParse(rawValue);
 
   if (parsed.success) {

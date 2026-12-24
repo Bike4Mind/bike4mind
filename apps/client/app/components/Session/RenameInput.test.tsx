@@ -6,8 +6,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '../../utils/themes';
 import type { ISessionDocument } from '@bike4mind/common';
 
+const { mutate } = vi.hoisted(() => ({ mutate: vi.fn() }));
+
 vi.mock('@client/app/hooks/data/sessions', () => ({
-  useUpdateSession: () => ({ mutate: vi.fn() }),
+  useUpdateSession: () => ({ mutate }),
 }));
 
 vi.mock('@client/app/contexts/SessionsContext', () => ({
@@ -62,5 +64,46 @@ describe('SessionRenameInput', () => {
     });
     fireEvent.blur(input);
     await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+  });
+
+  const renderSettled = async (onSuccess = vi.fn()) => {
+    mutate.mockClear();
+    const view = render(
+      <TestWrapper>
+        <SessionRenameInput session={makeSession()} onSuccess={onSuccess} />
+      </TestWrapper>
+    );
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    return view.getByDisplayValue('My Notebook') as HTMLInputElement;
+  };
+
+  it.each([
+    ['an empty', ''],
+    ['a spaces-only', '   '],
+  ])('does not save %s name on Enter or blur', async (_label, typed) => {
+    const onSuccess = vi.fn();
+    const input = await renderSettled(onSuccess);
+
+    fireEvent.change(input, { target: { value: typed } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(mutate).not.toHaveBeenCalled();
+
+    fireEvent.blur(input);
+    expect(mutate).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('saves a non-blank name exactly as typed', async () => {
+    const input = await renderSettled();
+
+    fireEvent.change(input, { target: { value: '  Renamed  ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(mutate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'sess-1', name: '  Renamed  ' }),
+      expect.anything()
+    );
   });
 });

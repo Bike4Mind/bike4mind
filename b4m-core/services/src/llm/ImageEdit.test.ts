@@ -313,7 +313,9 @@ describe('ImageEditService.process model dispatch', () => {
       expect.objectContaining({ id: 'user1' }),
       ImageModels.GPT_IMAGE_1_5,
       undefined,
-      undefined
+      undefined,
+      undefined,
+      false
     );
     expect(creditHolds.hold).not.toHaveBeenCalled();
     expect(editSpy).not.toHaveBeenCalled();
@@ -339,7 +341,14 @@ describe('ImageEditService.process model dispatch', () => {
         },
       })
     ).rejects.toBe(refusal);
-    expect(assertAdmission).toHaveBeenCalledWith('user1', ImageModels.GPT_IMAGE_2, undefined, undefined);
+    expect(assertAdmission).toHaveBeenCalledWith(
+      'user1',
+      ImageModels.GPT_IMAGE_2,
+      undefined,
+      undefined,
+      undefined,
+      false
+    );
     expect(enqueue).not.toHaveBeenCalled();
   });
 
@@ -364,14 +373,24 @@ describe('ImageEditService.process model dispatch', () => {
       fabFileIds: ['mask1'],
       seed: 12345,
     };
-    await service.invoke({ body, userId: 'user1', adminRoleWithheld: true });
-    expect(assertAdmission).toHaveBeenNthCalledWith(1, 'user1', ImageModels.FLUX_PRO_FILL, true, undefined);
+    await service.invoke({ body, userId: 'user1', adminRoleWithheld: true, apiKeyId: 'key-1' });
+    expect(assertAdmission).toHaveBeenNthCalledWith(
+      1,
+      'user1',
+      ImageModels.FLUX_PRO_FILL,
+      true,
+      undefined,
+      undefined,
+      true
+    );
     expect(assertAdmission).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({ id: 'user1' }),
       ImageModels.FLUX_PRO_FILL,
       true,
-      undefined
+      undefined,
+      undefined,
+      true
     );
 
     expect(editSpy.mock.calls[0][2]).toMatchObject({ seed: 12345 });

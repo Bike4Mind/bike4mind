@@ -1,18 +1,18 @@
 /**
- * "Save as PDF" for published artifacts (issue #1142, item 2) via the browser's
- * own print dialog - the "cheapest" of the rendering approaches: no server-side
- * headless renderer, no new infra.
+ * "Save as PDF" for published artifacts via the browser's own print dialog - no
+ * server-side headless renderer, no new infra.
  *
  * The one constraint that shapes this file: author HTML must never execute in the
  * app origin. The rest of the export pipeline serves it sandboxed or as an
- * attachment for exactly that reason. So we do NOT `window.open` the content (a
- * blob/document URL would inherit the app origin). Instead we mount it in an
- * off-screen iframe sandboxed WITHOUT `allow-same-origin`, giving it an opaque
- * origin that cannot read app cookies, storage, or DOM. `allow-scripts` lets a
- * bundle (React/HTML) actually render, and `allow-modals` lets the injected
- * trigger open the print dialog. Because the parent cannot reach into a
- * cross-origin frame's `print()`, the trigger lives inside the frame and reports
- * back over `postMessage` so we can reclaim the node.
+ * attachment for exactly that reason. So we do NOT `window.open` the content. Instead
+ * an off-screen iframe loads /api/print-sandbox (pages/api/print-sandbox.ts), sandboxed
+ * WITHOUT `allow-same-origin`, giving it an opaque origin that cannot read app cookies,
+ * storage, or DOM. That page carries its own CSP rather than the app shell's, and the
+ * document reaches it by postMessage, never in the URL. `allow-scripts` lets a bundle
+ * (React/HTML) actually render, and `allow-modals` lets the injected trigger open the
+ * print dialog. Because the parent cannot reach into a cross-origin frame's `print()`,
+ * the trigger lives inside the frame and reports back over `postMessage` so we can
+ * reclaim the node.
  *
  * This is the OWNER path, and it prints a FRESH render of the HTML export. The public
  * viewer offers its own "Save as PDF" by a different route - it prints the artifact frame
@@ -21,6 +21,10 @@
  * reply/fabfile footers still cannot offer either (see publishExport.ts).
  */
 
+export const PRINT_SANDBOX_PATH = '/api/print-sandbox';
+// The handshake with pages/api/print-sandbox.ts; keep the type names in step.
+const READY = 'b4m-print-ready';
+const DOCUMENT = 'b4m-print-document';
 const COMPLETE = 'b4m-print-complete';
 
 // Runs inside the sandboxed frame: print once painted, then ping the parent so it
@@ -44,9 +48,9 @@ const PRINT_BOOTSTRAP =
  */
 export function buildPrintDocument(html: string): string {
   const withoutCsp = html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, '');
-  return /<\/body\s*>/i.test(withoutCsp)
-    ? withoutCsp.replace(/<\/body\s*>/i, `${PRINT_BOOTSTRAP}</body>`)
-    : withoutCsp + PRINT_BOOTSTRAP;
+  // Append rather than target `</body>`: that text can also sit inside an embedded frame's
+  // srcdoc attribute or a script. The parser still runs a script placed after `</html>`.
+  return withoutCsp + PRINT_BOOTSTRAP;
 }
 
 /**
@@ -58,15 +62,18 @@ export function buildPrintDocument(html: string): string {
 export function printHtmlForPdf(html: string): void {
   if (typeof document === 'undefined') return;
 
+  const printDocument = buildPrintDocument(html);
   const iframe = document.createElement('iframe');
+  // Must match the CSP sandbox flags pages/api/print-sandbox.ts sends.
   iframe.setAttribute('sandbox', 'allow-scripts allow-modals');
   iframe.setAttribute('aria-hidden', 'true');
   // Off-screen but sized so the content lays out and paints (a 0x0 or display:none
   // frame prints blank). Letter-ish dimensions in px.
   iframe.style.cssText = 'position:fixed;left:-10000px;top:0;width:816px;height:1056px;border:0';
-  iframe.srcdoc = buildPrintDocument(html);
+  iframe.src = PRINT_SANDBOX_PATH;
 
   let cleaned = false;
+  let sent = false;
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
@@ -75,7 +82,17 @@ export function printHtmlForPdf(html: string): void {
     iframe.remove();
   };
   const onMessage = (e: MessageEvent) => {
-    if (e.source === iframe.contentWindow && e.data === COMPLETE) cleanup();
+    // The frame's origin is opaque ("null"), so its window is the only provenance there is.
+    if (e.source !== iframe.contentWindow) return;
+    if (e.data === COMPLETE) {
+      cleanup();
+      return;
+    }
+    if (!sent && typeof e.data === 'object' && e.data !== null && (e.data as { type?: unknown }).type === READY) {
+      sent = true;
+      // An opaque-origin frame can only be addressed with '*'; the target is the window we created.
+      iframe.contentWindow?.postMessage({ type: DOCUMENT, html: printDocument }, '*');
+    }
   };
   window.addEventListener('message', onMessage);
   // Backstop for a dialog dismissed without firing afterprint.

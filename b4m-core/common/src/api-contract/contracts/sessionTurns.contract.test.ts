@@ -6,16 +6,21 @@ import { SessionTurnRequestSchema, SessionTurnStreamEventSchema } from '../../sc
 const validBody = { session_id: '664f1c2b9a1e4d0012ab34cd', message: 'hi', model: 'claude-opus-4-8' };
 
 describe('createSessionTurn contract', () => {
-  it('pins the operation id, path, verb, auth and scope', () => {
+  it('pins the operation id, path, verb, auth and scopes', () => {
     const { operationId, method, path, auth, scopes, streaming } = createSessionTurnContract;
     expect({ operationId, method, path, auth, scopes, streaming }).toEqual({
       operationId: 'createSessionTurn',
       method: 'post',
       path: '/api/v1/turns',
       auth: 'apiKeyOrJwt',
-      scopes: ['ai:chat'],
+      scopes: ['ai:chat', 'ai:generate'],
       streaming: true,
     });
+  });
+
+  it('declares the refusal of a notebook an MCP key does not own', () => {
+    const body = { error: 'not yours', errorCode: 'notebook_not_owned', request_id: 'req-1' };
+    expect(createSessionTurnContract.responses[403].schema.safeParse(body).success).toBe(true);
   });
 
   it('passes the public API convention gate', () => {
@@ -41,15 +46,22 @@ describe('createSessionTurn contract', () => {
   });
 
   it.each([
-    ['a missing session_id', { message: 'hi', model: 'm' }],
     ['an empty message', { ...validBody, message: '' }],
     ['a missing model', { session_id: 's', message: 'hi' }],
     ['a negative history_count', { ...validBody, history_count: -1 }],
     ["the reserved history_count 14 (the web slider's unlimited mark)", { ...validBody, history_count: 14 }],
     ['an unknown prompt_mode', { ...validBody, prompt_mode: 'bare' }],
     ['a temperature out of range', { ...validBody, temperature: 3 }],
+    ['a new_session that is not true', { message: 'hi', model: 'm', new_session: false }],
+    ['an unknown tool_mode', { ...validBody, tool_mode: 'slow' }],
+    ['a non-boolean skip_auto_offers', { ...validBody, skip_auto_offers: 'yes' }],
   ])('rejects %s', (_label, body) => {
     expect(SessionTurnRequestSchema.safeParse(body).success).toBe(false);
+  });
+
+  it('accepts new_session in place of session_id, with the tool fields', () => {
+    const body = { message: 'hi', model: 'm', new_session: true, tool_mode: 'smart', skip_auto_offers: true };
+    expect(SessionTurnRequestSchema.parse(body)).toMatchObject(body);
   });
 
   it.each([13, 15])('accepts history_count %i as a plain count', historyCount => {

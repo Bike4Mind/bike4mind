@@ -27,7 +27,7 @@ interface AutoNameAdapters {
   db: {
     sessions: ISessionRepository;
     quests: IChatHistoryItemRepository;
-    /** Resolves attachment names into the input. Optional: without it, attachments are left out. */
+    /** Resolves attachment names into the input. Optional: without it, attachments are listed without a name. */
     files?: Pick<IFabFileRepository, 'findAccessibleInIds'>;
     fileAccess?: { userId: string; userGroups?: string[] };
   };
@@ -57,14 +57,18 @@ export async function autoName(
     return session;
   }
 
+  const hasFiles =
+    recentHistory.some(quest => (quest.fabFileIds ?? []).length > 0) || (session.knowledgeIds ?? []).length > 0;
   const fileNames = await resolveAttachmentNames(recentHistory, db.files, db.fileAccess, logger);
 
   const content = recentHistory
     .map(quest => {
       const reply = stripToolOutputMarker(quest.reply || quest.replies?.join('\n') || '');
       const hasReply = reply.trim().length > 0;
-      const attachments = (quest.fabFileIds ?? []).map(id => fileNames.get(id)).filter(Boolean);
-      const attachmentLine = attachments.length > 0 ? `\nAttachments: ${attachments.join(', ')}` : '';
+      const fileIds = quest.fabFileIds ?? [];
+      const attachments = fileIds.map(id => fileNames.get(id)).filter(Boolean);
+      const attachmentLine =
+        fileIds.length > 0 ? `\nAttachments: ${attachments.join(', ') || 'a file (name not available)'}` : '';
 
       // A turn with no reply yet: named at turn start, or a media request (e.g. image generation)
       if (!hasReply) {
@@ -76,13 +80,19 @@ export async function autoName(
     })
     .join('\n\n');
 
+  // The namer never sees file contents. Unexplained, it titles the chat "No file attached".
+  const fileNote = hasFiles
+    ? `Files are attached to this chat. Their contents are left out here on purpose. Title the user's topic. Never say that a file is missing, and never title this naming request. The chat is between <chat> and </chat>.\n\n`
+    : '';
+  const chat = hasFiles ? `<chat>\n${content}\n</chat>` : content;
+
   const prompt = `Give a title to this session of messages in ${maxWords} words or less.
 
 Note: Some entries may be requests without a response yet (for example a just-asked question or an image generation).
 
 IMPORTANT: Respond with ONLY the title text. Do not include quotes, asterisks, bold formatting, or phrases like "The title is". Just output the plain title text directly.
 
-${content}`;
+${fileNote}${chat}`;
 
   const rawTitle = await createCompletion(prompt);
   const title = sanitizeSessionTitle(rawTitle);

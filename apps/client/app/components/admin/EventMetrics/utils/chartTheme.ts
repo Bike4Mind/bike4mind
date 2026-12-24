@@ -47,6 +47,8 @@ export const adminChartStyle: ChartStyle = {
   gridDash: chartGridProps.strokeDasharray,
   surface: SURFACE,
   cursorStroke: INK_MUTED,
+  // The admin skin keeps its own fixed type scale (admin/DESIGN_GUIDE.md).
+  px: designPx => designPx,
 };
 
 export const chartAxisProps = { tick: AXIS_TICK, tickLine: false, axisLine: { stroke: BORDER } };

@@ -141,6 +141,12 @@ describe('createSoundEffectJob', () => {
   });
 
   describe('admission and keys', () => {
+    it.each([{ apiKeyId: 'k1' }, { viaApiKey: true }])('tells admission of an API key call: %o', async signal => {
+      const { deps } = makeDeps();
+      await createSoundEffectJob({ user, request: validRequest, source: 'api', ...signal }, deps);
+      expect(vi.mocked(deps.assertModelAdmission).mock.lastCall?.[5]).toBe(true);
+    });
+
     it('refuses a withheld model before holding credits or enqueuing work', async () => {
       const { deps } = makeDeps();
       const refusal = new Error('paid plan required');
@@ -148,7 +154,7 @@ describe('createSoundEffectJob', () => {
       await expect(
         createSoundEffectJob({ user: { ...user, adminRoleWithheld: true }, request: validRequest, source: 'api' }, deps)
       ).rejects.toBe(refusal);
-      expect(deps.assertModelAdmission).toHaveBeenCalledWith('u1', DEFAULT_SOUND_MODEL_ID, true, null, null);
+      expect(deps.assertModelAdmission).toHaveBeenCalledWith('u1', DEFAULT_SOUND_MODEL_ID, true, null, null, false);
       expect(holdCredits).not.toHaveBeenCalled();
       expect(deps.enqueue).not.toHaveBeenCalled();
     });
@@ -159,7 +165,14 @@ describe('createSoundEffectJob', () => {
         { user: { id: 'u1', organizationId: 'org1' }, request: validRequest, source: 'api' },
         deps
       );
-      expect(deps.assertModelAdmission).toHaveBeenCalledWith('u1', DEFAULT_SOUND_MODEL_ID, undefined, 'org1', null);
+      expect(deps.assertModelAdmission).toHaveBeenCalledWith(
+        'u1',
+        DEFAULT_SOUND_MODEL_ID,
+        undefined,
+        'org1',
+        null,
+        false
+      );
     });
 
     it.each([
@@ -446,9 +459,11 @@ describe('createSoundEffectJob with a completion run', () => {
   it('refuses with run_budget_exhausted and leaves no hold and no job when the sound effect does not fit', async () => {
     const budget = createFakeRunBudget({ budgetCredits: 0 });
     const { deps, repository } = makeDeps({ runBudget: budget.adapters });
-    await expect(createSoundEffectJob({ user, request: validRequest, source: 'api', run }, deps)).rejects.toMatchObject({
-      additionalInfo: { errorCode: 'run_budget_exhausted' },
-    });
+    await expect(createSoundEffectJob({ user, request: validRequest, source: 'api', run }, deps)).rejects.toMatchObject(
+      {
+        additionalInfo: { errorCode: 'run_budget_exhausted' },
+      }
+    );
     expect(holdCredits).not.toHaveBeenCalled();
     expect(repository.jobs.size).toBe(0);
   });

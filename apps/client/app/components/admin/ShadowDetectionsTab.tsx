@@ -83,6 +83,7 @@ import {
   type VerdictFilter,
 } from './shadowDetectionSearch';
 import {
+  useConfirmedStillActive,
   useShadowDetectionBulkVerdict,
   useShadowDetectionVerdict,
   useShadowDetections,
@@ -92,6 +93,12 @@ import {
   type DetectionCaseAccountRow,
   type ShadowDetectionRow,
 } from '@client/app/hooks/data/shadowDetections';
+import {
+  ConfirmedStillActiveAlert,
+  KeepActiveControl,
+  KeepActiveDialog,
+  type KeepActiveContext,
+} from './ConfirmedStillActive';
 import { AccountSpendLine } from './AccountSpendLine';
 import {
   DetectionBulkSuspendButton,
@@ -207,6 +214,7 @@ const VISIBLE_USER_IDS = 2;
  * accounts (so one verdict can settle them together), the display name of each verdict's reviewer,
  * each row's case brief with the facts of the accounts it covers, the listed detections nested under
  * each account campaign (see nestUnderCampaigns), and whether the list was cut to its limit.
+ * `keepActive` comes from its own read: the confirmed detections' accounts that are still active.
  */
 export type DetectionContext = {
   accounts: ReadonlyMap<string, ShadowDetectionAccount>;
@@ -218,6 +226,7 @@ export type DetectionContext = {
   activity: ReadonlyMap<string, DetectionAccountActivityRow>;
   campaignMembers: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
   listTruncated: boolean;
+  keepActive: KeepActiveContext;
 };
 
 const EMPTY_RELATED: readonly ShadowDetectionRow[] = [];
@@ -813,10 +822,11 @@ export const relatedCountLabel = (count: number, listTruncated: boolean, groupTr
  * ones discounted as common. Transitive members are context, linked to the group through one member.
  */
 const CampaignGroupEvidence: React.FC<{
+  detection: ShadowDetectionRow;
   group: CampaignGroupRow;
   now: number;
-  context: AccountLineContext;
-}> = ({ group, now, context }) => (
+  context: DetectionContext;
+}> = ({ detection, group, now, context }) => (
   <Stack gap={1} data-testid="shadow-detection-campaign-group" sx={{ minWidth: 0 }}>
     <Typography level="body-xs" sx={muted}>
       Accounts ({group.totals.direct.toLocaleString()} direct, {group.totals.transitive.toLocaleString()} transitive,{' '}
@@ -843,6 +853,9 @@ const CampaignGroupEvidence: React.FC<{
             <Typography level="body-xs" sx={muted}>
               {member.linkCount.toLocaleString()} {member.linkCount === 1 ? 'link' : 'links'}
             </Typography>
+            {detection.verdict === 'confirmed_abuse' && member.membership === 'direct' && (
+              <KeepActiveControl detectionId={detection.id} userId={member.userId} context={context.keepActive} />
+            )}
           </Stack>
         </Box>
       ))}
@@ -909,7 +922,7 @@ const DialogActors: React.FC<{ row: ShadowDetectionRow; now: number; context: De
   now,
   context,
 }) => {
-  if (row.group) return <CampaignGroupEvidence group={row.group} now={now} context={context} />;
+  if (row.group) return <CampaignGroupEvidence detection={row} group={row.group} now={now} context={context} />;
   const peers = context.burstPeers.get(row.id);
   const sameMailbox = sameMailboxCount(row.userIds, context.accounts);
   return (
@@ -921,13 +934,17 @@ const DialogActors: React.FC<{ row: ShadowDetectionRow; now: number; context: De
         <Dash />
       ) : (
         row.userIds.map(userId => (
-          <AccountLine
-            key={userId}
-            userId={userId}
-            context={context}
-            linkTestId={`shadow-detection-dialog-user-link-${userId}`}
-            testId={`shadow-detection-dialog-account-${userId}`}
-          />
+          <Stack key={userId} direction="row" gap={1} alignItems="center" flexWrap="wrap">
+            <AccountLine
+              userId={userId}
+              context={context}
+              linkTestId={`shadow-detection-dialog-user-link-${userId}`}
+              testId={`shadow-detection-dialog-account-${userId}`}
+            />
+            {row.verdict === 'confirmed_abuse' && (
+              <KeepActiveControl detectionId={row.id} userId={userId} context={context.keepActive} />
+            )}
+          </Stack>
         ))
       )}
       {sameMailbox > 0 && (
@@ -1550,12 +1567,25 @@ export const ShadowDetectionsTab: React.FC = () => {
   const [selection, setSelection] = useState<AdminSelection>(EMPTY_SELECTION);
   const [bulkGrading, setBulkGrading] = useState<readonly ShadowDetectionRow[] | null>(null);
   const [bulkSuspend, setBulkSuspend] = useState<BulkSuspendPlan | null>(null);
+  const [keepingActive, setKeepingActive] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [groupAccounts, setGroupAccounts] = useState(false);
   const [sort, setSort] = useState<DataTableSort>();
   const [now] = useState(() => Date.now());
   const { currentUser } = useUser();
   const canGrade = hasAdminPermission(currentUser, 'users:moderate');
+  const stillActiveRead = useConfirmedStillActive();
+  // After a failed recount the last answer may be stale, so nothing is claimed from it.
+  const stillActive = stillActiveRead.isError ? undefined : stillActiveRead.data;
+  const keepActive = useMemo<KeepActiveContext>(
+    () => ({
+      activeByCase: new Map((stillActive?.cases ?? []).map(entry => [entry.detectionId, new Set(entry.userIds)])),
+      kept: new Map((stillActive?.kept ?? []).map(entry => [entry.userId, entry.keptByName])),
+      canChange: canGrade,
+      onKeep: setKeepingActive,
+    }),
+    [stillActive, canGrade, setKeepingActive]
+  );
   // A 403 or failed fetch leaves no data: no chips, and A/O stay inert.
   const advisory = useAiAdvisory();
   const advisories = new Map((advisory.data?.advisories ?? []).map(entry => [entry.detectionId, entry]));
@@ -1577,6 +1607,7 @@ export const ShadowDetectionsTab: React.FC = () => {
     setSelection(EMPTY_SELECTION);
     setBulkGrading(null);
     setBulkSuspend(null);
+    setKeepingActive(null);
     setGrading(null);
     setNotice(null);
   }
@@ -1609,6 +1640,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       activity: new Map((accountActivity ?? []).map(entry => [entry.userId, entry])),
       campaignMembers: new Map(campaignNests.map(nest => [nest.campaign.id, nest.members])),
       listTruncated: !!detections.data?.truncated,
+      keepActive,
     }),
     [
       listed,
@@ -1620,6 +1652,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       accountActivity,
       campaignNests,
       detections.data?.truncated,
+      keepActive,
     ]
   );
   // Account grouping is the opt-in alternative to campaign nesting: a table row sits in one group only.
@@ -1767,6 +1800,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       label: 'Verdict',
       render: row => {
         const { a, o } = decisions(row);
+        const activeCount = keepActive.activeByCase.get(row.id)?.size ?? 0;
         return (
           <Stack gap={0.25} alignItems="flex-start" sx={{ minWidth: 0 }}>
             <VerdictChip
@@ -1774,6 +1808,13 @@ export const ShadowDetectionsTab: React.FC = () => {
               automated={isAutomationVerdict(row)}
               testId={`shadow-detection-verdict-${row.id}`}
             />
+            {row.verdict === 'confirmed_abuse' && activeCount > 0 && (
+              <StatusChip
+                tone="warn"
+                label={`${activeCount.toLocaleString()} still active`}
+                data-testid={`shadow-detection-still-active-${row.id}`}
+              />
+            )}
             <RowVerdictAttribution row={row} reviewers={context.reviewers} />
             <AiSuggestion
               variant="row"
@@ -1854,8 +1895,11 @@ export const ShadowDetectionsTab: React.FC = () => {
           ))}
           <Typography level="body-xs" sx={muted} data-testid="shadow-detection-precision-note">
             Precision is confirmed abuse over conclusive verdicts; insufficient evidence is left out. Automation
-            verdicts (stale signup bursts that nothing corroborated) are counted apart from admin verdicts. Recall is
-            estimated from the evaluation sets below, which label a sample of the accounts the detectors did not flag.
+            verdicts are counted apart from admin verdicts. Automation grades a stale signup burst as insufficient
+            evidence unless the signup that triggered it was suspended, reinstated or flagged by another detector, or
+            the latest AI advisory says abuse, or says legitimate automation when that signup has spent credits. Recall
+            is estimated from the evaluation sets below, which label a sample of the accounts the detectors did not
+            flag.
           </Typography>
         </Stack>
       )}
@@ -1885,6 +1929,7 @@ export const ShadowDetectionsTab: React.FC = () => {
           {notice}
         </Alert>
       )}
+      <ConfirmedStillActiveAlert onReview={setBulkSuspend} />
       <FilterBar
         search={false}
         state={{
@@ -2022,10 +2067,14 @@ export const ShadowDetectionsTab: React.FC = () => {
           advisoryAssessmentId={grading.advisoryAssessmentId}
         />
       )}
+      {keepingActive && <KeepActiveDialog userId={keepingActive} onClose={() => setKeepingActive(null)} />}
       {bulkSuspend && (
         <DetectionBulkSuspendDialog
           plan={bulkSuspend}
-          onClose={() => setBulkSuspend(null)}
+          onClose={() => {
+            setBulkSuspend(null);
+            void stillActiveRead.refetch();
+          }}
           onDone={outcome => {
             setSelection(EMPTY_SELECTION);
             setNotice(bulkSuspendNotice(bulkSuspend, outcome));

@@ -810,6 +810,23 @@ describe('runBudget', () => {
       expect((await store.get(root.id))?.messages.some(message => message.content === 'Plan the work')).toBe(true);
     });
 
+    it('points an already-started unbudgeted run to the budget prompt setting', async () => {
+      const root = await created();
+      await service.setSessionOrchestrate(root.id, true);
+      await service.send(root.id, 'Plan the work');
+      await waitStream(0);
+      finish(0);
+      await idle(root.id);
+
+      expect((await policyOf(root.id))?.serverRunId).toBe(RUN_A);
+      await expect(service.raiseRunBudget(root.id, 1500)).resolves.toEqual({
+        ok: false,
+        error:
+          'This run started without a budget. Enable "Ask for a credit budget" in Settings > Agents and code, then turn Orchestrate off and on.',
+      });
+      expect(raise).not.toHaveBeenCalled();
+    });
+
     it('refuses later turns of a paused run locally, with no request', async () => {
       const root = await budgeted(500);
       completions.mockImplementationOnce(() => Promise.reject(exhausted()));

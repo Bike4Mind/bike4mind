@@ -32,6 +32,11 @@ import type { ProductionsErrorKind } from '@shared/productions';
 import { currentBillingPayer } from '../../account/billingPayer';
 
 const ItemResponseSchema = z.object({ composition: StudioCompositionResponseSchema });
+const ItemReadResponseSchema = ItemResponseSchema.extend({
+  supportsLocalMedia: z.literal(true).optional().catch(undefined),
+});
+
+export type ProductionRead = StudioCompositionResponse & { supportsLocalMedia?: true };
 const ListResponseSchema = z.object({ data: z.array(StudioCompositionSummaryResponseSchema) });
 
 /** ms. A render submit prices and holds credits per output before answering. */
@@ -46,6 +51,15 @@ export class ProductionsError extends Error {
     message: string
   ) {
     super(message);
+  }
+}
+
+export function requireLocalMediaSupport(composition: ProductionRead): void {
+  if (!composition.supportsLocalMedia) {
+    throw new ProductionsError(
+      'failed',
+      'This server cannot save local production media yet. Try again after the server is updated, or choose Bike4Mind credits for this step.'
+    );
   }
 }
 
@@ -103,10 +117,12 @@ export class ProductionsClient {
     }
   }
 
-  async get(id: string): Promise<StudioCompositionResponse> {
+  async get(id: string): Promise<ProductionRead> {
     try {
-      return ItemResponseSchema.parse(await this.api.get<unknown>(itemPath(id), { timeout: TIMEOUT_MS.read }))
-        .composition;
+      const { composition, supportsLocalMedia } = ItemReadResponseSchema.parse(
+        await this.api.get<unknown>(itemPath(id), { timeout: TIMEOUT_MS.read })
+      );
+      return supportsLocalMedia ? { ...composition, supportsLocalMedia } : composition;
     } catch (error) {
       throw toProductionsError(error, 'Opening the production', 'item');
     }
@@ -165,13 +181,13 @@ export class ProductionsClient {
     }
   }
 
-  async render(id: string, outputIds: string[]): Promise<StudioRenderJob[]> {
+  async render(id: string, outputIds: string[], skipLocalMedia?: boolean): Promise<StudioRenderJob[]> {
     try {
       // Null is stated, never omitted: an omitted payer bills the active organization, not the Personal pick.
       const { organization_id } = await this.getPayer();
       const response = await this.api.post<unknown>(
         `${itemPath(id)}/renders`,
-        { outputIds, organization_id },
+        { outputIds, organization_id, ...(skipLocalMedia ? { skipLocalMedia: true } : {}) },
         { timeout: TIMEOUT_MS.write }
       );
       return StudioRenderCreateResponseSchema.parse(response).jobs;

@@ -62,6 +62,7 @@ const handler = nextRouteForContract(startAgentExecutionContract, {
     // falls back here instead of being refused by the executor. Membership is checked there before any run starts.
     model = await resolveCallerDefaultModel(resolved.model, req.user, req.logger, {
       organizationId: apiKeyBillingOrgId(req.apiKeyInfo) ?? body.organization_id ?? null,
+      viaApiKey: Boolean(req.apiKeyInfo),
     });
     // Self-host guard: apiKeys/models are populated only there. Fail fast with
     // actionable guidance rather than a cryptic error deep inside the executor.

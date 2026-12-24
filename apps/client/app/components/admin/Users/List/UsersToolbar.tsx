@@ -90,7 +90,35 @@ const SINGLE_FILTERS: SingleFilter[] = [
       { value: 'no', label: 'No keys' },
     ],
   },
+  {
+    key: 'isInternal',
+    label: 'Internal',
+    options: [
+      { value: 'yes', label: 'Internal' },
+      { value: 'no', label: 'Not internal' },
+    ],
+  },
+  {
+    key: 'isSynthetic',
+    label: 'Synthetic',
+    options: [
+      { value: 'yes', label: 'Synthetic' },
+      { value: 'no', label: 'Not synthetic' },
+    ],
+  },
 ];
+
+const ACTIVITY_WINDOWS = [
+  { from: 'lastActiveFrom', to: 'lastActiveTo', label: 'Last active' },
+  { from: 'firstValueFrom', to: 'firstValueTo', label: 'First value' },
+] as const;
+const ACTIVITY_WINDOW_PRESET_DAYS = ['7', '30', '90'] as const;
+
+/** A preset window of whole UTC days ending at the start of tomorrow (UTC); the end is exclusive. */
+export function presetActivityWindow(days: number, now = new Date()): { from: string; to: string } {
+  const to = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  return { from: new Date(to - days * 86_400_000).toISOString(), to: new Date(to).toISOString() };
+}
 /** Shown up front; the rest wait behind "Filter" until picked or set. */
 const PRIMARY_FILTERS = new Set<string>(['status', 'plan', 'risk', 'signedUp']);
 type ExtraFilter = Exclude<UsersFilterKey, 'emailDomain'> | 'organization' | 'tags';
@@ -213,6 +241,10 @@ export function UsersToolbar({
       ? []
       : [{ key: 'organization' as const, label: 'Organization' }]),
     ...(isShown('tags') || isSet('tags') ? [] : [{ key: 'tags' as const, label: 'Tags' }]),
+    ...ACTIVITY_WINDOWS.filter(window => !isShown(window.from) && !isSet(window.from)).map(window => ({
+      key: window.from,
+      label: window.label,
+    })),
   ];
   const activeFilters = countActiveFilters(params);
   const update = (patch: Partial<UsersListParams>) => onChange({ ...patch, page: 1 });
@@ -276,6 +308,33 @@ export function UsersToolbar({
             onChange={tags => update({ tags })}
           />
         )}
+        {ACTIVITY_WINDOWS.filter(
+          window => isShown(window.from) || isSet(window.from) || params[window.to] !== undefined
+        ).map(window => {
+          const from = params[window.from];
+          const to = params[window.to];
+          const isWindowSet = from !== undefined || to !== undefined;
+          return (
+            <FilterChip
+              key={window.from}
+              id={window.from}
+              label={window.label}
+              options={[
+                ...ACTIVITY_WINDOW_PRESET_DAYS.map(days => ({ value: days, label: `Last ${days} days` })),
+                ...(isWindowSet ? [{ value: 'window', label: formatCreatedWindow(from, to) }] : []),
+              ]}
+              value={isWindowSet ? 'window' : undefined}
+              onChange={value => {
+                if (value === undefined) {
+                  update({ [window.from]: undefined, [window.to]: undefined });
+                } else if (value !== 'window') {
+                  const preset = presetActivityWindow(Number(value));
+                  update({ [window.from]: preset.from, [window.to]: preset.to });
+                }
+              }}
+            />
+          );
+        })}
         {params.emailDomain && (
           <FilterChip
             id="emailDomain"

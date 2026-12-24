@@ -83,3 +83,14 @@ export const setOrganizationAdmins = async (organizationId: string, adminUserIds
   });
   return response.data.adminUserIds;
 };
+
+// PUT /api/organizations/:id/publishers - set who may publish as the org besides its owner (billing owner / platform admin).
+export const setOrganizationPublishers = async (
+  organizationId: string,
+  publisherUserIds: string[]
+): Promise<string[]> => {
+  const response = await api.put<{ publisherUserIds: string[] }>(`/api/organizations/${organizationId}/publishers`, {
+    publisherUserIds,
+  });
+  return response.data.publisherUserIds;
+};

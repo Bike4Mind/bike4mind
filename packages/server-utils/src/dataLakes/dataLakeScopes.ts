@@ -79,7 +79,7 @@ export function holdsDataLakeReadScope(req: ScopedRequest): boolean {
 
 /**
  * Every tool the request's credential may not be offered: the data-lake and file-reading denials
- * together. The one producer for the chat doors (`/api/chat`, `/api/ai/llm`) and agent runs
+ * together. The one producer for the chat doors (`/api/chat`, `/api/v1/turns`) and agent runs
  * (credentialExecutionFields), so the three cannot drift.
  */
 export function apiKeyToolsDeniedFor(req: ScopedRequest): string[] {
@@ -87,17 +87,18 @@ export function apiKeyToolsDeniedFor(req: ScopedRequest): string[] {
 }
 
 /** The slice of `req.apiKeyInfo` the lake-tool gate and run attribution read. */
-export type ApiKeyCredential = Pick<ApiKeyInfo, 'keyId' | 'scopes' | 'oauthExchangeClientId'>;
+export type ApiKeyCredential = Pick<ApiKeyInfo, 'keyId' | 'scopes' | 'oauthExchangeClientId' | 'exposureCeiling'>;
 
 /**
  * The chat tools a caller may not be offered on this request: the data-lake write tools when an
- * API key lacks datalake:write, and the read tool too when it also lacks datalake:read (JWT/browser
- * callers hold every scope - see holdsApiKeyScope). The chat doors take it through apiKeyToolsDeniedFor
+ * API key lacks datalake:write or is an MCP key (which joins a file to a lake only through the
+ * owner-gated add, gateMcpKeyLakeAdd), and the read tool too when it also lacks datalake:read
+ * (JWT/browser callers hold every scope - see holdsApiKeyScope). The chat doors take it through apiKeyToolsDeniedFor
  * as the turn's `deniedTools`, which is enforced at every denylist site in ChatCompletionProcess,
  * including the pass after the intent gates run.
  */
 export function dataLakeToolsDeniedFor(req: ScopedRequest): string[] {
-  if (holdsApiKeyScope(req, DATA_LAKE_WRITE_SCOPES)) return [];
+  if (holdsApiKeyScope(req, DATA_LAKE_WRITE_SCOPES) && !req.apiKeyInfo?.exposureCeiling) return [];
   return holdsDataLakeReadScope(req) ? [...DATA_LAKE_WRITE_TOOL_NAMES] : [...DATA_LAKE_TOOL_NAMES];
 }
 
