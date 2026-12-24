@@ -153,7 +153,23 @@ describe('SessionList row menu shortcuts', () => {
     const letters = Array.from(document.querySelectorAll<HTMLElement>('[role="menu"] [data-shortcut]'), node =>
       node.getAttribute('data-shortcut')
     );
-    expect(letters).toEqual(['P', 'R', 'M', 'L', 'O', 'A', 'D']);
+    expect(letters).toEqual(['P', 'R', 'M', 'S', 'L', 'O', 'A', 'D']);
+  });
+
+  it('opens the share dialog on S', async () => {
+    await mount([summary('a', 'Alpha')]);
+    await openMenu();
+    await press('s');
+    expect(query('share-chat-dialog')?.dataset.shareView).toBe('local');
+  });
+
+  it("hands a chat on this computer from the share dialog to the row's Export view", async () => {
+    await mount([summary('a', 'Alpha')]);
+    await openMenu();
+    await press('s');
+    await act(async () => query('share-chat-export-btn')?.click());
+    expect(query('share-chat-dialog')).toBeNull();
+    expect(query('chat-export-docx-btn')).not.toBeNull();
   });
 
   it('runs Pin on P, but not with a modifier held', async () => {

@@ -191,6 +191,13 @@ import type { SimulatorFrame, SimulatorPaneInput, SimulatorViewDevice, Simulator
 import type { OrchestrateMiniPayload } from './orchestrateMini';
 import type { WatchDecision, WatchPreferences, WatchPreferencesPatch, WatchSnapshot } from './watch';
 import type { CreateWebProjectRequest, WebProjectMembershipRequest, WebProjectsState } from './webProjects';
+import type {
+  ChatShareInfo,
+  ChatShareInviteRequest,
+  ChatShareInviteResult,
+  ChatShareLinkResult,
+  ChatShareTurnOffResult,
+} from './chatShare';
 
 /**
  * IPC contract shared by the main process and the preload bridge.
@@ -760,6 +767,12 @@ export const IPC_CHANNELS = {
   webProjectsOpenOnWeb: 'webprojects:open-on-web',
   /** main -> renderer push: the whole WebProjectsState. */
   webProjectsChanged: 'webprojects:changed',
+  /** Sharing a web chat by link or with people; see main/chat/chatShareIpc.ts. */
+  chatShareGetInfo: 'chat:share-get-info',
+  chatShareCreateLink: 'chat:share-create-link',
+  chatShareInvite: 'chat:share-invite',
+  chatShareTurnOffLinks: 'chat:share-turn-off-links',
+  chatShareOpenOnWeb: 'chat:share-open-on-web',
   attentionClaim: 'attention:claim',
   attentionSetBadge: 'attention:set-badge',
   /** main -> renderer push: the user clicked a notice. */
@@ -1785,6 +1798,19 @@ export interface DesktopApi {
     /** Opens the project's page on Bike4Mind web in the default browser. */
     openOnWeb(projectId: string): Promise<void>;
     onStateChanged(listener: (state: WebProjectsState) => void): () => void;
+  };
+  /** Shares a web chat's notebook; each call names the Desktop session, and main finds the notebook. */
+  chatShare: {
+    /** Ownership and the organization's sharing policy hint, read when the dialog opens. */
+    getInfo(sessionId: string): Promise<ChatShareInfo>;
+    /** A new share link with read and share permissions; the server returns it only this once. */
+    createLink(sessionId: string): Promise<ChatShareLinkResult>;
+    /** Emails each recipient (an email or username) a link to the chat. */
+    invite(request: ChatShareInviteRequest): Promise<ChatShareInviteResult>;
+    /** Owner only: every link and unaccepted invite stops working. */
+    turnOffLinks(sessionId: string): Promise<ChatShareTurnOffResult>;
+    /** Opens the notebook on Bike4Mind web, where its people and roles are managed. */
+    openOnWeb(sessionId: string): Promise<void>;
   };
   /** OS notices for sessions that need the user while the app is not focused. */
   attention: {
