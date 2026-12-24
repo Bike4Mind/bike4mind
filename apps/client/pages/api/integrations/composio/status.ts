@@ -4,7 +4,7 @@ import { getComposioConfig } from '@bike4mind/server-utils/integrations/composio
 import { ComposioClient } from '@bike4mind/server-utils/integrations/composio/composioClient';
 
 /** GET /api/integrations/composio/status: the signed-in user's Composio accounts for catalog apps. */
-const handler = baseApi().get(async (req, res) => {
+const handler = baseApi({ auth: 'jwtOnly' }).get(async (req, res) => {
   const config = await getComposioConfig();
   if (!config) return res.status(404).json({ error: 'Not found' });
 

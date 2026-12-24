@@ -10,7 +10,7 @@ import {
  *
  * Deletes one of the signed-in user's Composio accounts and revokes it at the provider.
  */
-const handler = baseApi().delete(async (req, res) => {
+const handler = baseApi({ auth: 'jwtOnly' }).delete(async (req, res) => {
   const config = await getComposioConfig();
   if (!config) return res.status(404).json({ error: 'Not found' });
 

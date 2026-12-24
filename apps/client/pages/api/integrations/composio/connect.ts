@@ -14,7 +14,7 @@ import { signComposioState } from '@bike4mind/server-utils/integrations/composio
  * Returns a Composio Connect Link for the signed-in user. The toolkit comes from the catalog entry,
  * and the callback state is signed and bound to this browser.
  */
-const handler = baseApi().post(async (req, res) => {
+const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
   const config = await getComposioConfig();
   if (!config) return res.status(404).json({ error: 'Not found' });
 
