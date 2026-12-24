@@ -24,6 +24,7 @@ import { api } from '@client/app/contexts/ApiContext';
 import { useEffect, useState } from 'react';
 import { useConfirmation } from '@client/app/hooks/useConfirmation';
 import SectionContainer from '../SectionContainer';
+import ComposioConnectedApps from './ComposioConnectedApps';
 import NotionPagePicker, { type AllowedPage } from './NotionPagePicker';
 
 const getCookieValue = (name: string): string | null => {
@@ -291,6 +292,7 @@ const ConnectedAppsSection = () => {
             onDisconnect={() => disconnectNotion.mutate()}
           />
         </Box>
+        <ComposioConnectedApps />
       </Box>
     </SectionContainer>
   );

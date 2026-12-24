@@ -500,6 +500,9 @@ export const SettingKeySchema = z.enum([
   'customMcpBlockedHosts',
   'customMcpPresetClients',
   'customMcpAllowPrivateNetworks',
+  'EnableComposio',
+  'composioApiKey',
+  'composioWebhookSecret',
   'qWorkUrl',
   'qWorkToken',
 
@@ -2745,6 +2748,9 @@ export const API_SERVICE_GROUPS = {
       { key: 'customMcpBlockedHosts', order: 10 },
       { key: 'customMcpPresetClients', order: 11 },
       { key: 'customMcpAllowPrivateNetworks', order: 12 },
+      { key: 'EnableComposio', order: 13 },
+      { key: 'composioApiKey', order: 14 },
+      { key: 'composioWebhookSecret', order: 15 },
     ],
   },
   Q_WORK: {
@@ -7892,6 +7898,38 @@ export const settingsMap = {
     order: 12,
     dependsOn: 'EnableCustomMcpConnectors',
     schema: CustomMcpAllowPrivateNetworksSchema,
+  }),
+  EnableComposio: makeBooleanSetting({
+    key: 'EnableComposio',
+    name: 'Enable Composio App Connections',
+    defaultValue: false,
+    description:
+      'Lets users connect apps through Composio and offers agents the catalog-allowlisted tools for apps ' +
+      'they have connected. Needs the Composio API key below. Off: the Composio routes answer not found ' +
+      'and no Composio tools are offered.',
+    category: 'Tools',
+    group: API_SERVICE_GROUPS.MCP.id,
+    order: 13,
+  }),
+  composioApiKey: makeStringSetting({
+    key: 'composioApiKey',
+    name: 'Composio API Key',
+    defaultValue: '',
+    description: 'The Composio project API key. It can act for any user of the project, so it never leaves the server.',
+    category: 'Tools',
+    group: API_SERVICE_GROUPS.MCP.id,
+    order: 14,
+    isSensitive: true,
+  }),
+  composioWebhookSecret: makeStringSetting({
+    key: 'composioWebhookSecret',
+    name: 'Composio Webhook Secret',
+    defaultValue: '',
+    description: 'The signing secret of the Composio webhook subscription. Empty: webhook deliveries are refused.',
+    category: 'Tools',
+    group: API_SERVICE_GROUPS.MCP.id,
+    order: 15,
+    isSensitive: true,
   }),
   qWorkUrl: makeStringSetting({
     key: 'qWorkUrl',
