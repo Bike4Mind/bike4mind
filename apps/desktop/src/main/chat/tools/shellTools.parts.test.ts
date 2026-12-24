@@ -143,6 +143,9 @@ describe('shellApproval per part', () => {
       '[[-n x || ./other ]]; ls',
       '[[x > f ]]; ls',
       '[ -n {PATH}</dev/null ]; ls',
+      '[ "$y" =~ ^a;./other ]; ls',
+      '[ "$y" == *b*; "./other" ]; ls',
+      '[[ -v HOME&&PATH=1 -eq 1 ]]; ls',
     ])('needs its own approval when it changes shell state: %s', async command => {
       const { prompt, byRule, byChat, offered } = await cover(command);
       expect(prompt.repeatSafe).toBeUndefined();
@@ -172,7 +175,9 @@ describe('shellApproval per part', () => {
 
     it('lets an exact rule, not a prefix, allow an unset', async () => {
       const command = 'unset X; ls';
-      const subject = permissionSubject({ name: 'bash_execute', input: { command } }, await approve(command), context);
+      const prompt = await approve(command);
+      expect(prompt.always?.commands.at(-1)).toMatchObject({ text: 'unset X', pattern: 'unset X', coverable: false });
+      const subject = permissionSubject({ name: 'bash_execute', input: { command } }, prompt, context);
       expect(rules(['Bash(ls:*)', 'Bash(unset X)']).evaluate(subject).decision).toBe('allow');
       expect(rules(['Bash(ls:*)', 'Bash(unset:*)']).evaluate(subject).decision).not.toBe('allow');
     });

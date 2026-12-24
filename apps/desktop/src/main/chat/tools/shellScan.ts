@@ -1649,8 +1649,8 @@ const MAX_EXPANSION_DEPTH = 100;
  * expansions and leaves others as plain words. `assigns` is whether an expansion in it assigns a variable; one that is
  * unbalanced or not recognised counts. `words` are its words with the quoting removed, each expansion as a
  * placeholder, or as `{word}` for the default or replacement word it may give. `endsTest` is whether it holds
- * an unquoted newline, `|`, `&`, `>` or `{NAME}<`, which a `[` does not take as an operand. With `arithmetic`, the
- * whole text is read as one arithmetic expression.
+ * an unquoted newline, `|`, `&`, `;`, `>` or `{NAME}<`, which a `[` does not take as an operand. With `arithmetic`,
+ * the whole text is read as one arithmetic expression.
  */
 function readFormText(text: string, arithmetic = false): { assigns: boolean; words: string[]; endsTest: boolean } {
   let at = 0;
@@ -1704,7 +1704,7 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
           out += '\0';
           if (char === '\n') endsTest = true;
         } else if (char !== "'") {
-          if (closers === '' && (/[|&>]/.test(char) || (char === '<' && out.endsWith('}')))) endsTest = true;
+          if (closers === '' && (/[|&;>]/.test(char) || (char === '<' && out.endsWith('}')))) endsTest = true;
           out += char;
         }
         at++;
@@ -1815,8 +1815,13 @@ function testAssigns(source: string): boolean {
     (endsTest && !source.startsWith('[[')) ||
     words.some((word, index) => {
       // `-v 'a[N=1]'` evaluates the subscript. The `-v` may be glued to what is before it: `(-v`, `x&&-v`.
-      if (/(?:^|[(&|])-v$/.test(words[index - 1] ?? ''))
-        return /\[|\$'/.test(word) && arithmeticAssigns(word.slice(word.indexOf('[') + 1));
+      if (
+        /(?:^|[(&|])-v$/.test(words[index - 1] ?? '') &&
+        /\[|\$'/.test(word) &&
+        arithmeticAssigns(word.slice(word.indexOf('[') + 1))
+      ) {
+        return true;
+      }
       // `[ ]` takes only plain numbers here.
       if (!source.startsWith('[[')) return false;
       return (
