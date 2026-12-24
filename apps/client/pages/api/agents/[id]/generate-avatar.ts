@@ -44,7 +44,7 @@ const handler = baseApi({ requiredScopes: AGENTS_WRITE_SCOPES }).post<
 
     // Find the agent
     const agent = await agentRepository.findById(id);
-    assertAgentAccess(agent, userId, 'own');
+    assertAgentAccess(agent, req.user!, 'own');
 
     // Cheap early refusal: checkStorageLimit does no DB I/O (b4m-core/utils/src/user.ts),
     // it only reads fields already on req.user, so an already-over-quota user is turned

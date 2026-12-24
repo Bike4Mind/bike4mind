@@ -10,6 +10,7 @@ const {
   mockProjectFindOne,
   mockUserFindOne,
   mockUserFindByIdAndUpdate,
+  mockReadAccessArms,
 } = vi.hoisted(() => ({
   mockUserFindById: vi.fn(),
   mockDestination: vi.fn(),
@@ -19,6 +20,7 @@ const {
   mockProjectFindOne: vi.fn(),
   mockUserFindOne: vi.fn(),
   mockUserFindByIdAndUpdate: vi.fn(),
+  mockReadAccessArms: vi.fn((user: { id: string }) => [{ userId: user.id }]),
 }));
 
 vi.mock('@bike4mind/server-utils/integrations/slack/slackPackageInit', () => ({ initializeSlackPackage: vi.fn() }));
@@ -61,6 +63,7 @@ vi.mock('@bike4mind/database', () => ({
   },
   Agent: { findOne: (...a: unknown[]) => Promise.resolve(mockAgentFindOne(...a)) },
   Project: { findOne: (...a: unknown[]) => selectResolving(mockProjectFindOne(...a)) },
+  readAccessArms: mockReadAccessArms,
 }));
 
 import handler from '../slack-settings';
@@ -73,9 +76,13 @@ const FOREIGN_PROJECT = '507f1f77bcf86cd799439014';
 const DELETED_NOTEBOOK = '507f1f77bcf86cd799439015';
 const AGENT_ID = '507f1f77bcf86cd799439016';
 
-const run = (body: Record<string, unknown>, userId = OWN) => {
+const run = (
+  body: Record<string, unknown>,
+  userId = OWN,
+  caller: Record<string, unknown> = { id: OWN, isAdmin: false }
+) => {
   const { req, res } = createMocks({ method: 'PATCH', query: { id: userId }, body });
-  (req as Record<string, unknown>).user = { id: OWN, isAdmin: false };
+  (req as Record<string, unknown>).user = caller;
   return { res, promise: (handler as unknown as (req: unknown, res: unknown) => Promise<void>)(req, res) };
 };
 
@@ -425,6 +432,31 @@ describe('PATCH /api/users/:id/slack-settings - stale stored references', () => 
     expect(res._getStatusCode()).toBe(400);
     expect(res._getJSONData().error).toBe('Selected custom agent not found or not accessible');
     expect(mockUserFindByIdAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('checks a new customAgentId against the caller itself, keeping its group reach', async () => {
+    stored({});
+    mockAgentFindOne.mockReturnValue({ _id: AGENT_ID });
+    const caller = { id: OWN, isAdmin: false, groups: ['g1'] };
+    const { res, promise } = run({ customAgentId: AGENT_ID }, OWN, caller);
+    await promise;
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockReadAccessArms).toHaveBeenCalledWith(caller);
+    expect(mockAgentFindOne).toHaveBeenCalledWith(expect.objectContaining({ $or: [{ userId: OWN }] }));
+  });
+
+  it("checks an admin's save for another user against that user's groups, not the admin's", async () => {
+    mockUserFindById.mockReturnValue({ slackSettings: {}, groups: ['target-group'] });
+    mockAgentFindOne.mockReturnValue({ _id: AGENT_ID });
+    const { res, promise } = run({ customAgentId: AGENT_ID }, 'target', {
+      id: 'admin',
+      isAdmin: true,
+      groups: ['admin-group'],
+    });
+    await promise;
+    expect(res._getStatusCode()).toBe(200);
+    expect(mockReadAccessArms).toHaveBeenCalledWith({ id: 'target', groups: ['target-group'] });
+    expect(mockAgentFindOne).toHaveBeenCalledWith(expect.objectContaining({ $or: [{ userId: 'target' }] }));
   });
 
   it('refuses a malformed new customAgentId', async () => {

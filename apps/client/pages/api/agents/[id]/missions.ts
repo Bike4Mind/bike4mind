@@ -10,7 +10,12 @@ import { ForbiddenError, NotFoundError } from '@bike4mind/utils';
 import { isAiAccessRefusal } from '@bike4mind/services/userService/accountState';
 import { baseApi } from '@server/middlewares/baseApi';
 import { assertAgentsReadScope, assertAgentsWriteScope, AGENTS_READ_OR_WRITE_SCOPES } from '@server/agents/agentScopes';
-import { assertAgentAccess, type AgentAccess, type AgentAccessShape } from '@server/agents/assertAgentAccess';
+import {
+  assertAgentAccess,
+  type AgentAccess,
+  type AgentAccessShape,
+  type AgentCaller,
+} from '@server/agents/assertAgentAccess';
 import { rateLimit } from '@bike4mind/server-utils/middlewares/rateLimit';
 import { blockedAtZeroTierLimit } from '@server/middlewares/perUserRateLimit';
 // Direct file imports (NOT the @server/deepAgent barrel - its subtree pulls the
@@ -50,14 +55,14 @@ type AccessDenial = 'not-found' | 'forbidden';
 // Admins see any agent that exists.
 function agentAccessDenial(
   agent: AgentAccessShape | null | undefined,
-  userId: string,
+  caller: AgentCaller,
   isAdmin: boolean | undefined,
   access: AgentAccess
 ): AccessDenial | undefined {
   if (!agent) return 'not-found';
   if (isAdmin) return undefined;
   try {
-    assertAgentAccess(agent, userId, access);
+    assertAgentAccess(agent, caller, access);
     return undefined;
   } catch (error) {
     if (error instanceof NotFoundError) return 'not-found';
@@ -79,7 +84,7 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
     if (!b4mAgentId) return res.status(400).json({ error: 'agent id required' });
 
     const agent = await agentRepository.findById(b4mAgentId);
-    if (agentAccessDenial(agent, userId, req.user?.isAdmin, 'view')) {
+    if (agentAccessDenial(agent, req.user!, req.user?.isAdmin, 'view')) {
       return res.status(404).json({ error: AGENT_NOT_FOUND_MESSAGE });
     }
 
@@ -105,7 +110,7 @@ const handler = baseApi({ requiredScopes: AGENTS_READ_OR_WRITE_SCOPES })
     const input = parsed.data;
 
     const agent = await agentRepository.findById(b4mAgentId);
-    const denial = agentAccessDenial(agent, userId, req.user?.isAdmin, 'own');
+    const denial = agentAccessDenial(agent, req.user!, req.user?.isAdmin, 'own');
     if (denial === 'not-found') return res.status(404).json({ error: AGENT_NOT_FOUND_MESSAGE });
     if (denial === 'forbidden') {
       return res.status(403).json({ error: "You don't have permission to create missions for this agent" });
