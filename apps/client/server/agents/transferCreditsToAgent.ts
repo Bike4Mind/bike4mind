@@ -2,7 +2,7 @@ import { agentRepository, userRepository, creditTransactionRepository, withTrans
 import { NotFoundError, BadRequestError } from '@bike4mind/utils';
 import { CreditHolderType } from '@bike4mind/common';
 import { creditService } from '@bike4mind/services';
-import { assertAgentAccess } from '@server/agents/assertAgentAccess';
+import { assertAgentAccess, type AgentCaller } from '@server/agents/assertAgentAccess';
 
 /** The caller's balance is below the amount. A 400 on the SPA route; the v1 route reports it as a 422. */
 export class InsufficientTransferBalanceError extends BadRequestError {
@@ -23,12 +23,14 @@ export type TransferCreditsResult = {
  */
 export async function transferCreditsToAgent(
   agentId: string,
-  userId: string,
+  caller: string | AgentCaller,
   amount: number
 ): Promise<TransferCreditsResult> {
+  const agentCaller: AgentCaller = typeof caller === 'string' ? { id: caller } : caller;
+  const userId = agentCaller.id;
   return withTransaction(async () => {
     const agent = await agentRepository.findById(agentId);
-    assertAgentAccess(agent, { id: userId }, 'own', "You don't have permission to transfer credits to this agent");
+    assertAgentAccess(agent, agentCaller, 'own', "You don't have permission to transfer credits to this agent");
 
     const user = await userRepository.findById(userId);
     if (!user) {

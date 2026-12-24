@@ -4,7 +4,7 @@ initializeSlackPackage();
 
 import { baseApi } from '@server/middlewares/baseApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
-import { User, Session, Agent, Project } from '@bike4mind/database';
+import { User, Session, Agent, Project, readAccessArms } from '@bike4mind/database';
 import { z } from 'zod';
 import { Logger } from '@bike4mind/observability';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
@@ -71,7 +71,7 @@ const handler = baseApi()
 
         // An id the user did not change that no longer resolves (deleted, access lost) is dropped
         // and reported instead of blocking the save. New or changed ids are still refused.
-        const storedUser = await User.findById(userId).select('slackSettings');
+        const storedUser = await User.findById(userId).select('slackSettings groups');
         const stored = storedUser?.slackSettings ?? {};
         const removed: Array<{ field: string; id: string }> = [];
 
@@ -225,7 +225,10 @@ const handler = baseApi()
             isValidObjectId(id) &&
             (await Agent.findOne({
               _id: id,
-              $or: [{ userId }, { 'users.userId': userId }],
+              // An admin may save for another user, so the arms use that user's groups.
+              $or: readAccessArms(
+                userId === requestingUserId ? req.user! : { id: userId!, groups: storedUser?.groups ?? [] }
+              ),
               deletedAt: { $exists: false },
             }));
 

@@ -6,7 +6,10 @@ import { assertAgentAccess } from './assertAgentAccess';
 const agent = {
   userId: 'owner',
   users: [{ userId: 'viewer', permissions: ['read'] }],
-  groups: [{ groupId: 'g-read', permissions: ['read'] }],
+  groups: [
+    { groupId: 'g-read', permissions: ['read'] },
+    { groupId: 'g-write', permissions: ['write'] },
+  ],
 };
 
 const caller = (id: string, groups: string[] = []) => ({ id, groups });
@@ -45,6 +48,10 @@ describe('assertAgentAccess', () => {
   it('lets a member of a group the agent is shared with view but not own', () => {
     expect(() => assertAgentAccess(agent, caller('member', ['g-read']), 'view')).not.toThrow();
     expect(() => assertAgentAccess(agent, caller('member', ['g-read']), 'own')).toThrow(ForbiddenError);
+  });
+
+  it('treats a write row as read, matching sharedReadArms', () => {
+    expect(() => assertAgentAccess(agent, caller('member', ['g-write']), 'view')).not.toThrow();
   });
 
   it('honors the groups an org API key grants on the caller', () => {

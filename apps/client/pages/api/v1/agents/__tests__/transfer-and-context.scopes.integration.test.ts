@@ -188,7 +188,7 @@ describe('POST /api/v1/agents/{id}/transfer-credits', () => {
     const res = await fireTransfer();
     expect(res._getStatusCode()).toBe(200);
     expect(res._getJSONData()).toEqual({ transferred: 500, user_credits: 1500, agent_credits: 500 });
-    expect(mockTransfer).toHaveBeenCalledWith(AGENT_ID, 'user-1', 500);
+    expect(mockTransfer).toHaveBeenCalledWith(AGENT_ID, expect.objectContaining({ id: 'user-1' }), 500);
   });
 
   it('a sharee gets the same 404 as a stranger and nothing moves', async () => {
