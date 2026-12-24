@@ -25,6 +25,28 @@ describe('LakeDigestSubscriptionRepository', () => {
     expect(again.coveredThrough).toEqual(new Date('2026-12-05T10:00:00Z'));
   });
 
+  it('subscribe with a cadence creates a weekly row', async () => {
+    const row = await repo.subscribe('u1', 'lake-1', new Date('2026-12-01T10:00:00Z'), 'weekly');
+    expect(row.cadence).toBe('weekly');
+  });
+
+  it('subscribe switches cadence without moving coveredThrough', async () => {
+    await repo.subscribe('u1', 'lake-1', new Date('2026-12-01T10:00:00Z'));
+    await LakeDigestSubscription.updateOne({ userId: 'u1' }, { coveredThrough: new Date('2026-12-05T10:00:00Z') });
+    const weekly = await repo.subscribe('u1', 'lake-1', new Date('2026-12-09T10:00:00Z'), 'weekly');
+    expect(weekly.cadence).toBe('weekly');
+    expect(weekly.coveredThrough).toEqual(new Date('2026-12-05T10:00:00Z'));
+    const daily = await repo.subscribe('u1', 'lake-1', new Date('2026-12-10T10:00:00Z'), 'daily');
+    expect(daily.cadence).toBe('daily');
+    expect(daily.coveredThrough).toEqual(new Date('2026-12-05T10:00:00Z'));
+  });
+
+  it('subscribe without a cadence leaves a weekly row weekly', async () => {
+    await repo.subscribe('u1', 'lake-1', new Date('2026-12-01T10:00:00Z'), 'weekly');
+    const again = await repo.subscribe('u1', 'lake-1', new Date('2026-12-09T10:00:00Z'));
+    expect(again.cadence).toBe('weekly');
+  });
+
   it('keeps (userId, dataLakeId) unique at the index', async () => {
     await LakeDigestSubscription.create({
       userId: 'u1',

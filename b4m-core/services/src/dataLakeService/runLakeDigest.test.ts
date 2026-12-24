@@ -462,4 +462,119 @@ describe('runLakeDigest', () => {
     await runLakeDigest(t.deps);
     expect(t.deps.buildAccessContext).toHaveBeenCalledTimes(1);
   });
+
+  describe('weekly subscriptions', () => {
+    const at = (iso: string) => new Date(iso);
+    const MONDAY = at('2026-12-14T13:00:00.000Z');
+    const TUESDAY = at('2026-12-15T13:00:00.000Z');
+    const SUNDAY = at('2026-12-13T13:00:00.000Z');
+    const DAY = 86400_000;
+    const weekly = (userId: string, lakeId: string, now: Date, coveredDaysAgo: number, over = {}) =>
+      sub(userId, lakeId, {
+        cadence: 'weekly',
+        coveredThrough: new Date(now.getTime() - coveredDaysAgo * DAY),
+        ...over,
+      });
+    const fileAt = (id: string, now: Date, daysAgo: number) => fileItem(id, new Date(now.getTime() - daysAgo * DAY));
+
+    it.each([
+      ['Tuesday', TUESDAY],
+      ['Sunday', SUNDAY],
+    ])('skips a weekly subscription on a %s without touching its progress', async (_name, now) => {
+      feed.mockResolvedValue({ items: [fileAt('f', now, 1)], hasMore: false });
+      const t = setup({ subs: [weekly('u1', 'A', now, 6)], now: () => now });
+      const summary = await runLakeDigest(t.deps);
+      expect(t.sendEmail).not.toHaveBeenCalled();
+      expect(t.recordProcessed).not.toHaveBeenCalled();
+      expect(t.claim).not.toHaveBeenCalled();
+      expect(feed).not.toHaveBeenCalled();
+      expect(summary.users).toBe(0);
+    });
+
+    it('serves a weekly subscription on a Monday and advances it', async () => {
+      feed.mockResolvedValue({ items: [fileAt('f', MONDAY, 2)], hasMore: false });
+      const t = setup({ subs: [weekly('u1', 'A', MONDAY, 7)], now: () => MONDAY });
+      await runLakeDigest(t.deps);
+      expect(t.sendEmail).toHaveBeenCalledTimes(1);
+      expect(t.recordProcessed).toHaveBeenCalledWith('u1', 'A', MONDAY, new Date(MONDAY.getTime() - 5 * 60_000));
+    });
+
+    it('does not let a not-due weekly subscription widen the lake read', async () => {
+      feed.mockImplementation(async () => ({
+        items: [fileAt('recent', TUESDAY, 1), fileAt('mid', TUESDAY, 4)],
+        hasMore: false,
+      }));
+      const t = setup({
+        subs: [
+          sub('u1', 'A', { coveredThrough: new Date(TUESDAY.getTime() - 2 * DAY) }),
+          weekly('u2', 'A', TUESDAY, 6),
+        ],
+        now: () => TUESDAY,
+      });
+      await runLakeDigest(t.deps);
+      expect(feed).toHaveBeenCalledTimes(1);
+      const html = (t.sendEmail.mock.calls[0][1] as { html: string }).html;
+      expect(html).toContain('recent.pdf');
+      expect(html).not.toContain('mid.pdf');
+      expect(t.recordProcessed.mock.calls.map(c => c[0])).toEqual(['u1']);
+    });
+
+    it('serves a weekly subscription on any day once uncovered for 8 days, clamped to 14', async () => {
+      feed.mockResolvedValue({
+        items: [fileAt('twelve', TUESDAY, 12), fileAt('twenty', TUESDAY, 20)],
+        hasMore: false,
+      });
+      const t = setup({ subs: [weekly('u1', 'A', TUESDAY, 30)], now: () => TUESDAY });
+      await runLakeDigest(t.deps);
+      const html = (t.sendEmail.mock.calls[0][1] as { html: string }).html;
+      expect(html).toContain('twelve.pdf');
+      expect(html).not.toContain('twenty.pdf');
+
+      vi.clearAllMocks();
+      const seven = setup({ subs: [weekly('u1', 'A', TUESDAY, 7.9)], now: () => TUESDAY });
+      await runLakeDigest(seven.deps);
+      expect(seven.sendEmail).not.toHaveBeenCalled();
+      const eight = setup({ subs: [weekly('u1', 'A', TUESDAY, 8)], now: () => TUESDAY });
+      feed.mockResolvedValue({ items: [fileAt('f', TUESDAY, 3)], hasMore: false });
+      await runLakeDigest(eight.deps);
+      expect(eight.sendEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it('treats a weekly subscription on an inactive lake as due daily and sends nothing', async () => {
+      assertAccess.mockImplementation(async (lakeId: string) => ({
+        lake: { id: lakeId, name: 'Archived', status: 'archived' },
+        grants: [],
+      }));
+      const covered = new Date(MONDAY.getTime() - 7 * DAY);
+      const first = setup({ subs: [weekly('u1', 'A', MONDAY, 7)], now: () => MONDAY });
+      await runLakeDigest(first.deps);
+      expect(first.sendEmail).not.toHaveBeenCalled();
+      expect(first.recordProcessed).toHaveBeenCalledWith('u1', 'A', MONDAY, undefined);
+
+      const tuesday = setup({ subs: [weekly('u1', 'A', TUESDAY, 8, { coveredThrough: covered })], now: () => TUESDAY });
+      await runLakeDigest(tuesday.deps);
+      expect(tuesday.recordProcessed).toHaveBeenCalledWith('u1', 'A', TUESDAY, undefined);
+      expect(tuesday.sendEmail).not.toHaveBeenCalled();
+    });
+
+    it('sends one Monday email with a daily and a weekly section under one claim', async () => {
+      feed.mockImplementation(async (lake: { id: string }) => ({
+        items: [fileAt(`${lake.id}-f`, MONDAY, 2)],
+        hasMore: false,
+      }));
+      const t = setup({
+        subs: [sub('u1', 'A', { coveredThrough: new Date(MONDAY.getTime() - 3 * DAY) }), weekly('u1', 'B', MONDAY, 7)],
+        now: () => MONDAY,
+      });
+      const summary = await runLakeDigest(t.deps);
+      expect(t.claim).toHaveBeenCalledTimes(1);
+      expect(t.sendEmail).toHaveBeenCalledTimes(1);
+      const html = (t.sendEmail.mock.calls[0][1] as { html: string }).html;
+      expect(html).toContain('Lake A');
+      expect(html).toContain('Lake B');
+      expect(html).toContain('since Mon 7 Dec');
+      expect(html.match(/since /g)).toHaveLength(1);
+      expect(summary).toMatchObject({ sent: 1, sections: 2 });
+    });
+  });
 });

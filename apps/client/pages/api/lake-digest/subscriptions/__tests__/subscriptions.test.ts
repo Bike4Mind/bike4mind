@@ -67,9 +67,10 @@ const gate = (lake: Record<string, unknown>) => async (_id: string, ctx: typeof 
 beforeEach(() => {
   vi.clearAllMocks();
   h.flags = { EnableDataLakes: true, EnableLakeDigest: true };
-  h.subscribe.mockImplementation(async (userId: string, dataLakeId: string) => ({
+  h.subscribe.mockImplementation(async (userId: string, dataLakeId: string, _now: Date, cadence?: string) => ({
     userId,
     dataLakeId,
+    cadence: cadence ?? 'daily',
     createdAt: new Date('2026-12-01T00:00:00Z'),
   }));
 });
@@ -98,8 +99,43 @@ describe('POST /api/lake-digest/subscriptions', () => {
     h.assertLakeAccessById.mockImplementation(gate({ id: LAKE_ID, status: 'active', requiredEntitlement: 'ent-1' }));
     const res = makeRes();
     await h.handlers.post(req({ body: { dataLakeId: LAKE_ID } }), res);
-    expect(h.subscribe).toHaveBeenCalledWith('user-a', LAKE_ID, expect.any(Date));
-    expect(res.json).toHaveBeenCalledWith({ data: { dataLakeId: LAKE_ID, subscribedAt: '2026-12-01T00:00:00.000Z' } });
+    expect(h.subscribe).toHaveBeenCalledWith('user-a', LAKE_ID, expect.any(Date), undefined);
+    expect(res.json).toHaveBeenCalledWith({
+      data: { dataLakeId: LAKE_ID, subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'daily' },
+    });
+  });
+
+  it('accepts weekly and passes it through', async () => {
+    h.assertLakeAccessById.mockImplementation(gate({ id: LAKE_ID, status: 'active', requiredEntitlement: 'ent-1' }));
+    const res = makeRes();
+    await h.handlers.post(req({ body: { dataLakeId: LAKE_ID, cadence: 'weekly' } }), res);
+    expect(h.subscribe).toHaveBeenCalledWith('user-a', LAKE_ID, expect.any(Date), 'weekly');
+    expect(res.json).toHaveBeenCalledWith({
+      data: expect.objectContaining({ cadence: 'weekly' }),
+    });
+  });
+
+  it('rejects an unknown cadence before any access check or write', async () => {
+    const err = await h.handlers
+      .post(req({ body: { dataLakeId: LAKE_ID, cadence: 'hourly' } }), makeRes())
+      .catch((e: unknown) => e);
+    expect(err).toBeDefined();
+    expect(h.assertLakeAccessById).not.toHaveBeenCalled();
+    expect(h.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('never defaults the cadence, so a repeat POST without one cannot turn weekly into daily', async () => {
+    h.assertLakeAccessById.mockImplementation(gate({ id: LAKE_ID, status: 'active', requiredEntitlement: 'ent-1' }));
+    h.subscribe.mockResolvedValue({
+      userId: 'user-a',
+      dataLakeId: LAKE_ID,
+      cadence: 'weekly',
+      createdAt: new Date('2026-12-01T00:00:00Z'),
+    });
+    const res = makeRes();
+    await h.handlers.post(req({ body: { dataLakeId: LAKE_ID } }), res);
+    expect(h.subscribe.mock.calls[0][3]).toBeUndefined();
+    expect(res.json).toHaveBeenCalledWith({ data: expect.objectContaining({ cadence: 'weekly' }) });
   });
 
   it('lets an org-granted member reader subscribe', async () => {
@@ -156,10 +192,14 @@ describe('DELETE /api/lake-digest/subscriptions/[lakeId]', () => {
 });
 
 describe('GET /api/lake-digest/subscriptions', () => {
-  const row = (dataLakeId: string) => ({ dataLakeId, createdAt: new Date('2026-12-02T00:00:00Z') });
+  const row = (dataLakeId: string, cadence = 'daily') => ({
+    dataLakeId,
+    cadence,
+    createdAt: new Date('2026-12-02T00:00:00Z'),
+  });
 
   it('names a lake that is active and readable, and nulls the rest', async () => {
-    h.listByUser.mockResolvedValue([row(LAKE_ID), row(OTHER_ID), row('c'.repeat(24))]);
+    h.listByUser.mockResolvedValue([row(LAKE_ID, 'weekly'), row(OTHER_ID), row('c'.repeat(24))]);
     h.findLakes.mockResolvedValue([
       { id: LAKE_ID, name: 'Harbour notes', status: 'active' },
       { id: OTHER_ID, name: 'Hidden lake', status: 'active' },
@@ -170,9 +210,9 @@ describe('GET /api/lake-digest/subscriptions', () => {
     await h.handlers.get(req(), res);
     expect(res.json).toHaveBeenCalledWith({
       data: [
-        { dataLakeId: LAKE_ID, name: 'Harbour notes', subscribedAt: '2026-12-02T00:00:00.000Z' },
-        { dataLakeId: OTHER_ID, name: null, subscribedAt: '2026-12-02T00:00:00.000Z' },
-        { dataLakeId: 'c'.repeat(24), name: null, subscribedAt: '2026-12-02T00:00:00.000Z' },
+        { dataLakeId: LAKE_ID, name: 'Harbour notes', subscribedAt: '2026-12-02T00:00:00.000Z', cadence: 'weekly' },
+        { dataLakeId: OTHER_ID, name: null, subscribedAt: '2026-12-02T00:00:00.000Z', cadence: 'daily' },
+        { dataLakeId: 'c'.repeat(24), name: null, subscribedAt: '2026-12-02T00:00:00.000Z', cadence: 'daily' },
       ],
     });
     expect(h.listDataLakes).toHaveBeenCalledOnce();

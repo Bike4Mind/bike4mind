@@ -1,13 +1,18 @@
-import { Box, Button, CircularProgress, Typography } from '@mui/joy';
+import { Box, Button, CircularProgress, Option, Select, Typography } from '@mui/joy';
+import { LAKE_DIGEST_CADENCES } from '@bike4mind/common';
 import SectionContainer from '@client/app/components/ProfileModal/SectionContainer';
 import { cardSurfaceSx } from '@client/app/components/ProfileModal/settingsStyles';
-import { useLakeDigestSubscriptions, useUnsubscribeLakeDigest } from '@client/app/hooks/data/dataLakes';
+import {
+  useLakeDigestSubscriptions,
+  useSubscribeLakeDigest,
+  useUnsubscribeLakeDigest,
+} from '@client/app/hooks/data/dataLakes';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
 import { useFeatureFlags } from '@client/app/hooks/useAdminSettingsCache';
 
 const NO_ACCESS_LABEL = 'A lake that is archived or no longer available to you';
 
-/** The daily lake digests the user subscribed to, each removable. Renders nothing while EnableLakeDigest is off. */
+/** The lake digests the user subscribed to, each with a cadence select and removable. Renders nothing while EnableLakeDigest is off. */
 const LakeDigestSection = () => {
   const { EnableDataLakes: lakesEnabled, EnableLakeDigest: digestEnabled } = useFeatureFlags([
     'EnableDataLakes',
@@ -16,6 +21,7 @@ const LakeDigestSection = () => {
   const enabled = lakesEnabled && digestEnabled;
   const subscriptions = useLakeDigestSubscriptions(enabled);
   const unsubscribe = useUnsubscribeLakeDigest();
+  const subscribe = useSubscribeLakeDigest();
   const impersonating = useAccessToken(s => s.impersonating);
 
   if (!enabled || impersonating) return null;
@@ -25,7 +31,7 @@ const LakeDigestSection = () => {
   return (
     <SectionContainer
       title="Lake digests"
-      subtitle="Lakes you get a daily email about when new files arrive. Turn one on from a lake's More menu."
+      subtitle="Lakes you get a daily or weekly email about when new files arrive. Turn one on from a lake's More menu."
     >
       {subscriptions.isPending ? (
         <CircularProgress size="sm" data-testid="settings-lake-digest-loading" />
@@ -55,6 +61,24 @@ const LakeDigestSection = () => {
               <Typography level="title-md" sx={{ fontSize: '16px', fontWeight: 500, flex: 1, minWidth: 0 }}>
                 {row.name ?? NO_ACCESS_LABEL}
               </Typography>
+              <Select
+                size="sm"
+                value={row.cadence}
+                disabled={subscribe.isPending && subscribe.variables?.id === row.dataLakeId}
+                onChange={(_event, value) => {
+                  if (value && value !== row.cadence) {
+                    subscribe.mutate({ id: row.dataLakeId, name: row.name ?? undefined, cadence: value });
+                  }
+                }}
+                slotProps={{ button: { 'data-testid': `settings-lake-digest-cadence-${row.dataLakeId}` } }}
+                sx={{ minWidth: '7rem' }}
+              >
+                {LAKE_DIGEST_CADENCES.map(option => (
+                  <Option key={option} value={option} data-testid={`settings-lake-digest-cadence-option-${option}`}>
+                    {option === 'daily' ? 'Daily' : 'Weekly'}
+                  </Option>
+                ))}
+              </Select>
               <Button
                 size="sm"
                 variant="outlined"

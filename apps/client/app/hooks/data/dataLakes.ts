@@ -10,6 +10,7 @@ import type {
   IDataLakeResearchConfigResponse,
   ResearchSource,
   IDataLakeResearchRunDocument,
+  LakeDigestCadence,
   LakeFeedPage,
   ResearchRunTrigger,
   ResearchScheduleCadence,
@@ -1166,11 +1167,12 @@ export interface LakeDigestSubscriptionItem {
   /** Null when the lake is gone, no longer active or no longer readable by the caller. */
   name: string | null;
   subscribedAt: string;
+  cadence: LakeDigestCadence;
 }
 
 export const LAKE_DIGEST_SUBSCRIPTIONS_KEY = ['lakeDigestSubscriptions'] as const;
 
-/** The caller's daily lake digest subscriptions. Pass `enabled` false while EnableLakeDigest is off. */
+/** The caller's lake digest subscriptions. Pass `enabled` false while EnableLakeDigest is off. */
 export function useLakeDigestSubscriptions(enabled = true) {
   const impersonating = useAccessToken(s => s.impersonating);
   return useQuery({
@@ -1188,22 +1190,24 @@ export function useLakeDigestSubscriptions(enabled = true) {
 function useLakeDigestMutation(subscribe: boolean) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id }: { id: string; name?: string }) => {
+    mutationFn: async ({ id, cadence }: { id: string; name?: string; cadence?: LakeDigestCadence }) => {
       const response = subscribe
-        ? await api.post('/api/lake-digest/subscriptions', { dataLakeId: id })
+        ? await api.post('/api/lake-digest/subscriptions', { dataLakeId: id, ...(cadence ? { cadence } : {}) })
         : await api.delete(`/api/lake-digest/subscriptions/${encodeURIComponent(id)}`);
       return response.data;
     },
-    onSuccess: (_data, { name }) => {
+    onSuccess: (_data, { name, cadence }) => {
       queryClient.invalidateQueries({ queryKey: LAKE_DIGEST_SUBSCRIPTIONS_KEY });
       const lake = name ? `"${name}"` : 'this lake';
-      toast.success(subscribe ? `You will get a daily digest for ${lake}` : `Daily digest turned off for ${lake}`);
+      toast.success(
+        subscribe ? `You will get a ${cadence ? `${cadence} ` : ''}digest for ${lake}` : `Digest turned off for ${lake}`
+      );
     },
     onError: (error: Error) => {
       toast.error(
         serverRefusalMessage(error) ||
           error.message ||
-          (subscribe ? 'Failed to turn on the daily digest' : 'Failed to turn off the daily digest')
+          (subscribe ? 'Failed to turn on the digest' : 'Failed to turn off the digest')
       );
     },
   });

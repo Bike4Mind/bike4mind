@@ -106,7 +106,7 @@ const proposal = {
 
 let lakeResponse: () => unknown;
 let runsResponse: () => unknown[];
-let digestRows: { dataLakeId: string; name: string | null; subscribedAt: string }[] = [];
+let digestRows: { dataLakeId: string; name: string | null; subscribedAt: string; cadence: 'daily' | 'weekly' }[] = [];
 let feedResponse: (config?: { params?: { before?: string } }) => Promise<unknown>;
 
 const FEED_FILE = {
@@ -527,7 +527,7 @@ describe('LakePage', () => {
   });
 });
 
-describe('LakePage daily digest toggle', () => {
+describe('LakePage digest menu', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     h.flags = { EnableDataLakes: true, EnableLakeDigest: true };
@@ -552,27 +552,55 @@ describe('LakePage daily digest toggle', () => {
     expect(calledUrls()).not.toContain('/api/lake-digest/subscriptions');
   });
 
-  it('shows an unchecked toggle and subscribes on click', async () => {
+  it('opens the cadence dialog with Daily preselected and subscribes with the choice', async () => {
     h.post.mockResolvedValue({ data: {} });
     renderPage();
     const { user, toggle } = await openMenu();
-    expect(toggle).toHaveAttribute('aria-checked', 'false');
-    expect(toggle).toHaveTextContent('Email me a daily digest');
+    expect(toggle).toHaveTextContent('Email me a digest');
 
     await user.click(toggle);
-    expect(h.post).toHaveBeenCalledWith('/api/lake-digest/subscriptions', { dataLakeId: 'lake1' });
+    const modal = await screen.findByTestId('lake-page-digest-confirm');
+    expect(modal).toHaveTextContent('Turn on the digest email for Harbour notes?');
+    expect(screen.getByTestId('lake-page-digest-cadence-daily')).toBeChecked();
+    expect(screen.getByTestId('lake-page-digest-cadence-weekly')).not.toBeChecked();
+    expect(h.post).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId('lake-page-digest-cadence-weekly'));
+    await user.click(screen.getByTestId('lake-page-digest-confirm-on-btn'));
+    await waitFor(() =>
+      expect(h.post).toHaveBeenCalledWith('/api/lake-digest/subscriptions', { dataLakeId: 'lake1', cadence: 'weekly' })
+    );
   });
 
-  it('shows a checked toggle for a subscribed lake and unsubscribes on click', async () => {
-    digestRows = [{ dataLakeId: 'lake1', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z' }];
-    h.del.mockResolvedValue({ data: {} });
+  it('subscribes daily when the preselected choice is kept', async () => {
+    h.post.mockResolvedValue({ data: {} });
     renderPage();
     const { user, toggle } = await openMenu();
-    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'));
-
     await user.click(toggle);
+    await user.click(await screen.findByTestId('lake-page-digest-confirm-on-btn'));
+    await waitFor(() =>
+      expect(h.post).toHaveBeenCalledWith('/api/lake-digest/subscriptions', { dataLakeId: 'lake1', cadence: 'daily' })
+    );
+  });
+
+  it('shows the current cadence, switches it, and turns the digest off', async () => {
+    digestRows = [
+      { dataLakeId: 'lake1', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'weekly' },
+    ];
+    h.post.mockResolvedValue({ data: {} });
+    h.del.mockResolvedValue({ data: {} });
+    renderPage();
+    const user = userEvent.setup({ delay: null });
+    await user.click(await screen.findByTestId('lake-page-more-menu'));
+    await waitFor(() => expect(screen.getByTestId('lake-page-digest-current')).toHaveTextContent('weekly'));
+    expect(screen.getByTestId('lake-page-digest-switch')).toHaveTextContent('Switch to daily');
+
+    await user.click(screen.getByTestId('lake-page-digest-switch'));
+    expect(h.post).toHaveBeenCalledWith('/api/lake-digest/subscriptions', { dataLakeId: 'lake1', cadence: 'daily' });
+
+    await user.click(await screen.findByTestId('lake-page-more-menu'));
+    await user.click(await screen.findByTestId('lake-page-digest-toggle'));
     expect(h.del).toHaveBeenCalledWith('/api/lake-digest/subscriptions/lake1');
-    expect(h.post).not.toHaveBeenCalled();
   });
 });
 
@@ -602,13 +630,13 @@ describe('LakePage digest deep link', () => {
   it('asks before subscribing, and Turn on subscribes once and clears the param', async () => {
     const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
     const modal = await screen.findByTestId('lake-page-digest-confirm');
-    expect(modal).toHaveTextContent('Turn on the daily digest for Harbour notes?');
+    expect(modal).toHaveTextContent('Turn on the digest email for Harbour notes?');
     expect(h.post).not.toHaveBeenCalled();
     expect(onDigestHandled).not.toHaveBeenCalled();
 
     await userEvent.setup({ delay: null }).click(screen.getByTestId('lake-page-digest-confirm-on-btn'));
     await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
-    expect(h.post).toHaveBeenCalledWith('/api/lake-digest/subscriptions', { dataLakeId: 'lake1' });
+    expect(h.post).toHaveBeenCalledWith('/api/lake-digest/subscriptions', { dataLakeId: 'lake1', cadence: 'daily' });
     expect(onDigestHandled).toHaveBeenCalledTimes(1);
   });
 
@@ -621,7 +649,9 @@ describe('LakePage digest deep link', () => {
   });
 
   it('an already subscribed user sees no modal and the param is cleared', async () => {
-    digestRows = [{ dataLakeId: 'lake1', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z' }];
+    digestRows = [
+      { dataLakeId: 'lake1', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'daily' },
+    ];
     const { onDigestHandled } = renderPage('knows', 'lake1', undefined, 'on');
     await waitFor(() => expect(onDigestHandled).toHaveBeenCalledTimes(1));
     expect(screen.queryByTestId('lake-page-digest-confirm')).toBeNull();

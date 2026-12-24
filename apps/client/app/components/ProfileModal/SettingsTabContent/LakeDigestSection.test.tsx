@@ -1,13 +1,15 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
 const h = vi.hoisted(() => ({
   flags: {} as Record<string, boolean>,
-  rows: [] as { dataLakeId: string; name: string | null; subscribedAt: string }[],
+  rows: [] as { dataLakeId: string; name: string | null; subscribedAt: string; cadence: 'daily' | 'weekly' }[],
   mutate: vi.fn(),
+  subscribe: vi.fn(),
   enabledArg: undefined as boolean | undefined,
   status: 'success' as 'success' | 'pending' | 'error',
   impersonating: false,
@@ -25,6 +27,7 @@ vi.mock('@client/app/hooks/data/dataLakes', () => ({
       isError: h.status === 'error',
     };
   },
+  useSubscribeLakeDigest: () => ({ mutate: h.subscribe, isPending: false, variables: undefined }),
   useUnsubscribeLakeDigest: () => ({ mutate: h.mutate, isPending: false, variables: undefined }),
 }));
 
@@ -84,8 +87,8 @@ describe('LakeDigestSection', () => {
 
   it('names a readable lake and falls back for a null name', () => {
     h.rows = [
-      { dataLakeId: 'lake-a', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z' },
-      { dataLakeId: 'lake-b', name: null, subscribedAt: '2026-12-01T00:00:00.000Z' },
+      { dataLakeId: 'lake-a', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'daily' },
+      { dataLakeId: 'lake-b', name: null, subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'daily' },
     ];
     render(<LakeDigestSection />, { wrapper: TestWrapper });
     expect(screen.getByTestId('settings-lake-digest-row-lake-a')).toHaveTextContent('Harbour notes');
@@ -95,9 +98,26 @@ describe('LakeDigestSection', () => {
   });
 
   it('removes a subscription on click, including one with no readable name', () => {
-    h.rows = [{ dataLakeId: 'lake-b', name: null, subscribedAt: '2026-12-01T00:00:00.000Z' }];
+    h.rows = [{ dataLakeId: 'lake-b', name: null, subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'daily' }];
     render(<LakeDigestSection />, { wrapper: TestWrapper });
     fireEvent.click(screen.getByTestId('settings-lake-digest-remove-lake-b'));
     expect(h.mutate).toHaveBeenCalledWith({ id: 'lake-b', name: undefined });
+  });
+
+  it('shows each lake cadence and switches it through the select', async () => {
+    h.rows = [
+      { dataLakeId: 'lake-a', name: 'Harbour notes', subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'weekly' },
+      { dataLakeId: 'lake-b', name: 'Tide tables', subscribedAt: '2026-12-01T00:00:00.000Z', cadence: 'daily' },
+    ];
+    render(<LakeDigestSection />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('settings-lake-digest-cadence-lake-a')).toHaveTextContent('Weekly');
+    expect(screen.getByTestId('settings-lake-digest-cadence-lake-b')).toHaveTextContent('Daily');
+
+    const user = userEvent.setup({ delay: null });
+    await user.click(screen.getByTestId('settings-lake-digest-cadence-lake-a'));
+    await user.click(await screen.findByRole('option', { name: 'Daily' }));
+    expect(h.subscribe).toHaveBeenCalledWith({ id: 'lake-a', name: 'Harbour notes', cadence: 'daily' });
+    expect(h.mutate).not.toHaveBeenCalled();
+    expect(within(screen.getByTestId('settings-lake-digest-row-lake-b')).queryByRole('option')).toBeNull();
   });
 });

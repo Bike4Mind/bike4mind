@@ -1152,7 +1152,7 @@ const apiKeyExpiryReminder = runsScheduledJobs
     })
   : undefined;
 
-// Daily lake digest - 13:00 UTC; one email per subscribed user. A user's failure is counted in the
+// Lake digest (daily and weekly subscriptions) - 13:00 UTC; one email per subscribed user. A user's failure is counted in the
 // LakeDigest Failed metric, not thrown, so the DLQ only catches a run that dies outright (no retry).
 // Self-host twin: apps/workers/src/selfhost/lakeDigest.ts.
 const lakeDigest =
