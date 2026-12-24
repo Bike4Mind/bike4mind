@@ -7,6 +7,7 @@ import {
   broadcastSafeSettingKeys,
   experimentalFeatureSettingKeys,
   getExperimentalFeatureSettingKeys,
+  isFullAdminOnlySetting,
   isRegisteredSettingKey,
   makeContributedBooleanSetting,
   makeContributedNumberSetting,
@@ -187,6 +188,20 @@ describe('settings helpers over contributed definitions', () => {
   it('masks a key that is no longer registered', () => {
     const doc = { settingName: 'extensionLimit', settingValue: 'plain-but-unknown' } as AdminSettingDoc;
     expect(redactSettingSecrets(doc).settingValue).not.toBe('plain-but-unknown');
+  });
+
+  it('marks a contributed setting full-admin-only only when it opts in', () => {
+    const guarded = makeContributedNumberSetting({
+      key: 'extensionGuarded',
+      name: 'x',
+      description: 'x',
+      fullAdminOnly: true,
+    });
+    registerContributedSettings([limit, guarded]);
+    expect(isFullAdminOnlySetting('extensionGuarded')).toBe(true);
+    expect(isFullAdminOnlySetting('extensionLimit')).toBe(false);
+    expect(isFullAdminOnlySetting('enforceMFA')).toBe(true);
+    expect(isFullAdminOnlySetting('notARegisteredKey')).toBe(false);
   });
 
   it('rejects a definition that declares a scope', () => {
