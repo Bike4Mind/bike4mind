@@ -1527,6 +1527,19 @@ describe('runLakeResearch', () => {
       );
     });
 
+    it('says the lake has no effective owner when none resolves', async () => {
+      h.findUserById.mockResolvedValueOnce({ id: 'owner-1', organizationId: null });
+      h.resolveEffectiveOwnerIds.mockReturnValue([]);
+
+      const { result } = await runWithPort();
+
+      expect(result).toBe('left_pending');
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(/has no effective owner/),
+        expect.objectContaining({ ownerUserId: undefined })
+      );
+    });
+
     it('keeps the run succeeded and reports left_pending when the service throws', async () => {
       h.autoApprove.mockRejectedValue(new Error('mongo down'));
 

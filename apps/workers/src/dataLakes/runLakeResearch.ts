@@ -567,7 +567,8 @@ export async function runLakeResearch(
         const [ownerUserId] = dataLakeService.resolveEffectiveOwnerIds(lake, grants);
         const ownerUser = ownerUserId ? await userRepository.findById(ownerUserId) : null;
         if (!ownerUser) {
-          logger.warn('[lakeResearch] auto-admit left the proposal pending: the lake owner did not resolve to a user', {
+          const why = ownerUserId ? 'the lake owner did not resolve to a user' : 'the lake has no effective owner';
+          logger.warn(`[lakeResearch] auto-admit left the proposal pending: ${why}`, {
             dataLakeId: lake.id,
             ownerUserId,
           });
