@@ -94,9 +94,11 @@ const adapters = (): ListLakeFeedAdapters => ({
     dataLakeResearchRuns: {
       listFinishedBefore: async (id, p) =>
         page(
-          world.runs.filter(r => r.dataLakeId === id && (r.status === 'completed' || r.status === 'failed')),
+          world.runs
+            .filter(r => r.dataLakeId === id && (r.status === 'completed' || r.status === 'failed') && r.completedAt)
+            .map(r => ({ id: r.id, createdAt: r.completedAt as Date })),
           p
-        ) as IDataLakeResearchRunDocument[],
+        ).map(k => world.runs.find(r => r.id === k.id) as IDataLakeResearchRunDocument),
     },
     dataLakeProposals: {
       find: async filter => world.proposals.filter(p => matches(p as never, filter)),
@@ -162,7 +164,12 @@ const configEvent = (
 
 const run = (
   sec: number,
-  opts: { autoAdmitted?: number; status?: 'completed' | 'failed' | 'running'; apiKeyId?: string } = {}
+  opts: {
+    autoAdmitted?: number;
+    status?: 'completed' | 'failed' | 'running';
+    apiKeyId?: string;
+    startedSec?: number;
+  } = {}
 ) => {
   const id = oid();
   world.runs.push({
@@ -173,7 +180,8 @@ const run = (
     stopReason: 'exhausted',
     spentMicroUsd: 1234,
     totals: { ...emptyResearchRunTotals(), autoAdmitted: opts.autoAdmitted ?? 0, belowRelevance: 4 },
-    createdAt: at(sec),
+    createdAt: at(opts.startedSec ?? sec),
+    completedAt: at(sec),
   } as unknown as IDataLakeResearchRunDocument);
   return id;
 };
@@ -234,6 +242,29 @@ describe('listLakeFeed - ordering and paging', () => {
     expect(p.items.map(label)).toEqual(['f2', `run:${r}`, 'f1']);
     expect(p.hasMore).toBe(false);
     expect(p.nextCursor).toBeUndefined();
+  });
+
+  it('dates a run by when it finished: it sorts above a file that joined after it started', async () => {
+    file('f1');
+    memberEvent('f1', 20);
+    const r = run(30, { autoAdmitted: 1, startedSec: 10 });
+
+    const p = await feed(manager);
+    expect(p.items.map(label)).toEqual([`run:${r}`, 'f1']);
+    expect(p.items[0].at).toBe(at(30).toISOString());
+  });
+
+  it('returns a run once when the cursor falls between its start and its finish', async () => {
+    file('f1');
+    file('f2');
+    memberEvent('f1', 10);
+    memberEvent('f2', 40);
+    const r = run(30, { autoAdmitted: 1, startedSec: 5 });
+
+    const first = await feed(manager, { limit: 1 });
+    expect(first.items.map(label)).toEqual(['f2']);
+    const seen = (await walk(manager, 1)).flatMap(pg => pg.items.map(label));
+    expect(seen).toEqual(['f2', `run:${r}`, 'f1']);
   });
 
   it('pages with no repeats or gaps, including ties on the timestamp across sources', async () => {

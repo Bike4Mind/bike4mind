@@ -541,25 +541,47 @@ describe('DataLakeResearchRunRepository', () => {
     const settle = (id: string, status: 'completed' | 'failed') =>
       repo.settleRun(id, { status, completedAt: new Date(), spentMicroUsd: 0, totals: emptyResearchRunTotals() });
 
-    it('returns only finished runs of this lake, newest first by createdAt, paged before the cursor', async () => {
-      const oldest = await repo.createRun(input());
-      await settle(oldest.id, 'failed');
+    const settleAt = (id: string, status: 'completed' | 'failed', completedAt: Date) =>
+      repo.settleRun(id, { status, completedAt, spentMicroUsd: 0, totals: emptyResearchRunTotals() });
+
+    it('returns only finished runs of this lake, newest first by completedAt, paged on completedAt', async () => {
+      // The run that started first finishes last, so createdAt order and completedAt order differ.
+      const startedFirst = await repo.createRun(input());
       await tick();
-      await repo.createRun(input());
+      const startedSecond = await repo.createRun(input());
       await tick();
-      const newest = await repo.createRun(input());
-      await settle(newest.id, 'completed');
+      const startedThird = await repo.createRun(input());
+      await settleAt(startedSecond.id, 'failed', new Date('2026-01-01T00:00:10Z'));
+      await settleAt(startedThird.id, 'completed', new Date('2026-01-01T00:00:20Z'));
+      await settleAt(startedFirst.id, 'completed', new Date('2026-01-01T00:00:30Z'));
       const other = await repo.createRun(input({ dataLakeId: 'lake-2' }));
       await settle(other.id, 'completed');
 
       const all = await repo.listFinishedBefore(LAKE, { limit: 10 });
-      expect(all.map(r => r.id)).toEqual([newest.id, oldest.id]);
+      expect(all.map(r => r.id)).toEqual([startedFirst.id, startedThird.id, startedSecond.id]);
 
       const rest = await repo.listFinishedBefore(LAKE, {
         limit: 10,
-        before: { createdAt: all[0].createdAt, id: all[0].id },
+        before: { createdAt: all[0].completedAt as Date, id: all[0].id },
       });
-      expect(rest.map(r => r.id)).toEqual([oldest.id]);
+      expect(rest.map(r => r.id)).toEqual([startedThird.id, startedSecond.id]);
+    });
+
+    it('excludes a running run even when it carries a completedAt, and finished rows without one', async () => {
+      const running = await repo.createRun(input());
+      await DataLakeResearchRunModel.updateOne(
+        { _id: running.id },
+        { $set: { status: 'running', completedAt: new Date() } }
+      );
+      const finished = await repo.createRun(input());
+      await settle(finished.id, 'completed');
+      const noStamp = await repo.createRun(input());
+      await settle(noStamp.id, 'completed');
+      await DataLakeResearchRunModel.updateOne({ _id: noStamp.id }, { $set: { completedAt: null } });
+
+      const rows = await repo.listFinishedBefore(LAKE, { limit: 10 });
+      expect(rows.map(r => r.id)).toEqual([finished.id]);
+      expect(rows.map(r => r.id)).not.toContain(running.id);
     });
   });
 });
