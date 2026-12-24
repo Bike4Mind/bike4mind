@@ -566,7 +566,15 @@ export async function runLakeResearch(
         });
         const [ownerUserId] = dataLakeService.resolveEffectiveOwnerIds(lake, grants);
         const ownerUser = ownerUserId ? await userRepository.findById(ownerUserId) : null;
-        if (!ownerUser || aiAccessDeniedMessage(ownerUser)) return 'left_pending';
+        if (!ownerUser) {
+          const why = ownerUserId ? 'the lake owner did not resolve to a user' : 'the lake has no effective owner';
+          logger.warn(`[lakeResearch] auto-admit left the proposal pending: ${why}`, {
+            dataLakeId: lake.id,
+            ownerUserId,
+          });
+          return 'left_pending';
+        }
+        if (aiAccessDeniedMessage(ownerUser)) return 'left_pending';
         const administeredOrgIds = await organizationRepository.findIdsWithAdminRights(ownerUser.id);
         const config = await dataLakeResearchConfigRepository.findByIdInLake(claimed.configId, lake.id);
         const stopReason = !config

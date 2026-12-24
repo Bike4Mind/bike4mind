@@ -38,6 +38,7 @@ vi.mock('@bike4mind/database', () => ({
   lakeConnectorClaimRepository: {},
   orgGitHubLakeConnectionRepository: {},
   orgGoogleDriveConnectionRepository: {},
+  userRepository: {},
 }));
 
 import '../platform';
