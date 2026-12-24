@@ -166,7 +166,8 @@ export interface ShellScan {
   /**
    * True when every command only reads: a contained program that writes nothing, or a git
    * subcommand that only reports (see `readOnlyGit`), with no redirect, in-place edit,
-   * environment change or form that sets or unsets a variable. Lets a worktree session read its main checkout unasked.
+   * environment change or form that changes state (see `UnlistedForm.changesState`). Lets a worktree session read its
+   * main checkout unasked.
    */
   readOnly: boolean;
   /** Files the script writes by redirect, `tee`, a copy or download destination, or in place (see shellWrites). */
@@ -233,12 +234,13 @@ export interface UnlistedForm {
   text: string;
   /**
    * It unsets or assigns a variable, which later parts then run with, or it is a `[` that holds more than its operands:
-   * a command of its own or a redirect that may write a file.
+   * a command of its own, or a redirect that may write a file or assign a variable (`{NAME}<file`). A `[` or `[[` with
+   * no blank after it is part of a command's name, so it counts too.
    */
   changesState: boolean;
 }
 
-/** Whether a form in the script may change what a later part runs, as an assignment does. */
+/** Whether the script holds a form that changes state (see `UnlistedForm.changesState`). */
 export function formsChangeState(scan: ShellScan): boolean {
   return scan.unlistedForms?.some(form => form.changesState) === true;
 }
@@ -1647,7 +1649,7 @@ const MAX_EXPANSION_DEPTH = 100;
  * expansions and leaves others as plain words. `assigns` is whether an expansion in it assigns a variable; one that is
  * unbalanced or not recognised counts. `words` are its words with the quoting removed, each expansion as a
  * placeholder, or as `{word}` for the default or replacement word it may give. `endsTest` is whether it holds
- * an unquoted newline, `|`, `&` or `>`, which a `[` does not take as an operand. With `arithmetic`, the
+ * an unquoted newline, `|`, `&`, `>` or `{NAME}<`, which a `[` does not take as an operand. With `arithmetic`, the
  * whole text is read as one arithmetic expression.
  */
 function readFormText(text: string, arithmetic = false): { assigns: boolean; words: string[]; endsTest: boolean } {
@@ -1702,7 +1704,7 @@ function readFormText(text: string, arithmetic = false): { assigns: boolean; wor
           out += '\0';
           if (char === '\n') endsTest = true;
         } else if (char !== "'") {
-          if (closers === '' && /[|&>]/.test(char)) endsTest = true;
+          if (closers === '' && (/[|&>]/.test(char) || (char === '<' && out.endsWith('}')))) endsTest = true;
           out += char;
         }
         at++;
@@ -1804,6 +1806,8 @@ function arithmeticAssigns(expression: string): boolean {
 /** Whether evaluating a test itself, apart from the substitutions in it, assigns a variable. */
 function testAssigns(source: string): boolean {
   if (source.startsWith('((')) return readFormText(source.slice(2, -2), true).assigns;
+  // Without a blank after it, `[` or `[[` is part of a command's name: `[[-n x || cmd ]]`.
+  if (!/^(?:\[\[?[ \t\n]|\[\[\()/.test(source.replace(/\\\n/g, ''))) return true;
   const { assigns, words, endsTest } = readFormText(source);
   return (
     assigns ||
@@ -11550,7 +11554,8 @@ export async function scanShell(
       }
       if (inner.unreadCode) unreadCode = true;
       if (inner.startupCode) startupCode = true;
-      // Only `eval` runs in this shell; what a child shell sets ends with it.
+      // Only `eval` runs in this shell. A variable a child shell sets ends with it, and a command or file write in its
+      // forms is decided with the part that starts it, which is not read-only and needs its own approval.
       unlistedForms.push(
         ...(inner.unlistedForms ?? []).map(form => (inThisShell ? form : { ...form, changesState: false }))
       );

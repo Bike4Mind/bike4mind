@@ -201,6 +201,18 @@ describe('nestingReason', () => {
     expect(nestingReason(scanOf('$PROGRAM build', '"$X" run'))).toBeNull();
     expect(nestingReason(scanOf())).toBeNull();
   });
+
+  it.each([
+    ['[ -f x || ./other ]; swift build', null],
+    ['[ a > f ]; swift build', null],
+    ['unset X; swift build', null],
+    ['[ -f a ] && swift build', 'swift'],
+    ['case a in a) swift build;; esac', 'swift'],
+  ])('reads the other shell forms in %s', async (command, expected) => {
+    const scan = await scanShell(command, process.cwd(), [process.cwd()]);
+    expect(scan?.commands.map(entry => entry.text)).toEqual(['swift build']);
+    expect(scan && nestingReason(scan)).toBe(expected);
+  });
 });
 
 describe('nixDaemonCall', () => {

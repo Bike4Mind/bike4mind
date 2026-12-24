@@ -1329,7 +1329,8 @@ export async function shellApproval(
   }
   const scriptAsks = reasonList.some(reason => reason.stopsAuto);
   const scriptAsksInFull = reasonList.some(reason => reason.stopsFull);
-  // A part or form that sets or unsets a variable changes what every later part runs, so none is decided alone.
+  // A part that sets a variable, or a form that changes state (see `UnlistedForm.changesState`), may change what every
+  // later part runs, so none is decided alone.
   // A script unread as a whole has no part the scan can vouch for, so none is decided alone.
   const changesState = scan.setsEnvironment === true || formsChangeState(scan);
   const byPart = !scriptAsks && !scriptAsksInFull && !runsSessionCode && !changesState && scan.unreadScript !== true;

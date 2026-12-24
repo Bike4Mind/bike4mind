@@ -140,6 +140,9 @@ describe('shellApproval per part', () => {
       '[ -n x & ./other ]; ls',
       '[ $n > 5 ]; ls',
       '[ a >> f ]; ls',
+      '[[-n x || ./other ]]; ls',
+      '[[x > f ]]; ls',
+      '[ -n {PATH}</dev/null ]; ls',
     ])('needs its own approval when it changes shell state: %s', async command => {
       const { prompt, byRule, byChat, offered } = await cover(command);
       expect(prompt.repeatSafe).toBeUndefined();
@@ -172,6 +175,13 @@ describe('shellApproval per part', () => {
       const subject = permissionSubject({ name: 'bash_execute', input: { command } }, await approve(command), context);
       expect(rules(['Bash(ls:*)', 'Bash(unset X)']).evaluate(subject).decision).toBe('allow');
       expect(rules(['Bash(ls:*)', 'Bash(unset:*)']).evaluate(subject).decision).not.toBe('allow');
+    });
+
+    it('needs a rule for each of two unsets', async () => {
+      const command = 'unset X; unset Y; ls';
+      const subject = permissionSubject({ name: 'bash_execute', input: { command } }, await approve(command), context);
+      expect(rules(['Bash(ls:*)', 'Bash(unset X)']).evaluate(subject).decision).not.toBe('allow');
+      expect(rules(['Bash(ls:*)', 'Bash(unset X)', 'Bash(unset Y)']).evaluate(subject).decision).toBe('allow');
     });
 
     it('lets an exact rule cover a nested script that unsets a variable', async () => {
@@ -359,6 +369,12 @@ describe('shellApproval per part', () => {
         ['gh pr review 5 --approve --body x', ['outbound-write']],
         ['eval "$Y"', []],
       ]);
+    });
+
+    it('marks the write part beside a plain test', async () => {
+      const prompt = await approve('[ -f a ] && gh pr review 5 --approve --body x');
+      expect(prompt.byPartWithRules).toBe(true);
+      expect(needs(prompt)).toEqual([['gh pr review 5 --approve --body x', ['outbound-write']]]);
     });
 
     it('decides a script that sets the environment whole', async () => {

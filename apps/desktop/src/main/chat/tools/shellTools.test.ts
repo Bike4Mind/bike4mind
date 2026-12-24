@@ -761,6 +761,7 @@ describe('shellApproval for a force push that names no branch', () => {
     expect(await floorsForcePush('git push --force-with-lease')).toBe(false);
     expect(await floorsForcePush('git push --force-with-lease origin')).toBe(false);
     expect(await floorsForcePush('git push --force-with-lease 2>&1 | tail -5')).toBe(false);
+    expect(await floorsForcePush('[ -f a ] && git push --force-with-lease')).toBe(false);
   });
 
   it('still holds it when the branch is protected, unknown, or may change before the push', async () => {

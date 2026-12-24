@@ -1556,9 +1556,11 @@ export function proxyRouting(
 
 /**
  * The nesting program when EVERY sub-command of `scan` is one (or a `cd` beside them), else null. A part the scan
- * could not read never matches, so such a call keeps the guard.
+ * could not read never matches, nor does a call with a form that changes state (`UnlistedForm.changesState`), so such
+ * a call keeps the guard.
  */
 export function nestingReason(scan: ShellScan): string | null {
+  if (formsChangeState(scan)) return null;
   let found: string | null = null;
   for (const entry of scan.commands) {
     const parsed = programOf(entry.text);

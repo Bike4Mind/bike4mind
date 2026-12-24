@@ -179,6 +179,10 @@ describe('scanShell', () => {
       '[ -f x&&ls ]',
       '[ $n > 5 ]',
       '[ a >> f ]',
+      '[[-n x || ls ]]',
+      '[[x > f ]]',
+      '[[\rx || ls ]]',
+      '[ -n {N}</dev/null ]',
     ])('counts what the form assigns: %s', async form => {
       expect((await scan(`${form}; ls`)).unlistedForms).toEqual([{ text: form, changesState: true }]);
     });
@@ -241,6 +245,12 @@ describe('scanShell', () => {
       '[ "$x" -eq "N=0" ]',
       '[ -f a \\\n  -a -f b ]',
       '[ "$x" = "\n" ]',
+      '[[(-n x) ]]',
+      '[\\\n -f a ]',
+      '[[\\\n -f a ]]',
+      String.raw`[ "$s" = $'it\'s' ]`,
+      "[ -v 'N=1' ]",
+      '[ "$a" < "$b" ]',
       `[[ ${Array(120).fill('"$P" == "x"').join(' && ')} ]]`,
     ])('counts no assignment in text the form only compares: %s', async form => {
       const result = await scan(form);
