@@ -567,8 +567,12 @@ describe('DataLakeResearchRunRepository', () => {
       expect(rest.map(r => r.id)).toEqual([startedThird.id, startedSecond.id]);
     });
 
-    it('excludes running runs and finished rows without a completedAt', async () => {
+    it('excludes a running run even when it carries a completedAt, and finished rows without one', async () => {
       const running = await repo.createRun(input());
+      await DataLakeResearchRunModel.updateOne(
+        { _id: running.id },
+        { $set: { status: 'running', completedAt: new Date() } }
+      );
       const finished = await repo.createRun(input());
       await settle(finished.id, 'completed');
       const noStamp = await repo.createRun(input());
