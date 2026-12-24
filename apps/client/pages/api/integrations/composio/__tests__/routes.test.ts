@@ -2,6 +2,7 @@
 import { createHash } from 'crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks, type RequestMethod } from 'node-mocks-http';
+import { getComposioIntegration, type ComposioIntegration } from '@bike4mind/common';
 import { signComposioState } from '@bike4mind/server-utils/integrations/composio/composioState';
 
 const mocks = vi.hoisted(() => ({
@@ -82,9 +83,16 @@ async function call(
   return res;
 }
 
+const enabled = (...ids: string[]) =>
+  ids.map(id => getComposioIntegration(id)).filter((i): i is ComposioIntegration => i !== undefined);
+
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.getComposioConfig.mockResolvedValue({ apiKey: 'k', webhookSecret: 'whsec-test' });
+  mocks.getComposioConfig.mockResolvedValue({
+    apiKey: 'k',
+    webhookSecret: 'whsec-test',
+    enabledIntegrations: enabled('gmail'),
+  });
   mocks.createConnectLink.mockResolvedValue({
     redirectUrl: 'https://connect.composio.dev/x',
     connectedAccountId: 'ca_1',
@@ -123,6 +131,23 @@ describe('POST /api/integrations/composio/connect', () => {
       expect(res._getStatusCode()).toBe(400);
     }
     expect(mocks.createConnectLink).not.toHaveBeenCalled();
+  });
+
+  it('refuses every app when none is enabled, with the same answer as an unknown id', async () => {
+    mocks.getComposioConfig.mockResolvedValue({ apiKey: 'k', enabledIntegrations: [] });
+    const unknown = await call(connect, { method: 'POST', body: { integration: 'github' } });
+    const disabled = await call(connect, { method: 'POST', body: { integration: 'gmail' } });
+    expect(disabled._getStatusCode()).toBe(400);
+    expect(disabled._getJSONData()).toEqual(unknown._getJSONData());
+    expect(mocks.createConnectLink).not.toHaveBeenCalled();
+  });
+
+  it('links only the enabled app', async () => {
+    const asana = await call(connect, { method: 'POST', body: { integration: 'asana' } });
+    expect(asana._getStatusCode()).toBe(400);
+    const gmail = await call(connect, { method: 'POST', body: { integration: 'gmail' } });
+    expect(gmail._getStatusCode()).toBe(200);
+    expect(mocks.createConnectLink).toHaveBeenCalledTimes(1);
   });
 
   it.each(['off', 'presets_only', 'allowlist'])('refuses with 403 when an org policy is %s', async mode => {
@@ -212,6 +237,16 @@ describe('GET /api/integrations/composio/status', () => {
     expect(mocks.listConnectedAccounts.mock.calls[0][0]).toBe('session-user');
     expect(res._getJSONData()).toEqual({
       connections: [{ integration: 'gmail', connectedAccountId: 'ca_1', status: 'ACTIVE' }],
+      enabledApps: ['gmail'],
+    });
+  });
+
+  it('still lists a connection for an app that is not enabled', async () => {
+    mocks.getComposioConfig.mockResolvedValue({ apiKey: 'k', enabledIntegrations: [] });
+    const res = await call(status, { method: 'GET' });
+    expect(res._getJSONData()).toEqual({
+      connections: [{ integration: 'gmail', connectedAccountId: 'ca_1', status: 'ACTIVE' }],
+      enabledApps: [],
     });
   });
 });

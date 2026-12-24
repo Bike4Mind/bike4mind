@@ -171,6 +171,7 @@ const STRING_LIST_SETTING_KEYS = new Set<string>([
   'campaignBlockedSenderDomains',
   'freeTierAllowedModels',
   'pythonArtifactDataOrigins',
+  'composioEnabledApps',
 ]);
 
 // Display only: the stored category value stays as is, so settings, search and the API are unaffected.

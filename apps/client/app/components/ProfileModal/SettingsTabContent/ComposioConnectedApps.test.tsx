@@ -39,8 +39,10 @@ const renderApps = () => {
   );
 };
 
-const statusResponse = (connections: Array<{ integration: string; connectedAccountId: string; status: string }>) =>
-  h.get.mockResolvedValue({ status: 200, data: { connections } });
+const statusResponse = (
+  connections: Array<{ integration: string; connectedAccountId: string; status: string }>,
+  enabledApps: string[] = ['gmail']
+) => h.get.mockResolvedValue({ status: 200, data: { connections, enabledApps } });
 
 describe('ComposioConnectedApps', () => {
   const originalLocation = window.location;
@@ -115,5 +117,31 @@ describe('ComposioConnectedApps', () => {
     statusResponse([{ integration: 'gmail', connectedAccountId: 'ca_1', status: 'INITIATED' }]);
     renderApps();
     expect(await screen.findByTestId('composio-app-action-btn-gmail')).toHaveTextContent('Link');
+  });
+
+  it('renders nothing when no app is enabled and none is connected', async () => {
+    statusResponse([], []);
+    const { container } = renderApps();
+    await waitFor(() => expect(h.get).toHaveBeenCalledTimes(1));
+    expect(container.querySelector('[data-testid^="composio-app-"]')).toBeNull();
+  });
+
+  it('renders a row only for the enabled app', async () => {
+    statusResponse([], ['asana']);
+    renderApps();
+    expect(await screen.findByTestId('composio-app-asana')).toBeInTheDocument();
+    expect(screen.queryByTestId('composio-app-gmail')).toBeNull();
+    expect(screen.queryByTestId('composio-app-hubspot')).toBeNull();
+  });
+
+  it.each(['ACTIVE', 'EXPIRED'])('shows only Unlink for a %s connection of a disabled app', async status => {
+    statusResponse([{ integration: 'gmail', connectedAccountId: 'ca_1', status }], []);
+    renderApps();
+    const button = await screen.findByTestId('composio-app-action-btn-gmail');
+    expect(button).toHaveTextContent('Unlink');
+    expect(screen.queryByTestId('composio-app-unlink-expired-btn-gmail')).toBeNull();
+    await userEvent.click(button);
+    expect(h.confirm).toHaveBeenCalledTimes(1);
+    expect(h.post).not.toHaveBeenCalled();
   });
 });

@@ -68,7 +68,10 @@ async function loadOffers(userId: string, only?: ComposioIntegration): Promise<L
   if (!config) return null;
   const context = await resolveCustomMcpContext(userId);
   if (isComposioBlockedByOrgPolicy(context)) return null;
-  const candidates = only ? [only] : COMPOSIO_INTEGRATIONS;
+  const candidates = only
+    ? config.enabledIntegrations.filter(integration => integration.id === only.id)
+    : config.enabledIntegrations;
+  if (candidates.length === 0) return null;
   const client = new ComposioClient(config.apiKey);
   const accounts = await client.listConnectedAccounts(userId, {
     toolkits: candidates.map(i => i.composio.toolkit),

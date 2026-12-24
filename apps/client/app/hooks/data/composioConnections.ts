@@ -9,18 +9,24 @@ export type ComposioConnection = {
   status: string;
 };
 
+export type ComposioStatus = {
+  connections: ComposioConnection[];
+  enabledApps: string[];
+};
+
 export const COMPOSIO_CONNECTIONS_KEY = ['integrations', 'composio', 'status'] as const;
 
-/** The signed-in user's connections, or null when the feature is off (the route answers 404). */
+/** The signed-in user's connections and the apps an admin enabled, or null when the feature is off (the route answers 404). */
 export const useComposioConnections = () =>
   useQuery({
     queryKey: COMPOSIO_CONNECTIONS_KEY,
-    queryFn: async (): Promise<ComposioConnection[] | null> => {
+    queryFn: async (): Promise<ComposioStatus | null> => {
       // Resolve a 404 instead of rejecting so the shared axios interceptor does not log the expected "off" answer.
-      const response = await api.get<{ connections: ComposioConnection[] }>('/api/integrations/composio/status', {
+      const response = await api.get<Partial<ComposioStatus>>('/api/integrations/composio/status', {
         validateStatus: status => (status >= 200 && status < 300) || status === 404,
       });
-      return response.status === 404 ? null : (response.data.connections ?? []);
+      if (response.status === 404) return null;
+      return { connections: response.data.connections ?? [], enabledApps: response.data.enabledApps ?? [] };
     },
     retry: count => count < 2,
   });

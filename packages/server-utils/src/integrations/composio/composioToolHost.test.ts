@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateCustomMcpTools, type CustomMcpToolHost } from '@bike4mind/services/llm';
+import { getComposioIntegration } from '@bike4mind/common';
 import type { ComposioTool } from './composioClient';
 
 const mocks = vi.hoisted(() => ({
@@ -35,11 +36,17 @@ const tool = (slug: string, tags: string[], toolkit = 'gmail'): ComposioTool => 
   tags,
 });
 
+const enabled = (...ids: string[]) =>
+  ids.flatMap(id => {
+    const integration = getComposioIntegration(id);
+    return integration ? [integration] : [];
+  });
+
 const policy = { mode: 'any', allowWriteTools: true, requireApprovalForAll: false };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.getComposioConfig.mockResolvedValue({ apiKey: 'k' });
+  mocks.getComposioConfig.mockResolvedValue({ apiKey: 'k', enabledIntegrations: enabled('gmail', 'asana') });
   mocks.resolveCustomMcpContext.mockResolvedValue({ policies: [policy] });
   mocks.listConnectedAccounts.mockResolvedValue([{ id: 'ca_1', status: 'ACTIVE', toolkit: 'gmail' }]);
   mocks.createSession.mockResolvedValue('sess_1');
@@ -57,6 +64,24 @@ describe('composioToolHost.listConnections', () => {
     mocks.getComposioConfig.mockResolvedValue(null);
     expect(await composioToolHost.listConnections('user-1')).toEqual([]);
     expect(mocks.listConnectedAccounts).not.toHaveBeenCalled();
+  });
+
+  it('offers nothing, without calling Composio, when no app is enabled', async () => {
+    mocks.getComposioConfig.mockResolvedValue({ apiKey: 'k', enabledIntegrations: [] });
+    expect(await composioToolHost.listConnections('user-1')).toEqual([]);
+    expect(mocks.listConnectedAccounts).not.toHaveBeenCalled();
+    expect(mocks.createSession).not.toHaveBeenCalled();
+  });
+
+  it('offers only the enabled app, even when another app is connected', async () => {
+    mocks.getComposioConfig.mockResolvedValue({ apiKey: 'k', enabledIntegrations: enabled('asana') });
+    mocks.listConnectedAccounts.mockResolvedValue([{ id: 'ca_1', status: 'ACTIVE', toolkit: 'gmail' }]);
+    expect(await composioToolHost.listConnections('user-1')).toEqual([]);
+    expect(mocks.listConnectedAccounts).toHaveBeenCalledWith(
+      'user-1',
+      expect.objectContaining({ toolkits: ['asana'] })
+    );
+    expect(mocks.createSession).not.toHaveBeenCalled();
   });
 
   it('offers nothing when an org policy is off', async () => {
@@ -179,6 +204,13 @@ describe('composioToolHost.callTool', () => {
 
   it.each(['off', 'presets_only', 'allowlist'])('refuses execution when an org policy is %s', async mode => {
     mocks.resolveCustomMcpContext.mockResolvedValue({ policies: [{ ...policy, mode }] });
+    expect((await call('GMAIL_FETCH_EMAILS', true)).result.isError).toBe(true);
+    expect(await isComposioToolStillOffered('user-1', '_composio_gmail', 'GMAIL_FETCH_EMAILS')).toBe(false);
+    expect(mocks.executeInSession).not.toHaveBeenCalled();
+  });
+
+  it('refuses a connected app that is no longer enabled', async () => {
+    mocks.getComposioConfig.mockResolvedValue({ apiKey: 'k', enabledIntegrations: [] });
     expect((await call('GMAIL_FETCH_EMAILS', true)).result.isError).toBe(true);
     expect(await isComposioToolStillOffered('user-1', '_composio_gmail', 'GMAIL_FETCH_EMAILS')).toBe(false);
     expect(mocks.executeInSession).not.toHaveBeenCalled();

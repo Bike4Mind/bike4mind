@@ -26,9 +26,11 @@ const pickConnection = (connections: ComposioConnection[], integrationId: string
 const ComposioAppRow = ({
   integration,
   connection,
+  enabled,
 }: {
   integration: ComposioIntegration;
   connection: ComposioConnection | undefined;
+  enabled: boolean;
 }) => {
   const { t } = useTranslation();
   const confirm = useConfirmation();
@@ -36,7 +38,8 @@ const ComposioAppRow = ({
   const disconnect = useDisconnectComposioApp(integration.name);
 
   const isConnected = connection?.status === ACTIVE;
-  const needsReconnect = !!connection && NEEDS_RECONNECT.includes(connection.status);
+  const needsReconnect = enabled && !!connection && NEEDS_RECONNECT.includes(connection.status);
+  const unlinkOnly = !enabled || isConnected;
   const loading = connect.isPending || disconnect.isPending;
 
   const handleDisconnect = () => {
@@ -100,14 +103,14 @@ const ComposioAppRow = ({
           )}
           <Button
             loading={loading}
-            color={needsReconnect ? 'warning' : isConnected ? 'danger' : undefined}
-            onClick={isConnected ? handleDisconnect : () => connect.mutate(integration.id)}
+            color={needsReconnect ? 'warning' : unlinkOnly ? 'danger' : undefined}
+            onClick={unlinkOnly ? handleDisconnect : () => connect.mutate(integration.id)}
             data-testid={`composio-app-action-btn-${integration.id}`}
             sx={{ whiteSpace: 'nowrap' }}
           >
             {needsReconnect
               ? t('settings.connected_apps.reconnect', 'Reconnect')
-              : isConnected
+              : unlinkOnly
                 ? t('settings.connected_apps.unlink')
                 : t('settings.connected_apps.link')}
           </Button>
@@ -128,7 +131,7 @@ const ComposioAppRow = ({
 /** Grid items for the Connected Apps section. Renders nothing when the feature is off. */
 const ComposioConnectedApps = () => {
   const queryClient = useQueryClient();
-  const { data: connections } = useComposioConnections();
+  const { data: status } = useComposioConnections();
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -151,17 +154,18 @@ const ComposioConnectedApps = () => {
     void queryClient.invalidateQueries({ queryKey: COMPOSIO_CONNECTIONS_KEY });
   }, [queryClient]);
 
-  if (!connections) return null;
+  if (!status) return null;
 
   return (
     <>
-      {COMPOSIO_INTEGRATIONS.map(integration => (
-        <ComposioAppRow
-          key={integration.id}
-          integration={integration}
-          connection={pickConnection(connections, integration.id)}
-        />
-      ))}
+      {COMPOSIO_INTEGRATIONS.map(integration => {
+        const enabled = status.enabledApps.includes(integration.id);
+        const connection = pickConnection(status.connections, integration.id);
+        if (!enabled && !connection) return null;
+        return (
+          <ComposioAppRow key={integration.id} integration={integration} connection={connection} enabled={enabled} />
+        );
+      })}
     </>
   );
 };

@@ -18,7 +18,8 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(async (req, res) => {
   const config = await getComposioConfig();
   if (!config) return res.status(404).json({ error: 'Not found' });
 
-  const integration = getComposioIntegration((req.body as { integration?: unknown } | undefined)?.integration);
+  const requested = getComposioIntegration((req.body as { integration?: unknown } | undefined)?.integration);
+  const integration = config.enabledIntegrations.find(candidate => candidate.id === requested?.id);
   if (!integration) return res.status(400).json({ error: 'This app cannot be connected' });
 
   const userId = req.user.id;

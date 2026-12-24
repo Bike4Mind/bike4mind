@@ -503,6 +503,7 @@ export const SettingKeySchema = z.enum([
   'EnableComposio',
   'composioApiKey',
   'composioWebhookSecret',
+  'composioEnabledApps',
   'qWorkUrl',
   'qWorkToken',
 
@@ -2751,6 +2752,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableComposio', order: 13 },
       { key: 'composioApiKey', order: 14 },
       { key: 'composioWebhookSecret', order: 15 },
+      { key: 'composioEnabledApps', order: 16 },
     ],
   },
   Q_WORK: {
@@ -7930,6 +7932,20 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.MCP.id,
     order: 15,
     isSensitive: true,
+  }),
+  composioEnabledApps: makeObjectSetting<string[]>({
+    key: 'composioEnabledApps',
+    name: 'Composio Enabled Apps',
+    defaultValue: [],
+    description:
+      'Composio apps users may connect, one catalog id per line: hubspot, gmail, asana. Empty (default) offers ' +
+      'none. Unknown ids are ignored. Turning an app off keeps existing links so users can still unlink them, ' +
+      'and stops its tools being offered.',
+    category: 'Tools',
+    group: API_SERVICE_GROUPS.MCP.id,
+    order: 16,
+    dependsOn: 'EnableComposio',
+    schema: z.array(z.string()),
   }),
   qWorkUrl: makeStringSetting({
     key: 'qWorkUrl',
