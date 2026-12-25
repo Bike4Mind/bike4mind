@@ -168,6 +168,7 @@ const api: DesktopApi = {
     availability: () => ipcRenderer.invoke(IPC_CHANNELS.townAvailability),
     prepare: () => ipcRenderer.invoke(IPC_CHANNELS.townPrepare),
     request: (viewId, request) => ipcRenderer.invoke(IPC_CHANNELS.townRequest, viewId, request),
+    portrait: (viewId, login) => ipcRenderer.invoke(IPC_CHANNELS.townPortrait, viewId, login),
     openExternal: (viewId, url) => ipcRenderer.invoke(IPC_CHANNELS.townOpenExternal, viewId, url),
     setVisible: (viewId, visible) => ipcRenderer.invoke(IPC_CHANNELS.townSetVisible, viewId, visible),
     onLive: listener => {

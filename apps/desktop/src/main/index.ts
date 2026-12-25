@@ -41,6 +41,7 @@ import { registerLocalHost } from './localHost';
 import { registerModels } from './models';
 import { isExternallyOpenable } from '@shared/externalLinks';
 import { persistConsoleWarnings } from './logFile';
+import { logProcessExits } from './processExits';
 import { initialMainWindowPlacement, MainWindowStateStore, trackMainWindowState } from './mainWindowState';
 import { registerSkins } from './mods';
 import { trustRendererWindow } from './ipcGate';
@@ -210,6 +211,7 @@ void app.whenReady().then(async () => {
   // Right after the lock, so a failure below is on disk too (a packaged build has no terminal);
   // warnings before app ready are not persisted.
   persistConsoleWarnings(console, app.getPath('logs'));
+  logProcessExits(app);
   // Started now so the first command or PR poll does not wait on a slow login shell.
   void resolveUserPath();
 

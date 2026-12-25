@@ -10,6 +10,7 @@ import {
   type TownResponse,
 } from '@shared/town';
 import type { TownBundle, TownBundleStore, TownFileRead } from './TownBundleStore';
+import { TownPortraits } from './TownPortraits';
 import { TownRelay } from './TownRelay';
 
 const PROBE_PATH = '/api/premium-tavern/quests';
@@ -24,6 +25,8 @@ export interface TownServiceDeps {
   serverUrl(): string;
   store: Pick<TownBundleStore, 'peek' | 'load' | 'readFile'>;
   openExternal(url: string): Promise<void>;
+  /** For addresses outside the signed-in server; it adds nothing of the session's. */
+  fetch(url: string, init: RequestInit): Promise<Response>;
 }
 
 export type ActiveTownPage = { page: TownPage; bundle: TownBundle; serverUrl: string };
@@ -46,6 +49,11 @@ export class TownService {
     const api = this.deps.api();
     return api && { api, signal: this.session.signal };
   });
+
+  private readonly portraits = new TownPortraits(
+    () => (this.deps.scopeKey() ? this.session.signal : null),
+    (url, init) => this.deps.fetch(url, init)
+  );
 
   constructor(private readonly deps: TownServiceDeps) {
     this.lastScope = deps.scopeKey();
@@ -142,6 +150,10 @@ export class TownService {
     return this.isCurrentView(viewId) ? this.relay.request(raw) : Promise.resolve(NOT_PREPARED);
   }
 
+  portrait(viewId: unknown, raw: unknown): Promise<string | null> {
+    return this.isCurrentView(viewId) ? this.portraits.portrait(raw) : Promise.resolve(null);
+  }
+
   async openExternal(viewId: unknown, raw: unknown): Promise<void> {
     if (!this.isCurrentView(viewId)) return;
     const url = townExternalUrlSchema.safeParse(raw);
@@ -173,6 +185,7 @@ export class TownService {
 
   dispose(): void {
     this.session.abort();
+    this.portraits.reset();
     this.probe = null;
     this.available = false;
     this.active = null;

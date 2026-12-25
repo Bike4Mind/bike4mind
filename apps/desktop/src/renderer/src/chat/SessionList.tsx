@@ -125,6 +125,9 @@ import {
   writeSidebarWidth,
 } from './sidebarWidth';
 import type { SidebarSectionActions } from './useSidebarSections';
+import { ShowInTownItem } from './town/ShowInTownItem';
+import { townTargetOf } from './town/townSessions';
+import type { TownTarget } from '@shared/town';
 import { useSidebarSelection } from './useSidebarSelection';
 import { webNotebookIdOf, type WebProject, type WebProjectsState } from '@shared/webProjects';
 import {
@@ -433,6 +436,8 @@ interface RowActions {
   exportAs: (session: ChatSessionSummary, format: ChatSessionExportFormat) => void;
   /** Absent hides the Copy items; see useSessionCopy. */
   copy?: (session: ChatSessionSummary, kind: SessionCopyKind) => void;
+  /** Absent while the Town is not offered. */
+  showInTown?: (target: TownTarget) => void;
   /** Opens the dialog that sends a message into this session without opening it. */
   message: (session: ChatSessionSummary) => void;
   /** Opens the share dialog, held by the list so a row redrawing under it cannot close it. */
@@ -766,6 +771,7 @@ const SessionRow = memo(function SessionRow({
   // that serves session actions.
   const hostId = summaryHostId(session);
   const { desktopChat, sessionActions } = useHostSessionCapabilities(hostId);
+  const townTarget = actions.showInTown ? townTargetOf(session) : null;
 
   const onRenameDone = (next: string | null) => {
     setEditing(false);
@@ -935,6 +941,12 @@ const SessionRow = memo(function SessionRow({
                       <Box sx={{ flex: 1 }}>Message session...</Box>
                       <MenuShortcut letter="M" />
                     </MenuItem>
+                    {townTarget && (
+                      <ShowInTownItem
+                        onShow={() => actions.showInTown?.(townTarget)}
+                        testId="chat-session-show-in-town-btn"
+                      />
+                    )}
                     {desktopChat && (
                       <>
                         <MenuItem
@@ -1573,6 +1585,7 @@ export function SessionList({
   onRename,
   onExport,
   onCopySession,
+  onShowInTown,
   renameError,
   onDismissRenameError,
   sectionError,
@@ -1633,6 +1646,8 @@ export function SessionList({
   onExport: (session: ChatSessionSummary, format: ChatSessionExportFormat) => void;
   /** Copies a session's ID or debug info; absent leaves the Copy items out of the row menu. */
   onCopySession?: (session: ChatSessionSummary, kind: SessionCopyKind) => void;
+  /** Absent while the Town is not offered. */
+  onShowInTown?: (target: TownTarget) => void;
   /** Set when a rename was refused and rolled back; cleared by clicking it. */
   renameError?: string | null;
   onDismissRenameError?: () => void;
@@ -2124,6 +2139,7 @@ export function SessionList({
     onRename,
     onExport,
     onCopySession,
+    onShowInTown,
     sectionActions,
     requestProjectAdd,
     removeFromProject,
@@ -2157,6 +2173,7 @@ export function SessionList({
   }, []);
 
   const canCopy = !!onCopySession;
+  const canShowInTown = !!onShowInTown;
   const canDeleteMany = !!onDeleteMany;
   const actions = useMemo<RowActions>(() => {
     return {
@@ -2191,6 +2208,7 @@ export function SessionList({
       rename: (session, title) => target.current.onRename(session, title),
       exportAs: (session, format) => target.current.onExport(session, format),
       ...(canCopy ? { copy: (session, kind) => target.current.onCopySession?.(session, kind) } : {}),
+      ...(canShowInTown ? { showInTown: place => target.current.onShowInTown?.(place) } : {}),
       message: session => setMessageTarget(session),
       share: session => setShareTarget(session),
       moveToSection: (sessionId, sectionId) => moveSession(sessionId, sectionId),
@@ -2210,7 +2228,7 @@ export function SessionList({
       removeFromProject: (sessionId, project) => void target.current.removeFromProject(sessionId, project),
       requestNewProject: sessionId => setProjectNameRequest({ sessionId }),
     };
-  }, [moveSession, canCopy, canDeleteMany, extendSelection, toggleSelected, clearSelection]);
+  }, [moveSession, canCopy, canShowInTown, canDeleteMany, extendSelection, toggleSelected, clearSelection]);
 
   const selectionProps = (sessionId: string) => {
     const chosen = selection.has(sessionId);

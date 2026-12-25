@@ -4,12 +4,14 @@ import { act } from './lazyPanel.testHelper';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatSession, ChatSessionMode, ChatSessionStatusEvent, ChatSessionSummary } from '@shared/chat';
+import { SESSION_PAGE_SIZE } from '@shared/sessionPage';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { desktopTheme } from '../theme';
 import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { setLaunchPlace } from './rail/launchPlace';
+import { TOWN_ARTIFACTS_REFRESH_MS } from './town/useTownArtifacts';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -500,6 +502,7 @@ describe('the Town place', () => {
         prepare: async () => ({ ok: true, page: { origin: 'b4m-town://account.app', viewId: 'view' } }),
       }),
     });
+    Object.assign(window.b4m.chat, { listArtifacts: async () => ({ artifacts: [], total: 0, hasMore: false }) });
   }
 
   it('is on the rail only where it is offered', async () => {
@@ -546,5 +549,232 @@ describe('the Town place', () => {
     expect(find('town-frame')).toBe(frame);
     expect(getComputedStyle(el('town-place').parentElement!).display).toBe('none');
     expect(openTitle()).toBe('Kappa code');
+  });
+
+  describe('opening what the page shows', () => {
+    const say = (message: object) =>
+      act(async () => {
+        const { contentWindow } = el('town-frame') as HTMLIFrameElement;
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { town: 1, ...message },
+            origin: 'b4m-town://account.app',
+            source: contentWindow,
+          })
+        );
+      });
+    const start = async (place: 'town' | 'chat', town: 'available' | 'unavailable' = 'available') => {
+      offer(async () => town);
+      Object.assign(window.b4m.chat, {
+        listArtifacts: async () => ({
+          artifacts: [
+            { id: 'a1', title: 'Launch page', type: 'html', origin: 'web', createdAt: '2026-10-01T00:00:00.000Z' },
+          ],
+          total: 1,
+          hasMore: false,
+        }),
+        listArtifactVersions: async () => ({ versions: [] }),
+      });
+      await mount({ place }, auth);
+    };
+    beforeEach(() =>
+      Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })
+    );
+    afterEach(() => void Reflect.deleteProperty(navigator, 'userActivation'));
+    const openPage = async () => {
+      await start('town');
+      await say({ kind: 'ready' });
+      // The lists go out on a timer, and only what the page was sent may be opened.
+      await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+    };
+
+    it('lands on a chat in Chat and on a coding session in Code', async () => {
+      await openPage();
+      await say({ kind: 'open-session', sessionId: 'c2' });
+      expect(el('place-rail-chat-btn').getAttribute('aria-current')).toBe('page');
+      expect(openTitle()).toBe('Beta chat');
+      await act(async () => el('place-rail-town-btn').click());
+      await say({ kind: 'open-session', sessionId: 'k2' });
+      expect(el('place-rail-code-btn').getAttribute('aria-current')).toBe('page');
+      expect(openTitle()).toBe('Lambda code');
+    });
+
+    it('lands on an artifact in Artifacts, open in its pane, and only that once', async () => {
+      await openPage();
+      await say({ kind: 'open-artifact', artifactId: 'a1' });
+      expect(el('place-rail-artifacts-btn').getAttribute('aria-current')).toBe('page');
+      expect(el('artifacts-place-detail-title').textContent).toBe('Launch page');
+      await act(async () => el('place-rail-chat-btn').click());
+      await act(async () => el('place-rail-artifacts-btn').click());
+      expect(find('artifacts-place-detail')).toBeNull();
+    });
+
+    describe('and showing in it what is open here', () => {
+      const click = (testId: string) => act(async () => el(testId).click());
+      const place = () => el('place-rail-town-btn').getAttribute('aria-current');
+      /** What the page is asked to show, once it says it is ready. */
+      const asked = async () => {
+        const post = vi.fn();
+        (el('town-frame') as HTMLIFrameElement).contentWindow!.postMessage = post as typeof window.postMessage;
+        await say({ kind: 'ready' });
+        await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+        const messages = post.mock.calls.map(([message]) => message as { kind: string; id: string; target: object });
+        return messages.filter(message => message.kind === 'focus');
+      };
+
+      it('goes from the open chat, and says so quietly when it has no place there', async () => {
+        await start('chat');
+        await click('chat-header-menu-btn');
+        await click('chat-header-show-in-town-btn');
+        expect(place()).toBe('page');
+        const [focus, ...more] = await asked();
+        expect(more).toEqual([]);
+        expect(focus.target).toEqual({ type: 'chat', id: 'c1' });
+        expect(find('town-missing-notice')).toBeNull();
+        await say({ kind: 'focused', id: focus.id, found: false });
+        expect(el('town-missing-notice').textContent).toBe('Not in the Town yet');
+        await click('place-rail-chat-btn');
+        expect(find('town-missing-notice')).toBeNull();
+        await click('place-rail-town-btn');
+        expect(await asked()).toEqual([]);
+      });
+
+      it('goes from a row of the session list', async () => {
+        await start('chat');
+        await click('place-rail-code-btn');
+        await act(async () =>
+          document.querySelectorAll<HTMLElement>('[data-testid="chat-session-menu-btn"]')[1].click()
+        );
+        await click('chat-session-show-in-town-btn');
+        expect(place()).toBe('page');
+        const [focus] = await asked();
+        expect(focus.target).toEqual({ type: 'session', id: 'k2' });
+        await say({ kind: 'focused', id: focus.id, found: true });
+        expect(find('town-missing-notice')).toBeNull();
+      });
+
+      it('goes from a search result no loaded page holds, and opens it from there', async () => {
+        const newer = Array.from({ length: SESSION_PAGE_SIZE }, (_, index) =>
+          summary(`n${index}`, `Newer ${index}`, 'chat', 10)
+        );
+        listed = [...SESSIONS, ...newer, summary('far', 'Distant chat', 'chat', 1)];
+        await start('chat');
+        const input = document.querySelector<HTMLInputElement>('[data-testid="chat-search-input"]')!;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Distant');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await vi.waitFor(async () => {
+          await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+          expect(find('chat-session-item')?.textContent).toContain('Distant chat');
+        });
+        await click('chat-session-menu-btn');
+        await click('chat-session-show-in-town-btn');
+        expect((await asked()).map(focus => focus.target)).toEqual([{ type: 'chat', id: 'far' }]);
+        await say({ kind: 'open-session', sessionId: 'far' });
+        expect(el('place-rail-chat-btn').getAttribute('aria-current')).toBe('page');
+        expect(openTitle()).toBe('Distant chat');
+      });
+
+      it('goes from the open chat when the page has room for newer ones only', async () => {
+        const newer = Array.from({ length: SESSION_PAGE_SIZE - 1 }, (_, index) =>
+          summary(`n${index}`, `Newer ${index}`, 'chat', 10)
+        );
+        listed = [...newer, summary('old', 'Oldest chat', 'chat', 1)];
+        await start('chat');
+        const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="chat-session-item"]')];
+        await act(async () => rows.find(row => row.textContent?.includes('Oldest chat'))!.click());
+        await click('chat-header-menu-btn');
+        await click('chat-header-show-in-town-btn');
+        expect((await asked()).map(focus => focus.target)).toEqual([{ type: 'chat', id: 'old' }]);
+      });
+
+      it('goes from an artifact card', async () => {
+        await start('chat');
+        await click('place-rail-artifacts-btn');
+        await click('artifacts-place-card-menu-btn');
+        await click('artifacts-place-menu-show-in-town');
+        expect((await asked()).map(focus => focus.target)).toEqual([{ type: 'artifact', id: 'a1' }]);
+      });
+
+      it('is not offered for an import the user has not continued', async () => {
+        const importOrigin = { kind: 'claude-chat' as const, sourceId: 'x', importedAt: '', sourceUpdatedAt: '' };
+        listed = [{ ...summary('c1', 'Alpha chat', 'chat', 50), importOrigin }];
+        await start('chat');
+        await click('chat-session-menu-btn');
+        expect(find('chat-rename-session-btn')).not.toBeNull();
+        expect(find('chat-session-show-in-town-btn')).toBeNull();
+      });
+
+      it('goes from an open artifact', async () => {
+        await openPage();
+        await say({ kind: 'open-artifact', artifactId: 'a1' });
+        await click('artifacts-place-detail-more-btn');
+        await click('artifacts-place-show-in-town-btn');
+        expect(place()).toBe('page');
+        expect((await asked()).map(focus => focus.target)).toEqual([{ type: 'artifact', id: 'a1' }]);
+        // Left before the page answered: coming back later is not asking again.
+        await click('place-rail-chat-btn');
+        await click('place-rail-town-btn');
+        expect(await asked()).toEqual([]);
+      });
+
+      it('forgets what it was to show when the user signs out', async () => {
+        await start('chat');
+        await click('chat-header-menu-btn');
+        await click('chat-header-show-in-town-btn');
+        expect(find('town-frame')).not.toBeNull();
+        const show = (next: ComponentProps<typeof ChatShell>['auth']) =>
+          act(async () =>
+            root?.render(
+              <CssVarsProvider theme={desktopTheme}>
+                <ChatShell launch={{ place: 'chat' }} auth={next} />
+              </CssVarsProvider>
+            )
+          );
+        await show({ ...auth, status: 'signed-out', user: undefined });
+        expect(find('town-frame')).toBeNull();
+        await show(auth);
+        if (!find('town-frame')) await click('place-rail-town-btn');
+        expect(await asked()).toEqual([]);
+      });
+
+      it('is not offered where the Town is not', async () => {
+        await start('chat', 'unavailable');
+        await click('chat-header-menu-btn');
+        expect(find('chat-header-copy-session-id-btn')).not.toBeNull();
+        expect(find('chat-header-show-in-town-btn')).toBeNull();
+        await act(async () =>
+          document.querySelectorAll<HTMLElement>('[data-testid="chat-session-menu-btn"]')[0].click()
+        );
+        expect(find('chat-rename-session-btn')).not.toBeNull();
+        expect(find('chat-session-show-in-town-btn')).toBeNull();
+        await click('place-rail-artifacts-btn');
+        await click('artifacts-place-card-menu-btn');
+        expect(find('artifacts-place-menu-rename')).not.toBeNull();
+        expect(find('artifacts-place-menu-show-in-town')).toBeNull();
+        await act(async () => el('artifacts-place-menu-open').click());
+        await click('artifacts-place-detail-more-btn');
+        expect(find('artifacts-place-copy-btn')).not.toBeNull();
+        expect(find('artifacts-place-show-in-town-btn')).toBeNull();
+      });
+    });
+
+    it('reads the artifact list only while the Town is on screen', async () => {
+      await start('chat');
+      const listArtifacts = vi.fn(async () => ({ artifacts: [], total: 0, hasMore: false }));
+      Object.assign(window.b4m.chat, { listArtifacts });
+      await act(async () => el('place-rail-code-btn').click());
+      vi.useFakeTimers();
+      try {
+        await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+        await act(async () => void vi.advanceTimersByTime(3 * TOWN_ARTIFACTS_REFRESH_MS));
+        expect(listArtifacts).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+      await act(async () => el('place-rail-town-btn').click());
+      expect(listArtifacts).toHaveBeenCalled();
+    });
   });
 });

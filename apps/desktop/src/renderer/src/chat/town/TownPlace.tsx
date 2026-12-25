@@ -1,11 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import CircularProgress from '@mui/joy/CircularProgress';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import type { TownApi, TownPage, TownPrepared, TownSession, TownUser } from '@shared/town';
-import { TownFrame } from './TownFrame';
+import type { TownApi, TownArtifact, TownChat, TownPage, TownPrepared, TownSession, TownUser } from '@shared/town';
+import { TownFrame, type TownFocus } from './TownFrame';
 
 /** How long the page may take to say it is ready once its files are on disk. */
 export const TOWN_READY_TIMEOUT_MS = 30_000;
@@ -25,17 +25,28 @@ const failed = (error: string): Phase => ({ kind: 'failed', failure: { ok: false
 export interface TownPlaceProps {
   api: TownApi;
   user: TownUser;
-  sessions: readonly TownSession[];
+  sessions: TownSession[];
+  chats: TownChat[];
+  artifacts: TownArtifact[];
   /** False while the user is in another place; the page stays mounted, paused, for a while (see ChatShell). */
   active: boolean;
   onOpenSession(sessionId: string): void;
+  onOpenArtifact(artifactId: string): void;
+  /** Something to show on the page, once it can. */
+  focus: TownFocus | null;
+  onFocused(found: boolean): void;
 }
 
 /** The Town place: the server's own page in a sealed frame, or why it is not on screen. */
-export function TownPlace({ api, user, sessions, active, onOpenSession }: TownPlaceProps) {
+export function TownPlace({ active, ...shown }: TownPlaceProps) {
+  const { api } = shown;
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<Phase>({ kind: 'preparing' });
   const windowVisible = useWindowVisible();
+  const cameFrom = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (active) cameFrom.current = document.activeElement;
+  }, [active]);
 
   useEffect(() => {
     let live = true;
@@ -66,13 +77,12 @@ export function TownPlace({ api, user, sessions, active, onOpenSession }: TownPl
       {(phase.kind === 'starting' || phase.kind === 'ready') && (
         <TownFrame
           key={attempt}
-          api={api}
+          {...shown}
           page={phase.page}
-          user={user}
-          sessions={sessions}
+          active={active}
+          cameFrom={cameFrom}
           visible={active && windowVisible}
           onReady={() => setPhase({ kind: 'ready', page: phase.page })}
-          onOpenSession={onOpenSession}
         />
       )}
       {waiting && (

@@ -20,6 +20,8 @@ export interface ArtifactItemProps {
   onPublish: (summary: ChatArtifactSummary) => void;
   /** Opens the live page's settings on the web; absent when there is no web app to open. */
   onPageSettings?: (summary: ChatArtifactSummary) => void;
+  /** Goes to where the artifact stands in the Town; absent while the Town is not offered. */
+  onShowInTown?: (summary: ChatArtifactSummary) => void;
 }
 
 export function menuHandlers(
@@ -31,7 +33,8 @@ export function menuHandlers(
     onOpenInChat,
     onPublish,
     onPageSettings,
-  }: Pick<ArtifactItemProps, 'actions' | 'onSelect' | 'onOpenInChat' | 'onPublish' | 'onPageSettings'>
+    onShowInTown,
+  }: Pick<ArtifactItemProps, 'actions' | 'onSelect' | 'onOpenInChat' | 'onPublish' | 'onPageSettings' | 'onShowInTown'>
 ): ArtifactMenuHandlers {
   return {
     open: () => onSelect(summary),
@@ -39,6 +42,7 @@ export function menuHandlers(
     copyLiveLink: () => actions.copyLiveLink(target),
     openLivePage: () => actions.openLivePage(target),
     publishOrManage: () => onPublish(summary),
+    ...(onShowInTown ? { showInTown: () => onShowInTown(summary) } : {}),
     ...(onPageSettings ? { pageSettings: () => onPageSettings(summary) } : {}),
     rename: () => actions.requestRename(target),
     download: () => actions.download(target),

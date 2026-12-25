@@ -307,6 +307,7 @@ export const IPC_CHANNELS = {
   townAvailability: 'town:availability',
   townPrepare: 'town:prepare',
   townRequest: 'town:request',
+  townPortrait: 'town:portrait',
   townOpenExternal: 'town:open-external',
   townSetVisible: 'town:set-visible',
   /** main -> renderer pushes while the Town is on screen; see @shared/town. */

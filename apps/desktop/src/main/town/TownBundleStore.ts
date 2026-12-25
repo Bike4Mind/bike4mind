@@ -321,7 +321,7 @@ function matches(file: TownFile, bytes: Uint8Array): boolean {
 }
 
 /** The body, or null as soon as it exceeds `limit` bytes, whatever Content-Length claimed. */
-async function readAtMost(response: Response, limit: number): Promise<Uint8Array<ArrayBuffer> | null> {
+export async function readAtMost(response: Response, limit: number): Promise<Uint8Array<ArrayBuffer> | null> {
   if (!response.body) return new Uint8Array(0);
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];

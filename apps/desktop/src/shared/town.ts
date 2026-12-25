@@ -14,6 +14,8 @@ export const TOWN_CONTRACT = 1;
 export const TOWN_SCHEME = 'b4m-town';
 
 export const TOWN_MAX_SESSIONS = 60;
+export const TOWN_MAX_CHATS = 40;
+export const TOWN_MAX_ARTIFACTS = 40;
 
 /** Realtime frames whose action starts with this reach the page; every other one is dropped in main. */
 export const TOWN_LIVE_ACTION_PREFIX = 'tavern_';
@@ -33,6 +35,37 @@ export interface TownResponse {
   error?: string;
 }
 
+/** A GitHub login: groups of letters and digits joined by single hyphens, and a managed account's `_suffix`. */
+export const townLoginSchema = z
+  .string()
+  .max(39)
+  .regex(/^[a-z\d]+(?:-[a-z\d]+)*(?:_[a-z\d]+)?$/i);
+
+/** An email address from its `@`, plain or percent-encoded. A host without a dot counts only as `localhost` or in `<>`. */
+const EMAIL_HOST =
+  /(?:@|%40)(?:(?:[\p{L}\p{N}_-]{1,63}\.){1,8}\p{L}[\p{L}\p{N}-]{1,62}|localhost(?![\p{L}\p{N}_-])|[\p{L}\p{N}_-]{1,63}(?=>))/giu;
+const BEFORE_NAME = /[\s@<>()"',;:]/;
+/** An encoded address stands in a link, whose other parts stay. */
+const BEFORE_ENCODED_NAME = /[\s@<>()"',;:/?#&=]/;
+
+/**
+ * `text` with ordinary email addresses replaced; a package version such as `name@1.2.3` is left
+ * alone. Each name is read back from its `@`, so long text without one costs a single pass.
+ */
+export function withoutEmails(text: string): string {
+  let result = '';
+  let done = 0;
+  for (const { 0: host, index } of text.matchAll(EMAIL_HOST)) {
+    const before = host.startsWith('@') ? BEFORE_NAME : BEFORE_ENCODED_NAME;
+    let start = index;
+    while (start > done && !before.test(text[start - 1])) start -= 1;
+    if (start === index) continue;
+    result += `${text.slice(done, start)}[email]`;
+    done = index + host.length;
+  }
+  return result + text.slice(done);
+}
+
 export const townExternalUrlSchema = z.url({ protocol: /^https$/ }).max(4096);
 
 const envelope = { town: z.literal(1) };
@@ -49,6 +82,9 @@ export const townFrameMessageSchema = z.discriminatedUnion('kind', [
     body: z.unknown().optional(),
   }),
   z.object({ ...envelope, kind: z.literal('open-session'), sessionId: z.string().min(1).max(256) }),
+  z.object({ ...envelope, kind: z.literal('open-artifact'), artifactId: z.string().min(1).max(256) }),
+  z.object({ ...envelope, kind: z.literal('portrait'), id: z.string().min(1).max(128), login: z.string().max(256) }),
+  z.object({ ...envelope, kind: z.literal('focused'), id: z.string().min(1).max(128), found: z.boolean() }),
   z.object({ ...envelope, kind: z.literal('open-external'), url: z.string().min(1).max(4096) }),
 ]);
 
@@ -61,10 +97,32 @@ export interface TownSession {
   state: AgentState;
 }
 
+/** One of this app's own chats. */
+export interface TownChat {
+  id: string;
+  title: string;
+}
+
+/** One of the account's artifacts, whichever client made it. */
+export interface TownArtifact {
+  id: string;
+  title: string;
+  /** The server's artifact type: 'html', 'react', 'svg', ... New ones may appear. */
+  type: string;
+  /** The conversation it was made in, or null when that is not one of this app's. */
+  sessionId: string | null;
+}
+
 export interface TownUser {
   id: string;
   name: string;
   isAdmin: boolean;
+}
+
+/** What the page can be asked to show: a coding session, a chat or an artifact from the lists it was sent. */
+export interface TownTarget {
+  type: 'session' | 'chat' | 'artifact';
+  id: string;
 }
 
 export type TownHostMessage =
@@ -73,6 +131,12 @@ export type TownHostMessage =
   | { kind: 'ws'; action: string; message: unknown }
   | { kind: 'ws-state'; connected: boolean }
   | { kind: 'sessions'; sessions: TownSession[] }
+  | { kind: 'chats'; chats: TownChat[] }
+  | { kind: 'artifacts'; artifacts: TownArtifact[] }
+  /** Without `dataUrl` there is no picture for that login. */
+  | { kind: 'portrait'; id: string; dataUrl?: string }
+  /** Go to where the target stands, changing nothing. The page answers `focused` under the same id. */
+  | { kind: 'focus'; id: string; target: TownTarget }
   | { kind: 'visible'; visible: boolean };
 
 export type TownAvailability = 'available' | 'unavailable' | 'unreachable' | 'signed-out';
@@ -106,6 +170,8 @@ export interface TownApi {
   prepare(): Promise<TownPrepared>;
   /** Main checks all of it: the method, the path against its allowlist, the body's size. */
   request(viewId: string, request: { method: string; path: string; body?: unknown }): Promise<TownResponse>;
+  /** The picture of a GitHub account as a data URL, or null when there is none to show. */
+  portrait(viewId: string, login: string): Promise<string | null>;
   /** Https only; main validates. */
   openExternal(viewId: string, url: string): Promise<void>;
   /** Whether the place is on screen; realtime frames are pushed only while it is. */
