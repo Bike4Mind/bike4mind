@@ -1,14 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import Box from '@mui/joy/Box';
 import { useTheme } from '@mui/joy/styles';
 import {
-  TOWN_ORIGIN,
-  TOWN_URL,
   townFrameMessageSchema,
   type TownApi,
   type TownArtifact,
   type TownChat,
   type TownHostMessage,
+  type TownPage,
   type TownSession,
   type TownTarget,
   type TownUser,
@@ -51,7 +50,7 @@ function useReducedMotion(): boolean {
 }
 
 /** A click or key press just now, in this window or the frame inside it. */
-const userIsActing = () => navigator.userActivation?.isActive ?? true;
+const userIsActing = () => navigator.userActivation?.isActive === true;
 
 /** False while a dialog is open, or the user is in a text field or an open menu that is still on screen. */
 function focusIsFree(): boolean {
@@ -62,7 +61,9 @@ function focusIsFree(): boolean {
   return !isEditable(active) && !active.closest('[role="dialog"], [role="menu"], [role="listbox"]');
 }
 
-const lists = (id: string, ...rows: { id: string }[][]) => rows.some(list => list.some(row => row.id === id));
+/** The ids in the lists last sent to the page now in the frame. */
+type Shown = Readonly<Record<TownTarget['type'], readonly string[]>>;
+const NOTHING_SHOWN: Shown = { session: [], chat: [], artifact: [] };
 
 type Post = (message: TownHostMessage) => void;
 
@@ -73,6 +74,8 @@ type Post = (message: TownHostMessage) => void;
 function useSnapshot<T extends { id: string }>(
   ready: number,
   post: Post,
+  shown: RefObject<Shown>,
+  type: TownTarget['type'],
   rows: T[],
   toMessage: (rows: T[]) => TownHostMessage
 ): readonly string[] {
@@ -88,13 +91,15 @@ function useSnapshot<T extends { id: string }>(
       () => {
         sent.current = { ready, snapshot, at: Date.now() };
         const sending = JSON.parse(snapshot) as T[];
+        const ids = sending.map(row => row.id);
+        shown.current = { ...shown.current, [type]: ids };
         post(message.current(sending));
-        setHeld({ ready, ids: sending.map(row => row.id) });
+        setHeld({ ready, ids });
       },
       Math.max(0, wait)
     );
     return () => clearTimeout(timer);
-  }, [ready, post, snapshot]);
+  }, [ready, post, shown, type, snapshot]);
   return held.ready === ready ? held.ids : [];
 }
 
@@ -126,6 +131,7 @@ function useFocus(
 
 interface TownFrameProps {
   api: TownApi;
+  page: TownPage;
   user: TownUser;
   sessions: TownSession[];
   chats: TownChat[];
@@ -144,7 +150,16 @@ interface TownFrameProps {
 
 /** The framed page and the messages to and from it. Main decides what a request may do; this checks who asks. */
 export function TownFrame(props: TownFrameProps) {
-  const { api, sessions, chats, artifacts, active, visible, focus } = props;
+  const {
+    api,
+    page: { origin, viewId },
+    sessions,
+    chats,
+    artifacts,
+    active,
+    visible,
+    focus,
+  } = props;
   const { id, name, isAdmin } = props.user;
   const theme = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
   const reducedMotion = useReducedMotion();
@@ -153,29 +168,40 @@ export function TownFrame(props: TownFrameProps) {
   const [ready, setReady] = useState(0);
   const latest = useRef(props);
   latest.current = props;
-  const post = useRef<Post>(message => {
-    frame.current?.contentWindow?.postMessage({ town: 1, ...message }, TOWN_ORIGIN);
-  }).current;
+  const post = useCallback<Post>(
+    message => frame.current?.contentWindow?.postMessage({ town: 1, ...message }, origin),
+    [origin]
+  );
+  const shown = useRef<Shown>(NOTHING_SHOWN);
 
   useEffect(() => {
     let live = true;
+    let documentVersion = 0;
     const relay = async (requestId: string, request: { method: string; path: string; body?: unknown }) => {
-      const response = await latest.current.api
-        .request(request)
+      const version = documentVersion;
+      const response = await api
+        .request(viewId, request)
         .catch(() => ({ ok: false, status: 0, error: 'The request could not be sent.' }));
-      if (live) post({ kind: 'response', id: requestId, ...response });
+      if (live && version === documentVersion) post({ kind: 'response', id: requestId, ...response });
     };
     const portrait = async (requestId: string, login: string) => {
-      const dataUrl = await latest.current.api.portrait(login).catch(() => null);
-      if (live) post({ kind: 'portrait', id: requestId, ...(dataUrl ? { dataUrl } : {}) });
+      const version = documentVersion;
+      const dataUrl = await api.portrait(viewId, login).catch(() => null);
+      if (live && version === documentVersion)
+        post({ kind: 'portrait', id: requestId, ...(dataUrl ? { dataUrl } : {}) });
     };
+    /** Only something the page was shown and that is still there, and only for a user acting on it. */
+    const mayOpen = (id: string, type: TownTarget['type'], rows: readonly { id: string }[]) =>
+      latest.current.visible && userIsActing() && shown.current[type].includes(id) && rows.some(row => row.id === id);
     const onMessage = (event: MessageEvent<unknown>) => {
-      if (!frame.current || event.source !== frame.current.contentWindow || event.origin !== TOWN_ORIGIN) return;
+      if (!frame.current || event.source !== frame.current.contentWindow || event.origin !== origin) return;
       const parsed = townFrameMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
       const message = parsed.data;
       switch (message.kind) {
         case 'ready':
+          documentVersion += 1;
+          shown.current = NOTHING_SHOWN;
           setReady(count => count + 1);
           latest.current.onReady();
           return;
@@ -187,12 +213,17 @@ export function TownFrame(props: TownFrameProps) {
           });
           return;
         case 'open-session':
-          if (userIsActing() && lists(message.sessionId, latest.current.sessions, latest.current.chats))
+          if (
+            mayOpen(message.sessionId, 'session', latest.current.sessions) ||
+            mayOpen(message.sessionId, 'chat', latest.current.chats)
+          ) {
             latest.current.onOpenSession(message.sessionId);
+          }
           return;
         case 'open-artifact':
-          if (userIsActing() && lists(message.artifactId, latest.current.artifacts))
+          if (mayOpen(message.artifactId, 'artifact', latest.current.artifacts)) {
             latest.current.onOpenArtifact(message.artifactId);
+          }
           return;
         case 'portrait':
           void portrait(message.id, message.login);
@@ -201,7 +232,9 @@ export function TownFrame(props: TownFrameProps) {
           if (latest.current.focus?.id === message.id) latest.current.onFocused(message.found);
           return;
         case 'open-external':
-          if (userIsActing()) void latest.current.api.openExternal(message.url);
+          if (latest.current.visible && userIsActing()) {
+            void api.openExternal(viewId, message.url).catch(() => console.warn('Town: could not open the link.'));
+          }
           return;
       }
     };
@@ -210,9 +243,15 @@ export function TownFrame(props: TownFrameProps) {
       live = false;
       window.removeEventListener('message', onMessage);
     };
-  }, [post]);
+  }, [api, origin, post, viewId]);
 
-  useEffect(() => api.onLive(post), [api, post]);
+  useEffect(
+    () =>
+      api.onLive((id, event) => {
+        if (id === viewId && latest.current.visible) post(event);
+      }),
+    [api, post, viewId]
+  );
 
   // Once each time the user comes here, so keys work in the page without a click first.
   const opened = active && ready > 0;
@@ -246,16 +285,16 @@ export function TownFrame(props: TownFrameProps) {
 
   useEffect(() => {
     if (!ready || !visible) return;
-    void api.setVisible(true);
+    void api.setVisible(viewId, true).catch(() => console.warn('Town: could not start live updates.'));
     return () => {
-      void api.setVisible(false);
+      void api.setVisible(viewId, false).catch(() => console.warn('Town: could not pause live updates.'));
     };
-  }, [api, ready, visible]);
+  }, [api, ready, viewId, visible]);
 
   const held = {
-    session: useSnapshot(ready, post, sessions, rows => ({ kind: 'sessions', sessions: rows })),
-    chat: useSnapshot(ready, post, chats, rows => ({ kind: 'chats', chats: rows })),
-    artifact: useSnapshot(ready, post, artifacts, rows => ({ kind: 'artifacts', artifacts: rows })),
+    session: useSnapshot(ready, post, shown, 'session', sessions, rows => ({ kind: 'sessions', sessions: rows })),
+    chat: useSnapshot(ready, post, shown, 'chat', chats, rows => ({ kind: 'chats', chats: rows })),
+    artifact: useSnapshot(ready, post, shown, 'artifact', artifacts, rows => ({ kind: 'artifacts', artifacts: rows })),
   };
   const holds = focus !== null && held[focus.target.type].includes(focus.target.id);
   useFocus(ready, post, focus, holds, props.onFocused);
@@ -264,7 +303,7 @@ export function TownFrame(props: TownFrameProps) {
     <Box
       component="iframe"
       ref={frame}
-      src={TOWN_URL}
+      src={`${origin}/`}
       title="Town"
       sandbox={FRAME_SANDBOX}
       allow="clipboard-write; autoplay"

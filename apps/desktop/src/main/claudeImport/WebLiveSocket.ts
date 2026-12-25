@@ -94,10 +94,10 @@ export class WebLiveSocket {
     const wasOpen = this.state === 'open';
     this.state = 'stopped';
     this.clearTimers();
-    if (wasOpen) this.deps.onClosed?.();
     const socket = this.socket;
     this.socket = null;
     if (socket) this.detachAndClose(socket);
+    if (wasOpen) this.deps.onClosed?.();
   }
 
   private async connect(): Promise<void> {

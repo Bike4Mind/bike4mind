@@ -726,7 +726,11 @@ export function ChatShell({
   const fileUploads = useFileUploads(window.b4m.accountFiles, studioAccountKey, inLibrary);
   const startFileUploads = fileUploads.start;
   const bobAvailability = useOptionalPlaceAvailability(window.b4m.bob, studioAccountKey);
-  const townAvailability = useOptionalPlaceAvailability(window.b4m.town, studioAccountKey);
+  const townSignedIn = auth?.status === 'signed-in' && auth.busy === 'idle' && !auth.reauthRequired;
+  const townAvailability = useOptionalPlaceAvailability(
+    townSignedIn ? window.b4m.town : undefined,
+    `${studioAccountKey}:${townSignedIn}`
+  );
   const optionalPlaces = useMemo(() => {
     const offered: Place[] = [];
     if (bobAvailability === 'available') offered.push('bob');
@@ -1560,7 +1564,7 @@ export function ChatShell({
     (summary: ChatArtifactSummary) => showInTown({ type: 'artifact', id: summary.id }, summary),
     [showInTown]
   );
-  const offerTown = townAvailability === 'available' && !auth?.reauthRequired;
+  const offerTown = townSignedIn && townAvailability === 'available';
   const openTownTarget = conversation.session ? townTargetOf(conversation.session) : null;
   const onTownFocused = useCallback((found: boolean) => {
     setTownFocus(current => current && { ...current, answered: true });
@@ -2960,7 +2964,7 @@ export function ChatShell({
 
       {screen !== 'conversation' && updateNotice}
       {/* Hidden rather than unmounted for a while after leaving, so coming back does not reload the page. */}
-      {townMounted && townAvailability === 'available' && (
+      {townMounted && townSignedIn && townAvailability === 'available' && (
         <Box
           key={`town:${studioAccountKey}`}
           sx={{ display: townOnScreen ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }}
@@ -2973,7 +2977,6 @@ export function ChatShell({
               chats={townChatList}
               artifacts={townArtifactList}
               active={townOnScreen}
-              signedOut={auth?.reauthRequired}
               onOpenSession={selectSessionInSurface}
               onOpenArtifact={openTownArtifact}
               focus={shownInTown && !shownInTown.answered ? shownInTown : null}

@@ -85,8 +85,12 @@ The Desktop sandbox does not allow writing a `.claude/settings*` file or removin
 
 Town is a rail place that shows only when the signed-in server offers it. The page itself is not in
 this repo: main downloads it from the server, checks every file against its manifest and serves it
-on its own scheme in a sandboxed frame (`src/main/town`, `src/renderer/src/chat/town`). To work on
-the place without a server that publishes the page, point a dev run at a built folder:
+in a sandboxed frame with storage scoped to the account and server (`src/main/town`,
+`src/renderer/src/chat/town`). If the server could not be reached, returning to the window
+or going back online checks availability again.
+
+To work on the place with a server that offers Town but has no published page, point a dev run
+at a built folder:
 
 ```bash
 B4M_DESKTOP_TOWN_BUNDLE=/absolute/path/to/folder pnpm dev

@@ -21,34 +21,31 @@ function answer(config: InternalAxiosRequestConfig, status: number, data: unknow
 let scope: string | null;
 let published: TownManifestRead;
 let adapter: ReturnType<typeof vi.fn<AxiosAdapter>>;
-let storedFor: string | null;
-const storageOwner = {
-  is: async (key: string) => storedFor === key,
-  set: async (key: string) => void (storedFor = key),
-};
-const openExternal = vi.fn();
+let probe: ReturnType<typeof vi.fn<AxiosAdapter>>;
+const peek = vi.fn(async () => published);
+const openExternal = vi.fn(async (_url: string) => undefined);
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const picture = (bytes: number[] = PNG) => new Response(new Uint8Array(bytes));
 const fetchPicture = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
 
 function service() {
   const client = axios.create({ baseURL: 'https://app.example.test', adapter: config => adapter(config) });
+  const probeClient = axios.create({ adapter: config => probe(config) });
   return new TownService({
     scopeKey: () => scope,
     api: () =>
       scope
         ? {
             getAxiosInstance: () => client,
-            get: async (url, config) => (await client.get(url, config)).data,
+            get: async (url, config) => (await probeClient.get(url, config)).data,
           }
         : null,
     serverUrl: () => 'https://app.example.test',
     store: {
-      peek: async () => published,
+      peek,
       load: async () => published,
       readFile: async () => ({ status: 'not_found' }),
     },
-    storageOwner,
     openExternal,
     fetch: fetchPicture,
   });
@@ -58,31 +55,39 @@ beforeEach(() => {
   scope = 'server|a';
   published = BUNDLE;
   adapter = vi.fn<AxiosAdapter>(async config => answer(config, 200, { ok: 1 }));
-  storedFor = null;
+  probe = vi.fn<AxiosAdapter>(async config => answer(config, 200, []));
+  peek.mockClear();
   openExternal.mockClear();
   fetchPicture.mockReset().mockImplementation(async () => picture());
 });
 
+async function prepare(town: TownService) {
+  const result = await town.prepare();
+  if (!result.ok) throw new Error(result.error);
+  return result.page;
+}
+
 describe('availability', () => {
   it('needs a session, the server route and a bundle, and is asked once per account', async () => {
     const town = service();
+    expect(await Promise.all([town.availability(), town.availability()])).toEqual(['available', 'available']);
     expect(await town.availability()).toBe('available');
-    expect(await town.availability()).toBe('available');
-    expect(adapter).toHaveBeenCalledTimes(1);
-    expect(adapter.mock.calls[0][0].url).toBe('/api/premium-tavern/quests');
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(probe.mock.calls[0][0].url).toBe('/api/premium-tavern/quests');
     scope = 'server|b';
     town.scopeChanged();
     await town.availability();
-    expect(adapter).toHaveBeenCalledTimes(2);
+    expect(probe).toHaveBeenCalledTimes(2);
     scope = null;
     town.scopeChanged();
     expect(await town.availability()).toBe('signed-out');
   });
 
   it('is off when the server refuses the route or publishes no bundle', async () => {
-    adapter.mockImplementation(async config => answer(config, 403, {}));
+    probe.mockImplementation(async config => answer(config, 403, {}));
     expect(await service().availability()).toBe('unavailable');
-    adapter.mockImplementation(async config => answer(config, 200, []));
+    expect(peek).not.toHaveBeenCalled();
+    probe.mockImplementation(async config => answer(config, 200, []));
     published = { status: 'absent' };
     expect(await service().availability()).toBe('unavailable');
   });
@@ -92,13 +97,25 @@ describe('availability', () => {
     const town = service();
     expect(await town.availability()).toBe('available');
     expect(await town.prepare()).toMatchObject({ ok: false, kind: 'needs-update' });
-    expect(town.activeBundle()).toBeNull();
+    expect(town.activePage()).toBeNull();
   });
+});
+
+it('rechecks a temporarily unreachable server and keeps its verified page once it opens', async () => {
+  const town = service();
+  probe.mockRejectedValueOnce(new AxiosError('Offline'));
+  expect(await town.availability()).toBe('unreachable');
+  const page = await prepare(town);
+  probe.mockRejectedValue(new AxiosError('Offline again'));
+  expect(await prepare(town)).toEqual(page);
+  expect(probe).toHaveBeenCalledTimes(2);
 });
 
 describe('requests', () => {
   it('sends an allowed one and hands back status and JSON', async () => {
-    const response = await service().request({
+    const town = service();
+    const { viewId } = await prepare(town);
+    const response = await town.request(viewId, {
       method: 'POST',
       path: '/api/premium-tavern/quests?x=%2F',
       body: { a: 1 },
@@ -111,21 +128,24 @@ describe('requests', () => {
 
   it('refuses everything else before it leaves main', async () => {
     const town = service();
-    expect((await town.request({ method: 'GET', path: '/api/users/me' })).status).toBe(403);
-    expect((await town.request({ method: 'HEAD', path: '/api/agents' })).status).toBe(400);
-    expect((await town.request({ method: 'GET', path: '/api/agents', headers: {} })).status).toBe(400);
-    expect((await town.request('GET /api/agents')).status).toBe(400);
+    const { viewId } = await prepare(town);
+    expect((await town.request(viewId, { method: 'GET', path: '/api/users/me' })).status).toBe(403);
+    expect((await town.request(viewId, { method: 'HEAD', path: '/api/agents' })).status).toBe(400);
+    expect((await town.request(viewId, { method: 'GET', path: '/api/agents', headers: {} })).status).toBe(400);
+    expect((await town.request(viewId, 'GET /api/agents')).status).toBe(400);
     scope = null;
-    expect((await town.request({ method: 'GET', path: '/api/agents' })).status).toBe(401);
+    town.scopeChanged();
+    expect((await town.request(viewId, { method: 'GET', path: '/api/agents' })).status).toBe(401);
     expect(adapter).not.toHaveBeenCalled();
   });
 
   it('caps the body by route, in bytes', async () => {
     const town = service();
+    const { viewId } = await prepare(town);
     // Quotes add two bytes; each of these characters is two.
     const body = (bytes: number) => '\u00e9'.repeat((bytes - 2) / 2);
     const send = async (path: string, bytes: number) =>
-      (await town.request({ method: 'POST', path, body: body(bytes) })).status;
+      (await town.request(viewId, { method: 'POST', path, body: body(bytes) })).status;
     expect(await send('/api/premium-tavern/quests', TOWN_BODY_LIMIT)).toBe(200);
     expect(await send('/api/premium-tavern/quests', TOWN_BODY_LIMIT + 2)).toBe(413);
     for (const route of ['mention', 'trigger-heartbeat']) {
@@ -137,37 +157,47 @@ describe('requests', () => {
   it('lets no other setting past, by row or by field, on success or failure', async () => {
     const rows = [
       { settingName: 'EnableDungeonLifecycle', settingValue: true, updatedBy: 'private-person' },
+      { settingName: 'EnableFmpFinancialData', settingValue: false },
+      { settingName: 'EnableFmpFinancialData', settingValue: 'invalid' },
       { settingName: 'OtherKey', settingValue: 'private-value' },
     ];
     const town = service();
+    const { viewId } = await prepare(town);
     const request = { method: 'GET', path: '/api/settings/fetch' };
     adapter.mockImplementation(async config => answer(config, 200, rows));
-    expect(await town.request(request)).toEqual({
+    expect(await town.request(viewId, request)).toEqual({
       ok: true,
       status: 200,
-      data: [{ settingName: 'EnableDungeonLifecycle', settingValue: true }],
+      data: [
+        { settingName: 'EnableDungeonLifecycle', settingValue: true },
+        { settingName: 'EnableFmpFinancialData', settingValue: false },
+      ],
     });
     adapter.mockImplementation(async config => answer(config, 200, { rows }));
-    expect(await town.request(request)).toEqual({ ok: true, status: 200, data: [] });
+    expect(await town.request(viewId, request)).toEqual({ ok: true, status: 200, data: [] });
     adapter.mockImplementation(async config => answer(config, 500, { error: 'private-error', rows }));
-    expect(JSON.stringify(await town.request(request))).not.toContain('private');
+    expect(JSON.stringify(await town.request(viewId, request))).not.toContain('private');
   });
 
   it('replaces email addresses in what people did, wherever they stand', async () => {
     const town = service();
+    const { viewId } = await prepare(town);
     adapter.mockImplementation(async config =>
       answer(config, 200, {
         commits: [{ message: 'Bump pkg@1.2.3\n\nCo-authored-by: Sam <sam@example.com>', at: 5, by: null }],
         byAuthor: { 'kim@mail.example.co': { login: 'kim' } },
       })
     );
-    const activity = await town.request({ method: 'GET', path: '/api/premium-pi/developer-activity?login=sam' });
+    const activity = await town.request(viewId, {
+      method: 'GET',
+      path: '/api/premium-pi/developer-activity?login=sam',
+    });
     expect(activity.data).toEqual({
       commits: [{ message: 'Bump pkg@1.2.3\n\nCo-authored-by: Sam <[email]>', at: 5, by: null }],
       byAuthor: { '[email]': { login: 'kim' } },
     });
     adapter.mockImplementation(async config => answer(config, 403, { error: 'Not for sam@example.com' }));
-    expect(await town.request({ method: 'GET', path: '/api/premium-pi/team-activity' })).toEqual({
+    expect(await town.request(viewId, { method: 'GET', path: '/api/premium-pi/team-activity' })).toEqual({
       ok: false,
       status: 403,
       error: 'The server answered 403.',
@@ -176,28 +206,34 @@ describe('requests', () => {
 
   it('passes a JSON refusal on, and says nothing of a transport error or a page', async () => {
     const town = service();
+    const { viewId } = await prepare(town);
     const request = { method: 'GET', path: '/api/agents' };
     adapter.mockImplementation(async config => answer(config, 402, { error: 'No credits', left: 0 }));
-    expect(await town.request(request)).toEqual({
+    expect(await town.request(viewId, request)).toEqual({
       ok: false,
       status: 402,
       error: 'No credits',
       data: { error: 'No credits', left: 0 },
     });
     adapter.mockRejectedValue(new AxiosError('connect ECONNREFUSED app.example.test'));
-    expect(await town.request(request)).toEqual({ ok: false, status: 0, error: 'The server could not be reached.' });
+    expect(await town.request(viewId, request)).toEqual({
+      ok: false,
+      status: 0,
+      error: 'The server could not be reached.',
+    });
     adapter.mockImplementation(async config => answer(config, 200, 'page', { 'content-type': 'text/html' }));
-    expect(await town.request(request)).toMatchObject({ ok: false, status: 502 });
+    expect(await town.request(viewId, request)).toMatchObject({ ok: false, status: 502 });
   });
 
   it('runs twelve at a time, holds the rest in line and refuses past that', async () => {
     const town = service();
+    const { viewId } = await prepare(town);
     const release = Promise.withResolvers<void>();
     adapter.mockImplementation(async config => {
       await release.promise;
       return answer(config, 200, {});
     });
-    const ask = () => town.request({ method: 'GET', path: '/api/agents' });
+    const ask = () => town.request(viewId, { method: 'GET', path: '/api/agents' });
     const held = Array.from({ length: TOWN_MAX_IN_FLIGHT + TOWN_MAX_QUEUED }, ask);
     expect((await ask()).status).toBe(429);
     await vi.waitFor(() => expect(adapter).toHaveBeenCalledTimes(TOWN_MAX_IN_FLIGHT));
@@ -209,6 +245,7 @@ describe('requests', () => {
 describe('an account change', () => {
   it('returns nothing for a request or a queued one that started before it', async () => {
     const town = service();
+    const { viewId } = await prepare(town);
     const release = Promise.withResolvers<void>();
     // Answers whatever the signal says, as a response already on its way would.
     adapter.mockImplementation(async config => {
@@ -216,7 +253,7 @@ describe('an account change', () => {
       return answer(config, 200, { owner: 'account-a' });
     });
     const before = Array.from({ length: TOWN_MAX_IN_FLIGHT + 1 }, () =>
-      town.request({ method: 'GET', path: '/api/agents' })
+      town.request(viewId, { method: 'GET', path: '/api/agents' })
     );
     await vi.waitFor(() => expect(adapter).toHaveBeenCalledTimes(TOWN_MAX_IN_FLIGHT));
     scope = 'server|b';
@@ -227,17 +264,19 @@ describe('an account change', () => {
       expect(response.data).toBeUndefined();
     }
     expect(adapter).toHaveBeenCalledTimes(TOWN_MAX_IN_FLIGHT);
-    expect((await town.request({ method: 'GET', path: '/api/agents' })).ok).toBe(true);
+    const next = await prepare(town);
+    expect((await town.request(next.viewId, { method: 'GET', path: '/api/agents' })).ok).toBe(true);
   });
 
   it('holds even when the same account signs back in while the server answers', async () => {
     const town = service();
+    const { viewId } = await prepare(town);
     const release = Promise.withResolvers<void>();
     adapter.mockImplementation(async config => {
       await release.promise;
       return answer(config, 200, {});
     });
-    const before = town.request({ method: 'GET', path: '/api/agents' });
+    const before = town.request(viewId, { method: 'GET', path: '/api/agents' });
     await vi.waitFor(() => expect(adapter).toHaveBeenCalled());
     for (const next of [null, 'server|a']) {
       scope = next;
@@ -247,38 +286,54 @@ describe('an account change', () => {
     expect((await before).ok).toBe(false);
   });
 
-  it("stops serving the page, and has another account's storage emptied before its own page loads", async () => {
+  it('opens separate storage origins and binds each page to its sign-in', async () => {
     const town = service();
-    expect(await town.prepare()).toEqual({ ok: true });
-    await town.storageReset()!();
-    expect(town.storageReset()).toBeNull();
+    const original = await prepare(town);
     scope = 'server|b';
+    expect(town.scopeChanged()).toBe(true);
+    expect(town.activePage()).toBeNull();
+    const other = await prepare(town);
+    expect(other.origin).not.toBe(original.origin);
+    expect(town.isCurrentView(original.viewId)).toBe(false);
+
+    scope = 'server|a';
     town.scopeChanged();
-    expect(town.activeBundle()).toBeNull();
-    await town.prepare();
-    expect(town.storageReset()).not.toBeNull();
-    expect(storedFor).toBe('server|a');
-    await town.storageReset()!();
-    expect(storedFor).toBe('server|b');
+    const again = await prepare(town);
+    expect(again.origin).toBe(original.origin);
+    expect(again.viewId).not.toBe(original.viewId);
+    expect(again.origin).toBe((await prepare(service())).origin);
   });
 
-  it('keeps the storage for the account it belongs to, over a sign-out and a restart', async () => {
-    storedFor = 'server|a';
-    const same = service();
-    await same.prepare();
-    expect(same.storageReset()).toBeNull();
-    scope = 'server|b';
-    const restarted = service();
-    await restarted.prepare();
-    expect(restarted.storageReset()).not.toBeNull();
+  it('cancels the probe and releases the prepared page when Desktop quits', async () => {
+    const town = service();
+    await prepare(town);
+    town.dispose();
+    expect(town.activePage()).toBeNull();
+    expect(await town.availability()).toBe('signed-out');
+
+    const opening = service();
+    const pending = Promise.withResolvers<void>();
+    probe.mockImplementation(async config => {
+      await pending.promise;
+      return answer(config, 200, []);
+    });
+    const before = opening.prepare();
+    await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(2));
+    opening.dispose();
+    pending.resolve();
+    expect(await before).toMatchObject({ ok: false, kind: 'signed-out' });
+    expect(probe.mock.calls.at(-1)?.[0].signal?.aborted).toBe(true);
   });
 });
 
 describe('portraits', () => {
   it('asks the avatar host for a login, with no credentials and no redirect, and keeps the answer', async () => {
     const town = service();
-    expect(await town.portrait('Sam-Example')).toBe(`data:image/png;base64,${Buffer.from(PNG).toString('base64')}`);
-    expect(await town.portrait('sam-example')).toMatch(/^data:image\/png/);
+    const { viewId } = await prepare(town);
+    expect(await town.portrait(viewId, 'Sam-Example')).toBe(
+      `data:image/png;base64,${Buffer.from(PNG).toString('base64')}`
+    );
+    expect(await town.portrait(viewId, 'sam-example')).toMatch(/^data:image\/png/);
     expect(fetchPicture).toHaveBeenCalledTimes(1);
     const [url, init] = fetchPicture.mock.calls[0];
     expect(url).toBe('https://avatars.githubusercontent.com/sam-example?size=96');
@@ -289,6 +344,7 @@ describe('portraits', () => {
 
   it('takes nothing but a login', async () => {
     const town = service();
+    const { viewId } = await prepare(town);
     for (const login of [
       '',
       '../u/1',
@@ -305,13 +361,14 @@ describe('portraits', () => {
       { login: 'sam' },
       undefined,
     ]) {
-      expect(await town.portrait(login), String(login)).toBeNull();
+      expect(await town.portrait(viewId, login), String(login)).toBeNull();
     }
     expect(fetchPicture).not.toHaveBeenCalled();
   });
 
   it('goes by the bytes for the type, and passes on no other kind of file', async () => {
     const town = service();
+    const { viewId } = await prepare(town);
     const ascii = (text: string) => [...Buffer.from(text, 'latin1')];
     const files: [string, number[], string | null][] = [
       ['jpeg', [0xff, 0xd8, 0xff, 0xe0], 'data:image/jpeg;'],
@@ -325,7 +382,7 @@ describe('portraits', () => {
       fetchPicture.mockImplementation(
         async () => new Response(new Uint8Array(bytes), { headers: { 'content-type': 'image/png' } })
       );
-      const answered = await town.portrait(login);
+      const answered = await town.portrait(viewId, login);
       if (start) expect(answered?.startsWith(start), login).toBe(true);
       else expect(answered, login).toBeNull();
     }
@@ -333,19 +390,21 @@ describe('portraits', () => {
 
   it('takes a picture up to the cap and not a byte more', async () => {
     const town = service();
+    const { viewId } = await prepare(town);
     const sized = (bytes: number) => [...PNG, ...Array<number>(bytes - PNG.length).fill(0)];
     fetchPicture.mockImplementation(async () => picture(sized(TOWN_PORTRAIT_MAX_BYTES)));
-    expect(await town.portrait('fits')).not.toBeNull();
+    expect(await town.portrait(viewId, 'fits')).not.toBeNull();
     fetchPicture.mockImplementation(async () => picture(sized(TOWN_PORTRAIT_MAX_BYTES + 1)));
-    expect(await town.portrait('over')).toBeNull();
+    expect(await town.portrait(viewId, 'over')).toBeNull();
   });
 
   it('remembers an account with no picture, and asks again after a failure', async () => {
     const town = service();
+    const { viewId } = await prepare(town);
     const asked = async (login: string, reply: () => Promise<Response>) => {
       fetchPicture.mockReset().mockImplementation(reply);
-      expect(await town.portrait(login)).toBeNull();
-      expect(await town.portrait(login)).toBeNull();
+      expect(await town.portrait(viewId, login)).toBeNull();
+      expect(await town.portrait(viewId, login)).toBeNull();
       return fetchPicture.mock.calls.length;
     };
     expect(await asked('gone', async () => new Response('', { status: 404 }))).toBe(1);
@@ -355,24 +414,26 @@ describe('portraits', () => {
 
   it('forgets the one used longest ago past the limit', async () => {
     const town = service();
-    for (let index = 0; index < TOWN_PORTRAITS_KEPT; index += 1) await town.portrait(`p${index}`);
-    await town.portrait('p0');
-    await town.portrait('extra');
+    const { viewId } = await prepare(town);
+    for (let index = 0; index < TOWN_PORTRAITS_KEPT; index += 1) await town.portrait(viewId, `p${index}`);
+    await town.portrait(viewId, 'p0');
+    await town.portrait(viewId, 'extra');
     fetchPicture.mockClear();
-    await town.portrait('p0');
+    await town.portrait(viewId, 'p0');
     expect(fetchPicture).not.toHaveBeenCalled();
-    await town.portrait('p1');
+    await town.portrait(viewId, 'p1');
     expect(fetchPicture).toHaveBeenCalledTimes(1);
   });
 
   it('runs a few at a time and asks once for the same login', async () => {
     const town = service();
+    const { viewId } = await prepare(town);
     const release = Promise.withResolvers<void>();
     fetchPicture.mockImplementation(async () => {
       await release.promise;
       return picture();
     });
-    const all = ['a', 'a', 'b', 'c', 'd', 'e', 'f'].map(login => town.portrait(login));
+    const all = ['a', 'a', 'b', 'c', 'd', 'e', 'f'].map(login => town.portrait(viewId, login));
     await vi.waitFor(() => expect(fetchPicture).toHaveBeenCalledTimes(TOWN_PORTRAITS_IN_FLIGHT));
     release.resolve();
     expect((await Promise.all(all)).every(Boolean)).toBe(true);
@@ -381,38 +442,43 @@ describe('portraits', () => {
 
   it('gives nothing when signed out, or to one asked for before the account changed', async () => {
     const town = service();
-    await town.portrait('kept');
+    const { viewId } = await prepare(town);
+    await town.portrait(viewId, 'kept');
     const release = Promise.withResolvers<void>();
     // Answers whatever the signal says, as a response already on its way would.
     fetchPicture.mockImplementation(async () => {
       await release.promise;
       return picture();
     });
-    const before = ['a', 'b', 'c', 'd', 'e'].map(login => town.portrait(login));
+    const before = ['a', 'b', 'c', 'd', 'e'].map(login => town.portrait(viewId, login));
     await vi.waitFor(() => expect(fetchPicture).toHaveBeenCalledTimes(1 + TOWN_PORTRAITS_IN_FLIGHT));
     scope = null;
     town.scopeChanged();
-    expect(await town.portrait('kept')).toBeNull();
+    expect(await town.portrait(viewId, 'kept')).toBeNull();
     scope = 'server|b';
     town.scopeChanged();
     release.resolve();
     expect(await Promise.all(before)).toEqual([null, null, null, null, null]);
     expect(fetchPicture).toHaveBeenCalledTimes(1 + TOWN_PORTRAITS_IN_FLIGHT);
     fetchPicture.mockClear();
-    expect(await town.portrait('kept')).not.toBeNull();
-    expect(await town.portrait('a')).not.toBeNull();
+    const next = await prepare(town);
+    expect(await town.portrait(viewId, 'kept')).toBeNull();
+    expect(fetchPicture).not.toHaveBeenCalled();
+    expect(await town.portrait(next.viewId, 'kept')).not.toBeNull();
+    expect(await town.portrait(next.viewId, 'a')).not.toBeNull();
     expect(fetchPicture).toHaveBeenCalledTimes(2);
   });
 });
 
 describe('openExternal', () => {
-  it('opens https and nothing else', () => {
+  it('opens https and nothing else', async () => {
     const town = service();
+    const { viewId } = await prepare(town);
     for (const url of ['http://example.com', 'file:///etc/hosts', 'javascript:alert(1)', 'mailto:a@b.co', 'x', 4]) {
-      town.openExternal(url);
+      await town.openExternal(viewId, url);
     }
     expect(openExternal).not.toHaveBeenCalled();
-    town.openExternal('https://example.com/a');
+    await town.openExternal(viewId, 'https://example.com/a');
     expect(openExternal).toHaveBeenCalledWith('https://example.com/a');
   });
 });

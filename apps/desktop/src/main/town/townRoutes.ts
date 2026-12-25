@@ -97,7 +97,7 @@ export function withoutEmailsIn(data: unknown): unknown {
 
 const settingRowSchema = z.object({
   settingName: z.enum(['EnableFmpFinancialData', 'EnableDungeonLifecycle']),
-  settingValue: z.unknown(),
+  settingValue: z.union([z.boolean(), z.string().regex(/^(true|false)$/i)]),
 });
 
 /** The two switches the page reads, name and value only; an answer in another shape gives none. */

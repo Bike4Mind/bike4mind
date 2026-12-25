@@ -3,7 +3,7 @@ import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TOWN_ORIGIN, type TownChord, type TownLiveEvent, type TownPrepared, type TownResponse } from '@shared/town';
+import type { TownChord, TownLiveEvent, TownPrepared, TownResponse } from '@shared/town';
 import { FOCUS_TIMEOUT_MS, SNAPSHOT_INTERVAL_MS, type TownFocus } from './TownFrame';
 import { TOWN_READY_TIMEOUT_MS, TownPlace } from './TownPlace';
 
@@ -16,11 +16,13 @@ window.matchMedia ??= (() => ({
   removeEventListener: () => {},
 })) as unknown as typeof window.matchMedia;
 
-let pushLive: (event: TownLiveEvent) => void;
+const page = { origin: 'b4m-town://account.app', viewId: 'current-view' };
+
+let pushLive: (viewId: string, event: TownLiveEvent) => void;
 let pushChord: (chord: TownChord) => void;
 const api = {
   availability: vi.fn(async () => 'available' as const),
-  prepare: vi.fn(async (): Promise<TownPrepared> => ({ ok: true })),
+  prepare: vi.fn(async (): Promise<TownPrepared> => ({ ok: true, page })),
   request: vi.fn(async (): Promise<TownResponse> => ({ ok: true, status: 200, data: [1] })),
   portrait: vi.fn(async (): Promise<string | null> => 'data:image/png;base64,AA=='),
   openExternal: vi.fn(async () => undefined),
@@ -76,7 +78,7 @@ async function render(props: Partial<ComponentProps<typeof TownPlace>> = {}) {
 async function say(data: unknown, from: { origin?: string; source?: Window | null } = {}) {
   const event = new MessageEvent('message', {
     data,
-    origin: from.origin ?? TOWN_ORIGIN,
+    origin: from.origin ?? page.origin,
     source: from.source === undefined ? frame()!.contentWindow : from.source,
   });
   await act(async () => void window.dispatchEvent(event));
@@ -107,7 +109,7 @@ afterEach(() => {
 describe('the frame', () => {
   it('is sealed to the grants it needs', async () => {
     await render();
-    expect(frame()!.getAttribute('src')).toBe('b4m-town://app/');
+    expect(frame()!.getAttribute('src')).toBe(`${page.origin}/`);
     expect(frame()!.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms');
     expect(frame()!.getAttribute('allow')).toBe('clipboard-write; autoplay');
   });
@@ -130,7 +132,7 @@ describe('the frame', () => {
     expect(messages('sessions')).toEqual([{ town: 1, kind: 'sessions', sessions: [SESSION] }]);
     expect(messages('chats')).toEqual([{ town: 1, kind: 'chats', chats: [CHAT] }]);
     expect(messages('artifacts')).toEqual([{ town: 1, kind: 'artifacts', artifacts: [ARTIFACT] }]);
-    for (const [, target] of posted.mock.calls) expect(target).toBe(TOWN_ORIGIN);
+    for (const [, target] of posted.mock.calls) expect(target).toBe(page.origin);
   });
 });
 
@@ -206,7 +208,7 @@ describe('messages', () => {
     await render();
     await ready();
     await say({ town: 1, kind: 'request', id: 'r1', method: 'GET', path: '/api/agents' });
-    expect(api.request).toHaveBeenCalledExactlyOnceWith({ method: 'GET', path: '/api/agents' });
+    expect(api.request).toHaveBeenCalledExactlyOnceWith(page.viewId, { method: 'GET', path: '/api/agents' });
     expect(messages('response')).toEqual([{ town: 1, kind: 'response', id: 'r1', ok: true, status: 200, data: [1] }]);
   });
 
@@ -237,7 +239,7 @@ describe('messages', () => {
     await say({ town: 1, kind: 'open-session', sessionId: 's1' });
     await say({ town: 1, kind: 'open-external', url: 'https://example.com/' });
     expect(onOpenSession).toHaveBeenCalledExactlyOnceWith('s1');
-    expect(api.openExternal).toHaveBeenCalledExactlyOnceWith('https://example.com/');
+    expect(api.openExternal).toHaveBeenCalledExactlyOnceWith(page.viewId, 'https://example.com/');
   });
 
   it('opens a chat or an artifact it was shown, each by its own kind, and only while the user is acting', async () => {
@@ -271,7 +273,7 @@ describe('messages', () => {
     await say({ town: 1, kind: 'portrait', id: 'p2', login: 'not a login' });
     api.portrait.mockRejectedValueOnce(new Error('gone'));
     await say({ town: 1, kind: 'portrait', id: 'p3', login: 'kim' });
-    expect(api.portrait).toHaveBeenNthCalledWith(1, 'sam');
+    expect(api.portrait).toHaveBeenNthCalledWith(1, page.viewId, 'sam');
     expect(messages('portrait')).toEqual([
       { town: 1, kind: 'portrait', id: 'p1', dataUrl: 'data:image/png;base64,AA==' },
       { town: 1, kind: 'portrait', id: 'p2' },
@@ -279,10 +281,45 @@ describe('messages', () => {
     ]);
   });
 
+  it('drops a picture asked for by a page that has since reloaded', async () => {
+    await render();
+    await ready();
+    let arrive = (_picture: string) => {};
+    api.portrait.mockReturnValueOnce(new Promise(resolve => (arrive = resolve)));
+    await say({ town: 1, kind: 'portrait', id: 'p1', login: 'sam' });
+    await say({ town: 1, kind: 'ready' });
+    await act(async () => arrive('data:image/png;base64,AA=='));
+    expect(messages('portrait')).toEqual([]);
+  });
+
+  it('opens nothing while out of sight, nor what the page has yet to be sent', async () => {
+    const open = async () => {
+      await say({ town: 1, kind: 'open-session', sessionId: 's1' });
+      await say({ town: 1, kind: 'open-session', sessionId: 'c1' });
+      await say({ town: 1, kind: 'open-artifact', artifactId: 'a1' });
+    };
+    await render();
+    await ready();
+    await render({ active: false });
+    await open();
+    await render({ sessions: [], chats: [], artifacts: [] });
+    await ready();
+    await render();
+    await open();
+    expect(onOpenSession).not.toHaveBeenCalled();
+    expect(onOpenArtifact).not.toHaveBeenCalled();
+    await act(async () => void vi.advanceTimersByTime(SNAPSHOT_INTERVAL_MS));
+    await open();
+    expect(onOpenSession.mock.calls).toEqual([['s1'], ['c1']]);
+    expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith('a1');
+  });
+
   it('passes realtime events on, and plays a chord back on the shell window', async () => {
     await render();
     await ready();
-    act(() => pushLive({ kind: 'ws', action: 'tavern_example', message: { a: 1 } }));
+    act(() => pushLive('previous-view', { kind: 'ws-state', connected: true }));
+    expect(messages('ws-state')).toEqual([]);
+    act(() => pushLive(page.viewId, { kind: 'ws', action: 'tavern_example', message: { a: 1 } }));
     expect(messages('ws')).toEqual([{ town: 1, kind: 'ws', action: 'tavern_example', message: { a: 1 } }]);
     const onKey = vi.fn();
     window.addEventListener('keydown', onKey);
@@ -310,10 +347,10 @@ describe('snapshots and visibility', () => {
     await render();
     await ready();
     const before = frame();
-    expect(api.setVisible).toHaveBeenLastCalledWith(true);
+    expect(api.setVisible).toHaveBeenLastCalledWith(page.viewId, true);
     await render({ active: false });
     expect(messages('visible').at(-1)).toMatchObject({ visible: false });
-    expect(api.setVisible).toHaveBeenLastCalledWith(false);
+    expect(api.setVisible).toHaveBeenLastCalledWith(page.viewId, false);
     await render();
     expect(messages('visible').at(-1)).toMatchObject({ visible: true });
     expect(frame()).toBe(before);
@@ -398,13 +435,10 @@ describe('when it cannot open', () => {
     expect(find('town-retry-btn')).toBeNull();
   });
 
-  it('takes the page away when the session ends, and opens it again after signing back in', async () => {
+  it('does not open a frame when the sign-in has ended', async () => {
+    api.prepare.mockResolvedValueOnce({ ok: false, kind: 'signed-out', error: 'Sign in again.' });
     await render();
-    await ready();
-    await render({ signedOut: true });
     expect(find('town-signed-out')).not.toBeNull();
     expect(frame()).toBeNull();
-    await render();
-    expect(frame()).not.toBeNull();
   });
 });

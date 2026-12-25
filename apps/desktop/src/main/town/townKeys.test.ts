@@ -21,6 +21,7 @@ describe('shellChordOf', () => {
     expect(shellChordOf(press('Digit1', { control: true }), false)).not.toBeNull();
     expect(shellChordOf(press('Digit1', { alt: true }), false)).not.toBeNull();
     expect(shellChordOf(press('KeyB', { meta: true }), true)).toMatchObject({ key: 'b' });
+    expect(shellChordOf({ ...press('KeyN', { meta: true }), key: 'b' }, true)).toMatchObject({ key: 'b' });
   });
 
   it('leaves everything else to the page', () => {
@@ -42,12 +43,12 @@ describe('attachTownKeys', () => {
     };
     attachTownKeys(contents as unknown as WebContents, true);
     const event = { preventDefault: vi.fn() };
-    for (const frame of [contents.focusedFrame, null, { url: 'b4m-town://apple/' }]) {
+    for (const frame of [contents.focusedFrame, null, { url: 'b4m-town-other://app/' }]) {
       contents.focusedFrame = frame;
       listener(event, press('Digit1', { meta: true }));
     }
     expect(event.preventDefault).not.toHaveBeenCalled();
-    contents.focusedFrame = { url: 'b4m-town://app/' };
+    contents.focusedFrame = { url: 'b4m-town://account.app/' };
     listener(event, press('KeyC', { meta: true }));
     expect(contents.send).not.toHaveBeenCalled();
     listener(event, press('Digit1', { meta: true }));

@@ -64,7 +64,11 @@ export class TownLive {
     this.socket.start();
     this.socket.wake();
     // Frames that came in while it was hidden were dropped; a connected state makes the page refetch.
-    if (shown) this.deps.send({ kind: 'ws-state', connected: this.connected });
+    if (shown) this.deps.send(this.connectionState());
+  }
+
+  connectionState(): TownLiveEvent {
+    return { kind: 'ws-state', connected: this.connected };
   }
 
   /** Signed out or account switched: the socket belongs to the account that opened it. */

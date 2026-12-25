@@ -35,7 +35,7 @@ export const townManifestSchema = z
   .object({
     contract: z.literal(TOWN_CONTRACT),
     version: z.string().min(1).max(200),
-    entry: AppBundlePathSchema,
+    entry: AppBundlePathSchema.refine(path => /\.html?$/i.test(path), 'The entry must be an HTML document'),
     files: z.array(townFileSchema).min(1).max(TOWN_MAX_FILES),
   })
   .refine(manifest => new Set(manifest.files.map(file => file.path)).size === manifest.files.length, 'Repeated path')
@@ -76,7 +76,7 @@ type Fetch = (url: string, init: RequestInit) => Promise<Response>;
  * leaves the last good one in place. Every read hashes the bytes again before they are served.
  */
 export class TownBundleStore {
-  private readonly loads = new Map<string, Promise<TownManifestRead>>();
+  private readonly loads = new Map<string, { signal?: AbortSignal; result: Promise<TownManifestRead> }>();
 
   constructor(
     private readonly root: string,
@@ -86,26 +86,28 @@ export class TownBundleStore {
   ) {}
 
   /** What the server publishes now, else the cached bundle. Downloads the manifest and nothing else. */
-  async peek(serverUrl: string): Promise<TownManifestRead> {
+  async peek(serverUrl: string, signal?: AbortSignal): Promise<TownManifestRead> {
     if (this.devDirectory) return this.readDevManifest(this.devDirectory);
     const origin = httpsOrigin(serverUrl);
     if (!origin) return { status: 'absent' };
-    const published = await this.fetchManifest(origin);
-    if (published.status === 'ok') return published;
+    const published = await this.fetchManifest(origin, signal);
+    if (published.status === 'ok' || signal?.aborted) return published;
     const cached = await this.readCached(origin);
-    return cached ? { status: 'ok', bundle: cached } : published;
+    return cached ?? published;
   }
 
   /** A bundle ready to serve: the published one once every file is verified, else the last good one. */
-  load(serverUrl: string): Promise<TownManifestRead> {
+  load(serverUrl: string, signal?: AbortSignal): Promise<TownManifestRead> {
     if (this.devDirectory) return this.readDevManifest(this.devDirectory);
     const origin = httpsOrigin(serverUrl);
     if (!origin) return Promise.resolve({ status: 'absent' });
     const inFlight = this.loads.get(origin);
-    if (inFlight) return inFlight;
-    const load = this.loadUncached(origin).finally(() => this.loads.delete(origin));
-    this.loads.set(origin, load);
-    return load;
+    if (inFlight && inFlight.signal === signal) return inFlight.result;
+    const result = this.loadAfter(inFlight?.result, origin, signal).finally(() => {
+      if (this.loads.get(origin)?.result === result) this.loads.delete(origin);
+    });
+    this.loads.set(origin, { signal, result });
+    return result;
   }
 
   async readFile(serverUrl: string, bundle: TownBundle, path: string): Promise<TownFileRead> {
@@ -118,38 +120,60 @@ export class TownBundleStore {
     if (!source) return { status: 'not_found' };
     let bytes: Uint8Array<ArrayBuffer>;
     try {
+      const info = await stat(source);
+      if (!info.isFile() || info.size !== file.size) return { status: 'corrupt' };
       bytes = new Uint8Array(await readFile(source));
     } catch {
       return { status: 'not_found' };
     }
-    if (matches(file, bytes)) return { status: 'ok', bytes };
-    // Dropped so the next load downloads it again. A development folder is the developer's own.
-    if (!bundle.directory) await rm(source, { force: true });
-    return { status: 'corrupt' };
+    return matches(file, bytes) ? { status: 'ok', bytes } : { status: 'corrupt' };
   }
 
-  private async loadUncached(origin: string): Promise<TownManifestRead> {
-    const published = await this.fetchManifest(origin);
-    const cached = await this.readCached(origin);
-    const fallback: TownManifestRead | null = cached ? { status: 'ok', bundle: cached } : null;
-    if (published.status !== 'ok') return fallback ?? published;
+  /** A new sign-in waits for the previous write on this origin to settle. */
+  private async loadAfter(
+    previous: Promise<TownManifestRead> | undefined,
+    origin: string,
+    signal?: AbortSignal
+  ): Promise<TownManifestRead> {
+    if (previous) await previous;
+    if (signal?.aborted) return { status: 'unreachable' };
+    try {
+      return await this.loadUncached(origin, signal);
+    } catch {
+      console.warn('Town: could not save the bundle to the local cache.');
+      return (await this.readCached(origin, true)) ?? { status: 'unreachable' };
+    }
+  }
+
+  private async loadUncached(origin: string, signal?: AbortSignal): Promise<TownManifestRead> {
+    const published = await this.fetchManifest(origin, signal);
+    if (signal?.aborted) return { status: 'unreachable' };
+    if (published.status !== 'ok') return (await this.readCached(origin, true)) ?? published;
 
     const { manifest } = published.bundle;
     const missing: TownFile[] = [];
     for (const file of manifest.files) {
-      if (!(await this.hasBlob(origin, file))) missing.push(file);
+      if (signal?.aborted) return { status: 'unreachable' };
+      if (!(await this.hasBlob(origin, file, true))) missing.push(file);
     }
-    if (!(await this.downloadAll(origin, missing))) return fallback ?? { status: 'unreachable' };
+    const downloaded = await this.downloadAll(origin, missing, signal);
+    if (signal?.aborted) return { status: 'unreachable' };
+    if (!downloaded) {
+      return (await this.readCached(origin, true)) ?? { status: 'unreachable' };
+    }
+    const cached = await this.readCached(origin);
+    if (signal?.aborted) return { status: 'unreachable' };
     await writeAtomically(this.manifestPath(origin), JSON.stringify(manifest));
     // The replaced version's files stay one more round: a page opened on it may still ask for some.
-    await this.prune(origin, [manifest, ...(cached ? [cached.manifest] : [])]);
+    await this.prune(origin, [manifest, ...(cached ? [cached.bundle.manifest] : [])]);
     return published;
   }
 
-  private async fetchManifest(origin: string): Promise<TownManifestRead> {
+  private async fetchManifest(origin: string, signal?: AbortSignal): Promise<TownManifestRead> {
     const bytes = await this.download(`${origin}${TOWN_BUNDLE_PATH}${MANIFEST_NAME}`, {
       limit: TOWN_MAX_MANIFEST_BYTES,
       timeoutMs: MANIFEST_TIMEOUT_MS,
+      signal,
     });
     return bytes === 'unreachable' || bytes === 'refused'
       ? { status: bytes === 'refused' ? 'absent' : 'unreachable' }
@@ -165,8 +189,11 @@ export class TownBundleStore {
     }
   }
 
-  /** The complete bundle on disk, or null when there is none or a file of it is missing. */
-  private async readCached(origin: string): Promise<TownBundle | null> {
+  /** Availability checks use metadata; a bundle chosen for serving also verifies every blob. */
+  private async readCached(
+    origin: string,
+    verify = false
+  ): Promise<Extract<TownManifestRead, { status: 'ok' }> | null> {
     let read: TownManifestRead;
     try {
       read = readManifest(await readFile(this.manifestPath(origin), 'utf8'));
@@ -174,20 +201,28 @@ export class TownBundleStore {
       return null;
     }
     if (read.status !== 'ok') return null;
-    for (const file of read.bundle.manifest.files) if (!(await this.hasBlob(origin, file))) return null;
-    return read.bundle;
+    for (const file of read.bundle.manifest.files) if (!(await this.hasBlob(origin, file, verify))) return null;
+    return read;
   }
 
-  private async downloadAll(origin: string, files: readonly TownFile[]): Promise<boolean> {
+  private async downloadAll(origin: string, files: readonly TownFile[], signal?: AbortSignal): Promise<boolean> {
     let next = 0;
     let failed = false;
     const worker = async () => {
-      while (!failed && next < files.length) {
+      while (!failed && !signal?.aborted && next < files.length) {
         const file = files[next++];
         const url = new URL(TOWN_BUNDLE_PATH + file.path.split('/').map(encodeURIComponent).join('/'), origin);
-        const bytes = await this.download(url.href, { limit: file.size, timeoutMs: FILE_TIMEOUT_MS });
-        if (typeof bytes === 'string' || !matches(file, bytes)) failed = true;
-        else await writeAtomically(this.blobPath(origin, file.sha256), bytes);
+        const bytes = await this.download(url.href, { limit: file.size, timeoutMs: FILE_TIMEOUT_MS, signal });
+        if (signal?.aborted || typeof bytes === 'string' || !matches(file, bytes)) {
+          failed = true;
+          return;
+        }
+        try {
+          await writeAtomically(this.blobPath(origin, file.sha256), bytes);
+        } catch {
+          console.warn('Town: could not write a bundle file to the local cache.');
+          failed = true;
+        }
       }
     };
     await Promise.all(Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, files.length) }, worker));
@@ -197,15 +232,16 @@ export class TownBundleStore {
   /** `refused` is an answer that is not the file: an error status, or more bytes than allowed. */
   private async download(
     url: string,
-    { limit, timeoutMs }: { limit: number; timeoutMs: number }
+    { limit, timeoutMs, signal }: { limit: number; timeoutMs: number; signal?: AbortSignal }
   ): Promise<Uint8Array<ArrayBuffer> | 'refused' | 'unreachable'> {
     try {
+      const timeout = AbortSignal.timeout(timeoutMs);
       const response = await this.fetch(url, {
         // The files are public and same-origin: no cookie goes out, and any redirect is an error.
         credentials: 'omit',
         redirect: 'error',
         cache: 'no-store',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       });
       if (!response.ok) {
         await response.body?.cancel();
@@ -229,10 +265,11 @@ export class TownBundleStore {
     }
   }
 
-  /** By size alone; readFile hashes the bytes before serving them. */
-  private async hasBlob(origin: string, file: TownFile): Promise<boolean> {
+  private async hasBlob(origin: string, file: TownFile, verify = false): Promise<boolean> {
+    const path = this.blobPath(origin, file.sha256);
     try {
-      return (await stat(this.blobPath(origin, file.sha256))).size === file.size;
+      const info = await stat(path);
+      return info.isFile() && info.size === file.size && (!verify || matches(file, await readFile(path)));
     } catch {
       return false;
     }
@@ -311,6 +348,11 @@ export async function readAtMost(response: Response, limit: number): Promise<Uin
 async function writeAtomically(path: string, contents: string | Uint8Array): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const temporary = `${path}.${randomUUID()}.tmp`;
-  await writeFile(temporary, contents, { mode: 0o600 });
-  await rename(temporary, path);
+  try {
+    await writeFile(temporary, contents, { mode: 0o600 });
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => console.warn('Town: could not remove a temporary cache file.'));
+    throw error;
+  }
 }

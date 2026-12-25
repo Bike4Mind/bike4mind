@@ -243,7 +243,7 @@ void app.whenReady().then(async () => {
     },
     baseUrl: () => auth.getState().environment.url,
   };
-  registerTown(auth, app.getPath('userData'));
+  const disposeTown = registerTown(auth, app.getPath('userData'));
   registerUsage(auth);
   registerAmbientGlowAnalytics(auth);
   const {
@@ -393,6 +393,7 @@ void app.whenReady().then(async () => {
 
   const prepareQuit = async () => {
     quitState = 'cleaning-up';
+    disposeTown();
     const results = await Promise.allSettled([
       background.shutdown(),
       mcp.shutdown(),

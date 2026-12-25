@@ -19,12 +19,14 @@ class FakeSocket implements LiveSocket {
 let sockets: FakeSocket[];
 let sent: TownLiveEvent[];
 let live: TownLive;
+let accessExpiresAt: number | null;
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 beforeEach(() => {
   vi.useFakeTimers();
   sockets = [];
   sent = [];
+  accessExpiresAt = null;
   live = new TownLive({
     connectUrl: async () => 'wss://live.example.test/?ticket=t',
     createSocket: () => {
@@ -32,7 +34,7 @@ beforeEach(() => {
       sockets.push(socket);
       return socket;
     },
-    authExpiresAt: async () => null,
+    authExpiresAt: async () => accessExpiresAt,
     logger: { warn: () => undefined },
     send: event => sent.push(event),
   });
@@ -82,6 +84,17 @@ describe('TownLive', () => {
     expect(sockets[0].closed).toBe(true);
     await open();
     expect(sockets).toHaveLength(2);
+  });
+
+  it('reports disconnection while replacing an expiring connection', async () => {
+    accessExpiresAt = Date.now() + 90_000;
+    await open();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(sockets[0].closed).toBe(true);
+    expect(sockets).toHaveLength(2);
+    expect(sent.at(-1)).toEqual({ kind: 'ws-state', connected: false });
+    sockets[1].onopen?.({});
+    expect(sent.at(-1)).toEqual({ kind: 'ws-state', connected: true });
   });
 
   it('closes at once on an account change and pushes nothing after it', async () => {

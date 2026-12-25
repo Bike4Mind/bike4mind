@@ -1,6 +1,6 @@
 import type { Input, WebContents } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
-import { TOWN_URL, type TownChord } from '@shared/town';
+import { TOWN_SCHEME, type TownChord } from '@shared/town';
 
 type ChordInput = Pick<Input, 'type' | 'code' | 'key' | 'meta' | 'control' | 'alt' | 'shift' | 'isAutoRepeat'>;
 
@@ -14,7 +14,7 @@ export function shellChordOf(input: ChordInput, mac: boolean): TownChord | null 
   const { meta, control, alt } = input;
   if ([meta, control, alt].filter(Boolean).length !== 1) return null;
   const digit = /^Digit[1-9]$/.test(input.code) && (control || (mac ? meta : alt));
-  const sidebar = input.code === 'KeyB' && (meta || control);
+  const sidebar = (input.key === 'b' || input.key === 'B') && (meta || control);
   if (!digit && !sidebar) return null;
   return { code: input.code, key: input.key, metaKey: meta, ctrlKey: control, altKey: alt };
 }
@@ -23,7 +23,7 @@ export function shellChordOf(input: ChordInput, mac: boolean): TownChord | null 
 export function attachTownKeys(contents: WebContents, mac = process.platform === 'darwin'): void {
   contents.on('before-input-event', (event, input) => {
     const chord = shellChordOf(input, mac);
-    if (!chord || !contents.focusedFrame?.url.startsWith(TOWN_URL)) return;
+    if (!chord || !contents.focusedFrame?.url.startsWith(`${TOWN_SCHEME}://`)) return;
     event.preventDefault();
     contents.send(IPC_CHANNELS.townChord, chord);
   });
