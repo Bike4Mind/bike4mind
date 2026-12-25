@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -25,6 +25,11 @@ vi.mock('@client/app/hooks/data/fabFiles', () => ({
 vi.mock('@client/app/hooks/useConfirmation', () => ({ useConfirmation: () => ({ confirm: vi.fn() }) }));
 vi.mock('@client/app/contexts/UserContext', () => ({ useUser: () => ({ currentUser: null }) }));
 
+const retry = vi.fn();
+vi.mock('@client/app/hooks/data/useRetryVectorize', () => ({
+  useRetryVectorize: () => ({ mutate: retry, isPending: false }),
+}));
+
 // Real i18next, so the test exercises its default interpolation escaping.
 const i18n = i18next.createInstance();
 void i18n.use(initReactI18next).init({
@@ -42,12 +47,12 @@ const file = {
   mimeType: SupportedFabFileMimeTypes.TXT_PLAIN,
 } as IFabFileDocument;
 
-const renderActions = (fileName: string) =>
+const renderActions = (fileName: string, overrides?: Partial<IFabFileDocument>) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
       <I18nextProvider i18n={i18n}>
         <CssVarsProvider theme={appTheme}>
-          <FileBrowserItemActions file={{ ...file, fileName }} onRename={vi.fn()} />
+          <FileBrowserItemActions file={{ ...file, fileName, ...overrides }} onRename={vi.fn()} />
         </CssVarsProvider>
       </I18nextProvider>
     </QueryClientProvider>
@@ -69,5 +74,35 @@ describe('FileBrowserItemActions accessible name', () => {
       'aria-label',
       'Actions for Q&A <draft>.pdf'
     );
+  });
+});
+
+describe('FileBrowserItemActions on a searchable file', () => {
+  it('does not offer a retry with no work to do when the file has a stale error', () => {
+    renderActions('report.pdf', { vectorized: true, error: 'boom' });
+
+    fireEvent.click(screen.getByTestId('file-browser-actions-menu-btn'));
+
+    expect(screen.queryByText('Retry Vectorize')).not.toBeInTheDocument();
+  });
+});
+
+describe('FileBrowserItemActions on a file short of vectors', () => {
+  it('replaces Vectorize with a Retry that starts the repair directly', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <I18nextProvider i18n={i18n}>
+          <CssVarsProvider theme={appTheme}>
+            <FileBrowserItemActions file={{ ...file, chunkCount: 4, error: 'boom' }} onRename={vi.fn()} />
+          </CssVarsProvider>
+        </I18nextProvider>
+      </QueryClientProvider>
+    );
+
+    fireEvent.click(screen.getByTestId('file-browser-actions-menu-btn'));
+    expect(screen.queryByText('Retry Vectorize')).toBeNull();
+    fireEvent.click(screen.getByTestId('file-browser-retry-vectorize-item'));
+
+    expect(retry).toHaveBeenCalledWith('f1');
   });
 });

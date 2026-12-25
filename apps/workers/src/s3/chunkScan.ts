@@ -11,8 +11,9 @@ import {
   CHUNK_STALL_REASONS,
   LEGACY_CHUNK_STALL_NOTES,
   MAX_VECTORIZE_REPAIR_ATTEMPTS,
+  isFreeRescue,
+  VECTOR_REPAIR_MIN_AGE_MS,
   OWNER_ACTION_VECTORIZE_CAUSES,
-  type VectorizeFailureCause,
 } from '@bike4mind/common';
 
 /** Only rescue files older than this, to avoid racing a webhook that is about to arrive. */
@@ -342,12 +343,7 @@ export const buildStrandedVectorizeScanFilter = (cutoff: Date, staleClaimBefore?
     : { isChunking: { $ne: true } }),
 });
 
-/** A rescue is free unless the file was also refused for a reason only its owner can clear. */
-export const isFreeRescue = (cause?: VectorizeFailureCause | null) =>
-  !cause || !OWNER_ACTION_VECTORIZE_CAUSES.includes(cause);
-
-/** Age before a file still short of vectors counts as stuck rather than in flight. */
-export const VECTOR_REPAIR_MIN_AGE_MS = 6 * 60 * 60_000;
+export { isFreeRescue, VECTOR_REPAIR_MIN_AGE_MS };
 
 /**
  * Files whose chunks were committed but never all got vectors, whatever the cause. Selects on

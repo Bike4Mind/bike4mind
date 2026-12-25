@@ -703,6 +703,24 @@ export const OWNER_ACTION_VECTORIZE_CAUSES: VectorizeFailureCause[] = ['credits'
 
 export const MAX_VECTORIZE_REPAIR_ATTEMPTS = 3;
 
+/** Age before a file still short of vectors counts as stuck rather than in flight. */
+export const VECTOR_REPAIR_MIN_AGE_MS = 6 * 60 * 60_000;
+
+/** The fields an owner Retry overwrites, as they were before it. */
+export type VectorizeRetrySnapshot = Pick<
+  IFabFile,
+  | 'chunked'
+  | 'chunkStallReason'
+  | 'vectorizeFailureCause'
+  | 'vectorizeRepairAttempts'
+  | 'vectorizeRepairAttemptedAt'
+  | 'vectorsPendingSince'
+>;
+
+/** A rescue is free unless the file was also refused for a reason only its owner can clear. */
+export const isFreeRescue = (cause?: VectorizeFailureCause | null) =>
+  !cause || !OWNER_ACTION_VECTORIZE_CAUSES.includes(cause);
+
 export const hasChunkContent = (file: { vectorized?: boolean; chunkCount?: number | null }): boolean =>
   Boolean(file.vectorized) || (file.chunkCount ?? 0) > 0;
 
@@ -1868,6 +1886,10 @@ export interface IFabFileRepository extends IBaseRepository<IFabFileDocument> {
    */
   markUploaded(fabFileId: string): Promise<void>;
   markFailedIfNotAlready(fabFileId: string, errorMessage: string): Promise<boolean>;
+  /** Starts an owner Retry; null when the file needs none or one is already running. */
+  claimVectorizeRetry(fabFileId: string, attemptedAt: Date): Promise<VectorizeRetrySnapshot | null>;
+  /** Puts the failure state back when a claimed Retry could not be queued. */
+  restoreVectorizeRetry(fabFileId: string, attemptedAt: Date, previous: VectorizeRetrySnapshot): Promise<void>;
   /** Records a failure for the current chunk set and returns whether it wrote the first error. */
   recordVectorizeFailure(
     fabFileId: string,

@@ -972,6 +972,7 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/files/getFabFileNameById` | GET | jwt+key | `files:read` | - | no | - | 1: `utils/filesAPICalls.ts` |
 | `/api/files/presigned-url` | GET | jwt+key | `files:read` | - | no | - | 3: `hooks/data/fabFileMutations.ts`, `hooks/data/fabFileQueries.ts`, `utils/filesAPICalls.ts` |
 | `/api/files/reprocess` | POST | jwt+key | `files:write` | - | no | - | 2: `hooks/data/dataLakes.ts`, `hooks/data/fabFileMutations.ts` |
+| `/api/files/retry-vectorize` | POST | jwt | `files:write` | - | no | - | 1: `hooks/data/useRetryVectorize.ts` |
 | `/api/files/search` | GET | jwt+key | `files:read` | - | no | - | 1: `hooks/data/fabFileSearch.ts` |
 | `/api/files/tags` | GET, POST | jwt+key | `files:read`, `files:write` | - | no | - | 1: `hooks/data/tag.ts` |
 | `/api/files/tags/[id]` | PUT, DELETE | jwt+key | `files:write` | - | no | - | 1: `hooks/data/tag.ts` |

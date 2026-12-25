@@ -61,7 +61,7 @@ const h = vi.hoisted(() => {
     userFindById: vi.fn(async () => ({ id: 'u1' })),
     // The lease acquire: truthy doc = claim won (acquired). Default wins; a test overrides it to null
     // to exercise a superseded/duplicate delivery bailing out.
-    fabFileFindOneAndUpdate: vi.fn(async () => ({ _id: 'ff1' })),
+    fabFileFindOneAndUpdate: vi.fn(async (): Promise<{ _id: string } | null> => ({ _id: 'ff1' })),
     selfHostOpenSearchEnabled: vi.fn(() => false),
     recomputeFileChunkPolicyConflict: vi.fn(async () => null),
     detectAdmissionDuplicates: vi.fn(async () => [] as unknown[]),
@@ -97,6 +97,7 @@ vi.mock('@bike4mind/database', () => ({
   fabFileRepository: {
     shareable: { findAccessibleById: h.findAccessibleById },
     markFailedIfNotAlready: h.markFailedIfNotAlready,
+    recordVectorizeFailure: vi.fn(async () => false),
     supersedeFailureError: h.supersedeFailureError,
     update: h.fabFileUpdate,
     markConvergencePaused: h.markConvergencePaused,
@@ -1193,6 +1194,42 @@ describe('fabFileChunk handler - a failed vectorize enqueue must not strand the 
     );
     // Recovered: the stamp is dropped so the rescue sweep stops selecting the file.
     expect(h.fabFileUpdateOne).toHaveBeenCalledWith({ _id: 'ff1' }, { $unset: { vectorizeEnqueueFailedAt: 1 } });
+  });
+
+  it('ignores an owner Retry whose claim was cleared or replaced before delivery', async () => {
+    const attemptedAt = new Date();
+    h.fabFileFindOneAndUpdate.mockResolvedValueOnce(null);
+
+    await dispatch(makeEvent({ ...payload, retryAttemptedAt: attemptedAt.getTime() }), {} as never, mockLogger);
+
+    expect(h.fabFileFindOneAndUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ vectorizeRepairAttemptedAt: attemptedAt, chunkCount: { $gt: 0 } }),
+      expect.anything()
+    );
+    expect(h.findVectorlessChunkIds).not.toHaveBeenCalled();
+    expect(h.chunkFabfile).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { repair: false, enforceSpendWindow: false },
+    { repair: true, enforceSpendWindow: true },
+  ])('preserves Retry policy %o when resuming a legacy row without the chunked flag', async policy => {
+    const attemptedAt = new Date();
+    h.findAccessibleById.mockResolvedValue({
+      id: 'ff1',
+      chunkCount: 3,
+      vectorizeRepairAttemptedAt: attemptedAt,
+    });
+    h.findVectorlessChunkIds.mockResolvedValue(['c2']);
+
+    await dispatch(
+      makeEvent({ ...payload, ...policy, retryAttemptedAt: attemptedAt.getTime() }),
+      {} as never,
+      mockLogger
+    );
+
+    expect(h.chunkFabfile).not.toHaveBeenCalled();
+    expect(h.sendToQueue).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ ...policy, chunkIds: ['c2'] }));
   });
 
   it('re-sends only the chunks that still lack a vector', async () => {
