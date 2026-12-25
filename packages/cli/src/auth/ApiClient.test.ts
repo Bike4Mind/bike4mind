@@ -188,8 +188,7 @@ describe('ApiClient no-credential 401', () => {
 
     expect(err).toBeInstanceOf(NotAuthenticatedError);
     expect(err.name).toBe('NotAuthenticatedError');
-    expect(err.message).toContain('Authentication failed');
-    expect(err.message).not.toContain('expired');
+    expect(err.message).toBe('Authentication failed: not logged in. Please run `/login` in a `b4m` session.');
     expect(mockRefreshToken).not.toHaveBeenCalled();
   });
 
@@ -213,7 +212,7 @@ describe('ApiClient no-credential 401', () => {
     try {
       const err = await rejection(client.get('/api/sessions'));
       expect(err).toBeInstanceOf(SessionRevokedError);
-      expect(err.message).toContain('Authentication expired');
+      expect(err.message).toBe('Authentication expired. Please run `/login` in a `b4m` session.');
       expect(mockClearAuthTokens).toHaveBeenCalledWith('refresh');
       expect(stored).toBeNull();
     } finally {
@@ -511,6 +510,7 @@ describe('ApiClient 401 on a streaming completions request', () => {
     );
 
     expect(error).toBeInstanceOf(SessionRevokedError);
+    expect(error.message).toBe('Authentication failed. Please run `/login` in a `b4m` session.');
     expect(mockRefreshToken).toHaveBeenCalledTimes(1);
     expect(calls).toBe(2);
   });

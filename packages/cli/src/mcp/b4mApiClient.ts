@@ -780,7 +780,7 @@ function throwBobRefusal(body: unknown): void {
 export function mapApiError(error: unknown, baseURL: string, scope?: string): string {
   // No credential at all: name both fixes instead of "log in again".
   if (error instanceof NotAuthenticatedError) {
-    return 'not authenticated: no credential configured (set B4M_API_KEY or run `b4m login`)';
+    return 'not authenticated: no credential configured (set B4M_API_KEY or run `/login` in a `b4m` session)';
   }
   const failure = httpFailure(error);
   if (!failure) return error instanceof Error ? error.message : String(error);
@@ -790,7 +790,7 @@ export function mapApiError(error: unknown, baseURL: string, scope?: string): st
     // to Bike4Mind would not fix it, so surface the server's message instead.
     const providerKeyMessage = providerKeyFailureMessage(data);
     if (providerKeyMessage) return providerKeyMessage;
-    return 'authentication failed (run `b4m login` or set B4M_API_KEY)';
+    return 'authentication failed (run `/login` in a `b4m` session or set B4M_API_KEY)';
   }
   if (status === 403) {
     // requireFeatureEnabled answers 403 too; no key scope fixes an instance-disabled feature.

@@ -69,6 +69,16 @@ export class ApiEndpointUnconfiguredError extends Error {
   }
 }
 
+/** Thrown when `--prod` is asked for in a build that has no default service to switch to. */
+export class NoDefaultServiceError extends Error {
+  constructor() {
+    // Only a source run reads B4M_DEFAULT_API_URL at run time; a bundle has it baked in.
+    const envHint = isSourceMode() ? ', or set `B4M_DEFAULT_API_URL`' : '';
+    super(`This build has no default service. Use \`b4m --api-url <url>\` to choose a backend${envHint}.`);
+    this.name = 'NoDefaultServiceError';
+  }
+}
+
 /**
  * Resolve the API URL for a network call, failing loud when unconfigured.
  * Use this at the network boundary (constructing an `ApiClient` / `OAuthClient`)

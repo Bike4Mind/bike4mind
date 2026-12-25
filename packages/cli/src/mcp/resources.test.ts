@@ -122,7 +122,7 @@ describe('registerResources', () => {
     ).get('file')!;
 
     await expect(entry.read(new URL('b4m://file/f1'), { id: 'f1' })).rejects.toThrow(
-      'not authenticated: no credential configured (set B4M_API_KEY or run `b4m login`)'
+      'not authenticated: no credential configured (set B4M_API_KEY or run `/login` in a `b4m` session)'
     );
   });
 

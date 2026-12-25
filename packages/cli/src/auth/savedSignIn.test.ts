@@ -258,6 +258,7 @@ describe('ConfigStore.reloadAuthTokens', () => {
   });
 
   it("never hands this environment another environment's sign-in", async () => {
+    vi.stubEnv('B4M_DEFAULT_API_URL', 'https://app.example.com');
     const custom = { ...stale, accessToken: 'access-custom', refreshToken: 'refresh-custom' };
     const prod = { ...stale, accessToken: 'access-prod', refreshToken: 'refresh-prod' };
     const setup = new ConfigStore(configPath);

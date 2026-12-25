@@ -72,7 +72,7 @@ The CLI picks its backend in this order: a custom URL you saved, then the build-
 
 - `--api-url <url>` saves `<url>` as your custom URL, clears your sign-in, and exits.
 - `--dev` saves `http://localhost:3000` as your custom URL. `--dev` and `--prod` keep a separate sign-in for each backend.
-- `--prod` removes the custom URL so the build-time default applies. In a source run without `B4M_DEFAULT_API_URL`, that is the local dev server again.
+- `--prod` removes the custom URL so the build-time default applies. In a source run without `B4M_DEFAULT_API_URL`, or a build made without it, there is no default to switch to: `--prod` stops with an error and changes nothing.
 
 See [Commands](./commands.md).
 
