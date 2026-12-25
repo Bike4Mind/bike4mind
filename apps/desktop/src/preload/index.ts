@@ -167,11 +167,11 @@ const api: DesktopApi = {
   town: {
     availability: () => ipcRenderer.invoke(IPC_CHANNELS.townAvailability),
     prepare: () => ipcRenderer.invoke(IPC_CHANNELS.townPrepare),
-    request: request => ipcRenderer.invoke(IPC_CHANNELS.townRequest, request),
-    openExternal: url => ipcRenderer.invoke(IPC_CHANNELS.townOpenExternal, url),
-    setVisible: visible => ipcRenderer.invoke(IPC_CHANNELS.townSetVisible, visible),
+    request: (viewId, request) => ipcRenderer.invoke(IPC_CHANNELS.townRequest, viewId, request),
+    openExternal: (viewId, url) => ipcRenderer.invoke(IPC_CHANNELS.townOpenExternal, viewId, url),
+    setVisible: (viewId, visible) => ipcRenderer.invoke(IPC_CHANNELS.townSetVisible, viewId, visible),
     onLive: listener => {
-      const handler = (_event: unknown, event: TownLiveEvent) => listener(event);
+      const handler = (_event: unknown, viewId: string, event: TownLiveEvent) => listener(viewId, event);
       ipcRenderer.on(IPC_CHANNELS.townLive, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.townLive, handler);
     },

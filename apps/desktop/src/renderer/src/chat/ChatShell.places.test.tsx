@@ -174,14 +174,17 @@ const press = (init: KeyboardEventInit) =>
     window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
   });
 
-async function mount(launch?: ComponentProps<typeof ChatShell>['launch']) {
+async function mount(
+  launch?: ComponentProps<typeof ChatShell>['launch'],
+  auth?: ComponentProps<typeof ChatShell>['auth']
+) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
     root?.render(
       <CssVarsProvider theme={desktopTheme}>
-        <ChatShell launch={launch} />
+        <ChatShell launch={launch} auth={auth} />
       </CssVarsProvider>
     );
   });
@@ -481,32 +484,61 @@ describe('the Files place', () => {
 });
 
 describe('the Town place', () => {
-  const offer = (town: string) =>
+  const auth = {
+    status: 'signed-in',
+    busy: 'idle',
+    environment: { preset: 'custom', url: 'https://app.example.test', label: 'Fixture' },
+    user: { id: 'u1', username: 'sam' },
+    storage: 'available',
+    hostedAvailable: false,
+  } satisfies NonNullable<ComponentProps<typeof ChatShell>['auth']>;
+
+  function offer(availability: () => Promise<'available' | 'unavailable' | 'unreachable'>) {
     Object.assign(window.b4m, {
-      auth: quietBridge({
-        getState: async () => ({
-          signedIn: true,
-          environment: { preset: 'custom', url: 'https://app.example.test' },
-          user: { id: 'u1', username: 'sam' },
-        }),
+      town: quietBridge({
+        availability,
+        prepare: async () => ({ ok: true, page: { origin: 'b4m-town://account.app', viewId: 'view' } }),
       }),
-      town: quietBridge({ availability: async () => town, prepare: async () => ({ ok: true }) }),
     });
+  }
 
   it('is on the rail only where it is offered', async () => {
-    offer('unavailable');
-    await mount({ place: 'town' });
+    offer(async () => 'unavailable');
+    await mount({ place: 'town' }, auth);
     expect(find('place-rail-town-btn')).toBeNull();
     expect(el('place-rail-chat-btn').getAttribute('aria-current')).toBe('page');
     await unmount();
-    offer('available');
-    await mount();
+    offer(async () => 'available');
+    await mount(undefined, auth);
     expect(find('place-rail-town-btn')).not.toBeNull();
   });
 
-  it('opens without a sidebar, and stays loaded out of sight while another place is shown', async () => {
-    offer('available');
+  it('rechecks Town when the connection returns', async () => {
+    const availability = vi
+      .fn<() => Promise<'available' | 'unreachable'>>()
+      .mockResolvedValueOnce('unreachable')
+      .mockResolvedValue('available');
+    offer(availability);
+    await mount(undefined, auth);
+    expect(find('place-rail-town-btn')).toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(availability).toHaveBeenCalledTimes(2);
+    expect(find('place-rail-town-btn')).not.toBeNull();
+  });
+
+  it('skips Town before a user is signed in', async () => {
+    const availability = vi.fn(async () => 'available' as const);
+    offer(availability);
     await mount();
+    expect(availability).not.toHaveBeenCalled();
+    expect(find('place-rail-town-btn')).toBeNull();
+  });
+
+  it('opens without a sidebar, and stays loaded out of sight while another place is shown', async () => {
+    offer(async () => 'available');
+    await mount(undefined, auth);
     await press({ key: '8', code: 'Digit8', ctrlKey: true });
     const frame = el('town-frame');
     expect(find('sidebar-place-title')).toBeNull();

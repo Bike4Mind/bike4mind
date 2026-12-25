@@ -4,16 +4,14 @@ import type { AgentState } from './agentState';
 /**
  * Town, an optional place whose page is a bundle the signed-in server publishes. The page runs in a
  * sealed frame on its own scheme and reaches the account only by messages: the renderer checks who
- * sent one, and main decides what it may do (main/town). Nothing here carries a token, a cookie,
- * an email or a file path.
+ * sent one, and main decides what it may do (main/town). The page receives a limited account and
+ * session snapshot. Sign-in credentials stay in main.
  */
 
 /** The page contract this app speaks. A bundle built for another one is not opened. */
 export const TOWN_CONTRACT = 1;
 
 export const TOWN_SCHEME = 'b4m-town';
-export const TOWN_ORIGIN = `${TOWN_SCHEME}://app`;
-export const TOWN_URL = `${TOWN_ORIGIN}/`;
 
 export const TOWN_MAX_SESSIONS = 60;
 
@@ -77,9 +75,17 @@ export type TownHostMessage =
   | { kind: 'sessions'; sessions: TownSession[] }
   | { kind: 'visible'; visible: boolean };
 
-export type TownAvailability = 'available' | 'unavailable' | 'signed-out';
+export type TownAvailability = 'available' | 'unavailable' | 'unreachable' | 'signed-out';
 
-export type TownPrepared = { ok: true } | { ok: false; kind: 'signed-out' | 'needs-update' | 'failed'; error: string };
+export type TownPage = {
+  /** Stable for this account and server so its browser storage stays in its own origin. */
+  origin: string;
+  /** The renderer's reference to this page's current sign-in. Never sent into the frame. */
+  viewId: string;
+};
+
+export type TownPrepared =
+  { ok: true; page: TownPage } | { ok: false; kind: 'signed-out' | 'needs-update' | 'failed'; error: string };
 
 /** Pushed on `town:live` while the place is on screen. */
 export type TownLiveEvent = Extract<TownHostMessage, { kind: 'ws' | 'ws-state' }>;
@@ -94,16 +100,16 @@ export interface TownChord {
 }
 
 export interface TownApi {
-  /** Probed once per signed-in account and server, then cached. */
+  /** Successful availability is cached for the current sign-in. */
   availability(): Promise<TownAvailability>;
-  /** Fetch and verify the page's files, so TOWN_URL can be framed. */
+  /** Fetch and verify the files and return the page to frame. */
   prepare(): Promise<TownPrepared>;
   /** Main checks all of it: the method, the path against its allowlist, the body's size. */
-  request(request: { method: string; path: string; body?: unknown }): Promise<TownResponse>;
+  request(viewId: string, request: { method: string; path: string; body?: unknown }): Promise<TownResponse>;
   /** Https only; main validates. */
-  openExternal(url: string): Promise<void>;
+  openExternal(viewId: string, url: string): Promise<void>;
   /** Whether the place is on screen; realtime frames are pushed only while it is. */
-  setVisible(visible: boolean): Promise<void>;
-  onLive(listener: (event: TownLiveEvent) => void): () => void;
+  setVisible(viewId: string, visible: boolean): Promise<void>;
+  onLive(listener: (viewId: string, event: TownLiveEvent) => void): () => void;
   onChord(listener: (chord: TownChord) => void): () => void;
 }

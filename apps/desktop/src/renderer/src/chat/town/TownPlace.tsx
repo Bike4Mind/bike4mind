@@ -4,14 +4,15 @@ import Button from '@mui/joy/Button';
 import CircularProgress from '@mui/joy/CircularProgress';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import type { TownApi, TownPrepared, TownSession, TownUser } from '@shared/town';
+import type { TownApi, TownPage, TownPrepared, TownSession, TownUser } from '@shared/town';
 import { TownFrame } from './TownFrame';
 
 /** How long the page may take to say it is ready once its files are on disk. */
 export const TOWN_READY_TIMEOUT_MS = 30_000;
 
 type Failure = Extract<TownPrepared, { ok: false }>;
-type Phase = { kind: 'preparing' } | { kind: 'starting' } | { kind: 'ready' } | { kind: 'failed'; failure: Failure };
+type Phase =
+  { kind: 'preparing' } | { kind: 'starting' | 'ready'; page: TownPage } | { kind: 'failed'; failure: Failure };
 
 const FAILURE_TITLE: Record<Failure['kind'], string> = {
   'signed-out': 'You are signed out',
@@ -20,10 +21,6 @@ const FAILURE_TITLE: Record<Failure['kind'], string> = {
 };
 
 const failed = (error: string): Phase => ({ kind: 'failed', failure: { ok: false, kind: 'failed', error } });
-const SIGNED_OUT: Phase = {
-  kind: 'failed',
-  failure: { ok: false, kind: 'signed-out', error: 'Sign in again to open the Town.' },
-};
 
 export interface TownPlaceProps {
   api: TownApi;
@@ -31,32 +28,28 @@ export interface TownPlaceProps {
   sessions: readonly TownSession[];
   /** False while the user is in another place; the page stays mounted, paused, for a while (see ChatShell). */
   active: boolean;
-  /** The session ended and the user has not signed in again. */
-  signedOut?: boolean;
   onOpenSession(sessionId: string): void;
 }
 
 /** The Town place: the server's own page in a sealed frame, or why it is not on screen. */
-export function TownPlace({ api, user, sessions, active, signedOut = false, onOpenSession }: TownPlaceProps) {
+export function TownPlace({ api, user, sessions, active, onOpenSession }: TownPlaceProps) {
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<Phase>({ kind: 'preparing' });
   const windowVisible = useWindowVisible();
 
   useEffect(() => {
-    if (signedOut) {
-      setPhase(SIGNED_OUT);
-      return;
-    }
     let live = true;
     setPhase({ kind: 'preparing' });
     api.prepare().then(
-      prepared => live && setPhase(prepared.ok ? { kind: 'starting' } : { kind: 'failed', failure: prepared }),
+      prepared =>
+        live &&
+        setPhase(prepared.ok ? { kind: 'starting', page: prepared.page } : { kind: 'failed', failure: prepared }),
       () => live && setPhase(failed('The Town could not be opened.'))
     );
     return () => {
       live = false;
     };
-  }, [api, attempt, signedOut]);
+  }, [api, attempt]);
 
   useEffect(() => {
     if (phase.kind !== 'starting') return;
@@ -74,10 +67,11 @@ export function TownPlace({ api, user, sessions, active, signedOut = false, onOp
         <TownFrame
           key={attempt}
           api={api}
+          page={phase.page}
           user={user}
           sessions={sessions}
           visible={active && windowVisible}
-          onReady={() => setPhase({ kind: 'ready' })}
+          onReady={() => setPhase({ kind: 'ready', page: phase.page })}
           onOpenSession={onOpenSession}
         />
       )}

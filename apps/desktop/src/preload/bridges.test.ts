@@ -71,15 +71,15 @@ describe('the main preload Town bridge', () => {
     const request = { method: 'GET', path: '/api/agents' };
     await town.availability();
     await town.prepare();
-    await town.request(request);
-    await town.openExternal('https://example.com/');
-    await town.setVisible(true);
+    await town.request('view', request);
+    await town.openExternal('view', 'https://example.com/');
+    await town.setVisible('view', true);
     expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
       [IPC_CHANNELS.townAvailability],
       [IPC_CHANNELS.townPrepare],
-      [IPC_CHANNELS.townRequest, request],
-      [IPC_CHANNELS.townOpenExternal, 'https://example.com/'],
-      [IPC_CHANNELS.townSetVisible, true],
+      [IPC_CHANNELS.townRequest, 'view', request],
+      [IPC_CHANNELS.townOpenExternal, 'view', 'https://example.com/'],
+      [IPC_CHANNELS.townSetVisible, 'view', true],
     ]);
     for (const [name, channel] of [
       ['onLive', IPC_CHANNELS.townLive],
@@ -89,8 +89,9 @@ describe('the main preload Town bridge', () => {
       const unsubscribe = town[name](listener) as () => void;
       const [subscribed, handler] = vi.mocked(ipcRenderer.on).mock.calls.at(-1)!;
       expect(subscribed).toBe(channel);
-      (handler as (event: unknown, payload: unknown) => void)({}, 'pushed');
-      expect(listener).toHaveBeenCalledWith('pushed');
+      const args = name === 'onLive' ? ['view', 'pushed'] : ['pushed'];
+      (handler as (event: unknown, ...payload: unknown[]) => void)({}, ...args);
+      expect(listener).toHaveBeenCalledWith(...args);
       unsubscribe();
       expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, handler);
     }

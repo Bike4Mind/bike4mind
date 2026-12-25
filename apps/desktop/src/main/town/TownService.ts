@@ -1,41 +1,49 @@
-import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
-import { townExternalUrlSchema, type TownAvailability, type TownPrepared, type TownResponse } from '@shared/town';
-import { isExternallyOpenable } from '@shared/externalLinks';
+import { createHash, randomUUID } from 'node:crypto';
+import { isAxiosError } from 'axios';
+import { NotAuthenticatedError, SessionRevokedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
+import {
+  TOWN_SCHEME,
+  townExternalUrlSchema,
+  type TownAvailability,
+  type TownPage,
+  type TownPrepared,
+  type TownResponse,
+} from '@shared/town';
 import type { TownBundle, TownBundleStore, TownFileRead } from './TownBundleStore';
 import { TownRelay } from './TownRelay';
-import type { TownStorageOwner } from './townStorageReset';
 
 const PROBE_PATH = '/api/premium-tavern/quests';
 const PROBE_TIMEOUT_MS = 30_000;
 
+type TownApiClient = Pick<AuthenticatedApiClient, 'get' | 'getAxiosInstance'>;
+
 export interface TownServiceDeps {
-  /** The signed-in account and server, or null when signed out. Availability is cached per key. */
+  /** The signed-in account and server, or null when signed out. */
   scopeKey(): string | null;
-  /** A client bound to the current session, or null when signed out. */
-  api(): Pick<AuthenticatedApiClient, 'get' | 'getAxiosInstance'> | null;
+  api(): TownApiClient | null;
   serverUrl(): string;
   store: Pick<TownBundleStore, 'peek' | 'load' | 'readFile'>;
-  /** Whose data the page's own storage holds. */
-  storageOwner: Pick<TownStorageOwner, 'is' | 'set'>;
-  openExternal(url: string): void;
+  openExternal(url: string): Promise<void>;
 }
+
+export type ActiveTownPage = { page: TownPage; bundle: TownBundle; serverUrl: string };
 
 const SIGNED_OUT: TownPrepared = {
   ok: false,
   kind: 'signed-out',
   error: 'You are signed out. Sign in again to open the Town.',
 };
+const NOT_PREPARED: TownResponse = { ok: false, status: 401, error: 'This Town page is no longer open.' };
 
-/** What the `town:*` IPC handlers answer. Every payload is parsed here; nothing here throws. */
+/** Availability, verified page and requests for the current desktop sign-in. */
 export class TownService {
-  private availabilityCache: { scope: string; value: TownAvailability } | null = null;
-  /** `resetFor` is the account the page's storage has yet to be emptied for. */
-  private active: { bundle: TownBundle; serverUrl: string; resetFor: string | null } | null = null;
-  /** Aborted by every sign-out and account switch: nothing started before one answers after it. */
+  private available = false;
+  private probe: Promise<TownAvailability> | null = null;
+  private active: ActiveTownPage | null = null;
   private session = new AbortController();
   private lastScope: string | null;
   private readonly relay = new TownRelay(() => {
-    const api = this.deps.scopeKey() ? this.deps.api() : null;
+    const api = this.deps.api();
     return api && { api, signal: this.session.signal };
   });
 
@@ -44,36 +52,68 @@ export class TownService {
   }
 
   async availability(): Promise<TownAvailability> {
-    const scope = this.deps.scopeKey();
     const api = this.deps.api();
-    if (!scope || !api) return 'signed-out';
-    if (this.availabilityCache?.scope === scope) return this.availabilityCache.value;
     const { signal } = this.session;
-    const [served, published] = await Promise.all([
-      api.get<unknown>(PROBE_PATH, { timeout: PROBE_TIMEOUT_MS, signal, maxRedirects: 0 }).then(
-        () => true,
-        () => false
-      ),
-      this.deps.store.peek(this.deps.serverUrl()),
-    ]);
+    if (!this.lastScope || !api || signal.aborted) return 'signed-out';
+    if (this.available) return 'available';
+    if (this.probe) {
+      const value = await this.probe;
+      return signal.aborted ? 'signed-out' : value;
+    }
+
+    const probe = this.checkAvailability(api, this.deps.serverUrl(), signal);
+    this.probe = probe;
+    try {
+      const value = await probe;
+      if (signal.aborted) return 'signed-out';
+      this.available = value === 'available';
+      return value;
+    } finally {
+      if (this.probe === probe) this.probe = null;
+    }
+  }
+
+  private async checkAvailability(
+    api: TownApiClient,
+    serverUrl: string,
+    signal: AbortSignal
+  ): Promise<TownAvailability> {
+    try {
+      await api.get(PROBE_PATH, { timeout: PROBE_TIMEOUT_MS, signal, maxRedirects: 0 });
+    } catch (error) {
+      if (error instanceof NotAuthenticatedError || error instanceof SessionRevokedError) return 'signed-out';
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      return status === undefined || status === 408 || status === 429 || status >= 500 ? 'unreachable' : 'unavailable';
+    }
     if (signal.aborted) return 'signed-out';
-    // A bundle this app is too old for still shows the place, which then says so.
-    const value =
-      served && (published.status === 'ok' || published.status === 'needs-update') ? 'available' : 'unavailable';
-    // A refusal can be a server that was briefly out of reach, so only a yes is kept.
-    if (value === 'available') this.availabilityCache = { scope, value };
-    return value;
+    const published = await this.deps.store.peek(serverUrl, signal);
+    switch (published.status) {
+      case 'ok':
+      case 'needs-update':
+        return 'available';
+      case 'absent':
+        return 'unavailable';
+      case 'unreachable':
+        return 'unreachable';
+    }
   }
 
   async prepare(): Promise<TownPrepared> {
-    const scope = this.deps.scopeKey();
-    if (!scope) return SIGNED_OUT;
+    const scope = this.lastScope;
     const { signal } = this.session;
+    if (!scope || signal.aborted) return SIGNED_OUT;
+    const availability = await this.availability();
+    if (signal.aborted || availability === 'signed-out') return SIGNED_OUT;
+    if (availability !== 'available') {
+      return {
+        ok: false,
+        kind: 'failed',
+        error:
+          availability === 'unavailable' ? 'This server does not offer the Town.' : 'The server could not be reached.',
+      };
+    }
     const serverUrl = this.deps.serverUrl();
-    const [load, ownStorage] = await Promise.all([
-      this.deps.store.load(serverUrl).catch(() => ({ status: 'unreachable' as const })),
-      this.deps.storageOwner.is(scope),
-    ]);
+    const load = await this.deps.store.load(serverUrl, signal).catch(() => ({ status: 'unreachable' as const }));
     if (signal.aborted) return SIGNED_OUT;
     if (load.status === 'needs-update') {
       return { ok: false, kind: 'needs-update', error: 'The Town needs a newer version of this app.' };
@@ -88,49 +128,58 @@ export class TownService {
             : 'The Town could not be downloaded. Check your connection and try again.',
       };
     }
-    this.active = { bundle: load.bundle, serverUrl, resetFor: ownStorage ? null : scope };
-    return { ok: true };
+
+    const page = this.active?.page ?? pageFor(scope);
+    this.active = { page, bundle: load.bundle, serverUrl };
+    return { ok: true, page };
   }
 
-  request(raw: unknown): Promise<TownResponse> {
-    return this.relay.request(raw);
+  isCurrentView(viewId: unknown): viewId is string {
+    return this.active !== null && this.active.page.viewId === viewId;
   }
 
-  openExternal(raw: unknown): void {
+  request(viewId: unknown, raw: unknown): Promise<TownResponse> {
+    return this.isCurrentView(viewId) ? this.relay.request(raw) : Promise.resolve(NOT_PREPARED);
+  }
+
+  async openExternal(viewId: unknown, raw: unknown): Promise<void> {
+    if (!this.isCurrentView(viewId)) return;
     const url = townExternalUrlSchema.safeParse(raw);
-    if (url.success && isExternallyOpenable(url.data)) this.deps.openExternal(url.data);
+    if (!url.success) return;
+    try {
+      await this.deps.openExternal(url.data);
+    } catch {
+      console.warn('Town: could not open the external link.');
+    }
   }
 
-  activeBundle(): TownBundle | null {
-    return this.active?.bundle ?? null;
+  activePage(): ActiveTownPage | null {
+    return this.active;
   }
 
-  /** Ends the storage reset, or null when the storage is already this account's. */
-  storageReset(): (() => Promise<void>) | null {
-    const { active } = this;
-    const scope = active?.resetFor;
-    if (!active || !scope) return null;
-    return async () => {
-      active.resetFor = null;
-      // Unsaved, the next launch only empties it once more.
-      await this.deps.storageOwner.set(scope).catch(() => undefined);
-    };
+  readFile({ serverUrl, bundle }: ActiveTownPage, path: string): Promise<TownFileRead> {
+    return this.deps.store.readFile(serverUrl, bundle, path);
   }
 
-  readFile(bundle: TownBundle, path: string): Promise<TownFileRead> {
-    if (!this.active) return Promise.resolve({ status: 'not_found' });
-    return this.deps.store.readFile(this.active.serverUrl, bundle, path);
-  }
-
-  /** Call on every auth change. True when the account, or whether there is one, changed. */
+  /** True when the account, server or sign-in status changed. */
   scopeChanged(): boolean {
     const next = this.deps.scopeKey();
     if (next === this.lastScope) return false;
-    this.lastScope = next;
-    this.session.abort();
+    this.dispose();
     this.session = new AbortController();
-    this.availabilityCache = null;
-    this.active = null;
+    this.lastScope = next;
     return true;
   }
+
+  dispose(): void {
+    this.session.abort();
+    this.probe = null;
+    this.available = false;
+    this.active = null;
+  }
+}
+
+function pageFor(scope: string): TownPage {
+  const host = createHash('sha256').update(scope).digest('hex').slice(0, 32);
+  return { origin: `${TOWN_SCHEME}://${host}.app`, viewId: randomUUID() };
 }

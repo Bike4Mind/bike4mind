@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Box from '@mui/joy/Box';
 import { useTheme } from '@mui/joy/styles';
 import {
-  TOWN_ORIGIN,
-  TOWN_URL,
   townFrameMessageSchema,
   type TownApi,
   type TownHostMessage,
+  type TownPage,
   type TownSession,
   type TownUser,
 } from '@shared/town';
@@ -38,10 +37,11 @@ function useReducedMotion(): boolean {
 }
 
 /** A click or key press just now, in this window or the frame inside it. */
-const userIsActing = () => navigator.userActivation?.isActive ?? true;
+const userIsActing = () => navigator.userActivation?.isActive === true;
 
 interface TownFrameProps {
   api: TownApi;
+  page: TownPage;
   user: TownUser;
   sessions: readonly TownSession[];
   visible: boolean;
@@ -51,7 +51,12 @@ interface TownFrameProps {
 
 /** The framed page and the messages to and from it. Main decides what a request may do; this checks who asks. */
 export function TownFrame(props: TownFrameProps) {
-  const { api, sessions, visible } = props;
+  const {
+    api,
+    page: { origin, viewId },
+    sessions,
+    visible,
+  } = props;
   const { id, name, isAdmin } = props.user;
   const theme = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
   const reducedMotion = useReducedMotion();
@@ -60,25 +65,31 @@ export function TownFrame(props: TownFrameProps) {
   const [ready, setReady] = useState(0);
   const latest = useRef(props);
   latest.current = props;
-  const post = useRef((message: TownHostMessage) => {
-    frame.current?.contentWindow?.postMessage({ town: 1, ...message }, TOWN_ORIGIN);
-  }).current;
+  const post = useCallback(
+    (message: TownHostMessage) => frame.current?.contentWindow?.postMessage({ town: 1, ...message }, origin),
+    [origin]
+  );
+  const shownSessions = useRef<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     let live = true;
+    let documentVersion = 0;
     const relay = async (requestId: string, request: { method: string; path: string; body?: unknown }) => {
-      const response = await latest.current.api
-        .request(request)
+      const version = documentVersion;
+      const response = await api
+        .request(viewId, request)
         .catch(() => ({ ok: false, status: 0, error: 'The request could not be sent.' }));
-      if (live) post({ kind: 'response', id: requestId, ...response });
+      if (live && version === documentVersion) post({ kind: 'response', id: requestId, ...response });
     };
     const onMessage = (event: MessageEvent<unknown>) => {
-      if (!frame.current || event.source !== frame.current.contentWindow || event.origin !== TOWN_ORIGIN) return;
+      if (!frame.current || event.source !== frame.current.contentWindow || event.origin !== origin) return;
       const parsed = townFrameMessageSchema.safeParse(event.data);
       if (!parsed.success) return;
       const message = parsed.data;
       switch (message.kind) {
         case 'ready':
+          documentVersion += 1;
+          shownSessions.current = new Set();
           setReady(count => count + 1);
           latest.current.onReady();
           return;
@@ -90,11 +101,19 @@ export function TownFrame(props: TownFrameProps) {
           });
           return;
         case 'open-session':
-          if (userIsActing() && latest.current.sessions.some(session => session.id === message.sessionId))
+          if (
+            latest.current.visible &&
+            userIsActing() &&
+            shownSessions.current.has(message.sessionId) &&
+            latest.current.sessions.some(session => session.id === message.sessionId)
+          ) {
             latest.current.onOpenSession(message.sessionId);
+          }
           return;
         case 'open-external':
-          if (userIsActing()) void latest.current.api.openExternal(message.url);
+          if (latest.current.visible && userIsActing()) {
+            void api.openExternal(viewId, message.url).catch(() => console.warn('Town: could not open the link.'));
+          }
           return;
       }
     };
@@ -103,9 +122,15 @@ export function TownFrame(props: TownFrameProps) {
       live = false;
       window.removeEventListener('message', onMessage);
     };
-  }, [post]);
+  }, [api, origin, post, viewId]);
 
-  useEffect(() => api.onLive(post), [api, post]);
+  useEffect(
+    () =>
+      api.onLive((id, event) => {
+        if (id === viewId && latest.current.visible) post(event);
+      }),
+    [api, post, viewId]
+  );
 
   // The shell's chords are bound on this window, which hears no keys while the frame has them.
   useEffect(
@@ -133,11 +158,11 @@ export function TownFrame(props: TownFrameProps) {
 
   useEffect(() => {
     if (!ready || !visible) return;
-    void api.setVisible(true);
+    void api.setVisible(viewId, true).catch(() => console.warn('Town: could not start live updates.'));
     return () => {
-      void api.setVisible(false);
+      void api.setVisible(viewId, false).catch(() => console.warn('Town: could not pause live updates.'));
     };
-  }, [api, ready, visible]);
+  }, [api, ready, viewId, visible]);
 
   const snapshot = useMemo(() => JSON.stringify(sessions), [sessions]);
   const sent = useRef<{ ready: number; snapshot: string; at: number }>({ ready: 0, snapshot: '', at: 0 });
@@ -147,7 +172,9 @@ export function TownFrame(props: TownFrameProps) {
     const timer = setTimeout(
       () => {
         sent.current = { ready, snapshot, at: Date.now() };
-        post({ kind: 'sessions', sessions: JSON.parse(snapshot) as TownSession[] });
+        const sessions = [...latest.current.sessions];
+        shownSessions.current = new Set(sessions.map(session => session.id));
+        post({ kind: 'sessions', sessions });
       },
       Math.max(0, wait)
     );
@@ -158,7 +185,7 @@ export function TownFrame(props: TownFrameProps) {
     <Box
       component="iframe"
       ref={frame}
-      src={TOWN_URL}
+      src={`${origin}/`}
       title="Town"
       sandbox={FRAME_SANDBOX}
       allow="clipboard-write; autoplay"

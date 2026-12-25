@@ -11,8 +11,9 @@ export function useTownMounted(active: boolean): boolean {
       setKept(true);
       return;
     }
+    if (!kept) return;
     const timer = setTimeout(() => setKept(false), TOWN_KEEP_MS);
     return () => clearTimeout(timer);
-  }, [active]);
+  }, [active, kept]);
   return active || kept;
 }

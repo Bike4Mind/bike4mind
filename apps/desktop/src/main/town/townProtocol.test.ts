@@ -9,38 +9,42 @@ const bundle: TownBundle = {
   files: new Map(files.map(entry => [entry.path, entry])),
 };
 
-function handler(
-  active: TownBundle | null = bundle,
-  status: TownFileRead['status'] = 'ok',
-  storageReset: () => (() => Promise<void>) | null = () => null
-) {
-  const readFile = vi.fn(async (_bundle: TownBundle, path: string): Promise<TownFileRead> => {
+const origin = 'b4m-town://account.app';
+const page = { origin, viewId: 'view-a' };
+
+function handler(active: TownBundle | null = bundle, status: TownFileRead['status'] = 'ok') {
+  const activePage = active && { page, bundle: active, serverUrl: 'https://app.example.test' };
+  const readFile = vi.fn(async (_active: typeof activePage, path: string): Promise<TownFileRead> => {
     if (status !== 'ok') return { status };
     return bundle.files.has(path) ? { status: 'ok', bytes: new Uint8Array([120]) } : { status: 'not_found' };
   });
-  const handle = createTownRequestHandler({ activeBundle: () => active, readFile, storageReset });
-  return { readFile, get: (url: string, method = 'GET') => handle(new Request(url, { method })) };
+  const handle = createTownRequestHandler({ activePage: () => activePage, readFile });
+  return { activePage, readFile, get: (url: string, method = 'GET') => handle(new Request(url, { method })) };
 }
 
 describe('the town scheme', () => {
   it('serves the entry at the root, and each file under the type its name says', async () => {
-    const { get, readFile } = handler();
-    const root = await get('b4m-town://app/');
+    const { activePage, get, readFile } = handler();
+    const root = await get('b4m-town://account.app/');
     expect(root.status).toBe(200);
     expect(root.headers.get('content-type')).toBe('text/html; charset=utf-8');
-    expect(readFile).toHaveBeenCalledWith(bundle, 'index.html');
-    expect((await get('b4m-town://app/assets/app.js?v=1')).headers.get('content-type')).toMatch(/^text\/javascript/);
-    expect((await get('b4m-town://app/assets/a%20b.png')).headers.get('content-type')).toBe('image/png');
-    expect((await get('b4m-town://app/assets/data.exe')).headers.get('content-type')).toBe('application/octet-stream');
+    expect(readFile).toHaveBeenCalledWith(activePage, 'index.html');
+    expect((await get('b4m-town://account.app/assets/app.js?v=1')).headers.get('content-type')).toMatch(
+      /^text\/javascript/
+    );
+    expect((await get('b4m-town://account.app/assets/a%20b.png')).headers.get('content-type')).toBe('image/png');
+    expect((await get('b4m-town://account.app/assets/data.exe')).headers.get('content-type')).toBe(
+      'application/octet-stream'
+    );
   });
 
   it('puts the policy and nosniff on every answer, refusals included', async () => {
     const answers = [
-      await handler().get('b4m-town://app/'),
-      await handler().get('b4m-town://app/missing.js'),
-      await handler().get('b4m-town://app/', 'POST'),
-      await handler(null).get('b4m-town://app/'),
-      await handler(bundle, 'corrupt').get('b4m-town://app/'),
+      await handler().get('b4m-town://account.app/'),
+      await handler().get('b4m-town://account.app/missing.js'),
+      await handler().get('b4m-town://account.app/', 'POST'),
+      await handler(null).get('b4m-town://account.app/'),
+      await handler(bundle, 'corrupt').get('b4m-town://account.app/'),
     ];
     expect(answers.map(answer => answer.status)).toEqual([200, 404, 405, 404, 500]);
     for (const { headers } of answers) {
@@ -57,29 +61,33 @@ describe('the town scheme', () => {
     expect(TOWN_CSP).not.toMatch(/https?:|wss?:|\*|eval/);
   });
 
-  it("serves only the page that empties the storage until another account's is gone", async () => {
-    let pending = true;
-    const finish = async () => void (pending = false);
-    const { get, readFile } = handler(bundle, 'ok', () => (pending ? finish : null));
-    expect(await (await get('b4m-town://app/')).text()).toContain('/.reset.js');
-    expect(await (await get('b4m-town://app/.reset.js')).text()).toContain('localStorage.clear()');
-    expect((await get('b4m-town://app/index.html')).status).toBe(404);
-    expect((await get('b4m-town://other/.reset-done')).status).toBe(404);
-    expect(readFile).not.toHaveBeenCalled();
-    expect((await get('b4m-town://app/.reset-done')).status).toBe(200);
-    await get('b4m-town://app/');
-    expect(readFile).toHaveBeenCalledWith(bundle, 'index.html');
-    expect((await get('b4m-town://app/.reset-done')).status).toBe(404);
+  it('does not deliver a resource that finishes after a sign-out', async () => {
+    const { activePage } = handler();
+    let current = activePage;
+    const read = Promise.withResolvers<TownFileRead>();
+    const handle = createTownRequestHandler({ activePage: () => current, readFile: () => read.promise });
+    const response = handle(new Request(`${origin}/`));
+    current = null;
+    read.resolve({ status: 'ok', bytes: new Uint8Array([120]) });
+    expect((await response).status).toBe(404);
+  });
+
+  it('leaves the body empty for HEAD responses', async () => {
+    const { get } = handler();
+    const found = await get(`${origin}/`, 'HEAD');
+    const missing = await get(`${origin}/missing.js`, 'HEAD');
+    expect([found.status, missing.status]).toEqual([200, 404]);
+    expect([await found.text(), await missing.text()]).toEqual(['', '']);
   });
 
   it('refuses another host and encoded separators without reading anything', async () => {
     const { get, readFile } = handler();
     for (const url of [
       'b4m-town://other/index.html',
-      'b4m-town://app/assets%2fapp.js',
-      'b4m-town://app/assets%5Capp.js',
-      'b4m-town://app//index.html',
-      'b4m-town://app/%E0%A4%A',
+      'b4m-town://account.app/assets%2fapp.js',
+      'b4m-town://account.app/assets%5Capp.js',
+      'b4m-town://account.app//index.html',
+      'b4m-town://account.app/%E0%A4%A',
     ]) {
       expect((await get(url)).status, url).toBe(404);
     }

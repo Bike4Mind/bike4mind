@@ -147,6 +147,39 @@ describe('the last good bundle', () => {
     expect(await read(current, 'index.html')).toBe('one');
   });
 
+  it('repairs changed cached bytes while preparing the page', async () => {
+    const from = store();
+    await from.load(SERVER);
+    const blob = (await blobs()).find(path => path.endsWith(sha256('one')))!;
+    await writeFile(blob, 'bad');
+    expect(await read(from, 'index.html')).toBe('one');
+    expect(await readFile(blob, 'utf8')).toBe('one');
+  });
+
+  it('does not count a changed file as an offline bundle', async () => {
+    const from = store();
+    await from.load(SERVER);
+    const blob = (await blobs()).find(path => path.endsWith(sha256('one')))!;
+    await writeFile(blob, 'bad');
+    served = null;
+    expect(await from.load(SERVER)).toEqual({ status: 'unreachable' });
+  });
+
+  it('cancels the old origin load before the next sign-in starts', async () => {
+    const from = store();
+    const session = new AbortController();
+    fetchFile.mockImplementationOnce(
+      (_url, { signal }) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+        })
+    );
+    const before = from.load(SERVER, session.signal);
+    session.abort();
+    expect(await before).toEqual({ status: 'unreachable' });
+    expect(await from.load(SERVER, new AbortController().signal)).toMatchObject({ status: 'ok' });
+  });
+
   it('serves nothing the manifest does not list', async () => {
     expect(await read(store(), 'manifest.json')).toBe('not_found');
     expect(await read(store(), '../current.json')).toBe('not_found');
@@ -165,6 +198,7 @@ describe('townManifestSchema', () => {
     }
     expect(parse([file, file])).toBe(false);
     expect(parse([file], 'other.html')).toBe(false);
+    expect(parse([entryOf('page.js', 'x')], 'page.js')).toBe(false);
     expect(parse([{ ...file, sha256: 'nope' }])).toBe(false);
   });
 
