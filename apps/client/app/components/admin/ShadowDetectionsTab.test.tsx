@@ -153,6 +153,7 @@ const list = (over: Partial<ShadowDetectionListResponse> = {}): ShadowDetectionL
   reviewers: [],
   caseAccounts: [],
   accountActivity: [],
+  nonApiUsage: [],
   briefs: [],
   ...over,
 });
@@ -736,9 +737,78 @@ describe('ShadowDetectionsTab', () => {
     expect(within(strip).getByText('2 human, 1 automation')).toBeTruthy();
     const note = screen.getByTestId('shadow-detection-precision-note').textContent;
     expect(note).toContain(
-      'Automation grades a stale signup burst as insufficient evidence unless the signup that triggered it was suspended, reinstated or flagged by another detector, or the latest AI advisory says abuse, or says legitimate automation when that signup has spent credits.'
+      'Automation grades a stale signup burst or fast-key farming detection as insufficient evidence unless the named account was suspended, reinstated or flagged by another detector, or the latest AI advisory says abuse, or says legitimate automation when that account has spent credits. A fast-key farming detection also stays ungraded while a link to other accounts, its spend or sustained API-only use still backs it.'
     );
     expect(note).not.toContain('corroborated');
+  });
+
+  it('shows each fast-key policy version as its own card with its own precision', () => {
+    m.useShadowDetections.mockReturnValue(
+      queryResult(
+        list({
+          summary: [
+            summaryRow({
+              detector: 'fastKeyFarming',
+              policyVersion: 2,
+              confirmedAbuse: 4,
+              legitimateHuman: 1,
+              legitimateAutomation: 0,
+            }),
+            summaryRow({
+              detector: 'fastKeyFarming',
+              policyVersion: 1,
+              confirmedAbuse: 1,
+              legitimateHuman: 1,
+              legitimateAutomation: 0,
+            }),
+          ],
+        })
+      )
+    );
+    renderTab();
+    expect(screen.getByTestId('shadow-detection-summary-fastKeyFarming-v2')).toHaveTextContent('80%');
+    expect(screen.getByTestId('shadow-detection-summary-fastKeyFarming-v1')).toHaveTextContent('50%');
+  });
+
+  describe('current usage outside the API', () => {
+    const USER = 'bbbbbbbbbbbbbbbbbbbbbbbb';
+    const TEXT_ID = `shadow-detection-non-api-usage-${DETECTION_ID}`;
+    const fastKey = detection({
+      detector: 'fastKeyFarming',
+      policyVersion: 2,
+      userIds: [USER],
+      signals: [{ key: 'nonApiUsageEvents', label: 'Usage events outside the API', observed: 0, threshold: 0 }],
+    });
+    const show = (nonApiUsage: ShadowDetectionListResponse['nonApiUsage'], row = fastKey) => {
+      m.useShadowDetections.mockReturnValue(queryResult(list({ data: [row], nonApiUsage })));
+      renderTab();
+    };
+
+    it('shows the current count and latest time beside the recorded count, in the row and the dialog', async () => {
+      show([{ userId: USER, events: 12, lastAt: '2026-12-15T11:56:00.000Z' }]);
+      expect(screen.getByTestId(TEXT_ID)).toHaveTextContent(
+        /^Usage outside the API now: 12 \(0 when detected\), latest .*2026/
+      );
+      fireEvent.click(screen.getByTestId(`shadow-detection-grade-btn-${DETECTION_ID}`));
+      expect(await screen.findByTestId(`shadow-detection-dialog-non-api-usage-${DETECTION_ID}`)).toHaveTextContent(
+        'Usage outside the API now: 12 (0 when detected)'
+      );
+    });
+
+    it('tells zero from a count that could not be read', () => {
+      show([{ userId: USER, events: 0, lastAt: null }]);
+      expect(screen.getByTestId(TEXT_ID)).toHaveTextContent(/^Usage outside the API now: 0 \(0 when detected\)$/);
+    });
+
+    it('says when the count could not be read', () => {
+      show([]);
+      expect(screen.getByTestId(TEXT_ID)).toHaveTextContent('Usage outside the API now: could not be read');
+    });
+
+    it('is not shown for other detectors', () => {
+      show([], detection());
+      expect(screen.queryByTestId(TEXT_ID)).toBeNull();
+    });
   });
 
   it('lists would-not-act records without counting them as unreviewed', () => {

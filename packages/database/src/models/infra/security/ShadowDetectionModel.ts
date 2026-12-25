@@ -176,6 +176,13 @@ const directMembersOf = (record: Pick<LeanShadowDetection, 'group' | 'userIds'>)
 /** Recent records sharing a direct member that one sweep's group is matched against. */
 const CAMPAIGN_MATCH_CANDIDATES = 20;
 
+/** Detectors that link the accounts a record names to other accounts; accountCampaign is matched on direct members. */
+const ACCOUNT_LINK_DETECTORS: ShadowDetector[] = [
+  'signupNetworkBurst',
+  'signupIpLinkedToBlocked',
+  'deviceLinkedToBlocked',
+];
+
 /** Under the sidebar badge's own build timeout (packages/server-utils/src/admin/actionCounts.ts). */
 const STILL_ACTIVE_MAX_TIME_MS = 5_000;
 
@@ -918,6 +925,45 @@ class ShadowDetectionRepository {
       },
     ]).option({ maxTimeMS: FLAGGED_BY_OTHERS_MAX_TIME_MS });
     return new Set(docs.flatMap(doc => doc.userIds));
+  }
+
+  /**
+   * The detectors that link this user to other accounts: a campaign with the user as a direct member, a
+   * burst or blocked-account link naming the user, or a burst from `signupIp` whose window holds the
+   * signup (the window findBurstPeers uses). Records graded legitimate do not count.
+   */
+  async findLinkDetectors({
+    userId,
+    signupIp,
+    signedUpAt,
+  }: {
+    userId: string;
+    signupIp: string | null;
+    signedUpAt: Date;
+  }): Promise<ShadowDetector[]> {
+    const windowStart = { $subtract: ['$detectedAt', { $multiply: ['$windowMinutes', 60_000] }] };
+    return ShadowDetectionModel.distinct('detector', {
+      verdict: { $nin: ['legitimate_human', 'legitimate_automation'] },
+      $or: [
+        {
+          detector: 'accountCampaign',
+          userIds: userId,
+          'group.members': { $elemMatch: { userId, membership: 'direct' } },
+        },
+        { detector: { $in: ACCOUNT_LINK_DETECTORS }, userIds: userId },
+        ...(signupIp
+          ? [
+              {
+                detector: 'signupNetworkBurst' as const,
+                'network.ip': signupIp,
+                detectedAt: { $gte: signedUpAt },
+                windowMinutes: { $ne: null },
+                $expr: { $lte: [windowStart, signedUpAt] },
+              },
+            ]
+          : []),
+      ],
+    }).maxTimeMS(FLAGGED_BY_OTHERS_MAX_TIME_MS);
   }
 
   /**

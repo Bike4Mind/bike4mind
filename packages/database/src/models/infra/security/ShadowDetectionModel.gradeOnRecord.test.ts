@@ -186,6 +186,20 @@ describe('shadowDetectionRepository summary of a detector measured with no actio
     ]);
   });
 
+  it('counts each policy version by its own verdicts only', async () => {
+    const [first, second] = [await createUser({}), await createUser({})];
+    const v1 = await shadowDetectionRepository.record({ ...fastKey([first]), policyVersion: 1 });
+    const v2 = await shadowDetectionRepository.record({ ...fastKey([second]), policyVersion: 2 });
+    const review = { expectedRevision: 0, reason: 'Checked the account', reviewerId: 'admin1' };
+    await shadowDetectionRepository.addVerdict({ ...review, id: v1, verdict: 'legitimate_human' });
+    await shadowDetectionRepository.addVerdict({ ...review, id: v2, verdict: 'confirmed_abuse' });
+
+    await expect(shadowDetectionRepository.summarize()).resolves.toEqual([
+      expect.objectContaining({ policyVersion: 2, recorded: 1, confirmedAbuse: 1, legitimateHuman: 0 }),
+      expect.objectContaining({ policyVersion: 1, recorded: 1, confirmedAbuse: 0, legitimateHuman: 1 }),
+    ]);
+  });
+
   it('still lists a no-action record of another detector without counting its verdict', async () => {
     const suspended = await createUser({ isBanned: true, suspensionReasonCategory: 'automated_misuse' });
     await shadowDetectionRepository.record({ ...detection([suspended]), wouldAction: 'none' });

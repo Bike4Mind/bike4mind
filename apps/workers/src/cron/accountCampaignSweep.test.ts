@@ -7,7 +7,7 @@ const {
   recordCampaignGroup,
   getSettingsMap,
   sweepDeviceLinks,
-  gradeStaleSignupBursts,
+  gradeStaleDetections,
   sweepFastKeyFarming,
 } = vi.hoisted(() => ({
   sweepFastKeyFarming: vi.fn(),
@@ -16,7 +16,7 @@ const {
   findSignupFingerprintClusters: vi.fn(),
   recordCampaignGroup: vi.fn(),
   getSettingsMap: vi.fn(),
-  gradeStaleSignupBursts: vi.fn(),
+  gradeStaleDetections: vi.fn(),
 }));
 
 vi.mock('sst', () => ({ Resource: { App: { stage: 'test' } } }));
@@ -43,8 +43,9 @@ vi.mock('@workers/security/fastKeyFarming', () => ({
   liveFastKeyFarmingDeps: () => ({}),
 }));
 vi.mock('@workers/security/shadowDetectionAutoGrade', () => ({
-  gradeStaleSignupBursts,
-  liveStaleDetectionGradeDeps: (deps: unknown) => deps,
+  gradeStaleDetections,
+  AUTO_GRADED_DETECTORS: ['signupNetworkBurst', 'fastKeyFarming'],
+  liveStaleDetectionGradeDeps: (detector: string, deps: object) => ({ ...deps, detector }),
 }));
 vi.mock('@workers/utils/systemAuditWriter', () => ({ systemAuditWriter: () => vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 'mongodb://%STAGE%' } }));
@@ -88,8 +89,8 @@ beforeEach(() => {
   recordCampaignGroup.mockResolvedValue('created');
   getSettingsMap.mockResolvedValue({});
   sweepDeviceLinks.mockResolvedValue({ status: 'done', failed: 0, assessFailed: 0 });
-  sweepFastKeyFarming.mockResolvedValue({ status: 'success', checked: 0, recorded: 0, failed: 0 });
-  gradeStaleSignupBursts.mockReset().mockResolvedValue({ considered: 0 });
+  sweepFastKeyFarming.mockResolvedValue({ status: 'success', checked: 0, recorded: 0, uncorroborated: 0, failed: 0 });
+  gradeStaleDetections.mockReset().mockResolvedValue({ considered: 0 });
 });
 
 describe('toCampaignAccount', () => {
@@ -220,20 +221,35 @@ describe('handler', () => {
     expect(recordCampaignGroup).not.toHaveBeenCalled();
     expect(sweepDeviceLinks).not.toHaveBeenCalled();
     expect(sweepFastKeyFarming).not.toHaveBeenCalled();
-    expect(gradeStaleSignupBursts).toHaveBeenCalledTimes(1);
+    expect(gradeStaleDetections.mock.calls.map(([input]) => input.deps.detector)).toEqual([
+      'signupNetworkBurst',
+      'fastKeyFarming',
+    ]);
   });
 
   it('auto-grades with the configured age, defaulting to 7 days', async () => {
     await handler({}, context);
-    expect(gradeStaleSignupBursts).toHaveBeenLastCalledWith(expect.objectContaining({ afterDays: 7 }));
+    expect(gradeStaleDetections).toHaveBeenLastCalledWith(expect.objectContaining({ afterDays: 7 }));
 
     getSettingsMap.mockResolvedValue({ shadowDetectionAutoGradeAfterDays: 14 });
     await handler({}, context);
-    expect(gradeStaleSignupBursts).toHaveBeenLastCalledWith(expect.objectContaining({ afterDays: 14 }));
+    expect(gradeStaleDetections).toHaveBeenLastCalledWith(expect.objectContaining({ afterDays: 14 }));
+  });
+
+  it('still grades the next detector and runs the sweep when one detector fails to grade', async () => {
+    gradeStaleDetections.mockRejectedValueOnce(new Error('read failed'));
+
+    await handler({}, context);
+
+    expect(gradeStaleDetections).toHaveBeenLastCalledWith(
+      expect.objectContaining({ deps: expect.objectContaining({ detector: 'fastKeyFarming' }) })
+    );
+    expect(gradeStaleDetections).toHaveBeenCalledTimes(2);
+    expect(recordCampaignGroup).toHaveBeenCalledTimes(1);
   });
 
   it('still runs the campaign sweep when the auto-grade throws', async () => {
-    gradeStaleSignupBursts.mockRejectedValue(new Error('read failed'));
+    gradeStaleDetections.mockRejectedValue(new Error('read failed'));
 
     await handler({}, context);
 

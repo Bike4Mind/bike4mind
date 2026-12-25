@@ -18,6 +18,8 @@ import {
   IModelDayMargin,
   ISettlementOverHold,
   IUserUsageActivity,
+  INonApiUsage,
+  IUsageMinute,
   IOwnerSpendDay,
   IOwnerSpendFeature,
   IOwnerSpendMember,
@@ -90,6 +92,9 @@ const SPEND_MODEL_LIMIT = 100;
 
 // Spend explorer scans can span a year of events; stop a runaway one instead of holding a connection.
 const SPEND_EXPLORER_MAX_TIME_MS = 20_000;
+/** Served to the admin Detections page. */
+const NON_API_USAGE_MAX_TIME_MS = 5_000;
+const USAGE_TIMELINE_MAX_TIME_MS = 20_000;
 
 const EXECUTED_MODEL_FIELDS = {
   executedProvider: '$_id.executedProvider',
@@ -585,6 +590,36 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
       },
     ]);
     return Object.fromEntries(rows.map(row => [String(row._id), row.credits]));
+  }
+
+  async usageTimelineByUser(userId: string, from: Date, to: Date): Promise<IUsageMinute[]> {
+    const nonApi = { $eq: [{ $ifNull: ['$apiKeyId', null] }, null] };
+    return this.model
+      .aggregate<IUsageMinute>([
+        { $match: { userId, createdAt: { $gte: from, $lt: to } } },
+        {
+          $group: {
+            _id: { $dateTrunc: { date: '$createdAt', unit: 'minute' } },
+            credits: { $sum: { $subtract: ['$creditsCharged', { $ifNull: ['$writtenOffCredits', 0] }] } },
+            apiEvents: { $sum: { $cond: [nonApi, 0, 1] } },
+            nonApiEvents: { $sum: { $cond: [nonApi, 1, 0] } },
+          },
+        },
+        { $sort: { _id: 1 } },
+        { $project: { _id: 0, at: '$_id', credits: 1, apiEvents: 1, nonApiEvents: 1 } },
+      ])
+      .option({ maxTimeMS: USAGE_TIMELINE_MAX_TIME_MS });
+  }
+
+  async nonApiUsageByUsers(userIds: string[]): Promise<Record<string, INonApiUsage>> {
+    if (userIds.length === 0) return {};
+    const rows = await this.model
+      .aggregate<{ _id: string; events: number; lastAt: Date }>([
+        { $match: { userId: { $in: userIds }, apiKeyId: null } },
+        { $group: { _id: '$userId', events: { $sum: 1 }, lastAt: { $max: '$createdAt' } } },
+      ])
+      .option({ maxTimeMS: NON_API_USAGE_MAX_TIME_MS });
+    return Object.fromEntries(rows.map(({ _id, events, lastAt }) => [String(_id), { events, lastAt }]));
   }
 
   /**
