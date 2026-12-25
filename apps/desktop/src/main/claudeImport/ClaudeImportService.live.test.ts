@@ -6,7 +6,8 @@ import { IPC_CHANNELS } from '@shared/ipc';
 import { SessionStore } from '../chat/SessionStore';
 import { sessionScopeKey, type SessionScope } from '../chat/sessionScope';
 import { importScopeTag } from './ClaudeCodeSync';
-import { ClaudeImportService, type LiveApi } from './ClaudeImportService';
+import { ClaudeImportService } from './ClaudeImportService';
+import type { LiveApi } from './webLiveConnect';
 import { backoffDelay, type LiveSocket } from './WebLiveSocket';
 import { webSessionId } from './WebSessionSync';
 

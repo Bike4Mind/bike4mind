@@ -49,6 +49,8 @@ export interface WebLiveSocketDeps {
   onMessage(data: string): void;
   /** `reconnect` on every open after the first of a `start()`: frames sent meanwhile were lost. */
   onOpen(kind: 'first' | 'reconnect'): void;
+  /** An open socket is gone, whether it dropped, is being replaced or was stopped. */
+  onClosed?(): void;
   logger: { warn(message: string): void };
   random?: () => number;
 }
@@ -89,8 +91,10 @@ export class WebLiveSocket {
 
   stop(): void {
     this.generation++;
+    const wasOpen = this.state === 'open';
     this.state = 'stopped';
     this.clearTimers();
+    if (wasOpen) this.deps.onClosed?.();
     const socket = this.socket;
     this.socket = null;
     if (socket) this.detachAndClose(socket);
@@ -144,6 +148,7 @@ export class WebLiveSocket {
     socket.onclose = () => {
       if (generation !== this.generation) return;
       this.socket = null;
+      if (openedAt !== null) this.deps.onClosed?.();
       if (openedAt !== null && Date.now() - openedAt >= STABLE_OPEN_MS) this.failures = 0;
       this.retry();
     };
@@ -200,6 +205,7 @@ export class WebLiveSocket {
     const socket = this.socket;
     this.socket = null;
     if (socket) this.detachAndClose(socket);
+    if (this.state === 'open') this.deps.onClosed?.();
     void this.connect();
   }
 
