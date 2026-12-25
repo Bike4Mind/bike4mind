@@ -8,7 +8,12 @@ import {
   embeddingBackendForModel,
 } from '@bike4mind/utils/embeddingProviders';
 import type { NewAccountSpendCapAdapters } from '../creditService/newAccountSpendCap';
-import type { ISpendFreezeRepository, IUserApiKeyRepository, UserLimitEventKind } from '@bike4mind/common';
+import type {
+  CheapLaneTurn,
+  ISpendFreezeRepository,
+  IUserApiKeyRepository,
+  UserLimitEventKind,
+} from '@bike4mind/common';
 import type { ModerationEscalationAlert } from '../userService/moderationPolicy';
 import type { LakeSpaceMembership } from '../dataLakeService/resolveLakeReadAccess';
 
@@ -528,6 +533,18 @@ export interface IChatCompletionServiceOptions {
    * host without it bills those turns to the admin like any other chat.
    */
   adminAssistantBudget?: AdminAssistantBudget;
+  /**
+   * Set by a host that applies the cheap-lane limits to this turn (admitCheapLaneTurn,
+   * packages/server-utils/src/billing/cheapLane.ts). Absent, the turn's reservation counts against the new-account
+   * spend cap exactly as before the lane existed. `turn` is what the new-account cap checks; `maxPromptTokens`, set
+   * for a capped account taking the lane, lowers the input budget the turn's context is fitted to.
+   */
+  cheapLane?: {
+    turn: CheapLaneTurn | undefined;
+    maxPromptTokens?: number;
+    /** Told when the prompt budget was lowered to `maxPromptTokens`; for the host's metric. */
+    onPromptClamped?: (detail: { maxPromptTokens: number; modelInputWindow: number }) => void;
+  };
   /**
    * Resolve a session-activatable registry prompt's CURRENT content by id (e.g. 'triage_router').
    * Injected so the core takes no dependency on the app-layer prompt registry; the injector also

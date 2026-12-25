@@ -37,6 +37,7 @@ import {
   type IUserDocument,
   normalizeMultimodalMessages,
   BadRequestError,
+  UnprocessableEntityError,
   EmptyConversationError,
   hasReadableConversationMessage,
   HTTPError,
@@ -274,6 +275,11 @@ export interface CompletionParams {
   };
   /** Whether an API key authenticated the call; needed when `apiKeyInfo` can be absent for one. Defaults to its presence. */
   viaApiKey?: boolean;
+  /**
+   * The cheap-lane prompt ceiling for a capped account (packages/server-utils/src/billing/cheapLane.ts). This path
+   * cannot trim the caller's messages, so a larger prompt is refused with a 422 before anything is held.
+   */
+  cheapLanePromptCeiling?: { maxTokens: number; onRefused?: () => void };
   /**
    * When set, this completion's credits are reserved from and settled to the
    * organization's shared pool (`ownerType: Organization`) instead of the
@@ -1121,6 +1127,15 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       completionsSupportsToolSearch(modelInfo)
     );
     const estimatedInputTokens = estimateInputTokens(messages) + estimatedToolTokens;
+    const promptCeiling = params.cheapLanePromptCeiling;
+    if (promptCeiling && estimatedInputTokens > promptCeiling.maxTokens) {
+      promptCeiling.onRefused?.();
+      throw new UnprocessableEntityError(
+        `This prompt is about ${estimatedInputTokens.toLocaleString('en-US')} tokens; the low-cost models take up to ` +
+          `${promptCeiling.maxTokens.toLocaleString('en-US')} on this account. Shorten the prompt or choose another model.`,
+        { code: 'cheap_lane_prompt_too_large', maxPromptTokens: promptCeiling.maxTokens }
+      );
+    }
     const estimatedOutputTokens = Math.min(
       maxTokens,
       options?.maxTokens ?? DEFAULT_OUTPUT_MAX_TOKENS,

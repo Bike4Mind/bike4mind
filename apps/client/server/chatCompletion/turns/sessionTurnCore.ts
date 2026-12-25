@@ -2,6 +2,7 @@ import {
   NotFoundError,
   requestPublicLakeScope,
   setFreeTierDailyCreditHeaders,
+  type CheapLaneRequest,
   type IUserDocument,
 } from '@bike4mind/common';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
@@ -13,6 +14,7 @@ import { adminRoleWithheldFor, requesterScopedUsers } from '@bike4mind/server-ut
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { requestTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { admitCheapLaneTurn, type CheapLaneAdmission } from '@bike4mind/server-utils/billing/cheapLane';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import type { ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
 import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -70,9 +72,11 @@ type CompletionOptions = ConstructorParameters<typeof ChatCompletionInvoke>[0];
 
 /**
  * The refusals every turn door runs before it writes anything, in this order: AI access,
- * spend freeze, the key's monthly cap (opt-in), the free-tier daily cap. The freeze goes first so a
- * frozen caller is not told to wait for the daily reset. With `admit`, the untrusted-key quota is
- * admitted last; the caller must release the returned grant.
+ * spend freeze, the key's monthly cap (opt-in), the cheap-lane rate limit, the free-tier daily cap. The
+ * freeze goes first so a frozen caller is not told to wait for the daily reset. With `admit`, the
+ * untrusted-key quota is admitted last; the caller must release the returned grant. With `model`, the
+ * turn is resolved against the cheap lane (packages/server-utils/src/billing/cheapLane.ts) and
+ * `onCheapLane` receives the result for a caller that runs the turn itself.
  */
 export async function runSessionTurnGates({
   caller,
@@ -81,6 +85,8 @@ export async function runSessionTurnGates({
   subscriptionsMemo,
   responseHeaders,
   admit,
+  model,
+  onCheapLane,
 }: {
   caller: SessionTurnCaller;
   billingOrganizationId: string | null | undefined;
@@ -89,6 +95,9 @@ export async function runSessionTurnGates({
   /** Receives the free-tier daily credit headers before the quota is admitted, as a 429 also carries them. */
   responseHeaders: { setHeader(name: string, value: number | string): unknown };
   admit?: { holdSlot: boolean };
+  /** The model the turn bills, when the door knows it. */
+  model?: string;
+  onCheapLane?: (admission: CheapLaneAdmission) => void;
 }): Promise<CompletionQuotaGrant> {
   const { user, logger } = caller;
   assertAiAccessAllowed(user);
@@ -96,12 +105,22 @@ export async function runSessionTurnGates({
     db: { spendFreezes: spendFreezeRepository },
   });
   if (enforceKeyMonthlySpendCap) await assertKeyMonthlySpendWithinCap(caller.apiKeyInfo?.keyId, keySpendMeterDb);
+  const cheapLaneRequest: CheapLaneRequest | undefined = model ? { model, webSession: !caller.apiKeyInfo } : undefined;
+  const cheapLane = await admitCheapLaneTurn({
+    user,
+    request: cheapLaneRequest,
+    billingOrganizationId,
+    ...(subscriptionsMemo ? { req: subscriptionsMemo } : {}),
+    logger,
+  });
+  onCheapLane?.(cheapLane);
   const dailyAllowance = await checkFreeTierDailySpendCap({
     user,
     ...(subscriptionsMemo ? { req: subscriptionsMemo } : {}),
     billingOrganizationId,
     usageEventRepository,
     logger,
+    ...(cheapLane.turn ? { cheapLane: cheapLane.turn } : {}),
   });
   setFreeTierDailyCreditHeaders(responseHeaders, dailyAllowance);
   if (!admit) return NO_COMPLETION_QUOTA;

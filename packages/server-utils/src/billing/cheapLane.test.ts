@@ -1,0 +1,186 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { TooManyRequestsError, type IUserDocument } from '@bike4mind/common';
+
+const mocks = vi.hoisted(() => ({
+  settings: {} as Record<string, unknown>,
+  tryIncrement: vi.fn(),
+  isFreeTierCapUser: vi.fn(),
+  emitCheapLaneMetric: vi.fn(async () => undefined),
+  catalog: [] as unknown[],
+}));
+
+vi.mock('@bike4mind/utils/settings', () => ({
+  getSettingsMap: vi.fn(async () => ({})),
+  getSettingsValue: (key: string) => mocks.settings[key],
+  getSettingsByNames: vi.fn(),
+}));
+vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({
+  cacheRepository: { tryIncrementWithinLimitFixedWindow: mocks.tryIncrement },
+}));
+vi.mock('@bike4mind/database/models/auth/ApiKeyModel', () => ({ apiKeyRepository: {} }));
+vi.mock('@bike4mind/auth/apiKeyService', () => ({ getEffectiveLLMApiKeys: vi.fn(async () => ({})) }));
+vi.mock('@bike4mind/llm-adapters', () => ({
+  buildApiKeyTable: vi.fn(() => ({})),
+  getAvailableModels: vi.fn(async () => mocks.catalog),
+}));
+vi.mock('./freeTierDailyCapGate', () => ({ isFreeTierCapUser: mocks.isFreeTierCapUser }));
+vi.mock('./cheapLaneMetric', () => ({ emitCheapLaneMetric: mocks.emitCheapLaneMetric }));
+
+import { admitCheapLaneTurn, CHEAP_LANE_RATE_LIMITED_ERROR_CODE, laneModelsFromCatalog } from './cheapLane';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const perToken = (usdPer1M: number) => usdPer1M / 1_000_000;
+const text = (id: string, outputUsdPer1M: number) => ({
+  id,
+  type: 'text',
+  pricing: { 1_000_000: { input: perToken(outputUsdPer1M / 5), output: perToken(outputUsdPer1M) } },
+});
+const CHEAP = text('fixture-cheap', 0.5);
+const PRICEY = text('fixture-pricey', 40);
+
+const user = (overrides: Partial<IUserDocument> = {}) =>
+  ({
+    id: 'u1',
+    isAdmin: false,
+    tags: [],
+    createdAt: new Date(Date.now() - 30 * DAY_MS),
+    ...overrides,
+  }) as IUserDocument;
+const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as Parameters<
+  typeof admitCheapLaneTurn
+>[0]['logger'];
+
+const admit = (overrides: Partial<Parameters<typeof admitCheapLaneTurn>[0]> = {}) =>
+  admitCheapLaneTurn({ user: user(), request: { model: CHEAP.id, webSession: true }, logger, ...overrides });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.settings = {
+    enforceCredits: true,
+    newAccountSpendCapDays: 7,
+    cheapLaneEnabled: true,
+    cheapLaneWebOnly: true,
+    cheapLaneMaxOutputUsdPer1M: 3,
+    cheapLaneMaxPromptTokens: 100_000,
+    cheapLaneRequestsPerMinute: 10,
+    freeTierAllowedModels: [CHEAP.id, PRICEY.id],
+  };
+  mocks.catalog = [CHEAP, PRICEY];
+  mocks.isFreeTierCapUser.mockResolvedValue(true);
+  mocks.tryIncrement.mockResolvedValue({ success: true, count: 1, expiresAt: new Date(Date.now() + 60_000) });
+});
+
+describe('admitCheapLaneTurn', () => {
+  it('reads nothing past the settings while the switch is off', async () => {
+    mocks.settings.cheapLaneEnabled = false;
+    await expect(admit()).resolves.toEqual({ turn: undefined, inLane: false, capped: false });
+    expect(mocks.tryIncrement).not.toHaveBeenCalled();
+    expect(mocks.isFreeTierCapUser).not.toHaveBeenCalled();
+  });
+
+  it('gives a free account on a lane model the lane, the prompt ceiling and the rate limit', async () => {
+    const admission = await admit();
+    expect(admission).toEqual({
+      turn: { model: CHEAP.id, webSession: true, laneModels: [CHEAP.id] },
+      inLane: true,
+      capped: true,
+      maxPromptTokens: 100_000,
+    });
+    expect(mocks.tryIncrement).toHaveBeenCalledWith('rate-limit:u1:cheap-lane-turns', 10, 60_000);
+    expect(mocks.emitCheapLaneMetric).toHaveBeenCalledWith('taken', 'none');
+  });
+
+  it('caps a young paid account too, without asking for its tier', async () => {
+    const admission = await admit({ user: user({ createdAt: new Date(Date.now() - DAY_MS) }) });
+    expect(admission.capped).toBe(true);
+    expect(mocks.isFreeTierCapUser).not.toHaveBeenCalled();
+  });
+
+  it('applies no limits to a paid account past the new-account window', async () => {
+    mocks.isFreeTierCapUser.mockResolvedValue(false);
+    const admission = await admit();
+    expect(admission).toMatchObject({ inLane: true, capped: false });
+    expect(admission.maxPromptTokens).toBeUndefined();
+    expect(mocks.tryIncrement).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an admin', { user: user({ isAdmin: true }) }],
+    ['an org-billed turn', { billingOrganizationId: 'org-1' }],
+  ])('applies no limits to %s', async (_label, overrides) => {
+    const admission = await admit(overrides);
+    expect(admission.capped).toBe(false);
+    expect(mocks.tryIncrement).not.toHaveBeenCalled();
+  });
+
+  it('answers the rate limit with the 429 shape and Retry-After', async () => {
+    mocks.tryIncrement.mockResolvedValue({ success: false, count: 10, expiresAt: new Date(Date.now() + 30_000) });
+    const error = await admit().catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(TooManyRequestsError);
+    expect((error as TooManyRequestsError).additionalInfo).toMatchObject({
+      errorCode: CHEAP_LANE_RATE_LIMITED_ERROR_CODE,
+      retryAfter: 30,
+    });
+    expect(mocks.emitCheapLaneMetric).toHaveBeenCalledWith('refused', 'requestsPerMinute');
+  });
+
+  it('turns the rate limit off at 0', async () => {
+    mocks.settings.cheapLaneRequestsPerMinute = 0;
+    await expect(admit()).resolves.toMatchObject({ inLane: true, capped: true });
+    expect(mocks.tryIncrement).not.toHaveBeenCalled();
+  });
+
+  it('does not count the turn again at a later stage of the same turn', async () => {
+    await expect(admit({ enforceRate: false })).resolves.toMatchObject({ inLane: true, maxPromptTokens: 100_000 });
+    expect(mocks.tryIncrement).not.toHaveBeenCalled();
+    expect(mocks.emitCheapLaneMetric).not.toHaveBeenCalled();
+  });
+
+  it('keeps an API-key request on the normal caps while Web Only is on, without refusing it', async () => {
+    const admission = await admit({ request: { model: CHEAP.id, webSession: false } });
+    expect(admission).toMatchObject({ inLane: false, capped: false });
+    expect(admission.turn?.laneModels).toEqual([CHEAP.id]);
+    expect(mocks.tryIncrement).not.toHaveBeenCalled();
+  });
+
+  it('returns the lane list for a frontier turn so its caps can leave lane spend out', async () => {
+    const admission = await admit({ request: { model: PRICEY.id, webSession: true } });
+    expect(admission).toMatchObject({ inLane: false, turn: { model: PRICEY.id, laneModels: [CHEAP.id] } });
+  });
+
+  it('treats a failed tier lookup as capped', async () => {
+    mocks.isFreeTierCapUser.mockRejectedValue(new Error('subscriptions unavailable'));
+    await expect(admit()).resolves.toMatchObject({ capped: true });
+  });
+
+  it('leaves every model on the normal caps when the catalog is unavailable', async () => {
+    const { getAvailableModels } = await import('@bike4mind/llm-adapters');
+    vi.mocked(getAvailableModels).mockRejectedValueOnce(new Error('catalog down'));
+    await expect(admit()).resolves.toMatchObject({ inLane: false, turn: { laneModels: [] } });
+  });
+});
+
+describe('laneModelsFromCatalog', () => {
+  it('logs a model the price guardrail keeps out once per ceiling', () => {
+    const info = vi.fn();
+    const settings = {
+      enabled: true,
+      webOnly: true,
+      listedModels: ['fixture-logged-once'],
+      maxOutputUsdPer1M: 3,
+      maxPromptTokens: 100_000,
+      dailySpendCapCredits: 0,
+      requestsPerMinute: 10,
+    };
+    const catalog = [text('fixture-logged-once', 40)];
+    expect(laneModelsFromCatalog(settings, catalog, { info } as never)).toEqual([]);
+    laneModelsFromCatalog(settings, catalog, { info } as never);
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(info.mock.calls[0][1]).toMatchObject({
+      model: 'fixture-logged-once',
+      outputUsdPer1M: 40,
+      ceilingUsdPer1M: 3,
+    });
+  });
+});

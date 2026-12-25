@@ -11,6 +11,8 @@ import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { admitCheapLaneTurn } from '@bike4mind/server-utils/billing/cheapLane';
+import { emitCheapLaneMetric } from '@bike4mind/server-utils/billing/cheapLaneMetric';
 import { actorScopeForKey } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import express, { type Request, type Response, type Express, type NextFunction } from 'express';
 import {
@@ -347,6 +349,15 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
         { db: { spendFreezes: spendFreezeRepository } }
       );
 
+      // Every caller here is the CLI or an API key, never a web session: while Cheap Lane - Web Only is on (the
+      // default) no completion takes the lane, and every cap counts it as before.
+      const laneUserId = userId;
+      const cheapLane = await admitCheapLaneTurn({
+        user: () => userRepository.findById(laneUserId),
+        request: { model: body.model, webSession: false },
+        billingOrganizationId,
+        logger,
+      });
       // Daily spend cap before the credit hold; applies to all free-tier users regardless of auth method.
       const dailyAllowance = await checkFreeTierDailySpendCap({
         userId,
@@ -354,6 +365,7 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
         billingOrganizationId,
         usageEventRepository,
         logger,
+        ...(cheapLane.turn ? { cheapLane: cheapLane.turn } : {}),
       });
       // Headers are still unsent here; onReady flushes them with the stream.
       setFreeTierDailyCreditHeaders(res, dailyAllowance);
@@ -366,7 +378,15 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
         ...(evaluation ? { evaluation } : {}),
         getEntitlements: getUserEntitlements,
         getThinkingVisibility: resolveThinkingVisibility,
-        creditHolds: createCompletionCreditHolds(logger, apiKeyInfo?.keyId),
+        creditHolds: createCompletionCreditHolds(logger, apiKeyInfo?.keyId, cheapLane.turn),
+        ...(cheapLane.maxPromptTokens
+          ? {
+              cheapLanePromptCeiling: {
+                maxTokens: cheapLane.maxPromptTokens,
+                onRefused: () => void emitCheapLaneMetric('refused', 'promptTokens'),
+              },
+            }
+          : {}),
         userId,
         model: body.model,
         messages: body.messages as IMessage[],

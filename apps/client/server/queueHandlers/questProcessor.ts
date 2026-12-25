@@ -105,6 +105,11 @@ import {
   checkFreeTierDailySpendCap,
   isFreeTierDailyCapError,
 } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import {
+  admitCheapLaneTurn,
+  cheapLaneProcessOption,
+  type CheapLaneAdmission,
+} from '@bike4mind/server-utils/billing/cheapLane';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { imageModerationIncidents } from '@bike4mind/server-utils/moderation/imageModerationIncidents';
@@ -377,6 +382,10 @@ export async function processQuest(
   );
 
   let user: typeof storedUser;
+  // The turn door (chatTurnRoute, turnsRoute, /api/ai/llm) already counted a cheap-lane turn against the rate
+  // limit; this re-resolves it for the backstop cap and the prompt ceiling without counting it again. Only a
+  // signed-in web session's turn can take the lane here while Web Only is on.
+  let cheapLane: CheapLaneAdmission | undefined;
   try {
     // Every quest-creating surface (web app, public chat API, Slack, voice proxy) lands here, so this
     // is the cap's backstop. A capped turn is the user's limit, not a processing failure: settle the
@@ -393,11 +402,21 @@ export async function processQuest(
         ),
         { db: { spendFreezes: spendFreezeRepository } }
       );
+      cheapLane = await admitCheapLaneTurn({
+        user: storedUser,
+        request: params.params.model
+          ? { model: params.params.model, webSession: params.authOrigin === 'session' && !params.apiKeyId }
+          : undefined,
+        billingOrganizationId: params.organizationId,
+        logger,
+        enforceRate: false,
+      });
       await checkFreeTierDailySpendCap({
         user: storedUser,
         billingOrganizationId: params.organizationId,
         usageEventRepository,
         logger,
+        ...(cheapLane.turn ? { cheapLane: cheapLane.turn } : {}),
       });
     } catch (error) {
       const frozen = isSpendFrozenError(error);
@@ -453,6 +472,7 @@ export async function processQuest(
       sessionId: params.sessionId,
       user,
       audioToolJobs: buildAudioToolJobs(),
+      ...(cheapLane?.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {}),
       onStatusUpdate: liveActivity.onStatusUpdate,
       ...(clientMessageSender ? { clientMessageSender } : {}),
     });

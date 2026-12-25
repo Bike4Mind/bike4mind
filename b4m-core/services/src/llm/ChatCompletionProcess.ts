@@ -1158,6 +1158,7 @@ export class ChatCompletionProcess {
   public invokeCreateMemento: IChatCompletionServiceOptions['invokeCreateMemento'];
   public recallMementosV2: IChatCompletionServiceOptions['recallMementosV2'];
   private adminAssistantBudget: IChatCompletionServiceOptions['adminAssistantBudget'];
+  private cheapLane: IChatCompletionServiceOptions['cheapLane'];
   public recallLakeMemory: IChatCompletionServiceOptions['recallLakeMemory'];
   public loadSystemPromptById: IChatCompletionServiceOptions['loadSystemPromptById'];
   public logger: Logger;
@@ -1423,6 +1424,7 @@ export class ChatCompletionProcess {
     this.invokeCreateMemento = options.invokeCreateMemento;
     this.recallMementosV2 = options.recallMementosV2;
     this.adminAssistantBudget = options.adminAssistantBudget;
+    this.cheapLane = options.cheapLane;
     this.recallLakeMemory = options.recallLakeMemory;
     this.loadSystemPromptById = options.loadSystemPromptById;
     this.storage = options.storage;
@@ -3708,7 +3710,24 @@ export class ChatCompletionProcess {
       // output budget actually in play, including the adaptive-reasoning floor above, or an adaptive
       // model could reserve less than it goes on to use and land back on the negative-window bug this
       // guard exists to prevent.
-      const maxSafeInputTokens = safeInputWindow(modelInfo, safeMaxTokens, safetyBuffer);
+      const modelInputWindow = safeInputWindow(modelInfo, safeMaxTokens, safetyBuffer);
+      // A capped account's cheap-lane turn is fitted under the lane's prompt ceiling (cheapLaneMaxPromptTokens), so
+      // history and context are trimmed rather than the turn refused. The host sets the ceiling; the billed model
+      // must still be a lane model after any redirect.
+      const lanePromptCeiling =
+        this.cheapLane?.maxPromptTokens && this.cheapLane.turn?.laneModels.includes(this.ledgerModel(modelInfo).id)
+          ? this.cheapLane.maxPromptTokens
+          : undefined;
+      const maxSafeInputTokens =
+        lanePromptCeiling !== undefined && lanePromptCeiling < modelInputWindow ? lanePromptCeiling : modelInputWindow;
+      if (maxSafeInputTokens < modelInputWindow && lanePromptCeiling !== undefined) {
+        logger.info('[CHEAP_LANE] Prompt budget lowered to the cheap-lane prompt limit', {
+          model,
+          maxPromptTokens: lanePromptCeiling,
+          modelInputWindow,
+        });
+        this.cheapLane?.onPromptClamped?.({ maxPromptTokens: lanePromptCeiling, modelInputWindow });
+      }
 
       // How much attached-file content may be extracted this turn.
       //
@@ -5246,6 +5265,11 @@ export class ChatCompletionProcess {
                 ? researchCosts.reduce((sum, cost) => sum + cost.ceiling, 0)
                 : getTextModelCost(chargedModelInfo, inputTokens, sentMaxTokens)
             ),
+            // Priced on the billed model after any redirect. A research-mode turn spans several models, so it is
+            // counted as before the lane existed.
+            ...(this.cheapLane?.turn && !researchCosts
+              ? { cheapLane: { ...this.cheapLane.turn, model: chargedModelInfo.id } }
+              : {}),
           },
           details => this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, details)
         );
