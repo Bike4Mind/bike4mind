@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatArtifactSummary, ChatSessionStatus, ChatSessionSummary } from '@shared/chat';
+import type { ClaudeImportKind } from '@shared/claudeImport';
 import { TOWN_MAX_ARTIFACTS, TOWN_MAX_CHATS, TOWN_MAX_SESSIONS } from '@shared/town';
 import { townArtifacts, townChats, townSessions, townTargetOf, townUser } from './townSessions';
 
@@ -49,10 +50,44 @@ describe('townSessions', () => {
     expect(title('Open "C:\\Users\\someone\\x.txt"')).toBe('Open "x.txt"');
     expect(title('Mail someone@example.com')).toBe('Mail [email]');
     expect(title('Read https://example.com/a/b and/or c')).toBe('Read https://example.com/a/b and/or c');
-    expect(title('  ')).toBe('Untitled session');
     expect(title('Set path=/Users/someone/work/app.ts')).toBe('Set path=app.ts');
     expect(title('Open file:///Users/someone/x.md')).toBe('Open x.md');
     expect(title('Open file:///C:/Users/someone/x.md')).toBe('Open x.md');
+    expect(title('  ')).toBe('Untitled session');
+    const project = { name: '/work/someone@example.com' } as ChatSessionSummary['project'];
+    expect(townSessions([session('a', { project })], none)[0].project).toBe('[email]');
+  });
+});
+
+describe('imports', () => {
+  const origin = (kind: ClaudeImportKind, forkedAt?: string) => ({
+    importOrigin: { kind, sourceId: 'x', importedAt: '', sourceUpdatedAt: '', ...(forkedAt ? { forkedAt } : {}) },
+  });
+  const rows = (mode: 'code' | 'chat') => [
+    session('code-import', { mode, ...origin('claude-code') }),
+    session('chat-import', { mode, ...origin('claude-chat') }),
+    session('continued-code', { mode, ...origin('claude-code', '2026-10-01T00:00:00.000Z') }),
+    session('continued-chat', { mode, ...origin('claude-chat', '2026-10-01T00:00:00.000Z') }),
+    session('web', { mode, ...origin('b4m-web') }),
+  ];
+  const listed = ['continued-code', 'continued-chat', 'web'];
+
+  it('are listed once the user has continued them, and a web chat always', () => {
+    expect(townSessions(rows('code'), none).map(row => row.id)).toEqual(listed);
+    expect(townChats(rows('chat')).map(row => row.id)).toEqual(listed);
+    for (const mode of ['code', 'chat'] as const) {
+      const offered = rows(mode).filter(row => townTargetOf(row) !== null);
+      expect(offered.map(row => row.id)).toEqual(listed);
+    }
+  });
+
+  it('stay out when asked for by name, and are not named by an artifact', () => {
+    const [code] = rows('code');
+    const chat = rows('chat')[1];
+    expect(townSessions([code], none, undefined, false, code.id)).toEqual([]);
+    expect(townChats([chat], false, chat.id)).toEqual([]);
+    const made = { id: 'a', title: 'A', type: 'html', desktopSessionId: code.id } as ChatArtifactSummary;
+    expect(townArtifacts([made], [code])[0].sessionId).toBeNull();
   });
 });
 

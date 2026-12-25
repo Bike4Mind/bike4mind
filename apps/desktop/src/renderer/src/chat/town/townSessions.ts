@@ -12,6 +12,7 @@ import {
   type TownTarget,
   type TownUser,
 } from '@shared/town';
+import { isUntouchedImport } from '../grouping';
 
 const LIVE_STATES: ReadonlySet<AgentState> = new Set(['needs-you', 'working', 'waiting']);
 
@@ -26,6 +27,13 @@ function pageTitle(title: string, untitled: string): string {
 }
 
 /**
+ * What the page is sent: nothing archived, and no import before the user continues it here (see
+ * ClaudeImportSettings). A Bike4Mind web chat came from the server, so it is listed like any other.
+ */
+const isListed = (session: Pick<ChatSessionSummary, 'archived' | 'importOrigin'>) =>
+  !session.archived && (session.importOrigin?.kind === 'b4m-web' || !isUntouchedImport(session));
+
+/**
  * This app's coding sessions as the page draws them, from the same list, status feed and state
  * rules as the Orchestrate stage (orchestrator/roster.ts). Live ones first, then the newest.
  * `presenting` hides titles and projects, as Mission Control does (missionControl/missionControlModel.ts).
@@ -38,7 +46,7 @@ export function townSessions(
   keep?: string
 ): TownSession[] {
   const rows = sessions
-    .filter(session => session.mode === 'code' && !session.archived)
+    .filter(session => session.mode === 'code' && isListed(session))
     .map(session => ({
       session,
       state: deriveTaskAgentState(session, statuses.get(session.id), background?.get(session.id)),
@@ -62,7 +70,7 @@ export function townSessions(
 /** This app's chats as the page draws them, newest first. `presenting` hides the titles. */
 export function townChats(sessions: readonly ChatSessionSummary[], presenting = false, keep?: string): TownChat[] {
   const chats = sessions
-    .filter(session => session.mode === 'chat' && !session.archived)
+    .filter(session => session.mode === 'chat' && isListed(session))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return capped(chats, TOWN_MAX_CHATS, keep).map(({ id, title }, index) => ({
     id,
@@ -77,7 +85,7 @@ export function townArtifacts(
   presenting = false,
   keep?: ChatArtifactSummary
 ): TownArtifact[] {
-  const open = new Set(sessions.filter(session => !session.archived).map(session => session.id));
+  const open = new Set(sessions.filter(isListed).map(session => session.id));
   const rows = keep && !artifacts.some(artifact => artifact.id === keep.id) ? [...artifacts, keep] : artifacts;
   return capped(rows, TOWN_MAX_ARTIFACTS, keep?.id).map(({ id, title, type, desktopSessionId }, index) => ({
     id,
@@ -88,13 +96,11 @@ export function townArtifacts(
 }
 
 /** How the page names a session it is asked to show, or null for one it is never sent. */
-export function townTargetOf({
-  id,
-  mode,
-  archived,
-  temporary,
-}: Pick<ChatSessionSummary, 'id' | 'mode' | 'archived' | 'temporary'>): TownTarget | null {
-  if (archived || temporary || (mode !== 'code' && mode !== 'chat')) return null;
+export function townTargetOf(
+  session: Pick<ChatSessionSummary, 'id' | 'mode' | 'archived' | 'temporary' | 'importOrigin'>
+): TownTarget | null {
+  const { id, mode, temporary } = session;
+  if (!isListed(session) || temporary || (mode !== 'code' && mode !== 'chat')) return null;
   return { type: mode === 'code' ? 'session' : 'chat', id };
 }
 
