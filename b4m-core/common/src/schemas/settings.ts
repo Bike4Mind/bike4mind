@@ -3663,10 +3663,10 @@ export const settingsMap = {
   }),
   EnableLakeDigest: makeBooleanSetting({
     key: 'EnableLakeDigest',
-    name: 'Data Lakes: Daily lake digest',
+    name: 'Data Lakes: Lake digest email',
     defaultValue: false,
     description:
-      'When on, a user who can read a data lake may subscribe to a daily email listing the files added to it. Off by default: the subscribe toggle and its routes are hidden.',
+      'When on, a user who can read a data lake may subscribe to a daily or weekly email listing the files added to it. Off by default: the subscribe toggle and its routes are hidden.',
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 96,

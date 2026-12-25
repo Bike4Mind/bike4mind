@@ -2,6 +2,7 @@ import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, model } from 'mongoose';
 import {
   LAKE_DIGEST_CADENCES,
+  type LakeDigestCadence,
   type ILakeDigestSubscription,
   type ILakeDigestSubscriptionRepository,
 } from '@bike4mind/common';
@@ -20,11 +21,23 @@ export class LakeDigestSubscriptionRepository
     this.subscriptionModel = subscriptionModel;
   }
 
-  async subscribe(userId: string, dataLakeId: string, now: Date): Promise<ILakeDigestSubscription> {
+  async subscribe(
+    userId: string,
+    dataLakeId: string,
+    now: Date,
+    cadence?: LakeDigestCadence
+  ): Promise<ILakeDigestSubscription> {
     const row = await this.subscriptionModel
       .findOneAndUpdate(
         { userId, dataLakeId },
-        { $setOnInsert: { cadence: 'daily', coveredThrough: now, lastProcessedAt: null } },
+        {
+          ...(cadence ? { $set: { cadence } } : {}),
+          $setOnInsert: {
+            ...(cadence ? {} : { cadence: 'daily' }),
+            coveredThrough: now,
+            lastProcessedAt: null,
+          },
+        },
         { upsert: true, returnDocument: 'after', runValidators: true }
       )
       .lean({ virtuals: true });

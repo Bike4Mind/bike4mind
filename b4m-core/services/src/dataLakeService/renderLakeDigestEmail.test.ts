@@ -67,6 +67,15 @@ describe('renderLakeDigestEmail', () => {
     expect(render([section()]).html).not.toContain('Research found');
   });
 
+  it('names the start date in a weekly section heading and in no other', () => {
+    const { html } = render([
+      section({ since: new Date('2026-12-08T09:30:00.000Z') }),
+      section({ lakeId: 'lake2', lakeName: 'Other' }),
+    ]);
+    expect(html).toContain('new files, since Tue 8 Dec</h3>');
+    expect(html.match(/since /g)).toHaveLength(1);
+  });
+
   it('shows the decisions line with no amounts only when set', () => {
     expect(render([section()]).html).not.toContain('waiting for a decision');
     const { html } = render([section({ decisionsWaiting: 3 })]);

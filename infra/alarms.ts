@@ -2238,7 +2238,7 @@ if (isMonitoredStage) {
   if (lakeDigest) {
     new aws.cloudwatch.MetricAlarm('lakeDigestFailures', {
       name: `${$app.name}-${$app.stage}-lake-digest-failures`,
-      alarmDescription: 'The daily lake digest failed for at least one user. Check the lakeDigest function logs.',
+      alarmDescription: 'The lake digest run failed for at least one user. Check the lakeDigest function logs.',
       comparisonOperator: 'GreaterThanThreshold',
       evaluationPeriods: 1,
       metricName: 'Failed',

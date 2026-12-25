@@ -66,11 +66,18 @@ The page has up to three tabs:
 
 You can link to a tab with `?tab=decisions`, `?tab=new` or `?tab=knows`. If you cannot read a lake, its page shows "Page not found".
 
-### Daily digest
+### Lake digest email
 
-The daily digest is one email that lists the new files added to the lakes you subscribed to. It has a section for each lake with new files. On a day when none of your lakes has anything new, you get no email.
+The lake digest is one email that lists the new files added to the lakes you subscribed to. It has a section for each lake with new files. When none of your lakes has anything new, you get no email.
 
-To turn it on, open the lake's page, open the more options menu (the three-dot button) in the header and choose **Email me a daily digest**. You can subscribe to any live lake you can read, except a built-in lake, and only while the digest feature is turned on for your deployment. Choose the item again to turn it off. You can also remove a lake under **Lake digests** on the Settings tab of your profile (see [Profile & Settings](./profile-settings.md#lake-digests)), or use the links in the email. They open a page that lists your lake digests, where you can stop one lake or all of them without signing in. The page only turns digests off. Its **Turn back on** link opens the lake and asks before switching the digest on.
+You choose a cadence for each lake:
+
+- **Daily** sends an email each day when the lake has new files since your last one.
+- **Weekly** sends an email on Mondays (UTC) covering the files added since your last one. A weekly section names its start date, for example "since Mon 8 Dec". If a Monday email fails, the digest is sent on a later day once your last email is 8 days old, covering at most the last 14 days.
+
+If you have both kinds, the daily and weekly sections arrive together in one email.
+
+To turn it on, open the lake's page, open the more options menu (the three-dot button) in the header and choose **Email me a digest**. A dialog asks how often you want it, with **Daily** selected. You can subscribe to any live lake you can read, except a built-in lake, and only while the digest feature is turned on for your deployment. Once you are subscribed, the menu shows your current cadence, an item to switch to the other one, and **Turn off the digest**. You can also change the cadence or remove a lake under **Lake digests** on the Settings tab of your profile (see [Profile & Settings](./profile-settings.md#lake-digests)), or use the links in the email. They open a page that lists your lake digests, where you can stop one lake or all of them without signing in. The page only turns digests off. Its **Turn back on** link opens the lake and asks before switching the digest on.
 
 Subscribing is separate from following. Unfollowing a lake does not turn its digest off. If you lose access to a lake, its section stops appearing, and you can still remove the subscription.
 

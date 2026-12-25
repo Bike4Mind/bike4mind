@@ -1,5 +1,17 @@
-import { useEffect, useRef } from 'react';
-import { Button, DialogActions, DialogContent, DialogTitle, Modal, ModalDialog } from '@mui/joy';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Button,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControl,
+  FormLabel,
+  Modal,
+  ModalDialog,
+  Radio,
+  RadioGroup,
+} from '@mui/joy';
+import { LAKE_DIGEST_CADENCES, type LakeDigestCadence } from '@bike4mind/common';
 import { useLakeDigestSubscriptions, useSubscribeLakeDigest } from '@client/app/hooks/data/dataLakes';
 import { useAccessToken } from '@client/app/hooks/useAccessToken';
 
@@ -9,6 +21,57 @@ export function LakeDigestLinkClear({ onDone }: { onDone: () => void }) {
     onDone();
   }, [onDone]);
   return null;
+}
+
+/** The ask shared by the More menu and the deep link: a Daily or Weekly choice, Daily preselected. */
+export function LakeDigestDialog({
+  lakeName,
+  onTurnOn,
+  onCancel,
+}: {
+  lakeName: string;
+  onTurnOn: (cadence: LakeDigestCadence) => void;
+  onCancel: () => void;
+}) {
+  const [cadence, setCadence] = useState<LakeDigestCadence>('daily');
+  return (
+    <Modal open onClose={onCancel} data-testid="lake-page-digest-confirm">
+      <ModalDialog role="alertdialog" size="md">
+        <DialogTitle>Turn on the digest email for {lakeName}?</DialogTitle>
+        <DialogContent>
+          <FormControl>
+            <FormLabel>How often?</FormLabel>
+            <RadioGroup
+              value={cadence}
+              onChange={event => setCadence(event.target.value as LakeDigestCadence)}
+              data-testid="lake-page-digest-cadence-group"
+            >
+              {LAKE_DIGEST_CADENCES.map(option => (
+                <Radio
+                  key={option}
+                  value={option}
+                  slotProps={{ input: { 'data-testid': `lake-page-digest-cadence-${option}` } }}
+                  label={
+                    option === 'daily'
+                      ? 'Daily: one email a day when this lake has new files'
+                      : 'Weekly: one email on Mondays covering the week'
+                  }
+                />
+              ))}
+            </RadioGroup>
+          </FormControl>
+        </DialogContent>
+        <DialogActions>
+          <Button data-testid="lake-page-digest-confirm-on-btn" onClick={() => onTurnOn(cadence)}>
+            Turn on
+          </Button>
+          <Button variant="plain" color="neutral" data-testid="lake-page-digest-confirm-cancel-btn" onClick={onCancel}>
+            Not now
+          </Button>
+        </DialogActions>
+      </ModalDialog>
+    </Modal>
+  );
 }
 
 /**
@@ -46,25 +109,13 @@ export default function LakeDigestConfirm({
   if (unavailable || !subscriptions.isSuccess) return null;
 
   return (
-    <Modal open onClose={finish} data-testid="lake-page-digest-confirm">
-      <ModalDialog role="alertdialog" size="md">
-        <DialogTitle>Turn on the daily digest for {lakeName}?</DialogTitle>
-        <DialogContent>You will get one email a day when this lake has new files.</DialogContent>
-        <DialogActions>
-          <Button
-            data-testid="lake-page-digest-confirm-on-btn"
-            onClick={() => {
-              subscribe.mutate({ id: lakeId, name: lakeName });
-              finish();
-            }}
-          >
-            Turn on
-          </Button>
-          <Button variant="plain" color="neutral" data-testid="lake-page-digest-confirm-cancel-btn" onClick={finish}>
-            Not now
-          </Button>
-        </DialogActions>
-      </ModalDialog>
-    </Modal>
+    <LakeDigestDialog
+      lakeName={lakeName}
+      onCancel={finish}
+      onTurnOn={cadence => {
+        subscribe.mutate({ id: lakeId, name: lakeName, cadence });
+        finish();
+      }}
+    />
   );
 }
