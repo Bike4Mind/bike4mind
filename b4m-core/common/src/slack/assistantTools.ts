@@ -200,6 +200,8 @@ const SLACK_ASSISTANT_ERROR_MESSAGES: Record<SlackAssistantErrorCode, string> = 
 /** A Slack read failure whose message is safe to show the model and to log: it holds no Slack content. */
 export class SlackAssistantError extends Error {
   readonly code: SlackAssistantErrorCode;
+  /** Slack's own Retry-After, when it sent one with a `rate_limited` answer. */
+  readonly retryAfterSeconds?: number;
 
   constructor(code: SlackAssistantErrorCode, options?: { retryAfterSeconds?: number; slackError?: string }) {
     const base = SLACK_ASSISTANT_ERROR_MESSAGES[code];
@@ -213,5 +215,6 @@ export class SlackAssistantError extends Error {
     super(`${base}${retryHint}${slackHint}`);
     this.name = 'SlackAssistantError';
     this.code = code;
+    this.retryAfterSeconds = code === 'rate_limited' ? options?.retryAfterSeconds : undefined;
   }
 }

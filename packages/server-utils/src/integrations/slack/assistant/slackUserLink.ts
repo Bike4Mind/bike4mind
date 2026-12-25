@@ -2,22 +2,27 @@ import { User } from '@bike4mind/database/auth';
 import { orgSlackWorkspaceRepository, slackDevWorkspaceRepository } from '@bike4mind/database/infra';
 import { resolveSlackConnectionStatus, type SlackConnectionStatus } from '@bike4mind/common/slack/userLink';
 
-type InstalledWorkspace = { name: string | null };
+type InstalledWorkspace = { name: string | null; slackAppId: string };
 
 async function findInstalledWorkspace(slackTeamId: string | undefined): Promise<InstalledWorkspace | null> {
   if (!slackTeamId) return null;
   const systemWorkspace = await slackDevWorkspaceRepository.findBySlackTeamId(slackTeamId);
-  if (systemWorkspace) return { name: systemWorkspace.name ?? null };
+  if (systemWorkspace) return { name: systemWorkspace.name ?? null, slackAppId: systemWorkspace.slackAppId };
   const orgWorkspace = await orgSlackWorkspaceRepository.findBySlackTeamId(slackTeamId);
-  if (orgWorkspace) return { name: orgWorkspace.slackTeamName ?? null };
+  if (orgWorkspace) return { name: orgWorkspace.slackTeamName ?? null, slackAppId: orgWorkspace.slackAppId };
   return null;
 }
+
+/** Slack counts API calls per app per workspace, whichever person's token makes them. */
+export type SlackInstallation = { slackAppId: string; slackTeamId: string };
 
 export type SlackUserLink = {
   status: SlackConnectionStatus;
   workspaceName: string | null;
   /** The stored (encrypted at rest) user token; set only when `status` is `connected`. */
   encryptedUserToken: string | null;
+  /** What Slack counts this link's calls against; set only when `status` is `connected`. */
+  installation: SlackInstallation | null;
 };
 
 /**
@@ -40,9 +45,14 @@ export async function loadSlackUserLink(userId: string): Promise<SlackUserLink> 
     workspaceInstalled: workspace !== null,
   });
 
+  const slackTeamId = slackSettings?.slackTeamId;
   return {
     status,
     workspaceName: workspace?.name ?? null,
     encryptedUserToken: status === 'connected' ? (slackSettings?.slackUserToken ?? null) : null,
+    installation:
+      status === 'connected' && workspace?.slackAppId && slackTeamId
+        ? { slackAppId: workspace.slackAppId, slackTeamId }
+        : null,
   };
 }
