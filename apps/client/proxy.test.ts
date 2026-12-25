@@ -265,6 +265,12 @@ describe('proxy CSP header', () => {
     expect(response.headers.get('Content-Security-Policy')).toBeNull();
   });
 
+  it('does NOT set CSP on /o/ feeds (handler sets its own), but still does on the app routes beside them', () => {
+    expect(proxy(makeRequest('https://app.bike4mind.com/o/acme')).headers.get('Content-Security-Policy')).toBeNull();
+    const app = proxy(makeRequest('https://app.bike4mind.com/organizations'));
+    expect(app.headers.get('Content-Security-Policy')).not.toBeNull();
+  });
+
   it('does NOT clobber Referrer-Policy on /a/ routes (handler sets no-referrer)', () => {
     const share = proxy(makeRequest('https://app.bike4mind.com/a/lHDIsomeToken'));
     expect(share.headers.get('Referrer-Policy')).toBeNull();

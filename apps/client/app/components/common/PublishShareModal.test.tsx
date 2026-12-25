@@ -11,7 +11,7 @@ import { PUBLISH_ACCESS_META, type PublishAccess } from './PublishAccessBadge';
 import type { PublishResult, PublishVisibility } from '@bike4mind/common';
 import { toast } from 'sonner';
 
-const publisherOrg = vi.hoisted(() => ({ current: null as { id: string; name: string } | null }));
+const publisherOrg = vi.hoisted(() => ({ current: null as { id: string; name: string; slug?: string } | null }));
 vi.mock('@client/app/hooks/useOfficialPublisherOrg', () => ({
   useOfficialPublisherOrg: (enabled: boolean) => (enabled ? publisherOrg.current : null),
 }));
@@ -3123,6 +3123,24 @@ describe('PublishShareModal - publish as an organization', () => {
     expect(screen.queryByText('Published as Acme')).not.toBeInTheDocument();
     expect(screen.getByTestId('publish-share-as-user')).toBeChecked();
     expect(screen.getByTestId('publish-share-create')).toBeEnabled();
+  });
+
+  it('links a published post to the organization feed, when it has an address', async () => {
+    publisherOrg.current = { id: 'org-1', name: 'Acme', slug: 'acme' };
+    render(dialog());
+    pickOrg();
+    expect(screen.getByTestId('publish-share-as-note')).toHaveTextContent('it appears on the Acme feed. You are');
+    create();
+    expect(await screen.findByTestId('publish-share-official-view-feed')).toHaveAttribute('href', '/o/acme');
+    expect(screen.getByTestId('publish-share-intro')).toHaveTextContent('This post is live on the Acme feed.');
+  });
+
+  it('offers no feed link for an organization without an address', async () => {
+    render(dialog());
+    pickOrg();
+    create();
+    await screen.findByTestId('publish-share-official-unpublish');
+    expect(screen.queryByTestId('publish-share-official-view-feed')).not.toBeInTheDocument();
   });
 
   it('does not close a reopened dialog when an earlier unpublish finishes', async () => {

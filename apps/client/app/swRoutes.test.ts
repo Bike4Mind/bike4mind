@@ -62,6 +62,8 @@ describe('isNeverCached', () => {
     expect(isNeverCached(new URL('/api/files', origin), true)).toBe(true);
     expect(isNeverCached(new URL('/p/some-artifact', origin), true)).toBe(true);
     expect(isNeverCached(new URL('/a/some-artifact/index.html', origin), true)).toBe(true);
+    expect(isNeverCached(new URL('/o/acme', origin), true)).toBe(true);
+    expect(isNeverCached(new URL('/organizations', origin), true)).toBe(false);
   });
 
   it('keeps cross-origin media out of the cache but not fonts', () => {
