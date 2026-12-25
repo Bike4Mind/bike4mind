@@ -63,6 +63,7 @@ describe('organizationService - revokeAccess', () => {
         groups: {
           findByOrganization: vi.fn().mockResolvedValue([]),
         },
+        orgArtifactRoles: { deleteForDepartedMember: vi.fn().mockResolvedValue(0) },
         userApiKeys: {
           revokeLiveOrgBilledByUserId: vi.fn().mockResolvedValue([]),
         },
@@ -429,6 +430,12 @@ describe('organizationService - revokeAccess', () => {
     await revokeAccess(mockOwnerUser as IUserDocument, { id: 'org1', userId: 'user1' }, mockAdapters);
 
     expect(mockAdapters.db.users.update).not.toHaveBeenCalled();
+  });
+
+  it("deletes the removed member's roles on the organization's artifacts", async () => {
+    await revokeAccess(mockOwnerUser as IUserDocument, { id: 'org1', userId: 'user1' }, mockAdapters);
+
+    expect(mockAdapters.db.orgArtifactRoles.deleteForDepartedMember).toHaveBeenCalledWith('org1', 'user1');
   });
 
   it("passes the removed member's org-namespace pages to the billing owner", async () => {

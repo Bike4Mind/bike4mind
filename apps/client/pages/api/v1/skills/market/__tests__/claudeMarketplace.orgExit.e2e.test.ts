@@ -23,6 +23,7 @@ import {
   dataLakeAccessGrantRepository,
   dataLakeRepository,
 } from '@bike4mind/database';
+import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
 import { organizationRepository } from '@bike4mind/database/infra';
 import { userApiKeyRepository, userRepository } from '@bike4mind/database/auth';
 import { groupRepository } from '@bike4mind/database/social';
@@ -70,6 +71,7 @@ const departureAdapters = {
     groups: groupRepository,
     dataLakes: dataLakeRepository,
     dataLakeAccessGrants: dataLakeAccessGrantRepository,
+    orgArtifactRoles: orgArtifactRoleRepository,
     userApiKeys: userApiKeyRepository,
     publishedArtifacts: publishedArtifactRepository,
     ...lakeConfigAuditDb,
