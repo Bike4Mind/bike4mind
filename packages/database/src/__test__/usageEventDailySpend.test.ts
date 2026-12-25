@@ -114,6 +114,37 @@ describe('UsageEventRepository.findDailySpendByUser', () => {
     expect(await usageEventRepository.findDailySpendByUser('user-a', today())).toBe(75);
     expect(await usageEventRepository.findDailySpendByUser('user-b', today())).toBe(0);
   });
+
+  describe('model filters (cheap lane)', () => {
+    const seedOn = (userId: string, model: string, creditsCharged: number) =>
+      UsageEvent.create({
+        ...baseEvent,
+        requestId: `req-${++seedIndex}`,
+        model,
+        userId,
+        ownerId: userId,
+        creditsCharged,
+        createdAt: new Date(),
+      });
+
+    it('counts only the listed models with onlyModels, and leaves them out with excludeModels', async () => {
+      await seedOn('user-a', 'fixture-cheap', 20_000);
+      await seedOn('user-a', 'fixture-frontier', 150);
+
+      await expect(usageEventRepository.findDailySpendByUser('user-a', today())).resolves.toBe(20_150);
+      await expect(
+        usageEventRepository.findDailySpendByUser('user-a', today(), { onlyModels: ['fixture-cheap'] })
+      ).resolves.toBe(20_000);
+      await expect(
+        usageEventRepository.findDailySpendByUser('user-a', today(), { excludeModels: ['fixture-cheap'] })
+      ).resolves.toBe(150);
+    });
+
+    it('counts nothing for an empty onlyModels list', async () => {
+      await seedOn('user-a', 'fixture-cheap', 100);
+      await expect(usageEventRepository.findDailySpendByUser('user-a', today(), { onlyModels: [] })).resolves.toBe(0);
+    });
+  });
 });
 
 describe('UsageEventRepository.systemCostUsdByUserSince', () => {

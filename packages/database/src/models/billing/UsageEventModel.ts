@@ -1434,11 +1434,22 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
    * Personal credits spent since UTC midnight. writtenOffCredits is already part of
    * creditsCharged, so adding it would double count. The cap's read-before-request
    * check is non-atomic; concurrent requests may overshoot the allowance.
+   * `onlyModels` counts just those models (the cheap lane's own ceiling); `excludeModels` leaves them out
+   * (a frontier turn's free-tier cap). Matched on the requested `model`, which every event records.
    */
-  async findDailySpendByUser(userId: string, since: Date): Promise<number> {
+  async findDailySpendByUser(
+    userId: string,
+    since: Date,
+    options?: { onlyModels?: readonly string[]; excludeModels?: readonly string[] }
+  ): Promise<number> {
+    const modelMatch = options?.onlyModels
+      ? { model: { $in: [...options.onlyModels] } }
+      : options?.excludeModels?.length
+        ? { model: { $nin: [...options.excludeModels] } }
+        : {};
     // {ownerId, ownerType, createdAt} index covers this; ownerType: 'User' excludes org-billed turns.
     const [result] = await this.model.aggregate<{ total: number }>([
-      { $match: { ownerId: userId, ownerType: 'User', createdAt: { $gte: since } } },
+      { $match: { ownerId: userId, ownerType: 'User', createdAt: { $gte: since }, ...modelMatch } },
       {
         $group: {
           _id: null,

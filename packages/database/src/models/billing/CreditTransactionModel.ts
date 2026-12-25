@@ -589,12 +589,15 @@ export class CreditTransactionRepository
   /**
    * The owner's AI spend since `since` in one-minute buckets, oldest first. Served by the
    * ownerId_ownerType_createdAt_id index. Feeds the new-account spend cap (newAccountSpendCap.ts).
+   * `excludeModels` leaves out rows recorded on those models; a row with no model always counts.
    */
   async aiSpendByMinuteSince(
     ownerId: string,
     ownerType: CreditHolderType,
-    since: Date
+    since: Date,
+    options?: { excludeModels?: readonly string[] }
   ): Promise<Array<{ at: Date; credits: number }>> {
+    const excludeModels = options?.excludeModels ?? [];
     const rows = await this.model.aggregate<{ _id: string; credits: number }>([
       {
         $match: {
@@ -602,6 +605,8 @@ export class CreditTransactionRepository
           ownerType,
           createdAt: { $gte: since },
           type: { $in: [...AI_USAGE_TRANSACTION_TYPES] },
+          // $nin also matches a missing field, so ledger rows without a model keep counting.
+          ...(excludeModels.length > 0 ? { model: { $nin: [...excludeModels] } } : {}),
         },
       },
       {
