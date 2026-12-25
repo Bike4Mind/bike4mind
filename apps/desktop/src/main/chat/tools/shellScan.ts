@@ -230,7 +230,7 @@ export interface ShellScan {
 
 /** A shell form that is not a command of its own (see `ShellScan.unlistedForms`). */
 export interface UnlistedForm {
-  /** As written; for `case`, the header before its first pattern. */
+  /** Source of the whole form, including every branch of a `case`. */
   text: string;
   /**
    * It unsets or assigns a variable, which later parts then run with, or it is a `[` that holds more than its operands:
@@ -1836,11 +1836,10 @@ function testAssigns(source: string): boolean {
  * so what either assigns is not the form's.
  */
 function unlistedForm(node: Node): UnlistedForm {
-  const children = node.namedChildren.filter(child => child !== null);
-  const items = node.type === 'case_statement' ? children.filter(child => child.type === 'case_item') : [];
-  const text = node.text.slice(0, (items[0]?.startIndex ?? node.endIndex) - node.startIndex).trim();
+  const text = node.text.trim();
   if (node.type === 'unset_command') return { text, changesState: true };
   if (node.type === 'test_command') return { text, changesState: testAssigns(arithmeticSource(node, true)) };
+  const items = node.namedChildren.filter((child): child is Node => child?.type === 'case_item');
   // The patterns of a branch are read together, since the parse may split one at a `|` inside an expansion.
   const read = [node, ...items].map(each => {
     const values = each.childrenForFieldName('value').filter(child => child !== null);

@@ -202,6 +202,12 @@ describe('nestingReason', () => {
     expect(nestingReason(scanOf())).toBeNull();
   });
 
+  it('keeps the guard when the scan is incomplete', () => {
+    const scan = scanOf('swift build');
+    expect(nestingReason({ ...scan, unread: true })).toBeNull();
+    expect(nestingReason({ ...scan, unreadCode: true })).toBeNull();
+  });
+
   it.each([
     ['[ -f x || ./other ]; swift build', null],
     ['[ a > f ]; swift build', null],

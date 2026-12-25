@@ -66,17 +66,25 @@ describe('scanShell', () => {
       ['[[ -f x ]]; ls', [{ text: '[[ -f x ]]', changesState: false }]],
       ['[[ 1 -eq "N=0" ]]; ls', [{ text: '[[ 1 -eq "N=0" ]]', changesState: true }]],
       ['((1,N=0)); ls', [{ text: '((1,N=0))', changesState: true }]],
-      ['case x in x) ls;; esac', [{ text: 'case x in', changesState: false }]],
-      ['case $((N=1)) in 1) ls;; esac', [{ text: 'case $((N=1)) in', changesState: true }]],
-      ['case x in ${N:=x}) ls;; esac', [{ text: 'case x in', changesState: true }]],
-      ['case x in a|${N:=x}) ls;; esac', [{ text: 'case x in', changesState: true }]],
-      ['case x in ${N:=x}|b) ls;; esac', [{ text: 'case x in', changesState: true }]],
-      ['case x in a*$[P|=8]) ls;; esac', [{ text: 'case x in', changesState: true }]],
     ])('records %s beside the commands', async (command, forms) => {
       const result = await scan(command);
       expect(result.unlistedForms).toEqual(forms);
       expect(result.commands.map(entry => entry.text)).toEqual(['ls']);
       expect(result.readOnly).toBe(!forms.some(form => form.changesState));
+    });
+
+    it.each([
+      ['case x in x) ls;; esac', false],
+      ['case $((N=1)) in 1) ls;; esac', true],
+      ['case x in ${N:=x}) ls;; esac', true],
+      ['case x in a|${N:=x}) ls;; esac', true],
+      ['case x in ${N:=x}|b) ls;; esac', true],
+      ['case x in a*$[P|=8]) ls;; esac', true],
+    ])('records the complete case form beside the commands: %s', async (command, changesState) => {
+      const result = await scan(command);
+      expect(result.unlistedForms).toEqual([{ text: command, changesState }]);
+      expect(result.commands.map(entry => entry.text)).toEqual(['ls']);
+      expect(result.readOnly).toBe(!changesState);
     });
 
     it.each([
@@ -268,9 +276,8 @@ describe('scanShell', () => {
       expect((await scan('[ "$(LC_ALL=C sort a)" = x ]')).unlistedForms).toEqual([
         { text: '[ "$(LC_ALL=C sort a)" = x ]', changesState: false },
       ]);
-      expect((await scan('case x in x) echo $((N=1));; esac')).unlistedForms).toEqual([
-        { text: 'case x in', changesState: false },
-      ]);
+      const caseCommand = 'case x in x) echo $((N=1));; esac';
+      expect((await scan(caseCommand)).unlistedForms).toEqual([{ text: caseCommand, changesState: false }]);
     });
 
     it('reads the patterns of every branch, and no further than each', async () => {

@@ -1560,7 +1560,7 @@ export function proxyRouting(
  * a call keeps the guard.
  */
 export function nestingReason(scan: ShellScan): string | null {
-  if (formsChangeState(scan)) return null;
+  if (scanNotFullyRead(scan) || formsChangeState(scan)) return null;
   let found: string | null = null;
   for (const entry of scan.commands) {
     const parsed = programOf(entry.text);

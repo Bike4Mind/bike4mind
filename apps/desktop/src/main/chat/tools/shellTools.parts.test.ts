@@ -189,6 +189,21 @@ describe('shellApproval per part', () => {
       expect(rules(['Bash(ls:*)', 'Bash(unset X)', 'Bash(unset Y)']).evaluate(subject).decision).toBe('allow');
     });
 
+    it('binds an exact case rule to every branch pattern', async () => {
+      const command = 'case $((N=1)) in 0|1) ls;; 2) ls;; esac';
+      const prompt = await approve(command);
+      const form = prompt.always?.commands.at(-1);
+      expect(form).toMatchObject({ text: command, pattern: command, coverable: false });
+      const saved = rules(['Bash(ls:*)', `Bash(${form?.pattern})`]);
+      const decide = async (script: string) =>
+        saved.evaluate(
+          permissionSubject({ name: 'bash_execute', input: { command: script } }, await approve(script), context)
+        ).decision;
+      expect(await decide(command)).toBe('allow');
+      expect(await decide(command.replace('0|1)', '0|3)'))).not.toBe('allow');
+      expect(await decide(command.replace('2)', '4)'))).not.toBe('allow');
+    });
+
     it('lets an exact rule cover a nested script that unsets a variable', async () => {
       const command = "git status && bash -c 'unset X; ls'";
       const subject = permissionSubject({ name: 'bash_execute', input: { command } }, await approve(command), context);
