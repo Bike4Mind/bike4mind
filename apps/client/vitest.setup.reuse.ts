@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import type { Writable } from 'node:stream';
 import { afterAll, afterEach, expect, vi } from 'vitest';
 
 type ModuleNode = { promise?: unknown; exports?: unknown; evaluated: boolean; importers: Set<string> };
@@ -94,6 +95,22 @@ function restoreGlobals() {
 }
 
 restoreGlobals();
+
+// A leftover timer or unmocked request can log after its file is done. If that lands while vitest is
+// closing the worker's channel, the whole run fails with every test passing ('Closing rpc while
+// "onUserConsoleLog" was pending'), blamed on the first file the worker ran, not the one that leaked.
+// So output is dropped from the end of one file to the start of the next. Done on the streams under
+// vitest's console, not its methods: a spy restored after the file would put a method back.
+const consoleStreams = () => {
+  const { _stdout, _stderr } = console as unknown as { _stdout?: Writable; _stderr?: Writable };
+  // Under disableConsoleIntercept these are the process's own streams, which must stay live.
+  return [_stdout, _stderr].filter(stream => stream && stream !== process.stdout && stream !== process.stderr);
+};
+function muteConsole() {
+  for (const stream of consoleStreams()) Object.assign(stream!, { write: () => true });
+}
+// Deleting the override uncovers the prototype's own write.
+for (const stream of consoleStreams()) Reflect.deleteProperty(stream!, 'write');
 
 let resetDocument: (() => void) | undefined;
 let clearStoreTimers: (() => void) | undefined;
@@ -228,4 +245,5 @@ afterAll(() => {
   clearStoreTimers?.();
   resetDocument?.();
   clearStringCache();
+  muteConsole();
 });
