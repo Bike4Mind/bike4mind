@@ -209,6 +209,12 @@ describe('application quit', () => {
     expect(isAppRenderer(id + 100)).toBe(false);
   });
 
+  it('logs why a helper process ended', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    app.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed', exitCode: 5 });
+    expect(warn).toHaveBeenCalledExactlyOnceWith('PROCESS: GPU ended: crashed, exit code 5');
+  });
+
   it('restores authentication before bootstrapping with evaluation disabled', async () => {
     await vi.waitFor(() => expect(harness.runLiveEvaluation).toHaveBeenCalledOnce());
     expect(harness.initialize).toHaveBeenCalledOnce();

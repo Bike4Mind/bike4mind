@@ -15,8 +15,9 @@ import {
 
 const LIVE_STATES: ReadonlySet<AgentState> = new Set(['needs-you', 'working', 'waiting']);
 
-/** An absolute path of two or more parts, after a space or an opening mark so URLs are left alone. */
-const ABSOLUTE_PATH = /(^|[\s"'`(])(?:~|[A-Za-z]:)?(?:[\\/][^\\/\s"'`)]+)*[\\/]([^\\/\s"'`)]+)[\\/]?/g;
+/** An absolute path of two or more parts, or a file link, after a space or an opening mark so URLs are left alone. */
+const ABSOLUTE_PATH =
+  /(^|[\s"'`(=])(?:file:\/{2,3})?(?:~|[A-Za-z]:)?(?:[\\/][^\\/\s"'`)]+)*[\\/]([^\\/\s"'`)]+)[\\/]?/g;
 
 /** A title often opens with the prompt, which can name a file or a person; the page gets neither in full. */
 function pageTitle(title: string, untitled: string): string {
@@ -51,7 +52,9 @@ export function townSessions(
   return capped(rows, TOWN_MAX_SESSIONS, keep).map(({ session, state }, index) => ({
     id: session.id,
     title: presenting ? `Session ${index + 1}` : pageTitle(session.title, 'Untitled session'),
-    project: presenting ? '' : (session.project?.name.split(/[\\/]/).filter(Boolean).pop() ?? ''),
+    project: presenting
+      ? ''
+      : withoutEmails(session.project?.name.split(/[\\/]/).filter(Boolean).pop() ?? '').slice(0, 200),
     state,
   }));
 }

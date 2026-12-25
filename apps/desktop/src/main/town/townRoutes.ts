@@ -87,12 +87,20 @@ export function townRouteFor(method: TownMethod, target: string): TownRoute | nu
   return AGENT_ROUTE.test(path) ? allowed : null;
 }
 
-/** The same JSON with every email address in it replaced: a commit can name its authors by theirs. */
+/** The same JSON with the email addresses in it replaced: a commit can name its authors by theirs. */
 export function withoutEmailsIn(data: unknown): unknown {
   if (typeof data === 'string') return withoutEmails(data);
   if (Array.isArray(data)) return data.map(withoutEmailsIn);
   if (typeof data !== 'object' || data === null) return data;
-  return Object.fromEntries(Object.entries(data).map(([key, value]) => [withoutEmails(key), withoutEmailsIn(value)]));
+  const named = new Map<string, number>();
+  return Object.fromEntries(
+    Object.entries(data).map(([key, value]) => {
+      const plain = withoutEmails(key);
+      const count = (named.get(plain) ?? 0) + 1;
+      named.set(plain, count);
+      return [count === 1 ? plain : `${plain} ${count}`, withoutEmailsIn(value)];
+    })
+  );
 }
 
 const settingRowSchema = z.object({

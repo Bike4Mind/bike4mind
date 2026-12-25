@@ -50,6 +50,9 @@ describe('townSessions', () => {
     expect(title('Mail someone@example.com')).toBe('Mail [email]');
     expect(title('Read https://example.com/a/b and/or c')).toBe('Read https://example.com/a/b and/or c');
     expect(title('  ')).toBe('Untitled session');
+    expect(title('Set path=/Users/someone/work/app.ts')).toBe('Set path=app.ts');
+    expect(title('Open file:///Users/someone/x.md')).toBe('Open x.md');
+    expect(title('Open file:///C:/Users/someone/x.md')).toBe('Open x.md');
   });
 });
 

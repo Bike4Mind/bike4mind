@@ -41,11 +41,29 @@ export const townLoginSchema = z
   .max(39)
   .regex(/^[a-z\d]+(?:-[a-z\d]+)*(?:_[a-z\d]+)?$/i);
 
-const EMAIL = /[^\s@<>()"',;:]{1,128}@(?:[\p{L}\p{N}-]{1,63}\.){1,8}\p{L}[\p{L}\p{N}-]{1,62}/gu;
+/** An email address from its `@`, plain or percent-encoded. A host without a dot counts only as `localhost` or in `<>`. */
+const EMAIL_HOST =
+  /(?:@|%40)(?:(?:[\p{L}\p{N}_-]{1,63}\.){1,8}\p{L}[\p{L}\p{N}-]{1,62}|localhost(?![\p{L}\p{N}_-])|[\p{L}\p{N}_-]{1,63}(?=>))/giu;
+const BEFORE_NAME = /[\s@<>()"',;:]/;
+/** An encoded address stands in a link, whose other parts stay. */
+const BEFORE_ENCODED_NAME = /[\s@<>()"',;:/?#&=]/;
 
-/** `text` with every email address replaced; a package version such as `name@1.2.3` is left alone. */
+/**
+ * `text` with ordinary email addresses replaced; a package version such as `name@1.2.3` is left
+ * alone. Each name is read back from its `@`, so long text without one costs a single pass.
+ */
 export function withoutEmails(text: string): string {
-  return text.replace(EMAIL, '[email]');
+  let result = '';
+  let done = 0;
+  for (const { 0: host, index } of text.matchAll(EMAIL_HOST)) {
+    const before = host.startsWith('@') ? BEFORE_NAME : BEFORE_ENCODED_NAME;
+    let start = index;
+    while (start > done && !before.test(text[start - 1])) start -= 1;
+    if (start === index) continue;
+    result += `${text.slice(done, start)}[email]`;
+    done = index + host.length;
+  }
+  return result + text.slice(done);
 }
 
 export const townExternalUrlSchema = z.url({ protocol: /^https$/ }).max(4096);
@@ -65,7 +83,7 @@ export const townFrameMessageSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ ...envelope, kind: z.literal('open-session'), sessionId: z.string().min(1).max(256) }),
   z.object({ ...envelope, kind: z.literal('open-artifact'), artifactId: z.string().min(1).max(256) }),
-  z.object({ ...envelope, kind: z.literal('portrait'), id: z.string().min(1).max(128), login: z.string() }),
+  z.object({ ...envelope, kind: z.literal('portrait'), id: z.string().min(1).max(128), login: z.string().max(256) }),
   z.object({ ...envelope, kind: z.literal('focused'), id: z.string().min(1).max(128), found: z.boolean() }),
   z.object({ ...envelope, kind: z.literal('open-external'), url: z.string().min(1).max(4096) }),
 ]);
