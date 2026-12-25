@@ -1,5 +1,11 @@
 # @bike4mind/cli
 
+## 5.12.4
+
+### Patch Changes
+
+- [#10993](https://github.com/Bike4Mind/bike4mind/pull/10993) [`b34f217`](https://github.com/Bike4Mind/bike4mind/commit/b34f217379d7221387286fee0b4952667e0f12bb) Thanks [@onoya](https://github.com/onoya)! - save 'Allow always' trust for module and plugin tools under their source
+
 ## 5.12.3
 
 ### Patch Changes
