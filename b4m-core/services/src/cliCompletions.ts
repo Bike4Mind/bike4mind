@@ -1680,6 +1680,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       source,
       userId: storedActor?.id,
       accountCreatedAt: storedActor?.createdAt,
+      spendCapLifted: storedActor?.newAccountSpendCapLifted,
     });
 
     logger?.info?.(

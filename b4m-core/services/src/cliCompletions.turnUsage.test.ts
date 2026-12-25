@@ -60,7 +60,7 @@ import { executeCompletion } from './cliCompletions';
 
 // any: partial repository doubles - only the methods executeCompletion calls are stubbed.
 function buildDb() {
-  const user = { id: 'user1', currentCredits: 1_000_000 };
+  const user = { id: 'user1', currentCredits: 1_000_000, newAccountSpendCapLifted: true };
   return {
     adminSettings: {} as any,
     apiKeys: {} as any,
@@ -107,6 +107,7 @@ describe('executeCompletion - long-context tier per request', () => {
         outputTokens: 3_000,
         usd,
         source: 'api',
+        spendCapLifted: true,
       })
     );
   });

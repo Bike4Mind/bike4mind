@@ -153,7 +153,8 @@ describe('LLM spend metric filters', () => {
       },
     });
     expect(callFor(resources.filter, 'llmSpendYoungAccountUsdFilter')).toMatchObject({
-      pattern: '{ $.message = "llm-usage-settled" && $.isYoungAccount IS TRUE && $.usd >= 0 }',
+      pattern:
+        '{ $.message = "llm-usage-settled" && $.isYoungAccount IS TRUE && $.spendCapLifted NOT EXISTS && $.usd >= 0 }',
       metricTransformation: {
         name: 'EstimatedUsdYoungAccounts',
         namespace: 'test-app/production/LLMSpend',

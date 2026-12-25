@@ -226,6 +226,7 @@ const handler = baseApi({
           // The owner check above makes the polling user the batch owner.
           userId: claimed.ownerUserId,
           accountCreatedAt: req.user.createdAt,
+          spendCapLifted: req.user.newAccountSpendCapLifted,
         });
       }
       await usageEventRepository

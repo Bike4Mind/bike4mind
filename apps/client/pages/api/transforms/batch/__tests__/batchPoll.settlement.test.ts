@@ -78,7 +78,7 @@ const accountCreatedAt = new Date('2026-01-02T03:04:05Z');
 async function poll() {
   const { req, res } = createMocks({ method: 'GET', query: { id: 'msgbatch_1' } });
   Object.assign(req, {
-    user: { id: 'u1', createdAt: accountCreatedAt },
+    user: { id: 'u1', createdAt: accountCreatedAt, newAccountSpendCapLifted: true },
     logger: { info: vi.fn(), warn: m.warn, error: vi.fn() },
   });
   await m.getHandler!(req, res);
@@ -185,6 +185,7 @@ describe('GET /api/transforms/batch/:id settlement', () => {
       source: 'api',
       userId: 'u1',
       accountCreatedAt,
+      spendCapLifted: true,
     });
   });
 

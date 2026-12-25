@@ -8866,6 +8866,12 @@ describe('ChatCompletionProcess', () => {
         expect(event.rates).toMatchObject(LOW);
       });
 
+      it('tells the spend line when an admin lifted the spend cap', async () => {
+        Reflect.set(service, 'user', { ...mockUser, newAccountSpendCapLifted: true });
+        await settle({ inputTokens: 100, outputTokens: 50 });
+        expect(logLlmUsageSettled).toHaveBeenCalledWith(expect.objectContaining({ spendCapLifted: true }));
+      });
+
       it('stamps the catalog source and the row id for a catalog-priced model', async () => {
         const event = await settle(
           { inputTokens: 100, outputTokens: 50 },

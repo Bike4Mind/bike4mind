@@ -123,6 +123,24 @@ describe('llmUsageSettledFields', () => {
     expect(fields).toMatchObject({ userId: 'u1', isYoungAccount: false, usd: 0.1 });
     expect(fields).not.toHaveProperty('accountCreatedAt');
   });
+  it('marks the line only when an admin lifted the spend cap, and keeps the account young', () => {
+    const base = {
+      backend: 'openai',
+      model: 'gpt-4.1',
+      inputTokens: 1,
+      outputTokens: 1,
+      usd: 0.1,
+      source: 'chat' as const,
+      accountCreatedAt: hoursAgo(2),
+    };
+    expect(llmUsageSettledFields({ ...base, spendCapLifted: true }, now)).toMatchObject({
+      isYoungAccount: true,
+      spendCapLifted: true,
+    });
+    for (const spendCapLifted of [false, undefined]) {
+      expect(llmUsageSettledFields({ ...base, spendCapLifted }, now)).not.toHaveProperty('spendCapLifted');
+    }
+  });
   it('never emits a non-finite usd', () => {
     const fields = llmUsageSettledFields({
       backend: 'openai',

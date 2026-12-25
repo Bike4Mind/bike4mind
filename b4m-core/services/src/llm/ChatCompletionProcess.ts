@@ -5748,6 +5748,7 @@ export class ChatCompletionProcess {
               source: 'chat',
               userId: this.user.id,
               accountCreatedAt: this.user.createdAt,
+              spendCapLifted: this.user.newAccountSpendCapLifted,
             });
           }
         }
@@ -7296,6 +7297,7 @@ export class ChatCompletionProcess {
           source: 'chat',
           userId: this.user.id,
           accountCreatedAt: this.user.createdAt,
+          spendCapLifted: this.user.newAccountSpendCapLifted,
         });
 
         // Drift detection: log when our tokenizer diverges substantially from what
@@ -8463,6 +8465,7 @@ export class ChatCompletionProcess {
         source: 'chat',
         userId: this.user.id,
         accountCreatedAt: this.user.createdAt,
+        spendCapLifted: this.user.newAccountSpendCapLifted,
       });
       const usageLedgerModel = usage.ledgerModelInfo;
       this.db.usageEvents

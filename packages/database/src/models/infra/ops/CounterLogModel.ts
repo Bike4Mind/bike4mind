@@ -131,7 +131,7 @@ export type YoungAccountSpendSummary = {
 
 /**
  * Per-user AI credit spend in [start, end) for accounts created in the 168 hours before `end` and
- * not banned, dispute-pending or suspended, highest spend first. Shares newAccountExpression with the report's `isNew` flag.
+ * not banned, dispute-pending, suspended or exempted from the new-account spend cap, highest spend first. Shares newAccountExpression with the report's `isNew` flag.
  */
 function buildYoungAccountSpendPipeline(start: Date, end: Date): mongoose.PipelineStage[] {
   return [
@@ -163,6 +163,8 @@ function buildYoungAccountSpendPipeline(start: Date, end: Date): mongoose.Pipeli
         'user.isBanned': { $ne: true },
         'user.disputePending': { $ne: true },
         'user.moderation.status': { $ne: 'suspended' },
+        // An admin approved this account's fast spend.
+        'user.newAccountSpendCapLifted': { $ne: true },
       },
     },
     {

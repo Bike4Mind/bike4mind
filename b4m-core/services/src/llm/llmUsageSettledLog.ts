@@ -23,6 +23,8 @@ export type LlmUsageSettled = {
   /** Lets the young-account spend alarm name the accounts behind a breach; see youngAccountSpendDetail.ts. */
   userId?: string | null;
   accountCreatedAt?: Date | null;
+  /** An admin lifted the new-account spend cap, so fast spend is expected and the young-account alarms skip it. */
+  spendCapLifted?: boolean;
 };
 
 export function llmSpendProvider(backend: string): LlmSpendProvider {
@@ -61,6 +63,8 @@ export function llmUsageSettledFields(usage: LlmUsageSettled, now: Date = new Da
     isYoungAccount: isYoungAccount(usage.accountCreatedAt, now),
     ...(usage.userId ? { userId: String(usage.userId) } : {}),
     ...(accountCreatedAt ? { accountCreatedAt } : {}),
+    // Present only when true: the young-account filters skip any line that carries it.
+    ...(usage.spendCapLifted ? { spendCapLifted: true } : {}),
   };
 }
 
