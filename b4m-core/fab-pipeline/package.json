@@ -97,7 +97,7 @@
     "@bike4mind/observability": "workspace:*",
     "@opensearch-project/opensearch": "2.11.0",
     "@smithy/node-http-handler": "^4.14.2",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "cheerio": "1.2.0",
     "file-type": "^22.1.0",
     "jszip": "^3.10.2",
