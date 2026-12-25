@@ -115,7 +115,7 @@ import {
   type ResolvedLakeAccessSet,
 } from '../dataLakeService/narrowLakeAccessToSession';
 import type { ILatticeModelRepository } from '../latticeService/latticeModelService';
-import type { DecideToolFn } from './tools/base/types';
+import type { DecideToolFn, ResolveSlackAssistantFn } from './tools/base/types';
 import { nonNegativeIntOr, positiveIntOr } from '../dataLakeService/resolveSearchBudgets';
 import { resolveScopedSettingEntries, scopeForCaller } from '../settings/resolveScopedSetting';
 import {
@@ -608,6 +608,11 @@ export interface IChatCompletionServiceOptions {
    * The app tier supplies it from the shared decision runner; absent, the tool refuses.
    */
   decide?: DecideToolFn;
+  /**
+   * Resolves the turn's Slack backend for the Slack read tools (see ToolContext.slackAssistant).
+   * Absent, or resolving to null, the tools are not offered.
+   */
+  resolveSlackAssistant?: ResolveSlackAssistantFn;
   /** Optional callback to invoke the quest processor Lambda function. */
   invokeLambda?: (params: z.infer<typeof QuestStartBodySchema>) => Promise<void>;
   user: IUserDocument;

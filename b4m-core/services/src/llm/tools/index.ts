@@ -41,6 +41,7 @@ import { knowledgeBaseRetrieveTool } from './implementation/knowledgeBaseRetriev
 import { knowledgeBaseCountTool } from './implementation/knowledgeBaseCount';
 import { describeKnowledgeBaseTool } from './implementation/describeKnowledgeBase';
 import { decideTool } from './implementation/decide';
+import { slackAssistantTools } from './implementation/slackAssistant';
 import { createDataLakeTool, listMyDataLakesTool, saveContentToDataLakeTool } from './implementation/dataLakeContent';
 import { navigateViewTool } from './implementation/navigateView';
 import { jupyterNotebookTool } from './implementation/jupyterNotebook';
@@ -178,6 +179,7 @@ export const b4mTools = {
   count_knowledge_base: knowledgeBaseCountTool,
   describe_knowledge_base: describeKnowledgeBaseTool,
   decide: decideTool,
+  ...slackAssistantTools,
   list_my_data_lakes: listMyDataLakesTool,
   create_data_lake: createDataLakeTool,
   save_content_to_data_lake: saveContentToDataLakeTool,

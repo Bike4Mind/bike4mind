@@ -61,6 +61,7 @@ export const generateTools = (
     slackDestination,
     numberCitables,
     decide,
+    slackAssistant,
     toLedgerModel,
     getAbortSignal,
   }: {
@@ -92,6 +93,7 @@ export const generateTools = (
     slackDestination?: ToolContext['slackDestination'];
     numberCitables?: ToolContext['numberCitables'];
     decide?: ToolContext['decide'];
+    slackAssistant?: ToolContext['slackAssistant'];
     toLedgerModel?: ToolContext['toLedgerModel'];
     getAbortSignal?: ToolContext['getAbortSignal'];
   },
@@ -165,6 +167,7 @@ export const generateTools = (
       ? memoizeOperationalBillingCheck({ adminSettings: db.adminSettings }, logger)
       : undefined,
     decide,
+    slackAssistant,
     toLedgerModel,
     getAbortSignal,
     numberCitables,

@@ -219,6 +219,8 @@ export interface ToolBuilderConfig {
   modelAdmission?: Pick<ModelAdmission, 'assert'>;
   /** The `decide` tool's execution seam, forwarded to the tool context (see ToolContext.decide). */
   decide?: ToolContext['decide'];
+  /** The Slack tools' backend, forwarded to the tool context (see ToolContext.slackAssistant). */
+  slackAssistant?: ToolContext['slackAssistant'];
   /** The model a delegation's charge is recorded under when `id` ran in place of it (restricted tier). */
   toLedgerModel?: (id: string) => ModelInfo | undefined;
 }
@@ -1059,6 +1061,7 @@ export class ToolBuilder {
         authOrigin: this.deps.authOrigin,
         apiKeyId: this.deps.apiKeyId,
         decide: this.deps.decide,
+        slackAssistant: this.deps.slackAssistant,
         toLedgerModel: this.deps.toLedgerModel ? id => this.deps.toLedgerModel?.(id)?.id ?? id : undefined,
         sessionRepository: this.deps.db.sessions,
         storage: this.deps.storage,

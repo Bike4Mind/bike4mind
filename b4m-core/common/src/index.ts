@@ -265,6 +265,7 @@ export * from './embeddingRateLimitHeaders';
 export { default as dayjs } from './utils/dayjsConfig';
 export * from './slackManifestTemplate';
 export * from './slack/userLink';
+export * from './slack/assistantTools';
 export * from './surfaces';
 export * from './adminAssistant';
 export * from './sessionRetention';
