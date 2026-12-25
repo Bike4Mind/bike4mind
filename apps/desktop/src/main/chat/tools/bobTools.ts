@@ -64,6 +64,7 @@ function runSummary(run: BobRun, baseUrl: string) {
     appUrl: link(baseUrl, run.appPath),
     publishedUrl: link(baseUrl, run.publishedPath),
     visibility: run.visibility ?? null,
+    signedIn: run.signedIn ?? false,
   };
 }
 
@@ -329,6 +330,8 @@ export const bobRecheckTool: ToolDefinition = {
   async run(input, context) {
     const bob = requireBob(context);
     const runId = requireRunId(input, 'runId');
+    const run = await bob.client.getRun(runId, context.signal);
+    if (run.signedIn === true) throw new Error("This report was run signed in, so it can't be re-checked.");
     const recheck = await bob.client.recheck({ runId, checkId: requireString(input, 'checkId') });
     return render({ runId, recheck }, []);
   },

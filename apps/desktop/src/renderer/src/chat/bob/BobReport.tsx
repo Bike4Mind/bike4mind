@@ -20,6 +20,7 @@ import { thinScrollbarSx } from '../layout';
 import { ReplyMarkdown } from '../markdown/ReplyMarkdown';
 import { BobCenteredState, BobLoading, BobSection } from './BobFrame';
 import { BobDownloadButton, BobShareMenu } from './BobShareMenu';
+import { BobSignedInBadge } from './BobSignedInBadge';
 import {
   BOB_RADIUS,
   BOB_TYPE,
@@ -339,7 +340,7 @@ const CheckRow = memo(function CheckRow({
   latest?: BobRecheck;
   row?: RowState;
   disabled: boolean;
-  onRecheck: (checkId: string) => void;
+  onRecheck?: (checkId: string) => void;
 }) {
   const pending = row?.status === 'pending';
   const glyph = RESULT_TONE[check.status] ?? RESULT_TONE.warn;
@@ -411,19 +412,21 @@ const CheckRow = memo(function CheckRow({
             </Typography>
           )}
         </Box>
-        <Button
-          size="sm"
-          variant="plain"
-          loading={pending}
-          disabled={disabled}
-          onClick={() => onRecheck(check.id)}
-          title="Fixed it? Re-check just this one. Free."
-          aria-label="Re-check this check"
-          sx={recheckButtonSx}
-          data-testid={`bob-report-recheck-btn-${check.id}`}
-        >
-          {'\u21bb'}
-        </Button>
+        {onRecheck && (
+          <Button
+            size="sm"
+            variant="plain"
+            loading={pending}
+            disabled={disabled}
+            onClick={() => onRecheck(check.id)}
+            title="Fixed it? Re-check just this one. Free."
+            aria-label="Re-check this check"
+            sx={recheckButtonSx}
+            data-testid={`bob-report-recheck-btn-${check.id}`}
+          >
+            {'\u21bb'}
+          </Button>
+        )}
       </Box>
     </Box>
   );
@@ -433,10 +436,12 @@ function MachineReadSection({
   runId,
   read,
   api,
+  signedIn = false,
 }: {
   runId: string;
   read: BobMachineRead;
   api: Pick<BobApi, 'rechecks' | 'recheck'>;
+  signedIn?: boolean;
 }) {
   const [latest, setLatest] = useState<Record<string, BobRecheck>>({});
   const [rows, setRows] = useState<Record<string, RowState>>({});
@@ -562,7 +567,7 @@ function MachineReadSection({
             <Typography level="inherit" sx={{ ...cardTitleSx, flex: 1 }}>
               {`Needs attention (${attention.length})`}
             </Typography>
-            {toRecheck.length >= 2 && (
+            {!signedIn && toRecheck.length >= 2 && (
               <Button
                 size="sm"
                 variant="plain"
@@ -580,9 +585,11 @@ function MachineReadSection({
               {batchNote}
             </Typography>
           )}
-          <Typography level="inherit" sx={smallFaint}>
-            Re-checks are free.
-          </Typography>
+          {!signedIn && (
+            <Typography level="inherit" sx={smallFaint}>
+              Re-checks are free.
+            </Typography>
+          )}
           <Box
             sx={{
               bgcolor: 'var(--bob-panel)',
@@ -598,7 +605,7 @@ function MachineReadSection({
                 latest={latest[check.id]}
                 row={rows[check.id]}
                 disabled={busy}
-                onRecheck={id => void recheckOne(id)}
+                onRecheck={signedIn ? undefined : id => void recheckOne(id)}
               />
             ))}
           </Box>
@@ -627,6 +634,11 @@ function FullReport({ run, report, api }: { run: BobFullRun; report: BobRunRepor
         <Typography level="inherit" sx={{ ...bodyQuiet, mt: 0.5 }}>
           {[report.header.panel?.label, report.header.date].filter(Boolean).join(' - ')}
         </Typography>
+        {run.signedIn === true && (
+          <Box sx={{ mt: 1 }}>
+            <BobSignedInBadge testId="bob-report-signed-in-badge" />
+          </Box>
+        )}
         <Typography
           level="inherit"
           sx={{ ...text(BOB_TYPE.bodyLg), mt: 2.5, maxWidth: BOB_WIDTH.prose }}
@@ -678,7 +690,9 @@ function FullReport({ run, report, api }: { run: BobFullRun; report: BobRunRepor
           ))}
         </Section>
       )}
-      {machineRead && <MachineReadSection runId={run._id} read={machineRead} api={api} />}
+      {machineRead && (
+        <MachineReadSection runId={run._id} read={machineRead} api={api} signedIn={run.signedIn === true} />
+      )}
       {report.limits.length > 0 && (
         <Section title="Limits of this read" testId="bob-report-limits">
           {report.limits.map((limit, index) => (
@@ -704,9 +718,12 @@ export function BobReport({
   reportMarkdown,
   actionsTarget,
   footer,
+  signedIn: signedInHint,
 }: {
   runId: string;
   api: BobReportApi;
+  /** The run's signed-in flag from the agent view, used when the full report is not readable. */
+  signedIn?: boolean | null;
   /** The run's markdown from the agent view, shown when the full report is not ready. */
   reportMarkdown?: string | null;
   /** When set, the share and download actions render into this element (the page header) instead of above the title. */
@@ -744,7 +761,9 @@ export function BobReport({
           title="Bob couldn't finish this read"
           body={load.run.error || 'The read stopped before it finished.'}
         />
-        {machineRead && <MachineReadSection runId={load.run._id} read={machineRead} api={api} />}
+        {machineRead && (
+          <MachineReadSection runId={load.run._id} read={machineRead} api={api} signedIn={load.run.signedIn === true} />
+        )}
       </Box>
     );
   } else if (load.status === 'ready' && load.run.status === 'reading') {
@@ -758,6 +777,11 @@ export function BobReport({
   } else if (reportMarkdown) {
     body = (
       <Box sx={{ fontSize: 'sm' }} data-testid="bob-report-markdown">
+        {signedInHint === true && (
+          <Box sx={{ mb: 2 }}>
+            <BobSignedInBadge testId="bob-report-signed-in-badge" />
+          </Box>
+        )}
         <ReplyMarkdown text={reportMarkdown} />
       </Box>
     );
@@ -784,6 +808,7 @@ export function BobReport({
     );
   }
 
+  const signedIn = (load.status === 'ready' && load.run.signedIn === true) || signedInHint === true;
   const canUseReportActions =
     (load.status === 'ready' && load.run.status === 'ok') || (load.status === 'error' && Boolean(reportMarkdown));
 
@@ -797,7 +822,7 @@ export function BobReport({
       }}
       data-testid="bob-report-actions"
     >
-      <BobShareMenu publish={() => api.publishReport(runId)} testId="bob-report-share" />
+      {!signedIn && <BobShareMenu publish={() => api.publishReport(runId)} testId="bob-report-share" />}
       <BobDownloadButton runId={runId} api={api} />
     </Box>
   ) : null;

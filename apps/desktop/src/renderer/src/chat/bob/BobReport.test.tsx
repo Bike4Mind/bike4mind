@@ -401,4 +401,63 @@ describe('BobReport', () => {
     expect(calls[1].batchId).toBe(calls[0].batchId);
     expect(byTestId('bob-report-batch-note')?.textContent).toBe('Re-checked 2 of 2.');
   });
+
+  it('marks a signed-in run and hides share and re-check but keeps download', async () => {
+    const api = fakeApi({ report: vi.fn(async () => ({ ok: true as const, run: fullRun({ signedIn: true }) })) });
+    await mount(<BobReport runId={RUN_ID} api={api} />);
+    await flush();
+    expect(byTestId('bob-report-signed-in-badge')?.textContent).toBe('Read signed in');
+    expect(byTestId('bob-report-share')).toBeNull();
+    expect(byTestId('bob-report-recheck-btn-t1.robots')).toBeNull();
+    expect(byTestId('bob-report-recheck-all-btn')).toBeNull();
+    expect(byTestId('bob-download-md-btn')).not.toBeNull();
+  });
+
+  it('marks the markdown fallback of a signed-in run and offers no share', async () => {
+    const api = fakeApi({
+      report: vi.fn(async () => ({ ok: false as const, kind: 'failed' as const, error: 'Unknown shape.' })),
+    });
+    await mount(<BobReport runId={RUN_ID} api={api} reportMarkdown="## Report" signedIn />);
+    await flush();
+    expect(byTestId('bob-report-signed-in-badge')?.textContent).toBe('Read signed in');
+    expect(byTestId('bob-report-share')).toBeNull();
+    expect(byTestId('bob-download-md-btn')).not.toBeNull();
+  });
+
+  it('offers no re-check on the machine read of a failed signed-in run', async () => {
+    const machineRead = fullRun().report?.machineRead;
+    const failed = (signedIn: boolean) =>
+      fakeApi({
+        report: vi.fn(async () => ({
+          ok: true as const,
+          run: {
+            _id: RUN_ID,
+            url: 'https://acme.io',
+            status: 'failed' as const,
+            error: 'No answer.',
+            machineRead,
+            signedIn,
+          },
+        })),
+      });
+    await mount(<BobReport runId={RUN_ID} api={failed(true)} />);
+    await flush();
+    expect(byTestId('bob-report-check-t1.robots')).not.toBeNull();
+    expect(byTestId('bob-report-recheck-btn-t1.robots')).toBeNull();
+    expect(byTestId('bob-report-check-fixes-btn')).toBeNull();
+    expect(byTestId('bob-report-actions')).toBeNull();
+
+    act(() => root?.unmount());
+    await mount(<BobReport runId={RUN_ID} api={failed(false)} />);
+    await flush();
+    expect(byTestId('bob-report-recheck-btn-t1.robots')).not.toBeNull();
+  });
+
+  it('keeps the badge off and the actions on for an ordinary run', async () => {
+    await mount(<BobReport runId={RUN_ID} api={fakeApi()} />);
+    await flush();
+    expect(byTestId('bob-report-signed-in-badge')).toBeNull();
+    expect(byTestId('bob-report-share')).not.toBeNull();
+    expect(byTestId('bob-report-recheck-btn-t1.robots')).not.toBeNull();
+  });
 });

@@ -668,6 +668,31 @@ describe('the Bob place', () => {
     expect(byTestId('bob-download-saved')?.textContent).toBe('Saved');
   });
 
+  it('offers no share on the Markdown fallback of a signed-in run, and keeps download', async () => {
+    const row: BobHistoryRow = {
+      kind: 'run',
+      runId: RUN_ID,
+      url: 'https://acme.io/pricing',
+      createdAt: '2026-12-17T10:00:00.000Z',
+      favorite: false,
+      signedIn: true,
+    };
+    const { api } = fakeApi({
+      history: vi.fn<BobApi['history']>(async () => ({ ok: true, page: { rows: [row], cursor: null } })),
+      read: vi.fn<BobApi['read']>(async () => ({
+        ok: true,
+        run: run({ status: 'ok', reportMarkdown: 'Done.', signedIn: true }),
+      })),
+    });
+    await mount(<BobMain api={api} accountKey="a" />);
+    await flush();
+    await act(async () => byTestId('bob-history-row-open-btn')?.click());
+    expect(byTestId('bob-report-markdown')?.textContent).toContain('Done.');
+    expect(byTestId('bob-report-signed-in-badge')).not.toBeNull();
+    expect(byTestId('bob-report-share-btn')).toBeNull();
+    expect(byTestId('bob-download-md-btn')).not.toBeNull();
+  });
+
   it('does not watch a run that has already settled', async () => {
     window.localStorage.setItem('b4m.bob.openRun', JSON.stringify({ a: RUN_ID }));
     const { api } = fakeApi({
