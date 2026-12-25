@@ -18,6 +18,7 @@ import type { Logger } from '@bike4mind/observability';
 import type { VideoProviderRegistry } from '@bike4mind/utils/videoProviders';
 import type { CreditHoldAdapters } from '../creditService/creditHold';
 import type { KeySpendMeterDb } from '../billing/keyMonthlySpendCap';
+import type { DailyLimitReached, DailySpendCapDeps } from '../generationJobs/dailyLimit';
 import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { RunBudgetAdapters } from '../generationJobs/types';
 import type { SaveGeneratedAssetResult } from '../generatedAssets';
@@ -73,18 +74,19 @@ export type VideoJobDeps = {
   logger: Logger;
 };
 
-export type CreateVideoJobDeps = VideoJobDeps & {
-  /** organizationId is the org the job bills (input.user.organizationId), so its model policy applies. */
-  assertModelAdmission(
-    userId: string,
-    modelId: string,
-    adminRoleWithheld?: boolean,
-    organizationId?: string | null,
-    orgModelBackend?: ModelBackend | null,
-    viaApiKey?: boolean
-  ): Promise<void>;
-  engine: Pick<GenerationJobEngine, 'failBeforeStart'>;
-};
+export type CreateVideoJobDeps = VideoJobDeps &
+  DailySpendCapDeps & {
+    /** organizationId is the org the job bills (input.user.organizationId), so its model policy applies. */
+    assertModelAdmission(
+      userId: string,
+      modelId: string,
+      adminRoleWithheld?: boolean,
+      organizationId?: string | null,
+      orgModelBackend?: ModelBackend | null,
+      viaApiKey?: boolean
+    ): Promise<void>;
+    engine: Pick<GenerationJobEngine, 'failBeforeStart'>;
+  };
 
 export type CreateVideoJobInput = {
   user: { id: string; organizationId: string | null; adminRoleWithheld?: boolean };
@@ -120,4 +122,5 @@ export type CreateVideoJobErrorCode =
 
 export type CreateVideoJobResult =
   | { ok: true; job: IGenerationJobDocumentOf<'video'>; created: boolean }
-  | { ok: false; status: 400 | 402 | 403 | 404 | 422; code: CreateVideoJobErrorCode; message: string };
+  | { ok: false; status: 400 | 402 | 403 | 404 | 422; code: CreateVideoJobErrorCode; message: string }
+  | DailyLimitReached;

@@ -41,7 +41,7 @@ const unusedCredits = {
   spendFreezes: { findActiveForSubject: vi.fn(async () => null) },
 } as unknown as CreditHoldAdapters;
 
-const makeDeps = (overrides: Partial<VideoJobDeps> = {}) => {
+const makeDeps = (overrides: Partial<CreateVideoJobDeps> = {}) => {
   const repository = createInMemoryGenerationJobRepository();
   const deps: CreateVideoJobDeps = {
     assertModelAdmission: vi.fn(async () => {}),
@@ -90,6 +90,27 @@ describe('createVideoJob', () => {
     expect(deps.assertModelAdmission).toHaveBeenCalledWith(user.id, 'test-video', true, null, undefined, false);
     expect(holdCredits).not.toHaveBeenCalled();
     expect(deps.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('refuses a free account over its daily limit before holding credits, only while credits are enforced', async () => {
+    const refusal = { message: 'limit reached', retryAfterSeconds: 60 };
+    const checkDailySpendCap = vi.fn(async () => refusal);
+    const { deps } = makeDeps({ checkDailySpendCap });
+    expect(await createVideoJob({ user, request: validRequest, source: 'api' }, deps)).toEqual({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      ...refusal,
+    });
+    expect(checkDailySpendCap).toHaveBeenCalledWith({ userId: user.id, billingOrganizationId: user.organizationId });
+    expect(holdCredits).not.toHaveBeenCalled();
+
+    const { deps: free } = makeDeps({
+      checkDailySpendCap,
+      getSettings: async () => ({ enforceCredits: false, videoGeneration: undefined }),
+    });
+    expect(await createVideoJob({ user, request: validRequest, source: 'api' }, free)).toMatchObject({ ok: true });
+    expect(checkDailySpendCap).toHaveBeenCalledTimes(1);
   });
 
   it('holds credits, creates a pending job and enqueues it immediately', async () => {

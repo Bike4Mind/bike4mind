@@ -8,6 +8,7 @@ import {
   videoInputRef,
   videoRequestInputs,
 } from '@bike4mind/common';
+import { dailyLimitRefusal } from '../generationJobs/dailyLimit';
 import {
   findIdempotentReplay,
   holdJobCredits,
@@ -96,6 +97,9 @@ export async function createVideoJob(
       message: `${caps.displayName} has no API key configured`,
     };
   }
+
+  const limited = await dailyLimitRefusal(input.user, settings.enforceCredits, deps);
+  if (limited) return limited;
 
   const held = await holdJobCredits(
     {

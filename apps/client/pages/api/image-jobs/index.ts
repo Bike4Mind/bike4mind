@@ -9,6 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Config } from '@bike4mind/server-utils/utils/config';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import { recordRequestFeatureAttempt } from '@server/analytics/featureOperationAttempt';
 import { z } from 'zod';
 import {
@@ -233,6 +234,7 @@ const handler = baseApi({ auth: 'jwtOnly' }).post(
       });
       if (!result.ok) {
         if (!retried) await questRepository.delete(quest.id);
+        if (result.code === 'daily_limit_reached') throw dailyLimitError(result);
         return res.status(result.status).json(imageJobRefusalBody(result));
       }
 

@@ -94,6 +94,46 @@ describe('readStoredFreeTierFeatureAccess', () => {
     }
   );
 
+  it.each([-1, 1.5, '50', null, {}])(
+    'reads an unreadable daily limit %j as the smallest one, never as no limit',
+    value => {
+      const { rules, discarded } = readStoredFreeTierFeatureAccess({ image: { models: ['a'], dailyLimit: value } });
+      expect(rules).toEqual({ image: { models: ['a'], dailyLimit: 1 } });
+      expect(discarded).toEqual(['image.dailyLimit']);
+    }
+  );
+
+  it.each([0, 1, 250])('reads a daily limit of %i as stored, and refuses it on save only when malformed', value => {
+    const stored = { chat: { dailyLimit: value } };
+    expect(readStoredFreeTierFeatureAccess(stored)).toEqual({ rules: stored, discarded: [] });
+    expect(FreeTierFeatureAccessSchema.safeParse(stored).success).toBe(true);
+    expect(FreeTierFeatureAccessSchema.safeParse({ chat: { dailyLimit: value + 0.5 } }).success).toBe(false);
+  });
+
+  it('limits every credit feature when a rule or the whole value is unreadable', () => {
+    expect(readStoredFreeTierFeatureAccess({ tts: 'paid' }).rules.tts).toEqual({ allowApiKey: false, dailyLimit: 1 });
+    const { rules } = readStoredFreeTierFeatureAccess('not json');
+    for (const feature of FREE_TIER_FEATURES.filter(f => f !== 'voiceConversation')) {
+      expect(rules[feature]).toEqual({ allowApiKey: false, dailyLimit: 1 });
+    }
+    const voiceRule = { allowApiKey: false, dailyLimit: 1, maxConcurrent: 0 };
+    expect(rules.voiceConversation).toEqual(voiceRule);
+    expect(readStoredFreeTierFeatureAccess({ voiceConversation: 'paid' }).rules.voiceConversation).toEqual(voiceRule);
+  });
+
+  it('bounds the voice limits, takes maxConcurrent for voice alone, and reads an unusable one as its strictest', () => {
+    const saves = (value: unknown) => FreeTierFeatureAccessSchema.safeParse(value).success;
+    expect(saves({ voiceConversation: { dailyLimit: 1440, maxConcurrent: 1000 } })).toBe(true);
+    expect(saves({ voiceConversation: { dailyLimit: 0, maxConcurrent: 0 } })).toBe(true);
+    expect(saves({ voiceConversation: { dailyLimit: 1441 } })).toBe(false);
+    expect(saves({ voiceConversation: { maxConcurrent: 1001 } })).toBe(false);
+    expect(saves({ tts: { maxConcurrent: 1 } })).toBe(false);
+    expect(readStoredFreeTierFeatureAccess({ voiceConversation: { dailyLimit: 1441, maxConcurrent: 'x' } })).toEqual({
+      rules: { voiceConversation: { dailyLimit: 1, maxConcurrent: 0 } },
+      discarded: ['voiceConversation.dailyLimit', 'voiceConversation.maxConcurrent'],
+    });
+  });
+
   it('refuses API keys when the switch is unreadable, and keeps a readable one beside unreadable models', () => {
     const { rules } = readStoredFreeTierFeatureAccess({
       tts: { models: ['clip'], allowApiKey: 'false' },

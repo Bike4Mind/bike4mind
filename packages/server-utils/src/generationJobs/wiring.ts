@@ -1,5 +1,6 @@
 import { keySpendMeterDb } from '../billing/keySpendMeter';
 import { mediaModelAdmissionFor } from '../billing/assertMediaModelAdmission';
+import { featureDailyLimitCheck } from '../billing/freeTierFeatureDailyLimit';
 import { createWriteStream } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -329,7 +330,7 @@ const recordMusicUsage: MusicJobDeps['recordUsage'] = async ({
       latencyMs: Date.now() - (job.createdAt?.getTime() ?? Date.now()),
     });
   } catch (error) {
-    // Analytics only, never billing: a lost row must not fail the job.
+    // Credits are already settled. Free-tier daily limits sum these rows, but a lost one must not fail the job.
     logger.warn('failed to record music usage event', { jobId: job.id, error });
   }
 };
@@ -355,7 +356,7 @@ const recordUsage: VideoJobDeps['recordUsage'] = async ({ job, creditsCharged, c
       latencyMs: Date.now() - (job.createdAt?.getTime() ?? Date.now()),
     });
   } catch (error) {
-    // Analytics only, never billing: a lost row must not fail the job.
+    // Credits are already settled. Free-tier daily limits sum these rows, but a lost one must not fail the job.
     logger.warn('failed to record video usage event', { jobId: job.id, error });
   }
 };
@@ -382,7 +383,7 @@ export const recordImageUsage: ImageJobDeps['recordUsage'] = async ({ job, credi
       latencyMs: Date.now() - (job.createdAt?.getTime() ?? Date.now()),
     });
   } catch (error) {
-    // Analytics only, never billing: a lost row must not fail the job.
+    // Credits are already settled. Free-tier daily limits sum these rows, but a lost one must not fail the job.
     logger.warn('failed to record image usage event', { jobId: job.id, error });
   }
 };
@@ -460,6 +461,7 @@ export const getVideoJobDeps = (): VideoJobDeps => {
 export const getCreateVideoJobDeps = (): CreateVideoJobDeps => ({
   ...getVideoJobDeps(),
   assertModelAdmission: mediaModelAdmissionFor('video').assert,
+  checkDailySpendCap: featureDailyLimitCheck('video', logger),
   engine: getGenerationJobEngine(),
 });
 
@@ -493,6 +495,7 @@ export const getMusicJobDeps = (): MusicJobDeps => {
 export const getCreateMusicJobDeps = (): CreateMusicJobDeps => ({
   ...getMusicJobDeps(),
   assertModelAdmission: mediaModelAdmissionFor('music').assert,
+  checkDailySpendCap: featureDailyLimitCheck('music', logger),
   engine: getGenerationJobEngine(),
   checkStorageFor,
 });
@@ -567,6 +570,7 @@ export const getImageJobDeps = (): ImageJobDeps => {
 export const getCreateImageJobsDeps = (): CreateImageJobsDeps => ({
   ...getImageJobDeps(),
   assertModelAdmission: mediaModelAdmissionFor('image').assert,
+  checkDailySpendCap: featureDailyLimitCheck('image', logger),
   engine: getGenerationJobEngine(),
   checkStorageFor,
 });

@@ -538,6 +538,22 @@ describe('POST /api/v1/video-generations', () => {
     expect(res._getJSONData()).toMatchObject({ errorCode: refusal.code });
   });
 
+  it('maps a daily limit refusal to 429 daily_free_limit_reached with Retry-After', async () => {
+    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    h.createVideoJob.mockResolvedValue({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      message: 'limit reached',
+      retryAfterSeconds: 90,
+    });
+    const { req, res } = post({ model: 'gemini-omni-1.1-flash', prompt: 'p' });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(429);
+    expect(res._getJSONData()).toMatchObject({ errorCode: 'daily_free_limit_reached', error: 'limit reached' });
+    expect(String(res.getHeader('Retry-After'))).toBe('90');
+  });
+
   it('refuses an unknown model as model_unavailable before the domain', async () => {
     validateWithScopes([ApiKeyScope.AI_GENERATE]);
     const unknown = post({ model: 'sora-2', prompt: 'p' });

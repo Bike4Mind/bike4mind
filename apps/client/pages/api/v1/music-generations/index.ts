@@ -17,6 +17,7 @@ import {
   type MusicGenerationRequest,
 } from '@bike4mind/common';
 import { createMusicJob, type CreateMusicJobResult } from '@bike4mind/services/musicJobs';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
@@ -52,6 +53,7 @@ const toDomainRequest = (body: CreateMusicGenerationBody): MusicGenerationReques
 // 402), matching video-generations. The errorCode type keeps every service code a published MusicGenerationApiErrorCode.
 const toHttpError = (refusal: Extract<CreateMusicJobResult, { ok: false }>) => {
   if (refusal.code === 'storage_quota_exceeded') return new StorageLimitError(refusal.message, refusal.storage);
+  if (refusal.code === 'daily_limit_reached') return dailyLimitError(refusal);
   const errorCode: MusicGenerationApiErrorCode = refusal.code;
   return new UnprocessableEntityError(refusal.message, { errorCode });
 };

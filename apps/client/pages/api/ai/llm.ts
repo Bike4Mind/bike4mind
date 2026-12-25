@@ -22,6 +22,7 @@ import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminSc
 import { resolveSessionOrigin } from '@server/managers/sessionOrigin';
 import { resolveRequestBillingOrgId } from '@server/billing/apiKeyBillingOrg';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
@@ -131,6 +132,13 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
       logger: req.logger,
     });
     setFreeTierDailyCreditHeaders(res, dailyAllowance);
+    await checkFreeTierFeatureDailyLimit({
+      user: req.user,
+      feature: 'chat',
+      billingOrganizationId: effectiveOrgId,
+      req,
+      logger: req.logger,
+    });
     // The turn is queued and finishes elsewhere, so only the token quota applies here.
     await admitRequestCompletion(req, { holdSlot: false });
 

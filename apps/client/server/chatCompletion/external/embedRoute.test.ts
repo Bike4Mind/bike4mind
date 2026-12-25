@@ -158,6 +158,11 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({
 const mockEmitProcessingFailed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('../processingFailedMetric', () => ({ emitProcessingFailed: mockEmitProcessingFailed }));
 const mockRecordUserLimitEvent = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const mockFeatureLimit = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit')>()),
+  checkFreeTierFeatureDailyLimit: mockFeatureLimit,
+}));
 vi.mock('@bike4mind/server-utils/billing/userLimitEvents', () => ({ recordUserLimitEvent: mockRecordUserLimitEvent }));
 
 const mockBuildEmbedDataSourceTools = vi.hoisted(() => vi.fn());
@@ -173,7 +178,7 @@ vi.mock('@bike4mind/server-utils/utils/ip', async importOriginal => {
 });
 
 import { buildPageContextBlock, registerEmbedRoutes, resolvePageContext } from './embedRoute';
-import { CUSTOM_MCP_DATA_NOTICE, spendCapExceededError } from '@bike4mind/common';
+import { CUSTOM_MCP_DATA_NOTICE, spendCapExceededError, TooManyRequestsError } from '@bike4mind/common';
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
 import { CompletionUsageRecordingError } from '@bike4mind/common';
 import { UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
@@ -1297,6 +1302,29 @@ describe('POST /api/embed/chat - identified mode', () => {
     expect(res.status).toBe(422);
     expect((await res.json()).error).toBe('insufficient_credits');
     expect(mockExecuteCompletion).not.toHaveBeenCalled();
+  });
+
+  it('refuses an identified user over the chat limit with a 429 before any stream bytes', async () => {
+    mockFeatureLimit.mockRejectedValueOnce(
+      new TooManyRequestsError('limit reached', { errorCode: 'daily_free_limit_reached', retryAfter: 90 })
+    );
+    const res = await postIdentified(CHAT);
+    expect(res.status).toBe(429);
+    expect(res.headers.get('retry-after')).toBe('90');
+    expect(await res.json()).toMatchObject({ code: 'daily_free_limit_reached', error_description: 'limit reached' });
+    expect(mockFeatureLimit).toHaveBeenCalledWith(expect.objectContaining({ user: END_USER, feature: 'chat' }));
+    expect(mockExecuteCompletion).not.toHaveBeenCalled();
+  });
+
+  it('answers a rate-limited key before the chat limit is read', async () => {
+    mockFeatureLimit.mockClear();
+    mockCheckApiKeyRateLimit.mockResolvedValueOnce({ allowed: false, error: 'slow down', retryAfter: 5 });
+    const keyLimited = await postIdentified(CHAT);
+    expect(await keyLimited.json()).toMatchObject({ error: 'rate_limited' });
+    mockCheckEmbedSessionRateLimit.mockResolvedValueOnce({ allowed: false, error: 'slow down', retryAfter: 5 });
+    const sessionLimited = await postIdentified(CHAT);
+    expect(await sessionLimited.json()).toMatchObject({ error: 'rate_limited' });
+    expect(mockFeatureLimit).not.toHaveBeenCalled();
   });
 
   it('refuses a frozen identified user with 403 spend_frozen before any stream bytes', async () => {

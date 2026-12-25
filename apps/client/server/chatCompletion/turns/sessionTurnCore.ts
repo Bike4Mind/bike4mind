@@ -13,6 +13,7 @@ import { adminRoleWithheldFor, requesterScopedUsers } from '@bike4mind/server-ut
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { requestTurnAuth } from '@bike4mind/server-utils/auth/turnAuth';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import type { ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
 import { apiKeyToolsDeniedFor } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -104,6 +105,13 @@ export async function runSessionTurnGates({
     logger,
   });
   setFreeTierDailyCreditHeaders(responseHeaders, dailyAllowance);
+  await checkFreeTierFeatureDailyLimit({
+    user,
+    feature: 'chat',
+    billingOrganizationId,
+    ...(subscriptionsMemo ? { req: subscriptionsMemo } : {}),
+    logger,
+  });
   if (!admit) return NO_COMPLETION_QUOTA;
   return admitRequestCompletion(caller, admit);
 }

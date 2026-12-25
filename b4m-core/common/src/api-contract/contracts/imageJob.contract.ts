@@ -124,7 +124,12 @@ export const createImageJobContract = defineEndpoint({
         'without `files:write`; any other file is `input_image_not_found`.',
       schema: ImageJobErrorResponseSchema,
     },
-    429: rateLimited,
+    429: {
+      description:
+        'Rate limit exceeded, or the free-tier daily allowance is used up (`errorCode: "daily_free_limit_reached"`).',
+      schema: ApiErrorSchema,
+      headers: { 'Retry-After': 'Seconds to wait before retrying.' },
+    },
   },
   emitsRateLimitHeaders: true,
   codeSample: { authToken: 'b4m_live_<key>', streaming: false, body: exampleBody },

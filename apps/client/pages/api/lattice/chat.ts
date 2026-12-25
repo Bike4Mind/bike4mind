@@ -393,7 +393,7 @@ const handler = baseApi({ auth: true }).post(
       const maxTokens = 4096;
       const ceilingUsd = completionRequestCeilingUsd(modelInfo, messages, maxTokens, LATTICE_TOOLS);
       const runCeilingUsd = completionRequestCeilingUsd(runModelInfo, messages, maxTokens, LATTICE_TOOLS);
-      const reservation = await reserveCompletionCredits(req, ceilingUsd, 'Lattice chat');
+      const reservation = await reserveCompletionCredits(req, ceilingUsd, 'Lattice chat', { freeTierFeature: 'chat' });
 
       let assistantMessage = '';
       let lastCompletionInfo: CompletionInfo | undefined;

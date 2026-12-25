@@ -132,6 +132,32 @@ describe('PendingCreditHoldModel', () => {
 
     expect(expired.map(h => h.id)).toEqual([early.id, late.id]);
   });
+  it("sums a user's own holds of one label until each settles, is released or expires", async () => {
+    const since = new Date(Date.now() - 60_000);
+    const later = new Date(Date.now() + 60_000);
+    const record = (reservedCredits: number, label = 'batch transforms', expiresAt = later, owner = {}) =>
+      pendingCreditHoldRepository.record({ ...hold, ...owner, reservedCredits }, label, expiresAt);
+    const sum = (from = since) =>
+      pendingCreditHoldRepository.sumOutstandingForUser('u1', 'batch transforms', from, new Date());
+    expect(await sum()).toBe(0);
+
+    await record(1);
+    const settled = await record(10);
+    const released = await record(100);
+    expect(await sum()).toBe(111);
+
+    await record(5, 'embeddings');
+    await record(5, 'batch transforms', new Date(Date.now() - 1000));
+    await record(5, 'batch transforms', later, { ownerId: 'org1', ownerType: CreditHolderType.Organization });
+    await record(5, 'batch transforms', later, { ownerId: 'u2', userId: 'u2' });
+    expect(await sum()).toBe(111);
+    expect(await sum(later)).toBe(0);
+
+    await pendingCreditHoldRepository.markSettled(settled.id, 4);
+    await pendingCreditHoldRepository.claim(released.id);
+    expect(await sum()).toBe(1);
+  });
+
   it('retains a settlement receipt and excludes it from every refund path', async () => {
     const recorded = await pendingCreditHoldRepository.record(hold, 'embeddings', minutes(-5));
 

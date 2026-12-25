@@ -18,6 +18,7 @@ import {
   type VideoGenerationRequest,
 } from '@bike4mind/common';
 import { createVideoJob, type CreateVideoJobResult } from '@bike4mind/services/videoJobs';
+import { dailyLimitError } from '@server/generations/dailyLimitError';
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { dispatchByMethod } from '@server/middlewares/dispatchByMethod';
@@ -76,10 +77,12 @@ const toDomainRequest = (body: CreateVideoGenerationBody): VideoGenerationReques
 };
 
 // CONVENTIONS allow no 402 and the contract publishes every refusal but a missing image as a 422.
-const toHttpError = (refusal: Extract<CreateVideoJobResult, { ok: false }>) =>
-  refusal.status === 404
+const toHttpError = (refusal: Extract<CreateVideoJobResult, { ok: false }>) => {
+  if (refusal.code === 'daily_limit_reached') return dailyLimitError(refusal);
+  return refusal.status === 404
     ? new NotFoundError(refusal.message, { errorCode: refusal.code })
     : new UnprocessableEntityError(refusal.message, { errorCode: refusal.code });
+};
 
 const createRouter = nextRouteForContract(createVideoGenerationContract, {
   rateLimit: perUserRateLimit('POST /api/v1/video-generations'),

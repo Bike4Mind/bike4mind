@@ -22,6 +22,7 @@ import {
   isOriginPermitted,
   reasoningChannelOf,
   CreditHolderType,
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   isSpendFrozenError,
   CUSTOM_MCP_DATA_NOTICE,
   type IMessage,
@@ -32,6 +33,10 @@ import {
 import { Logger } from '@bike4mind/observability';
 import { assertOwnerHasCredits, assertKeySpendWithinCap, apiKeyService } from '@bike4mind/services';
 import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
+import {
+  checkFreeTierFeatureDailyLimit,
+  dailyCapRefusal,
+} from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { lakeSpaceMembership } from '@bike4mind/server-utils/dataLakes/lakeSpaceMembership';
 import { executeCompletion, resolveRequestedModelId } from '@bike4mind/services/cliCompletions';
@@ -688,6 +693,21 @@ export function registerEmbedRoutes(app: Express, track: (p: Promise<void>) => v
         if (!sessionRl.allowed) {
           if (sessionRl.retryAfter) res.setHeader('Retry-After', sessionRl.retryAfter);
           return res.status(429).json({ error: 'rate_limited', error_description: sessionRl.error });
+        }
+      }
+
+      // Only an identified user's turn bills a person; an anonymous visitor's bills the org.
+      if (endUser) {
+        const limited = await dailyCapRefusal(() =>
+          checkFreeTierFeatureDailyLimit({ user: endUser, feature: 'chat', logger })
+        );
+        if (limited) {
+          res.setHeader('Retry-After', limited.retryAfterSeconds);
+          return res.status(429).json({
+            error: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+            error_description: limited.message,
+            code: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+          });
         }
       }
 

@@ -1,5 +1,5 @@
 /**
- * The free tier's daily voice limit: `freeTierDailyVoiceMinutes` of connected call time per UTC day.
+ * The free tier's daily voice limit (voiceFreeLimits.ts): minutes of connected call time per UTC day.
  *
  * Usage is every settled call (VoiceCallModel.ts) plus the time open calls have run so far. A call with
  * a provider conversation counts what ElevenLabs recorded for it, read again on each start until that

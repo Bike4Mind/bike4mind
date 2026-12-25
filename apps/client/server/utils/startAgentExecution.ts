@@ -49,6 +49,7 @@ import { settleStrandedQuests } from '@bike4mind/server-utils/utils/settleStrand
 import { isHeadlessConnection } from '@bike4mind/server-utils/utils/headlessConnection';
 import { pinFilesToSessionKnowledge } from '@bike4mind/server-utils/managers/sessionCrud';
 import { admitApiKeyCompletion } from '@bike4mind/server-utils/utils/untrustedCompletionQuota';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { pinnableMessageFileIds } from '@bike4mind/server-utils/managers/pinnableMessageFileIds';
 import { isStudioFeatureEnabled } from '@bike4mind/server-utils/middlewares/studioFeatureFlag';
 import type { Request } from 'express';
@@ -245,6 +246,15 @@ export async function startAgentExecution(
   const billing = await resolveRunOrg(input, logger);
   if (!billing.ok) return billing;
   const { organizationId } = billing;
+
+  // Throws a 429, which every transport already answers for the completion quota below. Starts only: a running
+  // execution is never cut.
+  await checkFreeTierFeatureDailyLimit({
+    user: userId,
+    feature: 'chat',
+    billingOrganizationId: organizationId,
+    logger,
+  });
 
   // Queued work does not occupy a synchronous completion slot. Both transports must
   // still refuse starts while the verified personal-key owner's token window is full.

@@ -17,6 +17,7 @@ import { armGenerationCallback, resolveGenerationCallback } from '@server/genera
 import { assertReferenceImagesSupported } from '@server/utils/assertReferenceImagesSupported';
 import { adminRoleWithheldFor } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
+import { checkFreeTierFeatureDailyLimit } from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { assertRunBudgetHeadroom } from '@bike4mind/server-utils/billing/runBudgetClaim';
 import type { ImageGenerationRun } from '@bike4mind/services/llm/ImageGeneration';
 import { resolvePaidCallRun } from '@server/completionRuns/paidCallRun';
@@ -46,6 +47,15 @@ const handler = nextRouteForContract(editImageContract).post(async (req, res) =>
   // Before getOrCreateSession, as in image-generations: a refused payer or someone else's run touches nothing.
   // A run bills the account it is bound to, so the charge lands where the run's usage read looks for it.
   const paidRun = await resolvePaidCallRun(req, requestedRun, requestedOrgId);
+  // Otherwise an org-billed API key bills its org; null = personal, undefined = the caller's own org.
+  const effectiveOrgId = paidRun ? paidRun.billingOrganizationId : await resolveMediaBillingOrgId(req, requestedOrgId);
+  await checkFreeTierFeatureDailyLimit({
+    user: req.user,
+    feature: 'image',
+    billingOrganizationId: effectiveOrgId,
+    req,
+    logger: req.logger,
+  });
   // The worker's credit hold claims the run budget; this only refuses up front what cannot fit.
   const run: ImageGenerationRun | undefined = paidRun && {
     attribution: paidRun.attribution,
@@ -60,9 +70,6 @@ const handler = nextRouteForContract(editImageContract).post(async (req, res) =>
     logger: req.logger,
     origin: resolveSessionOrigin(req),
   });
-
-  // Otherwise an org-billed API key bills its org; null = personal, undefined = the caller's own org.
-  const effectiveOrgId = paidRun ? paidRun.billingOrganizationId : await resolveMediaBillingOrgId(req, requestedOrgId);
 
   const quest = await getImageEdit().invoke({
     adminRoleWithheld: adminRoleWithheldFor(req.apiKeyInfo),

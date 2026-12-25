@@ -66,7 +66,7 @@ beforeEach(() => {
 });
 
 describe('claimVoiceCallSlot', () => {
-  const limits = { maxConcurrentCalls: 3, paidReservedCalls: 0 };
+  const limits = { maxConcurrentCalls: 3, freeMaxConcurrentCalls: 3 };
 
   it('admits calls up to the cap and refuses the next', async () => {
     const { store } = createLeaseStore();
@@ -98,7 +98,7 @@ describe('claimVoiceCallSlot', () => {
 
   it('admits everyone while the cap is 0', async () => {
     const { store } = createLeaseStore();
-    const unlimited = { maxConcurrentCalls: 0, paidReservedCalls: 5 };
+    const unlimited = { maxConcurrentCalls: 0, freeMaxConcurrentCalls: 0 };
     for (let i = 0; i < 50; i++) {
       expect((await claimVoiceCallSlot(store, `u${i}`, unlimited, true)).admitted).toBe(true);
     }
@@ -106,7 +106,7 @@ describe('claimVoiceCallSlot', () => {
   });
 
   describe('paid reserve', () => {
-    const reserved = { maxConcurrentCalls: 4, paidReservedCalls: 2 };
+    const reserved = { maxConcurrentCalls: 4, freeMaxConcurrentCalls: 2 };
 
     it('caps free accounts at the cap minus the reserve, and leaves the reserve to paid accounts', async () => {
       const { store, held } = createLeaseStore();
@@ -133,7 +133,7 @@ describe('claimVoiceCallSlot', () => {
 
     it('refuses every free call when the reserve covers the whole cap', async () => {
       const { store } = createLeaseStore();
-      const allReserved = { maxConcurrentCalls: 2, paidReservedCalls: 5 };
+      const allReserved = { maxConcurrentCalls: 2, freeMaxConcurrentCalls: 0 };
       expect(await claimVoiceCallSlot(store, 'f1', allReserved, true)).toEqual({
         admitted: false,
         pool: 'free',
@@ -193,7 +193,7 @@ describe('admitVoiceCall', () => {
     const { store, held } = createLeaseStore();
     const { slotId, release } = await admitVoiceCall({
       user: user('u1'),
-      limits: { maxConcurrentCalls: 2, paidReservedCalls: 0 },
+      limits: { maxConcurrentCalls: 2, freeMaxConcurrentCalls: 2 },
       store,
       logger,
       route: 'realtime',
@@ -206,7 +206,7 @@ describe('admitVoiceCall', () => {
 
   it('gives every call its own lease, so ending one leaves the other holding its slot', async () => {
     const { store, held } = createLeaseStore();
-    const args = { limits: { maxConcurrentCalls: 3, paidReservedCalls: 0 }, store, logger, route: 'v2' as const };
+    const args = { limits: { maxConcurrentCalls: 3, freeMaxConcurrentCalls: 3 }, store, logger, route: 'v2' as const };
     // The same account starting two calls at once: nothing in the lease id may depend on the clock.
     const first = await admitVoiceCall({ ...args, user: user('u1') });
     const second = await admitVoiceCall({ ...args, user: user('u1') });
@@ -225,7 +225,7 @@ describe('admitVoiceCall', () => {
     const { store } = createLeaseStore();
     const admission = await admitVoiceCall({
       user: user('u1'),
-      limits: { maxConcurrentCalls: 0, paidReservedCalls: 0 },
+      limits: { maxConcurrentCalls: 0, freeMaxConcurrentCalls: 0 },
       store,
       logger,
       route: 'v2',
@@ -238,7 +238,7 @@ describe('admitVoiceCall', () => {
     const { store } = createLeaseStore();
     await admitVoiceCall({
       user: user('u1'),
-      limits: { maxConcurrentCalls: 2, paidReservedCalls: 0 },
+      limits: { maxConcurrentCalls: 2, freeMaxConcurrentCalls: 2 },
       store,
       logger,
       route: 'v2',
@@ -248,7 +248,7 @@ describe('admitVoiceCall', () => {
 
   it('refuses a full platform with a 503 voice_capacity_reached, a Retry-After, a log line and a metric', async () => {
     const { store } = createLeaseStore();
-    const limits = { maxConcurrentCalls: 1, paidReservedCalls: 0 };
+    const limits = { maxConcurrentCalls: 1, freeMaxConcurrentCalls: 1 };
     await admitVoiceCall({ user: user('u1'), limits, store, logger, route: 'realtime' });
 
     const refusal = admitVoiceCall({
@@ -273,7 +273,7 @@ describe('admitVoiceCall', () => {
 
   it('refuses a free caller at the free share while a paid caller still starts', async () => {
     const { store } = createLeaseStore();
-    const limits = { maxConcurrentCalls: 2, paidReservedCalls: 1 };
+    const limits = { maxConcurrentCalls: 2, freeMaxConcurrentCalls: 1 };
     const args = { limits, store, logger, route: 'v2' as const };
     await admitVoiceCall({ ...args, user: user('free1') });
 

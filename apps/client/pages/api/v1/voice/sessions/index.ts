@@ -15,6 +15,7 @@ import {
 } from '@bike4mind/database';
 import {
   ChatModels,
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   CONVERSATIONAL_VOICE_MODEL_ID,
   createVoiceSessionContract,
   insufficientCreditsError,
@@ -43,10 +44,16 @@ import {
   ForbiddenError,
   HTTPError,
   NotFoundError,
+  TooManyRequestsError,
 } from '@bike4mind/server-utils/utils/errors';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { reserveVoiceHold, settlePriorVoiceHold } from '@bike4mind/server-utils/voice/settleVoiceHold';
 import { admitFreeVoiceCall } from '@bike4mind/server-utils/voice/voiceDailyLimit';
+import { VOICE_LIMIT_SETTINGS, resolveVoiceFreeLimits } from '@bike4mind/server-utils/voice/voiceFreeLimits';
+import {
+  checkFreeTierFeatureDailyLimit,
+  dailyCapRefusal,
+} from '@bike4mind/server-utils/billing/freeTierFeatureDailyLimit';
 import { refuseFreeVoiceWhenPlanLow } from '@bike4mind/server-utils/voice/voicePlanUsage';
 import { signVoiceSessionToken } from '@server/voice/voiceSessionToken';
 import { assertVoiceAgentCallLengthCapped } from '@server/voice/realtimeVoiceAgent';
@@ -113,14 +120,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   const settings = await getSettingsMap(
     { adminSettings: adminSettingsRepository },
     {
-      names: [
-        'voiceV2Enabled',
-        'enforceCredits',
-        'elevenLabsServerApiKey',
-        'voicePlatformMaxConcurrentCalls',
-        'voicePaidReservedCalls',
-        'freeTierDailyVoiceMinutes',
-      ],
+      names: ['voiceV2Enabled', 'enforceCredits', 'elevenLabsServerApiKey', ...VOICE_LIMIT_SETTINGS],
       skipCache: true,
     }
   );
@@ -130,6 +130,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
   }
 
   const enforceCredits = getSettingsValue('enforceCredits', settings);
+  const freeLimits = resolveVoiceFreeLimits(settings);
 
   // Resolve the owned notebook before applying new-call limits. A reconnect reuses its reservation
   // and capacity slot, and the token must keep the original hold's deadline.
@@ -182,16 +183,30 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
 
   // Before the notebook, the provider and the hold, so a refused call leaves nothing behind. A
   // reconnect keeps the slot its call already holds, and is never paused mid-call.
-  if (!reuseHold) await refuseFreeVoiceWhenPlanLow({ user: req.user, logger: req.logger, route: 'v2' });
+  if (!reuseHold) {
+    await refuseFreeVoiceWhenPlanLow({ user: req.user, logger: req.logger, route: 'v2' });
+    // Each turn is a chat completion billed to the token's organization, the user's own, whatever the key bills.
+    const chatRefusal = await dailyCapRefusal(() =>
+      checkFreeTierFeatureDailyLimit({
+        user: req.user,
+        feature: 'chat',
+        billingOrganizationId: req.user.organizationId ? String(req.user.organizationId) : null,
+        req,
+        logger: req.logger,
+      })
+    );
+    if (chatRefusal) {
+      throw new TooManyRequestsError(
+        'Voice calls use your daily free-tier chat allowance, and it is used up. It resets at 00:00 UTC.',
+        { errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE, retryAfter: chatRefusal.retryAfterSeconds }
+      );
+    }
+  }
   const { slotId, release: releaseSlot } = reuseHold
     ? { slotId: null, release: async () => {} }
     : await admitVoiceCall({
         user: req.user,
-        limits: {
-          // The schema prefaults both to their defaults; `?? 0` only narrows the type.
-          maxConcurrentCalls: getSettingsValue('voicePlatformMaxConcurrentCalls', settings) ?? 0,
-          paidReservedCalls: getSettingsValue('voicePaidReservedCalls', settings) ?? 0,
-        },
+        limits: freeLimits.calls,
         store: cacheRepository,
         logger: req.logger,
         route: 'v2',
@@ -205,7 +220,7 @@ const handler = nextRouteForContract(createVoiceSessionContract).post(async (req
       ({ release: releaseStart } = await admitFreeVoiceCall({
         user: req.user,
         req,
-        limitMinutes: getSettingsValue('freeTierDailyVoiceMinutes', settings) ?? 0,
+        limitMinutes: freeLimits.dailyMinutes,
         enforceCredits: enforceCredits === true,
         store: cacheRepository,
         logger: req.logger,

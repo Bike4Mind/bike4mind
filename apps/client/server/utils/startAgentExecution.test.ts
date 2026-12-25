@@ -97,6 +97,11 @@ vi.mock('@bike4mind/server-utils/utils/agentExecutorFunctionName', () => ({
   resolveAgentExecutorFunctionName: mockResolveExecutorName,
 }));
 
+const mockFeatureLimit = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/billing/freeTierFeatureDailyLimit', () => ({
+  checkFreeTierFeatureDailyLimit: mockFeatureLimit,
+}));
+
 import { ApiKeyScope, CreditHolderType, DATA_LAKE_TOOL_NAMES, FILE_READ_TOOL_NAMES } from '@bike4mind/common';
 import { startAgentExecution, sweepMemoSize, type StartAgentExecutionInput } from './startAgentExecution';
 import { HEADLESS_CONNECTION_ID } from '@bike4mind/server-utils/utils/headlessConnection';
@@ -1042,5 +1047,19 @@ describe('container startup transport', () => {
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('startAgentExecution free-tier daily limit', () => {
+  it('throws the refusal before the quota is admitted or anything is created', async () => {
+    const refusal = new Error('Daily free-tier chat limit reached.');
+    mockFeatureLimit.mockRejectedValueOnce(refusal);
+    await expect(startAgentExecution(input({ userId: 'u-feature-limit' }), logger)).rejects.toBe(refusal);
+    expect(mockFeatureLimit).toHaveBeenCalledWith(
+      expect.objectContaining({ user: 'u-feature-limit', feature: 'chat', billingOrganizationId: undefined })
+    );
+    expect(mockAdmitApiKeyCompletion).not.toHaveBeenCalled();
+    expect(mockCreateExecution).not.toHaveBeenCalled();
+    expect(mockQuestCreate).not.toHaveBeenCalled();
   });
 });

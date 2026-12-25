@@ -361,6 +361,22 @@ describe('POST /api/v1/music-generations', () => {
     expect(res._getJSONData()).toMatchObject({ errorCode });
   });
 
+  it('maps a daily limit refusal to 429 daily_free_limit_reached with Retry-After', async () => {
+    validateWithScopes([ApiKeyScope.AI_GENERATE]);
+    h.createMusicJob.mockResolvedValue({
+      ok: false,
+      status: 429,
+      code: 'daily_limit_reached',
+      message: 'limit reached',
+      retryAfterSeconds: 90,
+    });
+    const { req, res } = post({ model: 'test-music', prompt: 'p' });
+    await handler(req, res);
+    expect(res._getStatusCode()).toBe(429);
+    expect(res._getJSONData()).toMatchObject({ errorCode: 'daily_free_limit_reached', error: 'limit reached' });
+    expect(String(res.getHeader('Retry-After'))).toBe('90');
+  });
+
   it('maps a storage refusal to 400 storage_limit_exceeded with the quota detail, as the Files routes do', async () => {
     validateWithScopes([ApiKeyScope.AI_GENERATE]);
     const storage = {
