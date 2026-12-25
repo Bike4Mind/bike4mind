@@ -8,7 +8,9 @@ import { assertP256PublicKey } from './ticket.ts';
  *
  * - `RELAY_ENV` (required): the environment this relay serves; a ticket's `env` claim must equal it.
  * - `RELAY_TICKET_PUBLIC_KEYS` (required): one or more PEM `PUBLIC KEY` blocks (P-256). More than
- *   one lets the backend rotate its signing key without a relay outage. Public keys only.
+ *   one lets the backend rotate its signing key without a relay outage. Public keys only. The exact
+ *   value `not-configured` (the infra default before a stage is provisioned) starts the relay with
+ *   no keys: it stays healthy and refuses every connection.
  * - `RELAY_PORT` (default 8080), `RELAY_BIND_HOST` (default 0.0.0.0).
  * - `RELAY_MAX_CONNECTIONS` (optional): overrides the per-task socket cap.
  */
@@ -20,6 +22,9 @@ export type RelayConfig = {
   maxConnections: number | undefined;
 };
 
+/** Must stay in sync with the default of the relay public-key secret in `infra/relay.ts`. */
+export const TICKET_KEYS_NOT_CONFIGURED = 'not-configured';
+
 const PEM_BLOCK = /-----BEGIN PUBLIC KEY-----[\s\S]+?-----END PUBLIC KEY-----/g;
 
 const envSchema = z.object({
@@ -30,7 +35,9 @@ const envSchema = z.object({
   RELAY_MAX_CONNECTIONS: z.coerce.number().int().positive().optional(),
 });
 
+/** Returns no keys for the not-configured sentinel; anything else must hold at least one valid key. */
 export function parsePublicKeys(pem: string): KeyObject[] {
+  if (pem.trim() === TICKET_KEYS_NOT_CONFIGURED) return [];
   // Container env vars often carry PEM newlines as literal "\n".
   const normalized = pem.replace(/\\n/g, '\n');
   const blocks = normalized.match(PEM_BLOCK) ?? [];

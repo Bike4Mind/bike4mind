@@ -19,6 +19,11 @@ describe('loadConfig', () => {
     );
   });
 
+  it('reads the not-configured sentinel as no keys, so the relay starts and refuses every connection', () => {
+    const config = loadConfig({ RELAY_ENV: 'staging', RELAY_TICKET_PUBLIC_KEYS: 'not-configured' });
+    expect(config.publicKeys).toEqual([]);
+  });
+
   it('reads several keys, including PEM with escaped newlines', () => {
     const escaped = pem().replace(/\n/g, '\\n');
     expect(parsePublicKeys(`${pem()}\n${escaped}`)).toHaveLength(2);
