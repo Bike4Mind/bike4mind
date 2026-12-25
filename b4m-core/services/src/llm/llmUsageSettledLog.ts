@@ -1,13 +1,13 @@
 import { Logger } from '@bike4mind/observability';
 import type { CompletionSource } from '@bike4mind/common';
+import { isYoungAccount } from './llmUsageSettledAccount';
+
+export { isYoungAccount, resolveLlmSpendCapLifted } from './llmUsageSettledAccount';
 
 /** Must stay in sync with the metric filters in infra/llmSpend.ts. */
 export const LLM_USAGE_SETTLED_MESSAGE = 'llm-usage-settled';
 export const LLM_SPEND_PROVIDERS = ['anthropic', 'openai', 'bedrock', 'google', 'other'] as const;
 export type LlmSpendProvider = (typeof LLM_SPEND_PROVIDERS)[number];
-
-/** Same window as newAccountExpression in CounterLogModel. */
-const YOUNG_ACCOUNT_WINDOW_MS = 168 * 60 * 60 * 1000;
 
 export type LlmUsageSource = CompletionSource | 'chat';
 
@@ -23,6 +23,8 @@ export type LlmUsageSettled = {
   /** Lets the young-account spend alarm name the accounts behind a breach; see youngAccountSpendDetail.ts. */
   userId?: string | null;
   accountCreatedAt?: Date | null;
+  /** An admin lifted the new-account spend cap, so fast spend is expected and the young-account alarms skip it. */
+  spendCapLifted?: boolean;
 };
 
 export function llmSpendProvider(backend: string): LlmSpendProvider {
@@ -36,12 +38,6 @@ export function llmSpendProvider(backend: string): LlmSpendProvider {
     default:
       return 'other';
   }
-}
-
-export function isYoungAccount(createdAt: Date | null | undefined, now: Date = new Date()): boolean {
-  if (!createdAt) return false;
-  const created = new Date(createdAt).getTime();
-  return created > now.getTime() - YOUNG_ACCOUNT_WINDOW_MS && created <= now.getTime();
 }
 
 export function llmUsageSettledFields(usage: LlmUsageSettled, now: Date = new Date()) {
@@ -61,6 +57,8 @@ export function llmUsageSettledFields(usage: LlmUsageSettled, now: Date = new Da
     isYoungAccount: isYoungAccount(usage.accountCreatedAt, now),
     ...(usage.userId ? { userId: String(usage.userId) } : {}),
     ...(accountCreatedAt ? { accountCreatedAt } : {}),
+    // Present only when true: the young-account filters skip any line that carries it.
+    ...(usage.spendCapLifted === true ? { spendCapLifted: true } : {}),
   };
 }
 

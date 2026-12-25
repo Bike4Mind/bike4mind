@@ -38,13 +38,12 @@ const SECTION_TEXT_MAX = 2_900;
 export const SECTION_TITLE = '*Top accounts in the window*';
 
 /**
- * Lines written before the account id joined the log line group under an empty id, so they are
- * filtered out. `sum(usd) as usd` returns nothing in Logs Insights (the alias shadows the field),
- * hence `spend`.
+ * Match the metric's spend eligibility and require an account id for attribution.
+ * Use `spend` as the sum alias because `sum(usd) as usd` shadows the original field.
  */
 export const YOUNG_ACCOUNT_SPEND_QUERY = [
   'fields usd, userId, model, accountCreatedAt',
-  'filter message = "llm-usage-settled" and isYoungAccount = 1 and ispresent(userId)',
+  'filter message = "llm-usage-settled" and isYoungAccount = 1 and not ispresent(spendCapLifted) and usd >= 0 and ispresent(userId)',
   'stats sum(usd) as spend, count(*) as calls, latest(accountCreatedAt) as createdAt by userId, model',
   'sort spend desc',
   `limit ${RESULT_ROW_LIMIT}`,
