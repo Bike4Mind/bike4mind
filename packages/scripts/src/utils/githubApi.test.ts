@@ -121,6 +121,25 @@ describe('rate limiting', () => {
     expect(peak).toBe(MAX_CONCURRENT_PR_READS);
   });
 
+  it('holds the slot until the commit read settles when the details read fails first', async () => {
+    let active = 0;
+    let peak = 0;
+    fetchMock.mockImplementation(async url => {
+      if (!url.includes('/commits')) return refused(404);
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      active -= 1;
+      return ok([{ sha: SHA }]);
+    });
+
+    const pending = Promise.all(Array.from({ length: 12 }, (_, i) => getPRWithCommits(i + 1)));
+    await vi.runAllTimersAsync();
+
+    expect(await pending).toEqual(Array.from({ length: 12 }, () => null));
+    expect(peak).toBe(MAX_CONCURRENT_PR_READS);
+  });
+
   it.each([
     ['a 429 with Retry-After', () => refused(429, { 'retry-after': '7' }), 7_000],
     ['a 403 with Retry-After', () => refused(403, { 'retry-after': '7' }), 7_000],

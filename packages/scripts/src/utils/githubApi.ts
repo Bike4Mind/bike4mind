@@ -322,12 +322,15 @@ export async function getPRWithCommits(prNumber: number): Promise<{
 
   try {
     // Fetch PR details and commits in parallel
-    const [pr, commits] = await limitPRReads(() =>
-      Promise.all([
+    const [pr, commits] = await limitPRReads(async () => {
+      const reads = [
         githubRequest<{ title: string }>(`/repos/${owner}/${repo}/pulls/${prNumber}`),
         githubRequest<Array<{ sha: string }>>(`/repos/${owner}/${repo}/pulls/${prNumber}/commits?per_page=100`),
-      ])
-    );
+      ] as const;
+      // Promise.all alone would free the slot on the first failure, with the other read still running.
+      await Promise.allSettled(reads);
+      return Promise.all(reads);
+    });
 
     return {
       title: pr.title,
