@@ -144,7 +144,7 @@
   },
   "dependencies": {
     "@bike4mind/hearth": "workspace:*",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "dayjs": "^1.11.23",
     "yaml": "^2.9.1",
     "zod": "^4.6.6"
