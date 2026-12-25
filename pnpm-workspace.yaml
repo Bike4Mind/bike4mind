@@ -24,6 +24,12 @@ packages:
   - b4m-core/*
   - '!docs-site'
 
+packageExtensions:
+  # The mock imports undeclared Smithy types; align them with the existing SDK clients.
+  aws-sdk-client-mock@4.1.0:
+    dependencies:
+      "@smithy/types": "4.19.0"
+
 # Moved from package.json "pnpm": pnpm 11+ ignores that block, and Dependabot runs pnpm 12.
 overrides:
   "esbuild": "0.28.1"
