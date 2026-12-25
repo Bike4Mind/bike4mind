@@ -1,11 +1,12 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { refuseExchangeKey } from '@server/auth/refuseExchangeKey';
 import { transformBatchRepository, usageEventRepository } from '@bike4mind/database';
+import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { NotFoundError, usdToCreditsStochastic } from '@bike4mind/utils';
 import { ApiKeyScope, type ModelInfo } from '@bike4mind/common';
 import { isUnpricedTextModel } from '@bike4mind/services/llm/modelAdmission';
 import { executedModelFields } from '@bike4mind/services/llm/shadowTier';
-import { logLlmUsageSettled } from '@bike4mind/services/llm/llmUsageSettledLog';
+import { logLlmUsageSettled, resolveLlmSpendCapLifted } from '@bike4mind/services/llm/llmUsageSettledLog';
 import { anthropicBatchCost } from '@server/billing/anthropicBatchPricing';
 import { batchPollKeys, firstKeyHolding } from '@server/billing/batchAnthropicKeys';
 import { AnthropicBatchService, getAvailableModels } from '@bike4mind/llm-adapters';
@@ -212,6 +213,7 @@ const handler = baseApi({
     // must not count the same batch twice.
     const stamped = await transformBatchRepository.markCreditSettled(batch.id);
     if (stamped !== false) {
+      const spendCapLifted = ran.size > 0 && (await resolveLlmSpendCapLifted(req.user, userRepository));
       // Logged from the Next.js server, so it must stay a spend log source in infra/llmSpendLogGroups.ts.
       for (const [ranModel, line] of ran) {
         logLlmUsageSettled({
@@ -226,7 +228,7 @@ const handler = baseApi({
           // The owner check above makes the polling user the batch owner.
           userId: claimed.ownerUserId,
           accountCreatedAt: req.user.createdAt,
-          spendCapLifted: req.user.newAccountSpendCapLifted,
+          spendCapLifted,
         });
       }
       await usageEventRepository

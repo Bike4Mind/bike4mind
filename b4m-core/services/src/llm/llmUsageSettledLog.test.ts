@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ModelBackend } from '@bike4mind/common';
+import { Logger } from '@bike4mind/observability';
 import {
   isYoungAccount,
   LLM_USAGE_SETTLED_MESSAGE,
   llmSpendProvider,
   llmUsageSettledFields,
   logLlmUsageSettled,
+  resolveLlmSpendCapLifted,
 } from './llmUsageSettledLog';
 
 const now = new Date('2026-10-26T00:00:00.000Z');
@@ -13,6 +15,7 @@ const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 60 * 60 * 1
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('llmSpendProvider', () => {
@@ -57,6 +60,47 @@ describe('isYoungAccount', () => {
     expect(isYoungAccount(undefined, now)).toBe(false);
     expect(isYoungAccount(null, now)).toBe(false);
     expect(isYoungAccount(new Date(now.getTime() + 1000), now)).toBe(false);
+  });
+});
+
+describe('resolveLlmSpendCapLifted', () => {
+  const user = { id: 'u1', createdAt: hoursAgo(2) };
+
+  it.each([true, false, undefined])('uses the current override value %s', async newAccountSpendCapLifted => {
+    vi.useFakeTimers().setSystemTime(now);
+    const findById = vi.fn(async () => ({ newAccountSpendCapLifted }));
+    const stale = { ...user, newAccountSpendCapLifted: newAccountSpendCapLifted !== true };
+    await expect(resolveLlmSpendCapLifted(stale, { findById })).resolves.toBe(newAccountSpendCapLifted === true);
+    expect(findById).toHaveBeenCalledExactlyOnceWith(user.id);
+  });
+
+  it.each([hoursAgo(168), undefined])('skips the lookup for an aged-out or legacy account (%s)', async createdAt => {
+    vi.useFakeTimers().setSystemTime(now);
+    const findById = vi.fn(async () => ({ newAccountSpendCapLifted: true }));
+    await expect(resolveLlmSpendCapLifted({ ...user, createdAt }, { findById })).resolves.toBe(false);
+    expect(findById).not.toHaveBeenCalled();
+  });
+
+  it('keeps an account in the alarm if its row is missing', async () => {
+    vi.useFakeTimers().setSystemTime(now);
+    await expect(resolveLlmSpendCapLifted(user, { findById: async () => null })).resolves.toBe(false);
+  });
+
+  it('keeps the alarm eligible and warns when reading the override fails', async () => {
+    vi.useFakeTimers().setSystemTime(now);
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    const error = new Error('Database unavailable');
+    await expect(resolveLlmSpendCapLifted(user, { findById: vi.fn().mockRejectedValue(error) })).resolves.toBe(false);
+    expect(warn).toHaveBeenCalledWith(expect.any(String), { userId: user.id, error });
+  });
+
+  it('bounds how long publication waits for a stalled lookup', async () => {
+    vi.useFakeTimers().setSystemTime(now);
+    const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => {});
+    const lookup = resolveLlmSpendCapLifted(user, { findById: () => new Promise(() => {}) });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(lookup).resolves.toBe(false);
+    expect(warn).toHaveBeenCalledOnce();
   });
 });
 

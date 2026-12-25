@@ -60,14 +60,17 @@ import { executeCompletion } from './cliCompletions';
 
 // any: partial repository doubles - only the methods executeCompletion calls are stubbed.
 function buildDb() {
-  const user = { id: 'user1', currentCredits: 1_000_000, newAccountSpendCapLifted: true };
+  const user = { id: 'user1', currentCredits: 1_000_000, createdAt: new Date(Date.now() - 60_000) };
   return {
     adminSettings: {} as any,
     apiKeys: {} as any,
     creditTransactions: {} as any,
     users: {
       incrementCredits: vi.fn().mockResolvedValue(user),
-      findById: vi.fn().mockResolvedValue(user),
+      findById: vi
+        .fn()
+        .mockResolvedValueOnce({ ...user, newAccountSpendCapLifted: false })
+        .mockResolvedValue({ ...user, newAccountSpendCapLifted: true }),
     } as any,
     usageEvents: { record: vi.fn().mockResolvedValue(undefined) } as any,
     spendFreezes: { findActiveForSubject: vi.fn().mockResolvedValue(null) },

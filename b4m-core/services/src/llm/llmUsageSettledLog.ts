@@ -1,13 +1,13 @@
 import { Logger } from '@bike4mind/observability';
 import type { CompletionSource } from '@bike4mind/common';
+import { isYoungAccount } from './llmUsageSettledAccount';
+
+export { isYoungAccount, resolveLlmSpendCapLifted } from './llmUsageSettledAccount';
 
 /** Must stay in sync with the metric filters in infra/llmSpend.ts. */
 export const LLM_USAGE_SETTLED_MESSAGE = 'llm-usage-settled';
 export const LLM_SPEND_PROVIDERS = ['anthropic', 'openai', 'bedrock', 'google', 'other'] as const;
 export type LlmSpendProvider = (typeof LLM_SPEND_PROVIDERS)[number];
-
-/** Same window as newAccountExpression in CounterLogModel. */
-const YOUNG_ACCOUNT_WINDOW_MS = 168 * 60 * 60 * 1000;
 
 export type LlmUsageSource = CompletionSource | 'chat';
 
@@ -40,12 +40,6 @@ export function llmSpendProvider(backend: string): LlmSpendProvider {
   }
 }
 
-export function isYoungAccount(createdAt: Date | null | undefined, now: Date = new Date()): boolean {
-  if (!createdAt) return false;
-  const created = new Date(createdAt).getTime();
-  return created > now.getTime() - YOUNG_ACCOUNT_WINDOW_MS && created <= now.getTime();
-}
-
 export function llmUsageSettledFields(usage: LlmUsageSettled, now: Date = new Date()) {
   // toISOString throws on an invalid date, which would drop the whole spend line from the metrics.
   const createdAt = usage.accountCreatedAt ? new Date(usage.accountCreatedAt) : undefined;
@@ -64,7 +58,7 @@ export function llmUsageSettledFields(usage: LlmUsageSettled, now: Date = new Da
     ...(usage.userId ? { userId: String(usage.userId) } : {}),
     ...(accountCreatedAt ? { accountCreatedAt } : {}),
     // Present only when true: the young-account filters skip any line that carries it.
-    ...(usage.spendCapLifted ? { spendCapLifted: true } : {}),
+    ...(usage.spendCapLifted === true ? { spendCapLifted: true } : {}),
   };
 }
 

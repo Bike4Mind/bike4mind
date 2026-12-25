@@ -11,7 +11,6 @@ import {
   formatYoungAccountSpenders,
   SECTION_TITLE,
   TOP_ACCOUNT_LIMIT,
-  YOUNG_ACCOUNT_SPEND_QUERY,
   youngAccountSpendSection,
   type LogsClient,
   type YoungAccountSpender,
@@ -217,7 +216,9 @@ describe('fetchYoungAccountSpenders', () => {
       logGroupNames: ['/sst/chat', '/aws/lambda/cli'],
       startTime: 1793405820,
       endTime: 1793409420,
-      queryString: YOUNG_ACCOUNT_SPEND_QUERY,
+      queryString: expect.stringContaining(
+        'filter message = "llm-usage-settled" and isYoungAccount = 1 and not ispresent(spendCapLifted) and usd >= 0 and ispresent(userId)'
+      ),
     });
     expect(logs.sent[1]).toBeInstanceOf(GetQueryResultsCommand);
     expect(sleep).toHaveBeenCalledTimes(1);

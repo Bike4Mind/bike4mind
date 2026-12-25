@@ -250,6 +250,7 @@ import {
 } from './elisionStamp';
 import { buildEarlyStopStamp, buildIncompleteAnswerNotice, usageEventStatusForFinish } from './earlyStopStamp';
 import { logLlmUsageSettled } from './llmUsageSettledLog';
+import { resolveLlmSpendCapLifted } from './llmUsageSettledAccount';
 import type { SubagentTelemetryData } from './tools/implementation/delegateToAgent';
 import { createHmac } from 'crypto';
 import { MongoAbility } from '@casl/ability';
@@ -5738,7 +5739,9 @@ export class ChatCompletionProcess {
         }
 
         if (!adminSettingsEnforceCredits) {
-          for (const usage of researchModeUsages(researchResults, models, inputTokens)) {
+          const usages = researchModeUsages(researchResults, models, inputTokens);
+          const spendCapLifted = usages.length > 0 && (await resolveLlmSpendCapLifted(this.user, this.db.users));
+          for (const usage of usages) {
             logLlmUsageSettled({
               backend: usage.modelInfo.backend,
               model: usage.modelInfo.id,
@@ -5748,7 +5751,7 @@ export class ChatCompletionProcess {
               source: 'chat',
               userId: this.user.id,
               accountCreatedAt: this.user.createdAt,
-              spendCapLifted: this.user.newAccountSpendCapLifted,
+              spendCapLifted,
             });
           }
         }
@@ -7297,7 +7300,7 @@ export class ChatCompletionProcess {
           source: 'chat',
           userId: this.user.id,
           accountCreatedAt: this.user.createdAt,
-          spendCapLifted: this.user.newAccountSpendCapLifted,
+          spendCapLifted: await resolveLlmSpendCapLifted(this.user, this.db.users),
         });
 
         // Drift detection: log when our tokenizer diverges substantially from what
@@ -8453,6 +8456,7 @@ export class ChatCompletionProcess {
       );
     }
 
+    const spendCapLifted = priced.length > 0 && (await resolveLlmSpendCapLifted(this.user, this.db.users));
     for (const usage of priced) {
       logLlmUsageSettled({
         backend: usage.modelInfo.backend,
@@ -8465,7 +8469,7 @@ export class ChatCompletionProcess {
         source: 'chat',
         userId: this.user.id,
         accountCreatedAt: this.user.createdAt,
-        spendCapLifted: this.user.newAccountSpendCapLifted,
+        spendCapLifted,
       });
       const usageLedgerModel = usage.ledgerModelInfo;
       this.db.usageEvents

@@ -42,6 +42,7 @@ vi.mock('@bike4mind/utils', () => ({
   usdToCreditsStochastic: () => 0,
 }));
 vi.mock('@bike4mind/server-utils/billing/reserveRequestCredits', () => ({ settleHeldCredits: vi.fn() }));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: vi.fn() } }));
 
 vi.mock('@bike4mind/database', () => ({
   transformBatchRepository: {
