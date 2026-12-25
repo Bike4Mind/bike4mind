@@ -6,42 +6,67 @@ import SwiftUI
 struct StudioParamsSheet: View {
   @Bindable var model: StudioCreateViewModel
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
   var body: some View {
-    NavigationStack {
-      Form {
-        ForEach(model.controls) { control in
-          Section {
-            row(for: control)
-          } header: {
-            Text(control.title)
-          } footer: {
-            if let footer = footer(for: control) { Text(footer) }
-          }
+    Form {
+      ForEach(model.controls) { control in
+        Section {
+          row(for: control)
+        } header: {
+          Text(control.title).foregroundStyle(Tokens.Palette.secondaryText)
+        } footer: {
+          if let footer = footer(for: control) { Text(footer) }
         }
-        if let credits = model.estimatedCredits {
-          Section {
-            LabeledContent("Estimated cost") { Text("\(credits) credits").monospacedDigit() }
-              .accessibilityIdentifier("studio-params-cost")
-          }
-        }
+        .listRowBackground(Tokens.Palette.groupedBackground)
       }
-      .navigationTitle(model.selectedModel?.name ?? "Settings")
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Reset") { model.resetParams() }
-            .disabled(model.params.isEmpty)
-            .accessibilityIdentifier("studio-params-reset")
+      if let credits = model.estimatedCredits {
+        Section {
+          LabeledContent("Estimated cost") { Text("\(credits) credits").monospacedDigit() }
+            .accessibilityIdentifier("studio-params-cost")
         }
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Done") { dismiss() }
-            .accessibilityIdentifier("studio-params-done")
-        }
+        .listRowBackground(Tokens.Palette.groupedBackground)
       }
     }
-    .presentationDetents([.medium, .large])
+    .brandedListChrome()
     .accessibilityIdentifier("studio-params")
+    .safeAreaInset(edge: .top, spacing: 0) { header }
+    .presentationDetents([.medium, .large])
+    // The default sheet material blends in whatever is behind it, which drops text below 4.5:1 contrast.
+    .presentationBackground(Tokens.Palette.background)
+  }
+
+  /// Stands in for a navigation bar, whose buttons stop growing with Dynamic Type.
+  /// At accessibility sizes the title moves under the buttons, which leave it no room beside them.
+  private var header: some View {
+    let stacked = dynamicTypeSize.isAccessibilitySize
+    return VStack(alignment: .leading, spacing: Tokens.Spacing.xs) {
+      HStack(spacing: Tokens.Spacing.s) {
+        Button("Reset") { model.resetParams() }
+          .disabled(model.params.isEmpty)
+          .accessibilityIdentifier("studio-params-reset")
+        if stacked {
+          Spacer(minLength: 0)
+        } else {
+          title.multilineTextAlignment(.center).frame(maxWidth: .infinity)
+        }
+        Button("Done") { dismiss() }
+          .accessibilityIdentifier("studio-params-done")
+      }
+      .buttonStyle(HeaderButtonStyle())
+      if stacked { title }
+    }
+    .padding(.horizontal, Tokens.Spacing.m)
+    .padding(.top, Tokens.Spacing.m)
+    .padding(.bottom, Tokens.Spacing.xs)
+    .background(Tokens.Palette.background)
+  }
+
+  private var title: some View {
+    Text(model.selectedModel?.name ?? "Settings")
+      .font(Tokens.Typography.headline)
+      .foregroundStyle(Tokens.Palette.primaryText)
+      .accessibilityAddTraits(.isHeader)
   }
 
   @ViewBuilder
@@ -75,6 +100,20 @@ struct StudioParamsSheet: View {
 
   private func flagBinding(for control: ParamControl) -> Binding<Bool> {
     Binding(get: { model.value(for: control)?.flag ?? false }, set: { model.set(.flag($0), for: control) })
+  }
+}
+
+/// Colors the disabled state itself: the system dimming falls below 4.5:1 contrast.
+private struct HeaderButtonStyle: ButtonStyle {
+  @Environment(\.isEnabled) private var isEnabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(Tokens.Typography.body)
+      .foregroundStyle(isEnabled ? Tokens.Palette.brand : Tokens.Palette.secondaryText)
+      .opacity(configuration.isPressed ? 0.6 : 1)
+      .frame(minWidth: 44, minHeight: 44)
+      .contentShape(Rectangle())
   }
 }
 
