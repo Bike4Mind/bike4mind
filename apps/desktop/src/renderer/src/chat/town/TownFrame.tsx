@@ -13,6 +13,7 @@ import {
   type TownTarget,
   type TownUser,
 } from '@shared/town';
+import { isEditable } from '../orchestrator/ambient';
 
 /** At most one snapshot of a kind this often (ms); a busy turn moves the status feed far faster. */
 export const SNAPSHOT_INTERVAL_MS = 500;
@@ -51,6 +52,15 @@ function useReducedMotion(): boolean {
 
 /** A click or key press just now, in this window or the frame inside it. */
 const userIsActing = () => navigator.userActivation?.isActive ?? true;
+
+/** False while a dialog is open, or the user is in a text field or an open menu that is still on screen. */
+function focusIsFree(): boolean {
+  if (document.querySelector('[aria-modal="true"]')) return false;
+  const active = document.activeElement;
+  // A field in the place just left can still have focus for a moment after it is hidden.
+  if (!active || active.checkVisibility?.() === false) return true;
+  return !isEditable(active) && !active.closest('[role="dialog"], [role="menu"], [role="listbox"]');
+}
 
 const lists = (id: string, ...rows: { id: string }[][]) => rows.some(list => list.some(row => row.id === id));
 
@@ -120,6 +130,9 @@ interface TownFrameProps {
   sessions: TownSession[];
   chats: TownChat[];
   artifacts: TownArtifact[];
+  /** The Town is the place on screen. */
+  active: boolean;
+  /** `active`, and the window itself can be seen. */
   visible: boolean;
   focus: TownFocus | null;
   onReady(): void;
@@ -131,7 +144,7 @@ interface TownFrameProps {
 
 /** The framed page and the messages to and from it. Main decides what a request may do; this checks who asks. */
 export function TownFrame(props: TownFrameProps) {
-  const { api, sessions, chats, artifacts, visible, focus } = props;
+  const { api, sessions, chats, artifacts, active, visible, focus } = props;
   const { id, name, isAdmin } = props.user;
   const theme = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
   const reducedMotion = useReducedMotion();
@@ -200,6 +213,12 @@ export function TownFrame(props: TownFrameProps) {
   }, [post]);
 
   useEffect(() => api.onLive(post), [api, post]);
+
+  // Once each time the user comes here, so keys work in the page without a click first.
+  const opened = active && ready > 0;
+  useEffect(() => {
+    if (opened && focusIsFree()) frame.current?.focus({ preventScroll: true });
+  }, [opened]);
 
   // The shell's chords are bound on this window, which hears no keys while the frame has them.
   useEffect(

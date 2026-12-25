@@ -134,6 +134,73 @@ describe('the frame', () => {
   });
 });
 
+describe('keyboard focus', () => {
+  const put = (html: string) => {
+    const box = document.createElement('div');
+    box.innerHTML = html;
+    host.before(box);
+    const control = box.querySelector<HTMLElement>('input, button')!;
+    control.focus();
+    return { control, remove: () => box.remove() };
+  };
+
+  it('goes to the page once it is ready, and again on each return', async () => {
+    const rail = put('<button>Town</button>');
+    await render();
+    expect(document.activeElement).toBe(rail.control);
+    await ready();
+    expect(document.activeElement).toBe(frame());
+    await render({ active: false });
+    rail.control.focus();
+    await render({ active: false, sessions: [] });
+    expect(document.activeElement).toBe(rail.control);
+    await render();
+    expect(document.activeElement).toBe(frame());
+    rail.remove();
+  });
+
+  it('is not taken again while the user stays', async () => {
+    const rail = put('<button>Town</button>');
+    await render();
+    await ready();
+    rail.control.focus();
+    await render({ sessions: [] });
+    await say({ town: 1, kind: 'ready' });
+    expect(document.activeElement).toBe(rail.control);
+    rail.remove();
+  });
+
+  it('is not taken by a page that gets ready after the user has left', async () => {
+    const rail = put('<button>Chat</button>');
+    await render({ active: false });
+    await ready();
+    expect(document.activeElement).toBe(rail.control);
+    rail.remove();
+  });
+
+  it.each([
+    ['a text field', '<input />'],
+    ['a menu', '<div role="menu"><button>Rename</button></div>'],
+    ['a dialog', '<div role="dialog"><button>OK</button></div>'],
+    ['a button behind a modal dialog', '<button>Town</button><div aria-modal="true"></div>'],
+  ])('is not taken from %s', async (_what, html) => {
+    const other = put(html);
+    await render();
+    await ready();
+    expect(document.activeElement).toBe(other.control);
+    other.remove();
+  });
+
+  it('is taken from a text field that is no longer on screen', async () => {
+    const field = put('<input />');
+    field.control.checkVisibility = () => false;
+    await render();
+    await ready();
+    expect(document.activeElement).toBe(frame());
+    field.remove();
+  });
+});
+
 describe('messages', () => {
   it('answers a request from the frame under its id', async () => {
     await render();

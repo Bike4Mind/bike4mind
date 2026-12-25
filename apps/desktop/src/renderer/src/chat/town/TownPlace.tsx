@@ -81,6 +81,7 @@ export function TownPlace({ active, signedOut = false, ...page }: TownPlaceProps
         <TownFrame
           key={attempt}
           {...page}
+          active={active}
           visible={active && windowVisible}
           onReady={() => setPhase({ kind: 'ready' })}
         />
