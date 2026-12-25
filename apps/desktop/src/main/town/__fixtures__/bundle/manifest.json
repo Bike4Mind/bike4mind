@@ -10,13 +10,13 @@
     },
     {
       "path": "page.js",
-      "size": 2568,
-      "sha256": "2500892218dd1ff6031903e508df16892093c9f2a052440d0a610adeb9d43c40"
+      "size": 3230,
+      "sha256": "96f0bdec75623cc139f35a32fa9ee19bbce0049d36fcb88034e8b8ccd7828399"
     },
     {
       "path": "style.css",
-      "size": 88,
-      "sha256": "28d84a97c136c9163f38f167b1a6b66b121b3a8096f4b598d1c9857a8742c444"
+      "size": 149,
+      "sha256": "c0c5930071eec6a8db546442c3e057753b497d3121b7265df3073ec07a999d89"
     }
   ]
 }

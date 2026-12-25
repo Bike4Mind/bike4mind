@@ -29,12 +29,26 @@ const shown = {
   },
 };
 
+const held = { sessions: [], chats: [], artifacts: [] };
+/** This page has no place for an artifact made outside a conversation, so both answers can be seen. */
+const focusOn = ({ id, target }) => {
+  const kind = `${target.type}s`;
+  const at = held[kind]?.findIndex(item => item.id === target.id && item.sessionId !== null) ?? -1;
+  for (const button of document.querySelectorAll('li button')) button.removeAttribute('aria-current');
+  if (at >= 0) document.querySelectorAll(`#${kind} button`)[at].setAttribute('aria-current', 'true');
+  say('focused', { id, found: at >= 0 });
+};
+
 window.addEventListener('message', event => {
   if (event.source !== window.parent || event.data?.town !== 1) return;
   const { kind, ...rest } = event.data;
   delete rest.town;
   const show = shown[kind];
-  if (show) list(kind, rest[kind], show);
+  if (show) {
+    held[kind] = rest[kind];
+    list(kind, rest[kind], show);
+  }
+  if (kind === 'focus') focusOn(rest);
   if (kind === 'portrait' && rest.dataUrl) document.querySelector('#portrait').src = rest.dataUrl;
   note(`${kind} ${JSON.stringify(rest)}`);
   if (kind !== 'init' || rest.visible !== true || window.asked) return;

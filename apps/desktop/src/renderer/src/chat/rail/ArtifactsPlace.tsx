@@ -128,6 +128,7 @@ export function ArtifactsMain({
   onOpenInChat,
   openRequest,
   onOpened,
+  onShowInTown,
 }: {
   /** The shell's auth state, so the place and the rest of the window agree on who is signed in. */
   auth: AuthState | null | undefined;
@@ -143,6 +144,8 @@ export function ArtifactsMain({
   /** An artifact picked in another place, to open in the pane; `onOpened` says it is done with. */
   openRequest?: ChatArtifactSummary | null;
   onOpened?: () => void;
+  /** Absent while the Town is not offered. */
+  onShowInTown?: (summary: ChatArtifactSummary) => void;
 }) {
   const signedIn = auth?.status === 'signed-in';
   const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
@@ -444,6 +447,7 @@ export function ArtifactsMain({
       onToggleExpanded={toggleExpanded}
       onClose={close}
       onOpenInChat={onOpenInChat}
+      onShowInTown={onShowInTown}
     />
   );
 
@@ -563,6 +567,7 @@ export function ArtifactsMain({
       onOpenInChat: openFromCard,
       onPublish: publishFromCard,
       ...(webBase ? { onPageSettings: pageSettings } : {}),
+      onShowInTown,
     });
     const row = (summary: ChatArtifactSummary) => (
       <ArtifactRow

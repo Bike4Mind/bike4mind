@@ -52,6 +52,7 @@ export const ArtifactGalleryCard = memo(function ArtifactGalleryCard({
   onOpenInChat,
   onPublish,
   onPageSettings,
+  onShowInTown,
   onNear,
   scroller,
 }: ArtifactItemProps) {
@@ -217,7 +218,14 @@ export const ArtifactGalleryCard = memo(function ArtifactGalleryCard({
           selected={false}
           live={live !== null}
           buttonSx={{ ...quickButtonSx, transition: 'opacity 120ms' }}
-          handlers={menuHandlers(summary, target, { actions, onSelect, onOpenInChat, onPublish, onPageSettings })}
+          handlers={menuHandlers(summary, target, {
+            actions,
+            onSelect,
+            onOpenInChat,
+            onPublish,
+            onPageSettings,
+            onShowInTown,
+          })}
         />
       </Stack>
     </Box>

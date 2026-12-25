@@ -68,6 +68,7 @@ export const townFrameMessageSchema = z.discriminatedUnion('kind', [
   z.object({ ...envelope, kind: z.literal('open-session'), sessionId: z.string().min(1).max(256) }),
   z.object({ ...envelope, kind: z.literal('open-artifact'), artifactId: z.string().min(1).max(256) }),
   z.object({ ...envelope, kind: z.literal('portrait'), id: z.string().min(1).max(128), login: z.string() }),
+  z.object({ ...envelope, kind: z.literal('focused'), id: z.string().min(1).max(128), found: z.boolean() }),
   z.object({ ...envelope, kind: z.literal('open-external'), url: z.string().min(1).max(4096) }),
 ]);
 
@@ -102,6 +103,12 @@ export interface TownUser {
   isAdmin: boolean;
 }
 
+/** What the page can be asked to show: a coding session, a chat or an artifact from the lists it was sent. */
+export interface TownTarget {
+  type: 'session' | 'chat' | 'artifact';
+  id: string;
+}
+
 export type TownHostMessage =
   | { kind: 'init'; user: TownUser; theme: 'dark' | 'light'; reducedMotion: boolean; visible: boolean }
   | ({ kind: 'response'; id: string } & TownResponse)
@@ -112,6 +119,8 @@ export type TownHostMessage =
   | { kind: 'artifacts'; artifacts: TownArtifact[] }
   /** Without `dataUrl` there is no picture for that login. */
   | { kind: 'portrait'; id: string; dataUrl?: string }
+  /** Go to where the target stands, changing nothing. The page answers `focused` under the same id. */
+  | { kind: 'focus'; id: string; target: TownTarget }
   | { kind: 'visible'; visible: boolean };
 
 export type TownAvailability = 'available' | 'unavailable' | 'signed-out';

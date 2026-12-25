@@ -35,6 +35,7 @@ import {
   GlobeIcon,
   MoreIcon,
   PenIcon,
+  RailTownIcon,
   PhoneIcon,
   RailCodeIcon,
   TrashIcon,
@@ -471,6 +472,7 @@ export function ArtifactDetailPane({
   onToggleExpanded,
   onClose,
   onOpenInChat,
+  onShowInTown,
   actions,
   settling,
   publishRequest,
@@ -488,6 +490,8 @@ export function ArtifactDetailPane({
   onToggleExpanded: () => void;
   onClose: () => void;
   onOpenInChat: (artifact: ChatArtifactView, summary: ChatArtifactSummary) => void;
+  /** Absent while the Town is not offered. */
+  onShowInTown?: (summary: ChatArtifactSummary) => void;
   actions: ArtifactActions;
   /**
    * True while the list is being re-read, so the live state shown may be about to change. The
@@ -601,6 +605,14 @@ export function ArtifactDetailPane({
           </ListItemDecorator>
           Open on web
         </MenuItem>
+        {onShowInTown && (
+          <MenuItem onClick={run(() => onShowInTown(summary))} data-testid="artifacts-place-show-in-town-btn">
+            <ListItemDecorator>
+              <RailTownIcon />
+            </ListItemDecorator>
+            Show in Town
+          </MenuItem>
+        )}
         <MenuItem onClick={run(() => actions.requestRename(target))} data-testid="artifacts-place-menu-rename">
           <ListItemDecorator>
             <PenIcon />

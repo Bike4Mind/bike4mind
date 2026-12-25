@@ -10,11 +10,21 @@ import {
   type TownChat,
   type TownHostMessage,
   type TownSession,
+  type TownTarget,
   type TownUser,
 } from '@shared/town';
 
 /** At most one snapshot of a kind this often (ms); a busy turn moves the status feed far faster. */
 export const SNAPSHOT_INTERVAL_MS = 500;
+
+/** How long the page has to say whether it found what it was asked to show (ms). */
+export const FOCUS_TIMEOUT_MS = 5_000;
+
+/** Something to show the page, once per `id`. */
+export interface TownFocus {
+  id: string;
+  target: TownTarget;
+}
 
 /**
  * The page needs its own origin for storage and for the scripts its CSP names as `'self'`.
@@ -45,11 +55,21 @@ const userIsActing = () => navigator.userActivation?.isActive ?? true;
 const lists = (id: string, ...rows: { id: string }[][]) => rows.some(list => list.some(row => row.id === id));
 
 type Post = (message: TownHostMessage) => void;
-type Snapshot = Extract<TownHostMessage, { kind: 'sessions' | 'chats' | 'artifacts' }>;
 
-/** Sends a list whole, each time the page says it is ready and whenever what is in it changes. */
-function useSnapshot(ready: number, post: Post, message: Snapshot) {
-  const snapshot = JSON.stringify(message);
+/**
+ * Sends a list whole, each time the page says it is ready and whenever what is in it changes.
+ * Returns the ids in the list the page holds.
+ */
+function useSnapshot<T extends { id: string }>(
+  ready: number,
+  post: Post,
+  rows: T[],
+  toMessage: (rows: T[]) => TownHostMessage
+): readonly string[] {
+  const snapshot = JSON.stringify(rows);
+  const message = useRef(toMessage);
+  message.current = toMessage;
+  const [held, setHeld] = useState<{ ready: number; ids: readonly string[] }>({ ready: 0, ids: [] });
   const sent = useRef({ ready: 0, snapshot: '', at: 0 });
   useEffect(() => {
     if (!ready || (sent.current.ready === ready && sent.current.snapshot === snapshot)) return;
@@ -57,12 +77,41 @@ function useSnapshot(ready: number, post: Post, message: Snapshot) {
     const timer = setTimeout(
       () => {
         sent.current = { ready, snapshot, at: Date.now() };
-        post(JSON.parse(snapshot) as Snapshot);
+        const sending = JSON.parse(snapshot) as T[];
+        post(message.current(sending));
+        setHeld({ ready, ids: sending.map(row => row.id) });
       },
       Math.max(0, wait)
     );
     return () => clearTimeout(timer);
   }, [ready, post, snapshot]);
+  return held.ready === ready ? held.ids : [];
+}
+
+/** Asks the page to show `focus` once it holds the target, and reports whether it did. */
+function useFocus(
+  ready: number,
+  post: Post,
+  focus: TownFocus | null,
+  holds: boolean,
+  onFocused: (found: boolean) => void
+) {
+  const latest = useRef(onFocused);
+  latest.current = onFocused;
+  const sent = useRef('');
+  const id = focus?.id;
+  const type = focus?.target.type;
+  const targetId = focus?.target.id;
+  useEffect(() => {
+    if (!ready || id === undefined || type === undefined || targetId === undefined) return;
+    const key = `${ready}:${id}`;
+    if (holds && sent.current !== key) {
+      sent.current = key;
+      post({ kind: 'focus', id, target: { type, id: targetId } });
+    }
+    const timer = setTimeout(() => latest.current(false), FOCUS_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [ready, post, id, type, targetId, holds]);
 }
 
 interface TownFrameProps {
@@ -72,14 +121,17 @@ interface TownFrameProps {
   chats: TownChat[];
   artifacts: TownArtifact[];
   visible: boolean;
+  focus: TownFocus | null;
   onReady(): void;
   onOpenSession(sessionId: string): void;
   onOpenArtifact(artifactId: string): void;
+  /** `found` is false too when the page did not answer in time. */
+  onFocused(found: boolean): void;
 }
 
 /** The framed page and the messages to and from it. Main decides what a request may do; this checks who asks. */
 export function TownFrame(props: TownFrameProps) {
-  const { api, sessions, chats, artifacts, visible } = props;
+  const { api, sessions, chats, artifacts, visible, focus } = props;
   const { id, name, isAdmin } = props.user;
   const theme = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
   const reducedMotion = useReducedMotion();
@@ -132,6 +184,9 @@ export function TownFrame(props: TownFrameProps) {
         case 'portrait':
           void portrait(message.id, message.login);
           return;
+        case 'focused':
+          if (latest.current.focus?.id === message.id) latest.current.onFocused(message.found);
+          return;
         case 'open-external':
           if (userIsActing()) void latest.current.api.openExternal(message.url);
           return;
@@ -178,9 +233,13 @@ export function TownFrame(props: TownFrameProps) {
     };
   }, [api, ready, visible]);
 
-  useSnapshot(ready, post, { kind: 'sessions', sessions });
-  useSnapshot(ready, post, { kind: 'chats', chats });
-  useSnapshot(ready, post, { kind: 'artifacts', artifacts });
+  const held = {
+    session: useSnapshot(ready, post, sessions, rows => ({ kind: 'sessions', sessions: rows })),
+    chat: useSnapshot(ready, post, chats, rows => ({ kind: 'chats', chats: rows })),
+    artifact: useSnapshot(ready, post, artifacts, rows => ({ kind: 'artifacts', artifacts: rows })),
+  };
+  const holds = focus !== null && held[focus.target.type].includes(focus.target.id);
+  useFocus(ready, post, focus, holds, props.onFocused);
 
   return (
     <Box

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOWN_ORIGIN, type TownChord, type TownLiveEvent, type TownPrepared, type TownResponse } from '@shared/town';
-import { SNAPSHOT_INTERVAL_MS } from './TownFrame';
+import { FOCUS_TIMEOUT_MS, SNAPSHOT_INTERVAL_MS, type TownFocus } from './TownFrame';
 import { TOWN_READY_TIMEOUT_MS, TownPlace } from './TownPlace';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -39,6 +39,7 @@ const CHAT = { id: 'c1', title: 'Talk' };
 const ARTIFACT = { id: 'a1', title: 'Page', type: 'html', sessionId: null };
 const onOpenSession = vi.fn();
 const onOpenArtifact = vi.fn();
+const onFocused = vi.fn();
 
 let host: HTMLElement;
 let root: Root;
@@ -63,6 +64,8 @@ async function render(props: Partial<ComponentProps<typeof TownPlace>> = {}) {
           active
           onOpenSession={onOpenSession}
           onOpenArtifact={onOpenArtifact}
+          focus={null}
+          onFocused={onFocused}
           {...props}
         />
       </CssVarsProvider>
@@ -248,6 +251,64 @@ describe('snapshots and visibility', () => {
     expect(messages('visible').at(-1)).toMatchObject({ visible: true });
     expect(frame()).toBe(before);
     expect(api.prepare).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('showing one thing', () => {
+  const on = (id: string, target: TownFocus['target']): TownFocus => ({ id, target });
+  const session = on('f1', { type: 'session', id: 's1' });
+
+  it('asks only once the page is ready and holds the target, and passes the answer on', async () => {
+    await render({ focus: session });
+    expect(onFocused).not.toHaveBeenCalled();
+    await ready();
+    const kinds = posted.mock.calls.map(([message]) => (message as { kind: string }).kind);
+    expect(kinds.indexOf('focus')).toBeGreaterThan(kinds.indexOf('sessions'));
+    expect(messages('focus')).toEqual([{ town: 1, kind: 'focus', id: 'f1', target: { type: 'session', id: 's1' } }]);
+    for (const sessions of [[], [{ ...SESSION, title: 'Two' }]]) {
+      await render({ focus: session, sessions });
+      await act(async () => void vi.advanceTimersByTime(SNAPSHOT_INTERVAL_MS));
+    }
+    expect(messages('sessions')).toHaveLength(3);
+    expect(messages('focus')).toHaveLength(1);
+    await say({ town: 1, kind: 'focused', id: 'f1', found: true });
+    expect(onFocused).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it('waits for a list that brings the target, by its own kind', async () => {
+    await render();
+    await ready();
+    const late = on('f2', { type: 'chat', id: 'c9' });
+    await render({ focus: late, sessions: [{ ...SESSION, id: 'c9' }] });
+    await act(async () => void vi.advanceTimersByTime(SNAPSHOT_INTERVAL_MS));
+    expect(messages('focus')).toHaveLength(0);
+    await render({ focus: late, chats: [CHAT, { id: 'c9', title: 'Late' }] });
+    await act(async () => void vi.advanceTimersByTime(SNAPSHOT_INTERVAL_MS));
+    expect(messages('focus')).toMatchObject([{ id: 'f2', target: { type: 'chat', id: 'c9' } }]);
+    expect(messages('chats').at(-1)).toMatchObject({ chats: [{ id: 'c1' }, { id: 'c9' }] });
+  });
+
+  it('drops an earlier one for a later one, and an answer nobody waits for', async () => {
+    await render({ focus: session });
+    await ready();
+    await render({ focus: on('f2', { type: 'artifact', id: 'a1' }) });
+    await say({ town: 1, kind: 'focused', id: 'f1', found: false });
+    expect(onFocused).not.toHaveBeenCalled();
+    expect(messages('focus')).toMatchObject([{ id: 'f1' }, { id: 'f2', target: { type: 'artifact', id: 'a1' } }]);
+    await say({ town: 1, kind: 'focused', id: 'f2', found: false });
+    expect(onFocused).toHaveBeenCalledExactlyOnceWith(false);
+    await render();
+    await say({ town: 1, kind: 'focused', id: 'f2', found: true });
+    expect(onFocused).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up on a page that does not answer', async () => {
+    await render({ focus: session });
+    await ready();
+    await act(async () => void vi.advanceTimersByTime(FOCUS_TIMEOUT_MS - 1));
+    expect(onFocused).not.toHaveBeenCalled();
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(onFocused).toHaveBeenCalledExactlyOnceWith(false);
   });
 });
 

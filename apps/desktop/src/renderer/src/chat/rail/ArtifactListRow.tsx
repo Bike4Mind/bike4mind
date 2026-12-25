@@ -115,13 +115,21 @@ export const ArtifactRow = memo(function ArtifactRow({
   onOpenInChat,
   onPublish,
   onPageSettings,
+  onShowInTown,
 }: ArtifactItemProps & { compact: boolean; peeking: boolean; peek: PeekHandlers }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const thumb = useRef<HTMLDivElement>(null);
   const near = useNearViewport(thumb, scroller);
   const target = toTarget(summary);
   const live = target.live;
-  const handlers = menuHandlers(summary, target, { actions, onSelect, onOpenInChat, onPublish, onPageSettings });
+  const handlers = menuHandlers(summary, target, {
+    actions,
+    onSelect,
+    onOpenInChat,
+    onPublish,
+    onPageSettings,
+    onShowInTown,
+  });
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
   const image = useCardPreview(summary, near, onNear);

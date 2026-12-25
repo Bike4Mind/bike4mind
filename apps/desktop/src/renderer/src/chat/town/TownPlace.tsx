@@ -5,7 +5,7 @@ import CircularProgress from '@mui/joy/CircularProgress';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
 import type { TownApi, TownArtifact, TownChat, TownPrepared, TownSession, TownUser } from '@shared/town';
-import { TownFrame } from './TownFrame';
+import { TownFrame, type TownFocus } from './TownFrame';
 
 /** How long the page may take to say it is ready once its files are on disk. */
 export const TOWN_READY_TIMEOUT_MS = 30_000;
@@ -37,6 +37,9 @@ export interface TownPlaceProps {
   signedOut?: boolean;
   onOpenSession(sessionId: string): void;
   onOpenArtifact(artifactId: string): void;
+  /** Something to show on the page, once it can. */
+  focus: TownFocus | null;
+  onFocused(found: boolean): void;
 }
 
 /** The Town place: the server's own page in a sealed frame, or why it is not on screen. */

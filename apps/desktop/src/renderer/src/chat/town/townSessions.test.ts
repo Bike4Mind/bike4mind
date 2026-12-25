@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatArtifactSummary, ChatSessionStatus, ChatSessionSummary } from '@shared/chat';
 import { TOWN_MAX_ARTIFACTS, TOWN_MAX_CHATS, TOWN_MAX_SESSIONS } from '@shared/town';
-import { townArtifacts, townChats, townSessions, townUser } from './townSessions';
+import { townArtifacts, townChats, townSessions, townTargetOf, townUser } from './townSessions';
 
 const session = (id: string, over: Partial<ChatSessionSummary> = {}) =>
   ({
@@ -104,6 +104,53 @@ describe('townArtifacts', () => {
     const rows = townArtifacts(many, [], true);
     expect(rows).toHaveLength(TOWN_MAX_ARTIFACTS);
     expect(rows[1]).toEqual({ id: 'a1', title: 'Artifact 2', type: 'html', sessionId: null });
+  });
+});
+
+describe('something asked for by name', () => {
+  it('takes the last place of a full list, once, and changes nothing when it is listed already', () => {
+    const rows = <T>(max: number, make: (id: string) => T) =>
+      Array.from({ length: max + 5 }, (_, index) => make(`r${String(index).padStart(2, '0')}`));
+    const code = rows(TOWN_MAX_SESSIONS, id => session(id));
+    const chats = rows(TOWN_MAX_CHATS, id => session(id, { mode: 'chat' }));
+    const artifacts = rows(TOWN_MAX_ARTIFACTS, id => ({ id, title: id, type: 'html' }) as ChatArtifactSummary);
+    const beyond = { id: 'old', title: 'Old', type: 'svg' } as ChatArtifactSummary;
+    for (const [max, list] of [
+      [TOWN_MAX_SESSIONS, (keep?: string) => townSessions(code, none, undefined, false, keep)],
+      [TOWN_MAX_CHATS, (keep?: string) => townChats(chats, false, keep)],
+      [
+        TOWN_MAX_ARTIFACTS,
+        (keep?: string) =>
+          townArtifacts(
+            artifacts,
+            [],
+            false,
+            artifacts.find(a => a.id === keep)
+          ),
+      ],
+    ] as const) {
+      const cut = `r${max + 2}`;
+      const ids = list(cut).map(row => row.id);
+      expect(ids).toHaveLength(max);
+      expect(ids.at(-1)).toBe(cut);
+      expect(ids.slice(0, -1)).toEqual(
+        list()
+          .slice(0, -1)
+          .map(row => row.id)
+      );
+      expect(list('r00')).toEqual(list());
+      expect(list('unknown')).toEqual(list());
+    }
+    expect(townArtifacts(artifacts, [], false, beyond).at(-1)).toMatchObject({ id: 'old', type: 'svg' });
+    expect(townArtifacts([], [], false, beyond)).toHaveLength(1);
+  });
+
+  it('is a coding session or a chat, never one the page is not sent', () => {
+    expect(townTargetOf(session('a'))).toEqual({ type: 'session', id: 'a' });
+    expect(townTargetOf(session('a', { mode: 'chat' }))).toEqual({ type: 'chat', id: 'a' });
+    expect(townTargetOf(session('a', { mode: 'studio' }))).toBeNull();
+    expect(townTargetOf(session('a', { archived: true }))).toBeNull();
+    expect(townTargetOf(session('a', { mode: 'chat', temporary: true }))).toBeNull();
   });
 });
 

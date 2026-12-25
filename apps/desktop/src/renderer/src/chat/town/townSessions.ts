@@ -9,6 +9,7 @@ import {
   type TownArtifact,
   type TownChat,
   type TownSession,
+  type TownTarget,
   type TownUser,
 } from '@shared/town';
 
@@ -32,9 +33,10 @@ export function townSessions(
   sessions: readonly ChatSessionSummary[],
   statuses: ReadonlyMap<string, ChatSessionStatus>,
   background?: ReadonlyMap<string, SessionBackgroundJobs>,
-  presenting = false
+  presenting = false,
+  keep?: string
 ): TownSession[] {
-  return sessions
+  const rows = sessions
     .filter(session => session.mode === 'code' && !session.archived)
     .map(session => ({
       session,
@@ -45,40 +47,59 @@ export function townSessions(
         Number(LIVE_STATES.has(b.state)) - Number(LIVE_STATES.has(a.state)) ||
         b.session.updatedAt.localeCompare(a.session.updatedAt)
     )
-    .slice(0, TOWN_MAX_SESSIONS)
-    .map(({ session, state }, index) => ({
-      id: session.id,
-      title: presenting ? `Session ${index + 1}` : pageTitle(session.title, 'Untitled session'),
-      project: presenting ? '' : (session.project?.name.split(/[\\/]/).filter(Boolean).pop() ?? ''),
-      state,
-    }));
+    .map(({ session, state }) => ({ id: session.id, session, state }));
+  return capped(rows, TOWN_MAX_SESSIONS, keep).map(({ session, state }, index) => ({
+    id: session.id,
+    title: presenting ? `Session ${index + 1}` : pageTitle(session.title, 'Untitled session'),
+    project: presenting ? '' : (session.project?.name.split(/[\\/]/).filter(Boolean).pop() ?? ''),
+    state,
+  }));
 }
 
 /** This app's chats as the page draws them, newest first. `presenting` hides the titles. */
-export function townChats(sessions: readonly ChatSessionSummary[], presenting = false): TownChat[] {
-  return sessions
+export function townChats(sessions: readonly ChatSessionSummary[], presenting = false, keep?: string): TownChat[] {
+  const chats = sessions
     .filter(session => session.mode === 'chat' && !session.archived)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, TOWN_MAX_CHATS)
-    .map(({ id, title }, index) => ({
-      id,
-      title: presenting ? `Chat ${index + 1}` : pageTitle(title, 'Untitled chat'),
-    }));
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return capped(chats, TOWN_MAX_CHATS, keep).map(({ id, title }, index) => ({
+    id,
+    title: presenting ? `Chat ${index + 1}` : pageTitle(title, 'Untitled chat'),
+  }));
 }
 
 /** The account's artifacts as the page draws them, in the order given. `presenting` hides the titles. */
 export function townArtifacts(
   artifacts: readonly ChatArtifactSummary[],
   sessions: readonly ChatSessionSummary[],
-  presenting = false
+  presenting = false,
+  keep?: ChatArtifactSummary
 ): TownArtifact[] {
   const open = new Set(sessions.filter(session => !session.archived).map(session => session.id));
-  return artifacts.slice(0, TOWN_MAX_ARTIFACTS).map(({ id, title, type, desktopSessionId }, index) => ({
+  const rows = keep && !artifacts.some(artifact => artifact.id === keep.id) ? [...artifacts, keep] : artifacts;
+  return capped(rows, TOWN_MAX_ARTIFACTS, keep?.id).map(({ id, title, type, desktopSessionId }, index) => ({
     id,
     title: presenting ? `Artifact ${index + 1}` : pageTitle(title, 'Untitled artifact'),
     type: type.slice(0, 64),
     sessionId: desktopSessionId && open.has(desktopSessionId) ? desktopSessionId : null,
   }));
+}
+
+/** How the page names a session it is asked to show, or null for one it is never sent. */
+export function townTargetOf({
+  id,
+  mode,
+  archived,
+  temporary,
+}: Pick<ChatSessionSummary, 'id' | 'mode' | 'archived' | 'temporary'>): TownTarget | null {
+  if (archived || temporary || (mode !== 'code' && mode !== 'chat')) return null;
+  return { type: mode === 'code' ? 'session' : 'chat', id };
+}
+
+/** The first `max` rows, giving up the last place to the row `keep` names when the cut would drop it. */
+function capped<T extends { id: string }>(rows: readonly T[], max: number, keep?: string): T[] {
+  const shown = rows.slice(0, max);
+  const cut = keep === undefined ? undefined : rows.slice(max).find(row => row.id === keep);
+  return cut ? [...shown.slice(0, max - 1), cut] : shown;
 }
 
 /** The account as the page may know it. A username can be an email, so one that looks like it is not used. */

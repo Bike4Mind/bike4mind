@@ -32,6 +32,7 @@ import Typography from '@mui/joy/Typography';
 import { useTheme } from '@mui/joy/styles';
 import type { AttentionOpenEvent } from '@shared/attention';
 import type { AuthState } from '@shared/auth';
+import type { TownTarget } from '@shared/town';
 import { DEFAULT_PROMPT_CACHE_TTL, type PromptCacheTtl } from '@bike4mind/common';
 import type {
   ChatArtifact,
@@ -108,7 +109,8 @@ import {
 import { STUDIO_STARTING, useStudioSession } from './rail/studioSession';
 import { usePlaceShortcuts } from './rail/shortcuts';
 import { useOptionalPlaceAvailability } from './rail/useOptionalPlaceAvailability';
-import { townArtifacts, townChats, townSessions, townUser } from './town/townSessions';
+import { townArtifacts, townChats, townSessions, townTargetOf, townUser } from './town/townSessions';
+import type { TownFocus } from './town/TownFrame';
 import { useTownArtifacts } from './town/useTownArtifacts';
 import { useTownMounted } from './town/useTownMounted';
 import type { LibraryView } from './rail/LibraryPlace';
@@ -1539,29 +1541,64 @@ export function ChatShell({
   const viewerVisible = screen === 'conversation' && orchestrating && activeId !== null;
   const townOnScreen = inTown && screen === 'conversation';
   const townMounted = useTownMounted(townOnScreen);
+  const [townFocus, setTownFocus] = useState<
+    (TownFocus & { account: string; artifact?: ChatArtifactSummary; answered?: true }) | null
+  >(null);
+  const [townMissing, setTownMissing] = useState(false);
+  const townFocusCount = useRef(0);
+  const showInTown = useCallback(
+    (target: TownTarget, artifact?: ChatArtifactSummary) => {
+      townFocusCount.current += 1;
+      setTownFocus({ id: String(townFocusCount.current), target, artifact, account: studioAccountKey });
+      setTownMissing(false);
+      setScreen('conversation');
+      setPlace('town');
+    },
+    [studioAccountKey]
+  );
+  const showArtifactInTown = useCallback(
+    (summary: ChatArtifactSummary) => showInTown({ type: 'artifact', id: summary.id }, summary),
+    [showInTown]
+  );
+  const offerTown = townAvailability === 'available' && !auth?.reauthRequired;
+  const openTownTarget = conversation.session ? townTargetOf(conversation.session) : null;
+  const onTownFocused = useCallback((found: boolean) => {
+    setTownFocus(current => current && { ...current, answered: true });
+    setTownMissing(!found);
+  }, []);
+  // Coming back later is not asking for it again.
+  useEffect(() => {
+    if (townOnScreen) return;
+    setTownFocus(null);
+    setTownMissing(false);
+  }, [townOnScreen]);
+  const shownInTown = townFocus?.account === studioAccountKey ? townFocus : null;
+  const shownInTownId = shownInTown?.target.id;
   const townRoster = useMemo(
-    () => (townMounted ? townSessions(sessions, statuses, backgroundJobs, orchestratorPrefs.presenter) : []),
-    [townMounted, sessions, statuses, backgroundJobs, orchestratorPrefs.presenter]
+    () =>
+      townMounted ? townSessions(sessions, statuses, backgroundJobs, orchestratorPrefs.presenter, shownInTownId) : [],
+    [townMounted, sessions, statuses, backgroundJobs, orchestratorPrefs.presenter, shownInTownId]
   );
   const townChatList = useMemo(
-    () => (townMounted ? townChats(sessions, orchestratorPrefs.presenter) : []),
-    [townMounted, sessions, orchestratorPrefs.presenter]
+    () => (townMounted ? townChats(sessions, orchestratorPrefs.presenter, shownInTownId) : []),
+    [townMounted, sessions, orchestratorPrefs.presenter, shownInTownId]
   );
   const townLibrary = useTownArtifacts(
     auth?.status === 'signed-in' && !auth.reauthRequired ? studioAccountKey : null,
     townOnScreen,
     window.b4m.chat
   );
+  const artifactInTown = shownInTown?.artifact;
   const townArtifactList = useMemo(
-    () => (townMounted ? townArtifacts(townLibrary, sessions, orchestratorPrefs.presenter) : []),
-    [townMounted, townLibrary, sessions, orchestratorPrefs.presenter]
+    () => (townMounted ? townArtifacts(townLibrary, sessions, orchestratorPrefs.presenter, artifactInTown) : []),
+    [townMounted, townLibrary, sessions, orchestratorPrefs.presenter, artifactInTown]
   );
   const [artifactRequest, setArtifactRequest] = useState<{ account: string; summary: ChatArtifactSummary } | null>(
     null
   );
   const clearArtifactRequest = useCallback(() => setArtifactRequest(null), []);
   const openTownArtifact = (artifactId: string) => {
-    const summary = townLibrary.find(artifact => artifact.id === artifactId);
+    const summary = [...townLibrary, ...(artifactInTown ? [artifactInTown] : [])].find(({ id }) => id === artifactId);
     if (!summary) return;
     setArtifactRequest({ account: studioAccountKey, summary });
     selectPlace('artifacts');
@@ -2732,6 +2769,20 @@ export function ChatShell({
           />
         </Suspense>
       )}
+      {townMissing && (
+        <Snackbar
+          open
+          role="status"
+          variant="soft"
+          color="neutral"
+          autoHideDuration={4000}
+          onClose={() => setTownMissing(false)}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          data-testid="town-missing-notice"
+        >
+          Not in the Town yet
+        </Snackbar>
+      )}
       {deletingCount > 0 && !deleteFailure && (
         <Snackbar
           open
@@ -2879,6 +2930,7 @@ export function ChatShell({
             onRename={(session, title) => void rename(session, title)}
             onExport={(session, format) => void sessionCopy.exportSession(session, format)}
             onCopySession={(session, kind) => void sessionCopy.copy(session, kind)}
+            onShowInTown={offerTown ? target => showInTown(target) : undefined}
             renameError={renameError}
             onDismissRenameError={clearRenameError}
             userSections={userSections}
@@ -2924,6 +2976,8 @@ export function ChatShell({
               signedOut={auth?.reauthRequired}
               onOpenSession={selectSessionInSurface}
               onOpenArtifact={openTownArtifact}
+              focus={shownInTown && !shownInTown.answered ? shownInTown : null}
+              onFocused={onTownFocused}
             />
           </Suspense>
         </Box>
@@ -3009,6 +3063,7 @@ export function ChatShell({
             onOpenInChat={openArtifactInChat}
             openRequest={artifactRequest?.account === studioAccountKey ? artifactRequest.summary : null}
             onOpened={clearArtifactRequest}
+            onShowInTown={offerTown ? showArtifactInTown : undefined}
           />
         </Suspense>
       ) : inAgents ? (
@@ -3253,6 +3308,7 @@ export function ChatShell({
                   </Tooltip>
                   {persistedId && conversation.session?.id === persistedId && (
                     <SessionOverflowMenu
+                      onShowInTown={openTownTarget && offerTown ? () => showInTown(openTownTarget) : undefined}
                       onExport={
                         capabilities.desktopChat
                           ? format =>
