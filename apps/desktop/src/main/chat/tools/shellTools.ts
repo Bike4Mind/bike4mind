@@ -9,6 +9,7 @@ import { guardForm, isWithin, realpathNearest, resolveWithinRoots, withinGuarded
 import { inspectReadOnlySkill } from './readOnlySkillScript';
 import {
   deletesFiles,
+  formsChangeState,
   inUngrantedDistro,
   scanWritesUnread,
   scanShell,
@@ -697,7 +698,7 @@ async function impliedPushDestination(scan: ShellScan): Promise<{ entry: ShellCo
   const [entry, ...rest] = scan.commands;
   const target = entry?.outbound?.target;
   if (target?.kind !== 'push' || !target.force || target.destinations.length > 0) return null;
-  if (scan.setsEnvironment || scan.unreadScript) return null;
+  if (scan.setsEnvironment || formsChangeState(scan) || scan.unreadScript) return null;
   if (!rest.every(other => !other.unread && !other.opaque && OUTPUT_FILTERS.has(other.text.split(' ')[0] ?? ''))) {
     return null;
   }
@@ -1328,10 +1329,11 @@ export async function shellApproval(
   }
   const scriptAsks = reasonList.some(reason => reason.stopsAuto);
   const scriptAsksInFull = reasonList.some(reason => reason.stopsFull);
-  // A part that sets the environment changes what every later part runs, so none is decided alone.
+  // A part that sets a variable, or a form that changes state (see `UnlistedForm.changesState`), may change what every
+  // later part runs, so none is decided alone.
   // A script unread as a whole has no part the scan can vouch for, so none is decided alone.
-  const byPart =
-    !scriptAsks && !scriptAsksInFull && !runsSessionCode && !scan.setsEnvironment && scan.unreadScript !== true;
+  const changesState = scan.setsEnvironment === true || formsChangeState(scan);
+  const byPart = !scriptAsks && !scriptAsksInFull && !runsSessionCode && !changesState && scan.unreadScript !== true;
   // A part's own effects (shellEffects.ts) are the only reasons to stop auto that belong to one part alone.
   const partEffects = scan.commands.map(entry => shellEffectReasons([entry]).map(([code]) => code));
   const partEffectCodes = new Set(partEffects.flat());
@@ -1341,7 +1343,7 @@ export async function shellApproval(
     scriptAsks &&
     !scriptAsksInFull &&
     !runsSessionCode &&
-    !scan.setsEnvironment &&
+    !changesState &&
     scan.unreadScript !== true &&
     reasonList.every(reason => !reason.stopsAuto || partEffectCodes.has(reason.code));
   const reasons = reasonList.map(reason => reason.sentence);
@@ -1418,24 +1420,30 @@ export async function shellApproval(
     ...(byPartWithRules ? { byPartWithRules: true as const } : {}),
     always: {
       namespace: tool,
-      commands: scan.commands.map(({ text, always, coverable, words, opaque, expanded }, index) => {
-        const ask = partAsks[index];
-        const codes = partEffects[index] ?? [];
-        const needsRule = needsRules[index];
-        const partEffectList = effects.commands[index] ?? [];
-        return {
-          text,
-          pattern: always,
-          // An exact "always" for code this session wrote lapses when it is written again (see runKey); a prefix would not.
-          coverable: coverable && !runsSessionCode,
-          words,
-          ...(expanded ? { expanded } : {}),
-          ...(opaque ? { opaque } : {}),
-          ...(ask ? { ask } : {}),
-          ...(needsRule ? { needsRule: { codes } } : {}),
-          ...(partEffectList.length > 0 ? { effects: partEffectList } : {}),
-        };
-      }),
+      commands: [
+        ...scan.commands.map(({ text, always, coverable, words, opaque, expanded }, index) => {
+          const ask = partAsks[index];
+          const codes = partEffects[index] ?? [];
+          const needsRule = needsRules[index];
+          const partEffectList = effects.commands[index] ?? [];
+          return {
+            text,
+            pattern: always,
+            // An exact "always" for code this session wrote lapses when it is written again (see runKey); a prefix would not.
+            coverable: coverable && !runsSessionCode,
+            words,
+            ...(expanded ? { expanded } : {}),
+            ...(opaque ? { opaque } : {}),
+            ...(ask ? { ask } : {}),
+            ...(needsRule ? { needsRule: { codes } } : {}),
+            ...(partEffectList.length > 0 ? { effects: partEffectList } : {}),
+          };
+        }),
+        // After the scan's own parts, since the lists above are indexed by them. Only an exact rule allows one.
+        ...(scan.unlistedForms ?? [])
+          .filter(form => form.changesState)
+          .map(({ text }) => ({ text, pattern: text, coverable: false, words: text })),
+      ],
       directories: [...new Set([...directories, ...outside])],
       ...(shape ? { shape } : {}),
       // Data sent off this computer may come from any folder, so every one counts as reached.

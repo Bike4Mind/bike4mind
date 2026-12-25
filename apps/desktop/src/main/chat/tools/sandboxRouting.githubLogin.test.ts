@@ -353,3 +353,28 @@ describe('readsEnvironment', () => {
     expect(readsEnvironment(await scanOf("gh pr view 12 --json title -q .title | jq -r '.'"))).toBe(false);
   });
 });
+
+describe('githubLoginAllowed: shell forms beside gh', () => {
+  it.each([
+    'unset PATH; gh pr view 1',
+    'unset FOO; gh pr view 1',
+    'unset -f gh; gh pr view 1',
+    '[[ 1 -eq "PATH=0" ]]; gh pr view 1',
+    '[[ -f x ]] && gh pr view 1',
+    '((1,GH_CONFIG_DIR=0)); gh pr view 1',
+    '[ -f x ]; gh pr view 1',
+    'if [ -f x ]; then gh pr view 1; fi',
+    'case x in x) gh pr view 1;; esac',
+    "bash -c 'unset X; ls'; gh pr view 1",
+  ])('keeps the route without the login: %s', async command => {
+    expect(await allowed(command)).toBe(false);
+  });
+
+  it.each([
+    'gh pr view 1',
+    "gh pr comment 1 --body 'unset [[ x ]] (( 1 )) case'",
+    'gh pr comment 1 --body "[ -f x ] and case x in"',
+  ])('gives the login to a call that only names the forms in text, or not at all: %s', async command => {
+    expect(await allowed(command)).toBe(true);
+  });
+});

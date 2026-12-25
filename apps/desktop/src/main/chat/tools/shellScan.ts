@@ -165,8 +165,9 @@ export interface ShellScan {
   sends: { reason: string; target: RepositoryWrite | null }[];
   /**
    * True when every command only reads: a contained program that writes nothing, or a git
-   * subcommand that only reports (see `readOnlyGit`), with no redirect, in-place edit or
-   * environment change. Lets a worktree session read its main checkout unasked.
+   * subcommand that only reports (see `readOnlyGit`), with no redirect, in-place edit,
+   * environment change or form that changes state (see `UnlistedForm.changesState`). Lets a worktree session read its
+   * main checkout unasked.
    */
   readOnly: boolean;
   /** Files the script writes by redirect, `tee`, a copy or download destination, or in place (see shellWrites). */
@@ -210,6 +211,13 @@ export interface ShellScan {
   programPathUnplaced?: true;
   /** Set when the script exports or rebinds an environment variable every later part inherits, so its parts are not decided one by one. */
   setsEnvironment?: true;
+  /**
+   * Each `unset`, `[ ]`, `[[ ]]`, `(( ))` and `case` in the script, which `commands` need not list. A `(( ))` or
+   * `unset` that parses as a command, such as `((N=1))` or `! unset N`, is in `commands` instead. A consumer that needs
+   * the call to be made only of `commands` refuses any of them; one that asks whether a later part may run differently
+   * reads `changesState`.
+   */
+  unlistedForms?: UnlistedForm[];
   /** A `git config` key the script sets that makes git run a program, such as `core.fsmonitor`. */
   gitProgram?: string;
   /** Set when a git part uses a variable the script sets that names a program for it, such as `GIT_SSH_COMMAND`. */
@@ -218,6 +226,23 @@ export interface ShellScan {
   gitPathUnplaced?: true;
   /** Set when a command checks out a tree from another computer, whose files no scan can list beforehand. */
   remoteTree?: true;
+}
+
+/** A shell form that is not a command of its own (see `ShellScan.unlistedForms`). */
+export interface UnlistedForm {
+  /** Source of the whole form, including every branch of a `case`. */
+  text: string;
+  /**
+   * It unsets or assigns a variable, which later parts then run with, or it is a `[` that holds more than its operands:
+   * a command of its own, or a redirect that may write a file or assign a variable (`{NAME}<file`). A `[` or `[[` with
+   * no blank after it is part of a command's name, so it counts too.
+   */
+  changesState: boolean;
+}
+
+/** Whether the script holds a form that changes state (see `UnlistedForm.changesState`). */
+export function formsChangeState(scan: ShellScan): boolean {
+  return scan.unlistedForms?.some(form => form.changesState) === true;
 }
 
 /**
@@ -1539,18 +1564,20 @@ function arithmeticAssignments(text: string): string[] {
 const ARITHMETIC_TEST = /^-(eq|ne|lt|le|gt|ge)$/;
 
 /**
- * `node`'s text with each command or process substitution in it read as `${}`, since its words are commands; the
- * `}` keeps a substitution used as a target name visible to COMPUTED_TARGET.
+ * `node`'s text (or its text from `start` to `end`) with each command or process substitution in it read as `${}`,
+ * since its words are commands; the `}` keeps a substitution used as a target name visible to COMPUTED_TARGET. In a
+ * pattern the parser reads `$((N=1))` as a substitution holding a subshell: `keepArithmetic` leaves that as written.
  */
-function arithmeticSource(node: Node): string {
+function arithmeticSource(node: Node, keepArithmetic = false, start = node.startIndex, end = node.endIndex): string {
   let text = '';
-  let at = node.startIndex;
+  let at = start;
   for (const inner of node.descendantsOfType(['command_substitution', 'process_substitution'])) {
-    if (inner === null || inner.startIndex < at) continue;
+    if (inner === null || inner.startIndex < at || inner.endIndex > end) continue;
+    if (keepArithmetic && inner.text.startsWith('$((')) continue;
     text += node.text.slice(at - node.startIndex, inner.startIndex - node.startIndex) + '${}';
     at = inner.endIndex;
   }
-  return text + node.text.slice(at - node.startIndex);
+  return text + node.text.slice(at - node.startIndex, end - node.startIndex);
 }
 
 /** The subscripts of the `-v` operands (`-v 'arr[A=1]'`, quoted or not) in the text of a `test` or `[`. */
@@ -1598,6 +1625,228 @@ function descriptorVariable(node: Node): string | null {
     child => child?.type === 'file_redirect' && child.startIndex === last.endIndex
   );
   return touching ? name : null;
+}
+
+/**
+ * Most `(( ))` parse as a `test_command` too. The rest, such as `((N=1))`, and an `unset` after `!`, `time` or a
+ * redirect parse as commands and are listed so.
+ */
+const UNLISTED_FORMS: ReadonlySet<string> = new Set(['unset_command', 'test_command', 'case_statement']);
+
+/** An assignment, `++` or `--` in arithmetic text whose quoting is removed, whichever variable it names. */
+const ASSIGNS_ANY = new RegExp(
+  String.raw`(?:\b[A-Za-z_]\w*|\$(?:\w+|[@*])|[\])}])\s*(?:${ARITHMETIC_ASSIGN}|\+\+|--)|(?:\+\+|--)\s*[$(A-Za-z_]`
+);
+
+/** The parameter a `${ }` names, with the `#` or `!` before it. */
+const EXPANDED_PARAMETER = /(?:[#!](?=[\w@*#?$!-]))?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])/y;
+
+/** Nesting past this counts as assigning, so a long script cannot exhaust the stack. */
+const MAX_EXPANSION_DEPTH = 100;
+
+/**
+ * Reads the source of a test, a `case` word or its patterns as bash does, from the text alone: the parse splits some
+ * expansions and leaves others as plain words. `assigns` is whether an expansion in it assigns a variable; one that is
+ * unbalanced or not recognised counts. `words` are its words with the quoting removed, each expansion as a
+ * placeholder, or as `{word}` for the default or replacement word it may give. `endsTest` is whether it holds
+ * an unquoted newline, `|`, `&`, `;`, `>` or `{NAME}<`, which a `[` does not take as an operand. With `arithmetic`,
+ * the whole text is read as one arithmetic expression.
+ */
+function readFormText(text: string, arithmetic = false): { assigns: boolean; words: string[]; endsTest: boolean } {
+  let at = 0;
+  let depth = 0;
+  let assigns = false;
+  let endsTest = false;
+  // Above zero inside a command substitution, which runs in a subshell.
+  let apart = 0;
+
+  const count = (found: boolean): void => {
+    if (found && apart === 0) assigns = true;
+  };
+
+  const evaluate = (expression: string): void => count(!assigns && apart === 0 && arithmeticAssigns(expression));
+
+  /** Reads past the first of `closers` that stands on its own. In double quotes (`quoted`) a `'` is a plain character. */
+  const read = (closers: string, quoted: boolean, open = ''): string => {
+    let out = '';
+    let nested = 0;
+    if (++depth > MAX_EXPANSION_DEPTH) assigns = true;
+    while (at < text.length && !assigns) {
+      const char = text[at] as string;
+      if (closers.includes(char) && nested === 0) {
+        at++;
+        depth--;
+        return out;
+      }
+      if (char === '\\') {
+        out += text[at + 1] === '\n' ? '' : (text[at + 1] ?? '');
+        at += 2;
+      } else if (char === "'" && !quoted) {
+        const end = text.indexOf("'", at + 1);
+        count(end === -1);
+        const stop = end === -1 ? text.length : end;
+        out += text.slice(at + 1, stop);
+        at = stop + 1;
+      } else if (char === '"') {
+        at++;
+        out += read('"', true);
+      } else if (char === '`') {
+        for (at++; at < text.length && text[at] !== '`'; at++) if (text[at] === '\\') at++;
+        count(at++ >= text.length);
+        out += '$v';
+      } else if (char === '$') {
+        out += expansion(quoted);
+      } else {
+        if (char === open) nested++;
+        else if (closers.includes(char)) nested--;
+        // Only a space that ends a word of the form itself splits it.
+        if (closers === '' && /\s/.test(char)) {
+          out += '\0';
+          if (char === '\n') endsTest = true;
+        } else if (char !== "'") {
+          if (closers === '' && (/[|&;>]/.test(char) || (char === '<' && out.endsWith('}')))) endsTest = true;
+          out += char;
+        }
+        at++;
+      }
+    }
+    depth--;
+    count(closers !== '');
+    return out;
+  };
+
+  const expansion = (quoted: boolean): string => {
+    at++;
+    const next = text[at] ?? '';
+    if (next === '{') return parameter(quoted);
+    if (next === '[') {
+      at++;
+      evaluate(read(']', false, '['));
+      return '$v';
+    }
+    if (next === '(') {
+      const from = ++at;
+      apart++;
+      read(')', false, '(');
+      apart--;
+      const end = at;
+      count(text[end - 1] !== ')');
+      if (apart === 0 && text[from] === '(' && text[end - 2] === ')') {
+        at = from + 1;
+        const expression = read(')', false, '(');
+        // Otherwise `$( (a); (b))`, a substitution.
+        if (at === end - 1) evaluate(expression);
+        at = end;
+      }
+      return '$v';
+    }
+    // `$"..."` is a translated string, read as a plain quoted one.
+    if (next === '"' && !quoted) return '';
+    if (next === "'" && !quoted) {
+      for (at++; at < text.length && text[at] !== "'"; at++) if (text[at] === '\\') at++;
+      count(at++ >= text.length);
+      return "$'";
+    }
+    return '$';
+  };
+
+  const parameter = (quoted: boolean): string => {
+    at++;
+    // `arithmeticSource` writes a substitution so.
+    if (text[at] === '}') {
+      at++;
+      return '$v';
+    }
+    EXPANDED_PARAMETER.lastIndex = at;
+    const name = EXPANDED_PARAMETER.exec(text)?.[0];
+    count(name === undefined);
+    at += name?.length ?? 0;
+    const subscripted = text[at] === '[';
+    if (subscripted) {
+      at++;
+      evaluate(read(']', false, '['));
+    }
+    const operator = /^(?::?[-+?=]|[:}@*]|[#%^,]|\/[/#%]?)/.exec(text.slice(at, at + 2))?.[0];
+    count(operator === undefined || operator.endsWith('='));
+    at += operator?.length ?? 0;
+    if (operator === '}') return '$v';
+    if (operator === ':') evaluate(read('}', false));
+    else if (operator?.startsWith('/')) {
+      read('/}', false);
+      return text[at - 1] === '/' ? `{${read('}', quoted)}}` : '$v';
+    } else if (operator && /[-+]$/.test(operator)) return `{${read('}', quoted)}}`;
+    // What is left is a trim's pattern, which is compared, or the message of a `?`, which never becomes the value.
+    else {
+      const rest = read('}', operator?.endsWith('?') === true && quoted);
+      // Bash 3.2 has no `^` or `,` operator and takes a later `=` after a subscript as "assign default".
+      count(subscripted && /^[\^,]$/.test(operator ?? '') && rest.includes('='));
+    }
+    return '$v';
+  };
+
+  const words = read('', false)
+    .split('\0')
+    .filter(word => word !== '');
+  if (arithmetic) evaluate(words.join(' '));
+  return { assigns, words, endsTest };
+}
+
+/**
+ * Whether bash assigns a variable when it evaluates `expression`, given as `readFormText` returns it. What an ANSI-C
+ * quote spells is not read, so one counts. Quoting or an expansion still in the text was itself quoted, and is read
+ * only here; each pass removes a layer.
+ */
+function arithmeticAssigns(expression: string): boolean {
+  if (expression.includes("$'") || ASSIGNS_ANY.test(expression)) return true;
+  // A default or replacement word joins the text around it: `N${u:-=1}`.
+  if (ASSIGNS_ANY.test(expression.replace(/[{}]/g, ''))) return true;
+  return /["'\\]|\$(?:\{|\[|\(\()/.test(expression) && readFormText(expression, true).assigns;
+}
+
+/** Whether evaluating a test itself, apart from the substitutions in it, assigns a variable. */
+function testAssigns(source: string): boolean {
+  if (source.startsWith('((')) return readFormText(source.slice(2, -2), true).assigns;
+  // Without a blank after it, `[` or `[[` is part of a command's name: `[[-n x || cmd ]]`.
+  if (!/^(?:\[\[?[ \t\n]|\[\[\()/.test(source.replace(/\\\n/g, ''))) return true;
+  const { assigns, words, endsTest } = readFormText(source);
+  return (
+    assigns ||
+    // What follows is a command of its own, or a file to write, that the parse took for an operand.
+    (endsTest && !source.startsWith('[[')) ||
+    words.some((word, index) => {
+      // `-v 'a[N=1]'` evaluates the subscript. The `-v` may be glued to what is before it: `(-v`, `x&&-v`.
+      if (
+        /(?:^|[(&|])-v$/.test(words[index - 1] ?? '') &&
+        /\[|\$'/.test(word) &&
+        arithmeticAssigns(word.slice(word.indexOf('[') + 1))
+      ) {
+        return true;
+      }
+      // `[ ]` takes only plain numbers here.
+      if (!source.startsWith('[[')) return false;
+      return (
+        [words[index - 1], words[index + 1]].some(near => ARITHMETIC_TEST.test(near ?? '')) && arithmeticAssigns(word)
+      );
+    })
+  );
+}
+
+/**
+ * `node` as an unlisted form. The branches of a `case` are parts of their own and a substitution runs in a subshell,
+ * so what either assigns is not the form's.
+ */
+function unlistedForm(node: Node): UnlistedForm {
+  const text = node.text.trim();
+  if (node.type === 'unset_command') return { text, changesState: true };
+  if (node.type === 'test_command') return { text, changesState: testAssigns(arithmeticSource(node, true)) };
+  const items = node.namedChildren.filter((child): child is Node => child?.type === 'case_item');
+  // The patterns of a branch are read together, since the parse may split one at a `|` inside an expansion.
+  const read = [node, ...items].map(each => {
+    const values = each.childrenForFieldName('value').filter(child => child !== null);
+    const [first, last] = [values[0], values.at(-1)];
+    return first && last ? arithmeticSource(each, true, first.startIndex, last.endIndex) : '';
+  });
+  return { text, changesState: read.some(source => readFormText(source).assigns) };
 }
 
 export function scriptVariables(root: Node): ScriptVariables {
@@ -8297,6 +8546,7 @@ export async function scanShell(
     let potentialOutbound = false;
     const sends: ShellScan['sends'] = [];
     let setsEnvironment = false;
+    const unlistedForms: UnlistedForm[] = [];
     const writtenCommands = new Set<number>();
     // A list's or pipeline's command that a write redirect on the whole statement feeds, with that redirect's text.
     const redirectedWords = new Map<number, string>();
@@ -10073,7 +10323,7 @@ export async function scanShell(
       }
       const nested = nestedShellScript(run, runArgs);
       const { folded: nestedScan, words: nestedWords } =
-        nested === undefined ? { folded: null, words: [] } : await foldNestedScript(nested, node);
+        nested === undefined ? { folded: null, words: [] } : await foldNestedScript(nested, node, run === 'eval');
       const nestedWrites = nestedScan !== null && !nestedScan.readOnly;
       if (
         nested === undefined &&
@@ -11280,7 +11530,8 @@ export async function scanShell(
      */
     const foldNestedScript = async (
       script: string | null,
-      node: Node
+      node: Node,
+      inThisShell: boolean
     ): Promise<{ folded: ShellScan | null; words: string[] }> => {
       const inner = script === null ? null : await scanShell(script, state.cwd, grantedRoots, undefined, readOnlyRoots);
       if (inner?.argumentsAfterRedirect) nestedArgumentsAfterRedirect = true;
@@ -11307,6 +11558,11 @@ export async function scanShell(
       }
       if (inner.unreadCode) unreadCode = true;
       if (inner.startupCode) startupCode = true;
+      // Only `eval` runs in this shell. A variable a child shell sets ends with it, and a command or file write in its
+      // forms is decided with the part that starts it, which is not read-only and needs its own approval.
+      unlistedForms.push(
+        ...(inner.unlistedForms ?? []).map(form => (inThisShell ? form : { ...form, changesState: false }))
+      );
       for (const path of inner.paths ?? []) addPath(path);
       for (const path of inner.writes) writes.add(path);
       for (const path of inner.writtenTrees) writtenTrees.add(path);
@@ -11739,6 +11995,7 @@ export async function scanShell(
 
     const visit = async (node: Node): Promise<void> => {
       if (expired) return;
+      if (UNLISTED_FORMS.has(node.type)) unlistedForms.push(unlistedForm(node));
       if (braceExpandedWords(node).some(braceScanDiffers)) unreadOperands++;
       // A loop or function body may run a git call again after a later one in it moved a ref.
       if (REPEATS.has(node.type) && /\bgit\b/.test(node.text)) gitScript.refsMoved = true;
@@ -11855,7 +12112,7 @@ export async function scanShell(
       outbound: [...outbound],
       potentialOutbound: potentialOutbound || commands.length === 0,
       sends: setsEnvironment ? sends.map(({ reason }) => ({ reason, target: null })) : sends,
-      readOnly: readOnly && !setsEnvironment && commands.length > 0,
+      readOnly: readOnly && !setsEnvironment && !unlistedForms.some(form => form.changesState) && commands.length > 0,
       writes: [...writes],
       writtenTrees: [...writtenTrees],
       writtenPlaces: [...writtenPlaces],
@@ -11867,6 +12124,7 @@ export async function scanShell(
       ...(programPathUnplaced ? { programPathUnplaced: true as const } : {}),
       ...(unplacedWrite ? { unplacedWrite: true as const } : {}),
       ...(setsEnvironment ? { setsEnvironment: true as const } : {}),
+      ...(unlistedForms.length > 0 ? { unlistedForms } : {}),
       ...(gitProgram ? { gitProgram } : {}),
       ...(gitProgramEnvironment ? { gitProgramEnvironment: true as const } : {}),
       ...(pathUnplaced ? { gitPathUnplaced: true as const } : {}),

@@ -8,6 +8,7 @@ import { configFolderPlaces, homePlaces, type ProtectedPlace } from '../permissi
 import { launchCommand } from './commandLaunch';
 import { buildProtectedOnlyProfile, caselessRegexLiteral as ci, seatbeltAvailable } from './sandbox';
 import { agentCliOnly, takeSandboxPlan } from './sandboxRouting';
+import { scanShell } from './shellScan';
 import { shellApproval } from './shellTools';
 import type { ToolContext } from './types';
 
@@ -192,6 +193,18 @@ describe('agentCliOnly', () => {
       expect(agentCliOnly(scanOf('claude -p x', extra), 'claude -p x')).toBe(false);
     }
   );
+
+  it.each([
+    ['unset PATH; claude -p x', false],
+    ['((1,N=0)); claude -p x', false],
+    [String.raw`[[ 1 -eq PATH\=0 ]]; claude -p x`, false],
+    ['[[ abc =~ ${#BASH_VERSINFO[PATH=0]} ]]; claude -p x', false],
+    ['[ -f x ]; unset PATH; claude -p x', false],
+    ['[ -f a ] && claude -p x', true],
+  ])('reads the shell forms beside the CLI: %s is %s', async (script, expected) => {
+    const scan = await scanShell(script, project, [project]);
+    expect(scan && agentCliOnly(scan, script)).toBe(expected);
+  });
 
   it('stays true after a directory change', () => {
     expect(agentCliOnly(scanOf('claude -p y'), 'cd x && claude -p y')).toBe(true);

@@ -13,7 +13,15 @@ import {
   type NpmFamilyPart,
 } from './sandboxInstalls';
 import { githubRepoOf } from './sandboxHosts';
-import { readOnlyGh, readOnlyGit, scanNotFullyRead, wordValue, type ShellCommand, type ShellScan } from './shellScan';
+import {
+  formsChangeState,
+  readOnlyGh,
+  readOnlyGit,
+  scanNotFullyRead,
+  wordValue,
+  type ShellCommand,
+  type ShellScan,
+} from './shellScan';
 import type { ToolContext } from './types';
 
 /**
@@ -472,10 +480,12 @@ export function githubLoginUse(scan: ShellScan, remotes?: GitRemoteUrls): GitHub
  * - The scanned-words rule (`githubLoginWordsRule`): the same checks run over the words bash hands each program, so
  *   literal text inside a quoted argument no longer refuses the call.
  *
- * Either way, no gh or jq part may read the environment (`readsEnvironment`).
+ * Either way, no gh or jq part may read the environment (`readsEnvironment`), and the call holds no `unset`, test or
+ * `case` (`ShellScan.unlistedForms`), so the parts checked are all of it.
  */
 export function githubLoginAllowed(scan: ShellScan, script: string): boolean {
   if (scanNotFullyRead(scan) || scan.commands.length === 0 || readsEnvironment(scan)) return false;
+  if (scan.unlistedForms) return false;
   return githubLoginRawRule(scan, script) || githubLoginWordsRule(scan, script);
 }
 
@@ -1546,9 +1556,11 @@ export function proxyRouting(
 
 /**
  * The nesting program when EVERY sub-command of `scan` is one (or a `cd` beside them), else null. A part the scan
- * could not read never matches, so such a call keeps the guard.
+ * could not read never matches, nor does a call with a form that changes state (`UnlistedForm.changesState`), so such
+ * a call keeps the guard.
  */
 export function nestingReason(scan: ShellScan): string | null {
+  if (scanNotFullyRead(scan) || formsChangeState(scan)) return null;
   let found: string | null = null;
   for (const entry of scan.commands) {
     const parsed = programOf(entry.text);
@@ -1569,11 +1581,11 @@ const NIX_DAEMON_SUBCOMMANDS: ReadonlySet<string> = new Set(['shell', 'develop',
 /**
  * Whether the whole call is one `nix shell`, `nix develop` or `nix run`, read from the scan's parts (never the raw
  * text, which a comment or a quoted word could imitate). Only such a call is given the daemon socket and Nix cache
- * folder (sandbox.ts `buildProfile`); a pipeline, list or substitution beside it, or a call the scan could not read
- * in full, runs in the full sandbox without them.
+ * folder (sandbox.ts `buildProfile`); a pipeline, list, substitution, `unset`, test or `case` beside it, or a call the
+ * scan could not read in full, runs in the full sandbox without them.
  */
 export function nixDaemonCall(scan: ShellScan): boolean {
-  if (scanNotFullyRead(scan) || scan.commands.length !== 1) return false;
+  if (scanNotFullyRead(scan) || scan.commands.length !== 1 || scan.unlistedForms) return false;
   const parsed = programOf(scan.commands[0]?.text ?? '');
   if (parsed?.program !== 'nix') return false;
   const sub = subcommandOf('nix', parsed.args);
@@ -1698,13 +1710,13 @@ function writtenProgram(text: string): string | undefined {
 
 /**
  * Whether every part of `scan` runs a bare `claude` or `codex` and the scan read all of it. The word must be
- * written exactly so (no path, quoting or expansion) and the script must hold no assignment, function or alias,
- * so the name can only reach the installed CLI run as it is; anything else, or anything unread, is false.
+ * written exactly so (no path, quoting or expansion) and the script must hold no assignment, `unset`, function or
+ * alias, so the name can only reach the installed CLI run as it is; anything else, or anything unread, is false.
  */
 export function agentCliOnly(scan: ShellScan, script: string): boolean {
   if (scan.unread === true || scan.unreadScript === true || scan.unreadCode === true) return false;
   if (scan.commands.length === 0) return false;
-  if (REDEFINES_PROGRAM_LOOKUP.test(script)) return false;
+  if (REDEFINES_PROGRAM_LOOKUP.test(script) || formsChangeState(scan)) return false;
   return scan.commands.every(entry => {
     if (entry.unread || entry.opaque) return false;
     const word = writtenProgram(entry.text);

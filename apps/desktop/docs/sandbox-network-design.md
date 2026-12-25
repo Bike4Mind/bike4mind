@@ -288,7 +288,8 @@ can use. It is never set for a call that has an unread sub-command.
   `push`, `clone`, `ls-remote`, `remote` and `submodule update|init|sync`, with no option that sets
   config or names a program to run. The script also must not change program lookup (`PATH=`,
   `GH_HOST=`, a function or an alias) or name a token variable (`GH_TOKEN`, `GITHUB_TOKEN`, jq's
-  `$ENV` or `env`). Any other call keeps today's route.
+  `$ENV` or `env`). A call that also has `unset`, `[ ]`, `[[ ]]`, `(( ))` or `case` keeps the route it
+  has without the login. Any other call keeps today's route.
 - A second rule (`githubLoginWordsRule`) admits more, and the login goes to a call either rule
   admits. It runs the same checks over the words bash hands each program, read with the read
   grant's grammar (4.11, `plainScript`; inside double quotes only `$` and backtick are refused), so

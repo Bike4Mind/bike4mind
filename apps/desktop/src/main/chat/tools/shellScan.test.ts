@@ -56,6 +56,270 @@ describe('scanShell', () => {
     });
   });
 
+  describe('forms that are not commands of their own', () => {
+    it.each([
+      ['unset PATH; ls', [{ text: 'unset PATH', changesState: true }]],
+      ['unset -f gh; ls', [{ text: 'unset -f gh', changesState: true }]],
+      ['[ -f x ]; ls', [{ text: '[ -f x ]', changesState: false }]],
+      ['[ -n "${N:=1}" ]; ls', [{ text: '[ -n "${N:=1}" ]', changesState: true }]],
+      ["[ -v 'a[N=0]' ]; ls", [{ text: "[ -v 'a[N=0]' ]", changesState: true }]],
+      ['[[ -f x ]]; ls', [{ text: '[[ -f x ]]', changesState: false }]],
+      ['[[ 1 -eq "N=0" ]]; ls', [{ text: '[[ 1 -eq "N=0" ]]', changesState: true }]],
+      ['((1,N=0)); ls', [{ text: '((1,N=0))', changesState: true }]],
+    ])('records %s beside the commands', async (command, forms) => {
+      const result = await scan(command);
+      expect(result.unlistedForms).toEqual(forms);
+      expect(result.commands.map(entry => entry.text)).toEqual(['ls']);
+      expect(result.readOnly).toBe(!forms.some(form => form.changesState));
+    });
+
+    it.each([
+      ['case x in x) ls;; esac', false],
+      ['case $((N=1)) in 1) ls;; esac', true],
+      ['case x in ${N:=x}) ls;; esac', true],
+      ['case x in a|${N:=x}) ls;; esac', true],
+      ['case x in ${N:=x}|b) ls;; esac', true],
+      ['case x in a*$[P|=8]) ls;; esac', true],
+    ])('records the complete case form beside the commands: %s', async (command, changesState) => {
+      const result = await scan(command);
+      expect(result.unlistedForms).toEqual([{ text: command, changesState }]);
+      expect(result.commands.map(entry => entry.text)).toEqual(['ls']);
+      expect(result.readOnly).toBe(!changesState);
+    });
+
+    it.each([
+      String.raw`[[ 1 -eq N\=0 ]]`,
+      `[[ 1 -eq N'='0 ]]`,
+      '[[ 1 -eq N"="0 ]]',
+      `[[ 1 -eq N$'='0 ]]`,
+      String.raw`[[ 1 -eq N\+\+ ]]`,
+      String.raw`[[ 1 -eq N\+=1 ]]`,
+      '[[ 1 -eq "$N"=1 ]]',
+      String.raw`((1,N\=0))`,
+      '((1,a[b[0]]=1))',
+      String.raw`[ -v a\[N=0\] ]`,
+      `[ -v $'a[N\\x3d0]' ]`,
+      '[[ -v a[N=0] ]]',
+      '[[ a[N=1] -eq 1 ]]',
+      '[[ ${a[N=1]} == x ]]',
+      '[[ $s == *${a[N=1]}* ]]',
+      '[[ $s == a$((N=1))* ]]',
+      '[[ $s == a$((${N:=1}))* ]]',
+      '[[ $s =~ ^${a[N=1]}$ ]]',
+      '[[ $s =~ a${N:=1} ]]',
+      '[[ $s =~ $[N=1] ]]',
+      '[ "${N:(P++)}" ]',
+      '[ "${N:0:(P=1)}" ]',
+      '[[ $s =~ a${N:(P=1)} ]]',
+      '[[ abc =~ ${#BASH_VERSINFO[PATH=0]} ]]',
+      '[[ abc =~ ${#b[P=0]} ]]',
+      '[[ abc =~ ${b[P -= 5]} ]]',
+      '[[ abc =~ ${s:${P}-5:P=0} ]]',
+      '[[ x =~ ^(a|${b[${#b[@]}]:=x})$ ]]',
+      '[ "${u:-$[PATH=0]}" ]',
+      `[ "\${u:-'\${N:=x}'}" ]`,
+      '[[ ${s//b/$[N=1]} ]]',
+      '[ $((N=1)) -eq 1 ]',
+      '[ "${N:=1}" -eq 1 ]',
+      '[[ ${x#${N:=1}} -gt 1 ]]',
+      '[[ ${x#$((N=1))} -gt 1 ]]',
+      '[[ "N=1" -eq 1 ]]',
+      '[[ N${u:-=1} -eq 1 ]]',
+      '[[ 1 -eq ++N ]]',
+      '[[ 1 -eq --N ]]',
+      '[[ 1 -eq N-- ]]',
+      '[ "${N=1}" ]',
+      '[[ $s =~ ${N=1} ]]',
+      '[[ $s == a$[N=1] ]]',
+      "[ -v 'a[a[0]=1]' ]",
+      "[ -v 'b[${N:=1}]' ]",
+      "[ -v 'b[b[b[1]]+(N=1)]' ]",
+      "[[ 1 -eq 'BASH_VERSINFO[${N:=1}]' ]]",
+      '[[ 0 -eq  N=1 ]]',
+      '[[ N=1  -eq 0 ]]',
+      '[[ 0 -eq\t N=1 ]]',
+      '[[ N=1\t -eq 0 ]]',
+      '[[ 0 -eq \\\n  N=1 ]]',
+      '[[ N=1 \\\n  -eq 0 ]]',
+      "[ -v  'b[N=1]' ]",
+      "[ -v\t 'b[N=1]' ]",
+      "[ -v \\\n  'b[N=1]' ]",
+      '[[ 1\t-eq\t"N=1" ]]',
+      String.raw`[[ 0 -eq 'BASH_VERSINFO[PATH\=0]' ]]`,
+      `[[ 0 -eq 'b[N"+"+]' ]]`,
+      '[[ (-v b[N=1]) ]]',
+      '[[ -n x&&-v b[N=1] ]]',
+      '[[ -z x||-v b[N=1] ]]',
+      '[[ !(-v b[N=1]) ]]',
+      `[[ x =~ ^(a|"$[PATH$'='0]")$ ]]`,
+      '[[ x =~ $[PATH$"="0] ]]',
+      `[ "\${u:-$((N$'='1))}" ]`,
+      `[ "\${b[N$'='1]}" ]`,
+      `[[ x =~ \${s:N$'='1} ]]`,
+      '((1,N$"+"+))',
+      '[ -n\n PATH=0\n ]',
+      '[[ 1 -ne "N=1" ]]',
+      '[[ 1 -lt "N=1" ]]',
+      '[[ 1 -le "N=1" ]]',
+      '[[ 1 -gt "N=1" ]]',
+      '[[ 1 -ge "N=1" ]]',
+      '[[ -n $[++ N] ]]',
+      '[[ -n ${s:(++$r):1} ]]',
+      '[ "$[b[b[0]]=7]" ]',
+      '[[ x == $(((N=1))) ]]',
+      '[ "$((b[$((0))]=2))" ]',
+      `[ "$'\${N:=1}'" ]`,
+      '[ "${s:($(echo N)=1)}" ]',
+      '[ "${s:(${r}=1)}" ]',
+      '[[ 1 -eq N${P:+=1} ]]',
+      '[[ N${s/abc/=1} -eq 1 ]]',
+      `[ "\${s//b/'\${N:=1}'}" = x ]`,
+      "[ -v 'b[N${u:-=1}]' ]",
+      '[ -n "${K[0]^=x}" ]',
+      '[ -n "${b[9],,=x}" ]',
+      '[ "${x:?$((N=1))}" = 1 ]',
+      '[[ -n ${b[b[0]-N++]} ]]',
+      '((1,$@=1))',
+      '((1,$*=1))',
+      '[ -f x || ls ]',
+      '[ -n x | ls ]',
+      '[ -n x & ls ]',
+      '[ -f x&&ls ]',
+      '[ $n > 5 ]',
+      '[ a >> f ]',
+      '[[-n x || ls ]]',
+      '[[x > f ]]',
+      '[[\rx || ls ]]',
+      '[ -n {N}</dev/null ]',
+      '[ "$y" =~ ^a;ls ]',
+      '[[ -v a&&N=1 -eq 1 ]]',
+    ])('counts what the form assigns: %s', async form => {
+      expect((await scan(`${form}; ls`)).unlistedForms).toEqual([{ text: form, changesState: true }]);
+    });
+
+    it.each([
+      '[[ "$l" == *"opts[key=value]"* ]]',
+      '[[ $s == key[a-z=]* ]]',
+      '[[ $s = key[a-z=]* ]]',
+      '[[ $s != key[a=b] ]]',
+      '[[ $s =~ key[a=b] ]]',
+      '[[ $s =~ ^${a}[x=y] ]]',
+      '[[ $s =~ ^${a:-x=y}$ ]]',
+      '[[ -n "a[b=c]" ]]',
+      '[ "$s" = "N=1" ]',
+      '[[ ${s#*=} -gt 3 ]]',
+      '[[ "$a" -le "$b" ]]',
+      '[ "${s:0:3}" = "a=b" ]',
+      '[ "${s: -1}" = x ]',
+      '[ "${s:-a=b}" = x ]',
+      '[ -f <(LC_ALL=C sort a) ]',
+      '[ -f <(sort $((N=1))) ]',
+      '[ "$(sort $((N=1)))" = x ]',
+      '[ "${1#--port=}" -ge 1024 ]',
+      '[ "$1" = --help -o $# -eq 0 ]',
+      '[ "$x" = "a=b" -a "$n" -eq 1 ]',
+      '[[ ${arg#--depth=} -gt 3 ]]',
+      '[[ ${line#*count=} -gt 1 ]]',
+      '[[ ${kv%=*} -gt 1 ]]',
+      '[[ -n "-v a[N=1]" ]]',
+      `[ "$s" = '\${N:=1}' ]`,
+      '[[ "${s//\'"\'/}" == x ]]',
+      '[ ${#a[@]} -gt "${!n}" ]',
+      '[[ (-v opts[key]) ]]',
+      "[[ $s =~ ^${m['k']}$ ]]",
+      `[ "\${m['a b']}" = x ]`,
+      '[ -z "${x-}" ]',
+      '[ -n "${x+set}" ]',
+      '[[ ${s^^} == Y ]]',
+      '[[ ${s,,} == y ]]',
+      '[[ ${a[0]^^} == Y ]]',
+      '[[ ${s^^a=b} == Y ]]',
+      '[[ -f a &&\n  -f b ]]',
+      '[[ ${s@Q} == x ]]',
+      '[ "${a[0]#*=}" = x ]',
+      '[ -f "$(dirname "$(pwd)")/a=b" ]',
+      '[ "${s?a=b}" = 1 ]',
+      '[[ 1+$((2))+N -eq 3 ]]',
+      '[ "$a" = "x|y" ]',
+      '[ "$a" = "x>y" ]',
+      "[ x = '>' ]",
+      String.raw`[ x = \> ]`,
+      '[ -f a -o -f b ]',
+      '[ "$(ls | wc -l)" -gt 0 ]',
+      '[[ a > b && -n x || y ]]',
+      '[[ -n ${!x*} ]]',
+      '[ "${x:?a=b}" = 1 ]',
+      '[[ ${#files[@]} -gt ${MAX:?set MAX, e.g. MAX=10} ]]',
+      '[ "${@}" = x ]',
+      '[ -n "${10}" ]',
+      '[ "$x" -eq "N=0" ]',
+      '[ -f a \\\n  -a -f b ]',
+      '[ "$x" = "\n" ]',
+      '[[(-n x) ]]',
+      '[\\\n -f a ]',
+      '[[\\\n -f a ]]',
+      String.raw`[ "$s" = $'it\'s' ]`,
+      "[ -v 'N=1' ]",
+      '[ "$a" < "$b" ]',
+      '[ "$a" = "x;y" ]',
+      String.raw`[ "$a" = \; ]`,
+      '[[ -v a && $n -eq 1 ]]',
+      '[[ -v a&&$n -eq 1 ]]',
+      '[[\n  -n "$a" &&\n  -n "$b"\n]]',
+      `[[ ${Array(120).fill('"$P" == "x"').join(' && ')} ]]`,
+    ])('counts no assignment in text the form only compares: %s', async form => {
+      const result = await scan(form);
+      expect(result.unlistedForms).toEqual([{ text: form, changesState: false }]);
+    });
+
+    it('leaves what a substitution or a case branch assigns to the parts inside it', async () => {
+      expect((await scan('[ "$(LC_ALL=C sort a)" = x ]')).unlistedForms).toEqual([
+        { text: '[ "$(LC_ALL=C sort a)" = x ]', changesState: false },
+      ]);
+      const caseCommand = 'case x in x) echo $((N=1));; esac';
+      expect((await scan(caseCommand)).unlistedForms).toEqual([{ text: caseCommand, changesState: false }]);
+    });
+
+    it('reads the patterns of every branch, and no further than each', async () => {
+      const changes = async (command: string) => (await scan(command)).unlistedForms?.map(form => form.changesState);
+      expect(await changes('case x in a) ls;; b|${N:=x}) ls;; esac')).toEqual([true]);
+      expect(await changes('case x in a*$((N++))|b) ls;; esac')).toEqual([true]);
+      expect(await changes('case x in a) echo "$(ls)";; b) ls;; esac')).toEqual([false]);
+    });
+
+    it.each([
+      ['((N=1)); ls', '((N=1))'],
+      ['! unset FOO; ls', 'unset FOO'],
+    ])('lists a form that parses as a command as a part: %s', async (command, part) => {
+      const result = await scan(command);
+      expect(result).not.toHaveProperty('unlistedForms');
+      expect(result.commands.map(entry => entry.text)).toEqual([part, 'ls']);
+    });
+
+    it('reads each of two tests joined by an operator on its own', async () => {
+      expect((await scan('[ -f a ] || [ -f b ]')).unlistedForms).toEqual([
+        { text: '[ -f a ]', changesState: false },
+        { text: '[ -f b ]', changesState: false },
+      ]);
+    });
+
+    it('carries the forms of a nested script up', async () => {
+      const result = await scan("bash -c 'unset PATH; ls'");
+      expect(result.unlistedForms).toEqual([{ text: 'unset PATH', changesState: false }]);
+      expect(result.readOnly).toBe(false);
+      expect((await scan("eval 'unset X'; ls")).unlistedForms).toEqual([{ text: 'unset X', changesState: true }]);
+    });
+
+    it('counts a form nested too deep to read', async () => {
+      const deep = `[ "${'${u:-'.repeat(200)}x${'}'.repeat(200)}" ]`;
+      expect((await scan(`${deep}; ls`)).unlistedForms).toEqual([{ text: deep, changesState: true }]);
+    });
+
+    it('records none for a script without them', async () => {
+      expect(await scan("echo 'unset [ x ] case'; ls")).not.toHaveProperty('unlistedForms');
+    });
+  });
+
   describe('splitting a script into commands', () => {
     it('finds each side of &&, ||, ; and a pipe', async () => {
       expect(await texts('git add . && git commit -m x || echo no; ls | wc -l')).toEqual([
