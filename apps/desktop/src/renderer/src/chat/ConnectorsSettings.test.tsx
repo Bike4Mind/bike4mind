@@ -16,7 +16,7 @@ window.matchMedia ??= (() => ({
   removeEventListener: () => {},
 })) as unknown as typeof window.matchMedia;
 
-const BLURB = 'Read messages and threads, search channels, and post as you.';
+const BLURB = 'Search and read messages and threads.';
 const base: SlackConnectorState = {
   status: 'not-connected',
   error: null,
@@ -25,6 +25,7 @@ const base: SlackConnectorState = {
   displayName: null,
   connectedAt: null,
   tools: [],
+  linked: false,
 };
 const connected: SlackConnectorState = {
   ...base,
@@ -34,6 +35,7 @@ const connected: SlackConnectorState = {
   displayName: 'Alex Kim',
   connectedAt: '2026-12-22T12:00:00.000Z',
   tools: ['search_messages', 'read_thread'],
+  linked: true,
 };
 
 let current: SlackConnectorState;
@@ -45,6 +47,7 @@ const slack = {
   reopen: vi.fn(async () => undefined),
   cancel: vi.fn(async () => undefined),
   disconnect: vi.fn(async () => true),
+  removeLink: vi.fn(async () => true),
   onChanged: vi.fn((listener: typeof push) => {
     push = listener;
     return () => undefined;
@@ -121,7 +124,7 @@ describe('the Slack row', () => {
       'needs reconnect',
       { status: 'needs-reconnect', workspaceName: 'Acme Inc' },
       {
-        line: 'Slack signed you out of Acme Inc. Reconnect to keep using it.',
+        line: 'Reconnect Slack to keep using it.',
         chips: ['Needs reconnect'],
         buttons: ['Reconnect', 'Slack options'],
       },
@@ -163,6 +166,49 @@ describe('the Slack row', () => {
       'failed',
       { error: 'failed' },
       { line: BLURB, buttons: ['Try again'], notice: 'Could not connect to Slack. Try again.' },
+    ],
+    [
+      'status unknown',
+      { error: 'check-failed' },
+      { line: BLURB, buttons: ['Try again'], notice: 'Could not reach Bike4Mind to check Slack. Try again.' },
+    ],
+    [
+      'too many tries',
+      { error: 'too-many-tries' },
+      { line: BLURB, buttons: ['Try again'], notice: 'Too many tries. Wait a few minutes, then try again.' },
+    ],
+    [
+      'older server',
+      { status: 'server-outdated', error: 'server-outdated' },
+      {
+        line: 'This Bike4Mind server needs an update before Desktop can connect Slack.',
+        chips: ['Not available'],
+        buttons: [],
+      },
+    ],
+    [
+      'linked workspace without Bike4Mind',
+      { status: 'workspace-not-installed', linked: true },
+      { line: BLURB, chips: ['Not available'], buttons: ['Try again', 'Slack options'], notice: NOT_ADDED },
+    ],
+    [
+      'linked on a server without a Slack app',
+      { status: 'not-set-up', linked: true },
+      {
+        line: 'This Bike4Mind server has no Slack app yet.',
+        chips: ['Not available'],
+        buttons: ['Slack options', 'MCP'],
+      },
+    ],
+    [
+      'removed without Slack',
+      { error: 'removed-unconfirmed' },
+      {
+        line: BLURB,
+        buttons: ['Connect'],
+        notice:
+          'The link is removed from Bike4Mind. Slack did not confirm ending the access; you can end it in your Slack app settings.',
+      },
     ],
     ['signed out', { status: 'signed-out' }, { line: 'Sign in to Bike4Mind to connect Slack.', buttons: ['Sign in'] }],
   ])('%s', async (_state, state, expected) => {
@@ -241,6 +287,17 @@ describe('the Slack row', () => {
     await click('connector-menu-btn');
     await click('connector-disconnect-item');
     expect(find('connectors-live')!.textContent).toBe('Slack disconnected.');
+  });
+
+  it('offers to remove the link here only when Slack did not confirm', async () => {
+    await render({ ...connected, error: 'disconnect-failed' });
+    expect(find('connector-remove-btn')).toBeNull();
+    await show({ ...connected, error: 'disconnect-unconfirmed' });
+    expect(find('connector-notice')!.textContent).toContain('Slack did not confirm ending this access');
+    expect(find('connector-remove-btn')!.hasAttribute('data-agent-no-drive')).toBe(true);
+    await click('connector-remove-btn');
+    expect(slack.removeLink).toHaveBeenCalledTimes(1);
+    expect(find('connectors-live')!.textContent).toBe('Slack link removed from Bike4Mind.');
   });
 
   it('offers only Disconnect in the menu when it needs a reconnect', async () => {

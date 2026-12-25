@@ -286,7 +286,7 @@ describe('the main preload connectors bridge', () => {
     vi.mocked(ipcRenderer.on).mockClear();
     const { slack } = (exposed.get('b4m') as { connectors: { slack: Record<string, (...args: unknown[]) => unknown> } })
       .connectors;
-    for (const name of ['getState', 'refresh', 'connect', 'reopen', 'cancel', 'disconnect'])
+    for (const name of ['getState', 'refresh', 'connect', 'reopen', 'cancel', 'disconnect', 'removeLink'])
       await slack[name]('https://example.com/');
     expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
       [IPC_CHANNELS.slackConnectorGetState],
@@ -295,6 +295,7 @@ describe('the main preload connectors bridge', () => {
       [IPC_CHANNELS.slackConnectorReopen],
       [IPC_CHANNELS.slackConnectorCancel],
       [IPC_CHANNELS.slackConnectorDisconnect],
+      [IPC_CHANNELS.slackConnectorRemoveLink],
     ]);
     const listener = vi.fn();
     const unsubscribe = slack.onChanged(listener) as () => void;

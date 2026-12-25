@@ -104,9 +104,9 @@ ignore the variable.
 Customize > Connectors lists services the account links on the server; today that is Slack
 (`src/main/connectors`, `src/renderer/src/chat/ConnectorsSettings.tsx`). Connect opens Slack in the
 browser and listens on a random `127.0.0.1` port for the way back: the server sends the browser
-there with Slack's one-time code, and Desktop returns it over its own session together with the
-verifier it made for that connect. The server exchanges the code and keeps the Slack token, so no
-token reaches Desktop. Details are on `SLACK_DESKTOP_LOOPBACK_PATH` in `@bike4mind/common`.
+there with Slack's one-time code sealed for that one connect, and Desktop returns it over its own
+session together with the verifier it made. The server opens the code, exchanges it and keeps the
+Slack token, so neither the token nor a usable code reaches Desktop. Details are on `SLACK_DESKTOP_LOOPBACK_PATH` in `@bike4mind/common`.
 
 ## User features on the docs site
 

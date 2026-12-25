@@ -320,6 +320,7 @@ export const IPC_CHANNELS = {
   slackConnectorReopen: 'connectors:slack-reopen',
   slackConnectorCancel: 'connectors:slack-cancel',
   slackConnectorDisconnect: 'connectors:slack-disconnect',
+  slackConnectorRemoveLink: 'connectors:slack-remove-link',
   /** main -> renderer push of the whole derived state. */
   slackConnectorChanged: 'connectors:slack-changed',
   productionsList: 'productions:list',

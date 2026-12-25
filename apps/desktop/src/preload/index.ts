@@ -173,6 +173,7 @@ const api: DesktopApi = {
       reopen: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorReopen),
       cancel: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorCancel),
       disconnect: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorDisconnect),
+      removeLink: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorRemoveLink),
       onChanged: listener => {
         const handler = (_event: unknown, state: SlackConnectorState) => listener(state);
         ipcRenderer.on(IPC_CHANNELS.slackConnectorChanged, handler);

@@ -51,6 +51,7 @@ const market = vi.hoisted(() => ({
         displayName: null,
         connectedAt: null,
         tools: [],
+        linked: false,
       }),
       refresh: async () => undefined,
       onChanged: () => () => {},

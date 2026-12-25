@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SlackConnectorState } from '@shared/connectors';
 import { SLACK_ATTEMPT_LIFE_MS, SLACK_WAIT_MS, SlackConnectorService } from './SlackConnectorService';
 
-const NOT_LINKED = { status: 'not_connected', workspaceName: null, toolCount: 0 };
+const NOT_LINKED = { status: 'not_connected', workspaceName: null, toolCount: 0, connectable: true };
 const LINKED = {
   status: 'connected',
   workspaceName: 'Acme',
@@ -12,9 +12,11 @@ const LINKED = {
   displayName: 'Alex Kim',
   connectedAt: '2026-12-22T10:00:00.000Z',
   toolCount: 2,
+  connectable: true,
   tools: ['search_messages', 'read_thread'],
 };
-const refusal = (error: string) => Object.assign(new Error('refused code-1'), { response: { data: { error } } });
+const refusal = (error: string, status = 400) =>
+  Object.assign(new Error('refused sealed-1'), { response: { status, data: { error } } });
 
 /** Stands in for the Bike4Mind server; a test changes what it answers. */
 let server: {
@@ -66,7 +68,7 @@ const visit = (query: Record<string, string>, { path = '/slack/callback', host =
       }
     ).on('error', reject);
   });
-const approve = () => visit({ code: 'code-1', state: 'state-1' });
+const approve = () => visit({ sealed_code: 'sealed-1', state: 'state-1' });
 
 /** Long enough for this computer's own sockets to do whatever they were going to. */
 const settle = async () => {
@@ -88,7 +90,7 @@ beforeEach(async () => {
     },
     disconnect: async () => {
       server.link = NOT_LINKED;
-      return { disconnected: true };
+      return { disconnected: true, revoked: true };
     },
   };
   service = new SlackConnectorService({
@@ -154,7 +156,7 @@ describe('connecting', () => {
     expect(openExternal).toHaveBeenCalledExactlyOnceWith(slackUrl);
     const page = await approve();
     expect(page).toMatchObject({ status: 200, body: expect.stringContaining('Slack is connected') });
-    expect(page.body).not.toContain('code-1');
+    expect(page.body).not.toContain('sealed-1');
     expect(state()).toEqual({
       status: 'connected',
       error: null,
@@ -163,6 +165,7 @@ describe('connecting', () => {
       displayName: 'Alex Kim',
       connectedAt: '2026-12-22T10:00:00.000Z',
       tools: ['search_messages', 'read_thread'],
+      linked: true,
     });
   });
 
@@ -170,18 +173,18 @@ describe('connecting', () => {
     await service.connect();
     const { codeChallenge } = sent('start')[0].body;
     await approve();
-    const { code, state: returned, codeVerifier } = sent('complete')[0].body;
-    expect([code, returned]).toEqual(['code-1', 'state-1']);
+    const { sealedCode, state: returned, codeVerifier } = sent('complete')[0].body;
+    expect([sealedCode, returned]).toEqual(['sealed-1', 'state-1']);
     expect(createHash('sha256').update(String(codeVerifier)).digest('base64url')).toBe(codeChallenge);
     expect(JSON.stringify(sent('start'))).not.toContain(String(codeVerifier));
-    expect(JSON.stringify(states)).not.toMatch(/code-1|state-1|slack\.com\/oauth/);
+    expect(JSON.stringify(states)).not.toMatch(/sealed-1|state-1|slack\.com\/oauth/);
   });
 
   it.each([
-    ['another state', { code: 'evil', state: 'state-2' }, {}],
-    ['no state', { code: 'evil' }, {}],
-    ['another path', { code: 'evil', state: 'state-1' }, { path: '/' }],
-    ['another host name', { code: 'evil', state: 'state-1' }, { host: 'rebound.example.test' }],
+    ['another state', { sealed_code: 'evil', state: 'state-2' }, {}],
+    ['no state', { sealed_code: 'evil' }, {}],
+    ['another path', { sealed_code: 'evil', state: 'state-1' }, { path: '/' }],
+    ['another host name', { sealed_code: 'evil', state: 'state-1' }, { host: 'rebound.example.test' }],
   ])('ignores a request with %s and goes on waiting', async (_what, query, to) => {
     await service.connect();
     expect((await visit(query as Record<string, string>, to)).status).toBe(404);
@@ -292,7 +295,7 @@ describe('connecting', () => {
     await service.connect();
     await approve();
     expect(warn).toHaveBeenCalled();
-    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/code-1|state-1|slack\.com/);
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/sealed-1|state-1|slack\.com/);
   });
 
   it('is connected when the link was made but the answer to it was lost', async () => {
@@ -353,7 +356,7 @@ describe('disconnecting', () => {
   });
 
   it('puts the link back when Slack could not be told', async () => {
-    server.disconnect = async () => Promise.reject(refusal('slack_unavailable'));
+    server.disconnect = async () => Promise.reject(refusal('still_linked', 409));
     expect(await service.disconnect()).toBe(false);
     expect(state()).toMatchObject({ status: 'connected', error: 'disconnect-failed', workspaceName: 'Acme' });
   });
@@ -375,7 +378,7 @@ describe('disconnecting', () => {
       new Promise(resolve => {
         finish = () => {
           server.link = NOT_LINKED;
-          resolve({});
+          resolve({ revoked: true });
         };
       });
     const gone = service.disconnect();
@@ -389,6 +392,222 @@ describe('disconnecting', () => {
     expect(posts.map(post => post.path)).toEqual(['disconnect', 'start', 'complete']);
     expect(state().status).toBe('connected');
   });
+});
+
+describe('a link the server makes after the user changed their mind', () => {
+  let finishComplete: (link?: object) => void;
+  let loading: Promise<{ body: string }>;
+  /** Slack was approved, and the server is still busy making the link. */
+  const approveSlowly = async () => {
+    server.complete = () =>
+      new Promise(resolve => {
+        finishComplete = (link = LINKED) => {
+          server.link = link;
+          resolve({ linked: true });
+        };
+      });
+    await service.connect();
+    loading = approve();
+    await vi.waitFor(() => expect(sent('complete')).toHaveLength(1));
+  };
+  const shown = () => states.map(next => next.status);
+
+  it('is taken back after Cancel, and never shown', async () => {
+    await approveSlowly();
+    service.cancel();
+    expect(state().status).toBe('not-connected');
+    states = [];
+    finishComplete();
+    expect((await loading).body).toContain('no longer waiting');
+    await settle();
+    expect(sent('disconnect')).toHaveLength(1);
+    expect(shown()).not.toContain('connected');
+    expect(state()).toMatchObject({ status: 'not-connected', error: null });
+  });
+
+  it('is taken back when Cancel came while its names were being read', async () => {
+    await approveSlowly();
+    let names!: (link: object) => void;
+    api.get.mockImplementationOnce(() => new Promise(resolve => (names = resolve)));
+    const reads = api.get.mock.calls.length;
+    finishComplete();
+    await vi.waitFor(() => expect(api.get.mock.calls.length).toBe(reads + 1));
+    service.cancel();
+    names(LINKED);
+    await loading;
+    await settle();
+    expect(sent('disconnect')).toHaveLength(1);
+    expect(state().status).toBe('not-connected');
+  });
+
+  it('stays hidden from a status read while it is being taken back', async () => {
+    await approveSlowly();
+    service.cancel();
+    states = [];
+    server.link = LINKED;
+    await service.refresh();
+    expect(shown()).not.toContain('connected');
+    finishComplete();
+    await loading;
+    await settle();
+    expect(state().status).toBe('not-connected');
+  });
+
+  it('is shown, with the reason, when it could not be taken back', async () => {
+    server.disconnect = async () => Promise.reject(refusal('slack_unconfirmed', 502));
+    await approveSlowly();
+    service.cancel();
+    finishComplete();
+    await loading;
+    await settle();
+    expect(state()).toMatchObject({ status: 'connected', error: 'disconnect-unconfirmed', workspaceName: 'Acme' });
+  });
+
+  it('is taken back when the answer to it was lost', async () => {
+    let lose!: () => void;
+    server.complete = () => new Promise((_, reject) => (lose = () => reject(new Error('socket hang up'))));
+    await service.connect();
+    loading = approve();
+    await vi.waitFor(() => expect(sent('complete')).toHaveLength(1));
+    service.cancel();
+    server.link = LINKED;
+    lose();
+    await loading;
+    await settle();
+    expect(sent('disconnect')).toHaveLength(1);
+    expect(state().status).toBe('not-connected');
+  });
+
+  it('asks for nothing back when the server refused to make one', async () => {
+    let refuse!: () => void;
+    server.complete = () => new Promise((_, reject) => (refuse = () => reject(refusal('already_linked'))));
+    await service.connect();
+    loading = approve();
+    await vi.waitFor(() => expect(sent('complete')).toHaveLength(1));
+    service.cancel();
+    refuse();
+    await loading;
+    await settle();
+    expect(sent('disconnect')).toEqual([]);
+    expect(state()).toMatchObject({ status: 'not-connected', error: null });
+  });
+
+  it('is out of the way before the next connect begins, which then finishes', async () => {
+    await approveSlowly();
+    service.cancel();
+    const again = service.connect();
+    await settle();
+    expect(sent('start')).toHaveLength(1);
+    finishComplete();
+    await loading;
+    await again;
+    expect(posts.map(post => post.path)).toEqual(['start', 'complete', 'disconnect', 'start']);
+    expect(state().status).toBe('waiting');
+    server.complete = async () => {
+      server.link = LINKED;
+      return { linked: true };
+    };
+    await approve();
+    expect(state().status).toBe('connected');
+  });
+
+  it('keeps the link there was when a reconnect is cancelled', async () => {
+    server.link = LINKED;
+    await service.refresh();
+    await approveSlowly();
+    service.cancel();
+    expect(state().status).toBe('connected');
+    finishComplete({ ...LINKED, workspaceName: 'Birch' });
+    await loading;
+    await settle();
+    expect(sent('disconnect')).toEqual([]);
+    expect(state()).toMatchObject({ status: 'connected', workspaceName: 'Birch' });
+  });
+
+  it('loses to a Disconnect, which waits for it', async () => {
+    server.link = LINKED;
+    await service.refresh();
+    await approveSlowly();
+    service.cancel();
+    states = [];
+    const gone = service.disconnect();
+    await settle();
+    expect(sent('disconnect')).toEqual([]);
+    finishComplete();
+    expect(await gone).toBe(true);
+    await settle();
+    expect(posts.map(post => post.path)).toEqual(['start', 'complete', 'disconnect']);
+    expect(shown()).not.toContain('connected');
+    expect(state().status).toBe('not-connected');
+  });
+
+  it('is shown as it is to a user who signed out meanwhile and came back', async () => {
+    await approveSlowly();
+    const back = scope;
+    scope = null;
+    service.scopeChanged();
+    scope = back;
+    service.scopeChanged();
+    await service.refresh();
+    expect(state().status).toBe('not-connected');
+    finishComplete();
+    expect((await loading).body).toContain('no longer waiting');
+    await settle();
+    expect(state().status).toBe('connected');
+  });
+});
+
+describe('when Slack does not confirm a disconnect', () => {
+  beforeEach(async () => {
+    server.link = LINKED;
+    await service.refresh();
+    server.disconnect = async () => {
+      if (!sent('disconnect').at(-1)!.body.withoutSlack) throw refusal('slack_unconfirmed', 502);
+      server.link = NOT_LINKED;
+      return { disconnected: true, revoked: false };
+    };
+  });
+
+  it('keeps the link and says so, and can remove it here', async () => {
+    expect(await service.disconnect()).toBe(false);
+    expect(state()).toMatchObject({ status: 'connected', error: 'disconnect-unconfirmed' });
+    expect(await service.removeLink()).toBe(true);
+    await settle();
+    expect(state()).toMatchObject({ status: 'not-connected', error: 'removed-unconfirmed', linked: false });
+  });
+});
+
+describe('a server older than these routes', () => {
+  it('says it needs an update instead of offering Connect', async () => {
+    const { connectable: _, ...old } = NOT_LINKED;
+    server.link = old;
+    await service.refresh();
+    expect(state()).toMatchObject({ status: 'server-outdated', error: null });
+    server.link = NOT_LINKED;
+    await service.refresh();
+    expect(state().status).toBe('not-connected');
+  });
+
+  it('says the same when the route itself is missing', async () => {
+    server.start = refusal('', 404);
+    await service.connect();
+    expect(state().status).toBe('server-outdated');
+  });
+
+  it('still shows a link made on the web, and why Disconnect does not work', async () => {
+    const { connectable: _, ...old } = LINKED;
+    server.link = old;
+    await service.refresh();
+    server.disconnect = async () => Promise.reject(refusal('', 404));
+    expect(await service.disconnect()).toBe(false);
+    expect(state()).toMatchObject({ status: 'connected', error: 'server-outdated' });
+  });
+});
+
+it('says to wait when the server has had too many tries', async () => {
+  server.start = refusal('Rate limit exceeded.', 429);
+  await service.connect();
+  expect(state()).toMatchObject({ status: 'not-connected', error: 'too-many-tries' });
 });
 
 describe('another account', () => {

@@ -25,6 +25,7 @@ export function registerConnectors(auth: AuthService): () => void {
   ipcMain.handle(IPC_CHANNELS.slackConnectorReopen, () => slack.reopen());
   ipcMain.handle(IPC_CHANNELS.slackConnectorCancel, () => slack.cancel());
   ipcMain.handle(IPC_CHANNELS.slackConnectorDisconnect, () => slack.disconnect());
+  ipcMain.handle(IPC_CHANNELS.slackConnectorRemoveLink, () => slack.removeLink());
   return () => {
     unsubscribe();
     slack.dispose();

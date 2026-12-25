@@ -13,7 +13,9 @@ export type SlackConnectorStatus =
   /** Bike4Mind is not added to the Slack workspace the user picked, or no longer is. */
   | 'workspace-not-installed'
   /** This Bike4Mind server has no Slack app. */
-  | 'not-set-up';
+  | 'not-set-up'
+  /** The server is older than this flow. */
+  | 'server-outdated';
 
 export type SlackConnectorError =
   | 'cancelled'
@@ -22,7 +24,13 @@ export type SlackConnectorError =
   | 'workspace-not-installed'
   | 'failed'
   | 'check-failed'
-  | 'disconnect-failed';
+  | 'disconnect-failed'
+  /** Slack did not confirm ending the access, so the link was kept. */
+  | 'disconnect-unconfirmed'
+  /** The link was removed here although Slack did not confirm. */
+  | 'removed-unconfirmed'
+  | 'server-outdated'
+  | 'too-many-tries';
 
 export interface SlackConnectorState {
   status: SlackConnectorStatus;
@@ -35,6 +43,8 @@ export interface SlackConnectorState {
   /** ISO time the link was made. */
   connectedAt: string | null;
   tools: string[];
+  /** The server holds a link, whether or not it works now, so there is one to disconnect. */
+  linked: boolean;
 }
 
 export interface SlackConnectorApi {
@@ -45,9 +55,12 @@ export interface SlackConnectorApi {
   connect(): Promise<void>;
   /** Opens the page of the connect in progress again. */
   reopen(): Promise<void>;
+  /** Stops waiting. A link the server makes after this is taken back. */
   cancel(): Promise<void>;
-  /** Resolves true once Slack revoked the access and the link is gone. */
+  /** Resolves true once Slack ended the access and the link is gone. */
   disconnect(): Promise<boolean>;
+  /** Removes the link even if Slack does not confirm ending the access. True once it is gone. */
+  removeLink(): Promise<boolean>;
   onChanged(listener: (state: SlackConnectorState) => void): () => void;
 }
 

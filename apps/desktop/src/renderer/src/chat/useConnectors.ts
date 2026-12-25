@@ -9,6 +9,7 @@ const CHECKING: SlackConnectorState = {
   displayName: null,
   connectedAt: null,
   tools: [],
+  linked: false,
 };
 
 /**

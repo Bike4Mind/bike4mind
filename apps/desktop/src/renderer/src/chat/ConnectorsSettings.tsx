@@ -20,19 +20,30 @@ import { ChevronIcon, ExternalLinkIcon, MoreIcon, WarningIcon } from './icons';
 import { useConnectors } from './useConnectors';
 import { VISUALLY_HIDDEN } from '../visuallyHidden';
 
-const SLACK_BLURB = 'Read messages and threads, search channels, and post as you.';
+const SLACK_BLURB = 'Search and read messages and threads.';
 const SLACK_ADMIN_GUIDE_URL = 'https://docs.bike4mind.com/features/integrations/slack-admin-guide';
 /** Connecting changes what the app can reach, so the assistant's own app_* tools may not do it. */
 const NO_DRIVE = 'the connector settings';
+
+const SERVER_OUTDATED = 'This Bike4Mind server needs an update before Desktop can connect Slack.';
 
 const ERRORS: Record<Exclude<SlackConnectorError, 'workspace-not-installed'>, string> = {
   cancelled: 'You cancelled in Slack. Connect again when you are ready.',
   'timed-out': 'Did not hear back from Slack. If you finished in the browser, try again.',
   'already-linked': 'This Slack account is already linked to another Bike4Mind account.',
   failed: 'Could not connect to Slack. Try again.',
-  'check-failed': 'Could not connect to Slack. Try again.',
+  'check-failed': 'Could not reach Bike4Mind to check Slack. Try again.',
   'disconnect-failed': 'Could not disconnect Slack. Try again.',
+  'disconnect-unconfirmed':
+    'Slack did not confirm ending this access, so it is still linked. Try Disconnect again, or remove the link here.',
+  'removed-unconfirmed':
+    'The link is removed from Bike4Mind. Slack did not confirm ending the access; you can end it in your Slack app settings.',
+  'server-outdated': SERVER_OUTDATED,
+  'too-many-tries': 'Too many tries. Wait a few minutes, then try again.',
 };
+
+/** Not failures of connecting, so the button still says Connect. */
+const FRESH_START = new Set<SlackConnectorError>(['cancelled', 'removed-unconfirmed']);
 
 interface ConnectorRowProps {
   id: string;
@@ -107,7 +118,7 @@ function Notice({ color, children }: { color: 'neutral' | 'danger'; children: Re
   );
 }
 
-function SlackNotice({ state }: { state: SlackConnectorState }) {
+function SlackNotice({ state, onRemove }: { state: SlackConnectorState; onRemove: () => void }) {
   if (state.status === 'workspace-not-installed' || state.error === 'workspace-not-installed') {
     return (
       <Notice color="neutral">
@@ -119,7 +130,26 @@ function SlackNotice({ state }: { state: SlackConnectorState }) {
     );
   }
   if (!state.error) return null;
-  return <Notice color={state.error === 'cancelled' ? 'neutral' : 'danger'}>{ERRORS[state.error]}</Notice>;
+  const calm = state.error === 'cancelled' || state.error === 'removed-unconfirmed';
+  return (
+    <Notice color={calm ? 'neutral' : 'danger'}>
+      {ERRORS[state.error]}
+      {state.error === 'disconnect-unconfirmed' && (
+        <Box sx={{ mt: 0.75 }}>
+          <Button
+            size="sm"
+            variant="outlined"
+            color="danger"
+            onClick={onRemove}
+            data-agent-no-drive={NO_DRIVE}
+            data-testid="connector-remove-btn"
+          >
+            Remove link here
+          </Button>
+        </Box>
+      )}
+    </Notice>
+  );
 }
 
 function McpLink({ onOpenMcp }: { onOpenMcp: () => void }) {
@@ -149,11 +179,13 @@ function slackLine(state: SlackConnectorState): { line: string; lineIsState?: bo
     }
     case 'needs-reconnect':
       return {
-        line: `Slack signed you out${state.workspaceName ? ` of ${state.workspaceName}` : ''}. Reconnect to keep using it.`,
+        line: 'Reconnect Slack to keep using it.',
         lineIsState: true,
       };
     case 'not-set-up':
       return { line: 'This Bike4Mind server has no Slack app yet.', lineIsState: true };
+    case 'server-outdated':
+      return { line: SERVER_OUTDATED, lineIsState: true };
     case 'signed-out':
       return { line: 'Sign in to Bike4Mind to connect Slack.', lineIsState: true };
     default:
@@ -190,6 +222,9 @@ function SlackRow({
   }, [status, state.workspaceName, onAnnounce]);
 
   const connect = () => void bridge.connect();
+  const removeLink = () => {
+    void bridge.removeLink().then(gone => gone && onAnnounce('Slack link removed from Bike4Mind.'));
+  };
   const disconnect = () => {
     void bridge.disconnect().then(gone => gone && onAnnounce('Slack disconnected.'));
   };
@@ -306,8 +341,18 @@ function SlackRow({
           ),
         };
       case 'workspace-not-installed':
-        return { chips: unavailable, actions: connectButton('Try again', 'outlined') };
+        return {
+          chips: unavailable,
+          actions: (
+            <>
+              {connectButton('Try again', 'outlined')}
+              {state.linked && menu(false)}
+            </>
+          ),
+        };
       case 'not-set-up':
+        return { chips: unavailable, actions: state.linked ? menu(false) : undefined };
+      case 'server-outdated':
         return { chips: unavailable };
       case 'signed-out':
         return {
@@ -327,11 +372,11 @@ function SlackRow({
         if (state.error === 'check-failed') {
           return { actions: connectButton('Try again', 'solid', () => void bridge.refresh()) };
         }
-        return { actions: connectButton(state.error && state.error !== 'cancelled' ? 'Try again' : 'Connect') };
+        return { actions: connectButton(state.error && !FRESH_START.has(state.error) ? 'Try again' : 'Connect') };
     }
   })();
 
-  const hasNotice = state.error !== null || status === 'workspace-not-installed';
+  const hasNotice = status !== 'server-outdated' && (state.error !== null || status === 'workspace-not-installed');
   const hasBelow = hasNotice || status === 'not-set-up' || (status === 'connected' && open);
 
   return (
@@ -345,7 +390,7 @@ function SlackRow({
       <ConnectorRow id="slack" name="Slack" icon={<SlackLogo />} {...slackLine(state)} {...parts}>
         {hasBelow && (
           <Stack spacing={1.25}>
-            {hasNotice && <SlackNotice state={state} />}
+            {hasNotice && <SlackNotice state={state} onRemove={removeLink} />}
             {status === 'not-set-up' && (
               <Typography level="body-xs" textColor="text.tertiary">
                 A server admin can add one in Admin &gt; Slack. Or add your own Slack MCP server under{' '}

@@ -1,9 +1,9 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
-import { SLACK_DESKTOP_LOOPBACK_PATH } from '@bike4mind/common/slack/userLink';
+import { SLACK_DESKTOP_LOOPBACK_PATH, SLACK_DESKTOP_SEALED_CODE_PARAM } from '@bike4mind/common/slack/userLink';
 
-/** What the browser brought back: Slack's one-time code, or the reason there is none. */
-export type SlackAnswer = { code: string } | { error: string };
+/** What the browser brought back: Slack's one-time code as the server sealed it for this flow, or the reason there is none. */
+export type SlackAnswer = { sealedCode: string } | { error: string };
 
 /** How it ended, for the page the browser is left on. */
 export type SlackOutcome = 'linked' | 'cancelled' | 'failed' | 'stopped';
@@ -58,7 +58,7 @@ export async function listenForSlack({
   const server = createServer((req, res) => {
     const url = req.url && URL.canParse(req.url, `http://${host}`) ? new URL(req.url, `http://${host}`) : null;
     const expected = expectedState();
-    const code = url?.searchParams.get('code');
+    const sealedCode = url?.searchParams.get(SLACK_DESKTOP_SEALED_CODE_PARAM);
     const error = url?.searchParams.get('error');
     if (
       req.method !== 'GET' ||
@@ -66,12 +66,14 @@ export async function listenForSlack({
       url?.pathname !== SLACK_DESKTOP_LOOPBACK_PATH ||
       !expected ||
       !sameText(url.searchParams.get('state') ?? '', expected) ||
-      !(code || error)
+      !(sealedCode || error)
     ) {
       res.writeHead(404, { Connection: 'close' }).end();
       return;
     }
-    outcome ??= onAnswer(error || !code ? { error: error ?? 'oauth_error' } : { code }).catch(() => 'failed' as const);
+    outcome ??= onAnswer(error || !sealedCode ? { error: error ?? 'oauth_error' } : { sealedCode }).catch(
+      () => 'failed' as const
+    );
     void outcome.then(result => res.writeHead(200, HEADERS).end(pageHtml(result)));
   });
   await new Promise<void>((resolve, reject) => {
