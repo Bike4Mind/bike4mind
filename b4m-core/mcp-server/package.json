@@ -34,7 +34,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/ext-tasks": "0.2.3",
     "tsdown": "^0.22.3",
     "typescript": "^5.9.3",
@@ -43,7 +43,7 @@
   "dependencies": {
     "@bike4mind/common": "workspace:*",
     "@bike4mind/sdk": "workspace:*",
-    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "zod": "^4.6.7"
   }
 }
