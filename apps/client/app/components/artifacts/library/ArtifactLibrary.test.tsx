@@ -7,7 +7,9 @@ import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 
 const h = vi.hoisted(() => ({
+  post: vi.fn(),
   get: vi.fn(),
+  getOrgArtifacts: async (_url: string): Promise<{ data: unknown }> => ({ data: null }),
   delete: vi.fn(),
   put: vi.fn(),
   publishAndShare: vi.fn(),
@@ -19,11 +21,30 @@ const exploreFlag = vi.hoisted(() => ({ enabled: true, available: true }));
 vi.mock('@client/app/hooks/useExploreEnabled', () => ({
   useExploreEnabled: () => ({ ready: true, enabled: exploreFlag.enabled, available: exploreFlag.available }),
 }));
-vi.mock('@/app/contexts/ApiContext', () => ({ api: { get: h.get, delete: h.delete, put: h.put } }));
-vi.mock('@client/app/contexts/ApiContext', () => ({ api: { get: h.get, delete: h.delete, put: h.put } }));
+vi.mock('@/app/contexts/ApiContext', () => ({
+  api: {
+    // The library also asks which organizations it can share with; that answer stays out of h.get's queue.
+    get: (url: string, ...rest: unknown[]) =>
+      url.startsWith('/api/org-artifacts') ? h.getOrgArtifacts(url) : h.get(url, ...rest),
+    delete: h.delete,
+    put: h.put,
+    post: h.post,
+  },
+}));
+vi.mock('@client/app/contexts/ApiContext', () => ({
+  api: {
+    // The library also asks which organizations it can share with; that answer stays out of h.get's queue.
+    get: (url: string, ...rest: unknown[]) =>
+      url.startsWith('/api/org-artifacts') ? h.getOrgArtifacts(url) : h.get(url, ...rest),
+    delete: h.delete,
+    put: h.put,
+    post: h.post,
+  },
+}));
 vi.mock('@tanstack/react-router', async () => {
   const ReactModule = await import('react');
   return {
+    useNavigate: () => () => undefined,
     Link: ReactModule.forwardRef<HTMLAnchorElement, { to: string } & Record<string, unknown>>(
       ({ to, ...rest }, ref) => <a ref={ref} href={to} {...rest} />
     ),
@@ -639,5 +660,88 @@ describe('ArtifactLibrary', () => {
     expect(options.title).toBe('Artifact 1');
     expect(options.policySource).toEqual({ artifactId: row.id });
     expect(typeof options.resolveExisting).toBe('function');
+  });
+
+  describe('organization artifacts', () => {
+    const shared = {
+      id: 'copy-1',
+      title: 'Quarterly plan',
+      organization: { id: 'org-1', name: 'Acme' },
+      role: 'view',
+      currentVersion: 1,
+      updatedAt: '2026-11-01T00:00:00.000Z',
+      updatedBy: null,
+      deletedAt: null,
+    };
+    const hidden = h.getOrgArtifacts;
+    beforeEach(() => {
+      h.post.mockReset().mockReturnValue(new Promise(() => undefined));
+      h.get.mockResolvedValue(page([artifact(1), artifact(2, { type: 'react' })], 0, false));
+      h.getOrgArtifacts = async () => ({
+        data: { organizations: [{ id: 'org-1', name: 'Acme' }], items: [shared], hasMore: false },
+      });
+    });
+    afterEach(() => {
+      h.getOrgArtifacts = hidden;
+    });
+
+    const openMenu = async (index: number) => {
+      const menuButton = await screen.findByRole('button', { name: `More actions for Artifact ${index}` });
+      fireEvent.click(menuButton);
+    };
+
+    it('lists the copies under their own segment, without the filters that do not apply', async () => {
+      renderLibrary();
+      fireEvent.click(await screen.findByTestId('artifact-filter-status-organization'));
+
+      expect(await screen.findByTestId('org-artifact-row-copy-1')).toHaveTextContent('Quarterly plan');
+      expect(latestSearch.show).toBe('organization');
+      expect(screen.queryByTestId('artifact-library-filter-btn')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('artifact-library-count')).not.toBeInTheDocument();
+    });
+
+    it('never sends the segment to the artifacts API as a status', async () => {
+      renderLibrary({ show: 'organization' });
+      await screen.findByTestId('org-artifact-row-copy-1');
+      expect(h.get.mock.calls.map(([url]) => String(url)).join()).not.toContain('organization');
+    });
+
+    it('offers sharing for HTML, and says why not for other types', async () => {
+      renderLibrary();
+      await screen.findByTestId('artifact-filter-status-organization');
+      await openMenu(1);
+      expect(await screen.findByTestId('artifact-menu-share-with-organization')).not.toHaveAttribute('aria-disabled');
+      fireEvent.keyDown(screen.getByTestId('artifact-menu-share-with-organization'), { key: 'Escape' });
+      await openMenu(2);
+      await waitFor(() =>
+        expect(screen.getByTestId('artifact-menu-share-with-organization')).toHaveAttribute('aria-disabled', 'true')
+      );
+    });
+
+    it('opens the share dialog for the chosen artifact', async () => {
+      renderLibrary();
+      await screen.findByTestId('artifact-filter-status-organization');
+      await openMenu(1);
+      fireEvent.click(await screen.findByTestId('artifact-menu-share-with-organization'));
+      expect(await screen.findByTestId('org-artifact-share-dialog')).toBeInTheDocument();
+      await waitFor(() =>
+        expect(h.post).toHaveBeenCalledWith(
+          '/api/org-artifacts/preview',
+          expect.objectContaining({ artifactId: artifact(1).id, organizationId: 'org-1' })
+        )
+      );
+    });
+
+    it('shows nothing about organizations while the feature is hidden, even from a link', async () => {
+      h.getOrgArtifacts = async () => {
+        throw Object.assign(new Error('Not found'), { isAxiosError: true, response: { status: 404 } });
+      };
+      renderLibrary({ show: 'organization' });
+      await screen.findByTestId('artifact-library-row-artifact_html_item-1_1700000000000_1');
+      expect(screen.queryByTestId('artifact-filter-status-organization')).not.toBeInTheDocument();
+      await openMenu(1);
+      expect(await screen.findByText('Rename')).toBeInTheDocument();
+      expect(screen.queryByTestId('artifact-menu-share-with-organization')).not.toBeInTheDocument();
+    });
   });
 });
