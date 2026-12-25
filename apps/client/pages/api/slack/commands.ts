@@ -29,6 +29,7 @@ import {
   getSlackDeps,
   getSlackDb,
   getOrCreateNotebookForSlackUser,
+  updateUserSlackSettings,
 } from '@bike4mind/slack';
 import { Quest } from '@bike4mind/database/content';
 import { triggerImageGeneration } from '@bike4mind/slack';
@@ -82,10 +83,6 @@ async function findUserBySlackIdWithToken(slackUserId: string, slackTeamId: stri
   }
 
   return user;
-}
-
-async function updateUserSlackSettings(userId: string, slackSettings: IUserDocument['slackSettings']) {
-  await User.findByIdAndUpdate(userId, { $set: { slackSettings } }, { returnDocument: 'after', upsert: false });
 }
 
 async function getUserNotebooks(userId: string, limit = 10) {
@@ -315,9 +312,7 @@ async function createNotebookResponse(dbUser: IUserDocument, slackUserId: string
     );
 
     // Update user's slack settings
-    const slackSettings = dbUser.slackSettings || {};
     await updateUserSlackSettings(dbUser.id, {
-      ...slackSettings,
       slackUserId,
       defaultNotebookId: newSession.id,
     });
@@ -375,9 +370,7 @@ async function setDefaultNotebookResponse(dbUser: IUserDocument, slackUserId: st
       };
     }
 
-    const slackSettings = dbUser.slackSettings || {};
     await updateUserSlackSettings(dbUser.id, {
-      ...slackSettings,
       slackUserId,
       defaultNotebookId: notebookId,
     });
@@ -417,7 +410,6 @@ async function toggleAutoCreateResponse(dbUser: IUserDocument, slackUserId: stri
     }
 
     await updateUserSlackSettings(dbUser.id, {
-      ...slackSettings,
       slackUserId,
       autoCreateNotebook: newAutoCreate,
     });

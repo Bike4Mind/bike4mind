@@ -33,7 +33,7 @@ describe('CommandHandler.handleSlashCommand /notebook set', () => {
     expect(sessionExists).toHaveBeenCalledWith({ _id: NOTEBOOK_ID, userId: 'user-1' });
     expect(findByIdAndUpdate).toHaveBeenCalledWith(
       'user-1',
-      { $set: { slackSettings: expect.objectContaining({ defaultNotebookId: NOTEBOOK_ID }) } },
+      { $set: { 'slackSettings.slackUserId': 'U1', 'slackSettings.defaultNotebookId': NOTEBOOK_ID } },
       expect.any(Object)
     );
   });

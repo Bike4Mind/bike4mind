@@ -75,7 +75,7 @@ import {
 import { isFeatureEnabled } from '@bike4mind/server-utils/middlewares/featureFlag';
 import { invokeMcpHandler } from '@bike4mind/server-utils/utils/invokeMcpHandler';
 import { cleanupConfluencePageContent } from '@server/integrations/atlassian/confluenceAttachmentCleanup';
-import { buildAttachmentDownloadButtons } from '@bike4mind/slack';
+import { buildAttachmentDownloadButtons, configureSlackPackage } from '@bike4mind/slack';
 import handler from '../interactive';
 
 const QUEST_ID = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -456,6 +456,7 @@ describe('POST /api/slack/interactive set_default_notebook', () => {
     vi.mocked(User.findOne).mockResolvedValue({ id: 'user-1', slackSettings: {} } as never);
     vi.mocked(resolveSlackInstallation).mockResolvedValue(testSlackInstallation);
     (User as unknown as { findByIdAndUpdate?: unknown }).findByIdAndUpdate = vi.fn();
+    configureSlackPackage({} as never, { User } as never);
   });
 
   afterEach(() => {
@@ -479,7 +480,7 @@ describe('POST /api/slack/interactive set_default_notebook', () => {
 
     expect((User as unknown as { findByIdAndUpdate: ReturnType<typeof vi.fn> }).findByIdAndUpdate).toHaveBeenCalledWith(
       'user-1',
-      { $set: { slackSettings: expect.objectContaining({ defaultNotebookId: NOTEBOOK_ID }) } },
+      { $set: { 'slackSettings.slackUserId': 'U123', 'slackSettings.defaultNotebookId': NOTEBOOK_ID } },
       expect.anything()
     );
     expect(response._getJSONData().text).toMatch(/Default notebook set/);

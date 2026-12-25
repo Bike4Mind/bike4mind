@@ -80,13 +80,27 @@ export async function resolveAccessibleNotebookId(
   return null;
 }
 
+type SlackSettingsChanges = Partial<Omit<NonNullable<IUser['slackSettings']>, 'slackUserToken' | 'slackUserScopes'>>;
+
 /**
- * Helper function to update user's slack settings
+ * Write only the given Slack settings fields, leaving the other stored ones as they are.
+ * A field given as null or undefined is removed.
  */
-export async function updateUserSlackSettings(userId: string, slackSettings: NonNullable<IUser['slackSettings']>) {
+export async function updateUserSlackSettings(userId: string, changes: SlackSettingsChanges) {
+  const $set: Record<string, unknown> = {};
+  const $unset: Record<string, 1> = {};
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === undefined || value === null) $unset[`slackSettings.${key}`] = 1;
+    else $set[`slackSettings.${key}`] = value;
+  }
+
   // DI exposes models as unknown; the bound implementations are the database Mongoose models.
   const User = getSlackDb().User as mongoose.Model<IUserDocument>;
-  await User.findByIdAndUpdate(userId, { $set: { slackSettings } }, { returnDocument: 'after', upsert: false });
+  await User.findByIdAndUpdate(
+    userId,
+    { $set, ...(Object.keys($unset).length > 0 && { $unset }) },
+    { returnDocument: 'after', upsert: false, runValidators: true }
+  );
 }
 
 /**
@@ -226,7 +240,6 @@ export async function getOrCreateNotebookForSlackUser(
           // Only update defaultNotebookId for non-threaded messages
           if (!threadTs) {
             await updateUserSlackSettings(userId, {
-              ...slackSettings,
               slackUserId,
               defaultNotebookId: newSession.id,
             });

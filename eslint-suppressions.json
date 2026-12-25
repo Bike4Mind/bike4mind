@@ -51,7 +51,7 @@
   "apps/client/pages/api/skills/market/[id]/report.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/skills/market/versions/[vid]/review.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/slack/feedback/status.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/slack/interactive.ts": { "b4m/require-update-validators": { "count": 2 } },
+  "apps/client/pages/api/slack/interactive.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/slack/oauth/org-connect/callback.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/slack/oauth/user-link/callback.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/stripe/portal.ts": { "b4m/require-update-validators": { "count": 2 } },
@@ -114,7 +114,6 @@
   "b4m-core/services/src/organizationService/reassignMemberContent.ts": { "b4m/require-update-validators": { "count": 2 } },
   "b4m-core/slack/src/handlers/globalShortcutHandlers.ts": { "b4m/require-update-validators": { "count": 3 } },
   "b4m-core/slack/src/handlers/modelConfigHandlers.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "b4m-core/slack/src/handlers/notebook-manager.ts": { "b4m/require-update-validators": { "count": 1 } },
   "b4m-core/slack/src/imageGeneration.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/ai/ActiveCodeAgentModel.ts": { "b4m/require-update-validators": { "count": 4 } },
   "packages/database/src/models/ai/AgentModel.ts": { "b4m/require-update-validators": { "count": 18 } },
@@ -2774,7 +2773,7 @@
     }
   },
   "apps/client/pages/api/slack/commands.ts": {
-    "b4m/require-update-validators": { "count": 2 }
+    "b4m/require-update-validators": { "count": 1 }
   },
   "apps/client/pages/api/slack/events.ts": {
     "b4m/require-update-validators": { "count": 1 },

@@ -38,9 +38,7 @@ export async function notebookNew(params: NotebookNewParams): Promise<NotebookNe
     origin: { channel: 'slack' },
   });
 
-  const slackSettings = user.slackSettings || {};
   await updateUserSlackSettings(user.id, {
-    ...slackSettings,
     slackUserId,
     defaultNotebookId: newSession.id,
   });
