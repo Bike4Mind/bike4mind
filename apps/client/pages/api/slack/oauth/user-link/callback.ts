@@ -2,14 +2,19 @@ import { initializeSlackPackage } from '@bike4mind/server-utils/integrations/sla
 initializeSlackPackage();
 
 import { Logger } from '@bike4mind/observability';
-import { slackDevWorkspaceRepository } from '@bike4mind/database/infra';
-import { orgSlackWorkspaceRepository } from '@bike4mind/database/infra';
-import { User, userRepository } from '@bike4mind/database/auth';
 import { baseApi } from '@server/middlewares/baseApi';
-import { getOAuthWorkspaceWithCredentials, buildUserLinkRedirectUri, verifyUserLinkStateToken } from '@bike4mind/slack';
+import { SLACK_DESKTOP_LOOPBACK_PATH, SLACK_DESKTOP_SEALED_CODE_PARAM } from '@bike4mind/common/slack/userLink';
+import {
+  getOAuthWorkspaceWithCredentials,
+  buildUserLinkRedirectUri,
+  isDesktopUserLinkState,
+  verifyDesktopUserLinkStateToken,
+  verifyUserLinkStateToken,
+} from '@bike4mind/slack';
+import { completeSlackUserLink } from '@bike4mind/server-utils/integrations/slack/completeUserLink';
+import { sealSlackCode } from '@bike4mind/server-utils/integrations/slack/desktopLinkCode';
 import { consumeStateNonce, NONCE_SLOT } from '@bike4mind/server-utils/auth/oauthFlowCookie';
 import { IntegrationAuditLogger } from '@bike4mind/server-utils/integrations/integrationAuditLogger';
-import { encryptToken } from '@bike4mind/server-utils/security/tokenEncryption';
 import { randomUUID } from 'crypto';
 
 const logger = new Logger();
@@ -25,13 +30,11 @@ const logger = new Logger();
  *
  * Flow:
  * 1. Verify state parameter (CSRF protection)
- * 2. Get OAuth credentials from first configured workspace
- * 3. Exchange code for user access token
- * 4. Verify the user's Slack team is configured in our system
- * 5. Extract Slack user ID from response
- * 6. Check for duplicate linking
- * 7. Update user's slackSettings.slackUserId
- * 8. Redirect to settings with result
+ * 2. Get the OAuth credentials the flow started with
+ * 3. Exchange the code and store the link (completeSlackUserLink)
+ * 4. Redirect to settings with result
+ *
+ * A Desktop link is redirected to http://127.0.0.1:<port>/slack/callback instead.
  */
 
 const handler = baseApi({ auth: false }).get(async (req, res) => {
@@ -53,6 +56,24 @@ const handler = baseApi({ auth: false }).get(async (req, res) => {
     hasError: !!error,
     error: error || null,
   });
+
+  // A link started from Desktop finishes there: this browser only carries Slack's answer to the app
+  // listening on this computer, sealed so that only the flow it was given for can use it.
+  if (typeof state === 'string' && isDesktopUserLinkState(state)) {
+    const claims = verifyDesktopUserLinkStateToken(state);
+    if (!claims) {
+      auditLogger.failure('invalid_state');
+      return res.redirect('/profile?tab=integrations&slack_error=invalid_state');
+    }
+    const loopback = new URL(`http://127.0.0.1:${claims.port}${SLACK_DESKTOP_LOOPBACK_PATH}`);
+    loopback.searchParams.set('state', state);
+    if (typeof code === 'string' && !error) {
+      loopback.searchParams.set(SLACK_DESKTOP_SEALED_CODE_PARAM, sealSlackCode(code, claims.handle));
+    } else loopback.searchParams.set('error', error === 'access_denied' ? 'access_denied' : 'oauth_error');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    return res.redirect(loopback.toString());
+  }
 
   // Handle OAuth errors from Slack
   if (error) {
@@ -87,148 +108,18 @@ const handler = baseApi({ auth: false }).get(async (req, res) => {
     }
     const workspace = workspaceResult.workspace;
 
-    if (!workspace.slackClientSecret) {
-      logger.error('🔐 Workspace missing client secret');
-      auditLogger.failure('missing_client_secret');
-      return res.redirect('/profile?tab=integrations&slack_error=workspace_not_found');
-    }
-
-    // Build redirect URI (must match what was sent in authorization request)
-    const redirectUri = buildUserLinkRedirectUri(workspace, req);
-
-    // Exchange code for access token
-    const tokenResponse = await fetch('https://slack.com/api/oauth.v2.access', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({
-        client_id: workspace.slackClientId!,
-        client_secret: workspace.slackClientSecret,
-        code: code as string,
-        redirect_uri: redirectUri,
-      }),
-    });
-
-    if (!tokenResponse.ok) {
-      const body = await tokenResponse.text().catch(() => '');
-      logger.error('🔐 Slack API HTTP error during user link', {
-        status: tokenResponse.status,
-        bodyPreview: body.substring(0, 200),
-        userId,
-      });
-      auditLogger.failure('slack_unavailable');
-      return res.redirect('/profile?tab=integrations&slack_error=slack_unavailable');
-    }
-
-    const tokenData = await tokenResponse.json();
-
-    logger.info('🔐 [OAuth Callback] Token exchange response', {
-      ok: tokenData.ok,
-      error: tokenData.error || null,
-      hasAuthedUser: !!tokenData.authed_user,
-      hasAccessToken: !!tokenData.authed_user?.access_token,
-      scopes: tokenData.authed_user?.scope || 'none',
-      teamId: tokenData.team?.id,
-      teamName: tokenData.team?.name,
-    });
-
-    if (!tokenData.ok) {
-      logger.error('🔐 Slack token exchange failed', {
-        error: tokenData.error,
-        userId,
-      });
-      auditLogger.failure(tokenData.error || 'token_exchange_failed');
-      return res.redirect(`/profile?tab=integrations&slack_error=${tokenData.error || 'token_exchange_failed'}`);
-    }
-
-    // Extract user's Slack ID and team from the response
-    const slackUserId = tokenData.authed_user?.id;
-    const slackTeamId = tokenData.team?.id;
-
-    if (!slackUserId || !slackTeamId) {
-      logger.error('Slack OAuth response is missing a verified identity', {
-        hasSlackUserId: !!slackUserId,
-        hasSlackTeamId: !!slackTeamId,
-      });
-      auditLogger.failure('no_user_id');
-      return res.redirect('/profile?tab=integrations&slack_error=no_user_id');
-    }
-
-    // Verify the user's Slack team is configured in our system
-    if (slackTeamId) {
-      const userWorkspace = await slackDevWorkspaceRepository.findBySlackTeamIdWithToken(slackTeamId);
-      if (userWorkspace) {
-        logger.info('✅ User Slack workspace verified (system)', {
-          slackTeamId,
-          workspaceName: userWorkspace.name,
-        });
-      } else {
-        // Fallback: check org-level Slack workspaces
-        const orgWorkspace = await orgSlackWorkspaceRepository.findBySlackTeamId(slackTeamId);
-        if (!orgWorkspace) {
-          logger.info('🔐 User authenticated with unconfigured Slack workspace', {
-            slackTeamId,
-            slackTeamName: tokenData.team?.name,
-            userId,
-          });
-          auditLogger.failure('workspace_not_connected');
-          return res.redirect('/profile?tab=integrations&slack_error=workspace_not_connected');
-        }
-        logger.info('✅ User Slack workspace verified (org)', {
-          slackTeamId,
-          organizationId: orgWorkspace.organizationId,
-        });
-      }
-    }
-
-    // Check if this Slack ID is already linked to another user
-    const existingUser = await userRepository.findBySlackUserId(slackUserId);
-
-    if (existingUser && existingUser.id !== userId) {
-      logger.info('🔐 Slack ID already linked to another user', {
-        slackUserId,
-        requestingUserId: userId,
-        existingUserId: existingUser.id,
-      });
-      auditLogger.failure('already_linked');
-      return res.redirect('/profile?tab=integrations&slack_error=already_linked');
-    }
-
-    // Extract user access token and scopes from response
-    const userAccessToken = tokenData.authed_user?.access_token;
-    const grantedScopes = tokenData.authed_user?.scope?.split(',') || [];
-
-    // Build update payload - store token as plain string (consistent with Google Drive, Atlassian)
-    // Token is protected by select: false in the schema
-    const updatePayload: Record<string, unknown> = {
-      'slackSettings.slackUserId': slackUserId,
-      'slackSettings.slackTeamId': slackTeamId,
-      'slackSettings.slackUserScopes': grantedScopes,
-    };
-
-    if (userAccessToken) {
-      updatePayload['slackSettings.slackUserToken'] = encryptToken(userAccessToken);
-      logger.info('🔐 Storing user access token', {
-        userId,
-        scopesGranted: grantedScopes.length,
-      });
-    }
-
-    // Update user's Slack settings
-    await User.findByIdAndUpdate(userId, { $set: updatePayload }, { returnDocument: 'after' });
-
-    logger.info('✅ Slack user linking successful', {
+    const result = await completeSlackUserLink({
       userId,
-      slackUserId,
-      slackTeamId,
-      scopesGranted: grantedScopes,
+      code: code as string,
+      workspace,
+      redirectUri: buildUserLinkRedirectUri(workspace, req),
+      auditLogger,
     });
-
-    if (slackTeamId) auditLogger.setWorkspaceId(slackTeamId);
-    auditLogger.success({ slackUserId, slackTeamId, scopesGranted: grantedScopes });
-
-    return res.redirect('/profile?tab=integrations&slack_linked=true');
+    return res.redirect(
+      result.ok
+        ? '/profile?tab=integrations&slack_linked=true'
+        : `/profile?tab=integrations&slack_error=${result.error}`
+    );
   } catch (err: unknown) {
     const error = err instanceof Error ? err : new Error(String(err));
     logger.error('❌ Slack user linking callback error', {

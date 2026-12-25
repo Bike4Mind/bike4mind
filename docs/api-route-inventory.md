@@ -1675,6 +1675,9 @@ are left out of this file so that branches adding different routes do not confli
 | `/api/slack/oauth/org-connect/callback` | GET | handler | - | - | no | - | 0 |
 | `/api/slack/oauth/user-link` | GET | handler | - | - | no | - | 0 |
 | `/api/slack/oauth/user-link/callback` | GET | handler | - | - | no | - | 0 |
+| `/api/slack/oauth/user-link/desktop/complete` | POST | jwt | - | - | no | - | 0 |
+| `/api/slack/oauth/user-link/desktop/start` | POST | jwt | - | - | no | - | 0 |
+| `/api/slack/oauth/user-link/disconnect` | POST | jwt | - | - | no | - | 0 |
 | `/api/slack/oauth/user-link/initiate` | GET | jwt+key | - | - | no | - | 2: `components/ProfileModal/SettingsTabContent/SlackIntegrationSection.tsx`, `components/integrations/useIntegrationConnections.ts` |
 | `/api/slack/oauth/workspaces` | GET | jwt+key | - | - | no | - | 1: `components/ProfileModal/SettingsTabContent/SlackIntegrationSection.tsx` |
 | `/api/slack/workspace/[workspaceId]` | GET | jwt+key | - | - | no | - | 1: `routes/integrations/slack/install.tsx` |

@@ -277,3 +277,32 @@ describe('the installed-app preload', () => {
     expect(Object.isFrozen(api)).toBe(true);
   });
 });
+
+describe('the main preload connectors bridge', () => {
+  it('passes no argument on, and unsubscribes its pushes', async () => {
+    await import('./index');
+    const { ipcRenderer } = await import('electron');
+    vi.mocked(ipcRenderer.invoke).mockClear();
+    vi.mocked(ipcRenderer.on).mockClear();
+    const { slack } = (exposed.get('b4m') as { connectors: { slack: Record<string, (...args: unknown[]) => unknown> } })
+      .connectors;
+    for (const name of ['getState', 'refresh', 'connect', 'reopen', 'cancel', 'disconnect', 'removeLink'])
+      await slack[name]('https://example.com/');
+    expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
+      [IPC_CHANNELS.slackConnectorGetState],
+      [IPC_CHANNELS.slackConnectorRefresh],
+      [IPC_CHANNELS.slackConnectorConnect],
+      [IPC_CHANNELS.slackConnectorReopen],
+      [IPC_CHANNELS.slackConnectorCancel],
+      [IPC_CHANNELS.slackConnectorDisconnect],
+      [IPC_CHANNELS.slackConnectorRemoveLink],
+    ]);
+    const listener = vi.fn();
+    const unsubscribe = slack.onChanged(listener) as () => void;
+    const [channel, handler] = vi.mocked(ipcRenderer.on).mock.calls[0];
+    handler({} as never, { status: 'connected' });
+    expect(listener).toHaveBeenCalledWith({ status: 'connected' });
+    unsubscribe();
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, handler);
+  });
+});

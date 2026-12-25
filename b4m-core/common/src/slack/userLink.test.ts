@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { getControlledScopes } from '../slackManifestTemplate';
 import {
   SLACK_USER_SCOPES,
+  SlackConnectionStatusResponseSchema,
+  SlackDesktopLinkStartSchema,
   getMissingSlackUserScopes,
   resolveSlackConnectionStatus,
   type SlackUserLinkState,
@@ -86,5 +88,29 @@ describe('resolveSlackConnectionStatus', () => {
     expect(resolveSlackConnectionStatus({ ...fullyLinked, workspaceInstalled: false, grantedScopes: [] })).toBe(
       'workspace_not_installed'
     );
+  });
+});
+
+describe('SlackConnectionStatusResponseSchema', () => {
+  it('reads the answer of a server that sends only the first fields', () => {
+    const old = { status: 'connected', workspaceName: 'Acme', toolCount: 4 };
+    expect(SlackConnectionStatusResponseSchema.parse(old)).toEqual({
+      ...old,
+      tools: [],
+      workspaceDomain: null,
+      displayName: null,
+      connectedAt: null,
+      connectable: true,
+    });
+  });
+});
+
+describe('SlackDesktopLinkStartSchema', () => {
+  const codeChallenge = 'c'.repeat(43);
+  it('takes an unprivileged port and a SHA-256 challenge only', () => {
+    expect(SlackDesktopLinkStartSchema.safeParse({ port: 51234, codeChallenge }).success).toBe(true);
+    expect(SlackDesktopLinkStartSchema.safeParse({ port: 443, codeChallenge }).success).toBe(false);
+    expect(SlackDesktopLinkStartSchema.safeParse({ port: '51234@example.test', codeChallenge }).success).toBe(false);
+    expect(SlackDesktopLinkStartSchema.safeParse({ port: 51234, codeChallenge: 'plain' }).success).toBe(false);
   });
 });

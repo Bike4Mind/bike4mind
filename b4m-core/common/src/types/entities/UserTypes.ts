@@ -770,6 +770,10 @@ export interface IUser extends ICreditHolder {
     slackUserToken?: string;
     // OAuth scopes granted by the user (e.g., ['reminders:write'])
     slackUserScopes?: string[];
+    // The linked workspace's subdomain and the member's name in it, as Slack reported them at link time.
+    slackTeamDomain?: string | null;
+    slackDisplayName?: string | null;
+    slackLinkedAt?: Date | null;
     defaultNotebookId?: string;
     autoCreateNotebook?: boolean;
     notebookNamePrefix?: string;

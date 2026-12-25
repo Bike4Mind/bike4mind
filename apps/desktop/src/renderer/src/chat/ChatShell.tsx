@@ -93,7 +93,7 @@ import {
 import { ApprovalModePill } from './ApprovalModePill';
 import { Composer } from './Composer';
 import { LoopHeaderControls, useLoop } from './LoopBar';
-import { CustomizeScreen, useCustomizeAttention } from './CustomizePanel';
+import { CustomizeScreen, useCustomizeAttention, type CustomizeTab } from './CustomizePanel';
 import { agentsBoard } from './rail/agentsBoard';
 import { PlaceRail, type RailAccountContext } from './rail/PlaceRail';
 import {
@@ -1608,6 +1608,14 @@ export function ChatShell({
     setArtifactRequest({ account: studioAccountKey, summary });
     selectPlace('artifacts');
   };
+  const [customizeTab, setCustomizeTab] = useState<CustomizeTab>('skills');
+  /** The Town asked for this visit to Customize, so connecting there leads back to it. */
+  const [customizeForTown, setCustomizeForTown] = useState(false);
+  const openCustomize = (tab: CustomizeTab = 'skills', forTown = false) => {
+    setCustomizeTab(tab);
+    setCustomizeForTown(forTown);
+    setScreen('customize');
+  };
   const townAccount = useMemo(() => townUser(auth?.user), [auth?.user]);
   const selectionHost = viewerVisible ? activeId : null;
   const [previousSelectionHost, setPreviousSelectionHost] = useState(selectionHost);
@@ -2881,7 +2889,7 @@ export function ChatShell({
             ),
             spentAt: conversation.settledTurns,
             customizeAttention,
-            onOpenCustomize: () => setScreen('customize'),
+            onOpenCustomize: () => openCustomize(),
             onOpenModels: () => setScreen('models'),
           })}
         />
@@ -2980,6 +2988,7 @@ export function ChatShell({
               active={townOnScreen}
               onOpenSession={selectSessionInSurface}
               onOpenArtifact={openTownArtifact}
+              onOpenConnectors={() => openCustomize('connectors', true)}
               focus={shownInTown && !shownInTown.answered ? shownInTown : null}
               onFocused={onTownFocused}
             />
@@ -3016,11 +3025,13 @@ export function ChatShell({
         </Suspense>
       ) : screen === 'skill-market' ? (
         <Suspense fallback={placeFallback}>
-          <SkillMarketPanel initial={marketListing} onClose={() => setScreen('customize')} />
+          <SkillMarketPanel initial={marketListing} onClose={() => openCustomize()} />
         </Suspense>
       ) : screen === 'customize' ? (
         <CustomizeScreen
           sessionId={activeId}
+          initialTab={customizeTab}
+          onConnected={customizeForTown && inTown ? () => setScreen('conversation') : undefined}
           onClose={() => setScreen('conversation')}
           onOpenSkillMarket={openSkillMarket}
         />
