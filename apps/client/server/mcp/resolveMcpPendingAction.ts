@@ -29,6 +29,11 @@ import {
   createFunctionToolHost,
   isFunctionToolStillOffered,
 } from '@bike4mind/server-utils/callableFunctions/functionToolHost';
+import {
+  composioToolHost,
+  isComposioConnectionId,
+  isComposioToolStillOffered,
+} from '@bike4mind/server-utils/integrations/composio/composioToolHost';
 import { describeCustomCallFailure } from '@bike4mind/server-utils/mcpConnections/describeRemoteMcpError';
 import { downloadAttachmentUrl } from '@bike4mind/server-utils/utils/downloadAttachmentUrl';
 import { getSelectedRepositoriesForMcp } from '@bike4mind/server-utils/integrations/github/github-repo-helper';
@@ -233,14 +238,18 @@ export async function resolveMcpPendingAction({
     const { connectionId, displayName } = pendingAction.customConnector;
     // A function card answers to the callable functions setting and host, never to custom MCP's.
     const isFunction = connectionId === FUNCTION_CONNECTION_ID;
-    const host = isFunction ? createFunctionToolHost('chat') : customMcpToolHost;
+    // A Composio card answers to EnableComposio, which isComposioToolStillOffered reads.
+    const isComposio = isComposioConnectionId(connectionId);
+    const host = isFunction ? createFunctionToolHost('chat') : isComposio ? composioToolHost : customMcpToolHost;
     // Before the claim, so a disabled feature leaves the action in place.
-    await (isFunction ? assertCallableFunctionsEnabled(user) : assertCustomMcpEnabled(user));
+    if (!isComposio) await (isFunction ? assertCallableFunctionsEnabled(user) : assertCustomMcpEnabled(user));
     // Also before the claim: a connection or tool that is no longer usable would fail after the
     // action was consumed, and the user could not retry.
     const stillOffered = isFunction
       ? await isFunctionToolStillOffered(user.id, pendingAction.tool)
-      : await isCustomToolStillOffered(user.id, connectionId, pendingAction.tool);
+      : isComposio
+        ? await isComposioToolStillOffered(user.id, connectionId, pendingAction.tool)
+        : await isCustomToolStillOffered(user.id, connectionId, pendingAction.tool);
     if (!stillOffered) {
       logger.warn('[MCP Pending Action] Custom connector tool is no longer available', { questId });
       return { status: 409, body: { error: `${displayName} no longer offers this action.` } };

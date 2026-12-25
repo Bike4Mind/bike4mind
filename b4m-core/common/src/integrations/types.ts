@@ -71,6 +71,15 @@ export interface IntegrationRemoteMcp {
   auth: 'api_key';
 }
 
+/**
+ * Composio backing for an entry: the toolkit a user connects and the only tool slugs agents are
+ * offered from it. Read by packages/server-utils/src/integrations/composio.
+ */
+export interface IntegrationComposio {
+  toolkit: string;
+  tools: readonly string[];
+}
+
 export interface IntegrationDefinition {
   name: string;
   /** One line, no promises or dates. */
@@ -83,6 +92,7 @@ export interface IntegrationDefinition {
   audience?: IntegrationAudience;
   /** Set on an entry users connect as a custom MCP connector preset (see customMcpPolicy). */
   remoteMcp?: IntegrationRemoteMcp;
+  composio?: IntegrationComposio;
   capabilities: readonly IntegrationCapability[];
 }
 

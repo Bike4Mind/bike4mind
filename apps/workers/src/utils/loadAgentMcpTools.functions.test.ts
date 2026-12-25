@@ -48,6 +48,9 @@ vi.mock('@bike4mind/server-utils/callableFunctions/sharing', async orig => ({
 vi.mock('@bike4mind/server-utils/mcpConnections/customMcpToolHost', () => ({
   customMcpToolHost: { listConnections: vi.fn(async () => []), callTool: vi.fn() },
 }));
+vi.mock('@bike4mind/server-utils/integrations/composio/composioConfig', () => ({
+  getComposioConfig: vi.fn(async () => null),
+}));
 vi.mock('@bike4mind/database', async orig => ({
   ...(await orig<Record<string, unknown>>()),
   callableFunctionRepository: {

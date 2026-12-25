@@ -1,7 +1,7 @@
 import { AuthStrategy } from '../schemas/user';
 import { FabFileSourceType } from '../types/entities/FabFileTypes';
 import { McpServerName } from '../types/entities/McpServerTypes';
-import type { IntegrationDefinition, ModelProviderDefinition } from './types';
+import type { IntegrationComposio, IntegrationDefinition, ModelProviderDefinition } from './types';
 
 /**
  * The integrations gallery (/integrations), one entry per BRAND with its capabilities inside.
@@ -301,14 +301,37 @@ export const INTEGRATION_CATALOG: Record<IntegrationId, IntegrationDefinition> =
     stage: 'ga',
     capabilities: [{ id: 'oauth-provider', label: 'Bike4Mind as a sign-in provider', kind: 'sign-in', stage: 'ga' }],
   },
-  hubspot: planned('HubSpot', 'Agents read and update contacts, companies and deals.', 'crm', 'hubspot'),
+  hubspot: {
+    ...planned('HubSpot', 'Agents read and update contacts, companies and deals.', 'crm', 'hubspot'),
+    composio: {
+      toolkit: 'hubspot',
+      tools: [
+        'HUBSPOT_SEARCH_CONTACTS_BY_CRITERIA',
+        'HUBSPOT_LIST_CONTACTS_PAGE',
+        'HUBSPOT_BATCH_READ_COMPANIES_BY_PROPERTIES',
+        'HUBSPOT_CREATE_CONTACT',
+      ],
+    },
+  },
   salesforce: planned(
     'Salesforce',
     'Agents read and update accounts, contacts and opportunities.',
     'crm',
     'salesforce'
   ),
-  gmail: planned('Gmail', 'Agents search, read and draft email in your mailbox.', 'communication', 'gmail'),
+  gmail: {
+    ...planned('Gmail', 'Agents search, read and draft email in your mailbox.', 'communication', 'gmail'),
+    composio: {
+      toolkit: 'gmail',
+      tools: [
+        'GMAIL_FETCH_EMAILS',
+        'GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID',
+        'GMAIL_LIST_LABELS',
+        'GMAIL_GET_PROFILE',
+        'GMAIL_CREATE_EMAIL_DRAFT',
+      ],
+    },
+  },
   outlook: planned(
     'Outlook',
     'Agents search, read and draft email in your Outlook mailbox.',
@@ -337,7 +360,20 @@ export const INTEGRATION_CATALOG: Record<IntegrationId, IntegrationDefinition> =
     'https://mcp.linear.app/mcp',
     { id: 'linear-tools', label: 'Agent tools for Linear issues and projects' }
   ),
-  asana: planned('Asana', 'Agents create and update Asana tasks and projects.', 'productivity', 'asana'),
+  asana: {
+    ...planned('Asana', 'Agents create and update Asana tasks and projects.', 'productivity', 'asana'),
+    composio: {
+      toolkit: 'asana',
+      tools: [
+        'ASANA_GET_CURRENT_USER',
+        'ASANA_GET_A_TASK',
+        'ASANA_GET_MULTIPLE_TASKS',
+        'ASANA_GET_MULTIPLE_PROJECTS',
+        'ASANA_CREATE_A_TASK',
+        'ASANA_CREATE_TASK_COMMENT',
+      ],
+    },
+  },
   trello: planned('Trello', 'Agents create and move cards on your Trello boards.', 'productivity', 'trello'),
   'microsoft-teams': planned(
     'Microsoft Teams',
@@ -407,6 +443,17 @@ export const getMcpPresetUrl = (id: string | undefined): string | undefined =>
  */
 export const getMcpPresetHost = (id: string | undefined): string | undefined =>
   id !== undefined && isMcpPresetId(id) ? mcpPresetHosts.get(id) : undefined;
+
+/** An entry users can connect through Composio, with its toolkit and tool allowlist. */
+export type ComposioIntegration = Integration & { composio: IntegrationComposio };
+
+export const COMPOSIO_INTEGRATIONS: readonly ComposioIntegration[] = INTEGRATIONS.filter(
+  (i): i is ComposioIntegration => i.composio !== undefined
+);
+
+/** The catalog entry for a Composio-backed id, or undefined for any other value. */
+export const getComposioIntegration = (id: unknown): ComposioIntegration | undefined =>
+  typeof id === 'string' ? COMPOSIO_INTEGRATIONS.find(i => i.id === id) : undefined;
 
 /**
  * The Models tab. Only providers with a wired backend belong here: chat backends in

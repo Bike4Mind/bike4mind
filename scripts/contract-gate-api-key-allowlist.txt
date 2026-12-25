@@ -475,6 +475,8 @@ apps/client/pages/api/inbox/create.ts
 apps/client/pages/api/inbox/index.ts
 apps/client/pages/api/inbox/read.ts
 apps/client/pages/api/integrations/[integration]/rotate-token.ts
+apps/client/pages/api/integrations/composio/callback.ts # Return leg of the app-linking redirect, auth:false like the other provider callbacks; checks a signed state tied to a browser cookie and confirms the account with the provider before redirecting
+apps/client/pages/api/integrations/composio/webhook.ts # Provider webhook receiver, auth:false; processes only requests that carry a valid HMAC signature
 apps/client/pages/api/internal/s3/object-created.ts
 apps/client/pages/api/internal/ws/[action].ts
 apps/client/pages/api/invites/[id]/accept.ts
