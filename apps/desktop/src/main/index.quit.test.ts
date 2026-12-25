@@ -79,6 +79,8 @@ vi.mock('./attention', () => ({
   registerAttention: () => ({ watchNeedsYou: () => ({}) }),
 }));
 vi.mock('./usage', () => ({ registerUsage: vi.fn(), registerLocalUsage: vi.fn() }));
+vi.mock('./town', () => ({ registerTown: vi.fn() }));
+vi.mock('./town/townKeys', () => ({ attachTownKeys: vi.fn() }));
 vi.mock('./fleet', () => ({
   registerFleet: () => ({ dispose: vi.fn() }),
 }));

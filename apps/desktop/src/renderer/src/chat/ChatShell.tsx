@@ -96,6 +96,7 @@ import { CustomizeScreen, useCustomizeAttention } from './CustomizePanel';
 import { agentsBoard } from './rail/agentsBoard';
 import { PlaceRail, type RailAccountContext } from './rail/PlaceRail';
 import {
+  isOptionalPlace,
   isSessionPlace,
   placeHasSidebar,
   readPlaceMemory,
@@ -106,10 +107,12 @@ import {
 } from './rail/places';
 import { STUDIO_STARTING, useStudioSession } from './rail/studioSession';
 import { usePlaceShortcuts } from './rail/shortcuts';
+import { useOptionalPlaceAvailability } from './rail/useOptionalPlaceAvailability';
+import { townSessions, townUser } from './town/townSessions';
+import { useTownMounted } from './town/useTownMounted';
 import type { LibraryView } from './rail/LibraryPlace';
 import { dismissFilesIntro, filesIntroVisible, initFilesIntro, recordFilesVisit } from './files/filesIntro';
 import { useFileUploads } from './files/useFileUploads';
-import { useBobAvailability } from './bob/useBobAvailability';
 import { readSidebarWidth } from './sidebarWidth';
 import type { ModelsInUse } from '../models/InstalledTab';
 import type { ComposerFill } from './composerInput';
@@ -261,6 +264,7 @@ const ArtifactsMain = lazyPanel(() => import('./rail/ArtifactsPlace').then(m => 
 const AgentsPlace = lazyPanel(() => import('./rail/AgentsPlace').then(m => m.AgentsPlace));
 const FilesPlace = lazyPanel(() => import('./files/FilesPlace').then(m => m.FilesPlace));
 const BobMain = lazyPanel(() => import('./bob/BobPlace').then(m => m.BobMain));
+const TownPlace = lazyPanel(() => import('./town/TownPlace').then(m => m.TownPlace));
 const TerminalPanel = lazyPanel(() => import('./TerminalPanel').then(m => m.TerminalPanel));
 const StudioPane = lazyPanel(() => import('./studio/StudioPane').then(m => m.StudioPane));
 const SimulatorPane = lazyPanel(() => import('./SimulatorPane').then(m => m.SimulatorPane));
@@ -369,8 +373,6 @@ type IntroPhase = 'off' | 'playing' | 'shown';
 
 /** Key of the Add folder alert for a failure before any chat existed. */
 const NO_CHAT = '';
-
-const BOB_PLACES: readonly Place[] = ['bob'];
 
 /** An Add folder failure, or the warning that came back from a share into a chat that was not open. */
 interface AddFolderAlert {
@@ -720,11 +722,20 @@ export function ChatShell({
   const studioAccountKey = `${auth?.environment.url ?? ''}:${auth?.user?.id ?? ''}:${auth?.status ?? ''}`;
   const fileUploads = useFileUploads(window.b4m.accountFiles, studioAccountKey, inLibrary);
   const startFileUploads = fileUploads.start;
-  const bobAvailability = useBobAvailability(window.b4m.bob, studioAccountKey);
+  const bobAvailability = useOptionalPlaceAvailability(window.b4m.bob, studioAccountKey);
+  const townAvailability = useOptionalPlaceAvailability(window.b4m.town, studioAccountKey);
+  const optionalPlaces = useMemo(() => {
+    const offered: Place[] = [];
+    if (bobAvailability === 'available') offered.push('bob');
+    if (townAvailability === 'available') offered.push('town');
+    return offered;
+  }, [bobAvailability, townAvailability]);
   const inBob = place === 'bob' && bobAvailability === 'available';
+  const inTown = place === 'town' && townAvailability === 'available';
+  const placeAvailability = place === 'bob' ? bobAvailability : place === 'town' ? townAvailability : 'available';
   useEffect(() => {
-    if (place === 'bob' && bobAvailability !== null && bobAvailability !== 'available') setPlace(mode);
-  }, [place, bobAvailability, mode]);
+    if (placeAvailability !== null && placeAvailability !== 'available') setPlace(mode);
+  }, [placeAvailability, mode]);
   // The Studio place saves into its own session; the pane beside a conversation saves into that one.
   const studioSession = useStudioSession({
     active: inStudio,
@@ -1525,6 +1536,13 @@ export function ChatShell({
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const rosterIds = useMemo(() => descendantIds(sessions, activeId), [sessions, activeId]);
   const viewerVisible = screen === 'conversation' && orchestrating && activeId !== null;
+  const townOnScreen = inTown && screen === 'conversation';
+  const townMounted = useTownMounted(townOnScreen);
+  const townRoster = useMemo(
+    () => (townMounted ? townSessions(sessions, statuses, backgroundJobs, orchestratorPrefs.presenter) : []),
+    [townMounted, sessions, statuses, backgroundJobs, orchestratorPrefs.presenter]
+  );
+  const townAccount = useMemo(() => townUser(auth?.user), [auth?.user]);
   const selectionHost = viewerVisible ? activeId : null;
   const [previousSelectionHost, setPreviousSelectionHost] = useState(selectionHost);
   if (selectionHost !== previousSelectionHost) {
@@ -1989,7 +2007,7 @@ export function ChatShell({
   );
   usePlaceShortcuts({
     onPlace: next => {
-      if (next !== 'bob' || bobAvailability === 'available') selectPlace(next);
+      if (!isOptionalPlace(next) || optionalPlaces.includes(next)) selectPlace(next);
     },
     onToggleSidebar: () => setCollapsed(current => !current),
   });
@@ -2774,7 +2792,7 @@ export function ChatShell({
           onSelect={selectPlaceFromRail}
           needsYou={needsYou}
           filesIntro={filesIntroVisible(filesIntro)}
-          optionalPlaces={bobAvailability === 'available' ? BOB_PLACES : undefined}
+          optionalPlaces={optionalPlaces}
           account={account?.({
             status: (
               <TurnDot
@@ -2803,7 +2821,7 @@ export function ChatShell({
               />
             </Suspense>
           )
-        ) : inAgents || inBob ? null : (
+        ) : inAgents || inBob || inTown ? null : (
           <SessionList
             webProjects={sidebarProjects}
             revealRequest={projectReveal}
@@ -2865,6 +2883,24 @@ export function ChatShell({
       </Box>
 
       {screen !== 'conversation' && updateNotice}
+      {/* Hidden rather than unmounted for a while after leaving, so coming back does not reload the page. */}
+      {townMounted && townAvailability === 'available' && (
+        <Box
+          key={`town:${studioAccountKey}`}
+          sx={{ display: townOnScreen ? 'flex' : 'none', flex: 1, minWidth: 0, minHeight: 0 }}
+        >
+          <Suspense fallback={placeFallback}>
+            <TownPlace
+              api={window.b4m.town}
+              user={townAccount}
+              sessions={townRoster}
+              active={townOnScreen}
+              signedOut={auth?.reauthRequired}
+              onOpenSession={selectSessionInSurface}
+            />
+          </Suspense>
+        </Box>
+      )}
       {screen === 'mission-control' ? (
         <Suspense fallback={placeFallback}>
           <MissionControl
@@ -2980,7 +3016,7 @@ export function ChatShell({
             onOpenStudio={() => selectPlace('studio')}
           />
         </Suspense>
-      ) : inBob ? (
+      ) : inTown ? null : inBob ? (
         <Suspense fallback={placeFallback}>
           <BobMain api={window.b4m.bob} accountKey={studioAccountKey} />
         </Suspense>

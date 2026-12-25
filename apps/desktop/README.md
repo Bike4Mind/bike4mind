@@ -69,17 +69,31 @@ shuts down the app. With nothing active, it quits without a prompt. Shutdown cle
 the app exits; one quit request is enough. If Desktop remains in Cmd+Tab after cleanup, report the
 Desktop version and whether it was an installed build or a development run.
 
-| Command               | What it does                                       |
-| --------------------- | -------------------------------------------------- |
-| `pnpm dev`            | Dev server + Electron, with HMR                    |
-| `pnpm build`          | Bundles main, preload and renderer into `out/`     |
-| `pnpm start`          | Launches Electron against an existing `out/` build |
-| `pnpm typecheck`      | `tsgo` over both tsconfig projects                 |
-| `pnpm typecheck:tsc`  | `tsc` over both tsconfig projects                  |
-| `pnpm test`           | vitest                                             |
-| `pnpm package`        | Installers for the host platform, into `release/`  |
+| Command              | What it does                                       |
+| -------------------- | -------------------------------------------------- |
+| `pnpm dev`           | Dev server + Electron, with HMR                    |
+| `pnpm build`         | Bundles main, preload and renderer into `out/`     |
+| `pnpm start`         | Launches Electron against an existing `out/` build |
+| `pnpm typecheck`     | `tsgo` over both tsconfig projects                 |
+| `pnpm typecheck:tsc` | `tsc` over both tsconfig projects                  |
+| `pnpm test`          | vitest                                             |
+| `pnpm package`       | Installers for the host platform, into `release/`  |
 
 The Desktop sandbox does not allow writing a `.claude/settings*` file or removing a `.claude` folder, so a suite or test that does either calls `requireOutsideSandbox` (`vitest.sandboxGuard.ts`) and fails once inside the sandbox with that message: run it outside the sandbox. Find them with `grep -rl requireOutsideSandbox src`; a new suite with such fixtures should call it too.
+
+### The Town place
+
+Town is a rail place that shows only when the signed-in server offers it. The page itself is not in
+this repo: main downloads it from the server, checks every file against its manifest and serves it
+on its own scheme in a sandboxed frame (`src/main/town`, `src/renderer/src/chat/town`). To work on
+the place without a server that publishes the page, point a dev run at a built folder:
+
+```bash
+B4M_DESKTOP_TOWN_BUNDLE=/absolute/path/to/folder pnpm dev
+```
+
+`src/main/town/__fixtures__/bundle` is a plain page that speaks the same messages. Packaged builds
+ignore the variable.
 
 ## User features on the docs site
 
@@ -1001,11 +1015,11 @@ publishes no releases.
 Only https is accepted, plus http on the loopback so the check path can be exercised against a
 local static server. See `resolveFeedUrl` in `src/main/update/feed.ts`.
 
-| When              | What                                                                          |
-| ----------------- | ----------------------------------------------------------------------------- |
-| 15s after launch  | The first check, deliberately behind the window, auth and model catalog       |
-| Every 6 hours     | Because this app is left running for days, so "on launch" alone is not enough |
-| Check again       | On demand, from Settings > About and updates                                  |
+| When             | What                                                                          |
+| ---------------- | ----------------------------------------------------------------------------- |
+| 15s after launch | The first check, deliberately behind the window, auth and model catalog       |
+| Every 6 hours    | Because this app is left running for days, so "on launch" alone is not enough |
+| Check again      | On demand, from Settings > About and updates                                  |
 
 Nothing downloads or installs itself. `autoDownload` and `autoInstallOnAppQuit` are both off:
 the user presses Download, and then Restart. An install asks main what is in flight first - a
