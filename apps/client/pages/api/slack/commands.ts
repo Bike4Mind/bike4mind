@@ -312,8 +312,7 @@ async function createNotebookResponse(dbUser: IUserDocument, slackUserId: string
     );
 
     // Update user's slack settings
-    await updateUserSlackSettings(dbUser.id, {
-      slackUserId,
+    await updateUserSlackSettings(dbUser.id, slackUserId, {
       defaultNotebookId: newSession.id,
     });
 
@@ -370,8 +369,7 @@ async function setDefaultNotebookResponse(dbUser: IUserDocument, slackUserId: st
       };
     }
 
-    await updateUserSlackSettings(dbUser.id, {
-      slackUserId,
+    await updateUserSlackSettings(dbUser.id, slackUserId, {
       defaultNotebookId: notebookId,
     });
 
@@ -409,8 +407,7 @@ async function toggleAutoCreateResponse(dbUser: IUserDocument, slackUserId: stri
       newAutoCreate = !currentAutoCreate; // Toggle
     }
 
-    await updateUserSlackSettings(dbUser.id, {
-      slackUserId,
+    await updateUserSlackSettings(dbUser.id, slackUserId, {
       autoCreateNotebook: newAutoCreate,
     });
 

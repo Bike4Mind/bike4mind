@@ -963,8 +963,7 @@ async function handleCreateNotebook(dbUser: SlackDbUser, slackUserId: string, re
     );
 
     // Update user's slack settings with the new default notebook
-    await updateUserSlackSettings(dbUser.id, {
-      slackUserId,
+    await updateUserSlackSettings(dbUser.id, slackUserId, {
       defaultNotebookId: newSession.id,
     });
 
@@ -1127,8 +1126,7 @@ async function handleSetDefaultNotebook(dbUser: SlackDbUser, slackUserId: string
       };
     }
 
-    await updateUserSlackSettings(dbUser.id, {
-      slackUserId,
+    await updateUserSlackSettings(dbUser.id, slackUserId, {
       defaultNotebookId: notebookId,
     });
 
@@ -1150,8 +1148,7 @@ async function handleToggleAutoCreate(dbUser: SlackDbUser, slackUserId: string) 
     const slackSettings = dbUser.slackSettings || {};
     const newAutoCreate = !slackSettings.autoCreateNotebook;
 
-    await updateUserSlackSettings(dbUser.id, {
-      slackUserId,
+    await updateUserSlackSettings(dbUser.id, slackUserId, {
       autoCreateNotebook: newAutoCreate,
     });
 
@@ -1178,8 +1175,7 @@ async function handleNotebookSettingsSubmission(
     const autoCreate = values.auto_create_block?.auto_create_select?.selected_option?.value === 'true';
     const namePrefix = values.name_prefix_block?.name_prefix_input?.value || 'Slack Chat';
 
-    await updateUserSlackSettings(dbUser.id, {
-      slackUserId,
+    await updateUserSlackSettings(dbUser.id, slackUserId, {
       defaultNotebookId: notebookId,
       autoCreateNotebook: autoCreate,
       notebookNamePrefix: namePrefix,

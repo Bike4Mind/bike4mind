@@ -231,8 +231,34 @@ describe('Slack settings writers keep the stored user link', () => {
     });
   });
 
+  it.each(writers)('%s leaves a disconnect made mid-write in place', async (_name, write) => {
+    const original = User.findOneAndUpdate.bind(User) as (...args: unknown[]) => unknown;
+    let disconnected: Awaited<ReturnType<typeof storedSettings>>;
+    const spy = vi.spyOn(User, 'findOneAndUpdate');
+    spy.mockImplementationOnce(((...args: unknown[]) =>
+      (async () => {
+        expect(await patchSettings({ slackUserId: '' })).toBe(200);
+        disconnected = await storedSettings();
+        return original(...args);
+      })()) as never);
+
+    await write();
+
+    expect(spy).toHaveBeenCalled();
+    const settings = await storedSettings();
+    expect(settings).not.toHaveProperty('slackUserId');
+    expect(settings).not.toHaveProperty('slackTeamId');
+    expect(settings).toEqual(disconnected);
+  });
+
+  it('writes nothing when another Slack member is linked by then', async () => {
+    await updateUserSlackSettings(userId, 'U-other', { notebookNamePrefix: 'Prefix' });
+
+    expect(await storedSettings()).toMatchObject({ slackUserId: 'U1', notebookNamePrefix: 'Mine' });
+  });
+
   it.each([undefined, null])('removes only the field given as %s', async cleared => {
-    await updateUserSlackSettings(userId, {
+    await updateUserSlackSettings(userId, 'U1', {
       defaultNotebookId: cleared as undefined,
       notebookNamePrefix: 'Prefix',
     });
@@ -242,12 +268,13 @@ describe('Slack settings writers keep the stored user link', () => {
     expect(settings).not.toHaveProperty('defaultNotebookId');
   });
 
-  it('writes the preference for an account with no stored slackSettings', async () => {
+  it('does not create slackSettings on an account that has none', async () => {
     await User.collection.updateOne({ _id: new mongoose.Types.ObjectId(userId) }, { $unset: { slackSettings: 1 } });
 
     await getOrCreateNotebookForSlackUser(userId, 'U1', 'hello', 'C1');
 
-    expect(await storedSettings()).toMatchObject({ slackUserId: 'U1', defaultNotebookId: newNotebook });
+    const user = await User.collection.findOne({ _id: new mongoose.Types.ObjectId(userId) });
+    expect(user).not.toHaveProperty('slackSettings');
   });
 
   it('keeps the token on a profile settings save', async () => {

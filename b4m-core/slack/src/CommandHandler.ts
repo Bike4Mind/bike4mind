@@ -276,8 +276,7 @@ export class CommandHandler {
         return `Notebook \`${notebookId}\` not found or doesn't belong to you.`;
       }
 
-      await updateUserSlackSettings(this.user.id, {
-        slackUserId,
+      await updateUserSlackSettings(this.user.id, slackUserId, {
         defaultNotebookId: notebookId,
       });
 
