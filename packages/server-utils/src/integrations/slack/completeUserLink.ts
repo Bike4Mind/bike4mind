@@ -3,6 +3,7 @@ import { User, userRepository } from '@bike4mind/database/auth';
 import { orgSlackWorkspaceRepository, slackDevWorkspaceRepository } from '@bike4mind/database/infra';
 import { Logger } from '@bike4mind/observability';
 import { encryptToken } from '../../security/tokenEncryption';
+import { revokeSlackUserToken } from './revokeUserToken';
 import type { IntegrationAuditLogger } from '../integrationAuditLogger';
 
 const logger = new Logger();
@@ -123,12 +124,19 @@ export async function completeSlackUserLink({
     (await orgSlackWorkspaceRepository.findBySlackTeamId(slackTeamId));
   if (!installed) {
     logger.info('User authenticated with unconfigured Slack workspace', { slackTeamId, userId });
+    // Nobody can use the access just granted. Slack may give the same token to every approval by one
+    // person, so it is ended only while no account here has a link to that person.
+    const grantedToken = tokenData.authed_user?.access_token;
+    if (grantedToken && !(await User.exists({ 'slackSettings.slackUserId': slackUserId }))) {
+      await revokeSlackUserToken(grantedToken);
+    }
     return fail('workspace_not_connected');
   }
 
   const existingUser = await userRepository.findBySlackUserId(slackUserId);
   if (existingUser && existingUser.id !== userId) {
     logger.info('Slack ID already linked to another user', { slackUserId, requestingUserId: userId });
+    // The access just granted is left alone: it can be the token the other account's link works with.
     return fail('already_linked');
   }
 

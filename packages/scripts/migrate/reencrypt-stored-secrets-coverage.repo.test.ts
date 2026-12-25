@@ -229,6 +229,11 @@ const REVIEWED_ENCRYPT_SITES: Record<string, { calls: number; writes: readonly s
     calls: 2,
     writes: [MCP_OAUTH_ACCESS, MCP_OAUTH_REFRESH],
   },
+  'packages/server-utils/src/integrations/slack/desktopLinkCode.ts': {
+    calls: 1,
+    writes: [],
+    note: 'Seals a one-time code for the way through the browser; stores nothing.',
+  },
   'packages/server-utils/src/security/tokenEncryption.ts': {
     calls: 4,
     writes: [],

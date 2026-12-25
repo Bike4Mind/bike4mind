@@ -1,71 +1,68 @@
+import { SLACK_USER_LINK_PATHS } from '@bike4mind/common/slack/userLink';
 import { User } from '@bike4mind/database/auth';
 import { Logger } from '@bike4mind/observability';
 import { decryptToken } from '../../security/tokenEncryption';
+import { revokeSlackUserToken } from './revokeUserToken';
 
 const logger = new Logger();
-const REVOKE_TIMEOUT_MS = 10_000;
 
-/** Slack's answers for a token that no longer works, so there is nothing left to revoke. */
-const ALREADY_DEAD = new Set([
-  'token_revoked',
-  'token_expired',
-  'invalid_auth',
-  'not_authed',
-  'account_inactive',
-  'user_removed_from_team',
-]);
+/** Each pass loses only to a write between its read and its update. */
+const MAX_PASSES = 3;
 
-/** True once Slack no longer honours the token. */
-async function revokeWithSlack(token: string): Promise<boolean> {
+export type DisconnectUserLinkResult =
+  /** The link is gone. `revoked` is false when Slack did not confirm ending the access it gave. */
+  | { status: 'disconnected'; revoked: boolean }
+  /** Slack did not confirm, so the link was kept. */
+  | { status: 'unconfirmed' }
+  /** Another link was made meanwhile and is still there. */
+  | { status: 'still_linked' };
+
+const UNSET_LINK = Object.fromEntries(SLACK_USER_LINK_PATHS.map(path => [path, 1 as const]));
+
+function readToken(stored: string, userId: string): string | null {
   try {
-    const response = await fetch('https://slack.com/api/auth.revoke', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS),
-    });
-    const body = await response.json();
-    if (body?.ok || ALREADY_DEAD.has(body?.error)) return true;
-    logger.warn('Slack did not revoke a user token', { status: response.status, error: body?.error ?? null });
-  } catch (error) {
-    logger.warn('Slack could not be reached to revoke a user token', {
-      error: error instanceof Error ? error.name : 'unknown',
-    });
+    return decryptToken(stored);
+  } catch {
+    logger.warn('Stored Slack user token is unreadable', { userId });
+    return null;
   }
-  return false;
 }
 
 /**
- * Revokes the user's Slack token with Slack, then removes the link. False when Slack could not revoke
- * it: the link is kept, so the user can try again. Other Slack preferences stay, ready for a reconnect.
+ * Ends the user's Slack access with Slack, then removes the link. When Slack does not confirm, the link
+ * is kept unless `withoutSlack` asks to remove it anyway. Other Slack preferences stay for a reconnect.
  */
-export async function disconnectSlackUserLink(userId: string): Promise<boolean> {
-  const user = await User.findById(userId).select('slackSettings.slackUserId +slackSettings.slackUserToken');
-  const stored = user?.slackSettings?.slackUserToken;
-  if (stored) {
-    let token: string | null = null;
-    try {
-      token = decryptToken(stored);
-    } catch {
-      logger.warn('Stored Slack user token is unreadable; removing the link without revoking it', { userId });
-    }
-    if (token && !(await revokeWithSlack(token))) return false;
-  }
+export async function disconnectSlackUserLink(
+  userId: string,
+  { withoutSlack = false }: { withoutSlack?: boolean } = {}
+): Promise<DisconnectUserLinkResult> {
+  let first: { token: string | null; revoked: boolean } | null = null;
 
-  // Matched on the token just revoked, so a link made meanwhile in another window is left alone.
-  await User.updateOne(
-    { _id: userId, 'slackSettings.slackUserToken': stored ?? null },
-    {
-      $unset: {
-        'slackSettings.slackUserId': 1,
-        'slackSettings.slackTeamId': 1,
-        'slackSettings.slackUserToken': 1,
-        'slackSettings.slackUserScopes': 1,
-        'slackSettings.slackTeamDomain': 1,
-        'slackSettings.slackDisplayName': 1,
-        'slackSettings.slackLinkedAt': 1,
-      },
-    },
-    { runValidators: true }
-  );
-  return true;
+  for (let pass = 0; pass < MAX_PASSES; pass += 1) {
+    const user = await User.findById(userId).select('slackSettings.slackUserId +slackSettings.slackUserToken');
+    const stored = user?.slackSettings?.slackUserToken;
+    if (!stored && !user?.slackSettings?.slackUserId) {
+      return { status: 'disconnected', revoked: first?.revoked ?? true };
+    }
+
+    const token = stored ? readToken(stored, userId) : null;
+    if (!first) {
+      const revoked = stored ? token !== null && (await revokeSlackUserToken(token)) : true;
+      if (!revoked && !withoutSlack) return { status: 'unconfirmed' };
+      first = { token, revoked };
+    } else if (token !== first.token) {
+      // Not the access this call ended, so it is not this call's to remove.
+      return { status: 'still_linked' };
+    }
+
+    // Matched on the stored value just read, so a link made since then is not removed unread. A
+    // reconnect can store the same token again under a new ciphertext, which the next pass compares.
+    const removed = await User.updateOne(
+      { _id: userId, 'slackSettings.slackUserToken': stored ?? null },
+      { $unset: UNSET_LINK },
+      { runValidators: true }
+    );
+    if (removed.matchedCount > 0) return { status: 'disconnected', revoked: first.revoked };
+  }
+  return { status: 'still_linked' };
 }

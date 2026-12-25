@@ -3,7 +3,7 @@ initializeSlackPackage();
 
 import { Logger } from '@bike4mind/observability';
 import { baseApi } from '@server/middlewares/baseApi';
-import { SLACK_DESKTOP_LOOPBACK_PATH } from '@bike4mind/common/slack/userLink';
+import { SLACK_DESKTOP_LOOPBACK_PATH, SLACK_DESKTOP_SEALED_CODE_PARAM } from '@bike4mind/common/slack/userLink';
 import {
   getOAuthWorkspaceWithCredentials,
   buildUserLinkRedirectUri,
@@ -12,6 +12,7 @@ import {
   verifyUserLinkStateToken,
 } from '@bike4mind/slack';
 import { completeSlackUserLink } from '@bike4mind/server-utils/integrations/slack/completeUserLink';
+import { sealSlackCode } from '@bike4mind/server-utils/integrations/slack/desktopLinkCode';
 import { consumeStateNonce, NONCE_SLOT } from '@bike4mind/server-utils/auth/oauthFlowCookie';
 import { IntegrationAuditLogger } from '@bike4mind/server-utils/integrations/integrationAuditLogger';
 import { randomUUID } from 'crypto';
@@ -57,7 +58,7 @@ const handler = baseApi({ auth: false }).get(async (req, res) => {
   });
 
   // A link started from Desktop finishes there: this browser only carries Slack's answer to the app
-  // listening on this computer, which holds what the completion route asks for.
+  // listening on this computer, sealed so that only the flow it was given for can use it.
   if (typeof state === 'string' && isDesktopUserLinkState(state)) {
     const claims = verifyDesktopUserLinkStateToken(state);
     if (!claims) {
@@ -66,8 +67,9 @@ const handler = baseApi({ auth: false }).get(async (req, res) => {
     }
     const loopback = new URL(`http://127.0.0.1:${claims.port}${SLACK_DESKTOP_LOOPBACK_PATH}`);
     loopback.searchParams.set('state', state);
-    if (typeof code === 'string' && !error) loopback.searchParams.set('code', code);
-    else loopback.searchParams.set('error', error === 'access_denied' ? 'access_denied' : 'oauth_error');
+    if (typeof code === 'string' && !error) {
+      loopback.searchParams.set(SLACK_DESKTOP_SEALED_CODE_PARAM, sealSlackCode(code, claims.handle));
+    } else loopback.searchParams.set('error', error === 'access_denied' ? 'access_denied' : 'oauth_error');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     return res.redirect(loopback.toString());

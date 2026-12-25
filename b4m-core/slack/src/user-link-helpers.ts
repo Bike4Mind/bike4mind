@@ -29,6 +29,8 @@ export interface UserLinkStatePayload extends BaseStatePayload {
 /** State of a link started from Desktop: bound to the app by `codeChallenge`, not to a browser cookie. */
 export interface DesktopUserLinkStatePayload extends UserLinkStatePayload {
   workspaceId: string;
+  /** Unique to this flow; Slack's code is sealed for it. */
+  handle: string;
   /** Loopback port the app listens on for the answer. */
   port: number;
   codeChallenge: string;
@@ -174,7 +176,7 @@ export function isDesktopUserLinkState(state: string): boolean {
   }
 }
 
-/** The payload of a valid Desktop state, or null. Holding one is not enough to link: see desktopVerifierMatches. */
+/** The payload of a valid Desktop state, or null. Holding one is not enough to link: `complete` also asks for the verifier and the sealed code. */
 export function verifyDesktopUserLinkStateToken(state: string): DesktopUserLinkStatePayload | null {
   const { jwtStateStore } = getSlackDeps();
   const result = jwtStateStore.verifyStateToken<DesktopUserLinkStatePayload>(state, {

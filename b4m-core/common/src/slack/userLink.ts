@@ -64,13 +64,27 @@ export const SlackConnectionStatusResponseSchema = z.object({
 
 export type SlackConnectionStatusResponse = z.infer<typeof SlackConnectionStatusResponseSchema>;
 
+/** Everything a Slack user link stores. Whatever ends the link removes all of it. */
+export const SLACK_USER_LINK_PATHS = [
+  'slackSettings.slackUserId',
+  'slackSettings.slackTeamId',
+  'slackSettings.slackUserToken',
+  'slackSettings.slackUserScopes',
+  'slackSettings.slackTeamDomain',
+  'slackSettings.slackDisplayName',
+  'slackSettings.slackLinkedAt',
+] as const;
+
 /**
  * Desktop's link flow. The browser that approves in Slack is not the client that asked, so the flow is
- * bound to the app instead: `codeChallenge` is the base64url SHA-256 of a verifier only the app holds,
- * the callback hands Slack's one-time code to the app's own loopback port, and the app completes the
- * link with the code, the verifier and the session of the user who started it.
+ * bound to the app: `codeChallenge` is the base64url SHA-256 of a verifier only the app holds. The
+ * callback encrypts Slack's one-time code for that one flow and sends the browser to the app's loopback
+ * port with it. The app completes the link with the sealed code, the verifier and the session of the
+ * user who started it; the server opens the code only for the flow it was sealed for.
  */
 export const SLACK_DESKTOP_LOOPBACK_PATH = '/slack/callback';
+/** Query parameter of the loopback address that carries the sealed code. */
+export const SLACK_DESKTOP_SEALED_CODE_PARAM = 'sealed_code';
 
 export const SlackDesktopLinkStartSchema = z.object({
   port: z.number().int().min(1024).max(65535),
@@ -78,11 +92,18 @@ export const SlackDesktopLinkStartSchema = z.object({
 });
 
 export const SlackDesktopLinkCompleteSchema = z.object({
-  code: z.string().min(1).max(2048),
+  sealedCode: z
+    .string()
+    .max(4096)
+    .regex(/^v2:[a-f0-9]{32}:[a-f0-9]{32}:[a-f0-9]+$/),
   state: z.string().min(1).max(4096),
   codeVerifier: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
 });
 
+/** `withoutSlack` removes the link although Slack did not confirm that it ended the access. */
+export const SlackUserLinkDisconnectSchema = z.object({ withoutSlack: z.boolean().default(false) });
+
+export type SlackUserLinkDisconnect = z.infer<typeof SlackUserLinkDisconnectSchema>;
 export type SlackDesktopLinkStart = z.infer<typeof SlackDesktopLinkStartSchema>;
 export type SlackDesktopLinkComplete = z.infer<typeof SlackDesktopLinkCompleteSchema>;
 
