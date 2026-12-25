@@ -618,7 +618,7 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/artifacts` | GET, POST | jwt+key | `admin:*`, `notebooks:read`, `notebooks:write` | - | no | - | 6: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactCreator.tsx`, `components/artifacts/ArtifactGallery.tsx` +3 more |
 | `/api/artifacts/[id]` | GET, PUT, DELETE | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 6: `components/Knowledge/KnowledgeViewer.tsx`, `components/artifacts/ArtifactGallery.tsx`, `components/artifacts/library/useArtifactActions.tsx` +3 more |
-| `/api/artifacts/[id]/versions` | GET, POST | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 1: `hooks/data/artifacts.ts` |
+| `/api/artifacts/[id]/versions` | GET, POST | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 2: `hooks/data/artifacts.ts`, `hooks/data/orgArtifacts.ts` |
 | `/api/artifacts/[id]/versions/[version]` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 3: `components/Knowledge/PythonArtifactViewer.tsx`, `components/Knowledge/ReactArtifactViewer.tsx`, `hooks/data/artifacts.ts` |
 | `/api/artifacts/by-identifier` | GET | jwt | - | - | no | - | 1: `utils/artifactPersistence.ts` |
 | `/api/artifacts/search` | GET | jwt+key | `notebooks:read`, `notebooks:write` | - | no | - | 0 |
@@ -1296,19 +1296,19 @@ are left out of this file so that branches adding different routes do not confli
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/org-artifact-sandbox` | GET | handler | - | - | no | - | 0 |
+| `/api/org-artifact-sandbox` | GET | handler | - | - | no | - | 1: `components/artifacts/organization/OrgArtifactFrame.tsx` |
 
 ### org-artifacts
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/api/org-artifacts` | GET, POST | jwt | - | - | no | - | 0 |
-| `/api/org-artifacts/[id]` | GET, PUT, DELETE | jwt | - | - | no | - | 0 |
+| `/api/org-artifacts` | GET, POST | jwt | - | - | no | - | 1: `hooks/data/orgArtifacts.ts` |
+| `/api/org-artifacts/[id]` | GET, PUT, DELETE | jwt | - | - | no | - | 1: `hooks/data/orgArtifacts.ts` |
 | `/api/org-artifacts/[id]/access` | GET, PUT | jwt | - | - | no | - | 0 |
 | `/api/org-artifacts/[id]/restore` | POST | jwt | - | - | no | - | 0 |
 | `/api/org-artifacts/[id]/undo` | POST | jwt | - | - | no | - | 0 |
 | `/api/org-artifacts/[id]/versions` | DELETE | jwt | - | - | no | - | 0 |
-| `/api/org-artifacts/preview` | POST | jwt | - | - | no | - | 0 |
+| `/api/org-artifacts/preview` | POST | jwt | - | - | no | - | 1: `hooks/data/orgArtifacts.ts` |
 
 ### organization-library
 

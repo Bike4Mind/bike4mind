@@ -59,6 +59,8 @@ async function fetchArtifactContent(target: ArtifactActionTarget): Promise<strin
 }
 
 export type UseArtifactActionsOptions = {
+  /** Whether the caller owns the artifacts it shows. A reader is offered no actions, so nothing is fetched for them. */
+  isOwner: boolean;
   /** Runs after a delete lands, e.g. to leave the deleted artifact's page. */
   onDeleted?: (target: ArtifactActionTarget) => void | Promise<void>;
 };
@@ -69,7 +71,7 @@ export type UseArtifactActionsOptions = {
  * link, unpublish, rename, download and delete, plus the page-row variants for live pages that have
  * no artifact (published replies, files and orphaned pages). Render `dialogs` once; the handlers open them.
  */
-export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}) {
+export function useArtifactActions({ isOwner, onDeleted }: UseArtifactActionsOptions) {
   const queryClient = useQueryClient();
   const invalidateLiveState = useInvalidateArtifactLiveState();
   const currentUser = useUser(state => state.currentUser);
@@ -81,7 +83,9 @@ export function useArtifactActions({ onDeleted }: UseArtifactActionsOptions = {}
   const [dialog, setDialog] = useState<PendingDialog>(null);
   const [pageModal, setPageModal] = useState<ArtifactPageModalTarget | null>(null);
   const publishingRef = useRef(false);
-  const { organizations: shareOrganizations } = useOrgArtifactList();
+  const { organizations } = useOrgArtifactList({ enabled: isOwner });
+  // A disabled query still returns what another page cached.
+  const shareOrganizations = isOwner ? organizations : [];
 
   const refreshArtifact = useCallback(
     (artifactId: string) =>
