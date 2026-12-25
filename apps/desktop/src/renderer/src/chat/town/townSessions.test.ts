@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatSessionStatus, ChatSessionSummary } from '@shared/chat';
-import { TOWN_MAX_SESSIONS } from '@shared/town';
-import { townSessions, townUser } from './townSessions';
+import type { ChatArtifactSummary, ChatSessionStatus, ChatSessionSummary } from '@shared/chat';
+import { TOWN_MAX_ARTIFACTS, TOWN_MAX_CHATS, TOWN_MAX_SESSIONS } from '@shared/town';
+import { townArtifacts, townChats, townSessions, townUser } from './townSessions';
 
 const session = (id: string, over: Partial<ChatSessionSummary> = {}) =>
   ({
@@ -50,6 +50,60 @@ describe('townSessions', () => {
     expect(title('Mail someone@example.com')).toBe('Mail [email]');
     expect(title('Read https://example.com/a/b and/or c')).toBe('Read https://example.com/a/b and/or c');
     expect(title('  ')).toBe('Untitled session');
+  });
+});
+
+describe('townChats', () => {
+  it('sends id and title of unarchived chats, newest first and capped', () => {
+    const chat = (id: string, over: Partial<ChatSessionSummary> = {}) => session(id, { mode: 'chat', ...over });
+    const many = Array.from({ length: TOWN_MAX_CHATS + 5 }, (_, index) => chat(`c${index}`));
+    const rows = townChats([
+      session('code'),
+      chat('gone', { archived: true }),
+      ...many,
+      chat('new', { updatedAt: '2026-10-02T00:00:00.000Z', title: 'Ask sam@example.com about /Users/sam/plan.md' }),
+    ]);
+    expect(rows).toHaveLength(TOWN_MAX_CHATS);
+    expect(rows[0]).toEqual({ id: 'new', title: 'Ask [email] about plan.md' });
+    expect(rows.some(row => row.id === 'code' || row.id === 'gone')).toBe(false);
+    expect(townChats([chat('a')], true)).toEqual([{ id: 'a', title: 'Chat 1' }]);
+  });
+});
+
+describe('townArtifacts', () => {
+  const artifact = (id: string, over: Partial<ChatArtifactSummary> = {}) =>
+    ({
+      id,
+      title: `Title ${id}`,
+      type: 'html',
+      description: 'private',
+      origin: 'desktop',
+      ...over,
+    }) as ChatArtifactSummary;
+
+  it('sends id, title, type and a conversation this app still has', () => {
+    const rows = townArtifacts(
+      [
+        artifact('a', { desktopSessionId: 's1', title: 'From /Users/sam/page.html by sam@example.com' }),
+        artifact('b', { desktopSessionId: 'elsewhere' }),
+        artifact('c', { desktopSessionId: 'old', title: ' ' }),
+        artifact('d', { type: 'react' }),
+      ],
+      [session('s1'), session('old', { archived: true })]
+    );
+    expect(rows).toEqual([
+      { id: 'a', title: 'From page.html by [email]', type: 'html', sessionId: 's1' },
+      { id: 'b', title: 'Title b', type: 'html', sessionId: null },
+      { id: 'c', title: 'Untitled artifact', type: 'html', sessionId: null },
+      { id: 'd', title: 'Title d', type: 'react', sessionId: null },
+    ]);
+  });
+
+  it('is capped, and names nothing in Presenter mode', () => {
+    const many = Array.from({ length: TOWN_MAX_ARTIFACTS + 5 }, (_, index) => artifact(`a${index}`));
+    const rows = townArtifacts(many, [], true);
+    expect(rows).toHaveLength(TOWN_MAX_ARTIFACTS);
+    expect(rows[1]).toEqual({ id: 'a1', title: 'Artifact 2', type: 'html', sessionId: null });
   });
 });
 

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOWN_ORIGIN, type TownChord, type TownLiveEvent, type TownPrepared, type TownResponse } from '@shared/town';
-import { SESSIONS_INTERVAL_MS } from './TownFrame';
+import { SNAPSHOT_INTERVAL_MS } from './TownFrame';
 import { TOWN_READY_TIMEOUT_MS, TownPlace } from './TownPlace';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -22,6 +22,7 @@ const api = {
   availability: vi.fn(async () => 'available' as const),
   prepare: vi.fn(async (): Promise<TownPrepared> => ({ ok: true })),
   request: vi.fn(async (): Promise<TownResponse> => ({ ok: true, status: 200, data: [1] })),
+  portrait: vi.fn(async (): Promise<string | null> => 'data:image/png;base64,AA=='),
   openExternal: vi.fn(async () => undefined),
   setVisible: vi.fn(async () => undefined),
   onLive: (listener: typeof pushLive) => {
@@ -34,7 +35,10 @@ const api = {
   },
 };
 const SESSION = { id: 's1', title: 'One', project: 'app', state: 'working' as const };
+const CHAT = { id: 'c1', title: 'Talk' };
+const ARTIFACT = { id: 'a1', title: 'Page', type: 'html', sessionId: null };
 const onOpenSession = vi.fn();
+const onOpenArtifact = vi.fn();
 
 let host: HTMLElement;
 let root: Root;
@@ -54,8 +58,11 @@ async function render(props: Partial<ComponentProps<typeof TownPlace>> = {}) {
           api={api}
           user={{ id: 'u1', name: 'Sam', isAdmin: false }}
           sessions={[SESSION]}
+          chats={[CHAT]}
+          artifacts={[ARTIFACT]}
           active
           onOpenSession={onOpenSession}
+          onOpenArtifact={onOpenArtifact}
           {...props}
         />
       </CssVarsProvider>
@@ -102,7 +109,7 @@ describe('the frame', () => {
     expect(frame()!.getAttribute('allow')).toBe('clipboard-write; autoplay');
   });
 
-  it('gets the account, the look and the sessions once it is ready, addressed to its origin', async () => {
+  it('gets the account, the look and the three lists once it is ready, addressed to its origin', async () => {
     await render();
     expect(find('town-loading')).not.toBeNull();
     await ready();
@@ -118,6 +125,8 @@ describe('the frame', () => {
       },
     ]);
     expect(messages('sessions')).toEqual([{ town: 1, kind: 'sessions', sessions: [SESSION] }]);
+    expect(messages('chats')).toEqual([{ town: 1, kind: 'chats', chats: [CHAT] }]);
+    expect(messages('artifacts')).toEqual([{ town: 1, kind: 'artifacts', artifacts: [ARTIFACT] }]);
     for (const [, target] of posted.mock.calls) expect(target).toBe(TOWN_ORIGIN);
   });
 });
@@ -161,6 +170,45 @@ describe('messages', () => {
     expect(api.openExternal).toHaveBeenCalledExactlyOnceWith('https://example.com/');
   });
 
+  it('opens a chat or an artifact it was shown, each by its own kind, and only while the user is acting', async () => {
+    await render();
+    await ready();
+    await say({ town: 1, kind: 'open-artifact', artifactId: 'other' });
+    await say({ town: 1, kind: 'open-artifact', artifactId: 'c1' });
+    await say({ town: 1, kind: 'open-session', sessionId: 'a1' });
+    activation.isActive = false;
+    await say({ town: 1, kind: 'open-artifact', artifactId: 'a1' });
+    await say({ town: 1, kind: 'open-session', sessionId: 'c1' });
+    expect(onOpenSession).not.toHaveBeenCalled();
+    expect(onOpenArtifact).not.toHaveBeenCalled();
+    activation.isActive = true;
+    await say({ town: 1, kind: 'open-artifact', artifactId: 'a1' });
+    await say({ town: 1, kind: 'open-session', sessionId: 'c1' });
+    expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith('a1');
+    expect(onOpenSession).toHaveBeenCalledExactlyOnceWith('c1');
+    await render({ artifacts: [], chats: [] });
+    await say({ town: 1, kind: 'open-artifact', artifactId: 'a1' });
+    await say({ town: 1, kind: 'open-session', sessionId: 'c1' });
+    expect(onOpenArtifact).toHaveBeenCalledTimes(1);
+    expect(onOpenSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers every portrait request under its id, without a picture when there is none', async () => {
+    await render();
+    await ready();
+    await say({ town: 1, kind: 'portrait', id: 'p1', login: 'sam' });
+    api.portrait.mockResolvedValueOnce(null);
+    await say({ town: 1, kind: 'portrait', id: 'p2', login: 'not a login' });
+    api.portrait.mockRejectedValueOnce(new Error('gone'));
+    await say({ town: 1, kind: 'portrait', id: 'p3', login: 'kim' });
+    expect(api.portrait).toHaveBeenNthCalledWith(1, 'sam');
+    expect(messages('portrait')).toEqual([
+      { town: 1, kind: 'portrait', id: 'p1', dataUrl: 'data:image/png;base64,AA==' },
+      { town: 1, kind: 'portrait', id: 'p2' },
+      { town: 1, kind: 'portrait', id: 'p3' },
+    ]);
+  });
+
   it('passes realtime events on, and plays a chord back on the shell window', async () => {
     await render();
     await ready();
@@ -182,7 +230,7 @@ describe('snapshots and visibility', () => {
     await render({ sessions: [{ ...SESSION, title: 'Two' }] });
     await render({ sessions: [{ ...SESSION, title: 'Three' }] });
     expect(messages('sessions')).toHaveLength(1);
-    await act(async () => void vi.advanceTimersByTime(SESSIONS_INTERVAL_MS));
+    await act(async () => void vi.advanceTimersByTime(SNAPSHOT_INTERVAL_MS));
     expect(messages('sessions').slice(1)).toEqual([
       { town: 1, kind: 'sessions', sessions: [{ ...SESSION, title: 'Three' }] },
     ]);

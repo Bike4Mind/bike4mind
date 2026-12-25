@@ -5,13 +5,13 @@
   "files": [
     {
       "path": "index.html",
-      "size": 424,
-      "sha256": "b6beebf5f30cb7ea100426bde34460e0fa13d5de3aedec53966ac739c6e05bdc"
+      "size": 511,
+      "sha256": "9bd38da044e34fffa8b88b9d13a2e3a4532ed2314a6db07c7303431322be6f4c"
     },
     {
       "path": "page.js",
-      "size": 2000,
-      "sha256": "baf2e4fb8d354803df2de0a570fc7392688c3e3520cff12bc8a15b84c336dd02"
+      "size": 2568,
+      "sha256": "2500892218dd1ff6031903e508df16892093c9f2a052440d0a610adeb9d43c40"
     },
     {
       "path": "style.css",

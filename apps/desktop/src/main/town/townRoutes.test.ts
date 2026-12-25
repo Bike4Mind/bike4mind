@@ -19,6 +19,10 @@ describe('townRouteFor', () => {
     ['POST', '/api/ai/barkeep-chat'],
     ['POST', '/api/sessions/create'],
     ['GET', '/api/settings/fetch'],
+    ['GET', '/api/premium-pi/cached-team-activity'],
+    ['GET', '/api/premium-pi/team-activity'],
+    ['GET', '/api/premium-pi/member-metrics?login=sam-example'],
+    ['GET', '/api/premium-pi/developer-activity?login=Sam99_example'],
   ])('sends %s %s as written', (method, path) => {
     expect(townRouteFor(method, path)?.url).toBe(path);
   });
@@ -73,6 +77,8 @@ describe('townRouteFor', () => {
     ['GET', '/api/cc-bridge/command'],
     ['PUT', '/api/ai/barkeep-chat'],
     ['GET', '/api/sessions/create'],
+    ['POST', '/api/premium-pi/team-activity'],
+    ['DELETE', '/api/premium-pi/member-metrics?login=sam'],
   ])('refuses %s %s, a listed path with another method', (method, path) => {
     expect(townRouteFor(method, path)).toBeNull();
   });
@@ -94,6 +100,48 @@ describe('townRouteFor', () => {
   it('takes the settings with no query', () => {
     expect(townRouteFor('GET', '/api/settings/fetch?all=1')).toBeNull();
     expect(townRouteFor('GET', '/api/settings/fetch?')).toBeNull();
+  });
+
+  it('takes the team activity with no query, and no neighbour of it', () => {
+    for (const tail of [
+      'cached-team-activity?',
+      'team-activity?login=sam',
+      'team-activity?refresh=true',
+      'team-activity/',
+      'team-activity/sam',
+      'team-activityx',
+      'repos',
+    ]) {
+      expect(townRouteFor('GET', `/api/premium-pi/${tail}`), tail).toBeNull();
+    }
+  });
+
+  it.each(['member-metrics', 'developer-activity'])('takes %s for one GitHub login and nothing else', route => {
+    for (const query of [
+      '',
+      '?',
+      '?login=',
+      '?login',
+      '?user=sam',
+      '?Login=sam',
+      '?login=sam&login=kim',
+      '?login=sam&days=30',
+      '?days=30&login=sam',
+      '?login=sam&',
+      '?login=s%61m',
+      '?login=sam%26days=30',
+      '?login=sam+kim',
+      '?login=-sam',
+      '?login=sam-',
+      '?login=sam--kim',
+      '?login=sam.kim',
+      '?login=sam[bot]',
+      '?login=../sam',
+      `?login=${'a'.repeat(40)}`,
+    ]) {
+      expect(townRouteFor('GET', `/api/premium-pi/${route}${query}`), query).toBeNull();
+    }
+    expect(townRouteFor('GET', `/api/premium-pi/${route}?login=${'a'.repeat(39)}`)).not.toBeNull();
   });
 
   it('allows a larger body on the two scene routes alone', () => {

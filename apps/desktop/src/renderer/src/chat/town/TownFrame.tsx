@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Box from '@mui/joy/Box';
 import { useTheme } from '@mui/joy/styles';
 import {
@@ -6,13 +6,15 @@ import {
   TOWN_URL,
   townFrameMessageSchema,
   type TownApi,
+  type TownArtifact,
+  type TownChat,
   type TownHostMessage,
   type TownSession,
   type TownUser,
 } from '@shared/town';
 
-/** At most one session snapshot this often (ms); a busy turn moves the status feed far faster. */
-export const SESSIONS_INTERVAL_MS = 500;
+/** At most one snapshot of a kind this often (ms); a busy turn moves the status feed far faster. */
+export const SNAPSHOT_INTERVAL_MS = 500;
 
 /**
  * The page needs its own origin for storage and for the scripts its CSP names as `'self'`.
@@ -40,18 +42,44 @@ function useReducedMotion(): boolean {
 /** A click or key press just now, in this window or the frame inside it. */
 const userIsActing = () => navigator.userActivation?.isActive ?? true;
 
+const lists = (id: string, ...rows: { id: string }[][]) => rows.some(list => list.some(row => row.id === id));
+
+type Post = (message: TownHostMessage) => void;
+type Snapshot = Extract<TownHostMessage, { kind: 'sessions' | 'chats' | 'artifacts' }>;
+
+/** Sends a list whole, each time the page says it is ready and whenever what is in it changes. */
+function useSnapshot(ready: number, post: Post, message: Snapshot) {
+  const snapshot = JSON.stringify(message);
+  const sent = useRef({ ready: 0, snapshot: '', at: 0 });
+  useEffect(() => {
+    if (!ready || (sent.current.ready === ready && sent.current.snapshot === snapshot)) return;
+    const wait = sent.current.ready === ready ? sent.current.at + SNAPSHOT_INTERVAL_MS - Date.now() : 0;
+    const timer = setTimeout(
+      () => {
+        sent.current = { ready, snapshot, at: Date.now() };
+        post(JSON.parse(snapshot) as Snapshot);
+      },
+      Math.max(0, wait)
+    );
+    return () => clearTimeout(timer);
+  }, [ready, post, snapshot]);
+}
+
 interface TownFrameProps {
   api: TownApi;
   user: TownUser;
-  sessions: readonly TownSession[];
+  sessions: TownSession[];
+  chats: TownChat[];
+  artifacts: TownArtifact[];
   visible: boolean;
   onReady(): void;
   onOpenSession(sessionId: string): void;
+  onOpenArtifact(artifactId: string): void;
 }
 
 /** The framed page and the messages to and from it. Main decides what a request may do; this checks who asks. */
 export function TownFrame(props: TownFrameProps) {
-  const { api, sessions, visible } = props;
+  const { api, sessions, chats, artifacts, visible } = props;
   const { id, name, isAdmin } = props.user;
   const theme = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
   const reducedMotion = useReducedMotion();
@@ -60,7 +88,7 @@ export function TownFrame(props: TownFrameProps) {
   const [ready, setReady] = useState(0);
   const latest = useRef(props);
   latest.current = props;
-  const post = useRef((message: TownHostMessage) => {
+  const post = useRef<Post>(message => {
     frame.current?.contentWindow?.postMessage({ town: 1, ...message }, TOWN_ORIGIN);
   }).current;
 
@@ -71,6 +99,10 @@ export function TownFrame(props: TownFrameProps) {
         .request(request)
         .catch(() => ({ ok: false, status: 0, error: 'The request could not be sent.' }));
       if (live) post({ kind: 'response', id: requestId, ...response });
+    };
+    const portrait = async (requestId: string, login: string) => {
+      const dataUrl = await latest.current.api.portrait(login).catch(() => null);
+      if (live) post({ kind: 'portrait', id: requestId, ...(dataUrl ? { dataUrl } : {}) });
     };
     const onMessage = (event: MessageEvent<unknown>) => {
       if (!frame.current || event.source !== frame.current.contentWindow || event.origin !== TOWN_ORIGIN) return;
@@ -90,8 +122,15 @@ export function TownFrame(props: TownFrameProps) {
           });
           return;
         case 'open-session':
-          if (userIsActing() && latest.current.sessions.some(session => session.id === message.sessionId))
+          if (userIsActing() && lists(message.sessionId, latest.current.sessions, latest.current.chats))
             latest.current.onOpenSession(message.sessionId);
+          return;
+        case 'open-artifact':
+          if (userIsActing() && lists(message.artifactId, latest.current.artifacts))
+            latest.current.onOpenArtifact(message.artifactId);
+          return;
+        case 'portrait':
+          void portrait(message.id, message.login);
           return;
         case 'open-external':
           if (userIsActing()) void latest.current.api.openExternal(message.url);
@@ -139,20 +178,9 @@ export function TownFrame(props: TownFrameProps) {
     };
   }, [api, ready, visible]);
 
-  const snapshot = useMemo(() => JSON.stringify(sessions), [sessions]);
-  const sent = useRef<{ ready: number; snapshot: string; at: number }>({ ready: 0, snapshot: '', at: 0 });
-  useEffect(() => {
-    if (!ready || (sent.current.ready === ready && sent.current.snapshot === snapshot)) return;
-    const wait = sent.current.ready === ready ? sent.current.at + SESSIONS_INTERVAL_MS - Date.now() : 0;
-    const timer = setTimeout(
-      () => {
-        sent.current = { ready, snapshot, at: Date.now() };
-        post({ kind: 'sessions', sessions: JSON.parse(snapshot) as TownSession[] });
-      },
-      Math.max(0, wait)
-    );
-    return () => clearTimeout(timer);
-  }, [ready, post, snapshot]);
+  useSnapshot(ready, post, { kind: 'sessions', sessions });
+  useSnapshot(ready, post, { kind: 'chats', chats });
+  useSnapshot(ready, post, { kind: 'artifacts', artifacts });
 
   return (
     <Box

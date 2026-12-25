@@ -198,6 +198,33 @@ function bridgeChat(api: ArtifactsApi) {
   Object.assign((window as unknown as { b4m: Record<string, unknown> }).b4m, { chat: api });
 }
 
+describe('an artifact picked in another place', () => {
+  it('opens in the pane once, whether or not the list holds it, and stays closed after', async () => {
+    const api = fakeApi();
+    const onOpened = vi.fn();
+    const place = (openRequest: ChatArtifactSummary | null) => (
+      <ArtifactsMain
+        auth={authState}
+        accountKey="one"
+        reload={0}
+        onRefresh={vi.fn()}
+        api={api}
+        onOpenInChat={vi.fn()}
+        openRequest={openRequest}
+        onOpened={onOpened}
+      />
+    );
+    await mount(place(summary('unlisted')));
+    expect(onOpened).toHaveBeenCalledTimes(1);
+    expect(api.readArtifact).toHaveBeenCalledWith('unlisted');
+    expect(byTestId('artifacts-place-detail')?.textContent).toContain('Artifact unlisted');
+    await rerender(place(null));
+    expect(byTestId('artifacts-place-detail')).not.toBeNull();
+    await act(async () => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })));
+    expect(byTestId('artifacts-place-detail')).toBeNull();
+  });
+});
+
 describe('ArtifactsMain', () => {
   it('renders a page of cards and appends the next page on Load more', async () => {
     const api = fakeApi([page(['a', 'b'], { total: 3, hasMore: true }), page(['c'], { total: 3, hasMore: false })]);

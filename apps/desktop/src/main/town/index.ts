@@ -37,6 +37,7 @@ export function registerTown(auth: AuthService, userData: string): void {
     ),
     storageOwner: new TownStorageOwner(join(userData, 'town', 'storage-owner')),
     openExternal: url => void shell.openExternal(url),
+    fetch: (url, init) => net.fetch(url, init),
   });
 
   onAuthStateChanged(() => {
@@ -72,6 +73,7 @@ export function registerTown(auth: AuthService, userData: string): void {
   ipcMain.handle(IPC_CHANNELS.townAvailability, () => service.availability());
   ipcMain.handle(IPC_CHANNELS.townPrepare, () => service.prepare());
   ipcMain.handle(IPC_CHANNELS.townRequest, (_event, raw: unknown) => service.request(raw));
+  ipcMain.handle(IPC_CHANNELS.townPortrait, (_event, raw: unknown) => service.portrait(raw));
   ipcMain.handle(IPC_CHANNELS.townOpenExternal, (_event, raw: unknown) => service.openExternal(raw));
   ipcMain.handle(IPC_CHANNELS.townSetVisible, (event, visible: unknown) => setVisible(event.sender, visible === true));
 }

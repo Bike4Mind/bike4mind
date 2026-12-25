@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { TownMethod } from '@shared/town';
+import { townLoginSchema, withoutEmails, type TownMethod } from '@shared/town';
 
 export const TOWN_BODY_LIMIT = 256 * 1024;
 /** Two routes carry a picture of the scene. */
@@ -24,6 +24,17 @@ const SHARED_ROUTES: ReadonlySet<string> = new Set([
   'POST /api/ai/barkeep-chat',
   'POST /api/sessions/create',
 ]);
+
+const TEAM_ROUTES: ReadonlySet<string> = new Set([
+  '/api/premium-pi/cached-team-activity',
+  '/api/premium-pi/team-activity',
+]);
+/** One person's activity: the query is `login` alone, written plainly. */
+const MEMBER_ROUTES: ReadonlySet<string> = new Set([
+  '/api/premium-pi/member-metrics',
+  '/api/premium-pi/developer-activity',
+]);
+const LOGIN_QUERY = '?login=';
 
 /** Never resolved against: it only gives the URL parser a base to normalise a path on. */
 const PARSE_BASE = 'https://town.invalid';
@@ -63,10 +74,25 @@ export function townRouteFor(method: TownMethod, target: string): TownRoute | nu
   const allowed = { url: path + url.search, bodyLimit: TOWN_BODY_LIMIT };
   if (SCENE_ROUTES.has(route)) return { ...allowed, bodyLimit: TOWN_SCENE_BODY_LIMIT };
   if (path.startsWith(OWN_ROUTES) || SHARED_ROUTES.has(route)) return allowed;
-  // The two below take no query at all.
-  if (method !== 'GET' || mark >= 0) return null;
+  if (method !== 'GET') return null;
+  if (MEMBER_ROUTES.has(path)) {
+    const query = target.slice(path.length);
+    const named = query.startsWith(LOGIN_QUERY) && townLoginSchema.safeParse(query.slice(LOGIN_QUERY.length)).success;
+    return named ? { ...allowed, narrow: withoutEmailsIn } : null;
+  }
+  // The ones below take no query at all.
+  if (mark >= 0) return null;
+  if (TEAM_ROUTES.has(path)) return { ...allowed, narrow: withoutEmailsIn };
   if (path === SETTINGS_ROUTE) return { ...allowed, narrow: townSettings };
   return AGENT_ROUTE.test(path) ? allowed : null;
+}
+
+/** The same JSON with every email address in it replaced: a commit can name its authors by theirs. */
+export function withoutEmailsIn(data: unknown): unknown {
+  if (typeof data === 'string') return withoutEmails(data);
+  if (Array.isArray(data)) return data.map(withoutEmailsIn);
+  if (typeof data !== 'object' || data === null) return data;
+  return Object.fromEntries(Object.entries(data).map(([key, value]) => [withoutEmails(key), withoutEmailsIn(value)]));
 }
 
 const settingRowSchema = z.object({

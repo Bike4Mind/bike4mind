@@ -108,7 +108,8 @@ import {
 import { STUDIO_STARTING, useStudioSession } from './rail/studioSession';
 import { usePlaceShortcuts } from './rail/shortcuts';
 import { useOptionalPlaceAvailability } from './rail/useOptionalPlaceAvailability';
-import { townSessions, townUser } from './town/townSessions';
+import { townArtifacts, townChats, townSessions, townUser } from './town/townSessions';
+import { useTownArtifacts } from './town/useTownArtifacts';
 import { useTownMounted } from './town/useTownMounted';
 import type { LibraryView } from './rail/LibraryPlace';
 import { dismissFilesIntro, filesIntroVisible, initFilesIntro, recordFilesVisit } from './files/filesIntro';
@@ -1542,6 +1543,29 @@ export function ChatShell({
     () => (townMounted ? townSessions(sessions, statuses, backgroundJobs, orchestratorPrefs.presenter) : []),
     [townMounted, sessions, statuses, backgroundJobs, orchestratorPrefs.presenter]
   );
+  const townChatList = useMemo(
+    () => (townMounted ? townChats(sessions, orchestratorPrefs.presenter) : []),
+    [townMounted, sessions, orchestratorPrefs.presenter]
+  );
+  const townLibrary = useTownArtifacts(
+    auth?.status === 'signed-in' && !auth.reauthRequired ? studioAccountKey : null,
+    townOnScreen,
+    window.b4m.chat
+  );
+  const townArtifactList = useMemo(
+    () => (townMounted ? townArtifacts(townLibrary, sessions, orchestratorPrefs.presenter) : []),
+    [townMounted, townLibrary, sessions, orchestratorPrefs.presenter]
+  );
+  const [artifactRequest, setArtifactRequest] = useState<{ account: string; summary: ChatArtifactSummary } | null>(
+    null
+  );
+  const clearArtifactRequest = useCallback(() => setArtifactRequest(null), []);
+  const openTownArtifact = (artifactId: string) => {
+    const summary = townLibrary.find(artifact => artifact.id === artifactId);
+    if (!summary) return;
+    setArtifactRequest({ account: studioAccountKey, summary });
+    selectPlace('artifacts');
+  };
   const townAccount = useMemo(() => townUser(auth?.user), [auth?.user]);
   const selectionHost = viewerVisible ? activeId : null;
   const [previousSelectionHost, setPreviousSelectionHost] = useState(selectionHost);
@@ -2894,9 +2918,12 @@ export function ChatShell({
               api={window.b4m.town}
               user={townAccount}
               sessions={townRoster}
+              chats={townChatList}
+              artifacts={townArtifactList}
               active={townOnScreen}
               signedOut={auth?.reauthRequired}
               onOpenSession={selectSessionInSurface}
+              onOpenArtifact={openTownArtifact}
             />
           </Suspense>
         </Box>
@@ -2980,6 +3007,8 @@ export function ChatShell({
             reload={artifactsReload}
             onRefresh={() => setArtifactsReload(current => current + 1)}
             onOpenInChat={openArtifactInChat}
+            openRequest={artifactRequest?.account === studioAccountKey ? artifactRequest.summary : null}
+            onOpened={clearArtifactRequest}
           />
         </Suspense>
       ) : inAgents ? (

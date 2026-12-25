@@ -2,6 +2,7 @@ import { isAxiosError } from 'axios';
 import { NotAuthenticatedError, SessionRevokedError, type AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { townRequestSchema, type TownResponse } from '@shared/town';
 import { townRouteFor, type TownRoute } from './townRoutes';
+import { TownSlots } from './TownSlots';
 
 export const TOWN_REQUEST_TIMEOUT_MS = 60_000;
 export const TOWN_MAX_IN_FLIGHT = 12;
@@ -24,8 +25,7 @@ export interface TownSessionScope {
  * session check all sit here, whatever the renderer let through. Never throws.
  */
 export class TownRelay {
-  private inFlight = 0;
-  private readonly queue: (() => void)[] = [];
+  private readonly slots = new TownSlots(TOWN_MAX_IN_FLIGHT, TOWN_MAX_QUEUED);
 
   /** `scope` is null when signed out. */
   constructor(private readonly scope: () => TownSessionScope | null) {}
@@ -49,33 +49,13 @@ export class TownRelay {
 
     const scope = this.scope();
     if (!scope) return SIGNED_OUT;
-    if (this.inFlight >= TOWN_MAX_IN_FLIGHT && this.queue.length >= TOWN_MAX_QUEUED) {
-      return refused(429, 'Too many requests at once.');
-    }
-    await this.acquire();
-    try {
+    const response = await this.slots.run(async () => {
       // The account may have changed while this one waited its turn, or while the server answered.
       if (scope.signal.aborted) return SESSION_CHANGED;
-      const response = await send(scope, method, route, payload);
-      return scope.signal.aborted ? SESSION_CHANGED : response;
-    } finally {
-      this.release();
-    }
-  }
-
-  private acquire(): Promise<void> {
-    if (this.inFlight < TOWN_MAX_IN_FLIGHT) {
-      this.inFlight += 1;
-      return Promise.resolve();
-    }
-    return new Promise(resolve => this.queue.push(resolve));
-  }
-
-  /** The slot passes straight to the next in line, so the count never dips below what is running. */
-  private release(): void {
-    const next = this.queue.shift();
-    if (next) next();
-    else this.inFlight -= 1;
+      const answered = await send(scope, method, route, payload);
+      return scope.signal.aborted ? SESSION_CHANGED : answered;
+    });
+    return response ?? refused(429, 'Too many requests at once.');
   }
 }
 
@@ -96,10 +76,9 @@ async function send(
       maxContentLength: RESPONSE_LIMIT,
     });
     const { status, data } = response;
-    if (route.narrow) return { ok: true, status, data: route.narrow(data) };
     if (status === 204 || data === '' || data === undefined) return { ok: true, status };
     if (!isJson(response.headers['content-type'])) return refused(502, 'The server did not answer with JSON.');
-    return { ok: true, status, data };
+    return { ok: true, status, data: route.narrow ? route.narrow(data) : data };
   } catch (error) {
     return failureOf(error, route);
   }

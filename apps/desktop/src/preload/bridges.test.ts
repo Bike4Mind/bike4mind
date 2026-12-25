@@ -64,6 +64,7 @@ describe('the main preload Town bridge', () => {
       'onChord',
       'onLive',
       'openExternal',
+      'portrait',
       'prepare',
       'request',
       'setVisible',
@@ -72,12 +73,14 @@ describe('the main preload Town bridge', () => {
     await town.availability();
     await town.prepare();
     await town.request(request);
+    await town.portrait('sam');
     await town.openExternal('https://example.com/');
     await town.setVisible(true);
     expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
       [IPC_CHANNELS.townAvailability],
       [IPC_CHANNELS.townPrepare],
       [IPC_CHANNELS.townRequest, request],
+      [IPC_CHANNELS.townPortrait, 'sam'],
       [IPC_CHANNELS.townOpenExternal, 'https://example.com/'],
       [IPC_CHANNELS.townSetVisible, true],
     ]);

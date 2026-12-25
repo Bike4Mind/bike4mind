@@ -2,6 +2,7 @@ import type { AuthenticatedApiClient } from '@bike4mind/client-auth';
 import { townExternalUrlSchema, type TownAvailability, type TownPrepared, type TownResponse } from '@shared/town';
 import { isExternallyOpenable } from '@shared/externalLinks';
 import type { TownBundle, TownBundleStore, TownFileRead } from './TownBundleStore';
+import { TownPortraits } from './TownPortraits';
 import { TownRelay } from './TownRelay';
 import type { TownStorageOwner } from './townStorageReset';
 
@@ -18,6 +19,8 @@ export interface TownServiceDeps {
   /** Whose data the page's own storage holds. */
   storageOwner: Pick<TownStorageOwner, 'is' | 'set'>;
   openExternal(url: string): void;
+  /** For addresses outside the signed-in server; it adds nothing of the session's. */
+  fetch(url: string, init: RequestInit): Promise<Response>;
 }
 
 const SIGNED_OUT: TownPrepared = {
@@ -38,6 +41,11 @@ export class TownService {
     const api = this.deps.scopeKey() ? this.deps.api() : null;
     return api && { api, signal: this.session.signal };
   });
+
+  private readonly portraits = new TownPortraits(
+    () => (this.deps.scopeKey() ? this.session.signal : null),
+    (url, init) => this.deps.fetch(url, init)
+  );
 
   constructor(private readonly deps: TownServiceDeps) {
     this.lastScope = deps.scopeKey();
@@ -96,6 +104,10 @@ export class TownService {
     return this.relay.request(raw);
   }
 
+  portrait(raw: unknown): Promise<string | null> {
+    return this.portraits.portrait(raw);
+  }
+
   openExternal(raw: unknown): void {
     const url = townExternalUrlSchema.safeParse(raw);
     if (url.success && isExternallyOpenable(url.data)) this.deps.openExternal(url.data);
@@ -129,6 +141,7 @@ export class TownService {
     this.lastScope = next;
     this.session.abort();
     this.session = new AbortController();
+    this.portraits.reset();
     this.availabilityCache = null;
     this.active = null;
     return true;

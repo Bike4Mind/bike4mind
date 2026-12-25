@@ -126,6 +126,8 @@ export function ArtifactsMain({
   onRefresh,
   api = window.b4m.chat,
   onOpenInChat,
+  openRequest,
+  onOpened,
 }: {
   /** The shell's auth state, so the place and the rest of the window agree on who is signed in. */
   auth: AuthState | null | undefined;
@@ -138,6 +140,9 @@ export function ArtifactsMain({
   onRefresh: () => void;
   api?: ArtifactsApi;
   onOpenInChat: (artifact: ChatArtifactView, summary: ChatArtifactSummary) => void;
+  /** An artifact picked in another place, to open in the pane; `onOpened` says it is done with. */
+  openRequest?: ChatArtifactSummary | null;
+  onOpened?: () => void;
 }) {
   const signedIn = auth?.status === 'signed-in';
   const mode = useTheme().palette.mode === 'dark' ? 'dark' : 'light';
@@ -275,6 +280,12 @@ export function ArtifactsMain({
     },
     [now]
   );
+  // Below the account effect, which clears the selection on mount.
+  useEffect(() => {
+    if (!openRequest) return;
+    select(openRequest);
+    onOpened?.();
+  }, [openRequest, onOpened, select]);
   const expand = useCallback(
     (summary: ChatArtifactSummary) => {
       setSelection({ summary, expanded: true });

@@ -4,7 +4,7 @@ import Button from '@mui/joy/Button';
 import CircularProgress from '@mui/joy/CircularProgress';
 import Stack from '@mui/joy/Stack';
 import Typography from '@mui/joy/Typography';
-import type { TownApi, TownPrepared, TownSession, TownUser } from '@shared/town';
+import type { TownApi, TownArtifact, TownChat, TownPrepared, TownSession, TownUser } from '@shared/town';
 import { TownFrame } from './TownFrame';
 
 /** How long the page may take to say it is ready once its files are on disk. */
@@ -28,16 +28,20 @@ const SIGNED_OUT: Phase = {
 export interface TownPlaceProps {
   api: TownApi;
   user: TownUser;
-  sessions: readonly TownSession[];
+  sessions: TownSession[];
+  chats: TownChat[];
+  artifacts: TownArtifact[];
   /** False while the user is in another place; the page stays mounted, paused, for a while (see ChatShell). */
   active: boolean;
   /** The session ended and the user has not signed in again. */
   signedOut?: boolean;
   onOpenSession(sessionId: string): void;
+  onOpenArtifact(artifactId: string): void;
 }
 
 /** The Town place: the server's own page in a sealed frame, or why it is not on screen. */
-export function TownPlace({ api, user, sessions, active, signedOut = false, onOpenSession }: TownPlaceProps) {
+export function TownPlace({ active, signedOut = false, ...page }: TownPlaceProps) {
+  const { api } = page;
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<Phase>({ kind: 'preparing' });
   const windowVisible = useWindowVisible();
@@ -73,12 +77,9 @@ export function TownPlace({ api, user, sessions, active, signedOut = false, onOp
       {(phase.kind === 'starting' || phase.kind === 'ready') && (
         <TownFrame
           key={attempt}
-          api={api}
-          user={user}
-          sessions={sessions}
+          {...page}
           visible={active && windowVisible}
           onReady={() => setPhase({ kind: 'ready' })}
-          onOpenSession={onOpenSession}
         />
       )}
       {waiting && (

@@ -4,6 +4,7 @@ import { act } from './lazyPanel.testHelper';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatSession, ChatSessionMode, ChatSessionStatusEvent, ChatSessionSummary } from '@shared/chat';
+import { TOWN_ORIGIN } from '@shared/town';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { desktopTheme } from '../theme';
@@ -174,14 +175,17 @@ const press = (init: KeyboardEventInit) =>
     window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
   });
 
-async function mount(launch?: ComponentProps<typeof ChatShell>['launch']) {
+async function mount(
+  launch?: ComponentProps<typeof ChatShell>['launch'],
+  auth?: ComponentProps<typeof ChatShell>['auth']
+) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
     root?.render(
       <CssVarsProvider theme={desktopTheme}>
-        <ChatShell launch={launch} />
+        <ChatShell launch={launch} auth={auth} />
       </CssVarsProvider>
     );
   });
@@ -514,5 +518,55 @@ describe('the Town place', () => {
     expect(find('town-frame')).toBe(frame);
     expect(getComputedStyle(el('town-place').parentElement!).display).toBe('none');
     expect(openTitle()).toBe('Kappa code');
+  });
+
+  describe('opening what the page shows', () => {
+    const say = (message: object) =>
+      act(async () => {
+        const { contentWindow } = el('town-frame') as HTMLIFrameElement;
+        window.dispatchEvent(
+          new MessageEvent('message', { data: { town: 1, ...message }, origin: TOWN_ORIGIN, source: contentWindow })
+        );
+      });
+    const openPage = async () => {
+      offer('available');
+      Object.assign(window.b4m.chat, {
+        listArtifacts: async () => ({
+          artifacts: [
+            { id: 'a1', title: 'Launch page', type: 'html', origin: 'web', createdAt: '2026-10-01T00:00:00.000Z' },
+          ],
+          total: 1,
+          hasMore: false,
+        }),
+        listArtifactVersions: async () => ({ versions: [] }),
+      });
+      await mount({ place: 'town' }, {
+        status: 'signed-in',
+        environment: { preset: 'custom', url: 'https://app.example.test' },
+        user: { id: 'u1', username: 'sam' },
+      } as ComponentProps<typeof ChatShell>['auth']);
+      await say({ kind: 'ready' });
+    };
+
+    it('lands on a chat in Chat and on a coding session in Code', async () => {
+      await openPage();
+      await say({ kind: 'open-session', sessionId: 'c2' });
+      expect(el('place-rail-chat-btn').getAttribute('aria-current')).toBe('page');
+      expect(openTitle()).toBe('Beta chat');
+      await act(async () => el('place-rail-town-btn').click());
+      await say({ kind: 'open-session', sessionId: 'k2' });
+      expect(el('place-rail-code-btn').getAttribute('aria-current')).toBe('page');
+      expect(openTitle()).toBe('Lambda code');
+    });
+
+    it('lands on an artifact in Artifacts, open in its pane, and only that once', async () => {
+      await openPage();
+      await say({ kind: 'open-artifact', artifactId: 'a1' });
+      expect(el('place-rail-artifacts-btn').getAttribute('aria-current')).toBe('page');
+      expect(el('artifacts-place-detail-title').textContent).toBe('Launch page');
+      await act(async () => el('place-rail-chat-btn').click());
+      await act(async () => el('place-rail-artifacts-btn').click());
+      expect(find('artifacts-place-detail')).toBeNull();
+    });
   });
 });

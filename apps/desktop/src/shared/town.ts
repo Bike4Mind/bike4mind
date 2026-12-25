@@ -16,6 +16,8 @@ export const TOWN_ORIGIN = `${TOWN_SCHEME}://app`;
 export const TOWN_URL = `${TOWN_ORIGIN}/`;
 
 export const TOWN_MAX_SESSIONS = 60;
+export const TOWN_MAX_CHATS = 40;
+export const TOWN_MAX_ARTIFACTS = 40;
 
 /** Realtime frames whose action starts with this reach the page; every other one is dropped in main. */
 export const TOWN_LIVE_ACTION_PREFIX = 'tavern_';
@@ -35,6 +37,19 @@ export interface TownResponse {
   error?: string;
 }
 
+/** A GitHub login: groups of letters and digits joined by single hyphens, and a managed account's `_suffix`. */
+export const townLoginSchema = z
+  .string()
+  .max(39)
+  .regex(/^[a-z\d]+(?:-[a-z\d]+)*(?:_[a-z\d]+)?$/i);
+
+const EMAIL = /[^\s@<>()"',;:]{1,128}@(?:[\p{L}\p{N}-]{1,63}\.){1,8}\p{L}[\p{L}\p{N}-]{1,62}/gu;
+
+/** `text` with every email address replaced; a package version such as `name@1.2.3` is left alone. */
+export function withoutEmails(text: string): string {
+  return text.replace(EMAIL, '[email]');
+}
+
 export const townExternalUrlSchema = z.url({ protocol: /^https$/ }).max(4096);
 
 const envelope = { town: z.literal(1) };
@@ -51,6 +66,8 @@ export const townFrameMessageSchema = z.discriminatedUnion('kind', [
     body: z.unknown().optional(),
   }),
   z.object({ ...envelope, kind: z.literal('open-session'), sessionId: z.string().min(1).max(256) }),
+  z.object({ ...envelope, kind: z.literal('open-artifact'), artifactId: z.string().min(1).max(256) }),
+  z.object({ ...envelope, kind: z.literal('portrait'), id: z.string().min(1).max(128), login: z.string() }),
   z.object({ ...envelope, kind: z.literal('open-external'), url: z.string().min(1).max(4096) }),
 ]);
 
@@ -61,6 +78,22 @@ export interface TownSession {
   /** The project's folder name, never its path. */
   project: string;
   state: AgentState;
+}
+
+/** One of this app's own chats. */
+export interface TownChat {
+  id: string;
+  title: string;
+}
+
+/** One of the account's artifacts, whichever client made it. */
+export interface TownArtifact {
+  id: string;
+  title: string;
+  /** The server's artifact type: 'html', 'react', 'svg', ... New ones may appear. */
+  type: string;
+  /** The conversation it was made in, or null when that is not one of this app's. */
+  sessionId: string | null;
 }
 
 export interface TownUser {
@@ -75,6 +108,10 @@ export type TownHostMessage =
   | { kind: 'ws'; action: string; message: unknown }
   | { kind: 'ws-state'; connected: boolean }
   | { kind: 'sessions'; sessions: TownSession[] }
+  | { kind: 'chats'; chats: TownChat[] }
+  | { kind: 'artifacts'; artifacts: TownArtifact[] }
+  /** Without `dataUrl` there is no picture for that login. */
+  | { kind: 'portrait'; id: string; dataUrl?: string }
   | { kind: 'visible'; visible: boolean };
 
 export type TownAvailability = 'available' | 'unavailable' | 'signed-out';
@@ -100,6 +137,8 @@ export interface TownApi {
   prepare(): Promise<TownPrepared>;
   /** Main checks all of it: the method, the path against its allowlist, the body's size. */
   request(request: { method: string; path: string; body?: unknown }): Promise<TownResponse>;
+  /** The picture of a GitHub account as a data URL, or null when there is none to show. */
+  portrait(login: string): Promise<string | null>;
   /** Https only; main validates. */
   openExternal(url: string): Promise<void>;
   /** Whether the place is on screen; realtime frames are pushed only while it is. */

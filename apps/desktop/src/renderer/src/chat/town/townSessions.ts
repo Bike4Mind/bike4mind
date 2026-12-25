@@ -1,18 +1,26 @@
 import { deriveTaskAgentState, type AgentState } from '@shared/agentState';
 import type { DesktopUser } from '@shared/auth';
-import type { ChatSessionStatus, ChatSessionSummary, SessionBackgroundJobs } from '@shared/chat';
-import { TOWN_MAX_SESSIONS, type TownSession, type TownUser } from '@shared/town';
+import type { ChatArtifactSummary, ChatSessionStatus, ChatSessionSummary, SessionBackgroundJobs } from '@shared/chat';
+import {
+  TOWN_MAX_ARTIFACTS,
+  TOWN_MAX_CHATS,
+  TOWN_MAX_SESSIONS,
+  withoutEmails,
+  type TownArtifact,
+  type TownChat,
+  type TownSession,
+  type TownUser,
+} from '@shared/town';
 
 const LIVE_STATES: ReadonlySet<AgentState> = new Set(['needs-you', 'working', 'waiting']);
 
 /** An absolute path of two or more parts, after a space or an opening mark so URLs are left alone. */
 const ABSOLUTE_PATH = /(^|[\s"'`(])(?:~|[A-Za-z]:)?(?:[\\/][^\\/\s"'`)]+)*[\\/]([^\\/\s"'`)]+)[\\/]?/g;
-const EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g;
 
 /** A title often opens with the prompt, which can name a file or a person; the page gets neither in full. */
-function pageTitle(title: string): string {
-  const plain = title.replace(ABSOLUTE_PATH, '$1$2').replace(EMAIL, '[email]').trim();
-  return plain.slice(0, 200) || 'Untitled session';
+function pageTitle(title: string, untitled: string): string {
+  const plain = withoutEmails(title.replace(ABSOLUTE_PATH, '$1$2')).trim();
+  return plain.slice(0, 200) || untitled;
 }
 
 /**
@@ -40,10 +48,37 @@ export function townSessions(
     .slice(0, TOWN_MAX_SESSIONS)
     .map(({ session, state }, index) => ({
       id: session.id,
-      title: presenting ? `Session ${index + 1}` : pageTitle(session.title),
+      title: presenting ? `Session ${index + 1}` : pageTitle(session.title, 'Untitled session'),
       project: presenting ? '' : (session.project?.name.split(/[\\/]/).filter(Boolean).pop() ?? ''),
       state,
     }));
+}
+
+/** This app's chats as the page draws them, newest first. `presenting` hides the titles. */
+export function townChats(sessions: readonly ChatSessionSummary[], presenting = false): TownChat[] {
+  return sessions
+    .filter(session => session.mode === 'chat' && !session.archived)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, TOWN_MAX_CHATS)
+    .map(({ id, title }, index) => ({
+      id,
+      title: presenting ? `Chat ${index + 1}` : pageTitle(title, 'Untitled chat'),
+    }));
+}
+
+/** The account's artifacts as the page draws them, in the order given. `presenting` hides the titles. */
+export function townArtifacts(
+  artifacts: readonly ChatArtifactSummary[],
+  sessions: readonly ChatSessionSummary[],
+  presenting = false
+): TownArtifact[] {
+  const open = new Set(sessions.filter(session => !session.archived).map(session => session.id));
+  return artifacts.slice(0, TOWN_MAX_ARTIFACTS).map(({ id, title, type, desktopSessionId }, index) => ({
+    id,
+    title: presenting ? `Artifact ${index + 1}` : pageTitle(title, 'Untitled artifact'),
+    type: type.slice(0, 64),
+    sessionId: desktopSessionId && open.has(desktopSessionId) ? desktopSessionId : null,
+  }));
 }
 
 /** The account as the page may know it. A username can be an email, so one that looks like it is not used. */
