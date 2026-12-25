@@ -127,6 +127,12 @@ describe('abuseControl', () => {
       'turnstileSiteKey',
     ],
     spend: [
+      'cheapLaneDailySpendCapCredits',
+      'cheapLaneEnabled',
+      'cheapLaneMaxOutputUsdPer1M',
+      'cheapLaneMaxPromptTokens',
+      'cheapLaneRequestsPerMinute',
+      'cheapLaneWebOnly',
       'freeTierDailySpendCapCredits',
       'freeTierDailySystemCostCapUsd',
       'freeTierDay1SpendCapCredits',

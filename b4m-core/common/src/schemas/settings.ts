@@ -596,6 +596,12 @@ export const SettingKeySchema = z.enum([
   'newAccountSpendCapDays',
   'newAccountHourlySpendCapCredits',
   'newAccountDailySpendCapCredits',
+  'cheapLaneEnabled',
+  'cheapLaneWebOnly',
+  'cheapLaneMaxOutputUsdPer1M',
+  'cheapLaneMaxPromptTokens',
+  'cheapLaneRequestsPerMinute',
+  'cheapLaneDailySpendCapCredits',
   'paidCompletionOverdraftCredits',
   'spendMonitorEnabled',
   'spendMonitorSlackEnabled',
@@ -2916,6 +2922,12 @@ export const API_SERVICE_GROUPS = {
       { key: 'newAccountSpendCapDays', order: 19.1 },
       { key: 'newAccountHourlySpendCapCredits', order: 19.2 },
       { key: 'newAccountDailySpendCapCredits', order: 19.3 },
+      { key: 'cheapLaneEnabled', order: 19.31 },
+      { key: 'cheapLaneWebOnly', order: 19.311 },
+      { key: 'cheapLaneMaxOutputUsdPer1M', order: 19.312 },
+      { key: 'cheapLaneMaxPromptTokens', order: 19.313 },
+      { key: 'cheapLaneRequestsPerMinute', order: 19.314 },
+      { key: 'cheapLaneDailySpendCapCredits', order: 19.315 },
       { key: 'paidCompletionOverdraftCredits', order: 19.35 },
       { key: 'spendMonitorEnabled', order: 19.41 },
       { key: 'spendMonitorSlackEnabled', order: 19.42 },
@@ -5871,7 +5883,7 @@ export const settingsMap = {
       ChatModels.GEMINI_2_5_FLASH_LITE,
     ],
     description:
-      'Model IDs free accounts may call across all modalities while the Free-Tier Model Gate is on, one per line (with the gate scope set to "media", text models pass without being listed). Media models are paid-only unless explicitly listed. Conversational voice uses the ID elevenlabs. A model missing here, including a newly added one and the Default API Model, is paid-only (with the scope set to "media", only a missing media model is). Free Tier by Feature can replace this list for one feature or make its API key calls paid-only. A free account that calls the chat or agent-execution API without a model starts on the first text model listed here that it can use.',
+      'Model IDs free accounts may call across all modalities while the Free-Tier Model Gate is on, one per line (with the gate scope set to "media", text models pass without being listed). Media models are paid-only unless explicitly listed. Conversational voice uses the ID elevenlabs. A model missing here, including a newly added one and the Default API Model, is paid-only (with the scope set to "media", only a missing media model is). Free Tier by Feature can replace this list for one feature or make its API key calls paid-only. A free account that calls the chat or agent-execution API without a model starts on the first text model listed here that it can use. While Cheap Lane is on, the text models listed here (priced under the cheap-lane output ceiling) are exempt from the free-tier daily caps and the New Account Spend Cap.',
     category: 'SecOps',
     group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
     order: 3,
@@ -6400,7 +6412,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Daily credit allowance for a free-tier account older than 7 days, counted per UTC calendar day. Once spend for the day reaches this cap, new requests are refused with a 429 until the next UTC midnight; the request that crosses the cap is not cut off, so a day can end slightly over it. Set to 0 to disable the cap for every free-tier account, including the day-1 and days 2-7 tiers.',
+      'Daily credit allowance for a free-tier account older than 7 days, counted per UTC calendar day. Once spend for the day reaches this cap, new requests are refused with a 429 until the next UTC midnight; the request that crosses the cap is not cut off, so a day can end slightly over it. Set to 0 to disable the cap for every free-tier account, including the day-1 and days 2-7 tiers. While Cheap Lane is on, cheap-lane models are exempt from it and their spend is not counted toward it.',
     category: 'Users',
   }),
   freeTierDay1SpendCapCredits: makeNumberSetting({
@@ -6411,7 +6423,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Daily spend cap for a free-tier account during its first 24 hours (by account age; spend still resets at UTC midnight). Higher than the steady-state cap to let genuine new users explore. Set to 0 to fall back to the steady-state cap.',
+      'Daily spend cap for a free-tier account during its first 24 hours (by account age; spend still resets at UTC midnight). Higher than the steady-state cap to let genuine new users explore. Set to 0 to fall back to the steady-state cap. While Cheap Lane is on, cheap-lane models are exempt from it.',
     category: 'Users',
   }),
   freeTierDays2To7SpendCapCredits: makeNumberSetting({
@@ -6422,7 +6434,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Daily spend cap for a free-tier account aged 24 hours to 7 days. Intermediate ramp between the day-1 allowance and the steady-state cap. Set to 0 to fall back to the steady-state cap.',
+      'Daily spend cap for a free-tier account aged 24 hours to 7 days. Intermediate ramp between the day-1 allowance and the steady-state cap. Set to 0 to fall back to the steady-state cap. While Cheap Lane is on, cheap-lane models are exempt from it.',
     category: 'Users',
   }),
   // Enforced at every credit hold by assertNewAccountSpendWithinCap
@@ -6436,7 +6448,7 @@ export const settingsMap = {
     min: 0,
     max: 365,
     description:
-      "Accounts younger than this many days are held to the hourly and daily new-account spend caps, paid or not. Counts the account's own credits, bought or granted; org-billed usage follows the org's own limits. Admins and users an admin has exempted are not capped. Set to 0 to turn the caps off.",
+      "Accounts younger than this many days are held to the hourly and daily new-account spend caps, paid or not. Counts the account's own credits, bought or granted; org-billed usage follows the org's own limits. Admins and users an admin has exempted are not capped. Set to 0 to turn the caps off. While Cheap Lane is on, cheap-lane models are exempt from these caps and their spend is not counted toward them.",
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
   }),
@@ -6463,6 +6475,80 @@ export const settingsMap = {
       'Most credits a new account may spend in any rolling 24 hours, counted the same way as the hourly cap. Set to 0 to drop the daily cap.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
+  }),
+  // The cheap-model lane: b4m-core/common/src/cheapLane.ts (membership), packages/server-utils/src/billing/cheapLane.ts
+  // (limits not based on credits), and the two caps it exempts (freeTierDailyCapGate.ts, newAccountSpendCap.ts).
+  cheapLaneEnabled: makeBooleanSetting({
+    key: 'cheapLaneEnabled',
+    abuseControl: 'spend',
+    name: 'Cheap Lane',
+    defaultValue: false,
+    description:
+      "Lets free and new accounts use the cheap models without the daily spend caps. The cheap models are the text models in Free-Tier Allowed Models (Admin > Models > Settings > Free tier) priced at or under the cheap-lane output ceiling. While on, those models are exempt from the Free Tier daily spend caps and the New Account Spend Cap, and their spend is not counted toward those caps for other models. They are limited instead by the account's credits, the prompt-size and request-rate limits below, and the free-tier system cost cap. Off (default): every model is capped as before.",
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  cheapLaneWebOnly: makeBooleanSetting({
+    key: 'cheapLaneWebOnly',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Web Only',
+    defaultValue: true,
+    description:
+      'On (default): only chats from a signed-in web session use the cheap lane. Requests made with a personal API key or the CLI still work, but keep the normal daily spend caps.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneMaxOutputUsdPer1M: makeNumberSetting({
+    key: 'cheapLaneMaxOutputUsdPer1M',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Output Price Ceiling (USD per 1M tokens)',
+    defaultValue: 3,
+    min: 0,
+    description:
+      'A guardrail on Free-Tier Allowed Models: a listed text model is in the cheap lane only if its output price is at or under this, at the highest price a prompt within the cheap-lane prompt limit can reach. A model above it stays callable by free accounts but keeps the normal daily spend caps, so adding an expensive model to the free list by mistake does not give it uncapped use. Set to 0 to drop the guardrail.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneMaxPromptTokens: makeNumberSetting({
+    key: 'cheapLaneMaxPromptTokens',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Prompt Limit (tokens)',
+    defaultValue: 100_000,
+    int: true,
+    min: 0,
+    description:
+      "Largest prompt a free or new account may send on a cheap-lane model. Chat trims older history and context to fit; a request that cannot be trimmed (the completions API) is refused. Keep it at or under the point where the cheap models' price steps up. It also sets which price tier the output price ceiling checks. Set to 0 for no limit.",
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneRequestsPerMinute: makeNumberSetting({
+    key: 'cheapLaneRequestsPerMinute',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Requests per Minute',
+    defaultValue: 10,
+    int: true,
+    min: 0,
+    description:
+      'Most cheap-lane requests a free or new account may make in a minute; the next one gets a 429 with Retry-After. A person chatting stays well under 10. Set to 0 for no limit.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
+  }),
+  cheapLaneDailySpendCapCredits: makeNumberSetting({
+    key: 'cheapLaneDailySpendCapCredits',
+    abuseControl: 'spend',
+    name: 'Cheap Lane - Daily Credit Ceiling',
+    defaultValue: 0,
+    int: true,
+    min: 0,
+    description:
+      'Most credits a free account may spend on cheap-lane models per UTC day. 0 (default) means unlimited while credits last. Set a number to put a ceiling back on, for example during an incident.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+    dependsOn: 'cheapLaneEnabled',
   }),
   // Read by ChatCompletionProcess when it caps a chat turn's output at what the payer can afford
   // (b4m-core/services/src/llm/chatCreditCap.ts).
