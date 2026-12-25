@@ -6,6 +6,7 @@ import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
 import type { SpawnLocation } from '@shared/spawnLocation';
 import type { AccountSelection } from '@shared/account';
 import type { BobComparisonChangedEvent, BobRunChangedEvent } from '@shared/bob';
+import type { SlackConnectorState } from '@shared/connectors';
 import type { TownChord, TownLiveEvent } from '@shared/town';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
 import type { InstalledAppsSnapshot } from '@shared/installedApps';
@@ -163,6 +164,21 @@ const api: DesktopApi = {
     requestAccess: () => ipcRenderer.invoke(IPC_CHANNELS.dictationRequestAccess),
     openSettings: () => ipcRenderer.invoke(IPC_CHANNELS.dictationOpenSettings),
     transcribe: request => ipcRenderer.invoke(IPC_CHANNELS.dictationTranscribe, request),
+  },
+  connectors: {
+    slack: {
+      getState: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorGetState),
+      refresh: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorRefresh),
+      connect: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorConnect),
+      reopen: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorReopen),
+      cancel: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorCancel),
+      disconnect: () => ipcRenderer.invoke(IPC_CHANNELS.slackConnectorDisconnect),
+      onChanged: listener => {
+        const handler = (_event: unknown, state: SlackConnectorState) => listener(state);
+        ipcRenderer.on(IPC_CHANNELS.slackConnectorChanged, handler);
+        return () => ipcRenderer.removeListener(IPC_CHANNELS.slackConnectorChanged, handler);
+      },
+    },
   },
   town: {
     availability: () => ipcRenderer.invoke(IPC_CHANNELS.townAvailability),

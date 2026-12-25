@@ -32,6 +32,8 @@ export interface TownPlaceProps {
   active: boolean;
   onOpenSession(sessionId: string): void;
   onOpenArtifact(artifactId: string): void;
+  /** Opens Customize on its Connectors tab. */
+  onOpenConnectors(): void;
   /** Something to show on the page, once it can. */
   focus: TownFocus | null;
   onFocused(found: boolean): void;

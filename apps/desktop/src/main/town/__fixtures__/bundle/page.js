@@ -68,6 +68,8 @@ document.querySelector('#form').addEventListener('submit', event => {
   document.querySelector('#submitted').textContent = 'submitted';
 });
 
+document.querySelector('#connectors').onclick = () => say('open-connectors');
+
 const probe = (name, read) => {
   try {
     note(`${name}: ${read()}`);

@@ -41,6 +41,21 @@ const market = vi.hoisted(() => ({
     onChanged: () => () => {},
   },
   skillMarket: market,
+  connectors: {
+    slack: {
+      getState: async () => ({
+        status: 'not-set-up',
+        error: null,
+        workspaceName: null,
+        workspaceDomain: null,
+        displayName: null,
+        connectedAt: null,
+        tools: [],
+      }),
+      refresh: async () => undefined,
+      onChanged: () => () => {},
+    },
+  },
 };
 
 const skills = vi.hoisted(() => ({
@@ -143,10 +158,20 @@ describe('the Customize screen', () => {
     ];
   });
 
-  it('orders Skills, MCP and Plugins, selects Skills by default, and keeps a way out', () => {
+  it('leads from the Connectors tab to MCP', async () => {
+    renderScreen();
+    for (const link of [0, 1]) {
+      await act(async () => byTestId('customize-connectors-tab')?.click());
+      act(() => allByTestId('connectors-mcp-link')[link].click());
+      expect(byTestId('customize-mcp-tab')?.getAttribute('aria-selected')).toBe('true');
+      expect(byTestId('mcp-settings')).not.toBeNull();
+    }
+  });
+
+  it('orders Skills, Connectors, MCP and Plugins, selects Skills by default, and keeps a way out', () => {
     renderScreen();
     const tabs = [...container.querySelectorAll<HTMLElement>('[data-testid="customize-tab-row"] [role="tab"]')];
-    expect(tabs.map(tab => tab.textContent)).toEqual(['Skills', 'MCP', 'Plugins']);
+    expect(tabs.map(tab => tab.textContent)).toEqual(['Skills', 'Connectors', 'MCP', 'Plugins']);
     expect(tabs[0]?.getAttribute('aria-selected')).toBe('true');
     expect(container.querySelector('h1')?.textContent).toBe('Customize');
     expect(isVisible(byTestId('skills-settings'))).toBe(true);
@@ -215,14 +240,17 @@ describe('the Customize screen', () => {
     expect(isVisible(byTestId('customize-plugins-grid'))).toBe(false);
   });
 
-  it('keeps arrow-key navigation through all three enabled tabs', () => {
+  it('keeps arrow-key navigation through all four enabled tabs', () => {
     renderScreen();
     const skillsTab = byTestId('customize-skills-tab')!;
+    const connectorsTab = byTestId('customize-connectors-tab')!;
     const mcpTab = byTestId('customize-mcp-tab')!;
     const pluginsTab = byTestId('customize-plugins-tab')!;
     act(() => skillsTab.focus());
     const arrow = (key: string) =>
       act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+    arrow('ArrowRight');
+    expect(document.activeElement).toBe(connectorsTab);
     arrow('ArrowRight');
     expect(document.activeElement).toBe(mcpTab);
     arrow('ArrowRight');

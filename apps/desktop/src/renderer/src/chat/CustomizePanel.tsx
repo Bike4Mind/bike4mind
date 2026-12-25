@@ -19,6 +19,7 @@ import type { SkillMarketImport, SkillMarketListingRef } from '@shared/skillMark
 import type { SkillSummary } from '@shared/skills';
 import { EntrySection, type ConfigEntry } from './ConfigEntry';
 import { ChevronIcon, CloseIcon, ExternalLinkIcon, SearchIcon, ServerIcon, SparkIcon } from './icons';
+import { ConnectorsSettings } from './ConnectorsSettings';
 import { McpServersSettings } from './McpServersSettings';
 import {
   COLLAPSE_ABOVE_GROUPS,
@@ -36,6 +37,8 @@ import { useSkillUpload } from './SkillUploadDialog';
 
 /** What this screen is for, said on the screen so it does not have to be inferred from a name. */
 const CUSTOMIZE_INTRO = 'What tools the app can reach.';
+
+export type CustomizeTab = 'skills' | 'connectors' | 'mcp' | 'plugins';
 
 /** An account skill's server id, out of the `b4m:/api/skills/<id>` path SkillCatalog gives it. */
 function accountSkillId(skill: SkillSummary): string | null {
@@ -536,12 +539,15 @@ export function CustomizeScreen({
   onClose,
   sessionId = null,
   onOpenSkillMarket,
+  initialTab = 'skills',
 }: {
   onClose: () => void;
   sessionId?: string | null;
+  initialTab?: CustomizeTab;
   onOpenSkillMarket?: (listing?: SkillMarketListingRef) => void;
 }) {
   const entries = useCustomizeEntries();
+  const [tab, setTab] = useState<string | number | null>(initialTab);
 
   return (
     <Stack sx={{ flex: 1, minWidth: 0, ...columnStackSx }} data-testid="customize-panel">
@@ -568,7 +574,11 @@ export function CustomizeScreen({
         </Stack>
       </Box>
 
-      <Tabs defaultValue={0} sx={{ flex: 1, minHeight: 0, bgcolor: 'transparent' }}>
+      <Tabs
+        value={tab}
+        onChange={(_event, value) => setTab(value)}
+        sx={{ flex: 1, minHeight: 0, bgcolor: 'transparent' }}
+      >
         <Box sx={{ py: 1 }} data-testid="customize-tab-row">
           <TabList
             variant="plain"
@@ -580,24 +590,38 @@ export function CustomizeScreen({
               '& .Mui-selected': { bgcolor: 'background.level1', boxShadow: 'sm' },
             }}
           >
-            <Tab data-testid="customize-skills-tab">Skills</Tab>
-            <Tab data-testid="customize-mcp-tab">MCP</Tab>
-            <Tab data-testid="customize-plugins-tab">Plugins</Tab>
+            <Tab value="skills" data-testid="customize-skills-tab">
+              Skills
+            </Tab>
+            <Tab value="connectors" data-testid="customize-connectors-tab">
+              Connectors
+            </Tab>
+            <Tab value="mcp" data-testid="customize-mcp-tab">
+              MCP
+            </Tab>
+            <Tab value="plugins" data-testid="customize-plugins-tab">
+              Plugins
+            </Tab>
           </TabList>
         </Box>
-        <TabPanel value={0} sx={{ p: 0, flex: 1, ...scrollingColumnHostSx }}>
+        <TabPanel value="skills" sx={{ p: 0, flex: 1, ...scrollingColumnHostSx }}>
           <Box sx={{ ...contentColumnSx, py: 2 }}>
             <SkillsSettings sessionId={sessionId} onOpenSkillMarket={onOpenSkillMarket} />
           </Box>
         </TabPanel>
-        <TabPanel value={1} sx={{ p: 0, flex: 1, ...scrollingColumnHostSx }}>
+        <TabPanel value="connectors" sx={{ p: 0, flex: 1, ...scrollingColumnHostSx }}>
+          <Box sx={{ ...contentColumnSx, py: 2 }}>
+            <ConnectorsSettings onOpenMcp={() => setTab('mcp')} />
+          </Box>
+        </TabPanel>
+        <TabPanel value="mcp" sx={{ p: 0, flex: 1, ...scrollingColumnHostSx }}>
           <Box sx={{ ...contentColumnSx, py: 2 }}>
             {entries.map(entry => (
               <EntrySection key={entry.id} entry={entry} />
             ))}
           </Box>
         </TabPanel>
-        <TabPanel value={2} sx={{ p: 0, flex: 1, ...scrollingColumnHostSx }}>
+        <TabPanel value="plugins" sx={{ p: 0, flex: 1, ...scrollingColumnHostSx }}>
           <Box
             data-testid="customize-plugins-grid"
             sx={{

@@ -99,6 +99,15 @@ B4M_DESKTOP_TOWN_BUNDLE=/absolute/path/to/folder pnpm dev
 `src/main/town/__fixtures__/bundle` is a plain page that speaks the same messages. Packaged builds
 ignore the variable.
 
+### Connectors
+
+Customize > Connectors lists services the account links on the server; today that is Slack
+(`src/main/connectors`, `src/renderer/src/chat/ConnectorsSettings.tsx`). Connect opens Slack in the
+browser and listens on a random `127.0.0.1` port for the way back: the server sends the browser
+there with Slack's one-time code, and Desktop returns it over its own session together with the
+verifier it made for that connect. The server exchanges the code and keeps the Slack token, so no
+token reaches Desktop. Details are on `SLACK_DESKTOP_LOOPBACK_PATH` in `@bike4mind/common`.
+
 ## User features on the docs site
 
 The user how-to for these features lives on the docs site; edit it there

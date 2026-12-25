@@ -17,7 +17,12 @@ import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // Screens and panels this test never opens, each with its own IPC to stub otherwise.
-vi.mock('./CustomizePanel', () => ({ CustomizeScreen: () => null, useCustomizeAttention: () => undefined }));
+vi.mock('./CustomizePanel', () => ({
+  CustomizeScreen: ({ initialTab, onClose }: { initialTab?: string; onClose: () => void }) => (
+    <button data-testid="test-customize" data-tab={initialTab} onClick={onClose} />
+  ),
+  useCustomizeAttention: () => undefined,
+}));
 vi.mock('../models/ModelsScreen', () => ({ ModelsScreen: () => <div data-testid="models-screen-stub" /> }));
 
 window.matchMedia ??= ((query: string) => ({
@@ -607,6 +612,16 @@ describe('the Town place', () => {
       await act(async () => el('place-rail-chat-btn').click());
       await act(async () => el('place-rail-artifacts-btn').click());
       expect(find('artifacts-place-detail')).toBeNull();
+    });
+
+    it('opens Customize on Connectors, and closing it goes back to the page', async () => {
+      const shown = () => getComputedStyle(el('town-place').parentElement!).display !== 'none';
+      await openPage();
+      await say({ kind: 'open-connectors' });
+      expect(el('test-customize').dataset.tab).toBe('connectors');
+      expect(shown()).toBe(false);
+      await act(async () => el('test-customize').click());
+      expect(shown()).toBe(true);
     });
 
     describe('and showing in it what is open here', () => {
