@@ -3,6 +3,7 @@ import {
   CreditHolderType,
   isAdminAssistantGateOpen,
   usdToCredits,
+  type CheapLaneTurn,
   type ICreditHolder,
   type ICreditHolderMethods,
   type ICreditTransactionRepository,
@@ -131,6 +132,8 @@ export type ChatPayerEstimate = {
   requiredCredits: number;
   /** The unshrunk ceiling the per-member cap is checked on (see memberCreditCap.ts). */
   capCheckCredits: number;
+  /** The turn against the cheap lane, for the new-account spend cap; absent counts it as before the lane existed. */
+  cheapLane?: CheapLaneTurn;
 };
 
 export type ChatLimitRefusalDetails = { reason: 'member_cap'; requiredCredits: number };
@@ -283,9 +286,15 @@ function userPayer(deps: ChatPayerDeps): UserChatPayer {
     syncBalance: currentCredits => {
       user.currentCredits = currentCredits;
     },
-    checkCanAfford: async ({ requiredCredits }) => {
+    checkCanAfford: async ({ requiredCredits, cheapLane }) => {
       const message = await checkNewAccountSpendCap(
-        { user, requestedCredits: requiredCredits, billedToOrganization: false, logger: deps.logger },
+        {
+          user,
+          requestedCredits: requiredCredits,
+          billedToOrganization: false,
+          logger: deps.logger,
+          ...(cheapLane ? { cheapLane } : {}),
+        },
         deps.db.newAccountSpendCap
       );
       return message === null ? null : { message, code: 'insufficient_credits' };
