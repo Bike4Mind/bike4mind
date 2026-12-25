@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatApprovalMode } from '@shared/chat';
-import { decideCall } from '../permissions/decideCall';
+import { decideCall, isOutsideSandboxShell } from '../permissions/decideCall';
 import { resolveSubject } from '../permissions/resolveSubject';
 import { compileRule, parseRule, PermissionRuleSet, type CompiledRule } from '../permissions/rules';
 import { permissionSubject } from '../permissions/subject';
@@ -395,4 +395,25 @@ describe('calls that run no code this session set up', () => {
 
   it('asks for a fetch after a program setting the session wrote, then a plain write of the same file', () =>
     expectAsksOutside('git fetch', 'laundered', 'full'));
+});
+
+describe('session code in a command the scan could not read at all', () => {
+  const padded = `${'true; '.repeat(3000)}./x.sh`;
+
+  it.each(['guard', 'none'] as const)(
+    'asks outside the full sandbox with the profile %s, offering no saved rule',
+    async profile => {
+      const auto = await decided(padded, 'chains', profile, 'auto');
+      expect(auto.codes).toContain('session-code-unchecked');
+      expect(auto.prompt.effects).toContain('session-code-outside');
+      expect(isOutsideSandboxShell('bash_execute', auto.prompt)).toBe(false);
+      expect(auto.verdict).toBe('ask');
+    }
+  );
+
+  it('is quiet inside the full sandbox', async () => {
+    const auto = await decided(padded, 'chains', 'full', 'auto');
+    expect(auto.codes).not.toContain('session-code-unchecked');
+    expect(auto.prompt.effects ?? []).not.toContain('session-code-outside');
+  });
 });

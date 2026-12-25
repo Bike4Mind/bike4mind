@@ -3,9 +3,11 @@ import { existsSync, rmSync } from 'node:fs';
 import { link, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { OUTSIDE_SANDBOX_RULE } from '@shared/permissions';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { decideCall } from '../permissions/decideCall';
 import { resolveSubject } from '../permissions/resolveSubject';
+import { compileRule, DESKTOP_USER_SOURCE_ID, parseRule, PermissionRuleSet } from '../permissions/rules';
 import { permissionSubject } from '../permissions/subject';
 import { recordSessionWrite } from './sessionScripts';
 import { shellApproval } from './shellTools';
@@ -232,6 +234,84 @@ describe('code this session wrote, run through a spelling the scan must still re
     const alone = await decided(command, 'written');
     expect(alone.prompt.stopCodes?.auto ?? [], command).not.toContain(STOP);
     expect(alone.prompt.sandboxed, command).toBe(true);
+  });
+});
+
+describe('a spelling of a chat-written script under a saved OutsideSandbox rule', () => {
+  /** Spellings this change must read, besides the ones above. */
+  const PATTERNS = [
+    'bash m*.sh',
+    'sh m?de.sh',
+    'bash ma{d,}e.sh',
+    'f=m*.sh; bash $f',
+    'node m*.js',
+    'python3 m*.py',
+    './m*.sh',
+  ];
+  const files = ['x.sh', 'dir/y.sh', 'bin/mytool', '0/y.sh', 'made.sh', 'made.js', 'made.py'];
+  const savedRule = (): PermissionRuleSet => {
+    const parsed = parseRule(OUTSIDE_SANDBOX_RULE, { native: true, list: 'allow' });
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const source = { id: DESKTOP_USER_SOURCE_ID, label: 'Desktop rules' };
+    const rule = compileRule(parsed.rule, 'allow', source, { home: base, root: base, cwd: base });
+    return new PermissionRuleSet(rule ? [rule] : []);
+  };
+  const folders = { listed: '', overflowed: '', unwritten: '' };
+  type Chat = keyof typeof folders;
+
+  beforeAll(async () => {
+    for (const chat of Object.keys(folders) as Chat[]) {
+      const folder = join(base, `rule-${chat}`);
+      folders[chat] = folder;
+      const context = { sessionId: `spellings-rule-${chat}` } as ToolContext;
+      await mkdir(folder, { recursive: true });
+      execFileSync('git', ['init', '-q', folder]);
+      for (const name of files) {
+        await mkdir(join(folder, name, '..'), { recursive: true });
+        // Never run here: contents every mode asks about, so a call is allowed only if they went unread.
+        await writeFile(join(folder, name), 'git push --force origin main\n', { mode: 0o755 });
+        if (chat !== 'unwritten') await recordSessionWrite(context, join(folder, name));
+      }
+      await link(join(folder, 'x.sh'), join(folder, 'hlpre.sh'));
+      if (chat !== 'overflowed') continue;
+      for (let index = 0; index < 205; index++) await recordSessionWrite(context, join(folder, `later-${index}.txt`));
+    }
+  });
+
+  async function verdict(command: string, chat: Chat): Promise<{ verdict: string; codes: readonly string[] }> {
+    const context = {
+      roots: [folders[chat]],
+      workingDirectory: folders[chat],
+      signal: new AbortController().signal,
+      sessionId: `spellings-rule-${chat}`,
+      shellSandbox: true,
+    } as ToolContext;
+    const input = { command: outside(command) };
+    const prompt = await shellApproval('bash_execute', input, context);
+    const subject = await resolveSubject(permissionSubject({ name: 'bash_execute', input }, prompt, context));
+    const { decision } = decideCall({
+      name: 'bash_execute',
+      prompt,
+      subject,
+      command: input.command,
+      rules: savedRule(),
+      mode: 'auto',
+      looping: false,
+      sessionId: `spellings-rule-${chat}`,
+    });
+    return { verdict: decision.verdict, codes: prompt.reasonCodes ?? [] };
+  }
+
+  it.each([...SPELLINGS, ...PATTERNS])('asks: %j', async command => {
+    expect(await verdict(command, 'listed'), command).toMatchObject({ verdict: 'ask' });
+  });
+
+  it.each([...SPELLINGS, ...PATTERNS])('asks once the record no longer lists every write: %j', async command => {
+    expect(await verdict(command, 'overflowed'), command).toMatchObject({ verdict: 'ask' });
+  });
+
+  it.each(PATTERNS)('runs in a chat that wrote no script: %j', async command => {
+    expect(await verdict(command, 'unwritten'), command).toMatchObject({ verdict: 'allow' });
   });
 });
 

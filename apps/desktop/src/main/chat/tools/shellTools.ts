@@ -5,11 +5,12 @@ import { StringDecoder } from 'node:string_decoder';
 import type { BackgroundProcessInfo } from '@shared/chat';
 import type { OutputStream } from './outputBuffer';
 import { CappedOutput } from './cappedOutput';
-import { guardForm, isWithin, realpathNearest, resolveWithinRoots, withinGuarded } from './paths';
+import { guardForm, isWithin, physicalTarget, realpathNearest, resolveWithinRoots, withinGuarded } from './paths';
 import { inspectReadOnlySkill } from './readOnlySkillScript';
 import {
   deletesFiles,
   inUngrantedDistro,
+  scanNotFullyRead,
   scanWritesUnread,
   scanShell,
   scanUnchecked,
@@ -24,8 +25,11 @@ import {
   gitRunsConfiguredProgram,
   recordSessionTreeWrite,
   recordSessionWrite,
+  runsComputedCode,
   sessionScriptRun,
   shellCommandRan,
+  type SessionScriptBody,
+  type SessionScriptRun,
 } from './sessionScripts';
 import { gitOwnProgram, gitWritesArePlain } from './gitSessionProgram';
 import { commandEnv, launchCommand, spawnFailure, spawnsDetached } from './commandLaunch';
@@ -79,6 +83,7 @@ import {
   npmFamilyParts,
   programOf,
   proxyDeferral,
+  rememberContentWrites,
   rememberNixDaemonCall,
   rememberProxyRoute,
   rememberSandboxPlan,
@@ -93,7 +98,10 @@ import {
   sandboxOffered,
   takeNixDaemonCall,
   takeProxyRoute,
+  takeContentWrites,
   takeSandboxPlan,
+  type ContentWrite,
+  type PlanKey,
   type ProxyRoute,
   type SandboxPlan,
   UNSANDBOXED_PROPERTIES,
@@ -573,6 +581,285 @@ function readsSecret(scan: ShellScan, protectedPaths: readonly string[], spellin
   );
 }
 
+const SESSION_CODE_UNREAD =
+  'Runs code written in this session whose contents Desktop could not read, so it asks each time.';
+
+/** Largest session script whose contents are read for a decision; a bigger one is answered call by call. */
+const SESSION_BODY_LIMIT = 256 * 1024;
+
+/**
+ * The first lines that have the kernel run the file with the system sh or bash, with at most the options -e, -u and -x,
+ * none of which makes the shell read code from anywhere but the file. Any other first line is not read.
+ */
+const SHELL_SHEBANG = /^#!(?:\/bin\/(?:ba)?sh|\/usr\/bin\/env[ \t]+(?:ba)?sh)(?:[ \t]+-[eux]+)?[ \t]*$/;
+
+/** A session script's contents as text bash would read, or null for a file that is too big, binary or not UTF-8. */
+async function sessionBodyText(path: string): Promise<string | null> {
+  const handle = await open(path, 'r').catch(() => null);
+  if (!handle) return null;
+  try {
+    const info = await handle.stat();
+    // Another name for the same file (a hard link) can be rewritten without naming it.
+    if (!info.isFile() || info.nlink > 1 || info.size > SESSION_BODY_LIMIT) return null;
+    const bytes = await handle.readFile();
+    if (bytes.length > SESSION_BODY_LIMIT || bytes.includes(0)) return null;
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    // bash reads a byte order mark as part of the first word, which the scan would not.
+    return text.includes('\uFEFF') ? null : text;
+  } catch {
+    return null;
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+/**
+ * Whether `text` redirects or tees to a target that starts with a tilde. The scan places such a target with the tilde
+ * already expanded, and `~+`/`~-` name the shell's current and previous folders, so its spelling cannot be checked.
+ */
+function writesToTilde(text: string): boolean {
+  // Every redirect spelling ends in `>`, `&` or `|` (`>`, `>>`, `N>`, `>|`, `&>`, `>&`), and bash joins a line ending in a
+  // backslash to the next; a false hit (`cmd | ~/bin/x`) only adds a card.
+  return /[>&|](?:\\\n|[\s'"])*~|(?:^|[\s;|&(])tee(?:\s+[^\s;|&]+)*?\s+['"]?~/m.test(text);
+}
+
+/** Programs that cannot change a file's contents, apart from a redirect or the files tee names, checked as writes. */
+const LEAVES_CONTENTS = new Set([
+  'mkdir',
+  'touch',
+  'chmod',
+  'cd',
+  'echo',
+  'printf',
+  'test',
+  '[',
+  'true',
+  ':',
+  'tee',
+  'wait',
+]);
+
+/** Leading words that run the rest of the command as it is, with `timeout` taking a number first. */
+const PASS_THROUGH = new Set(['command', 'nohup', 'nice']);
+
+/**
+ * Whether every typed command other than the runs of the listed files leaves file contents alone: read-only by the
+ * scan, or on `LEAVES_CONTENTS` by its bare name. A run may follow `PASS_THROUGH` words. Any other program (`find -exec`, xargs, a script that was there before the session,
+ * git with its hooks) may rewrite a listed file before it runs, whether or not the scan sees a write. A git or gh
+ * command counts as a run when every listed file is a hook. With no file listed there are no contents to change.
+ */
+function typedLeavesCodeAlone(typed: ShellScan, files: readonly SessionScriptBody[]): boolean {
+  if (files.length === 0) return true;
+  const onlyHooks = files.every(file => file.hook);
+  const plain = (name: string): string => name.replace(/^(\.\/)+/, '');
+  const names = new Set(files.map(file => plain(file.name)));
+  return typed.commands.every(entry => {
+    const tokens = entry.words.trim().replace(/\s*&$/, '').split(/\s+/);
+    for (;;) {
+      if (PASS_THROUGH.has(tokens[0] ?? '')) tokens.shift();
+      else if (tokens[0] === 'timeout' && /^\d+(\.\d+)?[smhd]?$/.test(tokens[1] ?? '')) tokens.splice(0, 2);
+      else break;
+    }
+    const [first = '', second = ''] = tokens;
+    const program = first.split(/[/\\]/).pop() ?? '';
+    // Only a bare name finds the builtin or system program; `./bin/touch` may be anything.
+    if (entry.readOnly || LEAVES_CONTENTS.has(first)) return true;
+    if (names.has(plain(first))) return true;
+    if (['bash', 'sh', 'source', '.'].includes(program) && names.has(plain(second))) return true;
+    return (program === 'git' || program === 'gh') && onlyHooks;
+  });
+}
+
+/** The folders of `outside` a script may write in, delete from, or write above. */
+function placesWrittenOutside(scan: ShellScan, outside: readonly string[]): string[] {
+  const written = [...(scan.writtenPlaces ?? scan.paths ?? []), ...scan.writes, ...scan.writtenTrees];
+  return outside.filter(directory => written.some(place => isWithin(directory, place) || isWithin(place, directory)));
+}
+
+/**
+ * The floor items a script's scan gives, for a typed command and for the contents of a script it runs alike.
+ * `outside`: the folders it reaches outside the shared ones.
+ */
+async function scanFloorReasons(
+  script: string,
+  scan: ShellScan,
+  outside: readonly string[]
+): Promise<ReturnType<typeof shellFloorReasons>> {
+  const reachesOutside = (places: readonly string[]): boolean =>
+    outside.some(directory => places.some(place => isWithin(directory, place) || isWithin(place, directory)));
+  const writesOutside = placesWrittenOutside(scan, outside).length > 0;
+  const impliedPush = await impliedPushDestination(scan);
+  return shellFloorReasons({
+    script,
+    commands: scan.commands.map(entry => ({
+      words: entry.words,
+      // A deleting part the scan could not place is held whenever the script writes outside at all.
+      ...((entry.deletedPlaces ? reachesOutside(entry.deletedPlaces) : entry.deletes && writesOutside)
+        ? { deletesOutside: true as const }
+        : {}),
+      ...(entry.outbound?.target?.kind === 'push'
+        ? {
+            push: {
+              destinations: impliedPush?.entry === entry ? [impliedPush.branch] : entry.outbound.target.destinations,
+              force: entry.outbound.target.force,
+            },
+          }
+        : {}),
+    })),
+    envFiles: scan.envFiles,
+    outbound: scan.outbound,
+    writes: scan.writes,
+  });
+}
+
+/**
+ * Why the session code a call runs outside the full sandbox still needs the user, with a saved OutsideSandbox rule:
+ * the same scan a typed command gets, run on the contents of each session-written file the call runs as shell code.
+ * Code whose contents cannot be read as one bash script (another interpreter, a folder, a git setting, a binary), a
+ * script that runs further session code, and one that deletes recursively give `session-code-unchecked`, which no
+ * saved rule covers (decideCall.ts `isOutsideSandboxShell`). Floor items and effects found in the contents are
+ * reported under their own codes, as for the typed command. Contents are read at decision time: a background command
+ * still running from an earlier call can rewrite a file after this read. `writes`: what the contents write, for the
+ * run to record (`recordContentWrites`).
+ */
+async function sessionBodyReasons(
+  script: SessionScriptRun | null,
+  /** Code the call itself may change before it runs: a git program it supplies, or writes the scan cannot place. */
+  callChangesCode: boolean,
+  /** The scan of the typed call. */
+  typed: ShellScan,
+  /** The call's own lookup again, treating `assumed` as written in this session too. */
+  lookupAgain: (assumed: readonly string[]) => Promise<SessionScriptRun | null>,
+  context: ToolContext,
+  protectedPaths: readonly string[],
+  spellings: GuardSpellings
+): Promise<{ reasons: ShellReason[]; writes: ContentWrite[] }> {
+  const reasons: ShellReason[] = [];
+  // One sentence per code: the first file that gives it names it.
+  const add = (reason: ShellReason): void => {
+    if (!reasons.some(held => held.code === reason.code)) reasons.push(reason);
+  };
+  const checks = (sentence: string): void => add(shellReason('session-code-unchecked', sentence, { auto: true }));
+  const unread = SESSION_CODE_UNREAD;
+  if (callChangesCode || !script || script.bodies.unlisted) checks(unread);
+  const files = script?.bodies.files ?? [];
+  // Contents are read before the call runs, so they hold only while nothing the call runs can write before them.
+  const bodyWrites: ContentWrite[] = [];
+  const writesRunCode = async (written: string): Promise<boolean> => {
+    // bash expands a pattern, brace, tilde or variable in a write target, so its spelling says nothing about the file.
+    if (/[*?[\]{}~$`]/.test(written)) return true;
+    // Through any symlink, as the run files are.
+    const physical = await physicalTarget(written).catch(() => written);
+    return [written, physical].some(
+      path => files.some(file => isWithin(path, file.path)) || /(^|[/\\])(\.git|\.husky)([/\\]|$)/.test(path)
+    );
+  };
+  const anyWritesRunCode = async (paths: readonly string[]): Promise<boolean> => {
+    for (const path of paths) if (await writesRunCode(path)) return true;
+    return false;
+  };
+  if (!typedLeavesCodeAlone(typed, files) || (await anyWritesRunCode([...typed.writes, ...typed.writtenTrees]))) {
+    checks(unread);
+  }
+  for (const file of files) {
+    const body = await sessionBodyText(file.path);
+    const firstLine = body?.split('\n', 1)[0] ?? '';
+    if (body === null || (file.runs === 'direct' && firstLine.startsWith('#!') && !SHELL_SHEBANG.test(firstLine))) {
+      checks(unread);
+      continue;
+    }
+    if (refusedShellCommand(body)) {
+      checks(`Runs ${file.name}, written in this session, which holds a command Desktop refuses.`);
+      continue;
+    }
+    // A shell or interpreter the script starts on a name built at run time may run session code no one listed.
+    if (writesToTilde(body) || (await runsComputedCode(body).catch(() => null)) !== false) {
+      checks(unread);
+      continue;
+    }
+    for (const directory of file.directories) {
+      const scan = await scanShell(body, directory, context.roots).catch(() => null);
+      if (scan === null || scanNotFullyRead(scan) || scanWritesUnread(scan)) {
+        checks(unread);
+        continue;
+      }
+      const writes = [...scan.writes, ...scan.writtenTrees];
+      const plain = gitWritesArePlain(scan.commands, scan);
+      bodyWrites.push(
+        ...scan.writes.map(path => ({ path, kind: 'file' as const, plain })),
+        ...scan.writtenTrees.map(path => ({
+          path,
+          kind: scan.restoredTrees?.includes(path) ? ('restored' as const) : ('tree' as const),
+          plain,
+        }))
+      );
+      // With more than one file to run, an earlier one may change a later one in ways the scan does not report
+      // (git rewriting the work tree), so each must only read. A file that writes code the call runs is not read.
+      if ((files.length > 1 && !scan.readOnly) || (await anyWritesRunCode(writes))) checks(unread);
+      // What the contents write counts as session-written for this lookup, so a script that writes a file and runs it
+      // is seen running session code. It is recorded for later calls only when the call runs (`recordContentWrites`).
+      const nested = await sessionScriptRun(body, directory, context.sessionId, scan.writes, writes).catch(
+        () => undefined
+      );
+      if (nested !== null) checks(unread);
+      if (scan.commands.some(entry => entry.deletes)) {
+        checks(`Runs ${file.name}, written in this session, which deletes files recursively.`);
+      }
+      const permissionRoots = context.uncoverablePaths ?? [];
+      const writesProtected =
+        !scan.readOnly &&
+        reachesProtected(
+          body,
+          { ...scan, paths: scan.writtenPlaces ?? scan.paths },
+          protectedPaths,
+          permissionRoots,
+          spellings,
+          // The contents run outside the sandbox, so no Seatbelt profile releases a working-state folder.
+          false
+        );
+      if (writesProtected || readsSecret(scan, protectedPaths, spellings)) {
+        add(
+          shellReason(
+            'protected-location',
+            `Runs ${file.name}, written in this session, which reaches a location Desktop protects or a file that usually holds secrets.`,
+            { auto: true, full: true }
+          )
+        );
+      } else if (scan.envFiles.length > 0) {
+        // As for the typed command, only reading a .env file does not stop Full access.
+        checks(`Runs ${file.name}, written in this session, which reads a file that usually holds secrets.`);
+      }
+      for (const [code, sentence] of await scanFloorReasons(body, scan, scan.directories)) {
+        add(shellReason(code, `In ${file.name}: ${sentence}`, { auto: true, full: true }));
+      }
+      for (const [code, sentence] of shellEffectReasons(scan.commands)) {
+        add(shellReason(code, `In ${file.name}: ${sentence}`, { auto: true }));
+      }
+      if (scan.outbound.length > 0) {
+        add(shellReason('outbound', `In ${file.name}: Can send data off this computer (${scan.outbound.join(', ')}).`));
+      }
+    }
+  }
+  // A file the contents write that the call then runs, which was not session code before the call.
+  if (bodyWrites.length > 0) {
+    const again = await lookupAgain(bodyWrites.map(write => write.path)).catch(() => undefined);
+    const runs = (found: SessionScriptRun): string[] => [...found.names, ...found.hooks.map(([hook]) => hook)];
+    const known = new Set(script ? runs(script) : []);
+    if (again === undefined || (again && runs(again).some(name => !known.has(name)))) {
+      checks(unread);
+    }
+  }
+  return { reasons, writes: bodyWrites };
+}
+
+/** Records what the contents an approved call runs write, so a later call that runs one of those files sees it. */
+export async function recordContentWrites(context: ToolContext, key: PlanKey): Promise<void> {
+  for (const { path, kind, plain } of takeContentWrites(key)) {
+    if (kind !== 'file') await recordSessionTreeWrite(context, path, { restored: kind === 'restored' });
+    else await recordSessionWrite(context, path, { plain });
+  }
+}
+
 /** `scan` again with the linked read-only places as roots, when `scan` only reads and reached outside. */
 async function withLinkedRoots(
   scan: ShellScan | null,
@@ -840,9 +1127,10 @@ export async function shellApproval(
     const deletesByText = unreadShellParts(command).some(part => deletesFiles(shellWords(part)));
     // An unread command may write, so outside a profile that contains it every mode asks (see unreadWrite below).
     const unreadWrite = !containsUnreadWrites(plan);
-    // The scan is lost, but the text may still run a file this session wrote; outside a profile that covers it, ask.
-    const unreadScript = await sessionScriptRun(command, startDirectory, context.sessionId).catch(() => ({}));
-    const unreadSessionCode = unreadScript !== null && !containsSessionCode(plan);
+    // Session code in a command the scan cannot read cannot be checked either; a failed lookup counts as found.
+    const unreadSessionCode =
+      !containsSessionCode(plan) &&
+      (await sessionScriptRun(command, startDirectory, context.sessionId).catch(() => 'failed' as const)) !== null;
     const lead: { sentence: string; code: ApprovalReasonCode }[] = [
       ...(escapeSentence ? [{ sentence: escapeSentence, code: 'sandbox-escape' as const }] : []),
       ...(settingsSentence ? [{ sentence: settingsSentence, code: 'settings-write-unfollowable' as const }] : []),
@@ -852,6 +1140,7 @@ export async function shellApproval(
       ...(unreadSessionCode
         ? [{ sentence: 'Runs code set up in this session outside the sandbox.', code: 'session-code-outside' as const }]
         : []),
+      ...(unreadSessionCode ? [{ sentence: SESSION_CODE_UNREAD, code: 'session-code-unchecked' as const }] : []),
     ];
     return {
       ...unread,
@@ -922,7 +1211,9 @@ export async function shellApproval(
   const plainWrites = gitWritesArePlain(scan.commands, scan);
   // Recorded before the check, so a script written and run by this same command counts.
   for (const written of scan.writes) await recordSessionWrite(context, written, { plain: plainWrites });
-  for (const tree of scan.writtenTrees) await recordSessionTreeWrite(context, tree);
+  for (const tree of scan.writtenTrees) {
+    await recordSessionTreeWrite(context, tree, { restored: scan.restoredTrees?.includes(tree) === true });
+  }
   let scriptCheckFailed = false;
   const script = await sessionScriptRun(command, startDirectory, context.sessionId, scan.writes).catch(() => {
     scriptCheckFailed = true;
@@ -940,7 +1231,6 @@ export async function shellApproval(
     spellings,
     seatbeltProfile
   );
-  const written = [...(scan.writtenPlaces ?? scan.paths ?? []), ...scan.writes, ...scan.writtenTrees];
   // Reading a protected location stops a mode only for a secret (`secret`); what a command may write there stops it.
   const writesProtected =
     touchesProtected &&
@@ -958,7 +1248,11 @@ export async function shellApproval(
   const sessionHooks = !!script && script.hooks.length > 0;
   // git running a hook or git setting this session set up.
   const sessionGitProgram =
-    ownGitProgram !== null || (!!script && (script.hookWrites.length > 0 || script.configWrites.length > 0));
+    ownGitProgram !== null ||
+    (!!script &&
+      (script.hookWrites.length > 0 ||
+        script.configWrites.length > 0 ||
+        (script.stateChanged && script.hooks.length > 0)));
   // Code this session set up, of any program: a file it wrote that the call runs (including a folder PATH, HOME,
   // XDG_CONFIG_HOME or GIT_DIR is pointed at), a git program it set up, or a check that failed. Asked in Approve for
   // me outside the full sandbox, where it would run with the network and the user's logins.
@@ -1063,6 +1357,21 @@ export async function shellApproval(
   }
   const unreadWrite = !scan.readOnly && scanWritesUnread(scan) && !containsUnreadWrites(launchPlan);
   const sessionCodeOutside = sessionCode && !containsSessionCode(launchPlan);
+  // A failed check already asks and can only be allowed once.
+  const contents =
+    sessionCodeOutside && !scriptCheckFailed
+      ? await sessionBodyReasons(
+          script,
+          ownGitProgram !== null || scanWritesUnread(scan) || writesToTilde(command),
+          scan,
+          assumed => sessionScriptRun(command, startDirectory, context.sessionId, scan.writes, assumed),
+          context,
+          protectedPaths,
+          spellings
+        )
+      : { reasons: [], writes: [] };
+  rememberContentWrites(planKey, contents.writes);
+  const sessionBody = contents.reasons;
   // A call holding the Nix daemon socket can fetch through the daemon and pass the socket to child processes.
   const contained = (sandboxed || sandboxOnly) && !gitUnread(scan) && !nixDaemon;
   const secret = readsSecret(scan, protectedPaths, spellings);
@@ -1155,6 +1464,7 @@ export async function shellApproval(
     ...(sessionCodeOutside
       ? [shellReason('session-code-outside', 'Runs code set up in this session outside the sandbox.', { auto: true })]
       : []),
+    ...sessionBody,
     ...(!sessionCodeOutside && sessionHooks
       ? [
           shellReason(
@@ -1290,33 +1600,8 @@ export async function shellApproval(
   // not reaching outside the project, so it does not need that folder granted first.
   const main = scan.readOnly && context.workingDirectory ? await mainCheckoutOf(context.workingDirectory) : null;
   const outside = main ? scan.directories.filter(directory => !isWithin(main, directory)) : scan.directories;
-  const reachesOutside = (places: readonly string[]): boolean =>
-    outside.some(directory => places.some(place => isWithin(directory, place) || isWithin(place, directory)));
-  const writtenOutside = outside.filter(directory =>
-    written.some(place => isWithin(directory, place) || isWithin(place, directory))
-  );
-  const impliedPush = await impliedPushDestination(scan);
-  for (const [code, sentence] of shellFloorReasons({
-    script: command,
-    commands: scan.commands.map(entry => ({
-      words: entry.words,
-      // A deleting part the scan could not place is held whenever the script writes outside at all.
-      ...((entry.deletedPlaces ? reachesOutside(entry.deletedPlaces) : entry.deletes && writtenOutside.length > 0)
-        ? { deletesOutside: true as const }
-        : {}),
-      ...(entry.outbound?.target?.kind === 'push'
-        ? {
-            push: {
-              destinations: impliedPush?.entry === entry ? [impliedPush.branch] : entry.outbound.target.destinations,
-              force: entry.outbound.target.force,
-            },
-          }
-        : {}),
-    })),
-    envFiles: scan.envFiles,
-    outbound: scan.outbound,
-    writes: scan.writes,
-  })) {
+  const writtenOutside = placesWrittenOutside(scan, outside);
+  for (const [code, sentence] of await scanFloorReasons(command, scan, outside)) {
     reasonList.push(shellReason(code, sentence, { auto: true, full: true }));
   }
   // Report metadata edits for the standing rule without changing how the scan groups those commands.
@@ -1743,6 +2028,7 @@ export const bashExecute: ToolDefinition = {
     // An agent CLI's `guard-engine` plan keeps its own state writable, which the full profile would not.
     const proxyRoute = takeProxyRoute(planKey);
     const nixDaemon = takeNixDaemonCall(planKey) && plan === 'full';
+    await recordContentWrites(context, planKey);
     try {
       let ranTwice = false;
       if (proxyRoute && (plan === 'guard' || proxyRoute.sandboxOnly) && offered && context.sandboxNetwork) {

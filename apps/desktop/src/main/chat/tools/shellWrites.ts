@@ -25,6 +25,11 @@ export interface InPlaceWrites {
   links?: boolean;
   /** Whether it may write somewhere the scan cannot name. */
   unread?: boolean;
+  /**
+   * `trees` hold nothing new beyond `files`: paths git took from a commit or the index, or a patch limited to `files`,
+   * in the work tree git found where it ran.
+   */
+  restored?: true;
   /** The only missing information is a ref changed by an earlier, otherwise readable Git command. */
   refsMovedOnly?: true;
   /** The folder operand, as written, of a clone from another computer, whose tree the scan cannot list. */
@@ -2758,7 +2763,17 @@ async function gitApplyWrites(args: readonly string[], node: Node, cwd: string):
     patches.length > 0
       ? await Promise.all(patches.map(path => readSmall(resolveOperand(cwd, path))))
       : [await stdinText(node, cwd)];
-  if (diffs.some(diff => diff === null)) return { files: [], trees: [root] };
+  if (diffs.some(diff => diff === null)) {
+    // An unread diff still changes only what `--include` names, matched against the whole path from the top.
+    const included = args.flatMap((arg, index) => {
+      if (args[index - 1] === '--include') return [arg];
+      // The value keeps its quotes in `--include='a.ts'`.
+      return arg.startsWith('--include=') ? [arg.slice('--include='.length).replace(/^(['"])(.*)\1$/, '$2')] : [];
+    });
+    if (included.length === 0 || !included.every(path => /^[\w./@+-]+$/.test(path)))
+      return { files: [], trees: [root] };
+    return { files: included.map(path => resolveOperand(root, path)), trees: [root], restored: true };
+  }
   const named = diffs.flatMap(diff => patchedPaths(diff ?? ''));
   return {
     files: named.flatMap(path => [resolveOperand(root, prefix, path), resolveOperand(cwd, prefix, path)]),
@@ -2891,13 +2906,14 @@ export async function inPlaceWrites(
   cwd: string,
   git: GitContext = { script: { staged: [], unknownIndex: false }, env: false }
 ): Promise<InPlaceWrites> {
-  const { files, trees, links, unread, remote, refsMovedOnly } = await writesOf(tokens, node, cwd, git);
+  const { files, trees, links, unread, remote, refsMovedOnly, restored } = await writesOf(tokens, node, cwd, git);
   return {
     files: files.filter(path => !hasGlob(path)),
     trees: [...trees, ...files.filter(hasGlob).map(treeOf)],
     ...(links ? { links } : {}),
     ...(unread ? { unread } : {}),
     ...(refsMovedOnly ? { refsMovedOnly } : {}),
+    ...(restored ? { restored } : {}),
     ...(remote !== undefined ? { remote } : {}),
   };
 }
@@ -2959,9 +2975,21 @@ async function writesOf(
       writes.refsMovedOnly = true;
     }
     script.refsMoved ||= movesRefs(git.sub, git.rest, restores);
+    const fromGit = restores && git.sub !== 'apply';
+    const placed = !git.moved && !context.env && (fromGit || writes.restored) && (await inOwnWorkTree(git.cwd));
+    if (placed) writes.restored = true;
+    else delete writes.restored;
     return writes;
   }
   return { files: inPlaceEdit(program, args), trees: [] };
+}
+
+/** Whether git's work tree at `directory` is the folder holding its `.git`, not one `core.worktree` names. */
+async function inOwnWorkTree(directory: string): Promise<boolean> {
+  const [top, root] = await Promise.all([gitToplevel(directory), findRepositoryRoot(directory)]);
+  if (top === null || root === null) return false;
+  const [physicalTop, physicalRoot] = await Promise.all([top, root].map(path => realpath(path).catch(() => null)));
+  return physicalTop !== null && physicalTop === physicalRoot;
 }
 
 /**

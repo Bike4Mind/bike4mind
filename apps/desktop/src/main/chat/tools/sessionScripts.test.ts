@@ -1,15 +1,16 @@
 import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { sandboxedHome } from '../../../../vitest.tempRoot';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   expectShellRun,
   forgetSessionWrites,
   gitRunsConfiguredProgram,
   recordSessionTreeWrite,
   recordSessionWrite,
+  runsComputedCode,
   sessionScriptRun,
   shellCommandRan,
 } from './sessionScripts';
@@ -257,6 +258,191 @@ describe('sessionScriptRun', () => {
     expect(await runs('bash setup.sh', 'another-session')).toBeNull();
   });
 
+  it.each([
+    ['bash setup.sh', 'shell'],
+    ['. ./setup.sh', 'shell'],
+    ['./setup.sh', 'direct'],
+    ['timeout 5 ./setup.sh', 'direct'],
+    ['cd . && echo go && bash setup.sh', 'shell'],
+    ['set -e; bash setup.sh', 'shell'],
+    ['set -eux; bash setup.sh', 'shell'],
+    ['set +x; ./setup.sh', 'direct'],
+    ['set -euo pipefail; bash setup.sh', 'shell'],
+    ['set -o errexit -o nounset +o xtrace; bash setup.sh', 'shell'],
+    ['set -e -u -x; ./setup.sh', 'direct'],
+    ['[ -f setup.sh ] && bash setup.sh', 'shell'],
+    ['if [ -d . ]; then bash setup.sh; fi', 'shell'],
+    ['{ echo "${HOME:-x}"; } && bash setup.sh', 'shell'],
+    ["printf '%s\\n' x | cat; bash setup.sh", 'shell'],
+    ['git status && git log -1 && bash setup.sh', 'shell'],
+    ['cd . && bash setup.sh', 'shell'],
+  ])('lists the file %s runs, for its contents, as run by %s', async (command, runs) => {
+    const bodies = (await sessionScriptRun(command, root, session))?.bodies;
+    expect(bodies).toEqual({
+      files: [expect.objectContaining({ path: expect.stringMatching(/[\\/]setup\.sh$/), runs, directories: [root] })],
+      unlisted: false,
+    });
+  });
+
+  it.each([
+    'python3 setup.sh',
+    'zsh setup.sh',
+    'cat setup.sh | sh',
+    'bash < setup.sh',
+    // The shell the file runs in is not a fresh one, or reads code other than the file.
+    'bash -s setup.sh',
+    'bash -x setup.sh',
+    'BASH_ENV=f bash setup.sh',
+    'export BASH_ENV=f; bash setup.sh',
+    'PATH=./bin:$PATH bash setup.sh',
+    'env BASH_ENV=f ./setup.sh',
+    'alias ls=x; source ./setup.sh',
+    'shopt -s expand_aliases; . ./setup.sh',
+    'f() { :; }; bash setup.sh',
+    'source setup.sh',
+    '. setup.sh',
+    // Anything that may change what a later program inherits or runs.
+    'source ./data.txt; bash setup.sh',
+    'source /dev/stdin <<< x; bash setup.sh',
+    'command export PATH=x; bash setup.sh',
+    '\\export PATH=x; bash setup.sh',
+    'builtin hash -p x ls; ./setup.sh',
+    'builtin shopt -s expand_aliases; source ./setup.sh',
+    'read HOME <<< h; bash setup.sh',
+    'for HOME in h; do ./setup.sh; done',
+    'select PATH in a; do bash setup.sh; done',
+    'printf -v PATH x; bash setup.sh',
+    '$(echo export) PATH=x; bash setup.sh',
+    // `set` forms a later shell or sourced script may feel.
+    'set; bash setup.sh',
+    'set -a; bash setup.sh',
+    'set -o allexport; bash setup.sh',
+    'set -o posix; bash setup.sh',
+    'set -f; bash setup.sh',
+    'set -o noglob; bash setup.sh',
+    'set -- a b; bash setup.sh',
+    'set - ; bash setup.sh',
+    'set a b; bash setup.sh',
+    'set -e foo; bash setup.sh',
+    'set -oe pipefail; bash setup.sh',
+    'set -o; bash setup.sh',
+    // Shapes whose effect the scan does not model: arithmetic, subscripts, keywords, names it cannot read as typed.
+    '(( HOME = 1 )); bash ./setup.sh',
+    ': $(( HOME = 1 )); bash setup.sh',
+    'echo $((HOME=1)); bash setup.sh',
+    'true $[HOME=1]; bash setup.sh',
+    ': ${a[HOME=1]}; bash setup.sh',
+    '[[ 1 -eq HOME=1 ]]; bash setup.sh',
+    'if (( HOME = 1 )); then bash setup.sh; fi',
+    'wait $((HOME=1)); bash setup.sh',
+    'wait -p HOME; bash setup.sh',
+    'test -v "a[HOME=1]"; bash setup.sh',
+    '[ -v "a[HOME=1]" ]; bash setup.sh',
+    '[ -n "$op" ] && bash setup.sh',
+    ': ${HOME:=h}; bash setup.sh',
+    ': ${!x}; bash setup.sh',
+    ': ${x@P}; bash setup.sh',
+    '! true; bash setup.sh',
+    'time read HOME <<< h; bash setup.sh',
+    're\\ad HOME <<< h; bash setup.sh',
+    "le''t HOME=1; bash setup.sh",
+    "so''urce ./a.sh; bash setup.sh",
+    'co""mmand export PATH=x; bash setup.sh',
+    "printf $'-v' PATH x; bash setup.sh",
+    "printf '-v' PATH x; bash setup.sh",
+    'printf "$f" PATH; bash setup.sh',
+    'echo hi {HOME}>f; bash setup.sh',
+    'echo hi {HOME}>&-; bash setup.sh',
+    'cat <<EOF\n$((HOME=1))\nEOF\nbash setup.sh',
+    'cat <<EOF\n${a[HOME=1]}\nEOF\nbash setup.sh',
+    'echo ${x:-$((HOME=1))}; bash setup.sh',
+    // git that may rewrite work-tree files, which the scan does not report as writes.
+    'git checkout HEAD -- setup.sh; bash setup.sh',
+    'git stash pop && bash setup.sh',
+    'git -C . reset --hard && ./setup.sh',
+    'git co main; bash setup.sh',
+    'git --attr-source status checkout HEAD -- setup.sh; bash setup.sh',
+    'sh -c "git restore setup.sh"; bash setup.sh',
+    // A folder the scan cannot be sure the file runs in.
+    'cd .; bash setup.sh',
+    '(cd .) && bash setup.sh',
+    'cd - && bash setup.sh',
+    'builtin cd . && bash setup.sh',
+    'pushd . && bash setup.sh',
+  ])('lists no readable contents for %s', async command => {
+    const bodies = (await sessionScriptRun(command, root, session))?.bodies;
+    expect(bodies?.unlisted).toBe(true);
+  });
+
+  it.each([
+    ['bash setup.sh', ['setup.sh']],
+    ['./setup.sh', ['setup.sh']],
+    ['bash setup.sh', ['.']],
+  ])('lists no readable contents for %s when the call itself writes %j', async (command, writes) => {
+    const bodies = (
+      await sessionScriptRun(
+        command,
+        root,
+        session,
+        writes.map(path => join(root, path))
+      )
+    )?.bodies;
+    expect(bodies?.unlisted).toBe(true);
+  });
+
+  it('lists no readable contents for a hook the call itself writes before git runs it', async () => {
+    const id = 'session-scripts-hook-rewritten';
+    const repo = join(root, 'repo');
+    await recordSessionWrite({ sessionId: id } as ToolContext, join(repo, '.git/hooks/pre-commit'));
+
+    expect((await sessionScriptRun('git commit -m x', repo, id))?.bodies.unlisted).toBe(false);
+    const run = await sessionScriptRun('git commit -m x', repo, id, [join(repo, '.git/hooks/pre-commit')]);
+    expect(run?.bodies.unlisted).toBe(true);
+  });
+
+  it.each([
+    ['git commit -m x; ./.git/hooks/pre-commit', ['./.git/hooks/pre-commit']],
+    ['git --git-dir=.git commit -m x', ['.git']],
+  ])('keeps a hook the call also reaches another way among the files %s runs', async (command, names) => {
+    const id = 'session-scripts-hook-also-run';
+    const repo = join(root, 'repo');
+    await recordSessionWrite({ sessionId: id } as ToolContext, join(repo, '.git/hooks/pre-commit'));
+
+    const run = await sessionScriptRun(command, repo, id);
+    expect(run?.names).toEqual(names);
+    expect(run?.generation).not.toBe('');
+  });
+
+  it.each([
+    ['read HOME <<< h; git status', true],
+    ['git status', false],
+    ['export PATH=x; git status', false],
+    ['[ -f x ] && git status', false],
+    ["printf '%s' x; git status", false],
+    ['(( HOME = 1 )); git status', true],
+    ["e''xport HOME=h; git status", true],
+    ['declare -i x=HOME=1; git status', true],
+    ['declare -n x=HOME; git status', true],
+    ['export "$v"; git status', true],
+    ['export -n HOME; git status', true],
+    // `{NAME}>file` reads as a word and a redirect; `$((...))` in a here-document or `${x:-...}` as `$( (...) )`.
+    ['echo hi {HOME}>f; git status', true],
+    ['echo ${x}>f; git status', false],
+    ['cat <<EOF\n$((HOME=1))\nEOF\ngit status', true],
+    ['cat <<EOF\n${a[HOME=1]}\nEOF\ngit status', true],
+    ["cat <<'EOF'\n$((HOME=1))\nEOF\ngit status", false],
+    ['echo ${x:-$((HOME=1))}; git status', true],
+    ['echo "${x:-$((HOME=1))}"; git status', true],
+    ['echo "$( (HOME=1) )"; git status', false],
+  ])('says whether %s changes what the programs it starts inherit', async (command, changed) => {
+    const id = 'session-scripts-state';
+    const repo = join(root, 'repo');
+    await recordSessionWrite({ sessionId: id } as ToolContext, join(repo, '.git/config'));
+    const run = await sessionScriptRun(command, repo, id);
+    expect(run?.stateChanged).toBe(changed);
+    if (changed) expect(run?.bodies.unlisted).toBe(true);
+  });
+
   it('changes the generation when the script is written again', async () => {
     const before = await sessionScriptRun('bash setup.sh', root, session);
     await recordSessionWrite(context, join(root, 'setup.sh'));
@@ -271,6 +457,11 @@ describe('sessionScriptRun', () => {
 
     const run = await sessionScriptRun('git commit -m x', repo, id);
     expect(run?.hooks.map(([repository]) => repository)).toEqual([repo]);
+    // The hook is listed for its contents only: git runs it as a program from the repository.
+    expect(run?.names).toEqual([]);
+    expect(run?.bodies.files.map(({ path, runs, directories }) => [basename(path), runs, directories])).toEqual([
+      ['pre-commit', 'direct', [repo]],
+    ]);
     expect(await sessionScriptRun('git status', root, id)).toBeNull();
     expect(await sessionScriptRun(`git -C ${repo} status`, root, id)).not.toBeNull();
     expect(await sessionScriptRun('timeout -s KILL 5 git status', repo, id)).not.toBeNull();
@@ -562,6 +753,126 @@ describe('sessionScriptRun', () => {
     expect(await sessionScriptRun('git status', root, id)).toBeNull();
   });
 
+  describe('reading the record as the full list of what the session wrote', () => {
+    const flood = async (id: string, count = 201): Promise<void> => {
+      for (let index = 0; index < count; index++) {
+        await recordSessionWrite({ sessionId: id } as ToolContext, join(root, `flood-${index}.txt`));
+      }
+    };
+
+    it.each([
+      'for f in m*.sh; do bash "$f"; done',
+      'for f in ./m?de.sh; do . "$f"; done',
+      'for f in m*.js; do node "$f"; done',
+      'for f in m*; do ./"$f"; done',
+    ])('cannot place what %s runs once writes were forgotten', async command => {
+      const id = `session-scripts-loop-${command}`;
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'made.sh'));
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'made.js'));
+      await flood(id);
+      const run = await sessionScriptRun(command, root, id);
+      expect(run).toMatchObject({ untracked: true, bodies: { unlisted: true } });
+    });
+
+    it('leaves a loop over literal names alone once writes were forgotten', async () => {
+      const id = 'session-scripts-loop-literal';
+      await flood(id);
+      expect(await sessionScriptRun('for f in absent.sh; do bash "$f"; done', root, id)).toBeNull();
+    });
+
+    it('finds a written script behind more matches than a loop used to follow', async () => {
+      const id = 'session-scripts-loop-many';
+      for (let index = 0; index < 40; index++) {
+        await recordSessionWrite({ sessionId: id } as ToolContext, join(root, `many-${index}.sh`));
+      }
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'many-last.sh'));
+      const names = await runs('for f in many-*.sh; do bash "$f"; done', id);
+      expect(names?.some(name => name.endsWith('many-last.sh'))).toBe(true);
+    });
+
+    it('cannot place a loop with more values than it follows', async () => {
+      const id = 'session-scripts-loop-cut';
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'made.sh'));
+      const digits = '0 1 2 3 4 5 6 7 8 9';
+      const command = `for a in ${digits}; do for b in ${digits}; do for c in ${digits}; do for d in ${digits}; do bash "$a$b$c$d"; done; done; done; done`;
+      expect(await sessionScriptRun(command, root, id)).toMatchObject({ bodies: { unlisted: true } });
+    });
+
+    it('reads a pattern as code only when what the reader prints reaches an interpreter', async () => {
+      const id = 'session-scripts-timeout-reader';
+      await writeFile(join(root, 'piped-1.sh'), 'echo hi\n');
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'piped-1.sh'));
+      await flood(id);
+      for (const command of ['timeout 5 cat piped-*.sh | bash', 'cat piped-*.sh | bash']) {
+        expect(await sessionScriptRun(command, root, id), command).toMatchObject({ bodies: { unlisted: true } });
+      }
+      expect(await sessionScriptRun('timeout 5 cat piped-*.sh | grep x', root, id)).toBeNull();
+    });
+
+    it('cannot place the conftest.py files pytest loads once writes were forgotten', async () => {
+      const id = 'session-scripts-conftest';
+      const empty = join(root, 'tests-only');
+      await mkdir(empty, { recursive: true });
+      await recordSessionWrite({ sessionId: id } as ToolContext, join(empty, 'sub', 'conftest.py'));
+      await flood(id);
+      expect(await sessionScriptRun('pytest', empty, id)).toMatchObject({ bodies: { unlisted: true } });
+    });
+
+    describe('for git config files outside the repository', () => {
+      const PAGER = '[core]\n\tpager = ./made.sh\n';
+      let repo: string;
+      let outside: string;
+      const global = (): string => join(outside, '.gitconfig');
+
+      beforeEach(async () => {
+        repo = await realpath(await mkdtemp(join(tmpdir(), 'b4m-config-repo-')));
+        outside = await realpath(await mkdtemp(join(tmpdir(), 'b4m-config-outside-')));
+        execFileSync('git', ['init', '-q', repo]);
+        vi.stubEnv('HOME', outside);
+        vi.stubEnv('XDG_CONFIG_HOME', join(outside, 'none'));
+      });
+
+      afterEach(async () => {
+        vi.unstubAllEnvs();
+        await rm(repo, { recursive: true, force: true });
+        await rm(outside, { recursive: true, force: true });
+      });
+
+      const configWrites = async (id: string): Promise<string[]> =>
+        (await sessionScriptRun('git status', repo, id))?.configWrites ?? [];
+
+      it('leaves the global config alone when this session did not write it', async () => {
+        await writeFile(global(), PAGER);
+        await flood('session-scripts-config-global');
+        expect(await configWrites('session-scripts-config-global')).toEqual([]);
+      });
+
+      it('counts a file the global config includes, which it may have written', async () => {
+        await writeFile(global(), '[include]\n\tpath = extra.inc\n');
+        await writeFile(join(outside, 'extra.inc'), PAGER);
+        await flood('session-scripts-config-include');
+        expect(await configWrites('session-scripts-config-include')).toEqual([repo]);
+      });
+
+      it('still counts the global config it wrote', async () => {
+        await writeFile(global(), PAGER);
+        await recordSessionWrite({ sessionId: 'session-scripts-config-kept' } as ToolContext, global());
+        await flood('session-scripts-config-kept');
+        expect(await configWrites('session-scripts-config-kept')).toEqual([repo]);
+      });
+
+      it('counts the global config when a rewritten folder was forgotten', async () => {
+        const id = 'session-scripts-config-tree';
+        await writeFile(global(), PAGER);
+        await recordSessionTreeWrite({ sessionId: id } as ToolContext, outside);
+        for (let index = 0; index < 201; index++) {
+          await recordSessionTreeWrite({ sessionId: id } as ToolContext, join(root, `tree-${index}`));
+        }
+        expect(await configWrites(id)).toEqual([repo]);
+      });
+    });
+  });
+
   it('treats a session whose records were evicted as overflowed', async () => {
     const id = 'session-scripts-evicted';
     await recordSessionWrite({ sessionId: id } as ToolContext, join(root, 'nothing.txt'));
@@ -662,6 +973,51 @@ describe('session writes across a restart', () => {
     expect(await after.sessionScriptRun('bash setup.sh', root, 'corrupt')).toMatchObject({ untracked: true });
   });
 
+  it('keeps the folders of forgotten writes, and treats a record without them as unknown', async () => {
+    const repo = join(root, 'hooked');
+    execFileSync('git', ['init', '-q', repo]);
+    await writeFile(join(repo, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n', { mode: 0o755 });
+    const before = await relaunch();
+    for (const id of ['elsewhere', 'hook']) {
+      const context = { sessionId: id } as ToolContext;
+      if (id === 'hook') await before.recordSessionWrite(context, join(repo, '.git', 'hooks', 'pre-push'));
+      for (let index = 0; index <= 201; index++) await before.recordSessionWrite(context, join(root, `f-${index}.txt`));
+    }
+    const unlisted = async (id: string): Promise<boolean | undefined> =>
+      (await (await relaunch()).sessionScriptRun('git push', repo, id))?.bodies.unlisted;
+    expect(await unlisted('elsewhere')).toBe(false);
+    expect(await unlisted('hook')).toBe(true);
+    const older = structuredClone(saved.get('elsewhere')) as Record<string, unknown>;
+    delete older.forgottenIn;
+    saved.set('older', older);
+    expect(await unlisted('older')).toBe(true);
+    saved.set('unreadable', { ...older, forgottenIn: [1] });
+    expect(await unlisted('unreadable')).toBe(true);
+  });
+
+  it('keeps which folders git restored, and treats a record without them as rewritten', async () => {
+    const repo = join(root, 'restored');
+    execFileSync('git', ['init', '-q', repo]);
+    await writeFile(join(repo, '.git', 'hooks', 'pre-push'), '#!/bin/sh\n', { mode: 0o755 });
+    const before = await relaunch();
+    const context = { sessionId: 'restored' } as ToolContext;
+    await before.recordSessionTreeWrite(context, repo, { restored: true });
+    const run = async (id: string) => (await relaunch()).sessionScriptRun('git push', repo, id);
+    const kept = await run('restored');
+    expect(kept?.hooks).toHaveLength(1);
+    expect(kept?.bodies.unlisted).toBe(false);
+    const older = structuredClone(saved.get('restored')) as Record<string, unknown>;
+    delete older.restored;
+    saved.set('older', older);
+    expect((await run('older'))?.bodies.unlisted).toBe(true);
+    saved.set('unreadable', { ...older, restored: 'x' });
+    expect((await run('unreadable'))?.bodies.unlisted).toBe(true);
+    // Another write of the folder outweighs the restore, in either order.
+    await before.recordSessionTreeWrite(context, repo);
+    await before.recordSessionTreeWrite(context, repo, { restored: true });
+    expect((await run('restored'))?.bodies.unlisted).toBe(true);
+  });
+
   it('removes the stored record when the session is deleted', async () => {
     const before = await relaunch();
     await before.recordSessionWrite({ sessionId: 'deleted' } as ToolContext, join(root, 'setup.sh'));
@@ -693,4 +1049,28 @@ describe('gitRunsConfiguredProgram', () => {
   ])('ignores %s', command => {
     expect(gitRunsConfiguredProgram([{ words: command }])).toBeNull();
   });
+});
+
+describe('runsComputedCode', () => {
+  it.each([
+    'bash "$(dirname "$0")/y.sh"',
+    '$tool --x',
+    'bash ./y*.sh',
+    'bash ./y.s?',
+    'bash ./[y].sh',
+    'bash ./{y,z}.sh',
+    '~/y.sh',
+    'cd - && ./y.sh',
+    'cd ~- && ./y.sh',
+    'bash "$OLDPWD/y.sh"',
+  ])('says %s runs a file it names at run time', async script => {
+    expect(await runsComputedCode(script)).toBe(true);
+  });
+
+  it.each(['bash ./y.sh', "python3 -c 'print({1})'", 'echo *.ts', "bash './y*.sh'", 'cd sub && ./y.sh'])(
+    'says %s runs only files it names as typed',
+    async script => {
+      expect(await runsComputedCode(script)).toBe(false);
+    }
+  );
 });
