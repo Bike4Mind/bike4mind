@@ -18902,7 +18902,9 @@
                       "minimum": 0,
                       "maximum": 1
                     }
-                  ]
+                  ],
+                  "minItems": 4,
+                  "maxItems": 4
                 }
               },
               "required": [
@@ -19528,7 +19530,9 @@
                       "minimum": 0,
                       "maximum": 1
                     }
-                  ]
+                  ],
+                  "minItems": 4,
+                  "maxItems": 4
                 }
               },
               "required": [

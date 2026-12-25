@@ -1324,7 +1324,7 @@
     "turndown": "^7.2.4",
     "write-excel-file": "^4.1.1",
     "yauzl": "^3.4.0",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/lodash": "^4.17.24",
