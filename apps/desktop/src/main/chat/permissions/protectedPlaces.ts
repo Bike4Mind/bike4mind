@@ -1,5 +1,5 @@
 import { lstatSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { claudeConfigDirectory } from '../skills/claudeConfigDirectory';
 import { guardForm, guardFormWithin } from '../tools/paths';
 
@@ -29,7 +29,7 @@ type Anchor =
   | 'config'
   /** The user's home folder, beside `~/.claude`. */
   | 'home'
-  /** The `.claude` folder of any project. */
+  /** A folder of any project: the entry's `folder` (`.claude` or `.bike4mind`), or the project root when it has none. */
   | 'project';
 
 /** How the entry's name is matched; whatever it matches is protected with everything below it. */
@@ -48,6 +48,8 @@ export type ProtectedPlace = {
   kind: PlaceKind;
   /** Whether a read is allowed; an unreadable place also holds a secret. */
   readable: boolean;
+  /** For a `project` entry: the dot folder its name sits in; the project root itself when absent. */
+  folder?: typeof CLAUDE_FOLDER_NAME | typeof BIKE4MIND_FOLDER_NAME;
   /** What reads it: the code or engine feature that makes writing it matter. */
   loader: string;
   /** Whether the file tools refuse a write whatever was granted (sandbox.ts `protectionFor`). */
@@ -61,6 +63,39 @@ export type ProtectedPlace = {
 };
 
 const CLAUDE_CODE = 'the Claude Code engine';
+const SKILL_CATALOG = 'Desktop skill catalog';
+
+/** The name every project's and config folder's Claude folder goes by. */
+export const CLAUDE_FOLDER_NAME = '.claude';
+/** The folder of a project that holds Bike4Mind's own commands. */
+export const BIKE4MIND_FOLDER_NAME = '.bike4mind';
+
+/**
+ * Entries of a project's `.claude` folder that the engine or Desktop loads as instructions or runs as code. They
+ * are asked about, not refused: editing a project skill is ordinary work, but it changes what Claude loads next.
+ */
+const PROJECT_CLAUDE_FOLDERS = [
+  { name: 'hooks', kind: 'code', loader: CLAUDE_CODE },
+  { name: 'skills', kind: 'instructions', loader: SKILL_CATALOG },
+  { name: 'commands', kind: 'instructions', loader: SKILL_CATALOG },
+  { name: 'agents', kind: 'instructions', loader: CLAUDE_CODE },
+  { name: 'output-styles', kind: 'instructions', loader: CLAUDE_CODE },
+] as const;
+
+const projectEntry = (
+  folder: typeof CLAUDE_FOLDER_NAME | typeof BIKE4MIND_FOLDER_NAME | undefined,
+  name: Name,
+  rest: { kind: PlaceKind; loader: string }
+): ProtectedPlace => ({
+  scope: 'project',
+  anchor: 'project',
+  ...(folder ? { folder } : {}),
+  name,
+  readable: true,
+  refusedByFileTools: false,
+  engineState: false,
+  ...rest,
+});
 
 const configEntry = (name: Name, rest: Omit<ProtectedPlace, 'scope' | 'anchor' | 'name'>): ProtectedPlace => ({
   scope: 'home',
@@ -93,6 +128,7 @@ export const PROTECTED_PLACES: readonly ProtectedPlace[] = [
   {
     scope: 'project',
     anchor: 'project',
+    folder: CLAUDE_FOLDER_NAME,
     name: { prefix: 'settings' },
     kind: 'permissions',
     readable: true,
@@ -100,6 +136,10 @@ export const PROTECTED_PLACES: readonly ProtectedPlace[] = [
     refusedByFileTools: true,
     engineState: false,
   },
+  ...PROJECT_CLAUDE_FOLDERS.map(({ name, ...rest }) => projectEntry(CLAUDE_FOLDER_NAME, { exact: name }, rest)),
+  projectEntry(BIKE4MIND_FOLDER_NAME, { exact: 'commands' }, { kind: 'instructions', loader: SKILL_CATALOG }),
+  // A prefix, so its backups and the temporary copy of an atomic write are covered too.
+  projectEntry(undefined, { prefix: '.mcp.json' }, { kind: 'code', loader: CLAUDE_CODE }),
   {
     scope: 'home',
     anchor: 'home',
@@ -387,11 +427,10 @@ export function treeReachesProtected(folder: string, target: string, dotless = f
 /** `path` in guard form, trailing separators dropped. */
 export const placeForm = (path: string): string => guardForm(path).replace(/\/+$/, '') || '/';
 
-/** The name every project's and config folder's Claude folder goes by. */
-export const CLAUDE_FOLDER_NAME = '.claude';
-
 const projectSettingsPrefix = (): string => {
-  const entry = PROTECTED_PLACES.find(place => place.anchor === 'project');
+  const entry = PROTECTED_PLACES.find(
+    place => place.anchor === 'project' && place.refusedByFileTools && 'prefix' in place.name
+  );
   if (!entry || !('prefix' in entry.name)) throw new Error('The protected-places table has no project settings entry.');
   return entry.name.prefix;
 };
@@ -404,8 +443,40 @@ export const isProjectSettingsPath = (path: string): boolean => SETTINGS_PATH.te
 /** The name prefix of a project's protected settings files, for the sandbox profile's `isProjectSettingsPath` match. */
 export const projectSettingsNamePrefix = projectSettingsPrefix;
 
-/** Whether `path` names a `.claude` folder itself, whose replacement as a whole replaces the settings in it. */
-export const isClaudeFolderPath = (path: string): boolean => /[\\/]\.claude[\\/]*$/i.test(path);
+/** The project entries that are asked about rather than refused, for the sandbox profiles' path rules. */
+export const projectLoadedPlaces = (): readonly ProtectedPlace[] =>
+  PROTECTED_PLACES.filter(place => place.anchor === 'project' && !place.refusedByFileTools);
+
+export const projectDotFolders = (): string[] => [
+  ...new Set(PROTECTED_PLACES.flatMap(place => (place.anchor === 'project' && place.folder ? [place.folder] : []))),
+];
+
+const escapedForRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const LOADED_PATH = new RegExp(
+  projectLoadedPlaces()
+    .map(place => {
+      const name = 'exact' in place.name ? place.name.exact : 'prefix' in place.name ? place.name.prefix : '';
+      const folder = place.folder ? `${escapedForRegex(place.folder)}[\\\\/]` : '';
+      const end = 'exact' in place.name ? '([\\\\/]|$)' : '[^\\\\/]*$';
+      return `(^|[\\\\/])${folder}${escapedForRegex(name)}${end}`;
+    })
+    .join('|'),
+  'i'
+);
+
+/**
+ * Whether `path` is a project place that changes what Claude loads or runs next time (`.mcp.json`, `.claude/hooks`,
+ * `.claude/{skills,commands,agents,output-styles}`, `.bike4mind/commands`) in any folder; any case, either separator.
+ */
+export const isProjectLoadedPath = (path: string): boolean => LOADED_PATH.test(path);
+
+/**
+ * Whether `path` names a project's `.claude` folder, or another dot folder that holds a protected project place
+ * (`.bike4mind`), itself: replacing or renaming it as a whole replaces what is in it.
+ */
+export const isClaudeFolderPath = (path: string): boolean =>
+  new RegExp(`[\\\\/](${projectDotFolders().map(escapedForRegex).join('|')})[\\\\/]*$`, 'i').test(path);
 
 /** The entries the sandbox profiles and the file tools turn into path rules, for one config folder. */
 export const configFolderPlaces = (): readonly ProtectedPlace[] => homeEntries('config');
@@ -419,3 +490,39 @@ export const wholePlaces = (scope: 'app' | 'managed'): ProtectedPlace | undefine
 
 export const projectPlace = (): ProtectedPlace | undefined =>
   PROTECTED_PLACES.find(place => place.anchor === 'project');
+
+const NAMES_LOADED_PLACE = new RegExp(
+  projectLoadedPlaces()
+    .map(place => {
+      const name = 'exact' in place.name ? place.name.exact : 'prefix' in place.name ? place.name.prefix : '';
+      return `${place.folder ? `${escapedForRegex(place.folder)}[\\\\/]` : ''}${escapedForRegex(name)}`;
+    })
+    .join('|'),
+  'i'
+);
+
+/** Whether shell text names a project place Claude loads or runs next time, for a command the scan could not read. */
+export const namesLoadedPlace = (text: string): boolean => NAMES_LOADED_PLACE.test(text.replace(/["'\\]/g, ''));
+
+/**
+ * The entries of `writes` that are real writes. A copy to `dest` also lists `dest/<name>`, in case `dest` is a
+ * folder; that entry counts only when `dest` is one, or cannot be looked at (then it is assumed to be).
+ */
+export function realWrites(writes: readonly string[]): string[] {
+  const intoFolder = (path: string): boolean => {
+    const parent = dirname(path);
+    if (!writes.includes(parent)) return true;
+    try {
+      return lstatSync(parent, { throwIfNoEntry: false })?.isDirectory() ?? false;
+    } catch {
+      return true;
+    }
+  };
+  return writes.filter(intoFolder);
+}
+
+/** The file names directly in a project's root that the table lists (`.mcp.json`), as their prefixes. */
+export const projectRootFileNames = (): string[] =>
+  projectLoadedPlaces().flatMap(place =>
+    place.folder === undefined && 'prefix' in place.name ? [place.name.prefix] : []
+  );

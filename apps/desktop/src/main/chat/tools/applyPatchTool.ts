@@ -28,6 +28,7 @@ import {
   recordOwnWrite,
   remember,
   resolveWritablePath,
+  withLoadedPlaceStop,
   sha,
   withPathLock,
   type TargetState,
@@ -601,7 +602,11 @@ export const applyPatch: ToolDefinition = {
   },
 
   async approval(input, context) {
-    return toPrompt(await planPatch(await resolveOps(input, context), context), context);
+    const plan = await planPatch(await resolveOps(input, context), context);
+    return withLoadedPlaceStop(
+      toPrompt(plan, context),
+      plan.changes.flatMap(change => [change.from, change.to])
+    );
   },
 
   run: runPatch,
