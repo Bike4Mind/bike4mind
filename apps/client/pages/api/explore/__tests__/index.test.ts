@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
-const { listExplorePages, baseApiOptions, middlewares } = vi.hoisted(() => ({
+const { listExplorePages, countMembersOnlyPages, baseApiOptions, middlewares } = vi.hoisted(() => ({
   listExplorePages: vi.fn(async () => ({ items: [], nextSkip: null })),
+  countMembersOnlyPages: vi.fn(async () => 2),
   baseApiOptions: [] as unknown[],
   middlewares: [] as unknown[],
 }));
@@ -22,6 +23,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@server/services/publish/listExplorePages', () => ({ listExplorePages }));
+vi.mock('@server/services/publish/exploreAudience', () => ({ countMembersOnlyPages }));
 vi.mock('@server/services/publish/exploreAccess', () => ({
   requireExploreAccess: () => ({ requiresFeature: 'EnableExplore' }),
 }));
@@ -55,6 +57,12 @@ describe('GET /api/explore', () => {
       viewerId: 'viewer-1',
       query: { tab: 'new', period: 'day', limit: 12, skip: 0, q: 'maps' },
     });
+  });
+
+  it("adds the caller's own members-only count to the first page only", async () => {
+    expect((await call({}))._getJSONData()).toEqual({ items: [], nextSkip: null, membersOnlyCount: 2 });
+    expect(countMembersOnlyPages).toHaveBeenCalledWith('viewer-1');
+    expect((await call({ skip: '24' }))._getJSONData()).toEqual({ items: [], nextSkip: null });
   });
 
   it('answers 400 for a bad query without listing', async () => {

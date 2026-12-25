@@ -1,6 +1,7 @@
 import { baseApi } from '@server/middlewares/baseApi';
 import { z } from 'zod';
 import {
+  ExploreAudienceSchema,
   VisibilitySchema,
   CommentPolicySchema,
   EMBED_ORIGINS_MAX,
@@ -66,6 +67,8 @@ const PatchSchema = z.object({
   discoverable: z.boolean().optional(),
   // In-app Explore opt-in: only the signed-in owner may turn it on, and only a public ungated page keeps it.
   listedInExplore: z.boolean().optional(),
+  // Who Explore shows the listed page to: only the signed-in owner may choose `everyone`.
+  exploreAudience: ExploreAudienceSchema.optional(),
   accessGate: AccessGatePatchSchema.optional(),
   // Raw strings; validateEmbedOrigins normalizes and applies the host/open-public
   // rules server-side. `[]` clears the allowlist. Bounded here so a huge payload

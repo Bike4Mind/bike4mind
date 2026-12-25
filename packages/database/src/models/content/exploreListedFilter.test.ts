@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import mongoose from 'mongoose';
 import { createMongoServer } from '../../__test__/createMongoServer';
 import { PublishedArtifact } from './PublishedArtifactModel';
-import { EXPLORE_HIDE_REPORT_COUNT, exploreListedFilter } from './exploreListedFilter';
+import { EXPLORE_HIDE_REPORT_COUNT, exploreListedFilter, explorePublicFilter } from './exploreListedFilter';
 
 let server: Awaited<ReturnType<typeof createMongoServer>>;
 
@@ -89,5 +89,34 @@ describe('exploreListedFilter', () => {
       { $unset: { moderationStatus: 1, reportCount: 1, accessGate: 1 } }
     );
     expect(await listedSlugs()).toEqual(['legacy']);
+  });
+});
+
+describe('explorePublicFilter', () => {
+  const publicSlugs = async () =>
+    (await PublishedArtifact.find(explorePublicFilter()).select('slug').lean()).map(page => page.slug).sort();
+
+  it('matches only pages whose owner chose everyone', async () => {
+    await make('everyone', { exploreAudience: 'everyone' });
+    await make('members', { exploreAudience: 'members' });
+    await make('listed-before-the-choice');
+
+    expect((await PublishedArtifact.findOne({ slug: 'listed-before-the-choice' }).lean())!).not.toHaveProperty(
+      'exploreAudience'
+    );
+    expect(await publicSlugs()).toEqual(['everyone']);
+  });
+
+  it('never matches a page Explore does not list, whatever its audience says', async () => {
+    const everyone = { exploreAudience: 'everyone' };
+    await make('unlisted', { ...everyone, listedInExplore: false });
+    await make('private', { ...everyone, visibility: 'private' });
+    await make('organization', { ...everyone, visibility: 'organization' });
+    await make('passphrase', { ...everyone, accessGate: { kind: 'passphrase', passphraseHash: 'x' } });
+    await make('taken-down', { ...everyone, moderationStatus: 'taken_down' });
+    await make('reported', { ...everyone, moderationStatus: 'reported', reportCount: EXPLORE_HIDE_REPORT_COUNT });
+    await make('deleted', { ...everyone, deletedAt: new Date() });
+
+    expect(await publicSlugs()).toEqual([]);
   });
 });

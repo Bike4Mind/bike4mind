@@ -95,6 +95,12 @@ export const ExploreQuerySchema = z.object({
 });
 export type ExploreQuery = z.infer<typeof ExploreQuerySchema>;
 
+/** How deep the signed-out listing pages. */
+export const EXPLORE_PUBLIC_SKIP_MAX = 960;
+export const ExplorePublicQuerySchema = ExploreQuerySchema.extend({
+  skip: z.coerce.number().int().min(0).max(EXPLORE_PUBLIC_SKIP_MAX).default(0),
+});
+
 /** Who a card credits. An organization byline is reserved for official org publishing. */
 export const ExplorePublisherSchema = z.discriminatedUnion('type', [
   z.object({
@@ -163,5 +169,33 @@ export const ExploreResponseSchema = z.object({
   nextSkip: z.number().int().nullable(),
   /** First page only. */
   rail: ExploreRailSchema.optional(),
+  /** First page only: the caller's own listed pages that signed-out visitors cannot see. 0 while Explore is not open to them. */
+  membersOnlyCount: z.number().int().nonnegative().optional(),
 });
 export type ExploreResponse = z.infer<typeof ExploreResponseSchema>;
+
+/**
+ * `GET /api/explore/public`: Explore as everyone sees it. The same for every caller, so nothing about the
+ * viewer, and no account ids.
+ */
+export const ExplorePublicPublisherSchema = z.object({
+  type: z.literal('user'),
+  displayName: z.string(),
+  avatarUrl: z.string().nullable(),
+});
+export type ExplorePublicPublisher = z.infer<typeof ExplorePublicPublisherSchema>;
+
+export const ExplorePublicItemSchema = ExploreItemSchema.omit({ myReactions: true, isOwn: true }).extend({
+  publisher: ExplorePublicPublisherSchema,
+});
+export type ExplorePublicItem = z.infer<typeof ExplorePublicItemSchema>;
+
+export const ExplorePublicResponseSchema = z.object({
+  items: z.array(ExplorePublicItemSchema),
+  nextSkip: z.number().int().nullable(),
+  /** First page only. */
+  rail: ExploreRailSchema.extend({
+    creators: z.array(ExploreRailSchema.shape.creators.element.extend({ publisher: ExplorePublicPublisherSchema })),
+  }).optional(),
+});
+export type ExplorePublicResponse = z.infer<typeof ExplorePublicResponseSchema>;

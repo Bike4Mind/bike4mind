@@ -35,6 +35,7 @@ const EXPECTED_CORE_DISALLOWED = [
   '/oauth',
   '/r/',
   '/status',
+  '/explore',
   '/admin',
   '/agent',
   '/artifacts-demo',

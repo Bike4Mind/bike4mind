@@ -16,7 +16,7 @@ const { assertOutbound, consume, refund } = vi.hoisted(() => {
 const exploreSetting = vi.hoisted(() => ({ on: true }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/middlewares/featureFlag')>()),
-  isFeatureEnabled: vi.fn(async (key: string) => key === 'EnableExplore' && exploreSetting.on),
+  isFeatureEnabled: vi.fn(async (key: string) => key.startsWith('EnableExplore') && exploreSetting.on),
 }));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActionAllowed: assertOutbound }));
 vi.mock('./publishRateLimit', () => ({ consumePublishAction: consume }));
@@ -131,6 +131,25 @@ describe('listing a page in Explore (real database)', () => {
     expect(refund).toHaveBeenCalledOnce();
   });
 
+  it('lists for everyone only when asked, and forgets it once the page leaves Explore', async () => {
+    await makePage();
+    await patchPage({ listedInExplore: true, exploreAudience: 'everyone' });
+    expect(await stored()).toMatchObject({ listedInExplore: true, exploreAudience: 'everyone' });
+
+    await patchPage({ visibility: 'private' });
+    await patchPage({ visibility: 'public', listedInExplore: true });
+    expect(await stored()).toMatchObject({ listedInExplore: true, exploreAudience: 'members' });
+  });
+
+  it('answers 409 when the page is unlisted while its audience is being widened', async () => {
+    await makePage({ listedInExplore: true });
+    assertOutbound.mockImplementationOnce(async () => {
+      await PublishedArtifact.updateOne({ publicId: 'pub-1' }, { $set: { listedInExplore: false } });
+    });
+    await expect(patchPage({ exploreAudience: 'everyone' })).rejects.toMatchObject({ statusCode: 409 });
+    expect(await stored()).not.toHaveProperty('exploreAudience');
+  });
+
   it.each([
     ['narrowing', { visibility: 'private' }],
     ['unlisting', { listedInExplore: false }],
@@ -138,7 +157,10 @@ describe('listing a page in Explore (real database)', () => {
     const page = await makePage();
     const findOne = vi.spyOn(PublishedArtifact, 'findOne').mockImplementationOnce((() => {
       return (async () => {
-        await PublishedArtifact.updateOne({ publicId: 'pub-1' }, { $set: { listedInExplore: true } });
+        await PublishedArtifact.updateOne(
+          { publicId: 'pub-1' },
+          { $set: { listedInExplore: true, exploreAudience: 'everyone' } }
+        );
         return page;
       })();
     }) as never);
@@ -147,6 +169,6 @@ describe('listing a page in Explore (real database)', () => {
     findOne.mockRestore();
 
     expect(await stored()).toMatchObject(patch);
-    expect((await stored()).listedInExplore).toBe(false);
+    expect(await stored()).toMatchObject({ listedInExplore: false, exploreAudience: 'members' });
   });
 });
