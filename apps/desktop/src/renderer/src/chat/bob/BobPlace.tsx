@@ -9,6 +9,7 @@ import Input from '@mui/joy/Input';
 import LinearProgress from '@mui/joy/LinearProgress';
 import Option from '@mui/joy/Option';
 import Select from '@mui/joy/Select';
+import Switch from '@mui/joy/Switch';
 import Tab from '@mui/joy/Tab';
 import TabList from '@mui/joy/TabList';
 import TabPanel from '@mui/joy/TabPanel';
@@ -25,6 +26,9 @@ import type {
 import { useAccountSelection } from '../../credits/useAccountSelection';
 import { BobPanels } from './BobPanels';
 import { BobReaders } from './BobReaders';
+import { BobSignedInSites } from './BobSignedInSites';
+import { isMac } from '../platform';
+import { SIGNED_IN_READS_ENABLED } from '@shared/signedInReads';
 import {
   BOB_PACKS,
   DEFAULT_PACK_ID,
@@ -181,6 +185,31 @@ function BobStart({
 }
 
 const CLASSIFY_PAUSE_MS = 1500;
+const COVERAGE_PAUSE_MS = 400;
+
+/** Whether Bob's imported cookies cover this site; always false off macOS, where nothing is imported. */
+function useSignedInCoverage(api: BobApi, site: string, jarVersion: number): boolean {
+  const [covered, setCovered] = useState<{ site: string; signedIn: boolean } | null>(null);
+  const enabled = isMac && SIGNED_IN_READS_ENABLED;
+  useEffect(() => {
+    setCovered(null);
+    if (!enabled || !looksLikeSite(site)) return;
+    let live = true;
+    const timer = setTimeout(() => {
+      api.cookies.usesImportedCookies({ url: site }).then(
+        result => {
+          if (live) setCovered({ site, signedIn: result.ok && result.signedIn });
+        },
+        () => {}
+      );
+    }, COVERAGE_PAUSE_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [api, site, jarVersion, enabled]);
+  return enabled && covered?.site === site && covered.signedIn;
+}
 
 const looksLikeSite = (value: string) => /\S\.\S/.test(value);
 
@@ -214,6 +243,9 @@ function BobReadStart({
   const [failure, setFailure] = useState<BobFailure | null>(null);
   const [choice, setChoice] = useState<PanelChoice>(DEFAULT_CHOICE);
   const [offer, setOffer] = useState<SuggestionFor | null>(null);
+  const [readSignedIn, setReadSignedIn] = useState(false);
+  const [jarVersion, setJarVersion] = useState(0);
+  const jarChanged = useCallback(() => setJarVersion(version => version + 1), []);
   const asked = useRef<{ site: string } | null>(null);
   const latest = useRef(api);
   latest.current = api;
@@ -235,6 +267,8 @@ function BobReadStart({
   const customReaders = !!customPanel?.readers.some(isCustomReaderId);
   const shortPanel = customPanel && customPanel.readers.length < PANEL_READERS_MIN ? customPanel : undefined;
   const { quota, quotaError } = useBobQuota(api, payer?.id, customReaders);
+  const signedInCovered = useSignedInCoverage(api, site, jarVersion);
+  const signedIn = signedInCovered && readSignedIn;
 
   const choose = useCallback((next: PanelChoice) => {
     choiceRef.current = next;
@@ -306,7 +340,7 @@ function BobReadStart({
     const { packId, source } = choiceRef.current;
     let result: OpenRunResult;
     try {
-      result = await start({ url: trimmed, packId, packSource: source });
+      result = await start({ url: trimmed, packId, packSource: source, ...(signedIn ? { signedIn: true } : {}) });
     } catch (error) {
       result = { ok: false, kind: 'failed', error: messageOf(error) };
     }
@@ -358,6 +392,27 @@ function BobReadStart({
           {urlError && (
             <Box sx={{ ...BOB_TYPE.small, color: 'var(--bob-error)' }} role="alert" data-testid="bob-url-error">
               {urlError}
+            </Box>
+          )}
+          {signedInCovered && (
+            <Box
+              component="label"
+              sx={{ ...smallInk, display: 'flex', alignItems: 'center', gap: 1 }}
+              data-testid="bob-signed-in-switch"
+            >
+              <Switch
+                size="sm"
+                checked={readSignedIn}
+                disabled={starting}
+                onChange={event => setReadSignedIn(event.target.checked)}
+                slotProps={{ input: { 'data-testid': 'bob-signed-in-switch-input' } }}
+              />
+              Read signed in
+            </Box>
+          )}
+          {starting && signedIn && (
+            <Box sx={smallInk} aria-live="polite" data-testid="bob-capturing">
+              Capturing pages...
             </Box>
           )}
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.25 }}>
@@ -434,6 +489,7 @@ function BobReadStart({
               </FormHelperText>
             )}
           </FormControl>
+          <BobSignedInSites cookies={api.cookies} onChange={jarChanged} />
         </Box>
       </form>
       <FailureAlert

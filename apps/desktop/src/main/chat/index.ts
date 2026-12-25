@@ -171,7 +171,7 @@ import { registerClaudeImport, registerWebParts } from '../claudeImport';
 import { fetchSignedBytes } from '../claudeImport/webParts';
 import type { ClaudeImportService } from '../claudeImport/ClaudeImportService';
 import type { HostEnvironment, HostEventSink } from '../../host';
-import { composeHost } from '../../host/composeHost';
+import { composeHost, type ComposedHost } from '../../host/composeHost';
 import { simulatorToolsPresent } from '../../host/nativePieces';
 import { permissionRulesPath } from '../../host/permissionStack';
 import { localHostControl } from '../host/localHostControl';
@@ -287,6 +287,8 @@ export interface RegisteredChat {
   service: ChatService;
   /** The runtime and a tee of its pushes, for main/host to serve through the host protocol. */
   host: LocalHost;
+  /** The user's permission rules; Bob's signed-in consent reads and saves site rules through it. */
+  permissions: ComposedHost['permissions'];
   /** Background processes, exposed so main/index.ts can tear them down on every quit path. */
   background: BackgroundProcessRegistry;
   /** MCP connections, torn down on the same two quit passes for the same reason. */
@@ -1579,6 +1581,7 @@ export function registerChat(
   return {
     service,
     host: { server: host.server, logger },
+    permissions,
     background,
     mcp,
     browser,

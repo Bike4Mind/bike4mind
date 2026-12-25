@@ -14,6 +14,9 @@ import { BobComparisonPoller } from './BobComparisonPoller';
 import { BOB_COOKIE_PARTITION, BobCookies } from './BobCookies';
 import { BobRunPoller } from './BobRunPoller';
 import { BobService, type BobChooseSaveFile } from './BobService';
+import { BobSignedInCapture } from './BobSignedInCapture';
+import { BobSignedInConsent, type BobAskConsent } from './BobSignedInConsent';
+import type { PermissionService } from '../chat/permissions/PermissionService';
 
 /** The signed-in account on its server; a change of key is a sign-out or an account switch. */
 export function bobScopeKeyOf(state: AuthState): string | null {
@@ -35,8 +38,29 @@ function chooseSaveFileFor(sender: WebContents): BobChooseSaveFile {
   };
 }
 
+const CONSENT_BUTTONS = ['Allow once', 'Always allow this site', 'Cancel'] as const;
+
+function askConsentFor(sender: WebContents): BobAskConsent {
+  return async prompt => {
+    const options = {
+      type: 'question' as const,
+      buttons: [...CONSENT_BUTTONS],
+      defaultId: 0,
+      cancelId: 2,
+      message: prompt.message,
+      detail: prompt.detail,
+    };
+    const window = BrowserWindow.fromWebContents(sender);
+    const { response } = await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options));
+    return response === 0 ? 'once' : response === 1 ? 'always' : 'cancel';
+  };
+}
+
 /** Bob's IPC. Every call goes out from main over the session-bound client; no token crosses the bridge. */
-export function registerBob(auth: AuthService): BobService {
+export function registerBob(
+  auth: AuthService,
+  options: { permissions?: () => PermissionService | null } = {}
+): BobService {
   const poller = new BobRunPoller({
     send: (event: BobRunChangedEvent) => {
       for (const window of appWindows()) window.webContents.send(IPC_CHANNELS.bobRunChanged, event);
@@ -67,6 +91,20 @@ export function registerBob(auth: AuthService): BobService {
         isCurrent: () => auth.getSessionBoundApiClient() === session,
       };
     },
+    ...(SIGNED_IN_READS_ENABLED
+      ? {
+          signedIn: {
+            capture: (url: string) => new BobSignedInCapture().capture(url),
+            consent: new BobSignedInConsent({
+              rules: async () =>
+                (await options.permissions?.()?.rulesFor({ project: null, workingDirectory: null })) ?? null,
+              remember: async rules => {
+                await options.permissions?.()?.rememberAllows(rules);
+              },
+            }),
+          },
+        }
+      : {}),
   });
 
   let scope = bobScopeKeyOf(auth.getState());
@@ -78,7 +116,7 @@ export function registerBob(auth: AuthService): BobService {
   });
 
   ipcMain.handle(IPC_CHANNELS.bobAvailability, () => service.availability());
-  ipcMain.handle(IPC_CHANNELS.bobStart, (_event, raw: unknown) => service.start(raw));
+  ipcMain.handle(IPC_CHANNELS.bobStart, (event, raw: unknown) => service.start(raw, askConsentFor(event.sender)));
   ipcMain.handle(IPC_CHANNELS.bobRead, (_event, raw: unknown) => service.read(raw));
   ipcMain.handle(IPC_CHANNELS.bobQuota, (_event, raw: unknown) => service.quota(raw));
   ipcMain.handle(IPC_CHANNELS.bobScreenshot, (_event, raw: unknown) => service.screenshot(raw));

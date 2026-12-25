@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import type { BobCookiesApi, BobFailure, BobResult } from '@shared/bob';
@@ -56,14 +56,23 @@ export function bobCookieJar(cookies: BobCookiesApi, onState: (state: CookieImpo
 }
 
 /** The start screen's way into Bob's signed-in jar. macOS only: Chrome's cookies are read through its Keychain. */
-export function BobSignedInSites({ cookies }: { cookies: BobCookiesApi }) {
-  return isMac && SIGNED_IN_READS_ENABLED ? <SignedInSites cookies={cookies} /> : null;
+export function BobSignedInSites({ cookies, onChange }: { cookies: BobCookiesApi; onChange?: () => void }) {
+  return isMac && SIGNED_IN_READS_ENABLED ? <SignedInSites cookies={cookies} onChange={onChange} /> : null;
 }
 
-function SignedInSites({ cookies }: { cookies: BobCookiesApi }) {
+function SignedInSites({ cookies, onChange }: { cookies: BobCookiesApi; onChange?: () => void }) {
   const [state, setState] = useState<CookieImportState | null>(null);
   const [dialog, setDialog] = useState<'import' | 'manage' | null>(null);
-  const jar = useMemo(() => bobCookieJar(cookies, setState), [cookies]);
+  const changed = useRef(onChange);
+  changed.current = onChange;
+  const jar = useMemo(
+    () =>
+      bobCookieJar(cookies, next => {
+        setState(next);
+        changed.current?.();
+      }),
+    [cookies]
+  );
 
   useEffect(() => {
     let live = true;

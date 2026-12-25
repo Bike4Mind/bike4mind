@@ -34,6 +34,8 @@ export const bobStartRequestSchema = z
     packId: bobPackIdSchema.optional(),
     packSource: bobPackSourceSchema.optional(),
     customPersonaIds: z.array(bobCustomReaderIdSchema).min(1).max(6).optional(),
+    /** Read the pages signed in as the user, from Bob's imported cookies, after per-site consent. */
+    signedIn: z.literal(true).optional(),
   })
   .strict();
 export type BobStartRequest = z.infer<typeof bobStartRequestSchema>;
