@@ -4,12 +4,14 @@ import { act } from './lazyPanel.testHelper';
 import { createRoot, type Root } from 'react-dom/client';
 import { CssVarsProvider } from '@mui/joy/styles';
 import type { ChatSession, ChatSessionMode, ChatSessionStatusEvent, ChatSessionSummary } from '@shared/chat';
+import { SESSION_PAGE_SIZE } from '@shared/sessionPage';
 import { EMPTY_SIDEBAR_SECTIONS } from '@shared/sidebarSections';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { desktopTheme } from '../theme';
 import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
 import { setLaunchPlace } from './rail/launchPlace';
+import { TOWN_ARTIFACTS_REFRESH_MS } from './town/useTownArtifacts';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -651,6 +653,59 @@ describe('the Town place', () => {
         expect(find('town-missing-notice')).toBeNull();
       });
 
+      it('goes from a search result no loaded page holds, and opens it from there', async () => {
+        const newer = Array.from({ length: SESSION_PAGE_SIZE }, (_, index) =>
+          summary(`n${index}`, `Newer ${index}`, 'chat', 10)
+        );
+        listed = [...SESSIONS, ...newer, summary('far', 'Distant chat', 'chat', 1)];
+        await start('chat');
+        const input = document.querySelector<HTMLInputElement>('[data-testid="chat-search-input"]')!;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Distant');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await vi.waitFor(async () => {
+          await act(async () => new Promise(resolve => setTimeout(resolve, 20)));
+          expect(find('chat-session-item')?.textContent).toContain('Distant chat');
+        });
+        await click('chat-session-menu-btn');
+        await click('chat-session-show-in-town-btn');
+        expect((await asked()).map(focus => focus.target)).toEqual([{ type: 'chat', id: 'far' }]);
+        await say({ kind: 'open-session', sessionId: 'far' });
+        expect(el('place-rail-chat-btn').getAttribute('aria-current')).toBe('page');
+        expect(openTitle()).toBe('Distant chat');
+      });
+
+      it('goes from the open chat when the page has room for newer ones only', async () => {
+        const newer = Array.from({ length: SESSION_PAGE_SIZE - 1 }, (_, index) =>
+          summary(`n${index}`, `Newer ${index}`, 'chat', 10)
+        );
+        listed = [...newer, summary('old', 'Oldest chat', 'chat', 1)];
+        await start('chat');
+        const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="chat-session-item"]')];
+        await act(async () => rows.find(row => row.textContent?.includes('Oldest chat'))!.click());
+        await click('chat-header-menu-btn');
+        await click('chat-header-show-in-town-btn');
+        expect((await asked()).map(focus => focus.target)).toEqual([{ type: 'chat', id: 'old' }]);
+      });
+
+      it('goes from an artifact card', async () => {
+        await start('chat');
+        await click('place-rail-artifacts-btn');
+        await click('artifacts-place-card-menu-btn');
+        await click('artifacts-place-menu-show-in-town');
+        expect((await asked()).map(focus => focus.target)).toEqual([{ type: 'artifact', id: 'a1' }]);
+      });
+
+      it('is not offered for an import the user has not continued', async () => {
+        const importOrigin = { kind: 'claude-chat' as const, sourceId: 'x', importedAt: '', sourceUpdatedAt: '' };
+        listed = [{ ...summary('c1', 'Alpha chat', 'chat', 50), importOrigin }];
+        await start('chat');
+        await click('chat-session-menu-btn');
+        expect(find('chat-rename-session-btn')).not.toBeNull();
+        expect(find('chat-session-show-in-town-btn')).toBeNull();
+      });
+
       it('goes from an open artifact', async () => {
         await openPage();
         await say({ kind: 'open-artifact', artifactId: 'a1' });
@@ -694,7 +749,32 @@ describe('the Town place', () => {
         );
         expect(find('chat-rename-session-btn')).not.toBeNull();
         expect(find('chat-session-show-in-town-btn')).toBeNull();
+        await click('place-rail-artifacts-btn');
+        await click('artifacts-place-card-menu-btn');
+        expect(find('artifacts-place-menu-rename')).not.toBeNull();
+        expect(find('artifacts-place-menu-show-in-town')).toBeNull();
+        await act(async () => el('artifacts-place-menu-open').click());
+        await click('artifacts-place-detail-more-btn');
+        expect(find('artifacts-place-copy-btn')).not.toBeNull();
+        expect(find('artifacts-place-show-in-town-btn')).toBeNull();
       });
+    });
+
+    it('reads the artifact list only while the Town is on screen', async () => {
+      await start('chat');
+      const listArtifacts = vi.fn(async () => ({ artifacts: [], total: 0, hasMore: false }));
+      Object.assign(window.b4m.chat, { listArtifacts });
+      await act(async () => el('place-rail-code-btn').click());
+      vi.useFakeTimers();
+      try {
+        await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+        await act(async () => void vi.advanceTimersByTime(3 * TOWN_ARTIFACTS_REFRESH_MS));
+        expect(listArtifacts).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+      await act(async () => el('place-rail-town-btn').click());
+      expect(listArtifacts).toHaveBeenCalled();
     });
   });
 });

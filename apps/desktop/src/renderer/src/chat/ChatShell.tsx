@@ -424,10 +424,14 @@ export function ChatShell({
     })
   );
   const remembered = launch.session;
-  // The session to restore and the open one are fetched even when no loaded page holds them.
+  const [townFocus, setTownFocus] = useState<
+    (TownFocus & { account: string; artifact?: ChatArtifactSummary; answered?: true }) | null
+  >(null);
+  const townFocusId = townFocus && townFocus.target.type !== 'artifact' ? townFocus.target.id : null;
+  // The session to restore, the open one and the one shown in the Town are fetched even when no loaded page holds them.
   const keepIds = useMemo(
-    () => [remembered?.id, isSessionDraft(activeId) ? null : activeId].filter((id): id is string => !!id),
-    [remembered, activeId]
+    () => [remembered?.id, isSessionDraft(activeId) ? null : activeId, townFocusId].filter((id): id is string => !!id),
+    [remembered, activeId, townFocusId]
   );
   const {
     sessions,
@@ -1545,9 +1549,6 @@ export function ChatShell({
   const viewerVisible = screen === 'conversation' && orchestrating && activeId !== null;
   const townOnScreen = inTown && screen === 'conversation';
   const townMounted = useTownMounted(townOnScreen);
-  const [townFocus, setTownFocus] = useState<
-    (TownFocus & { account: string; artifact?: ChatArtifactSummary; answered?: true }) | null
-  >(null);
   const [townMissing, setTownMissing] = useState(false);
   const townFocusCount = useRef(0);
   const showInTown = useCallback(
