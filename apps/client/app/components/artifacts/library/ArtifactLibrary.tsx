@@ -95,7 +95,7 @@ export const ArtifactLibrary: React.FC<ArtifactLibraryProps> = ({ search: filter
   const typeChips = filters.type ?? [];
   const view = useArtifactLibraryView(state => state.view);
   const setView = useArtifactLibraryView(state => state.setView);
-  const actions = useArtifactActions();
+  const actions = useArtifactActions({ isOwner: true });
   const searchInputRef = useRef<HTMLInputElement>(null);
   useSlashToFocus(searchInputRef);
 
