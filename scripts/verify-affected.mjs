@@ -2,18 +2,20 @@
 
 // The local "verify before pushing" loop: typecheck (tsgo, the same
 // `typecheck` CI gates on), test and lint only what this branch changed against
-// $TURBO_SCM_BASE (default origin/main). CI's test-shards job makes the same selection for a PR
-// (scripts/ci-affected-tests.mjs, through selectAffected below). Every run also starts with CI's
-// repo guards except actionlint (scripts/repo-guards.sh), and a run with `test` adds the repo-scan
-// tests (see planRepoChecks).
+// $TURBO_SCM_BASE (default origin/main). Every run also starts with CI's repo guards except
+// actionlint (scripts/repo-guards.sh). The whole-repo checks (the full graph, the full lint and the
+// repo-scan tests) are CI's job: locally they run only with --full or --repo-scan.
 //
-//   node scripts/verify-affected.mjs [--tasks typecheck,test] [--no-lint] [--no-guards] [--dry] [turbo args...]
+//   node scripts/verify-affected.mjs [--tasks typecheck,test] [--no-lint] [--no-guards] [--full]
+//                                    [--repo-scan] [--dry] [turbo args...]
 //
-// Package selection is the packages owning a changed file plus their dependents, widened by the
-// cross-package inputs in turbo.json: @bike4mind/workers typechecks apps/client source,
-// server-utils tests read apps/client/pages, and so on. Neither --affected nor a [ref] filter
-// follows those edges, so a client-only change would skip workers. Unknown arguments go to turbo
-// (e.g. --concurrency=4).
+// Typecheck runs the packages owning a changed file plus their dependents, so a changed type in
+// b4m-core/common fails here rather than in CI. Tests run the owning packages only; dependents'
+// tests are left to CI's test-shards job, which selects through selectAffected below
+// (scripts/ci-affected-tests.mjs). Both are widened by the cross-package inputs in turbo.json:
+// @bike4mind/workers typechecks apps/client source, server-utils tests read apps/client/pages, and
+// so on. Neither --affected nor a [ref] filter follows those edges, so a client-only change would
+// skip workers. Unknown arguments go to turbo (e.g. --concurrency=4).
 //
 // A passing run records what it checked in a per-worktree stamp (see STAMP_FILE). The pre-push hook
 // passes --skip-if-verified, which skips the whole run when the stamp already covers the working
@@ -91,14 +93,12 @@ export function packageOfFile(file, packageDirs) {
   return owner;
 }
 
-// `changed` run with their dependents, `extra` (reached only through a foreign input) without.
-export function selectAffected({ changedFiles, turbo, packageDirs, tasks }) {
-  if (needsFullRun(changedFiles, turbo)) return { full: true };
+// The packages owning a changed file, and those reached only through a foreign input.
+export function selectPackages({ changedFiles, turbo, packageDirs, tasks }) {
   const owners = changedFiles.map(file => packageOfFile(file, packageDirs));
   const changed = new Set(owners.filter(Boolean));
   const reached = packagesReachedByForeignInputs({ turbo, packageDirs, tasks, changedFiles });
   return {
-    full: false,
     changed: [...changed].sort(),
     extra: [...reached].filter(name => !changed.has(name)).sort(),
     // A file outside every package belongs to the root package, as in turbo's [ref] filter, so a
@@ -107,38 +107,100 @@ export function selectAffected({ changedFiles, turbo, packageDirs, tasks }) {
   };
 }
 
-export function turboFilters({ changed, extra, root = false }) {
+// CI's selection (scripts/ci-affected-tests.mjs): `changed` run with their dependents, `extra`
+// (reached only through a foreign input) without.
+export function selectAffected(input) {
+  if (needsFullRun(input.changedFiles, input.turbo)) return { full: true };
+  return { full: false, ...selectPackages(input) };
+}
+
+export function turboFilters({ changed, extra, root = false }, { dependents = true } = {}) {
   return [
-    ...changed.map(name => `--filter=...${name}`),
+    ...changed.map(name => (dependents ? `--filter=...${name}` : `--filter=${name}`)),
     ...extra.map(name => `--filter=${name}`),
     ...(root ? ['--filter=//'] : []),
   ];
 }
 
-export function planLint(changedFiles, fileExists) {
-  if (changedFiles.some(file => FULL_LINT_GLOBS.some(glob => matchesGlob(file, glob)))) return { mode: 'full' };
+const isTypecheck = task => task.startsWith('typecheck');
+
+// The turbo runs for a local verify: typecheck tasks over the selection plus dependents (or the
+// whole graph when `fullGraph`), every other task over the owning packages only. A full run
+// (--full) is one unfiltered run of every task, as CI does on main.
+export function planTurboRuns({ tasks, selection, fullGraph, full }) {
+  if (full) return tasks.length ? [{ tasks, filters: [] }] : [];
+  const runs = [];
+  const typecheck = tasks.filter(isTypecheck);
+  const rest = tasks.filter(task => !isTypecheck(task));
+  if (typecheck.length) {
+    if (fullGraph) runs.push({ tasks: typecheck, filters: [] });
+    else {
+      const filters = turboFilters(selection);
+      if (filters.length) runs.push({ tasks: typecheck, filters });
+    }
+  }
+  if (rest.length) {
+    const filters = turboFilters(selection, { dependents: false });
+    if (filters.length) runs.push({ tasks: rest, filters });
+  }
+  return runs;
+}
+
+// What infra/tsconfig.json compiles: infra itself plus the source it imports by relative path
+// (client, workers, b4m-core, server-utils, scripts). A change anywhere else cannot move its result.
+const INFRA_TYPECHECK_GLOBS = [
+  'infra/**',
+  'sst.config.ts',
+  'sst-env.d.ts',
+  'apps/client/**',
+  'apps/workers/**',
+  'b4m-core/**',
+  'packages/server-utils/**',
+  'packages/database/**',
+  'scripts/**',
+];
+
+export function needsInfraTypecheck(changedFiles) {
+  return changedFiles.some(file => INFRA_TYPECHECK_GLOBS.some(glob => matchesGlob(file, glob)));
+}
+
+// A lint-config change lints only the changed files locally unless `full`; CI runs the full lint.
+export function planLint(changedFiles, fileExists, { full = false } = {}) {
+  if (full) return { mode: 'full' };
+  const configChanged = changedFiles.some(file => FULL_LINT_GLOBS.some(glob => matchesGlob(file, glob)));
   const files = changedFiles.filter(file => LINTABLE.test(file) && fileExists(file));
-  return files.length ? { mode: 'files', files } : { mode: 'skip' };
+  return files.length ? { mode: 'files', files, configChanged } : { mode: 'skip', configChanged };
 }
 
 // The checks package selection cannot scope. The guards are CI's `repo-guards` job minus actionlint;
 // the repo-scan tests (`*.repo.test.*`, CI's misc leg) read files outside their package, such as
 // apps/workers, and import built core packages that the affected `test` run may not have built.
 // With no merge-base the guards get an empty base and skip their changed-lines checks.
-export function planRepoChecks({ tasks, guards }, mergeBase, concurrency = []) {
+// They are slow, uncached and serial, so locally they are opt-in (--repo-scan or --full).
+export function planRepoChecks({ tasks, guards, repoScan, full }, mergeBase, concurrency = []) {
   return {
     guards: guards ? ['bash', ['scripts/repo-guards.sh', '--base', mergeBase ?? '']] : null,
-    repoScan: tasks.includes('test')
-      ? [
-          ['pnpm', ['run', 'turbo:core:build', ...concurrency]],
-          ['pnpm', ['--recursive', '--if-present', '--workspace-concurrency=1', 'run', 'test:repo']],
-        ]
-      : [],
+    repoScan:
+      tasks.includes('test') && (repoScan || full)
+        ? [
+            ['pnpm', ['run', 'turbo:core:build', ...concurrency]],
+            ['pnpm', ['--recursive', '--if-present', '--workspace-concurrency=1', 'run', 'test:repo']],
+          ]
+        : [],
   };
 }
 
 export function parseArgs(argv) {
-  const options = { tasks: DEFAULT_TASKS, lint: true, guards: true, dry: false, skipIfVerified: false, turboArgs: [] };
+  const options = {
+    tasks: DEFAULT_TASKS,
+    lint: true,
+    guards: true,
+    full: false,
+    repoScan: false,
+    dry: false,
+    skipIfVerified: false,
+    turboArgs: [],
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--tasks') {
@@ -147,6 +209,8 @@ export function parseArgs(argv) {
     } else if (arg.startsWith('--tasks=')) options.tasks = arg.slice('--tasks='.length).split(',').filter(Boolean);
     else if (arg === '--no-lint') options.lint = false;
     else if (arg === '--no-guards') options.guards = false;
+    else if (arg === '--full') options.full = true;
+    else if (arg === '--repo-scan') options.repoScan = true;
     else if (arg === '--dry') options.dry = true;
     else if (arg === '--skip-if-verified') options.skipIfVerified = true;
     else options.turboArgs.push(arg);
@@ -287,10 +351,16 @@ export function forwardedConcurrency(turboArgs) {
   return turboArgs[i] === '--concurrency' ? turboArgs.slice(i, i + 2) : [turboArgs[i]];
 }
 
+// Each vitest pool defaults to every core; under turbo's 25% task concurrency, 25% workers per pool
+// keeps one run near the whole box. An explicit VITEST_MAX_WORKERS wins.
+function childEnv() {
+  return { ...turboEnv(), VITEST_MAX_WORKERS: process.env.VITEST_MAX_WORKERS || '25%' };
+}
+
 function run(command, args, dry) {
   console.log(`\n$ ${[command, ...args].join(' ')}`);
   if (dry) return;
-  const { status, error } = spawnSync(command, args, { cwd: repoRoot, stdio: 'inherit', env: turboEnv() });
+  const { status, error } = spawnSync(command, args, { cwd: repoRoot, stdio: 'inherit', env: childEnv() });
   if (error) throw error;
   if (status !== 0) process.exit(status ?? 1);
 }
@@ -306,7 +376,7 @@ function main() {
   try {
     [mergeBase] = git(['merge-base', base, 'HEAD']);
   } catch {
-    console.warn(`verify: no merge-base with ${base}; running the full graph and full lint.`);
+    console.warn(`verify: no merge-base with ${base}; running the whole repo, as with --full.`);
   }
 
   const tree = options.dry ? null : workingTreeHash();
@@ -320,43 +390,49 @@ function main() {
   const stamps = tree !== null && keepsFullCoverage(options.turboArgs);
   if (stamps) removeStamp();
 
+  // Without a merge-base nothing can be scoped, so the run is the whole repo, as with --full.
+  const full = options.full || !mergeBase;
   const changedFiles = mergeBase ? changedFilesSince(mergeBase) : [];
   const turbo = readTurboJson();
-  const fullRun = !mergeBase || needsFullRun(changedFiles, turbo);
-  const repoChecks = planRepoChecks(options, mergeBase, forwardedConcurrency(options.turboArgs));
+  const repoChecks = planRepoChecks({ ...options, full }, mergeBase, forwardedConcurrency(options.turboArgs));
 
   if (repoChecks.guards) run(...repoChecks.guards, options.dry);
 
   if (options.tasks.length) {
-    const filters = [];
-    if (!fullRun) {
-      let packageDirs;
+    let selection = { changed: [], extra: [], root: false };
+    if (!full) {
       try {
-        packageDirs = readPackageDirs();
+        selection = selectPackages({ changedFiles, turbo, packageDirs: readPackageDirs(), tasks: options.tasks });
       } catch (error) {
         console.error(`verify: ${error.message}`);
         process.exit(1);
       }
-      const selection = selectAffected({ changedFiles, turbo, packageDirs, tasks: options.tasks });
-      filters.push(...turboFilters(selection));
       if (selection.extra.length) {
         console.log(`verify: also running ${selection.extra.join(', ')} (cross-package inputs in turbo.json)`);
       }
     }
-    if (fullRun || filters.length) {
-      run('pnpm', ['exec', 'turbo', 'run', ...options.tasks, ...filters, ...concurrencyArgs(options.turboArgs), ...options.turboArgs], options.dry);
-    } else {
-      console.log('\nverify: no workspace package changed; skipping turbo.');
+    const fullGraph = needsFullRun(changedFiles, turbo);
+    if (fullGraph && !full) console.log('verify: root config changed; typechecking the whole graph.');
+    const runs = planTurboRuns({ tasks: options.tasks, selection, fullGraph, full });
+    if (!runs.length) console.log('\nverify: no workspace package changed; skipping turbo.');
+    const turboTail = [...concurrencyArgs(options.turboArgs), ...options.turboArgs];
+    for (const { tasks, filters } of runs) {
+      run('pnpm', ['exec', 'turbo', 'run', ...tasks, ...filters, ...turboTail], options.dry);
     }
-    if (options.tasks.some(task => task.startsWith('typecheck'))) {
-      run('pnpm', ['run', 'typecheck:infra:local'], options.dry);
+    if (options.tasks.some(isTypecheck)) {
+      if (full || fullGraph || needsInfraTypecheck(changedFiles))
+        run('pnpm', ['run', 'typecheck:infra:local'], options.dry);
+      else console.log('\nverify: nothing infra compiles changed; skipping the infra typecheck.');
     }
   }
 
   for (const command of repoChecks.repoScan) run(...command, options.dry);
 
   if (options.lint) {
-    const lint = mergeBase ? planLint(changedFiles, file => existsSync(join(repoRoot, file))) : { mode: 'full' };
+    const lint = planLint(changedFiles, file => existsSync(join(repoRoot, file)), { full });
+    if (lint.configChanged) {
+      console.log('\nverify: lint config changed; linting changed files only (`--full` or CI runs the full lint).');
+    }
     if (lint.mode === 'skip') console.log('\nverify: no lintable files changed; skipping lint.');
     else if (lint.mode === 'full') run('pnpm', ['run', 'lint:check'], options.dry);
     else run('pnpm', ['run', 'lint:check:files', '--no-warn-ignored', ...lint.files], options.dry);

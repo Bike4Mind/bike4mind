@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
 // Decides which packages a pull_request run of ci.yml's `test-shards` job tests, from the PR's own
-// diff against its merge base. Same selection as `pnpm verify` (selectAffected in
-// verify-affected.mjs), so a local verify and the PR's CI agree.
+// diff against its merge base: the changed packages plus their dependents (selectAffected in
+// verify-affected.mjs). A local `pnpm verify` tests only the changed packages and leaves the
+// dependents to this job.
 //
 //   node scripts/ci-affected-tests.mjs plan
 //     In `core-build`, after install. Reads CHANGED_FILES (a JSON array from the `changes` job,
@@ -26,10 +27,14 @@ export const TEST_TASKS = ['test', 'test:integration'];
 
 // Beyond verify's full-run files: the workflow and the selection code itself, so a change to how
 // legs are chosen is tested by every leg.
-const CI_FULL_RUN = [/^\.github\//, /^scripts\/(ci-affected-tests|ci-related-tests|verify-affected|turbo-test-cache)\.mjs$/];
+const CI_FULL_RUN = [
+  /^\.github\//,
+  /^scripts\/(ci-affected-tests|ci-related-tests|verify-affected|turbo-test-cache)\.mjs$/,
+];
 
 export function planAffected({ changedFiles, turbo, packageDirs }) {
-  if (!Array.isArray(changedFiles) || changedFiles.some(file => typeof file !== 'string')) return { full: true, reason: 'no changed-file list' };
+  if (!Array.isArray(changedFiles) || changedFiles.some(file => typeof file !== 'string'))
+    return { full: true, reason: 'no changed-file list' };
   if (changedFiles.some(file => CI_FULL_RUN.some(pattern => pattern.test(file)))) {
     return { full: true, reason: 'CI or selection code changed' };
   }
@@ -137,7 +142,12 @@ function plan() {
     } else {
       const workspace = Object.keys(packageDirs).sort();
       const packages = affectedPackages(planned.selection, workspace);
-      result = { full: false, packages, workspace, client: planClientRelated(changedFiles, process.env.RELATED_SAFE === 'true') };
+      result = {
+        full: false,
+        packages,
+        workspace,
+        client: planClientRelated(changedFiles, process.env.RELATED_SAFE === 'true'),
+      };
       console.log(`changed: ${planned.selection.changed.join(', ') || '(none)'}`);
       console.log(`reached through turbo.json inputs: ${planned.selection.extra.join(', ') || '(none)'}`);
       console.log(`affected (${packages.length}/${workspace.length}): ${packages.join(', ')}`);
