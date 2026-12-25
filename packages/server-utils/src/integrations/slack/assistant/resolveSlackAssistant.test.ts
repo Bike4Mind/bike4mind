@@ -5,6 +5,8 @@ vi.mock('./slackUserLink', () => ({ loadSlackUserLink }));
 vi.mock('../../../security/tokenEncryption', () => ({ decryptToken: (value: string | null) => value }));
 const { WebClient } = vi.hoisted(() => ({ WebClient: vi.fn() }));
 vi.mock('@slack/web-api', () => ({ WebClient }));
+const { takeFromCallBudget } = vi.hoisted(() => ({ takeFromCallBudget: vi.fn() }));
+vi.mock('@bike4mind/database/models/infra/ops/CacheModel', () => ({ cacheRepository: { takeFromCallBudget } }));
 
 const { resolveSlackAssistant } = await import('./resolveSlackAssistant');
 
@@ -44,6 +46,23 @@ describe('resolveSlackAssistant', () => {
         retryConfig: { retries: 0 },
         timeout: expect.any(Number),
       })
+    );
+  });
+
+  it('counts its searches in the budget of the linked app and workspace', async () => {
+    loadSlackUserLink.mockResolvedValue({
+      status: 'connected',
+      workspaceName: 'Acme',
+      encryptedUserToken: 'xoxp-test',
+      installation: { slackAppId: 'A1', slackTeamId: 'T1' },
+    });
+    takeFromCallBudget.mockResolvedValue({ granted: false, paused: false, retryAt: new Date() });
+    const backend = await resolveSlackAssistant({ userId: 'u1', authOrigin: 'session', slackUserId: 'U1' });
+    await expect(backend?.searchMessages({ query: 'x', limit: 5 })).rejects.toMatchObject({ code: 'rate_limited' });
+    expect(takeFromCallBudget).toHaveBeenCalledWith(
+      'slack-call-budget:A1:T1:search',
+      expect.objectContaining({ lane: 'assistant' }),
+      undefined
     );
   });
 });
