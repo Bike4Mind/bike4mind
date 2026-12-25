@@ -212,20 +212,23 @@ function SlackRow({
   const hadFocus = useRef(false);
   /** A connect begun on this row that the user has not cancelled and that has not failed. */
   const connecting = useRef(false);
+  const cancelled = useRef(false);
   const before = useRef(status);
 
   useEffect(() => {
     const arrived = before.current === 'waiting' && status === 'connected';
     if (before.current === status) return;
-    const succeeded = arrived && connecting.current && state.error === null;
-    if (before.current === 'waiting') connecting.current = false;
+    // A reconnect that was cancelled or failed leaves the earlier link, so `connected` alone is no news.
+    const linked = arrived && !cancelled.current && state.error === null;
+    const succeeded = linked && connecting.current;
+    if (before.current === 'waiting') connecting.current = cancelled.current = false;
     before.current = status;
     if (succeeded && onConnected) {
       onConnected();
       return;
     }
     if (status !== 'connected') setOpen(false);
-    if (arrived) onAnnounce(state.workspaceName ? `Slack connected to ${state.workspaceName}.` : 'Slack connected.');
+    if (linked) onAnnounce(state.workspaceName ? `Slack connected to ${state.workspaceName}.` : 'Slack connected.');
     if ((arrived || hadFocus.current) && document.activeElement === document.body) {
       row.current?.querySelector<HTMLElement>('button')?.focus();
     }
@@ -237,6 +240,7 @@ function SlackRow({
   };
   const cancel = () => {
     connecting.current = false;
+    cancelled.current = true;
     void bridge.cancel();
   };
   const removeLink = () => {

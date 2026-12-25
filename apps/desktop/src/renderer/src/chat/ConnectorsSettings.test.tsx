@@ -261,6 +261,31 @@ describe('the Slack row', () => {
     expect(find('connectors-live')!.textContent).toBe('Slack connected to Acme Inc.');
   });
 
+  it.each<[string, boolean, Partial<SlackConnectorState>]>([
+    ['cancelled', true, connected],
+    ['failed', false, { ...connected, error: 'failed' }],
+  ])('does not announce a connection after a reconnect that was %s', async (_name, cancel, after) => {
+    await render(connected);
+    await click('connector-menu-btn');
+    await click('connector-reconnect-item');
+    await show({ status: 'waiting' });
+    if (cancel) await click('connector-cancel-btn');
+    await show(after);
+    expect(find('connectors-live')!.textContent).toBe('');
+  });
+
+  it('announces the next connection after a cancelled one', async () => {
+    await render({});
+    await click('connector-connect-btn');
+    await show({ status: 'waiting' });
+    await click('connector-cancel-btn');
+    await show({});
+    await click('connector-connect-btn');
+    await show({ status: 'waiting' });
+    await show(connected);
+    expect(find('connectors-live')!.textContent).toBe('Slack connected to Acme Inc.');
+  });
+
   describe('leading on once connected', () => {
     const onConnected = vi.fn();
     const waiting = { status: 'waiting' } as const;
