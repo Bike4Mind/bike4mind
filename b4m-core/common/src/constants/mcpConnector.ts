@@ -41,6 +41,7 @@ export const MCP_CONNECTOR_FORBIDDEN_SCOPES: readonly string[] = [
   ApiKeyScope.API_KEYS_MANAGE,
   ApiKeyScope.PERSONAS_MINT,
   ApiKeyScope.DATALAKE_SHARE,
+  ApiKeyScope.EMAIL_CAMPAIGNS_WRITE,
   'openid',
   'email',
   'profile',

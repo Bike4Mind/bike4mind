@@ -229,14 +229,18 @@ describe('POST /api/admin/email/templates/:id/test', () => {
 });
 
 const asKey = { apiKeyInfo: { scopes: ['email-campaigns:write'] } };
+const agents = [
+  ['key', asKey],
+  ['Desktop', { headers: { 'user-agent': 'b4m-desktop/1.0.0' } }],
+] as const;
 
 describe('template content lock while a campaign using it is scheduled or sending', () => {
   beforeEach(() => {
     h.hasLiveJobForTemplate.mockResolvedValue(true);
   });
 
-  it('refuses a key changing the content', async () => {
-    await expect(call(idHandler, 'PUT', { htmlContent: '<p>Changed</p>' }, asKey)).rejects.toMatchObject({
+  it.each(agents)('refuses a %s changing the content', async (_caller, extra) => {
+    await expect(call(idHandler, 'PUT', { htmlContent: '<p>Changed</p>' }, extra)).rejects.toMatchObject({
       statusCode: 403,
       additionalInfo: expect.objectContaining({ errorCode: 'campaign_content_locked' }),
     });
@@ -244,8 +248,8 @@ describe('template content lock while a campaign using it is scheduled or sendin
     expect(h.update).not.toHaveBeenCalled();
   });
 
-  it('refuses a key deleting the template', async () => {
-    await expect(call(idHandler, 'DELETE', {}, asKey)).rejects.toMatchObject({ statusCode: 403 });
+  it.each(agents)('refuses a %s deleting the template', async (_caller, extra) => {
+    await expect(call(idHandler, 'DELETE', {}, extra)).rejects.toMatchObject({ statusCode: 403 });
     expect(h.remove).not.toHaveBeenCalled();
   });
 
@@ -267,15 +271,19 @@ describe('template content lock while a campaign using it is scheduled or sendin
   });
 });
 
-describe('POST /api/admin/email/templates/:id/test from a key', () => {
+describe('POST /api/admin/email/templates/:id/test from an agent', () => {
   beforeEach(() => {
     vi.stubEnv('NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS', 'staff.example');
   });
 
-  it('refuses an address outside the staff domains, even for an admin:* key', async () => {
-    await expect(
-      call(testHandler, 'POST', { email: 'someone@outside.example' }, { apiKeyInfo: { scopes: ['admin:*'] } })
-    ).rejects.toMatchObject({ statusCode: 403, additionalInfo: { errorCode: 'internal_only_for_agents' } });
+  it.each([
+    ['admin:* key', { apiKeyInfo: { scopes: ['admin:*'] } }],
+    ['Desktop', { headers: { 'user-agent': 'b4m-desktop/1.0.0' } }],
+  ])('refuses an address outside the staff domains for a %s', async (_caller, extra) => {
+    await expect(call(testHandler, 'POST', { email: 'someone@outside.example' }, extra)).rejects.toMatchObject({
+      statusCode: 403,
+      additionalInfo: { errorCode: 'internal_only_for_agents' },
+    });
     expect(h.publish).not.toHaveBeenCalled();
   });
 

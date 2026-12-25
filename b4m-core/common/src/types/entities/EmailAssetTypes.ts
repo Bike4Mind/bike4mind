@@ -4,8 +4,8 @@ export const EMAIL_ASSET_PRODUCT_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export const EMAIL_ASSET_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/gif'] as const;
 export type EmailAssetContentType = (typeof EMAIL_ASSET_CONTENT_TYPES)[number];
 
-/** How the uploader authenticated: an admin session, or an API key. */
-export const EMAIL_ASSET_ACTORS = ['session', 'apiKey'] as const;
+/** Who uploaded: a person in the admin console (`session`), or an agent. The values of CampaignSendActor in server-utils. */
+export const EMAIL_ASSET_ACTORS = ['session', 'apiKey', 'mcp', 'chat', 'desktop', 'cli'] as const;
 export type EmailAssetActor = (typeof EMAIL_ASSET_ACTORS)[number];
 
 /** One image in the email image library, as the admin list route returns it. */

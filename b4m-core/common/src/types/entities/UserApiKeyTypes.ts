@@ -350,6 +350,19 @@ export const MCP_OPT_IN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.BOB_RUN,
 ];
 
+/**
+ * Confined scope families the hosted MCP endpoint admits beside the MCP keys, on a key holding nothing outside one
+ * family. Separate from {@link MCP_API_KEY_SCOPES}, which also decides what an MCP key or a connector may hold.
+ */
+export const MCP_ROUTE_CONFINED_SCOPE_FAMILIES: readonly (readonly ApiKeyScope[])[] = [
+  [ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
+];
+
+/** True when `scopes` is non-empty and lies wholly inside one of {@link MCP_ROUTE_CONFINED_SCOPE_FAMILIES}. */
+export const isMcpRouteConfinedScopeSet = (scopes: readonly string[]): boolean =>
+  scopes.length > 0 &&
+  MCP_ROUTE_CONFINED_SCOPE_FAMILIES.some(family => scopes.every(s => (family as readonly string[]).includes(s)));
+
 /** Scopes an MCP key must never hold. Documents intent and is asserted disjoint from {@link MCP_API_KEY_SCOPES}. */
 export const MCP_FORBIDDEN_API_KEY_SCOPES: readonly ApiKeyScope[] = [
   ApiKeyScope.ADMIN,
