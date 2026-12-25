@@ -2,6 +2,7 @@
 import { CssVarsProvider } from '@mui/joy/styles';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { SlackConnectorState } from '@shared/connectors';
 import type { SkillSummary } from '@shared/skills';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CustomizeScreen, useCustomizeAttention } from './CustomizePanel';
@@ -35,6 +36,19 @@ const market = vi.hoisted(() => ({
   pickUploadSource: vi.fn(async () => ({ ok: false as const, error: 'No SKILL.md in that folder.' })),
 }));
 
+const NO_SLACK: SlackConnectorState = {
+  status: 'not-connected',
+  error: null,
+  workspaceName: null,
+  workspaceDomain: null,
+  displayName: null,
+  connectedAt: null,
+  tools: [],
+  linked: false,
+};
+let slackNow: SlackConnectorState = { ...NO_SLACK, status: 'not-set-up' };
+let pushSlack: (state: SlackConnectorState) => void = () => {};
+
 (window as unknown as { b4m: unknown }).b4m = {
   mcp: {
     getServers: async () => ({ servers: [], secretsPersisted: true }),
@@ -43,18 +57,13 @@ const market = vi.hoisted(() => ({
   skillMarket: market,
   connectors: {
     slack: {
-      getState: async () => ({
-        status: 'not-set-up',
-        error: null,
-        workspaceName: null,
-        workspaceDomain: null,
-        displayName: null,
-        connectedAt: null,
-        tools: [],
-        linked: false,
-      }),
+      getState: async () => slackNow,
       refresh: async () => undefined,
-      onChanged: () => () => {},
+      connect: async () => undefined,
+      onChanged: (listener: typeof pushSlack) => {
+        pushSlack = listener;
+        return () => {};
+      },
     },
   },
 };
@@ -167,6 +176,31 @@ describe('the Customize screen', () => {
       expect(byTestId('customize-mcp-tab')?.getAttribute('aria-selected')).toBe('true');
       expect(byTestId('mcp-settings')).not.toBeNull();
     }
+  });
+
+  it.each([
+    ['leads on once Slack is connected', false],
+    ['stays when the user went to another tab meanwhile', true],
+  ])('%s', async (_name, away) => {
+    const onConnected = vi.fn();
+    const show = (status: SlackConnectorState['status']) =>
+      act(async () => {
+        slackNow = { ...NO_SLACK, status };
+        pushSlack(slackNow);
+      });
+    slackNow = NO_SLACK;
+    await act(async () => {
+      renderNode(<CustomizeScreen initialTab="connectors" onClose={() => {}} onConnected={onConnected} />);
+    });
+    await act(async () => byTestId('connector-connect-btn')!.click());
+    await show('waiting');
+    if (away) {
+      await act(async () => byTestId('customize-mcp-tab')!.click());
+      await act(async () => byTestId('customize-connectors-tab')!.click());
+    }
+    await show('connected');
+    expect(byTestId('connector-status-chip')?.textContent).toBe('Connected');
+    expect(onConnected).toHaveBeenCalledTimes(away ? 0 : 1);
   });
 
   it('orders Skills, Connectors, MCP and Plugins, selects Skills by default, and keeps a way out', () => {

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { desktopTheme } from '../theme';
 import './chatShellMocks.testHelper';
 import { ChatShell } from './ChatShell';
+import type { CustomizeScreen } from './CustomizePanel';
 import { setLaunchPlace } from './rail/launchPlace';
 import { TOWN_ARTIFACTS_REFRESH_MS } from './town/useTownArtifacts';
 import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
@@ -18,8 +19,11 @@ import { chatBackedHostBridge } from '../__fixtures__/chatBackedHostBridge';
 
 // Screens and panels this test never opens, each with its own IPC to stub otherwise.
 vi.mock('./CustomizePanel', () => ({
-  CustomizeScreen: ({ initialTab, onClose }: { initialTab?: string; onClose: () => void }) => (
-    <button data-testid="test-customize" data-tab={initialTab} onClick={onClose} />
+  CustomizeScreen: ({ initialTab, onClose, onConnected }: ComponentProps<typeof CustomizeScreen>) => (
+    <>
+      <button data-testid="test-customize" data-tab={initialTab} onClick={onClose} />
+      {onConnected && <button data-testid="test-connected" onClick={onConnected} />}
+    </>
   ),
   useCustomizeAttention: () => undefined,
 }));
@@ -188,10 +192,21 @@ async function mount(
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
+  await render(launch, auth);
+}
+
+async function render(
+  launch?: ComponentProps<typeof ChatShell>['launch'],
+  auth?: ComponentProps<typeof ChatShell>['auth']
+) {
   await act(async () => {
     root?.render(
       <CssVarsProvider theme={desktopTheme}>
-        <ChatShell launch={launch} auth={auth} />
+        <ChatShell
+          launch={launch}
+          auth={auth}
+          account={({ onOpenCustomize }) => <button data-testid="test-open-customize" onClick={onOpenCustomize} />}
+        />
       </CssVarsProvider>
     );
   });
@@ -622,6 +637,42 @@ describe('the Town place', () => {
       expect(shown()).toBe(false);
       await act(async () => el('test-customize').click());
       expect(shown()).toBe(true);
+    });
+
+    describe('and connecting there', () => {
+      const click = (testId: string) => act(async () => el(testId).click());
+      const customize = () => click('test-open-customize');
+
+      it('comes back to the page with the keyboard, for that visit only', async () => {
+        await openPage();
+        await say({ kind: 'open-connectors' });
+        await click('test-connected');
+        expect(find('test-customize')).toBeNull();
+        expect(el('place-rail-town-btn').getAttribute('aria-current')).toBe('page');
+        expect(document.activeElement).toBe(el('town-frame'));
+        await customize();
+        expect(find('test-customize')).not.toBeNull();
+        expect(find('test-connected')).toBeNull();
+      });
+
+      it('stays in a Customize the user opened, also over the one the page opened', async () => {
+        await openPage();
+        await customize();
+        expect(find('test-connected')).toBeNull();
+        await click('test-customize');
+        await say({ kind: 'open-connectors' });
+        expect(find('test-connected')).not.toBeNull();
+        await customize();
+        expect(find('test-connected')).toBeNull();
+      });
+
+      it('stays when the Town is no longer there', async () => {
+        await openPage();
+        await say({ kind: 'open-connectors' });
+        await render({ place: 'town' }, { ...auth, busy: 'signing-out' });
+        expect(find('test-customize')).not.toBeNull();
+        expect(find('test-connected')).toBeNull();
+      });
     });
 
     describe('and showing in it what is open here', () => {

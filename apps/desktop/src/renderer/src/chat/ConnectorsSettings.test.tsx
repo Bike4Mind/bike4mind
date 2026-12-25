@@ -70,7 +70,7 @@ const buttons = () =>
   [...row().querySelectorAll('button')].map(node => node.getAttribute('aria-label') ?? node.textContent);
 const show = (state: Partial<SlackConnectorState>) => act(async () => push({ ...base, ...state }));
 
-async function render(state: Partial<SlackConnectorState>) {
+async function render(state: Partial<SlackConnectorState>, onConnected?: () => void) {
   current = { ...base, ...state };
   host = document.createElement('div');
   document.body.append(host);
@@ -78,7 +78,7 @@ async function render(state: Partial<SlackConnectorState>) {
   await act(async () =>
     root.render(
       <CssVarsProvider theme={desktopTheme}>
-        <ConnectorsSettings onOpenMcp={onOpenMcp} />
+        <ConnectorsSettings onOpenMcp={onOpenMcp} onConnected={onConnected} />
       </CssVarsProvider>
     )
   );
@@ -259,6 +259,63 @@ describe('the Slack row', () => {
     await show(connected);
     expect(document.activeElement).toBe(find('connector-menu-btn'));
     expect(find('connectors-live')!.textContent).toBe('Slack connected to Acme Inc.');
+  });
+
+  describe('leading on once connected', () => {
+    const onConnected = vi.fn();
+    const waiting = { status: 'waiting' } as const;
+
+    it('leads on once, after a connect begun here', async () => {
+      await render({}, onConnected);
+      await click('connector-connect-btn');
+      await show(waiting);
+      expect(onConnected).not.toHaveBeenCalled();
+      await show(connected);
+      expect(onConnected).toHaveBeenCalledTimes(1);
+      await show({ ...connected, displayName: 'Alex' });
+      await show({ status: 'needs-reconnect' });
+      await show(connected);
+      expect(onConnected).toHaveBeenCalledTimes(1);
+    });
+
+    it.each<[string, Partial<SlackConnectorState>[]]>([
+      ['a failure', [waiting, { error: 'failed' }]],
+      ['a time-out, even when Slack answers late', [waiting, { error: 'timed-out' }, waiting, connected]],
+      ['a reconnect that failed', [waiting, { ...connected, error: 'failed' }]],
+    ])('stays after %s', async (_name, states) => {
+      await render({ status: 'needs-reconnect' }, onConnected);
+      await click('connector-connect-btn');
+      for (const state of states) await show(state);
+      expect(onConnected).not.toHaveBeenCalled();
+    });
+
+    it('stays after a cancelled reconnect, which leaves Slack connected', async () => {
+      await render(connected, onConnected);
+      await click('connector-menu-btn');
+      await click('connector-reconnect-item');
+      await show(waiting);
+      await click('connector-cancel-btn');
+      await show(connected);
+      expect(onConnected).not.toHaveBeenCalled();
+    });
+
+    it('stays when the connect was begun elsewhere', async () => {
+      await render({}, onConnected);
+      await show(waiting);
+      await show(connected);
+      expect(onConnected).not.toHaveBeenCalled();
+    });
+
+    it('leads on after a second try', async () => {
+      await render({}, onConnected);
+      await click('connector-connect-btn');
+      await show(waiting);
+      await show({ error: 'failed' });
+      await click('connector-connect-btn');
+      await show(waiting);
+      await show(connected);
+      expect(onConnected).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('does not take the keyboard from somewhere else', async () => {

@@ -1609,8 +1609,11 @@ export function ChatShell({
     selectPlace('artifacts');
   };
   const [customizeTab, setCustomizeTab] = useState<CustomizeTab>('skills');
-  const openCustomize = (tab: CustomizeTab = 'skills') => {
+  /** The Town asked for this visit to Customize, so connecting there leads back to it. */
+  const [customizeForTown, setCustomizeForTown] = useState(false);
+  const openCustomize = (tab: CustomizeTab = 'skills', forTown = false) => {
     setCustomizeTab(tab);
+    setCustomizeForTown(forTown);
     setScreen('customize');
   };
   const townAccount = useMemo(() => townUser(auth?.user), [auth?.user]);
@@ -2985,7 +2988,7 @@ export function ChatShell({
               active={townOnScreen}
               onOpenSession={selectSessionInSurface}
               onOpenArtifact={openTownArtifact}
-              onOpenConnectors={() => openCustomize('connectors')}
+              onOpenConnectors={() => openCustomize('connectors', true)}
               focus={shownInTown && !shownInTown.answered ? shownInTown : null}
               onFocused={onTownFocused}
             />
@@ -3028,6 +3031,7 @@ export function ChatShell({
         <CustomizeScreen
           sessionId={activeId}
           initialTab={customizeTab}
+          onConnected={customizeForTown && inTown ? () => setScreen('conversation') : undefined}
           onClose={() => setScreen('conversation')}
           onOpenSkillMarket={openSkillMarket}
         />

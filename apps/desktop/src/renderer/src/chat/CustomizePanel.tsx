@@ -540,11 +540,14 @@ export function CustomizeScreen({
   sessionId = null,
   onOpenSkillMarket,
   initialTab = 'skills',
+  onConnected,
 }: {
   onClose: () => void;
   sessionId?: string | null;
   initialTab?: CustomizeTab;
   onOpenSkillMarket?: (listing?: SkillMarketListingRef) => void;
+  /** Where to go once a connect begun on the Connectors tab succeeds; without it the user stays. */
+  onConnected?: () => void;
 }) {
   const entries = useCustomizeEntries();
   const [tab, setTab] = useState<string | number | null>(initialTab);
@@ -611,7 +614,7 @@ export function CustomizeScreen({
         </TabPanel>
         <TabPanel value="connectors" sx={{ p: 0, flex: 1, ...scrollingColumnHostSx }}>
           <Box sx={{ ...contentColumnSx, py: 2 }}>
-            <ConnectorsSettings onOpenMcp={() => setTab('mcp')} />
+            <ConnectorsSettings onOpenMcp={() => setTab('mcp')} onConnected={onConnected} />
           </Box>
         </TabPanel>
         <TabPanel value="mcp" sx={{ p: 0, flex: 1, ...scrollingColumnHostSx }}>

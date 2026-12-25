@@ -196,10 +196,12 @@ function slackLine(state: SlackConnectorState): { line: string; lineIsState?: bo
 function SlackRow({
   state,
   onAnnounce,
+  onConnected,
   onOpenMcp,
 }: {
   state: SlackConnectorState;
   onAnnounce: (message: string) => void;
+  onConnected?: () => void;
   onOpenMcp: () => void;
 }) {
   const bridge = window.b4m.connectors.slack;
@@ -208,20 +210,35 @@ function SlackRow({
   const row = useRef<HTMLDivElement | null>(null);
   /** The user was last on a control of this row, which a change of state may have taken away. */
   const hadFocus = useRef(false);
+  /** A connect begun on this row that the user has not cancelled and that has not failed. */
+  const connecting = useRef(false);
   const before = useRef(status);
 
   useEffect(() => {
     const arrived = before.current === 'waiting' && status === 'connected';
     if (before.current === status) return;
+    const succeeded = arrived && connecting.current && state.error === null;
+    if (before.current === 'waiting') connecting.current = false;
     before.current = status;
+    if (succeeded && onConnected) {
+      onConnected();
+      return;
+    }
     if (status !== 'connected') setOpen(false);
     if (arrived) onAnnounce(state.workspaceName ? `Slack connected to ${state.workspaceName}.` : 'Slack connected.');
     if ((arrived || hadFocus.current) && document.activeElement === document.body) {
       row.current?.querySelector<HTMLElement>('button')?.focus();
     }
-  }, [status, state.workspaceName, onAnnounce]);
+  }, [status, state.error, state.workspaceName, onAnnounce, onConnected]);
 
-  const connect = () => void bridge.connect();
+  const connect = () => {
+    connecting.current = true;
+    void bridge.connect();
+  };
+  const cancel = () => {
+    connecting.current = false;
+    void bridge.cancel();
+  };
   const removeLink = () => {
     void bridge.removeLink().then(gone => gone && onAnnounce('Slack link removed from Bike4Mind.'));
   };
@@ -285,13 +302,7 @@ function SlackRow({
               >
                 Reopen page
               </Button>
-              <Button
-                size="sm"
-                variant="outlined"
-                color="neutral"
-                onClick={() => void bridge.cancel()}
-                data-testid="connector-cancel-btn"
-              >
+              <Button size="sm" variant="outlined" color="neutral" onClick={cancel} data-testid="connector-cancel-btn">
                 Cancel
               </Button>
             </>
@@ -428,12 +439,19 @@ function SlackRow({
 }
 
 /** Customize > Connectors: the services Bike4Mind links to for the user, one row each. */
-export function ConnectorsSettings({ onOpenMcp }: { onOpenMcp: () => void }) {
+export function ConnectorsSettings({
+  onOpenMcp,
+  onConnected,
+}: {
+  onOpenMcp: () => void;
+  /** Called instead of showing the result here, when a connect the user began on this screen succeeds. */
+  onConnected?: () => void;
+}) {
   const { slack } = useConnectors();
   const [announcement, setAnnouncement] = useState('');
   return (
     <Stack spacing={1.25} data-testid="connectors-settings">
-      <SlackRow state={slack} onAnnounce={setAnnouncement} onOpenMcp={onOpenMcp} />
+      <SlackRow state={slack} onAnnounce={setAnnouncement} onConnected={onConnected} onOpenMcp={onOpenMcp} />
       <Typography level="body-xs" textColor="text.tertiary">
         Need something that is not listed? Add an MCP server under <McpLink onOpenMcp={onOpenMcp} />.
       </Typography>
