@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import CircularProgress from '@mui/joy/CircularProgress';
@@ -43,6 +43,10 @@ export function TownPlace({ active, ...shown }: TownPlaceProps) {
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<Phase>({ kind: 'preparing' });
   const windowVisible = useWindowVisible();
+  const cameFrom = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (active) cameFrom.current = document.activeElement;
+  }, [active]);
 
   useEffect(() => {
     let live = true;
@@ -76,6 +80,7 @@ export function TownPlace({ active, ...shown }: TownPlaceProps) {
           {...shown}
           page={phase.page}
           active={active}
+          cameFrom={cameFrom}
           visible={active && windowVisible}
           onReady={() => setPhase({ kind: 'ready', page: phase.page })}
         />

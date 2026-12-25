@@ -193,6 +193,31 @@ describe('keyboard focus', () => {
     other.remove();
   });
 
+  it('is not taken once the user has moved on while the page was loading', async () => {
+    const rail = put('<button>Town</button>');
+    await render();
+    const other = put('<button>Files</button>');
+    await ready();
+    expect(document.activeElement).toBe(other.control);
+    // Leaving and coming back is asking for the Town again.
+    await render({ active: false });
+    await render();
+    expect(document.activeElement).toBe(frame());
+    other.remove();
+    rail.remove();
+  });
+
+  it('is taken when the menu item that led here has closed', async () => {
+    const item = put('<button>Show in Town</button>');
+    await render();
+    const opener = put('<button>Menu</button>');
+    item.remove();
+    opener.control.focus();
+    await ready();
+    expect(document.activeElement).toBe(frame());
+    opener.remove();
+  });
+
   it('is taken from a text field that is no longer on screen', async () => {
     const field = put('<input />');
     field.control.checkVisibility = () => false;
@@ -314,6 +339,24 @@ describe('messages', () => {
     expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith('a1');
   });
 
+  it('opens nothing for a page that reloaded, until it is sent the lists again', async () => {
+    await render();
+    await ready();
+    const open = async () => {
+      await say({ town: 1, kind: 'open-session', sessionId: 's1' });
+      await say({ town: 1, kind: 'open-session', sessionId: 'c1' });
+      await say({ town: 1, kind: 'open-artifact', artifactId: 'a1' });
+    };
+    await say({ town: 1, kind: 'ready' });
+    await open();
+    expect(onOpenSession).not.toHaveBeenCalled();
+    expect(onOpenArtifact).not.toHaveBeenCalled();
+    await act(async () => void vi.advanceTimersByTime(0));
+    await open();
+    expect(onOpenSession).toHaveBeenCalledTimes(2);
+    expect(onOpenArtifact).toHaveBeenCalledTimes(1);
+  });
+
   it('passes realtime events on, and plays a chord back on the shell window', async () => {
     await render();
     await ready();
@@ -404,6 +447,14 @@ describe('showing one thing', () => {
     await render();
     await say({ town: 1, kind: 'focused', id: 'f2', found: true });
     expect(onFocused).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a page still drawing itself', async () => {
+    await render({ focus: session });
+    await ready();
+    await act(async () => void vi.advanceTimersByTime(8_000));
+    await say({ town: 1, kind: 'focused', id: 'f1', found: true });
+    expect(onFocused).toHaveBeenCalledExactlyOnceWith(true);
   });
 
   it('gives up on a page that does not answer', async () => {

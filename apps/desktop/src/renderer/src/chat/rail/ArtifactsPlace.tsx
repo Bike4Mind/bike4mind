@@ -161,6 +161,7 @@ export function ArtifactsMain({
   const [sortBy, setSortBy] = useState<ChatArtifactSortBy>('updatedAt');
   const [selection, setSelection] = useState<Selection>(null);
   const [publishRequest, setPublishRequest] = useState<{ id: string; nonce: number } | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ id: string } | null>(null);
   const scroller = useRef<HTMLDivElement | null>(null);
   const searchField = useRef<HTMLInputElement | null>(null);
   const { peek, handlers: peekHandlers } = usePeek();
@@ -278,6 +279,7 @@ export function ArtifactsMain({
   const select = useCallback(
     (summary: ChatArtifactSummary) => {
       setPublishRequest(null);
+      setFocusRequest(null);
       setSelection(current => ({ summary, expanded: current?.summary.id === summary.id ? current.expanded : false }));
       now(summary.id);
     },
@@ -287,6 +289,8 @@ export function ArtifactsMain({
   useEffect(() => {
     if (!openRequest) return;
     select(openRequest);
+    // What was picked has gone from the screen, and the keyboard focus with it.
+    setFocusRequest({ id: openRequest.id });
     onOpened?.();
   }, [openRequest, onOpened, select]);
   const expand = useCallback(
@@ -437,6 +441,7 @@ export function ArtifactsMain({
       actions={actions}
       settling={feed.initial || feed.loading}
       publishRequest={publishRequest}
+      focusRequest={focusRequest?.id === selection.summary.id ? focusRequest : null}
       onPublished={onPublished}
       onAccessChanged={onAccessChanged}
       body={bodies[selection.summary.id]}

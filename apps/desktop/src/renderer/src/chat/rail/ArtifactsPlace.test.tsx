@@ -218,6 +218,7 @@ describe('an artifact picked in another place', () => {
     expect(onOpened).toHaveBeenCalledTimes(1);
     expect(api.readArtifact).toHaveBeenCalledWith('unlisted');
     expect(byTestId('artifacts-place-detail')?.textContent).toContain('Artifact unlisted');
+    expect(document.activeElement).toBe(byTestId('artifacts-place-detail-title'));
     await rerender(place(null));
     expect(byTestId('artifacts-place-detail')).not.toBeNull();
     await act(async () => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })));

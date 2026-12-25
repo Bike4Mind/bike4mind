@@ -18,7 +18,7 @@ import { isEditable } from '../orchestrator/ambient';
 export const SNAPSHOT_INTERVAL_MS = 500;
 
 /** How long the page has to say whether it found what it was asked to show (ms). */
-export const FOCUS_TIMEOUT_MS = 5_000;
+export const FOCUS_TIMEOUT_MS = 10_000;
 
 /** Something to show the page, once per `id`. */
 export interface TownFocus {
@@ -52,12 +52,17 @@ function useReducedMotion(): boolean {
 /** A click or key press just now, in this window or the frame inside it. */
 const userIsActing = () => navigator.userActivation?.isActive === true;
 
-/** False while a dialog is open, or the user is in a text field or an open menu that is still on screen. */
-function focusIsFree(): boolean {
+/**
+ * False while a dialog is open, once the user has moved on from `from` (what had focus when the
+ * Town came on screen), or in a text field or an open menu that is still on screen. A `from` that
+ * is gone, as a menu item is once picked, says nothing about where the user went.
+ */
+function focusIsFree(from: Element | null): boolean {
   if (document.querySelector('[aria-modal="true"]')) return false;
   const active = document.activeElement;
   // A field in the place just left can still have focus for a moment after it is hidden.
-  if (!active || active.checkVisibility?.() === false) return true;
+  if (!active || active === document.body || active.checkVisibility?.() === false) return true;
+  if (from?.isConnected && active !== from) return false;
   return !isEditable(active) && !active.closest('[role="dialog"], [role="menu"], [role="listbox"]');
 }
 
@@ -138,6 +143,8 @@ interface TownFrameProps {
   artifacts: TownArtifact[];
   /** The Town is the place on screen. */
   active: boolean;
+  /** What had focus when the Town last came on screen. */
+  cameFrom: RefObject<Element | null>;
   /** `active`, and the window itself can be seen. */
   visible: boolean;
   focus: TownFocus | null;
@@ -157,6 +164,7 @@ export function TownFrame(props: TownFrameProps) {
     chats,
     artifacts,
     active,
+    cameFrom,
     visible,
     focus,
   } = props;
@@ -256,8 +264,8 @@ export function TownFrame(props: TownFrameProps) {
   // Once each time the user comes here, so keys work in the page without a click first.
   const opened = active && ready > 0;
   useEffect(() => {
-    if (opened && focusIsFree()) frame.current?.focus({ preventScroll: true });
-  }, [opened]);
+    if (opened && focusIsFree(cameFrom.current)) frame.current?.focus({ preventScroll: true });
+  }, [opened, cameFrom]);
 
   // The shell's chords are bound on this window, which hears no keys while the frame has them.
   useEffect(
