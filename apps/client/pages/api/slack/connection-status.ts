@@ -1,5 +1,8 @@
 import { baseApi } from '@server/middlewares/baseApi';
-import { loadSlackUserLink } from '@bike4mind/server-utils/integrations/slack/assistant/slackUserLink';
+import {
+  hasSlackAppToLink,
+  loadSlackUserLink,
+} from '@bike4mind/server-utils/integrations/slack/assistant/slackUserLink';
 import { OFFERED_SLACK_ASSISTANT_TOOLS, type SlackConnectionStatusResponse } from '@bike4mind/common/slack/userLink';
 
 /**
@@ -12,12 +15,19 @@ import { OFFERED_SLACK_ASSISTANT_TOOLS, type SlackConnectionStatusResponse } fro
 const handler = baseApi({ auth: 'jwtOnly' }).get(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
 
-  const { status, workspaceName } = await loadSlackUserLink(req.user.id);
+  const { status, workspaceName, workspaceDomain, displayName, linkedAt } = await loadSlackUserLink(req.user.id);
+  const linked = status !== 'not_connected';
+  const tools = status === 'connected' ? [...OFFERED_SLACK_ASSISTANT_TOOLS] : [];
 
   const body: SlackConnectionStatusResponse = {
     status,
     workspaceName,
-    toolCount: status === 'connected' ? OFFERED_SLACK_ASSISTANT_TOOLS.length : 0,
+    toolCount: tools.length,
+    tools,
+    workspaceDomain: linked ? workspaceDomain : null,
+    displayName: linked ? displayName : null,
+    connectedAt: linked ? (linkedAt?.toISOString() ?? null) : null,
+    connectable: status === 'connected' || (await hasSlackAppToLink()),
   };
   return res.status(200).json(body);
 });

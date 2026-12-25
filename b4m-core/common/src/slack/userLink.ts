@@ -44,13 +44,47 @@ export const SlackConnectionStatusSchema = z.enum([
 
 export type SlackConnectionStatus = z.infer<typeof SlackConnectionStatusSchema>;
 
+/**
+ * The fields after `toolCount` have defaults so a newer client can still read a server that predates
+ * them.
+ */
 export const SlackConnectionStatusResponseSchema = z.object({
   status: SlackConnectionStatusSchema,
   workspaceName: z.string().nullable(),
   toolCount: z.number().int().nonnegative(),
+  /** Names of the tools `toolCount` counts. */
+  tools: z.array(z.string()).default([]),
+  /** The `acme` of `acme.slack.com`; null for a link made before it was recorded. */
+  workspaceDomain: z.string().nullable().default(null),
+  displayName: z.string().nullable().default(null),
+  connectedAt: z.iso.datetime().nullable().default(null),
+  /** False when this server has no Slack app to connect through. */
+  connectable: z.boolean().default(true),
 });
 
 export type SlackConnectionStatusResponse = z.infer<typeof SlackConnectionStatusResponseSchema>;
+
+/**
+ * Desktop's link flow. The browser that approves in Slack is not the client that asked, so the flow is
+ * bound to the app instead: `codeChallenge` is the base64url SHA-256 of a verifier only the app holds,
+ * the callback hands Slack's one-time code to the app's own loopback port, and the app completes the
+ * link with the code, the verifier and the session of the user who started it.
+ */
+export const SLACK_DESKTOP_LOOPBACK_PATH = '/slack/callback';
+
+export const SlackDesktopLinkStartSchema = z.object({
+  port: z.number().int().min(1024).max(65535),
+  codeChallenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+});
+
+export const SlackDesktopLinkCompleteSchema = z.object({
+  code: z.string().min(1).max(2048),
+  state: z.string().min(1).max(4096),
+  codeVerifier: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/),
+});
+
+export type SlackDesktopLinkStart = z.infer<typeof SlackDesktopLinkStartSchema>;
+export type SlackDesktopLinkComplete = z.infer<typeof SlackDesktopLinkCompleteSchema>;
 
 export function getMissingSlackUserScopes(grantedScopes: readonly string[] | undefined): SlackUserScope[] {
   const granted = new Set(grantedScopes ?? []);

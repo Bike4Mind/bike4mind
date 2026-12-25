@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'crypto';
 import { Logger } from '@bike4mind/observability';
 import { ISlackDevWorkspaceDocument, SLACK_USER_SCOPES } from '@bike4mind/common';
 import { getSlackDeps, getSlackDb } from './di/registry';
@@ -8,6 +9,7 @@ const logger = new Logger();
 
 // Unique audience for user-link OAuth flow (prevents cross-flow attacks)
 const USER_LINK_AUDIENCE = 'slack-user-link' as const;
+const DESKTOP_USER_LINK_AUDIENCE = 'slack-user-link-desktop' as const;
 
 /**
  * Shared utilities for Slack OAuth user linking flow
@@ -22,6 +24,14 @@ export interface UserLinkStatePayload extends BaseStatePayload {
   userId: string;
   /** Slack app row the flow was started with; absent on states minted before the app was carried. */
   workspaceId?: string;
+}
+
+/** State of a link started from Desktop: bound to the app by `codeChallenge`, not to a browser cookie. */
+export interface DesktopUserLinkStatePayload extends UserLinkStatePayload {
+  workspaceId: string;
+  /** Loopback port the app listens on for the answer. */
+  port: number;
+  codeChallenge: string;
 }
 
 export interface GetWorkspaceResult {
@@ -142,6 +152,41 @@ export function verifyUserLinkStateToken(
     error: 'invalid_state',
     message: result.message,
   };
+}
+
+export function generateDesktopUserLinkStateToken(claims: {
+  userId: string;
+  workspaceId: string;
+  port: number;
+  codeChallenge: string;
+}): string {
+  const { jwtStateStore } = getSlackDeps();
+  return jwtStateStore.createStateToken({ audience: DESKTOP_USER_LINK_AUDIENCE, expiresIn: '10m' }, { ...claims });
+}
+
+/** Whether a state names the Desktop flow. Unverified: it only picks which verifier the state must pass. */
+export function isDesktopUserLinkState(state: string): boolean {
+  try {
+    const claims: unknown = JSON.parse(Buffer.from(state.split('.')[1] ?? '', 'base64url').toString('utf8'));
+    return (claims as { aud?: unknown } | null)?.aud === DESKTOP_USER_LINK_AUDIENCE;
+  } catch {
+    return false;
+  }
+}
+
+/** The payload of a valid Desktop state, or null. Holding one is not enough to link: see desktopVerifierMatches. */
+export function verifyDesktopUserLinkStateToken(state: string): DesktopUserLinkStatePayload | null {
+  const { jwtStateStore } = getSlackDeps();
+  const result = jwtStateStore.verifyStateToken<DesktopUserLinkStatePayload>(state, {
+    audience: DESKTOP_USER_LINK_AUDIENCE,
+  });
+  return result.valid ? result.payload : null;
+}
+
+export function desktopVerifierMatches(payload: DesktopUserLinkStatePayload, codeVerifier: string): boolean {
+  const actual = Buffer.from(createHash('sha256').update(codeVerifier).digest('base64url'));
+  const expected = Buffer.from(payload.codeChallenge);
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
 /**

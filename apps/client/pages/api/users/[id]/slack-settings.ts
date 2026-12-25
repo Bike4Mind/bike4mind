@@ -271,6 +271,9 @@ const handler = baseApi()
           $unset['slackSettings.slackTeamId'] = 1;
           $unset['slackSettings.slackUserToken'] = 1;
           $unset['slackSettings.slackUserScopes'] = 1;
+          $unset['slackSettings.slackTeamDomain'] = 1;
+          $unset['slackSettings.slackDisplayName'] = 1;
+          $unset['slackSettings.slackLinkedAt'] = 1;
         }
         for (const path of Object.keys($unset)) delete $set[path];
 

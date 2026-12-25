@@ -113,7 +113,6 @@ const REVIEWED_ENCRYPT_SITES: Record<string, { calls: number; writes: readonly s
     note: 'One call encrypts a sensitive string setting, the other each per-repo secret of the object-valued setting.',
   },
   'apps/client/pages/api/slack/oauth/org-connect/callback.ts': { calls: 2, writes: [ORG_SLACK_BOT] },
-  'apps/client/pages/api/slack/oauth/user-link/callback.ts': { calls: 1, writes: [SLACK_USER_TOKEN] },
   'apps/client/pages/api/webhooks/jira/config/index.ts': {
     calls: 2,
     writes: ['jirawebhookconfigs.secret'],
@@ -217,6 +216,7 @@ const REVIEWED_ENCRYPT_SITES: Record<string, { calls: number; writes: readonly s
   },
   'packages/server-utils/src/integrations/google/drive/common.ts': { calls: 2, writes: GOOGLE_DRIVE },
   'packages/server-utils/src/integrations/jira/atlassianTokenManager.ts': { calls: 3, writes: [...ATLASSIAN, MCP_ENV] },
+  'packages/server-utils/src/integrations/slack/completeUserLink.ts': { calls: 1, writes: [SLACK_USER_TOKEN] },
   'packages/server-utils/src/mcpConnections/oauth/clientIdentity.ts': {
     calls: 3,
     writes: [

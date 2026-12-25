@@ -53,7 +53,6 @@
   "apps/client/pages/api/slack/feedback/status.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/slack/interactive.ts": { "b4m/require-update-validators": { "count": 2 } },
   "apps/client/pages/api/slack/oauth/org-connect/callback.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/slack/oauth/user-link/callback.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/stripe/portal.ts": { "b4m/require-update-validators": { "count": 2 } },
   "apps/client/pages/api/test/admin-approval.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/test/expire-account-deletion.ts": { "b4m/require-update-validators": { "count": 1 } },

@@ -18,6 +18,9 @@ export type SlackUserLink = {
   workspaceName: string | null;
   /** The stored (encrypted at rest) user token; set only when `status` is `connected`. */
   encryptedUserToken: string | null;
+  workspaceDomain: string | null;
+  displayName: string | null;
+  linkedAt: Date | null;
 };
 
 /**
@@ -27,7 +30,7 @@ export type SlackUserLink = {
  */
 export async function loadSlackUserLink(userId: string): Promise<SlackUserLink> {
   const user = await User.findById(userId).select(
-    'slackSettings.slackUserId slackSettings.slackTeamId slackSettings.slackUserScopes +slackSettings.slackUserToken'
+    'slackSettings.slackUserId slackSettings.slackTeamId slackSettings.slackUserScopes slackSettings.slackTeamDomain slackSettings.slackDisplayName slackSettings.slackLinkedAt +slackSettings.slackUserToken'
   );
   const slackSettings = user?.slackSettings;
   const workspace = slackSettings?.slackUserId ? await findInstalledWorkspace(slackSettings.slackTeamId) : null;
@@ -44,5 +47,14 @@ export async function loadSlackUserLink(userId: string): Promise<SlackUserLink> 
     status,
     workspaceName: workspace?.name ?? null,
     encryptedUserToken: status === 'connected' ? (slackSettings?.slackUserToken ?? null) : null,
+    workspaceDomain: slackSettings?.slackTeamDomain ?? null,
+    displayName: slackSettings?.slackDisplayName ?? null,
+    linkedAt: slackSettings?.slackLinkedAt ?? null,
   };
+}
+
+/** Whether this deployment has an active Slack app with OAuth credentials to link through. */
+export async function hasSlackAppToLink(): Promise<boolean> {
+  const apps = await slackDevWorkspaceRepository.findAllActiveWithCredentials();
+  return apps.some(app => app.slackClientId && app.slackClientSecret);
 }
