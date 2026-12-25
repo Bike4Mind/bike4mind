@@ -163,7 +163,7 @@ async function groupCommitsByPR(commits: GitHubCommit[], allCommits: GitHubCommi
 
   console.log(`📥 Fetching details for ${prNumbers.length} PRs...`);
 
-  // Step 2: Fetch PR details and commits for each PR (in parallel)
+  // Step 2: Fetch PR details and commits for each PR (getPRWithCommits limits how many run at once)
   const prDataPromises = prNumbers.map(async prNumber => {
     const prData = await getPRWithCommits(prNumber);
     if (prData) {
