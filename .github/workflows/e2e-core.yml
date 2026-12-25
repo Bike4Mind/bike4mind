@@ -181,5 +181,6 @@ jobs:
       wait_for_deploy:    ${{ inputs.pr_number == '' && inputs.gate_run != 'true' }}
       show_credits:       false
       trigger_label:      ${{ inputs.gate_run == 'true' && 'Run via Deployer' || 'Run via Dispatch' }}
+      always_notify:      ${{ inputs.gate_run != 'true' }}
       concurrency_group:  ${{ inputs.gate_run == 'true' && 'e2e-core-gate' || format('e2e-core-{0}', inputs.pr_number || inputs.stage || 'dev') }}
       cancel_in_progress: ${{ inputs.gate_run == 'true' }}
