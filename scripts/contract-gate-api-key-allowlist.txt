@@ -553,6 +553,7 @@ apps/client/pages/api/oauth/refresh.ts
 apps/client/pages/api/oauth/register.ts  # RFC 7591 dynamic client registration (auth: false): MCP clients register before any sign-in exists; rate limited per IP and globally
 apps/client/pages/api/oauth/token.ts
 apps/client/pages/api/oauth/userinfo.ts
+apps/client/pages/api/org-artifact-sandbox.ts # Static frame page like artifact-sandbox: no user data or DB, the document arrives by postMessage
 apps/client/pages/api/organizations/[id]/addUser.ts
 apps/client/pages/api/organizations/[id]/admins.ts
 apps/client/pages/api/organizations/[id]/feedback-report.ts
