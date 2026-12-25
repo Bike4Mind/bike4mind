@@ -33,6 +33,17 @@ describe('reconcileOrganizationStorage', () => {
     expect(deps.db.fabFiles.sumFileSizeByOrganizationId).toHaveBeenCalledWith('o1');
   });
 
+  it('counts artifacts shared with the organization toward the truth', async () => {
+    const deps = adapters(1000, 300);
+    const sumBytesByOrganizationId = vi.fn().mockResolvedValue(700);
+    const result = await reconcileOrganizationStorage(
+      { organizationId: 'o1', repair: true },
+      { db: { ...deps.db, orgArtifacts: { sumBytesByOrganizationId } } }
+    );
+    expect(sumBytesByOrganizationId).toHaveBeenCalledWith('o1');
+    expect(result).toMatchObject({ truth: 1000, drift: 0, repaired: false });
+  });
+
   it('reads the counter before computing truth', async () => {
     const deps = adapters(1000, 300);
     await reconcileOrganizationStorage({ organizationId: 'o1', repair: false }, deps);

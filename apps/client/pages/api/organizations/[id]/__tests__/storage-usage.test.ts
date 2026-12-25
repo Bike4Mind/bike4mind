@@ -11,6 +11,7 @@ const mockRefs = vi.hoisted(() => ({
   rateLimitOptions: undefined as unknown,
   orgFindById: vi.fn(),
   getOrganizationStorageUsage: vi.fn(),
+  sumOrgArtifactBytes: vi.fn(),
   recordOrganizationRead: vi.fn(async () => undefined),
 }));
 
@@ -52,6 +53,8 @@ vi.mock('@bike4mind/services', () => ({
   organizationService: { getOrganizationStorageUsage: mockRefs.getOrganizationStorageUsage },
 }));
 
+vi.mock('@bike4mind/server-utils/orgArtifacts/versions', () => ({ sumOrgArtifactBytes: mockRefs.sumOrgArtifactBytes }));
+
 import { ORG_STORAGE_USAGE_MAX_TIME_MS, ORG_STORAGE_USAGE_RATE_LIMIT } from '../storage-usage';
 
 const ORG = '650000000000000000000abc';
@@ -73,6 +76,7 @@ const usage = {
   limitBytes: 5_000_000,
   uploaders: [{ userId: MEMBER, bytes: 400, fileCount: 1, name: 'Member', email: 'm@example.com' }],
   uploadersTruncated: false,
+  sharedArtifactBytes: 0,
 };
 
 const call = async (user: { id: string; isAdmin: boolean }, orgId: string = ORG) => {
@@ -110,7 +114,13 @@ describe('GET /api/organizations/[id]/storage-usage', () => {
     expect(res.getHeader('Cache-Control')).toBe('private, no-store');
     expect(mockRefs.getOrganizationStorageUsage).toHaveBeenCalledWith(
       org,
-      { db: { fabFiles: { name: 'fabFiles' }, users: { name: 'users' } } },
+      {
+        db: {
+          fabFiles: { name: 'fabFiles' },
+          users: { name: 'users' },
+          orgArtifacts: { sumBytesByOrganizationId: mockRefs.sumOrgArtifactBytes },
+        },
+      },
       { maxTimeMS: ORG_STORAGE_USAGE_MAX_TIME_MS }
     );
   });
