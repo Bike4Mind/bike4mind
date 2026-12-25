@@ -7,6 +7,7 @@ import {
   readCheapLaneSettings,
   TooManyRequestsError,
   type CheapLaneCatalogEntry,
+  type CheapLaneExecutionOptions,
   type CheapLaneRequest,
   type CheapLaneSettings,
   type CheapLaneTurn,
@@ -211,13 +212,9 @@ export async function admitCheapLaneTurn(input: {
 }
 
 /**
- * The ChatCompletionProcess `cheapLane` option for an admitted turn (IChatCompletionServiceOptions.cheapLane):
- * the turn for the new-account cap, the prompt ceiling for a capped account, and the clamp metric.
+ * Pass the lane decision, prompt ceiling and limit metrics from the door into the completion.
  */
-export function cheapLaneProcessOption(admission: CheapLaneAdmission): {
-  turn: CheapLaneTurn | undefined;
-  capped: boolean;
-  maxPromptTokens?: number;
+export function cheapLaneProcessOption(admission: CheapLaneAdmission): CheapLaneExecutionOptions & {
   onPromptClamped: () => void;
 } {
   return {
@@ -225,6 +222,7 @@ export function cheapLaneProcessOption(admission: CheapLaneAdmission): {
     capped: admission.capped,
     ...(admission.maxPromptTokens ? { maxPromptTokens: admission.maxPromptTokens } : {}),
     onPromptClamped: () => void emitCheapLaneMetric('clamped', 'promptTokens'),
+    onPromptRefused: () => void emitCheapLaneMetric('refused', 'promptTokens'),
   };
 }
 

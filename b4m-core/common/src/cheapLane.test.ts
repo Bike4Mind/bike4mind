@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cheapLaneExcludedModels,
+  shouldExcludeCheapLaneSpend,
   cheapLaneModelIds,
   cheapLaneModelStatuses,
   decideCheapLane,
@@ -166,9 +166,10 @@ describe('decideCheapLane', () => {
   });
 
   it('leaves lane spend out of a frontier turn only', () => {
-    expect(cheapLaneExcludedModels('frontier', turn(EXPENSIVE.id))).toEqual([CHEAP.id]);
-    expect(cheapLaneExcludedModels('notWeb', turn(CHEAP.id, false))).toBeUndefined();
-    expect(cheapLaneExcludedModels('lane', turn(CHEAP.id))).toBeUndefined();
-    expect(cheapLaneExcludedModels('off', turn(CHEAP.id))).toBeUndefined();
+    expect(shouldExcludeCheapLaneSpend('frontier', turn(EXPENSIVE.id))).toBe(true);
+    expect(shouldExcludeCheapLaneSpend('frontier', { ...turn(EXPENSIVE.id), laneModels: [] })).toBe(false);
+    expect(shouldExcludeCheapLaneSpend('notWeb', turn(CHEAP.id, false))).toBe(false);
+    expect(shouldExcludeCheapLaneSpend('lane', turn(CHEAP.id))).toBe(false);
+    expect(shouldExcludeCheapLaneSpend('off', turn(CHEAP.id))).toBe(false);
   });
 });

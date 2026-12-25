@@ -10,10 +10,7 @@ describe('hosted completion credit hold wiring', () => {
       const source = readFileSync(fileURLToPath(new URL(route, import.meta.url)), 'utf8');
       const completions = source.match(/executeCompletion\(\{[^]*?\buserId\b/g) ?? [];
       expect(completions).toHaveLength(1);
-      // The third argument is the route's admitted cheap-lane turn (packages/server-utils/src/billing/cheapLane.ts).
-      expect(completions[0]).toMatch(
-        /creditHolds: createCompletionCreditHolds\(logger(?:, apiKeyInfo\?\.keyId(?:, cheapLane\.turn)?)?\)/
-      );
+      expect(completions[0]).toMatch(/creditHolds: createCompletionCreditHolds\(logger(?:, apiKeyInfo\?\.keyId)?\)/);
       expect(source).toContain("from '@server/billing/completionCreditHolds'");
     }
   );

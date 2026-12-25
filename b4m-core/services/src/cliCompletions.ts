@@ -38,6 +38,8 @@ import {
   normalizeMultimodalMessages,
   BadRequestError,
   UnprocessableEntityError,
+  type CheapLaneExecutionOptions,
+  type CheapLaneTurn,
   EmptyConversationError,
   hasReadableConversationMessage,
   HTTPError,
@@ -126,10 +128,13 @@ import {
   MIN_AFFORDABLE_OUTPUT_TOKENS,
   affordableRoundBudget,
   capRoundOutput,
+  estimateInputTokens,
+  estimateToolTokens,
   gateEveryRound,
   roundCreditRange,
   type RoundBudget,
 } from './completionCreditBudget';
+export { IMAGE_INPUT_TOKEN_ESTIMATE, estimateInputTokens, estimateToolTokens } from './completionCreditBudget';
 import { fallbackThinkingVisibility } from './thinkingVisibility';
 
 /**
@@ -146,7 +151,7 @@ export type CompletionCreditHolds = {
    * a 422 (`run_budget_exhausted`) when the run cannot spare `minimumCredits`, before anything is debited.
    */
   reserve(
-    hold: Omit<CreditHoldRecord, 'balanceAfterHold'>,
+    hold: Omit<CreditHoldRecord, 'balanceAfterHold'> & { cheapLane?: CheapLaneTurn },
     debit: () => Promise<ICreditHolder>,
     runClaim?: CompletionRunBudgetClaim
   ): Promise<number | undefined>;
@@ -276,10 +281,9 @@ export interface CompletionParams {
   /** Whether an API key authenticated the call; needed when `apiKeyInfo` can be absent for one. Defaults to its presence. */
   viaApiKey?: boolean;
   /**
-   * The cheap-lane prompt ceiling for a capped account (packages/server-utils/src/billing/cheapLane.ts). This path
-   * cannot trim the caller's messages, so a larger prompt is refused with a 422 before anything is held.
+   * The door's cheap-lane admission. A prompt over the ceiling is refused with a 422 before the hold.
    */
-  cheapLanePromptCeiling?: { maxTokens: number; onRefused?: () => void };
+  cheapLane?: CheapLaneExecutionOptions;
   /**
    * When set, this completion's credits are reserved from and settled to the
    * organization's shared pool (`ownerType: Organization`) instead of the
@@ -361,58 +365,6 @@ const MAX_LEDGER_TOOL_NAME_LENGTH = 64;
 /** Caps the tool names a ledger row carries: tool names are caller-supplied on the wire path. */
 export function boundedToolNames(names: Iterable<string>): string[] {
   return [...names].slice(0, MAX_LEDGER_TOOL_NAMES).map(name => name.slice(0, MAX_LEDGER_TOOL_NAME_LENGTH));
-}
-
-/**
- * Pre-flight tokens for one image, whatever its byte size. Providers bill an image by its pixel
- * dimensions after their own downscale, not by its encoding: about 1.6K tokens at Anthropic's
- * standard resolution and under 5K at the largest high-resolution size, with OpenAI's high
- * detail below that. Sized at that ceiling so the hold stays conservative.
- */
-export const IMAGE_INPUT_TOKEN_ESTIMATE = 5_000;
-
-// Every dialect normalizeMultimodalMessages accepts; a tool result can nest them too.
-const IMAGE_PART_TYPES: ReadonlySet<unknown> = new Set(['image', 'image_url', 'input_image']);
-
-function isImagePart(value: unknown): boolean {
-  return typeof value === 'object' && value !== null && IMAGE_PART_TYPES.has((value as { type?: unknown }).type);
-}
-
-/**
- * Estimate input tokens from messages. Conservative pre-flight estimate at
- * 2.5 chars/token (code, JSON, and non-English tokenize less efficiently).
- * Images count IMAGE_INPUT_TOKEN_ESTIMATE each: their base64 read as text would
- * price a 1 MB screenshot at about 400K tokens.
- */
-export function estimateInputTokens(messages: IMessage[]): number {
-  let imageCount = 0;
-  const withoutImageBytes = (_key: string, value: unknown) => {
-    if (!isImagePart(value)) return value;
-    imageCount++;
-    return null;
-  };
-  const totalChars = messages.reduce((sum, msg) => {
-    const contentLength =
-      typeof msg.content === 'string' ? msg.content.length : JSON.stringify(msg.content, withoutImageBytes).length;
-    return sum + contentLength;
-  }, 0);
-  return Math.ceil(totalChars / 2.5) + imageCount * IMAGE_INPUT_TOKEN_ESTIMATE;
-}
-
-/**
- * Same heuristic as estimateInputTokens, over the tool schemas the provider is sent (wire or
- * server-executed). A deferred tool is left out only where `deferralHonoured`: native tool search
- * keeps it out of the prompt until it is referenced, and anywhere else the flag is ignored and
- * the tool is sent in full. Decided here rather than trusting prepareWireTools to have stripped
- * the flag, because `serverTools` never pass through it.
- */
-export function estimateToolTokens(tools: ICompletionOptionTools[], deferralHonoured = false): number {
-  const totalChars = tools.reduce(
-    (sum, tool) =>
-      deferralHonoured && tool.toolSchema.defer_loading === true ? sum : sum + JSON.stringify(tool.toolSchema).length,
-    0
-  );
-  return Math.ceil(totalChars / 2.5);
 }
 
 /**
@@ -881,6 +833,11 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
   }
   // Credits are priced on the requested model; cost and token sizing stay on the one that runs.
   const chargedModelInfo = shadowModelInfo ? requestedModelInfo : modelInfo;
+  const admittedTurn = params.cheapLane?.turn?.model === model ? params.cheapLane.turn : undefined;
+  const cheapLane =
+    enforceCredits === true && !billToOrg && params.cheapLane?.capped && admittedTurn?.laneModels.includes(model);
+  const lanePromptCeiling = cheapLane ? params.cheapLane?.maxPromptTokens : undefined;
+  const laneUsage = cheapLane ? { requestMeta: { cheapLane: true } } : {};
   const runModel = shadowModelInfo ? shadowModelInfo.id : model;
   const withholdReasoning = withholdsReasoning(await resolveCallerThinkingVisibility(params, actor, logger), runModel);
   const reasoningChannel = reasoningChannelOf(modelInfo ?? { id: runModel });
@@ -1127,13 +1084,12 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       completionsSupportsToolSearch(modelInfo)
     );
     const estimatedInputTokens = estimateInputTokens(messages) + estimatedToolTokens;
-    const promptCeiling = params.cheapLanePromptCeiling;
-    if (promptCeiling && estimatedInputTokens > promptCeiling.maxTokens) {
-      promptCeiling.onRefused?.();
+    if (lanePromptCeiling !== undefined && estimatedInputTokens > lanePromptCeiling) {
+      params.cheapLane?.onPromptRefused?.();
       throw new UnprocessableEntityError(
         `This prompt is about ${estimatedInputTokens.toLocaleString('en-US')} tokens; the low-cost models take up to ` +
-          `${promptCeiling.maxTokens.toLocaleString('en-US')} on this account. Shorten the prompt or choose another model.`,
-        { code: 'cheap_lane_prompt_too_large', maxPromptTokens: promptCeiling.maxTokens }
+          `${lanePromptCeiling.toLocaleString('en-US')} on this account. Shorten the prompt or choose another model.`,
+        { code: 'cheap_lane_prompt_too_large', maxPromptTokens: lanePromptCeiling }
       );
     }
     const estimatedOutputTokens = Math.min(
@@ -1233,6 +1189,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
           userId,
           organizationId: billToOrg ? holderId : null,
           reservedCredits,
+          ...(admittedTurn ? { cheapLane: admittedTurn } : {}),
         },
         debit,
         runClaim
@@ -1424,6 +1381,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
   // is left once the rounds so far are paid for. A round that cannot afford a short answer ends
   // the turn instead of overdrawing.
   let stoppedForCredits = false;
+  let stoppedForPromptLimit = false;
   // Adapters carry earlier rounds' usage forward in `_internal.accum*` and report it only on the
   // terminal round, so the gate adopts it from there: that prices the spend so far, and bills the
   // rounds already run when the gate ends the turn before any terminal report. Never lowers a total
@@ -1495,6 +1453,21 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     ? gateEveryRound(llm, async (roundMessages, roundOptions, round) => {
         if (round === 0) return roundOptions;
         captureCompletedErrorTurns(roundOptions._internal?.accumTurnUsage);
+        if (lanePromptCeiling !== undefined) {
+          const promptTokens = estimateInputTokens(roundMessages) + estimateToolTokens(roundOptions.tools ?? []);
+          if (promptTokens > lanePromptCeiling) {
+            adoptAccumulatedUsage(roundOptions._internal);
+            stoppedForPromptLimit = true;
+            params.cheapLane?.onPromptRefused?.();
+            logger?.info?.('[CHEAP_LANE] Tool loop stopped at the prompt limit', {
+              model,
+              round,
+              promptTokens,
+              maxPromptTokens: lanePromptCeiling,
+            });
+            return null;
+          }
+        }
         if (!roundBudget) return roundOptions;
         adoptAccumulatedUsage(roundOptions._internal);
         const spentCredits = usdToCredits(settledUsdCost(chargedModelInfo!));
@@ -1526,7 +1499,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       completionOptions,
       wrappedOnChunk
     );
-    if (stoppedForCredits) finalStopReason = 'max_tokens';
+    if (stoppedForCredits || stoppedForPromptLimit) finalStopReason = 'max_tokens';
     const heldText = reasoningWithholder?.flush();
     if (heldText) await onChunk([heldText]);
   } catch (error) {
@@ -1558,6 +1531,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
           ?.record({
             requestId,
             ...observedUsageFields(),
+            ...laneUsage,
             userId,
             ownerId: holderId,
             ownerType: holderType,
@@ -1583,6 +1557,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
           await db.usageEvents.record({
             requestId,
             ...observedUsageFields(),
+            ...laneUsage,
             userId,
             ownerId: holderId,
             ownerType: holderType,
@@ -1614,6 +1589,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
           ?.record({
             requestId,
             ...observedUsageFields(),
+            ...laneUsage,
             userId,
             ownerId: holderId,
             ownerType: holderType,
@@ -1732,6 +1708,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       ?.record({
         requestId,
         ...observedUsageFields(),
+        ...laneUsage,
         userId,
         ownerId: holderId,
         ownerType: holderType,
@@ -1881,6 +1858,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
                   apiKeyName: apiKeyInfo.keyName,
                 }),
                 authMethod: apiKeyInfo ? 'api_key' : 'jwt',
+                ...(cheapLane ? { cheapLane: true } : {}),
                 requestId,
                 // For org-billed keys, keep the acting user for attribution even
                 // though the credits leave the org pool.

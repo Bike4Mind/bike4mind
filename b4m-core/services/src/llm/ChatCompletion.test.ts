@@ -8360,6 +8360,89 @@ describe('ChatCompletionProcess', () => {
         expect(state.balance).toBe(BALANCE - used);
       });
 
+      it('stops a later lane prompt and marks the completed round in both billing records', async () => {
+        const { state, incrementCredits } = fakeBalance(BALANCE);
+        const model = ChatModels.GPT4;
+        const onPromptRefused = vi.fn();
+        Object.assign(service, {
+          cheapLane: {
+            turn: { model, webSession: true, laneModels: [model] },
+            capped: true,
+            maxPromptTokens: 1_000,
+            onPromptRefused,
+          },
+        });
+        const usageEventsRecord = vi.fn().mockResolvedValue(null);
+        mockDb.usageEvents = { record: usageEventsRecord };
+        const complete = vi.fn<ICompletionBackend['complete']>().mockImplementation(async function (
+          this: ICompletionBackend,
+          model,
+          messages,
+          options,
+          callback
+        ) {
+          if (options._internal?.accumTurnUsage?.length) return;
+          await callback(['A partial reply'], { toolsUsed: [] });
+          const turnUsage = { inputTokens: 10, outputTokens: 100 };
+          await this.complete(
+            model,
+            [...messages, { role: 'user', content: 'Synthetic tool result. '.repeat(200) }],
+            { ...options, _internal: { ...options._internal, accumTurnUsage: [turnUsage] } },
+            callback
+          );
+        });
+        setupPersonalTurn(incrementCredits, complete);
+        mockQuest.sessionId = 'session1';
+
+        await service.process({ body: personalBody(), logger: mockLogger });
+
+        expect(complete).toHaveBeenCalledTimes(1);
+        expect(onPromptRefused).toHaveBeenCalledTimes(1);
+        expect((mockQuest.replies ?? []).join('')).toContain('low-cost model prompt limit');
+        const charged = BALANCE - state.balance;
+        expect(charged).toBeGreaterThan(0);
+        expect(usageEventsRecord).toHaveBeenCalledWith(
+          expect.objectContaining({
+            providerInputTokens: 10,
+            providerOutputTokens: 100,
+            creditsCharged: charged,
+            requestMeta: expect.objectContaining({ cheapLane: true }),
+          })
+        );
+        expect(mockDb.creditTransactions.createTransaction).toHaveBeenCalledWith(
+          'text_generation_usage',
+          expect.objectContaining({ credits: -charged, metadata: { cheapLane: true } })
+        );
+      });
+
+      it('keeps the lane marker on both records when a thrown abort settles partial usage', async () => {
+        const { state, incrementCredits } = fakeBalance(BALANCE);
+        const model = ChatModels.GPT4;
+        Object.assign(service, { cheapLane: { turn: { model, webSession: true, laneModels: [model] }, capped: true } });
+        const usageEventsRecord = vi.fn().mockResolvedValue(null);
+        mockDb.usageEvents = { record: usageEventsRecord };
+        const complete = vi
+          .fn<ICompletionBackend['complete']>()
+          .mockImplementation(async (_model, _messages, _options, callback) => {
+            await callback(['A partial reply'], { inputTokens: 10, outputTokens: 100 });
+            throw abortError();
+          });
+        setupPersonalTurn(incrementCredits, complete);
+        mockQuest.sessionId = 'session1';
+
+        await service.process({ body: personalBody(), logger: mockLogger });
+
+        const charged = BALANCE - state.balance;
+        expect(charged).toBeGreaterThan(0);
+        expect(usageEventsRecord).toHaveBeenCalledWith(
+          expect.objectContaining({ status: 'error', creditsCharged: charged, requestMeta: { cheapLane: true } })
+        );
+        expect(mockDb.creditTransactions.createTransaction).toHaveBeenCalledWith(
+          'text_generation_usage',
+          expect.objectContaining({ credits: -charged, metadata: { cheapLane: true } })
+        );
+      });
+
       it.each([
         ['image_generation', 'absent'],
         ['image_generation', 'present'],

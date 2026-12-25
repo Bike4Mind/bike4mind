@@ -1,6 +1,6 @@
 import type { CheapLaneTurn, FreeTierDailyAllowance, IUserDocument } from '@bike4mind/common';
 import {
-  cheapLaneExcludedModels,
+  shouldExcludeCheapLaneSpend,
   decideCheapLane,
   readCheapLaneSettings,
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
@@ -20,11 +20,7 @@ interface IUserRepository {
 }
 
 type DailySpendRepository = {
-  findDailySpendByUser(
-    userId: string,
-    since: Date,
-    options?: { onlyModels?: readonly string[]; excludeModels?: readonly string[] }
-  ): Promise<number>;
+  findDailySpendByUser(userId: string, since: Date, options?: { cheapLane?: 'only' | 'exclude' }): Promise<number>;
   systemCostUsdByUserSince(userId: string, since: Date): Promise<number>;
 };
 
@@ -152,7 +148,7 @@ export async function checkFreeTierDailySpendCap({
     if (lane === 'lane') {
       if (laneCap > 0) {
         const laneSpend = await usageEventRepository.findDailySpendByUser(user.id, startOfDay, {
-          onlyModels: input.cheapLane?.laneModels ?? [],
+          cheapLane: 'only',
         });
         allowance = { limitCredits: laneCap, remainingCredits: Math.max(0, Math.ceil(laneCap - laneSpend)), resetAt };
         if (laneSpend >= laneCap) {
@@ -183,9 +179,8 @@ export async function checkFreeTierDailySpendCap({
         cap = steadyCap;
       }
 
-      const excludeModels = cheapLaneExcludedModels(lane, input.cheapLane);
-      const todaySpend = excludeModels
-        ? await usageEventRepository.findDailySpendByUser(user.id, startOfDay, { excludeModels })
+      const todaySpend = shouldExcludeCheapLaneSpend(lane, input.cheapLane)
+        ? await usageEventRepository.findDailySpendByUser(user.id, startOfDay, { cheapLane: 'exclude' })
         : await usageEventRepository.findDailySpendByUser(user.id, startOfDay);
       allowance = { limitCredits: cap, remainingCredits: Math.max(0, Math.ceil(cap - todaySpend)), resetAt };
       if (todaySpend >= cap) {

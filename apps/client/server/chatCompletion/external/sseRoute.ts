@@ -11,8 +11,7 @@ import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
-import { admitCheapLaneTurn } from '@bike4mind/server-utils/billing/cheapLane';
-import { emitCheapLaneMetric } from '@bike4mind/server-utils/billing/cheapLaneMetric';
+import { admitCheapLaneTurn, cheapLaneProcessOption } from '@bike4mind/server-utils/billing/cheapLane';
 import { actorScopeForKey } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import express, { type Request, type Response, type Express, type NextFunction } from 'express';
 import {
@@ -378,15 +377,8 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
         ...(evaluation ? { evaluation } : {}),
         getEntitlements: getUserEntitlements,
         getThinkingVisibility: resolveThinkingVisibility,
-        creditHolds: createCompletionCreditHolds(logger, apiKeyInfo?.keyId, cheapLane.turn),
-        ...(cheapLane.maxPromptTokens
-          ? {
-              cheapLanePromptCeiling: {
-                maxTokens: cheapLane.maxPromptTokens,
-                onRefused: () => void emitCheapLaneMetric('refused', 'promptTokens'),
-              },
-            }
-          : {}),
+        creditHolds: createCompletionCreditHolds(logger, apiKeyInfo?.keyId),
+        ...(cheapLane.turn ? { cheapLane: cheapLaneProcessOption(cheapLane) } : {}),
         userId,
         model: body.model,
         messages: body.messages as IMessage[],

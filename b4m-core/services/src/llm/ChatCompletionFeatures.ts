@@ -9,7 +9,7 @@ import {
 } from '@bike4mind/utils/embeddingProviders';
 import type { NewAccountSpendCapAdapters } from '../creditService/newAccountSpendCap';
 import type {
-  CheapLaneTurn,
+  CheapLaneExecutionOptions,
   ISpendFreezeRepository,
   IUserApiKeyRepository,
   UserLimitEventKind,
@@ -539,10 +539,7 @@ export interface IChatCompletionServiceOptions {
    * spend cap exactly as before the lane existed. `turn` is what the new-account cap checks; `maxPromptTokens`, set
    * for a capped account taking the lane, lowers the input budget the turn's context is fitted to.
    */
-  cheapLane?: {
-    turn: CheapLaneTurn | undefined;
-    capped: boolean;
-    maxPromptTokens?: number;
+  cheapLane?: CheapLaneExecutionOptions & {
     /** Told when the prompt budget was lowered to `maxPromptTokens`; for the host's metric. */
     onPromptClamped?: (detail: { maxPromptTokens: number; modelInputWindow: number }) => void;
   };

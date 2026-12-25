@@ -317,6 +317,7 @@ const UsageEventSchema = new Schema<IUsageEventDocument>(
           maxOutputTokens: { type: Number, required: false },
           creditCapOutputTokens: { type: Number, required: false },
           stoppedForCredits: { type: Boolean, required: false },
+          cheapLane: { type: Boolean, required: false },
           reasoningEffort: { type: String, required: false },
           thinkingBudgetTokens: { type: Number, required: false },
           toolCalls: {
@@ -1434,22 +1435,22 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
    * Personal credits spent since UTC midnight. writtenOffCredits is already part of
    * creditsCharged, so adding it would double count. The cap's read-before-request
    * check is non-atomic; concurrent requests may overshoot the allowance.
-   * `onlyModels` counts just those models (the cheap lane's own ceiling); `excludeModels` leaves them out
-   * (a frontier turn's free-tier cap). Matched on the requested `model`, which every event records.
+   * The cheap-lane filter uses the recorded admission. Rows without a marker count as ordinary spend.
    */
   async findDailySpendByUser(
     userId: string,
     since: Date,
-    options?: { onlyModels?: readonly string[]; excludeModels?: readonly string[] }
+    options?: { cheapLane?: 'only' | 'exclude' }
   ): Promise<number> {
-    const modelMatch = options?.onlyModels
-      ? { model: { $in: [...options.onlyModels] } }
-      : options?.excludeModels?.length
-        ? { model: { $nin: [...options.excludeModels] } }
-        : {};
+    const laneMatch =
+      options?.cheapLane === 'only'
+        ? { 'requestMeta.cheapLane': true }
+        : options?.cheapLane === 'exclude'
+          ? { 'requestMeta.cheapLane': { $ne: true } }
+          : {};
     // {ownerId, ownerType, createdAt} index covers this; ownerType: 'User' excludes org-billed turns.
     const [result] = await this.model.aggregate<{ total: number }>([
-      { $match: { ownerId: userId, ownerType: 'User', createdAt: { $gte: since }, ...modelMatch } },
+      { $match: { ownerId: userId, ownerType: 'User', createdAt: { $gte: since }, ...laneMatch } },
       {
         $group: {
           _id: null,

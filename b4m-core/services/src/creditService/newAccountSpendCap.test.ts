@@ -275,22 +275,22 @@ describe('checkNewAccountSpendCap with the cheap lane', () => {
 
     // The frontier request reads spend with the lane models left out; the adapter returns what that filter leaves.
     personalSpendSince.mockImplementation(
-      async (_id: string, _since: Date, options?: { excludeModels?: readonly string[] }) =>
-        options?.excludeModels ? [minutesAgo(5, 9_800)] : [minutesAgo(10, 30_000)]
+      async (_id: string, _since: Date, options?: { excludeCheapLane?: boolean }) =>
+        options?.excludeCheapLane ? [minutesAgo(5, 9_800)] : [minutesAgo(10, 30_000)]
     );
     await expect(
       checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-frontier') }, adapters)
     ).resolves.toMatch(/^New accounts can spend up to 10,000 credits per hour/);
     expect(personalSpendSince).toHaveBeenLastCalledWith('u1', new Date(NOW.getTime() - DAY_MS), {
-      excludeModels: LANE,
+      excludeCheapLane: true,
     });
   });
 
   it('does not lock a frontier request out because of lane spend alone', async () => {
     const { adapters, personalSpendSince } = makeAdapters();
     personalSpendSince.mockImplementation(
-      async (_id: string, _since: Date, options?: { excludeModels?: readonly string[] }) =>
-        options?.excludeModels ? [] : [minutesAgo(10, 30_000)]
+      async (_id: string, _since: Date, options?: { excludeCheapLane?: boolean }) =>
+        options?.excludeCheapLane ? [] : [minutesAgo(10, 30_000)]
     );
     await expect(
       checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-frontier') }, adapters)

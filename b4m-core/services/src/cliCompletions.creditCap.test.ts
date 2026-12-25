@@ -50,7 +50,7 @@ vi.mock('@bike4mind/utils', async importOriginal => ({
   getSettingsByNames: vi.fn(),
 }));
 
-import { executeCompletion } from './cliCompletions';
+import { estimateInputTokens, estimateToolTokens, executeCompletion } from './cliCompletions';
 import { subtractCredits } from './creditService';
 import { InsufficientCreditsError } from './llm/ChatCompletionProcess';
 import { conservativeRoundInputUsd } from './llm/chatCreditCap';
@@ -389,6 +389,66 @@ describe('executeCompletion - server-side tool loop', () => {
     const exactCredits = ranRoundsUsd() * CREDITS_PER_USD_COST;
     expect(charged).toBeGreaterThanOrEqual(Math.floor(exactCredits));
     expect(charged).toBeLessThanOrEqual(Math.ceil(exactCredits));
+  });
+
+  it('stops at the lane prompt ceiling and records the completed round on both billing records', async () => {
+    const startingBalance = 1_000_000;
+    const { db, balance } = buildDb(startingBalance);
+    const onPromptRefused = vi.fn();
+    const maxPromptTokens = estimateInputTokens(baseParams.messages) + estimateToolTokens(serverTools);
+    llm.complete.mockImplementation(loopingComplete(3));
+
+    await executeCompletion({
+      ...baseParams,
+      options: { maxTokens: LOOP_MAX_TOKENS },
+      db,
+      serverTools,
+      cheapLane: {
+        turn: { model: MODEL_ID, webSession: false, laneModels: [MODEL_ID] },
+        capped: true,
+        maxPromptTokens,
+        onPromptRefused,
+      },
+    });
+
+    expect(llm.complete).toHaveBeenCalledTimes(1);
+    expect(onPromptRefused).toHaveBeenCalledTimes(1);
+    expect(onChunk).toHaveBeenLastCalledWith([], expect.objectContaining({ stopReason: 'max_tokens' }));
+    const charged = startingBalance - balance();
+    const exactCredits = ranRoundsUsd() * CREDITS_PER_USD_COST;
+    expect(charged).toBeGreaterThanOrEqual(Math.floor(exactCredits));
+    expect(charged).toBeLessThanOrEqual(Math.ceil(exactCredits));
+    expect(subtractCredits).toHaveBeenCalledWith(
+      expect.objectContaining({ credits: charged, metadata: expect.objectContaining({ cheapLane: true }) }),
+      expect.anything()
+    );
+    expect(db.usageEvents.record).toHaveBeenCalledWith(
+      expect.objectContaining({ creditsCharged: charged, requestMeta: { cheapLane: true } })
+    );
+  });
+
+  it('keeps ordinary billing when the admission names a different model', async () => {
+    const { db } = buildDb(1_000_000);
+    llm.complete.mockImplementation(loopingComplete(2));
+    const admittedModel = 'different-model';
+
+    await executeCompletion({
+      ...baseParams,
+      options: { maxTokens: LOOP_MAX_TOKENS },
+      db,
+      serverTools,
+      cheapLane: {
+        turn: { model: admittedModel, webSession: false, laneModels: [admittedModel] },
+        capped: true,
+        maxPromptTokens: 1,
+      },
+    });
+
+    expect(llm.complete).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(subtractCredits).mock.lastCall?.[0].metadata).not.toHaveProperty('cheapLane');
+    expect(db.usageEvents.record).toHaveBeenCalledWith(
+      expect.not.objectContaining({ requestMeta: { cheapLane: true } })
+    );
   });
 
   it('caps every round and stops cleanly when the balance runs out mid-loop', async () => {

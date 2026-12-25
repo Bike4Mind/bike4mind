@@ -1,7 +1,7 @@
 import type { InterventionSpendWindow } from './interventionSpendGate';
 import {
   CHEAP_LANE_SETTING_NAMES,
-  cheapLaneExcludedModels,
+  shouldExcludeCheapLaneSpend,
   decideCheapLane,
   insufficientCreditsError,
   isNewAccountSpendCapped,
@@ -49,13 +49,9 @@ export type NewAccountSpendCapAdapters = {
   adminSettings: Pick<IAdminSettingsRepository, 'findAll' | 'findBySettingNames'>;
   /**
    * Settled AI spend on the user's own credits since `since`, plus their holds not yet settled. With
-   * `excludeModels`, settled spend recorded on those models is left out; holds carry no model and always count.
+   * `excludeCheapLane`, only ledger rows with a recorded lane admission are left out. Holds always count.
    */
-  personalSpendSince(
-    userId: string,
-    since: Date,
-    options?: { excludeModels?: readonly string[] }
-  ): Promise<SpendSample[]>;
+  personalSpendSince(userId: string, since: Date, options?: { excludeCheapLane?: boolean }): Promise<SpendSample[]>;
   /**
    * Told about each refusal, e.g. to alert LiveOps (packages/server-utils/src/billing/fraudBlockAlert.ts).
    * Best-effort: a failure is logged and the refusal stands.
@@ -202,9 +198,8 @@ export async function checkNewAccountSpendCap(
   }
 
   const since = new Date(now.getTime() - DAY_MS);
-  const excludeModels = cheapLaneExcludedModels(lane, params.cheapLane);
-  const samples = excludeModels
-    ? await adapters.personalSpendSince(user.id, since, { excludeModels })
+  const samples = shouldExcludeCheapLaneSpend(lane, params.cheapLane)
+    ? await adapters.personalSpendSince(user.id, since, { excludeCheapLane: true })
     : await adapters.personalSpendSince(user.id, since);
   const refusal = evaluateSpendWindows({ samples, requestedCredits, now, limits });
   if (!refusal) return null;

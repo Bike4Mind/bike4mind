@@ -707,7 +707,8 @@ describe('checkFreeTierDailySpendCap with the cheap lane', () => {
     settingsWithLane();
     // Everything spent today was on lane models: 20,000 credits, a hundred times the 200-credit cap.
     findDailySpendByUserMock.mockImplementation(
-      async (_id: string, _since: Date, options?: { excludeModels?: string[] }) => (options?.excludeModels ? 0 : 20_000)
+      async (_id: string, _since: Date, options?: { cheapLane?: 'only' | 'exclude' }) =>
+        options?.cheapLane === 'exclude' ? 0 : 20_000
     );
 
     await expect(callWithTurn(laneTurn('fixture-cheap-a'))).resolves.toBeUndefined();
@@ -716,7 +717,7 @@ describe('checkFreeTierDailySpendCap with the cheap lane', () => {
 
     // A frontier turn leaves the lane spend out, so it is not locked out by it...
     await expect(callWithTurn(laneTurn('fixture-frontier'))).resolves.toMatchObject({ remainingCredits: 200 });
-    expect(findDailySpendByUserMock).toHaveBeenLastCalledWith('user-1', expect.any(Date), { excludeModels: LANE });
+    expect(findDailySpendByUserMock).toHaveBeenLastCalledWith('user-1', expect.any(Date), { cheapLane: 'exclude' });
 
     // ...but its own spend still counts against the normal cap.
     findDailySpendByUserMock.mockResolvedValue(250);
@@ -737,7 +738,7 @@ describe('checkFreeTierDailySpendCap with the cheap lane', () => {
     const error = await callWithTurn(laneTurn('fixture-cheap-b')).catch((err: unknown) => err);
     expect(isFreeTierDailyCapError(error)).toBe(true);
     expect((error as Error).message).toBe('Daily limit for the low-cost models reached. Try again tomorrow.');
-    expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', expect.any(Date), { onlyModels: LANE });
+    expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', expect.any(Date), { cheapLane: 'only' });
   });
 
   it.each(['fixture-cheap-a', 'fixture-frontier'])('counts all spend for a non-web turn on %s', async model => {

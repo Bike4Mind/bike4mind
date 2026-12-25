@@ -155,6 +155,14 @@ export type QueuedCheapLaneAdmission = z.infer<typeof QueuedCheapLaneAdmissionSc
 /** A request resolved against the lane, as the caps receive it. */
 export type CheapLaneTurn = CheapLaneRequest & { laneModels: readonly string[] };
 
+/** The door's billing and prompt admission for a single completion. */
+export type CheapLaneExecutionOptions = {
+  turn: CheapLaneTurn | undefined;
+  capped: boolean;
+  maxPromptTokens?: number;
+  onPromptRefused?: () => void;
+};
+
 /**
  * - `off`: the switch is off or the request names no model; every cap behaves as before the lane existed.
  * - `lane`: exempt from the credit-velocity caps.
@@ -173,13 +181,9 @@ export function decideCheapLane(
   return 'lane';
 }
 
-/** The models whose spend a cap leaves out of its totals for this decision; undefined counts everything. */
-export function cheapLaneExcludedModels(
-  decision: CheapLaneDecision,
-  turn: CheapLaneTurn | undefined
-): string[] | undefined {
-  if (decision !== 'frontier' || !turn || turn.laneModels.length === 0) return undefined;
-  return [...turn.laneModels];
+/** A frontier turn leaves out recorded lane spend when the lane is available. */
+export function shouldExcludeCheapLaneSpend(decision: CheapLaneDecision, turn: CheapLaneTurn | undefined): boolean {
+  return decision === 'frontier' && (turn?.laneModels.length ?? 0) > 0;
 }
 
 /** CloudWatch namespace and metric for lane events; dashboards key on these and on the dimension names. */
