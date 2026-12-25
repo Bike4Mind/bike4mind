@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   assertSpendNotFrozen: vi.fn(),
   assertKeyMonthlySpendWithinCap: vi.fn(),
   checkFreeTierDailySpendCap: vi.fn(),
+  admitCheapLaneTurn: vi.fn(),
   admitRequestCompletion: vi.fn(),
   getOrCreateSession: vi.fn(),
   sessionWillInjectAuthoredPrompt: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock('@bike4mind/services/billing/keyMonthlySpendCap', () => ({
   assertKeyMonthlySpendWithinCap: m.assertKeyMonthlySpendWithinCap,
 }));
 vi.mock('@bike4mind/server-utils/billing/keySpendMeter', () => ({ keySpendMeterDb: {} }));
+vi.mock('@bike4mind/server-utils/billing/cheapLane', () => ({ admitCheapLaneTurn: m.admitCheapLaneTurn }));
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
   checkFreeTierDailySpendCap: m.checkFreeTierDailySpendCap,
 }));
@@ -79,6 +81,8 @@ const record = (name: string) => () => {
 beforeEach(() => {
   vi.clearAllMocks();
   m.calls = [];
+  m.admitCheapLaneTurn.mockReset();
+  m.admitCheapLaneTurn.mockResolvedValue({ turn: undefined, inLane: false, capped: false });
   m.assertAiAccessAllowed.mockImplementation(record('aiAccess'));
   m.assertSpendNotFrozen.mockImplementation(async () => record('spendFreeze')());
   m.assertKeyMonthlySpendWithinCap.mockImplementation(async () => record('keyMonthlyCap')());
@@ -115,6 +119,25 @@ describe('runSessionTurnGates', () => {
     expect(m.calls.slice(1, 4)).toEqual(['spendFreeze', 'keyMonthlyCap', 'dailyCap']);
     expect(m.calls.at(-1)).toBe('admit');
     expect(m.assertKeyMonthlySpendWithinCap).toHaveBeenCalledWith('key-1', {});
+  });
+
+  it.each([
+    ['session', jwtCaller, true],
+    ['API key', keyCaller([]), false],
+  ] as const)('uses the authenticated %s context for lane admission', async (_auth, caller, webSession) => {
+    const model = 'fixture-cheap';
+    const turn = webSession ? { model, webSession, laneModels: [model] } : undefined;
+    const admission = { turn, inLane: webSession, capped: webSession };
+    const onCheapLane = vi.fn();
+    m.admitCheapLaneTurn.mockResolvedValue(admission);
+
+    await runSessionTurnGates({ caller, model, billingOrganizationId: null, responseHeaders: headers(), onCheapLane });
+
+    expect(m.admitCheapLaneTurn).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ user: caller.user, billingOrganizationId: null, request: { model, webSession } })
+    );
+    expect(onCheapLane).toHaveBeenCalledExactlyOnceWith(admission);
+    expect(m.checkFreeTierDailySpendCap.mock.lastCall?.[0].cheapLane).toBe(turn);
   });
 
   it('skips the key monthly cap unless asked', async () => {

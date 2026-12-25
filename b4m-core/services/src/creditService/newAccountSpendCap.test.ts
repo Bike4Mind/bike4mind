@@ -297,10 +297,10 @@ describe('checkNewAccountSpendCap with the cheap lane', () => {
     ).resolves.toBeNull();
   });
 
-  it('counts a lane model reached without a web session like any request, with all spend', async () => {
+  it.each(['fixture-cheap-a', 'fixture-frontier'])('counts all spend for a non-web turn on %s', async model => {
     const { adapters, personalSpendSince } = makeAdapters([minutesAgo(10, 9_800)]);
     await expect(
-      checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-cheap-a', false) }, adapters)
+      checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn(model, false) }, adapters)
     ).resolves.toMatch(/^New accounts can spend up to 10,000 credits per hour/);
     expect(personalSpendSince).toHaveBeenCalledWith('u1', new Date(NOW.getTime() - DAY_MS));
   });

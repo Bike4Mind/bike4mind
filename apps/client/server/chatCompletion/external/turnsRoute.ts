@@ -28,6 +28,7 @@ import { sessionRepository } from '@bike4mind/database/models/auth/SessionModel'
 import { Logger } from '@bike4mind/observability';
 import { ClientMessageSender } from '@bike4mind/utils';
 import { resolveRoleAdminPermissions } from '@bike4mind/server-utils/auth/adminRoles';
+import type { CheapLaneAdmission } from '@bike4mind/server-utils/billing/cheapLane';
 import { apiKeyGrantsAdmin, withholdAdminRole } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { checkApiKeyRateLimitOrThrow, checkRateLimit, type ApiKeyInfo } from '@bike4mind/server-utils/cli/auth';
 import { resolveContractAuth } from '@bike4mind/server-utils/cli/resolveContractAuth';
@@ -288,6 +289,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         body.organization_id
       );
       // Held until the quest settles: this request runs the work, unlike the queued web send.
+      let cheapLane: CheapLaneAdmission | undefined;
       quota = await runSessionTurnGates({
         caller,
         billingOrganizationId,
@@ -295,6 +297,9 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         admit: { holdSlot: true },
         enforceKeyMonthlySpendCap: true,
         model: body.model,
+        onCheapLane: admission => {
+          cheapLane = admission;
+        },
       });
 
       const origin = resolveSessionOrigin({ apiKeyInfo, headers: req.headers });
@@ -401,7 +406,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       });
 
       if (questStartParams) {
-        const params = questStartParams;
+        const params = { ...questStartParams, cheapLaneAdmission: cheapLane?.queuedAdmission };
         const tee = createTurnFrameTee({
           questId,
           forward: new ClientMessageSender(getStaticOptions().db, logger),

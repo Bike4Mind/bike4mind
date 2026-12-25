@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { pricingTierForTokens } from './models';
 
 /**
@@ -144,6 +145,13 @@ export type CheapLaneRequest = {
   webSession: boolean;
 };
 
+/** Server-owned admission carried with a queued turn. A null rate means the door kept ordinary caps. */
+export const QueuedCheapLaneAdmissionSchema = z.object({
+  model: z.string().min(1),
+  requestsPerMinute: z.number().int().nonnegative().nullable(),
+});
+export type QueuedCheapLaneAdmission = z.infer<typeof QueuedCheapLaneAdmissionSchema>;
+
 /** A request resolved against the lane, as the caps receive it. */
 export type CheapLaneTurn = CheapLaneRequest & { laneModels: readonly string[] };
 
@@ -151,8 +159,7 @@ export type CheapLaneTurn = CheapLaneRequest & { laneModels: readonly string[] }
  * - `off`: the switch is off or the request names no model; every cap behaves as before the lane existed.
  * - `lane`: exempt from the credit-velocity caps.
  * - `frontier`: a model outside the lane; cheap-lane spend is left out of the totals its caps count.
- * - `notWeb`: a lane model reached without a web session while Web Only is on; the normal caps apply and
- *   count all spend.
+ * - `notWeb`: a request without a web session while Web Only is on; the normal caps count all spend.
  */
 export type CheapLaneDecision = 'off' | 'lane' | 'frontier' | 'notWeb';
 
@@ -161,8 +168,8 @@ export function decideCheapLane(
   turn: CheapLaneTurn | undefined
 ): CheapLaneDecision {
   if (!settings.enabled || !turn?.model) return 'off';
-  if (!turn.laneModels.includes(turn.model)) return 'frontier';
   if (settings.webOnly && !turn.webSession) return 'notWeb';
+  if (!turn.laneModels.includes(turn.model)) return 'frontier';
   return 'lane';
 }
 

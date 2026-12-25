@@ -730,8 +730,8 @@ describe('checkFreeTierDailySpendCap with the cheap lane', () => {
     await expect(callWithTurn(laneTurn('fixture-cheap-a'))).rejects.toThrow('Daily free-tier usage limit reached');
   });
 
-  it('holds a lane turn to the lane ceiling when an admin sets one, counting lane spend only', async () => {
-    settingsWithLane({ cheapLaneDailySpendCapCredits: 2_000 });
+  it.each([0, 200])('enforces the lane ceiling with an ordinary cap of %s credits', async steadyCap => {
+    settingsWithLane({ freeTierDailySpendCapCredits: steadyCap, cheapLaneDailySpendCapCredits: 2_000 });
     findDailySpendByUserMock.mockResolvedValue(2_500);
 
     const error = await callWithTurn(laneTurn('fixture-cheap-b')).catch((err: unknown) => err);
@@ -740,13 +740,11 @@ describe('checkFreeTierDailySpendCap with the cheap lane', () => {
     expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', expect.any(Date), { onlyModels: LANE });
   });
 
-  it('applies the normal cap, counting all spend, to a lane model reached without a web session', async () => {
+  it.each(['fixture-cheap-a', 'fixture-frontier'])('counts all spend for a non-web turn on %s', async model => {
     settingsWithLane();
     findDailySpendByUserMock.mockResolvedValue(250);
 
-    await expect(callWithTurn(laneTurn('fixture-cheap-a', false))).rejects.toThrow(
-      'Daily free-tier credit limit reached'
-    );
+    await expect(callWithTurn(laneTurn(model, false))).rejects.toThrow('Daily free-tier credit limit reached');
     expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', expect.any(Date));
   });
 

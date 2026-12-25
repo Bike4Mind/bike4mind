@@ -146,6 +146,12 @@ describe('decideCheapLane', () => {
       'notWeb',
     ],
     [
+      'an API key asks for a model outside the lane under Web Only',
+      { enabled: true, webOnly: true },
+      turn(EXPENSIVE.id, false),
+      'notWeb',
+    ],
+    [
       'an API key asks for a lane model without Web Only',
       { enabled: true, webOnly: false },
       turn(CHEAP.id, false),

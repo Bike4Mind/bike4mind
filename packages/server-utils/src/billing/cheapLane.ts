@@ -11,6 +11,7 @@ import {
   type CheapLaneSettings,
   type CheapLaneTurn,
   type IUserDocument,
+  type QueuedCheapLaneAdmission,
 } from '@bike4mind/common';
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
@@ -26,8 +27,8 @@ import { isFreeTierCapUser } from './freeTierDailyCapGate';
  * account, personally billed) on a cheap-lane model: a requests-per-minute limit and a prompt-token ceiling.
  * Membership itself is b4m-core/common/src/cheapLane.ts; the caps a lane turn skips are freeTierDailyCapGate.ts
  * and b4m-core/services/src/creditService/newAccountSpendCap.ts. A turn door calls admitCheapLaneTurn once and
- * hands the returned turn to both caps; a later stage of the same turn (the quest worker) passes enforceRate:
- * false so the turn is not counted twice.
+ * hands the returned turn to both caps. The quest worker rechecks eligibility using the door's admission, so it
+ * can apply current limits without counting a request twice.
  */
 
 const MINUTE_MS = 60_000;
@@ -44,6 +45,7 @@ export type CheapLaneAdmission = {
   capped: boolean;
   /** The prompt-token ceiling for this turn, set only for a capped lane turn. */
   maxPromptTokens?: number;
+  queuedAdmission?: QueuedCheapLaneAdmission;
 };
 
 const NOT_IN_LANE: CheapLaneAdmission = { turn: undefined, inLane: false, capped: false };
@@ -147,21 +149,28 @@ export async function admitCheapLaneTurn(input: {
   billingOrganizationId?: string | null;
   req?: ActiveSubscriptionsRequest;
   logger: ILogger;
-  /** False when an earlier stage of the same turn already counted it (the quest worker after the turn door). */
-  enforceRate?: boolean;
+  /** Trusted admission produced by the turn door before dispatch. */
+  previousAdmission?: QueuedCheapLaneAdmission;
 }): Promise<CheapLaneAdmission> {
-  const { request, logger } = input;
-  if (!request?.model) return NOT_IN_LANE;
+  const { request, logger, previousAdmission } = input;
+  if (
+    !request?.model ||
+    input.billingOrganizationId ||
+    (previousAdmission && previousAdmission.model !== request.model)
+  ) {
+    return NOT_IN_LANE;
+  }
   try {
     const settings = await getSettingsMap({ adminSettings: adminSettingsRepository });
     const laneSettings = readCheapLaneSettings(key => getSettingsValue(key, settings));
-    if (!laneSettings.enabled) return NOT_IN_LANE;
-
-    const turn: CheapLaneTurn = { ...request, laneModels: await loadCheapLaneModels(laneSettings, logger) };
-    if (decideCheapLane(laneSettings, turn) !== 'lane') return { turn, inLane: false, capped: false };
+    if (!laneSettings.enabled || (laneSettings.webOnly && !request.webSession)) return NOT_IN_LANE;
 
     const user = typeof input.user === 'function' ? await input.user() : input.user;
-    if (!user) return { turn, inLane: true, capped: false };
+    if (!user || persistedIsAdmin(user)) return NOT_IN_LANE;
+    const turn: CheapLaneTurn = { ...request, laneModels: await loadCheapLaneModels(laneSettings, logger) };
+    if (decideCheapLane(laneSettings, turn) !== 'lane') {
+      return { turn, inLane: false, capped: false, queuedAdmission: { model: request.model, requestsPerMinute: null } };
+    }
     const capped = await isCheapLaneCappedUser(user, {
       settings,
       billingOrganizationId: input.billingOrganizationId,
@@ -169,16 +178,29 @@ export async function admitCheapLaneTurn(input: {
       logger,
     });
 
-    if (input.enforceRate !== false) {
+    const requestsPerMinute = capped ? laneSettings.requestsPerMinute : 0;
+    if (previousAdmission) {
+      const previouslyEnforced = previousAdmission.requestsPerMinute;
+      if (
+        previouslyEnforced === null ||
+        (requestsPerMinute > 0 && (previouslyEnforced === 0 || previouslyEnforced > requestsPerMinute))
+      ) {
+        return NOT_IN_LANE;
+      }
+    } else {
+      if (requestsPerMinute > 0) await enforceCheapLaneRate(user.id, requestsPerMinute, logger);
       logger.info('[CHEAP_LANE] Turn takes the cheap lane', { userId: user.id, model: request.model, capped });
       void emitCheapLaneMetric('taken', 'none');
-      if (capped && laneSettings.requestsPerMinute > 0) {
-        await enforceCheapLaneRate(user.id, laneSettings.requestsPerMinute, logger);
-      }
     }
 
     const maxPromptTokens = capped && laneSettings.maxPromptTokens > 0 ? laneSettings.maxPromptTokens : undefined;
-    return { turn, inLane: true, capped, ...(maxPromptTokens ? { maxPromptTokens } : {}) };
+    return {
+      turn,
+      inLane: true,
+      capped,
+      ...(maxPromptTokens ? { maxPromptTokens } : {}),
+      queuedAdmission: previousAdmission ?? { model: request.model, requestsPerMinute },
+    };
   } catch (error) {
     if (error instanceof HTTPError) throw error;
     logger.warn('[CHEAP_LANE] Cheap-lane check failed; the normal caps apply', {
@@ -194,11 +216,13 @@ export async function admitCheapLaneTurn(input: {
  */
 export function cheapLaneProcessOption(admission: CheapLaneAdmission): {
   turn: CheapLaneTurn | undefined;
+  capped: boolean;
   maxPromptTokens?: number;
   onPromptClamped: () => void;
 } {
   return {
     turn: admission.turn,
+    capped: admission.capped,
     ...(admission.maxPromptTokens ? { maxPromptTokens: admission.maxPromptTokens } : {}),
     onPromptClamped: () => void emitCheapLaneMetric('clamped', 'promptTokens'),
   };

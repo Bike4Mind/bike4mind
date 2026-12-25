@@ -125,7 +125,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
       db: { spendFreezes: spendFreezeRepository },
     });
     // The quest worker re-resolves the lane and applies the prompt ceiling; the rate limit is counted here, once.
-    const requestedModel = invokeParams.params?.model;
+    const requestedModel = invokeParams.researchMode?.enabled ? undefined : invokeParams.params.model;
     const cheapLane = await admitCheapLaneTurn({
       user: req.user,
       request: requestedModel ? { model: requestedModel, webSession: !req.apiKeyInfo } : undefined,
@@ -186,7 +186,7 @@ const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
       invokeLambda: async params => {
         // Hand the quest to the always-on ChatCompletion (HTTP, 202 ACK).
         // Replaces the EventBridge -> Lambda path to eliminate cold starts.
-        await dispatchQuest(params, req.logger);
+        await dispatchQuest({ ...params, cheapLaneAdmission: cheapLane.queuedAdmission }, req.logger);
       },
     });
 

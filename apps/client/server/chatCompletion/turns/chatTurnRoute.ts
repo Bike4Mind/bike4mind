@@ -286,7 +286,9 @@ async function handleChat(
       // The visit the question was asked in, so the queued turn's first_value names it. A key turn names none.
       visitId: req.apiKeyInfo ? undefined : readVisitId(req.headers.cookie),
       // wait=true processes the quest inline below; dispatching it too would double-process it.
-      dispatch: simplifiedRequest.wait ? undefined : params => dispatchQuest(params, req.logger),
+      dispatch: simplifiedRequest.wait
+        ? undefined
+        : params => dispatchQuest({ ...params, cheapLaneAdmission: cheapLane?.queuedAdmission }, req.logger),
       completion: {
         gpcSignalDetected: req.headers['sec-gpc'] === '1',
         features: new Map<featureNames, ChatCompletionFeature>(),

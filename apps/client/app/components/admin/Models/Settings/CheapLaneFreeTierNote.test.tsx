@@ -91,15 +91,22 @@ describe('CheapLaneFreeTierNote', () => {
     expect(screen.getByTestId('models-settings-cheap-lane-chip-fixture-gone')).toHaveTextContent('Not in catalog');
   });
 
-  it('reads the ceiling default when the setting was never saved', async () => {
-    renderNote({ cheapLaneEnabled: 'true', freeTierAllowedModels: JSON.stringify(['fixture-pricey']) });
+  it.each([undefined, '', -1])(
+    'uses the ceiling default for a stored value of %j',
+    async cheapLaneMaxOutputUsdPer1M => {
+      renderNote({
+        cheapLaneEnabled: 'true',
+        cheapLaneMaxOutputUsdPer1M,
+        freeTierAllowedModels: JSON.stringify(['fixture-pricey']),
+      });
 
-    await waitFor(() =>
-      expect(screen.getByTestId('models-settings-cheap-lane-chip-fixture-pricey')).toHaveTextContent(
-        /Over price ceiling/
-      )
-    );
-  });
+      await waitFor(() =>
+        expect(screen.getByTestId('models-settings-cheap-lane-chip-fixture-pricey')).toHaveTextContent(
+          /Over price ceiling/
+        )
+      );
+    }
+  );
 });
 
 describe('toCheapLaneCatalogEntry', () => {

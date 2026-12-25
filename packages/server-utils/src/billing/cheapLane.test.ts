@@ -86,6 +86,7 @@ describe('admitCheapLaneTurn', () => {
       inLane: true,
       capped: true,
       maxPromptTokens: 100_000,
+      queuedAdmission: { model: CHEAP.id, requestsPerMinute: 10 },
     });
     expect(mocks.tryIncrement).toHaveBeenCalledWith('rate-limit:u1:cheap-lane-turns', 10, 60_000);
     expect(mocks.emitCheapLaneMetric).toHaveBeenCalledWith('taken', 'none');
@@ -122,7 +123,7 @@ describe('admitCheapLaneTurn', () => {
       errorCode: CHEAP_LANE_RATE_LIMITED_ERROR_CODE,
       retryAfter: 30,
     });
-    expect(mocks.emitCheapLaneMetric).toHaveBeenCalledWith('refused', 'requestsPerMinute');
+    expect(mocks.emitCheapLaneMetric).toHaveBeenCalledExactlyOnceWith('refused', 'requestsPerMinute');
   });
 
   it('turns the rate limit off at 0', async () => {
@@ -131,16 +132,37 @@ describe('admitCheapLaneTurn', () => {
     expect(mocks.tryIncrement).not.toHaveBeenCalled();
   });
 
-  it('does not count the turn again at a later stage of the same turn', async () => {
-    await expect(admit({ enforceRate: false })).resolves.toMatchObject({ inLane: true, maxPromptTokens: 100_000 });
+  it('uses a matching earlier admission without counting the rate again', async () => {
+    await expect(admit({ previousAdmission: { model: CHEAP.id, requestsPerMinute: 10 } })).resolves.toMatchObject({
+      inLane: true,
+      maxPromptTokens: 100_000,
+    });
     expect(mocks.tryIncrement).not.toHaveBeenCalled();
     expect(mocks.emitCheapLaneMetric).not.toHaveBeenCalled();
   });
 
-  it('keeps an API-key request on the normal caps while Web Only is on, without refusing it', async () => {
-    const admission = await admit({ request: { model: CHEAP.id, webSession: false } });
-    expect(admission).toMatchObject({ inLane: false, capped: false });
-    expect(admission.turn?.laneModels).toEqual([CHEAP.id]);
+  it.each([null, 0, 11])('keeps ordinary caps after the door recorded a rate limit of %s', async requestsPerMinute => {
+    await expect(admit({ previousAdmission: { model: CHEAP.id, requestsPerMinute } })).resolves.toMatchObject({
+      turn: undefined,
+      inLane: false,
+    });
+    expect(mocks.tryIncrement).not.toHaveBeenCalled();
+  });
+
+  it('keeps ordinary caps if the admission names a different model', async () => {
+    await expect(admit({ previousAdmission: { model: PRICEY.id, requestsPerMinute: 10 } })).resolves.toMatchObject({
+      turn: undefined,
+      inLane: false,
+    });
+    expect(mocks.tryIncrement).not.toHaveBeenCalled();
+  });
+
+  it.each([CHEAP.id, PRICEY.id])('keeps ordinary caps on API-key turns on %s under Web Only', async model => {
+    await expect(admit({ request: { model, webSession: false } })).resolves.toMatchObject({
+      turn: undefined,
+      inLane: false,
+      capped: false,
+    });
     expect(mocks.tryIncrement).not.toHaveBeenCalled();
   });
 

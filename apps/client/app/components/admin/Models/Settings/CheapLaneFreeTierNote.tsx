@@ -14,7 +14,6 @@ import {
 } from '@bike4mind/common';
 import { ADMIN_MODELS_QUERY_KEY, fetchAllAdminModels } from '@client/app/hooks/data/adminModels';
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
-import { toStringList } from '../../AdminStringListSettingField';
 import { StatusChip } from '../../shared/StatusChip';
 import { AdminPointerLink } from '../../shared/AdminPointerLink';
 
@@ -25,11 +24,9 @@ export const CHEAP_LANE_POINTER_LINK = 'Admin Settings > Credits';
 
 /** Reads a stored settings row the way the server parses it, falling back to the definition's default. */
 function storedSetting(stored: ReadonlyMap<string, unknown>, key: CheapLaneSettingName): unknown {
-  const raw = stored.has(key) ? stored.get(key) : settingsMap[key].defaultValue;
-  if (key === 'freeTierAllowedModels') return toStringList(raw);
-  if (settingsMap[key].type === 'boolean') return String(raw) === 'true';
-  if (settingsMap[key].type === 'number') return Number(raw);
-  return raw;
+  const definition = settingsMap[key];
+  const result = definition.schema.safeParse(stored.get(key));
+  return result.success ? result.data : definition.defaultValue;
 }
 
 /** An admin model row as lane membership reads it: per-token tiers only, so a media price never counts. */

@@ -83,6 +83,8 @@ vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({}) }))
 vi.mock('@bike4mind/server-utils/auth/adminRoles', () => ({ resolveRoleAdminPermissions: vi.fn() }));
 vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({ assertAiAccessAllowed: vi.fn() }));
 vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({ checkFreeTierDailySpendCap: vi.fn() }));
+const admitCheapLaneTurn = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/billing/cheapLane', () => ({ admitCheapLaneTurn }));
 vi.mock('@bike4mind/server-utils/cli/auth', () => ({
   checkRateLimit: vi.fn().mockResolvedValue(undefined),
   checkApiKeyRateLimitOrThrow: vi.fn().mockResolvedValue(undefined),
@@ -218,6 +220,8 @@ function parseEvents(text: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   tracked = [];
+  admitCheapLaneTurn.mockReset();
+  admitCheapLaneTurn.mockResolvedValue({ turn: undefined, inLane: false, capped: false });
   resolveUserRateLimitPerMin.mockResolvedValue(Infinity);
   resolveContractAuth.mockResolvedValue({ method: 'jwt', userId: USER.id, user: { user: USER } });
   getOrCreateSession.mockResolvedValue({ session: { id: SESSION_ID }, sessionId: SESSION_ID, asyncPromises: [] });
@@ -333,6 +337,24 @@ describe('POST /api/v1/turns', () => {
       })
     );
     expect(quotaRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards the door admission to the process running the stream', async () => {
+    const model = 'fixture-cheap';
+    const queuedAdmission = { model, requestsPerMinute: 10 };
+    const turn = { model, webSession: true, laneModels: [model] };
+    admitCheapLaneTurn.mockResolvedValue({ turn, queuedAdmission, inLane: true, capped: true });
+    processQuest.mockResolvedValueOnce(undefined);
+
+    const res = await post({ ...VALID_BODY, model });
+    await res.text();
+
+    expect(res.status).toBe(200);
+    expect(processQuest).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ questId: QUEST_ID, cheapLaneAdmission: queuedAdmission }),
+      expect.anything(),
+      expect.anything()
+    );
   });
 
   it('settles from the stored quest when invoke refused the turn without dispatching it', async () => {

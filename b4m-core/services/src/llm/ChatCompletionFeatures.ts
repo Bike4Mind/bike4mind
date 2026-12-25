@@ -541,6 +541,7 @@ export interface IChatCompletionServiceOptions {
    */
   cheapLane?: {
     turn: CheapLaneTurn | undefined;
+    capped: boolean;
     maxPromptTokens?: number;
     /** Told when the prompt budget was lowered to `maxPromptTokens`; for the host's metric. */
     onPromptClamped?: (detail: { maxPromptTokens: number; modelInputWindow: number }) => void;

@@ -3711,13 +3711,16 @@ export class ChatCompletionProcess {
       // model could reserve less than it goes on to use and land back on the negative-window bug this
       // guard exists to prevent.
       const modelInputWindow = safeInputWindow(modelInfo, safeMaxTokens, safetyBuffer);
-      // A capped account's cheap-lane turn is fitted under the lane's prompt ceiling (cheapLaneMaxPromptTokens), so
-      // history and context are trimmed rather than the turn refused. The host sets the ceiling; the billed model
-      // must still be a lane model after any redirect.
-      const lanePromptCeiling =
-        this.cheapLane?.maxPromptTokens && this.cheapLane.turn?.laneModels.includes(this.ledgerModel(modelInfo).id)
-          ? this.cheapLane.maxPromptTokens
+      // Only the model admitted at the door can get the exemption. Resolving a legacy id can change the
+      // billed model, and a research turn can use several models.
+      const billedModelId = this.ledgerModel(modelInfo).id;
+      const admittedTurn =
+        !isResearchMode && this.cheapLane?.turn?.model === billedModelId ? this.cheapLane.turn : undefined;
+      const laneModels =
+        this.cheapLane?.capped && admittedTurn?.laneModels.includes(billedModelId)
+          ? admittedTurn.laneModels
           : undefined;
+      const lanePromptCeiling = laneModels ? this.cheapLane?.maxPromptTokens : undefined;
       const maxSafeInputTokens =
         lanePromptCeiling !== undefined && lanePromptCeiling < modelInputWindow ? lanePromptCeiling : modelInputWindow;
       if (maxSafeInputTokens < modelInputWindow && lanePromptCeiling !== undefined) {
@@ -5108,13 +5111,14 @@ export class ChatCompletionProcess {
       // Measured counts only: the estimator assumes 3.5 chars/token against prose that really runs
       // ~6, so it over-counts prose by up to ~1.7x. Rejecting a turn on that figure would fail
       // perfectly valid requests, and the recovery loop above never ran on the estimate path either.
-      if (inputTokensEstimated && inputTokens > maxSafeInputTokens) {
+      const exceedsLaneCeiling = lanePromptCeiling !== undefined && inputTokens > lanePromptCeiling;
+      if (inputTokensEstimated && inputTokens > maxSafeInputTokens && !exceedsLaneCeiling) {
         logger.warn(
           `⚠️ Skipping the context-overflow guard: input tokens are an estimate (${inputTokens} vs ` +
             `${maxSafeInputTokens} limit), not an encoder count. Letting the provider be the judge.`
         );
       }
-      if (!inputTokensEstimated && inputTokens > maxSafeInputTokens) {
+      if ((!inputTokensEstimated || exceedsLaneCeiling) && inputTokens > maxSafeInputTokens) {
         // Persist telemetry before throwing - the outer catch block's saveQuest() writes it to MongoDB
         if (telemetryBuilder) {
           telemetryBuilder.setContextWindow({
@@ -5265,11 +5269,7 @@ export class ChatCompletionProcess {
                 ? researchCosts.reduce((sum, cost) => sum + cost.ceiling, 0)
                 : getTextModelCost(chargedModelInfo, inputTokens, sentMaxTokens)
             ),
-            // Priced on the billed model after any redirect. A research-mode turn spans several models, so it is
-            // counted as before the lane existed.
-            ...(this.cheapLane?.turn && !researchCosts
-              ? { cheapLane: { ...this.cheapLane.turn, model: chargedModelInfo.id } }
-              : {}),
+            ...(admittedTurn ? { cheapLane: admittedTurn } : {}),
           },
           details => this.recordLimitEvent(logger, 'insufficient_credits', chargedModelInfo.id, details)
         );
@@ -6676,7 +6676,9 @@ export class ChatCompletionProcess {
                   endUserId: this.user.id,
                   // the identity tool alone does not need a tool-capable fallback
                   requireTools: !!options.tools?.some(t => t.toolSchema.name !== CURRENT_MODEL_DETAILS_TOOL_NAME),
-                  isAdmitted: this.modelAdmission?.admits,
+                  isAdmitted: laneModels
+                    ? async id => laneModels.includes(id) && ((await this.modelAdmission?.admits(id)) ?? true)
+                    : this.modelAdmission?.admits,
                 }
               );
 

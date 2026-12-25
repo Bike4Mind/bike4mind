@@ -120,7 +120,10 @@ export async function checkFreeTierDailySpendCap({
 
     const steadyCap = getSettingsValue('freeTierDailySpendCapCredits', settings) ?? 0;
     const systemCapUsd = getSettingsValue('freeTierDailySystemCostCapUsd', settings) ?? 0;
-    if (steadyCap <= 0 && systemCapUsd <= 0) return undefined;
+    const laneSettings = readCheapLaneSettings(key => getSettingsValue(key, settings));
+    const lane = decideCheapLane(laneSettings, input.cheapLane);
+    const laneCap = lane === 'lane' ? laneSettings.dailySpendCapCredits : 0;
+    if (steadyCap <= 0 && systemCapUsd <= 0 && laneCap <= 0) return undefined;
 
     // Reuse a resolved user; ID-only callers defer their lookup until enforcement is enabled.
     const user = 'user' in input && input.user ? input.user : await input.userRepository.findById(input.userId);
@@ -146,11 +149,7 @@ export async function checkFreeTierDailySpendCap({
       });
     };
 
-    const laneSettings = readCheapLaneSettings(key => getSettingsValue(key, settings));
-    const lane = decideCheapLane(laneSettings, input.cheapLane);
-
     if (lane === 'lane') {
-      const laneCap = laneSettings.dailySpendCapCredits;
       if (laneCap > 0) {
         const laneSpend = await usageEventRepository.findDailySpendByUser(user.id, startOfDay, {
           onlyModels: input.cheapLane?.laneModels ?? [],
