@@ -849,6 +849,7 @@ export function toDesktopUser(raw: Record<string, unknown> | null | undefined, f
     email: readString(raw, 'email'),
     username: readString(raw, 'username'),
     nickname: readString(raw, 'nickname'),
+    ...(raw.isAdmin === true ? { isAdmin: true } : {}),
   };
 }
 

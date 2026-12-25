@@ -1123,6 +1123,17 @@ export function RailFilesIcon() {
   );
 }
 
+/** Two rooftops side by side: the Town place. */
+export function RailTownIcon() {
+  return (
+    <Glyph size={RAIL_GLYPH}>
+      <path d="M2 13.5V8l3.25-3L8.5 8v5.5" />
+      <path d="M7 6.6V5l3.5-3L14 5v8.5H2" />
+      <path d="M5.25 13.5V11M11 7.5v1.25" />
+    </Glyph>
+  );
+}
+
 /** The official Bob tile with the eyes cut out, tinted like the neighbouring rail glyphs. */
 export function RailBobIcon() {
   const shapes = markShapes(RAIL_GLYPH);

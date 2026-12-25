@@ -1,0 +1,22 @@
+{
+  "contract": 1,
+  "version": "fixture",
+  "entry": "index.html",
+  "files": [
+    {
+      "path": "index.html",
+      "size": 424,
+      "sha256": "b6beebf5f30cb7ea100426bde34460e0fa13d5de3aedec53966ac739c6e05bdc"
+    },
+    {
+      "path": "page.js",
+      "size": 2000,
+      "sha256": "baf2e4fb8d354803df2de0a570fc7392688c3e3520cff12bc8a15b84c336dd02"
+    },
+    {
+      "path": "style.css",
+      "size": 88,
+      "sha256": "28d84a97c136c9163f38f167b1a6b66b121b3a8096f4b598d1c9857a8742c444"
+    }
+  ]
+}

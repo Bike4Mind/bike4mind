@@ -1,0 +1,235 @@
+// @vitest-environment jsdom
+import { act, type ComponentProps } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { CssVarsProvider } from '@mui/joy/styles';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TownChord, TownLiveEvent, TownPrepared, TownResponse } from '@shared/town';
+import { SESSIONS_INTERVAL_MS } from './TownFrame';
+import { TOWN_READY_TIMEOUT_MS, TownPlace } from './TownPlace';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia ??= (() => ({
+  matches: false,
+  addListener: () => {},
+  removeListener: () => {},
+  addEventListener: () => {},
+  removeEventListener: () => {},
+})) as unknown as typeof window.matchMedia;
+
+const page = { origin: 'b4m-town://account.app', viewId: 'current-view' };
+
+let pushLive: (viewId: string, event: TownLiveEvent) => void;
+let pushChord: (chord: TownChord) => void;
+const api = {
+  availability: vi.fn(async () => 'available' as const),
+  prepare: vi.fn(async (): Promise<TownPrepared> => ({ ok: true, page })),
+  request: vi.fn(async (): Promise<TownResponse> => ({ ok: true, status: 200, data: [1] })),
+  openExternal: vi.fn(async () => undefined),
+  setVisible: vi.fn(async () => undefined),
+  onLive: (listener: typeof pushLive) => {
+    pushLive = listener;
+    return () => undefined;
+  },
+  onChord: (listener: typeof pushChord) => {
+    pushChord = listener;
+    return () => undefined;
+  },
+};
+const SESSION = { id: 's1', title: 'One', project: 'app', state: 'working' as const };
+const onOpenSession = vi.fn();
+
+let host: HTMLElement;
+let root: Root;
+let posted: ReturnType<typeof vi.fn>;
+let activation: { isActive: boolean };
+
+const find = (testId: string) => host.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+const frame = () => find('town-frame') as HTMLIFrameElement | null;
+const messages = (kind: string) =>
+  posted.mock.calls.map(([message]) => message as { kind: string }).filter(message => message.kind === kind);
+
+async function render(props: Partial<ComponentProps<typeof TownPlace>> = {}) {
+  await act(async () =>
+    root.render(
+      <CssVarsProvider>
+        <TownPlace
+          api={api}
+          user={{ id: 'u1', name: 'Sam', isAdmin: false }}
+          sessions={[SESSION]}
+          active
+          onOpenSession={onOpenSession}
+          {...props}
+        />
+      </CssVarsProvider>
+    )
+  );
+}
+
+async function say(data: unknown, from: { origin?: string; source?: Window | null } = {}) {
+  const event = new MessageEvent('message', {
+    data,
+    origin: from.origin ?? page.origin,
+    source: from.source === undefined ? frame()!.contentWindow : from.source,
+  });
+  await act(async () => void window.dispatchEvent(event));
+}
+
+async function ready() {
+  posted = vi.fn();
+  frame()!.contentWindow!.postMessage = posted as typeof window.postMessage;
+  await say({ town: 1, kind: 'ready' });
+  await act(async () => void vi.advanceTimersByTime(0));
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  activation = { isActive: true };
+  Object.defineProperty(navigator, 'userActivation', { configurable: true, get: () => activation });
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+});
+
+describe('the frame', () => {
+  it('is sealed to the grants it needs', async () => {
+    await render();
+    expect(frame()!.getAttribute('src')).toBe(`${page.origin}/`);
+    expect(frame()!.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms');
+    expect(frame()!.getAttribute('allow')).toBe('clipboard-write; autoplay');
+  });
+
+  it('gets the account, the look and the sessions once it is ready, addressed to its origin', async () => {
+    await render();
+    expect(find('town-loading')).not.toBeNull();
+    await ready();
+    expect(find('town-loading')).toBeNull();
+    expect(messages('init')).toEqual([
+      {
+        town: 1,
+        kind: 'init',
+        user: { id: 'u1', name: 'Sam', isAdmin: false },
+        theme: 'light',
+        reducedMotion: false,
+        visible: true,
+      },
+    ]);
+    expect(messages('sessions')).toEqual([{ town: 1, kind: 'sessions', sessions: [SESSION] }]);
+    for (const [, target] of posted.mock.calls) expect(target).toBe(page.origin);
+  });
+});
+
+describe('messages', () => {
+  it('answers a request from the frame under its id', async () => {
+    await render();
+    await ready();
+    await say({ town: 1, kind: 'request', id: 'r1', method: 'GET', path: '/api/agents' });
+    expect(api.request).toHaveBeenCalledExactlyOnceWith(page.viewId, { method: 'GET', path: '/api/agents' });
+    expect(messages('response')).toEqual([{ town: 1, kind: 'response', id: 'r1', ok: true, status: 200, data: [1] }]);
+  });
+
+  it('ignores another origin, another window, no window and another shape', async () => {
+    await render();
+    await ready();
+    const request = { town: 1, kind: 'request', id: 'r1', method: 'GET', path: '/api/agents' };
+    await say(request, { origin: 'https://example.com' });
+    await say(request, { origin: 'null' });
+    await say(request, { source: window });
+    await say(request, { source: null });
+    await say({ ...request, town: 2 });
+    await say({ ...request, kind: 'other' });
+    await say('ready');
+    expect(api.request).not.toHaveBeenCalled();
+  });
+
+  it('opens only a session it was shown, and only while the user is acting', async () => {
+    await render();
+    await ready();
+    await say({ town: 1, kind: 'open-session', sessionId: 'other' });
+    activation.isActive = false;
+    await say({ town: 1, kind: 'open-session', sessionId: 's1' });
+    await say({ town: 1, kind: 'open-external', url: 'https://example.com/' });
+    expect(onOpenSession).not.toHaveBeenCalled();
+    expect(api.openExternal).not.toHaveBeenCalled();
+    activation.isActive = true;
+    await say({ town: 1, kind: 'open-session', sessionId: 's1' });
+    await say({ town: 1, kind: 'open-external', url: 'https://example.com/' });
+    expect(onOpenSession).toHaveBeenCalledExactlyOnceWith('s1');
+    expect(api.openExternal).toHaveBeenCalledExactlyOnceWith(page.viewId, 'https://example.com/');
+  });
+
+  it('passes realtime events on, and plays a chord back on the shell window', async () => {
+    await render();
+    await ready();
+    act(() => pushLive('previous-view', { kind: 'ws-state', connected: true }));
+    expect(messages('ws-state')).toEqual([]);
+    act(() => pushLive(page.viewId, { kind: 'ws', action: 'tavern_example', message: { a: 1 } }));
+    expect(messages('ws')).toEqual([{ town: 1, kind: 'ws', action: 'tavern_example', message: { a: 1 } }]);
+    const onKey = vi.fn();
+    window.addEventListener('keydown', onKey);
+    act(() => pushChord({ code: 'Digit1', key: '1', metaKey: true, ctrlKey: false, altKey: false }));
+    window.removeEventListener('keydown', onKey);
+    expect(onKey.mock.calls[0][0]).toMatchObject({ code: 'Digit1', metaKey: true });
+  });
+});
+
+describe('snapshots and visibility', () => {
+  it('sends a changed snapshot at most once per interval, the last one winning, and skips an equal one', async () => {
+    await render();
+    await ready();
+    await render({ sessions: [{ ...SESSION }] });
+    await render({ sessions: [{ ...SESSION, title: 'Two' }] });
+    await render({ sessions: [{ ...SESSION, title: 'Three' }] });
+    expect(messages('sessions')).toHaveLength(1);
+    await act(async () => void vi.advanceTimersByTime(SESSIONS_INTERVAL_MS));
+    expect(messages('sessions').slice(1)).toEqual([
+      { town: 1, kind: 'sessions', sessions: [{ ...SESSION, title: 'Three' }] },
+    ]);
+  });
+
+  it('pauses the page and its realtime feed when another place is shown, without reloading it', async () => {
+    await render();
+    await ready();
+    const before = frame();
+    expect(api.setVisible).toHaveBeenLastCalledWith(page.viewId, true);
+    await render({ active: false });
+    expect(messages('visible').at(-1)).toMatchObject({ visible: false });
+    expect(api.setVisible).toHaveBeenLastCalledWith(page.viewId, false);
+    await render();
+    expect(messages('visible').at(-1)).toMatchObject({ visible: true });
+    expect(frame()).toBe(before);
+    expect(api.prepare).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('when it cannot open', () => {
+  it('offers Retry after a failure and after a page that never says it is ready', async () => {
+    api.prepare.mockResolvedValueOnce({ ok: false, kind: 'failed', error: 'No connection.' });
+    await render();
+    expect(find('town-failed')?.textContent).toContain('No connection.');
+    await act(async () => find('town-retry-btn')!.click());
+    expect(frame()).not.toBeNull();
+    await act(async () => void vi.advanceTimersByTime(TOWN_READY_TIMEOUT_MS));
+    expect(find('town-failed')).not.toBeNull();
+    expect(frame()).toBeNull();
+  });
+
+  it('says it needs an update, with nothing to retry', async () => {
+    api.prepare.mockResolvedValueOnce({ ok: false, kind: 'needs-update', error: 'Newer version.' });
+    await render();
+    expect(find('town-needs-update')).not.toBeNull();
+    expect(find('town-retry-btn')).toBeNull();
+  });
+
+  it('does not open a frame when the sign-in has ended', async () => {
+    api.prepare.mockResolvedValueOnce({ ok: false, kind: 'signed-out', error: 'Sign in again.' });
+    await render();
+    expect(find('town-signed-out')).not.toBeNull();
+    expect(frame()).toBeNull();
+  });
+});

@@ -53,6 +53,51 @@ describe('the Orchestrate mini window preload', () => {
   });
 });
 
+describe('the main preload Town bridge', () => {
+  it('exposes only the channels the page needs and unsubscribes its pushes', async () => {
+    await import('./index');
+    const { ipcRenderer } = await import('electron');
+    vi.mocked(ipcRenderer.invoke).mockClear();
+    const town = (exposed.get('b4m') as { town: Record<string, (...args: unknown[]) => unknown> }).town;
+    expect(Object.keys(town).sort()).toEqual([
+      'availability',
+      'onChord',
+      'onLive',
+      'openExternal',
+      'prepare',
+      'request',
+      'setVisible',
+    ]);
+    const request = { method: 'GET', path: '/api/agents' };
+    await town.availability();
+    await town.prepare();
+    await town.request('view', request);
+    await town.openExternal('view', 'https://example.com/');
+    await town.setVisible('view', true);
+    expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
+      [IPC_CHANNELS.townAvailability],
+      [IPC_CHANNELS.townPrepare],
+      [IPC_CHANNELS.townRequest, 'view', request],
+      [IPC_CHANNELS.townOpenExternal, 'view', 'https://example.com/'],
+      [IPC_CHANNELS.townSetVisible, 'view', true],
+    ]);
+    for (const [name, channel] of [
+      ['onLive', IPC_CHANNELS.townLive],
+      ['onChord', IPC_CHANNELS.townChord],
+    ]) {
+      const listener = vi.fn();
+      const unsubscribe = town[name](listener) as () => void;
+      const [subscribed, handler] = vi.mocked(ipcRenderer.on).mock.calls.at(-1)!;
+      expect(subscribed).toBe(channel);
+      const args = name === 'onLive' ? ['view', 'pushed'] : ['pushed'];
+      (handler as (event: unknown, ...payload: unknown[]) => void)({}, ...args);
+      expect(listener).toHaveBeenCalledWith(...args);
+      unsubscribe();
+      expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, handler);
+    }
+  });
+});
+
 describe('the main preload Bob bridge', () => {
   it('sends each Bob method on its own channel and unsubscribes run changes', async () => {
     await import('./index');

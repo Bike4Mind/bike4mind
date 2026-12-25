@@ -5,6 +5,7 @@ import { MEDIA_PRIVILEGED_SCHEME } from './chat/media/protocol';
 import { MODEL_PRIVILEGED_SCHEME } from './chat/model3d/engineProtocol';
 import { PRODUCTION_MEDIA_PRIVILEGED_SCHEME } from './chat/productions/productionMediaProtocol';
 import { SKIN_PRIVILEGED_SCHEME } from './mods/skinProtocol';
+import { TOWN_PRIVILEGED_SCHEME } from './town/townProtocol';
 
 export const PRIVILEGED_SCHEMES: readonly CustomScheme[] = [
   MEDIA_PRIVILEGED_SCHEME,
@@ -13,6 +14,7 @@ export const PRIVILEGED_SCHEMES: readonly CustomScheme[] = [
   SKIN_PRIVILEGED_SCHEME,
   INSTALLED_APP_PRIVILEGED_SCHEME,
   PRODUCTION_MEDIA_PRIVILEGED_SCHEME,
+  TOWN_PRIVILEGED_SCHEME,
 ];
 
 /**

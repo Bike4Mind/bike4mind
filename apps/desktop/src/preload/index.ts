@@ -6,6 +6,7 @@ import type { AppMenuAction, RendererErrorReport } from '@shared/appShell';
 import type { SpawnLocation } from '@shared/spawnLocation';
 import type { AccountSelection } from '@shared/account';
 import type { BobComparisonChangedEvent, BobRunChangedEvent } from '@shared/bob';
+import type { TownChord, TownLiveEvent } from '@shared/town';
 import type { AccountPage, AuthState, EnvironmentSelection } from '@shared/auth';
 import type { InstalledAppsSnapshot } from '@shared/installedApps';
 import type {
@@ -162,6 +163,23 @@ const api: DesktopApi = {
     requestAccess: () => ipcRenderer.invoke(IPC_CHANNELS.dictationRequestAccess),
     openSettings: () => ipcRenderer.invoke(IPC_CHANNELS.dictationOpenSettings),
     transcribe: request => ipcRenderer.invoke(IPC_CHANNELS.dictationTranscribe, request),
+  },
+  town: {
+    availability: () => ipcRenderer.invoke(IPC_CHANNELS.townAvailability),
+    prepare: () => ipcRenderer.invoke(IPC_CHANNELS.townPrepare),
+    request: (viewId, request) => ipcRenderer.invoke(IPC_CHANNELS.townRequest, viewId, request),
+    openExternal: (viewId, url) => ipcRenderer.invoke(IPC_CHANNELS.townOpenExternal, viewId, url),
+    setVisible: (viewId, visible) => ipcRenderer.invoke(IPC_CHANNELS.townSetVisible, viewId, visible),
+    onLive: listener => {
+      const handler = (_event: unknown, viewId: string, event: TownLiveEvent) => listener(viewId, event);
+      ipcRenderer.on(IPC_CHANNELS.townLive, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.townLive, handler);
+    },
+    onChord: listener => {
+      const handler = (_event: unknown, chord: TownChord) => listener(chord);
+      ipcRenderer.on(IPC_CHANNELS.townChord, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.townChord, handler);
+    },
   },
   bob: {
     cookies: {

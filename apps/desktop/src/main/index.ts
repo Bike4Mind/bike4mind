@@ -50,6 +50,8 @@ import { registerRendererErrorLog } from './rendererErrors';
 import { claimSingleInstance } from './singleInstance';
 import { registerUpdates } from './update';
 import { registerTerminals } from './terminal';
+import { registerTown } from './town';
+import { attachTownKeys } from './town/townKeys';
 import { registerLocalUsage, registerUsage } from './usage';
 import { registerAmbientGlowAnalytics } from './appearance/ambientGlowAnalytics';
 import { registerAttention } from './attention';
@@ -136,6 +138,7 @@ function createWindow(): void {
   });
 
   attachDevLogShortcut(window.webContents);
+  attachTownKeys(window.webContents);
 
   // A window opened in-app would inherit this app's session and privileges, so hand
   // every outbound link to the user's real browser instead.
@@ -238,6 +241,7 @@ void app.whenReady().then(async () => {
     },
     baseUrl: () => auth.getState().environment.url,
   };
+  const disposeTown = registerTown(auth, app.getPath('userData'));
   registerUsage(auth);
   registerAmbientGlowAnalytics(auth);
   const {
@@ -387,6 +391,7 @@ void app.whenReady().then(async () => {
 
   const prepareQuit = async () => {
     quitState = 'cleaning-up';
+    disposeTown();
     const results = await Promise.allSettled([
       background.shutdown(),
       mcp.shutdown(),

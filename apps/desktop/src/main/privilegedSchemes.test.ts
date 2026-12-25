@@ -15,10 +15,10 @@ describe('registerPrivilegedSchemes', () => {
     expect(protocol.registerSchemesAsPrivileged).toHaveBeenCalledTimes(1);
     const [schemes] = vi.mocked(protocol.registerSchemesAsPrivileged).mock.calls[0];
     expect(schemes.map(entry => entry.scheme).sort()).toEqual(
-      ['b4m-app', 'b4m-artifact', 'b4m-media', 'b4m-model', 'b4m-production-media', 'b4m-skin'].sort()
+      ['b4m-app', 'b4m-artifact', 'b4m-media', 'b4m-model', 'b4m-production-media', 'b4m-skin', 'b4m-town'].sort()
     );
     const fetchable = schemes.filter(entry => entry.privileges?.supportFetchAPI).map(entry => entry.scheme);
-    expect(fetchable.sort()).toEqual(['b4m-app', 'b4m-media', 'b4m-model', 'b4m-production-media']);
+    expect(fetchable.sort()).toEqual(['b4m-app', 'b4m-media', 'b4m-model', 'b4m-production-media', 'b4m-town']);
     expect(schemes.every(entry => entry.privileges?.secure)).toBe(true);
   });
 
