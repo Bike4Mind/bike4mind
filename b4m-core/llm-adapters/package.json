@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/llm-adapters",
-  "version": "2.15.12",
+  "version": "2.15.13",
   "publishConfig": {
     "access": "restricted"
   },
