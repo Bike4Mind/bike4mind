@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
 type RouteFn = (req: unknown, res: unknown) => unknown;
@@ -86,6 +86,15 @@ beforeEach(() => {
   h.update.mockImplementation(async (data: Record<string, unknown>) => ({ name: 'Newsletter', ...data }));
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+const unsetMailFrom = () => {
+  h.settings = {};
+  vi.spyOn(Config, 'MAIL_FROM', 'get').mockReturnValue(undefined as unknown as string);
+};
+
 describe('template sender fields', () => {
   it('saves a sender on the sending domain, trimmed, with blanks left unset', async () => {
     const res = await call(indexHandler, 'POST', {
@@ -129,6 +138,15 @@ describe('template sender fields', () => {
 
     expect(res._getStatusCode()).toBe(201);
     expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ fromAddress: 'news@example.org' }));
+  });
+
+  it('saves a from name alone when no global sender is configured at all', async () => {
+    unsetMailFrom();
+
+    const res = await call(indexHandler, 'POST', { ...newTemplate, fromName: 'News' });
+
+    expect(res._getStatusCode()).toBe(201);
+    expect(h.create).toHaveBeenCalledWith(expect.objectContaining({ fromName: 'News' }));
   });
 
   it('refuses a from address on a blocked domain even when it is configured', async () => {
@@ -217,6 +235,17 @@ describe('template GET resolved sender', () => {
     expect((await get()).resolvedSender).toEqual({ from: 'Example <noreply@example.com>', source: 'global' });
   });
 
+  it('still returns the template when no global sender is configured at all', async () => {
+    unsetMailFrom();
+    h.findById.mockResolvedValue({ id: 'tpl-1', name: 'Newsletter' });
+
+    expect(await get()).toEqual({
+      id: 'tpl-1',
+      name: 'Newsletter',
+      resolvedSender: { from: '', source: 'global' },
+    });
+  });
+
   it('reports a saved sender the send would ignore', async () => {
     h.findById.mockResolvedValue({ id: 'tpl-1', name: 'Newsletter', fromAddress: 'news@example.org' });
 
@@ -282,11 +311,9 @@ describe('template list GET resolved senders', () => {
   });
 
   it('still lists templates when no global sender is configured at all', async () => {
-    h.settings = {};
-    const mail = vi.spyOn(Config, 'MAIL_FROM', 'get').mockReturnValue(undefined as unknown as string);
+    unsetMailFrom();
 
-    expect((await list([{ id: 'a' }])).data).toEqual([{ id: 'a' }]);
-    mail.mockRestore();
+    expect((await list([{ id: 'a' }])).data).toEqual([{ id: 'a', resolvedSender: { from: '', source: 'global' } }]);
   });
 });
 

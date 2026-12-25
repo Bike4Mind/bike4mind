@@ -71,7 +71,8 @@ export async function resolveMailSender(): Promise<MailSender> {
     if (parseMailSender(setting)) return { from: setting, source: 'setting' };
     Logger.warn('The mailFrom admin setting is not a single valid sender; sending from the MAIL_FROM secret instead.');
   }
-  return { from: Config.MAIL_FROM, source: 'secret' };
+  const secretFrom = Config.MAIL_FROM;
+  return { from: isUnsetMailValue(secretFrom) ? '' : secretFrom, source: 'secret' };
 }
 
 /** getMailConfigStatus with the mailFrom admin setting counted as a sender. */
@@ -234,15 +235,20 @@ export function resolveCampaignSender(
 /**
  * The From a send uses: `requested` when it is one mailbox on an allowed, unblocked domain of `policy`, the
  * global sender otherwise. The last check before the transport, so a queued event cannot send as another domain
- * whatever its producer did.
+ * whatever its producer did. Throws when it must fall back and there is no global sender, so nothing goes out
+ * without a From.
  */
 export function enforceSendingDomain(requested: string | undefined, policy: SendingPolicy): string {
-  if (requested === undefined) return policy.sendingFrom;
-  const address = parseMailSender(requested);
-  if (address && !sendingDomainProblem(address, policy)) return requested;
-  Logger.warn(
-    'A requested From is not one mailbox on an allowed sending domain; sending from the global sender instead.'
-  );
+  if (requested !== undefined) {
+    const address = parseMailSender(requested);
+    if (address && !sendingDomainProblem(address, policy)) return requested;
+  }
+  if (!policy.sendingFrom) throw new Error('No global sender is configured');
+  if (requested !== undefined) {
+    Logger.warn(
+      'A requested From is not one mailbox on an allowed sending domain; sending from the global sender instead.'
+    );
+  }
   return policy.sendingFrom;
 }
 
