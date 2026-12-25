@@ -11,7 +11,7 @@ import { SlackEvent } from './SlackEvent';
 
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never;
 const sessionExists = vi.fn();
-const findByIdAndUpdate = vi.fn();
+const findOneAndUpdate = vi.fn();
 const NOTEBOOK_ID = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 
 function setNotebook(id: string) {
@@ -21,7 +21,7 @@ function setNotebook(id: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  getSlackDb.mockReturnValue({ Session: { exists: sessionExists }, User: { findByIdAndUpdate } });
+  getSlackDb.mockReturnValue({ Session: { exists: sessionExists }, User: { findOneAndUpdate } });
 });
 
 describe('CommandHandler.handleSlashCommand /notebook set', () => {
@@ -31,9 +31,9 @@ describe('CommandHandler.handleSlashCommand /notebook set', () => {
     await setNotebook(NOTEBOOK_ID).handleSlashCommand();
 
     expect(sessionExists).toHaveBeenCalledWith({ _id: NOTEBOOK_ID, userId: 'user-1' });
-    expect(findByIdAndUpdate).toHaveBeenCalledWith(
-      'user-1',
-      { $set: { slackSettings: expect.objectContaining({ defaultNotebookId: NOTEBOOK_ID }) } },
+    expect(findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: 'user-1', 'slackSettings.slackUserId': 'U1' },
+      { $set: { 'slackSettings.defaultNotebookId': NOTEBOOK_ID } },
       expect.any(Object)
     );
   });
@@ -44,7 +44,7 @@ describe('CommandHandler.handleSlashCommand /notebook set', () => {
     const reply = await setNotebook(NOTEBOOK_ID).handleSlashCommand();
 
     expect(reply).toContain('not found');
-    expect(findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(findOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('refuses a value that is not a notebook id without querying', async () => {
@@ -52,6 +52,6 @@ describe('CommandHandler.handleSlashCommand /notebook set', () => {
 
     expect(reply).toContain('not found');
     expect(sessionExists).not.toHaveBeenCalled();
-    expect(findByIdAndUpdate).not.toHaveBeenCalled();
+    expect(findOneAndUpdate).not.toHaveBeenCalled();
   });
 });
