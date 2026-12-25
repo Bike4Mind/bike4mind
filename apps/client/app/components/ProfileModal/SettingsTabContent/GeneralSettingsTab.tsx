@@ -382,11 +382,14 @@ const GeneralSettingsTab = () => {
                   ...cardSurfaceSx(theme),
                   display: 'flex',
                   alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
                   gap: '12px',
                   height: '100%',
                 })}
               >
-                <Box sx={{ flex: 1, minWidth: 0 }}>
+                {/* The 12rem basis makes the box wrap below the text on narrow or large-text layouts instead of squeezing it. */}
+                <Box data-testid="settings-max-visible-lines-text" sx={{ flex: '1 1 12rem', minWidth: 0 }}>
                   <Typography level="title-md" sx={{ fontSize: '16px', fontWeight: 500 }}>
                     Max Visible Lines
                   </Typography>
@@ -403,9 +406,11 @@ const GeneralSettingsTab = () => {
                       min: 5,
                       max: 100,
                       'aria-label': 'Max Visible Lines',
+                      // Room for "100" plus the native spinner; a fixed box width lets the suffix squeeze it.
+                      sx: { minWidth: '5ch' },
                     },
                   }}
-                  sx={{ width: 100 }}
+                  sx={{ width: 'auto' }}
                   endDecorator={<span>lines</span>}
                 />
               </Box>

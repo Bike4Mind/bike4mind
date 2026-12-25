@@ -10,6 +10,8 @@ import {
   parseToolArtifactAttributes,
   scanArtifactTags,
   resolveToolArtifactType,
+  SLACK_ASSISTANT_READ_TOOL_NAMES,
+  isSlackAssistantReadTool,
   type IChatHistoryItemDocument,
   type ModelInfo,
   type ReadOrgModelPolicy,
@@ -110,6 +112,8 @@ export interface ToolBuilderDeps {
   onToolLlmUsage?: ToolContext['onToolLlmUsage'];
   /** The `decide` tool's execution seam, forwarded to the tool context (see ToolContext.decide). */
   decide?: ToolContext['decide'];
+  /** The Slack tools' backend, forwarded to the tool context (see ToolContext.slackAssistant). */
+  slackAssistant?: ToolContext['slackAssistant'];
   /** Maps a restricted-tier substitute id to the id recorded in usage events (see ToolContext.toLedgerModel). */
   toLedgerModel?: ToolContext['toLedgerModel'];
   storage: BaseStorage;
@@ -474,6 +478,7 @@ export function buildSharedTools(
       slackDestination: callbacks.slackDestination,
       numberCitables: callbacks.numberCitables,
       decide: deps.decide,
+      slackAssistant: deps.slackAssistant,
       toLedgerModel: deps.toLedgerModel,
       getAbortSignal,
     },
@@ -517,6 +522,14 @@ export function buildSharedTools(
     // `decide` runs on its host's injected seam; a host that omits it must not offer a tool whose
     // every call would throw. Derived here, not in the deps literals, so no call site can forget.
     decide: toolAvailability?.decide !== false && deps.decide !== undefined,
+    // Explicit both ways, since isToolOfferable fails open on an absent entry: the Slack tools exist
+    // only for a person's own session turn with a connected Slack link (the host's backend).
+    ...Object.fromEntries(
+      SLACK_ASSISTANT_READ_TOOL_NAMES.map(name => [
+        name,
+        deps.slackAssistant !== undefined && deps.authOrigin === 'session',
+      ])
+    ),
   };
 
   // Filter to enabled tools only
@@ -664,11 +677,16 @@ export function buildSharedTools(
   // denylist applied to that array cannot reach it. Without this, a session-forbidden tool stays
   // callable by a dispatched subagent - the same loophole the delegate gate exists to close.
   // current_model_details is bound to the parent's serving model, so a subagent on another model
-  // must not inherit it (its adapter keeps its own identity line).
+  // must not inherit it (its adapter keeps its own identity line). The Slack read tools stay with the
+  // parent: a subagent's answer comes back as delegate_to_agent output, which is stored and logged,
+  // so Slack content read there would outlive the turn.
   const childTools = [...tools, ...agentOnlyMcpTools];
   const parentTools = applyOrgToolPolicy(
     (options.wrapChildTools ? options.wrapChildTools(childTools) : childTools).filter(
-      tool => !deniedToolNames.has(tool.toolSchema.name) && tool.toolSchema.name !== CURRENT_MODEL_DETAILS_TOOL_NAME
+      tool =>
+        !deniedToolNames.has(tool.toolSchema.name) &&
+        tool.toolSchema.name !== CURRENT_MODEL_DETAILS_TOOL_NAME &&
+        !isSlackAssistantReadTool(tool.toolSchema.name)
     ),
     options.orgToolPolicy,
     options.contributedToolNames

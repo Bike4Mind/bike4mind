@@ -8835,10 +8835,20 @@ describe('ChatCompletionProcess', () => {
       const LOW = { tierKey: 200_000, input: 2 / 1_000_000, output: 12 / 1_000_000 };
       const HIGH = { tierKey: 1_000_000, input: 4 / 1_000_000, output: 18 / 1_000_000 };
 
-      const settle = async (info: Record<string, unknown>, modelExtra: Partial<ModelInfo> = {}) => {
+      const settle = async (
+        info: Record<string, unknown>,
+        modelExtra: Partial<ModelInfo> = {},
+        currentSpendCapLifted?: boolean
+      ) => {
         const { usageEventsRecord } = arrangeUsageEventScenario({
           enforceCredits: true,
           primaryComplete: async (_m, _ms, _o, cb) => {
+            if (currentSpendCapLifted !== undefined) {
+              mockDb.users.findById.mockResolvedValue({
+                ...service.user,
+                newAccountSpendCapLifted: currentSpendCapLifted,
+              });
+            }
             await cb(['Hello'], info);
           },
         });
@@ -8864,6 +8874,18 @@ describe('ChatCompletionProcess', () => {
         );
         expect(event).not.toHaveProperty('priceRowId');
         expect(event.rates).toMatchObject(LOW);
+      });
+
+      it.each([true, false])('uses current override %s after it changed during the turn', async spendCapLifted => {
+        service.user = {
+          ...service.user,
+          createdAt: new Date(Date.now() - 60_000),
+          newAccountSpendCapLifted: !spendCapLifted,
+        };
+        const event = await settle({ inputTokens: 100, outputTokens: 50 }, {}, spendCapLifted);
+        expect(logLlmUsageSettled).toHaveBeenCalledWith(
+          expect.objectContaining({ spendCapLifted, usd: event.costUsd })
+        );
       });
 
       it('stamps the catalog source and the row id for a catalog-priced model', async () => {

@@ -28,6 +28,7 @@ import {
   type ResolveAdminRoles,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, secureParameters } from '@bike4mind/utils';
+import type { OrgArtifactRoleDepartureAdapter } from '../organizationService/purgeOrgMembership';
 import { sendFriendRequest } from '../friendshipService/sendFriendRequest';
 import { addCreditsWithLedgerRow } from '../creditService/addCredits';
 import { subtractCreditsWithLedgerRow } from '../creditService/subtractCredits';
@@ -126,6 +127,8 @@ export interface AdminUpdateUserAdapters {
     // Required: every admin balance change goes through the ledger (addCredits/subtractCredits),
     // so no admin adjustment can land without a CreditTransaction row.
     creditTransactions: ICreditTransactionRepository;
+    // Required: moving someone to another organization ends their membership of the old one.
+    orgArtifactRoles: OrgArtifactRoleDepartureAdapter;
   };
   /** Resolves the acting admin's role permissions on the re-read below. */
   resolveAdminRoles?: ResolveAdminRoles;
@@ -380,6 +383,10 @@ export async function adminUpdateUser(
       billingManagerUserIds: without(currentOrg.billingManagerUserIds),
       publisherUserIds: without(currentOrg.publisherUserIds),
     });
+    // Naming the organization the user is already in also lands here, and re-adds them below: not a departure.
+    if (String(currentOrg.id) !== params.organizationId) {
+      await db.orgArtifactRoles.deleteForDepartedMember(String(currentOrg.id), user.id);
+    }
   }
 
   if (newOrg) {

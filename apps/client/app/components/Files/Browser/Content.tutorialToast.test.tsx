@@ -1,14 +1,18 @@
 import { type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createInstance } from 'i18next';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { IFabFileDocument } from '@bike4mind/common';
+import enTranslations from '@client/app/locales/en.json';
+import esTranslations from '@client/public/locales/es.json';
 
 // The add toast's placement while a tour walks: a step right after adding a file says "Press Send", and the
-// default bottom-right toast lands on Send. Content's data hooks and heavy children are mocked as in
-// Content.embedded.test.tsx; the real bottom bar is kept so its Add button is clicked.
+// default bottom-right toast lands on Send. Also its text: names must show as typed, not with HTML entities.
+// Content's data hooks and heavy children are mocked as in Content.embedded.test.tsx; the real bottom bar is
+// kept so its Add button is clicked.
 
 const testFile = {
   id: 'f1',
@@ -20,14 +24,27 @@ const testFile = {
   createdAt: '2026-01-01T00:00:00Z',
 } as unknown as IFabFileDocument;
 
-// Stands in for a real mutation: the add-to-session toast only fires from its onSuccess.
-const updateSessionMutate = vi.fn((_session: unknown, options?: { onSuccess?: () => void }) => options?.onSuccess?.());
+const updateSessionMutate = vi.fn<(session: unknown, options: { onSuccess: () => void }) => void>();
 const bulkDeleteMutate = vi.fn();
 const confirmRun = vi.fn();
 const mockToast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 const mockWalk = vi.hoisted(() => ({ active: false }));
 const mockSession = vi.hoisted(() => ({ current: null as { id: string; name: string } | null }));
 vi.mock('sonner', () => ({ toast: mockToast }));
+
+// Real locale resources with i18next's default interpolation, which entity-escapes values.
+const i18n = createInstance();
+void i18n.init({
+  lng: 'en',
+  fallbackLng: 'en',
+  resources: { en: { translation: enTranslations }, es: { translation: esTranslations } },
+  initAsync: false,
+});
+let language = 'en';
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: i18n.getFixedT(language) }),
+}));
+
 vi.mock('../../tutorial/core/walkActive', () => ({ isCoreTutorialWalkActive: () => mockWalk.active }));
 
 vi.mock('@client/app/hooks/data/fabFiles', () => ({
@@ -118,11 +135,22 @@ const addFile = () => {
   fireEvent.click(screen.getByTestId('file-browser-add-files-btn'));
 };
 
+function finishSessionUpdate() {
+  expect(updateSessionMutate).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: 's1', knowledgeIds: ['f1'] }),
+    expect.objectContaining({ onSuccess: expect.any(Function) })
+  );
+  updateSessionMutate.mock.lastCall?.[1].onSuccess();
+}
+
 describe('FileBrowserContent add toast', () => {
   beforeEach(() => {
     mockToast.success.mockReset();
+    updateSessionMutate.mockClear();
     mockWalk.active = false;
     mockSession.current = null;
+    testFile.fileName = 'File 1';
+    language = 'en';
   });
 
   it('raises the add toast at the top during a tour, off the Send button the next step names', () => {
@@ -137,6 +165,8 @@ describe('FileBrowserContent add toast', () => {
     mockWalk.active = true;
     mockSession.current = { id: 's1', name: 'Tutorial' };
     addFile();
+    expect(mockToast.success).toHaveBeenCalledTimes(1);
+    finishSessionUpdate();
     expect(mockToast.success).toHaveBeenCalledTimes(2);
     for (const [, options] of mockToast.success.mock.calls) expect(options).toEqual({ position: 'top-center' });
   });
@@ -144,5 +174,30 @@ describe('FileBrowserContent add toast', () => {
   it("keeps the toaster's own placement outside a tour", () => {
     addFile();
     expect(mockToast.success).toHaveBeenCalledWith(expect.any(String), undefined);
+  });
+
+  it('shows file and notebook names as typed', () => {
+    testFile.fileName = 'Q&A notes.pdf';
+    mockSession.current = { id: 's1', name: 'A/B' };
+    addFile();
+    expect(mockToast.success).toHaveBeenCalledExactlyOnceWith('Adding file: Q&A notes.pdf', undefined);
+
+    finishSessionUpdate();
+    expect(mockToast.success).toHaveBeenNthCalledWith(2, 'Adding file: Q&A notes.pdf to A/B', undefined);
+  });
+
+  it('preserves plain file names and the empty notebook title fallback in a translated toast', () => {
+    language = 'es';
+    testFile.fileName = 'Q&A notes.pdf';
+    mockSession.current = { id: 's1', name: '   ' };
+    addFile();
+    expect(mockToast.success).toHaveBeenCalledExactlyOnceWith('Agregando archivo: Q&A notes.pdf', undefined);
+
+    finishSessionUpdate();
+    expect(mockToast.success).toHaveBeenNthCalledWith(
+      2,
+      'Agregando archivo: Q&A notes.pdf a Untitled session',
+      undefined
+    );
   });
 });

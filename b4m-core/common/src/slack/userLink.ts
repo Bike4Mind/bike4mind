@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SLACK_ASSISTANT_READ_TOOL_NAMES } from './assistantTools';
 
 /**
  * User-token scopes requested by the Slack user-link OAuth flow. The single source for both the
@@ -32,7 +33,7 @@ export const SLACK_ASSISTANT_TOOL_NAMES = [
 export type SlackAssistantToolName = (typeof SLACK_ASSISTANT_TOOL_NAMES)[number];
 
 /** Contract tools the assistant is offered today; the connection-status API reports this count. */
-export const OFFERED_SLACK_ASSISTANT_TOOLS: readonly SlackAssistantToolName[] = [];
+export const OFFERED_SLACK_ASSISTANT_TOOLS: readonly SlackAssistantToolName[] = SLACK_ASSISTANT_READ_TOOL_NAMES;
 
 export const SlackConnectionStatusSchema = z.enum([
   'not_connected',

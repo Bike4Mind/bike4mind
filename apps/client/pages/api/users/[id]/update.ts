@@ -14,6 +14,7 @@ import {
   outsideTransaction,
 } from '@bike4mind/database';
 import { userApiKeyRepository } from '@bike4mind/database/auth';
+import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
 import { userService } from '@bike4mind/services';
 import { commitWithSessionEnd, type SessionEndReason } from '@server/auth/endUserSessions';
 import {
@@ -413,6 +414,7 @@ const handler = baseApi({
                   userApiKeys: userApiKeyRepository,
                   realtimeConnections: realtimeConnectionRepository,
                   creditTransactions: creditTransactionRepository,
+                  orgArtifactRoles: orgArtifactRoleRepository,
                 },
                 resolveAdminRoles: resolveRoleAdminPermissions,
                 confirmCreditGrant: changesCredits ? confirmCreditGrant : undefined,

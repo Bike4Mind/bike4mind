@@ -18,6 +18,7 @@ import { withTransaction } from '@bike4mind/db-core';
 import { groupRepository } from '@bike4mind/database/models/social/GroupModel';
 import { userApiKeyRepository } from '@bike4mind/database/models/auth/UserApiKeyModel';
 import { dataLakeGrantOfferRepository } from '@bike4mind/database/models/ai/DataLakeGrantOfferModel';
+import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
 import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigAuditDb';
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
 import { assertDataLakeShareScope, DATA_LAKE_SHARE_SCOPES } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
@@ -300,6 +301,7 @@ const handler = baseApi({
             dataLakes: dataLakeRepository,
             dataLakeAccessGrants: dataLakeAccessGrantRepository,
             grantOffers: dataLakeGrantOfferRepository,
+            orgArtifactRoles: orgArtifactRoleRepository,
             ...lakeConfigAuditDb,
           },
           auditPrincipal: lakeConfigAuditPrincipal(req.user!, req.apiKeyInfo),

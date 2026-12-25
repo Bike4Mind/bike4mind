@@ -607,6 +607,30 @@ describe('findYoungAccountSpend', () => {
     expect(result.topSpenders.map(({ userId }) => userId)).toEqual([open, pending]);
   });
 
+  it('leaves out an account whose new-account spend cap an admin lifted, until it is restored', async () => {
+    const capped = await seedUser('capped@example.com', threeDaysBefore);
+    const lifted = await seedUser('lifted@example.com', threeDaysBefore);
+    const setLifted = (newAccountSpendCapLifted: boolean) =>
+      mongoose.connection
+        .collection('users')
+        .updateOne({ _id: new mongoose.Types.ObjectId(lifted) }, { $set: { newAccountSpendCapLifted } });
+    await spendFor(capped, 100, halfHourAgo);
+    await spendFor(lifted, 9000, halfHourAgo);
+
+    await setLifted(true);
+    expect(await counterLogRepository.findYoungAccountSpend(windowStart, windowEnd, 10)).toMatchObject({
+      totalCredits: 100,
+      accountCount: 1,
+      topSpenders: [{ userId: capped }],
+    });
+
+    await setLifted(false);
+    expect(await counterLogRepository.findYoungAccountSpend(windowStart, windowEnd, 10)).toMatchObject({
+      totalCredits: 9100,
+      accountCount: 2,
+    });
+  });
+
   it('reads the hour through the ownerType/createdAt/type index instead of a collection scan', async () => {
     await CreditTransaction.init();
     await spendFor(await seedUser('plan@example.com', threeDaysBefore), 100, halfHourAgo);

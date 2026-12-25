@@ -179,7 +179,7 @@
     "react-draggable": "^4.7.0",
     "react-filepond": "^7.1.2",
     "react-google-drive-picker": "^1.2.2",
-    "react-hook-form": "^7.90.0",
+    "react-hook-form": "^7.94.0",
     "react-i18next": "^17.0.9",
     "react-markdown": "^10.1.0",
     "react-simple-code-editor": "^0.14.1",
@@ -206,7 +206,7 @@
     "unpdf": "^1.6.2",
     "world-atlas": "2.0.2",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
-    "zod": "^4.6.6",
+    "zod": "^4.6.7",
     "zustand": "^5.0.13"
   },
   "devDependencies": {
