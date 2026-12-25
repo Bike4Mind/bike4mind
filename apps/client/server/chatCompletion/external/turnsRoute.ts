@@ -294,6 +294,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         responseHeaders: res,
         admit: { holdSlot: true },
         enforceKeyMonthlySpendCap: true,
+        model: body.model,
       });
 
       const origin = resolveSessionOrigin({ apiKeyInfo, headers: req.headers });

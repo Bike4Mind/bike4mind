@@ -19,6 +19,7 @@ import {
   useMissingAdminPermission,
 } from '../../shared';
 import { ModelSettingChoiceField } from './ModelSettingChoiceField';
+import { CheapLaneFreeTierNote } from './CheapLaneFreeTierNote';
 import {
   leavesModelSettings,
   MODEL_SETTINGS_GROUP_KEYS,
@@ -169,6 +170,7 @@ function ModelSettingsFields() {
 
           <Group id="free-tier" title="Free tier" description="Which models accounts without a paid plan may call.">
             {renderCard('freeTier', MODEL_SETTINGS_GROUP_KEYS.freeTier)}
+            <CheapLaneFreeTierNote stored={storedByKey} />
           </Group>
 
           <Group id="generation" title="Generation" description="Which video and music models users can start.">

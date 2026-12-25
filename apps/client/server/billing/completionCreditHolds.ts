@@ -1,4 +1,4 @@
-import { CreditHolderType } from '@bike4mind/common';
+import { CreditHolderType, type CheapLaneTurn } from '@bike4mind/common';
 import {
   completionRunRepository,
   pendingCreditHoldRepository,
@@ -28,9 +28,15 @@ export const COMPLETION_CLAIM_SHARE_OF_REMAINING = 0.5;
  * One instance per completion; inference always runs outside the billing transactions. A completion
  * attributed to a budgeted run claims its run budget in the same transaction as its balance hold, tops
  * that claim up before each tool round, and every terminal outcome of the hold (settle, refund,
- * expired-hold sweep) releases that claim with it.
+ * expired-hold sweep) releases that claim with it. `cheapLane` (the route's admitted turn,
+ * packages/server-utils/src/billing/cheapLane.ts) reaches the new-account spend cap; without it the hold is
+ * counted as before the lane existed.
  */
-export function createCompletionCreditHolds(logger: Logger, apiKeyId?: string): CompletionCreditHolds {
+export function createCompletionCreditHolds(
+  logger: Logger,
+  apiKeyId?: string,
+  cheapLane?: CheapLaneTurn
+): CompletionCreditHolds {
   let pending: PendingCreditHold | undefined;
 
   return {
@@ -39,7 +45,13 @@ export function createCompletionCreditHolds(logger: Logger, apiKeyId?: string): 
         const user = await userRepository.findById(hold.userId);
         if (user) {
           await creditService.assertNewAccountSpendWithinCap(
-            { user, requestedCredits: hold.reservedCredits, billedToOrganization: false, logger },
+            {
+              user,
+              requestedCredits: hold.reservedCredits,
+              billedToOrganization: false,
+              logger,
+              ...(cheapLane ? { cheapLane } : {}),
+            },
             newAccountSpendCapAdaptersWithAlert
           );
         }

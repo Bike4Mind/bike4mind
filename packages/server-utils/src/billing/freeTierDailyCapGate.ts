@@ -1,5 +1,8 @@
-import type { FreeTierDailyAllowance, IUserDocument } from '@bike4mind/common';
+import type { CheapLaneTurn, FreeTierDailyAllowance, IUserDocument } from '@bike4mind/common';
 import {
+  cheapLaneExcludedModels,
+  decideCheapLane,
+  readCheapLaneSettings,
   DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   freeTierDailyCreditHeaderValues,
   TooManyRequestsError,
@@ -10,13 +13,18 @@ import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import type { ActiveSubscriptionsRequest } from '../entitlements/activeSubscriptions';
 import { persistedIsAdmin } from '../auth/apiKeyAdminScope';
 import { recordUserLimitEvent } from './userLimitEvents';
+import { emitCheapLaneMetric } from './cheapLaneMetric';
 
 interface IUserRepository {
   findById(id: string): Promise<IUserDocument | null>;
 }
 
 type DailySpendRepository = {
-  findDailySpendByUser(userId: string, since: Date): Promise<number>;
+  findDailySpendByUser(
+    userId: string,
+    since: Date,
+    options?: { onlyModels?: readonly string[]; excludeModels?: readonly string[] }
+  ): Promise<number>;
   systemCostUsdByUserSince(userId: string, since: Date): Promise<number>;
 };
 
@@ -80,6 +88,10 @@ export async function isFreeTierCapUser(
  *
  * Call this AFTER `assertAiAccessAllowed` and BEFORE the credit hold, so a
  * capped user never produces a dangling hold that the sweep has to clean up.
+ *
+ * With `cheapLane` (from admitCheapLaneTurn, packages/server-utils/src/billing/cheapLane.ts) a cheap-lane turn
+ * skips the credit cap and is held only to Cheap Lane - Daily Credit Ceiling when that is set; a turn on any
+ * other model leaves cheap-lane spend out of its count. The system-cost cap applies either way.
  */
 export async function checkFreeTierDailySpendCap({
   usageEventRepository,
@@ -94,6 +106,8 @@ export async function checkFreeTierDailySpendCap({
   req?: ActiveSubscriptionsRequest;
   /** When set, the turn bills an org rather than the user personally; the personal cap does not apply. */
   billingOrganizationId?: string | null;
+  /** The turn's model against the cheap lane; absent counts the turn as before the lane existed. */
+  cheapLane?: CheapLaneTurn;
 }): Promise<FreeTierDailyAllowance | undefined> {
   try {
     const settings = await getSettingsMap({ adminSettings: adminSettingsRepository });
@@ -132,7 +146,31 @@ export async function checkFreeTierDailySpendCap({
       });
     };
 
-    if (steadyCap > 0) {
+    const laneSettings = readCheapLaneSettings(key => getSettingsValue(key, settings));
+    const lane = decideCheapLane(laneSettings, input.cheapLane);
+
+    if (lane === 'lane') {
+      const laneCap = laneSettings.dailySpendCapCredits;
+      if (laneCap > 0) {
+        const laneSpend = await usageEventRepository.findDailySpendByUser(user.id, startOfDay, {
+          onlyModels: input.cheapLane?.laneModels ?? [],
+        });
+        allowance = { limitCredits: laneCap, remainingCredits: Math.max(0, Math.ceil(laneCap - laneSpend)), resetAt };
+        if (laneSpend >= laneCap) {
+          await recordUserLimitEvent({
+            userId: user.id,
+            kind: 'free_tier_daily_cap',
+            details: { cheapLane: true, capCredits: laneCap, spentCredits: Math.ceil(laneSpend) },
+          });
+          void emitCheapLaneMetric('refused', 'dailyCredits');
+          throw capReached('Daily limit for the low-cost models reached. Try again tomorrow.', {
+            cheapLane: true,
+            spentToday: laneSpend,
+            dailyCap: laneCap,
+          });
+        }
+      }
+    } else if (steadyCap > 0) {
       // A legacy user without createdAt predates the ramp, so it gets the steady-state cap.
       const accountAgeMs = user.createdAt ? now.getTime() - new Date(user.createdAt).getTime() : Infinity;
       let cap: number;
@@ -146,7 +184,10 @@ export async function checkFreeTierDailySpendCap({
         cap = steadyCap;
       }
 
-      const todaySpend = await usageEventRepository.findDailySpendByUser(user.id, startOfDay);
+      const excludeModels = cheapLaneExcludedModels(lane, input.cheapLane);
+      const todaySpend = excludeModels
+        ? await usageEventRepository.findDailySpendByUser(user.id, startOfDay, { excludeModels })
+        : await usageEventRepository.findDailySpendByUser(user.id, startOfDay);
       allowance = { limitCredits: cap, remainingCredits: Math.max(0, Math.ceil(cap - todaySpend)), resetAt };
       if (todaySpend >= cap) {
         await recordUserLimitEvent({
