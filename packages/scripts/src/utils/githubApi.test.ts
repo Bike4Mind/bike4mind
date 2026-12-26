@@ -203,6 +203,12 @@ describe('rate limiting', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('does not mistake a rate-limited pull request with 404 in its number for a missing one', async () => {
+    fetchMock.mockImplementation(async () => refused(429, { 'retry-after': '3600' }));
+
+    await expect(getPRWithCommits(10404)).rejects.toThrow(/Rate limited at .*\/pulls\/10404/);
+  });
+
   it.each([403, 404, 422, 500])('does not retry a %i that is not a rate limit', async status => {
     fetchMock.mockResolvedValue(refused(status, { 'x-ratelimit-remaining': '4000' }));
 

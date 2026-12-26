@@ -129,6 +129,11 @@ async function githubRequest<T>(endpoint: string, options: RequestInit = {}): Pr
   }
 }
 
+/** Matches the status only: rate-limit errors carry the endpoint, where a PR number can contain 404. */
+function isNotFound(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith('GitHub API error (404)');
+}
+
 /**
  * Get the latest production release. Pages until a tag matches: package releases share the list and can
  * push the last production release off the first page.
@@ -149,7 +154,7 @@ export async function getLatestRelease(tagPattern?: RegExp): Promise<GitHubRelea
     }
   } catch (error) {
     // No releases yet
-    if ((error as Error).message.includes('404')) {
+    if (isNotFound(error)) {
       return null;
     }
     throw error;
@@ -303,7 +308,7 @@ export async function getPRTitle(prNumber: number): Promise<string | null> {
     const pr = await githubRequest<{ title: string }>(`/repos/${owner}/${repo}/pulls/${prNumber}`);
     return pr.title;
   } catch (error) {
-    if ((error as Error).message.includes('404')) {
+    if (isNotFound(error)) {
       return null;
     }
     throw error;
@@ -337,7 +342,7 @@ export async function getPRWithCommits(prNumber: number): Promise<{
       commitShas: commits.map(c => c.sha),
     };
   } catch (error) {
-    if ((error as Error).message.includes('404')) {
+    if (isNotFound(error)) {
       return null;
     }
     throw error;
@@ -363,7 +368,7 @@ export async function getPRSummary(prNumber: number): Promise<PRSummary | null> 
     );
     return { number: prNumber, title: pr.title, labels: pr.labels.map(l => l.name), body: pr.body ?? '' };
   } catch (error) {
-    if ((error as Error).message.includes('404')) {
+    if (isNotFound(error)) {
       return null;
     }
     throw error;
