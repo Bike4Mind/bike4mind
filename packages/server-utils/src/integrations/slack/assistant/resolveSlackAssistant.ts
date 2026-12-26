@@ -3,8 +3,6 @@ import type { SlackAssistantBackend } from '@bike4mind/common/slack/assistantToo
 import { decryptToken } from '../../../security/tokenEncryption';
 import { loadSlackUserLink } from './slackUserLink';
 
-const SLACK_ASSISTANT_TIMEOUT_MS = 10_000;
-
 /**
  * The host seam behind ToolContext.slackAssistant: the signed-in user's Slack read backend, or
  * null when the turn must not get one. Only a `session` turn qualifies (a person driving their own
@@ -25,14 +23,13 @@ export async function resolveSlackAssistant(params: {
   if (!token) return null;
 
   // Loaded only for linked users, keeping the Slack SDK off every other turn's import graph.
-  const [{ WebClient }, { SlackWebApiAssistantBackend }] = await Promise.all([
-    import('@slack/web-api'),
+  const [{ createSlackUserClient }, { SlackWebApiAssistantBackend }, { createSlackCallBudget }] = await Promise.all([
+    import('./slackUserClient'),
     import('./webApiBackend'),
+    import('./slackCallBudget'),
   ]);
-  const client = new WebClient(token, {
-    retryConfig: { retries: 0 },
-    rejectRateLimitedCalls: true,
-    timeout: SLACK_ASSISTANT_TIMEOUT_MS,
-  });
-  return new SlackWebApiAssistantBackend(client);
+  return new SlackWebApiAssistantBackend(
+    createSlackUserClient(token),
+    link.installation ? createSlackCallBudget(link.installation) : undefined
+  );
 }
