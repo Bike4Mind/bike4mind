@@ -10,6 +10,7 @@ import {
   type SlackReadThreadResult,
   type SlackSearchMessagesResult,
 } from '@bike4mind/common/slack/assistantTools';
+import { runAssistantSlackCall, type SlackCallBudget } from './slackCallBudget';
 
 /** users.list pages searched by find_user before it says it stopped early (200 members a page). */
 export const FIND_USER_MAX_PAGES = 10;
@@ -30,11 +31,11 @@ const NOT_CONNECTED_ERRORS = new Set([
 const NOT_ACCESSIBLE_ERRORS = new Set(['channel_not_found', 'not_in_channel', 'access_denied', 'is_archived']);
 const NOT_FOUND_ERRORS = new Set(['thread_not_found', 'message_not_found', 'user_not_found']);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-function stringField(record: Record<string, unknown>, key: string): string | undefined {
+export function stringField(record: Record<string, unknown>, key: string): string | undefined {
   const value = record[key];
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
@@ -52,6 +53,10 @@ export function toSlackAssistantError(error: unknown): SlackAssistantError {
     const retryAfter = typeof error.retryAfter === 'number' ? error.retryAfter : undefined;
     return new SlackAssistantError('rate_limited', { retryAfterSeconds: retryAfter });
   }
+  // The client's answer to a 429 without a readable Retry-After header, which carries no code.
+  if (error instanceof Error && error.message.startsWith('Retry header did not contain a valid timeout')) {
+    return new SlackAssistantError('rate_limited');
+  }
   if (error.code !== 'slack_webapi_platform_error') return new SlackAssistantError('unavailable');
 
   const slackError = isRecord(error.data) ? stringField(error.data, 'error') : undefined;
@@ -64,7 +69,7 @@ export function toSlackAssistantError(error: unknown): SlackAssistantError {
   return new SlackAssistantError('unavailable', { slackError });
 }
 
-function capText(text: string): string {
+export function capText(text: string): string {
   if (text.length <= MAX_MESSAGE_TEXT_CHARS) return text;
   return `${text.slice(0, MAX_MESSAGE_TEXT_CHARS)} [message cut at ${MAX_MESSAGE_TEXT_CHARS} characters]`;
 }
@@ -73,7 +78,7 @@ function capText(text: string): string {
  * A message's readable text. Integration posts and file shares often carry no `text`, so fall back
  * to attachment fallbacks and file names rather than reading as an empty message.
  */
-function messageText(raw: Record<string, unknown>): string {
+export function messageText(raw: Record<string, unknown>): string {
   if (typeof raw.text === 'string' && raw.text.trim().length > 0) return raw.text;
   const attachments = Array.isArray(raw.attachments) ? raw.attachments : [];
   const fallbacks = attachments.flatMap(item => {
@@ -143,7 +148,11 @@ const USER_ID = /^[UW](?=[A-Z0-9]*\d)[A-Z0-9]{8,}$/;
  * read fails fast with a plain-words note instead of stalling the turn.
  */
 export class SlackWebApiAssistantBackend implements SlackAssistantBackend {
-  constructor(private readonly client: WebClient) {}
+  constructor(
+    private readonly client: WebClient,
+    /** The workspace's shared search budget; searches are uncounted without one. */
+    private readonly searchBudget?: SlackCallBudget
+  ) {}
 
   private async call<T>(request: () => Promise<T>): Promise<T> {
     try {
@@ -154,9 +163,9 @@ export class SlackWebApiAssistantBackend implements SlackAssistantBackend {
   }
 
   async searchMessages({ query, limit }: { query: string; limit: number }): Promise<SlackSearchMessagesResult> {
-    const response = await this.call(() =>
-      this.client.search.messages({ query, count: limit, sort: 'timestamp', sort_dir: 'desc' })
-    );
+    const search = () =>
+      this.call(() => this.client.search.messages({ query, count: limit, sort: 'timestamp', sort_dir: 'desc' }));
+    const response = this.searchBudget ? await runAssistantSlackCall(this.searchBudget, search) : await search();
     const matches: unknown[] = response.messages?.matches ?? [];
     const messages = matches.flatMap(match => {
       if (!isRecord(match)) return [];
