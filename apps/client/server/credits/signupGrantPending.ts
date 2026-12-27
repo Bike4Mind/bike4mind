@@ -54,6 +54,14 @@ const reviewHold = (user: SignupGrantPendingInput['user']): AdminSignupGrantPend
   return { queued: userService.isSignupGrantHeldForReview(user), reasons: signupGrantHoldReasons(assessment) };
 };
 
+const reducedReasons = ({
+  signupGrant: grant,
+  signupGrantAssessment: assessment,
+}: SignupGrantPendingInput['user']): string[] | null =>
+  grant?.stage === 'signup' && assessment?.band === 'reduced' && assessment.status === 'evaluated'
+    ? signupGrantHoldReasons(assessment)
+    : null;
+
 /**
  * Everything the profile pending panel shows, read from the account and the live schedule only. Each action's
  * state comes from the same classifier the mutators and the bulk dry-run gate on, so the panel never offers
@@ -94,6 +102,7 @@ export function buildSignupGrantPending({
         }
       : null,
     reviewHold: reviewHold(user),
+    reducedReasons: reducedReasons(user),
     heldUnlock: grant?.heldUnlock
       ? { reason: grant.heldUnlock.reason, releaseAt: iso(grant.heldUnlock.releaseAt) ?? '' }
       : null,

@@ -217,5 +217,23 @@ describe('buildSignupGrantPending', () => {
     ])('says nothing for %s', (_, signupGrant, signupGrantAssessment) => {
       expect(build({ signupGrant, signupGrantAssessment, tags: [] }).reviewHold).toBeNull();
     });
+
+    const reduced = assessment({ band: 'reduced', credits: 100, score: 4, reasons: ['torExit'] });
+
+    it('explains a reduced tranche without calling it held', () => {
+      const partlyPaid = grant({ creditsReleased: 100, dripCredits: 0 });
+      expect(build({ signupGrant: partlyPaid, signupGrantAssessment: reduced, tags: [] })).toMatchObject({
+        reviewHold: null,
+        reducedReasons: ['Signed up from a Tor exit'],
+      });
+    });
+
+    it.each([
+      ['the grant is fully released', grant({ stage: 'unlocked' }), reduced],
+      ['the policy is disabled', held, assessment({ band: 'reduced', status: 'disabled', reasons: [] })],
+      ['the tranche is held', held, assessment()],
+    ])('gives no reduced reasons when %s', (_, signupGrant, signupGrantAssessment) => {
+      expect(build({ signupGrant, signupGrantAssessment, tags: [] }).reducedReasons).toBeNull();
+    });
   });
 });

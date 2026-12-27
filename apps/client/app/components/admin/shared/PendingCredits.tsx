@@ -76,12 +76,20 @@ export const PendingCreditsChips: React.FC<{ pending: AdminSignupGrantPending }>
   </Stack>
 );
 
+const ReasonList: React.FC<{ reasons: string[] }> = ({ reasons }) => (
+  <Stack gap={0.5}>
+    {reasons.map(reason => (
+      <span key={reason}>{reason}</span>
+    ))}
+  </Stack>
+);
+
 /**
  * The facts of an account's pending signup credits, as rows of a SectionCard. Shared by the profile Credits tab
  * and any other surface that shows an account's pending state from the same payload.
  */
 export const PendingCreditsFacts: React.FC<{ pending: AdminSignupGrantPending }> = ({ pending }) => {
-  const { schedule, held, reviewHold, heldUnlock, forfeited, blocked, rewards } = pending;
+  const { schedule, held, reviewHold, reducedReasons, heldUnlock, forfeited, blocked, rewards } = pending;
   return (
     <>
       <Fact label="Stage" data-testid="pending-credits-stage">
@@ -89,11 +97,12 @@ export const PendingCreditsFacts: React.FC<{ pending: AdminSignupGrantPending }>
       </Fact>
       {reviewHold && (
         <Fact label="Held because" data-testid="pending-credits-held-because">
-          <Stack gap={0.5}>
-            {reviewHold.reasons.map(reason => (
-              <span key={reason}>{reason}</span>
-            ))}
-          </Stack>
+          <ReasonList reasons={reviewHold.reasons} />
+        </Fact>
+      )}
+      {reducedReasons && (
+        <Fact label="Reduced because" data-testid="pending-credits-reduced-because">
+          <ReasonList reasons={reducedReasons} />
         </Fact>
       )}
       {schedule && (

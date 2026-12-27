@@ -39,6 +39,7 @@ const GRANTED: AdminSignupGrantPending = {
   },
   held: null,
   reviewHold: null,
+  reducedReasons: null,
   heldUnlock: null,
   forfeited: null,
   blocked: null,
@@ -145,10 +146,20 @@ describe('SignupGrantPendingCard', () => {
     expect(screen.getByTestId('pending-credits-held-because')).toHaveTextContent('could not be read');
   });
 
+  it('says why a tranche was reduced without calling it held', () => {
+    ready({ ...GRANTED, reducedReasons: ['Signed up from a Tor exit'] });
+    renderCard();
+    expect(screen.getByTestId('pending-credits-reduced-because')).toHaveTextContent('Signed up from a Tor exit');
+    expect(screen.getByText('Reduced because')).toBeInTheDocument();
+    expect(screen.queryByTestId('pending-credits-held-because')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pending-credits-chip-review')).not.toBeInTheDocument();
+  });
+
   it('shows no reason row for an account that is not held', () => {
     ready(GRANTED);
     renderCard();
     expect(screen.queryByTestId('pending-credits-held-because')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pending-credits-reduced-because')).not.toBeInTheDocument();
     expect(screen.queryByTestId('pending-credits-chip-review')).not.toBeInTheDocument();
   });
 

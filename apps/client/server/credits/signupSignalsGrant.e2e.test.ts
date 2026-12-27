@@ -40,7 +40,7 @@ const rule = (signal: string, threshold: number) => ({
   signal,
   comparison: signal.endsWith('Signups') ? 'gte' : 'eq',
   threshold,
-  weight: 8,
+  weight: 4,
   missing: 'score',
   missingWeight: 0,
 });
@@ -49,7 +49,7 @@ const POLICY = {
   version: 'synthetic',
   reducedAt: 4,
   reviewAt: 8,
-  reducedFraction: 0.5,
+  reducedFraction: 0.1,
   rules: [rule('torExit', 1), rule('usernamePatternSignups', 3)],
 };
 
@@ -122,12 +122,42 @@ async function expectHeld(userId: string, reasons: string[]) {
 }
 
 describe('signup grant under the exit list and username pattern signals', () => {
-  it('holds a signup from an exit, pays it once on admin release and never again on retry', async () => {
-    const userId = await signUp('ada', 'ada@example.test', network(EXIT_IP));
-    await expectHeld(userId, ['torExit']);
+  /** Three earlier signups on one username pattern, so the next one reaches the count rule. */
+  async function seedPattern() {
+    const first = await signUp('drift410923', 'a@one.example', network(HOME_IP));
+    await signUp('drift775018', 'b@two.example', network(HOME_IP));
+    await signUp('Drift_100200', 'c@three.example', network(HOME_IP));
+    await User.updateOne({ _id: first }, { $set: { isBanned: true } });
+    expect((await read(first)).currentCredits).toBe(1000);
+  }
 
+  async function expectReduced(userId: string, reasons: string[]) {
+    const user = await read(userId);
+    expect(user.currentCredits).toBe(100);
+    expect(user.signupGrantAssessment).toMatchObject({ band: 'reduced', status: 'evaluated', reasons });
+    expect(user.riskScore?.reviewState ?? 'none').toBe('none');
+  }
+
+  it('pays the reduced amount at once for a signup from an exit, and only once', async () => {
+    const userId = await signUp('ada', 'ada@example.test', network(EXIT_IP));
+    await expectReduced(userId, ['torExit']);
     await grant(userId, network(EXIT_IP));
-    await expectHeld(userId, ['torExit']);
+    await expectReduced(userId, ['torExit']);
+  });
+
+  it('pays the reduced amount to the fourth signup on a pattern, across domains and suspended accounts', async () => {
+    await seedPattern();
+    const fourth = await signUp('drift555123', 'd@four.example', network(HOME_IP));
+    await expectReduced(fourth, ['usernamePatternSignups']);
+    expect((await read(fourth)).signupGrantAssessment?.signals).toMatchObject({ usernamePatternSignups: 3 });
+  });
+
+  it('holds a signup with both signals, pays it once on admin release and never again on retry', async () => {
+    await seedPattern();
+    const userId = await signUp('drift555123', 'd@four.example', network(EXIT_IP));
+    await expectHeld(userId, ['torExit', 'usernamePatternSignups']);
+    await grant(userId, network(EXIT_IP));
+    await expectHeld(userId, ['torExit', 'usernamePatternSignups']);
 
     expect(await release(userId)).toBe(1000);
     expect(await release(userId)).toBe(0);
@@ -136,17 +166,19 @@ describe('signup grant under the exit list and username pattern signals', () => 
     expect(await CreditTransaction.countDocuments({ ownerId: userId })).toBe(1);
   });
 
-  it('holds the fourth signup on one username pattern, across domains and suspended accounts', async () => {
-    const first = await signUp('drift410923', 'a@one.example', network(HOME_IP));
-    await signUp('drift775018', 'b@two.example', network(HOME_IP));
-    await signUp('Drift_100200', 'c@three.example', network(HOME_IP));
-    await User.updateOne({ _id: first }, { $set: { isBanned: true } });
-    expect((await read(first)).currentCredits).toBe(1000);
-
-    const fourth = await signUp('drift555123', 'd@four.example', network(HOME_IP));
-    await expectHeld(fourth, ['usernamePatternSignups']);
-    expect((await read(fourth)).signupGrantAssessment?.signals).toMatchObject({ usernamePatternSignups: 3 });
-    expect(await release(fourth)).toBe(1000);
+  it('unlocks the rest of a reduced grant through a verification unlock', async () => {
+    config.signupGrantDripCap = '2000';
+    const userId = await signUp('ada', 'ada@example.test', network(EXIT_IP));
+    await expectReduced(userId, ['torExit']);
+    const unlock = () =>
+      userService.unlockSignupGrant(userId, 'activity', {
+        db: { users: userRepository, creditTransactions: creditTransactionRepository, adminSettings },
+        reason: 'synthetic unlock',
+        validators: { activity: async () => true },
+      });
+    expect((await unlock()).creditsGranted).toBe(2900);
+    expect((await unlock()).creditsGranted).toBe(0);
+    expect((await read(userId)).currentCredits).toBe(3000);
   });
 
   it('pays in full when the exit list is stale or missing', async () => {
@@ -190,17 +222,20 @@ describe('signup grant under the exit list and username pattern signals', () => 
     expect((await read(userId)).name).toBe('Committed');
   });
 
-  it('holds a farm-shaped cohort and pays ordinary, VPN and relay-email signups', async () => {
-    const farm: string[] = [];
+  it('holds accounts with both signals, reduces those with one and pays ordinary signups in full', async () => {
+    const group: string[] = [];
     for (let i = 0; i < 6; i++)
-      farm.push(await signUp(`stone${700100 + i * 37}`, `x@relay${i}.example`, network(EXIT_IP)));
+      group.push(await signUp(`stone${700100 + i * 37}`, `x@relay${i}.example`, network(EXIT_IP)));
     const people = [
       await signUp('ada.marsh', 'ada@example.test', network(HOME_IP)),
       await signUp('ben1987', 'ben@example.test', network('198.51.100.21')),
       await signUp('cleo', 'cleo@vpn-user.example', network('203.0.113.30', { isDatacenter: true, wafAnonIp: true })),
       await signUp('dana_k', 'k3x9q@privaterelay.appleid.com', network('198.51.100.22')),
     ];
-    for (const userId of farm) expect((await read(userId)).signupGrantAssessment?.band).toBe('review');
+    // The count covers earlier signups only, so the pattern signal starts with the fourth.
+    const bands = [];
+    for (const userId of group) bands.push((await read(userId)).signupGrantAssessment?.band);
+    expect(bands).toEqual(['reduced', 'reduced', 'reduced', 'review', 'review', 'review']);
     for (const userId of people) expect((await read(userId)).currentCredits).toBe(1000);
   });
 });

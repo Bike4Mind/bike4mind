@@ -48,7 +48,7 @@ export const SIGNUP_GRANT_RISK_REASON: Readonly<Record<SignupGrantRiskSignal, (v
 
 type HeldAssessment = { status: string; reasons: readonly string[]; signals?: Partial<Record<string, unknown>> };
 
-/** The reasons behind an assessment in the review band, one line each; never empty. */
+/** The reasons behind an assessment in the review or reduced band, one line each; never empty. */
 export function signupGrantHoldReasons(assessment: HeldAssessment): string[] {
   if (assessment.status !== 'evaluated') return ['The signup policy could not be read.'];
   const lines = SIGNUP_GRANT_RISK_SIGNALS.filter(signal => assessment.reasons.includes(signal)).map(signal =>
