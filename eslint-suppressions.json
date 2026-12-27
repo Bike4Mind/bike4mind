@@ -1419,11 +1419,6 @@
       "count": 3
     }
   },
-  "apps/client/pages/api/admin/email/__tests__/whats-new-content.test.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 5
-    }
-  },
   "apps/client/pages/api/admin/email/attempts/[id].ts": {
     "b4m/no-raw-entity-response": {
       "count": 1

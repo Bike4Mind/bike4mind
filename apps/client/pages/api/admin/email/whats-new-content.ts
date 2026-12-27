@@ -1,31 +1,30 @@
 import { ModalModel } from '@bike4mind/database';
 import { modalImageAppUrl } from '@client/server/tools/modalImageUrls';
 import { usableObjectIds } from '@bike4mind/db-core';
-import { ApiKeyScope, EMAIL_CAMPAIGNS_READ, IModalDocument } from '@bike4mind/common';
+import { ApiKeyScope, BadRequestError, EMAIL_CAMPAIGNS_READ, IModalDocument } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
-import { assertDateInRange, assertParseableDate } from '@server/utils/dateParam';
+import { assertDateInRange } from '@server/utils/dateParam';
 import { escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
 import { renderAndSanitize } from '@server/utils/marketingReportRenderer';
 import { MODAL_SAFE_DEFAULT_KEY } from '@bike4mind/services';
+import { z } from 'zod';
+
+const sinceParam = z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional();
 
 /**
  * Fetches recent What's New modals and renders them as HTML for email content
  *
  * Query params:
  * - days: number of days to look back (default: 7)
- * - since: ISO date; only entries published after it. With an explicit days, the later bound wins
+ * - since: ISO date or timestamp with a timezone, exclusive against createdAt.
+ *   With an explicit days, the later bound wins.
  * - ids: comma-separated list of specific modal IDs to fetch (overrides days and since)
  */
 const handler = adminApi({
   adminPermissions: { GET: EMAIL_CAMPAIGNS_READ },
   requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 }).get(async (req, res) => {
-  const {
-    days = '7',
-    ids,
-    since,
-    limit: limitParam = '1',
-  } = req.query as { days?: string; ids?: string; since?: string; limit?: string };
+  const { days = '7', ids, limit: limitParam = '1' } = req.query as { days?: string; ids?: string; limit?: string };
 
   // Look for modals with whats-new related tags
   const whatsNewTags = ['whatsnew', 'whatsNew', 'whats-new', 'whats_new', 'WhatsNew', 'WHATSNEW', 'WHATS_NEW'];
@@ -61,8 +60,12 @@ const handler = adminApi({
     // there is no single sane bound to clamp to.
     assertDateInRange('days', startDate);
 
-    assertParseableDate('since', since);
-    const sinceDate = since ? assertDateInRange('since', new Date(since)) : undefined;
+    const since = sinceParam.safeParse(req.query.since);
+    if (!since.success) {
+      throw new BadRequestError('Invalid since: must be an ISO date or a timestamp with a timezone');
+    }
+
+    const sinceDate = since.data === undefined ? undefined : assertDateInRange('since', new Date(since.data));
     let createdAt: { $gte: Date } | { $gt: Date } = { $gte: startDate };
     if (sinceDate && (!daysExplicit || sinceDate >= startDate)) {
       createdAt = { $gt: sinceDate };
