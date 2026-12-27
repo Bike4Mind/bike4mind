@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ShadowDetectionAccount, ShadowDetectionItem } from '@bike4mind/common';
-import type { CaseBriefAccountRow, LatestUserAuditEntry } from '@bike4mind/database';
+import type { CaseBriefAccountRow, IUserSpendProfile, LatestUserAuditEntry } from '@bike4mind/database';
 import { userService } from '@bike4mind/services';
 import { loadCaseBriefs, type CaseBriefDeps } from './loadCaseBriefs';
 
@@ -63,9 +63,12 @@ function deps(
 ) {
   const fake = {
     loadAccounts: vi.fn(async () => rows),
-    spendByUsers: vi.fn(async () =>
+    spendByUsers: vi.fn(async (): Promise<Record<string, IUserSpendProfile>> =>
       Object.fromEntries(
-        Object.entries(spend).map(([id, totalCredits]) => [id, { firstSpendAt: T0, totalCredits, byModel: [] }])
+        Object.entries(spend).map(([id, totalCredits]) => [
+          id,
+          { firstSpendAt: T0, lastSpendAt: T0, totalCredits, byModel: [] },
+        ])
       )
     ),
     deviceSpread: vi.fn(async () => spread),
@@ -205,6 +208,58 @@ describe('loadCaseBriefs', () => {
       balance: null,
     });
     expect(briefs[0].brief.conclusion).toBe('needs_review');
+  });
+
+  it("sums the case's spend by model across its members, with the first and last charge", async () => {
+    const fake = deps(FARM_ROWS);
+    const at = (hour: number) => new Date(`2026-11-01T${String(hour).padStart(2, '0')}:00:00Z`);
+    const model = (name: string | null, credits: number, events: number) => ({ model: name, credits, events });
+    fake.spendByUsers.mockResolvedValue({
+      u1: {
+        firstSpendAt: at(13),
+        lastSpendAt: at(20),
+        totalCredits: 700,
+        byModel: [model('m-a', 500, 5), model('m-b', 200, 2)],
+      },
+      u2: {
+        firstSpendAt: at(14),
+        lastSpendAt: at(22),
+        totalCredits: 550,
+        byModel: [model('m-a', 300, 3), ...['m-c', 'm-d', 'm-e', 'm-f', null].map(name => model(name, 50, 1))],
+      },
+    });
+
+    const { briefs } = await loadCaseBriefs(farmInput(), fake);
+
+    expect(fake.spendByUsers).toHaveBeenCalledTimes(1);
+    expect(briefs[0].brief.usage).toEqual({
+      credits: 1250,
+      chargedAccounts: 2,
+      firstChargeAt: at(13),
+      lastChargeAt: at(22),
+      models: [
+        { model: 'm-a', credits: 800, calls: 8 },
+        { model: 'm-b', credits: 200, calls: 2 },
+        { model: null, credits: 50, calls: 1 },
+        { model: 'm-c', credits: 50, calls: 1 },
+        { model: 'm-d', credits: 50, calls: 1 },
+      ],
+      otherCredits: 100,
+    });
+    expect(briefs[1].brief.usage).toMatchObject({ credits: 1250, chargedAccounts: 2 });
+  });
+
+  it('gives a case with no spend an empty usage summary', async () => {
+    const { briefs } = await loadCaseBriefs(farmInput(), deps(FARM_ROWS));
+
+    expect(briefs[0].brief.usage).toEqual({
+      credits: 0,
+      chargedAccounts: 0,
+      firstChargeAt: null,
+      lastChargeAt: null,
+      models: [],
+      otherCredits: 0,
+    });
   });
 
   it('propagates a failed account read so the caller decides how to degrade', async () => {

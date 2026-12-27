@@ -12,6 +12,7 @@ import {
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
 import type { DetectionCaseAccountRow } from '@client/app/hooks/data/shadowDetections';
 import { DataTable, StatusChip, formatUtc, relativeTime, type AdminReasonDraft, type DataColumn } from './shared';
+import { DetectionCaseUsageSummary } from './DetectionCaseUsage';
 
 /**
  * The deterministic case brief on the Detections page (built server-side by
@@ -325,6 +326,7 @@ export const DetectionCaseBriefSection: React.FC<{
         <Typography level="title-sm">Case brief</Typography>
         <CaseBriefChip brief={brief} testId="detection-case-brief-conclusion" />
       </Stack>
+      {brief.usage && <DetectionCaseUsageSummary usage={brief.usage} memberCount={brief.members.length} now={now} />}
       <List
         marker="disc"
         size="sm"

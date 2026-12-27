@@ -423,6 +423,7 @@ export type IUsageEventModel = Model<IUsageEventDocument>;
 /** An account's spend from spendProfileByUsers. */
 export type IUserSpendProfile = {
   firstSpendAt: Date;
+  lastSpendAt: Date;
   totalCredits: number;
   /** Largest first; `model` is null for spend recorded without one. */
   byModel: { model: string | null; credits: number; events: number }[];
@@ -635,6 +636,7 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
         credits: number;
         events: number;
         firstAt: Date;
+        lastAt: Date;
       }>([
         { $match: { userId: { $in: userIds }, createdAt: { $gte: since } } },
         { $match: { $expr: { $gt: [credits, 0] } } },
@@ -644,6 +646,7 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
             credits: { $sum: credits },
             events: { $sum: 1 },
             firstAt: { $min: '$createdAt' },
+            lastAt: { $max: '$createdAt' },
           },
         },
       ])
@@ -651,8 +654,14 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
     const profiles: Record<string, IUserSpendProfile> = {};
     for (const row of rows) {
       const id = String(row._id.userId);
-      const profile = (profiles[id] ??= { firstSpendAt: row.firstAt, totalCredits: 0, byModel: [] });
+      const profile = (profiles[id] ??= {
+        firstSpendAt: row.firstAt,
+        lastSpendAt: row.lastAt,
+        totalCredits: 0,
+        byModel: [],
+      });
       if (row.firstAt < profile.firstSpendAt) profile.firstSpendAt = row.firstAt;
+      if (row.lastAt > profile.lastSpendAt) profile.lastSpendAt = row.lastAt;
       profile.totalCredits += row.credits;
       profile.byModel.push({ model: row._id.model ?? null, credits: row.credits, events: row.events });
     }

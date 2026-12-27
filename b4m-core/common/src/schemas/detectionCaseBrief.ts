@@ -127,11 +127,28 @@ export const detectionCaseMemberSchema = z.object({
 });
 export type DetectionCaseMember = z.infer<typeof detectionCaseMemberSchema>;
 
+export const DETECTION_CASE_USAGE_TOP_MODELS = 5;
+
+/** The case's 30-day spend across all its members, from the same usage events as each account's `spent30d`. */
+export const detectionCaseUsageSchema = z.object({
+  credits: z.number(),
+  chargedAccounts: z.number().int(),
+  firstChargeAt: z.date().nullable(),
+  lastChargeAt: z.date().nullable(),
+  /** Largest first, at most DETECTION_CASE_USAGE_TOP_MODELS; `model` is null for spend recorded without one. */
+  models: z.array(z.object({ model: z.string().nullable(), credits: z.number(), calls: z.number().int() })),
+  /** Credits on models not in `models`. */
+  otherCredits: z.number(),
+});
+export type DetectionCaseUsage = z.infer<typeof detectionCaseUsageSchema>;
+
 const briefBase = {
   /** One line for the table row. */
   headline: z.string(),
   reasons: z.array(detectionCaseReasonSchema),
   members: z.array(detectionCaseMemberSchema),
+  /** Set by loadCaseBriefs; absent where the brief is built without the spend read. */
+  usage: detectionCaseUsageSchema.optional(),
 };
 
 export const detectionCaseBriefSchema = z.discriminatedUnion('conclusion', [

@@ -1,6 +1,8 @@
 import {
+  DETECTION_CASE_USAGE_TOP_MODELS,
   emailDomainOf,
   type DetectionCaseAccount,
+  type DetectionCaseUsage,
   type DetectionCaseBriefEntry,
   type ShadowDetectionAccount,
   type ShadowDetectionBurstPeers,
@@ -33,6 +35,8 @@ import { buildDetectionCaseBrief, type CaseBriefAccountInput } from './caseBrief
  */
 
 const SPEND_LOOKBACK_MS = 30 * 24 * 60 * 60_000;
+// Per account; models past this fold into the case's otherCredits.
+const SPEND_MODELS_PER_ACCOUNT = 10;
 const COMMON_DEVICE_MIN_NETWORKS = userService.DEFAULT_DEVICE_LINK_POLICY.commonDeviceMinNetworks;
 
 /** Evidence a brief can be built without: a failed read withholds what it proves. */
@@ -51,7 +55,7 @@ export type CaseBriefDeps = CampaignReadDeps & {
 export const liveCaseBriefDeps: CaseBriefDeps = {
   ...liveCampaignReadDeps,
   loadAccounts: ids => loadCaseBriefAccounts(ids),
-  spendByUsers: (ids, since) => usageEventRepository.spendProfileByUsers(ids, since, 1),
+  spendByUsers: (ids, since) => usageEventRepository.spendProfileByUsers(ids, since, SPEND_MODELS_PER_ACCOUNT),
   deviceSpread: (devices, keys) =>
     measureDeviceNetworkSpread(devices, keys, COMMON_DEVICE_MIN_NETWORKS, liveDeviceLinkReaders),
   now: () => new Date(),
@@ -100,6 +104,36 @@ function toBriefInput(
     signupAsn: row?.signupAsn ?? null,
     hostingNetwork: row?.hostingNetwork ?? null,
     campaign,
+  };
+}
+
+function caseUsage(profiles: readonly IUserSpendProfile[]): DetectionCaseUsage {
+  const byModel = new Map<string | null, { model: string | null; credits: number; calls: number }>();
+  let credits = 0;
+  let firstChargeAt: Date | null = null;
+  let lastChargeAt: Date | null = null;
+  for (const profile of profiles) {
+    credits += profile.totalCredits;
+    if (!firstChargeAt || profile.firstSpendAt < firstChargeAt) firstChargeAt = profile.firstSpendAt;
+    if (!lastChargeAt || profile.lastSpendAt > lastChargeAt) lastChargeAt = profile.lastSpendAt;
+    for (const { model, credits: modelCredits, events } of profile.byModel) {
+      const entry = byModel.get(model) ?? { model, credits: 0, calls: 0 };
+      entry.credits += modelCredits;
+      entry.calls += events;
+      byModel.set(model, entry);
+    }
+  }
+  const models = [...byModel.values()]
+    .sort((a, b) => b.credits - a.credits || (a.model ?? '').localeCompare(b.model ?? ''))
+    .slice(0, DETECTION_CASE_USAGE_TOP_MODELS);
+  const listed = models.reduce((sum, entry) => sum + entry.credits, 0);
+  return {
+    credits,
+    chargedAccounts: profiles.length,
+    firstChargeAt,
+    lastChargeAt,
+    models,
+    otherCredits: Math.max(0, credits - listed),
   };
 }
 
@@ -175,7 +209,9 @@ export async function loadCaseBriefs(
       .filter(id => !item.userIds.includes(id))
       .flatMap(id => facts.get(id) ?? [])
       .map(fact => toBriefInput(fact, 'peer'));
-    return { detectionId: item.id, members: [...named, ...peers], links: item.group?.links };
+    const members = [...named, ...peers];
+    const usage = caseUsage(members.flatMap(member => spend[member.account.userId] ?? []));
+    return { detectionId: item.id, members, links: item.group?.links, usage };
   });
   const isCommonDevice = await commonDeviceGuard(
     facts,
@@ -183,9 +219,9 @@ export async function loadCaseBriefs(
     deps,
     input.onEvidenceReadError
   );
-  const briefs = cases.map(({ detectionId, members, links }) => ({
+  const briefs = cases.map(({ detectionId, members, links, usage }) => ({
     detectionId,
-    brief: buildDetectionCaseBrief(members, { isCommonDevice, links }),
+    brief: { ...buildDetectionCaseBrief(members, { isCommonDevice, links }), usage },
   }));
   return { caseAccounts: [...facts.values()].map(fact => fact.account), briefs };
 }

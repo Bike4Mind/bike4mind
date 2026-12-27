@@ -331,7 +331,7 @@ describe('UsageEventRepository', () => {
     const backdate = (requestId: string, createdAt: Date) =>
       UsageEvent.collection.updateOne({ requestId }, { $set: { createdAt } });
 
-    it('sums spend per model, counts written-off credits, and finds the first spend', async () => {
+    it('sums spend per model, counts written-off credits, and finds the first and last spend', async () => {
       await record({ requestId: 'a1', userId: 'u1', model: 'm-big', creditsCharged: 40 });
       await record({ requestId: 'a2', userId: 'u1', model: 'm-big', creditsCharged: 10, writtenOffCredits: 5 });
       await record({ requestId: 'a3', userId: 'u1', model: 'm-small', creditsCharged: 3 });
@@ -348,6 +348,7 @@ describe('UsageEventRepository', () => {
 
       expect(Object.keys(profiles)).toEqual(['u1']);
       expect(profiles.u1.firstSpendAt).toEqual(new Date('2026-10-03T00:00:00Z'));
+      expect(profiles.u1.lastSpendAt).toEqual(new Date('2026-10-05T00:00:00Z'));
       expect(profiles.u1.totalCredits).toBe(58);
       expect(profiles.u1.byModel).toEqual([
         { model: 'm-big', credits: 55, events: 2 },
@@ -369,6 +370,7 @@ describe('UsageEventRepository', () => {
         credits: 10,
         events: 1,
         firstAt: since,
+        lastAt: since,
       }));
       const query = UsageEvent.aggregate<(typeof rows)[number]>([]);
       const execute = vi
