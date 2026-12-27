@@ -25,6 +25,10 @@ const mocks = vi.hoisted(() => ({
 }));
 mocks.consume.mockImplementation(async () => ({ refund: mocks.refund }));
 
+const recordListing = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  recordExploreListingChange: recordListing,
+}));
 vi.mock('@server/auth/assertOutboundActionAllowed', () => ({ assertOutboundActionAllowed: mocks.assertOutbound }));
 vi.mock('@bike4mind/server-utils/middlewares/featureFlag', () => ({ isFeatureEnabled: mocks.exploreEnabled }));
 vi.mock('@bike4mind/server-utils/utils/publishThumbnails', () => ({
@@ -530,6 +534,32 @@ describe('listing a page in Explore', () => {
     await updatePublishedPage({ user: OWNER, logger, publicId: 'pub-1', patch: { visibility: 'public' } });
     expect(artifact.visibility).toBe('public');
     expect(artifact.listedInExplore).toBe(false);
+  });
+
+  it.each([
+    ['the owner lists it', { listedInExplore: true }, {}, OWNER, 'added', 'owner'],
+    ['the owner unlists it', { listedInExplore: false }, { listedInExplore: true }, OWNER, 'removed', 'owner'],
+    [
+      'a manager unlists it',
+      { listedInExplore: false },
+      { listedInExplore: true },
+      { id: 'admin-1', isAdmin: true },
+      'removed',
+      'manager',
+    ],
+    ['it leaves public', { visibility: 'private' }, { listedInExplore: true }, OWNER, 'removed', 'not_public'],
+  ])('logs one listing change when %s', async (_label, patch, page, user, change, reason) => {
+    await patchPage(patch, page, user);
+    expect(recordListing.mock.calls).toEqual([[{ publicId: 'pub-1', change, reason, userId: String(user.id) }]]);
+  });
+
+  it.each([
+    ['an unrelated edit', { title: 'New' }, { listedInExplore: true }],
+    ['listing a listed page', { listedInExplore: true }, { listedInExplore: true }],
+    ['listing a private page', { listedInExplore: true }, { visibility: 'private' }],
+  ])('logs no listing change for %s', async (_label, patch, page) => {
+    await patchPage(patch, page);
+    expect(recordListing).not.toHaveBeenCalled();
   });
 
   it('treats listing as widening exposure, and unlisting as not', async () => {

@@ -1,3 +1,4 @@
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import { ownerBoundAgentUpdatePermission } from './ownerBoundAgentUpdatePermission';
 import bcrypt from 'bcryptjs';
 import { VISIBILITY_ORDER, normalizePublishTags, parseShareImageUrl, type PublishVisibility } from '@bike4mind/common';
@@ -217,6 +218,7 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
   // An Explore card carries the owner's name and avatar, so only the signed-in owner can list a page;
   // a manager, an admin or the owner's API key can only unlist it.
+  const wasListed = !!artifact.listedInExplore;
   const turnsOnExplore = !!input.patch.listedInExplore && !artifact.listedInExplore;
   if (turnsOnExplore && isOfficialPost(artifact)) {
     fail(ForbiddenError, 'forbidden', 'An official post cannot be listed under its author in Explore');
@@ -447,6 +449,15 @@ export async function updatePublishedPage(input: UpdatePublishedPageInput): Prom
   }
 
   await recordOfficialPostChange('updated', artifact, String(user.id));
+  if (wasListed !== !!artifact.listedInExplore) {
+    const chosenBy = artifact.ownerId === String(user.id) ? 'owner' : 'manager';
+    await recordExploreListingChange({
+      publicId,
+      change: wasListed ? 'removed' : 'added',
+      reason: isOpenPublicNow ? chosenBy : 'not_public',
+      userId: String(user.id),
+    });
+  }
 
   // Any change to the CACHED public response must purge the CDN or the stale copy serves until its
   // TTL: (a) leaving open-public, (b) the embed allowlist (frame-ancestors CSP) while open-public,

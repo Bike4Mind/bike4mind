@@ -24,6 +24,8 @@ export interface PurgedPublishedArtifact {
 /** An org-tier artifact handed to `ownerId`, its last publisher, instead of being removed. */
 export interface TransferredPublishedArtifact extends PurgedPublishedArtifact {
   ownerId: string;
+  /** The handover took it out of Explore. */
+  wasListedInExplore: boolean;
 }
 
 export interface PurgeOwnerPublishedArtifactsResult {
@@ -66,8 +68,8 @@ export async function findTransferableOrgArtifacts(ownerId: string): Promise<Tra
     deletedAt: null,
     lastPublishedBy: { $nin: [null, ownerId] },
   })
-    .select('publicId tier scopeId slug visibility source.kind lastPublishedBy')
-    .lean<(PurgedPublishedArtifact & { lastPublishedBy: string })[]>();
+    .select('publicId tier scopeId slug visibility source.kind lastPublishedBy listedInExplore')
+    .lean<(PurgedPublishedArtifact & { lastPublishedBy: string; listedInExplore?: boolean })[]>();
   if (candidates.length === 0) return [];
 
   const publisherIds = [...new Set(candidates.map(a => a.lastPublishedBy))].filter(id => OBJECT_ID_HEX.test(id));
@@ -80,7 +82,7 @@ export async function findTransferableOrgArtifacts(ownerId: string): Promise<Tra
   const orgOf = new Map(publishers.map(u => [String(u._id), u.organizationId ? String(u.organizationId) : null]));
   return candidates
     .filter(a => orgOf.get(a.lastPublishedBy) === String(a.scopeId))
-    .map(({ publicId, tier, scopeId, slug, visibility, source, lastPublishedBy }) => ({
+    .map(({ publicId, tier, scopeId, slug, visibility, source, lastPublishedBy, listedInExplore }) => ({
       publicId,
       tier,
       scopeId,
@@ -88,6 +90,7 @@ export async function findTransferableOrgArtifacts(ownerId: string): Promise<Tra
       visibility,
       source: { kind: source.kind },
       ownerId: lastPublishedBy,
+      wasListedInExplore: !!listedInExplore,
     }));
 }
 

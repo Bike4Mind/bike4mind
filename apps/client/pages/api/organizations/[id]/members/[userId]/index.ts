@@ -1,3 +1,4 @@
+import { trackExploreListingHandover } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import { z } from 'zod';
 import { publishedArtifactRepository } from '@bike4mind/database/content';
 import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
@@ -49,6 +50,8 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES }).delete(async
     throw new ForbiddenError('Content transfer is not available to API keys');
   }
   const removedUserId = req.query.userId as string;
+
+  const recordExploreHandover = await trackExploreListingHandover(String(req.query.id), removedUserId, req.logger);
 
   // The transfer runs first, while the member still passes the membership checks, and shares the
   // transaction with the removal: a failed transfer leaves the member and their content untouched.
@@ -127,6 +130,7 @@ const handler = baseApi({ requiredScopes: DATA_LAKE_SHARE_SCOPES }).delete(async
   // After the commit, so a retried transaction cannot mail twice. Shares on personal lakes are not
   // the org's to revoke; their owners are told instead.
   await refreshSeatEntitlements(removedUserId);
+  await recordExploreHandover();
   const personalLakeSharesKept = await reportAndNotifyKeptPersonalLakeShares(removedUserId, organization, req.logger);
 
   await logEvent(

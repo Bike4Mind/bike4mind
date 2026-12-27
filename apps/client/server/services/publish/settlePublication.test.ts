@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
   organizationAudience: vi.fn(),
 }));
 
+const recordListing = vi.hoisted(() => vi.fn());
+vi.mock('@bike4mind/server-utils/services/publish/exploreListingLog', () => ({
+  recordExploreListingChange: recordListing,
+}));
 vi.mock('@bike4mind/database', () => ({
   PERSONAL_PUBLICATION_FILTER: { publishedAs: { $ne: 'organization' } },
   PublishedArtifact: {
@@ -185,6 +189,17 @@ describe('settlePublication - re-publish rewrites the existing record in place',
     await settlePublication(input({ visibility: 'public' }));
     expect(writeCall()[1].$set).not.toHaveProperty('discoverable');
     expect(writeCall()[1].$set).not.toHaveProperty('listedInExplore');
+  });
+
+  it('logs a listing change only when a re-publish takes a listed page out of Explore', async () => {
+    mocks.findOneLean.mockResolvedValue(existingRow({ visibility: 'public', listedInExplore: true }));
+    await settlePublication(input({ visibility: 'public' }));
+    expect(recordListing).not.toHaveBeenCalled();
+
+    await settlePublication(input({ visibility: 'private' }));
+    expect(recordListing.mock.calls).toEqual([
+      [{ publicId: 'live1', change: 'removed', reason: 'not_public', userId: OWNER }],
+    ]);
   });
 
   it("quota replaces the row's OLD tier and scope, not the requested ones", async () => {
