@@ -229,12 +229,17 @@ describe('readSlackChannelLog input checks', () => {
   );
 
   it.each(badNames)('refuses the name %j with no lookup and no call', async name => {
-    const { deps, read, discover } = setup();
+    const { deps, read } = setup();
     expect(await read({ name })).toEqual({ status: 'unavailable' });
-    expect(await discover(['random', name])).toEqual({ status: 'unavailable' });
     expect(loadSlackUserLink).not.toHaveBeenCalled();
     expect(deps.store.takeFromCallBudget).not.toHaveBeenCalled();
     expect(searchMessages).not.toHaveBeenCalled();
+  });
+
+  it.each(badNames)('keeps the name %j out of the query and leaves out the others', async name => {
+    const { discover } = setup();
+    await discover([name, 'random']);
+    expect(query()).toBe('after:2026-02-07 -in:#random');
   });
 
   it.each([

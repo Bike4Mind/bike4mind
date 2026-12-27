@@ -72,11 +72,11 @@ export async function readSlackChannelLog(
   { store, loadSearch, clock, random }: ChannelLogDeps = defaultDeps
 ): Promise<SlackChannelLogResult | SlackLogChannelsResult> {
   const { channel } = request;
-  const excludeNames = channel ? [] : (request.excludeNames ?? []).slice(0, MAX_EXCLUDED_NAMES);
+  // A name that cannot be a search term is only not left out; its channel may come back.
+  const excludeNames = channel ? [] : (request.excludeNames ?? []).filter(isChannelName).slice(0, MAX_EXCLUDED_NAMES);
   if (channel !== undefined && !(isChannelId(channel?.id) && isChannelName(channel?.name))) {
     return { status: 'unavailable' };
   }
-  if (!excludeNames.every(isChannelName)) return { status: 'unavailable' };
 
   const link = await openPersonSlack(request);
   if (link.status !== 'connected') return { status: link.status };
