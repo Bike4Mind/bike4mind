@@ -12,6 +12,7 @@ export const SIGNUP_GRANT_UNLOCK_REASONS = [
   'activity_drip',
   'subscription',
   'credit_purchase',
+  'settled_payment',
 ] as const;
 
 export type SignupGrantUnlockReason = (typeof SIGNUP_GRANT_UNLOCK_REASONS)[number];
@@ -78,6 +79,12 @@ export interface SignupGrant {
    */
   blocked?: { at: Date };
 }
+
+/**
+ * GET /api/users/me/signup-grant-hold: whether the grant policy holds the caller's signup tranche, and whether a
+ * settled payment releases it. Says nothing about why; the assessment is admin-only.
+ */
+export type SignupGrantHoldResponse = { hold: { unlocksAfterPayment: boolean } | null };
 
 /** Whether an admin has stopped grants and rewards for this account (see SignupGrant.blocked). */
 export const isSignupGrantBlocked = (user: { signupGrant?: Pick<SignupGrant, 'blocked'> | null }): boolean =>

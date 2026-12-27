@@ -85,6 +85,12 @@ export function isSignupGrantBudgetPaused(
 /** Shown wherever the budget pause is explained, so the welcome card and the composer cannot drift. */
 export const SIGNUP_GRANT_BUDGET_PAUSE_COPY = 'Your free credits are being prepared.';
 
+/** Shown wherever a signup grant hold is explained. It never says what was checked. */
+export function signupGrantLockedCopy({ unlocksAfterPayment }: { unlocksAfterPayment: boolean }): string {
+  const unlock = unlocksAfterPayment ? ' Buying credits or starting a plan unlocks them once the payment settles.' : '';
+  return `Your free credits are locked.${unlock} If you think this is a mistake, contact support.`;
+}
+
 /** Which review is holding the starter grant: this account alone, or its email domain. */
 export type SignupReviewHold = 'risk_review' | 'domain';
 

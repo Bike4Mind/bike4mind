@@ -42,6 +42,18 @@ describe('zeroCreditReason', () => {
     );
   });
 
+  it.each([
+    [
+      true,
+      'Your free credits are locked. Buying credits or starting a plan unlocks them once the payment settles. If you think this is a mistake, contact support.',
+    ],
+    [false, 'Your free credits are locked. If you think this is a mistake, contact support.'],
+  ])('says the grant is locked, promising a payment unlock only when one works (%s)', (unlocksAfterPayment, copy) => {
+    const lockedGrant = { unlocksAfterPayment };
+    expect(zeroCreditReason({ awaitingVerification: false, lockedGrant, personal: true })).toBe(copy);
+    expect(zeroCreditReason({ awaitingVerification: false, lockedGrant, personal: false })).toMatch(/organization/i);
+  });
+
   it('says the personal balance is spent otherwise', () => {
     expect(zeroCreditReason({ awaitingVerification: false, personal: true })).toBe("You've used all of your credits.");
   });

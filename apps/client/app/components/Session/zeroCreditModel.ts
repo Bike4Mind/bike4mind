@@ -1,4 +1,5 @@
 import {
+  signupGrantLockedCopy,
   signupReviewSubject,
   SIGNUP_GRANT_BUDGET_PAUSE_COPY,
   type SignupReviewHold,
@@ -9,6 +10,7 @@ export function zeroCreditReason({
   awaitingVerification,
   budgetPaused,
   heldForReview,
+  lockedGrant,
   personal,
 }: {
   awaitingVerification: boolean;
@@ -16,6 +18,8 @@ export function zeroCreditReason({
   budgetPaused?: boolean;
   /** Verified, with the starter grant held by a review. Never true together with awaitingVerification. */
   heldForReview?: SignupReviewHold | null;
+  /** The grant policy is holding the signup credits (useSignupGrantHold). */
+  lockedGrant?: { unlocksAfterPayment: boolean } | null;
   /** The spent balance is the user's own, not an organization's. */
   personal: boolean;
 }): string {
@@ -23,5 +27,6 @@ export function zeroCreditReason({
   if (awaitingVerification) return 'Your free credits are held until you verify your email.';
   if (budgetPaused) return SIGNUP_GRANT_BUDGET_PAUSE_COPY;
   if (heldForReview) return `Your free credits are on hold while we review ${signupReviewSubject(heldForReview)}.`;
+  if (lockedGrant) return signupGrantLockedCopy(lockedGrant);
   return "You've used all of your credits.";
 }

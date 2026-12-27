@@ -452,7 +452,7 @@ export type UserLinkState = {
   currentCredits: number;
 };
 
-// A held review tranche is paid only by the admin approve path, so automatic approval skips it.
+// Approving never pays a held review tranche, so an account leaves the queue only once it is paid.
 // Keep in sync with userService.isSignupGrantHeldForReview.
 const heldReviewTrancheFilter: mongoose.QueryFilter<IUserDocument> = {
   'signupGrantAssessment.band': 'review',
@@ -1895,11 +1895,17 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     await this.model.updateOne({ _id: userId, paymentRiskEventAt: null }, { $set: { paymentRiskEventAt: at } }).exec();
   }
 
-  async findPendingRiskReviewIds(options: { checkedBefore: Date; limit: number }): Promise<string[]> {
+  async findPendingRiskReviewIds(options: {
+    checkedBefore: Date;
+    limit: number;
+    heldGrants: boolean;
+  }): Promise<string[]> {
     const rows = await this.model
       .find(
         {
-          'riskScore.reviewState': 'pending',
+          ...(options.heldGrants
+            ? { $or: [{ 'riskScore.reviewState': 'pending' }, heldReviewTrancheFilter] }
+            : { 'riskScore.reviewState': 'pending', $nor: [heldReviewTrancheFilter] }),
           // Accounts autoApproveRiskReview can never approve stay out, so they do not spend a capped sweep's budget.
           riskReviewReopenedAt: null,
           isBanned: { $ne: true },
@@ -1907,7 +1913,6 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
           'moderation.status': { $ne: 'suspended' },
           'signupGrant.unlockForfeited': null,
           paymentRiskEventAt: null,
-          $nor: [heldReviewTrancheFilter],
           // $not also matches a review never evaluated (no field), which sorts first.
           riskReviewAutoCheckedAt: { $not: { $gte: options.checkedBefore } },
         },

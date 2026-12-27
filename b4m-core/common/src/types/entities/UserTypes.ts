@@ -1480,9 +1480,10 @@ export interface IUserRepository
   recordPaymentRiskEvent: (userId: string, at: Date) => Promise<void>;
   /**
    * Ids of pending reviews the auto-approval rules can still act on and that were not evaluated since
-   * `checkedBefore`, least recently evaluated first.
+   * `checkedBefore`, least recently evaluated first. `heldGrants` adds the accounts whose signup tranche the
+   * grant policy holds, whatever their review state; without it they are left out, pending or not.
    */
-  findPendingRiskReviewIds: (options: { checkedBefore: Date; limit: number }) => Promise<string[]>;
+  findPendingRiskReviewIds: (options: { checkedBefore: Date; limit: number; heldGrants: boolean }) => Promise<string[]>;
   /** Stamp riskReviewAutoCheckedAt, so the next sweep page and run move on to other accounts. */
   markRiskReviewAutoChecked: (userIds: string[], at: Date) => Promise<void>;
   /**

@@ -132,7 +132,7 @@ describe('SignupGrantPendingCard', () => {
 
   it('names every reason a tranche is held for review, and never calls it paid', () => {
     const reasons = ['Signed up from a Tor exit', '12 other signups this week share this username pattern'];
-    ready({ ...GRANTED, reviewHold: { queued: true, reasons } });
+    ready({ ...GRANTED, reviewHold: { queued: true, unlocksAfterPayment: true, reasons } });
     renderCard();
     expect(screen.getByTestId('pending-credits-chip-review')).toHaveTextContent('Held for review');
     expect(screen.getByTestId('pending-credits-stage')).toHaveTextContent('Signup tranche held');
@@ -140,10 +140,25 @@ describe('SignupGrantPendingCard', () => {
   });
 
   it('does not claim a review for an unreadable policy', () => {
-    ready({ ...GRANTED, reviewHold: { queued: false, reasons: ['The signup policy could not be read.'] } });
+    ready({
+      ...GRANTED,
+      reviewHold: { queued: false, unlocksAfterPayment: false, reasons: ['The signup policy could not be read.'] },
+    });
     renderCard();
     expect(screen.getByTestId('pending-credits-chip-review')).toHaveTextContent(/^Held$/);
     expect(screen.getByTestId('pending-credits-held-because')).toHaveTextContent('could not be read');
+  });
+
+  it.each([true, false])('notes the payment unlock only when one works (%s)', unlocksAfterPayment => {
+    ready({
+      ...GRANTED,
+      reviewHold: { queued: true, unlocksAfterPayment, reasons: ['Signed up from a Tor exit'] },
+      heldUnlock: { reason: 'subscription', releaseAt: '2026-11-04T10:00:00.000Z' },
+    });
+    renderCard();
+    expect(!!screen.queryByText('Unlocks automatically after a settled payment.')).toBe(unlocksAfterPayment);
+    // The recheck date is not a payout date while the review holds the tranche.
+    expect(screen.queryByTestId('pending-credits-held-unlock')).not.toBeInTheDocument();
   });
 
   it('says why a tranche was reduced without calling it held', () => {
