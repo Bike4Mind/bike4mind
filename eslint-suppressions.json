@@ -567,7 +567,7 @@
   },
   "apps/client/app/components/Knowledge/KnowledgeViewer.tsx": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 4
+      "count": 3
     }
   },
   "apps/client/app/components/Knowledge/PythonArtifactViewer.tsx": {
