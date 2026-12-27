@@ -277,12 +277,15 @@ export async function cleanupOrganizationRetention(
   }
 
   // Documents follow the uploaded files policy too, aged by their last edit.
-  if (versionCutoff && remaining > 0 && Date.now() < deadline) {
+  // They use what the files left over, never the share kept for the chats and generated media below.
+  const reservedForLater = phaseLimit * (Number(policy.chats !== null) + Number(policy.media !== null));
+  const documentLimit = Math.min(phaseLimit, remaining - reservedForLater);
+  if (versionCutoff && documentLimit > 0 && Date.now() < deadline) {
     const expired = expiredLiveDocumentFilter(organizationId, versionCutoff);
     const documents = await LiveDocumentModel.find(expired)
       .select('_id')
       .sort({ updatedAt: 1, _id: 1 })
-      .limit(Math.min(remaining, phaseLimit))
+      .limit(documentLimit)
       .maxTimeMS(Math.max(1, Math.min(RETENTION_QUERY_MS, deadline - Date.now())))
       .lean();
     for (const { _id } of documents) {

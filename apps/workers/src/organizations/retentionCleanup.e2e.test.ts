@@ -199,6 +199,29 @@ describe('explicit organization retention on disposable data', () => {
       await OrganizationAuditEventModel.countDocuments({ targetId: `files:live_document:${expired}:policy:1` })
     ).toBe(1);
   });
+  it('leaves room for chats when files and documents both have a backlog', async () => {
+    await Organization.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(orgId) },
+      { $set: { retentionPolicy: { chats: 1, files: 1, media: null } } }
+    );
+    for (let i = 0; i < 30; i++) await file(orgId);
+    await LiveDocumentModel.collection.insertMany(
+      Array.from({ length: 30 }, () => ({
+        organizationId: orgId,
+        title: 'Agenda',
+        createdBy: ownerId,
+        everyoneRole: null,
+        createdAt: old,
+        updatedAt: old,
+        deletedAt: null,
+        deletedBy: null,
+      }))
+    );
+    await message(await notebook(orgId));
+    expect(await cleanupOrganizationRetention(orgId, options())).toMatchObject({ chats: 1, files: 25 });
+    // The files' backlog is nearly gone, so the documents get their turn.
+    expect((await cleanupOrganizationRetention(orgId, options())).files).toBeGreaterThan(5);
+  });
   it('does nothing for forever or absent policies', async () => {
     await message(await notebook(orgId));
     await file(orgId);

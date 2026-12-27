@@ -94,9 +94,11 @@ export async function listLiveDocuments(
     const status = statuses[index];
     return status === 'turned_off' ? [] : [{ id, name, status }];
   });
-  // The list is also the way to the deleted documents, so it stays while there is one to restore.
-  if (offered.length === 0 && items.length === 0 && (deleted || !(await LiveDocumentModel.exists(filterFor(true)))))
-    throw new NotFoundError('Not found');
+  // An empty page is not an empty list: there may be earlier pages, or deleted documents to restore.
+  if (offered.length === 0 && items.length === 0) {
+    const reachable = await LiveDocumentModel.exists({ $or: [filterFor(false), filterFor(true)] });
+    if (!reachable) throw new NotFoundError('Not found');
+  }
   return { organizations: offered, items, hasMore: found.length > LIVE_DOCUMENT_PAGE_SIZE };
 }
 

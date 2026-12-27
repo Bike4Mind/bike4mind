@@ -163,7 +163,12 @@ export async function restoreLiveDocument(user: IUserDocument, id: string): Prom
     if (!deletedAt) return;
     // Past its 30 days it is gone, even if the clean-up has not reached it yet.
     if (deletedAt < liveDocumentEraseCutoff()) throw liveDocumentNotFound();
-    await setWithoutTouching(current, { deletedAt: null, deletedBy: null });
+    // Counts as an edit: with its old date, a files retention policy could erase it again within the hour.
+    await LiveDocumentModel.updateOne(
+      { _id: current.document._id },
+      { $set: { deletedAt: null, deletedBy: null } },
+      { session: current.session, runValidators: true }
+    );
     await current.record('live_document.restored');
   });
 }

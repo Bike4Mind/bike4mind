@@ -25,7 +25,11 @@ import { LiveDocumentModel } from '@bike4mind/database/models/content/LiveDocume
 import { LiveDocumentRoleModel } from '@bike4mind/database/models/content/LiveDocumentRoleModel';
 import { orgArtifactRoleRepository } from '@bike4mind/database/models/content/OrgArtifactRoleModel';
 import { holdOrganization } from '@bike4mind/database/models/content/organizationHold';
-import { cleanupLiveDocuments } from '@bike4mind/server-utils/liveDocuments/cleanup';
+import {
+  cleanupLiveDocuments,
+  eraseLiveDocument,
+  expiredLiveDocumentFilter,
+} from '@bike4mind/server-utils/liveDocuments/cleanup';
 import { Subscription } from '@bike4mind/server-utils/models/Subscription';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
@@ -336,14 +340,16 @@ describe('access', () => {
     expect((await setEveryone('creator', 'manage')).status).toBe(422);
   });
 
-  it('does not count as an edit, and renaming does', async () => {
+  it('does not count as an edit, and renaming and restoring do', async () => {
     const before = (await stored())!.updatedAt;
     await setEveryone('creator', 'view');
     await remove('creator');
-    await bringBack('creator');
     expect((await stored())!.updatedAt).toEqual(before);
+    await bringBack('creator');
+    const restored = (await stored())!.updatedAt;
+    expect(restored.getTime()).toBeGreaterThan(before.getTime());
     await rename('creator');
-    expect((await stored())!.updatedAt.getTime()).toBeGreaterThan(before.getTime());
+    expect((await stored())!.updatedAt.getTime()).toBeGreaterThan(restored.getTime());
   });
 
   it('starts from the everyone role again for someone who leaves and rejoins', async () => {
@@ -433,6 +439,11 @@ describe('while documents are turned off', () => {
     expect((await list('creator', { deleted: 'true' })).data.items.map(row => row.id)).toEqual([world.id]);
     expect((await list('viewer')).status).toBe(404);
   });
+
+  it('answers a page past the end with an empty page', async () => {
+    expect(await list('viewer', { page: '2' })).toMatchObject({ status: 200, data: { items: [], hasMore: false } });
+    expect(await list('creator', { deleted: 'true' })).toMatchObject({ status: 200, data: { items: [] } });
+  });
 });
 
 describe('deleting', () => {
@@ -460,6 +471,17 @@ describe('deleting', () => {
     expect(await cleanupLiveDocuments()).toEqual({ erased: 1, failed: 0 });
     expect(await LiveDocumentModel.distinct('_id')).toEqual([new mongoose.Types.ObjectId(kept)]);
     expect(await LiveDocumentRoleModel.distinct('documentId')).toEqual([kept]);
+  });
+
+  it('is not erased if it was restored or edited after the clean-up listed it', async () => {
+    const erase = (stillMatches: Parameters<typeof eraseLiveDocument>[1]) =>
+      withTransaction(session => eraseLiveDocument(world.id, stillMatches, session));
+    const roles = await LiveDocumentRoleModel.countDocuments({ documentId: world.id });
+    expect(roles).toBeGreaterThan(0);
+    expect(await erase({ deletedAt: { $lt: daysAgo(30), $type: 'date' } })).toBe(false);
+    expect(await erase(expiredLiveDocumentFilter(world.orgId, daysAgo(1)))).toBe(false);
+    expect(await stored()).not.toBeNull();
+    expect(await LiveDocumentRoleModel.countDocuments({ documentId: world.id })).toBe(roles);
   });
 });
 
@@ -498,9 +520,27 @@ describe('running at the same time as something that ends access', () => {
     ['create', () => create('member')],
     ['rename', () => rename('editor')],
     ['delete', () => remove('creator')],
-  ])('%s and a revoked role never both use the old state', async (_name, change) => {
+    ['access change', () => setEveryone('creator', 'edit')],
+  ])('a %s makes a change to the membership start over', async (_name, change) => {
     const { attempts, status } = await during(session => holdOrganization(world.orgId, session), change);
     expect(status).toBeLessThan(300);
     expect(attempts).toBe(2);
+  });
+
+  it.each<[string, Person, () => Promise<Result<unknown>>]>([
+    ['rename', 'editor', () => rename('editor')],
+    ['access change', 'creator', () => setEveryone('creator', 'edit')],
+  ])('a %s that waited for a role to be removed is refused', async (_name, person, change) => {
+    const before = await stored();
+    let waiting: Promise<Result<unknown>> | undefined;
+    await withTransaction(async session => {
+      await LiveDocumentRoleModel.deleteOne({ documentId: world.id, userId: as(person) }).session(session);
+      await holdOrganization(world.orgId, session);
+      waiting ??= outsideTransaction(change);
+      // Long enough for the change to read the role that is about to go.
+      await new Promise(resolve => setTimeout(resolve, 200));
+    });
+    expect([403, 404]).toContain((await waiting)?.status);
+    expect(await stored()).toMatchObject({ title: before!.title, everyoneRole: before!.everyoneRole });
   });
 });
