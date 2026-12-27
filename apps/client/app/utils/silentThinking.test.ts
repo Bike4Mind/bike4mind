@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AWAITING_MODEL_STATUS } from '@bike4mind/common';
+import { OPTIMISTIC_GENERATING_STATUS } from '@client/app/hooks/chatCompletionState';
 import { isThinkingSilently, wasStoppedBeforeReply } from './silentThinking';
 
 const produced = [
@@ -16,9 +17,12 @@ const produced = [
 ] as const;
 
 describe('isThinkingSilently', () => {
-  it.each([undefined, null, AWAITING_MODEL_STATUS])('is true for an empty running turn with status %j', status => {
-    expect(isThinkingSilently({ status: 'running', replies: ['', ' '] }, status)).toBe(true);
-  });
+  it.each([undefined, null, AWAITING_MODEL_STATUS, OPTIMISTIC_GENERATING_STATUS])(
+    'is true for an empty running turn with status %j',
+    status => {
+      expect(isThinkingSilently({ status: 'running', replies: ['', ' '] }, status)).toBe(true);
+    }
+  );
 
   it('leaves a status that names other work alone', () => {
     expect(isThinkingSilently({ status: 'running' }, 'AI service is slow, retrying...')).toBe(false);
