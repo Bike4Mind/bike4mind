@@ -11,6 +11,8 @@ import {
   IUserDocument,
   redactChatMessageForViewer,
   PersistedSessionSummaryTrigger,
+  turnStopNow,
+  type TurnStopCause,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { publishSummarizeSession, publishContextSummarizeSession } from './sessionSideEffects';
@@ -135,7 +137,12 @@ export const deleteMessageFromSession = async (
 
 // Without questId this stops the session's latest quest; a caller that knows its own turn passes
 // questId so a newer turn in the same session is not stopped instead.
-export const stopReply = async (sessionId: string, ability: Ability, questId?: string) => {
+export const stopReply = async (
+  sessionId: string,
+  ability: Ability,
+  questId?: string,
+  cause: Extract<TurnStopCause, 'user_stop' | 'api_stop'> = 'user_stop'
+) => {
   const quest = questId
     ? await Quest.findOne({ _id: questId, sessionId })
     : await Quest.findOne({ sessionId }).sort({ timestamp: -1 });
@@ -165,7 +172,7 @@ export const stopReply = async (sessionId: string, ability: Ability, questId?: s
       { _id: quest.id, status: { $nin: ['done', 'stopped'] } },
       {
         status: 'stopped',
-        statusMessage: 'Generation cancelled by user',
+        turnStop: turnStopNow(cause),
       },
       { returnDocument: 'after' } // Return the updated document
     );

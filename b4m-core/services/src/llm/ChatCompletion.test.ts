@@ -394,7 +394,11 @@ describe('ChatCompletionProcess', () => {
     };
     service = new ChatCompletionProcess(baseOptions as any);
     service.db = mockDb;
-    (service as any).statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
+    (service as any).statusManager = {
+      sendStatusUpdate: vi.fn(),
+      setLiveToolSteps: vi.fn(),
+      deliverySnapshot: vi.fn(),
+    };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'buildOptimizedFeatures').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -1670,6 +1674,7 @@ describe('ChatCompletionProcess', () => {
           creditsCharged: 5,
           status: 'error',
           executedModel: 'cheap-model',
+          requestMeta: { stopCause: 'interrupted', endedInPhase: 'writing', charsShown: 3 },
         });
         expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(0.00025, 9);
       });
@@ -2091,6 +2096,43 @@ describe('ChatCompletionProcess', () => {
       expect(JSON.stringify(lastSave.replies ?? [])).not.toContain('interrupted');
     });
 
+    it('records who stopped it and what it was doing, and logs one summary with no content', async () => {
+      mockSession.userId = 'user1';
+      const body = wireMinimalTurn();
+      const at = new Date();
+      const abort = Object.assign(new Error('MARKER_ERROR aborted'), { name: 'AbortError' });
+      mockedGetLlmByModel.mockReturnValue({
+        complete: vi.fn().mockImplementation(async (_model, _messages, opts, cb) => {
+          opts._internal.turnTelemetry.onStreamEvent('thinking');
+          await cb(['<think>MARKER_REASONING'], {
+            toolsUsed: [{ name: 'web_search', arguments: 'MARKER_ARGUMENTS', id: 't1' }],
+          });
+          throw abort;
+        }),
+        getModelInfo: vi.fn().mockResolvedValue([]),
+        currentModel: ChatModels.GPT4,
+      } as unknown as ReturnType<typeof getLlmByModel>);
+      mockDb.quests.findByIdWithStatus
+        .mockResolvedValueOnce({ id: 'quest1', status: 'running' })
+        .mockResolvedValue({ id: 'quest1', status: 'stopped', turnStop: { cause: 'user_stop', at } });
+      const info = vi.spyOn(mockLogger, 'info');
+
+      await service.process({ body: { ...body, message: 'MARKER_PROMPT' }, logger: mockLogger });
+
+      const lastSave = mockDb.quests.update.mock.calls.at(-1)?.[0];
+      expect(lastSave.turnStop).toEqual({ cause: 'user_stop', at });
+      expect(lastSave.turnDiagnostics).toMatchObject({ phase: 'thinking', attempts: 1, charsShown: 0 });
+      const summaries = info.mock.calls.filter(([line]) => line === 'chat-turn-summary');
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0][1]).toMatchObject({
+        questId: 'quest1',
+        diagnosis: 'no_reply_thinking',
+        stopCause: 'user_stop',
+        phase: 'thinking',
+      });
+      expect(JSON.stringify([summaries, lastSave.turnStop, lastSave.turnDiagnostics])).not.toContain('MARKER');
+    });
+
     it('does not apply to an abort the user did not ask for', async () => {
       mockSession.userId = 'user1';
       const body = wireMinimalTurn();
@@ -2105,7 +2147,7 @@ describe('ChatCompletionProcess', () => {
       await service.process({ body, logger: mockLogger });
 
       const lastSave = mockDb.quests.update.mock.calls.at(-1)?.[0];
-      expect(lastSave).toMatchObject({ status: 'done', type: 'error' });
+      expect(lastSave).toMatchObject({ status: 'done', type: 'error', turnStop: { cause: 'interrupted' } });
       expect(lastSave.replies.join('')).toContain('The request was interrupted');
     });
 
@@ -12616,7 +12658,7 @@ describe('ChatCompletionProcess', () => {
           loadAdminSettingsAsync: () => Promise<Record<string, string>>;
           fabFilesToMessages: () => Promise<unknown>;
         };
-        internals.statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
+        internals.statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn(), deliverySnapshot: vi.fn() };
         vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
         vi.spyOn(internals, 'buildOptimizedFeatures').mockResolvedValue(undefined);
         vi.spyOn(internals, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -16572,7 +16614,11 @@ describe('prompt moderation', () => {
     };
     service = new ChatCompletionProcess(baseOptions as any);
     service.db = db as any;
-    (service as any).statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
+    (service as any).statusManager = {
+      sendStatusUpdate: vi.fn(),
+      setLiveToolSteps: vi.fn(),
+      deliverySnapshot: vi.fn(),
+    };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'buildOptimizedFeatures').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'loadAdminSettingsAsync').mockResolvedValue({});

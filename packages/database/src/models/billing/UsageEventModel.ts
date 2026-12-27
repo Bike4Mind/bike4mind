@@ -337,6 +337,9 @@ const UsageEventSchema = new Schema<IUsageEventDocument>(
           attachmentCount: { type: Number, required: false },
           attachmentBytes: { type: Number, required: false },
           operation: { type: String, required: false, enum: [...USAGE_EVENT_OPERATIONS] },
+          stopCause: { type: String, required: false },
+          endedInPhase: { type: String, required: false },
+          charsShown: { type: Number, required: false },
         },
         { _id: false }
       ),

@@ -1,3 +1,4 @@
+import { turnStopNow } from '@bike4mind/common';
 import { questRepository } from '@bike4mind/database';
 import type { ILogger } from '@bike4mind/observability';
 import { ABANDONED_RUN, terminalRecoveryFor } from '../chatCompletion/questTimeoutRecovery';
@@ -57,7 +58,10 @@ export async function settleStrandedQuests(
         // writes one quest per round trip: a natural completion can land
         // between the read above and this write, and an unconditional patch
         // would replace its real answer with the abandoned-run error.
-        const applied = await questRepository.settleIfUnfinished(quest.id, terminalRecoveryFor(quest, ABANDONED_RUN));
+        const applied = await questRepository.settleIfUnfinished(quest.id, {
+          ...terminalRecoveryFor(quest, ABANDONED_RUN),
+          turnStop: turnStopNow('worker_lost'),
+        });
         if (applied) settled += 1;
       } catch (err) {
         // Counted, not just logged. The execution is already terminal, so no
