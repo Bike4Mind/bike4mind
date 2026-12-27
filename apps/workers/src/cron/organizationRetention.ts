@@ -5,6 +5,7 @@ import { Resource } from 'sst';
 import { retryGeneratedFileCleanup } from '@bike4mind/server-utils/utils/generatedFileCleanup';
 import { cleanupOrganizationRetention, RetentionPolicyChangedError } from '@workers/organizations/retentionCleanup';
 import { Logger } from '@bike4mind/observability';
+import { cleanupOrgArtifacts } from '@bike4mind/server-utils/orgArtifacts/cleanup';
 import { cleanupExpiredTemporarySessions } from '@workers/cron/temporarySessionCleanup';
 
 export const organizationRetentionFilter = {
@@ -37,6 +38,13 @@ export async function runOrganizationRetention() {
     Logger.globalInstance.error('Temporary session cleanup batch failed', { error });
     temporarySessionFailures = 1;
   }
+  let orgArtifactFailures = 0;
+  try {
+    ({ failed: orgArtifactFailures } = await cleanupOrgArtifacts({ deadline: Date.now() + 20_000 }));
+  } catch (error) {
+    Logger.globalInstance.error('Organization artifact cleanup batch failed', { error });
+    orgArtifactFailures = 1;
+  }
   const organizations = await Organization.find(organizationRetentionFilter)
     .sort({ retentionLastSweptAt: 1, _id: 1 })
     .limit(20)
@@ -56,8 +64,8 @@ export async function runOrganizationRetention() {
       await Organization.updateOne({ _id: org._id }, { $set: { retentionLastSweptAt: new Date() } });
     }
   }
-  if (failures || fileCleanupFailed || temporarySessionFailures)
+  if (failures || fileCleanupFailed || temporarySessionFailures || orgArtifactFailures)
     throw new Error(
-      `Organization retention failed for ${failures} organization(s), ${fileCleanupFailed ? 1 : 0} generated Files cleanup batch(es) and ${temporarySessionFailures} temporary session(s)`
+      `Organization retention failed for ${failures} organization(s), ${fileCleanupFailed ? 1 : 0} generated Files cleanup batch(es), ${temporarySessionFailures} temporary session(s) and ${orgArtifactFailures} organization artifact(s)`
     );
 }

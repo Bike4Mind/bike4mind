@@ -8,7 +8,13 @@ import {
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../packages/database/src/__test__/createMongoServer';
 
-const effects = vi.hoisted(() => ({ cleanup: vi.fn(), receipts: vi.fn(), PolicyChanged: class extends Error {} }));
+const effects = vi.hoisted(() => ({
+  cleanup: vi.fn(),
+  receipts: vi.fn(),
+  orgArtifacts: vi.fn(),
+  PolicyChanged: class extends Error {},
+}));
+vi.mock('@bike4mind/server-utils/orgArtifacts/cleanup', () => ({ cleanupOrgArtifacts: effects.orgArtifacts }));
 vi.mock('@workers/organizations/retentionCleanup', () => ({
   cleanupOrganizationRetention: effects.cleanup,
   RetentionPolicyChangedError: effects.PolicyChanged,
@@ -37,6 +43,7 @@ beforeEach(async () => {
   await Organization.collection.deleteMany({});
   effects.cleanup.mockReset().mockResolvedValue(undefined);
   effects.receipts.mockReset().mockResolvedValue(0);
+  effects.orgArtifacts.mockReset().mockResolvedValue({ erased: 0, versions: 0, failed: 0 });
 });
 
 it('forever policies cannot consume all rotation slots before an enabled organization', async () => {
@@ -133,4 +140,18 @@ it('uses the deployed opted-in sweep index without scanning unrelated organizati
   expect(JSON.stringify(explain.queryPlanner.winningPlan)).toContain('retention_opted_in_sweep');
   expect(explain.executionStats.nReturned).toBe(3);
   expect(explain.executionStats.totalDocsExamined).toBeLessThan(200);
+});
+
+it.each([
+  ['some copies fail', () => effects.orgArtifacts.mockResolvedValue({ erased: 0, versions: 0, failed: 2 })],
+  ['the whole batch fails', () => effects.orgArtifacts.mockRejectedValue(new Error('unavailable'))],
+])('still sweeps organizations, then reports it, when %s', async (_name, arrange) => {
+  await Organization.collection.insertOne({
+    personal: false,
+    retentionVersion: 1,
+    retentionPolicy: { chats: 30, files: null, media: null },
+  });
+  arrange();
+  await expect(runOrganizationRetention()).rejects.toThrow('organization artifact(s)');
+  expect(effects.cleanup).toHaveBeenCalledOnce();
 });

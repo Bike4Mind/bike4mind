@@ -11,6 +11,7 @@ import {
   Session,
   User,
 } from '@bike4mind/database';
+import { OrgArtifactVersionModel } from '@bike4mind/database/models/content/OrgArtifactVersionModel';
 import { FabFileSourceType, foreverRetention } from '@bike4mind/common';
 import {
   createMongoReplSet,
@@ -106,6 +107,7 @@ beforeEach(async () => {
     OrganizationAuditEventModel,
     OrganizationGeneratedObject,
     OrganizationRetentionEstimate,
+    OrgArtifactVersionModel,
     Quest,
     Session,
     User,
@@ -138,6 +140,32 @@ describe('explicit organization retention on disposable data', () => {
       files: 1,
       media: 1,
     });
+  });
+  it('deletes replaced versions of shared artifacts under the files policy, never the current one', async () => {
+    const orgArtifactId = new mongoose.Types.ObjectId().toString();
+    const versions = (organizationId: string, id: string, ages: Date[]) =>
+      OrgArtifactVersionModel.collection.insertMany(
+        ages.map((createdAt, index) => ({
+          orgArtifactId: id,
+          organizationId,
+          version: index + 1,
+          content: '0123456789',
+          contentSize: 10,
+          createdAt,
+        }))
+      );
+    await versions(orgId, orgArtifactId, [old, old, now]);
+    await versions(otherOrg, new mongoose.Types.ObjectId().toString(), [old, old]);
+    expect(await estimateRetention(orgId, { chats: null, files: 1, media: null }, now)).toMatchObject({ files: 1 });
+    expect(await cleanupOrganizationRetention(orgId, options())).toEqual({ chats: 0, files: 1, media: 0 });
+
+    const kept = await OrgArtifactVersionModel.find({ orgArtifactId }).sort({ version: 1 }).lean();
+    expect(kept.map(row => row.version)).toEqual([2, 3]);
+    expect(await OrgArtifactVersionModel.countDocuments({ organizationId: otherOrg })).toBe(2);
+    expect((await Organization.findById(orgId))?.currentStorageSize).toBe(990);
+    expect(
+      await OrganizationAuditEventModel.countDocuments({ targetId: `files:org_artifact:${orgArtifactId}:policy:1` })
+    ).toBe(1);
   });
   it('does nothing for forever or absent policies', async () => {
     await message(await notebook(orgId));

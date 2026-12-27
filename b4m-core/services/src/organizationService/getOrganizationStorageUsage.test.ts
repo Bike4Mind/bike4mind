@@ -6,10 +6,15 @@ import {
 } from '@bike4mind/common';
 import { getOrganizationStorageUsage, ORGANIZATION_STORAGE_UPLOADER_LIMIT } from './getOrganizationStorageUsage';
 
-const adapters = (groups: OrganizationStorageUploaderGroup[], users: Array<Record<string, unknown>> = []) => ({
+const adapters = (
+  groups: OrganizationStorageUploaderGroup[],
+  users: Array<Record<string, unknown>> = [],
+  sharedArtifactBytes = 0
+) => ({
   db: {
     fabFiles: { summarizeChargedStorageByOrganizationId: vi.fn().mockResolvedValue(groups) },
     users: { findByIds: vi.fn().mockResolvedValue(users) },
+    orgArtifacts: { sumBytesByOrganizationId: vi.fn().mockResolvedValue(sharedArtifactBytes) },
   },
 });
 
@@ -23,23 +28,26 @@ describe('getOrganizationStorageUsage', () => {
       [
         { id: 'u1', name: 'Alice', username: 'alice', email: 'alice@example.com' },
         { id: 'u2', name: '', username: 'bob', email: 'bob@example.com' },
-      ]
+      ],
+      50
     );
 
-    const usage = await getOrganizationStorageUsage({ id: 'o1', storageLimit: 5, currentStorageSize: 400 }, deps, {
+    const usage = await getOrganizationStorageUsage({ id: 'o1', storageLimit: 5, currentStorageSize: 450 }, deps, {
       maxTimeMS: 1000,
     });
 
     expect(usage).toEqual({
       organizationId: 'o1',
-      usedBytes: 400,
+      usedBytes: 450,
       limitBytes: 5 * BYTES_PER_STORAGE_MB,
       uploaders: [
         { userId: 'u1', bytes: 300, fileCount: 2, name: 'Alice', email: 'alice@example.com' },
         { userId: 'u2', bytes: 100, fileCount: 1, name: 'bob', email: 'bob@example.com' },
       ],
       uploadersTruncated: false,
+      sharedArtifactBytes: 50,
     });
+    expect(deps.db.orgArtifacts.sumBytesByOrganizationId).toHaveBeenCalledWith('o1');
     expect(deps.db.fabFiles.summarizeChargedStorageByOrganizationId).toHaveBeenCalledWith('o1', {
       limit: ORGANIZATION_STORAGE_UPLOADER_LIMIT + 1,
       maxTimeMS: 1000,

@@ -1298,6 +1298,18 @@ are left out of this file so that branches adding different routes do not confli
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/org-artifact-sandbox` | GET | handler | - | - | no | - | 0 |
 
+### org-artifacts
+
+| Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `/api/org-artifacts` | GET, POST | jwt | - | - | no | - | 0 |
+| `/api/org-artifacts/[id]` | GET, PUT, DELETE | jwt | - | - | no | - | 0 |
+| `/api/org-artifacts/[id]/access` | GET, PUT | jwt | - | - | no | - | 0 |
+| `/api/org-artifacts/[id]/restore` | POST | jwt | - | - | no | - | 0 |
+| `/api/org-artifacts/[id]/undo` | POST | jwt | - | - | no | - | 0 |
+| `/api/org-artifacts/[id]/versions` | DELETE | jwt | - | - | no | - | 0 |
+| `/api/org-artifacts/preview` | POST | jwt | - | - | no | - | 0 |
+
 ### organization-library
 
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
