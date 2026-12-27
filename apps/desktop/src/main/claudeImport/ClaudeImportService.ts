@@ -58,6 +58,7 @@ import {
 } from './WebSessionSync';
 import { webLiveReplyMessage, type WebNotebook } from './webSessionMapper';
 import { CLAUDE_CODE_TRANSCRIPTS_FOLDER } from './transcriptsFolder';
+import { webLiveConnectUrl, type LiveApi } from './webLiveConnect';
 import { WebLiveSocket, type LiveSocket } from './WebLiveSocket';
 import { WebLiveUpdates } from './WebLiveUpdates';
 
@@ -125,11 +126,6 @@ export interface WebLiveDeps {
   authExpiresAt: () => Promise<number | null>;
 }
 
-export interface LiveApi {
-  get<T>(url: string): Promise<T>;
-  post<T>(url: string, data?: unknown): Promise<T>;
-}
-
 export class ClaudeImportService {
   private readonly states: ImportStateStore;
   private transcripts: IndexedTranscript[] = [];
@@ -181,7 +177,7 @@ export class ClaudeImportService {
   private createLiveUpdates(live: WebLiveDeps): WebLiveUpdates {
     let updates: WebLiveUpdates | null = null;
     const socket = new WebLiveSocket({
-      connectUrl: () => this.liveConnectUrl(live),
+      connectUrl: () => webLiveConnectUrl(live.api()),
       createSocket: live.createSocket,
       authExpiresAt: live.authExpiresAt,
       onMessage: data => updates?.onSocketMessage(data),
@@ -197,21 +193,6 @@ export class ClaudeImportService {
       logger: this.deps.logger,
     });
     return updates;
-  }
-
-  /** A single-use connect URL: the realtime endpoint the server names, with a fresh ticket. */
-  private async liveConnectUrl(live: WebLiveDeps): Promise<string> {
-    const api = live.api();
-    if (!api) throw new Error('signed out');
-    const [config, minted] = await Promise.all([
-      api.get<{ websocketUrl?: unknown }>('/api/settings/serverConfig'),
-      api.post<{ ticket?: unknown }>('/api/websocket/ticket'),
-    ]);
-    if (typeof config?.websocketUrl !== 'string' || !config.websocketUrl) throw new Error('no websocket URL');
-    if (typeof minted?.ticket !== 'string' || !minted.ticket) throw new Error('no connect ticket');
-    const url = new URL(config.websocketUrl);
-    url.searchParams.set('ticket', minted.ticket);
-    return url.toString();
   }
 
   private serializeNotebookImport<T>(notebookId: string, task: () => Promise<T>): Promise<T> {

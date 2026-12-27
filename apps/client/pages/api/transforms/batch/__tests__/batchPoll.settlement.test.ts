@@ -18,6 +18,7 @@ const m = vi.hoisted(() => ({
   catalog: vi.fn(),
   record: vi.fn(async () => undefined),
   usageLine: vi.fn(),
+  findUser: vi.fn(),
   warn: vi.fn(),
   options: null as unknown,
 }));
@@ -49,7 +50,11 @@ vi.mock('@bike4mind/utils', () => ({
   usdToCreditsStochastic: (usd: number) => Math.round(usd * 1000),
 }));
 vi.mock('@bike4mind/server-utils/billing/reserveRequestCredits', () => ({ settleHeldCredits: m.settle }));
-vi.mock('@bike4mind/services/llm/llmUsageSettledLog', () => ({ logLlmUsageSettled: m.usageLine }));
+vi.mock('@bike4mind/services/llm/llmUsageSettledLog', async importOriginal => ({
+  ...(await importOriginal<typeof import('@bike4mind/services/llm/llmUsageSettledLog')>()),
+  logLlmUsageSettled: m.usageLine,
+}));
+vi.mock('@bike4mind/database/models/auth/UserModel', () => ({ userRepository: { findById: m.findUser } }));
 vi.mock('@bike4mind/database', () => ({
   transformBatchRepository: {
     findByAnthropicBatchId: async () => m.batch,
@@ -73,12 +78,12 @@ vi.mock('@bike4mind/llm-adapters', () => ({
 await import('@pages/api/transforms/batch/[id]');
 
 const hold = { ownerId: 'u1', reservedCredits: 500 };
-const accountCreatedAt = new Date('2026-01-02T03:04:05Z');
+const accountCreatedAt = new Date(Date.now() - 60_000);
 
 async function poll() {
   const { req, res } = createMocks({ method: 'GET', query: { id: 'msgbatch_1' } });
   Object.assign(req, {
-    user: { id: 'u1', createdAt: accountCreatedAt },
+    user: { id: 'u1', createdAt: accountCreatedAt, newAccountSpendCapLifted: false },
     logger: { info: vi.fn(), warn: m.warn, error: vi.fn() },
   });
   await m.getHandler!(req, res);
@@ -106,6 +111,7 @@ describe('GET /api/transforms/batch/[id] -- API key scope posture', () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.findUser.mockReset().mockResolvedValue({ newAccountSpendCapLifted: true });
   batchResults.items = [
     { customId: 'req_0', clientRef: 'a', status: 'done', reply: 'x', tokenUsage: usage(100, 50) },
     { customId: 'req_1', clientRef: 'b', status: 'done', reply: 'y', tokenUsage: usage(10, 5) },
@@ -168,11 +174,12 @@ describe('GET /api/transforms/batch/:id settlement', () => {
     expect(m.record.mock.calls[0][0]).not.toHaveProperty('executedProvider');
   });
 
-  it('logs one settled-usage line for the batch at its provider cost', async () => {
+  it('logs one settled-usage line at provider cost with the current exemption', async () => {
     m.claim.mockResolvedValue(m.batch);
 
     await poll();
 
+    expect(m.findUser).toHaveBeenCalledExactlyOnceWith('u1');
     expect(m.usageLine).toHaveBeenCalledOnce();
     expect(m.usageLine).toHaveBeenCalledWith({
       backend: 'anthropic',
@@ -185,6 +192,7 @@ describe('GET /api/transforms/batch/:id settlement', () => {
       source: 'api',
       userId: 'u1',
       accountCreatedAt,
+      spendCapLifted: true,
     });
   });
 
@@ -380,6 +388,7 @@ describe('GET /api/transforms/batch/:id settlement', () => {
     expect(m.settle).toHaveBeenCalledTimes(1);
     expect(m.record).not.toHaveBeenCalled();
     expect(m.usageLine).not.toHaveBeenCalled();
+    expect(m.findUser).not.toHaveBeenCalled();
   });
 
   it('still marks the hold settled when the sweep already refunded it', async () => {

@@ -7275,7 +7275,7 @@ export const settingsMap = {
   }),
   shadowDetectionAutoGradeAfterDays: makeNumberSetting({
     key: 'shadowDetectionAutoGradeAfterDays',
-    name: 'Shadow Detections: Auto-grade Stale Signup Bursts After (days)',
+    name: 'Shadow Detections: Auto-grade Stale Signup Bursts and Fast-key Farming After (days)',
     defaultValue: 7,
     int: true,
     min: 0,
@@ -7283,7 +7283,7 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.CREDITS.id,
     description:
-      'Ungraded signup network burst detections older than this are graded insufficient evidence by automation, unless the signup that triggered the burst was suspended, reinstated or flagged by another detector, or the latest advisory assessment says abuse, or says legitimate automation when that signup has spent credits. Automation verdicts are shown apart from admin verdicts. 0 turns it off.',
+      'Ungraded signup network burst and fast-key farming detections older than this are graded insufficient evidence by automation, unless the named account was suspended, reinstated or flagged by another detector, or the latest advisory assessment says abuse, or says legitimate automation when that account has spent credits. A fast-key farming detection also stays ungraded while a link to other accounts, its spend or sustained API-only use still backs it. Automation verdicts are shown apart from admin verdicts. 0 turns it off.',
   }),
   paymentRiskAutoRefundEnabled: makeBooleanSetting({
     key: 'paymentRiskAutoRefundEnabled',

@@ -9,6 +9,8 @@ import type { LibraryApi } from './library';
 import type { AccountFilesApi } from './accountFiles';
 import type { DictationApi } from './dictation';
 import type { BobApi } from './bob';
+import type { ConnectorsApi } from './connectors';
+import type { TownApi } from './town';
 import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
 import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
@@ -303,6 +305,24 @@ export const IPC_CHANNELS = {
   /** main -> renderer push of a watched run's progress. */
   bobRunChanged: 'bob:run-changed',
   bobComparisonChanged: 'bob:comparison-changed',
+  townAvailability: 'town:availability',
+  townPrepare: 'town:prepare',
+  townRequest: 'town:request',
+  townPortrait: 'town:portrait',
+  townOpenExternal: 'town:open-external',
+  townSetVisible: 'town:set-visible',
+  /** main -> renderer pushes while the Town is on screen; see @shared/town. */
+  townLive: 'town:live',
+  townChord: 'town:chord',
+  slackConnectorGetState: 'connectors:slack-get-state',
+  slackConnectorRefresh: 'connectors:slack-refresh',
+  slackConnectorConnect: 'connectors:slack-connect',
+  slackConnectorReopen: 'connectors:slack-reopen',
+  slackConnectorCancel: 'connectors:slack-cancel',
+  slackConnectorDisconnect: 'connectors:slack-disconnect',
+  slackConnectorRemoveLink: 'connectors:slack-remove-link',
+  /** main -> renderer push of the whole derived state. */
+  slackConnectorChanged: 'connectors:slack-changed',
   productionsList: 'productions:list',
   productionsGet: 'productions:get',
   productionsCreate: 'productions:create',
@@ -1030,6 +1050,8 @@ export interface DesktopApi {
   accountFiles: AccountFilesApi;
   dictation: DictationApi;
   bob: BobApi;
+  town: TownApi;
+  connectors: ConnectorsApi;
   productions: ProductionsApi & ProductionsEditingApi;
   productionDirect: ProductionDirectApi;
   getAppInfo(): Promise<AppInfo>;

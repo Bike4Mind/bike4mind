@@ -185,6 +185,7 @@ describe('organizationService.revokeAccess - Manager Permissions', () => {
     // revokeAccess also ends the removed member's data-lake access on this org's lakes. No org
     // lakes here, so that step is a no-op and the assertions below stay about membership.
     mockLakeRepositories = {
+      orgArtifactRoles: { deleteForDepartedMember: vi.fn().mockResolvedValue(0) },
       userApiKeys: { revokeLiveOrgBilledByUserId: vi.fn().mockResolvedValue([]) },
       publishedArtifacts: { transferOrgTierOwnership: vi.fn().mockResolvedValue(0) },
       dataLakes: {

@@ -468,7 +468,7 @@
     "@google/genai": "^1.46.0",
     "@jsquash/webp": "1.5.0",
     "@types/aws-lambda": "^8.10.162",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "csv-parse": "^7.0.2",
     "file-type": "^22.1.0",
     "image-size": "^2.0.3",
