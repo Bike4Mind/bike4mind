@@ -429,6 +429,7 @@ import { projectName, relayHoldReason, resolveAgentName, resolveSessionRef } fro
 import { sceneNamesOf } from './agentNames';
 import { findTool, isOfferedEditTool, offeredMediaToolNames, toolsForRequest, usesApplyPatch } from './tools/registry';
 import { TurnSourceCounter, numberTurnSources } from '@shared/webSearch';
+import { slackContextFor } from './tools/slackTools';
 import { webContextFor } from './tools/webTools';
 import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
 import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimits';
@@ -490,6 +491,7 @@ import {
   type ToolDefinition,
   type ToolReporter,
   type ToolSchema,
+  type SlackContext,
   type WebContext,
   type BobContext,
 } from './tools/types';
@@ -842,6 +844,8 @@ export interface ChatServiceDeps {
   dependencies?: DependencyInstaller;
   /** A checkout kept ready per recently used project, so cutting a worktree is a switch. */
   spareWorktrees?: SpareWorktrees;
+  /** Whether the user's Slack is connected. Absent in tests; the Slack tools are then not offered. */
+  slackConnection?: { connected(): boolean };
   /** Bob for agents. Absent in tests; the Bob tools are then not offered. */
   bob?: {
     peekAvailability(): BobAvailability | undefined;
@@ -4856,6 +4860,7 @@ export class ChatService {
         memory: undefined,
         skills: undefined,
         web: undefined,
+        slack: undefined,
         bob: undefined,
         patchEdits: false,
         ask: false,
@@ -6159,6 +6164,7 @@ export class ChatService {
             log: line => this.deps.logger.warn(line),
           })
         : undefined;
+      const slack = api && this.deps.slackConnection?.connected() ? slackContextFor(api) : undefined;
       const bob = this.buildBobContext();
       // Started now and awaited where the tool list is built, so it overlaps the reads below.
       // Asked every turn that can generate, from a short cache: a server with no video model gets
@@ -6322,6 +6328,7 @@ export class ChatService {
               memory: !!memory,
               skills: !!skills,
               web: !!web,
+              slack: !!slack,
               bob: !!bob,
               // See ToolDefinition.interactive.
               ask,
@@ -6895,6 +6902,7 @@ export class ChatService {
                 memory,
                 skills,
                 web,
+                slack,
                 bob,
                 patchEdits,
                 ask,
@@ -7637,6 +7645,7 @@ export class ChatService {
       memory: MemoryStore | undefined;
       skills: SkillContext | undefined;
       web: WebContext | undefined;
+      slack: SlackContext | undefined;
       bob: BobContext | undefined;
       /** Whether this turn's model edits with apply_patch rather than file_edit and file_write. */
       patchEdits: boolean;
@@ -7683,6 +7692,7 @@ export class ChatService {
       memory,
       skills,
       web,
+      slack,
       bob,
       patchEdits,
       ask,
@@ -7874,6 +7884,7 @@ export class ChatService {
           ...(memory ? { memory } : {}),
           ...(skills ? { skills } : {}),
           ...(web ? { web } : {}),
+          ...(slack ? { slack } : {}),
           ...(bob ? { bob } : {}),
           ...(this.deps.mcp ? { mcp: this.deps.mcp } : {}),
           // Not on the declaration alone: an undeclared tool still resolves by name, and in a turn

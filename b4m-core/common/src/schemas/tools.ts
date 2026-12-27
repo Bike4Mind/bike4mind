@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SLACK_ASSISTANT_READ_TOOL_NAMES } from '../slack/assistantTools';
 
 /**
  * Server-side tool execution schemas for POST /api/ai/v1/tools.
@@ -8,7 +9,7 @@ import { z } from 'zod';
  * SUPPORTED_TOOLS in packages/server-utils/src/cli/toolsHandler.shared.ts.
  */
 export const ToolExecutionRequestSchema = z.object({
-  toolName: z.enum(['weather_info', 'web_search', 'web_fetch', 'decide']),
+  toolName: z.enum(['weather_info', 'web_search', 'web_fetch', 'decide', ...SLACK_ASSISTANT_READ_TOOL_NAMES]),
   input: z.record(z.string(), z.unknown()),
 });
 

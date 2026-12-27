@@ -44,6 +44,7 @@ import { MODEL_TOOLS } from './modelTools';
 import { SIMULATOR_TOOLS } from './simulatorTools';
 import { skillTool } from './skillTool';
 import { todoWrite } from './todoTool';
+import { SLACK_TOOLS } from './slackTools';
 import { WEB_TOOLS } from './webTools';
 import { fileEdit, fileWrite } from './writeTools';
 import type { ToolDefinition, ToolSchema } from './types';
@@ -177,6 +178,7 @@ const BY_NAME = new Map(
     setSessionPullRequest,
     ...MCP_TOOLS,
     ...WEB_TOOLS,
+    ...SLACK_TOOLS,
     ...BOB_TOOLS,
     ...PRODUCTION_TOOLS,
   ].map(tool => [tool.schema.name, tool])
@@ -277,6 +279,8 @@ export function toolsForRequest(options: {
    * tools, the work happens on the server and touches no file the user owns.
    */
   web?: boolean;
+  /** The signed-in user's Slack is connected; see SlackConnectionStatus. */
+  slack?: boolean;
   /** Bob is served and available on the signed-in server; see BobContext. */
   bob?: boolean;
   /**
@@ -339,6 +343,7 @@ export function toolsForRequest(options: {
     ...(options.memory ? MEMORY_TOOLS : []),
     ...(options.skills ? SKILL_TOOLS : []),
     ...(options.web ? WEB_TOOLS : []),
+    ...(options.slack ? SLACK_TOOLS : []),
     ...(options.bob ? BOB_TOOLS : []),
     ...(options.mcpServers ? MCP_READ_TOOLS : []),
     ...(options.host ? SHARED_HOST_TOOLS : []),

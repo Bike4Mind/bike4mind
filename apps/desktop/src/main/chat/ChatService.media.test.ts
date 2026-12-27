@@ -65,6 +65,7 @@ describe('ChatService generation tools', () => {
     local?: OllamaLocal['stream'];
     signedOut?: boolean;
     supportsTools?: boolean;
+    slackConnected?: boolean;
   }): Promise<void> {
     const model = options.local ? 'local:ollama:qwen3:8b' : 'test-model';
     const store = new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-media-sessions-')), model);
@@ -108,6 +109,7 @@ describe('ChatService generation tools', () => {
             ? [{ id: model, name: 'Local', backend: 'local-ollama', supportsTools: options.supportsTools ?? true }]
             : [],
       } as never),
+      slackConnection: { connected: () => options.slackConnected === true },
       ...(options.media ? { media: new MediaStore(await mkdtemp(join(tmpdir(), 'b4m-media-files-'))) } : {}),
       getApiClient,
       getEnvironmentUrl: () => 'http://localhost:3000',
@@ -193,6 +195,33 @@ describe('ChatService generation tools', () => {
       'request_directory',
       'loop',
     ]);
+  });
+
+  it('offers the Slack tools once Slack is connected and runs one through the server tools route', async () => {
+    await build({ media: false, roots: [], slackConnected: true });
+    apiPost.mockResolvedValue({ success: true, content: '{"messages":[{"text":"ship it"}]}' });
+    const { id } = await service.createSession();
+    await service.send(id, 'what did eng say?');
+    await vi.waitUntil(() => streams.length === 1, { timeout: 3000, interval: 5 });
+
+    expect(declaredTools()).toEqual(
+      expect.arrayContaining(['search_messages', 'read_message', 'read_thread', 'find_user'])
+    );
+    streams[0].write(
+      frame({
+        type: 'tool_use',
+        tools: [{ id: 'call_1', name: 'search_messages', arguments: JSON.stringify({ query: 'in:#eng' }) }],
+      })
+    );
+    streams[0].write(frame('[DONE]'));
+    await vi.waitUntil(() => streams.length === 2, { timeout: 3000, interval: 5 });
+
+    expect(apiPost).toHaveBeenCalledWith(
+      '/api/ai/v1/tools',
+      { toolName: 'search_messages', input: { query: 'in:#eng' } },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
+    expect(JSON.stringify(axiosPost.mock.calls[1][1])).toContain('ship it');
   });
 
   it('tells the model the output goes to the user and that it costs them', async () => {
