@@ -1096,6 +1096,11 @@ are left out of this file so that branches adding different routes do not confli
 | Route | Methods | Auth | Scopes | Permissions | Contract | Alias of | Callers |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `/api/integrations/[integration]/rotate-token` | POST | jwt+key | - | - | no | - | 1: `hooks/data/tokenRotation.ts` |
+| `/api/integrations/composio/callback` | GET | handler | - | - | no | - | 0 |
+| `/api/integrations/composio/connect` | POST | jwt | - | - | no | - | 1: `hooks/data/composioConnections.ts` |
+| `/api/integrations/composio/disconnect` | DELETE | jwt | - | - | no | - | 1: `hooks/data/composioConnections.ts` |
+| `/api/integrations/composio/status` | GET | jwt | - | - | no | - | 1: `hooks/data/composioConnections.ts` |
+| `/api/integrations/composio/webhook` | POST | handler | - | - | no | - | 0 |
 | `/api/integrations/requests` | GET, POST, DELETE | jwt | - | - | no | - | 1: `hooks/data/integrationRequests.ts` |
 
 ### internal
