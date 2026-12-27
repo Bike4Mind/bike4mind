@@ -57,6 +57,7 @@ import { imageModerationReviewSweepDeadLetter } from './imageModerationReviewSwe
 import { feedbackEscalationSweepDeadLetter } from './feedbackEscalationSweepDeadLetter';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
+import { temporarySettingsSweepDeadLetter } from './temporarySettingsSweepDeadLetter';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
@@ -314,6 +315,9 @@ const dlqUrls = new sst.Linkable('dlqUrls', {
       ...(spendMonitorDeadLetter && { 'spend-monitor': spendMonitorDeadLetter.queue.url }),
       ...(signupGrantHeldReleaseDeadLetter && {
         'signup-grant-held-release': signupGrantHeldReleaseDeadLetter.queue.url,
+      }),
+      ...(temporarySettingsSweepDeadLetter && {
+        'temporary-settings-sweep': temporarySettingsSweepDeadLetter.queue.url,
       }),
       ...(revenueSnapshotDeadLetter && { 'revenue-snapshot': revenueSnapshotDeadLetter.queue.url }),
       ...(subscriptionReconciliationDeadLetter && {

@@ -37,6 +37,7 @@ import { websocketApi } from './websocket';
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { alarmSlackMentionFunctionArgs } from './alarmSlackMention';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
+import { temporarySettingsSweepDeadLetter } from './temporarySettingsSweepDeadLetter';
 import { revenueSnapshotDeadLetter } from './revenueSnapshotDeadLetter';
 import { subscriptionReconciliationDeadLetter } from './subscriptionReconciliationDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
@@ -268,6 +269,43 @@ const signupGrantHeldRelease =
 
 if (signupGrantHeldRelease && signupGrantHeldReleaseDeadLetter) {
   signupGrantHeldReleaseDeadLetter.allowRules([$util.output(signupGrantHeldRelease)]);
+}
+
+// Temporary Settings Sweep - puts an admin setting back once its temporary value's end time has passed.
+// Idempotent per setting, so the next run is the retry; a run with failures throws into the DLQ.
+// Self-host twin: apps/workers/src/selfhost/temporarySettingsSweep.ts.
+const temporarySettingsSweep =
+  runsScheduledJobs && temporarySettingsSweepDeadLetter
+    ? new sst.aws.Cron('temporarySettingsSweep', {
+        schedule: 'rate(5 minutes)',
+        function: {
+          vpc: lambdaVpc,
+          handler: 'apps/workers/src/cron/temporarySettingsSweep.handler',
+          runtime: 'nodejs24.x',
+          timeout: '2 minutes',
+          retries: 0,
+          // appFilesBucket: a publicSafe setting that goes back rewrites the public settings artifact.
+          link: [...allSecrets, appFilesBucket],
+          environment: {
+            ...DEFAULT_LAMBDA_ENVIRONMENT,
+          },
+          permissions: [temporarySettingsSweepDeadLetter.sendPermission],
+          transform: temporarySettingsSweepDeadLetter.functionTarget,
+          logging: {
+            retention: '1 month',
+          },
+        },
+        transform: {
+          target: {
+            ...temporarySettingsSweepDeadLetter.ruleTarget.target,
+            input: undefined,
+          },
+        },
+      })
+    : undefined;
+
+if (temporarySettingsSweep && temporarySettingsSweepDeadLetter) {
+  temporarySettingsSweepDeadLetter.allowRules([$util.output(temporarySettingsSweep)]);
 }
 
 // Account Deletion Sweep - hard-deletes accounts whose self-serve deletion grace period has passed.
@@ -1804,6 +1842,7 @@ export {
   adminAuditAlertsCron,
   oauthAbuseAutoBlockCron,
   signupGrantHeldRelease,
+  temporarySettingsSweep,
   disposableDomainRefreshCron,
   signupDomainHoldTriageCron,
   dataLakeVectorIndexKeepWarmCron,
