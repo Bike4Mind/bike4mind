@@ -995,6 +995,23 @@ export interface IUserUsageActivity {
   latestAt: Date | null;
 }
 
+/** One minute of an account's usage that had any events. */
+export interface IUsageMinute {
+  /** Start of the UTC minute. */
+  at: Date;
+  /** Credits the account paid: charged less written off. */
+  credits: number;
+  apiEvents: number;
+  /** Events not made with an API key. */
+  nonApiEvents: number;
+}
+
+/** An account's usage events that were not made with an API key; `lastAt` is the newest one's time. */
+export interface INonApiUsage {
+  events: number;
+  lastAt: Date;
+}
+
 export interface IUsageEventRepository extends IBaseRepository<IUsageEventDocument> {
   /** Append one event. Must never throw into the billing path; callers fire-and-forget. */
   record(event: IAttributedUsageEventInput): Promise<IUsageEventDocument | null>;
@@ -1016,6 +1033,12 @@ export interface IUsageEventRepository extends IBaseRepository<IUsageEventDocume
 
   /** Credits each user has spent in total (write-offs included); users with none are absent. */
   creditsSpentByUsers(userIds: string[]): Promise<Record<string, number>>;
+
+  /** The user's usage in [from, to) per minute, oldest first; minutes without usage are absent. */
+  usageTimelineByUser(userId: string, from: Date, to: Date): Promise<IUsageMinute[]>;
+
+  /** Each user's lifetime usage made without an API key; users with none are absent. */
+  nonApiUsageByUsers(userIds: string[]): Promise<Record<string, INonApiUsage>>;
 
   /**
    * Per user, the chat settlement since `since` that settled furthest above its hold: settled credits

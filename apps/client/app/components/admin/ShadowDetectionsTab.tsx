@@ -90,6 +90,7 @@ import {
   type ShadowDetectionBulkVerdictResult,
   type CampaignGroupRow,
   type DetectionAccountActivityRow,
+  type DetectionNonApiUsageRow,
   type DetectionCaseAccountRow,
   type ShadowDetectionRow,
 } from '@client/app/hooks/data/shadowDetections';
@@ -212,7 +213,8 @@ const VISIBLE_USER_IDS = 2;
  * What the list response says beside the detections: each named account as it is now, the burst peers
  * of signupNetworkBurst rows, and for each row the other unreviewed listed detections naming one of its
  * accounts (so one verdict can settle them together), the display name of each verdict's reviewer,
- * each row's case brief with the facts of the accounts it covers, the listed detections nested under
+ * each row's case brief with the facts of the accounts it covers, the current non-API usage of the
+ * accounts on fastKeyFarming rows, the listed detections nested under
  * each account campaign (see nestUnderCampaigns), and whether the list was cut to its limit.
  * `keepActive` comes from its own read: the confirmed detections' accounts that are still active.
  */
@@ -224,6 +226,7 @@ export type DetectionContext = {
   briefs: ReadonlyMap<string, DetectionCaseBrief>;
   caseAccounts: ReadonlyMap<string, DetectionCaseAccountRow>;
   activity: ReadonlyMap<string, DetectionAccountActivityRow>;
+  nonApiUsage: ReadonlyMap<string, DetectionNonApiUsageRow>;
   campaignMembers: ReadonlyMap<string, readonly ShadowDetectionRow[]>;
   listTruncated: boolean;
   keepActive: KeepActiveContext;
@@ -570,14 +573,31 @@ const RULE_TEXT: Record<ShadowDetectionSignalRule, (threshold: string) => string
   atMost: threshold => `${threshold} or less`,
 };
 
-const DetectionSummaryCell: React.FC<{ row: ShadowDetectionRow; brief: DetectionCaseBrief | undefined }> = ({
+/** A fastKeyFarming detection's usage outside the API as it is now, beside the count it was recorded with. */
+const NonApiUsageNow: React.FC<{ row: ShadowDetectionRow; context: DetectionContext; testId: string }> = ({
   row,
-  brief,
+  context,
+  testId,
 }) => {
+  if (row.detector !== 'fastKeyFarming') return null;
+  const usage = context.nonApiUsage.get(row.userIds[0]);
+  const recorded = row.signals.find(signal => signal.key === 'nonApiUsageEvents')?.observed;
+  const whenDetected = recorded == null ? '' : ` (${recorded.toLocaleString()} when detected)`;
+  const latest = usage?.lastAt ? `, latest ${formatUtc(new Date(usage.lastAt))}` : '';
+  return (
+    <Typography level="body-xs" sx={{ color: 'admin.ink', overflowWrap: 'anywhere' }} data-testid={testId}>
+      Usage outside the API now:{' '}
+      {usage ? `${usage.events.toLocaleString()}${whenDetected}${latest}` : `could not be read${whenDetected}`}
+    </Typography>
+  );
+};
+
+const DetectionSummaryCell: React.FC<{ row: ShadowDetectionRow; context: DetectionContext }> = ({ row, context }) => {
   const corroboration = signupCorroborationText(row);
   return (
     <Stack gap={0.5} sx={{ minWidth: 0 }}>
-      <CaseBriefSummary rowId={row.id} brief={brief} summary={row.summary} />
+      <CaseBriefSummary rowId={row.id} brief={context.briefs.get(row.id)} summary={row.summary} />
+      <NonApiUsageNow row={row} context={context} testId={`shadow-detection-non-api-usage-${row.id}`} />
       {corroboration && (
         <Typography
           level="body-xs"
@@ -1480,6 +1500,7 @@ const VerdictDialog: React.FC<VerdictDialogProps> = ({
         )}
         {!brief && <AbuseNextStep userIds={row.userIds} />}
         <SignalList row={row} />
+        <NonApiUsageNow row={row} context={context} testId={`shadow-detection-dialog-non-api-usage-${row.id}`} />
         {!SELF_ASSESSED_SHADOW_DETECTORS.includes(row.detector) && (
           <ShadowDetectionAssessmentPanel
             detectionId={row.id}
@@ -1628,6 +1649,7 @@ export const ShadowDetectionsTab: React.FC = () => {
   const briefs = detections.data?.briefs;
   const caseAccounts = detections.data?.caseAccounts;
   const accountActivity = detections.data?.accountActivity;
+  const nonApiUsage = detections.data?.nonApiUsage;
   const campaignNests = useMemo(() => nestUnderCampaigns(listed ?? []), [listed]);
   const context = useMemo<DetectionContext>(
     () => ({
@@ -1638,6 +1660,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       briefs: new Map((briefs ?? []).map(entry => [entry.detectionId, entry.brief])),
       caseAccounts: new Map((caseAccounts ?? []).map(account => [account.userId, account])),
       activity: new Map((accountActivity ?? []).map(entry => [entry.userId, entry])),
+      nonApiUsage: new Map((nonApiUsage ?? []).map(entry => [entry.userId, entry])),
       campaignMembers: new Map(campaignNests.map(nest => [nest.campaign.id, nest.members])),
       listTruncated: !!detections.data?.truncated,
       keepActive,
@@ -1650,6 +1673,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       briefs,
       caseAccounts,
       accountActivity,
+      nonApiUsage,
       campaignNests,
       detections.data?.truncated,
       keepActive,
@@ -1778,7 +1802,7 @@ export const ShadowDetectionsTab: React.FC = () => {
       id: 'summary',
       label: 'Summary',
       wrap: true,
-      render: row => <DetectionSummaryCell row={row} brief={context.briefs.get(row.id)} />,
+      render: row => <DetectionSummaryCell row={row} context={context} />,
     },
     {
       id: 'wouldAction',
@@ -1895,11 +1919,12 @@ export const ShadowDetectionsTab: React.FC = () => {
           ))}
           <Typography level="body-xs" sx={muted} data-testid="shadow-detection-precision-note">
             Precision is confirmed abuse over conclusive verdicts; insufficient evidence is left out. Automation
-            verdicts are counted apart from admin verdicts. Automation grades a stale signup burst as insufficient
-            evidence unless the signup that triggered it was suspended, reinstated or flagged by another detector, or
-            the latest AI advisory says abuse, or says legitimate automation when that signup has spent credits. Recall
-            is estimated from the evaluation sets below, which label a sample of the accounts the detectors did not
-            flag.
+            verdicts are counted apart from admin verdicts. Automation grades a stale signup burst or fast-key farming
+            detection as insufficient evidence unless the named account was suspended, reinstated or flagged by another
+            detector, or the latest AI advisory says abuse, or says legitimate automation when that account has spent
+            credits. A fast-key farming detection also stays ungraded while a link to other accounts, its spend or
+            sustained API-only use still backs it. Recall is estimated from the evaluation sets below, which label a
+            sample of the accounts the detectors did not flag.
           </Typography>
         </Stack>
       )}
