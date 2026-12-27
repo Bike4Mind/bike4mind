@@ -1,4 +1,4 @@
-import type { ModelAdmission } from '@bike4mind/services/llm/modelAdmission';
+import { isModelRequiresSubscriptionError, type ModelAdmission } from '@bike4mind/services/llm/modelAdmission';
 import type { ServerAgentDefinition } from '@bike4mind/agents';
 import { Logger } from '@bike4mind/observability';
 import { resolveDeprecatedModelId } from '@bike4mind/llm-adapters';
@@ -35,4 +35,12 @@ export async function admitAgentDefinitions(
     });
   }
   return admitted;
+}
+
+/**
+ * The stored failure for a run whose model was refused. A plan refusal names only the model the caller asked for
+ * and says what to do, so the API returns it as written; any other error keeps the default sanitizing.
+ */
+export function modelRefusalFailure(refusal: Error): { message: string; callerSafe?: boolean } {
+  return { message: refusal.message, ...(isModelRequiresSubscriptionError(refusal) && { callerSafe: true }) };
 }
