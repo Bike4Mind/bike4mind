@@ -51,6 +51,8 @@ describe('resolveFieldLimits', () => {
       oauthClientId: false,
       pendingActionResolution: false,
       lakeSaveCount: false,
+      turnStop: false,
+      turnDiagnostics: false,
     });
   });
 
@@ -266,6 +268,8 @@ describe('resolveFieldLimits', () => {
       oauthClientId: false,
       pendingActionResolution: false,
       lakeSaveCount: false,
+      turnStop: false,
+      turnDiagnostics: false,
     });
   });
 

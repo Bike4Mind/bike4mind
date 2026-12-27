@@ -9,7 +9,8 @@ import {
   type ITurnDelivery,
 } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
-import { WS_MAX_FRAME_BYTES, type FrameDelivery } from '@bike4mind/utils';
+import type { FrameDelivery } from '@bike4mind/utils';
+import { WS_MAX_FRAME_BYTES } from '@bike4mind/utils/ws/deliveryFailure';
 import { z } from 'zod';
 import throttle from 'lodash/throttle.js';
 import { emitStreamingCount } from './streamingMetrics';
