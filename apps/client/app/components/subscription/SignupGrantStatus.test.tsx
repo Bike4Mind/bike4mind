@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
-import { PENDING_FREE_CREDITS_TAG, type SignupGrant } from '@bike4mind/common';
+import { PENDING_FREE_CREDITS_TAG, type SignupGrant, type SignupGrantHold } from '@bike4mind/common';
 
 const h = vi.hoisted(() => ({
   grant: undefined as SignupGrant | undefined,
@@ -12,7 +12,7 @@ const h = vi.hoisted(() => ({
   holdHours: undefined as number | undefined,
   emailVerified: undefined as boolean | undefined,
   tags: undefined as string[] | undefined,
-  hold: null as { unlocksAfterPayment: boolean } | null,
+  hold: null as SignupGrantHold | null,
   isChecking: false,
 }));
 vi.mock('@client/app/hooks/data/signupGrantHold', () => ({
@@ -145,18 +145,14 @@ describe('signup grant status', () => {
     );
     expect(screen.queryByTestId('signup-grant-unlock-paths')).toBeNull();
   });
-  it.each([
-    [
-      true,
-      'Your free credits are locked. Buying credits or starting a plan unlocks them once the payment settles. If you think this is a mistake, contact support.',
-    ],
-    [false, 'Your free credits are locked. If you think this is a mistake, contact support.'],
-  ])('says held credits are locked in place of the unlock paths and dates (payment unlocks: %s)', (unlocks, copy) => {
+  it('says held credits are locked in place of the unlock paths and dates', () => {
     const heldUnlock = { reason: 'subscription' as const, heldAt: new Date(), releaseAt: new Date() };
     h.grant = { ...h.grant!, creditsReleased: 0, heldUnlock };
-    h.hold = { unlocksAfterPayment: unlocks };
+    h.hold = { unlocksAfterPayment: true, paidCredits: 'usable' };
     show();
-    expect(screen.getByTestId('signup-grant-locked').textContent).toBe(copy);
+    expect(screen.getByTestId('signup-grant-locked').textContent).toBe(
+      'Your free credits are locked. Credits you paid for work now. Your free credits unlock once the payment settles. If you think this is a mistake, contact support.'
+    );
     expect(screen.queryByTestId('signup-grant-status')).toBeNull();
   });
   it('claims nothing until it knows whether the credits are held', () => {

@@ -1,4 +1,4 @@
-import { PENDING_FREE_CREDITS_TAG } from '@bike4mind/common';
+import { PENDING_FREE_CREDITS_TAG, type SignupGrantHold } from '@bike4mind/common';
 
 /** Account-age and email-verification helpers shared by onboarding surfaces. */
 
@@ -86,9 +86,18 @@ export function isSignupGrantBudgetPaused(
 export const SIGNUP_GRANT_BUDGET_PAUSE_COPY = 'Your free credits are being prepared.';
 
 /** Shown wherever a signup grant hold is explained. It never says what was checked. */
-export function signupGrantLockedCopy({ unlocksAfterPayment }: { unlocksAfterPayment: boolean }): string {
-  const unlock = unlocksAfterPayment ? ' Buying credits or starting a plan unlocks them once the payment settles.' : '';
-  return `Your free credits are locked.${unlock} If you think this is a mistake, contact support.`;
+export function signupGrantLockedCopy({ unlocksAfterPayment, paidCredits }: SignupGrantHold): string {
+  const parts = ['Your free credits are locked.'];
+  if (paidCredits === 'usable') {
+    parts.push('Credits you paid for work now.');
+    if (unlocksAfterPayment) parts.push('Your free credits unlock once the payment settles.');
+  } else if (paidCredits === 'after_purchase') {
+    parts.push('Credits you buy work right away.');
+    if (unlocksAfterPayment) parts.push('Your free credits unlock once the payment settles.');
+  } else if (unlocksAfterPayment) {
+    parts.push('Buying credits or starting a plan unlocks them once the payment settles.');
+  }
+  return [...parts, 'If you think this is a mistake, contact support.'].join(' ');
 }
 
 /** Which review is holding the starter grant: this account alone, or its email domain. */

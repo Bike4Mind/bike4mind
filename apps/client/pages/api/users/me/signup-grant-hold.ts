@@ -12,8 +12,8 @@ const RATE_LIMIT = 60;
 const ONE_MINUTE_MS = 60 * 1000;
 
 /**
- * GET /api/users/me/signup-grant-hold - whether the caller's signup credits are held, and whether a settled
- * payment unlocks them (SignupGrantHoldResponse). First-party only, always about `req.user`. It never says why:
+ * GET /api/users/me/signup-grant-hold - whether the caller's signup credits are held, whether a settled
+ * payment unlocks them, and whether paid credits work meanwhile (SignupGrantHoldResponse). First-party only, always about `req.user`. It never says why:
  * the user's own payload strips the grant assessment, so the client cannot derive this itself.
  */
 const handler = baseApi({ auth: 'jwtOnly' })
@@ -23,7 +23,10 @@ const handler = baseApi({ auth: 'jwtOnly' })
     const held = !!user && userService.isSignupGrantHeldForReview(user);
     const body: SignupGrantHoldResponse = {
       hold: held
-        ? { unlocksAfterPayment: heldGrantUnlocksAfterPayment(user, await loadRiskReviewAutoApprovalRules()) }
+        ? {
+            unlocksAfterPayment: heldGrantUnlocksAfterPayment(user, await loadRiskReviewAutoApprovalRules()),
+            paidCredits: userService.heldGrantPaidCreditsState(user),
+          }
         : null,
     };
     res.setHeader('Cache-Control', 'private, no-store');

@@ -83,11 +83,15 @@ export interface ISignupMeta extends INetworkMeta {
 }
 
 /**
- * Scoring can move none to pending. Pending holds AI access until an admin decides;
+ * Scoring can move none to pending. Pending holds AI access until an admin decides, except for a paid
+ * account whose review was queued only by its signup grant hold (services accountState.ts);
  * recomputing never clears pending or changes an approved/banned ruling.
  */
 export const SIGNUP_RISK_REVIEW_STATES = ['none', 'pending', 'approved', 'banned'] as const;
 export type SignupRiskReviewState = (typeof SIGNUP_RISK_REVIEW_STATES)[number];
+
+export const SIGNUP_RISK_REVIEW_CAUSES = ['grant_hold'] as const;
+export type SignupRiskReviewCause = (typeof SIGNUP_RISK_REVIEW_CAUSES)[number];
 
 export interface ISignupRiskAutoApproval {
   policy: SignupRiskAutoApprovalPolicy;
@@ -108,6 +112,11 @@ export interface ISignupRiskScore {
   signals: { signal: SignupRiskSignal; points: number; reason: string }[];
   computedAt: Date;
   reviewState: SignupRiskReviewState;
+  /**
+   * Set only while the signup grant policy's hold is the one reason the review is pending. A score that needs
+   * review clears it for good, and it is absent on reviews queued before it existed: absent means unknown.
+   */
+  reviewCause?: SignupRiskReviewCause;
 }
 
 export interface ILoginRecord {
@@ -1470,6 +1479,8 @@ export interface IUserRepository
    * and a move back to pending stamps riskReviewReopenedAt.
    */
   setRiskReviewState: (userId: string, from: SignupRiskReviewState, to: SignupRiskReviewState) => Promise<boolean>;
+  /** An admin chose to leave the review pending, so the signup grant hold is no longer its only reason. */
+  clearRiskReviewCause: (userId: string) => Promise<void>;
   /**
    * Approve a pending review and record why; false when it was no longer pending, an admin reopened
    * it, or the account is banned, disputed, suspended, has a payment risk event, has forfeited its

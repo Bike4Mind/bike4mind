@@ -80,11 +80,16 @@ export interface SignupGrant {
   blocked?: { at: Date };
 }
 
+/** Whether credits the account pays for work during the hold: already, once it pays, or not while it is reviewed. */
+export type HeldGrantPaidCredits = 'usable' | 'after_purchase' | 'blocked';
+
+export type SignupGrantHold = { unlocksAfterPayment: boolean; paidCredits: HeldGrantPaidCredits };
+
 /**
- * GET /api/users/me/signup-grant-hold: whether the grant policy holds the caller's signup tranche, and whether a
- * settled payment releases it. Says nothing about why; the assessment is admin-only.
+ * GET /api/users/me/signup-grant-hold: whether the grant policy holds the caller's signup tranche, and what a
+ * payment does. Says nothing about why; the assessment is admin-only.
  */
-export type SignupGrantHoldResponse = { hold: { unlocksAfterPayment: boolean } | null };
+export type SignupGrantHoldResponse = { hold: SignupGrantHold | null };
 
 /** Whether an admin has stopped grants and rewards for this account (see SignupGrant.blocked). */
 export const isSignupGrantBlocked = (user: { signupGrant?: Pick<SignupGrant, 'blocked'> | null }): boolean =>

@@ -474,6 +474,7 @@ async function releaseStage(
                 computedAt: new Date(),
                 ...user.riskScore,
                 reviewState: 'pending' as const,
+                reviewCause: 'grant_hold' as const,
               },
             }
           : {}),

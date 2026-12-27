@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { PENDING_FREE_CREDITS_TAG } from '@bike4mind/common';
+import { PENDING_FREE_CREDITS_TAG, type SignupGrantHold } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 
 const { state, navigate, post, gearsSignal } = vi.hoisted(() => ({
@@ -15,7 +15,7 @@ const { state, navigate, post, gearsSignal } = vi.hoisted(() => ({
     },
     selectedAccount: null as { personal: boolean } | null,
     claimableCount: 0,
-    hold: null as { unlocksAfterPayment: boolean } | null,
+    hold: null as SignupGrantHold | null,
   },
   navigate: vi.fn(),
   post: vi.fn(),
@@ -91,10 +91,10 @@ describe('ZeroCreditWarning', () => {
   });
 
   it('says the credits are locked, not used up, while the grant policy holds them', () => {
-    state.hold = { unlocksAfterPayment: true };
+    state.hold = { unlocksAfterPayment: true, paidCredits: 'after_purchase' };
     renderWarning();
     expect(screen.getByTestId('credits-warning-reason')).toHaveTextContent(
-      'Your free credits are locked. Buying credits or starting a plan unlocks them once the payment settles.'
+      'Your free credits are locked. Credits you buy work right away. Your free credits unlock once the payment settles.'
     );
     expect(screen.getByTestId('credit-offer-actions')).toBeInTheDocument();
   });

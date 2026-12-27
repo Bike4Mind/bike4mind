@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { newSignupGrant, SignupRiskAutoApprovalSchema } from '@bike4mind/common';
+import {
+  CreditHolderType,
+  CreditPurchaseStatus,
+  newSignupGrant,
+  SignupRiskAutoApprovalSchema,
+} from '@bike4mind/common';
 import {
   AdminAuditLogModel,
   AdminSettings,
@@ -11,7 +16,7 @@ import {
   mongoose,
   userRepository,
 } from '@bike4mind/database';
-import { userService } from '@bike4mind/services';
+import { creditService, userService } from '@bike4mind/services';
 import {
   createMongoReplSet,
   settleAutoIndexBuilds,
@@ -35,6 +40,10 @@ import {
   autoApproveRiskReviewAfterPayment,
   sweepRiskReviewAutoApprovals,
 } from '@bike4mind/server-utils/security/riskReviewAutoApproval';
+
+import { forfeitSignupUnlock } from './paymentUnlockForfeit';
+import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
+import { unlockSignupGrantFromSubscription } from '@bike4mind/server-utils/credits/subscriptionUnlock';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -284,5 +293,116 @@ describe('releasing a held signup tranche on a settled payment', () => {
 
     expect(result).toEqual({ outcome: 'skipped', reason: 'grant_held' });
     expect((await account(userId))?.currentCredits ?? 0).toBe(0);
+  });
+});
+
+describe('AI access while the signup tranche is held', () => {
+  const scored = (userId: string, needsReview: boolean) =>
+    userRepository.setRiskScore(userId, {
+      score: needsReview ? 90 : 5,
+      signals: [],
+      computedAt: new Date(),
+      reviewState: 'pending',
+      ...(needsReview ? {} : { reviewCause: 'grant_hold' as const }),
+    });
+  const buyCredits = (userId: string) =>
+    creditService.addCredits(
+      {
+        type: 'purchase',
+        ownerId: userId,
+        ownerType: CreditHolderType.User,
+        amount: 500,
+        credits: 100,
+        status: CreditPurchaseStatus.Completed,
+        stripePaymentIntentId: `synthetic-purchase-${paymentCount++}`,
+        packageId: 'synthetic-pack',
+      },
+      {
+        db: { creditTransactions: creditTransactionRepository },
+        creditHolderMethods: userRepository,
+        balanceCap: 'exempt',
+      }
+    );
+  const allowed = async (userId: string) => {
+    const user = await userRepository.findById(userId);
+    try {
+      assertAiAccessAllowed(user!);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it('stays off without a purchase', async () => {
+    const userId = await heldAccount();
+    expect((await account(userId))?.riskScore?.reviewCause).toBe('grant_hold');
+    expect(await allowed(userId)).toBe(false);
+  });
+
+  it('turns on with a purchase, and leaves the free credits unreleased', async () => {
+    const userId = await heldAccount();
+    await scored(userId, false);
+    await buyCredits(userId);
+
+    expect(await allowed(userId)).toBe(true);
+    const after = await account(userId);
+    expect(after?.currentCredits).toBe(100);
+    expect(after?.signupGrant).toMatchObject({ stage: 'signup', creditsReleased: 0 });
+    expect(after?.riskScore?.reviewState).toBe('pending');
+  });
+
+  it('turns on with a paid plan invoice, and leaves the free credits unreleased', async () => {
+    const userId = await heldAccount();
+    await unlockSignupGrantFromSubscription(userId);
+
+    expect(await allowed(userId)).toBe(true);
+    expect((await account(userId))?.signupGrant).toMatchObject({
+      creditsReleased: 0,
+      heldUnlock: { reason: 'subscription' },
+    });
+  });
+
+  it.each([
+    ['before', true],
+    ['after', false],
+  ])('stays off when the score needs review %s the purchase', async (_label, scoreFirst) => {
+    const userId = await heldAccount();
+    if (scoreFirst) await scored(userId, true);
+    await buyCredits(userId);
+    if (!scoreFirst) await scored(userId, true);
+    await scored(userId, false);
+
+    expect(await allowed(userId)).toBe(false);
+  });
+
+  it('stays off for a score review with no grant hold', async () => {
+    const userId = await heldAccount();
+    await set(userId, { 'signupGrant.creditsReleased': 12, 'riskScore.reviewState': 'none' });
+    await scored(userId, true);
+    await buyCredits(userId);
+
+    expect(await allowed(userId)).toBe(false);
+  });
+
+  it.each([
+    ['credit pack', buyCredits],
+    ['plan', (userId: string) => unlockSignupGrantFromSubscription(userId)],
+  ])('turns off again when the %s payment is disputed', async (_label, pay) => {
+    const userId = await heldAccount();
+    await pay(userId);
+    expect(await allowed(userId)).toBe(true);
+
+    await forfeitSignupUnlock(userId, 'dispute', logger);
+
+    expect(await allowed(userId)).toBe(false);
+  });
+
+  it('turns off again when an admin reopens the review', async () => {
+    const userId = await heldAccount();
+    await buyCredits(userId);
+    await userRepository.setRiskReviewState(userId, 'pending', 'approved');
+    await userRepository.setRiskReviewState(userId, 'approved', 'pending');
+
+    expect(await allowed(userId)).toBe(false);
   });
 });

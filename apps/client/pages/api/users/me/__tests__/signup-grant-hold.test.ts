@@ -60,10 +60,21 @@ describe('GET /api/users/me/signup-grant-hold', () => {
       h.findById.mockResolvedValue(account('review'));
       h.unlocks.mockReturnValue(unlocks);
       const res = await get();
-      expect(res._getJSONData()).toEqual({ hold: { unlocksAfterPayment: unlocks } });
+      expect(res._getJSONData()).toEqual({ hold: { unlocksAfterPayment: unlocks, paidCredits: 'after_purchase' } });
       expect(res.getHeader('Cache-Control')).toBe('private, no-store');
     }
   );
+
+  it('says paid credits work once the account has paid, and not while another reason keeps the review', async () => {
+    const riskScore = { reviewState: 'pending', reviewCause: 'grant_hold' };
+    const paid = { ...account('review'), lastCreditsPurchasedAt: new Date() };
+    h.unlocks.mockReturnValue(true);
+    h.findById
+      .mockResolvedValueOnce({ ...paid, riskScore })
+      .mockResolvedValueOnce({ ...paid, riskScore: { reviewState: 'pending' } });
+    expect((await get())._getJSONData().hold.paidCredits).toBe('usable');
+    expect((await get())._getJSONData().hold.paidCredits).toBe('blocked');
+  });
 
   it('reports no hold for a reduced signup or a missing account', async () => {
     h.findById.mockResolvedValueOnce(account('reduced')).mockResolvedValueOnce(null);

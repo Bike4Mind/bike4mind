@@ -72,6 +72,44 @@ describe('UserRepository.setRiskScore', () => {
   });
 });
 
+describe('UserRepository.setRiskScore review cause', () => {
+  const grantHold = (): ISignupRiskScore => ({ ...proposal('pending', 0), reviewCause: 'grant_hold' });
+  const cause = async (id: string) => (await User.findById(id).lean())?.riskScore?.reviewCause;
+
+  it('stores the grant hold as the cause and keeps it while the score stays low', async () => {
+    const id = await createUser(undefined, 'none');
+    await userRepository.setRiskScore(id, grantHold());
+    expect(await cause(id)).toBe('grant_hold');
+    await userRepository.setRiskScore(id, grantHold());
+    await userRepository.setRiskScore(id, proposal('none', 0));
+    expect(await cause(id)).toBe('grant_hold');
+  });
+
+  it('drops the cause once a score needs review, and never takes it back', async () => {
+    const id = await createUser();
+    await userRepository.setRiskScore(id, grantHold());
+    await userRepository.setRiskScore(id, proposal('pending'));
+    expect(await cause(id)).toBeUndefined();
+    await userRepository.setRiskScore(id, grantHold());
+    expect(await cause(id)).toBeUndefined();
+  });
+
+  it('stays cleared, and pending, once an admin has kept the review', async () => {
+    const id = await createUser();
+    await userRepository.setRiskScore(id, grantHold());
+    await userRepository.clearRiskReviewCause(id);
+    await userRepository.setRiskScore(id, grantHold());
+    expect(await cause(id)).toBeUndefined();
+    expect((await User.findById(id).lean())?.riskScore?.reviewState).toBe('pending');
+  });
+
+  it.each(['pending', 'approved', 'banned'] as const)('takes no cause on a review already %s', async state => {
+    const id = await createUser(undefined, state);
+    await userRepository.setRiskScore(id, grantHold());
+    expect(await cause(id)).toBeUndefined();
+  });
+});
+
 describe('UserRepository.findRiskScoringCandidateIds', () => {
   const since = new Date('2026-10-12T00:00:00Z');
   const recent = new Date('2026-10-20T00:00:00Z');

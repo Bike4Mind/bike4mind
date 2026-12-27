@@ -45,6 +45,7 @@ import {
   riskEvidenceSummarySchema,
   type RiskEvidenceTrigger,
   SIGNUP_RISK_AUTO_APPROVAL_POLICIES,
+  SIGNUP_RISK_REVIEW_CAUSES,
   SIGNUP_RISK_REVIEW_STATES,
   SIGNUP_RISK_SIGNALS,
   type SignupRiskAutoApprovalPolicy,
@@ -1781,6 +1782,8 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
 
   async setRiskScore(userId: string, riskScore: ISignupRiskScore): Promise<void> {
     const preservedStates = ['pending', 'approved', 'banned'];
+    const previousState = { $ifNull: ['$riskScore.reviewState', 'none'] };
+    const scoreNeedsReview = riskScore.reviewState === 'pending' && !riskScore.reviewCause;
     await this.model.updateOne(
       { _id: userId },
       [
@@ -1792,12 +1795,24 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
               signals: { $literal: riskScore.signals },
               computedAt: riskScore.computedAt,
               reviewState: {
-                $cond: [
-                  { $in: [{ $ifNull: ['$riskScore.reviewState', 'none'] }, preservedStates] },
-                  '$riskScore.reviewState',
-                  riskScore.reviewState,
-                ],
+                $cond: [{ $in: [previousState, preservedStates] }, '$riskScore.reviewState', riskScore.reviewState],
               },
+              // A cause is taken only as the review opens. A pending review keeps the one it has until the
+              // score itself needs review, and never regains it.
+              reviewCause: scoreNeedsReview
+                ? '$$REMOVE'
+                : {
+                    $switch: {
+                      branches: [
+                        { case: { $eq: [previousState, 'none'] }, then: riskScore.reviewCause ?? '$$REMOVE' },
+                        {
+                          case: { $eq: [previousState, 'pending'] },
+                          then: { $ifNull: ['$riskScore.reviewCause', '$$REMOVE'] },
+                        },
+                      ],
+                      default: '$$REMOVE',
+                    },
+                  },
             },
           },
         },
@@ -1867,6 +1882,12 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
       )
       .exec();
     return result.modifiedCount === 1;
+  }
+
+  async clearRiskReviewCause(userId: string): Promise<void> {
+    await this.model
+      .updateOne({ _id: userId }, { $unset: { 'riskScore.reviewCause': 1 } }, { runValidators: true })
+      .exec();
   }
 
   async autoApproveRiskReview(userId: string, approval: ISignupRiskAutoApproval): Promise<boolean> {
@@ -2519,6 +2540,7 @@ const RiskScoreSchema = new Schema(
     ],
     computedAt: { type: Date, required: true },
     reviewState: { type: String, required: true, enum: [...SIGNUP_RISK_REVIEW_STATES] },
+    reviewCause: { type: String, enum: [...SIGNUP_RISK_REVIEW_CAUSES] },
   },
   { _id: false }
 );

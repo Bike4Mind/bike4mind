@@ -1,3 +1,4 @@
+import type { SignupGrantHold } from '@bike4mind/common';
 import {
   signupGrantLockedCopy,
   signupReviewSubject,
@@ -19,7 +20,7 @@ export function zeroCreditReason({
   /** Verified, with the starter grant held by a review. Never true together with awaitingVerification. */
   heldForReview?: SignupReviewHold | null;
   /** The grant policy is holding the signup credits (useSignupGrantHold). */
-  lockedGrant?: { unlocksAfterPayment: boolean } | null;
+  lockedGrant?: SignupGrantHold | null;
   /** The spent balance is the user's own, not an organization's. */
   personal: boolean;
 }): string {
@@ -27,6 +28,10 @@ export function zeroCreditReason({
   if (awaitingVerification) return 'Your free credits are held until you verify your email.';
   if (budgetPaused) return SIGNUP_GRANT_BUDGET_PAUSE_COPY;
   if (heldForReview) return `Your free credits are on hold while we review ${signupReviewSubject(heldForReview)}.`;
-  if (lockedGrant) return signupGrantLockedCopy(lockedGrant);
+  if (lockedGrant) {
+    // The balance is empty here, so credits already paid for are spent: only a new purchase would work.
+    const paidCredits = lockedGrant.paidCredits === 'usable' ? 'after_purchase' : lockedGrant.paidCredits;
+    return signupGrantLockedCopy({ ...lockedGrant, paidCredits });
+  }
   return "You've used all of your credits.";
 }
