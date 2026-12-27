@@ -533,3 +533,59 @@ describe('EmailJobRepository newsletter drafts', () => {
     expect(await emailJobRepository.hasLiveJobForTemplate('tpl-1', live.id)).toBe(true);
   });
 });
+
+describe('EmailJobRepository archive and delete', () => {
+  const createWith = (status: EmailJobStatus, overallStatus: EmailJobOverallStatus) =>
+    EmailJob.create({
+      name: 'Launch',
+      templateId: 'tpl-1',
+      category: EmailCategory.MARKETING,
+      status,
+      overallStatus,
+      createdBy: 'admin-1',
+    });
+
+  it('archives a sent job, and unarchive restores it', async () => {
+    const job = await createWith(EmailJobStatus.COMPLETED, EmailJobOverallStatus.COMPLETE);
+
+    const archived = await emailJobRepository.archive(job.id, 'admin-2');
+    expect(archived?.archivedAt).toBeInstanceOf(Date);
+    expect(archived?.archivedBy).toBe('admin-2');
+
+    const restored = await emailJobRepository.unarchive(job.id);
+    expect(restored?.archivedAt).toBeNull();
+    expect(restored?.archivedBy).toBeNull();
+  });
+
+  it.each([
+    ['a never-sent draft', EmailJobStatus.DRAFT, EmailJobOverallStatus.DRAFT],
+    ['a scheduled job', EmailJobStatus.SCHEDULED, EmailJobOverallStatus.COMPLETE],
+    ['a sending job', EmailJobStatus.COMPLETED, EmailJobOverallStatus.SENDING],
+  ])('does not archive %s', async (_label, status, overallStatus) => {
+    const job = await createWith(status, overallStatus);
+    expect(await emailJobRepository.archive(job.id, 'admin-2')).toBeNull();
+  });
+
+  it('deletes an idle job and keeps a scheduled or sending one', async () => {
+    const draft = await createWith(EmailJobStatus.DRAFT, EmailJobOverallStatus.DRAFT);
+    const scheduled = await createWith(EmailJobStatus.SCHEDULED, EmailJobOverallStatus.DRAFT);
+    const sending = await createWith(EmailJobStatus.DRAFT, EmailJobOverallStatus.SENDING);
+
+    expect(await emailJobRepository.deleteIfIdle(draft.id)).toBe(true);
+    expect(await emailJobRepository.deleteIfIdle(scheduled.id)).toBe(false);
+    expect(await emailJobRepository.deleteIfIdle(sending.id)).toBe(false);
+    expect(await EmailJob.countDocuments()).toBe(2);
+  });
+
+  it('hides archived jobs from the list by default', async () => {
+    const live = await createWith(EmailJobStatus.COMPLETED, EmailJobOverallStatus.COMPLETE);
+    const old = await createWith(EmailJobStatus.COMPLETED, EmailJobOverallStatus.COMPLETE);
+    await emailJobRepository.archive(old.id, 'admin-2');
+    const ids = async (archived?: 'hide' | 'include' | 'only') =>
+      (await emailJobRepository.listJobs({ page: 1, limit: 10, archived })).data.map(job => job.id).sort();
+
+    expect(await ids()).toEqual([live.id]);
+    expect(await ids('include')).toEqual([live.id, old.id].sort());
+    expect(await ids('only')).toEqual([old.id]);
+  });
+});

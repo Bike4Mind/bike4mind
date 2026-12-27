@@ -8,6 +8,7 @@ import {
   EmailJobOverallStatus,
   EmailSendStatus,
   type EmailComputedVariable,
+  type EmailJobArchivedFilter,
   type EmailAudienceSegment,
   type EmailRecipientFilter,
 } from '@bike4mind/common';
@@ -138,6 +139,7 @@ interface ListJobsParams {
   limit?: number;
   status?: EmailJobStatus;
   excludeTest?: boolean;
+  archived?: EmailJobArchivedFilter;
   startDate?: string;
   endDate?: string;
 }
@@ -282,6 +284,29 @@ export const useCloneEmailJob = () => {
     },
   });
 };
+
+type ArchiveResult = { success: boolean; archivedAt: Date | null };
+
+const useEmailJobListWrite = (request: (id: string) => Promise<{ data: unknown }>) => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (id: string) => (await request(id)).data,
+    // A refusal usually means the row was stale, so refresh it either way.
+    onSettled: (_, __, id) => {
+      queryClient.invalidateQueries({ queryKey: ['email-jobs'] });
+      queryClient.invalidateQueries({ queryKey: ['email-job', id] });
+    },
+  });
+};
+
+export const useArchiveEmailJob = () =>
+  useEmailJobListWrite(id => api.post<ArchiveResult>(`/api/admin/email/jobs/${id}/archive`));
+
+export const useUnarchiveEmailJob = () =>
+  useEmailJobListWrite(id => api.post<ArchiveResult>(`/api/admin/email/jobs/${id}/unarchive`));
+
+export const useDeleteEmailJob = () => useEmailJobListWrite(id => api.delete(`/api/admin/email/jobs/${id}`));
 
 // ================== SEND (REUSABLE CAMPAIGNS) ==================
 
