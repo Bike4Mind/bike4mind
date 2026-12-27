@@ -36,6 +36,7 @@ import {
   sumOneHourCacheWrites,
   ModelInfo,
   ModelBackend,
+  AWAITING_MODEL_STATUS,
   b4mLLMTools,
   getCurrentPathFromContext,
   getViewSummaryForLLM,
@@ -4751,7 +4752,7 @@ export class ChatCompletionProcess {
 
       // Step 6: Creating and Handling Completion
       const completionSetupStartTime = Date.now();
-      this.sendStatusUpdate(quest, 'Generating insights...', { statusAt: new Date() });
+      this.sendStatusUpdate(quest, AWAITING_MODEL_STATUS, { statusAt: new Date() });
 
       this.logEvent(
         {

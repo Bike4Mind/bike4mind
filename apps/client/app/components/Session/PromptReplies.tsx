@@ -106,6 +106,7 @@ import {
   noteReplyInFlight,
   settleReplyInFlight,
 } from '@client/app/utils/uiSideEffectDispatcher';
+import { wasStoppedBeforeReply } from '@client/app/utils/silentThinking';
 import { getReplyTruncationState, repairTruncatedArtifact } from '@client/app/utils/replyTruncation';
 import { GitHubProjectActionTarget } from './GitHubProjectActionTarget';
 
@@ -641,6 +642,7 @@ const PromptReplies: FC<PromptReplyProps> = ({
         completed={messageData.status === 'done'}
         settled={messageData.status === 'done' || messageData.status === 'stopped'}
         streaming={messageData.status === 'running'}
+        stoppedBeforeReply={wasStoppedBeforeReply(messageData)}
         errorCode={messageData.errorCode}
         showSyntaxHighlight={showSyntaxHighlight}
         reply={replies[0]}
@@ -1380,6 +1382,7 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
   completed = false,
   settled = completed,
   streaming = false,
+  stoppedBeforeReply = false,
   errorCode,
   legacyQuestMasterPlan,
   onSendMessage,
@@ -1803,6 +1806,18 @@ const ReplyContainer: FC<ReplyContainerProps> = ({
                 ? 'This response reached the output length limit before it produced any content. Try a smaller or more focused request, or ask for the work in parts.'
                 : 'This response reached the output length limit and stopped early. Ask me to continue, or try a smaller or more focused request.'}
           </Typography>
+        </Alert>
+      )}
+
+      {stoppedBeforeReply && (
+        <Alert
+          data-testid="reply-stopped-empty-notice"
+          color="neutral"
+          variant="soft"
+          sx={{ my: 1, flexDirection: 'column', alignItems: 'flex-start', gap: 0.5 }}
+        >
+          <Typography level="title-sm">Stopped before the reply started</Typography>
+          <Typography level="body-sm">The model was still thinking, so there was no text to show.</Typography>
         </Alert>
       )}
 

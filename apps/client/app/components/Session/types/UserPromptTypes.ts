@@ -80,6 +80,8 @@ export interface ReplyContainerProps {
    * row is not done but will never grow, so it renders through the single-parse path.
    */
   streaming?: boolean;
+  /** The turn was stopped with nothing to show, so the reply says why it is blank. */
+  stoppedBeforeReply?: boolean;
   /** Machine-readable classifier for an error quest, drives targeted error UI (e.g. the Add Credits CTA). */
   errorCode?: IChatHistoryItem['errorCode'];
   /** The message came from the retired in-chat QuestMaster plan feature; renders the legacy note. */
