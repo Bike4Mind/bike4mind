@@ -62,7 +62,7 @@ function isGeneratedSuffix(suffix: string): boolean {
  * Every alphabetic prefix whose remainder is a generated suffix. Several, because a hex suffix can
  * start with letters: only the other accounts show where the shared prefix ends.
  */
-function patternPrefixes(username: string): string[] {
+export function patternPrefixes(username: string): string[] {
   const value = username.normalize('NFC').trim().toLowerCase();
   if (PRODUCT_USERNAME_FORMATS.some(format => format.test(value))) return [];
   const letters = [...(/^\p{L}+/u.exec(value)?.[0] ?? '')];
