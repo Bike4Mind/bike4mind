@@ -51,6 +51,7 @@ import { registerRendererErrorLog } from './rendererErrors';
 import { claimSingleInstance } from './singleInstance';
 import { registerUpdates } from './update';
 import { registerTerminals } from './terminal';
+import { registerConnectors } from './connectors';
 import { registerTown } from './town';
 import { attachTownKeys } from './town/townKeys';
 import { registerLocalUsage, registerUsage } from './usage';
@@ -244,6 +245,7 @@ void app.whenReady().then(async () => {
     baseUrl: () => auth.getState().environment.url,
   };
   const disposeTown = registerTown(auth, app.getPath('userData'));
+  const disposeConnectors = registerConnectors(auth);
   registerUsage(auth);
   registerAmbientGlowAnalytics(auth);
   const {
@@ -394,6 +396,7 @@ void app.whenReady().then(async () => {
   const prepareQuit = async () => {
     quitState = 'cleaning-up';
     disposeTown();
+    disposeConnectors();
     const results = await Promise.allSettled([
       background.shutdown(),
       mcp.shutdown(),

@@ -1,3 +1,4 @@
+import { SLACK_USER_LINK_PATHS } from '@bike4mind/common/slack/userLink';
 import { initializeSlackPackage } from '@bike4mind/server-utils/integrations/slack/slackPackageInit';
 import { resolveNotificationDestination } from '@bike4mind/slack';
 initializeSlackPackage();
@@ -267,10 +268,7 @@ const handler = baseApi()
         }
         if (slackSettings.slackUserId === '') {
           $unset['slackSettings.githubNotifications'] = 1;
-          $unset['slackSettings.slackUserId'] = 1;
-          $unset['slackSettings.slackTeamId'] = 1;
-          $unset['slackSettings.slackUserToken'] = 1;
-          $unset['slackSettings.slackUserScopes'] = 1;
+          for (const path of SLACK_USER_LINK_PATHS) $unset[path] = 1;
         }
         for (const path of Object.keys($unset)) delete $set[path];
 

@@ -2901,6 +2901,9 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       slackTeamId: { type: String, required: false },
       slackUserToken: { type: String, required: false, select: false }, // User token for reminders API (protected by select: false)
       slackUserScopes: { type: [String], required: false, default: [] }, // OAuth scopes granted by user
+      slackTeamDomain: { type: String, required: false },
+      slackDisplayName: { type: String, required: false },
+      slackLinkedAt: { type: Date, required: false },
       defaultNotebookId: { type: String, required: false },
       autoCreateNotebook: { type: Boolean, required: false, default: true },
       notebookNamePrefix: { type: String, required: false, default: 'Slack Chat' },
