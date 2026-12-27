@@ -97,7 +97,7 @@ export function CheapLaneFreeTierNote({ stored }: { stored: ReadonlyMap<string, 
       </Typography>
       {needsDailyCeiling && (
         <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }}>
-          Set a positive Daily Credit Ceiling to activate Cheap Lane. Ordinary spend caps still apply.
+          Cheap Lane is off while its Daily Credit Ceiling is 0. Ordinary spend caps still apply.
         </Typography>
       )}
       {settings.enabled && settings.listedModels.length > 0 && (

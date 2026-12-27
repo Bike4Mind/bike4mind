@@ -75,10 +75,14 @@ describe('CheapLaneFreeTierNote', () => {
     expect(state.fetchAll).not.toHaveBeenCalled();
   });
 
-  it('explains why the lane stays inactive until a daily ceiling is set', () => {
-    renderNote({ cheapLaneEnabled: 'true', freeTierAllowedModels: JSON.stringify(['fixture-cheap']) });
+  it('explains why the lane stays inactive while the daily ceiling is 0', () => {
+    renderNote({
+      cheapLaneEnabled: 'true',
+      cheapLaneDailySpendCapCredits: '0',
+      freeTierAllowedModels: JSON.stringify(['fixture-cheap']),
+    });
 
-    expect(screen.getByText(/Set a positive Daily Credit Ceiling/)).toBeInTheDocument();
+    expect(screen.getByText(/Cheap Lane is off while its Daily Credit Ceiling is 0/)).toBeInTheDocument();
     expect(screen.queryByTestId('models-settings-cheap-lane-models')).toBeNull();
     expect(state.fetchAll).not.toHaveBeenCalled();
   });

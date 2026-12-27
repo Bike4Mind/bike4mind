@@ -589,13 +589,14 @@ export class CreditTransactionRepository
   /**
    * The owner's AI spend since `since` in one-minute buckets, oldest first. Served by the
    * ownerId_ownerType_createdAt_id index. Feeds the new-account spend cap (newAccountSpendCap.ts).
-   * `excludeCheapLane` leaves out recorded lane spend. Unmarked rows count as ordinary spend.
+   * `excludeCheapLane` leaves out recorded lane spend; `onlyCheapLane` keeps only it. Unmarked rows count as
+   * ordinary spend.
    */
   async aiSpendByMinuteSince(
     ownerId: string,
     ownerType: CreditHolderType,
     since: Date,
-    options?: { excludeCheapLane?: boolean }
+    options?: { excludeCheapLane?: boolean; onlyCheapLane?: boolean }
   ): Promise<Array<{ at: Date; credits: number }>> {
     const rows = await this.model.aggregate<{ _id: string; credits: number }>([
       {
@@ -604,7 +605,11 @@ export class CreditTransactionRepository
           ownerType,
           createdAt: { $gte: since },
           type: { $in: [...AI_USAGE_TRANSACTION_TYPES] },
-          ...(options?.excludeCheapLane ? { 'metadata.cheapLane': { $ne: true } } : {}),
+          ...(options?.onlyCheapLane
+            ? { 'metadata.cheapLane': true }
+            : options?.excludeCheapLane
+              ? { 'metadata.cheapLane': { $ne: true } }
+              : {}),
         },
       },
       {

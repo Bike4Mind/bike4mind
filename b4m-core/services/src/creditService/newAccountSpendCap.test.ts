@@ -270,13 +270,15 @@ describe('checkNewAccountSpendCap with the cheap lane', () => {
   });
 
   it('lets a young account far past both caps on lane spend keep running a lane model, and refuses a frontier one past them', async () => {
-    // 30,000 credits of lane spend in the last hour: past the hourly and daily caps.
+    // 30,000 credits of frontier-and-lane spend in the last hour: past the hourly and daily caps. With a lane
+    // ceiling of 40,000, the 30,000 of it that is lane spend leaves room for the lane turn.
+    settings.current = { ...settings.current, cheapLaneDailySpendCapCredits: '40000' };
     const { adapters, personalSpendSince } = makeAdapters([minutesAgo(10, 30_000)]);
 
     await expect(
       checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-cheap-a') }, adapters)
     ).resolves.toBeNull();
-    expect(personalSpendSince).not.toHaveBeenCalled();
+    expect(personalSpendSince).toHaveBeenCalledWith('u1', new Date(NOW.getTime() - DAY_MS), { onlyCheapLane: true });
 
     // The frontier request reads spend with the lane models left out; the adapter returns what that filter leaves.
     personalSpendSince.mockImplementation(
@@ -289,6 +291,16 @@ describe('checkNewAccountSpendCap with the cheap lane', () => {
     expect(personalSpendSince).toHaveBeenLastCalledWith('u1', new Date(NOW.getTime() - DAY_MS), {
       excludeCheapLane: true,
     });
+  });
+
+  it('refuses a young account lane turn past the lane ceiling over the last 24 hours', async () => {
+    const { adapters, personalSpendSince } = makeAdapters();
+    personalSpendSince.mockImplementation(async (_id: string, _since: Date, options?: { onlyCheapLane?: boolean }) =>
+      options?.onlyCheapLane ? [minutesAgo(600, 900)] : []
+    );
+    await expect(
+      checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-cheap-a') }, adapters)
+    ).resolves.toMatch(/^New accounts can spend up to 1,000 credits a day on the low-cost models; this resets at/);
   });
 
   it('does not lock a frontier request out because of lane spend alone', async () => {

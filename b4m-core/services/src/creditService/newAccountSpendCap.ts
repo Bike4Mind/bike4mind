@@ -24,8 +24,9 @@ import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
  * reservation, the agent executor's iteration gate and voice session holds. A multi-job image batch
  * is also checked as a whole before its per-job holds (generationJobs/createJob.ts checkBatchSpendCap).
  *
- * Cheap lane (b4m-core/common/src/cheapLane.ts): a caller that passes `cheapLane` lets a lane turn skip this
- * cap, and leaves lane spend out of a frontier turn's totals. Only ChatCompletionProcess's reservation (for a
+ * Cheap lane (b4m-core/common/src/cheapLane.ts): a caller that passes `cheapLane` lets a lane turn skip the
+ * hourly and daily caps here, holding it instead to Cheap Lane - Daily Credit Ceiling over the last 24 hours of
+ * settled lane spend, and leaves lane spend out of a frontier turn's totals. Only ChatCompletionProcess's reservation (for a
  * host that applies the cheap-lane limits) and the CLI completion holds pass it; holdCredits, the agent executor,
  * voice and image batches pass no model and are counted exactly as before.
  */
@@ -51,7 +52,12 @@ export type NewAccountSpendCapAdapters = {
    * Settled AI spend on the user's own credits since `since`, plus their holds not yet settled. With
    * `excludeCheapLane`, only ledger rows with a recorded lane admission are left out. Holds always count.
    */
-  personalSpendSince(userId: string, since: Date, options?: { excludeCheapLane?: boolean }): Promise<SpendSample[]>;
+  personalSpendSince(
+    userId: string,
+    since: Date,
+    /** `onlyCheapLane`: settled ledger rows with a recorded lane admission only, and no holds. */
+    options?: { excludeCheapLane?: boolean; onlyCheapLane?: boolean }
+  ): Promise<SpendSample[]>;
   /**
    * Told about each refusal, e.g. to alert LiveOps (packages/server-utils/src/billing/fraudBlockAlert.ts).
    * Best-effort: a failure is logged and the refusal stands.
@@ -184,20 +190,39 @@ export async function checkNewAccountSpendCap(
   };
   if (limits.hourlyCredits <= 0 && limits.dailyCredits <= 0) return null;
 
-  const lane = decideCheapLane(
-    readCheapLaneSettings(key => getSettingsValue(key, settings)),
-    params.cheapLane
-  );
+  const laneSettings = readCheapLaneSettings(key => getSettingsValue(key, settings));
+  const lane = decideCheapLane(laneSettings, params.cheapLane);
+  const since = new Date(now.getTime() - DAY_MS);
   if (lane === 'lane') {
-    logger?.info('[NEW_ACCOUNT_SPEND_CAP] Cheap-lane request not counted against the cap', {
+    // A lane turn is held to the lane's own daily ceiling (positive whenever the lane is active).
+    const laneSamples = await adapters.personalSpendSince(user.id, since, { onlyCheapLane: true });
+    const laneRefusal = evaluateSpendWindows({
+      samples: laneSamples,
+      requestedCredits,
+      now,
+      limits: { hourlyCredits: 0, dailyCredits: laneSettings.dailySpendCapCredits },
+    });
+    if (!laneRefusal) {
+      logger?.info('[NEW_ACCOUNT_SPEND_CAP] Cheap-lane request held to the lane ceiling only', {
+        userId: user.id,
+        model: params.cheapLane?.model,
+        requestedCredits,
+      });
+      return null;
+    }
+    logger?.warn('[NEW_ACCOUNT_SPEND_CAP] Cheap-lane request refused at the lane ceiling', {
       userId: user.id,
       model: params.cheapLane?.model,
+      capCredits: laneRefusal.capCredits,
+      spentCredits: laneRefusal.spentCredits,
       requestedCredits,
     });
-    return null;
+    const limit = `New accounts can spend up to ${formatCredits(laneRefusal.capCredits)} credits a day on the low-cost models`;
+    return laneRefusal.resetsAt === null
+      ? `${limit}, and this request needs about ${formatCredits(requestedCredits)}. Try a shorter request.`
+      : `${limit}; this resets at ${formatResetTime(laneRefusal.resetsAt, now)}.`;
   }
 
-  const since = new Date(now.getTime() - DAY_MS);
   const samples = shouldExcludeCheapLaneSpend(lane, params.cheapLane)
     ? await adapters.personalSpendSince(user.id, since, { excludeCheapLane: true })
     : await adapters.personalSpendSince(user.id, since);

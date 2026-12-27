@@ -6484,7 +6484,7 @@ export const settingsMap = {
     name: 'Cheap Lane',
     defaultValue: false,
     description:
-      "Lets free and new accounts use eligible text models from Free-Tier Allowed Models. Set a positive Cheap Lane Daily Credit Ceiling to activate the lane. Eligible turns use the lane limits. Free accounts also keep the system cost cap. The ordinary spend caps apply while the lane is inactive.",
+      'Lets free and new accounts use eligible text models from Free-Tier Allowed Models. The lane is active only while Cheap Lane - Daily Credit Ceiling is above 0. Eligible turns use the lane limits. Free accounts also keep the system cost cap. The ordinary spend caps apply while the lane is inactive.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
   }),
@@ -6541,11 +6541,11 @@ export const settingsMap = {
     key: 'cheapLaneDailySpendCapCredits',
     abuseControl: 'spend',
     name: 'Cheap Lane - Daily Credit Ceiling',
-    defaultValue: 0,
+    defaultValue: 10_000,
     int: true,
     min: 0,
     description:
-      'Most credits a free account may spend on cheap-lane models per UTC day. A positive whole number is required to activate the lane. At 0 (default), the ordinary spend caps apply.',
+      'Most credits a free or new account may spend on cheap-lane models in a day (about $5 at the default 10,000). Free accounts count per UTC day; paid accounts still inside the New Account Spend Cap window count over the last 24 hours. Set to 0 to switch the lane off: the ordinary spend caps then apply.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
     dependsOn: 'cheapLaneEnabled',
