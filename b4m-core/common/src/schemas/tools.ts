@@ -22,7 +22,8 @@ export type ToolExecutionRequest = z.infer<typeof ToolExecutionRequestSchema>;
  */
 export const ToolExecutionResponseSchema = z.object({
   success: z.boolean(),
-  result: z.unknown().optional(),
+  /** What the tool returned: text for most tools. Absent on a failure. */
+  content: z.unknown().optional(),
   error: z.string().optional(),
   errorType: z.string().optional(),
   /** Billing classifier on a failure, e.g. `insufficient_credits` (answered with a 422). */

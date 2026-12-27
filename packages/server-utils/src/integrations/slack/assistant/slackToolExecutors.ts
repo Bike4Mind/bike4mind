@@ -1,4 +1,5 @@
 import { userRepository } from '@bike4mind/database';
+import type { Logger } from '@bike4mind/observability';
 import {
   SLACK_ASSISTANT_READ_TOOL_NAMES,
   type SlackAssistantBackend,
@@ -17,15 +18,20 @@ import { resolveSlackAssistant } from './resolveSlackAssistant';
  * key acts for an integration and must not read the person's Slack (see resolveSlackAssistant).
  *
  * Slack content goes back in the response and nowhere else. The host persists whatever this throws
- * to the tool audit log, so an unexpected failure is rethrown as a fixed sentence.
+ * to the tool audit log, so an unexpected failure is rethrown as a fixed sentence and only its class is logged.
  */
-export function buildSlackToolExecutors(): Record<SlackAssistantReadToolName, ServerToolExecutor> {
+export function buildSlackToolExecutors(
+  logger: Pick<Logger, 'error'>
+): Record<SlackAssistantReadToolName, ServerToolExecutor> {
   const executorFor =
     (name: SlackAssistantReadToolName): ServerToolExecutor =>
     async request => {
       try {
         return await runSlackReadTool(name, await resolveCallerSlack(request.userId), request.input);
-      } catch {
+      } catch (error) {
+        logger.error(
+          `[slack-tools] ${name} failed unexpectedly: ${error instanceof Error ? error.name : 'unknown error'}`
+        );
         throw new Error('The Slack request failed unexpectedly. Try again shortly.');
       }
     };

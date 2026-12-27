@@ -160,6 +160,8 @@ export class HostRuntime {
   readonly uploads: AttachmentUploads | null;
   /** Self-hosted model usage from the stored conversations; one scan per scope serves every client. */
   readonly localUsage: LocalUsageService;
+  /** Whether turns are offered the Slack tools; the composer refreshes it when the account changes. */
+  readonly slackConnection: SlackConnectionStatus;
 
   constructor(options: HostRuntimeOptions) {
     const { environment, events, auth, logger, protection, machine = {}, collaborators = {}, hooks = {} } = options;
@@ -209,7 +211,7 @@ export class HostRuntime {
     });
     // Asked at launch so the first turn already has the server's answer.
     void deferredTools.refresh();
-    const slackConnection = new SlackConnectionStatus({
+    this.slackConnection = new SlackConnectionStatus({
       getApiClient: () => auth.getApiClient(),
       getAccountKey: () => {
         const scope = sessionScopeFor(auth.getState());
@@ -217,7 +219,7 @@ export class HostRuntime {
       },
       logger,
     });
-    void slackConnection.refresh();
+    this.slackConnection.refreshIfStale();
     // Scoped to the backend and the account, not just to this machine: one install reaches
     // production and a local server, and can be signed in as a different person on each. The
     // provider is read per operation, so a switch takes effect on the next list with nothing
@@ -349,7 +351,7 @@ export class HostRuntime {
       get deferredTools() {
         return deferredTools.current();
       },
-      slackConnection,
+      slackConnection: this.slackConnection,
       getApiClient: () => auth.getApiClient(),
       eventLog: this.eventLog,
       isDeviceLocal: () => sessionScopeForChat(auth.getState())?.local === true,

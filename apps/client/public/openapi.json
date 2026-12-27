@@ -2461,7 +2461,7 @@
           "success": {
             "type": "boolean"
           },
-          "result": {},
+          "content": {},
           "error": {
             "type": "string"
           },
@@ -2499,7 +2499,7 @@
               "success": {
                 "type": "boolean"
               },
-              "result": {},
+              "content": {},
               "error": {
                 "type": "string"
               },
@@ -2545,7 +2545,7 @@
               "success": {
                 "type": "boolean"
               },
-              "result": {},
+              "content": {},
               "error": {
                 "type": "string"
               },
@@ -2591,7 +2591,7 @@
               "success": {
                 "type": "boolean"
               },
-              "result": {},
+              "content": {},
               "error": {
                 "type": "string"
               },

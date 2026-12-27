@@ -34,7 +34,7 @@ const logger = { info: vi.fn(), error: vi.fn() };
 const callSearch = (query = 'launch', userId = 'u1') =>
   executeToolWithLogging(
     { toolName: 'search_messages', input: { query } },
-    { userId, logger, executors: buildSlackToolExecutors() }
+    { userId, logger, executors: buildSlackToolExecutors(logger) }
   );
 
 const connect = (token = 'xoxp-u1') =>

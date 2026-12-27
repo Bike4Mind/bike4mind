@@ -23,7 +23,7 @@ import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 const buildExecutors = (logger: Logger): ServerToolExecutors => ({
   decide: buildDecideExecutor(logger),
   ...buildWebToolExecutors(logger),
-  ...buildSlackToolExecutors(),
+  ...buildSlackToolExecutors(logger),
 });
 
 const handler = nextRouteForContract(executeToolContract, {

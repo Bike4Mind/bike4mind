@@ -15,7 +15,7 @@ import { defineLambdaRoute } from '@workers/cli/defineLambdaRoute';
 const buildExecutors = (logger: Logger): ServerToolExecutors => ({
   decide: buildDecideExecutor(logger),
   ...buildWebToolExecutors(logger),
-  ...buildSlackToolExecutors(),
+  ...buildSlackToolExecutors(logger),
 });
 
 /**

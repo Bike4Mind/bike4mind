@@ -29,11 +29,17 @@ export class SlackConnectionStatus {
   constructor(private readonly deps: SlackConnectionStatusDeps) {}
 
   connected(): boolean {
+    this.refreshIfStale();
     const account = this.deps.getAccountKey();
-    if (!account) return false;
+    return account !== null && (this.known.get(account) ?? false);
+  }
+
+  /** Run on every auth change, so the first turn after launch, sign-in or a switch has the answer. */
+  refreshIfStale(): void {
+    const account = this.deps.getAccountKey();
+    if (!account) return;
     const checked = this.checkedAt.get(account);
     if (checked === undefined || this.now() - checked >= FRESH_MS) void this.refresh();
-    return this.known.get(account) ?? false;
   }
 
   /** Ask the server for the signed-in account. Never throws. */

@@ -5024,7 +5024,7 @@ export interface components {
      */
     executeToolResponse200: {
       success: boolean;
-      result?: unknown;
+      content?: unknown;
       error?: string;
       errorType?: string;
       errorCode?: string;
@@ -5034,7 +5034,7 @@ export interface components {
     executeToolResponse403:
       | {
           success: boolean;
-          result?: unknown;
+          content?: unknown;
           error?: string;
           errorType?: string;
           errorCode?: string;
@@ -5048,7 +5048,7 @@ export interface components {
     executeToolResponse422:
       | {
           success: boolean;
-          result?: unknown;
+          content?: unknown;
           error?: string;
           errorType?: string;
           errorCode?: string;
@@ -5062,7 +5062,7 @@ export interface components {
     executeToolResponse500:
       | {
           success: boolean;
-          result?: unknown;
+          content?: unknown;
           error?: string;
           errorType?: string;
           errorCode?: string;
