@@ -381,6 +381,7 @@ export const infraHolders = {
       { path: 'createdBy', matchBy: 'userId', action: 'anonymize' },
       { path: 'startedBy', matchBy: 'userId', action: 'anonymize' },
       { path: 'lastSentBy', matchBy: 'userId', action: 'anonymize' },
+      { path: 'archivedBy', matchBy: 'userId', action: 'anonymize' },
       { path: 'recipientFilter.userIds', matchBy: 'userId', action: 'pullFromArray' },
       { path: 'recipientFilter.specificEmails', matchBy: 'email', action: 'pullFromArray' },
       { path: 'testEmailAddresses', matchBy: 'email', action: 'pullFromArray' },

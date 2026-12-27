@@ -285,14 +285,13 @@ export const useCloneEmailJob = () => {
   });
 };
 
-const useEmailJobListWrite = <T>(path: (id: string) => string, method: 'post' | 'delete' = 'post') => {
+type ArchiveResult = { success: boolean; archivedAt: Date | null };
+
+const useEmailJobListWrite = (request: (id: string) => Promise<{ data: unknown }>) => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (id: string) => {
-      const response = await api[method](path(id));
-      return response.data as T;
-    },
+    mutationFn: async (id: string) => (await request(id)).data,
     // A refusal usually means the row was stale, so refresh it either way.
     onSettled: (_, __, id) => {
       queryClient.invalidateQueries({ queryKey: ['email-jobs'] });
@@ -302,13 +301,12 @@ const useEmailJobListWrite = <T>(path: (id: string) => string, method: 'post' | 
 };
 
 export const useArchiveEmailJob = () =>
-  useEmailJobListWrite<{ success: boolean; archivedAt: Date | null }>(id => `/api/admin/email/jobs/${id}/archive`);
+  useEmailJobListWrite(id => api.post<ArchiveResult>(`/api/admin/email/jobs/${id}/archive`));
 
 export const useUnarchiveEmailJob = () =>
-  useEmailJobListWrite<{ success: boolean; archivedAt: Date | null }>(id => `/api/admin/email/jobs/${id}/unarchive`);
+  useEmailJobListWrite(id => api.post<ArchiveResult>(`/api/admin/email/jobs/${id}/unarchive`));
 
-export const useDeleteEmailJob = () =>
-  useEmailJobListWrite<{ success: boolean }>(id => `/api/admin/email/jobs/${id}`, 'delete');
+export const useDeleteEmailJob = () => useEmailJobListWrite(id => api.delete(`/api/admin/email/jobs/${id}`));
 
 // ================== SEND (REUSABLE CAMPAIGNS) ==================
 

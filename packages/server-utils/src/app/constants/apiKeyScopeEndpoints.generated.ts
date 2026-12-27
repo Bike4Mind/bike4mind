@@ -313,8 +313,9 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
   [ApiKeyScope.EMAIL_CAMPAIGNS_WRITE]: [
     'POST /api/admin/email/assets/upload',
     'GET|POST /api/admin/email/jobs',
-    'GET|PUT /api/admin/email/jobs/:id',
+    'GET|PUT|DELETE /api/admin/email/jobs/:id',
     'GET /api/admin/email/jobs/:id/analytics',
+    'POST /api/admin/email/jobs/:id/archive',
     'POST /api/admin/email/jobs/:id/cancel',
     'POST /api/admin/email/jobs/:id/check-status',
     'POST /api/admin/email/jobs/:id/clone',
@@ -323,6 +324,7 @@ export const DERIVED_API_KEY_SCOPE_ENDPOINTS: Readonly<Partial<Record<ApiKeyScop
     'POST /api/admin/email/jobs/:id/start',
     'GET /api/admin/email/jobs/:id/summary',
     'POST /api/admin/email/jobs/:id/test-send',
+    'POST /api/admin/email/jobs/:id/unarchive',
     'POST /api/admin/email/jobs/preview-recipients',
     'POST /api/admin/email/newsletter/draft',
     'GET|POST /api/admin/email/templates',
