@@ -236,6 +236,19 @@ describe('handler', () => {
     expect(gradeStaleDetections).toHaveBeenLastCalledWith(expect.objectContaining({ afterDays: 14 }));
   });
 
+  it('stops auto-grading with three minutes left, keeping that time for the sweeps', async () => {
+    const getRemainingTimeInMillis = vi.fn();
+    await handler({}, { getRemainingTimeInMillis } as unknown as Context);
+
+    expect(gradeStaleDetections).toHaveBeenCalledTimes(2);
+    for (const [{ shouldStop }] of gradeStaleDetections.mock.calls) {
+      getRemainingTimeInMillis.mockReturnValue(180_000);
+      expect(shouldStop()).toBe(false);
+      getRemainingTimeInMillis.mockReturnValue(179_999);
+      expect(shouldStop()).toBe(true);
+    }
+  });
+
   it('still grades the next detector and runs the sweep when one detector fails to grade', async () => {
     gradeStaleDetections.mockRejectedValueOnce(new Error('read failed'));
 

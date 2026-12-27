@@ -114,7 +114,7 @@ describe('sweepFastKeyFarming', () => {
     const [recorded] = live.recordOnce.mock.calls[0] as Parameters<FastKeyFarmingDeps['recordOnce']>;
     expect(recorded.signals.slice(3).map(({ key, observed, threshold }) => [key, observed, threshold])).toEqual([
       ['accountLinkKinds', 2, 1],
-      ['spendGrantShare', 0.5, 1],
+      ['spendGrantShare', 0.5, 0.8],
       ['peakBurstGrantShare', 0.7, 0.6],
       ['activeApiDays', 2, 3],
     ]);

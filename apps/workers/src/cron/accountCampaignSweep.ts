@@ -55,6 +55,8 @@ export const ACCOUNT_CAMPAIGN_SCAN_LIMIT = 2_000;
 const COMMON_FINGERPRINT_LIMIT = 1_000;
 
 const STOP_MARGIN_MS = 60_000;
+/** Auto-grading runs first and rechecks each detection, so it stops early enough to leave the sweeps time. */
+const AUTO_GRADE_STOP_MARGIN_MS = 180_000;
 const HOUR_MS = 60 * 60 * 1000;
 const PERSONAL_MAIL_DOMAINS: ReadonlySet<string> = new Set([
   ...personalEmailProviders,
@@ -158,6 +160,7 @@ export async function handler(_event: unknown, context: Context) {
           writeAudit: systemAuditWriter(AUTO_GRADE_ACTOR, 'cron/accountCampaignSweep', logger),
           logger,
         }),
+        shouldStop: () => context.getRemainingTimeInMillis() < AUTO_GRADE_STOP_MARGIN_MS,
       });
       logger.log('Stale shadow detection auto-grade finished', { detector, ...autoGrade });
     } catch (error) {

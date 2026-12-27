@@ -95,7 +95,8 @@ export function buildFastKeyFarmingDetection(
         key: 'spendGrantShare',
         label: 'Lifetime spend as a share of the signup grants',
         observed: twoDecimals(corroboration.spendGrantShare),
-        threshold: backing.spendGrantShare,
+        // The sweep records only API-only accounts, so the lower share applies.
+        threshold: backing.apiOnlySpendShare,
       },
       {
         key: 'peakBurstGrantShare',

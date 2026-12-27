@@ -77,6 +77,17 @@ describe('loadFastKeyCorroboration', () => {
   });
 
   it.each([
+    ['link', h.findLinkDetectors],
+    ['shared mailbox', h.countSameMailboxPeers],
+    ['usage', h.usageTimelineByUser],
+    ['plan', h.activePlans],
+  ])('rejects when the %s read fails, rather than reporting nothing found', async (_label, read) => {
+    h.findUser.mockResolvedValue({ createdAt });
+    read.mockRejectedValue(new Error('read failed'));
+    await expect(loadFastKeyCorroboration('u1', NOW)).rejects.toThrow('read failed');
+  });
+
+  it.each([
     ['a subscriber', [{ priceId: 'price_plan' }], false],
     ['an account without a plan', [], true],
   ])('rechecks spend beyond the signup grants of %s', async (_label, plans, corroborated) => {
@@ -90,5 +101,27 @@ describe('loadFastKeyCorroboration', () => {
 
     // Cast: the recheck reads only the named accounts.
     await expect(recheck!({ userIds: ['u1'] } as ShadowDetectionItem)).resolves.toMatchObject({ corroborated });
+  });
+
+  it.each([
+    ['most of', 450, true],
+    ['part of', 200, false],
+  ])('rechecks an account that spent %s its grant through the API in separate hours', async (_label, credits, held) => {
+    h.findUser.mockResolvedValue({ createdAt, signupGrant: { creditsReleased: 1000 } });
+    h.usageTimelineByUser.mockResolvedValue(
+      [1, 4].map(hour => ({
+        at: new Date(createdAt.getTime() + hour * 60 * 60_000),
+        credits,
+        apiEvents: 1,
+        nonApiEvents: 0,
+      }))
+    );
+    const { recheck } = liveStaleDetectionGradeDeps('fastKeyFarming', {
+      writeAudit: vi.fn(),
+      logger: { error: vi.fn() },
+    });
+
+    // Cast: the recheck reads only the named accounts.
+    await expect(recheck!({ userIds: ['u1'] } as ShadowDetectionItem)).resolves.toMatchObject({ corroborated: held });
   });
 });

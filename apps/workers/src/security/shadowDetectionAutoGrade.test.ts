@@ -96,7 +96,7 @@ const makeDeps = (
 const run = (
   deps: StaleDetectionGradeDeps,
   afterDays = 7,
-  limits: { limit?: number; scanLimit?: number; gradeLimit?: number } = {}
+  limits: { limit?: number; scanLimit?: number; gradeLimit?: number; shouldStop?: () => boolean } = {}
 ) => gradeStaleDetections({ afterDays, now: NOW, deps, ...limits });
 
 describe('gradeStaleDetections', () => {
@@ -144,6 +144,17 @@ describe('gradeStaleDetections', () => {
 
     expect(deps.listStale).toHaveBeenNthCalledWith(2, expect.any(Date), 1, { detectedAt: DETECTED_AT, id: 'd2' });
     expect(report).toMatchObject({ considered: 3, graded: 0, scanLimitReached: true });
+  });
+
+  it('stops when told to, before the next detection and page, and reports it', async () => {
+    const deps = makeDeps(['d1', 'd2', 'd3'].map((id, n) => detection(id, [`u${n}`])));
+    const shouldStop = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+
+    const report = await run(deps, 7, { limit: 2, shouldStop });
+
+    expect(deps.grade).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'd1' }));
+    expect(deps.listStale).toHaveBeenCalledTimes(1);
+    expect(report).toMatchObject({ graded: 1, stopped: true, scanLimitReached: false, gradeLimitReached: false });
   });
 
   it('stops at the grade limit and reports it', async () => {

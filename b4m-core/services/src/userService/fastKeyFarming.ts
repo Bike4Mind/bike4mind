@@ -78,11 +78,15 @@ export function evaluateFastKeyFarming(
 export const FAST_KEY_CORROBORATION_THRESHOLDS = {
   /** Lifetime spend above this multiple of the signup grants, on an account that pays for nothing. */
   spendGrantShare: 1,
+  /** At least this share of the signup grants spent over any period, with no usage outside the API. */
+  apiOnlySpendShare: 0.8,
   /** At least this share of the released grant spent within burstMinutes. */
   burstGrantShare: 0.6,
   burstMinutes: 60,
   /** API use in each of this many first 24-hour periods after signup. */
   sustainedDays: 3,
+  /** Sustained use also needs at least this share of the signup grants spent, where there is one to measure. */
+  sustainedSpendShare: 0.1,
 } as const;
 
 /** What the corroboration rule reads about one account whose sequence matched. */
@@ -100,7 +104,8 @@ export interface FastKeyCorroborationFacts {
   usage: IUsageMinute[];
 }
 
-export type FastKeyCorroborationSignal = 'link' | 'spendBeyondGrants' | 'apiOnlyBurst' | 'sustainedApiOnly';
+export type FastKeyCorroborationSignal =
+  'link' | 'spendBeyondGrants' | 'apiOnlySpend' | 'apiOnlyBurst' | 'sustainedApiOnly';
 
 export interface FastKeyCorroborationResult {
   corroborated: boolean;
@@ -139,15 +144,18 @@ function peakSpend(usage: IUsageMinute[], minutes: number): number {
 
 /**
  * Whether anything beyond the signup sequence backs the pattern: a link to other accounts, spend beyond
- * the signup grants, a burst of API-only spend, or API-only use on each of the first days. One is enough.
+ * the signup grants, most of them spent only through the API (in a burst or at any pace), or API-only use
+ * on each of the first days. One is enough.
  */
 export function evaluateFastKeyCorroboration(facts: FastKeyCorroborationFacts, now: Date): FastKeyCorroborationResult {
   const { signedUpAt, grant, usage } = facts;
   const {
     spendGrantShare: spendShare,
+    apiOnlySpendShare,
     burstGrantShare,
     burstMinutes,
     sustainedDays,
+    sustainedSpendShare,
   } = FAST_KEY_CORROBORATION_THRESHOLDS;
 
   const nonApiUsageEvents = usage.reduce((sum, row) => sum + row.nonApiEvents, 0);
@@ -178,13 +186,21 @@ export function evaluateFastKeyCorroboration(facts: FastKeyCorroborationFacts, n
       `spent ${spent} credits against ${granted} granted at signup`,
     ],
     [
+      'apiOnlySpend',
+      !facts.paying && apiOnly && spendGrantShare !== null && spendGrantShare >= apiOnlySpendShare,
+      `spent ${Math.floor((spendGrantShare ?? 0) * 100)}% of its signup grants, only through the API`,
+    ],
+    [
       'apiOnlyBurst',
       apiOnly && peakBurstGrantShare !== null && peakBurstGrantShare >= burstGrantShare,
       `spent ${Math.floor((peakBurstGrantShare ?? 0) * 100)}% of its released grant within ${burstMinutes} minutes, only through the API`,
     ],
     [
       'sustainedApiOnly',
-      apiOnly && oldEnough && activeApiDays === sustainedDays,
+      apiOnly &&
+        oldEnough &&
+        activeApiDays === sustainedDays &&
+        (spendGrantShare === null || spendGrantShare >= sustainedSpendShare),
       `used only the API, on each of its first ${sustainedDays} days`,
     ],
   ];

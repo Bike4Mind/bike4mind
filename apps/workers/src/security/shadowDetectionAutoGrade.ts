@@ -87,6 +87,8 @@ export type StaleDetectionGradeReport = {
   scanLimitReached: boolean;
   /** True when the run stopped at the grade limit with more ungraded detections possibly left. */
   gradeLimitReached: boolean;
+  /** True when `shouldStop` ended the run with more ungraded detections possibly left. */
+  stopped: boolean;
 };
 
 export const autoGradeReason = (afterDays: number) =>
@@ -126,6 +128,7 @@ export async function gradeStaleDetections({
   limit = AUTO_GRADE_BATCH_LIMIT,
   scanLimit = AUTO_GRADE_SCAN_LIMIT,
   gradeLimit = AUTO_GRADE_GRADE_LIMIT,
+  shouldStop = () => false,
 }: {
   afterDays: number;
   now: Date;
@@ -133,6 +136,8 @@ export async function gradeStaleDetections({
   limit?: number;
   scanLimit?: number;
   gradeLimit?: number;
+  /** Read before each detection; a true result ends the run, leaving the rest for a later one. */
+  shouldStop?: () => boolean;
 }): Promise<StaleDetectionGradeReport> {
   const report: StaleDetectionGradeReport = {
     considered: 0,
@@ -141,6 +146,7 @@ export async function gradeStaleDetections({
     failed: 0,
     scanLimitReached: false,
     gradeLimitReached: false,
+    stopped: false,
   };
   if (!Number.isInteger(afterDays) || afterDays <= 0) return report;
 
@@ -153,7 +159,8 @@ export async function gradeStaleDetections({
     report.considered += page.length;
     const last = page[page.length - 1];
     after = { detectedAt: last.detectedAt, id: last.id };
-    await gradePage(page, reason, deps, report, gradeLimit);
+    await gradePage(page, reason, deps, report, gradeLimit, shouldStop);
+    if (report.stopped) return report;
     if (report.graded >= gradeLimit) {
       report.gradeLimitReached = true;
       return report;
@@ -168,7 +175,8 @@ async function gradePage(
   reason: string,
   deps: StaleDetectionGradeDeps,
   report: StaleDetectionGradeReport,
-  gradeLimit: number
+  gradeLimit: number,
+  shouldStop: () => boolean
 ): Promise<void> {
   const userIds = [...new Set(stale.flatMap(detection => detection.userIds))];
   const earliest = new Date(Math.min(...stale.map(detection => detection.detectedAt.getTime())));
@@ -187,6 +195,10 @@ async function gradePage(
 
   for (const detection of stale) {
     if (report.graded >= gradeLimit) return;
+    if (shouldStop()) {
+      report.stopped = true;
+      return;
+    }
     const skip = skipReason(detection, { suspended, statusChanges, flagged, assessments, spenders });
     if (skip) {
       report.skipped[skip] += 1;
