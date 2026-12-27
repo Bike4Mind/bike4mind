@@ -24,7 +24,7 @@ export const SLACK_SEARCH_POLICY: SlackCallPolicy = {
 };
 
 /** The wait when Slack says rate limited without saying for how long. */
-const DEFAULT_RETRY_AFTER_SECONDS = 60;
+export const DEFAULT_RETRY_AFTER_SECONDS = 60;
 const PAUSE_JITTER_MS = 10_000;
 const PAUSE_BACKOFF_MS = 60_000;
 const PAUSE_MAX_BACKOFF_MS = 30 * 60_000;
