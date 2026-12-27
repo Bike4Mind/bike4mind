@@ -11,6 +11,7 @@ import {
   EMAIL_AUDIENCE_SEGMENTS,
   EMAIL_VARIABLE_KEY_PATTERN,
   EMAIL_COMPUTED_VARIABLE_MAX_OFFSET_HOURS,
+  type EmailJobArchivedFilter,
   type EmailWebVersionSnapshot,
 } from '@bike4mind/common';
 import BaseRepository from '@bike4mind/db-core';
@@ -103,6 +104,8 @@ const EmailJobSchema = new Schema<IEmailJobDocument, IEmailJobModel>(
     // Audit
     createdBy: { type: String, required: true },
     startedBy: { type: String },
+    archivedAt: { type: Date, default: null },
+    archivedBy: { type: String, default: null },
     webVersionToken: { type: String, unique: true, sparse: true },
     // Kept out of admin lists and polling. Only the public token lookup selects the snapshot and its proof.
     webVersionSnapshot: { type: emailWebVersionSnapshotSchema, select: false },
@@ -305,10 +308,11 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     limit: number;
     status?: EmailJobStatus;
     excludeTest?: boolean;
+    archived?: EmailJobArchivedFilter;
     startDate?: Date;
     endDate?: Date;
   }): Promise<PaginatedResponse<IEmailJobDocument>> {
-    const { page, limit, status, excludeTest, startDate, endDate } = options;
+    const { page, limit, status, excludeTest, archived = 'hide', startDate, endDate } = options;
     const skip = (page - 1) * limit;
 
     const query: Record<string, unknown> = {};
@@ -319,6 +323,12 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
 
     if (excludeTest) {
       query.isTestMode = { $ne: true };
+    }
+
+    if (archived === 'hide') {
+      query.archivedAt = null;
+    } else if (archived === 'only') {
+      query.archivedAt = { $ne: null };
     }
 
     if (startDate || endDate) {
@@ -389,6 +399,34 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
    */
   async findSendable(id: string, expectedUpdatedAt?: Date): Promise<IEmailJobDocument | null> {
     const doc = await this.model.findOne(sendableFilter(id, expectedUpdatedAt));
+    return doc ? doc.toJSON() : null;
+  }
+
+  /**
+   * Deletes the job unless it is scheduled, queued or sending. The caller checks the send log for real
+   * attempts first, in the same transaction; a send has to claim the job before it writes any.
+   */
+  async deleteIfIdle(id: string): Promise<boolean> {
+    const { deletedCount } = await this.model.deleteOne(idleFilter(id));
+    return deletedCount === 1;
+  }
+
+  /** Archives a job that has been sent and is idle. Returns null when it does not qualify or is missing. */
+  async archive(id: string, archivedBy: string): Promise<IEmailJobDocument | null> {
+    const doc = await this.model.findOneAndUpdate(
+      { ...idleFilter(id), overallStatus: { $nin: [EmailJobOverallStatus.DRAFT, EmailJobOverallStatus.SENDING] } },
+      { $set: { archivedAt: new Date(), archivedBy } },
+      { returnDocument: 'after', runValidators: true }
+    );
+    return doc ? doc.toJSON() : null;
+  }
+
+  async unarchive(id: string): Promise<IEmailJobDocument | null> {
+    const doc = await this.model.findOneAndUpdate(
+      { _id: id },
+      { $set: { archivedAt: null, archivedBy: null } },
+      { returnDocument: 'after', runValidators: true }
+    );
     return doc ? doc.toJSON() : null;
   }
 
@@ -564,6 +602,14 @@ export class EmailJobRepository extends BaseRepository<IEmailJobDocument> implem
     });
     return results.map(doc => doc.toJSON());
   }
+}
+
+function idleFilter(id: string) {
+  return {
+    _id: id,
+    overallStatus: { $ne: EmailJobOverallStatus.SENDING },
+    status: { $nin: [EmailJobStatus.SCHEDULED, EmailJobStatus.QUEUED, EmailJobStatus.PROCESSING] },
+  };
 }
 
 function sendableFilter(id: string, expectedUpdatedAt?: Date) {

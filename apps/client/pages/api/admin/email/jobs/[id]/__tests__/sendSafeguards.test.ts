@@ -27,6 +27,7 @@ vi.mock('@server/middlewares/adminApi', () => ({
         get: (fn: RouteFn) => ((routes.GET = fn), chain),
         post: (fn: RouteFn) => ((routes.POST = fn), chain),
         put: (fn: RouteFn) => ((routes.PUT = fn), chain),
+        delete: (fn: RouteFn) => ((routes.DELETE = fn), chain),
       }
     );
     return chain;

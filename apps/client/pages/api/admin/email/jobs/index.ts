@@ -3,6 +3,7 @@ import {
   ApiKeyScope,
   EMAIL_CAMPAIGNS_MANAGE,
   EMAIL_CAMPAIGNS_READ,
+  EMAIL_JOB_ARCHIVED_FILTERS,
   EmailJobOverallStatus,
   EmailJobStatus,
   EmailRecipientFilterSchema,
@@ -41,6 +42,7 @@ const handler = adminApi({
       limit = '20',
       status,
       excludeTest,
+      archived = 'hide',
       startDate,
       endDate,
     } = req.query as {
@@ -48,18 +50,24 @@ const handler = adminApi({
       limit?: string;
       status?: EmailJobStatus;
       excludeTest?: string;
+      archived?: string;
       startDate?: string;
       endDate?: string;
     };
 
     assertParseableDate('startDate', startDate);
     assertParseableDate('endDate', endDate);
+    const archivedFilter = EMAIL_JOB_ARCHIVED_FILTERS.find(value => value === archived);
+    if (!archivedFilter) {
+      throw new BadRequestError(`archived must be one of: ${EMAIL_JOB_ARCHIVED_FILTERS.join(', ')}`);
+    }
 
     const result = await emailJobRepository.listJobs({
       page: parseInt(page, 10),
       limit: parseInt(limit, 10),
       status,
       excludeTest: excludeTest === 'true',
+      archived: archivedFilter,
       startDate: startDate ? new Date(startDate) : undefined,
       endDate: endDate ? new Date(endDate) : undefined,
     });

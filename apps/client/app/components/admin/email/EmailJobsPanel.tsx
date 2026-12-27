@@ -12,21 +12,54 @@ import {
   Checkbox,
   FormControl,
   FormLabel,
+  ListItemDecorator,
+  MenuItem,
 } from '@mui/joy';
 import AddIcon from '@mui/icons-material/Add';
 import EditIcon from '@mui/icons-material/Edit';
 import StopIcon from '@mui/icons-material/Stop';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import FilterListIcon from '@mui/icons-material/FilterList';
+import ArchiveOutlinedIcon from '@mui/icons-material/ArchiveOutlined';
+import UnarchiveOutlinedIcon from '@mui/icons-material/UnarchiveOutlined';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { OptionalDateInput } from '@client/app/components/common/OptionalDateInput';
 import { todayUtc } from '@client/app/utils/dateUtils';
 import { getErrorMessage } from '@client/app/utils/error';
-import { useEmailJobs, useCancelEmailJob, useCloneEmailJob } from '@client/app/hooks/data/emailMarketing';
+import {
+  useEmailJobs,
+  useCancelEmailJob,
+  useCloneEmailJob,
+  useArchiveEmailJob,
+  useUnarchiveEmailJob,
+  useDeleteEmailJob,
+} from '@client/app/hooks/data/emailMarketing';
 import { EmailJobStatus, EmailJobOverallStatus, IEmailJobDocument } from '@bike4mind/common';
-import { DataTable, type DataColumn, EmptyState, ErrorState, LoadingState } from '../shared';
+import {
+  ActionDialog,
+  DataTable,
+  type DataColumn,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  RowActionsMenu,
+  useUndoToast,
+} from '../shared';
 import { ADMIN_REGION_GAP } from '../shared/adminStyles';
 import EmailJobDetail from './EmailJobDetail';
 import type { EmailCampaignSection } from './emailMarketingSearch';
+
+const isActive = (job: IEmailJobDocument) =>
+  job.overallStatus === EmailJobOverallStatus.SENDING ||
+  job.status === EmailJobStatus.SCHEDULED ||
+  job.status === EmailJobStatus.QUEUED ||
+  job.status === EmailJobStatus.PROCESSING;
+
+// The server decides from the send log; these only pick which menu items to offer.
+const canArchive = (job: IEmailJobDocument) =>
+  !job.archivedAt && !isActive(job) && job.overallStatus !== EmailJobOverallStatus.DRAFT;
+const canDelete = (job: IEmailJobDocument) =>
+  !job.archivedAt && !isActive(job) && job.overallStatus === EmailJobOverallStatus.DRAFT;
 
 export default function EmailJobsPanel({
   initialJobId,
@@ -46,11 +79,15 @@ export default function EmailJobsPanel({
 
   // Filter state
   const [excludeTest, setExcludeTest] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const [dateRange, setDateRange] = useState<{ start: string; end: string }>({ start: '', end: '' });
   const [showFilters, setShowFilters] = useState(false);
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(25);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<IEmailJobDocument | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const showUndoToast = useUndoToast();
 
   const {
     data: jobs,
@@ -62,13 +99,18 @@ export default function EmailJobsPanel({
     page,
     limit,
     excludeTest,
+    archived: showArchived ? 'include' : 'hide',
     startDate: dateRange.start || undefined,
     endDate: dateRange.end || undefined,
   });
   const cancelMutation = useCancelEmailJob();
   const cloneMutation = useCloneEmailJob();
+  const archiveMutation = useArchiveEmailJob();
+  const unarchiveMutation = useUnarchiveEmailJob();
+  const deleteMutation = useDeleteEmailJob();
+  const rowWritePending = archiveMutation.isPending || unarchiveMutation.isPending;
 
-  const hasFilters = excludeTest || Boolean(dateRange.start) || Boolean(dateRange.end);
+  const hasFilters = excludeTest || showArchived || Boolean(dateRange.start) || Boolean(dateRange.end);
 
   const handleOpenCreate = () => {
     setActionError(null);
@@ -78,6 +120,7 @@ export default function EmailJobsPanel({
 
   const clearFilters = () => {
     setExcludeTest(false);
+    setShowArchived(false);
     setDateRange({ start: '', end: '' });
     setPage(1);
   };
@@ -108,6 +151,35 @@ export default function EmailJobsPanel({
 
   const handleClone = (id: string) => runRowAction(() => cloneMutation.mutateAsync(id));
 
+  const handleArchive = (job: IEmailJobDocument) =>
+    runRowAction(async () => {
+      await archiveMutation.mutateAsync(job.id);
+      showUndoToast({
+        message: `Archived "${job.name}". It is hidden from the list, and its send history is kept.`,
+        onUndo: async () => {
+          await unarchiveMutation.mutateAsync(job.id);
+        },
+      });
+    });
+
+  const handleUnarchive = (job: IEmailJobDocument) =>
+    runRowAction(async () => {
+      await unarchiveMutation.mutateAsync(job.id);
+      showUndoToast({ message: `Unarchived "${job.name}".` });
+    });
+
+  const confirmDelete = async () => {
+    if (!deleting) return;
+    setDeleteError(null);
+    try {
+      await deleteMutation.mutateAsync(deleting.id);
+      showUndoToast({ message: `Deleted "${deleting.name}".` });
+      setDeleting(null);
+    } catch (error) {
+      setDeleteError(getErrorMessage(error));
+    }
+  };
+
   const getProgress = (job: IEmailJobDocument) => {
     if (job.recipientCount === 0) return 0;
     return ((job.sentCount + job.failedCount) / job.recipientCount) * 100;
@@ -136,6 +208,11 @@ export default function EmailJobsPanel({
             {job.isTestMode && (
               <Chip size="sm" variant="soft" color="warning">
                 TEST
+              </Chip>
+            )}
+            {job.archivedAt && (
+              <Chip size="sm" variant="soft" color="neutral" data-testid={`archived-chip-${job.id}`}>
+                Archived
               </Chip>
             )}
           </Stack>
@@ -286,6 +363,45 @@ export default function EmailJobsPanel({
       >
         <ContentCopyIcon />
       </IconButton>
+      {(job.archivedAt || canArchive(job) || canDelete(job)) && (
+        <RowActionsMenu
+          testId={`job-actions-${job.id}`}
+          ariaLabel={`More actions for ${job.name}`}
+          disabled={rowWritePending}
+          stopRowClick
+        >
+          {job.archivedAt ? (
+            <MenuItem onClick={() => handleUnarchive(job)} data-testid={`unarchive-job-${job.id}`}>
+              <ListItemDecorator>
+                <UnarchiveOutlinedIcon />
+              </ListItemDecorator>
+              Unarchive
+            </MenuItem>
+          ) : canArchive(job) ? (
+            <MenuItem onClick={() => handleArchive(job)} data-testid={`archive-job-${job.id}`}>
+              <ListItemDecorator>
+                <ArchiveOutlinedIcon />
+              </ListItemDecorator>
+              Archive
+            </MenuItem>
+          ) : null}
+          {canDelete(job) && (
+            <MenuItem
+              color="danger"
+              onClick={() => {
+                setDeleteError(null);
+                setDeleting(job);
+              }}
+              data-testid={`delete-job-${job.id}`}
+            >
+              <ListItemDecorator>
+                <DeleteOutlineIcon />
+              </ListItemDecorator>
+              Delete
+            </MenuItem>
+          )}
+        </RowActionsMenu>
+      )}
     </>
   );
 
@@ -331,6 +447,15 @@ export default function EmailJobsPanel({
                 setPage(1);
               }}
               data-testid="exclude-test-checkbox"
+            />
+            <Checkbox
+              label="Show archived campaigns"
+              checked={showArchived}
+              onChange={e => {
+                setShowArchived(e.target.checked);
+                setPage(1);
+              }}
+              data-testid="show-archived-checkbox"
             />
             <FormControl size="sm" sx={{ minWidth: 150 }}>
               <FormLabel>From Date</FormLabel>
@@ -434,10 +559,33 @@ export default function EmailJobsPanel({
             },
           }}
           rowActions={renderRowActions}
-          actionsWidth="6rem"
-          minWidth="52rem"
+          isRowMuted={job => Boolean(job.archivedAt)}
+          actionsWidth="8.25rem"
+          minWidth="54.25rem"
         />
       )}
+
+      <ActionDialog
+        open={deleting !== null}
+        onClose={() => setDeleting(null)}
+        title="Delete campaign?"
+        description={`"${deleting?.name ?? ''}" was never sent. Deleting it removes the draft for good.`}
+        reasonPresets={[]}
+        reasonRequired={false}
+        reasonAudited={false}
+        typedConfirm={deleting ? { expected: deleting.name, noun: 'campaign name' } : undefined}
+        confirmLabel="Delete campaign"
+        tone="danger"
+        pending={deleteMutation.isPending}
+        onConfirm={confirmDelete}
+        data-testid="delete-campaign"
+      >
+        {deleteError && (
+          <Alert color="danger" variant="soft" data-testid="delete-campaign-error">
+            {deleteError}
+          </Alert>
+        )}
+      </ActionDialog>
     </Stack>
   );
 }

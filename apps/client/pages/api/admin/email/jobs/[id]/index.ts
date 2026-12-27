@@ -1,5 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
-import { emailJobRepository, emailTemplateRepository } from '@bike4mind/database';
+import {
+  emailJobRepository,
+  emailSendAttemptRepository,
+  emailTemplateRepository,
+  withTransaction,
+} from '@bike4mind/database';
 import { withNewsletterTemplateAttachment } from '@server/email/withNewsletterTemplateAttachment';
 import {
   ApiKeyScope,
@@ -80,7 +85,7 @@ function sameComputedVariables(next: ComputedRule[], stored: ComputedRule[] | nu
 }
 
 const handler = adminApi({
-  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ, PUT: EMAIL_CAMPAIGNS_MANAGE },
+  adminPermissions: { GET: EMAIL_CAMPAIGNS_READ, PUT: EMAIL_CAMPAIGNS_MANAGE, DELETE: EMAIL_CAMPAIGNS_MANAGE },
   requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 })
   .get(async (req, res) => {
@@ -207,6 +212,37 @@ const handler = adminApi({
     });
 
     return res.json(updated && jobResponseFor(req, updated));
+  })
+  .delete(async (req, res) => {
+    const { id } = req.query as { id: string };
+
+    const job = await emailJobRepository.findById(id);
+    if (!job) {
+      throw new NotFoundError('Job not found');
+    }
+
+    const outcome = await withTransaction(async () => {
+      if (await emailSendAttemptRepository.hasRealAttempts([id])) return 'sent';
+      if (!(await emailJobRepository.deleteIfIdle(id))) return 'active';
+      await recordAdminActionFromRequest(req, {
+        action: 'email.job.deleted',
+        target: { kind: 'settings', id, displayName: job.name },
+        summary: `deleted email job ${job.name}`,
+        details: { templateId: job.templateId },
+      });
+      return 'deleted';
+    });
+
+    if (outcome === 'sent') {
+      throw new BadRequestError('This campaign has been sent, so it cannot be deleted. Archive it instead.');
+    }
+    if (outcome === 'active') {
+      if (!(await emailJobRepository.findById(id))) {
+        throw new NotFoundError('Job not found');
+      }
+      throw new BadRequestError('This campaign is sending or scheduled. Cancel it first.');
+    }
+    return res.json({ success: true });
   });
 
 export const config = {

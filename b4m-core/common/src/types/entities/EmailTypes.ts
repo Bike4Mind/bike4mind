@@ -202,6 +202,10 @@ export interface IEmailJob {
   createdBy: string;
   startedBy?: string; // Who triggered the campaign (user ID or 'scheduler' for automated)
 
+  /** Hides a sent campaign from the default list. Its send log, analytics and bonuses are unaffected. */
+  archivedAt?: Date | null;
+  archivedBy?: string | null;
+
   /** Unguessable key of the public web version page; absent on jobs created before it existed until their next send. */
   webVersionToken?: string;
 
@@ -220,6 +224,9 @@ export interface EmailWebVersionSnapshot {
   variables: Record<string, string>;
   sentAt: Date;
 }
+
+export const EMAIL_JOB_ARCHIVED_FILTERS = ['hide', 'include', 'only'] as const;
+export type EmailJobArchivedFilter = (typeof EMAIL_JOB_ARCHIVED_FILTERS)[number];
 
 /**
  * Extends IEmailJob with MongoDB document properties
@@ -242,6 +249,7 @@ export interface IEmailJobRepository extends IBaseRepository<IEmailJobDocument> 
     limit: number;
     status?: EmailJobStatus;
     excludeTest?: boolean;
+    archived?: EmailJobArchivedFilter;
     startDate?: Date;
     endDate?: Date;
   }) => Promise<PaginatedResponse<IEmailJobDocument>>;

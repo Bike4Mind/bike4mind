@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EmailJobOverallStatus, EmailJobStatus } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
+import { UndoToastProvider } from '../shared';
 
 const mocks = vi.hoisted(() => ({
   jobs: {
@@ -15,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   lastParams: undefined as unknown,
   cancel: vi.fn(),
   clone: vi.fn(),
+  archive: vi.fn(),
+  unarchive: vi.fn(),
+  remove: vi.fn(),
 }));
 
 vi.mock('@client/app/hooks/data/emailMarketing', () => ({
@@ -24,6 +28,9 @@ vi.mock('@client/app/hooks/data/emailMarketing', () => ({
   },
   useCancelEmailJob: () => ({ mutateAsync: mocks.cancel, isPending: false }),
   useCloneEmailJob: () => ({ mutateAsync: mocks.clone, isPending: false }),
+  useArchiveEmailJob: () => ({ mutateAsync: mocks.archive, isPending: false }),
+  useUnarchiveEmailJob: () => ({ mutateAsync: mocks.unarchive, isPending: false }),
+  useDeleteEmailJob: () => ({ mutateAsync: mocks.remove, isPending: false }),
 }));
 vi.mock('./EmailJobDetail', () => ({
   default: ({ jobId, onBack, focusSection }: { jobId?: string; onBack?: () => void; focusSection?: string }) => (
@@ -39,7 +46,9 @@ const appTheme = extendTheme({ ...getThemeConfig() });
 const renderPanel = (props: Parameters<typeof EmailJobsPanel>[0] = {}) =>
   render(
     <CssVarsProvider theme={appTheme}>
-      <EmailJobsPanel {...props} />
+      <UndoToastProvider>
+        <EmailJobsPanel {...props} />
+      </UndoToastProvider>
     </CssVarsProvider>
   );
 
@@ -72,6 +81,9 @@ describe('EmailJobsPanel', () => {
     mocks.jobs.refetch.mockClear();
     mocks.cancel.mockReset();
     mocks.clone.mockReset();
+    mocks.archive.mockReset();
+    mocks.unarchive.mockReset();
+    mocks.remove.mockReset();
   });
 
   it('starts with a toolbar row that holds only the filters and new campaign buttons', () => {
@@ -213,7 +225,7 @@ describe('EmailJobsPanel', () => {
       within(within(completeRow).getByTestId('admin-table-row-actions'))
         .getAllByRole('button')
         .map(button => button.getAttribute('data-testid'))
-    ).toEqual(['edit-job-j3', 'clone-job-j3']);
+    ).toEqual(['edit-job-j3', 'clone-job-j3', 'job-actions-j3']);
   });
 
   it('pages the campaigns on the server and reports the server total', () => {
@@ -255,5 +267,96 @@ describe('EmailJobsPanel', () => {
     fireEvent.click(screen.getByTestId('email-job-detail-stub-back'));
 
     expect(screen.queryByTestId('email-campaigns-action-error')).toBeNull();
+  });
+
+  describe('archive and delete', () => {
+    const sentJob = {
+      ...job,
+      status: EmailJobStatus.COMPLETED,
+      overallStatus: EmailJobOverallStatus.COMPLETE,
+      recipientCount: 2,
+      sentCount: 2,
+    };
+    const openMenu = () => fireEvent.click(screen.getByTestId('job-actions-j1'));
+
+    it('offers Delete, not Archive, for a never-sent draft', () => {
+      mocks.jobs.data = pageOf([{ ...job, overallStatus: EmailJobOverallStatus.DRAFT }]);
+      renderPanel();
+      openMenu();
+
+      expect(screen.getByTestId('delete-job-j1')).toBeInTheDocument();
+      expect(screen.queryByTestId('archive-job-j1')).toBeNull();
+    });
+
+    it('offers Archive, not Delete, for a sent campaign', () => {
+      mocks.jobs.data = pageOf([sentJob]);
+      renderPanel();
+      openMenu();
+
+      expect(screen.getByTestId('archive-job-j1')).toBeInTheDocument();
+      expect(screen.queryByTestId('delete-job-j1')).toBeNull();
+    });
+
+    it('renders no menu for a scheduled campaign', () => {
+      mocks.jobs.data = pageOf([{ ...job, status: EmailJobStatus.SCHEDULED }]);
+      renderPanel();
+
+      expect(screen.queryByTestId('job-actions-j1')).toBeNull();
+    });
+
+    it('archives at once and offers Undo, which unarchives', async () => {
+      mocks.jobs.data = pageOf([sentJob]);
+      mocks.archive.mockResolvedValue({});
+      mocks.unarchive.mockResolvedValue({});
+      renderPanel();
+      openMenu();
+
+      fireEvent.click(screen.getByTestId('archive-job-j1'));
+
+      expect(
+        await screen.findByText('Archived "Spring launch". It is hidden from the list, and its send history is kept.')
+      ).toBeInTheDocument();
+      expect(mocks.archive).toHaveBeenCalledWith('j1');
+      fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+      await waitFor(() => expect(mocks.unarchive).toHaveBeenCalledWith('j1'));
+    });
+
+    it('shows an archived row with its chip and an Unarchive item', () => {
+      mocks.jobs.data = pageOf([{ ...sentJob, archivedAt: '2026-04-01T00:00:00.000Z' }]);
+      renderPanel();
+      openMenu();
+
+      expect(screen.getByTestId('archived-chip-j1')).toHaveTextContent('Archived');
+      expect(screen.getByTestId('unarchive-job-j1')).toBeInTheDocument();
+      expect(screen.queryByTestId('delete-job-j1')).toBeNull();
+    });
+
+    it('deletes a draft only after its name is typed', async () => {
+      mocks.jobs.data = pageOf([{ ...job, overallStatus: EmailJobOverallStatus.DRAFT }]);
+      mocks.remove.mockResolvedValue({ success: true });
+      renderPanel();
+      openMenu();
+      fireEvent.click(screen.getByTestId('delete-job-j1'));
+
+      const confirm = screen.getByTestId('delete-campaign-confirm-btn');
+      expect(confirm).toBeDisabled();
+      fireEvent.change(screen.getByTestId('delete-campaign-typed-input'), { target: { value: 'Spring launch' } });
+      fireEvent.click(confirm);
+
+      await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith('j1'));
+      expect(await screen.findByText('Deleted "Spring launch".')).toBeInTheDocument();
+    });
+
+    it('lists archived campaigns when the filter is on, and Clear filters turns it off', () => {
+      renderPanel();
+      expect(mocks.lastParams).toMatchObject({ archived: 'hide' });
+
+      fireEvent.click(screen.getByTestId('filter-campaigns-btn'));
+      fireEvent.click(screen.getByTestId('show-archived-checkbox').querySelector('input') as HTMLElement);
+      expect(mocks.lastParams).toMatchObject({ archived: 'include' });
+
+      fireEvent.click(screen.getByTestId('clear-filters-btn'));
+      expect(mocks.lastParams).toMatchObject({ archived: 'hide' });
+    });
   });
 });
