@@ -640,6 +640,7 @@ export const SettingKeySchema = z.enum([
   'signupGrantInviteBonusCredits',
   'maxSignupsPerIpPerDay',
   'maxSignupsPerAsnPerHour',
+  'refuseTorSignups',
   'teamPlanMinSeats',
   'teamPlanMaxSeats',
   'teamPlanCreditsPerSeat',
@@ -2913,6 +2914,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'signupGrantUnprotectedMaxCredits', order: 8.1 },
       { key: 'maxSignupsPerIpPerDay', order: 15 },
       { key: 'maxSignupsPerAsnPerHour', order: 16 },
+      { key: 'refuseTorSignups', order: 16.1 },
       { key: 'newAccountSpendCapDays', order: 19.1 },
       { key: 'newAccountHourlySpendCapCredits', order: 19.2 },
       { key: 'newAccountDailySpendCapCredits', order: 19.3 },
@@ -6311,6 +6313,16 @@ export const settingsMap = {
     int: true,
     description:
       'Refuse a self-serve signup once this many accounts signed up from the same network (ASN) in the last hour. Zero disables the limit. Best effort: simultaneous signups can overshoot by a few.',
+    group: API_SERVICE_GROUPS.CREDITS.id,
+    category: 'Users',
+  }),
+  refuseTorSignups: makeBooleanSetting({
+    key: 'refuseTorSignups',
+    abuseControl: 'signup',
+    name: 'Refuse Signups From Tor',
+    defaultValue: false,
+    description:
+      'Refuses new accounts created from a Tor exit address. Existing accounts can still sign in. If the exit list is more than 24 hours old, signups are allowed.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
   }),

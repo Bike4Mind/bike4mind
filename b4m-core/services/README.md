@@ -126,6 +126,9 @@ contain no raw policy, network observations, or collector error contents.
 
 The web integration supplies network counts, blocked/disposable domain observations
 (including refreshed lists), and prior canonical-inbox entitlement collisions.
+It also supplies whether the signup IP is a published Tor exit and how many other
+accounts from the previous week share the username's generated pattern. Either is unknown
+when its lookup fails, and an unknown value always scores 0.
 Collision means another account already claimed that inbox's default grant, not
 merely that an alias account exists. The unique entitlement claim remains the
 concurrency guard. Domain lookup failures keep the assessment pending for retry.

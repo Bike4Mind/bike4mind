@@ -38,6 +38,7 @@ const GRANTED: AdminSignupGrantPending = {
     dripRemaining: 700,
   },
   held: null,
+  reviewHold: null,
   heldUnlock: null,
   forfeited: null,
   blocked: null,
@@ -126,6 +127,29 @@ describe('SignupGrantPendingCard', () => {
     expect(screen.getByTestId('pending-credits-chip-held')).toBeInTheDocument();
     expect(screen.getByTestId('pending-credits-held')).toHaveTextContent('100 credits, waiting for the daily pool');
     expect(screen.getByTestId('user-pending-releaseHeld-btn')).toBeInTheDocument();
+  });
+
+  it('names every reason a tranche is held for review, and never calls it paid', () => {
+    const reasons = ['Signed up from a Tor exit', '12 other signups this week share this username pattern'];
+    ready({ ...GRANTED, reviewHold: { queued: true, reasons } });
+    renderCard();
+    expect(screen.getByTestId('pending-credits-chip-review')).toHaveTextContent('Held for review');
+    expect(screen.getByTestId('pending-credits-stage')).toHaveTextContent('Signup tranche held');
+    for (const reason of reasons) expect(screen.getByText(reason)).toBeInTheDocument();
+  });
+
+  it('does not claim a review for an unreadable policy', () => {
+    ready({ ...GRANTED, reviewHold: { queued: false, reasons: ['The signup policy could not be read.'] } });
+    renderCard();
+    expect(screen.getByTestId('pending-credits-chip-review')).toHaveTextContent(/^Held$/);
+    expect(screen.getByTestId('pending-credits-held-because')).toHaveTextContent('could not be read');
+  });
+
+  it('shows no reason row for an account that is not held', () => {
+    ready(GRANTED);
+    renderCard();
+    expect(screen.queryByTestId('pending-credits-held-because')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pending-credits-chip-review')).not.toBeInTheDocument();
   });
 
   it.each([

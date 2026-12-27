@@ -980,6 +980,10 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     '140899e5b0b073d0e57b8353215bab0e047fd5458b964a2a5d759174d3383008'
   ),
   broker(
+    'queue:infra/torExitRefreshDeadLetter.ts:torExitRefreshDlq',
+    '15e3e88780125bb814a129b2570c6a5f1b4877abd53d26bb7fe2582213517381'
+  ),
+  broker(
     'queue:infra/spendMonitorDeadLetter.ts:spendMonitorDlq',
     'b6f7ca530bcea6691fd948bea6ca89c12ace90abbba2631120a48fbac98ec9b1'
   ),
@@ -1233,6 +1237,9 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
     'f0ef26dc174828ff47549512fda2780a4941250bf877423afb5a9abfd4c5b3a0',
     ['cloudwatch:PutMetricData']
   ),
+  gap('schedule:infra/cron.ts:torExitRefresh', 'e3c0769083bd1abcfe31d641e809db3a1a4262b11015af797e37a93d3118ae50', [
+    'cloudwatch:PutMetricData',
+  ]),
   // Works the holds the refresh above makes possible (rule, then the advisory assessment), so it ports with it.
   gap(
     'schedule:infra/cron.ts:signupDomainHoldTriage',

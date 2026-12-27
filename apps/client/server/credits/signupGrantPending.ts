@@ -1,6 +1,7 @@
 import {
   isSignupGrantBlocked,
   PENDING_FREE_CREDITS_TAG,
+  signupGrantHoldReasons,
   signupGrantDripOpen,
   signupGrantDripRemaining,
   signupGrantRemaining,
@@ -47,6 +48,12 @@ const inviteBonusUnpayable = (
   return invite?.source !== 'organization' && !signupGrantDripOpen(grant) && signupGrantRemaining(grant, dripCap) === 0;
 };
 
+const reviewHold = (user: SignupGrantPendingInput['user']): AdminSignupGrantPending['reviewHold'] => {
+  const { signupGrant: grant, signupGrantAssessment: assessment } = user;
+  if (!grant || assessment?.band !== 'review' || grant.creditsReleased >= grant.signupCredits) return null;
+  return { queued: userService.isSignupGrantHeldForReview(user), reasons: signupGrantHoldReasons(assessment) };
+};
+
 /**
  * Everything the profile pending panel shows, read from the account and the live schedule only. Each action's
  * state comes from the same classifier the mutators and the bulk dry-run gate on, so the panel never offers
@@ -86,6 +93,7 @@ export function buildSignupGrantPending({
           credits: user.pendingCreditGrant ?? 0,
         }
       : null,
+    reviewHold: reviewHold(user),
     heldUnlock: grant?.heldUnlock
       ? { reason: grant.heldUnlock.reason, releaseAt: iso(grant.heldUnlock.releaseAt) ?? '' }
       : null,

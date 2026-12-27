@@ -78,6 +78,8 @@ export interface ISignupMeta extends INetworkMeta {
   capturedAt: Date;
   /** Server-verified challenge proof; absent/null when skipped, unavailable, or a test secret was used. */
   challengeVerified?: true | null;
+  /** The signup IP was on the Tor exit list; null when that could not be checked. */
+  isTorExit?: boolean | null;
 }
 
 /**

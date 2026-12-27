@@ -180,4 +180,42 @@ describe('buildSignupGrantPending', () => {
     );
     expect(pending.rewards).toMatchObject({ queuedCount: 3, queuedCredits: 75, pausedCount: 0 });
   });
+
+  describe('review hold', () => {
+    const assessment = (overrides: Partial<SignupGrantAssessment> = {}): SignupGrantAssessment => ({
+      band: 'review',
+      credits: 0,
+      score: 8,
+      reasons: ['torExit', 'usernamePatternSignups'],
+      missing: [],
+      policyVersion: 'synthetic',
+      status: 'evaluated',
+      signals: { torExit: true, usernamePatternSignups: 12 },
+      ...overrides,
+    });
+    const held = grant({ creditsReleased: 0, dripCredits: 0 });
+
+    it('explains an unpaid tranche in the review band', () => {
+      expect(build({ signupGrant: held, signupGrantAssessment: assessment(), tags: [] }).reviewHold).toEqual({
+        queued: true,
+        reasons: ['Signed up from a Tor exit', '12 other signups this week share this username pattern'],
+      });
+    });
+
+    it('marks an unreadable policy as held but not queued', () => {
+      const unreadable = assessment({ status: 'unavailable', score: null, reasons: [], signals: undefined });
+      expect(build({ signupGrant: held, signupGrantAssessment: unreadable, tags: [] }).reviewHold).toEqual({
+        queued: false,
+        reasons: ['The signup policy could not be read.'],
+      });
+    });
+
+    it.each([
+      ['a released tranche', grant({ creditsReleased: 100 }), assessment()],
+      ['a full band', held, assessment({ band: 'full', status: 'disabled' })],
+      ['no assessment', held, undefined],
+    ])('says nothing for %s', (_, signupGrant, signupGrantAssessment) => {
+      expect(build({ signupGrant, signupGrantAssessment, tags: [] }).reviewHold).toBeNull();
+    });
+  });
 });
