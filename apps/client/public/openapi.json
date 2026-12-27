@@ -1029,7 +1029,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           }
         },
         "required": [
@@ -3319,7 +3319,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           }
         },
         "required": [
@@ -4683,7 +4683,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           }
         },
         "required": [
@@ -6776,7 +6776,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           },
           "frozenScope": {
             "type": "string",
@@ -7379,7 +7379,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           }
         },
         "required": [
@@ -7827,7 +7827,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           },
           "frozenScope": {
             "type": "string",
@@ -18182,7 +18182,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           }
         },
         "required": [
@@ -18682,7 +18682,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           }
         },
         "required": [
@@ -19311,7 +19311,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           }
         },
         "required": [
@@ -30893,7 +30893,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           },
           "frozenScope": {
             "type": "string",
@@ -32453,7 +32453,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           },
           "frozenScope": {
             "type": "string",
@@ -34537,7 +34537,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           }
         },
         "required": [
@@ -41603,7 +41603,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model. Absent when a free-tier model would be accepted."
+            "description": "With `errorCode: model_requires_subscription`: `api_key_requires_subscription` when API key calls need a paid plan whatever the model, `api_key_model_requires_subscription` when free accounts cannot call this model with an API key and another model may be accepted. Absent when a free-tier model would be accepted."
           }
         },
         "required": [

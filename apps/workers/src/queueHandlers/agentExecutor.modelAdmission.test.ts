@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ServerAgentDefinition } from '@bike4mind/services/llm';
+import { createModelAdmission } from '@bike4mind/services/llm/modelAdmission';
 import { admitAgentDefinitions } from './agentExecutor.modelAdmission';
 
 const def = (model: string, fallbackModels?: string[]) =>
@@ -46,6 +47,24 @@ describe('admitAgentDefinitions', () => {
     expect(agent.model).toBe('gpt-5.5');
     expect(agent.fallbackModels).toEqual([]);
     expect(admits.mock.calls.map(([model]) => model)).toEqual(['claude-sonnet-4-6', 'gpt-5.5', 'claude-sonnet-4-6']);
+  });
+
+  it('moves a run started with an API key off a model blocked for free API use', async () => {
+    const admissionFor = (viaApiKey: boolean) =>
+      createModelAdmission({
+        user: {},
+        configs: [],
+        freeTierAllowedModels: Object.assign(new Set(['claude-sonnet-4-6', 'gpt-5.5']), {
+          apiBlockedModels: ['claude-sonnet-*'],
+        }),
+        call: { feature: 'chat', viaApiKey },
+        getEntitlements: async () => ['base'],
+      });
+    // A retired id that resolves to the blocked model, so the check has to be on the final id.
+    const agent = def('claude-3-5-sonnet-20241022', ['gpt-5.5']);
+
+    expect((await admitAgentDefinitions([agent], admissionFor(false)))[0].model).toBe('claude-sonnet-4-6');
+    expect((await admitAgentDefinitions([agent], admissionFor(true)))[0].model).toBe('gpt-5.5');
   });
 
   it('canonicalizes an allowed retired fallback after dropping the gated preferred model', async () => {

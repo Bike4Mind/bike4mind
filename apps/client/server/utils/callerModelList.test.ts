@@ -288,6 +288,26 @@ describe('getCallerModelList free-tier gate', () => {
     expect(mocks.getAvailableModels).not.toHaveBeenCalled();
   });
 
+  it('locks a model blocked for free API use for API callers only', async () => {
+    mocks.loadFreeTierAllowedModels.mockResolvedValue(
+      Object.assign(new Set(['priced', 'free']), { apiBlockedModels: ['pri*'] })
+    );
+    const listFor = async (viaApiKey: boolean) => {
+      const { models, lockedModels } = await getCallerModelList(makeUser(), { log: vi.fn() }, { viaApiKey });
+      return { offered: models.map(model => model.id), locked: lockedModels.map(model => [model.id, model.access]) };
+    };
+
+    const paidOnly = { locked: true, reason: 'requires_paid_plan' };
+    expect(await listFor(false)).toEqual({ offered: ['priced', 'free'], locked: [['image-model', paidOnly]] });
+    expect(await listFor(true)).toEqual({
+      offered: ['free'],
+      locked: [
+        ['priced', paidOnly],
+        ['image-model', paidOnly],
+      ],
+    });
+  });
+
   it('leaves disabled and retired models out of lockedModels, since no upgrade unlocks them', async () => {
     const disabled = textModel('disabled-model', { disabled: true });
     const retired = textModel('retired-model', { deprecationDate: '2000-01-01' });
@@ -419,6 +439,21 @@ describe('resolveCallerDefaultModel', () => {
     expect(await resolveDefault()).toBe('premium');
   });
 
+  it.each([
+    ['the allowlist', { listed: ['premium', 'cheaper', 'cheap'] }, 'cheap'],
+    ['open text models', { listed: ['cheaper', 'cheap'], textModelsOpen: true }, 'cheap'],
+    ['a custom chat list', { listed: [], featureRules: { chat: { models: ['premium', 'cheap'] } } }, 'cheap'],
+  ])('moves an API caller off a blocked default opened by %s', async (_label, { listed, ...rest }, expected) => {
+    mocks.loadFreeTierAllowedModels.mockResolvedValue(
+      Object.assign(new Set(listed), { ...rest, apiBlockedModels: ['prem*', 'cheaper'] })
+    );
+    const resolveFor = (viaApiKey: boolean) =>
+      resolveCallerDefaultModel('premium', makeUser(), { log: vi.fn() }, { viaApiKey });
+
+    expect(await resolveFor(false)).toBe('premium');
+    expect(await resolveFor(true)).toBe(expected);
+  });
+
   it('keeps the default for a user holding plan:paid', async () => {
     mocks.getUserEntitlements.mockResolvedValue(['base', 'plan:paid']);
 
@@ -497,15 +532,20 @@ describe('agreement with call-time admission', () => {
     }),
   };
   const cases = Object.keys(rulesOf).flatMap(rules =>
-    [false, true].flatMap(viaApiKey => [false, true].map(textModelsOpen => ({ rules, viaApiKey, textModelsOpen })))
+    [false, true].flatMap(viaApiKey =>
+      [false, true].flatMap(textModelsOpen =>
+        [false, true].map(blocking => ({ rules, viaApiKey, textModelsOpen, blocking }))
+      )
+    )
   );
 
   it.each(cases)(
-    'offers and defaults to what the gate admits: $rules, key $viaApiKey, text open $textModelsOpen',
-    async ({ rules, viaApiKey, textModelsOpen }) => {
+    'offers and defaults to what the gate admits: $rules, key $viaApiKey, text open $textModelsOpen, blocking $blocking',
+    async ({ rules, viaApiKey, textModelsOpen, blocking }) => {
       const allowed = Object.assign(new Set(platform), {
         ...(textModelsOpen && { textModelsOpen }),
         featureRules: rulesOf[rules](),
+        ...(blocking && { apiBlockedModels: [platform[0], closed.image[0]] }),
       });
       mocks.loadFreeTierAllowedModels.mockResolvedValue(allowed);
       const admits = (model: ModelInfo) =>

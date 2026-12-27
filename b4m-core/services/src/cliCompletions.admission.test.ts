@@ -198,6 +198,33 @@ describe('executeCompletion model admission', () => {
       }
     });
 
+    it.each([
+      ['no key', {}, true],
+      ['a key', { apiKeyInfo: { keyId: 'k1', keyName: 'key' } }, false],
+      ['a key whose record is gone', { viaApiKey: true }, false],
+    ])('applies the API block list to a call with %s', async (_label, auth, admitted) => {
+      gate.loadFreeTierAllowedModels.mockResolvedValue(
+        Object.assign(new Set(['gated-model']), { apiBlockedModels: ['gated-*'] })
+      );
+      const call = executeCompletion({
+        userId: 'user1',
+        model: 'gated-model',
+        messages: [{ role: 'user', content: 'hi' }],
+        onChunk: vi.fn().mockResolvedValue(undefined),
+        db: buildDb([]),
+        getEntitlements: async () => ['base'],
+        ...auth,
+      });
+
+      if (admitted) await expect(call).resolves.toBeUndefined();
+      else {
+        await expect(call).rejects.toMatchObject({
+          additionalInfo: { reason: 'api_key_model_requires_subscription' },
+        });
+        expect(h.getLlmByModel).not.toHaveBeenCalled();
+      }
+    });
+
     it('runs the same model for a caller holding the paid-plan entitlement', async () => {
       await run(async () => ['base', 'plan:paid'], []);
 

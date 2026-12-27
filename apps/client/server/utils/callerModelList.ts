@@ -10,7 +10,7 @@ import {
   type FreeTierAllowedModels,
   isFreeTierExempt,
   isFreeTierListedModel,
-  isFreeTierModel,
+  isFreeTierModelForCall,
   isUnpricedTextModel,
   loadFreeTierAllowedModels,
   loadModelConfigurations,
@@ -30,6 +30,7 @@ import {
   PAID_PLAN_ENTITLEMENT_KEY,
   readOrgModelPolicy,
   resolveFreeTierModels,
+  type FreeTierCall,
   type ReadOrgModelPolicy,
   type IUserDocument,
   type ModelAccessLock,
@@ -179,9 +180,9 @@ async function withoutPaidOnlyModels(
 
 /**
  * The model for a request that names none. Under an org model policy, a default the org does not allow gives
- * way to the first allowed text model the caller can use. A free account whose default is paid-only (not listed, and not a text
- * model while text models are open) starts on the first allowlisted text model, in admin order, that admission
- * accepts. Read failures propagate, as they do at call time.
+ * way to the first allowed text model the caller can use. A free account whose default is paid-only (not listed, and
+ * not a text model while text models are open) or blocked for API key calls starts on the first allowlisted text
+ * model, in admin order, that admission accepts. Read failures propagate, as they do at call time.
  */
 export async function resolveCallerDefaultModel(
   defaultModel: string,
@@ -212,6 +213,7 @@ function createDefaultResolutionContext(
   logger: { log: (message: string) => void },
   viaApiKey?: boolean
 ) {
+  const call: FreeTierCall = { feature: 'chat', viaApiKey };
   let catalogPromise: Promise<{ list: CatalogModelList; enforceCredits: boolean }> | undefined;
   let freeTierPromise: ReturnType<typeof loadFreeTierAllowedModels> | undefined;
   let entitlementsPromise: Promise<string[]> | undefined;
@@ -243,14 +245,7 @@ function createDefaultResolutionContext(
       orgModelPolicy: policy,
     });
   };
-  /** The models a free account may chat with under the chat rule; undefined while the gate is off. */
-  const freeTierChatModels = async () => {
-    const allowedModels = await freeTier();
-    return (
-      allowedModels && resolveFreeTierModels(allowedModels, allowedModels.featureRules, { feature: 'chat', viaApiKey })
-    );
-  };
-  return { catalog, freeTierChatModels, entitlements, admission };
+  return { call, catalog, freeTier, entitlements, admission };
 }
 
 async function resolveFreeTierDefaultModel(
@@ -259,18 +254,25 @@ async function resolveFreeTierDefaultModel(
   context: ReturnType<typeof createDefaultResolutionContext>
 ): Promise<string> {
   if (isFreeTierExempt(user)) return defaultModel;
-  const allowedModels = await context.freeTierChatModels();
-  if (!allowedModels || allowedModels.has(defaultModel)) return defaultModel;
+  const { call } = context;
+  const allowedModels = await context.freeTier();
+  if (!allowedModels || isFreeTierModelForCall(defaultModel, allowedModels, call)) return defaultModel;
   const entitlements = await context.entitlements();
   if (entitlements.includes(PAID_PLAN_ENTITLEMENT_KEY)) return defaultModel;
   const {
     list: { models },
   } = await context.catalog();
   const defaultModelInfo = models.find(model => model.id === defaultModel);
-  if (isFreeTierModel(defaultModel, allowedModels, defaultModelInfo)) return defaultModel;
+  if (isFreeTierModelForCall(defaultModel, allowedModels, call, defaultModelInfo)) return defaultModel;
   const admission = await context.admission(null);
-  for (const id of allowedModels) {
+  for (const id of resolveFreeTierModels(allowedModels, allowedModels.featureRules, call)) {
     if (models.some(model => model.id === id && model.type === 'text') && (await admission.admits(id))) return id;
+  }
+  // Every listed model can be blocked for API calls while text models are open, so an unlisted one may still pass.
+  if (allowedModels.textModelsOpen) {
+    for (const model of models) {
+      if (model.type === 'text' && (await admission.admits(model.id))) return model.id;
+    }
   }
   return defaultModel;
 }

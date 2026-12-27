@@ -231,11 +231,15 @@ describe('free-tier refusal in the public contracts', () => {
     expect(contracts.map(contract => contract.operationId).sort()).toEqual(REFUSING_OPERATIONS);
 
     const bodies = await Promise.all(
-      [true, false].map(async viaApiKey => {
+      [
+        { viaApiKey: true, rules: { featureRules: { tts: { allowApiKey: false } } } },
+        { viaApiKey: true, rules: { apiBlockedModels: ['clip'] } },
+        { viaApiKey: false, rules: {} },
+      ].map(async ({ viaApiKey, rules }) => {
         const error = await createModelAdmission({
           user: {},
           configs: [],
-          freeTierAllowedModels: Object.assign(new Set<string>(), { featureRules: { tts: { allowApiKey: false } } }),
+          freeTierAllowedModels: Object.assign(new Set<string>(), rules),
           call: { feature: 'tts', viaApiKey },
         })
           .assert('clip')
@@ -246,6 +250,7 @@ describe('free-tier refusal in the public contracts', () => {
     );
     expect(bodies.map(body => [body.errorCode, body.reason])).toEqual([
       ['model_requires_subscription', 'api_key_requires_subscription'],
+      ['model_requires_subscription', 'api_key_model_requires_subscription'],
       ['model_requires_subscription', undefined],
     ]);
 

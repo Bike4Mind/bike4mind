@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   restricted: false,
   failure: undefined as Error | undefined,
   featureRules: undefined as FreeTierFeatureAccess | undefined,
+  apiBlockedModels: undefined as string[] | undefined,
 }));
 vi.mock('@bike4mind/database', () => ({
   organizationRepository: {},
@@ -34,8 +35,11 @@ vi.mock('../billing/meterPlatformCompletion', async () => {
           user: owner,
           models: [{ ...model, disabled: state.disabled }],
           configs: state.restricted ? [{ ...model, enabled: true, allowedUserTags: ['vip'] }] : [],
-          ...(state.featureRules && {
-            freeTierAllowedModels: Object.assign(new Set([model.id]), { featureRules: state.featureRules }),
+          ...((state.featureRules || state.apiBlockedModels) && {
+            freeTierAllowedModels: Object.assign(new Set([model.id]), {
+              featureRules: state.featureRules,
+              apiBlockedModels: state.apiBlockedModels,
+            }),
           }),
           call: { feature: 'chat', viaApiKey: opts?.viaApiKey },
           featureAdminRoleWithheld: opts?.featureAdminRoleWithheld,
@@ -59,6 +63,7 @@ beforeEach(() => {
   state.restricted = false;
   state.failure = undefined;
   state.featureRules = undefined;
+  state.apiBlockedModels = undefined;
 });
 
 describe('missionWakeMeter API key signal', () => {
@@ -85,6 +90,12 @@ describe('missionWakeMeter API key signal', () => {
     state.ownerIsAdmin = true;
     await expect(wake({ adminRoleWithheld: true })).rejects.toBeInstanceOf(MissionModelRefusedError);
     await expect(wake({ adminRoleWithheld: false })).resolves.toBeDefined();
+  });
+
+  it('refuses a model blocked for free API use only to a mission created with an API key', async () => {
+    state.apiBlockedModels = [model.id];
+    await expect(wake({ adminRoleWithheld: true })).rejects.toBeInstanceOf(MissionModelRefusedError);
+    await expect(wake()).resolves.toBeDefined();
   });
 
   it('changes nothing for a mission created with an API key while there are no rules', async () => {
