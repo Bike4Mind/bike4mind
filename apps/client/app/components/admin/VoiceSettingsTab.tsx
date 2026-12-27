@@ -113,7 +113,7 @@ const VoiceSettingsTab: FC = () => {
     },
   });
 
-  const { data: voices = [], isLoading: voicesLoading } = useElevenLabsVoices();
+  const { data: voices = [], isLoading: voicesLoading } = useElevenLabsVoices({ admin: true });
 
   // null = closed; '' = creating; <id> = editing that agent.
   const [editorId, setEditorId] = useState<string | null>(null);

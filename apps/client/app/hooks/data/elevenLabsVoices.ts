@@ -18,13 +18,12 @@ interface VoicesResponse {
   voices: ElevenLabsVoice[];
 }
 
-const QUERY_KEY = ['voice-v2/voices'] as const;
-
-export function useElevenLabsVoices() {
+export function useElevenLabsVoices({ admin = false }: { admin?: boolean } = {}) {
+  const url = admin ? '/api/admin/voice-agents/voices' : '/api/voice/v2/voices';
   return useQuery({
-    queryKey: QUERY_KEY,
+    queryKey: [admin ? 'admin/voice-agents/voices' : 'voice-v2/voices'],
     queryFn: async (): Promise<ElevenLabsVoice[]> => {
-      const res = await api.get<VoicesResponse>('/api/voice/v2/voices');
+      const res = await api.get<VoicesResponse>(url);
       return res.data.voices;
     },
     // The server caches for 15 min; matching here keeps tab switches snappy

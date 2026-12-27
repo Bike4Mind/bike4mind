@@ -30,14 +30,14 @@ vi.mock('@bike4mind/database', () => ({ adminAuditLogRepository, adminSettingsRe
 vi.mock('@bike4mind/utils', async importActual => ({
   ...(await importActual<typeof import('@bike4mind/utils')>()),
   getSettingsMap: vi.fn().mockResolvedValue({}),
-  getSettingsValue: (name: string) => (name === 'voiceV2Enabled' ? true : 'xi-test-key'),
+  getSettingsValue: (name: string) => (name === 'voiceV2Enabled' ? false : 'xi-test-key'),
 }));
 vi.mock('@bike4mind/database/models/infra/admin/AdminAuditLogModel', () => ({ adminAuditLogRepository }));
 vi.mock('@bike4mind/database/models/infra/ops/AdminSettingsModel', () => ({ adminSettingsRepository: {} }));
 vi.mock('@bike4mind/utils/settings', async importActual => ({
   ...(await importActual<typeof import('@bike4mind/utils/settings')>()),
   getSettingsMap: vi.fn().mockResolvedValue({}),
-  getSettingsValue: (name: string) => (name === 'voiceV2Enabled' ? true : 'xi-test-key'),
+  getSettingsValue: (name: string) => (name === 'voiceV2Enabled' ? false : 'xi-test-key'),
 }));
 vi.mock('@bike4mind/voice', () => ({
   createElevenLabsAgent,
