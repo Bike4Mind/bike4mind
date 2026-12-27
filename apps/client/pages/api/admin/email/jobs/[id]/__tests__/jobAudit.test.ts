@@ -91,6 +91,7 @@ const draftJob = {
   subject: 'Hi',
   isTestMode: false,
   status: 'draft',
+  updatedAt: new Date('2026-01-01T00:00:00Z'),
 };
 
 beforeEach(() => {
@@ -225,7 +226,15 @@ describe('POST /api/admin/email/jobs/:id/send', () => {
       action: 'email.job.test_sent',
       details: { testMode: true, testRecipientCount: expectedRecipients.length },
     });
-    expect(h.sendToQueue.mock.calls[0][1]).toMatchObject({ testMode: true, testRecipients: expectedRecipients });
+    expect(h.sendToQueue.mock.calls[0][1]).toMatchObject({
+      testMode: true,
+      testRecipients: expectedRecipients,
+      testRun: {
+        id: expect.any(String),
+        requestedAt: expect.any(String),
+        jobUpdatedAt: draftJob.updatedAt.toISOString(),
+      },
+    });
   });
 
   it('rejects test mode with no recipients without auditing or enqueuing', async () => {

@@ -5,6 +5,7 @@ import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { randomUUID } from 'crypto';
 import {
   assertBonusTokensResolvable,
   assertCampaignSendAllowed,
@@ -104,6 +105,7 @@ const handler = adminApi({
   await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
     jobId: id,
     ...(job.newsletterRevision && { newsletterRevision: job.newsletterRevision }),
+    testRun: { id: randomUUID(), requestedAt: new Date().toISOString(), jobUpdatedAt: job.updatedAt.toISOString() },
     testMode: true,
     audienceFreeTest: true,
     testRecipients,

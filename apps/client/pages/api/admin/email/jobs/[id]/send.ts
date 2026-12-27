@@ -11,6 +11,7 @@ import { sendToQueue } from '@bike4mind/server-utils/utils/sqs';
 import { BadRequestError, ConflictError, NotFoundError } from '@bike4mind/server-utils/utils/errors';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
+import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import {
   assertBonusTokensResolvable,
@@ -85,8 +86,7 @@ const handler = adminApi({
   const actingUserId = req.user.id;
   const claimedAt = new Date();
 
-  // Strict audit shares the claim transaction and runs before the enqueue, so a failed audit sends nothing.
-  // The test-mode check throws inside it so the claim rolls back with the transaction.
+  // The audit and real send claim commit together before enqueue. Tests only read the job.
   const job = await withTransaction(async () => {
     // Atomically claim the job for sending (prevents duplicate sends from concurrent requests), only if it
     // is unchanged since the send check read it.
@@ -155,6 +155,9 @@ const handler = adminApi({
     await sendToQueue(getSourceQueueUrl('emailJobQueue'), {
       jobId: id,
       ...(job.newsletterRevision && { newsletterRevision: job.newsletterRevision }),
+      ...(testMode && {
+        testRun: { id: randomUUID(), requestedAt: claimedAt.toISOString(), jobUpdatedAt: job.updatedAt.toISOString() },
+      }),
       // Send options
       userIds,
       testMode: testMode || false,

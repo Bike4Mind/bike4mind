@@ -27,6 +27,7 @@ const sendMocks = vi.hoisted(() => ({
   recordOutcome: vi.fn(),
   markSendFailed: vi.fn(),
   findUserById: vi.fn(),
+  cancelStaleManualTestBatch: vi.fn(),
 }));
 
 vi.mock('@bike4mind/database', () => ({
@@ -46,6 +47,7 @@ vi.mock('@bike4mind/database', () => ({
     markQueued: sendMocks.markQueued,
     recordDeliveryOutcome: sendMocks.recordOutcome,
     markSendFailed: sendMocks.markSendFailed,
+    cancelStaleManualTestBatch: sendMocks.cancelStaleManualTestBatch,
   },
   emailTemplateRepository: {
     findById: (...args: unknown[]) => mockFindTemplateById(...args),
@@ -162,6 +164,30 @@ describe('emailBatch dispatch', () => {
     const result = await dispatch(event, {} as never, mockLogger);
 
     expect(result).toEqual({ batchItemFailures: [{ itemIdentifier: 'msg-bad' }] });
+  });
+
+  it('retires a manual test batch when a non-newsletter campaign changed after fanout', async () => {
+    const updatedAt = new Date('2026-03-01T09:59:00.000Z');
+    const job = { id: 'job-1', status: EmailJobStatus.DRAFT, updatedAt, variables: {} };
+    mockFindJobById
+      .mockResolvedValueOnce(job)
+      .mockResolvedValueOnce({ ...job, updatedAt: new Date('2026-03-01T10:00:00.000Z') });
+    mockFindTemplateById.mockResolvedValue({ id: 'template-1' });
+
+    const result = await dispatch(
+      makeSqsEvent([
+        {
+          messageId: 'stale',
+          body: { ...basePayload(job.id, ['attempt-1']), testJobUpdatedAt: updatedAt.toISOString() },
+        },
+      ]),
+      {} as never,
+      mockLogger
+    );
+
+    expect(result).toEqual({ batchItemFailures: [] });
+    expect(sendMocks.cancelStaleManualTestBatch).toHaveBeenCalledExactlyOnceWith(job.id, ['attempt-1']);
+    expect(sendMocks.publish).not.toHaveBeenCalled();
   });
 
   it('returns an empty batchItemFailures when every record succeeds', async () => {
@@ -460,7 +486,10 @@ describe('emailBatch delivery through the event bus', () => {
     expect(sendMocks.publish).not.toHaveBeenCalled();
   });
 
-  it('counts an offer end rule from the send claim time, not the render time', async () => {
+  it.each([
+    { kind: 'claimed send', testRequestedAt: undefined, expected: 'Ends 2026-03-03 10:15 UTC' },
+    { kind: 'manual test', testRequestedAt: new Date('2026-04-01T09:15:00Z'), expected: 'Ends 2026-04-03 09:15 UTC' },
+  ])('anchors an offer end rule to the $kind start time', async ({ testRequestedAt, expected }) => {
     mockFindJobById.mockResolvedValue({
       id: 'job-1',
       status: EmailJobStatus.PROCESSING,
@@ -470,10 +499,12 @@ describe('emailBatch delivery through the event bus', () => {
       startedAt: new Date('2026-03-01T10:15:00Z'),
       lastSentAt: new Date('2026-02-01T08:00:00Z'),
     });
+    if (testRequestedAt) mockFindAttemptById.mockResolvedValue(pendingAttempt({ isTestEmail: true, testRequestedAt }));
 
     await expect(run()).resolves.toEqual({ batchItemFailures: [] });
 
-    expect(sendMocks.publish.mock.calls[0][0].subject).toBe('Ends 2026-03-03 10:15 UTC');
+    expect(sendMocks.publish.mock.calls[0][0].subject).toBe(expected);
+    if (testRequestedAt) expect(mockCountAttempts).not.toHaveBeenCalled();
   });
 
   it.each([undefined, '', '   '])('keeps the template subject when the job override is %j', async subject => {

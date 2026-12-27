@@ -105,6 +105,11 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
     );
     expect(h.sendToQueue).toHaveBeenCalledExactlyOnceWith('queue://emailJobQueue', {
       jobId: 'job-1',
+      testRun: {
+        id: expect.any(String),
+        requestedAt: expect.any(String),
+        jobUpdatedAt: draftJob.updatedAt.toISOString(),
+      },
       testMode: true,
       audienceFreeTest: true,
       testRecipients: ['me@example.com'],
@@ -199,7 +204,7 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
     expect(h.sendToQueue).not.toHaveBeenCalled();
   });
 
-  it('requires the content that passed the send checks to still be current when claiming', async () => {
+  it('requires the content that passed the send checks to still be current before enqueuing', async () => {
     h.findSendable.mockResolvedValue(null);
     await expect(call()).rejects.toMatchObject({ statusCode: 409 });
     expect(h.findSendable).toHaveBeenCalledWith(draftJob.id, draftJob.updatedAt);
