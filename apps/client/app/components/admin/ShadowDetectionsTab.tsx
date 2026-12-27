@@ -866,6 +866,7 @@ const CampaignGroupEvidence: React.FC<{
               context={context}
               linkTestId={`shadow-detection-dialog-user-link-${member.userId}`}
               testId={`shadow-detection-dialog-account-${member.userId}`}
+              spentSinceDetection={spentSinceDetection(detection, member.userId, context)}
             />
             <Box component="span" data-testid={`shadow-detection-campaign-membership-${member.userId}`}>
               <StatusChip

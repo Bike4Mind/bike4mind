@@ -17,7 +17,10 @@ import {
   usageEventRepository,
 } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
-import { buildClearCaseDigest } from '@bike4mind/server-utils/security/detectionCaseBrief/clearCaseDigest';
+import {
+  buildClearCaseDigest,
+  type ClearCaseDigestInput,
+} from '@bike4mind/server-utils/security/detectionCaseBrief/clearCaseDigest';
 import { spendingNowSince } from '@bike4mind/server-utils/security/detectionCaseBrief/spendingSinceDetection';
 import {
   loadUnreviewedCaseBriefs,
@@ -42,7 +45,7 @@ export type ClearCaseDigestDeps = {
   readWebhookUrl: () => Promise<string>;
   loadBriefs: (since: Date, until: Date) => Promise<UnreviewedCaseBriefs>;
   countStillActive: () => Promise<number>;
-  loadSpendingNow: (since: Date, until: Date) => Promise<{ accounts: number; credits: number }>;
+  loadSpendingNow: (since: Date, until: Date) => Promise<ClearCaseDigestInput['spendingNow']>;
   postMessage: (webhookUrl: string, text: string) => Promise<boolean>;
   appUrl: string | null;
   now: () => Date;
@@ -105,12 +108,15 @@ export const liveDeps = (scheduledAt: Date): ClearCaseDigestDeps => ({
         }),
     }),
   countStillActive: async () => (await shadowDetectionRepository.findConfirmedStillActive()).userIds.length,
-  loadSpendingNow: async (since, until) =>
-    spendingNowSince(
-      await shadowDetectionRepository.listUnreviewedSince(new Date(0), SHADOW_DETECTION_LIST_LIMIT, { until }),
-      since,
-      windows => usageEventRepository.creditsChargedInWindows(windows)
-    ),
+  loadSpendingNow: async (since, until) => {
+    const listed = await shadowDetectionRepository.listUnreviewedSince(new Date(0), SHADOW_DETECTION_LIST_LIMIT + 1, {
+      until,
+    });
+    const spending = await spendingNowSince(listed.slice(0, SHADOW_DETECTION_LIST_LIMIT), since, windows =>
+      usageEventRepository.creditsChargedInWindows(windows, until)
+    );
+    return { ...spending, truncated: listed.length > SHADOW_DETECTION_LIST_LIMIT };
+  },
   postMessage: postMessageToSlack,
   appUrl: process.env.APP_URL?.trim() || null,
   now: () => scheduledAt,

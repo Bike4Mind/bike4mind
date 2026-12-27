@@ -1133,7 +1133,7 @@ describe('ShadowDetectionsTab', () => {
     truncated: false,
     totals: { direct: 3, transitive: 1, links: 4 },
   });
-  const openCampaignDialog = async (group: CampaignGroupRow) => {
+  const openCampaignDialog = async (group: CampaignGroupRow, overrides: Partial<ShadowDetectionListResponse> = {}) => {
     m.useShadowDetections.mockReturnValue(
       queryResult(
         list({
@@ -1145,6 +1145,7 @@ describe('ShadowDetectionsTab', () => {
               group,
             }),
           ],
+          ...overrides,
         })
       )
     );
@@ -1174,6 +1175,24 @@ describe('ShadowDetectionsTab', () => {
       'Not captured, so neither for nor against a link: client fingerprint for 1 member.'
     );
     expect(screen.queryByTestId('shadow-detection-campaign-truncated')).toBeNull();
+  });
+
+  it('shows spend for the matching campaign member in the verdict dialog', async () => {
+    const group = campaignGroup();
+    const evidence = await openCampaignDialog(group, {
+      accounts: group.members.map(({ userId }) => ({
+        userId,
+        status: 'active',
+        signupMethod: null,
+        currentCredits: null,
+        activeApiKeys: 0,
+        sameMailboxAccounts: 0,
+      })),
+      spendingNow: [{ detectionId: DETECTION_ID, userId: direct3, credits: 30 }],
+    });
+
+    expect(within(evidence).getByTestId(`shadow-detection-dialog-account-${direct3}-spend-spending-now`)).toBeVisible();
+    expect(within(evidence).queryByTestId(`shadow-detection-dialog-account-${direct1}-spend-spending-now`)).toBeNull();
   });
 
   it('offers a Watch button only on account-campaign rows, flagged incomplete when the group is truncated', () => {

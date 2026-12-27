@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { getThemeConfig } from '@client/app/utils/themes';
 import { AccountSpendLine } from './AccountSpendLine';
@@ -31,6 +32,20 @@ describe('AccountSpendLine spending-now badge', () => {
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
       'Credits were charged to this account after this detection. 1,623 credits since detection.'
     );
+  });
+
+  it('describes spend when the badge receives keyboard focus', async () => {
+    renderLine(0.25);
+
+    const badge = screen.getByTestId('line-spending-now');
+    const matches = badge.matches.bind(badge);
+    // jsdom focuses the span on Tab but does not apply the browser's keyboard modality.
+    vi.spyOn(badge, 'matches').mockImplementation(selector => selector === ':focus-visible' || matches(selector));
+    await userEvent.setup().tab();
+    expect(badge).toHaveFocus();
+    const tooltip = await screen.findByRole('tooltip');
+    expect(badge).toHaveAccessibleDescription(tooltip.textContent);
+    expect(tooltip).toHaveTextContent('<1 credits since detection');
   });
 
   it.each([undefined, 0])('shows no badge when the credits since detection are %s', spent => {

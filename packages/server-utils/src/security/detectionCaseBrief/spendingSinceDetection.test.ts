@@ -18,8 +18,8 @@ describe('spendingSinceDetection', () => {
     );
 
     expect(charged).toHaveBeenCalledWith([
-      { detectionId: 'd1', userId: 'u1', since: new Date('2026-10-01T00:00:00Z'), key: 'd1:u1' },
-      { detectionId: 'd1', userId: 'u2', since: new Date('2026-10-01T00:00:00Z'), key: 'd1:u2' },
+      { userId: 'u1', since: new Date('2026-10-01T00:00:00Z'), key: 'd1:u1' },
+      { userId: 'u2', since: new Date('2026-10-01T00:00:00Z'), key: 'd1:u2' },
     ]);
     expect(result).toEqual([{ detectionId: 'd1', userId: 'u1', credits: 40 }]);
   });

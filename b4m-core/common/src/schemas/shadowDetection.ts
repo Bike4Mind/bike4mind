@@ -305,7 +305,7 @@ export type ShadowDetectionAccountPaid = z.infer<typeof shadowDetectionAccountPa
 export const shadowDetectionSpendingNowSchema = z.object({
   detectionId: z.string(),
   userId: z.string(),
-  credits: z.number(),
+  credits: z.number().positive(),
 });
 export type ShadowDetectionSpendingNow = z.infer<typeof shadowDetectionSpendingNowSchema>;
 
@@ -345,8 +345,8 @@ export const shadowDetectionListSchema = z.object({
   accountPaid: z.array(shadowDetectionAccountPaidSchema),
   /** One entry per account on a listed fastKeyFarming detection; an absent one was not read, never zero. */
   nonApiUsage: z.array(shadowDetectionNonApiUsageSchema),
-  /** Empty when that read failed. */
-  spendingNow: z.array(shadowDetectionSpendingNowSchema),
+  /** Empty when the spend read failed or returned no debits. Defaults for older responses. */
+  spendingNow: z.array(shadowDetectionSpendingNowSchema).default([]),
   /** The facts each case brief reads, one entry per account in `accounts`. */
   caseAccounts: z.array(detectionCaseAccountSchema),
   /** One deterministic case brief per listed detection (./detectionCaseBrief.ts). */

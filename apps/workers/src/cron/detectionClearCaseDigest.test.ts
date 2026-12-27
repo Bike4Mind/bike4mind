@@ -1,17 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { DetectionCaseBrief } from '@bike4mind/common';
+import { SHADOW_DETECTION_LIST_LIMIT, type DetectionCaseBrief } from '@bike4mind/common';
 import type { UnreviewedCaseBriefs } from '@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs';
 
-const m = vi.hoisted(() => ({ loadUnreviewedCaseBriefs: vi.fn() }));
+const m = vi.hoisted(() => ({
+  loadUnreviewedCaseBriefs: vi.fn(),
+  listUnreviewedSince: vi.fn<() => Promise<UnreviewedCaseBriefs['cases'][number]['item'][]>>(async () => []),
+  creditsChargedInWindows: vi.fn(async () => ({})),
+}));
 
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   connectDB: vi.fn(),
   shadowDetectionRepository: {
     findConfirmedStillActive: async () => ({ userIds: [], cases: [], kept: [] }),
-    listUnreviewedSince: async () => [],
+    listUnreviewedSince: m.listUnreviewedSince,
   },
-  usageEventRepository: { creditsChargedInWindows: async () => ({}) },
+  usageEventRepository: { creditsChargedInWindows: m.creditsChargedInWindows },
 }));
 vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -29,6 +33,7 @@ vi.mock('@bike4mind/server-utils/utils/config', () => ({ Config: { MONGODB_URI: 
 import {
   DIGEST_WINDOW_HOURS,
   handler,
+  liveDeps,
   runDetectionClearCaseDigest,
   scheduledTime,
   type ClearCaseDigestDeps,
@@ -87,7 +92,7 @@ function deps(overrides: Partial<ClearCaseDigestDeps> = {}) {
     readWebhookUrl: vi.fn(async () => ' https://hooks.slack.test/x '),
     loadBriefs: vi.fn(async () => briefs('likely_abuse', 'needs_review')),
     countStillActive: vi.fn(async () => 0),
-    loadSpendingNow: vi.fn(async () => ({ accounts: 0, credits: 0 })),
+    loadSpendingNow: vi.fn(async () => ({ accounts: 0, credits: 0, truncated: false })),
     postMessage: vi.fn(async () => true),
     appUrl: 'https://app.example.test',
     now: () => NOW,
@@ -141,7 +146,7 @@ describe('runDetectionClearCaseDigest', () => {
   it('posts the accounts on unreviewed detections charged since detection in the window', async () => {
     const d = deps({
       loadBriefs: vi.fn(async () => briefs('needs_review')),
-      loadSpendingNow: vi.fn(async () => ({ accounts: 3, credits: 1623 })),
+      loadSpendingNow: vi.fn(async () => ({ accounts: 3, credits: 1623, truncated: false })),
     });
 
     expect(await runDetectionClearCaseDigest(d)).toMatchObject({ status: 'posted', spendingNow: 3 });
@@ -157,6 +162,13 @@ describe('runDetectionClearCaseDigest', () => {
     await runDetectionClearCaseDigest(d);
 
     expect(d.postMessage.mock.calls[0][1]).not.toContain('Still spending');
+  });
+
+  it('throws without posting when the spending read fails', async () => {
+    const d = deps({ loadSpendingNow: vi.fn(async () => Promise.reject(new Error('spending read failed'))) });
+
+    await expect(runDetectionClearCaseDigest(d)).rejects.toThrow('spending read failed');
+    expect(d.postMessage).not.toHaveBeenCalled();
   });
 
   it('throws when the still-active accounts cannot be counted, so the run reaches the DLQ', async () => {
@@ -197,6 +209,36 @@ describe('scheduledTime', () => {
     const before = Date.now();
     expect(scheduledTime(undefined).getTime()).toBeGreaterThanOrEqual(before);
     expect(scheduledTime({ time: 'not a date' }).getTime()).toBeGreaterThanOrEqual(before);
+  });
+});
+
+describe('live spending read', () => {
+  it('passes the scheduled end to usage and reports when older detections were omitted', async () => {
+    const [{ item }] = briefs('needs_review').cases;
+    const since = new Date('2026-12-01T15:00:00Z');
+    const older = new Date('2026-11-01T15:00:00Z');
+    const listed = Array.from({ length: SHADOW_DETECTION_LIST_LIMIT }, (_, index) => ({
+      ...item,
+      id: String(index),
+      userIds: ['included-user'],
+      detectedAt: older,
+    }));
+    m.listUnreviewedSince.mockResolvedValueOnce([
+      ...listed,
+      { ...item, id: 'omitted', userIds: ['omitted-user'], detectedAt: older },
+    ]);
+    m.creditsChargedInWindows.mockResolvedValueOnce({ 'included-user': 0.3 });
+
+    const spending = await liveDeps(NOW).loadSpendingNow(since, NOW);
+
+    expect(m.listUnreviewedSince).toHaveBeenLastCalledWith(new Date(0), SHADOW_DETECTION_LIST_LIMIT + 1, {
+      until: NOW,
+    });
+    expect(m.creditsChargedInWindows).toHaveBeenLastCalledWith(
+      [{ key: 'included-user', userId: 'included-user', since }],
+      NOW
+    );
+    expect(spending).toEqual({ accounts: 1, credits: 0.3, truncated: true });
   });
 });
 

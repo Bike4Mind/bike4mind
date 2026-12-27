@@ -47,6 +47,7 @@ export const AccountSpendLine: React.FC<{
       )}
       {spendingNow && (
         <Tooltip
+          describeChild
           title={`Credits were charged to this account after this detection. ${formatCredits(spentSinceDetection)} credits since detection.`}
         >
           <Box component="span" tabIndex={0} aria-label="Spending now" data-testid={`${testId}-spending-now`}>

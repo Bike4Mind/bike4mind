@@ -4,6 +4,7 @@ import {
   ApiKeyScope,
   SHADOW_DETECTION_BULK_VERDICT_LIMIT,
   SHADOW_DETECTION_LIST_LIMIT,
+  shadowDetectionListSchema,
   type ShadowDetectionItem,
 } from '@bike4mind/common';
 
@@ -390,6 +391,23 @@ describe('GET /api/admin/shadow-detections', () => {
     );
   });
 
+  it('accepts older empty queue responses that predate the spend field', () => {
+    expect(
+      shadowDetectionListSchema.parse({
+        data: [],
+        summary: [],
+        truncated: false,
+        accounts: [],
+        accountActivity: [],
+        nonApiUsage: [],
+        burstPeers: [],
+        reviewers: [],
+        caseAccounts: [],
+        briefs: [],
+      }).spendingNow
+    ).toEqual([]);
+  });
+
   it('returns the credits charged since each unreviewed detection, for charged accounts only', async () => {
     const reviewed = item({ id: 'c'.repeat(24), userIds: ['u3'], verdict: 'confirmed_abuse' });
     h.list.mockResolvedValue({ data: [item({ userIds: ['u1', 'u2'] }), reviewed], truncated: false });
@@ -399,8 +417,8 @@ describe('GET /api/admin/shadow-detections', () => {
     await h.handlers.list.get(req, res);
 
     expect(h.chargedInWindows).toHaveBeenCalledExactlyOnceWith([
-      { detectionId: DETECTION_ID, userId: 'u1', since: item().detectedAt, key: `${DETECTION_ID}:u1` },
-      { detectionId: DETECTION_ID, userId: 'u2', since: item().detectedAt, key: `${DETECTION_ID}:u2` },
+      { userId: 'u1', since: item().detectedAt, key: `${DETECTION_ID}:u1` },
+      { userId: 'u2', since: item().detectedAt, key: `${DETECTION_ID}:u2` },
     ]);
     expect(res._getJSONData().spendingNow).toEqual([{ detectionId: DETECTION_ID, userId: 'u1', credits: 1623 }]);
   });

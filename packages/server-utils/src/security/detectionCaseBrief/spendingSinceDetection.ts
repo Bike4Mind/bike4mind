@@ -11,13 +11,13 @@ export async function spendingSinceDetection(
   items: readonly ShadowDetectionItem[],
   creditsChargedInWindows: CreditsChargedInWindows
 ): Promise<ShadowDetectionSpendingNow[]> {
-  const entries = unreviewed(items).flatMap(item =>
-    [...new Set(item.userIds)].map(userId => ({ detectionId: item.id, userId, since: item.detectedAt }))
+  const entries = unreviewed(items).flatMap(({ id, userIds, detectedAt }) =>
+    [...new Set(userIds)].map(userId => ({ detectionId: id, userId, since: detectedAt, key: `${id}:${userId}` }))
   );
-  const keyOf = (entry: { detectionId: string; userId: string }) => `${entry.detectionId}:${entry.userId}`;
-  const charged = await creditsChargedInWindows(entries.map(entry => ({ ...entry, key: keyOf(entry) })));
-  return entries.flatMap(({ detectionId, userId }) => {
-    const credits = charged[keyOf({ detectionId, userId })] ?? 0;
+  if (entries.length === 0) return [];
+  const charged = await creditsChargedInWindows(entries.map(({ key, userId, since }) => ({ key, userId, since })));
+  return entries.flatMap(({ detectionId, userId, key }) => {
+    const credits = charged[key] ?? 0;
     return credits > 0 ? [{ detectionId, userId, credits }] : [];
   });
 }
@@ -39,6 +39,7 @@ export async function spendingNowSince(
       if (!current || since < current) sinceByUser.set(userId, since);
     }
   }
+  if (sinceByUser.size === 0) return { accounts: 0, credits: 0 };
   const charged = await creditsChargedInWindows(
     [...sinceByUser].map(([userId, since]) => ({ key: userId, userId, since }))
   );

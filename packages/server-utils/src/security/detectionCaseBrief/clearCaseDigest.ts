@@ -27,7 +27,7 @@ export type ClearCaseDigestInput = {
   /** Accounts still active in confirmed abuse cases, whenever those were detected; not bound to the window. */
   stillActiveCount: number;
   /** Accounts on unreviewed detections charged credits since detection within the window, and those credits. */
-  spendingNow: { accounts: number; credits: number };
+  spendingNow: { accounts: number; credits: number; truncated: boolean };
   /** Absolute app URL for a path, or null when the app URL is unknown (lines then carry no link). */
   toAppUrl: (path: string) => string | null;
 };
@@ -86,13 +86,19 @@ export function buildClearCaseDigest(input: ClearCaseDigestInput): string | null
 
   const stillActive = input.stillActiveCount > 0 ? confirmedStillActiveText(input.stillActiveCount) : null;
   const { spendingNow } = input;
+  const roundedCredits = Math.round(spendingNow.credits);
+  const spentCredits =
+    spendingNow.credits < 1
+      ? 'less than 1 credit'
+      : `${roundedCredits.toLocaleString('en-US')} ${roundedCredits === 1 ? 'credit' : 'credits'}`;
   const spending =
     spendingNow.accounts > 0
-      ? `Still spending: ${plural(spendingNow.accounts, 'account')} on unreviewed detections spent ${Math.round(spendingNow.credits).toLocaleString('en-US')} credits since detection (last ${input.windowHours}h).`
+      ? `Still spending: ${plural(spendingNow.accounts, 'account')} on unreviewed detections spent ${spentCredits} since detection (last ${input.windowHours}h).`
       : null;
   const footer = [
     stillActive && (pageUrl ? `<${pageUrl}|${stillActive}>` : stillActive),
     spending,
+    spendingNow.truncated ? 'Spending totals cover the newest unreviewed detections only.' : null,
     restSummary(input.cases.filter(entry => !isLikelyAbuse(entry))),
     input.truncated ? 'More detections were recorded than one digest reads; the page has the rest.' : null,
     pageUrl ? `<${pageUrl}|Open Detections>` : null,
