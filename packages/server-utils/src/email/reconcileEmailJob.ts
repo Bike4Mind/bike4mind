@@ -28,20 +28,24 @@ interface Recount {
   cancelledCount: number;
 }
 
-async function recount(jobId: string, runStartedAt: Date | undefined): Promise<Recount> {
+// Test attempts never count as sent, and only complete a run that was claimed (one queued before tests
+// stopped claiming the job); otherwise a test of a draft would complete it.
+async function recount(jobId: string, runStartedAt: Date | undefined, claimed: boolean): Promise<Recount> {
+  const real = { jobId, isTestEmail: { $ne: true } };
+  const run = claimed ? { jobId } : real;
   const [inFlight, currentRunAttempts, sentCount, failedCount, cancelledCount] = await Promise.all([
-    emailSendAttemptRepository.count({ jobId, status: { $in: IN_FLIGHT_STATUSES } }),
-    emailSendAttemptRepository.count(runStartedAt ? { jobId, createdAt: { $gte: runStartedAt } } : { jobId }),
-    emailSendAttemptRepository.count({ jobId, status: { $in: SENT_STATUSES } }),
-    emailSendAttemptRepository.count({ jobId, status: { $in: FAILED_STATUSES } }),
-    emailSendAttemptRepository.count({ jobId, status: EmailSendStatus.CANCELLED }),
+    emailSendAttemptRepository.count({ ...run, status: { $in: IN_FLIGHT_STATUSES } }),
+    emailSendAttemptRepository.count(runStartedAt ? { ...run, createdAt: { $gte: runStartedAt } } : run),
+    emailSendAttemptRepository.count({ ...real, status: { $in: SENT_STATUSES } }),
+    emailSendAttemptRepository.count({ ...real, status: { $in: FAILED_STATUSES } }),
+    emailSendAttemptRepository.count({ ...real, status: EmailSendStatus.CANCELLED }),
   ]);
   return { inFlight, currentRunAttempts, sentCount, failedCount, cancelledCount };
 }
 
 // The Slack summary reports one run, so it counts only attempts made since the run's claim.
 async function countRun(jobId: string, runStartedAt: Date) {
-  const run = { jobId, createdAt: { $gte: runStartedAt } };
+  const run = { jobId, isTestEmail: { $ne: true }, createdAt: { $gte: runStartedAt } };
   const [sentCount, failedCount, cancelledCount] = await Promise.all([
     emailSendAttemptRepository.count({ ...run, status: { $in: SENT_STATUSES } }),
     emailSendAttemptRepository.count({ ...run, status: { $in: FAILED_STATUSES } }),
@@ -64,7 +68,11 @@ export async function reconcileEmailJob(jobId: string): Promise<void> {
     const job = await emailJobRepository.findById(jobId);
     if (!job) return;
     const version = (job as { __v?: number }).__v;
-    const current = await recount(jobId, job.lastSentAt);
+    const claimed =
+      job.overallStatus === EmailJobOverallStatus.SENDING ||
+      job.status === EmailJobStatus.QUEUED ||
+      job.status === EmailJobStatus.PROCESSING;
+    const current = await recount(jobId, job.lastSentAt, claimed);
     const { sentCount, failedCount, cancelledCount } = current;
     const counts = { sentCount, failedCount, cancelledCount };
 

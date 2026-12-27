@@ -122,7 +122,12 @@ describe('reconcileEmailJob', () => {
 
   it('does not close a newer send that has no attempts yet', async () => {
     const lastSentAt = new Date('2026-01-05T00:00:00Z');
-    mocks.findJob.mockResolvedValue({ id: 'job-1', status: EmailJobStatus.COMPLETED, lastSentAt });
+    mocks.findJob.mockResolvedValue({
+      id: 'job-1',
+      status: EmailJobStatus.COMPLETED,
+      overallStatus: EmailJobOverallStatus.SENDING,
+      lastSentAt,
+    });
     withAttempts([EmailSendStatus.SENT], 0);
     await reconcileEmailJob('job-1');
     expect(mocks.completeRun).not.toHaveBeenCalled();
@@ -227,5 +232,65 @@ describe('reconcileEmailJob', () => {
       await reconcileEmailJob('job-1');
       expect(mocks.postSummary).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('reconcileEmailJob with test attempts', () => {
+  type Attempt = { status: EmailSendStatus; isTestEmail: boolean };
+  type Filter = CountFilter & { isTestEmail?: { $ne: true } };
+
+  function withMixedAttempts(attempts: Attempt[]) {
+    mocks.count.mockImplementation(async ({ status, isTestEmail }: Filter) => {
+      const wanted = !status ? undefined : typeof status === 'string' ? [status] : status.$in;
+      return attempts.filter(a => (!isTestEmail || !a.isTestEmail) && (!wanted || wanted.includes(a.status))).length;
+    });
+  }
+
+  it('leaves a draft with only test attempts a draft', async () => {
+    mocks.findJob.mockResolvedValue({ id: 'job-1', status: EmailJobStatus.DRAFT });
+    withMixedAttempts([{ status: EmailSendStatus.SENT, isTestEmail: true }]);
+
+    await reconcileEmailJob('job-1');
+
+    expect(mocks.completeRun).not.toHaveBeenCalled();
+    expect(mocks.updateCounts).toHaveBeenCalledWith('job-1', undefined, {
+      sentCount: 0,
+      failedCount: 0,
+      cancelledCount: 0,
+    });
+  });
+
+  it('counts only real attempts as sent in a real run', async () => {
+    withMixedAttempts([
+      { status: EmailSendStatus.SENT, isTestEmail: false },
+      { status: EmailSendStatus.SENT, isTestEmail: true },
+    ]);
+
+    await reconcileEmailJob('job-1');
+
+    expect(mocks.completeRun).toHaveBeenCalledWith(
+      'job-1',
+      undefined,
+      undefined,
+      expect.objectContaining({ sentCount: 1, overallStatus: EmailJobOverallStatus.COMPLETE })
+    );
+  });
+
+  it('still completes a job a test send claimed before tests stopped claiming it', async () => {
+    mocks.findJob.mockResolvedValue({
+      id: 'job-1',
+      status: EmailJobStatus.DRAFT,
+      overallStatus: EmailJobOverallStatus.SENDING,
+    });
+    withMixedAttempts([{ status: EmailSendStatus.SENT, isTestEmail: true }]);
+
+    await reconcileEmailJob('job-1');
+
+    expect(mocks.completeRun).toHaveBeenCalledWith(
+      'job-1',
+      undefined,
+      undefined,
+      expect.objectContaining({ sentCount: 0 })
+    );
   });
 });

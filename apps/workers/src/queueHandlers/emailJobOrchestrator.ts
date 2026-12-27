@@ -102,8 +102,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     return;
   }
 
-  // 3. Mark job as processing (overallStatus is already set to SENDING by the API)
-  if (!(await emailJobRepository.markOrchestrationProcessing(jobId, newsletterRevision))) {
+  // 3. Mark job as processing (overallStatus is already set to SENDING by the API). A test run leaves the
+  // job's status as it was; its attempts are counted apart from real sends.
+  if (!testMode && !(await emailJobRepository.markOrchestrationProcessing(jobId, newsletterRevision))) {
     logger.info('Campaign changed or was cancelled while loading the template, skipping queued run');
     return;
   }
@@ -173,6 +174,10 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     }
 
     if (eligibleRecipients.length === 0) {
+      if (testMode) {
+        logger.info('No test recipients, nothing to send');
+        return;
+      }
       logger.info('No eligible recipients, marking send as complete');
       await emailJobRepository.update({
         id: jobId,
@@ -221,12 +226,13 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     });
     logger.info(`Created ${attempts.length} send attempts`);
 
-    // 7. Update job recipient count (increment for reusable campaigns)
-    const newRecipientCount = (job.recipientCount || 0) + attempts.length;
-    await emailJobRepository.update({
-      id: jobId,
-      recipientCount: newRecipientCount,
-    });
+    // 7. Update job recipient count (increment for reusable campaigns); test attempts stay out of progress
+    if (!testMode) {
+      await emailJobRepository.update({
+        id: jobId,
+        recipientCount: (job.recipientCount || 0) + attempts.length,
+      });
+    }
 
     // 8. Fan out to batch queue using SQS batch sending for efficiency
     const batches = chunkArray(attempts, EMAILS_PER_BATCH);

@@ -90,11 +90,14 @@ const handler = adminApi({
   const job = await withTransaction(async () => {
     // Atomically claim the job for sending (prevents duplicate sends from concurrent requests), only if it
     // is unchanged since the send check read it.
-    const claimed = await emailJobRepository.claimForSending(
-      id,
-      { lastSentAt: claimedAt, startedAt: claimedAt, lastSentBy: actingUserId, startedBy: actingUserId },
-      existingJob.updatedAt
-    );
+    // A test run only checks the job is sendable, so the job keeps its status and run anchors.
+    const claimed = testMode
+      ? await emailJobRepository.findSendable(id, existingJob.updatedAt)
+      : await emailJobRepository.claimForSending(
+          id,
+          { lastSentAt: claimedAt, startedAt: claimedAt, lastSentBy: actingUserId, startedBy: actingUserId },
+          existingJob.updatedAt
+        );
     if (!claimed) return null;
 
     if (testMode) {
@@ -167,7 +170,7 @@ const handler = adminApi({
     // The claim committed before the enqueue; without this release the job stays SENDING and /send,
     // /start and the scheduler all refuse it. If the queue accepted the message and only the call failed
     // (a client timeout), the orchestrator still runs the job and this release allows a second claim; accepted as rare.
-    await emailJobRepository.releaseSendingClaim(id, claimedAt, existingJob).catch(() => undefined);
+    if (!testMode) await emailJobRepository.releaseSendingClaim(id, claimedAt, existingJob).catch(() => undefined);
     throw error;
   }
 

@@ -137,7 +137,7 @@ describe('emailJobOrchestrator staff-only restriction', () => {
   it('skips a message if the newsletter is rewritten while the template is loading', async () => {
     h.markOrchestrationProcessing.mockResolvedValueOnce(false);
 
-    await run({ testMode: true });
+    await run({});
 
     expect(h.markOrchestrationProcessing).toHaveBeenCalledWith('job-1', undefined);
     expect(h.createAttempt).not.toHaveBeenCalled();
@@ -161,6 +161,41 @@ describe('emailJobOrchestrator staff-only restriction', () => {
 
     expect(h.createAttempt).toHaveBeenCalledTimes(1);
     expect(h.createAttempt).toHaveBeenCalledWith(expect.objectContaining({ isStaffOnly: false }));
+  });
+});
+
+describe('emailJobOrchestrator test runs', () => {
+  it.each([
+    ['an audience-free test', { testMode: true, audienceFreeTest: true, testRecipients: ['me@staff.example'] }],
+    ['a test-mode send', { testMode: true, testRecipients: ['me@staff.example'] }],
+  ])("sends %s without changing the job's status or recipient count", async (_label, payload) => {
+    h.resolveFromFilter.mockResolvedValue([recipient('ann@staff.example')]);
+
+    await run(payload);
+
+    expect(h.createAttempt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ isTestEmail: true }));
+    expect(h.sqsSend).toHaveBeenCalledTimes(1);
+    expect(h.markOrchestrationProcessing).not.toHaveBeenCalled();
+    expect(h.updateJob).not.toHaveBeenCalled();
+    expect(h.failOrchestration).not.toHaveBeenCalled();
+  });
+
+  it('leaves the job as it was when a test has nobody to send to', async () => {
+    h.resolveFromFilter.mockResolvedValue([]);
+
+    await run({ testMode: true, audienceFreeTest: true, testRecipients: ['me@staff.example'] });
+
+    expect(h.createAttempt).not.toHaveBeenCalled();
+    expect(h.updateJob).not.toHaveBeenCalled();
+  });
+
+  it('marks a real run as processing and counts its recipients', async () => {
+    h.resolveFromFilter.mockResolvedValue([recipient('ann@staff.example')]);
+
+    await run({});
+
+    expect(h.markOrchestrationProcessing).toHaveBeenCalledWith('job-1', undefined);
+    expect(h.updateJob).toHaveBeenCalledWith({ id: 'job-1', recipientCount: 1 });
   });
 });
 

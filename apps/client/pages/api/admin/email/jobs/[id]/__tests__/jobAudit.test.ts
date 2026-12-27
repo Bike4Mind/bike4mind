@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   claimForSchedule: vi.fn(),
   create: vi.fn(),
   claimForSending: vi.fn(),
+  findSendable: vi.fn(),
   claimForStart: vi.fn(),
   transitionStatus: vi.fn(),
   cancelPendingAttempts: vi.fn(),
@@ -43,6 +44,7 @@ vi.mock('@bike4mind/database', () => ({
     claimForSchedule: h.claimForSchedule,
     create: h.create,
     claimForSending: h.claimForSending,
+    findSendable: h.findSendable,
     claimForStart: h.claimForStart,
     transitionStatus: h.transitionStatus,
   },
@@ -107,6 +109,7 @@ beforeEach(() => {
   }));
   h.create.mockImplementation(async (input: Record<string, unknown>) => ({ id: 'job-2', ...input }));
   h.claimForSending.mockResolvedValue(draftJob);
+  h.findSendable.mockResolvedValue(draftJob);
   h.claimForStart.mockResolvedValue(draftJob);
   h.transitionStatus.mockResolvedValue(true);
   h.cancelPendingAttempts.mockResolvedValue(3);
@@ -195,6 +198,8 @@ describe('POST /api/admin/email/jobs/:id/send', () => {
       action: 'email.job.test_sent',
       details: { testMode: true, testRecipientCount: 1 },
     });
+    expect(h.findSendable).toHaveBeenCalledWith('job-1', draftJob.updatedAt);
+    expect(h.claimForSending).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -209,7 +214,7 @@ describe('POST /api/admin/email/jobs/:id/send', () => {
       expectedRecipients: ['requested@example.com', 'stored@example.com', 'other-stored@example.com'],
     },
   ])('audits and enqueues the merged test recipients for $scenario', async ({ testRecipients, expectedRecipients }) => {
-    h.claimForSending.mockResolvedValue({
+    h.findSendable.mockResolvedValue({
       ...draftJob,
       testEmailAddresses: ['stored@example.com', 'other-stored@example.com'],
     });
