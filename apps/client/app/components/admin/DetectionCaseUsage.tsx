@@ -5,7 +5,10 @@ import { InlineBar, StatStrip, StatTile, relativeTime } from './shared';
 
 const muted = { color: 'admin.inkMuted' } as const;
 
-const credits = (value: number) => Math.round(value).toLocaleString();
+export const formatCaseCredits = (value: number) => {
+  const rounded = Math.round(value);
+  return rounded === 0 && value > 0 ? '<1' : rounded.toLocaleString();
+};
 
 const plural = (count: number, word: string) => `${count.toLocaleString()} ${word}${count === 1 ? '' : 's'}`;
 
@@ -32,58 +35,71 @@ const UsageRow: React.FC<{ label: string; detail: string; value: number; total: 
   </Stack>
 );
 
-/** The case's 30-day spend in the review dialog: when it was last charged, how much, and on which models. */
+/** The case's 30-day spend in the review dialog: when usage was recorded, how much, and on which models. */
 export const DetectionCaseUsageSummary: React.FC<{ usage: DetectionCaseUsage; memberCount: number; now: number }> = ({
   usage,
   memberCount,
   now,
 }) => {
+  const modelsHeadingId = React.useId();
   // Dates arrive as ISO strings over the wire.
-  const last = usage.lastChargeAt ? new Date(usage.lastChargeAt) : null;
-  const first = usage.firstChargeAt ? new Date(usage.firstChargeAt) : null;
+  const last = usage.lastUsageAt ? new Date(usage.lastUsageAt) : null;
+  const first = usage.firstUsageAt ? new Date(usage.firstUsageAt) : null;
   return (
     <Stack gap={1} data-testid="detection-case-usage">
       <StatStrip aria-label="Case usage">
         <StatTile
-          label="Last charge"
-          value={<span data-testid="detection-case-usage-last-charge">{last ? relativeTime(last, now) : 'None'}</span>}
-          comparison={first ? `First charge ${relativeTime(first, now)}` : 'No charges in 30 days'}
+          label="Last credit use"
+          value={<span data-testid="detection-case-usage-last-usage">{last ? relativeTime(last, now) : 'None'}</span>}
+          comparison={first ? `First credit use ${relativeTime(first, now)}` : 'No credit use in 30 days'}
         />
         <StatTile
-          label="Spent in 30 days"
-          value={<span data-testid="detection-case-usage-credits">{`${credits(usage.credits)} credits`}</span>}
-          comparison={`${usage.chargedAccounts.toLocaleString()} of ${plural(memberCount, 'account')} charged`}
+          label="Credit use in 30 days"
+          value={
+            <span data-testid="detection-case-usage-credits">{`${formatCaseCredits(usage.credits)} credits`}</span>
+          }
+          comparison={`${usage.accountsWithUsage.toLocaleString()} of ${plural(memberCount, 'account')} with usage`}
         />
       </StatStrip>
-      <Box component="section" aria-labelledby="detection-case-usage-models-heading">
-        <Typography id="detection-case-usage-models-heading" level="title-sm" sx={{ mb: 0.5 }}>
+      {usage.credits > 0 && (
+        <Typography level="body-xs" sx={muted}>
+          Includes credits written off.
+        </Typography>
+      )}
+      {usage.partial && (
+        <Typography level="body-xs" sx={muted}>
+          Usage covers the listed accounts. Some case accounts were omitted.
+        </Typography>
+      )}
+      <Box component="section" aria-labelledby={modelsHeadingId}>
+        <Typography id={modelsHeadingId} level="title-sm" sx={{ mb: 0.5 }}>
           How the credits were used
         </Typography>
         {usage.credits > 0 ? (
           <Stack gap={0.5} data-testid="detection-case-usage-models">
-            {usage.models.map(({ model, credits: modelCredits, calls }) => (
+            {usage.models.map(({ model, credits: modelCredits, events }) => (
               <UsageRow
-                key={model ?? ''}
+                key={model === null ? 'unrecorded' : `model:${model}`}
                 label={model ?? 'Model not recorded'}
-                detail={`${credits(modelCredits)} credits, ${plural(calls, 'call')}`}
+                detail={`${formatCaseCredits(modelCredits)} credits, ${plural(events, 'event')}`}
                 value={modelCredits}
                 total={usage.credits}
-                testId={`detection-case-usage-model-${model ?? 'unrecorded'}`}
+                testId={model === null ? 'detection-case-usage-unrecorded' : `detection-case-usage-model-${model}`}
               />
             ))}
             {usage.otherCredits > 0 && (
               <UsageRow
-                label="Other models"
-                detail={`${credits(usage.otherCredits)} credits`}
+                label="Other usage"
+                detail={`${formatCaseCredits(usage.otherCredits)} credits`}
                 value={usage.otherCredits}
                 total={usage.credits}
-                testId="detection-case-usage-model-other"
+                testId="detection-case-usage-other"
               />
             )}
           </Stack>
         ) : (
           <Typography level="body-sm" sx={muted} data-testid="detection-case-usage-none">
-            No credits used in the last 30 days.
+            {usage.partial ? 'No usage recorded for the listed accounts.' : 'No credits used in the last 30 days.'}
           </Typography>
         )}
       </Box>

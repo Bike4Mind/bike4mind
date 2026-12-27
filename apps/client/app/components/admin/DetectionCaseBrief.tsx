@@ -12,7 +12,7 @@ import {
 import type { AdminStatusTone } from '@client/app/utils/themes/admin';
 import type { DetectionCaseAccountRow } from '@client/app/hooks/data/shadowDetections';
 import { DataTable, StatusChip, formatUtc, relativeTime, type AdminReasonDraft, type DataColumn } from './shared';
-import { DetectionCaseUsageSummary } from './DetectionCaseUsage';
+import { DetectionCaseUsageSummary, formatCaseCredits } from './DetectionCaseUsage';
 
 /**
  * The deterministic case brief on the Detections page (built server-side by
@@ -239,7 +239,7 @@ const caseAccountColumns = (now: number): readonly DataColumn<CaseAccountLine>[]
     render: ({ account }) =>
       account ? (
         <Stack data-testid={`detection-case-brief-spent-${account.userId}`}>
-          <Typography level="body-sm">{credits(account.spent30d)}</Typography>
+          <Typography level="body-sm">{formatCaseCredits(account.spent30d)}</Typography>
           {account.grantCredits ? (
             <Typography level="body-xs" sx={muted}>
               of {credits(account.grantCredits)}

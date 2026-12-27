@@ -226,11 +226,12 @@ describe('DetectionCaseBriefSection', () => {
 
     const usage = {
       credits: 40,
-      chargedAccounts: 1,
-      firstChargeAt: new Date(NOW - HOUR),
-      lastChargeAt: new Date(NOW - HOUR),
-      models: [{ model: 'model-a', credits: 40, calls: 2 }],
+      accountsWithUsage: 1,
+      firstUsageAt: new Date(NOW - HOUR),
+      lastUsageAt: new Date(NOW - HOUR),
+      models: [{ model: 'model-a', credits: 40, events: 2 }],
       otherCredits: 0,
+      partial: false,
     };
     render(<DetectionCaseBriefSection brief={{ ...brief, usage }} accounts={accounts} now={NOW} />, {
       wrapper: TestWrapper,
@@ -239,7 +240,7 @@ describe('DetectionCaseBriefSection', () => {
     expect(section.compareDocumentPosition(screen.getByTestId('detection-case-brief-reasons'))).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
     );
-    expect(screen.getByTestId('detection-case-usage-model-model-a')).toHaveTextContent('40 credits, 2 calls, 100%');
+    expect(screen.getByTestId('detection-case-usage-model-model-a')).toHaveTextContent('40 credits, 2 events, 100%');
   });
 });
 
