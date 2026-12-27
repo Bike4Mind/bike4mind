@@ -13,9 +13,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@client/app/contexts/ApiContext', () => ({
   api: { get: mocks.apiGet, delete: mocks.apiDelete, patch: mocks.apiPatch, post: vi.fn() },
 }));
-vi.mock('@client/app/hooks/data/elevenLabsVoices', () => ({
-  useElevenLabsVoices: () => ({ data: [], isLoading: false }),
-}));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 // Covered by RealtimeVoicesSetting.test.tsx; stubbed so this file needs no router or settings providers.
 vi.mock('./RealtimeVoicesSetting', () => ({
@@ -34,11 +31,14 @@ const agent = {
   isDefaultVoiceAgent: true,
 };
 
-let agentsResponse: (typeof agent)[] | Error | 'pending';
+const adminVoice = { id: 'admin-voice', name: 'Aria', labels: {} };
 
-const renderTab = () =>
+let agentsResponse: (typeof agent)[] | Error | 'pending';
+let voicesResponse: (typeof adminVoice)[] | Error;
+
+const renderTab = (queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) =>
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={queryClient}>
       <CssVarsProvider theme={appTheme}>
         <VoiceSettingsTab />
       </CssVarsProvider>
@@ -47,7 +47,13 @@ const renderTab = () =>
 
 beforeEach(() => {
   agentsResponse = [agent];
-  mocks.apiGet.mockReset().mockImplementation(async () => {
+  voicesResponse = [adminVoice];
+  mocks.apiGet.mockReset().mockImplementation(async (url: string) => {
+    if (url === '/api/admin/voice-agents/voices') {
+      if (voicesResponse instanceof Error) throw voicesResponse;
+      return { data: { voices: voicesResponse } };
+    }
+    if (url !== '/api/admin/voice-agents') throw new Error(`Unexpected GET ${url}`);
     if (agentsResponse === 'pending') return new Promise(() => undefined);
     if (agentsResponse instanceof Error) throw agentsResponse;
     return { data: { agents: agentsResponse } };
@@ -88,7 +94,8 @@ describe('VoiceSettingsTab', () => {
     agentsResponse = new Error('boom');
     renderTab();
 
-    expect((await screen.findByTestId('admin-error-state')).textContent).toContain('could not be loaded');
+    expect(await screen.findByTestId('admin-error-state')).toHaveTextContent('Voice agents could not be loaded.');
+    expect(screen.getByTestId('admin-error-state')).not.toHaveTextContent('Voice v2');
     agentsResponse = [agent];
     fireEvent.click(screen.getByTestId('admin-error-retry-btn'));
     expect(await screen.findByTestId('voice-settings-row-agent-1')).toBeTruthy();
@@ -96,7 +103,7 @@ describe('VoiceSettingsTab', () => {
 
   it.each([
     ['the agent list loads', () => undefined],
-    ['the agent list fails, as it does with Voice v2 off', () => (agentsResponse = new Error('boom'))],
+    ['the agent list fails', () => (agentsResponse = new Error('boom'))],
     ['there are no agents', () => (agentsResponse = [])],
   ])('shows the live call voices section when %s', async (_, arrange) => {
     arrange();
@@ -104,6 +111,37 @@ describe('VoiceSettingsTab', () => {
 
     await waitFor(() => expect(mocks.apiGet).toHaveBeenCalled());
     expect(screen.getByTestId('admin-realtime-voices-section')).toBeTruthy();
+  });
+
+  it('loads admin voices separately from the per-user catalog', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const userVoices = [{ id: 'user-voice', name: 'User voice', labels: {} }];
+    queryClient.setQueryData(['voice-v2/voices'], userVoices);
+    renderTab(queryClient);
+
+    fireEvent.click(await screen.findByTestId('voice-settings-create-btn'));
+    fireEvent.click(within(screen.getByTestId('voice-settings-form-voice')).getByRole('combobox'));
+
+    expect(await screen.findByRole('option', { name: 'Aria' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'User voice' })).toBeNull();
+    expect(mocks.apiGet).toHaveBeenCalledWith('/api/admin/voice-agents/voices');
+    expect(queryClient.getQueryData(['voice-v2/voices'])).toEqual(userVoices);
+  });
+
+  it('retries a failed voice catalog request from the editor', async () => {
+    voicesResponse = new Error('catalog unavailable');
+    renderTab();
+
+    fireEvent.click(await screen.findByTestId('voice-settings-create-btn'));
+    const retry = await screen.findByTestId('voice-settings-retry-voices-btn');
+    expect(screen.getByText('ElevenLabs voices could not be loaded.')).toBeVisible();
+
+    voicesResponse = [adminVoice];
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).not.toBeInTheDocument());
+
+    fireEvent.click(within(screen.getByTestId('voice-settings-form-voice')).getByRole('combobox'));
+    expect(await screen.findByRole('option', { name: 'Aria' })).toBeTruthy();
   });
 
   it('lists agents in one table with the agent ID and default switch', async () => {

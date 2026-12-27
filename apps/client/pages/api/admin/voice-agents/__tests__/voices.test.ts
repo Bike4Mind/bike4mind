@@ -1,75 +1,76 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createRequest } from 'node-mocks-http';
+import { createMocks } from 'node-mocks-http';
 
-type Handler = (req: unknown, res: unknown) => Promise<unknown>;
-
-const { fetchElevenLabsVoices, getSettingsValue, route } = vi.hoisted(() => ({
+const { fetchElevenLabsVoices, getSettingsMap, getSettingsValue } = vi.hoisted(() => ({
   fetchElevenLabsVoices: vi.fn(),
+  getSettingsMap: vi.fn(),
   getSettingsValue: vi.fn(),
-  route: { get: undefined as Handler | undefined },
 }));
 
-vi.mock('@server/middlewares/baseApi', () => ({
-  baseApi: () => {
-    const chain = {
-      use: () => chain,
-      get: (handler: Handler) => {
-        route.get = handler;
-        return chain;
-      },
-    };
-    return chain;
-  },
-}));
+vi.mock('@server/middlewares/adminApi', async () =>
+  (await import('@server/middlewares/__tests__/adminApiMock')).adminApiMock()
+);
 vi.mock('@bike4mind/database', () => ({ adminSettingsRepository: {} }));
-vi.mock('@bike4mind/utils', async importActual => ({
-  ...(await importActual<typeof import('@bike4mind/utils')>()),
-  getSettingsMap: vi.fn().mockResolvedValue({}),
-  getSettingsValue,
-}));
+vi.mock('@bike4mind/utils', () => ({ getSettingsMap, getSettingsValue }));
 vi.mock('@bike4mind/voice', () => ({ fetchElevenLabsVoices }));
 
-import '../voices';
+import handler from '../voices';
 
-const makeReq = () =>
-  Object.assign(createRequest({ method: 'GET', url: '/api/admin/voice-agents/voices' }), {
-    user: { id: 'admin-1', isAdmin: true },
-    logger: { error: vi.fn(), warn: vi.fn() },
-  });
+const voices = [{ id: 'v1', name: 'Aria', labels: {} }];
+const supportAdmin = { id: 'support-1', adminPermissions: ['support:read'] };
 
-const makeRes = () => {
-  const res = { status: vi.fn(), json: vi.fn() };
-  res.status.mockReturnValue(res);
+const get = async (user: { id: string; adminPermissions: string[] } = supportAdmin) => {
+  const { req, res } = createMocks({ method: 'GET', url: '/api/admin/voice-agents/voices' });
+  Object.assign(req, { user, logger: { error: vi.fn() } });
+  await (handler as unknown as (req: unknown, res: unknown) => Promise<unknown>)(req, res);
   return res;
 };
 
 describe('GET /api/admin/voice-agents/voices', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    getSettingsValue.mockImplementation((name: string) => (name === 'voiceV2Enabled' ? false : 'xi-test-key'));
-    fetchElevenLabsVoices.mockResolvedValue([{ id: 'v1', name: 'Aria', labels: {} }]);
+    getSettingsMap.mockResolvedValue({});
+    getSettingsValue.mockImplementation((name: string) => (name === 'elevenLabsServerApiKey' ? 'xi-test-key' : false));
+    fetchElevenLabsVoices.mockResolvedValue(voices);
   });
 
-  it('returns the voice catalog while voiceV2Enabled is off', async () => {
-    const res = makeRes();
+  it('declares JWT-only authentication and support:read for GET', () => {
+    expect(handler).toHaveProperty('_config', { auth: 'jwtOnly', adminPermissions: { GET: 'support:read' } });
+  });
 
-    await route.get?.(makeReq(), res);
+  it('returns the catalog for a support admin while Voice v2 is off', async () => {
+    const res = await get();
 
+    expect(getSettingsMap).toHaveBeenCalledExactlyOnceWith(
+      { adminSettings: expect.any(Object) },
+      { names: ['elevenLabsServerApiKey'] }
+    );
     expect(fetchElevenLabsVoices).toHaveBeenCalledExactlyOnceWith('xi-test-key');
-    expect(res.status).toHaveBeenCalledWith(200);
-    expect(res.json).toHaveBeenCalledWith({ voices: [{ id: 'v1', name: 'Aria', labels: {} }] });
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toEqual({ voices });
+  });
+
+  it('rejects an admin without support:read before requesting the catalog', async () => {
+    await expect(get({ id: 'other-admin', adminPermissions: ['models:curate'] })).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    expect(getSettingsMap).not.toHaveBeenCalled();
+    expect(fetchElevenLabsVoices).not.toHaveBeenCalled();
   });
 
   it('returns 503 when the ElevenLabs server key is not configured', async () => {
     getSettingsValue.mockReturnValue('');
 
-    await expect(route.get?.(makeReq(), makeRes())).rejects.toMatchObject({ statusCode: 503 });
+    await expect(get()).rejects.toMatchObject({
+      statusCode: 503,
+      additionalInfo: { errorCode: 'provider_not_configured' },
+    });
     expect(fetchElevenLabsVoices).not.toHaveBeenCalled();
   });
 
   it('maps an upstream failure to a generic 502', async () => {
     fetchElevenLabsVoices.mockRejectedValue(new Error('upstream detail'));
 
-    await expect(route.get?.(makeReq(), makeRes())).rejects.toMatchObject({ statusCode: 502 });
+    await expect(get()).rejects.toMatchObject({ statusCode: 502, message: 'Failed to fetch ElevenLabs voices' });
   });
 });
