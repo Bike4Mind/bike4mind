@@ -1,8 +1,10 @@
 import '../../registerMongoosePlugins';
 import mongoose, { Model, Schema, Types } from 'mongoose';
 import { ORG_ARTIFACT_ROLES, isOrgMember, type OrgArtifactRole } from '@bike4mind/common';
-import { Organization } from '../infra/admin/OrganizationModel';
+import { LiveDocumentModel } from './LiveDocumentModel';
+import { LiveDocumentRoleModel } from './LiveDocumentRoleModel';
 import { OrgArtifactModel } from './OrgArtifactModel';
+import { holdOrganization } from './organizationHold';
 
 /** One member's own role on one organization artifact. Rows live only as long as the membership. */
 export interface IOrgArtifactRole {
@@ -43,20 +45,7 @@ export const orgArtifactRoleRepository = {
     return row?.role ?? null;
   },
 
-  /**
-   * Write to the organization inside the caller's transaction, and return it, or null once it is deleted.
-   *
-   * The write is the point. Ending a membership, deleting the organization and every change to one of its
-   * artifacts all write here, so two of them running at the same time conflict: one retries and sees the
-   * other, instead of committing on access that has just been taken away.
-   */
-  async holdOrganization(organizationId: string, session: mongoose.mongo.ClientSession) {
-    return Organization.findOneAndUpdate(
-      { _id: organizationId, deletedAt: null },
-      { $set: { updatedAt: new Date() } },
-      { session, returnDocument: 'after', runValidators: true }
-    ).lean();
-  },
+  holdOrganization,
 
   /**
    * Give a current member a role. Returns false, granting nothing, when the person is not a member of the
@@ -70,7 +59,7 @@ export const orgArtifactRoleRepository = {
     { organizationId, orgArtifactId, userId, role }: SetOrgArtifactRoleInput,
     session: mongoose.mongo.ClientSession
   ): Promise<boolean> {
-    const organization = await orgArtifactRoleRepository.holdOrganization(organizationId, session);
+    const organization = await holdOrganization(organizationId, session);
     if (!organization || !isOrgMember({ id: userId }, organization)) return false;
 
     const artifact = await OrgArtifactModel.exists({ _id: orgArtifactId, organizationId }).session(session);
@@ -90,18 +79,26 @@ export const orgArtifactRoleRepository = {
   },
 
   /**
-   * Drop every role a person holds in an organization. Call it in the transaction that ends the
-   * membership: rosters carry no join date, so a row left behind is indistinguishable from a new grant.
+   * Drop every role a person holds in an organization, on its artifacts and its documents. Call it in the
+   * transaction that ends the membership: rosters carry no join date, so a row left behind is
+   * indistinguishable from a new grant.
    */
   async deleteForDepartedMember(organizationId: string, userId: string): Promise<number> {
     const { deletedCount } = await OrgArtifactRoleModel.deleteMany({ organizationId, userId });
-    return deletedCount;
+    const documentRoles = await LiveDocumentRoleModel.deleteMany({ organizationId, userId });
+    return deletedCount + documentRoles.deletedCount;
   },
 
-  /** Drop every role and mark every copy deleted, in the transaction that deletes the organization. */
+  /** Drop every role and mark every copy and document deleted, in the transaction that deletes the organization. */
   async endForDeletedOrganization(organizationId: string, deletedBy: string): Promise<void> {
     await OrgArtifactRoleModel.deleteMany({ organizationId });
+    await LiveDocumentRoleModel.deleteMany({ organizationId });
     await OrgArtifactModel.updateMany(
+      { organizationId, deletedAt: null },
+      { $set: { deletedAt: new Date(), deletedBy, everyoneRole: null } },
+      { runValidators: true }
+    );
+    await LiveDocumentModel.updateMany(
       { organizationId, deletedAt: null },
       { $set: { deletedAt: new Date(), deletedBy, everyoneRole: null } },
       { runValidators: true }

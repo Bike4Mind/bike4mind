@@ -3,6 +3,8 @@ export * from './AppFileModel';
 export * from './ArtifactContentModel';
 export * from './ArtifactModel';
 export * from './ArtifactVersionModel';
+export * from './LiveDocumentModel';
+export * from './LiveDocumentRoleModel';
 export * from './OrgArtifactModel';
 export * from './OrgArtifactRoleModel';
 export * from './OrgArtifactVersionModel';
