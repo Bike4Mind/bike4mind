@@ -238,6 +238,7 @@ describe('ChatCompletionProcess failed attempt logging', () => {
       deliverySnapshot: vi.fn(),
       sendStatusUpdate: vi.fn(),
       setLiveToolSteps: vi.fn(),
+      setTurnProgress: vi.fn(),
     };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as never, 'loadAdminSettingsAsync').mockResolvedValue({} as never);

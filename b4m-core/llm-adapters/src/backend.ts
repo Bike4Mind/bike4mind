@@ -399,6 +399,11 @@ export interface ICompletionOptions {
      * Anthropic and OpenAI only so far. Internal - do not set manually.
      */
     turnTelemetry?: TurnTelemetrySink;
+    /**
+     * Aborting it ends the open stream as an idle timeout would, before the timer is due, so the
+     * caller's own retry follows. Not a cancel: see `abortSignal`. Anthropic only.
+     */
+    giveUpOnStreamSignal?: AbortSignal;
   };
   /** Provider-agnostic caching strategy configuration */
   cacheStrategy?: ICacheStrategy;
