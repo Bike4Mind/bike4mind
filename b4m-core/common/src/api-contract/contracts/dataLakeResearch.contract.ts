@@ -25,8 +25,9 @@ import {
 import { PaginationQuerySchema } from '../../schemas/pagination';
 import {
   ApiErrorSchema,
+  FREE_TIER_FORBIDDEN_NOTE,
+  FreeTierMeteredForbiddenErrorSchema,
   InsufficientCreditsErrorSchema,
-  MeteredForbiddenErrorSchema,
   ScopeForbiddenErrorSchema,
   SPEND_FROZEN_FORBIDDEN_NOTE,
 } from '../../schemas/chat';
@@ -132,7 +133,10 @@ export const createDataLakeResearchConfigContract = defineEndpoint({
       description: 'A setting is not acceptable, for example a feed config without a feed address.',
       schema: ApiErrorSchema,
     },
-    403: { description: WRITE_FORBIDDEN, schema: ScopeForbiddenErrorSchema },
+    403: {
+      description: `${WRITE_FORBIDDEN} ${FREE_TIER_FORBIDDEN_NOTE}`,
+      schema: FreeTierMeteredForbiddenErrorSchema,
+    },
     404: { description: NOT_VISIBLE_LAKE, schema: ApiErrorSchema },
     422: { description: BODY_422, schema: ApiErrorSchema },
     429: { description: RATE_LIMITED, schema: ApiErrorSchema },
@@ -183,7 +187,10 @@ export const updateDataLakeResearchConfigContract = defineEndpoint({
   responses: {
     200: { description: 'The updated config.', schema: ResearchConfigResponseSchema },
     400: { description: 'A setting is not acceptable.', schema: ApiErrorSchema },
-    403: { description: WRITE_FORBIDDEN, schema: ScopeForbiddenErrorSchema },
+    403: {
+      description: `${WRITE_FORBIDDEN} ${FREE_TIER_FORBIDDEN_NOTE}`,
+      schema: FreeTierMeteredForbiddenErrorSchema,
+    },
     404: {
       description: `${NOT_VISIBLE_LAKE} The same 404 answers a config that does not exist in this lake.`,
       schema: ApiErrorSchema,
@@ -289,8 +296,8 @@ export const startDataLakeResearchRunContract = defineEndpoint({
     403: {
       description:
         `${WRITE_FORBIDDEN} The same status also answers a run refused because the lake owner's account ` +
-        `cannot run research. ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
-      schema: MeteredForbiddenErrorSchema,
+        `cannot run research. ${FREE_TIER_FORBIDDEN_NOTE} ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
+      schema: FreeTierMeteredForbiddenErrorSchema,
     },
     404: {
       description: `${NOT_VISIBLE_LAKE} The same 404 answers a config that does not exist in this lake.`,

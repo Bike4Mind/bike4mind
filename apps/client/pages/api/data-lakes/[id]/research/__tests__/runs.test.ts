@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   admit: vi.fn(),
 }));
 
+vi.mock('@server/dataLakes/research/assertJudgeModelAllowed', () => ({ assertJudgeModelAllowed: vi.fn() }));
 vi.mock('@bike4mind/server-utils/utils/untrustedCompletionQuota', () => ({ admitRequestCompletion: h.admit }));
 
 vi.mock('@server/middlewares/baseApi', () => ({
