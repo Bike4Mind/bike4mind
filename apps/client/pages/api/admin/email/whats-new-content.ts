@@ -3,7 +3,7 @@ import { modalImageAppUrl } from '@client/server/tools/modalImageUrls';
 import { usableObjectIds } from '@bike4mind/db-core';
 import { ApiKeyScope, EMAIL_CAMPAIGNS_READ, IModalDocument } from '@bike4mind/common';
 import { adminApi } from '@server/middlewares/adminApi';
-import { assertDateInRange } from '@server/utils/dateParam';
+import { assertDateInRange, assertParseableDate } from '@server/utils/dateParam';
 import { escapeHtml } from '@bike4mind/server-utils/utils/mailer/emailHelpers';
 import { renderAndSanitize } from '@server/utils/marketingReportRenderer';
 import { MODAL_SAFE_DEFAULT_KEY } from '@bike4mind/services';
@@ -13,13 +13,19 @@ import { MODAL_SAFE_DEFAULT_KEY } from '@bike4mind/services';
  *
  * Query params:
  * - days: number of days to look back (default: 7)
- * - ids: comma-separated list of specific modal IDs to fetch (overrides days filter)
+ * - since: ISO date; only entries published after it. With an explicit days, the later bound wins
+ * - ids: comma-separated list of specific modal IDs to fetch (overrides days and since)
  */
 const handler = adminApi({
   adminPermissions: { GET: EMAIL_CAMPAIGNS_READ },
   requiredScopes: [ApiKeyScope.ADMIN, ApiKeyScope.EMAIL_CAMPAIGNS_WRITE],
 }).get(async (req, res) => {
-  const { days = '7', ids, limit: limitParam = '1' } = req.query as { days?: string; ids?: string; limit?: string };
+  const {
+    days = '7',
+    ids,
+    since,
+    limit: limitParam = '1',
+  } = req.query as { days?: string; ids?: string; since?: string; limit?: string };
 
   // Look for modals with whats-new related tags
   const whatsNewTags = ['whatsnew', 'whatsNew', 'whats-new', 'whats_new', 'WhatsNew', 'WHATSNEW', 'WHATS_NEW'];
@@ -46,6 +52,7 @@ const handler = adminApi({
       .lean();
   } else {
     // Fetch modals from the last N days
+    const daysExplicit = Boolean(req.query.days);
     const daysAgo = parseInt(days, 10);
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - daysAgo);
@@ -54,11 +61,18 @@ const handler = adminApi({
     // there is no single sane bound to clamp to.
     assertDateInRange('days', startDate);
 
+    assertParseableDate('since', since);
+    const sinceDate = since ? assertDateInRange('since', new Date(since)) : undefined;
+    let createdAt: { $gte: Date } | { $gt: Date } = { $gte: startDate };
+    if (sinceDate && (!daysExplicit || sinceDate >= startDate)) {
+      createdAt = { $gt: sinceDate };
+    }
+
     const queryLimit = limitParam ? parseInt(limitParam, 10) : 20;
     modals = await ModalModel.find({
       tags: { $in: whatsNewTags },
       enabled: true,
-      createdAt: { $gte: startDate },
+      createdAt,
     })
       .sort({ priority: -1, createdAt: -1 })
       .limit(queryLimit)

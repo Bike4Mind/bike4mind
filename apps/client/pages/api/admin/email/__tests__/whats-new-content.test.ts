@@ -73,3 +73,40 @@ describe('GET /api/admin/email/whats-new-content - days guard', () => {
     expect(Number.isNaN(gte.getTime())).toBe(false);
   });
 });
+
+describe('GET /api/admin/email/whats-new-content - since filter', () => {
+  beforeEach(() => {
+    mockRefs.findFilter = undefined;
+  });
+
+  const createdAtOf = () => (mockRefs.findFilter as { createdAt: Record<string, Date> }).createdAt;
+
+  it('filters to entries published after since, ignoring the default days window', async () => {
+    const { req, res } = invoke({ since: '2020-01-01T00:00:00.000Z' });
+    await mockRefs.getHandler!(req, res);
+    expect(createdAtOf()).toEqual({ $gt: new Date('2020-01-01T00:00:00.000Z') });
+  });
+
+  it('rejects an unparseable since as a 400 before the query runs', async () => {
+    const { req, res } = invoke({ since: 'not-a-date' });
+    await expect(mockRefs.getHandler!(req, res)).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockRefs.findFilter).toBeUndefined();
+  });
+
+  it('keeps the days window when since is absent', async () => {
+    const { req, res } = invoke({});
+    await mockRefs.getHandler!(req, res);
+    expect(Object.keys(createdAtOf())).toEqual(['$gte']);
+  });
+
+  it('uses the later bound when since and an explicit days are both given', async () => {
+    const old = invoke({ days: '7', since: '2020-01-01T00:00:00.000Z' });
+    await mockRefs.getHandler!(old.req, old.res);
+    expect(Object.keys(createdAtOf())).toEqual(['$gte']);
+
+    const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const fresh = invoke({ days: '7', since: recent });
+    await mockRefs.getHandler!(fresh.req, fresh.res);
+    expect(createdAtOf()).toEqual({ $gt: new Date(recent) });
+  });
+});
