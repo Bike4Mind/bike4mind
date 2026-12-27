@@ -33,6 +33,7 @@ const FEATURES: Record<string, string[]> = {
   'apps/client/pages/api/transforms/batch.ts': ['chat'],
   'apps/client/pages/api/v1/voice/sessions/index.ts': ['voiceConversation'],
   'apps/client/pages/api/voice/realtime/sessions.ts': ['voiceConversation'],
+  'apps/client/server/dataLakes/research/assertJudgeModelAllowed.ts': ['chat'],
   'apps/client/server/utils/callerModelList.ts': ['chat'],
   'apps/workers/src/queueHandlers/agentExecutor.ts': ['chat', 'chat'],
   'b4m-core/services/src/cliCompletions.ts': ['chat'],

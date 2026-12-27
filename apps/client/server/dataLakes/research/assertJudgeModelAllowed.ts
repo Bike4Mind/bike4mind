@@ -11,7 +11,7 @@ export async function assertJudgeModelAllowed(req: Request, model: string | null
   if (!model || !req.apiKeyInfo) return;
   const admission = await createModelAdmission(req.user!, undefined, false, {
     feature: 'chat',
-    viaApiKey: true,
+    viaApiKey: Boolean(req.apiKeyInfo),
     organizationId: resolveRequestBillingOrgId(req),
   });
   await admission.assert(model);
