@@ -6477,14 +6477,14 @@ export const settingsMap = {
     category: 'Users',
   }),
   // The cheap-model lane: b4m-core/common/src/cheapLane.ts (membership), packages/server-utils/src/billing/cheapLane.ts
-  // (limits not based on credits), and the two caps it exempts (freeTierDailyCapGate.ts, newAccountSpendCap.ts).
+  // (admission and limits), and the two caps it exempts (freeTierDailyCapGate.ts, newAccountSpendCap.ts).
   cheapLaneEnabled: makeBooleanSetting({
     key: 'cheapLaneEnabled',
     abuseControl: 'spend',
     name: 'Cheap Lane',
     defaultValue: false,
     description:
-      "Lets free and new accounts use the cheap models without the daily spend caps. The cheap models are the text models in Free-Tier Allowed Models (Admin > Models > Settings > Free tier) priced at or under the cheap-lane output ceiling. While on, those models are exempt from the Free Tier daily spend caps and the New Account Spend Cap, and their spend is not counted toward those caps for other models. They are limited instead by the account's credits, the prompt-size and request-rate limits below, and the free-tier system cost cap. Off (default): every model is capped as before.",
+      "Lets free and new accounts use eligible text models from Free-Tier Allowed Models. Set a positive Cheap Lane Daily Credit Ceiling to activate the lane. Eligible turns use the lane limits. Free accounts also keep the system cost cap. The ordinary spend caps apply while the lane is inactive.",
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
   }),
@@ -6545,7 +6545,7 @@ export const settingsMap = {
     int: true,
     min: 0,
     description:
-      'Most credits a free account may spend on cheap-lane models per UTC day. 0 (default) means unlimited while credits last. Set a number to put a ceiling back on, for example during an incident.',
+      'Most credits a free account may spend on cheap-lane models per UTC day. A positive whole number is required to activate the lane. At 0 (default), the ordinary spend caps apply.',
     group: API_SERVICE_GROUPS.CREDITS.id,
     category: 'Users',
     dependsOn: 'cheapLaneEnabled',

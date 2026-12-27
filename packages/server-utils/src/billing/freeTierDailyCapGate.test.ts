@@ -679,7 +679,7 @@ describe('checkFreeTierDailySpendCap with the cheap lane', () => {
       freeTierDailySpendCapCredits: 200,
       cheapLaneEnabled: true,
       cheapLaneWebOnly: true,
-      cheapLaneDailySpendCapCredits: 0,
+      cheapLaneDailySpendCapCredits: 2_000,
       ...overrides,
     };
     getSettingsValueMock.mockImplementation((key: string) => values[key]);
@@ -703,17 +703,16 @@ describe('checkFreeTierDailySpendCap with the cheap lane', () => {
     systemCostUsdByUserSinceMock.mockResolvedValue(0);
   });
 
-  it('lets a free account far past the daily cap keep running a lane model, and still refuses a frontier one', async () => {
+  it('applies the independent ceiling to lane turns and the ordinary ceiling to frontier spend', async () => {
     settingsWithLane();
-    // Everything spent today was on lane models: 20,000 credits, a hundred times the 200-credit cap.
+    // The lane spend is above the ordinary ceiling and below the lane ceiling.
     findDailySpendByUserMock.mockImplementation(
       async (_id: string, _since: Date, options?: { cheapLane?: 'only' | 'exclude' }) =>
-        options?.cheapLane === 'exclude' ? 0 : 20_000
+        options?.cheapLane === 'exclude' ? 0 : 1_500
     );
 
-    await expect(callWithTurn(laneTurn('fixture-cheap-a'))).resolves.toBeUndefined();
-    // The lane turn read no credit total at all: with the ceiling at 0 nothing but the balance bounds it.
-    expect(findDailySpendByUserMock).not.toHaveBeenCalled();
+    await expect(callWithTurn(laneTurn('fixture-cheap-a'))).resolves.toMatchObject({ remainingCredits: 500 });
+    expect(findDailySpendByUserMock).toHaveBeenLastCalledWith('user-1', expect.any(Date), { cheapLane: 'only' });
 
     // A frontier turn leaves the lane spend out, so it is not locked out by it...
     await expect(callWithTurn(laneTurn('fixture-frontier'))).resolves.toMatchObject({ remainingCredits: 200 });
@@ -753,16 +752,20 @@ describe('checkFreeTierDailySpendCap with the cheap lane', () => {
     settingsWithLane({ cheapLaneWebOnly: false });
     findDailySpendByUserMock.mockResolvedValue(250);
 
-    await expect(callWithTurn(laneTurn('fixture-cheap-a', false))).resolves.toBeUndefined();
+    await expect(callWithTurn(laneTurn('fixture-cheap-a', false))).resolves.toMatchObject({ remainingCredits: 1_750 });
+    expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', expect.any(Date), { cheapLane: 'only' });
   });
 
-  it('behaves exactly as before while the switch is off', async () => {
-    settingsWithLane({ cheapLaneEnabled: false });
-    findDailySpendByUserMock.mockResolvedValue(250);
+  it.each([{ cheapLaneEnabled: false }, { cheapLaneDailySpendCapCredits: 0 }])(
+    'counts all spend while the lane is inactive with %j',
+    async overrides => {
+      settingsWithLane(overrides);
+      findDailySpendByUserMock.mockResolvedValue(250);
 
-    await expect(callWithTurn(laneTurn('fixture-cheap-a'))).rejects.toThrow('Daily free-tier credit limit reached');
-    expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', expect.any(Date));
-  });
+      await expect(callWithTurn(laneTurn('fixture-cheap-a'))).rejects.toThrow('Daily free-tier credit limit reached');
+      expect(findDailySpendByUserMock).toHaveBeenCalledWith('user-1', expect.any(Date));
+    }
+  );
 
   it('does not cap a paid account on any model', async () => {
     settingsWithLane();

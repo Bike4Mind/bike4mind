@@ -63,6 +63,7 @@ beforeEach(() => {
     cheapLaneWebOnly: true,
     cheapLaneMaxOutputUsdPer1M: 3,
     cheapLaneMaxPromptTokens: 100_000,
+    cheapLaneDailySpendCapCredits: 1_000,
     cheapLaneRequestsPerMinute: 10,
     freeTierAllowedModels: [CHEAP.id, PRICEY.id],
   };
@@ -75,6 +76,17 @@ describe('admitCheapLaneTurn', () => {
   it('reads nothing past the settings while the switch is off', async () => {
     mocks.settings.cheapLaneEnabled = false;
     await expect(admit()).resolves.toEqual({ turn: undefined, inLane: false, capped: false });
+    expect(mocks.tryIncrement).not.toHaveBeenCalled();
+    expect(mocks.isFreeTierCapUser).not.toHaveBeenCalled();
+  });
+
+  it('keeps ordinary admission after the daily ceiling is cleared, including for queued turns', async () => {
+    mocks.settings.cheapLaneDailySpendCapCredits = 0;
+    await expect(admit({ previousAdmission: { model: CHEAP.id, requestsPerMinute: 10 } })).resolves.toEqual({
+      turn: undefined,
+      inLane: false,
+      capped: false,
+    });
     expect(mocks.tryIncrement).not.toHaveBeenCalled();
     expect(mocks.isFreeTierCapUser).not.toHaveBeenCalled();
   });

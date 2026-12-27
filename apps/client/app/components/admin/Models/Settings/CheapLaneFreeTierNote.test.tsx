@@ -75,9 +75,18 @@ describe('CheapLaneFreeTierNote', () => {
     expect(state.fetchAll).not.toHaveBeenCalled();
   });
 
+  it('explains why the lane stays inactive until a daily ceiling is set', () => {
+    renderNote({ cheapLaneEnabled: 'true', freeTierAllowedModels: JSON.stringify(['fixture-cheap']) });
+
+    expect(screen.getByText(/Set a positive Daily Credit Ceiling/)).toBeInTheDocument();
+    expect(screen.queryByTestId('models-settings-cheap-lane-models')).toBeNull();
+    expect(state.fetchAll).not.toHaveBeenCalled();
+  });
+
   it('marks each listed model in the lane, a media model, over the ceiling, or not in the catalog', async () => {
     renderNote({
       cheapLaneEnabled: 'true',
+      cheapLaneDailySpendCapCredits: '1000',
       cheapLaneMaxOutputUsdPer1M: '3',
       freeTierAllowedModels: JSON.stringify(['fixture-cheap', 'fixture-pricey', 'fixture-voice', 'fixture-gone']),
     });
@@ -96,6 +105,7 @@ describe('CheapLaneFreeTierNote', () => {
     async cheapLaneMaxOutputUsdPer1M => {
       renderNote({
         cheapLaneEnabled: 'true',
+        cheapLaneDailySpendCapCredits: '1000',
         cheapLaneMaxOutputUsdPer1M,
         freeTierAllowedModels: JSON.stringify(['fixture-pricey']),
       });

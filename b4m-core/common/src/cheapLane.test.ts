@@ -39,7 +39,7 @@ const settings = (overrides: Partial<CheapLaneSettings> = {}): CheapLaneSettings
   listedModels: [CHEAP.id, MID.id, EXPENSIVE.id, STEPPED.id, MEDIA.id, 'fixture-missing'],
   maxOutputUsdPer1M: 3,
   maxPromptTokens: 100_000,
-  dailySpendCapCredits: 0,
+  dailySpendCapCredits: 1_000,
   requestsPerMinute: 10,
   ...overrides,
 });
@@ -108,13 +108,20 @@ describe('readCheapLaneSettings', () => {
   it('reads only explicitly listed ids, so the media gate scope does not widen the lane', () => {
     const values: Record<string, unknown> = {
       cheapLaneEnabled: true,
+      cheapLaneDailySpendCapCredits: 1_000,
       freeTierAllowedModels: [CHEAP.id],
       // The gate scope opens every text model to free accounts; the lane does not read it.
       freeTierModelGateScope: 'media',
     };
     const read = readCheapLaneSettings(key => values[key]);
+    expect(read).toMatchObject({ enabled: true, dailySpendCapCredits: 1_000 });
     expect(read.listedModels).toEqual([CHEAP.id]);
     expect(cheapLaneModelIds(cheapLaneModelStatuses({ ...read, maxOutputUsdPer1M: 3 }, CATALOG))).toEqual([CHEAP.id]);
+  });
+
+  it.each([undefined, 0, -1, 0.5, Infinity])('keeps the lane inactive with a ceiling of %s', ceiling => {
+    const values: Record<string, unknown> = { cheapLaneEnabled: true, cheapLaneDailySpendCapCredits: ceiling };
+    expect(readCheapLaneSettings(key => values[key])).toMatchObject({ enabled: false, dailySpendCapCredits: 0 });
   });
 
   it('defaults to off, web only, and no limits when nothing is set', () => {

@@ -18,7 +18,7 @@ import { StatusChip } from '../../shared/StatusChip';
 import { AdminPointerLink } from '../../shared/AdminPointerLink';
 
 export const CHEAP_LANE_HELP_TEXT =
-  'Text models in this list also form the cheap lane: while Cheap Lane is on, free and new accounts can use them without the daily spend caps, limited only by their credits, prompt size and request rate. Models priced above the cheap-lane output ceiling stay capped. Media models such as elevenlabs are never in the cheap lane.';
+  'Eligible text models in this list can use the cheap lane once it is switched on and a daily credit ceiling is set. The lane applies prompt and request-rate limits to free and new accounts and a daily credit ceiling to free accounts. Media models and text models above the output price ceiling stay under the ordinary limits.';
 export const CHEAP_LANE_POINTER_TEXT = 'Cheap Lane and its limits are edited in';
 export const CHEAP_LANE_POINTER_LINK = 'Admin Settings > Credits';
 
@@ -66,6 +66,7 @@ function chipFor(status: CheapLaneModelStatus, ceiling: number): { tone: AdminSt
 export function CheapLaneFreeTierNote({ stored }: { stored: ReadonlyMap<string, unknown> }) {
   const router = useRouter();
   const settings = useMemo(() => readCheapLaneSettings(key => storedSetting(stored, key)), [stored]);
+  const needsDailyCeiling = storedSetting(stored, 'cheapLaneEnabled') === true && !settings.enabled;
   const catalog = useQuery({
     queryKey: [...ADMIN_MODELS_QUERY_KEY, 'cheap-lane-catalog'],
     queryFn: () => fetchAllAdminModels({ filter: { view: 'all', showFoundationIds: true } }),
@@ -94,6 +95,11 @@ export function CheapLaneFreeTierNote({ stored }: { stored: ReadonlyMap<string, 
         </AdminPointerLink>
         .
       </Typography>
+      {needsDailyCeiling && (
+        <Typography level="body-sm" sx={{ color: 'admin.inkMuted' }}>
+          Set a positive Daily Credit Ceiling to activate Cheap Lane. Ordinary spend caps still apply.
+        </Typography>
+      )}
       {settings.enabled && settings.listedModels.length > 0 && (
         <Stack gap={0.75} data-testid="models-settings-cheap-lane-models">
           {catalog.isLoading && (

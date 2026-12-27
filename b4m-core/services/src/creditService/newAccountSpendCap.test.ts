@@ -261,7 +261,12 @@ describe('checkNewAccountSpendCap with the cheap lane', () => {
   const params = { user: newUser(), billedToOrganization: false, logger, now: NOW };
 
   beforeEach(() => {
-    settings.current = { ...settings.current, cheapLaneEnabled: 'true', cheapLaneWebOnly: 'true' };
+    settings.current = {
+      ...settings.current,
+      cheapLaneEnabled: 'true',
+      cheapLaneWebOnly: 'true',
+      cheapLaneDailySpendCapCredits: '1000',
+    };
   });
 
   it('lets a young account far past both caps on lane spend keep running a lane model, and refuses a frontier one past them', async () => {
@@ -305,14 +310,17 @@ describe('checkNewAccountSpendCap with the cheap lane', () => {
     expect(personalSpendSince).toHaveBeenCalledWith('u1', new Date(NOW.getTime() - DAY_MS));
   });
 
-  it('counts every request as before while the switch is off', async () => {
-    settings.current = { ...settings.current, cheapLaneEnabled: 'false' };
-    const { adapters, personalSpendSince } = makeAdapters([minutesAgo(10, 9_800)]);
-    await expect(
-      checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-cheap-a') }, adapters)
-    ).resolves.toMatch(/^New accounts can spend up to 10,000 credits per hour/);
-    expect(personalSpendSince).toHaveBeenCalledWith('u1', new Date(NOW.getTime() - DAY_MS));
-  });
+  it.each([{ cheapLaneEnabled: 'false' }, { cheapLaneDailySpendCapCredits: '0' }])(
+    'counts all spend while the lane is inactive with %j',
+    async overrides => {
+      settings.current = { ...settings.current, ...overrides };
+      const { adapters, personalSpendSince } = makeAdapters([minutesAgo(10, 9_800)]);
+      await expect(
+        checkNewAccountSpendCap({ ...params, requestedCredits: 500, cheapLane: turn('fixture-cheap-a') }, adapters)
+      ).resolves.toMatch(/^New accounts can spend up to 10,000 credits per hour/);
+      expect(personalSpendSince).toHaveBeenCalledWith('u1', new Date(NOW.getTime() - DAY_MS));
+    }
+  );
 
   it('counts a request with no model as before', async () => {
     const { adapters, personalSpendSince } = makeAdapters([minutesAgo(10, 9_800)]);

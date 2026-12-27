@@ -4,11 +4,12 @@ import { pricingTierForTokens } from './models';
 /**
  * The cheap-model lane: the text models an admin lists in Free-Tier Allowed Models
  * (freeTierAllowedModels), less any priced above the cheap-lane output ceiling. While Cheap Lane is on
- * (cheapLaneEnabled), a turn on one of them is exempt from the credit-velocity caps (the free-tier daily
- * cap, packages/server-utils/src/billing/freeTierDailyCapGate.ts, and the new-account spend cap,
- * b4m-core/services/src/creditService/newAccountSpendCap.ts) and bounded instead by limits that are not
- * based on credits (packages/server-utils/src/billing/cheapLane.ts). Membership is read from the admin
- * list and the model catalog at request time; no model id is named here.
+ * (cheapLaneEnabled with a positive daily credit ceiling), eligible turns are exempt from the
+ * ordinary free-tier daily cap (packages/server-utils/src/billing/freeTierDailyCapGate.ts) and the
+ * new-account spend cap (b4m-core/services/src/creditService/newAccountSpendCap.ts). The lane has its
+ * own credit ceiling for free accounts, plus prompt and request-rate limits
+ * (packages/server-utils/src/billing/cheapLane.ts).
+ * Membership is read from the admin list and the model catalog at request time.
  */
 
 /** Every setting the lane reads; pass to getSettingsMap({ names }) when reading a subset. */
@@ -25,6 +26,7 @@ export const CHEAP_LANE_SETTING_NAMES = [
 export type CheapLaneSettingName = (typeof CHEAP_LANE_SETTING_NAMES)[number];
 
 export type CheapLaneSettings = {
+  /** The switch is on and a positive daily credit ceiling is configured. */
   enabled: boolean;
   /** Only turns from a signed-in web session take the lane; API keys and the CLI keep the normal caps. */
   webOnly: boolean;
@@ -34,7 +36,7 @@ export type CheapLaneSettings = {
   maxOutputUsdPer1M: number;
   /** Prompt-token ceiling for a capped account's lane turn; 0 turns it off. */
   maxPromptTokens: number;
-  /** Lane credits per user per UTC day; 0 means no ceiling. */
+  /** Lane credits per free account per UTC day; 0 keeps the lane inactive. */
   dailySpendCapCredits: number;
   /** Lane turns per user per minute; 0 turns the limit off. */
   requestsPerMinute: number;
@@ -43,16 +45,19 @@ export type CheapLaneSettings = {
 const finiteOr = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback;
 
+const positiveDailySpendCapSchema = z.number().int().positive();
+
 /** Reads the lane's settings through `get`, e.g. `key => getSettingsValue(key, settings)`. */
 export function readCheapLaneSettings(get: (key: CheapLaneSettingName) => unknown): CheapLaneSettings {
   const listed = get('freeTierAllowedModels');
+  const dailySpendCap = positiveDailySpendCapSchema.safeParse(get('cheapLaneDailySpendCapCredits'));
   return {
-    enabled: get('cheapLaneEnabled') === true,
+    enabled: get('cheapLaneEnabled') === true && dailySpendCap.success,
     webOnly: get('cheapLaneWebOnly') !== false,
     listedModels: Array.isArray(listed) ? listed.filter((id): id is string => typeof id === 'string') : [],
     maxOutputUsdPer1M: finiteOr(get('cheapLaneMaxOutputUsdPer1M'), 0),
     maxPromptTokens: finiteOr(get('cheapLaneMaxPromptTokens'), 0),
-    dailySpendCapCredits: finiteOr(get('cheapLaneDailySpendCapCredits'), 0),
+    dailySpendCapCredits: dailySpendCap.success ? dailySpendCap.data : 0,
     requestsPerMinute: finiteOr(get('cheapLaneRequestsPerMinute'), 0),
   };
 }
@@ -164,7 +169,7 @@ export type CheapLaneExecutionOptions = {
 };
 
 /**
- * - `off`: the switch is off or the request names no model; every cap behaves as before the lane existed.
+ * - `off`: the lane is inactive or the request names no model; every cap behaves as before the lane existed.
  * - `lane`: exempt from the credit-velocity caps.
  * - `frontier`: a model outside the lane; cheap-lane spend is left out of the totals its caps count.
  * - `notWeb`: a request without a web session while Web Only is on; the normal caps count all spend.
