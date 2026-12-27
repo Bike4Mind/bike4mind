@@ -154,6 +154,7 @@ const list = (over: Partial<ShadowDetectionListResponse> = {}): ShadowDetectionL
   accountActivity: [],
   accountPaid: [],
   nonApiUsage: [],
+  spendingNow: [],
   briefs: [],
   ...over,
 });
@@ -1485,6 +1486,40 @@ describe('ShadowDetectionsTab', () => {
         renderTab();
 
         expect(screen.queryByTestId(`${spendLine}-no-grant`)).toBeNull();
+      });
+
+      it('marks an unreviewed row whose account was charged after detection, in the row and the dialog', async () => {
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            spendingNow: [
+              { detectionId: DETECTION_ID, userId: ACTOR, credits: 1623 },
+              { detectionId: SPEND_ID, userId: ACTOR, credits: 40 },
+            ],
+          })
+        );
+        renderTab();
+
+        expect(screen.getByTestId(`${spendLine}-spending-now`).textContent).toBe('Spending now');
+        expect(screen.getByTestId(`shadow-detection-account-${SPEND_ID}-${ACTOR}-spend-spending-now`)).toBeTruthy();
+        expect(
+          screen.queryByTestId(`shadow-detection-account-${OTHER_ID}-dddddddddddddddddddddddd-spend-spending-now`)
+        ).toBeNull();
+        const dialog = await openDialog();
+        expect(within(dialog).getByTestId(`shadow-detection-dialog-account-${ACTOR}-spend-spending-now`)).toBeTruthy();
+      });
+
+      it('shows no spending marker on a reviewed row', () => {
+        m.useShadowDetections.mockReturnValue(
+          queryResult({
+            ...triageList(),
+            data: [{ ...burst, verdict: 'confirmed_abuse' }],
+            spendingNow: [{ detectionId: DETECTION_ID, userId: ACTOR, credits: 1623 }],
+          })
+        );
+        renderTab();
+
+        expect(screen.queryByTestId(`${spendLine}-spending-now`)).toBeNull();
       });
 
       it('falls back to the balance alone when the spend and activity reads came back empty', () => {

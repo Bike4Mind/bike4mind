@@ -430,6 +430,38 @@ describe('UsageEventRepository', () => {
     });
   });
 
+  describe('creditsChargedInWindows', () => {
+    const backdate = (requestId: string, createdAt: Date) =>
+      UsageEvent.collection.updateOne({ requestId }, { $set: { createdAt } });
+
+    it('sums the credits charged to each window user at or after its start', async () => {
+      await record({ requestId: 'w1', userId: 'u1', creditsCharged: 40 });
+      await record({ requestId: 'w2', userId: 'u1', creditsCharged: 10, writtenOffCredits: 5 });
+      await record({ requestId: 'w3', userId: 'u1', creditsCharged: 99 });
+      await record({ requestId: 'w4', userId: 'u1', creditsCharged: 0 });
+      await record({ requestId: 'w5', userId: 'u2', creditsCharged: 7 });
+      await record({ requestId: 'w6', userId: 'other', creditsCharged: 50 });
+      await backdate('w1', new Date('2026-10-05T00:00:00Z'));
+      await backdate('w2', new Date('2026-10-03T00:00:00Z'));
+      await backdate('w3', new Date('2026-09-30T00:00:00Z'));
+      await backdate('w4', new Date('2026-10-06T00:00:00Z'));
+      await backdate('w5', new Date('2026-10-01T00:00:00Z'));
+      await backdate('w6', new Date('2026-10-05T00:00:00Z'));
+
+      const charged = await usageEventRepository.creditsChargedInWindows([
+        { key: 'early', userId: 'u1', since: new Date('2026-10-01T00:00:00Z') },
+        { key: 'late', userId: 'u1', since: new Date('2026-10-04T00:00:00Z') },
+        { key: 'quiet', userId: 'u2', since: new Date('2026-10-02T00:00:00Z') },
+      ]);
+
+      expect(charged).toEqual({ early: 55, late: 40 });
+    });
+
+    it('reads nothing for no windows', async () => {
+      expect(await usageEventRepository.creditsChargedInWindows([])).toEqual({});
+    });
+  });
+
   describe('monthlyCogsByProvider', () => {
     it('sums cost and token quantities per provider per month, newest first', async () => {
       await record({ inputTokens: 1000, outputTokens: 500, cachedInputTokens: 200 });

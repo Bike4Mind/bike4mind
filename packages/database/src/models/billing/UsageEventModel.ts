@@ -432,6 +432,8 @@ export type IUserSpendProfile = {
   byModel: { model: string | null; credits: number; events: number }[];
 };
 
+export type IUserSpendWindow = { key: string; userId: string; since: Date };
+
 export class UsageEventRepository extends BaseRepository<IUsageEventDocument> implements IUsageEventRepository {
   /** `loadFundingSnapshot` is omitted only by tests that do not exercise the funding stamp. */
   constructor(
@@ -685,6 +687,43 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
       if (maxModels !== 'all') profile.byModel = profile.byModel.slice(0, maxModels);
     }
     return Object.fromEntries(profiles);
+  }
+
+  /**
+   * Credits charged to each window's user at or after its `since`, keyed by window key; windows with no
+   * charge are absent. An event inside two windows counts in both. Served by the { userId, createdAt } index.
+   */
+  async creditsChargedInWindows(windows: readonly IUserSpendWindow[]): Promise<Record<string, number>> {
+    if (windows.length === 0) return {};
+    const earliest = new Map<string, Date>();
+    for (const { userId, since } of windows) {
+      const current = earliest.get(userId);
+      if (!current || since < current) earliest.set(userId, since);
+    }
+    const credits = { $add: ['$creditsCharged', { $ifNull: ['$writtenOffCredits', 0] }] };
+    const rows = await this.model
+      .aggregate<{ _id: string; credits: number }>([
+        { $match: { $or: [...earliest].map(([userId, since]) => ({ userId, createdAt: { $gte: since } })) } },
+        {
+          $project: {
+            credits,
+            windows: {
+              $filter: {
+                input: { $literal: windows.map(({ key, userId, since }) => ({ key, userId, since })) },
+                as: 'window',
+                cond: {
+                  $and: [{ $eq: ['$$window.userId', '$userId'] }, { $gte: ['$createdAt', '$$window.since'] }],
+                },
+              },
+            },
+          },
+        },
+        { $match: { credits: { $gt: 0 } } },
+        { $unwind: '$windows' },
+        { $group: { _id: '$windows.key', credits: { $sum: '$credits' } } },
+      ])
+      .option({ maxTimeMS: 2000 });
+    return Object.fromEntries(rows.map(row => [String(row._id), row.credits]));
   }
 
   async largestSettlementOverHold(userIds: string[], since: Date): Promise<Record<string, ISettlementOverHold>> {

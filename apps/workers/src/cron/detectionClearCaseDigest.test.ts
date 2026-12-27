@@ -7,7 +7,11 @@ const m = vi.hoisted(() => ({ loadUnreviewedCaseBriefs: vi.fn() }));
 vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   connectDB: vi.fn(),
-  shadowDetectionRepository: { findConfirmedStillActive: async () => ({ userIds: [], cases: [], kept: [] }) },
+  shadowDetectionRepository: {
+    findConfirmedStillActive: async () => ({ userIds: [], cases: [], kept: [] }),
+    listUnreviewedSince: async () => [],
+  },
+  usageEventRepository: { creditsChargedInWindows: async () => ({}) },
 }));
 vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/unreviewedCaseBriefs', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -83,6 +87,7 @@ function deps(overrides: Partial<ClearCaseDigestDeps> = {}) {
     readWebhookUrl: vi.fn(async () => ' https://hooks.slack.test/x '),
     loadBriefs: vi.fn(async () => briefs('likely_abuse', 'needs_review')),
     countStillActive: vi.fn(async () => 0),
+    loadSpendingNow: vi.fn(async () => ({ accounts: 0, credits: 0 })),
     postMessage: vi.fn(async () => true),
     appUrl: 'https://app.example.test',
     now: () => NOW,
@@ -96,7 +101,7 @@ describe('runDetectionClearCaseDigest', () => {
 
     const result = await runDetectionClearCaseDigest(d);
 
-    expect(result).toEqual({ status: 'posted', scanned: 2, clear: 1, stillActive: 0 });
+    expect(result).toEqual({ status: 'posted', scanned: 2, clear: 1, stillActive: 0, spendingNow: 0 });
     expect(d.loadBriefs).toHaveBeenCalledWith(new Date(NOW.getTime() - DIGEST_WINDOW_HOURS * 60 * 60_000), NOW);
     expect(d.postMessage).toHaveBeenCalledWith(
       'https://hooks.slack.test/x',
@@ -123,8 +128,35 @@ describe('runDetectionClearCaseDigest', () => {
   it('posts on a day with no clear case while accounts in confirmed cases are still active', async () => {
     const d = deps({ loadBriefs: vi.fn(async () => briefs('needs_review')), countStillActive: vi.fn(async () => 4) });
 
-    expect(await runDetectionClearCaseDigest(d)).toEqual({ status: 'posted', scanned: 1, clear: 0, stillActive: 4 });
+    expect(await runDetectionClearCaseDigest(d)).toEqual({
+      status: 'posted',
+      scanned: 1,
+      clear: 0,
+      stillActive: 4,
+      spendingNow: 0,
+    });
     expect(d.postMessage.mock.calls[0][1]).toContain('4 accounts in confirmed abuse cases are still active');
+  });
+
+  it('posts the accounts on unreviewed detections charged since detection in the window', async () => {
+    const d = deps({
+      loadBriefs: vi.fn(async () => briefs('needs_review')),
+      loadSpendingNow: vi.fn(async () => ({ accounts: 3, credits: 1623 })),
+    });
+
+    expect(await runDetectionClearCaseDigest(d)).toMatchObject({ status: 'posted', spendingNow: 3 });
+    expect(d.loadSpendingNow).toHaveBeenCalledWith(new Date(NOW.getTime() - DIGEST_WINDOW_HOURS * 60 * 60_000), NOW);
+    expect(d.postMessage.mock.calls[0][1]).toContain(
+      'Still spending: 3 accounts on unreviewed detections spent 1,623 credits since detection (last 24h).'
+    );
+  });
+
+  it('leaves the spending line out when no account was charged since detection', async () => {
+    const d = deps();
+
+    await runDetectionClearCaseDigest(d);
+
+    expect(d.postMessage.mock.calls[0][1]).not.toContain('Still spending');
   });
 
   it('throws when the still-active accounts cannot be counted, so the run reaches the DLQ', async () => {
