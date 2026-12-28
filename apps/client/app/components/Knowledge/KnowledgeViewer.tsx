@@ -98,7 +98,7 @@ import { openInNewTab } from '@client/app/utils/externalLinks';
 import ShareIcon from '@mui/icons-material/Share';
 import { useUser } from '@client/app/contexts/UserContext';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
-import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
+import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { buildArtifactPublishWiring } from '@client/app/utils/publishApi';
 import { brand } from '@client/app/utils/themes/colors';
 import JSONViewer from './JSONViewer';
@@ -509,14 +509,7 @@ const KnowledgeViewer: React.FC<KnowledgeViewerProps> = ({
   const [isPreparingDownload, setIsPreparingDownload] = useState(false);
   // Publish-and-share for the artifact currently in the viewer.
   const shareUser = useUser(s => s.currentUser);
-  // Active account-switcher org (null in personal context) - enables Team/org-scoped publishing.
-  const selectedAccount = useSelectedAccount(s => s.selectedAccount);
-  const activeOrg = selectedAccount && !selectedAccount.personal ? selectedAccount : null;
-  // Only offer Team for the org the server will accept: checkScopePermission gates org publishing
-  // on user.organizationId, so a multi-org member who selected a different (still valid) org would
-  // be offered Team but 403 on publish. Gate the option on the match so the UI never invites a
-  // rejected action.
-  const teamOrg = activeOrg && String(activeOrg.id) === String(shareUser?.organizationId) ? activeOrg : null;
+  const teamOrg = useTeamOrg();
   const { publishAndShare: publishAndShareArtifact, modal: artifactShareModal } = usePublishShare();
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [isDiffPreviewOpen, setIsDiffPreviewOpen] = useState(false);

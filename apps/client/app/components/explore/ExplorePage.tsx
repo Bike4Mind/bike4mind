@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   Box,
   Button,
@@ -12,6 +12,7 @@ import {
   Typography,
   tabClasses,
 } from '@mui/joy';
+import GroupIcon from '@mui/icons-material/Group';
 import SearchIcon from '@mui/icons-material/Search';
 import LocalFireDepartmentOutlinedIcon from '@mui/icons-material/LocalFireDepartmentOutlined';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
@@ -19,18 +20,20 @@ import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import type { ExploreItem, ExplorePeriod, ExploreTab } from '@bike4mind/common';
 import { EXPLORE_SEARCH_MAX_LENGTH } from '@bike4mind/common';
 import BottomScrollObserver from '@client/app/components/BottomScrollObserver';
-import { isExploreClosedError, useExplorePages } from '@client/app/hooks/data/explore';
+import { isExploreClosedError, isTeamAnswer, useExplorePages } from '@client/app/hooks/data/explore';
 import { useDebounceValue } from '@client/app/hooks/useDebouncedValue';
 import { useSlashToFocus } from '@client/app/hooks/useSlashToFocus';
+import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { scrollbarStyles } from '@client/app/utils/scrollbarStyles';
 import { getBrandName } from '@client/config/general';
 import { ExploreAudienceCallout } from './ExploreAudienceCallout';
-import { ExploreCard, type OpenQuickLook } from './ExploreCard';
+import { ExploreCard } from './ExploreCard';
 import { ExploreLensChips } from './ExploreLensChips';
 import { ExploreQuickLook } from './ExploreQuickLook';
 import { ExploreRail } from './ExploreRail';
 import { ExploreSignUpStrip } from './ExploreSignUpStrip';
 import { ExploreSpotlight } from './ExploreSpotlight';
+import { ExploreTeamEmpty, ExploreTeamPanel, ExploreTeamShelf } from './ExploreTeam';
 import { ExploreSignInRedirect, useExploreVisitor } from './exploreVisitor';
 import { BAR_ROW_QUERY, EXPLORE_CONTAINER, TWO_COLUMN_QUERY } from './exploreLayout';
 import {
@@ -42,7 +45,8 @@ import {
   ExploreSpotlightSkeleton,
 } from './ExploreStates';
 import { useExploreTracking } from './useExploreTracking';
-import { DEFAULT_EXPLORE_PERIOD, DEFAULT_EXPLORE_TAB, type ExploreSearch } from './exploreSearch';
+import { DEFAULT_EXPLORE_PERIOD, DEFAULT_EXPLORE_TAB, isRankedTab, type ExploreSearch } from './exploreSearch';
+import { useQuickLook } from './useQuickLook';
 
 export type ExplorePageProps = {
   search: ExploreSearch;
@@ -51,6 +55,7 @@ export type ExplorePageProps = {
 
 const TABS: ReadonlyArray<{ value: ExploreTab; label: string; Icon: typeof SearchIcon }> = [
   { value: 'trending', label: 'Trending', Icon: LocalFireDepartmentOutlinedIcon },
+  { value: 'team', label: 'Your team', Icon: GroupIcon },
   { value: 'new', label: 'New', Icon: ScheduleOutlinedIcon },
   { value: 'views', label: 'Most viewed', Icon: VisibilityOutlinedIcon },
 ];
@@ -163,11 +168,13 @@ function ExploreHeader({ text, onTextChange }: { text: string; onTextChange: (va
 
 function ExploreBar({
   tab,
+  hasTeam,
   period,
   onTabChange,
   onPeriodChange,
 }: {
   tab: ExploreTab;
+  hasTeam: boolean;
   period: ExplorePeriod;
   onTabChange: (tab: ExploreTab) => void;
   onPeriodChange: (period: ExplorePeriod) => void;
@@ -200,7 +207,7 @@ function ExploreBar({
             [`& .${tabClasses.root}[aria-selected="true"]`]: { fontWeight: 'lg' },
           }}
         >
-          {TABS.map(({ value, label, Icon }) => (
+          {TABS.filter(({ value }) => value !== 'team' || hasTeam).map(({ value, label, Icon }) => (
             <Tab key={value} value={value} indicatorInset data-testid={`explore-tab-${value}`}>
               <Icon sx={{ fontSize: '1.125rem' }} />
               {label}
@@ -208,7 +215,7 @@ function ExploreBar({
           ))}
         </TabList>
       </Tabs>
-      {tab !== 'new' && (
+      {isRankedTab(tab) && (
         <ToggleButtonGroup
           size="sm"
           value={period}
@@ -272,46 +279,22 @@ function SkeletonCards({ count }: { count: number }) {
   );
 }
 
-/** Which page Quick look shows, by id so it survives list refetches, and the element to refocus on close. */
-function useQuickLook(items: ExploreItem[], onOpened: (item: ExploreItem) => void) {
-  const [openId, setOpenId] = useState<string | null>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
-  const index = openId === null ? -1 : items.findIndex(item => item.publicId === openId);
-
-  const open = useCallback<OpenQuickLook>(
-    opener => {
-      const item = items.find(({ publicId }) => publicId === opener.dataset.exploreId);
-      if (!item) return;
-      openerRef.current = opener;
-      setOpenId(item.publicId);
-      onOpened(item);
-    },
-    [items, onOpened]
+/** The gallery of pages their owners listed in Explore: Trending, New, Most viewed and the viewer's team, with search and tags. */
+export function ExplorePage({ search: urlSearch, onSearchChange }: ExplorePageProps) {
+  const visitor = useExploreVisitor();
+  const teamOrg = useTeamOrg();
+  const team = visitor ? null : teamOrg;
+  // A Your team link opened without a team lands on the default tab.
+  const search = useMemo(
+    () => (urlSearch.tab === 'team' && !team ? { ...urlSearch, tab: undefined } : urlSearch),
+    [urlSearch, team]
   );
-  const close = useCallback(() => setOpenId(null), []);
-  const step = useCallback((next: number) => setOpenId(items[next]?.publicId ?? null), [items]);
-
-  // The open page left the list (Back changed the lens or tag): close for good, so it cannot reopen
-  // by itself when the page comes back. Set during render, React's pattern for state that follows props.
-  if (openId !== null && index < 0) setOpenId(null);
-
-  useEffect(() => {
-    if (openId !== null) return;
-    if (openerRef.current?.isConnected) openerRef.current.focus();
-    openerRef.current = null;
-  }, [openId]);
-
-  return { index: index < 0 ? null : index, open, close, step };
-}
-
-/** The gallery of pages their owners listed in Explore: Trending, New and Most viewed, with search and tags. */
-export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
   const tab = search.tab ?? DEFAULT_EXPLORE_TAB;
+  const listedTeam = tab === 'team' ? team : null;
   const period = search.period ?? DEFAULT_EXPLORE_PERIOD;
   const { value: text, setValue: setText } = useSearchText(search, onSearchChange);
-  const visitor = useExploreVisitor();
   const {
-    data,
+    data: answer,
     error,
     isError,
     isFetchNextPageError,
@@ -321,12 +304,14 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
     refetch,
     isRefetching,
     isPlaceholderData,
-  } = useExplorePages(search, visitor ? 'public' : 'signed-in');
+  } = useExplorePages(search, visitor ? 'public' : 'signed-in', listedTeam?.id);
+  const otherTeam = Boolean(answer && listedTeam && !isTeamAnswer(answer, listedTeam.id));
+  const data = otherTeam ? undefined : answer;
 
   const items = useMemo(() => uniqueByPublicId(data?.pages.flatMap(page => page.items) ?? []), [data]);
   const rail = data?.pages[0]?.rail;
   const membersOnlyCount = data?.pages[0]?.membersOnlyCount ?? 0;
-  const ranked = tab !== 'new';
+  const ranked = isRankedTab(tab);
   const spotlight = tab === 'trending' ? items[0] : undefined;
   const gridItems = spotlight ? items.slice(1) : items;
   const rankOffset = spotlight ? 2 : 1;
@@ -347,10 +332,17 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
   if (visitor && !data && isExploreClosedError(error)) return <ExploreSignInRedirect />;
 
   const renderBody = () => {
-    if (isError && !isFetchNextPageError && !data) {
+    if ((otherTeam || (isError && !isFetchNextPageError)) && !data) {
       return <ExploreError onRetry={() => void refetch()} retrying={isRefetching} />;
     }
     if (!data) {
+      if (listedTeam) {
+        return (
+          <Box component="ul" sx={gridSx} data-testid="explore-loading">
+            <SkeletonCards count={INITIAL_SKELETONS} />
+          </Box>
+        );
+      }
       return (
         <TwoColumns
           testId="explore-loading"
@@ -367,7 +359,8 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
       );
     }
     if (items.length === 0) {
-      if (!hasFilters) return <ExploreEmpty />;
+      // The team's own empty state replaces its whole panel instead.
+      if (!hasFilters) return listedTeam ? null : <ExploreEmpty />;
       return (
         <ExploreNoResults
           term={[search.q, search.tag && `#${search.tag}`].filter(Boolean).join(' ')}
@@ -375,53 +368,51 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
         />
       );
     }
+    const main = (
+      <>
+        {spotlight && (
+          <ExploreSpotlight item={spotlight} period={period} onOpen={quickLook.open} onPageOpened={trackPageOpened} />
+        )}
+        {(gridItems.length > 0 || isFetchingNextPage) && (
+          <Box component="ul" sx={gridSx} data-testid="explore-grid">
+            {gridItems.map((item, index) => (
+              <li key={item.publicId}>
+                <ExploreCard
+                  item={item}
+                  rank={ranked ? index + rankOffset : null}
+                  tab={tab}
+                  period={period}
+                  onOpen={quickLook.open}
+                  onPageOpened={trackPageOpened}
+                />
+              </li>
+            ))}
+            {isFetchingNextPage && <SkeletonCards count={NEXT_PAGE_SKELETONS} />}
+          </Box>
+        )}
+        {hasNextPage && !isFetchNextPageError && (
+          <BottomScrollObserver isFetching={false} onBottomReached={loadNextPage} />
+        )}
+        {isFetchNextPageError && (
+          <Box sx={{ display: 'flex', justifyContent: 'center' }}>
+            <Button
+              variant="outlined"
+              color="neutral"
+              loading={isFetchingNextPage}
+              onClick={loadNextPage}
+              data-testid="explore-load-more-btn"
+            >
+              Load more
+            </Button>
+          </Box>
+        )}
+      </>
+    );
+    // Team pages have no rail, so the grid takes the panel's full width.
+    if (listedTeam) return <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>{main}</Box>;
     return (
       <TwoColumns
-        main={
-          <>
-            {spotlight && (
-              <ExploreSpotlight
-                item={spotlight}
-                period={period}
-                onOpen={quickLook.open}
-                onPageOpened={trackPageOpened}
-              />
-            )}
-            {(gridItems.length > 0 || isFetchingNextPage) && (
-              <Box component="ul" sx={gridSx} data-testid="explore-grid">
-                {gridItems.map((item, index) => (
-                  <li key={item.publicId}>
-                    <ExploreCard
-                      item={item}
-                      rank={ranked ? index + rankOffset : null}
-                      tab={tab}
-                      period={period}
-                      onOpen={quickLook.open}
-                      onPageOpened={trackPageOpened}
-                    />
-                  </li>
-                ))}
-                {isFetchingNextPage && <SkeletonCards count={NEXT_PAGE_SKELETONS} />}
-              </Box>
-            )}
-            {hasNextPage && !isFetchNextPageError && (
-              <BottomScrollObserver isFetching={false} onBottomReached={loadNextPage} />
-            )}
-            {isFetchNextPageError && (
-              <Box sx={{ display: 'flex', justifyContent: 'center' }}>
-                <Button
-                  variant="outlined"
-                  color="neutral"
-                  loading={isFetchingNextPage}
-                  onClick={loadNextPage}
-                  data-testid="explore-load-more-btn"
-                >
-                  Load more
-                </Button>
-              </Box>
-            )}
-          </>
-        }
+        main={main}
         rail={
           rail && (rail.creators.length > 0 || rail.tags.length > 0) ? (
             <ExploreRail rail={rail} onTagClick={tag => onSearchChange({ ...search, tag })} />
@@ -431,32 +422,11 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
     );
   };
 
-  return (
-    <Box
-      data-testid="explore-page"
-      sx={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        p: { xs: 2, sm: 3 },
-        // With no side nav the page has the whole window: centre it at 85rem, scrollbar still at the edge.
-        ...(visitor && { px: { xs: 2, sm: 'max(1.5rem, calc((100% - 85rem) / 2))' } }),
-        minWidth: 0,
-        gap: 2.5,
-        overflowY: 'auto',
-        containerType: 'inline-size',
-        containerName: EXPLORE_CONTAINER,
-        ...scrollbarStyles,
-      }}
-    >
-      <ExploreHeader text={text} onTextChange={setText} />
-      {!visitor && membersOnlyCount > 0 && <ExploreAudienceCallout count={membersOnlyCount} />}
-      <ExploreBar
-        tab={tab}
-        period={period}
-        onTabChange={next => onSearchChange({ ...search, tab: next })}
-        onPeriodChange={next => onSearchChange({ ...search, period: next })}
-      />
+  // A search, tag or lens is about the public list, so the page then shows only that.
+  const showTeamShelf = tab === 'trending' && !hasFilters;
+  const nothingShared = Boolean(data) && !isPlaceholderData && items.length === 0 && !hasFilters;
+  const list = (
+    <>
       <ExploreLensChips lens={search.lens} onLensChange={lens => onSearchChange({ ...search, lens })} />
       {search.tag && (
         <Box>
@@ -484,9 +454,55 @@ export function ExplorePage({ search, onSearchChange }: ExplorePageProps) {
       >
         {renderBody()}
       </Box>
+    </>
+  );
+
+  return (
+    <Box
+      data-testid="explore-page"
+      sx={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100%',
+        p: { xs: 2, sm: 3 },
+        // With no side nav the page has the whole window: centre it at 85rem, scrollbar still at the edge.
+        ...(visitor && { px: { xs: 2, sm: 'max(1.5rem, calc((100% - 85rem) / 2))' } }),
+        minWidth: 0,
+        gap: 2.5,
+        overflowY: 'auto',
+        containerType: 'inline-size',
+        containerName: EXPLORE_CONTAINER,
+        ...scrollbarStyles,
+      }}
+    >
+      <ExploreHeader text={text} onTextChange={setText} />
+      {!visitor && membersOnlyCount > 0 && <ExploreAudienceCallout count={membersOnlyCount} />}
+      <ExploreBar
+        tab={tab}
+        hasTeam={team !== null}
+        period={period}
+        onTabChange={next => onSearchChange({ ...search, tab: next })}
+        onPeriodChange={next => onSearchChange({ ...search, period: next })}
+      />
+      {showTeamShelf && team && (
+        <ExploreTeamShelf
+          team={team}
+          onSeeAll={() => onSearchChange({ ...search, tab: 'team' })}
+          onQuickLook={trackQuickLook}
+          onPageOpened={trackPageOpened}
+        />
+      )}
+      {listedTeam && nothingShared && <ExploreTeamEmpty team={listedTeam} />}
+      {listedTeam && !nothingShared && (
+        <ExploreTeamPanel team={listedTeam} testId="explore-team-list">
+          {list}
+        </ExploreTeamPanel>
+      )}
+      {!listedTeam && list}
       {visitor && items.length > 0 && <ExploreSignUpStrip />}
       <ExploreQuickLook
         items={items}
+        teamOnly={listedTeam !== null}
         index={quickLook.index}
         onIndexChange={quickLook.step}
         onClose={quickLook.close}

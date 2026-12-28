@@ -45,6 +45,7 @@ type LiveStateRow = LivePublicationRow & {
   publishedAt?: Date | null;
   thumbnail?: { key?: string } | null;
   listedInExplore?: boolean;
+  listedForTeam?: boolean;
 };
 
 async function liveFilter(ownerId: string, artifactIds?: string[]): Promise<Record<string, unknown>> {
@@ -71,6 +72,7 @@ export type LivePageFields = {
   lastViewedAt?: Date | null;
   publishedAt?: Date | null;
   listedInExplore?: boolean;
+  listedForTeam?: boolean;
 };
 
 /**
@@ -96,6 +98,7 @@ export function toLiveState(
     publishedAt: page.publishedAt ? page.publishedAt.toISOString() : null,
     liveCount,
     listedInExplore: !!page.listedInExplore,
+    listedForTeam: !!page.listedForTeam,
   };
 }
 
@@ -136,6 +139,7 @@ export const artifactLiveStateReader: ArtifactLiveStateReader = {
         'thumbnail.key': 1,
         'source.artifactId': 1,
         listedInExplore: 1,
+        listedForTeam: 1,
       })
       .sort({ publishedAt: -1, _id: -1 })
       .lean<LiveStateRow[]>();

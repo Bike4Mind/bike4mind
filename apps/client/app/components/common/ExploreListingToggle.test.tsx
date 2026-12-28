@@ -292,3 +292,64 @@ describe('ExploreListingToggle once Explore is open to signed-out visitors', () 
     expect(helper()).toBe(EXPLORE_LISTING_COPY.ineligibleHelper);
   });
 });
+
+describe('ExploreListingToggle on a Team page', () => {
+  const helper = () => screen.getByTestId('explore-listing-helper').textContent;
+
+  it('names the team that will see the page', () => {
+    renderToggle({ team: { name: 'Acme' } });
+    expect(screen.getByText('Show to my team in Explore')).toBeInTheDocument();
+    expect(helper()).toBe('Members of Acme can find this page in Explore, shown with your name and avatar.');
+  });
+
+  it('says "your team" when the name is not known', () => {
+    renderToggle({ team: {} });
+    expect(helper()).toBe('Members of your team can find this page in Explore, shown with your name and avatar.');
+  });
+
+  it('saves only the team listing, on and off, and says so', async () => {
+    const { invalidate } = renderToggle({ team: { name: 'Acme' } });
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('Shown to your team in Explore'));
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith('Removed from Explore'));
+    expect(apiPatch.mock.calls).toEqual([
+      ['/api/publish/artifacts/pub-1', { listedForTeam: true }],
+      ['/api/publish/artifacts/pub-1', { listedForTeam: false }],
+    ]);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['explore'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['artifact-library'] });
+  });
+
+  it('puts the switch back when the save fails', async () => {
+    apiPatch.mockRejectedValueOnce(new Error('nope'));
+    renderToggle({ team: { name: 'Acme' }, initialListed: true });
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("Couldn't update Explore. Try again."));
+    expect(toggle().checked).toBe(true);
+  });
+
+  it('lets someone else who manages the page turn it off but not on', () => {
+    renderToggle({ team: { name: 'Acme' }, isOwner: false });
+    expect(toggle().disabled).toBe(true);
+    expect(helper()).toBe("Only the page's owner can show it in Explore.");
+  });
+
+  it('never offers a wider audience', () => {
+    exploreFlag.publicOpen = true;
+    try {
+      renderToggle({ team: { name: 'Acme' }, initialListed: true });
+      expect(screen.queryByTestId('explore-listing-audience-note')).toBeNull();
+      expect(helper()).toContain('Members of Acme');
+    } finally {
+      exploreFlag.publicOpen = false;
+    }
+  });
+
+  it('names Team as a way in on a private page that can be shared with the team', () => {
+    renderToggle({ eligible: false, teamOffered: true });
+    expect(helper()).toBe(
+      'Share the page with your team, or make it public with no passphrase, to show it in Explore.'
+    );
+  });
+});

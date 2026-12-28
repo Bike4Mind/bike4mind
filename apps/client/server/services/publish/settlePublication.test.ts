@@ -35,6 +35,7 @@ vi.mock('./restrictDuplicatePublications', () => ({
   restrictDuplicatePublications: mocks.restrictDuplicatePublications,
 }));
 vi.mock('./publishRateLimit', () => ({ consumePublishAction: mocks.consumePublishAction }));
+vi.mock('./exploreAccess', () => ({ isExploreOpenTo: async () => true }));
 vi.mock('./organizationAudience', () => ({ organizationAudience: mocks.organizationAudience }));
 
 import { TooManyRequestsError } from '@bike4mind/common';
@@ -387,5 +388,37 @@ describe('settlePublication - CDN purge', () => {
     mocks.findOneLean.mockResolvedValue(existingRow({ visibility: 'organization' }));
     await settlePublication(input({ visibility: 'private' }));
     expect(mocks.invalidatePublishCdn).not.toHaveBeenCalled();
+  });
+});
+
+describe('settlePublication - team listing in Explore', () => {
+  const TEAM = { tier: 'organization', scopeId: 'org1' } as const;
+  const teamRow = existingRow({ ...TEAM, visibility: 'organization' });
+  const written = async (over: Partial<SettlePublicationInput>) => {
+    await settlePublication(input(over));
+    return writeCall()[1].$set;
+  };
+
+  it('lists a new Team page', async () => {
+    expect(await written({ ...TEAM, visibility: 'organization' })).toMatchObject({ listedForTeam: true });
+  });
+
+  it('lists a page that becomes a Team page', async () => {
+    mocks.findOneLean.mockResolvedValue(existingRow({ visibility: 'public' }));
+    expect(await written({ ...TEAM, visibility: 'organization' })).toMatchObject({ listedForTeam: true });
+  });
+
+  it('keeps the stored choice when a Team page is republished as one', async () => {
+    mocks.findOneLean.mockResolvedValue(teamRow);
+    expect(await written({ ...TEAM, visibility: 'organization' })).not.toHaveProperty('listedForTeam');
+  });
+
+  it.each([
+    ['public', { ...TEAM, visibility: 'public' }],
+    ['private', { ...TEAM, visibility: 'private' }],
+    ['a personal page shared with the organization', { visibility: 'organization' }],
+  ] as const)('clears it when a Team page becomes %s', async (_label, over) => {
+    mocks.findOneLean.mockResolvedValue(teamRow);
+    expect(await written(over)).toMatchObject({ listedForTeam: false });
   });
 });

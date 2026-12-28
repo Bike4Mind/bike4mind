@@ -6,6 +6,7 @@ import {
 } from '@bike4mind/server-utils/services/publish/currentIndex';
 import { assertPublicationPublicLink, type PublicationCredential } from '@server/services/publish/organizationPolicy';
 import { organizationAudience } from '@server/services/publish/organizationAudience';
+import { teamListingAfterChange } from '@server/services/publish/teamListing';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
@@ -604,6 +605,13 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
   });
   if (!audience.ok) throw new BadRequestError(audience.error, { errorCode: audience.code });
 
+  const teamListing = await teamListingAfterChange({
+    before: previous && { tier: manifest.tier, visibility: previous.visibility },
+    after: manifest,
+    ownerId: previous?.ownerId ?? user.id,
+    actor: user,
+  });
+
   // 3a. The prior canonical index.html, archived at step 6 before this overwrite so its bytes
   // survive in version history (served later via ?v={sha}). Read here because what it archives
   // counts toward the quota below, and a kept index.html is carried over from it. Best-effort:
@@ -899,6 +907,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       organizationId: audience.organizationId,
       // Same de-arm as PATCH: a later public re-publish must not re-list the page on its own.
       ...(manifest.visibility !== 'public' && UNLISTED_FROM_EXPLORE),
+      ...teamListing,
       gatedToGroupId: manifest.gatedToGroupId,
       // An omitted policy keeps the current one on a republish.
       ...(manifest.commentPolicy || !previous ? { commentPolicy: manifest.commentPolicy ?? 'none' } : {}),

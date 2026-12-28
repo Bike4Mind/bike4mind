@@ -6,7 +6,7 @@ import { isAxiosError } from 'axios';
 import { toast } from 'sonner';
 import type { ExploreAudience } from '@bike4mind/common';
 import { getBrandName } from '@client/config/general';
-import { updatePublishedListedInExplore } from '@client/app/utils/publishApi';
+import { updatePublishedListedForTeam, updatePublishedListedInExplore } from '@client/app/utils/publishApi';
 import { useExploreEnabled } from '@client/app/hooks/useExploreEnabled';
 
 export const EXPLORE_LISTING_COPY = {
@@ -23,6 +23,11 @@ export const EXPLORE_LISTING_COPY = {
   ownerOnlyHelper: "Only the page's owner can show it in Explore.",
   listedToast: 'Listed in Explore',
   removedToast: 'Removed from Explore',
+  teamLabel: 'Show to my team in Explore',
+  teamHelper: (team = 'your team') =>
+    `Members of ${team} can find this page in Explore, shown with your name and avatar.`,
+  teamIneligibleHelper: 'Share the page with your team, or make it public with no passphrase, to show it in Explore.',
+  teamListedToast: 'Shown to your team in Explore',
   failedToast: "Couldn't update Explore. Try again.",
 } as const;
 
@@ -34,8 +39,15 @@ export interface ExploreListingToggleProps {
   /** Who a listed page is shown to. A page listed before Explore opened to signed-out visitors stays at `members`. */
   audience: ExploreAudience;
   onAudienceChange: (next: ExploreAudience) => void;
-  /** Public with no access gate: the only state the server keeps a listing in (exploreListedFilter). */
+  /** Public with no access gate, or a Team page: the only states the server keeps a listing in (exploreListedFilter). */
   eligible: boolean;
+  /**
+   * Set on a page published to a team, which has its own listing (`listedForTeam`): `listed` then means that
+   * one. `name` is absent when the viewer is not working in that team.
+   */
+  team?: { name?: string };
+  /** A page that cannot be listed yet could be shared with a team instead of made public. */
+  teamOffered?: boolean;
   /** The card shows the owner's name and avatar, so only the owner can turn it on; anyone managing it can turn it off. */
   isOwner: boolean;
   /** The surrounding dialog is mid-save. */
@@ -66,6 +78,8 @@ export function ExploreListingToggle({
   audience,
   onAudienceChange,
   eligible,
+  team,
+  teamOffered = false,
   isOwner,
   disabled = false,
   testIdPrefix = 'explore-listing',
@@ -85,17 +99,21 @@ export function ExploreListingToggle({
   if (!exploreAvailable) return null;
 
   const blockedForNonOwner = !isOwner && !listed;
-  const membersOnly = publicOpen && eligible && listed && audience === 'members';
+  const membersOnly = !team && publicOpen && eligible && listed && audience === 'members';
   const busy = saving || widening;
   const helper = !eligible
-    ? EXPLORE_LISTING_COPY.ineligibleHelper
+    ? teamOffered
+      ? EXPLORE_LISTING_COPY.teamIneligibleHelper
+      : EXPLORE_LISTING_COPY.ineligibleHelper
     : blockedForNonOwner
       ? EXPLORE_LISTING_COPY.ownerOnlyHelper
-      : !publicOpen
-        ? EXPLORE_LISTING_COPY.helper
-        : membersOnly
-          ? EXPLORE_LISTING_COPY.membersHelper(getBrandName())
-          : EXPLORE_LISTING_COPY.everyoneHelper;
+      : team
+        ? EXPLORE_LISTING_COPY.teamHelper(team.name)
+        : !publicOpen
+          ? EXPLORE_LISTING_COPY.helper
+          : membersOnly
+            ? EXPLORE_LISTING_COPY.membersHelper(getBrandName())
+            : EXPLORE_LISTING_COPY.everyoneHelper;
 
   // Explore's first page counts the caller's pages that are still for signed-in people only.
   const refreshLists = () => {
@@ -108,16 +126,18 @@ export function ExploreListingToggle({
     // The text beside the switch says who will see the page, so turning it on agrees to exactly that.
     const nextAudience: ExploreAudience = next && publicOpen ? 'everyone' : 'members';
     onListedChange(next);
-    onAudienceChange(nextAudience);
+    if (!team) onAudienceChange(nextAudience);
     if (!publicId) return;
     setSaving(true);
     try {
-      await updatePublishedListedInExplore(publicId, next, nextAudience === 'everyone' ? nextAudience : undefined);
-      toast.success(next ? EXPLORE_LISTING_COPY.listedToast : EXPLORE_LISTING_COPY.removedToast);
+      if (team) await updatePublishedListedForTeam(publicId, next);
+      else await updatePublishedListedInExplore(publicId, next, nextAudience === 'everyone' ? nextAudience : undefined);
+      const listedToast = team ? EXPLORE_LISTING_COPY.teamListedToast : EXPLORE_LISTING_COPY.listedToast;
+      toast.success(next ? listedToast : EXPLORE_LISTING_COPY.removedToast);
       refreshLists();
     } catch (err) {
       onListedChange(!next);
-      onAudienceChange(audience);
+      if (!team) onAudienceChange(audience);
       toast.error(failureMessage(err));
     } finally {
       setSaving(false);
@@ -162,7 +182,7 @@ export function ExploreListingToggle({
       >
         <ExploreOutlinedIcon fontSize="small" />
         <Box>
-          <FormLabel sx={{ mb: 0 }}>{EXPLORE_LISTING_COPY.label}</FormLabel>
+          <FormLabel sx={{ mb: 0 }}>{team ? EXPLORE_LISTING_COPY.teamLabel : EXPLORE_LISTING_COPY.label}</FormLabel>
           {/* FormHelperText so it lands in the switch's aria-describedby. */}
           <FormHelperText sx={{ color: 'text.tertiary' }} data-testid={`${testIdPrefix}-helper`}>
             {helper}

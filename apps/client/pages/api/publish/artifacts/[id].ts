@@ -69,6 +69,8 @@ const PatchSchema = z.object({
   listedInExplore: z.boolean().optional(),
   // Who Explore shows the listed page to: only the signed-in owner may choose `everyone`.
   exploreAudience: ExploreAudienceSchema.optional(),
+  // Shown to the page's team in Explore: only the signed-in owner may turn it on, and only a Team page keeps it.
+  listedForTeam: z.boolean().optional(),
   accessGate: AccessGatePatchSchema.optional(),
   // Raw strings; validateEmbedOrigins normalizes and applies the host/open-public
   // rules server-side. `[]` clears the allowlist. Bounded here so a huge payload

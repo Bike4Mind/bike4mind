@@ -76,6 +76,13 @@ describe('GET /api/explore/public', () => {
     expect(h.list).toHaveBeenLastCalledWith({ query: { tab: 'new', period: 'day', limit: 24, skip: 0 } });
   });
 
+  it('has no team list, not even for a signed-in caller', async () => {
+    const res = await call({ query: { tab: 'team' }, user: { id: 'u1', isAdmin: true } });
+
+    expect(res._getStatusCode()).toBe(400);
+    expect(h.list).not.toHaveBeenCalled();
+  });
+
   it('may be cached for a minute, except a search', async () => {
     expect((await call()).getHeader('Cache-Control')).toBe('public, max-age=60');
     expect((await call({ query: { q: ' ' } })).getHeader('Cache-Control')).toBe('public, max-age=60');

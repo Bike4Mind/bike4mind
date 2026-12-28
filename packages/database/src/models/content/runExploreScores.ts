@@ -62,28 +62,20 @@ async function loadReactions(publicIds: readonly string[], now: Date): Promise<M
   return byPage;
 }
 
-/**
- * Recompute `exploreStats` and the all-time `reactionCounts` on listed pages: every one, or only
- * `publicIds`. Run every 15 minutes by the explore-scores job (apps/workers/src/cron/exploreScores.ts);
- * a page listed since the last run has no stats yet and sorts after scored pages on Trending until
- * then. Rewriting the counts from the reaction rows corrects any drift in the route's increments.
- * Leaves `updatedAt` alone: it is not an edit.
- */
-export async function runExploreScores(
-  options: { now?: Date; publicIds?: readonly string[] } = {}
-): Promise<{ updated: number }> {
-  const now = options.now ?? new Date();
-  // Must imply the partial Explore indexes' filter, or every run scans the whole collection.
-  const filter: Record<string, unknown> = { listedInExplore: true, visibility: 'public', deletedAt: null };
-  if (options.publicIds) filter.publicId = { $in: [...options.publicIds] };
+type ListedPage = { _id: Types.ObjectId; publicId: string; dailyViews?: DailyViewBucket[] };
 
-  const cursor = PublishedArtifact.find(filter)
-    .select('_id publicId dailyViews')
-    .lean<Array<{ _id: Types.ObjectId; publicId: string; dailyViews?: DailyViewBucket[] }>>()
-    .cursor({ batchSize: BATCH_SIZE });
+/** Rewrites stored figures on every page `filter` matches, a batch at a time. Returns how many. */
+async function rewritePages(
+  filter: Record<string, unknown>,
+  sort: Record<string, 1 | -1> | undefined,
+  now: Date,
+  figuresOf: (page: ListedPage, reactions: PageReactions | undefined) => Record<string, unknown>
+): Promise<number> {
+  const query = PublishedArtifact.find(filter).select('_id publicId dailyViews').lean<ListedPage[]>();
+  if (sort) query.sort(sort);
 
   let updated = 0;
-  let pages: Array<{ _id: Types.ObjectId; publicId: string; dailyViews?: DailyViewBucket[] }> = [];
+  let pages: ListedPage[] = [];
   const flush = async () => {
     if (pages.length === 0) return;
     const reactions = await loadReactions(
@@ -91,30 +83,56 @@ export async function runExploreScores(
       now
     );
     await PublishedArtifact.bulkWrite(
-      pages.map(page => {
-        const pageReactions = reactions.get(page.publicId);
-        const exploreStats = computeExploreStats({
-          dailyViews: page.dailyViews,
-          reactions: pageReactions?.recent ?? [],
-          now,
-        });
-        return {
-          updateOne: {
-            filter: { _id: page._id },
-            update: { $set: { exploreStats, reactionCounts: pageReactions?.counts ?? zeroCounts() } },
-            timestamps: false,
-          },
-        };
-      }),
+      pages.map(page => ({
+        updateOne: {
+          filter: { _id: page._id },
+          update: { $set: figuresOf(page, reactions.get(page.publicId)) },
+          timestamps: false,
+        },
+      })),
       { ordered: false, timestamps: false }
     );
     updated += pages.length;
     pages = [];
   };
-  for await (const page of cursor) {
+  for await (const page of query.cursor({ batchSize: BATCH_SIZE })) {
     pages.push(page);
     if (pages.length >= BATCH_SIZE) await flush();
   }
   await flush();
-  return { updated };
+  return updated;
+}
+
+/**
+ * Recompute `exploreStats` and the all-time `reactionCounts` on listed pages: every one, or only
+ * `publicIds`. Run every 15 minutes by the explore-scores job (apps/workers/src/cron/exploreScores.ts);
+ * a page listed since the last run has no stats yet and sorts after scored pages on Trending until
+ * then. Rewriting the counts from the reaction rows corrects any drift in the route's increments.
+ * Pages listed for a team get only their counts: that listing is newest first and has no periods.
+ * Leaves `updatedAt` alone: it is not an edit.
+ */
+export async function runExploreScores(
+  options: { now?: Date; publicIds?: readonly string[] } = {}
+): Promise<{ updated: number }> {
+  const now = options.now ?? new Date();
+  const only = options.publicIds ? { publicId: { $in: [...options.publicIds] } } : {};
+
+  // Each filter must imply its partial Explore index's, or every run scans the whole collection.
+  const listed = await rewritePages(
+    { listedInExplore: true, visibility: 'public', deletedAt: null, ...only },
+    undefined,
+    now,
+    (page, reactions) => ({
+      exploreStats: computeExploreStats({ dailyViews: page.dailyViews, reactions: reactions?.recent ?? [], now }),
+      reactionCounts: reactions?.counts ?? zeroCounts(),
+    })
+  );
+  // Nothing constrains this index's leading key, so its own order is what makes the planner consider it.
+  const team = await rewritePages(
+    { listedForTeam: true, visibility: 'organization', deletedAt: null, ...only },
+    { scopeId: 1, publishedAt: -1, publicId: 1 },
+    now,
+    (_page, reactions) => ({ reactionCounts: reactions?.counts ?? zeroCounts() })
+  );
+  return { updated: listed + team };
 }

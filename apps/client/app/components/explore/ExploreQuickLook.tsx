@@ -4,6 +4,7 @@ import {
   Button,
   Dropdown,
   IconButton,
+  Chip,
   Menu,
   MenuButton,
   MenuItem,
@@ -20,6 +21,7 @@ import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 import { useNavigate } from '@tanstack/react-router';
 import type { ExploreItem, ExplorePublisher } from '@bike4mind/common';
+import { PUBLISH_ACCESS_META } from '@client/app/components/common/PublishAccessBadge';
 import { formatRelativeDate } from '@client/app/components/artifacts/library/artifactLibraryFormat';
 import { useIsMobile } from '@client/app/hooks/useIsMobile';
 import { copyTextWithToast } from '@client/app/utils/copyToClipboard';
@@ -94,7 +96,29 @@ function QuickLookMenu({ item }: { item: ExploreItem }) {
   );
 }
 
-function QuickLookHeader({ item, onPageOpened }: { item: ExploreItem; onPageOpened?: TrackPageOpened }) {
+/** Tells a member the page is for the team before they pass its link on. */
+function TeamChip() {
+  const { label, Icon } = PUBLISH_ACCESS_META.organization;
+  return (
+    <Chip
+      size="sm"
+      variant="soft"
+      color="neutral"
+      startDecorator={<Icon sx={{ fontSize: '1rem' }} />}
+      aria-label={label}
+      data-testid="explore-quicklook-access"
+      sx={{ flex: 'none' }}
+    >
+      <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+        {label}
+      </Box>
+    </Chip>
+  );
+}
+
+type QuickLookHeaderProps = { item: ExploreItem; teamOnly: boolean; onPageOpened?: TrackPageOpened };
+
+function QuickLookHeader({ item, teamOnly, onPageOpened }: QuickLookHeaderProps) {
   return (
     <Box
       sx={{
@@ -117,6 +141,7 @@ function QuickLookHeader({ item, onPageOpened }: { item: ExploreItem; onPageOpen
           {`${publisherName(item.publisher)} \u00b7 published ${formatRelativeDate(item.publishedAt)} \u00b7 ${formatCompactCount(item.viewCount)} views`}
         </Typography>
       </Box>
+      {teamOnly && <TeamChip />}
       <Button
         component="a"
         href={item.url}
@@ -194,6 +219,8 @@ function QuickLookFooter({ item }: { item: ExploreItem }) {
 
 export type ExploreQuickLookProps = {
   items: ExploreItem[];
+  /** The list holds the viewer's team's pages, not public ones. */
+  teamOnly?: boolean;
   /** Index of the open page in `items`, or null when closed. */
   index: number | null;
   onIndexChange: (index: number) => void;
@@ -202,7 +229,14 @@ export type ExploreQuickLookProps = {
 };
 
 /** A page previewed in place, with Left/Right stepping through the loaded list (stopping at its ends). */
-export function ExploreQuickLook({ items, index, onIndexChange, onClose, onPageOpened }: ExploreQuickLookProps) {
+export function ExploreQuickLook({
+  items,
+  teamOnly = false,
+  index,
+  onIndexChange,
+  onClose,
+  onPageOpened,
+}: ExploreQuickLookProps) {
   const isMobile = useIsMobile();
   const item = index === null ? undefined : items[index];
 
@@ -240,7 +274,7 @@ export function ExploreQuickLook({ items, index, onIndexChange, onClose, onPageO
       >
         {item && (
           <>
-            <QuickLookHeader item={item} onPageOpened={onPageOpened} />
+            <QuickLookHeader item={item} teamOnly={teamOnly} onPageOpened={onPageOpened} />
             <QuickLookFrame item={item} />
             <QuickLookFooter item={item} />
           </>
