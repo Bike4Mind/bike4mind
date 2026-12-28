@@ -7,12 +7,16 @@ import {
   shadowDetectionItemSchema,
   shadowDetectionVerdictEntrySchema,
   type AbuseAssessmentRunResponse,
+  type ConfirmedStillActive,
+  type DetectionKeepActiveRequest,
+  type DetectionKeepActiveResponse,
   type DetectionCaseAccount,
   SHADOW_DETECTION_BULK_VERDICT_LIMIT,
   type ShadowDetectionBulkVerdictRequest,
   type ShadowDetectionAccountActivity,
   type ShadowDetectionList,
   type ShadowDetectionListQuery,
+  type ShadowDetectionNonApiUsage,
   type ShadowDetectionVerdictRequest,
 } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
@@ -57,10 +61,17 @@ export type DetectionAccountActivityRow = Omit<ShadowDetectionAccountActivity, '
   lastApiKeyUseAt: string | null;
 };
 
-export type ShadowDetectionListResponse = Omit<ShadowDetectionList, 'data' | 'caseAccounts' | 'accountActivity'> & {
+/** An account's current non-API usage as it arrives over JSON. */
+export type DetectionNonApiUsageRow = Omit<ShadowDetectionNonApiUsage, 'lastAt'> & { lastAt: string | null };
+
+export type ShadowDetectionListResponse = Omit<
+  ShadowDetectionList,
+  'data' | 'caseAccounts' | 'accountActivity' | 'nonApiUsage'
+> & {
   data: ShadowDetectionRow[];
   caseAccounts: DetectionCaseAccountRow[];
   accountActivity: DetectionAccountActivityRow[];
+  nonApiUsage: DetectionNonApiUsageRow[];
 };
 
 export function useShadowDetections(query: ShadowDetectionListQuery) {
@@ -155,6 +166,33 @@ export function useShadowDetectionBulkVerdict() {
       Promise.all([
         queryClient.invalidateQueries({ queryKey: SHADOW_DETECTIONS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: AI_ADVISORY_QUERY_KEY }),
+        queryClient.invalidateQueries({ queryKey: adminActionCountsQueryKey }),
+      ]),
+  });
+}
+
+/** The still-active accounts as they arrive over JSON: the dates are ISO strings. */
+export type ConfirmedStillActiveResponse = Omit<ConfirmedStillActive, 'kept'> & {
+  kept: (Omit<ConfirmedStillActive['kept'][number], 'keptAt'> & { keptAt: string })[];
+};
+
+/** Keyed under the detections list, so a grade, suspension or undo that refreshes the list recounts these. */
+export function useConfirmedStillActive() {
+  return useQuery({
+    queryKey: [...SHADOW_DETECTIONS_QUERY_KEY, 'still-active'],
+    queryFn: async () => (await api.get<ConfirmedStillActiveResponse>(`${ENDPOINT}/still-active`)).data,
+  });
+}
+
+/** Marks a still-active account "Keep active", or undoes that. */
+export function useKeepDetectionAccountActive() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (request: DetectionKeepActiveRequest) =>
+      (await api.post<DetectionKeepActiveResponse>(`${ENDPOINT}/keep-active`, request)).data,
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: SHADOW_DETECTIONS_QUERY_KEY }),
         queryClient.invalidateQueries({ queryKey: adminActionCountsQueryKey }),
       ]),
   });

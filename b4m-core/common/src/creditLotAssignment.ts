@@ -71,6 +71,12 @@ export function pendingCreditExpiries<T extends ExpiringLotLike>(
     .map(({ lot, remaining }) => ({ amount: remaining, expiresAt: lot.expiresAt }));
 }
 
+/**
+ * How the description of a lot's `credit_expiry` ledger row starts. The row carries no lot id of its own, so
+ * CreditTransactionRepository.expiredCreditsByLot finds it by this; rewording it orphans the rows already written.
+ */
+export const creditExpiryDescriptionPrefix = (lotId: string) => `Credit lot ${lotId} (`;
+
 /** Legacy lots are the migration backfill of pre-lot balances, so their origin is not known. */
 export const FUNDING_SOURCE_BY_LOT_SOURCE: Record<CreditLotSource, UsageFundingSource> = {
   pack: 'purchased',

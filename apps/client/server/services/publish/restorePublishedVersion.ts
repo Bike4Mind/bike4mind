@@ -7,7 +7,8 @@ import {
 import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { enqueuePublishThumbnail } from '@bike4mind/server-utils/utils/publishThumbnails';
 import { PublishedArtifact } from '@bike4mind/database';
-import type { PublishScopeTier, PublishVisibility } from '@bike4mind/common';
+import type { PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
+import { recordOfficialPostChange } from './officialPublication';
 import {
   validateBundle,
   buildPublishUrlPath,
@@ -74,6 +75,7 @@ interface RestoreArtifactLean {
   slug: string;
   visibility: PublishVisibility;
   ownerId: string;
+  publishedAs: PublishedAs | null | undefined;
   lastPublishedBy?: string;
   storageKeyPrefix: string;
   indexObjectPath?: string | null;
@@ -262,6 +264,8 @@ export async function restorePublishedVersion(input: RestorePublishedVersionInpu
     if (updated.matchedCount === 0) {
       throw new PublishServiceError(409, 'The page changed while this operation was running');
     }
+
+    await recordOfficialPostChange('updated', artifact, String(user.id));
 
     if (archivedPrevious) {
       await deleteRetiredPublishedIndex(artifact, storage, error =>

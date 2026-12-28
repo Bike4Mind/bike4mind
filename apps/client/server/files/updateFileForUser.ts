@@ -15,6 +15,7 @@ import { lakeConfigAuditDb } from '@bike4mind/server-utils/dataLakes/lakeConfigA
 import { lakeConfigAuditPrincipal } from '@server/dataLakes/lakeConfigAuditPrincipal';
 import { lakeMembershipAuditDb } from '@bike4mind/server-utils/dataLakes/lakeMembershipAuditDb';
 import { assertDataLakeWriteScope } from '@bike4mind/server-utils/dataLakes/dataLakeScopes';
+import { markPassagesStale, queuePassageRebuild } from '@server/files/rebuildPassagesAfterRewrite';
 import type { Request } from 'express';
 
 type UpdateFabFileParams = Parameters<typeof fabFilesService.updateFabFile>[1];
@@ -37,9 +38,9 @@ export async function updateFileForUser(
   params: Omit<UpdateFabFileParams, keyof LakeTagParams> & { [K in keyof LakeTagParams]?: never },
   gatedLakeTags?: LakeTagParams
 ) {
-  const updated = await withTransaction(async () => {
+  const { updated, stale } = await withTransaction(async session => {
     try {
-      return await fabFilesService.updateFabFile(
+      const updated = await fabFilesService.updateFabFile(
         req.user,
         { ...params, ...gatedLakeTags },
         {
@@ -67,18 +68,24 @@ export async function updateFileForUser(
           // join. Mirrors the toggle route's identical gate.
           assertWriteScope: () => assertDataLakeWriteScope(req),
           logger: req.logger,
+          session,
           storage: {
+            delete: path => getFilesStorage().delete(path),
             upload: (filepath, content, option) => getFilesStorage().upload(content, filepath, option),
             generateSignedUrl: (path: string, expireInSeconds: number) =>
               getFilesStorage().getSignedUrl(path, undefined, { expiresIn: expireInSeconds }),
           },
         }
       );
+      return { updated, stale: params.fileContent !== undefined && (await markPassagesStale(params.id)) };
     } catch (error) {
       req.logger.error('Error updating fab file:', { error, fileId: params.id });
       throw error;
     }
   });
+
+  // After the commit, so the worker reads the new row.
+  if (stale) await queuePassageRebuild({ id: params.id, userId: String(updated.userId) }, req.logger);
 
   // After the commit, so an analytics failure cannot turn a saved edit into a 500.
   await logEventSafe(

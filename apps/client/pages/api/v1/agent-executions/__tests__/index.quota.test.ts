@@ -87,6 +87,7 @@ describe('POST /api/v1/agent-executions - untrusted owner quotas', () => {
     await captured.handler!(req, response());
     expect(mockResolveCallerDefaultModel).toHaveBeenCalledWith('admin-default', req.user, req.logger, {
       organizationId: null,
+      viaApiKey: true,
     });
     expect(mockStartAgentExecution).toHaveBeenCalledWith(
       expect.objectContaining({ model: 'allowlisted-model' }),
@@ -101,6 +102,7 @@ describe('POST /api/v1/agent-executions - untrusted owner quotas', () => {
     await captured.handler!(named, response());
     expect(mockResolveCallerDefaultModel).toHaveBeenLastCalledWith('admin-default', named.user, named.logger, {
       organizationId: 'body-org',
+      viaApiKey: true,
     });
 
     const orgKey = request();
@@ -113,6 +115,7 @@ describe('POST /api/v1/agent-executions - untrusted owner quotas', () => {
     await captured.handler!(orgKey, response());
     expect(mockResolveCallerDefaultModel).toHaveBeenLastCalledWith('admin-default', orgKey.user, orgKey.logger, {
       organizationId: 'key-org',
+      viaApiKey: true,
     });
   });
 

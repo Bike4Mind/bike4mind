@@ -118,7 +118,8 @@ describe('ReviewTracker', () => {
     }));
     await h.tick();
     expect(h.github.reviews).toHaveBeenCalledWith([{ ref: expect.objectContaining({ number: 42 }), since: STARTED }]);
-    expect(h.last('child')?.github?.review?.state).toBe('approved');
+    // The record is published only after it is saved to disk, which can outlast tick().
+    await vi.waitFor(() => expect(h.last('child')?.github?.review?.state).toBe('approved'));
   });
 
   it('records why a review post failed, and clears it once GitHub has the review', async () => {
@@ -218,6 +219,8 @@ describe('ReviewTracker', () => {
     const h = harness({ child: { parentSessionId: 'root', title: 'Review PR#7' } }, join(dir, 'r.json'));
     h.github.repositoryAt.mockResolvedValueOnce(null as never);
     h.tracker.turnSettled('child');
+    // The first lookup waits for the store's initial read from disk.
+    await vi.waitFor(() => expect(h.github.repositoryAt).toHaveBeenCalledTimes(1));
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(h.last('child')).toBeUndefined();
     h.tracker.turnSettled('child');

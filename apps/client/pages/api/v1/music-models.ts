@@ -15,7 +15,8 @@ const handler = nextRouteForContract(listMusicModelsContract, {
     models: await filterAdmittedMediaModels(
       req.user,
       await listUsableMusicModels(req.user.id, getMusicModelAvailabilityDeps()),
-      await resolveMediaBillingOrgId(req, undefined)
+      await resolveMediaBillingOrgId(req, undefined),
+      { feature: 'music', viaApiKey: Boolean(req.apiKeyInfo) }
     ),
   })
 );

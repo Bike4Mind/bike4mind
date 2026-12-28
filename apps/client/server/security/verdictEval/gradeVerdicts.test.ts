@@ -225,6 +225,43 @@ describe('gradeVerdicts', () => {
     ]);
   });
 
+  it('leaves out an assessment or containment decision made after a suspension had already confirmed the detection', () => {
+    const detection = (id: string, reviewedAt: Date) => ({
+      id,
+      detector: 'accountCampaign' as const,
+      policyVersion: 1,
+      userIds: [`${id}-1`],
+      detectedAt: at('5T15:00:00'),
+      verdict: 'confirmed_abuse' as const,
+      verdicts: [{ source: 'suspension' as const, reviewedAt }],
+    });
+    const decision = (detectionId: string) => ({
+      detectionId,
+      outcome: 'would_contain' as const,
+      mode: 'shadow' as const,
+      confidence: 0.95,
+      decidedAt: at('5T15:06:00'),
+      decidedBy: 'model' as const,
+    });
+    const report = gradeVerdicts(
+      input({
+        detections: [detection('before', at('5T15:00:00')), detection('after', at('5T16:00:00'))],
+        assessments: ['before', 'after'].map(detectionId => ({
+          detectionId,
+          result: 'abuse' as const,
+          confidence: 0.95,
+          model: 'luna',
+          assessedAt: at('5T15:06:00'),
+        })),
+        decisions: [decision('before'), decision('after')],
+      })
+    );
+
+    expect(scoreOf(report, 'assessment', 'luna')).toMatchObject({ truePositive: 1, falsePositive: 0 });
+
+    expect(scoreOf(report, 'containment', 'shadow')).toMatchObject({ truePositive: 1, falsePositive: 0 });
+  });
+
   it("grades rule-decided rows as their own variant, without the model's confidence", () => {
     const detection = (id: string, verdict: 'confirmed_abuse' | 'legitimate_human') => ({
       id,

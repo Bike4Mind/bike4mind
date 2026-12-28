@@ -125,6 +125,7 @@ export const GenericDeductReasons = [
   'referral_reward_takeback',
   // One-off lowering of balances above the credit balance cap (packages/scripts/src/balanceCapCleanup.ts).
   'balance_cap_cleanup',
+  'gear_claim_reset',
 ] as const;
 
 /**

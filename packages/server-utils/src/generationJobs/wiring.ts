@@ -1,5 +1,5 @@
 import { keySpendMeterDb } from '../billing/keySpendMeter';
-import { assertMediaModelAdmission } from '../billing/assertMediaModelAdmission';
+import { mediaModelAdmissionFor } from '../billing/assertMediaModelAdmission';
 import { createWriteStream } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -459,7 +459,7 @@ export const getVideoJobDeps = (): VideoJobDeps => {
 
 export const getCreateVideoJobDeps = (): CreateVideoJobDeps => ({
   ...getVideoJobDeps(),
-  assertModelAdmission: assertMediaModelAdmission,
+  assertModelAdmission: mediaModelAdmissionFor('video').assert,
   engine: getGenerationJobEngine(),
 });
 
@@ -492,7 +492,7 @@ export const getMusicJobDeps = (): MusicJobDeps => {
 
 export const getCreateMusicJobDeps = (): CreateMusicJobDeps => ({
   ...getMusicJobDeps(),
-  assertModelAdmission: assertMediaModelAdmission,
+  assertModelAdmission: mediaModelAdmissionFor('music').assert,
   engine: getGenerationJobEngine(),
   checkStorageFor,
 });
@@ -566,7 +566,7 @@ export const getImageJobDeps = (): ImageJobDeps => {
 
 export const getCreateImageJobsDeps = (): CreateImageJobsDeps => ({
   ...getImageJobDeps(),
-  assertModelAdmission: assertMediaModelAdmission,
+  assertModelAdmission: mediaModelAdmissionFor('image').assert,
   engine: getGenerationJobEngine(),
   checkStorageFor,
 });

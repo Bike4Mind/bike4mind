@@ -58,6 +58,20 @@ const Stage = styled('div')({
 
 const Layer = styled('div')({ position: 'absolute', inset: 0 });
 
+// A video clip whose kept file is not on this computer: a labelled frame, never a black one.
+const LocalMissing = styled('div')({
+  position: 'absolute',
+  inset: 0,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: '1rem',
+  textAlign: 'center',
+  fontSize: '0.875rem',
+  color: studioColor('text-muted'),
+  background: studioColor('sunken'),
+});
+
 // Top left: the top right corner holds the preview's size tag.
 const ReframeControls = styled(Stack)({ position: 'absolute', top: 8, left: 8, zIndex: 1 });
 
@@ -334,7 +348,14 @@ const VisualClip = ({
     opacity: isActive ? clipFadeGain(clip, timeMs) : 0,
     visibility: isActive ? 'visible' : 'hidden',
   };
-  if (!file?.url) return null;
+  if (!file?.url) {
+    if (!file?.localOnly) return null;
+    return (
+      <Layer style={style} data-testid={`production-preview-clip-${clip.id}-local-missing`} data-active={isActive}>
+        <LocalMissing>Only on the computer that made it</LocalMissing>
+      </Layer>
+    );
+  }
   const crop = studioClipCropFor(clip, output.aspectRatio);
   // Until the source reports its size, a cropped clip shows the centre crop rather than nothing.
   const mediaStyle = crop && sourceSize ? croppedFill(studioCropShownRect(crop, sourceSize, output)) : fill(clip.fit);

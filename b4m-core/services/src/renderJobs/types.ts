@@ -53,6 +53,8 @@ export type CreateRenderJobsInput = {
   compositionId: string;
   /** Ids from the timeline's `outputs`; one job each. Untrusted. */
   outputIds: string[];
+  /** Render without the clips whose files are kept only on a desktop, instead of refusing the export. */
+  skipLocalMedia?: boolean;
 };
 
 export type CreateRenderJobsRefusalCode =
@@ -61,6 +63,7 @@ export type CreateRenderJobsRefusalCode =
   | 'invalid_timeline'
   | 'empty_timeline'
   | 'input_file_not_found'
+  | 'local_media'
   | 'insufficient_credits'
   | 'storage_quota_exceeded';
 

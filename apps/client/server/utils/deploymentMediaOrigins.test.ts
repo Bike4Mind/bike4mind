@@ -2,17 +2,43 @@ import { Logger } from '@bike4mind/observability';
 import { describe, it, expect, vi } from 'vitest';
 import {
   deploymentMediaOrigins,
+  resolveFilesOrigin,
   resolveObjectStoreOrigin,
   resolveStatusSiteOrigin,
   resolveWhatsNewUpstreamOrigin,
 } from './deploymentMediaOrigins';
 
 describe('deploymentMediaOrigins', () => {
-  it('lists the object store and files origins that are configured', () => {
+  it('lists the files origin on the shared-dev stage only', () => {
     expect(
-      deploymentMediaOrigins({ S3_PRESIGN_ENDPOINT: 'http://localhost:9000/', SERVER_DOMAIN: 'example.test' })
+      deploymentMediaOrigins({
+        S3_PRESIGN_ENDPOINT: 'http://localhost:9000/',
+        SERVER_DOMAIN: 'example.test',
+        SEED_STAGE_NAME: 'shared-dev',
+      })
     ).toEqual(['http://localhost:9000', 'https://files.dev.example.test']);
+    expect(deploymentMediaOrigins({ SERVER_DOMAIN: 'example.test', SEED_STAGE_NAME: 'production' })).toEqual([]);
+    expect(deploymentMediaOrigins({ SERVER_DOMAIN: 'example.test' })).toEqual([]);
+    expect(deploymentMediaOrigins({ SEED_STAGE_NAME: 'shared-dev' })).toEqual([]);
     expect(deploymentMediaOrigins({})).toEqual([]);
+  });
+
+  it('keeps the object store origin on every stage', () => {
+    expect(
+      deploymentMediaOrigins({
+        S3_PRESIGN_ENDPOINT: 'http://localhost:9000/',
+        SERVER_DOMAIN: 'example.test',
+        SEED_STAGE_NAME: 'production',
+      })
+    ).toEqual(['http://localhost:9000']);
+  });
+
+  it('derives the files origin from SERVER_DOMAIN on shared-dev', () => {
+    expect(resolveFilesOrigin('example.test', 'shared-dev')).toBe('https://files.dev.example.test');
+    expect(resolveFilesOrigin('example.test', 'production')).toBe('');
+    expect(resolveFilesOrigin('example.test', 'pr-123')).toBe('');
+    expect(resolveFilesOrigin(undefined, 'shared-dev')).toBe('');
+    expect(resolveFilesOrigin('', 'shared-dev')).toBe('');
   });
 
   it('ignores an endpoint that is unsafe for a CSP source list', () => {

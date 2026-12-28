@@ -2,7 +2,7 @@
 // Deliberately not a global axios default: uploads and long LLM calls run far longer.
 
 /**
- * Send-path requests that only create or enqueue work (session create, /api/ai/llm, agent attach).
+ * Send-path requests that only create or enqueue work (session create, the turns endpoint, agent attach).
  * Must stay >= the server's own ceiling - the Next server Lambda timeout (infra/web.ts) and the
  * CloudFront originReadTimeout (infra/router.ts), both 60s. Aborting earlier while the server
  * still finishes lets a retry create a second, separately billed quest.

@@ -1,7 +1,13 @@
 import type Stripe from 'stripe';
 import { minorUnitsPerMajor } from '../integrations/stripe/currency';
 import { SubscriptionOwnerType, type ISubscription, type SubscriptionMetadata } from '../lib/subscriptions/types';
-import { planDetails, rowTimestamps, subscriptionPeriodEnd, wholeDaysBetween } from './billingEventDetails';
+import {
+  invoiceSoldByProductId,
+  planDetails,
+  rowTimestamps,
+  subscriptionPeriodEnd,
+  wholeDaysBetween,
+} from './billingEventDetails';
 import type { BillingEventInput, PurchaseCreditUser, PurchaseEventInput } from './signupEvents';
 
 // What each Stripe-driven billing event says, from the Stripe object that triggered it and the
@@ -39,6 +45,7 @@ export function subscriptionInvoicePurchase(opts: {
     billingReason: invoice.billing_reason,
     visitId: opts.visitId,
     periodEnd: subscriptionPeriodEnd(invoice),
+    soldByProductId: invoiceSoldByProductId(invoice),
   };
 }
 

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { StrictMode, useState, type ReactNode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
@@ -55,6 +55,23 @@ describe('ActionDialog', () => {
     expect(screen.queryByTestId('adjust-dialog-reason-input')).not.toBeInTheDocument();
     fireEvent.click(confirm);
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(''));
+  });
+
+  it.each([
+    { reasonAutoFocus: true, focused: 'adjust-dialog-reason-input' },
+    { reasonAutoFocus: undefined, focused: 'adjust-dialog' },
+  ])('opens with focus on $focused under Strict Mode', async ({ reasonAutoFocus, focused }) => {
+    const user = userEvent.setup();
+    render(
+      <StrictMode>
+        <Harness reasonAutoFocus={reasonAutoFocus} />
+      </StrictMode>,
+      { wrapper: TestWrapper }
+    );
+    await user.click(screen.getByTestId('opener-btn'));
+    expect(screen.getByTestId(focused)).toHaveFocus();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByTestId('opener-btn')).toHaveFocus());
   });
 
   it('still gates a reason-free command on typed confirmation', () => {

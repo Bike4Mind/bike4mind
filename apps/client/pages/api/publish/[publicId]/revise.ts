@@ -11,7 +11,7 @@ import * as cheerio from 'cheerio';
 import { getPublishedArtifactsStorage } from '@bike4mind/server-utils/utils/storage/index';
 import { enqueuePublishThumbnail } from '@bike4mind/server-utils/utils/publishThumbnails';
 import { PublishedArtifact, Annotation } from '@bike4mind/database';
-import type { IMessage, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
+import type { IMessage, PublishedAs, PublishScopeTier, PublishVisibility } from '@bike4mind/common';
 import {
   validateBundle,
   buildPublishUrlPath,
@@ -24,6 +24,7 @@ import {
 // From the module, not the barrel: tests that hand-build a partial barrel mock (limits.test.ts) do not export these.
 import { planPublishVersions, versionsPushUpdate } from '@server/services/publish/planPublishVersions';
 import { mayManagePublication } from '@server/services/publish/publicationControl';
+import { recordOfficialPostChange } from '@server/services/publish/officialPublication';
 import { OperationsModelService } from '@bike4mind/server-utils/services/operationsModelService';
 import { assertAiAccessAllowed } from '@bike4mind/server-utils/auth/assertAiAccessAllowed';
 import { meterCompletionBackend, type CompletionMeter } from '@bike4mind/services';
@@ -62,6 +63,7 @@ interface ReviseArtifactLean {
   title: string;
   visibility: PublishVisibility;
   ownerId: string;
+  publishedAs: PublishedAs | null | undefined;
   lastPublishedBy?: string;
   storageKeyPrefix: string;
   indexObjectPath?: string | null;
@@ -334,6 +336,8 @@ const handler = baseApi().post(
       if (updated.matchedCount === 0) {
         return res.status(409).json({ error: 'The page changed while this operation was running' });
       }
+
+      await recordOfficialPostChange('updated', artifact, req.user.id);
 
       if (archivedPrevious) {
         await deleteRetiredPublishedIndex(artifact, storage, error =>

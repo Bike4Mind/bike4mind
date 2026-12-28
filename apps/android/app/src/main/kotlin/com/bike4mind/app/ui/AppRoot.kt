@@ -224,7 +224,7 @@ fun AppRoot(
 
         val shownChat = openChat
         when {
-            upgrade != null -> UpgradeScreen(minimumVersion = upgrade?.minimumVersion, recheck = graph::recheckUpgrade)
+            upgrade != null -> UpgradeRoute(minimumVersion = upgrade?.minimumVersion, recheck = graph::recheckUpgrade)
             !restored -> Unit
             !signedIn && !onboardingCompleted -> OnboardingScreen(onFinish = app.onboarding::complete)
             !signedIn -> ScreenScope(key = Screen.SignIn(graph)) {

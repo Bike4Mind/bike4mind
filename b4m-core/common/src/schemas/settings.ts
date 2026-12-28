@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { formatUsdPerCredit, MIN_PRICE_PER_CREDIT_USD } from '../pricing';
+import { FreeTierFeatureAccessSchema } from '../freeTierFeatureAccess';
 import { CustomMcpPrivateCidrSchema, McpHostPatternListSchema } from './customMcpHosts';
+import { FULL_ADMIN_SETTING_KEYS } from '../adminPermissions';
 // The leaf module, not the api-contract barrel, which pulls in every contract.
 import { MinimumClientVersionsSchema } from '../api-contract/clientVersion';
 import {
@@ -772,6 +774,7 @@ export const SettingKeySchema = z.enum([
   'voicePaidReservedCalls',
   'elevenLabsMinutesWarnPercent',
   'elevenLabsFreeTierPausePercent',
+  'freeTierDailyVoiceMinutes',
   'voiceSessionAiVoice',
   'voiceSessionTranscriptionModel',
   'voiceSessionVadType',
@@ -818,6 +821,9 @@ export const SettingKeySchema = z.enum([
   // LIBREONCOLOGY SETTINGS
   'EnableLibreOncology',
 
+  // K2 PLUS SETTINGS
+  'EnableK2Plus',
+
   // CONTEXT TELEMETRY SETTINGS
   'EnableContextTelemetry',
   'contextTelemetryAlerts',
@@ -854,6 +860,7 @@ export const SettingKeySchema = z.enum([
   'freeTierModelGateEnabled',
   'freeTierModelGateScope',
   'freeTierAllowedModels',
+  'freeTierFeatureAccess',
 
   // OAUTH SIGN-UP ABUSE CONTROLS
   'oauthAbuseAutoBlockEnabled',
@@ -1245,6 +1252,11 @@ export interface BaseSetting {
    * `userReadableSettingKeys()` -- and do not need tagging.
    */
   userReadable?: boolean;
+  /**
+   * Opt-in: only a full admin may change this setting, and a `settings:manage` delegate is refused.
+   * The same rule as FULL_ADMIN_SETTING_KEYS, for a contributed setting, which cannot join that list.
+   */
+  fullAdminOnly?: boolean;
   /** Parent setting key - this setting is hidden in admin UI when the parent is off. */
   dependsOn?: SettingKey;
   /**
@@ -2655,6 +2667,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'voicePaidReservedCalls', order: 17 },
       { key: 'elevenLabsMinutesWarnPercent', order: 18 },
       { key: 'elevenLabsFreeTierPausePercent', order: 19 },
+      { key: 'freeTierDailyVoiceMinutes', order: 20 },
     ],
   },
   XAI: {
@@ -2831,6 +2844,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'EnableOllamaDefault', order: 71 },
       { key: 'ollamaBackend', order: 72 },
       { key: 'EnableLibreOncology', order: 85 },
+      { key: 'EnableK2Plus', order: 86 },
       { key: 'QuestMasterLegacyShutdownDate', order: 93.5 },
       { key: 'EnableHearth', order: 94 },
       { key: 'EnableHearthDefault', order: 95 },
@@ -3126,6 +3140,7 @@ export const API_SERVICE_GROUPS = {
       { key: 'freeTierModelGateEnabled', order: 1 },
       { key: 'freeTierModelGateScope', order: 2 },
       { key: 'freeTierAllowedModels', order: 3 },
+      { key: 'freeTierFeatureAccess', order: 4 },
     ],
   },
   THINKING_VISIBILITY: {
@@ -5856,12 +5871,25 @@ export const settingsMap = {
       ChatModels.GEMINI_2_5_FLASH_LITE,
     ],
     description:
-      'Model IDs free accounts may call across all modalities while the Free-Tier Model Gate is on, one per line (with the gate scope set to "media", text models pass without being listed). Media models are paid-only unless explicitly listed. Conversational voice uses the ID elevenlabs. A model missing here, including a newly added one and the Default API Model, is paid-only (with the scope set to "media", only a missing media model is). A free account that calls the chat or agent-execution API without a model starts on the first text model listed here that it can use.',
+      'Model IDs free accounts may call across all modalities while the Free-Tier Model Gate is on, one per line (with the gate scope set to "media", text models pass without being listed). Media models are paid-only unless explicitly listed. Conversational voice uses the ID elevenlabs. A model missing here, including a newly added one and the Default API Model, is paid-only (with the scope set to "media", only a missing media model is). Free Tier by Feature can replace this list for one feature or make its API key calls paid-only. A free account that calls the chat or agent-execution API without a model starts on the first text model listed here that it can use.',
     category: 'SecOps',
     group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
     order: 3,
     dependsOn: 'freeTierModelGateEnabled',
     schema: z.array(z.string()),
+  }),
+  freeTierFeatureAccess: makeObjectSetting({
+    key: 'freeTierFeatureAccess',
+    name: 'Free Tier by Feature',
+    defaultValue: {},
+    description:
+      'Per-feature exceptions to the free-tier model allowlist while the Free-Tier Model Gate is on, keyed by feature (chat, voiceConversation, tts, soundEffects, music, image, video). models: "inherit" (the default) uses Free-Tier Allowed Models and the gate scope; a list of model IDs makes only those free for that feature. allowApiKey: false makes API key calls to that feature paid-only. A feature or field left out keeps the platform-wide behavior.',
+    category: 'SecOps',
+    group: API_SERVICE_GROUPS.FREE_TIER_MODELS.id,
+    order: 4,
+    dependsOn: 'freeTierModelGateEnabled',
+    hideFromSettingsList: true, // no admin editor
+    schema: FreeTierFeatureAccessSchema,
   }),
   // Tiers resolve in b4m-core/services/src/thinkingVisibility.ts. Multi-turn tool replay is
   // unaffected: provider thinking blocks still go back to the provider whatever the level.
@@ -7003,7 +7031,7 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.CREDITS.id,
     description:
-      'Confirm Signup Domain Holds whose reason is disposable-aggregate without waiting for an admin, keeping their free credits held. Runs every 10 minutes on stages with scheduled jobs. Each one is recorded in the Admin Audit Log as a system action, and an admin can still Release it from Signup Domain Holds.',
+      'Confirm Signup Domain Holds whose reason is disposable-aggregate without waiting for an admin, keeping their free credits held. New signups are refused as well once 3 accounts on the domain are suspended for abuse. Runs every 10 minutes on stages with scheduled jobs. Each one is recorded in the Admin Audit Log as a system action, and an admin can still Release it from Signup Domain Holds.',
   }),
   signupDomainHoldsSettledVisibleDays: makeNumberSetting({
     key: 'signupDomainHoldsSettledVisibleDays',
@@ -7026,7 +7054,7 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.CREDITS.id,
     description:
-      'Lets a Decisions model judge pending young-domain Signup Domain Holds (abuse, legitimate or insufficient evidence) from a summary of counts and flags: domain age, mail provider class, whether the site answers with content, signup timing and network spread. It never sees emails, IPs, the domain name or site text. A confident abuse verdict confirms the hold (keeps free credits held). A confident legitimate verdict releases it only when auto-release is on and every code guard passes; an auto-released domain stays watched and is re-held on a new risk signal. Each decision is recorded in the Admin Audit Log as a system action, and every other verdict leaves the hold for an admin. Paid from the platform key and budget. Off means no provider calls.',
+      'Lets a Decisions model judge pending young-domain Signup Domain Holds (abuse, legitimate or insufficient evidence) from a summary of counts and flags: domain age, mail provider class, whether the site answers with content, signup timing and network spread. It never sees emails, IPs, the domain name or site text. A confident abuse verdict confirms the hold (keeps free credits held, and refuses new signups once 3 accounts on the domain are suspended for abuse). A confident legitimate verdict releases it only when auto-release is on and every code guard passes; an auto-released domain stays watched and is re-held on a new risk signal. Each decision is recorded in the Admin Audit Log as a system action, and every other verdict leaves the hold for an admin. Paid from the platform key and budget. Off means no provider calls.',
   }),
   signupDomainHoldAssessmentConfig: makeObjectSetting({
     key: 'signupDomainHoldAssessmentConfig',
@@ -7247,7 +7275,7 @@ export const settingsMap = {
   }),
   shadowDetectionAutoGradeAfterDays: makeNumberSetting({
     key: 'shadowDetectionAutoGradeAfterDays',
-    name: 'Shadow Detections: Auto-grade Stale Signup Bursts After (days)',
+    name: 'Shadow Detections: Auto-grade Stale Signup Bursts and Fast-key Farming After (days)',
     defaultValue: 7,
     int: true,
     min: 0,
@@ -7255,7 +7283,7 @@ export const settingsMap = {
     category: 'Users',
     group: API_SERVICE_GROUPS.CREDITS.id,
     description:
-      'Ungraded signup network burst detections older than this are graded insufficient evidence by automation, unless an account in them was since suspended, reinstated or flagged by another detector, or the latest advisory assessment says anything but insufficient evidence. Automation verdicts are shown apart from admin verdicts. 0 turns it off.',
+      'Ungraded signup network burst and fast-key farming detections older than this are graded insufficient evidence by automation, unless the named account was suspended, reinstated or flagged by another detector, or the latest advisory assessment says abuse, or says legitimate automation when that account has spent credits. A fast-key farming detection also stays ungraded while a link to other accounts, its spend or sustained API-only use still backs it. Automation verdicts are shown apart from admin verdicts. 0 turns it off.',
   }),
   paymentRiskAutoRefundEnabled: makeBooleanSetting({
     key: 'paymentRiskAutoRefundEnabled',
@@ -8790,6 +8818,19 @@ export const settingsMap = {
     group: API_SERVICE_GROUPS.VOICE_SESSION.id,
     order: 20,
   }),
+  freeTierDailyVoiceMinutes: makeNumberSetting({
+    key: 'freeTierDailyVoiceMinutes',
+    name: 'Free daily voice minutes',
+    defaultValue: 10,
+    min: 0,
+    max: 1440,
+    int: true,
+    description:
+      'Minutes of ElevenLabs voice calls (realtime and Voice v2) a free account can use per UTC day. A call in progress is never cut off. 0 turns the limit off.',
+    category: 'AI',
+    group: API_SERVICE_GROUPS.VOICE_SESSION.id,
+    order: 21,
+  }),
   voiceSessionAiVoice: makeStringSetting({
     key: 'voiceSessionAiVoice',
     userReadable: true,
@@ -9087,6 +9128,18 @@ export const settingsMap = {
     category: 'Experimental',
     group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
     order: 85,
+  }),
+  // K2 Plus launch gate. When off, the public subscribe endpoint refuses checkout (the generic
+  // plan.availabilityFlag path). Admin comp-grants are unaffected (different route).
+  EnableK2Plus: makeBooleanSetting({
+    key: 'EnableK2Plus',
+    name: 'Enable K2 Plus',
+    defaultValue: false,
+    description:
+      'Enable public K2 Plus subscriptions (checkout). Off = the plan cannot be purchased; existing members are unaffected.',
+    category: 'Experimental',
+    group: API_SERVICE_GROUPS.EXPERIMENTAL.id,
+    order: 86,
   }),
   // Context Telemetry Settings
   // Note: These settings are managed in the Context Inspector tab (Admin UI)
@@ -9793,6 +9846,11 @@ export function resetContributedSettings(): void {
 export function resolveSettingDefinition(key: string): SettingDefinition<string> | undefined {
   if (isCoreSettingKey(key)) return settingsMap[key];
   return contributedSettings.get(key);
+}
+
+/** Whether only a full admin may change `key`: it is in FULL_ADMIN_SETTING_KEYS or tagged `fullAdminOnly`. */
+export function isFullAdminOnlySetting(key: string): boolean {
+  return FULL_ADMIN_SETTING_KEYS.has(key) || resolveSettingDefinition(key)?.fullAdminOnly === true;
 }
 
 export function isRegisteredSettingKey(key: string): boolean {

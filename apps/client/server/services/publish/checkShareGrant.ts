@@ -1,4 +1,4 @@
-import type { PublishScopeTier } from '@bike4mind/common';
+import type { PublishedAs, PublishScopeTier } from '@bike4mind/common';
 import type { PublishUser } from './checkScopePermission';
 import { ownerHoldsPublication } from './publicationControl';
 import {
@@ -28,6 +28,7 @@ export interface ShareGrantArtifact {
   ownerId: string;
   tier: PublishScopeTier;
   scopeId: string;
+  publishedAs: PublishedAs | null | undefined;
   accessGate?: AccessGateShape | null;
 }
 

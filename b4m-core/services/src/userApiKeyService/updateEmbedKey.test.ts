@@ -107,6 +107,19 @@ describe('userApiKeyService - updateEmbedKey', () => {
     ).rejects.toThrow();
   });
 
+  it('sets data sources deduped, clears them with an empty list, and caps them at three', async () => {
+    const repo = makeRepo(embedKey());
+    const set = await updateEmbedKey('user1', { keyId: 'key-1', dataSources: ['c1', 'c1', 'c2'] }, deps(repo));
+    expect(set.dataSources).toEqual(['c1', 'c2']);
+    expect(repo.update).toHaveBeenCalledWith({ id: 'key-1', dataSources: ['c1', 'c2'] });
+
+    const cleared = await updateEmbedKey('user1', { keyId: 'key-1', dataSources: [] }, deps(repo));
+    expect(cleared.dataSources).toEqual([]);
+    await expect(
+      updateEmbedKey('user1', { keyId: 'key-1', dataSources: ['a', 'b', 'c', 'd'] }, deps(repo))
+    ).rejects.toThrow();
+  });
+
   it('replaces the branding fields', async () => {
     const repo = makeRepo(embedKey());
 

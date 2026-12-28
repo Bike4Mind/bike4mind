@@ -118,9 +118,13 @@ export async function findOrUpdateExistingResearchData(
           ContentType: contentType,
           ContentLength: newSize,
         });
-        const committed = await commitContentRewrite({ fabFileId: existingFile.id, newSize }, adapters.db);
+        const committed = await commitContentRewrite(
+          { fabFileId: existingFile.id, newSize, filter: { filePath: existingFile.filePath } },
+          adapters.db
+        );
         if (!committed) {
-          // The row vanished (soft-deleted) after it was read: the bytes are uploaded but nothing was charged.
+          // The row was soft-deleted, or a user edit moved it to a new key, after it was read: the bytes are
+          // uploaded to a key nothing points at, and nothing was charged.
           logger?.warn?.(`Content rewrite of FabFile ${existingFile.id} matched no live row; storage not charged`);
         }
         existingFile.fileSize = newSize;

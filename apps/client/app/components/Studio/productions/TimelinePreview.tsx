@@ -3,6 +3,7 @@ import { Button, Stack } from '@mui/joy';
 import { styled } from '@mui/system';
 import {
   STUDIO_FULL_FRAME_CROP,
+  isStudioLocalFileId,
   studioClipCropFor,
   studioCropShownRect,
   type StudioAudioClip,
@@ -56,6 +57,15 @@ const Stage = styled('div')({
 });
 
 const Layer = styled('div')({ position: 'absolute', inset: 0 });
+
+const LocalMediaPlaceholder = styled(Layer)({
+  display: 'grid',
+  placeItems: 'center',
+  padding: '1rem',
+  textAlign: 'center',
+  color: studioColor('text-muted'),
+  background: studioColor('sunken'),
+});
 
 // Top left: the top right corner holds the preview's size tag.
 const ReframeControls = styled(Stack)({ position: 'absolute', top: 8, left: 8, zIndex: 1 });
@@ -333,6 +343,13 @@ const VisualClip = ({
     opacity: isActive ? clipFadeGain(clip, timeMs) : 0,
     visibility: isActive ? 'visible' : 'hidden',
   };
+  if (isStudioLocalFileId(clip.fileId)) {
+    return (
+      <LocalMediaPlaceholder style={style} data-testid={`production-preview-clip-${clip.id}-local-missing`}>
+        Only on the desktop that made it
+      </LocalMediaPlaceholder>
+    );
+  }
   if (!file?.url) return null;
   const crop = studioClipCropFor(clip, output.aspectRatio);
   // Until the source reports its size, a cropped clip shows the centre crop rather than nothing.

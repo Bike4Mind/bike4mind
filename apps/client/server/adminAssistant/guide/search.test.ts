@@ -71,8 +71,8 @@ describe('searchAdminGuide over ADMIN_GUIDE', () => {
 
   it('has nothing for a feature that does not exist', () => {
     expect(searchAdminGuide(ADMIN_GUIDE, 'What does the Lighthouse Rewards tab do?', 3)).toEqual([]);
-    // Real words, made-up feature: "user" is everywhere, but no entry is named "rewards".
-    expect(searchAdminGuide(ADMIN_GUIDE, 'What does the user rewards tab do?', 3)).toEqual([]);
+    // Real words, made-up feature: "user" is everywhere, but no entry is named "trophies".
+    expect(searchAdminGuide(ADMIN_GUIDE, 'What does the user trophies tab do?', 3)).toEqual([]);
   });
 
   it('meets verb forms with the entry that names the task', () => {

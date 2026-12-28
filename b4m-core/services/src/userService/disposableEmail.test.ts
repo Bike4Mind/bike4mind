@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import type { DisposableListSource, IAdminSettingsRepository, SignupProtection } from '@bike4mind/common';
 import {
   createSignupEmailGate,
+  findEmailsRefusedByDomainHold,
   isAdminBlockedEmailDomain,
   isDisposableEmail,
   isPrivacyRelayDomain,
@@ -228,6 +229,81 @@ describe('shouldBlockDisposableEmail with refreshed lists', () => {
       { domain: 'admin-blocked.test', sources: ['admin'] },
     ]);
     vi.restoreAllMocks();
+  });
+});
+
+describe('shouldBlockDisposableEmail with signup domain holds', () => {
+  const refusing = (...domains: string[]) => {
+    const findDomainsRefusingSignups = vi.fn(
+      async (asked: string[]) => new Set(asked.filter(domain => domains.includes(domain)))
+    );
+    const signupProtection = {
+      repository: { isOrganizationDomain: vi.fn(async (email: string) => email.endsWith('@customer-org.test')) },
+      findDomainsRefusingSignups,
+    } as unknown as SignupProtection;
+    return { signupProtection, findDomainsRefusingSignups };
+  };
+  const { adminSettings } = adminSettingsWith({});
+
+  it('refuses the held domain and its subdomains, and logs the domain with its source', async () => {
+    const log = vi.spyOn(Logger, 'info').mockImplementation(() => {});
+    const { signupProtection } = refusing('held-co.test');
+    expect(await shouldBlockDisposableEmail('x@held-co.test', { adminSettings, signupProtection })).toBe(true);
+    expect(await shouldBlockDisposableEmail('X@q9.Held-Co.test', { adminSettings, signupProtection })).toBe(true);
+    expect(log).toHaveBeenCalledWith('disposable-email-refused', {
+      event: 'disposable-email-refused',
+      domain: 'held-co.test',
+      sources: ['domain-hold'],
+    });
+    log.mockRestore();
+  });
+
+  it('refuses with blockDisposableEmails OFF, since a hold is not a disposable-list hit', async () => {
+    const { adminSettings: toggledOff } = adminSettingsWith({ blockDisposableEmails: 'false' });
+    const { signupProtection } = refusing('held-co.test');
+    expect(await shouldBlockDisposableEmail('x@held-co.test', { adminSettings: toggledOff, signupProtection })).toBe(
+      true
+    );
+  });
+
+  it('allows a domain with no refusing hold, and refuses again only while the hold does', async () => {
+    const { signupProtection, findDomainsRefusingSignups } = refusing('held-co.test');
+    expect(await shouldBlockDisposableEmail('x@ordinary.test', { adminSettings, signupProtection })).toBe(false);
+    findDomainsRefusingSignups.mockResolvedValue(new Set());
+    expect(await shouldBlockDisposableEmail('x@held-co.test', { adminSettings, signupProtection })).toBe(false);
+  });
+
+  it('never refuses a public provider, privacy relay, organization or internal staff domain', async () => {
+    vi.stubEnv('NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS', 'staff-co.test');
+    const { signupProtection } = refusing(
+      'gmail.com',
+      'outlook.com',
+      '33mail.com',
+      'customer-org.test',
+      'staff-co.test'
+    );
+    for (const domain of ['gmail.com', 'outlook.com', '33mail.com', 'customer-org.test', 'staff-co.test']) {
+      expect(await shouldBlockDisposableEmail(`x@${domain}`, { adminSettings, signupProtection })).toBe(false);
+    }
+    vi.unstubAllEnvs();
+  });
+
+  it('fails closed when the hold read throws', async () => {
+    const { signupProtection, findDomainsRefusingSignups } = refusing();
+    findDomainsRefusingSignups.mockRejectedValue(new Error('db down'));
+    await expect(shouldBlockDisposableEmail('x@ordinary.test', { adminSettings, signupProtection })).rejects.toThrow(
+      'db down'
+    );
+  });
+
+  it('answers a batch with one read, returning the addresses as given', async () => {
+    const { signupProtection, findDomainsRefusingSignups } = refusing('held-co.test');
+    const emails = ['a@held-co.test', 'b@sub.held-co.test', 'c@ordinary.test', 'not-an-email'];
+    expect(await findEmailsRefusedByDomainHold(emails, signupProtection)).toEqual(
+      new Set(['a@held-co.test', 'b@sub.held-co.test'])
+    );
+    expect(findDomainsRefusingSignups).toHaveBeenCalledExactlyOnceWith(['held-co.test', 'ordinary.test']);
+    expect(await findEmailsRefusedByDomainHold(emails, undefined)).toEqual(new Set());
   });
 });
 

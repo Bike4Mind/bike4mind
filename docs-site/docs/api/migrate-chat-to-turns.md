@@ -72,7 +72,7 @@ Turns request fields are snake_case.
 | `temperature` | `temperature` | Unchanged. |
 | `public_lakes` | `public_lakes` | Unchanged. |
 
-Turns also accepts fields `/api/chat` does not have: `top_p`, `thinking` (`{ "enabled", "budget_tokens" }`) and `fab_file_ids`.
+Turns also accepts fields `/api/chat` does not have: `top_p`, `thinking` (`{ "enabled", "budget_tokens" }`), `fab_file_ids` and `project_id` (an API key needs `projects:read` and `files:read` to send it).
 
 ## Fields with no equivalent
 

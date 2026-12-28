@@ -25,6 +25,7 @@ import {
   type AbuseAssessmentAccount,
   type AbuseAssessmentAccountProfile,
   type AbuseAssessmentAccountEvidence,
+  type AbuseAssessmentCampaignFacts,
   type AbuseAssessmentFeatureSummary,
   type AbuseAssessmentGroupEvidence,
   type AbuseAssessmentRequestActivity,
@@ -36,6 +37,7 @@ import {
   type RiskEvidenceSummary,
   type ShadowDetectionItem,
 } from '@bike4mind/common';
+import { matchedSetupGroup } from '../campaignFacts/matchedSetupGroup';
 
 const providerSummarySchema = abuseAssessmentFeatureSummarySchema.extend({
   evidenceVersion: z.literal(ABUSE_ASSESSMENT_EVIDENCE_VERSION),
@@ -219,7 +221,10 @@ function projectCampaign(detection: ShadowDetectionItem, kept: AbuseAssessmentAc
       relationship: entry.relationship,
       axis: ACCOUNT_CAMPAIGN_AXIS_OF[entry.relationship],
       population: entry.population,
-      memberRefs: memberRefs(entry.userIds),
+      // The lifecycle entry lists everyone with any match; only accounts that all matched each other count.
+      memberRefs: memberRefs(
+        entry.relationship === 'lifecycle' ? matchedSetupGroup(group.links, new Set(order.keys())) : entry.userIds
+      ),
     }))
     .filter(entry => entry.memberRefs.length >= 2);
   return {
@@ -251,10 +256,13 @@ export function buildFeatureSummary({
   detection,
   accounts,
   group,
+  campaignFacts = null,
 }: {
   detection: ShadowDetectionItem;
   accounts: readonly AssessedAccountSource[];
   group: AbuseAssessmentGroupEvidence | null;
+  /** Over every account on the detection, the ones past the cap included; null when unreadable. */
+  campaignFacts?: AbuseAssessmentCampaignFacts | null;
 }): AbuseAssessmentFeatureSummary {
   const byId = new Map(accounts.map(account => [account.id, account]));
   const included = detection.userIds.slice(0, ABUSE_ASSESSMENT_MAX_ACCOUNTS);
@@ -281,6 +289,7 @@ export function buildFeatureSummary({
           })),
       },
       accounts: kept,
+      campaignFacts,
       completionSequence: projectCompletionSequence(detection, kept),
       completionSynchrony: projectCompletionSynchrony(detection, kept),
       accountsOmitted: detection.userIds.length - kept.length,

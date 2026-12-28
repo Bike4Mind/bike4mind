@@ -10,16 +10,38 @@
 //      by default).
 import disposableDomains from 'disposable-domains' with { type: 'json' };
 import {
+  DISALLOWED_SIGNUP_RULE_DOMAINS,
   emailDomainCandidates,
   emailDomainOf,
   IAdminSettingsRepository,
   isEmailInDomains,
   parseInternalStaffDomains,
   partitionDomainList,
+  personalEmailProviders,
+  regionalPersonalEmailProviders,
   settingsMap,
 } from '@bike4mind/common';
-import type { DisposableListSource, DisposableRefusalSource, SignupProtection } from '@bike4mind/common';
+import type {
+  DisposableListSource,
+  DisposableRefusalSource,
+  SignupProtection,
+  SignupProtectionRepository,
+} from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
+import { signupDomain } from './signupBurstDetector';
+
+// Re-exported so API routes that match a hold to an address can load both from this one subpath.
+export { signupDomain };
+
+/**
+ * Never held. The disposable-list refresh job also drops these, and PRIVACY_RELAY_DOMAINS below, from
+ * the upstream lists.
+ */
+export const PUBLIC_MAILBOX_DOMAINS: ReadonlySet<string> = new Set([
+  ...DISALLOWED_SIGNUP_RULE_DOMAINS,
+  ...personalEmailProviders,
+  ...regionalPersonalEmailProviders,
+]);
 
 /**
  * Privacy alias forwarders: real users hide a real inbox behind them, so they are never treated as
@@ -94,12 +116,50 @@ export const isAdminBlockedEmailDomain = async (
   return isEmailInDomains(email, blockedDomainsFrom(setting?.settingValue));
 };
 
+/** Domains a signup domain hold never applies to, whatever its status: public mail, internal staff and organizations. */
+export const isDomainHoldExempt = async (
+  email: string,
+  repository: Pick<SignupProtectionRepository, 'isOrganizationDomain'>
+): Promise<boolean> =>
+  isEmailInDomains(email, PUBLIC_MAILBOX_DOMAINS) ||
+  isEmailInDomains(email, new Set(parseInternalStaffDomains(process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS))) ||
+  (await repository.isOrganizationDomain(email));
+
+/**
+ * Which of `emails` a confirmed signup domain hold refuses as a new signup. Holds are keyed on the
+ * registrable domain, so any subdomain matches. The signup gate and the admin labels all read this,
+ * so an admin sees what signup does. A failed read throws.
+ */
+export const findEmailsRefusedByDomainHold = async (
+  emails: readonly string[],
+  signupProtection: SignupProtection | undefined
+): Promise<Set<string>> => {
+  if (!signupProtection?.findDomainsRefusingSignups) return new Set();
+  const held = emails.flatMap(email => {
+    const domain = signupDomain(email);
+    return domain ? [{ email, domain }] : [];
+  });
+  if (held.length === 0) return new Set();
+  const refusing = await signupProtection.findDomainsRefusingSignups([...new Set(held.map(({ domain }) => domain))]);
+  const refused = await Promise.all(
+    held
+      .filter(({ domain }) => refusing.has(domain))
+      .map(async ({ email }) => {
+        const exempt =
+          isEmailInDomains(email, PRIVACY_RELAY_DOMAINS) ||
+          (await isDomainHoldExempt(email, signupProtection.repository));
+        return exempt ? [] : [email];
+      })
+  );
+  return new Set(refused.flat());
+};
+
 /**
  * The anti-sybil gate for credit-bearing signups: true when the email is on an admin-blocked
- * domain, or is disposable and the blockDisposableEmails setting (default ON) is enabled. Disposable
- * means the static package list or, when `signupProtection` carries the refreshed lists, a
- * reject-tier source (REJECT_TIER_SOURCES). A refreshed-list hit never rejects an organization or
- * internal staff domain, since those lists change daily without review. The admin list applies
+ * domain, on a domain whose confirmed hold refuses signups (findEmailsRefusedByDomainHold), or is
+ * disposable and the blockDisposableEmails setting (default ON) is enabled. Disposable means the static
+ * package list or, when `signupProtection` carries the refreshed lists, a reject-tier source (REJECT_TIER_SOURCES). A refreshed-list hit never rejects an organization or
+ * internal staff domain, since those lists change daily without review. The admin list and holds apply
  * regardless of that toggle, which exists to work around a false positive in the lists. A failed
  * list read throws, so callers fail closed. Shared by registerUser, the OAuth signup gate in
  * apps/client/server/utils/auth/verifyCallback.ts and the free-credit eligibility check in
@@ -122,6 +182,7 @@ const disposableRefusalSources = async (
   { adminSettings, signupProtection }: { adminSettings: IAdminSettingsRepository; signupProtection?: SignupProtection }
 ): Promise<DisposableRefusalSource[] | null> => {
   if (await isAdminBlockedEmailDomain(email, { adminSettings })) return ['admin'];
+  if ((await findEmailsRefusedByDomainHold([email], signupProtection)).size > 0) return ['domain-hold'];
   const listed = isDisposableEmail(email);
   const repository = signupProtection?.repository;
   if (!listed && !repository?.disposableSources) return null;
@@ -156,7 +217,7 @@ const recordRefusal = async (
 /**
  * shouldBlockDisposableEmail as a sync predicate over settings read once, for callers that check
  * many emails in a loop (packages/scripts/backfillOAuthStartingGrant.ts). Static and admin lists
- * only: it does not see the refreshed reject-tier lists.
+ * only: it does not see the refreshed reject-tier lists or signup domain holds.
  */
 export const createSignupEmailGate = async (
   adminSettings: IAdminSettingsRepository

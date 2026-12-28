@@ -1,4 +1,5 @@
 import type { StudioCompositionContent, StudioCompositionReferences } from './composition';
+import { studioLocalFileMedia } from './timeline';
 import {
   validateStudioTimeline,
   type StudioFileMediaKind,
@@ -82,6 +83,13 @@ const validateFileReferences = (
     ]),
   ];
   return references.flatMap(({ fileId, path, kinds }): StudioCompositionIssue[] => {
+    // A local file is on the user's own disk, so there is no access to check; its id names its kind.
+    const local = studioLocalFileMedia(fileId);
+    if (local) {
+      return kinds && !kinds.includes(local.kind)
+        ? [{ code: 'unsupported_file_kind', path, message: `A ${local.kind} file cannot be used here` }]
+        : [];
+    }
     if (knownFileIds && !knownFileIds.has(fileId)) {
       return [{ code: 'unknown_file', path, message: 'References a file that is missing or not yours' }];
     }

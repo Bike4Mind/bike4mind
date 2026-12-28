@@ -23,7 +23,9 @@ const {
   listed,
   countByStatus,
   settings,
+  refusing,
 } = vi.hoisted(() => ({
+  refusing: vi.fn(async (_domains: string[]) => new Set<string>()),
   handlers: {} as Record<string, (req: unknown, res: unknown) => Promise<void>>,
   listed: vi.fn(async (_filter: unknown, _page: number, _limit: number): Promise<unknown[]> => []),
   countByStatus: vi.fn(async (_filter: unknown) => ({ pending: 0, blocked: 0, released: 0, all: 0 })),
@@ -79,7 +81,8 @@ vi.mock('@bike4mind/database', () => {
   return {
     adminSettingsRepository: {},
     signupDomainHoldListRepository: { list: listed, countByStatus },
-    SignupDomainReviewModel: { findOneAndUpdate: reviewUpdate, findOne: reviewFind },
+    signupDomainReviewRepository: { decideAsAdmin: reviewUpdate },
+    SignupDomainReviewModel: { findOne: reviewFind },
     DomainIntelligenceModel: { estimatedDocumentCount: async () => 12 },
     disposableDomainRepository: {
       getDisposableSourceStatus: async () => [
@@ -94,6 +97,12 @@ vi.mock('@bike4mind/database', () => {
 vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
   recordAdminActionFromRequest: recordAudit,
   isSelfOrImpersonator: (user: { id?: string } | undefined, id: string) => user?.id === id,
+}));
+vi.mock('@bike4mind/server-utils/auth/signupProtection', () => ({
+  signupProtection: {
+    repository: { isOrganizationDomain: async (email: string) => email.endsWith('@customer-org.test') },
+    findDomainsRefusingSignups: refusing,
+  },
 }));
 vi.mock('@bike4mind/server-utils/auth/pendingFreeCredits', () => ({
   isEligibleForFreeCredits: eligible,
@@ -191,6 +200,52 @@ describe('signup domain hold listing', () => {
         { source: 'curated', count: 3 },
         { source: 'aggregate', count: 0, lastError: 'HTTP 503' },
       ],
+    });
+  });
+  describe('signup refusal per blocked hold', () => {
+    const row = (domain: string, status = 'blocked') => ({
+      domain,
+      status,
+      reason: 'pattern',
+      triggeredAt: new Date('2026-01-01'),
+      cohortUserIds: [],
+      sampleEmails: [],
+      signupCount: 5,
+    });
+    const list = async (rows: unknown[]) => {
+      listed.mockResolvedValueOnce(rows);
+      const { req, res } = createMocks({ method: 'GET', query: { status: 'all' } });
+      const logger = { warn: vi.fn() };
+      Object.assign(req, { user: { id: 'admin-1', isAdmin: true }, logger });
+      await handlers.get(req, res);
+      const { data } = res._getJSONData() as { data: { domain: string; signupsRefused?: boolean }[] };
+      return { logger, refused: data.map(({ domain, signupsRefused }) => [domain, signupsRefused]) };
+    };
+
+    it('says whether signup refuses each blocked domain, and nothing on other statuses', async () => {
+      refusing.mockResolvedValueOnce(new Set(['refused.test', 'customer-org.test']));
+      const { refused } = await list([
+        row('refused.test'),
+        row('credits-only.test'),
+        row('customer-org.test'),
+        row('pending.test', 'held_pending_review'),
+        row('released.test', 'released'),
+      ]);
+      expect(refused).toEqual([
+        ['refused.test', true],
+        ['credits-only.test', false],
+        ['customer-org.test', false],
+        ['pending.test', undefined],
+        ['released.test', undefined],
+      ]);
+      expect(refusing).toHaveBeenLastCalledWith(['refused.test', 'credits-only.test', 'customer-org.test']);
+    });
+
+    it('still lists the holds, unmarked, when the refusal read fails', async () => {
+      refusing.mockRejectedValueOnce(new Error('db down'));
+      const { refused, logger } = await list([row('refused.test')]);
+      expect(refused).toEqual([['refused.test', undefined]]);
+      expect(logger.warn).toHaveBeenCalledOnce();
     });
   });
   it('returns the advisory assessment stored on a hold', async () => {
@@ -296,20 +351,7 @@ describe('signup domain hold decisions', () => {
   it('releases only verified pending users from the reviewed domain and reports remaining work', async () => {
     const { req, res } = makeRequest({ domain: 'example.net', action: 'release' });
     await handlers.post(req, res);
-    expect(reviewUpdate).toHaveBeenCalledWith(
-      {
-        domain: 'example.net',
-        $or: [
-          { status: { $in: ['held_pending_review', 'blocked'] } },
-          { status: 'released', autoDecision: { $exists: true } },
-        ],
-      },
-      {
-        $set: { status: 'released', reviewedBy: 'admin-1', reviewedAt: expect.any(Date) },
-        $unset: { autoDecision: 1 },
-      },
-      { returnDocument: 'before' }
-    );
+    expect(reviewUpdate).toHaveBeenCalledWith('example.net', 'released', 'admin-1', expect.any(Date));
     const filter = find.mock.calls[0][0];
     expect(filter).toMatchObject({ emailVerified: true, tags: PENDING_FREE_CREDITS_TAG });
     const domainMatch = new RegExp(filter.email.$regex, filter.email.$options);
@@ -390,12 +432,7 @@ describe('signup domain hold decisions', () => {
     const { req, res } = makeRequest({ domain: 'example.net', action: 'release' });
     await handlers.post(req, res);
     expect(res._getStatusCode()).toBe(200);
-    const [filter, update] = reviewUpdate.mock.calls[0];
-    expect(filter.$or[0].status.$in).toContain('blocked');
-    expect(update).toMatchObject({
-      $set: { status: 'released', reviewedBy: 'admin-1' },
-      $unset: { autoDecision: 1 },
-    });
+    expect(reviewUpdate).toHaveBeenCalledWith('example.net', 'released', 'admin-1', expect.any(Date));
     expect(release).toHaveBeenCalled();
     expect(recordAudit).toHaveBeenCalledWith(
       req,
@@ -503,10 +540,7 @@ describe('signup domain hold decisions', () => {
     const { req, res } = makeRequest({ domain: 'example.net', action: 'confirm' });
     await handlers.post(req, res);
     expect(res._getJSONData()).toMatchObject({ status: 'blocked' });
-    const [filter, update] = reviewUpdate.mock.calls[0];
-    // Only an automated release is open to an admin's Confirm; an admin's own release is not matched.
-    expect(filter.$or).toContainEqual({ status: 'released', autoDecision: { $exists: true } });
-    expect(update).toMatchObject({ $set: { status: 'blocked', reviewedBy: 'admin-1' }, $unset: { autoDecision: 1 } });
+    expect(reviewUpdate).toHaveBeenCalledWith('example.net', 'blocked', 'admin-1', expect.any(Date));
     expect(recordAudit).toHaveBeenCalledWith(
       req,
       expect.objectContaining({
@@ -529,10 +563,7 @@ describe('signup domain hold decisions', () => {
     const { req, res } = makeRequest({ domain: 'example.net', action: 'release', overrideAutoDecision: true });
     await handlers.post(req, res);
     expect(res._getStatusCode()).toBe(200);
-    expect(reviewUpdate.mock.calls[0][1]).toMatchObject({
-      $set: { status: 'released', reviewedBy: 'admin-1' },
-      $unset: { autoDecision: 1 },
-    });
+    expect(reviewUpdate).toHaveBeenCalledWith('example.net', 'released', 'admin-1', expect.any(Date));
     expect(recordAudit).toHaveBeenCalledWith(
       req,
       expect.objectContaining({
@@ -565,7 +596,7 @@ describe('signup domain hold decisions', () => {
     expect(recordAudit).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalled();
   });
-  it('records the overridden policy when an admin confirms an auto-confirmed hold', async () => {
+  it('makes an automated block an admin decision when an admin confirms it, and audits it', async () => {
     reviewUpdate.mockResolvedValue({
       domain: 'example.net',
       status: 'blocked',
@@ -574,9 +605,14 @@ describe('signup domain hold decisions', () => {
     });
     const { req, res } = makeRequest({ domain: 'example.net', action: 'confirm' });
     await handlers.post(req, res);
+    expect(reviewUpdate).toHaveBeenCalledWith('example.net', 'blocked', 'admin-1', expect.any(Date));
+    expect(res._getJSONData()).toMatchObject({ status: 'blocked', creditsReleased: 0 });
+    expect(release).not.toHaveBeenCalled();
+    expect(recordAudit).toHaveBeenCalledTimes(1);
     expect(recordAudit).toHaveBeenCalledWith(
       req,
       expect.objectContaining({
+        action: 'signup_domain_hold.confirmed',
         details: { reason: 'disposable-aggregate', overrodeAutoDecision: 'disposable-aggregate-rule' },
       })
     );
@@ -584,7 +620,7 @@ describe('signup domain hold decisions', () => {
   it('confirmation grants no credits', async () => {
     const { req, res } = makeRequest({ domain: 'example.net', action: 'confirm' });
     await handlers.post(req, res);
-    expect(reviewUpdate.mock.calls[0][1]).toMatchObject({ $set: { status: 'blocked' } });
+    expect(reviewUpdate).toHaveBeenCalledWith('example.net', 'blocked', 'admin-1', expect.any(Date));
     expect(res._getJSONData()).toMatchObject({ status: 'blocked' });
     expect(release).not.toHaveBeenCalled();
     expect(find).not.toHaveBeenCalled();

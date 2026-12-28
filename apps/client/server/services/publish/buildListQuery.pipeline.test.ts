@@ -76,7 +76,11 @@ const USER = 'user-1';
 const MINE_SCOPE = {
   deletedAt: null,
   ownerId: USER,
-  $or: [{ tier: { $ne: 'organization' } }, { scopeId: { $in: ['org-1'] } }],
+  $or: [
+    { tier: { $ne: 'organization' } },
+    { scopeId: { $in: ['org-1'] }, publishedAs: { $ne: 'organization' } },
+    { scopeId: { $in: [] }, publishedAs: 'organization' },
+  ],
 };
 
 /** A sentinel the visibility mock returns, so the default-branch case below can assert it stays

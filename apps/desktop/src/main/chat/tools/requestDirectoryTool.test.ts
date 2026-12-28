@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { toolProtectedLocations } from '../protectedLocations';
 import { withRealPath } from './paths';
 import { broadPathWarning, inspectDirectory, inspectDirectoryRequest, requestDirectory } from './requestDirectoryTool';
 
@@ -25,6 +26,18 @@ describe('inspectDirectoryRequest', () => {
 
   it('asks for an existing folder, expanding ~', async () => {
     await expect(inspect('~/notes')).resolves.toEqual({ kind: 'ask', path: wanted, reason: 'Edit the skill file.' });
+  });
+
+  // The host gives request_directory the tool locations (host/protection.ts), which hold the app's data, not the
+  // Claude config folder: its working state is asked for like any folder.
+  it('asks for a Claude working-state folder under the protected paths the host passes', async () => {
+    const orchestrations = join(home, '.claude', 'orchestrations');
+    await mkdir(orchestrations, { recursive: true });
+    const protectedPaths = [...toolProtectedLocations(join(base, 'userData'), { warn: () => {} }).paths()];
+    await expect(inspect('~/.claude/orchestrations', { protectedPaths })).resolves.toMatchObject({
+      kind: 'ask',
+      path: orchestrations,
+    });
   });
 
   /** The same checks back `/add-dir`, which has a path but no reason to give. */

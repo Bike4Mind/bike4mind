@@ -24,7 +24,7 @@ export function untrustToolMessage(toolName: string, result: UntrustToolResult, 
   if (lists.length > 0) {
     return `✅ Tool '${toolName}' removed from the ${lists.join(' and ')} trusted list${lists.length > 1 ? 's' : ''}.${next}`;
   }
-  // A team-wide /trust, or a trust that could not be saved, lives only in the session.
+  // A trust that could not be saved lives only in the session.
   if (session.wasTrusted) {
     return `✅ Tool '${toolName}' is no longer trusted in this session; it was not in the global or project-local list.${next}`;
   }

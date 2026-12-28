@@ -69,6 +69,20 @@ export class GearPromotionEarningRepository extends BaseRepository<IGearPromotio
     );
     return updated.modifiedCount === 1;
   }
+
+  /**
+   * Takes `credits` off the person's total for the campaign, flooring at 0: the reverse of reserve().
+   * Never creates a row; returns false when the person has none. Run it inside the reset's transaction.
+   */
+  async release(campaignRef: CampaignRef, userId: string, credits: number): Promise<boolean> {
+    // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; $max keeps credits at its min of 0
+    const result = await this.model.updateOne(
+      campaignFilter(campaignRef, userId),
+      [{ $set: { credits: { $max: [0, { $subtract: [{ $ifNull: ['$credits', 0] }, credits] }] } } }],
+      { updatePipeline: true }
+    );
+    return result.matchedCount === 1;
+  }
 }
 
 export const gearPromotionEarningRepository = new GearPromotionEarningRepository(GearPromotionEarning);

@@ -156,6 +156,8 @@ export const USER_LIMIT_EVENT_KINDS = [
   'new_account_hourly_cap',
   'new_account_daily_cap',
   'free_tier_daily_cap',
+  'voice_free_daily_limit',
+  'voice_free_paused',
   'model_requires_paid_plan',
   'insufficient_credits',
   'api_key_spend_cap',

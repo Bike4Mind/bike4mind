@@ -2,10 +2,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildDirectorSystemContext, directorContextLead } from '@bike4mind/common';
 import {
   DIRECT_ONE_TURN_RULE,
+  LOCAL_FILM_SCENES_RULE,
+  LOCAL_SCENES_RULE,
   directLocalStepsRule,
   loadDirectorBriefing,
   withDirectorContext,
 } from './directedSession';
+import { pickSceneTemplate } from './productions/localGeneration/sceneStyle';
 
 const ID = 'a'.repeat(24);
 
@@ -53,6 +56,34 @@ describe('directed session', () => {
     expect(local).toMatch(/run on the user's computer and spend no credits: clips/);
     const cloud = String(withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, []).content);
     expect(cloud).toBe(`base\n\n${buildDirectorSystemContext(ID)} ${DIRECT_ONE_TURN_RULE}`);
+  });
+
+  it('says what rendered local shots can show, only when the key frames are rendered', () => {
+    const context = (localScenes: boolean) =>
+      String(
+        withDirectorContext({ role: 'system', content: 'base' }, ID, undefined, ['images'], null, 'kit', localScenes)
+          .content
+      );
+    expect(context(true)).toContain(`${LOCAL_SCENES_RULE}\n\nkit`);
+    expect(context(false)).not.toContain(LOCAL_SCENES_RULE);
+  });
+
+  it('asks a local short film for no hook or call to action', () => {
+    const film = { template: 'short_film' as const, durationMs: 60_000 };
+    const content = String(
+      withDirectorContext({ role: 'system', content: 'base' }, ID, film, ['images'], null, undefined, true).content
+    );
+    expect(content).toContain(LOCAL_FILM_SCENES_RULE);
+    expect(content).not.toContain(LOCAL_SCENES_RULE);
+    expect(LOCAL_FILM_SCENES_RULE).not.toMatch(/hook|call to action/);
+  });
+
+  it('names intents the scene templates recognise', () => {
+    const screens = { screens: true };
+    const pick = (intent: string) =>
+      pickSceneTemplate({ text: { headline: 'Hi' }, intent, index: 1, count: 4 }, screens);
+    for (const intent of ['hook', 'feature', 'call to action']) expect(LOCAL_SCENES_RULE).toContain(`"${intent}"`);
+    expect(['hook', 'feature', 'call to action'].map(pick)).toEqual(['kinetic-headline', 'product-screen', 'end-card']);
   });
 
   it('leaves an undirected session alone', () => {

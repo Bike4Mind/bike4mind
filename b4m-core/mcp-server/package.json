@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/mcp-server",
-  "version": "0.11.3",
+  "version": "0.11.4",
   "description": "Transport-agnostic Bike4Mind MCP tool framework shared by the stdio and hosted servers",
   "publishConfig": {
     "access": "restricted"
@@ -44,6 +44,6 @@
     "@bike4mind/common": "workspace:*",
     "@bike4mind/sdk": "workspace:*",
     "@modelcontextprotocol/server": "2.5.0",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   }
 }

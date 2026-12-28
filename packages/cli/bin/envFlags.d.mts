@@ -15,3 +15,5 @@ export interface SplitEnvFlags {
 }
 
 export declare function splitEnvFlags(args: string[]): SplitEnvFlags;
+
+export declare function isNoFlagSet(argv: Record<string, unknown>, name: string): boolean;

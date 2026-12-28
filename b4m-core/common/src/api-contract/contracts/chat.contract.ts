@@ -159,7 +159,7 @@ export const chatContract = defineEndpoint({
     403: {
       description:
         'The API key does not hold any of the required scopes, the account is suspended (`errorCode: "account_suspended"`), ' +
-        'a free-tier account named a model outside the free-tier allowlist (`errorCode: "model_requires_subscription"`), ' +
+        'a free-tier account named a model that is not free, or not free to API key calls (`errorCode: "model_requires_subscription"`), ' +
         'organization-policy preflight refuses the model (`errorCode: "org_model_not_allowed"`), or an API-key ' +
         `caller named a built-in tool the organization does not allow (\`errorCode: "org_tool_not_allowed"\`), or a ` +
         'call made with an MCP key named a `sessionId` the caller does not own (`errorCode: "notebook_not_owned"`). ' +

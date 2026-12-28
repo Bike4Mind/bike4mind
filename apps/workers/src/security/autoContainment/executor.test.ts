@@ -175,6 +175,7 @@ function makeDeps(config: Partial<AutoContainmentConfig> = {}, slot = true, deci
   const deps = {
     loadConfig: vi.fn(async () => AutoContainmentConfigSchema.parse(config)),
     findDetection: vi.fn(async (): Promise<ShadowDetectionItem | null> => detection),
+    findStillActiveMembers: vi.fn(async (): Promise<string[]> => []),
     decisions,
     takeHourlySlot: vi.fn(async (_mode: Row['mode'], _maxPerHour: number, _tier?: string) => slot),
     contain: vi.fn(async (): Promise<AdminUsersBulkResult | null> => bulkResult),
@@ -225,6 +226,28 @@ describe('applyAutoContainment', () => {
     });
     expect(stored[0]).toMatchObject({ outcome: 'contained', batchId: 'batch-1', error: null });
     expect(run).toMatchObject({ status: 'decided', decision: { outcome: 'contained', batchId: 'batch-1' } });
+  });
+
+  it('only records a shadow decision for the active members of a suspension-confirmed detection, even in enforce mode', async () => {
+    const { deps, stored } = makeDeps({ mode: 'enforce' });
+    deps.findDetection.mockResolvedValue({
+      ...detection,
+      userIds: ['user-1', 'user-2', 'user-3'],
+      verdict: 'confirmed_abuse',
+      verdicts: [
+        { verdict: 'confirmed_abuse', reason: 'r', reviewerId: 'admin', reviewedAt: NOW, source: 'suspension' },
+      ],
+      revision: 1,
+    });
+    deps.findStillActiveMembers.mockResolvedValue(['user-2', 'user-3']);
+
+    await applyAutoContainment(assessment, deps);
+
+    expect(stored).toEqual([
+      expect.objectContaining({ mode: 'shadow', outcome: 'would_contain', userIds: ['user-2', 'user-3'], revision: 1 }),
+    ]);
+    expect(deps.contain).not.toHaveBeenCalled();
+    expect(deps.applyHold).not.toHaveBeenCalled();
   });
 
   it('records failed when the bulk path fails for an account or throws', async () => {

@@ -115,7 +115,7 @@ const LINE_BREAK = /[\r\n\u2028\u2029]/;
 /**
  * Whether a parked call may be answered "approve once" or "deny" from the menu bar or the mini
  * window. An allow-list: anything with a warning, a reason the gate gave for asking, an irreversible
- * effect, a choice, parts, a diff, a card of its own, or a gate floor that asks in every mode is
+ * effect, a choice, parts, a diff, a card of its own, or a call that only its own app card may answer is
  * reviewed in the app, where the full card shows it. The summary is one short line, so a call whose
  * detail is missing or runs past it (a second line, or more than QUICK_SUMMARY_MAX characters) is never quick.
  */

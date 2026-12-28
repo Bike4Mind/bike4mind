@@ -223,24 +223,76 @@ export const signupDomainHoldListRepository = {
   },
 };
 
-/** Queue operations for the automated hold triage (apps/workers/src/cron/signupDomainHoldTriage.ts). */
+/** Holds an admin confirmed blocked on review; an automated confirmation (autoDecision set) never counts. */
+const ADMIN_BLOCKED = {
+  status: 'blocked',
+  reviewedBy: { $type: 'string', $ne: '' },
+  autoDecision: { $exists: false },
+} as const;
+
+/** Hold decisions: an admin's, and the automated triage's (apps/workers/src/cron/signupDomainHoldTriage.ts). */
 export const signupDomainReviewRepository = {
   /**
-   * The first of `candidates` (most specific first, as emailDomainCandidates lists them) an admin
-   * confirmed blocked on review; an automated confirmation (autoDecision set) never counts. Null when none.
+   * The first of `candidates` (most specific first, as emailDomainCandidates lists them) that an
+   * admin blocked. Null when none.
    */
   async findAdminBlockedDomain(candidates: readonly string[]): Promise<string | null> {
     if (candidates.length === 0) return null;
     const rows = await SignupDomainReviewModel.find({
       domain: { $in: [...candidates] },
-      status: 'blocked',
-      reviewedBy: { $type: 'string', $ne: '' },
-      autoDecision: { $exists: false },
+      ...ADMIN_BLOCKED,
     })
       .select('domain')
       .lean();
     const blocked = new Set(rows.map(row => row.domain));
     return candidates.find(candidate => blocked.has(candidate)) ?? null;
+  },
+  /** Which of `domains` an admin blocked. Exact match on the hold's registrable domain. */
+  async findAdminBlockedDomains(domains: readonly string[]): Promise<Set<string>> {
+    if (domains.length === 0) return new Set();
+    const rows = await SignupDomainReviewModel.find({ domain: { $in: [...domains] }, ...ADMIN_BLOCKED })
+      .select('domain')
+      .maxTimeMS(20_000)
+      .lean();
+    return new Set(rows.map(row => row.domain));
+  },
+  /** Which of `domains` an automated policy blocked and no admin has decided since. */
+  async findAutoBlockedDomains(domains: readonly string[]): Promise<Set<string>> {
+    if (domains.length === 0) return new Set();
+    const rows = await SignupDomainReviewModel.find({
+      domain: { $in: [...domains] },
+      status: 'blocked',
+      autoDecision: { $exists: true },
+    })
+      .select('domain')
+      .maxTimeMS(20_000)
+      .lean();
+    return new Set(rows.map(row => row.domain));
+  },
+  /**
+   * Settles a hold as an admin and clears any automated marker, so it counts as an admin decision. Matches
+   * pending and automated holds; an admin's own release is final, and an admin's own block can only be released.
+   * Returns the hold as it was before, or null when nothing matched.
+   */
+  async decideAsAdmin(
+    domain: string,
+    status: 'blocked' | 'released',
+    adminId: string,
+    decidedAt: Date
+  ): Promise<SignupDomainReview | null> {
+    const adminBlockIsOpen = status === 'released';
+    return SignupDomainReviewModel.findOneAndUpdate(
+      {
+        domain,
+        $or: [
+          { status: 'held_pending_review' },
+          { status: 'blocked', ...(adminBlockIsOpen ? {} : { autoDecision: { $exists: true } }) },
+          { status: 'released', autoDecision: { $exists: true } },
+        ],
+      },
+      { $set: { status, reviewedBy: adminId, reviewedAt: decidedAt }, $unset: { autoDecision: 1 } },
+      { returnDocument: 'before', runValidators: true }
+    ).lean();
   },
   /** Oldest first, so a backlog drains in order across runs. */
   async listPending(reason: string, limit: number): Promise<SignupDomainReview[]> {

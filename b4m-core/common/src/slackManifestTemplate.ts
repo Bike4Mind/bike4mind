@@ -9,6 +9,7 @@
  * - Comparing live manifests to detect drift
  * - Merging updates into live manifests without overwriting user customizations
  */
+import { SLACK_USER_SCOPES } from './slack/userLink';
 
 export interface ControlledManifestFields {
   oauth_config: {
@@ -127,8 +128,8 @@ export function getControlledScopes(): { bot: string[]; user: string[] } {
     ],
     // No Sign in with Slack scopes (identity.*, openid): Slack rejects them alongside any other scope, which
     // breaks the app-settings "Reinstall to workspace" button. The user-link flow reads authed_user.id
-    // instead; see SLACK_USER_SCOPES in b4m-core/slack/src/user-link-helpers.ts.
-    user: ['reminders:write', 'search:read'],
+    // instead; see SLACK_USER_SCOPES in ./slack/userLink.ts, which the user-link OAuth also requests.
+    user: [...SLACK_USER_SCOPES],
   };
 }
 

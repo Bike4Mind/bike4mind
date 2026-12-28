@@ -176,7 +176,7 @@ export function pickEffectiveEnabledTools(
   const chosen = chooseToolbelt(payloadEnabledTools, profile, payloadIsAmbient);
   const denied = new Set(profile.deniedTools);
   const permitted = chosen.filter(t => !denied.has(t));
-  if (!lakeToolsPairable(payloadEnabledTools, profile, payloadIsAmbient)) return permitted;
+  if (!toolbeltIsDefaultSelection(payloadEnabledTools, profile, payloadIsAmbient)) return permitted;
   return pairDataLakeTools(permitted, { withCreate: hasApprover }).filter(t => !denied.has(t));
 }
 
@@ -209,8 +209,12 @@ export function resolveInvocationEnabledTools(input: {
     : (input.payloadEnabledTools ?? []);
 }
 
-/** True when the belt is the admin default (optionally unioned with ambient picks), not an explicit selection. */
-function lakeToolsPairable(
+/**
+ * True when the belt is the admin default (optionally unioned with ambient picks), not an explicit
+ * selection. Only such a belt gains the lake companions and the Slack read tools
+ * (`agentExecutor.slackAssistant.ts`); an exclusive or curated profile, or a pinned payload, never grows.
+ */
+export function toolbeltIsDefaultSelection(
   payloadEnabledTools: string[] | undefined,
   profile: ResolvedOrchestrationProfile,
   payloadIsAmbient: boolean | undefined

@@ -70,6 +70,7 @@ import {
   federatedSharedKeyProviders,
 } from '@bike4mind/llm-adapters';
 import {
+  type FreeTierFeatureAccess,
   ADAPTIVE_THINKING_MAX_TOKENS_FLOOR,
   ADMIN_ASSISTANT_SURFACE,
   ADMIN_ASSISTANT_TOOL_NAMES,
@@ -107,6 +108,7 @@ import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import { SYSTEM_PROMPT_PRIORITY, TURN_CONTEXT_END, TURN_CONTEXT_HEADER } from './systemPromptSources';
 import { SkillsFeature } from './features/SkillsFeature';
 import { LakeMemoryFeature, KnowledgeRetrievalFeature } from './ChatCompletionFeatures';
+import { QuestStartBodySchema } from './questStartBody';
 import { monthlySpendPeriod } from '@bike4mind/common';
 import type { ISkill, IDataLakeDocument, IUserDocument } from '@bike4mind/common';
 import { runWithFakeTimers } from './__tests__/helpers/fakeTimers';
@@ -131,6 +133,7 @@ vi.mock('../userService/moderationPolicy', async importOriginal => {
     moderationThrottleKey: vi.fn(),
     // Real: the alert decision is pure, and these tests assert which hits raise one.
     moderationEscalationAlert: actual.moderationEscalationAlert,
+    isModerationBlock: actual.isModerationBlock,
     isModerationStrike: actual.isModerationStrike,
     moderationStrikeWarning: actual.moderationStrikeWarning,
   };
@@ -391,7 +394,11 @@ describe('ChatCompletionProcess', () => {
     };
     service = new ChatCompletionProcess(baseOptions as any);
     service.db = mockDb;
-    (service as any).statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
+    (service as any).statusManager = {
+      sendStatusUpdate: vi.fn(),
+      setLiveToolSteps: vi.fn(),
+      deliverySnapshot: vi.fn(),
+    };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'buildOptimizedFeatures').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -1011,7 +1018,7 @@ describe('ChatCompletionProcess', () => {
         } as any); // any: minimal backend shape, as elsewhere in this file
         return { body, complete };
       };
-      const gateOn = async () => {
+      const gateOn = async (featureRules?: FreeTierFeatureAccess) => {
         const [requested] = (await mockedGetAvailableModels()) as unknown as Array<Record<string, unknown>>;
         mockedGetAvailableModels.mockResolvedValue([requested, gatedSuccessor] as never);
         vi.mocked(resolveDeprecatedModelId).mockImplementationOnce(() => ChatModels.GPT4_1);
@@ -1020,7 +1027,9 @@ describe('ChatCompletionProcess', () => {
             ? true
             : key === 'freeTierAllowedModels'
               ? ['some-free-model']
-              : undefined) as typeof getSettingsValue);
+              : key === 'freeTierFeatureAccess'
+                ? featureRules
+                : undefined) as typeof getSettingsValue);
         onTestFinished(() => mockedGetSettingsValue.mockReset());
       };
 
@@ -1036,6 +1045,28 @@ describe('ChatCompletionProcess', () => {
           type: 'error',
           reply: expect.stringContaining('requires a paid plan'),
         });
+      });
+
+      it.each([
+        ['session', 'session', undefined],
+        ['API key', 'apiKey', 'key-1'],
+        ['legacy API key', undefined, 'key-1'],
+      ] as const)('applies the chat rule to a queued %s turn', async (_label, authOrigin, apiKeyId) => {
+        const { body, complete } = turn();
+        await gateOn({ chat: { models: [ChatModels.GPT4_1], allowApiKey: false } });
+        Object.assign(service, { getEntitlements: vi.fn().mockResolvedValue(['base']) });
+
+        const queued = QuestStartBodySchema.parse({ ...body, authOrigin, apiKeyId });
+        await service.process({ body: queued, logger: mockLogger }).catch(() => undefined);
+
+        if (authOrigin === 'session') expect(complete).toHaveBeenCalled();
+        else {
+          expect(complete).not.toHaveBeenCalled();
+          expect(mockDb.quests.update.mock.calls.at(-1)?.[0]).toMatchObject({
+            type: 'error',
+            reply: expect.stringContaining('with an API key requires a paid plan'),
+          });
+        }
       });
 
       it('answers a failed entitlement read with a retryable error, not the upgrade prompt', async () => {
@@ -1643,6 +1674,7 @@ describe('ChatCompletionProcess', () => {
           creditsCharged: 5,
           status: 'error',
           executedModel: 'cheap-model',
+          requestMeta: { stopCause: 'interrupted', endedInPhase: 'writing', charsShown: 3 },
         });
         expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(0.00025, 9);
       });
@@ -2064,6 +2096,43 @@ describe('ChatCompletionProcess', () => {
       expect(JSON.stringify(lastSave.replies ?? [])).not.toContain('interrupted');
     });
 
+    it('records who stopped it and what it was doing, and logs one summary with no content', async () => {
+      mockSession.userId = 'user1';
+      const body = wireMinimalTurn();
+      const at = new Date();
+      const abort = Object.assign(new Error('MARKER_ERROR aborted'), { name: 'AbortError' });
+      mockedGetLlmByModel.mockReturnValue({
+        complete: vi.fn().mockImplementation(async (_model, _messages, opts, cb) => {
+          opts._internal.turnTelemetry.onStreamEvent('thinking');
+          await cb(['<think>MARKER_REASONING'], {
+            toolsUsed: [{ name: 'web_search', arguments: 'MARKER_ARGUMENTS', id: 't1' }],
+          });
+          throw abort;
+        }),
+        getModelInfo: vi.fn().mockResolvedValue([]),
+        currentModel: ChatModels.GPT4,
+      } as unknown as ReturnType<typeof getLlmByModel>);
+      mockDb.quests.findByIdWithStatus
+        .mockResolvedValueOnce({ id: 'quest1', status: 'running' })
+        .mockResolvedValue({ id: 'quest1', status: 'stopped', turnStop: { cause: 'user_stop', at } });
+      const info = vi.spyOn(mockLogger, 'info');
+
+      await service.process({ body: { ...body, message: 'MARKER_PROMPT' }, logger: mockLogger });
+
+      const lastSave = mockDb.quests.update.mock.calls.at(-1)?.[0];
+      expect(lastSave.turnStop).toEqual({ cause: 'user_stop', at });
+      expect(lastSave.turnDiagnostics).toMatchObject({ phase: 'thinking', attempts: 1, charsShown: 0 });
+      const summaries = info.mock.calls.filter(([line]) => line === 'chat-turn-summary');
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0][1]).toMatchObject({
+        questId: 'quest1',
+        diagnosis: 'no_reply_thinking',
+        stopCause: 'user_stop',
+        phase: 'thinking',
+      });
+      expect(JSON.stringify([summaries, lastSave.turnStop, lastSave.turnDiagnostics])).not.toContain('MARKER');
+    });
+
     it('does not apply to an abort the user did not ask for', async () => {
       mockSession.userId = 'user1';
       const body = wireMinimalTurn();
@@ -2078,7 +2147,7 @@ describe('ChatCompletionProcess', () => {
       await service.process({ body, logger: mockLogger });
 
       const lastSave = mockDb.quests.update.mock.calls.at(-1)?.[0];
-      expect(lastSave).toMatchObject({ status: 'done', type: 'error' });
+      expect(lastSave).toMatchObject({ status: 'done', type: 'error', turnStop: { cause: 'interrupted' } });
       expect(lastSave.replies.join('')).toContain('The request was interrupted');
     });
 
@@ -2349,10 +2418,9 @@ describe('ChatCompletionProcess', () => {
       expect(unfiltered.deferredKnowledgeIds).toContain('marked');
     });
 
-    it('excludes an unflagged doc under retrievalVectorizedOnly, which the chunk-count gate misses', async () => {
-      // `vectorizedOnly` reads the `vectorized` BOOLEAN; the retrievability gate reads the chunk
-      // counts. A doc with complete counts but the flag unset passes one and fails the other, so
-      // this is the arm the chunk-count check does NOT subsume.
+    it('keeps a doc with chunks under retrievalVectorizedOnly even when its vectorized flag is false', async () => {
+      // `vectorized` means "every chunk", so the filter counts any chunked file as searchable - the
+      // same rule the tool's own query applies, which keeps the two lists from diverging.
       const files = [...lakeFiles(39), ...lakeFiles(1, 'datalake:corpus', { id: 'unflagged', vectorized: false })];
       const plan = await runPlan({
         files,
@@ -2361,8 +2429,8 @@ describe('ChatCompletionProcess', () => {
         attachedFileTokenBudget: 4000,
         retrievalFilter: { vectorizedOnly: true },
       });
-      expect(plan.retrievableCount).toBe(39);
-      expect(plan.deferredKnowledgeIds).not.toContain('unflagged');
+      expect(plan.retrievableCount).toBe(40);
+      expect(plan.deferredKnowledgeIds).toContain('unflagged');
     });
 
     it('excludes soft-deleted and archived docs, which the tool also refuses to return', async () => {
@@ -4998,7 +5066,7 @@ describe('ChatCompletionProcess', () => {
 
         // The route half of this chain: dataLakeToolsDeniedFor (apps/client dataLakeScopes.ts) returns
         // DATA_LAKE_TOOL_NAMES for a datalake:read-less key and DATA_LAKE_WRITE_TOOL_NAMES for a
-        // datalake:read key, and /api/chat + /api/ai/llm pass it through as body.deniedTools
+        // datalake:read key, and /api/chat + /api/v1/turns pass it through as body.deniedTools
         // (dataLakeScopes.test.ts, chat.integration.test.ts, llm.integration.test.ts).
         it('withholds list_my_data_lakes on list intent for a datalake:read-less key', async () => {
           mockTextModel();
@@ -8809,10 +8877,20 @@ describe('ChatCompletionProcess', () => {
       const LOW = { tierKey: 200_000, input: 2 / 1_000_000, output: 12 / 1_000_000 };
       const HIGH = { tierKey: 1_000_000, input: 4 / 1_000_000, output: 18 / 1_000_000 };
 
-      const settle = async (info: Record<string, unknown>, modelExtra: Partial<ModelInfo> = {}) => {
+      const settle = async (
+        info: Record<string, unknown>,
+        modelExtra: Partial<ModelInfo> = {},
+        currentSpendCapLifted?: boolean
+      ) => {
         const { usageEventsRecord } = arrangeUsageEventScenario({
           enforceCredits: true,
           primaryComplete: async (_m, _ms, _o, cb) => {
+            if (currentSpendCapLifted !== undefined) {
+              mockDb.users.findById.mockResolvedValue({
+                ...service.user,
+                newAccountSpendCapLifted: currentSpendCapLifted,
+              });
+            }
             await cb(['Hello'], info);
           },
         });
@@ -8838,6 +8916,18 @@ describe('ChatCompletionProcess', () => {
         );
         expect(event).not.toHaveProperty('priceRowId');
         expect(event.rates).toMatchObject(LOW);
+      });
+
+      it.each([true, false])('uses current override %s after it changed during the turn', async spendCapLifted => {
+        service.user = {
+          ...service.user,
+          createdAt: new Date(Date.now() - 60_000),
+          newAccountSpendCapLifted: !spendCapLifted,
+        };
+        const event = await settle({ inputTokens: 100, outputTokens: 50 }, {}, spendCapLifted);
+        expect(logLlmUsageSettled).toHaveBeenCalledWith(
+          expect.objectContaining({ spendCapLifted, usd: event.costUsd })
+        );
       });
 
       it('stamps the catalog source and the row id for a catalog-priced model', async () => {
@@ -10908,6 +10998,7 @@ describe('ChatCompletionProcess', () => {
         mockDb.projects.shareable = {
           findAccessibleById: vi.fn().mockResolvedValue({
             id: 'project1',
+            userId: mockUser.id,
             sessionIds: ['session1', 'other-notebook'],
             systemPrompts: [],
             fileIds: [],
@@ -11550,21 +11641,76 @@ describe('ChatCompletionProcess', () => {
    * directly because the suite's beforeEach spies the instance one out.
    */
   describe('fabFilesToMessages surfaces undelivered attachments to the model', () => {
-    const modelInfo = { id: 'gpt-4', backend: ModelBackend.OpenAI, supportsVision: false } as any;
+    const modelInfo = { id: 'gpt-4', backend: ModelBackend.OpenAI, supportsVision: false } as ModelInfo;
 
-    const callReal = (fabFileIds: string[]) =>
-      (ChatCompletionProcess.prototype as any).fabFilesToMessages.call(
+    const callReal = (
+      fabFileIds: string[],
+      projectContext?: Parameters<ChatCompletionProcess['fabFilesToMessages']>[6]
+    ) =>
+      ChatCompletionProcess.prototype.fabFilesToMessages.call(
         service,
         fabFileIds,
-        { id: 'quest1' } as any,
-        {} as any,
+        { id: 'quest1' } as Parameters<ChatCompletionProcess['fabFilesToMessages']>[1],
+        {} as Parameters<ChatCompletionProcess['fabFilesToMessages']>[2],
         'what does the attachment say?',
         4000,
-        modelInfo
+        modelInfo,
+        projectContext
       );
 
     beforeEach(() => {
       (service as any).getScopeFilter = vi.fn().mockReturnValue({});
+    });
+
+    it('raises no unresolved notice for an id the caller asked to skip quietly', async () => {
+      mockedFetchAndConvertFabFiles.mockResolvedValue({ files: [], missingIds: ['quiet1', 'loud1'] });
+      mockedProcessFabFilesServer.mockResolvedValue({
+        userMessages: [],
+        deliveredFileIds: [],
+        fullyDeliveredFileIds: [],
+        fileNotices: [],
+      });
+
+      const result = await callReal(['quiet1', 'loud1'], {
+        instructionFileIds: new Set(),
+        quietIfUnreadable: new Set(['quiet1']),
+      });
+
+      expect(result.fileNotices.map((notice: { fabFileId: string }) => notice.fabFileId)).toEqual(['loud1']);
+      expect(JSON.stringify(result.promptMessages)).not.toContain('quiet1');
+    });
+
+    it('looks up project files by canonical ID and collects text only from the configured prompt', async () => {
+      const id = '507f1f77bcf86cd7994391aa';
+      const missing = '507f1f77bcf86cd7994391bb';
+      const ordinary = '507f1f77bcf86cd7994391cc';
+      type File = Awaited<ReturnType<typeof fetchAndConvertFabFiles>>['files'][number];
+      const prompt = { id, userId: 'project-owner', mimeType: 'text/plain' } as File;
+      const data = { ...prompt, id: ordinary };
+      mockedFetchAndConvertFabFiles.mockResolvedValue({ files: [data, prompt], missingIds: [missing] });
+      mockedProcessFabFilesServer.mockImplementationOnce(
+        async (_factory, _files, _message, _budget, _model, _status, deps) => {
+          expect(deps.takeProjectInstructionText?.(data, 'Bananas are yellow.')).toBe(false);
+          expect(deps.takeProjectInstructionText?.(prompt, 'Start with banana.')).toBe(true);
+          return {
+            userMessages: [],
+            deliveredFileIds: [ordinary, id],
+            fullyDeliveredFileIds: [ordinary, id],
+            fileNotices: [],
+          };
+        }
+      );
+
+      const result = await callReal([id.toUpperCase(), ordinary, missing.toUpperCase()], {
+        instructionFileIds: new Set([id, missing]),
+        quietIfUnreadable: new Set(),
+      });
+
+      expect(mockedFetchAndConvertFabFiles.mock.lastCall?.[0]).toEqual([id, ordinary, missing]);
+      expect(result.instructionTexts).toEqual(
+        new Map([[id, { authorId: 'project-owner', text: 'Start with banana.' }]])
+      );
+      expect(result.fileNotices.map(notice => notice.fabFileId)).toEqual([missing.toUpperCase()]);
     });
 
     /**
@@ -12512,7 +12658,7 @@ describe('ChatCompletionProcess', () => {
           loadAdminSettingsAsync: () => Promise<Record<string, string>>;
           fabFilesToMessages: () => Promise<unknown>;
         };
-        internals.statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
+        internals.statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn(), deliverySnapshot: vi.fn() };
         vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
         vi.spyOn(internals, 'buildOptimizedFeatures').mockResolvedValue(undefined);
         vi.spyOn(internals, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -16468,7 +16614,11 @@ describe('prompt moderation', () => {
     };
     service = new ChatCompletionProcess(baseOptions as any);
     service.db = db as any;
-    (service as any).statusManager = { sendStatusUpdate: vi.fn(), setLiveToolSteps: vi.fn() };
+    (service as any).statusManager = {
+      sendStatusUpdate: vi.fn(),
+      setLiveToolSteps: vi.fn(),
+      deliverySnapshot: vi.fn(),
+    };
     vi.spyOn(service, 'sendStatusUpdate').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'buildOptimizedFeatures').mockResolvedValue(undefined);
     vi.spyOn(service as any, 'loadAdminSettingsAsync').mockResolvedValue({});
@@ -16686,6 +16836,23 @@ describe('prompt moderation', () => {
       }
     );
 
+    it('continues a key turn whose openai flag is below the block floor without looking up the exception', async () => {
+      const completeModel = wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+      enableAdminFlags('ModerationEnabled');
+      vi.mocked(OpenaiModerationsService).mockImplementation(function (this: { checkPrompt: unknown }) {
+        this.checkPrompt = vi
+          .fn()
+          .mockRejectedValue(new FlaggedContentError('blocked', ['violence'], { violence: 0.3 }));
+      } as never);
+      const find = keyWith(['violence']);
+
+      await service.process({ body: keyTurn, logger: mockLogger });
+
+      expect(completeModel).toHaveBeenCalledOnce();
+      expect(find).not.toHaveBeenCalled();
+      expect(applyModerationHit).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['one flagged category is outside the exception', ['violence', 'hate'], () => keyWith(['violence'])],
       [
@@ -16770,6 +16937,34 @@ describe('prompt moderation', () => {
       expect.objectContaining({ hit: expect.objectContaining({ categories: ['self-harm'], strike: false }) })
     );
     expect((await service.db.quests.findById('q1'))?.reply).toBe('refusal text');
+  });
+
+  it.each([
+    ['continues a turn whose flag is below the block floor', 0.3, false],
+    ['blocks a turn whose flag reaches the block floor', 0.9, true],
+  ] as const)('%s', async (_label, score, blocks) => {
+    const completeModel = wireModMocks({ openaiKey: 'demo-key', guardrailId: null });
+    enableAdminFlags('ModerationEnabled');
+    vi.mocked(OpenaiModerationsService).mockImplementation(function (this: { checkPrompt: unknown }) {
+      this.checkPrompt = vi
+        .fn()
+        .mockRejectedValue(new FlaggedContentError('blocked', ['violence'], { violence: score }));
+    } as never);
+
+    await service.process({ body: startParams, logger: mockLogger });
+
+    if (blocks) {
+      expect(completeModel).not.toHaveBeenCalled();
+      expect(applyModerationHit).toHaveBeenCalledTimes(1);
+      expect(await service.db.quests.findById('q1')).toMatchObject({ type: 'error', errorCode: 'content_blocked' });
+    } else {
+      expect(completeModel).toHaveBeenCalledTimes(1);
+      expect(applyModerationHit).not.toHaveBeenCalled();
+      expect(mockLogger.info).toHaveBeenCalledWith(expect.stringContaining('below the block floor'), {
+        provider: 'openai',
+        categories: ['violence'],
+      });
+    }
   });
 
   it.each([

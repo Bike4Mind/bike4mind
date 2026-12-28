@@ -89,7 +89,7 @@ describe('loadUnreviewedCaseBriefs', () => {
   it('pairs each ungraded detection with its brief and indexes the masked accounts', async () => {
     const d = deps([item('a'), item('b')], { a: brief('likely_abuse'), b: brief('needs_review') });
 
-    const result = await loadUnreviewedCaseBriefs({ since: NOW, onDeviceSpreadError: vi.fn() }, d);
+    const result = await loadUnreviewedCaseBriefs({ since: NOW, onEvidenceReadError: vi.fn() }, d);
 
     expect(result.cases.map(entry => [entry.item.id, entry.brief.conclusion])).toEqual([
       ['a', 'likely_abuse'],
@@ -103,7 +103,7 @@ describe('loadUnreviewedCaseBriefs', () => {
   it('reads every ungraded detection when no window is given', async () => {
     const d = deps([], {});
 
-    await loadUnreviewedCaseBriefs({ onDeviceSpreadError: vi.fn() }, d);
+    await loadUnreviewedCaseBriefs({ onEvidenceReadError: vi.fn() }, d);
 
     expect(d.listUnreviewedSince).toHaveBeenCalledWith(new Date(0), SHADOW_DETECTION_LIST_LIMIT + 1, undefined);
   });
@@ -112,7 +112,7 @@ describe('loadUnreviewedCaseBriefs', () => {
     const d = deps([], {});
     const until = new Date(NOW.getTime() + 60_000);
 
-    await loadUnreviewedCaseBriefs({ since: NOW, until, onDeviceSpreadError: vi.fn() }, d);
+    await loadUnreviewedCaseBriefs({ since: NOW, until, onEvidenceReadError: vi.fn() }, d);
 
     expect(d.listUnreviewedSince).toHaveBeenCalledWith(NOW, SHADOW_DETECTION_LIST_LIMIT + 1, until);
   });
@@ -120,9 +120,9 @@ describe('loadUnreviewedCaseBriefs', () => {
   it('skips the context and brief reads when nothing is ungraded', async () => {
     const d = deps([], {});
 
-    const result = await loadUnreviewedCaseBriefs({ onDeviceSpreadError: vi.fn() }, d);
+    const result = await loadUnreviewedCaseBriefs({ onEvidenceReadError: vi.fn() }, d);
 
-    expect(result).toEqual({ cases: [], accounts: new Map(), truncated: false, deviceBaselineFailed: false });
+    expect(result).toEqual({ cases: [], accounts: new Map(), truncated: false, evidenceReadFailed: false });
     expect(d.listContext).not.toHaveBeenCalled();
     expect(d.loadBriefs).not.toHaveBeenCalled();
   });
@@ -131,7 +131,7 @@ describe('loadUnreviewedCaseBriefs', () => {
     const items = Array.from({ length: SHADOW_DETECTION_LIST_LIMIT + 1 }, (_, index) => item(String(index)));
     const d = deps(items, {});
 
-    const result = await loadUnreviewedCaseBriefs({ onDeviceSpreadError: vi.fn() }, d);
+    const result = await loadUnreviewedCaseBriefs({ onEvidenceReadError: vi.fn() }, d);
 
     expect(result.truncated).toBe(true);
     expect(d.listContext.mock.calls[0][0]).toHaveLength(SHADOW_DETECTION_LIST_LIMIT);
@@ -140,31 +140,31 @@ describe('loadUnreviewedCaseBriefs', () => {
   it('leaves out a detection whose brief was not built', async () => {
     const d = deps([item('a'), item('b')], { b: brief('likely_abuse') });
 
-    const result = await loadUnreviewedCaseBriefs({ onDeviceSpreadError: vi.fn() }, d);
+    const result = await loadUnreviewedCaseBriefs({ onEvidenceReadError: vi.fn() }, d);
 
     expect(result.cases.map(entry => entry.item.id)).toEqual(['b']);
   });
 
   it('reports the device baseline error to the caller and flags the briefs as degraded', async () => {
-    const onDeviceSpreadError = vi.fn();
+    const onEvidenceReadError = vi.fn();
     const error = new Error('spread read failed');
     const d = deps([item('a')], { a: brief('needs_review') });
     d.loadBriefs.mockImplementationOnce(async input => {
-      input.onDeviceSpreadError(error);
+      input.onEvidenceReadError('domainHolds', error);
       return { caseAccounts: [], briefs: [{ detectionId: 'a', brief: brief('needs_review') }] };
     });
 
-    const result = await loadUnreviewedCaseBriefs({ onDeviceSpreadError }, d);
+    const result = await loadUnreviewedCaseBriefs({ onEvidenceReadError }, d);
 
-    expect(onDeviceSpreadError).toHaveBeenCalledWith(error);
-    expect(result.deviceBaselineFailed).toBe(true);
+    expect(onEvidenceReadError).toHaveBeenCalledWith('domainHolds', error);
+    expect(result.evidenceReadFailed).toBe(true);
   });
 
   it('is not degraded when the device baseline was read', async () => {
     const d = deps([item('a')], { a: brief('likely_abuse') });
 
-    const result = await loadUnreviewedCaseBriefs({ onDeviceSpreadError: vi.fn() }, d);
+    const result = await loadUnreviewedCaseBriefs({ onEvidenceReadError: vi.fn() }, d);
 
-    expect(result.deviceBaselineFailed).toBe(false);
+    expect(result.evidenceReadFailed).toBe(false);
   });
 });

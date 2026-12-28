@@ -3,6 +3,7 @@ import {
   CreditHolderType,
   getTextModelCost,
   ModelBackend,
+  PAID_PLAN_ENTITLEMENT_KEY,
   type ModelInfo,
   type ReadOrgModelPolicy,
 } from '@bike4mind/common';
@@ -867,11 +868,65 @@ describe('createModelAdmission', () => {
       expect(error).toMatchObject({ statusCode: 403, additionalInfo: { errorCode: 'model_requires_subscription' } });
     });
 
+    it.each([
+      ['a request without a key', () => createRequestCompletionMeter(req(), 'f'), true],
+      ['a request with a key', () => createRequestCompletionMeter(req({ keyId: 'k1' }), 'f'), false],
+      ['queued work', () => createCompletionMeter(user(), logger as never, 'f'), true],
+      ['queued work of a key', () => createCompletionMeter(user(), logger as never, 'f', { apiKeyId: 'k1' }), false],
+      [
+        'queued work an API key asked for',
+        () => createCompletionMeter(user(), logger as never, 'f', { viaApiKey: true }),
+        false,
+      ],
+      [
+        'record-only work an API key asked for',
+        () =>
+          createCompletionMeter(user(), logger as never, 'f', { viaApiKey: true, recordOnly: { dataLakeId: 'l1' } }),
+        false,
+      ],
+      [
+        'a platform-chosen model',
+        () => createRequestCompletionMeter(req({ keyId: 'k1' }), 'f', { systemModel: true }),
+        true,
+      ],
+    ])('meters %s under the chat rule', async (_label, meter, admitted) => {
+      m.loadFreeTierAllowedModels.mockResolvedValue(
+        Object.assign(new Set(['free-model']), { featureRules: { chat: { models: ['sonnet'], allowApiKey: false } } })
+      );
+      m.enforceCredits = false;
+      const call = meter()(model, [], 10);
+
+      if (admitted) await expect(call).resolves.toBeDefined();
+      else await expect(call).rejects.toMatchObject({ additionalInfo: { errorCode: 'model_requires_subscription' } });
+    });
+
     it('admits a platform-chosen model without consulting the free-tier loader', async () => {
       const system = await createModelAdmission(user(), [gatedModel], true);
 
       await expect(system.assert('premium-model')).resolves.toBeUndefined();
       expect(m.loadFreeTierAllowedModels).not.toHaveBeenCalled();
+    });
+
+    it('consults paid standing for a queued key whose admin role is withheld', async () => {
+      m.loadFreeTierAllowedModels.mockResolvedValue(
+        Object.assign(new Set([model.id]), { featureRules: { chat: { allowApiKey: false } } })
+      );
+      m.enforceCredits = false;
+      const principal = user({ isAdmin: true });
+      const meter = createCompletionMeter(principal, logger as never, 'proactive messages', {
+        viaApiKey: true,
+        featureAdminRoleWithheld: true,
+      });
+
+      await expect(meter(model, [], 10)).rejects.toMatchObject({
+        additionalInfo: { errorCode: 'model_requires_subscription', reason: 'api_key_requires_subscription' },
+      });
+      expect(m.findFreeze).not.toHaveBeenCalled();
+
+      m.getUserEntitlements.mockResolvedValue([PAID_PLAN_ENTITLEMENT_KEY]);
+      await expect(meter(model, [], 10)).resolves.toBeDefined();
+      expect(m.findFreeze).toHaveBeenCalled();
+      expect(principal).toMatchObject({ id: 'u1', isAdmin: true });
     });
   });
 });

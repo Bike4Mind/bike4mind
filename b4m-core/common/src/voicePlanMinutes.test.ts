@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { voicePlanMinuteStatus } from './voicePlanMinutes';
+import { voiceFreeDailyLimitMessage, voicePlanMinuteStatus } from './voicePlanMinutes';
 
 const status = (usedMinutes: number, overrides: Partial<Parameters<typeof voicePlanMinuteStatus>[0]> = {}) =>
   voicePlanMinuteStatus({ usedMinutes, planMinutes: 200, warnPercent: 70, pausePercent: 90, ...overrides });
+
+describe('voiceFreeDailyLimitMessage', () => {
+  it('names one minute in the singular and any other limit in the plural', () => {
+    expect(voiceFreeDailyLimitMessage(1)).toBe("You've used today's 1 free voice minute. It resets at 00:00 UTC.");
+    expect(voiceFreeDailyLimitMessage(2)).toBe("You've used today's 2 free voice minutes. They reset at 00:00 UTC.");
+  });
+});
 
 describe('voicePlanMinuteStatus', () => {
   it('is neither warning nor paused below the warn threshold', () => {

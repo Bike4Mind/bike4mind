@@ -14,13 +14,19 @@ import {
   UsageEvent,
   usageEventRepository,
 } from '@bike4mind/database';
-import { ChatModels, ModelBackend, ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID } from '@bike4mind/common';
+import {
+  ChatModels,
+  ModelBackend,
+  ACTIVITY_INSIGHTS_DELETED_SUBJECT_ID,
+  ACTIVITY_INSIGHTS_SOCKET_TIMEOUT_MS,
+} from '@bike4mind/common';
 import { DELETED_USER_ID } from '@bike4mind/server-utils/dataSubject/placeholder';
 import { generateDailyReport } from '../../../../b4m-core/services/src/countersService/generateReport';
 import { createPlatformProviderCallId, PlatformCompletionAccountingError } from '@bike4mind/services';
 import { createMongoServer, MONGO_TEST_TIMEOUT_MS } from '../../../../packages/database/src/__test__/createMongoServer';
 
 const h = vi.hoisted(() => ({
+  connectDB: vi.fn(),
   provider: vi.fn(),
   anthropic: vi.fn(),
   gemini: vi.fn(),
@@ -67,7 +73,7 @@ vi.mock('@bike4mind/server-utils/integrations/slack/slack', () => ({
 }));
 vi.mock('@bike4mind/database', async original => ({
   ...(await original<typeof import('@bike4mind/database')>()),
-  connectDB: async () => {},
+  connectDB: h.connectDB,
   adminSettingsRepository: { getSettingsValue: async () => 'https://hooks.example.test/report' },
 }));
 vi.mock('@bike4mind/utils', async original => ({
@@ -164,6 +170,7 @@ afterAll(async () => {
 beforeEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  h.connectDB.mockClear();
   h.provider.mockReset().mockResolvedValue({
     model: ChatModels.GPT6_LUNA,
     choices: [{ message: { content: 'paid insights' } }],
@@ -412,6 +419,9 @@ describe('activity reports native accounting and delivery', () => {
     const generator = new Generator({ stage: 'production', date: '2026-12-02', apiKey: 'test-key' });
     h.slack.mockRejectedValueOnce(new Error('manual Slack down'));
     await expect(generator.run()).rejects.toThrow('manual Slack down');
+    expect(h.connectDB).toHaveBeenNthCalledWith(1, 'mongodb://unused/production', expect.anything(), {
+      socketTimeoutMS: ACTIVITY_INSIGHTS_SOCKET_TIMEOUT_MS,
+    });
     h.report.mockRejectedValue(new Error('changed stats must not be queried on saved replay'));
     await expect(generator.run()).rejects.toMatchObject({ reason: 'manual_recovery_required' });
     expect(h.slack).toHaveBeenCalledOnce();

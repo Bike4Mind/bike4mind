@@ -62,7 +62,11 @@ const handler = nextRouteForContract(generateMusicContract).post(async (req, res
   }
 
   await (
-    await createModelAdmission(req.user!, undefined, false, { organizationId: resolveRequestBillingOrgId(req) })
+    await createModelAdmission(req.user!, undefined, false, {
+      feature: 'music',
+      viaApiKey: Boolean(req.apiKeyInfo),
+      organizationId: resolveRequestBillingOrgId(req),
+    })
   ).assert(modelId ?? DEFAULT_MUSIC_MODEL_ID, { orgModelBackend: resolveAudioVendorBackend(provider) });
 
   const effectiveKey = await apiKeyService.getEffectiveApiKeyWithSource(

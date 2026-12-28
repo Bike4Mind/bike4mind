@@ -1,5 +1,11 @@
 # @bike4mind/sdk
 
+## 7.15.0
+
+### Minor Changes
+
+- [#10928](https://github.com/Bike4Mind/bike4mind/pull/10928) [`49ce1e7`](https://github.com/Bike4Mind/bike4mind/commit/49ce1e7feaba6becc157c4e8e76ab25bc0fa1497) Thanks [@onoya](https://github.com/onoya)! - accept a project on chat turns
+
 ## 7.14.0
 
 ### Minor Changes

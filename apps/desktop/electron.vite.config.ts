@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
@@ -50,6 +50,17 @@ function copyArtifactLibs(): Plugin {
       const target = join(options.dir ?? resolve(__dirname, 'out/main'), ARTIFACT_LIB_DIR);
       mkdirSync(target, { recursive: true });
       for (const source of sources) copyFileSync(source, join(target, basename(source)));
+    },
+  };
+}
+
+/** Puts the local sound effects beside the main bundle, where localGeneration/audio/library.ts reads them. */
+function copyLocalSfx(): Plugin {
+  return {
+    name: 'copy-local-sfx',
+    writeBundle(options) {
+      const target = join(options.dir ?? resolve(__dirname, 'out/main'), 'local-sfx');
+      cpSync(join(__dirname, 'vendor/local-sfx'), target, { recursive: true });
     },
   };
 }
@@ -121,6 +132,7 @@ export default defineConfig(({ mode }) => {
         copyTreeSitterWasm(),
         copyManifoldEngine(),
         copyArtifactLibs(),
+        copyLocalSfx(),
         curatedBuildInfo({ devKeys: curatedDevKeys, manifestUrl: curatedUrl }),
       ],
     },

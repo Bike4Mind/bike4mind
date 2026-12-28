@@ -1,11 +1,11 @@
 /**
  * Asks every admin eval row on a live deployment the way the admin page does, and grades each reply:
- * a fresh `admin-assistant` session, then `POST /api/ai/llm` with the `/admin` view context, then a poll
+ * a fresh `admin-assistant` session, then `POST /api/v1/turns` with the `/admin` view context, then a poll
  * of the quest. The turn itself (gate, prompt, view registry, tools) runs server-side, unmodified.
  * Fetch-injected and fs-free, like the lakeRag driver it reuses for HTTP.
  */
 import { ADMIN_ASSISTANT_SURFACE } from '@bike4mind/common';
-import { call, LakeRagHttpError, pollUntil, type Json } from '../lakeRag/http';
+import { call, LakeRagHttpError, pollUntil, stringField, type Json } from '../lakeRag/http';
 import type { LakeRagApi } from '../lakeRag/provision';
 import type { AdminEvalCase, AdminEvalCategory } from './cases';
 import {
@@ -69,21 +69,44 @@ function idOf(json: Json, what: string): string {
   return id;
 }
 
+/** The `turn` event of a turns stream; an `error` event fails the turn. */
+function turnEventOf(text: string): Json {
+  let turn: Json | undefined;
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    const payload = line.slice('data:'.length).trim();
+    if (!payload || payload === '[DONE]') continue;
+    const event = JSON.parse(payload) as Json;
+    if (event.type === 'error') {
+      const detail = isRecord(event.error) ? event.error.message : event.error;
+      throw new Error(`turn: ${typeof detail === 'string' ? detail : 'stream error'}`);
+    }
+    if (event.type === 'turn') turn ??= event;
+  }
+  return turn ?? {};
+}
+
 async function askOnce(api: LakeRagApi, rowId: string, question: string, model: string, turnTimeoutMs: number) {
   const session = await call(api, 'POST', '/api/sessions/create', {
     name: `admin-eval-${rowId}`,
     surface: ADMIN_ASSISTANT_SURFACE,
   });
-  // The endpoint queues the turn and answers with the quest; the reply arrives through the poll.
-  const ack = await call(api, 'POST', '/api/ai/llm', {
-    sessionId: idOf(session, 'create session'),
-    message: question,
-    historyCount: 10,
-    fabFileIds: [],
-    params: { model },
-    extraContextMessages: [ADMIN_VIEW_CONTEXT],
-  });
-  const questId = idOf(isRecord(ack.quest) ? ack.quest : {}, 'llm');
+  // The turns endpoint streams the whole turn; the `turn` event names the quest, and the poll below
+  // reads the settled quest.
+  const ack = await call(
+    api,
+    'POST',
+    '/api/v1/turns',
+    {
+      session_id: idOf(session, 'create session'),
+      message: question,
+      model,
+      history_count: 10,
+      composer: { extraContextMessages: [ADMIN_VIEW_CONTEXT] },
+    },
+    turnEventOf
+  );
+  const questId = stringField(ack, 'quest_id', 'turn');
   let quest: Json = {};
   await pollUntil({ ...api, pollTimeoutMs: turnTimeoutMs }, `quest ${questId}`, async () => {
     quest = await call(api, 'GET', `/api/v1/quests/${encodeURIComponent(questId)}`);

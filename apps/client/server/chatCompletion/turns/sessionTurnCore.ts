@@ -69,7 +69,7 @@ type InvokeBody = InvokeArgs['body'];
 type CompletionOptions = ConstructorParameters<typeof ChatCompletionInvoke>[0];
 
 /**
- * The refusals every turn door runs before it writes anything, in /api/ai/llm's order: AI access,
+ * The refusals every turn door runs before it writes anything, in this order: AI access,
  * spend freeze, the key's monthly cap (opt-in), the free-tier daily cap. The freeze goes first so a
  * frozen caller is not told to wait for the daily reset. With `admit`, the untrusted-key quota is
  * admitted last; the caller must release the returned grant.
@@ -251,7 +251,7 @@ async function lookUpWritableSession(
   return getOrCreateSession({
     sessionId,
     fabFileIds: fileInputsAllowed ? lookup.fabFileIds : [],
-    // An API-key turn keeps its files per-run, as /api/ai/llm does.
+    // An API-key turn keeps its files per-run.
     ...(apiKeyInfo ? {} : { messageFileIds: lookup.messageFileIds, messageOnlyFileIds: lookup.messageOnlyFileIds }),
     origin: lookup.origin,
     user,

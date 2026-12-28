@@ -1,5 +1,18 @@
 # @bike4mind/llm-adapters
 
+## 2.15.12
+
+### Patch Changes
+
+- Updated dependencies [[`99196f5`](https://github.com/Bike4Mind/bike4mind/commit/99196f5001df97a5ed3a16c3bda89f2a5b5a4aa9), [`8c15a7a`](https://github.com/Bike4Mind/bike4mind/commit/8c15a7ad2e806cdd7981ed6e3b1cc82fae12bb6d), [`49ce1e7`](https://github.com/Bike4Mind/bike4mind/commit/49ce1e7feaba6becc157c4e8e76ab25bc0fa1497), [`6c4a2e1`](https://github.com/Bike4Mind/bike4mind/commit/6c4a2e1916d8c8460241c282f1f585cf090bb4a3), [`bb45895`](https://github.com/Bike4Mind/bike4mind/commit/bb4589544d72bcb0377427552dd4ff191c559307)]:
+  - @bike4mind/common@35.18.0
+
+## 2.15.11
+
+### Patch Changes
+
+- [#10923](https://github.com/Bike4Mind/bike4mind/pull/10923) [`2638ef5`](https://github.com/Bike4Mind/bike4mind/commit/2638ef52422d4dea02ce07c406b55652dc9917bf) Thanks [@onoya](https://github.com/onoya)! - resolve a retired model id at the Bedrock backend before sending it
+
 ## 2.15.10
 
 ### Patch Changes

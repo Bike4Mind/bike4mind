@@ -8,7 +8,7 @@ import {
   userRepository,
 } from '@bike4mind/database';
 import { getActiveSubscriptionsForUser } from '@bike4mind/server-utils/entitlements/activeSubscriptions';
-import { holdsPaidStanding } from '@bike4mind/server-utils/entitlements/paidStanding';
+import { isPayingAccount } from '@bike4mind/server-utils/entitlements/paidStanding';
 import type { StatusClass } from '@bike4mind/server-utils/sideApps/outcomes';
 import type {
   SideAppTierBucket,
@@ -71,7 +71,7 @@ async function readCurrentTiers(
         if (!user) return tiers.set(id, 'unknown');
         try {
           const subscriptions = await getActiveSubscriptionsForUser(id, { strict: true });
-          tiers.set(id, holdsPaidStanding(user, subscriptions) ? 'paid' : 'unpaid');
+          tiers.set(id, isPayingAccount(user, subscriptions) ? 'paid' : 'unpaid');
         } catch {
           tiers.set(id, 'unknown');
         }

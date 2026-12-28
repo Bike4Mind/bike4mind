@@ -110,7 +110,7 @@ describe('file ids attached to an existing session persist across turns', () => 
     expect(await Session.findById(session.id).lean()).toEqual(before);
   });
 
-  it('without the flag (the /api/ai/llm path), fabFileIds are per-turn and knowledgeIds is unchanged', async () => {
+  it('without the flag (the turns path), fabFileIds are per-turn and knowledgeIds is unchanged', async () => {
     const owner = await createUser('owner');
     const session = await createSession({ userId: owner.id, name: 'nb' });
     const pdf = await createFile(owner.id, 'application/pdf');

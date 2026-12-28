@@ -69,17 +69,44 @@ shuts down the app. With nothing active, it quits without a prompt. Shutdown cle
 the app exits; one quit request is enough. If Desktop remains in Cmd+Tab after cleanup, report the
 Desktop version and whether it was an installed build or a development run.
 
-| Command               | What it does                                       |
-| --------------------- | -------------------------------------------------- |
-| `pnpm dev`            | Dev server + Electron, with HMR                    |
-| `pnpm build`          | Bundles main, preload and renderer into `out/`     |
-| `pnpm start`          | Launches Electron against an existing `out/` build |
-| `pnpm typecheck`      | `tsgo` over both tsconfig projects                 |
-| `pnpm typecheck:tsc`  | `tsc` over both tsconfig projects                  |
-| `pnpm test`           | vitest                                             |
-| `pnpm package`        | Installers for the host platform, into `release/`  |
+| Command              | What it does                                       |
+| -------------------- | -------------------------------------------------- |
+| `pnpm dev`           | Dev server + Electron, with HMR                    |
+| `pnpm build`         | Bundles main, preload and renderer into `out/`     |
+| `pnpm start`         | Launches Electron against an existing `out/` build |
+| `pnpm typecheck`     | `tsgo` over both tsconfig projects                 |
+| `pnpm typecheck:tsc` | `tsc` over both tsconfig projects                  |
+| `pnpm test`          | vitest                                             |
+| `pnpm package`       | Installers for the host platform, into `release/`  |
 
 The Desktop sandbox does not allow writing a `.claude/settings*` file or removing a `.claude` folder, so a suite or test that does either calls `requireOutsideSandbox` (`vitest.sandboxGuard.ts`) and fails once inside the sandbox with that message: run it outside the sandbox. Find them with `grep -rl requireOutsideSandbox src`; a new suite with such fixtures should call it too.
+
+### The Town place
+
+Town is a rail place that shows only when the signed-in server offers it. The page itself is not in
+this repo: main downloads it from the server, checks every file against its manifest and serves it
+in a sandboxed frame with storage scoped to the account and server (`src/main/town`,
+`src/renderer/src/chat/town`). If the server could not be reached, returning to the window
+or going back online checks availability again.
+
+To work on the place with a server that offers Town but has no published page, point a dev run
+at a built folder:
+
+```bash
+B4M_DESKTOP_TOWN_BUNDLE=/absolute/path/to/folder pnpm dev
+```
+
+`src/main/town/__fixtures__/bundle` is a plain page that speaks the same messages. Packaged builds
+ignore the variable.
+
+### Connectors
+
+Customize > Connectors lists services the account links on the server; today that is Slack
+(`src/main/connectors`, `src/renderer/src/chat/ConnectorsSettings.tsx`). Connect opens Slack in the
+browser and listens on a random `127.0.0.1` port for the way back: the server sends the browser
+there with Slack's one-time code sealed for that one connect, and Desktop returns it over its own
+session together with the verifier it made. The server opens the code, exchanges it and keeps the
+Slack token, so neither the token nor a usable code reaches Desktop. Details are on `SLACK_DESKTOP_LOOPBACK_PATH` in `@bike4mind/common`.
 
 ## User features on the docs site
 
@@ -1001,11 +1028,11 @@ publishes no releases.
 Only https is accepted, plus http on the loopback so the check path can be exercised against a
 local static server. See `resolveFeedUrl` in `src/main/update/feed.ts`.
 
-| When              | What                                                                          |
-| ----------------- | ----------------------------------------------------------------------------- |
-| 15s after launch  | The first check, deliberately behind the window, auth and model catalog       |
-| Every 6 hours     | Because this app is left running for days, so "on launch" alone is not enough |
-| Check again       | On demand, from Settings > About and updates                                  |
+| When             | What                                                                          |
+| ---------------- | ----------------------------------------------------------------------------- |
+| 15s after launch | The first check, deliberately behind the window, auth and model catalog       |
+| Every 6 hours    | Because this app is left running for days, so "on launch" alone is not enough |
+| Check again      | On demand, from Settings > About and updates                                  |
 
 Nothing downloads or installs itself. `autoDownload` and `autoInstallOnAppQuit` are both off:
 the user presses Download, and then Restart. An install asks main what is in flight first - a
@@ -1228,8 +1255,9 @@ temp, git hooks and config stay read-only, and it reaches no other computer. On 
 command has a network namespace of its own, so servers on this computer are out of reach.
 With the setting on, Approve for me no longer asks about commands Desktop cannot follow, except git it
 cannot read. A command that needs the network runs outside the sandbox under the rules above. The
-model can ask to run a command outside with `unsandboxed: true`; that always asks, in every mode and
-whatever allow rules match, and is never remembered.
+model can ask to run a command outside with `unsandboxed: true`; that asks in Ask and Approve for me and
+runs in Full access. No ordinary allow rule or "Allow in this chat" covers it, only the Desktop-wide
+`OutsideSandbox` rule (or the older `SandboxEscape`).
 
 Every command that runs outside the full sandbox still runs under a small write-deny guard profile:
 it cannot write Desktop's own data, its permission and hook files, or the Claude settings files, and has

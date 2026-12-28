@@ -29,7 +29,10 @@ const handler = nextRouteForContract(listModelsContract, {
     requestedOrgId === undefined
       ? defaultBillingOrgId(req)
       : ((await resolveRequestBillingOrgId(req, requestedOrgId, { audit: false })) ?? undefined);
-  const { models } = await getCallerModelList(req.user, req.logger, { organizationId });
+  const { models } = await getCallerModelList(req.user, req.logger, {
+    organizationId,
+    viaApiKey: Boolean(req.apiKeyInfo),
+  });
   const page = paginateById(callablePublicModels(models), { limit, cursor, scope: CURSOR_SCOPE });
 
   // Built from the caller's own provider keys - never cacheable by a shared cache.

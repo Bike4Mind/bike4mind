@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { Box, Tabs, TabList, Tab, Typography, Sheet, IconButton, Tooltip } from '@mui/joy';
 import KeyboardArrowLeftIcon from '@mui/icons-material/KeyboardArrowLeft';
 import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight';
+import { fetchStoredFile } from '@client/app/utils/fetchStoredFile';
 
 interface XLSXViewerProps {
   fileUrl: string;
@@ -29,22 +30,25 @@ const XLSXViewer: React.FC<XLSXViewerProps> = ({ fileUrl }) => {
   });
 
   useEffect(() => {
+    const controller = new AbortController();
     const loadWorkbook = async () => {
+      setError(null);
       try {
-        const response = await fetch(fileUrl);
-        if (!response.ok) throw new Error('Failed to fetch file');
-        const arrayBuffer = await response.arrayBuffer();
+        const arrayBuffer = await fetchStoredFile(fileUrl, controller.signal);
+        if (controller.signal.aborted) return;
         const workbook = XLSX.read(arrayBuffer, { type: 'array' });
         setWorkbook(workbook);
         if (workbook.SheetNames.length > 0) {
           setActiveSheet(workbook.SheetNames[0]);
         }
       } catch (err) {
+        if (controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : 'Failed to load spreadsheet');
       }
     };
 
     loadWorkbook();
+    return () => controller.abort();
   }, [fileUrl]);
 
   useEffect(() => {

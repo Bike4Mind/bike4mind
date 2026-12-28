@@ -796,7 +796,7 @@ describe('buildFabFileSearchQuery', () => {
     // making this matcher silently stop finding the clause.
     const findVectorizedClause = (result: ReturnType<typeof buildFabFileSearchQuery>) =>
       ((result.filter.$and as Record<string, unknown>[] | undefined) ?? []).find(
-        (c): c is { $or: [{ vectorized: boolean }, { chunkStallReason: { $in: string[] } }, ...unknown[]] } =>
+        (c): c is { $or: [{ vectorized: boolean }, unknown, { chunkStallReason: { $in: string[] } }, ...unknown[]] } =>
           Array.isArray((c as { $or?: unknown[] }).$or) &&
           (c as { $or: Record<string, unknown>[] }).$or.some(arm => 'vectorized' in arm)
       );
@@ -849,18 +849,20 @@ describe('buildFabFileSearchQuery', () => {
       const clause = findVectorizedClause(result);
       expect(clause).toBeDefined();
       expect(clause!.$or[0]).toEqual({ vectorized: true });
-      expect(clause!.$or[1].chunkStallReason.$in).toEqual([...CHUNK_STALL_REASONS]);
-      expect(clause!.$or[1].chunkStallReason.$in).toContain('rechunkPaused');
-      expect(clause!.$or[1].chunkStallReason.$in).toContain('vectorizePaused');
-      // Transitional third arm: the queue stack does not wait on #2016's migrator, so this query can
+      // A partly vectorized file reads `vectorized: false` and must stay searchable.
+      expect(clause!.$or[1]).toEqual({ chunkCount: { $gt: 0 } });
+      expect(clause!.$or[2].chunkStallReason.$in).toEqual([...CHUNK_STALL_REASONS]);
+      expect(clause!.$or[2].chunkStallReason.$in).toContain('rechunkPaused');
+      expect(clause!.$or[2].chunkStallReason.$in).toContain('vectorizePaused');
+      // Transitional arm: the queue stack does not wait on #2016's migrator, so this query can
       // run against rows still carrying the marker as prose in `notes`. Asserted against
       // LEGACY_CHUNK_STALL_NOTES so it cannot drift from the in-memory `isChunkStalledFile`. Deleted
       // with that arm.
-      expect(clause!.$or[2]).toEqual({ notes: { $in: [...LEGACY_CHUNK_STALL_NOTES] } });
-      // Fourth arm (#1939): the window between the reset and the consumer's marker carries no reason,
+      expect(clause!.$or[3]).toEqual({ notes: { $in: [...LEGACY_CHUNK_STALL_NOTES] } });
+      // Last arm (#1939): the window between the reset and the consumer's marker carries no reason,
       // so the arms above cannot cover it. `$ne: null` also excludes a missing field, which is
       // what keeps this from matching every legacy row.
-      expect(clause!.$or[3]).toEqual({ chunkRebuildRequestedAt: { $ne: null } });
+      expect(clause!.$or[4]).toEqual({ chunkRebuildRequestedAt: { $ne: null } });
     });
 
     it('does NOT clobber a plain-search fileName filter (markers push to $and, not baseFilter)', () => {

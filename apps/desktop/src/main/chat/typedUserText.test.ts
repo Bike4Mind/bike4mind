@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage, ChatSession } from '@shared/chat';
 import { RUN_HERE_PREAMBLE } from '@shared/runHere';
-import { userTypedText } from './typedUserText';
+import { currentTurnTypedText, userTypedText } from './typedUserText';
 
 function message(role: ChatMessage['role'], content: string, extra: Partial<ChatMessage> = {}): ChatMessage {
   return { id: content, role, content, createdAt: '2026-01-01T00:00:00.000Z', ...extra } as ChatMessage;
@@ -77,5 +77,52 @@ describe('userTypedText', () => {
     const a = session('a', [], 'b');
     const b = session('b', [], 'a');
     expect(await userTypedText(storeOf(a, b), 'a')).toEqual([]);
+  });
+});
+
+describe('currentTurnTypedText', () => {
+  it('returns what the user typed to open the running turn', async () => {
+    const chat = session('root', [composer('merge #11'), message('assistant', 'done'), composer('merge #12')]);
+    expect(await currentTurnTypedText(storeOf(chat), 'root')).toMatchObject({
+      messageId: 'merge #12',
+      text: 'merge #12',
+      at: expect.any(String),
+    });
+  });
+
+  it('returns null when the turn was opened by anything but the user typing here', async () => {
+    const openers: ChatMessage[] = [
+      composer('merge #12', { relay: { fromSessionId: 'x', fromTitle: 't', hops: 1 } as ChatMessage['relay'] }),
+      composer('merge #12', { system: true }),
+      composer('merge #12', { seed: true }),
+      composer('merge #12', { skill: { name: 's' } as ChatMessage['skill'] }),
+      message('user', 'merge #12'),
+    ];
+    for (const opener of openers) {
+      const chat = session('root', [composer('merge #12'), message('assistant', 'ok'), opener]);
+      expect(await currentTurnTypedText(storeOf(chat), 'root')).toBeNull();
+    }
+  });
+
+  it('never reads an earlier turn or assistant text', async () => {
+    const chat = session('root', [composer('merge #12'), message('assistant', 'merge #12')]);
+    expect(await currentTurnTypedText(storeOf(chat), 'root')).toMatchObject({
+      messageId: 'merge #12',
+      text: 'merge #12',
+      at: expect.any(String),
+    });
+    const automatic = { kind: 'background-exit', processIds: [], summary: 's' } as unknown as ChatMessage['automatic'];
+    const later = session('root', [
+      composer('merge #12'),
+      message('assistant', 'ok'),
+      message('user', 'automatic', { system: true, automatic }),
+    ]);
+    expect(await currentTurnTypedText(storeOf(later), 'root')).toBeNull();
+  });
+
+  it('gives a spawned session nothing, not its root chat text', async () => {
+    const root = session('root', [composer('merge #12')]);
+    const child = session('child', [message('user', 'brief', { seed: true })], 'root');
+    expect(await currentTurnTypedText(storeOf(root, child), 'child')).toBeNull();
   });
 });

@@ -4,10 +4,10 @@ import {
   STUDIO_COMPOSITION_LIMITS,
   STUDIO_TIMELINE_LIMITS,
   directorStepOn,
+  isStudioLocalFileId,
   withDirectorProduct,
   type DirectorOptionalStep,
   type ProductionAction,
-  type StudioCompositionResponse,
   type StudioCompositionUpdateInput,
   type StudioShot,
 } from '@bike4mind/common';
@@ -22,6 +22,7 @@ import {
   shotPicture,
   withDirectorTracks,
 } from './productionLayout';
+import type { ProductionRead } from '../productions/ProductionsClient';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
 import { localAudio, localClip, localStep, localTake, runsHere } from './productionLocal';
 import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
@@ -36,7 +37,7 @@ import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
  * approval, the way the media tools do.
  */
 
-export type ProductionComposition = StudioCompositionResponse;
+export type ProductionComposition = ProductionRead;
 
 /** What the production tools reach the server through; bound to the directed session's production. */
 export interface ProductionToolContext {
@@ -405,7 +406,9 @@ export const productionStoryboardTool: ToolDefinition = {
               intent: { type: 'string', description: 'What the shot is for, e.g. "product reveal".' },
               prompt: {
                 type: 'string',
-                description: 'Image prompt for a new shot: subject, setting, light, camera, product.',
+                description:
+                  'Image prompt for a new shot: subject, setting, light, camera, product. When the system context says ' +
+                  'shots are drawn as motion graphics, the real screen and copy it shows instead.',
               },
               durationSeconds: { type: 'number', minimum: 1, maximum: 30, description: 'Length in the cut.' },
               voiceLine: { type: 'string', description: 'Voiceover and caption, about 2 words per second.' },
@@ -567,14 +570,35 @@ async function planShots(input: Record<string, unknown>, production: ProductionT
 const needsTakes = (shot: StudioShot, plan: Pick<ShotPlan, 'retake'>) =>
   !!shot.prompt && (plan.retake || !shot.chosenFileId);
 
+// Credits animation runs on the server, which cannot read a take kept on this computer.
+const LOCAL_TAKE_ON_CREDITS =
+  'clip not started: the chosen take is only on this computer, so it cannot be animated with credits. ' +
+  'Set Animated clips to Generate locally, or make the take with credits.';
+
+// A local retake can fail and leave the shot's current take in place, so only a take already known to be local
+// is left out of the credit count.
+const localStillOnly = (shot: StudioShot, plan: ShotPlan, production: ProductionToolContext): boolean => {
+  if (needsTakes(shot, plan) && !runsHere(production, 'images')) return false;
+  const take = plan.chosen.find(entry => entry.shotId === shot.id)?.fileId ?? shot.chosenFileId;
+  return take ? isStudioLocalFileId(take) : runsHere(production, 'images');
+};
+
 function cloudShotWork(plan: ShotPlan, production: ProductionToolContext): { takes: number; clips: number } {
   const takes = runsHere(production, 'images') ? 0 : plan.selected.filter(shot => needsTakes(shot, plan)).length;
   // A new pick or a retake drops the shot's clip before the animation pass, so that shot is animated again.
   const willAnimate = (shot: StudioShot) =>
     plan.reanimate || !shot.clipFileId || plan.chosen.some(entry => entry.shotId === shot.id) || needsTakes(shot, plan);
-  const clips = plan.animate && !runsHere(production, 'clips') ? plan.selected.filter(willAnimate).length : 0;
+  const clips =
+    plan.animate && !runsHere(production, 'clips')
+      ? plan.selected.filter(shot => willAnimate(shot) && !localStillOnly(shot, plan, production)).length
+      : 0;
   return { takes, clips };
 }
+
+// The runner gives each call its own context. A refresh may discover paid work even after the
+// approval check found none, so that call must still run only free steps.
+const freeShotCalls = new WeakSet<ToolContext>();
+const SHOT_CREDITS_NEED_APPROVAL = 'The shot changed. Run this step again to approve credits.';
 
 export const productionGenerateShotTool: ToolDefinition = {
   schema: {
@@ -614,10 +638,13 @@ export const productionGenerateShotTool: ToolDefinition = {
 
   async needsApproval(input, context) {
     const production = context.production;
+    freeShotCalls.delete(context);
     if (!production?.local) return true;
     try {
       const { takes, clips } = cloudShotWork(await planShots(input, requireProduction(input, context)), production);
-      return takes > 0 || clips > 0;
+      if (takes > 0 || clips > 0) return true;
+      freeShotCalls.add(context);
+      return false;
     } catch {
       return true;
     }
@@ -640,6 +667,7 @@ export const productionGenerateShotTool: ToolDefinition = {
     waitingOnJobs(context, async () => {
       const production = requireProduction(input, context);
       const { client, compositionId } = production;
+      const freeOnly = freeShotCalls.delete(context);
       const plan = await planShots(input, production);
       const deadline = Date.now() + (production.waitMs ?? DEFAULT_WAIT_MS);
       const sessionId = context.sessionId ?? '';
@@ -669,7 +697,9 @@ export const productionGenerateShotTool: ToolDefinition = {
       }
 
       for (const shot of plan.selected) {
-        if (!shot.prompt && (plan.retake || !shot.chosenFileId))
+        // A prompt-less shot still gets a local clip rendered from its words, so it is not a problem then.
+        const wordsOnly = plan.animate && runsHere(production, 'clips') && !plan.retake;
+        if (!shot.prompt && (plan.retake || !shot.chosenFileId) && !wordsOnly)
           note(shot.id, { problem: 'no prompt; storyboard it first' });
         if (!needsTakes(shot, plan)) continue;
         context.report?.progress(`Making takes for ${shot.id}...`);
@@ -682,6 +712,10 @@ export const productionGenerateShotTool: ToolDefinition = {
             () => localTake(local, plan.composition, shot, context.signal),
             message => note(shot.id, { problem: `take failed: ${message}` })
           );
+          continue;
+        }
+        if (freeOnly) {
+          note(shot.id, { problem: SHOT_CREDITS_NEED_APPROVAL });
           continue;
         }
         const action: ProductionAction = { kind: 'regenerate_shot', shotId: shot.id };
@@ -711,24 +745,51 @@ export const productionGenerateShotTool: ToolDefinition = {
       }
       if (plan.animate) {
         const fresh = await client.get(compositionId);
+        const selected = (shot: { id: string }) => plan.selected.some(entry => entry.id === shot.id);
+        // A stand-in clip is replaced on a later call once the chosen image downloads.
+        const standIns = new Set<string>();
+        if (runsHere(production, 'clips') && !plan.reanimate) {
+          for (const shot of fresh.shots) {
+            if (selected(shot) && shot.chosenFileId && shot.clipFileId) {
+              if (await production.local.isStandIn(shot.clipFileId)) standIns.add(shot.id);
+            }
+          }
+        }
         const toAnimate = fresh.shots.filter(
           shot =>
-            plan.selected.some(selected => selected.id === shot.id) &&
-            shot.chosenFileId &&
-            (plan.reanimate || !shot.clipFileId) &&
+            selected(shot) &&
+            (!!shot.chosenFileId || runsHere(production, 'clips')) &&
+            (plan.reanimate || !shot.clipFileId || standIns.has(shot.id)) &&
             !reports.get(shot.id)?.pending
         );
         for (const shot of toAnimate) {
           context.report?.progress(`Animating ${shot.id}...`);
           if (runsHere(production, 'clips')) {
             const local = production;
+            const clipStepKey = `local-clip:${shot.id}:${shot.chosenFileId ?? ''}:${shot.clipFileId ?? ''}`;
+            let fallback: string | undefined;
             await localStep(
               memo.steps,
-              `local-clip:${shot.id}:${shot.chosenFileId ?? ''}`,
+              clipStepKey,
               context.signal,
-              () => localClip(local, fresh, shot, context.signal),
+              async () => {
+                fallback = await localClip(local, fresh, shot, context.signal, standIns.has(shot.id));
+              },
               message => note(shot.id, { problem: `clip failed: ${message}` })
             );
+            if (fallback) {
+              // A pending job on another shot can keep this call's memo alive across retries.
+              memo.steps.delete(clipStepKey);
+              note(shot.id, { problem: fallback });
+            }
+            continue;
+          }
+          if (shot.chosenFileId && isStudioLocalFileId(shot.chosenFileId)) {
+            note(shot.id, { problem: LOCAL_TAKE_ON_CREDITS });
+            continue;
+          }
+          if (freeOnly) {
+            note(shot.id, { problem: SHOT_CREDITS_NEED_APPROVAL });
             continue;
           }
           const action: ProductionAction = { kind: 'animate_shot', shotId: shot.id };
@@ -809,7 +870,8 @@ async function planAudio(input: Record<string, unknown>, production: ProductionT
   const effects = Array.isArray(input.soundEffects) ? input.soundEffects.length : 0;
   if (effects > 0 && wants('soundEffects', directorClips(timeline, 'sfx')) && allowed('soundEffects')) {
     parts.push({ part: 'soundEffects', action: { kind: 'add_sound_effects' } });
-    notes.push("Sound effects are made for every shot from the shots' own descriptions.");
+    if (!runsHere(production, 'soundEffects'))
+      notes.push("Sound effects are made for every shot from the shots' own descriptions.");
   }
   const music = input.music;
   if (
@@ -819,7 +881,7 @@ async function planAudio(input: Record<string, unknown>, production: ProductionT
     allowed('music')
   ) {
     parts.push({ part: 'music', action: { kind: 'change_music' } });
-    notes.push("The music bed is made from the production's brief and tone.");
+    if (!runsHere(production, 'music')) notes.push("The music bed is made from the production's brief and tone.");
   }
   return { composition, parts, notes };
 }
@@ -840,7 +902,8 @@ export const productionAddAudioTool: ToolDefinition = {
           type: 'object',
           properties: { prompt: { type: 'string' } },
           description:
-            'An instrumental bed for the whole cut: genre, mood, tempo. Never name a real artist. Omit for none.',
+            'An instrumental bed for the whole cut: genre, mood, tempo. Never name a real artist. Omit for none. On ' +
+            'this computer it is the closest library bed: calm, warm, corporate, upbeat, electronic, energetic or cinematic.',
         },
         voiceover: { type: 'boolean', description: "Speak each shot's voiceLine over that shot. Default true." },
         soundEffects: {
@@ -850,7 +913,11 @@ export const productionAddAudioTool: ToolDefinition = {
             properties: { shotId: { type: 'string' }, prompt: { type: 'string' } },
             required: ['shotId', 'prompt'],
           },
-          description: 'At most one short effect per shot, played as the shot starts.',
+          description:
+            'At most one short effect per shot, played as the shot starts. Name the sound, not the picture. When this ' +
+            'step runs on this computer it plays a library effect only on the shots listed, so list a few key moments ' +
+            'rather than every shot; the library has whoosh, click, pop, impact, chime, riser and keyboard sounds. ' +
+            "Bike4Mind credits generate an effect for every shot from the shots' descriptions instead.",
         },
         replace: {
           type: 'array',

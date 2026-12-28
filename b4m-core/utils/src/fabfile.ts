@@ -216,7 +216,7 @@ export const nextVersionNumber = (versions?: Pick<IFabFileVersion, 'version'>[])
  * (extension included) so downloads stay valid, and include a per-attempt `nonce` so two
  * concurrent edits that compute the same version number still write to distinct keys (the
  * losing edit is rejected by the conditional DB write and its object is simply orphaned,
- * never overwriting the winner's bytes).
+ * never overwriting the winner's bytes). A text rewrite uses the same shape without a history entry.
  */
 export const versionedFileKey = (params: {
   userId: string;
@@ -226,7 +226,10 @@ export const versionedFileKey = (params: {
   nonce: string;
 }): string => {
   const { userId, fabFileId, fileName, version, nonce } = params;
-  return `files/${userId}/${fabFileId}/v${version}_${nonce}_${fileName}`;
+  // S3 caps a key at 1024 bytes. Cut by code point (max 4 bytes each), from the front to keep the extension.
+  // `%` breaks readers that URL-decode the key twice; a slash would add path segments.
+  const safeName = [...fileName.replace(/[%/\\]/g, '_')].slice(-150).join('');
+  return `files/${userId}/${fabFileId}/v${version}_${nonce}_${safeName}`;
 };
 
 /**

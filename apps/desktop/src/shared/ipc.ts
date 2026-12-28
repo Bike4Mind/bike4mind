@@ -9,6 +9,8 @@ import type { LibraryApi } from './library';
 import type { AccountFilesApi } from './accountFiles';
 import type { DictationApi } from './dictation';
 import type { BobApi } from './bob';
+import type { ConnectorsApi } from './connectors';
+import type { TownApi } from './town';
 import type { ProductionDirectApi, ProductionsApi, ProductionsEditingApi } from './productions';
 import type { RolePolicy } from './orchestration';
 import type { AppWorktree, SessionWorktreeRemoval, WorktreeSweepItem } from './worktreeRemoval';
@@ -190,6 +192,14 @@ import type {
 import type { SimulatorFrame, SimulatorPaneInput, SimulatorViewDevice, SimulatorViewState } from './simulator';
 import type { OrchestrateMiniPayload } from './orchestrateMini';
 import type { WatchDecision, WatchPreferences, WatchPreferencesPatch, WatchSnapshot } from './watch';
+import type { CreateWebProjectRequest, WebProjectMembershipRequest, WebProjectsState } from './webProjects';
+import type {
+  ChatShareInfo,
+  ChatShareInviteRequest,
+  ChatShareInviteResult,
+  ChatShareLinkResult,
+  ChatShareTurnOffResult,
+} from './chatShare';
 
 /**
  * IPC contract shared by the main process and the preload bridge.
@@ -295,6 +305,24 @@ export const IPC_CHANNELS = {
   /** main -> renderer push of a watched run's progress. */
   bobRunChanged: 'bob:run-changed',
   bobComparisonChanged: 'bob:comparison-changed',
+  townAvailability: 'town:availability',
+  townPrepare: 'town:prepare',
+  townRequest: 'town:request',
+  townPortrait: 'town:portrait',
+  townOpenExternal: 'town:open-external',
+  townSetVisible: 'town:set-visible',
+  /** main -> renderer pushes while the Town is on screen; see @shared/town. */
+  townLive: 'town:live',
+  townChord: 'town:chord',
+  slackConnectorGetState: 'connectors:slack-get-state',
+  slackConnectorRefresh: 'connectors:slack-refresh',
+  slackConnectorConnect: 'connectors:slack-connect',
+  slackConnectorReopen: 'connectors:slack-reopen',
+  slackConnectorCancel: 'connectors:slack-cancel',
+  slackConnectorDisconnect: 'connectors:slack-disconnect',
+  slackConnectorRemoveLink: 'connectors:slack-remove-link',
+  /** main -> renderer push of the whole derived state. */
+  slackConnectorChanged: 'connectors:slack-changed',
   productionsList: 'productions:list',
   productionsGet: 'productions:get',
   productionsCreate: 'productions:create',
@@ -750,6 +778,21 @@ export const IPC_CHANNELS = {
   /** A session needs the user while the app is in the background; see @shared/attention. */
   attentionNotify: 'attention:notify',
   handoffOpenServerSessions: 'handoff:open-server-sessions',
+  /** Bike4Mind projects for the Chat sidebar; see main/chat/ProjectCatalog.ts. */
+  webProjectsGetState: 'webprojects:get-state',
+  webProjectsRefresh: 'webprojects:refresh',
+  webProjectsCreate: 'webprojects:create',
+  webProjectsAdd: 'webprojects:add',
+  webProjectsRemove: 'webprojects:remove',
+  webProjectsOpenOnWeb: 'webprojects:open-on-web',
+  /** main -> renderer push: the whole WebProjectsState. */
+  webProjectsChanged: 'webprojects:changed',
+  /** Sharing a web chat by link or with people; see main/chat/chatShareIpc.ts. */
+  chatShareGetInfo: 'chat:share-get-info',
+  chatShareCreateLink: 'chat:share-create-link',
+  chatShareInvite: 'chat:share-invite',
+  chatShareTurnOffLinks: 'chat:share-turn-off-links',
+  chatShareOpenOnWeb: 'chat:share-open-on-web',
   attentionClaim: 'attention:claim',
   attentionSetBadge: 'attention:set-badge',
   /** main -> renderer push: the user clicked a notice. */
@@ -1007,6 +1050,8 @@ export interface DesktopApi {
   accountFiles: AccountFilesApi;
   dictation: DictationApi;
   bob: BobApi;
+  town: TownApi;
+  connectors: ConnectorsApi;
   productions: ProductionsApi & ProductionsEditingApi;
   productionDirect: ProductionDirectApi;
   getAppInfo(): Promise<AppInfo>;
@@ -1761,6 +1806,33 @@ export interface DesktopApi {
      * the link was opened. Nothing about a link in a reply needs to know.
      */
     openExternal(url: string): Promise<void>;
+  };
+  /** The signed-in account's Bike4Mind projects, for the Chat sidebar. */
+  webProjects: {
+    getState(): Promise<WebProjectsState>;
+    /** Lists the projects again, e.g. after "Try again". */
+    refresh(): Promise<WebProjectsState>;
+    /** Creates a project, with the chat in it when `sessionId` is set; the new project's id, or null. */
+    create(request: CreateWebProjectRequest): Promise<string | null>;
+    /** Adds a web chat to a project; false when it is not a web chat or the server refused. */
+    add(request: WebProjectMembershipRequest): Promise<boolean>;
+    remove(request: WebProjectMembershipRequest): Promise<boolean>;
+    /** Opens the project's page on Bike4Mind web in the default browser. */
+    openOnWeb(projectId: string): Promise<void>;
+    onStateChanged(listener: (state: WebProjectsState) => void): () => void;
+  };
+  /** Shares a web chat's notebook; each call names the Desktop session, and main finds the notebook. */
+  chatShare: {
+    /** Ownership and the organization's sharing policy hint, read when the dialog opens. */
+    getInfo(sessionId: string): Promise<ChatShareInfo>;
+    /** A new share link with read and share permissions; the server returns it only this once. */
+    createLink(sessionId: string): Promise<ChatShareLinkResult>;
+    /** Emails each recipient (an email or username) a link to the chat. */
+    invite(request: ChatShareInviteRequest): Promise<ChatShareInviteResult>;
+    /** Owner only: every link and unaccepted invite stops working. */
+    turnOffLinks(sessionId: string): Promise<ChatShareTurnOffResult>;
+    /** Opens the notebook on Bike4Mind web, where its people and roles are managed. */
+    openOnWeb(sessionId: string): Promise<void>;
   };
   /** OS notices for sessions that need the user while the app is not focused. */
   attention: {

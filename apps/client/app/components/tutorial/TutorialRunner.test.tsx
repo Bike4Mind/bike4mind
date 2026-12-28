@@ -1212,7 +1212,6 @@ describe('a step that walks several anchors', () => {
   });
 
   it('keeps the card clear of what a stage avoids', async () => {
-    const realRect = HTMLElement.prototype.getBoundingClientRect;
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
       return (
         this.dataset.testid === 'tutorial-coach-card'
@@ -1235,7 +1234,8 @@ describe('a step that walks several anchors', () => {
       fireEvent.click(screen.getByTestId('go-avoid'));
       await waitFor(() => expect(card).toHaveStyle({ top: `${600 + 12}px` }));
     } finally {
-      HTMLElement.prototype.getBoundingClientRect = realRect;
+      // Deleted, not reassigned: the real one lives on Element.prototype, and a copy left here would hide later files' stubs of it.
+      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect');
       first.remove();
       blocker.remove();
     }

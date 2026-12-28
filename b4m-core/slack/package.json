@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/slack",
-  "version": "8.2.24",
+  "version": "8.2.26",
   "publishConfig": {
     "access": "restricted"
   },
@@ -55,7 +55,7 @@
     "remark-parse": "^11.0.0",
     "remark-stringify": "^11.0.0",
     "unified": "^11.0.5",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/mdast": "^4.0.4",

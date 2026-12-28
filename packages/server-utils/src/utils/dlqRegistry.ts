@@ -738,6 +738,18 @@ const DLQ_REGISTRY = [
     staleWhen: 'superseded-schedule',
   },
   {
+    label: 'temporary-settings-sweep',
+    displayName: 'Temporary Settings Sweep',
+    application: 'Admin',
+    sourceQueue: null,
+    replay: 'unsafe',
+    description: 'Retains failed temporary settings sweep invocations for inspection.',
+    replayNote: 'No SQS replay destination; inspect the failed invocation before manual recovery.',
+    owner: 'Platform ops',
+    describe: noEntity,
+    staleWhen: 'superseded-schedule',
+  },
+  {
     label: 'revenue-snapshot',
     displayName: 'Revenue Snapshot',
     application: 'Billing',

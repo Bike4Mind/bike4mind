@@ -8,8 +8,10 @@ import type { IOrganizationDocument, WithId } from '@bike4mind/common';
 import OrganizationOfficialPublishingCard from './OrganizationOfficialPublishingCard';
 
 const setOrganizationOfficialPublishing = vi.hoisted(() => vi.fn());
+const getOfficialPostCount = vi.hoisted(() => vi.fn());
 
 vi.mock('@client/app/utils/organizationAPICalls', () => ({
+  getOfficialPostCount: (...args: unknown[]) => getOfficialPostCount(...args),
   setOrganizationOfficialPublishing: (...args: unknown[]) => setOrganizationOfficialPublishing(...args),
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -43,6 +45,54 @@ describe('OrganizationOfficialPublishingCard', () => {
   beforeEach(() => {
     adminUser.current = FULL_ADMIN;
     setOrganizationOfficialPublishing.mockReset();
+    getOfficialPostCount.mockReset().mockResolvedValue(0);
+  });
+
+  it.each([
+    [1, '1 official post and the feed stop loading'],
+    [12, '12 official posts and the feed stop loading'],
+  ])('says how many posts turning off takes down (%i)', async (count, text) => {
+    getOfficialPostCount.mockResolvedValue(count);
+    renderCard(makeOrg({ slug: 'acme', officialPublishing: { enabled: true, verifiedAt: new Date() } }));
+    expect(getOfficialPostCount).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('org-official-publishing-turn-off-btn'));
+    await waitFor(() => expect(screen.getByTestId('org-official-publishing-off-dialog')).toHaveTextContent(text));
+    expect(getOfficialPostCount).toHaveBeenCalledWith('org1');
+  });
+
+  it('shows no number on reopening until the current count is read', async () => {
+    getOfficialPostCount.mockResolvedValueOnce(1);
+    renderCard(makeOrg({ slug: 'acme', officialPublishing: { enabled: true, verifiedAt: new Date() } }));
+    const dialog = () => screen.getByTestId('org-official-publishing-off-dialog');
+    fireEvent.click(screen.getByTestId('org-official-publishing-turn-off-btn'));
+    await waitFor(() => expect(dialog()).toHaveTextContent('1 official post and'));
+    fireEvent.click(screen.getByTestId('org-official-publishing-off-dialog-cancel-btn'));
+    await waitFor(() => expect(screen.queryByTestId('org-official-publishing-off-dialog')).toBeNull());
+
+    let finishRead: (count: number) => void = () => undefined;
+    getOfficialPostCount.mockReturnValueOnce(new Promise<number>(resolve => (finishRead = resolve)));
+    fireEvent.click(screen.getByTestId('org-official-publishing-turn-off-btn'));
+    await waitFor(() => expect(getOfficialPostCount).toHaveBeenCalledTimes(2));
+    expect(dialog()).toHaveTextContent('Official posts and the feed');
+    expect(dialog()).not.toHaveTextContent('1 official post');
+    finishRead(2);
+    await waitFor(() => expect(dialog()).toHaveTextContent('2 official posts and'));
+  });
+
+  it('shows no number when the read on reopening fails', async () => {
+    getOfficialPostCount.mockResolvedValueOnce(1);
+    renderCard(makeOrg({ slug: 'acme', officialPublishing: { enabled: true, verifiedAt: new Date() } }));
+    const dialog = () => screen.getByTestId('org-official-publishing-off-dialog');
+    fireEvent.click(screen.getByTestId('org-official-publishing-turn-off-btn'));
+    await waitFor(() => expect(dialog()).toHaveTextContent('1 official post and'));
+    fireEvent.click(screen.getByTestId('org-official-publishing-off-dialog-cancel-btn'));
+    await waitFor(() => expect(screen.queryByTestId('org-official-publishing-off-dialog')).toBeNull());
+
+    getOfficialPostCount.mockRejectedValueOnce(new Error('offline'));
+    fireEvent.click(screen.getByTestId('org-official-publishing-turn-off-btn'));
+    await waitFor(() => expect(getOfficialPostCount).toHaveBeenCalledTimes(2));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(dialog()).toHaveTextContent('Official posts and the feed');
   });
 
   it('shows Off with the explanatory subtitle when never turned on', () => {

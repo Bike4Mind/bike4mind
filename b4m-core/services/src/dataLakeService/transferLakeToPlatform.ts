@@ -12,6 +12,7 @@ import {
   type IOrgGoogleDriveConnectionRepository,
 } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@bike4mind/utils';
+import { getOrCreatePlatformLakesSystemUser } from '../userApiKeyService/getSystemUser';
 import { isFallbackLake } from './assertLakeAccess';
 import { loadActiveLakeGrants } from './authorizeLakeManage';
 import { diffLakeConfig, ownershipChange } from './diffLakeConfig';
@@ -28,7 +29,8 @@ const SOLE_OWNER_MESSAGE =
 
 export interface TransferLakeToPlatformAdapters extends LakeConfigAuditAdapters {
   db: LakeConfigAuditAdapters['db'] & {
-    dataLakes: Pick<IDataLakeRepository, 'findById' | 'update'>;
+    dataLakes: Pick<IDataLakeRepository, 'findById' | 'update' | 'findOne'>;
+    users: Parameters<typeof getOrCreatePlatformLakesSystemUser>[0]['db']['users'];
     dataLakeAccessGrants: Pick<IDataLakeAccessGrantRepository, 'listByLake' | 'upsertGrant'>;
     grantOffers: Pick<IDataLakeGrantOfferRepository, 'findPendingFor' | 'resolve'>;
     ownershipOffers: Pick<IDataLakeOwnershipOfferRepository, 'findPendingForLake' | 'resolve'>;
@@ -128,6 +130,12 @@ export async function transferLakeToPlatform(
             throw new BadRequestError(SOLE_OWNER_MESSAGE);
           }
         }
+        // Before the grant and the flag: the helper refuses to create the user once a platform lake exists.
+        const logError = logger?.error?.bind(logger);
+        await getOrCreatePlatformLakesSystemUser({
+          db: { users: db.users, dataLakes: { findOne: filter => db.dataLakes.findOne(filter) } },
+          logger: logError ? { error: logError } : undefined,
+        });
         const hadPrincipalGrant = liveGrants.some(
           g => g.principalType === 'user' && g.role === 'owner' && g.principalId === PLATFORM_LAKES_SYSTEM_USER_ID
         );

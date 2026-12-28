@@ -339,6 +339,15 @@ describe('POST /api/ai/llm (integration - ai:chat scope enforcement)', () => {
     expect(mockInvoke).toHaveBeenCalledTimes(1);
   });
 
+  it('marks the route deprecated with a successor link and no Sunset', async () => {
+    validateWithScopes([ApiKeyScope.AI_CHAT]);
+    const { req, res } = fire();
+    await handler(req, res);
+    expect(res.getHeader('Deprecation')).toBe('@1797984000');
+    expect(res.getHeader('Link')).toBe('</api/v1/turns>; rel="successor-version"');
+    expect(res.getHeader('Sunset')).toBeUndefined();
+  });
+
   it.each([
     ['key without read', VALID_KEY, [ApiKeyScope.AI_CHAT], false],
     ['key with read', VALID_KEY, [ApiKeyScope.AI_CHAT, ApiKeyScope.READ_FILES], true],

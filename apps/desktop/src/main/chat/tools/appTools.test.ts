@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApprovalAnswer } from '../app/appPageScripts';
 import type { CdpTarget, SocketLike } from '../app/cdp';
 import type { BackgroundProcessRegistry } from './BackgroundProcessRegistry';
+import { decideCall } from '../permissions/decideCall';
 import { reportedParts, shownParts } from '../permissions/decideInputs.testHelper';
+import { permissionSubject } from '../permissions/subject';
 import { createAppTools, type AppDriverDeps } from './appTools';
 import type { ApprovalPrompt, ToolContext, ToolDefinition } from './types';
 
@@ -205,18 +207,37 @@ describe('app tools', () => {
     expect(launch).toEqual({ directory: dir, command: 'pnpm exec electron-vite dev' });
   });
 
-  it('stops Full access and allow rules too, as an unsandboxed bash_background does', async () => {
+  it('says a launch runs outside the sandbox, and claims no stop in Full access', async () => {
     const prompt = await ask('app_launch', { command: 'pnpm dev' });
-    // The `escape` effect is what the decision kernel (permissions/decide.ts) reads: no allow rule
-    // covers it, and Approve for me asks for it.
     expect(prompt).toMatchObject({
-      askInFull: true,
+      reasons: ['Runs outside the shell sandbox, because the app needs the network.'],
       reasonCodes: ['sandbox-escape'],
-      stopCodes: { auto: ['sandbox-escape'], full: ['sandbox-escape'] },
+      stopCodes: { auto: ['sandbox-escape'], full: [] },
       sandboxed: false,
     });
-    expect(prompt.reasons).toHaveLength(1);
+    expect(prompt.askInFull).toBeUndefined();
     expect(prompt.detail).toContain(prompt.reasons![0]);
+    expect(prompt.detail).not.toMatch(/every (time|mode)/);
+  });
+
+  it.each([
+    ['ask', 'ask'],
+    ['auto', 'ask'],
+    ['full', 'allow'],
+  ] as const)('decides a launch in %s mode: %s', async (mode, expected) => {
+    const input = { command: 'pnpm dev' };
+    const prompt = await ask('app_launch', input);
+    const { decision } = decideCall({
+      name: 'app_launch',
+      prompt,
+      subject: permissionSubject({ name: 'app_launch', input }, prompt, context),
+      rules: undefined,
+      command: undefined,
+      mode,
+      looping: false,
+      sessionId: 's1',
+    });
+    expect(decision.verdict).toBe(expected);
   });
 
   it('reports a launch as leaving the sandbox, once', async () => {

@@ -6,6 +6,7 @@ import {
   denySelfAdminAction,
   isSelfOrImpersonator,
   parseAdminActionReason,
+  SELF_ADMIN_ACTION_MESSAGE,
 } from '@bike4mind/server-utils/utils/adminAudit';
 
 export type SignupGrantAuditTarget = { kind: 'user'; id: string; displayName: string };
@@ -43,4 +44,20 @@ export async function readSignupGrantAdminAction(
   if (!account) throw new NotFoundError('User not found');
   assertCanActOnAdminTarget(req.user, account, guardTargetVerb);
   return { userId, reason, target: signupGrantAuditTarget(userId, account.email ?? account.username) };
+}
+
+/** Why readSignupGrantAdminAction would refuse this actor for this account, or null: lets a read show it up front. */
+export function signupGrantActorBlock(
+  actor: NonNullable<Request['user']>,
+  account: Parameters<typeof assertCanActOnAdminTarget>[1] & { id: string },
+  guardTargetVerb: string
+): string | null {
+  if (isSelfOrImpersonator(actor, account.id)) return SELF_ADMIN_ACTION_MESSAGE;
+  try {
+    assertCanActOnAdminTarget(actor, account, guardTargetVerb);
+    return null;
+  } catch (error) {
+    if (error instanceof ForbiddenError) return error.message;
+    throw error;
+  }
 }

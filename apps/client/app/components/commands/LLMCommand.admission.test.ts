@@ -1,9 +1,18 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AxiosError, AxiosHeaders } from 'axios';
 
-const { post, get, toastError } = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn(), toastError: vi.fn() }));
+const { post, get, toastError, sendComposerTurn } = vi.hoisted(() => ({
+  post: vi.fn(),
+  get: vi.fn(),
+  toastError: vi.fn(),
+  sendComposerTurn: vi.fn(),
+}));
 
 vi.mock('@client/app/contexts/ApiContext', () => ({ api: { post, get } }));
+vi.mock('@client/app/utils/composerTurns', async importActual => ({
+  ...(await importActual<typeof import('@client/app/utils/composerTurns')>()),
+  sendComposerTurn,
+}));
 vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }));
 vi.mock('i18next', () => ({ default: { t: (key: string) => key } }));
 vi.mock('@client/app/utils/llm', () => ({
@@ -42,17 +51,16 @@ const send = (invalidateQueries: ReturnType<typeof vi.fn>) =>
     skipRapidReply: true,
   } as unknown as HandlerArgs);
 
-// The composer defaults to turns; these suites cover the legacy /api/ai/llm path unless a block opts back in.
-beforeEach(() => localStorage.setItem('b4m.composerViaTurns', 'false'));
-
 describe('handleLLMCommand - a model turned off after the picker loaded', () => {
   beforeEach(() => {
-    post.mockReset();
+    sendComposerTurn.mockReset();
     toastError.mockReset();
   });
 
   it('refetches model access on the admission refusal, so the picker drops the model', async () => {
-    post.mockRejectedValue(refusal(403, 'Model "model-turned-off" is not accessible and no fallback available'));
+    sendComposerTurn.mockRejectedValue(
+      refusal(403, 'Model "model-turned-off" is not accessible and no fallback available')
+    );
     const invalidateQueries = vi.fn().mockResolvedValue(undefined);
 
     await expect(send(invalidateQueries)).rejects.toBeInstanceOf(AxiosError);
@@ -62,7 +70,7 @@ describe('handleLLMCommand - a model turned off after the picker loaded', () => 
   });
 
   it('leaves access alone for any other 403', async () => {
-    post.mockRejectedValue(refusal(403, 'Session belongs to another user'));
+    sendComposerTurn.mockRejectedValue(refusal(403, 'Session belongs to another user'));
     const invalidateQueries = vi.fn();
 
     await expect(send(invalidateQueries)).rejects.toBeInstanceOf(AxiosError);
@@ -74,12 +82,12 @@ describe('handleLLMCommand - a model turned off after the picker loaded', () => 
 
 describe('handleLLMCommand - request body', () => {
   beforeEach(() => {
-    post.mockReset();
+    sendComposerTurn.mockReset();
     toastError.mockReset();
   });
 
   it('never forwards the retired QuestMaster flags, even from a caller that still passes them', async () => {
-    post.mockRejectedValue(refusal(403, 'Session belongs to another user'));
+    sendComposerTurn.mockRejectedValue(refusal(403, 'Session belongs to another user'));
 
     await expect(
       handleLLMCommand({
@@ -99,9 +107,8 @@ describe('handleLLMCommand - request body', () => {
       } as unknown as HandlerArgs)
     ).rejects.toBeInstanceOf(AxiosError);
 
-    expect(post).toHaveBeenCalledTimes(1);
-    const [url, body] = post.mock.calls[0];
-    expect(url).toBe('/api/ai/llm');
+    expect(sendComposerTurn).toHaveBeenCalledTimes(1);
+    const [body] = sendComposerTurn.mock.calls[0];
     expect(body.message).toContain('hello world');
     expect(Object.keys(body)).not.toContain('enableQuestMaster');
     expect(Object.keys(body)).not.toContain('questMaster');
@@ -127,7 +134,12 @@ describe('handleLLMCommand - composer sending through the turns endpoint', () =>
     fetchMock.mockReset();
     get.mockResolvedValue({ data: { sseTurnsUrl: '' } });
     vi.stubGlobal('fetch', fetchMock);
-    localStorage.setItem('b4m.composerViaTurns', 'true');
+    sendComposerTurn.mockImplementation(
+      async (...args: Parameters<typeof import('@client/app/utils/composerTurns').sendComposerTurn>) =>
+        (
+          await vi.importActual<typeof import('@client/app/utils/composerTurns')>('@client/app/utils/composerTurns')
+        ).sendComposerTurn(...args)
+    );
   });
 
   afterEach(() => {

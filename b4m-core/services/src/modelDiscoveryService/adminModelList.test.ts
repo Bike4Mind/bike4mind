@@ -1,4 +1,6 @@
 import {
+  FREE_TIER_FEATURES,
+  type FreeTierFeatureAccess,
   CATALOG_SCHEMA_VERSION,
   ModelBackend,
   type IModelCatalogRow,
@@ -615,6 +617,27 @@ describe('buildAdminModelRows', () => {
       const freeTier = await rowFor('gpt-x', { adapterModels: [model], freeTierAllowedModels: new Set(['other']) });
       expect(freeTier.status).toBe('limited');
       expect(freeTier.access.freeTierLocked).toBe(true);
+    });
+
+    it.each([
+      ['text', 'chat'],
+      ['image', 'image'],
+      ['video', 'video'],
+      ['tts', 'tts'],
+      ['realtime-voice', 'voiceConversation'],
+    ] as const)('locks a %s model by the %s free-tier rule alone', async (type, feature) => {
+      const lockedUnder = async (featureRules: FreeTierFeatureAccess) =>
+        (
+          await rowFor('model-x', {
+            catalogRows: [discovered('model-x', { type })],
+            freeTierAllowedModels: Object.assign(new Set(['other']), { featureRules }),
+          })
+        ).access.freeTierLocked;
+      const others = FREE_TIER_FEATURES.filter(name => name !== feature);
+
+      expect(await lockedUnder({ [feature]: { models: ['model-x'] } })).toBe(false);
+      expect(await lockedUnder({ [feature]: { models: ['model-x'], allowApiKey: false } })).toBe(false);
+      expect(await lockedUnder(Object.fromEntries(others.map(name => [name, { models: ['model-x'] }])))).toBe(true);
     });
 
     it('ranks by the saved entry over the catalog, else provisionally', async () => {

@@ -21,9 +21,26 @@ export interface PaidStandingUser {
 /** The purchase half of paid standing, for callers that can answer without reading subscriptions. */
 export const hasPurchasedCredits = (user: PaidStandingUser): boolean => Boolean(user.lastCreditsPurchasedAt);
 
-/** Whether any active subscription is on a paid plan, ladder or standalone. */
+/**
+ * Whether any active subscription is on a plan that confers paid standing: ladder or standalone, but not
+ * one sold for another product only (`excludedFromPaidStanding`).
+ */
 export function hasPaidSubscription(activeSubscriptions: readonly { priceId: string }[]): boolean {
-  return activeSubscriptions.some(subscription => getEntitlingPlanByPriceId(subscription.priceId) !== undefined);
+  return activeSubscriptions.some(subscription => {
+    const plan = getEntitlingPlanByPriceId(subscription.priceId);
+    return plan !== undefined && !plan.excludedFromPaidStanding;
+  });
+}
+
+/**
+ * Whether the account pays for anything at all, a plan excluded from paid standing included. For abuse
+ * checks and usage reports, which ask who pays; never for access, which asks `holdsPaidStanding`.
+ */
+export function isPayingAccount(user: PaidStandingUser, activeSubscriptions: readonly { priceId: string }[]): boolean {
+  return (
+    hasPurchasedCredits(user) ||
+    activeSubscriptions.some(subscription => getEntitlingPlanByPriceId(subscription.priceId) !== undefined)
+  );
 }
 
 /**

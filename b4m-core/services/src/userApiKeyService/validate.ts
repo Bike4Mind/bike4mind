@@ -54,6 +54,8 @@ export interface ValidationResult {
   identifiedClientIds?: string[];
   /** Signed-in only: anonymous embed sessions and chats are refused. */
   identifiedOnly?: boolean;
+  /** Custom MCP connection ids the embed bubble may read from. */
+  dataSources?: string[];
   /** Lake ids this key is bound to for the manage-but-not-member session admission. */
   preauthorizedLakeIds?: string[];
   /** White-label config for an embed key; consumed by the widget serve route. */
@@ -142,6 +144,7 @@ function finalizeApiKeyValidation(
     allowedOrigins: apiKey.allowedOrigins,
     identifiedClientIds: apiKey.identifiedClientIds,
     identifiedOnly: apiKey.identifiedOnly,
+    dataSources: apiKey.dataSources,
     preauthorizedLakeIds: apiKey.preauthorizedLakeIds,
     branding: apiKey.branding,
     spendCap: apiKey.spendCap,

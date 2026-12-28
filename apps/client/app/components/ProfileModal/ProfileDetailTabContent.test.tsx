@@ -127,6 +127,18 @@ describe('ProfileDetailTabContent subscription line', () => {
     expect(screen.getByText('subscriptions.renews_on')).toBeInTheDocument();
   });
 
+  it('names Professional, not a K2 Plus held beside it, whichever comes first', () => {
+    subscriptions = [
+      subRow({ subscriptionId: 'sub_k2', priceId: 'price_test_k2plus_monthly' }),
+      subRow({ priceId: 'price_test_professional' }),
+    ];
+
+    renderTab();
+
+    expect(screen.getByText('Professional')).toBeInTheDocument();
+    expect(screen.queryByText('K2 Plus')).not.toBeInTheDocument();
+  });
+
   it('sends a delinquent user to the Stripe portal, where they can fix the card or cancel', async () => {
     // The whole reason the picker is non-terminal: this button is the only route to
     // the portal, and the portal is the only place a delinquent user can act. If the

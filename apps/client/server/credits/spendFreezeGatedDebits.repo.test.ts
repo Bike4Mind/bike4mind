@@ -69,6 +69,7 @@ const SITES: Record<string, Array<[call: string, why: string]>> = {
   'apps/client/server/dataLakes/runLakeSemanticSearch.ts': [
     ['recordOperationalUsage(', 'gated-by assertSpendNotFrozen earlier in the search'],
   ],
+  'apps/client/server/services/gears/claimReset.ts': [['decrementCreditsIfCovered(userId, debit', CLAWBACK]],
   'apps/client/server/utils/creditPreflight.ts': [['reserveRequestCredits(', VIA_RESERVE]],
   'apps/client/server/utils/transcriptionCost.ts': [
     ['holdPreflightCredits(', `${VIA_RESERVE}; passes the key as spendFreezeApiKey`],

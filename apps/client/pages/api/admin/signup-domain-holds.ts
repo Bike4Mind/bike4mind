@@ -7,7 +7,9 @@ import {
   isFullAdmin,
   SIGNUP_DOMAIN_HOLD_REASON_FILTER_KEYS,
   SIGNUP_DOMAIN_HOLD_STATUS_FILTERS,
-  signupDomainReviewSchema,
+  signupDomainHoldRowSchema,
+  type SignupDomainHoldRow,
+  type SignupDomainReview,
 } from '@bike4mind/common';
 import {
   adminSettingsRepository,
@@ -15,9 +17,13 @@ import {
   DomainIntelligenceModel,
   signupDomainHoldListRepository,
   SignupDomainReviewModel,
+  signupDomainReviewRepository,
   withTransaction,
 } from '@bike4mind/database';
+import type { Logger } from '@bike4mind/observability';
+import { findEmailsRefusedByDomainHold } from '@bike4mind/services/userService/disposableEmail';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
+import { signupProtection } from '@bike4mind/server-utils/auth/signupProtection';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { adminApi, requireAdminPermission } from '@server/middlewares/adminApi';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
@@ -62,6 +68,28 @@ const sourceStatusSchema = z.object({
   lastErrorAt: z.date().optional(),
 });
 
+/**
+ * Marks each blocked hold with whether signup refuses its domain now. A failed read leaves the mark off
+ * rather than failing the list, which is where a wrong hold gets released.
+ */
+async function withSignupRefusal(reviews: SignupDomainReview[], logger: Logger): Promise<SignupDomainHoldRow[]> {
+  const probe = (domain: string) => `signup@${domain}`;
+  const blocked = reviews.filter(review => review.status === 'blocked');
+  if (blocked.length === 0) return reviews;
+  try {
+    const refused = await findEmailsRefusedByDomainHold(
+      blocked.map(review => probe(review.domain)),
+      signupProtection
+    );
+    return reviews.map(review =>
+      review.status === 'blocked' ? { ...review, signupsRefused: refused.has(probe(review.domain)) } : review
+    );
+  } catch (error) {
+    logger.warn('Signup refusal state could not be read for the holds list', error);
+    return reviews;
+  }
+}
+
 const handler = adminApi({
   auth: 'jwtOnly',
   requiredScopes: [ApiKeyScope.ADMIN],
@@ -87,14 +115,21 @@ const handler = adminApi({
       respond(
         res,
         z.object({
-          data: z.array(signupDomainReviewSchema),
+          data: z.array(signupDomainHoldRowSchema),
           total: z.number(),
           counts: statusCountsSchema,
           settledVisibleDays: z.number(),
           sources: z.array(sourceStatusSchema),
           intelCacheSize: z.number(),
         }),
-        { data, total: counts[status], counts, settledVisibleDays, sources, intelCacheSize }
+        {
+          data: await withSignupRefusal(data, req.logger),
+          total: counts[status],
+          counts,
+          settledVisibleDays,
+          sources,
+          intelCacheSize,
+        }
       );
     })
   )
@@ -115,19 +150,7 @@ const handler = adminApi({
           const released = await SignupDomainReviewModel.findOne({ domain, status: 'released' });
           if (released && !(overrideAutoDecision && released.autoDecision)) return released;
         }
-        const previous = await SignupDomainReviewModel.findOneAndUpdate(
-          {
-            domain,
-            $or: [
-              { status: { $in: ['held_pending_review', 'blocked'] } },
-              // An automated release is open to an admin's Confirm or explicit Release; an admin's is final.
-              { status: 'released', autoDecision: { $exists: true } },
-            ],
-          },
-          // An admin decision supersedes an automated one (signupDomainHoldTriage), so its marker goes.
-          { $set: { status, reviewedBy: req.user.id, reviewedAt: new Date() }, $unset: { autoDecision: 1 } },
-          { returnDocument: 'before' }
-        );
+        const previous = await signupDomainReviewRepository.decideAsAdmin(domain, status, req.user.id, new Date());
         if (!previous) return null;
         await recordAdminActionFromRequest(req, {
           action: action === 'release' ? 'signup_domain_hold.released' : 'signup_domain_hold.confirmed',

@@ -70,7 +70,10 @@ export const importHistory = async (
       Logger.globalInstance.log(`Processing batch ${i + 1}/${batches.length} (${batch.length} conversations)`);
 
       await db.withTransaction(async () => {
-        await Promise.all(batch.map(item => processConversationItem(userId, db, item)));
+        // One at a time: MongoDB does not support parallel operations in a transaction.
+        for (const item of batch) {
+          await processConversationItem(userId, db, item);
+        }
       });
 
       processedItems = Math.min((i + 1) * BATCH_SIZE, totalItems);

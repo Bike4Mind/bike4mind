@@ -22,6 +22,7 @@ import { studioCompositionAdapters } from '@server/studio/studioCompositionAdapt
 import { respond } from '@server/utils/respond';
 
 const ItemResponseSchema = z.object({ composition: StudioCompositionResponseSchema });
+const ItemReadResponseSchema = ItemResponseSchema.extend({ supportsLocalMedia: z.literal(true) });
 const IdQuerySchema = z.object({ id: StudioCompositionIdSchema });
 const NOT_FOUND = { error: 'not_found', message: 'Composition not found' };
 
@@ -38,7 +39,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
         studioCompositionAdapters,
         query.data.id
       );
-      return respond(res, ItemResponseSchema, { composition });
+      return respond(res, ItemReadResponseSchema, { composition, supportsLocalMedia: true });
     })
   )
   .patch(

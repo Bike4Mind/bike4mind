@@ -18,8 +18,11 @@ import {
   PENDING_ACTION_OUTCOMES,
   type IPendingActionResolution,
   type SessionQuestCursor,
+  turnStopNow,
+  TURN_PHASES,
 } from '@bike4mind/common';
 import { softDeletePlugin } from '../../utils/mongo';
+import { applyQuestToolRetention } from '../../utils/turnScopedToolRetention';
 import BaseRepository, { convertId } from '@bike4mind/db-core';
 
 export interface IChatHistoryItemModel extends Model<IChatHistoryItemDocument> {}
@@ -163,6 +166,41 @@ const TurnTimingSchema = subSchema({
   totalMs: { type: Number, required: false },
   retries: { type: [TurnRetrySchema], required: true },
   fallbackHops: { type: Number, required: true },
+});
+
+const TurnStopSchema = subSchema({
+  cause: { type: String, required: true },
+  at: { type: Date, required: true },
+});
+
+// Mirrors ITurnDiagnostics. Kept in sync by hand; QuestModel.test.ts round-trips every field.
+const TurnDiagnosticsSchema = subSchema({
+  observedMs: { type: Number, required: true },
+  phase: { type: String, required: true },
+  phaseMs: {
+    type: subSchema(Object.fromEntries(TURN_PHASES.map(phase => [phase, { type: Number, required: false }]))),
+    required: true,
+  },
+  attempts: { type: Number, required: true },
+  firstEventMs: { type: Number, required: false },
+  lastEventMs: { type: Number, required: false },
+  lastSignalMs: { type: Number, required: false },
+  quietMs: { type: Number, required: true },
+  reportsKeepalive: { type: Boolean, required: true },
+  firstThinkingMs: { type: Number, required: false },
+  longestSignalGapMs: { type: Number, required: true },
+  longestSilenceMs: { type: Number, required: true },
+  charsShown: { type: Number, required: true },
+  delivery: {
+    type: subSchema({
+      frames: { type: Number, required: true },
+      noConnectionFrames: { type: Number, required: true },
+      failedFrames: { type: Number, required: true },
+      maxFrameBytes: { type: Number, required: true },
+      lastDeliveredMs: { type: Number, required: false },
+    }),
+    required: false,
+  },
 });
 
 // Same rationale as LakeMemorySchema above (subSchema + default:undefined to suppress
@@ -900,6 +938,8 @@ export const ChatHistoryItemSchema: Schema<IChatHistoryItemDocument> = new Schem
     },
     // Same projection requirement as attachmentNotices.
     turnTiming: { type: TurnTimingSchema, required: false },
+    turnStop: { type: TurnStopSchema, required: false },
+    turnDiagnostics: { type: TurnDiagnosticsSchema, required: false },
     // Generalized UI side-effects extracted from tool __uiSideEffect sentinels
     uiSideEffects: {
       type: [
@@ -1215,9 +1255,12 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
   }
 
   async findByIdWithStatus(id: string) {
-    const result = await this.model.findById(id).select('_id status');
+    const result = await this.model.findById(id).select('_id status turnStop');
     if (!result) return null;
-    return { ...result.toObject(), id: result._id.toString() } as Pick<IChatHistoryItemDocument, 'id' | 'status'>;
+    return { ...result.toObject(), id: result._id.toString() } as Pick<
+      IChatHistoryItemDocument,
+      'id' | 'status' | 'turnStop'
+    >;
   }
 
   /**
@@ -1286,10 +1329,7 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
   // watcher aborts the underlying LLM request. Used when a voice turn's client
   // (ElevenLabs) disconnects mid-stream so we don't keep burning tokens.
   async markStopped(id: string) {
-    await this.model.findOneAndUpdate(
-      { _id: id },
-      { status: 'stopped', statusMessage: 'Voice turn cancelled (client disconnected)' }
-    );
+    await this.model.findOneAndUpdate({ _id: id }, { status: 'stopped', turnStop: turnStopNow('voice_cancel') });
   }
 
   /**
@@ -1369,7 +1409,9 @@ class QuestRepository extends BaseRepository<IChatHistoryItemDocument> implement
    */
   async settleIfUnfinished(
     id: string,
-    patch: Partial<Pick<IChatHistoryItem, 'status' | 'type' | 'reply' | 'replies' | 'fallbackInfo' | 'errorCode'>> & {
+    patch: Partial<
+      Pick<IChatHistoryItem, 'status' | 'type' | 'reply' | 'replies' | 'fallbackInfo' | 'errorCode' | 'turnStop'>
+    > & {
       finishReason?: string;
     }
   ): Promise<boolean> {
@@ -2198,6 +2240,9 @@ function initializeQuestModel() {
   );
 }
 
+// Outside initializeQuestModel's try, whose catch would swallow a failure here.
+// Stored tool calls never keep turn-scoped tool output.
+applyQuestToolRetention(ChatHistoryItemSchema);
 export const Quest = initializeQuestModel();
 
 export const questRepository = new QuestRepository(Quest);

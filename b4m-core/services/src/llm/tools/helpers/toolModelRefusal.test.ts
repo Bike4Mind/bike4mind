@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE, ORG_MODEL_NOT_ALLOWED_ERROR_CODE } from '@bike4mind/common';
 import { BadRequestError, ForbiddenError } from '@bike4mind/utils';
 import type { ToolContext } from '../base/types';
+import { createModelAdmission } from '../../modelAdmission';
 import { toolModelRefusal } from './toolModelRefusal';
 
 const createContext = () => ({
@@ -37,6 +38,27 @@ describe('toolModelRefusal', () => {
       modelId: 'flux-pro-1.1-ultra',
     });
     expect(context.logger.error).not.toHaveBeenCalled();
+  });
+
+  it('does not suggest another model when the rule refuses API keys', async () => {
+    const admission = createModelAdmission({
+      user: { tags: [] },
+      configs: [],
+      freeTierAllowedModels: Object.assign(new Set(['gpt-image-2']), {
+        featureRules: { image: { allowApiKey: false } },
+      }),
+      getEntitlements: async () => ['base'],
+    });
+    const refusal = (model: string, viaApiKey: boolean) =>
+      toolModelRefusal(createContext(), admission, model, 'image_generation', { feature: 'image', viaApiKey });
+
+    await expect(refusal('gpt-image-2', false)).resolves.toBeNull();
+    await expect(refusal('paid-image', false)).resolves.toContain('free-tier model');
+    for (const model of ['gpt-image-2', 'paid-image']) {
+      const text = await refusal(model, true);
+      expect(text).toMatch(/^Error: .*with an API key requires a paid plan.*Do not retry it this turn/);
+      expect(text).not.toContain('free-tier model');
+    }
   });
 
   it('returns an org-policy refusal as the tool result, logged at warn', async () => {

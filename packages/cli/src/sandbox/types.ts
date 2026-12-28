@@ -125,6 +125,20 @@ export interface PartialSandboxConfig {
   platform?: PlatformConfig;
 }
 
+/**
+ * A change one `/sandbox` command makes to the user's global sandbox settings.
+ * Holds only what the user asked for, so values merged in from a repo stay out of the global file.
+ */
+export interface SandboxConfigChange {
+  /** Derived from `mode`. Typed `never` so a whole SandboxConfig does not type-check as a change. */
+  enabled?: never;
+  /** Also sets `enabled` */
+  mode?: SandboxMode;
+  networkEnabled?: boolean;
+  /** Added to the global list; names already on it are skipped */
+  addAllowedDomains?: string[];
+}
+
 /** Default sandbox configuration */
 export const DEFAULT_SANDBOX_CONFIG: SandboxConfig = {
   enabled: false,

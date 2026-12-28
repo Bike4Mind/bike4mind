@@ -2,6 +2,7 @@ import { ApiKeyScope } from '@bike4mind/common';
 import { assertApiKeyScope } from '@bike4mind/server-utils/middlewares/apiKeyScopeGate';
 import { baseApi } from '@server/middlewares/baseApi';
 import { listPublishedPages } from '@server/services/publish/listPublishedPages';
+import { findOfficialPost } from '@server/services/publish/findOfficialPost';
 import { publicationCredential } from '@server/publish/publicationCredential';
 
 /**
@@ -22,6 +23,10 @@ import { publicationCredential } from '@server/publish/publicationCredential';
  *                             group-bys with no allowDiskUse over the caller's whole scope, the
  *                             existence check the profile screen makes (limit=1) has no use for
  *                             them, and the only caller that wants them is owner-scoped anyway.
+ *   officialOrgId           - with `slug` or `sourceMessageId`: only the official post that publishing that
+ *                             source as this organization would update, as { publicId, commentPolicy,
+ *                             discoverable } (findOfficialPost). Empty for a caller who may not publish
+ *                             as it. Every other param is ignored.
  *   limit, skip             - paging. `limit` defaults to LIST_DEFAULT_LIMIT so callers written
  *                             before paging existed keep their previous behaviour.
  *
@@ -58,6 +63,20 @@ const handler = baseApi({
       return res.status(401).json({ error: 'Authentication required' });
     }
     const { query } = req;
+    const officialOrgId = optionalString(query.officialOrgId);
+    if (officialOrgId) {
+      const slug = optionalString(query.slug);
+      const messageId = optionalString(query.sourceMessageId);
+      if (!slug && !messageId) {
+        return res.status(400).json({ error: 'officialOrgId needs slug or sourceMessageId' });
+      }
+      const post = await findOfficialPost({
+        organizationId: officialOrgId,
+        userId: String(req.user.id),
+        source: slug ? { slug } : { messageId: messageId! },
+      });
+      return res.status(200).json({ artifacts: post ? [post] : [] });
+    }
     const result = await listPublishedPages({
       user: req.user,
       sourceArtifactId: optionalString(query.sourceArtifactId),

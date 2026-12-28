@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/mcp",
-  "version": "2.3.24",
+  "version": "2.3.25",
   "publishConfig": {
     "access": "restricted"
   },
@@ -95,6 +95,6 @@
     "@modelcontextprotocol/sdk": "1.32.1",
     "@octokit/rest": "^22.0.1",
     "jszip": "^3.10.2",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   }
 }

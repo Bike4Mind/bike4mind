@@ -10,9 +10,14 @@ jobs:
   verify-docs-build:
     runs-on: ${{ vars.RUNNER_LABEL_MEDIUM || 'ubuntu-latest' }}
     timeout-minutes: 10
+    # The build runs PR-authored code, so this job never holds a write scope; the PR comments are posted by `comment`.
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: read
+    outputs:
+      has_changes: ${{ steps.docs-changes.outputs.has_changes }}
+      changed_files: ${{ steps.docs-changes.outputs.changed_files }}
+      build_size: ${{ steps.build-size.outputs.size }}
     # Docs reach production on merge, so the build is checked on the PR.
     if: |
       github.repository == (vars.CANONICAL_REPO || 'bike4mind/bike4mind') &&
@@ -95,6 +100,8 @@ jobs:
         env:
           DOCS_URL: 'https://docs.preview.bike4mind.com'
           NODE_ENV: 'production'
+          # Read-only here (see the job permissions); lifts the unauthenticated rate limit on the whats-new fetch.
+          GITHUB_TOKEN: ${{ github.token }}
         run: pnpm build
 
       - name: Verify build output
@@ -114,20 +121,36 @@ jobs:
           echo "✅ Build output verified"
           du -sh build/
 
+      - name: Record build size
+        id: build-size
+        if: steps.docs-changes.outputs.has_changes == 'true'
+        working-directory: docs-site
+        run: echo "size=$(du -sh build/ | cut -f1)" >> "$GITHUB_OUTPUT"
+
+  comment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Step-level continue-on-error does not cover a lost runner or a failed action download, which would end this job red and fail CI Complete.
+    continue-on-error: true
+    needs: verify-docs-build
+    # Fork PRs get a read-only GITHUB_TOKEN, so createComment would 403: skip the job instead.
+    if: >-
+      ${{ !cancelled()
+      && needs.verify-docs-build.outputs.has_changes == 'true'
+      && github.event.pull_request.head.repo.full_name == github.repository }}
+    permissions:
+      pull-requests: write
+
+    steps:
       - name: Comment PR with build success
-        if: success() && github.event_name == 'pull_request' && steps.docs-changes.outputs.has_changes == 'true'
-        # Fork PRs get a read-only GITHUB_TOKEN, so createComment 403s. Non-fatal:
-        # never let a cosmetic PR comment fail the required CI Complete check on forks.
+        if: needs.verify-docs-build.result == 'success'
+        # Non-fatal: a cosmetic PR comment must never fail the required CI Complete check.
         continue-on-error: true
         uses: actions/github-script@v8
         with:
           script: |
-            const fs = require('fs');
-            const buildSize = require('child_process')
-              .execSync('du -sh docs-site/build/')
-              .toString()
-              .split('\t')[0];
-            
+            const buildSize = process.env.BUILD_SIZE;
+
             const changedFiles = process.env.CHANGED_FILES || '';
             const filesList = changedFiles.split('\n').filter(Boolean).map(f => `- \`${f}\``).join('\n');
 
@@ -169,12 +192,12 @@ jobs:
               });
             }
         env:
-          CHANGED_FILES: ${{ steps.docs-changes.outputs.changed_files }}
+          CHANGED_FILES: ${{ needs.verify-docs-build.outputs.changed_files }}
+          BUILD_SIZE: ${{ needs.verify-docs-build.outputs.build_size }}
 
       - name: Comment PR with build failure
-        if: failure() && github.event_name == 'pull_request' && steps.docs-changes.outputs.has_changes == 'true'
-        # Fork PRs get a read-only GITHUB_TOKEN, so createComment 403s. Non-fatal:
-        # never let a cosmetic PR comment fail the required CI Complete check on forks.
+        if: needs.verify-docs-build.result == 'failure'
+        # Non-fatal: a cosmetic PR comment must never fail the required CI Complete check.
         continue-on-error: true
         uses: actions/github-script@v8
         with:

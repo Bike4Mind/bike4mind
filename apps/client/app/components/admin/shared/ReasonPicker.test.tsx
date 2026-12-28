@@ -165,4 +165,38 @@ describe('ReasonPicker', () => {
       String(maxAdminReasonNoteLength('Billing correction'))
     );
   });
+
+  it('shows a custom placeholder and incomplete hint, and the default text once complete', () => {
+    const Custom = () => {
+      const [value, setValue] = useState<AdminReasonDraft>(EMPTY_ADMIN_REASON);
+      return (
+        <ReasonPicker
+          presets={[]}
+          value={value}
+          onChange={setValue}
+          placeholder="Why now?"
+          incompleteHint="Write more."
+          data-testid="custom-reason"
+        />
+      );
+    };
+    render(<Custom />, { wrapper: TestWrapper });
+    const input = screen.getByTestId('custom-reason');
+    expect(input).toHaveAttribute('placeholder', 'Why now?');
+    expect(screen.getByTestId('custom-reason-helper').textContent).toBe('Write more.');
+
+    fireEvent.change(input, { target: { value: 'Long enough' } });
+    expect(screen.getByTestId('custom-reason-helper').textContent).toBe('Recorded in the audit log as "Long enough".');
+  });
+
+  it('keeps the default placeholder and hint without them', () => {
+    render(<Harness />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('test-reason-input')).toHaveAttribute(
+      'placeholder',
+      'Why are you doing this? Recorded in the audit log.'
+    );
+    expect(screen.getByTestId('test-reason-input-helper').textContent).toBe(
+      'Pick a reason or write at least 5 characters. Recorded in the audit log.'
+    );
+  });
 });

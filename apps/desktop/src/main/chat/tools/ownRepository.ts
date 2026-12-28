@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
 import { gitArgumentPath, gitCommand, gitCommandEnv, hostGitArgs, quickGitTimeout } from '../../git/hostGitArgs';
 import { parseRemoteLocation, type RemoteLocation, type RepositoryName } from '../../fleet/repository';
 
@@ -440,4 +442,38 @@ export async function writesOwnRepository(write: RepositoryWrite, git: GitReader
   const origin = originUrl ? parseRemoteLocation(originUrl) : null;
   if (!origin) return false;
   return write.kind === 'push' ? pushesToOrigin(write, origin, git) : githubTargetsOrigin(write, origin, git);
+}
+
+// Anywhere in the file: git honours a section header after another on the same line. A false hit costs a card.
+const INCLUDE_SECTION = /\[\s*include(?:if)?\b/i;
+
+/**
+ * Whether the repository's git config (remotes, `gh repo set-default`) may have changed since `since` (ms):
+ * true when the shared or the worktree config file is newer, includes another file, or cannot be read. Answers what gh
+ * and origin pointed at when a message was typed, without keeping a copy of every repository's config.
+ */
+export async function repositoryConfigChangedSince(
+  cwd: string,
+  since: number,
+  git: GitReader = runGit
+): Promise<boolean> {
+  const [common, own] = await Promise.all([
+    git(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+    git(cwd, ['rev-parse', '--path-format=absolute', '--git-dir']),
+  ]);
+  if (!common || !own) return true;
+  const modified = async (file: string, required: boolean): Promise<boolean> => {
+    try {
+      if (Math.floor((await stat(file)).mtimeMs) > since) return true;
+      // An included file can repoint a remote without touching this one.
+      return INCLUDE_SECTION.test(await readFile(file, 'utf8'));
+    } catch {
+      return required;
+    }
+  };
+  const [shared, worktree] = await Promise.all([
+    modified(path.join(common, 'config'), true),
+    modified(path.join(own, 'config.worktree'), false),
+  ]);
+  return shared || worktree;
 }

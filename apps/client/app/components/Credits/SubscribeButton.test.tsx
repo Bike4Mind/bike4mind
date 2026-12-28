@@ -122,6 +122,22 @@ describe('SubscribeButton', () => {
     expect(cancelMutate).not.toHaveBeenCalled();
   });
 
+  it('offers Subscribe to someone whose only active plan is a separate product off the plan ladder', () => {
+    // The change route refuses a plan with no tier, so Change would be a dead end.
+    renderButton([subRow({ priceId: 'price_test_k2plus_monthly' })]);
+
+    expect(screen.getByRole('button', { name: 'Subscribe' })).toBeEnabled();
+  });
+
+  it('still offers Change when a ladder plan sits beside the separate product', () => {
+    renderButton(
+      [subRow({ priceId: 'price_test_k2plus_monthly' }), subRow({ priceId: 'price_test_professional' })],
+      'price_other'
+    );
+
+    expect(screen.getByRole('button', { name: 'Change Subscription' })).toBeEnabled();
+  });
+
   it('offers Subscribe, not Change, when the only plan the user holds is delinquent', () => {
     // The change affordance requires an active plan to change from, so this user gets
     // Subscribe. Subscribe is the truth - and is what they saw before the delinquent

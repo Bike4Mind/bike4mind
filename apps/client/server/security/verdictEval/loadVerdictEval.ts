@@ -93,7 +93,7 @@ type LeanDetection = {
   userIds: string[];
   detectedAt: Date;
   verdict: ShadowDetectionVerdict | null;
-  verdicts?: { source?: ShadowDetectionVerdictSource }[];
+  verdicts?: { source?: ShadowDetectionVerdictSource; reviewedAt?: Date }[];
 };
 type LeanAssessment = {
   detectionId: string;

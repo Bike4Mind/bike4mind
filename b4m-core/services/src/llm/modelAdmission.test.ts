@@ -5,6 +5,8 @@ import {
   MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
   ORG_MODEL_NOT_ALLOWED_ERROR_CODE,
   PAID_PLAN_ENTITLEMENT_KEY,
+  type FreeTierCall,
+  type FreeTierFeatureAccess,
   type OrgModelPolicy,
   ServiceUnavailableError,
   type LLMModelConfig,
@@ -600,5 +602,135 @@ describe('organization model policy', () => {
       .assert('priced')
       .catch(e => e);
     expect(isOrgModelNotAllowedError(err)).toBe(false);
+  });
+});
+
+describe('free-tier rules per feature', () => {
+  const clip = { id: 'clip', type: 'image' } as unknown as ModelInfo;
+  const text = { ...priced, id: 'text' } as ModelInfo;
+  const customList: FreeTierFeatureAccess = { tts: { models: ['clip'], allowApiKey: false } };
+  const modelListOnly: FreeTierFeatureAccess = { tts: { models: ['clip'] } };
+  const inheritNoKeys: FreeTierFeatureAccess = { tts: { models: 'inherit', allowApiKey: false } };
+  const admissionFor = (
+    featureRules: FreeTierFeatureAccess | undefined,
+    call?: FreeTierCall,
+    {
+      user = {},
+      keys = ['base'],
+      textModelsOpen = false,
+    }: { user?: object; keys?: string[]; textModelsOpen?: boolean } = {}
+  ) =>
+    createModelAdmission({
+      user,
+      configs: [],
+      models: [clip, text],
+      freeTierAllowedModels: Object.assign(new Set(['listed']), { featureRules, textModelsOpen }),
+      call,
+      getEntitlements: async () => keys,
+    });
+
+  // Columns: listed (platform allowlist), clip (custom list only), text (open under the media scope only).
+  it.each([
+    ['no rules', undefined, 'tts', false, [true, false, false], [true, false, true]],
+    ['no rules', undefined, 'tts', true, [true, false, false], [true, false, true]],
+    ['a custom list', customList, 'tts', false, [false, true, false], [false, true, false]],
+    ['a custom list', customList, 'tts', true, [false, false, false], [false, false, false]],
+    ['a custom list', customList, 'music', true, [true, false, false], [true, false, true]],
+    ['a custom list', customList, undefined, true, [true, false, false], [true, false, true]],
+    ['an inherited list', inheritNoKeys, 'tts', false, [true, false, false], [true, false, true]],
+    ['an inherited list', inheritNoKeys, 'tts', true, [false, false, false], [false, false, false]],
+  ] as const)('with %s (%j), feature %s, API key %s', async (_label, rules, feature, viaApiKey, all, media) => {
+    for (const [textModelsOpen, expected] of [
+      [false, all],
+      [true, media],
+    ] as const) {
+      const call = { feature, viaApiKey };
+      const free = admissionFor(rules, call, { textModelsOpen });
+      const paid = admissionFor(rules, call, { textModelsOpen, keys: [PAID_PLAN_ENTITLEMENT_KEY] });
+      const admin = admissionFor(rules, call, { textModelsOpen, user: { isAdmin: true } });
+      for (const [index, id] of ['listed', 'clip', 'text'].entries()) {
+        await expect(free.admits(id)).resolves.toBe(expected[index]);
+        await expect(paid.admits(id)).resolves.toBe(true);
+        await expect(admin.admits(id)).resolves.toBe(true);
+      }
+    }
+  });
+
+  it('lets one check override the feature and key of the admission', async () => {
+    const admission = admissionFor(customList, { feature: 'music', viaApiKey: true });
+    await expect(admission.admits('clip')).resolves.toBe(false);
+    await expect(admission.admits('clip', { feature: 'tts' })).resolves.toBe(false);
+    await expect(admission.admits('clip', { feature: 'tts', viaApiKey: false })).resolves.toBe(true);
+  });
+
+  it.each([
+    ['a browser session', inheritNoKeys, false, false, [], [], 'listed', true],
+    ['an admin-scoped key', inheritNoKeys, true, false, [], [], 'listed', true],
+    ['a key with no admin scope', inheritNoKeys, true, true, [], [], 'listed', false],
+    ['a paid key owner', inheritNoKeys, true, true, [PAID_PLAN_ENTITLEMENT_KEY], [], 'listed', true],
+    ['a developer key owner', inheritNoKeys, true, true, [], ['Developer'], 'listed', true],
+    ['a key under a custom list', modelListOnly, true, true, [], [], 'listed', false],
+    ['a key with no feature rule', {}, true, true, [], [], 'clip', true],
+  ] as const)(
+    'applies the configured feature rule for %s with a queued admin owner',
+    async (_label, featureRules, viaApiKey, featureAdminRoleWithheld, keys, tags, id, allowed) => {
+      const admission = createModelAdmission({
+        user: { isAdmin: true, tags: [...tags] },
+        configs: [],
+        freeTierAllowedModels: Object.assign(new Set(['listed']), { featureRules }),
+        call: { feature: 'tts', viaApiKey },
+        featureAdminRoleWithheld,
+        getEntitlements: async () => [...keys],
+      });
+      await expect(admission.admits(id)).resolves.toBe(allowed);
+    }
+  );
+
+  it('names the API key for every model once the rule refuses keys, and the model otherwise', async () => {
+    const refusal = (id: string, call: FreeTierCall) => admissionFor(customList, call).assert(id);
+    for (const id of ['clip', 'text']) {
+      await expect(refusal(id, { feature: 'tts', viaApiKey: true })).rejects.toMatchObject({
+        message: expect.stringContaining('with an API key requires a paid plan'),
+        additionalInfo: {
+          errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE,
+          reason: 'api_key_requires_subscription',
+        },
+      });
+    }
+    for (const call of [
+      { feature: 'tts', viaApiKey: false },
+      { feature: 'music', viaApiKey: true },
+    ] as const) {
+      const error = await refusal('text', call).catch(e => e);
+      expect(error.message).toContain('Model "text" requires a paid plan');
+      expect(error.additionalInfo).toEqual({ errorCode: MODEL_REQUIRES_SUBSCRIPTION_ERROR_CODE });
+    }
+  });
+
+  it('answers a failed entitlement read on a rule refusal with a retryable 503', async () => {
+    const admission = createModelAdmission({
+      user: {},
+      configs: [],
+      freeTierAllowedModels: Object.assign(new Set(['clip']), { featureRules: inheritNoKeys }),
+      call: { feature: 'tts', viaApiKey: true },
+      getEntitlements: async () => {
+        throw new Error('db down');
+      },
+    });
+    await expect(admission.assert('clip')).rejects.toBeInstanceOf(ServiceUnavailableError);
+  });
+
+  it('loads the rules with the allowlist, and none for an empty setting or a closed gate', async () => {
+    const adminSettings = {} as Parameters<typeof loadFreeTierAllowedModels>[0];
+    const load = (settings: Record<string, string>) => {
+      getSettingsMap.mockResolvedValueOnce({ freeTierModelGateEnabled: 'true', ...settings });
+      return loadFreeTierAllowedModels(adminSettings);
+    };
+    const stored = JSON.stringify(customList);
+    expect((await load({ freeTierFeatureAccess: stored }))?.featureRules).toEqual(customList);
+    expect((await load({ freeTierFeatureAccess: stored, freeTierModelGateScope: 'media' }))?.textModelsOpen).toBe(true);
+    expect((await load({ freeTierFeatureAccess: '{}' }))?.featureRules).toBeUndefined();
+    expect((await load({}))?.featureRules).toBeUndefined();
+    expect(await load({ freeTierFeatureAccess: stored, freeTierModelGateEnabled: 'false' })).toBeUndefined();
   });
 });

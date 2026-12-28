@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { StudioTimelineSchema, studioTimelineFileIds, type StudioTimelineInput } from './timeline';
+import {
+  StudioTimelineSchema,
+  studioLocalFileMedia,
+  studioTimelineFileIds,
+  studioTimelineLocalFileIds,
+  type StudioTimelineInput,
+} from './timeline';
 import { studioFileMediaKind, validateStudioTimeline } from './validateTimeline';
 
 const FILE_A = 'a'.repeat(24);
@@ -110,6 +116,27 @@ describe('StudioTimelineSchema', () => {
 
   it('lists each referenced file once, skipping captions', () => {
     expect(studioTimelineFileIds(parse(baseTimeline()))).toEqual([FILE_A, FILE_B]);
+  });
+
+  it('keeps local file ids apart from Library ids, and reads their kind from the id', () => {
+    const local = `local_${'9'.repeat(32)}.wav`;
+    const timeline = parse(
+      baseTimeline({
+        tracks: [{ id: 'voice-1', kind: 'voice', clips: [{ id: 'vo1', fileId: local, startMs: 0, durationMs: 1000 }] }],
+      })
+    );
+    expect(studioTimelineFileIds(timeline)).toEqual([]);
+    expect(studioTimelineLocalFileIds(timeline)).toEqual([local]);
+    expect(studioLocalFileMedia(local)).toEqual({ mimeType: 'audio/wav', kind: 'audio' });
+    expect(studioLocalFileMedia(FILE_A)).toBeNull();
+    // A local file needs no lookup; its kind is still checked against the track.
+    expect(validateStudioTimeline(timeline, { knownFileIds: new Set() })).toEqual([]);
+    const onVideo = parse(
+      baseTimeline({
+        tracks: [{ id: 'video-1', kind: 'video', clips: [{ id: 'v1', fileId: local, startMs: 0, durationMs: 1000 }] }],
+      })
+    );
+    expect(validateStudioTimeline(onVideo).map(issue => issue.code)).toEqual(['unsupported_file_kind']);
   });
 });
 

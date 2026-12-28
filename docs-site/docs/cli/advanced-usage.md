@@ -36,7 +36,7 @@ In auto-accept mode (Shift+Tab) `create_file`, `edit_local_file`, `delete_file` 
 
 A prompt offers **Allow once**, **Allow for this session** and **Deny**, plus **Always allow (trust this tool)** for a tool that can be trusted. For `bash_execute`, the session option trusts the command's scopes rather than the whole tool: it reads **Allow `git status` commands for the session** (with the scopes of the command being run), and later commands run without a prompt only when all their scopes were allowed. When the CLI cannot work out a scope for the command, the session option is not offered. `/trust` on a tool that prompts every time prints `cannot be trusted (it's in the 'prompt_always' category)`.
 
-`/trust <tool-name>` asks where to save the trust: this project only, the whole team, or globally. The two project choices need a trusted folder. See [/trust](./commands.md#trust). Run `/trusted` to review what is trusted.
+`/trust <tool-name>` asks where to save the trust: this project only or globally. The project choice needs a trusted folder. See [/trust](./commands.md#trust). Run `/trusted` to review what is trusted.
 
 ## Scripting with headless mode
 

@@ -99,6 +99,11 @@ export interface ExposureCheck {
   /** For the owner's confirm page. */
   summary: { title?: string; from?: PublishVisibility };
   /**
+   * The organizations an `organization`-visible page is shared with before and after the action (ids), named
+   * on the confirm page. Bind both in `frozen`, so replay checks the same audience transition.
+   */
+  organizations?: { from?: string | null; to?: string | null };
+  /**
    * JSON data: `params` the executor replays, plus the state the action must still find when it runs
    * (the page's visibility, file hashes, ...). Secrets go in hashed, never in plain text.
    */
@@ -133,6 +138,20 @@ function coveredByStandingPermission(check: ExposureCheck, to: PublishVisibility
   return VISIBILITY_ORDER.indexOf(to) <= VISIBILITY_ORDER.indexOf(pageAudience(page));
 }
 
+async function organizationNames(ids: ExposureCheck['organizations']) {
+  if (!ids?.to) return {};
+  const { Organization } = await import('@bike4mind/database');
+  const nameOf = async (id: string) =>
+    (await Organization.findById(id).select('name').lean<{ name?: string } | null>())?.name || id;
+  const previous = ids.from && ids.from !== ids.to ? ids.from : null;
+  const [to, from] = await Promise.all([nameOf(ids.to), previous ? nameOf(previous) : undefined]);
+  return { to_organization: to, ...(from ? { from_organization: from } : {}) };
+}
+
+function freezeExposureState(state: ExposureCheck['frozen']): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(state)) as Record<string, unknown>;
+}
+
 /**
  * Lets the action proceed, or freezes it and throws {@link ConfirmationRequiredError}. When the executor
  * replays an approved action, the replay must reach this check with the same operation and identical frozen
@@ -140,21 +159,22 @@ function coveredByStandingPermission(check: ExposureCheck, to: PublishVisibility
  */
 export async function enforceExposureCeiling(check: ExposureCheck): Promise<void> {
   const { credential, operation } = check;
-  const ceiling = credential?.exposureCeiling;
-  if (!ceiling) return;
-  const to = typeof check.to === 'function' ? check.to() : check.to;
-  if (!ALWAYS_CONFIRM.has(operation) && (to === undefined || !exceedsExposureCeiling(to, ceiling))) return;
-
-  const frozen = JSON.parse(JSON.stringify(check.frozen)) as Record<string, unknown>;
-  const { confirmation } = credential;
+  if (!credential) return;
+  const { confirmation, exposureCeiling: ceiling } = credential;
   if (confirmation) {
-    if (confirmation.operation !== operation || !isDeepStrictEqual(confirmation.frozen, frozen)) {
+    if (
+      confirmation.operation !== operation ||
+      !isDeepStrictEqual(confirmation.frozen, freezeExposureState(check.frozen))
+    ) {
       throw new ConflictError('The page or draft changed after this action was confirmed', {
         errorCode: CONFIRMATION_STALE_ERROR_CODE,
       });
     }
     return;
   }
+  if (!ceiling) return;
+  const to = typeof check.to === 'function' ? check.to() : check.to;
+  if (!ALWAYS_CONFIRM.has(operation) && (to === undefined || !exceedsExposureCeiling(to, ceiling))) return;
   if (to !== undefined && coveredByStandingPermission(check, to)) return;
   if (!credential.keyId) throw new Error('A credential with an exposure ceiling must name its key');
 
@@ -163,8 +183,12 @@ export async function enforceExposureCeiling(check: ExposureCheck): Promise<void
     credentialKeyId: credential.keyId,
     operation,
     publicId: check.publicId ?? null,
-    frozen,
-    summary: { ...check.summary, to: to ?? check.summary.from ?? 'private' },
+    frozen: freezeExposureState(check.frozen),
+    summary: {
+      ...check.summary,
+      to: to ?? check.summary.from ?? 'private',
+      ...(await organizationNames(check.organizations)),
+    },
     allowanceActionId: check.allowanceActionId ?? null,
   });
   throw new ConfirmationRequiredError(pending);

@@ -6,6 +6,7 @@ import {
   UNKNOWN_PLAN_FILTER,
 } from '@bike4mind/server-utils/app/utils/adminSubscriptionsFilter';
 import { SUBSCRIPTION_PLANS, TEAM_PLAN } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
+import { SubscriptionPlanInterval } from '@bike4mind/server-utils/lib/userSubscriptions/types';
 import { AdminSearchInput } from '../shared/FilterBar';
 import { FilterChip, type FilterChipOption } from '../shared/FilterChip';
 import { adminFocus, adminFocusScope } from '../shared/adminStyles';
@@ -93,7 +94,10 @@ export function SubscriptionsToolbar({
     () => [
       ...[...SUBSCRIPTION_PLANS, TEAM_PLAN]
         .filter(plan => plan.priceId)
-        .map(plan => ({ value: plan.priceId, label: plan.name })),
+        .map(plan => ({
+          value: plan.priceId,
+          label: plan.interval === SubscriptionPlanInterval.Yearly ? `${plan.name} (yearly)` : plan.name,
+        })),
       { value: UNKNOWN_PLAN_FILTER, label: 'Unknown plan' },
     ],
     []

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { spendFrozenError, type ISpendFreeze } from '@bike4mind/common';
 
 // Model admission reads admin settings from the real repository; these tests exercise other gates.
@@ -219,6 +219,12 @@ const frozenKey = {
 const frozenMessage = spendFrozenError(frozenKey).message;
 
 describe('processSubagentDispatch spend freeze', () => {
+  // The cold import can outlast a test's timeout on a busy machine. A timed-out test still runs its
+  // handler once the import lands, consuming the next test's mockResolvedValueOnce.
+  beforeAll(async () => {
+    await import('./agentExecutor');
+  }, 120_000);
+
   beforeEach(() => {
     vi.clearAllMocks();
     providerCalls.count = 0;

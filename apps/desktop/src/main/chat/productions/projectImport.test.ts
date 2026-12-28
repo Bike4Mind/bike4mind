@@ -192,6 +192,62 @@ describe('importProject', () => {
     expect(result.skipped).toEqual([expect.stringMatching(/^Screenshots: 1 not added; .*your own images were kept/)]);
   });
 
+  it('uploads the folder screenshots when there is no static page', async () => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), 'project-import-')));
+    cleanup.push(base);
+    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0]);
+    await mkdir(join(base, 'apps/web/public'), { recursive: true });
+    await mkdir(join(base, 'docs-site/static/img'), { recursive: true });
+    await writeFile(join(base, 'apps/web/public/app-screenshot.png'), PNG);
+    await writeFile(join(base, 'apps/web/public/demo.jpg'), JPEG);
+    await writeFile(join(base, 'docs-site/static/img/logo.png'), PNG);
+    setLinkedFolder(ID, base);
+    expect(await projectScanFor(ID)).toMatchObject({
+      hasPage: false,
+      logoName: 'logo.png',
+      screenNames: ['app-screenshot.png', 'demo.jpg'],
+    });
+    const ids = [S1, S2];
+    const upload = vi
+      .spyOn(MediaApiClient.prototype, 'uploadFile')
+      .mockImplementation(async () => ({ id: ids.shift() }) as Awaited<ReturnType<MediaApiClient['uploadFile']>>);
+    const composition = { brandKit: kit(), timeline: { outputs: [] } } as unknown as StudioCompositionResponse;
+    const update = vi.fn(async (_id: string, patch: { brandKit: StudioBrandKit }) => ({
+      ...composition,
+      brandKit: patch.brandKit,
+    }));
+    const capture = vi.fn();
+    const result = await importProject(
+      { id: ID, colors: [], logo: false, screenshots: true },
+      { api, productions: { get: vi.fn(async () => composition), update } as never, capture, stillCurrent: () => true }
+    );
+    expect(capture).not.toHaveBeenCalled();
+    expect(result.skipped).toEqual([]);
+    expect(upload.mock.calls.map(([name, mime]) => [name, mime])).toEqual([
+      ['app-screenshot.png', 'image/png'],
+      ['demo.jpg', 'image/jpeg'],
+    ]);
+    expect(update.mock.calls[0]![1].brandKit.productFileIds).toEqual([S1, S2]);
+  });
+
+  it('says so when the folder has neither a page nor screenshots', async () => {
+    const base = await realpath(await mkdtemp(join(tmpdir(), 'project-import-')));
+    cleanup.push(base);
+    await writeFile(join(base, 'package.json'), '{}');
+    setLinkedFolder(ID, base);
+    const composition = { brandKit: kit(), timeline: { outputs: [] } } as unknown as StudioCompositionResponse;
+    const result = await importProject(
+      { id: ID, colors: [], logo: false, screenshots: true },
+      {
+        api,
+        productions: { get: vi.fn(async () => composition), update: vi.fn(async () => composition) } as never,
+        capture: vi.fn(),
+        stillCurrent: () => true,
+      }
+    );
+    expect(result.skipped).toEqual(['Screenshots: the folder has no static page to load and no screenshot images.']);
+  });
+
   it('still saves the theme when the page cannot be captured', async () => {
     const root = await site();
     setLinkedFolder(ID, root);

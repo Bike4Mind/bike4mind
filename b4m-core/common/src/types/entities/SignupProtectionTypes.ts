@@ -110,10 +110,20 @@ export const signupDomainReviewSchema = z.object({
 });
 export type SignupDomainReview = z.infer<typeof signupDomainReviewSchema>;
 
+/** A row of the admin Signup Domain Holds list. */
+export const signupDomainHoldRowSchema = signupDomainReviewSchema.extend({
+  /** Whether new signups on the domain are refused now. Set on blocked holds only; absent when it could not be read. */
+  signupsRefused: z.boolean().optional(),
+});
+export type SignupDomainHoldRow = z.infer<typeof signupDomainHoldRowSchema>;
+
 /** Refreshed disposable-domain lists; see apps/workers/src/cron/disposableDomainRefresh.ts for the URLs. */
 export type DisposableListSource = 'aggregate' | 'curated' | 'fakefilter' | 'tompec';
-/** What refused a signup email: a refreshed list, the admin blockedEmailDomains setting, or the bundled static list. */
-export type DisposableRefusalSource = DisposableListSource | 'admin' | 'static';
+/**
+ * What refused a signup email: a refreshed list, the admin blockedEmailDomains setting, a confirmed
+ * signup domain hold, or the bundled static list.
+ */
+export type DisposableRefusalSource = DisposableListSource | 'admin' | 'domain-hold' | 'static';
 export type DisposableRefusal = { domain: string; sources: DisposableRefusalSource[] };
 export type DisposableSourceStatus = {
   source: DisposableListSource;
@@ -212,6 +222,11 @@ export type SignupProtection = {
   notifyHold?: (review: SignupDomainReview) => Promise<void>;
   /** Daily per-pool payout budgets for free signup grants; absent means no budget is enforced. */
   grantBudget?: SignupGrantBudget;
+  /**
+   * Which of these registrable domains have a blocked hold strong enough to refuse new signups, not
+   * just withhold credits. Absent means holds never refuse.
+   */
+  findDomainsRefusingSignups?: (domains: string[]) => Promise<ReadonlySet<string>>;
   /** Called on every disposable-email refusal so false positives surface per source. Must not throw. */
   recordDisposableRefusal?: (refusal: DisposableRefusal) => Promise<void>;
   /**

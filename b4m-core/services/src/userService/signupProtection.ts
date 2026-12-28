@@ -1,25 +1,8 @@
-import {
-  DISALLOWED_SIGNUP_RULE_DOMAINS,
-  personalEmailProviders,
-  regionalPersonalEmailProviders,
-  isEmailInDomains,
-  parseInternalStaffDomains,
-  settingsMap,
-} from '@bike4mind/common';
+import { isEmailInDomains, settingsMap } from '@bike4mind/common';
 import type { IAdminSettingsRepository, IUserRepository, SignupProtection } from '@bike4mind/common';
 import { detectSignupBurst, signupDomain } from './signupBurstDetector';
-import { blockedDomainsFrom } from './disposableEmail';
+import { blockedDomainsFrom, isDomainHoldExempt } from './disposableEmail';
 import { domainHoldReason } from './domainIntelligence';
-
-/**
- * Never held. The disposable-list refresh job also drops these, and PRIVACY_RELAY_DOMAINS in
- * disposableEmail.ts, from the upstream lists.
- */
-export const PUBLIC_MAILBOX_DOMAINS: ReadonlySet<string> = new Set([
-  ...DISALLOWED_SIGNUP_RULE_DOMAINS,
-  ...personalEmailProviders,
-  ...regionalPersonalEmailProviders,
-]);
 
 export async function protectSignupCredits(
   userId: string,
@@ -57,12 +40,7 @@ export async function protectSignupCredits(
       .split(/[\s,]+/)
       .filter(Boolean)
   );
-  if (
-    isEmailInDomains(user.email, PUBLIC_MAILBOX_DOMAINS) ||
-    isEmailInDomains(user.email, syntheticDomains) ||
-    isEmailInDomains(user.email, new Set(parseInternalStaffDomains(process.env.NEXT_PUBLIC_INTERNAL_STAFF_DOMAINS))) ||
-    (await repository.isOrganizationDomain(user.email))
-  )
+  if (isEmailInDomains(user.email, syntheticDomains) || (await isDomainHoldExempt(user.email, repository)))
     return false;
 
   // An admin release exempts a domain for good. An automated release pays only the accounts it judged, which it

@@ -1,4 +1,4 @@
-import { IFabFileRepository } from '@bike4mind/common';
+import { IFabFileDocument, IFabFileRepository } from '@bike4mind/common';
 import { withTransaction } from '@bike4mind/db-core';
 import type { Logger } from '@bike4mind/observability';
 
@@ -12,6 +12,8 @@ interface StampChunkEmbeddingModelAdapters {
     };
   };
   logger?: Pick<Logger, 'warn'>;
+  /** Commits the file stamp only while the chunk set still belongs to the caller. */
+  commitFileStamp?: (fields: Partial<IFabFileDocument>) => Promise<boolean>;
 }
 
 /**
@@ -89,17 +91,22 @@ interface StampChunkEmbeddingModelAdapters {
 export const stampChunkEmbeddingModel = async (
   fabFileId: string,
   embeddingModel: string,
-  { db, logger }: StampChunkEmbeddingModelAdapters,
+  { db, logger, commitFileStamp }: StampChunkEmbeddingModelAdapters,
   fileUpdate: {
     vectorized?: boolean;
     vectorizedChunkCount?: number;
     isVectorizing?: boolean;
     embeddedChunkCount?: number;
     embeddedCharCount?: number;
+    error?: null;
+    vectorsPendingSince?: null;
+    vectorizeRepairAttempts?: number;
+    vectorizeRepairAttemptedAt?: null;
+    vectorizeFailureCause?: null;
     /** Write the FILE-level `embeddingModel` label as well. Vectorize handler only - see above. */
     stampFile?: boolean;
   } = {}
-): Promise<void> => {
+): Promise<boolean> => {
   const { stampFile, ...fileFields } = fileUpdate;
   // Resolved BEFORE the transaction opens, for two reasons. MongoDB permits `distinct` inside a
   // transaction only on an unsharded collection, and `transactionAsyncLocalStorage` would attach
@@ -109,14 +116,17 @@ export const stampChunkEmbeddingModel = async (
   // which can add exactly one value (`embeddingModel`), to exactly the rows the unlabeled count
   // identifies, and remove none - which is what resolveFileLabel computes.
   const fileLabel = stampFile ? await resolveFileLabel(fabFileId, embeddingModel, { db, logger }) : undefined;
-  await withTransaction(async () => {
-    await db.fabFileChunks.updateEmbeddingModel(fabFileId, embeddingModel);
-    await db.fabFiles.update({
-      id: fabFileId,
+  return withTransaction(async () => {
+    const filePatch = {
       ...(stampFile ? { embeddingModel: fileLabel } : {}),
       chunkEmbeddingModelStampedAt: new Date(),
       ...fileFields,
-    });
+    };
+    // Claim the file before writing chunk labels. A reset racing either write aborts this transaction.
+    if (commitFileStamp && !(await commitFileStamp(filePatch))) return false;
+    await db.fabFileChunks.updateEmbeddingModel(fabFileId, embeddingModel);
+    if (!commitFileStamp) await db.fabFiles.update({ id: fabFileId, ...filePatch });
+    return true;
   });
 };
 

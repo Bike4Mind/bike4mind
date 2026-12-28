@@ -2,6 +2,7 @@ import addressparser from 'nodemailer/lib/addressparser';
 import { MAIL_FROM_SETTING_MAX_LENGTH, emailDomainOf, isDomainInDomains, partitionDomainList } from '@bike4mind/common';
 import { adminSettingsRepository } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
+import { DELETED_USER_EMAIL } from '../../dataSubject/deletedUserEmail';
 import { Config } from '../config';
 import {
   getMailConfigStatus,
@@ -214,7 +215,9 @@ export function resolveCampaignSender(
 ): { from?: string; replyTo?: string } {
   const fromName = fields.fromName?.trim() || undefined;
   const fromAddress = fields.fromAddress?.trim() || undefined;
-  const replyTo = fields.replyTo?.trim() || undefined;
+  const storedReplyTo = fields.replyTo?.trim() || undefined;
+  // An erased person's placeholder reaches nobody, so replies go to the global sender.
+  const replyTo = storedReplyTo === DELETED_USER_EMAIL ? undefined : storedReplyTo;
   if (!fromName && !fromAddress && !replyTo) return {};
   const problem = campaignSenderProblem(fields, policy);
   if (problem) {

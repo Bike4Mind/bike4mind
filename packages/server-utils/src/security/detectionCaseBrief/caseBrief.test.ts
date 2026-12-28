@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { detectionCaseBriefSchema, type DetectionCaseBrief } from '@bike4mind/common';
+import { detectionCaseBriefSchema, type AccountCampaignLink, type DetectionCaseBrief } from '@bike4mind/common';
 import { accountShape, maskEmail } from './accountShape';
+import { userService } from '@bike4mind/services';
+import { isConsumerMailDomain } from '../accountLinkSignals';
 import { buildDetectionCaseBrief, type CaseBriefAccountInput } from './caseBrief';
 
 // Every address below is synthetic and only reproduces the SHAPE of a reviewed case.
@@ -22,6 +24,7 @@ type Spec = {
   asn?: number | null;
   hosting?: boolean | null;
   role?: 'named' | 'peer';
+  suspendedForAbuse?: boolean;
 };
 
 function account(spec: Spec): CaseBriefAccountInput {
@@ -45,8 +48,20 @@ function account(spec: Spec): CaseBriefAccountInput {
     signupIp: spec.ip === undefined ? '198.51.100.20' : spec.ip,
     signupAsn: spec.asn === undefined ? 64501 : spec.asn,
     hostingNetwork: spec.hosting === undefined ? false : spec.hosting,
+    campaign: {
+      userId: spec.id,
+      username: spec.username,
+      mailDomain: isConsumerMailDomain(spec.email.split('@')[1]) ? null : userService.signupDomain(spec.email),
+      throwawayDomain: userService.isDisposableEmail(spec.email),
+      suspendedForAbuse: spec.suspendedForAbuse ?? false,
+    },
   };
 }
+
+const setupMatches = (pairs: [string, string][]): AccountCampaignLink[] =>
+  pairs.map(userIds => ({ userIds, relationships: ['lifecycle', 'mailDomain'] }));
+const allPairs = (members: string[]) =>
+  members.flatMap((left, index) => members.slice(index + 1).map((right): [string, string] => [left, right]));
 
 const keys = (brief: DetectionCaseBrief) => brief.reasons.map(reason => reason.key);
 
@@ -953,6 +968,209 @@ describe('accountShape', () => {
   });
 });
 
+describe('buildDetectionCaseBrief: throwaway domain route', () => {
+  const NAMES = ['Ada Stone', 'Ben Marsh', 'Cleo Park', 'Dev Rao', 'Eli Frost', 'Fay Moss'];
+  /** Accounts on one domain, on separate devices and networks, a minute apart. */
+  const group = (
+    count: number,
+    { domain = 'mailinator.com', username = (index: number) => `drift${4100 + index * 37}`, ...rest } = {} as {
+      domain?: string;
+      username?: (index: number) => string;
+    } & Partial<Omit<Spec, 'username'>>
+  ) =>
+    Array.from({ length: count }, (_, index) =>
+      account({
+        id: `g${index}`,
+        email: `person${String.fromCharCode(97 + index)}@${domain}`,
+        username: username(index),
+        name: NAMES[index % NAMES.length],
+        minutesAfter: index,
+        devices: [`device-${index}`],
+        ip: `198.51.100.${index}`,
+        ...rest,
+      })
+    );
+  const plainName = (index: number) => NAMES[index].replace(' ', '.');
+  const ids = (inputs: CaseBriefAccountInput[]) => inputs.map(input => input.account.userId);
+
+  it('a patterned group on one throwaway domain is abuse, and every active account is suspended', () => {
+    const active = group(6);
+    const suspended = [
+      account({
+        id: 's1',
+        email: 'persony@mailinator.com',
+        username: 'drift9001',
+        name: 'Gus Hale',
+        minutesAfter: 6,
+        status: 'suspended',
+        suspendedForAbuse: true,
+      }),
+    ];
+    const brief = build([...active, ...suspended]);
+
+    expect(brief.conclusion).toBe('likely_abuse');
+    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ids(active) });
+    expect(brief.conclusion === 'likely_abuse' && brief.excludedFromAction).toEqual([]);
+    expect(brief.headline).toBe(
+      '7 accounts on one throwaway domain (mailinator.com); 7 usernames follow the same pattern'
+    );
+    expect(brief.reasons.slice(0, 4).map(reason => reason.text)).toEqual([
+      '7 accounts on one throwaway domain (mailinator.com)',
+      '7 usernames follow the same pattern',
+      '1 account in this group is already suspended for abuse',
+      'Signed up 1 minute apart',
+    ]);
+    expect(keys(brief)).not.toContain('disposable_domain');
+  });
+
+  it('five colleagues on one company domain signing up within minutes are not abuse, even with patterned ids', () => {
+    for (const username of [plainName, (index: number) => `emp${1001 + index}`]) {
+      const brief = build(group(5, { domain: 'acme-tools.example', username }));
+      expect(brief.conclusion).toBe('needs_review');
+      expect(keys(brief)).not.toContain('throwaway_domain_group');
+    }
+  });
+
+  it('a company domain with a member suspended for abuse and matching setup steps still needs a look', () => {
+    const colleagues = group(5, { domain: 'acme-tools.example', suspendedForAbuse: true });
+    const brief = buildDetectionCaseBrief(colleagues, {
+      isCommonDevice: () => false,
+      links: setupMatches(allPairs(ids(colleagues))),
+    });
+    expect(brief.conclusion).toBe('needs_review');
+    expect(brief.reasons.map(reason => reason.text)).toContain(
+      '5 accounts in this group are already suspended for abuse'
+    );
+  });
+
+  it('a throwaway domain with nothing beside it needs a look, and keeps the name line', () => {
+    const brief = build(group(4, { username: plainName }));
+    expect(brief.conclusion).toBe('needs_review');
+    expect(keys(brief)).toEqual(expect.arrayContaining(['throwaway_domain_group', 'distinct_names']));
+  });
+
+  it('two patterned accounts on a throwaway domain are too few', () => {
+    expect(build(group(2)).conclusion).toBe('needs_review');
+  });
+
+  describe('matching setup steps', () => {
+    const accounts = group(4, { username: plainName });
+    const withSetup = (pairs: [string, string][]) =>
+      buildDetectionCaseBrief(accounts, { isCommonDevice: () => false, links: setupMatches(pairs) });
+
+    it('qualify when three accounts on the domain all matched each other, and count only those', () => {
+      const brief = withSetup(allPairs(['g0', 'g1', 'g2']));
+      expect(brief.conclusion).toBe('likely_abuse');
+      expect(brief.reasons.find(reason => reason.key === 'matching_setup_steps')?.text).toBe(
+        '3 accounts ran the same setup steps at matching times'
+      );
+      expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ids(accounts) });
+    });
+
+    it.each<[string, [string, string][]]>([
+      [
+        'two separate pairs',
+        [
+          ['g0', 'g1'],
+          ['g2', 'g3'],
+        ],
+      ],
+      [
+        'a chain',
+        [
+          ['g0', 'g1'],
+          ['g1', 'g2'],
+          ['g2', 'g3'],
+        ],
+      ],
+      ['a group with a member off the domain', allPairs(['g0', 'g1', 'elsewhere'])],
+      ['no recorded links', []],
+    ])('do not qualify on %s', (_label, pairs) => {
+      const brief = withSetup(pairs);
+      expect(brief.conclusion).toBe('needs_review');
+      expect(keys(brief)).not.toContain('matching_setup_steps');
+    });
+
+    it('do not add up across throwaway domains', () => {
+      const other = group(4, { username: plainName, domain: 'yopmail.com' }).map(input => ({
+        ...input,
+        account: { ...input.account, userId: `h${input.account.userId}` },
+        campaign: input.campaign && { ...input.campaign, userId: `h${input.account.userId}` },
+      }));
+      const brief = buildDetectionCaseBrief([...accounts, ...other], {
+        isCommonDevice: () => false,
+        links: setupMatches([...allPairs(['g0', 'g1', 'g2']), ...allPairs(['hg0', 'hg1', 'hg2', 'hg3'])]),
+      });
+      expect(brief.reasons.find(reason => reason.key === 'matching_setup_steps')?.text).toBe(
+        '4 accounts ran the same setup steps at matching times'
+      );
+    });
+  });
+
+  it('a pattern or suspension held by accounts off the domain does not reach the ones on it', () => {
+    const onDomain = group(3, { username: plainName });
+    const elsewhere = [0, 1, 2].map(index =>
+      account({
+        id: `e${index}`,
+        email: `other${index}@gmail.com`,
+        username: `drift${700 + index}`,
+        name: NAMES[index],
+        minutesAfter: 10 + index,
+        suspendedForAbuse: index === 0,
+        status: index === 0 ? 'suspended' : 'active',
+      })
+    );
+    const brief = build([...onDomain, ...elsewhere]);
+    expect(brief.conclusion).toBe('needs_review');
+    expect(keys(brief)).toContain('username_pattern');
+    expect(keys(brief)).not.toContain('distinct_names');
+  });
+
+  it('lists an active account off the domain with its own reason', () => {
+    const outsider = account({
+      id: 'x',
+      email: 'someone@gmail.com',
+      username: 'someone',
+      name: 'Some One',
+      minutesAfter: 3,
+    });
+    const brief = build([...group(3), outsider]);
+    expect(brief.conclusion === 'likely_abuse' && brief.excludedFromAction).toEqual([
+      { userId: 'x', reason: 'not_on_throwaway_domain' },
+    ]);
+  });
+
+  it('keeps the domain block when a shared device covers some or all of the accounts', () => {
+    const shared = group(3, { devices: [DEVICE] });
+    expect(build(shared).recommendedAction).toEqual({
+      kind: 'block_domain',
+      domain: 'mailinator.com',
+      userIds: ids(shared),
+    });
+    const partly = [...shared.slice(0, 2), ...group(3).slice(2)];
+    expect(build(partly).recommendedAction).toEqual({
+      kind: 'block_domain',
+      domain: 'mailinator.com',
+      userIds: ids(partly),
+    });
+  });
+
+  it('never calls a group legitimate while a member is suspended for abuse', () => {
+    const accounts = ['one', 'two'].map((id, index) =>
+      account({
+        id,
+        email: `jo.${id}@gmail.com`,
+        username: `Jo ${id}`,
+        name: 'Jo Field',
+        minutesAfter: index,
+        status: index === 0 ? 'suspended' : 'active',
+        suspendedForAbuse: index === 0,
+      })
+    );
+    expect(build(accounts).conclusion).toBe('needs_review');
+  });
+});
+
 describe('maskEmail', () => {
   it('keeps the first two characters and the domain', () => {
     expect(maskEmail('User.Ab@School.Example.Test')).toBe('us***@school.example.test');
@@ -965,5 +1183,51 @@ describe('maskEmail', () => {
   it('is null without a valid address', () => {
     expect(maskEmail(null)).toBeNull();
     expect(maskEmail('not-an-email')).toBeNull();
+  });
+});
+
+describe('buildDetectionCaseBrief: throwaway route scope', () => {
+  const member = (id: string, email: string, username: string, minutesAfter: number, extra: Partial<Spec> = {}) =>
+    account({ id, email, username, name: `Person-${id}`, minutesAfter, ...extra });
+  const series = (domain: string, prefix: string, extra: Partial<Spec> = {}) =>
+    [4107, 4418, 4729].map((suffix, i) =>
+      member(`${prefix}${i}`, `box-${prefix}-${i}@${domain}`, `${prefix}${suffix}`, i, extra)
+    );
+
+  it('suspends instead when the accounts to cover are on different domains', () => {
+    const device = [0, 1].map(i =>
+      member(`d${i}`, `box-d-${i}@yopmail.com`, `person_${'xy'[i]}`, i, { devices: [DEVICE] })
+    );
+    const brief = build([...device, ...series('mailinator.com', 'drift')]);
+    expect(brief.recommendedAction).toEqual({
+      kind: 'suspend',
+      userIds: ['d0', 'd1', 'drift0', 'drift1', 'drift2'],
+    });
+  });
+
+  it('says why accounts on a second throwaway domain with nothing else in common are left out', () => {
+    const others = ['maple', 'orchid', 'willow'].map((username, i) =>
+      member(`o${i}`, `box-o-${i}@yopmail.com`, username, i)
+    );
+    const outsider = member('x', 'person-x@company.test', 'person_x', 5);
+    const brief = build([...series('mailinator.com', 'drift'), ...others, outsider]);
+    expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['drift0', 'drift1', 'drift2'] });
+    expect(brief.conclusion === 'likely_abuse' && brief.excludedFromAction).toEqual([
+      ...['o0', 'o1', 'o2'].map(userId => ({ userId, reason: 'throwaway_domain_only' })),
+      { userId: 'x', reason: 'not_on_throwaway_domain' },
+    ]);
+    expect(brief.headline).toBe(
+      '3 accounts on one throwaway domain (mailinator.com); 3 usernames follow the same pattern'
+    );
+  });
+
+  it('names only evidence of the throwaway accounts in the headline', () => {
+    const onDomain = ['maple', 'orchid', 'willow'].map((username, i) =>
+      member(`o${i}`, `box-o-${i}@mailinator.com`, username, i, { suspendedForAbuse: i === 0 })
+    );
+    const brief = build([...onDomain, ...series('company.test', 'drift')]);
+    expect(brief.headline).toBe(
+      '3 accounts on one throwaway domain (mailinator.com); 1 account in this group is already suspended for abuse'
+    );
   });
 });

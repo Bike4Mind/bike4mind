@@ -17,6 +17,8 @@ export interface LakeDigestSection {
   files: LakeDigestFile[];
   /** The feed read stopped before the start of the window, so `files` undercounts. */
   capped: boolean;
+  /** How many of `files` research found, counted over all of them and not only the listed ones. */
+  researchFoundCount: number;
   /** Pending decisions the reader can act on. Set only for a lake the recipient manages. */
   decisionsWaiting?: number;
   unsubscribeToken: string;
@@ -61,6 +63,12 @@ export function renderLakeDigestEmail(input: LakeDigestEmailInput): LakeDigestEm
       ? `${section.files.length}+ new files`
       : plural(section.files.length, 'new file', 'new files');
 
+    const researchText =
+      !section.capped && section.files.length === 1 && section.researchFoundCount === 1
+        ? 'Research found this file.'
+        : `Research found ${section.capped ? 'at least ' : ''}${section.researchFoundCount} of these files.`;
+    const researchLine = section.researchFoundCount > 0 ? `<p>${researchText}</p>` : '';
+
     const items = shown
       .map(file => {
         const source = file.host ? ` <span style="color:#666">(${escapeHtml(trimmed(file.host))})</span>` : '';
@@ -84,7 +92,7 @@ export function renderLakeDigestEmail(input: LakeDigestEmailInput): LakeDigestEm
 
     return (
       `<h3><a href="${escapeHtml(lakeUrl)}">${escapeHtml(trimmed(section.lakeName))}</a>: ${escapeHtml(headline)}</h3>` +
-      `<ul>${items}</ul>${more}${decisions}` +
+      `${researchLine}<ul>${items}</ul>${more}${decisions}` +
       `<p style="font-size:12px"><a href="${escapeHtml(unsubscribeUrl(section.unsubscribeToken))}">Stop emails for this lake</a></p>`
     );
   });

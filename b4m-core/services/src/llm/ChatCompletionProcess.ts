@@ -36,6 +36,7 @@ import {
   sumOneHourCacheWrites,
   ModelInfo,
   ModelBackend,
+  AWAITING_MODEL_STATUS,
   b4mLLMTools,
   getCurrentPathFromContext,
   getViewSummaryForLLM,
@@ -85,6 +86,15 @@ import {
   readOrgModelPolicy,
   createMutex,
   ModerationThrottleError,
+  hasChunkContent,
+  SLACK_ASSISTANT_READ_TOOL_NAMES,
+  type AuthOrigin,
+  type SlackAssistantBackend,
+  type ITurnDiagnostics,
+  type ITurnStop,
+  type IUsageEventRequestMeta,
+  type TurnStopCause,
+  turnStopNow,
 } from '@bike4mind/common';
 import { fallbackThinkingVisibility } from '../thinkingVisibility';
 import { resolveUsageProject } from './usageProject';
@@ -134,7 +144,10 @@ import {
   isTruncatedStreamError,
 } from './llmErrorPredicates';
 import { TurnTimingRecorder } from './turnTiming';
+import { TurnProgress } from './turnProgress';
+import { describeTurnFailure, logTurnSummary, type TurnFailure } from './turnSummary';
 import type { FabFileNotice } from '@bike4mind/utils';
+import { canonicalId } from '../utils/objectIds';
 import { buildAttachmentNoticePrompt, toAttachmentNoticeStrings } from './attachmentNotices';
 import { buildPromptMetaModel } from './buildPromptMetaModel';
 import { chatReasoningOptionsFor } from './chatReasoningOptions';
@@ -248,6 +261,7 @@ import {
 } from './elisionStamp';
 import { buildEarlyStopStamp, buildIncompleteAnswerNotice, usageEventStatusForFinish } from './earlyStopStamp';
 import { logLlmUsageSettled } from './llmUsageSettledLog';
+import { resolveLlmSpendCapLifted } from './llmUsageSettledAccount';
 import type { SubagentTelemetryData } from './tools/implementation/delegateToAgent';
 import { createHmac } from 'crypto';
 import { MongoAbility } from '@casl/ability';
@@ -257,12 +271,14 @@ import { getEffectiveLLMApiKeys, sharedAdminKeyProviders, userKeyProviders } fro
 import { findKeyModerationExceptionCategories, moderationExceptionCovers } from './moderationException';
 import { resolveModerationOpenaiKey } from './moderationOpenaiKey';
 import { resolveToolAvailability } from './toolAvailability';
+import { resolveTurnSlackTools } from './slackAssistantTurn';
 import { resolveToolConfigSafely } from './resolveToolConfigSafely';
 import type { VideoToolConfig } from './tools/implementation/videoGeneration';
 import type { MusicToolConfig } from './tools/implementation/musicGeneration';
 import type { ImageToolConfig } from './tools/implementation/imageGeneration';
 import {
   applyModerationHit,
+  isModerationBlock,
   isModerationStrike,
   MODERATION_POLICY,
   moderationEscalationAlert,
@@ -390,7 +406,7 @@ import {
   chatSupportsDeferredToolAddition,
   DEFERRED_ANCHOR_TOOL_NAME,
 } from '@bike4mind/common';
-import type { CompletionInfo } from '@bike4mind/llm-adapters';
+import type { CompletionInfo, TurnTelemetrySink } from '@bike4mind/llm-adapters';
 import { CURRENT_MODEL_DETAILS_TOOL_NAME } from './tools/implementation/currentModelDetails';
 import {
   applyToolTimeline,
@@ -970,9 +986,7 @@ export function shouldDeferCorpusToRetrieval(input: {
 
 /**
  * Whether an attached file's chunk TEXT is actually readable by the knowledge tools right now.
- * `vectorized` is set true at CHUNKING completion, not embedding completion (see
- * fabFileService/chunk.ts: `vectorized = chunks.length > 0`, written in the same update as
- * `chunkCount`), and `retrieve_knowledge_content`'s zero-result path is a chunk-TEXT read
+ * Chunk content is enough: `retrieve_knowledge_content`'s zero-result path is a chunk-TEXT read
  * (findTextsByFabFileId) with no embedding dependency. So this is deliberately looser than
  * `resolveCorpusInlinePlan`'s fully-vectorized-and-same-embedding-space bar, which gates semantic
  * RANKING quality, not whether the tool has any text to hand back at all. Do not tighten this to
@@ -984,7 +998,7 @@ export function shouldDeferCorpusToRetrieval(input: {
 export function attachmentHasIndexedContent(
   file: Pick<IFabFileDocument, 'vectorized' | 'chunkCount' | 'deletedAt' | 'archivedAt'>
 ): boolean {
-  return !file.deletedAt && !file.archivedAt && (Boolean(file.vectorized) || (file.chunkCount ?? 0) > 0);
+  return !file.deletedAt && !file.archivedAt && hasChunkContent(file);
 }
 
 /**
@@ -1011,6 +1025,7 @@ export const AUTO_ADDED_TOOL_NAMES = [
   CURRENT_MODEL_DETAILS_TOOL_NAME,
   'skill',
   ...DATA_LAKE_TOOL_NAMES,
+  ...SLACK_ASSISTANT_READ_TOOL_NAMES,
 ];
 
 /**
@@ -1151,6 +1166,31 @@ export function researchModeUsages(
 }
 
 export { sentMaxTokensFor } from '@bike4mind/llm-adapters/model-sizing';
+
+function stopCauseForError(error: unknown): TurnStopCause {
+  if (
+    resolveQuestErrorCode(error) ||
+    error instanceof InsufficientCreditsError ||
+    error instanceof AiAccessRefusedError ||
+    error instanceof FlaggedContentError ||
+    error instanceof UserApiKeyRejectedError ||
+    isEmptyConversationError(error) ||
+    isContextOverflowError(error)
+  ) {
+    return 'refused';
+  }
+  if (!(error instanceof Error)) return 'failed';
+  if (isAbortError(error) || error instanceof ResponsesStreamTruncatedError || isTruncatedStreamError(error)) {
+    return 'interrupted';
+  }
+  return isSlowModelTimeoutError(error) ? 'timeout' : 'failed';
+}
+
+/** Absent phase = the model finished on its own; otherwise what it was doing when cut off. */
+const usageProgress = ({ phase, charsShown }: ITurnDiagnostics) => ({
+  endedInPhase: phase === 'finishing' ? undefined : phase,
+  charsShown,
+});
 
 export class ChatCompletionProcess {
   public db: IChatCompletionServiceOptions['db'];
@@ -1371,6 +1411,7 @@ export class ChatCompletionProcess {
   private onStatusUpdate?: IChatCompletionServiceOptions['onStatusUpdate'];
   private injectedClientMessageSender?: IChatCompletionServiceOptions['clientMessageSender'];
   private decide?: IChatCompletionServiceOptions['decide'];
+  private resolveSlackAssistant?: IChatCompletionServiceOptions['resolveSlackAssistant'];
   private verbose: boolean = false;
   // Per-name queue of each tool call's reserved credits, in call order (see
   // ToolBuilder.reserveToolCredits). Settled per-call below so a tool invoked more
@@ -1461,6 +1502,7 @@ export class ChatCompletionProcess {
     this.onStatusUpdate = options.onStatusUpdate;
     this.injectedClientMessageSender = options.clientMessageSender;
     this.decide = options.decide;
+    this.resolveSlackAssistant = options.resolveSlackAssistant;
     this.statusManager = null;
     this.userAbility = null;
     this.systemFilesCache = null;
@@ -1553,6 +1595,29 @@ export class ChatCompletionProcess {
    */
   public async userHasAccessibleKnowledgeLake(): Promise<boolean> {
     return (await this.getAccessibleDataLakeAccess()).dataLakeTags.length > 0;
+  }
+
+  /**
+   * This turn's Slack backend, or null. Never rejects: a failed lookup costs the Slack tools for
+   * this turn, not the turn itself.
+   */
+  private async resolveTurnSlackAssistant(
+    authOrigin: AuthOrigin,
+    logger: Logger
+  ): Promise<SlackAssistantBackend | null> {
+    if (!this.resolveSlackAssistant || authOrigin !== 'session') return null;
+    try {
+      return await this.resolveSlackAssistant({
+        userId: this.user.id,
+        authOrigin,
+        slackUserId: this.user.slackSettings?.slackUserId,
+      });
+    } catch (error) {
+      logger.warn('[SlackAssistant] Could not resolve the Slack link; Slack tools are off for this turn', {
+        error: error instanceof Error ? error.name : 'unknown',
+      });
+      return null;
+    }
   }
 
   /**
@@ -2368,6 +2433,43 @@ export class ChatCompletionProcess {
     });
     quest.turnTiming = turnTiming.snapshot();
 
+    const progress = new TurnProgress(processStartTime);
+    const turnTelemetry: TurnTelemetrySink = {
+      ...turnTiming.sink,
+      onStreamEvent: kind => progress.recordEvent(kind),
+    };
+    // What the summary line reports; the values live inside the try below, the line is written after it.
+    const summary: {
+      stop?: ITurnStop;
+      failure?: TurnFailure;
+      model?: string;
+      effort?: string;
+      usage?: Pick<
+        CompletionInfo,
+        'inputTokens' | 'outputTokens' | 'cacheReadInputTokens' | 'cacheCreationInputTokens' | 'stopReason'
+      >;
+    } = {};
+    const diagnosticsNow = (): ITurnDiagnostics => ({
+      ...progress.snapshot(),
+      delivery: this.statusManager?.deliverySnapshot(processStartTime),
+    });
+    const recordStop = (stop: ITurnStop | undefined) => {
+      if (!stop) return;
+      summary.stop = stop;
+      quest.turnStop = stop;
+    };
+    // An aborted backend resolves like a finished one; the phase it was cut off in is the useful fact.
+    const markModelDone = () =>
+      progress.markModelDone({
+        cutOff: !!summary.stop || !!abortSignal?.aborted || !!this.turnCreditLimiter?.stoppedForCredits,
+      });
+    const finishTurn = () => {
+      turnTiming.finish();
+      if (!summary.stop && this.turnCreditLimiter?.stoppedForCredits) recordStop(turnStopNow('credit_cap'));
+      if (!summary.stop && abortSignal?.aborted && quest.status !== 'done') recordStop(turnStopNow('caller_deadline'));
+      quest.turnDiagnostics = diagnosticsNow();
+    };
+
     // Variables to store actual timing durations
     let actualArtifactProcessingDuration = 0;
     let actualOnCompleteDuration = 0;
@@ -2565,7 +2667,7 @@ export class ChatCompletionProcess {
         );
       };
 
-      const [loadedSession, organization, apiKeyTable, toolAvailability] = await Promise.all([
+      const [loadedSession, organization, apiKeyTable, toolAvailability, slackAssistant] = await Promise.all([
         timeCall('session', Promise.resolve(prefetchedSession ?? this.db.sessions.findById(sessionId))),
         timeCall(
           'organization',
@@ -2584,13 +2686,16 @@ export class ChatCompletionProcess {
           'toolAvailability',
           resolveToolAvailability(this.user.id, { db: this.db }, { onLookupError: 'unavailable', logger })
         ),
+        // Never rejects either; null unless this is the user's own session with Slack connected.
+        timeCall('slackAssistant', this.resolveTurnSlackAssistant(parsedBody.authOrigin, logger)),
       ]);
 
       if (!loadedSession) {
         // Try to clean up the quest if session doesn't exist
         setTerminalQuestStatus(quest, 'stopped');
+        recordStop(turnStopNow('session_missing'));
         quest.replies = ['Session not found. Please create a new session or refresh the page.'];
-        turnTiming.finish();
+        finishTurn();
         await saveQuest(quest);
         return;
       }
@@ -2615,10 +2720,11 @@ export class ChatCompletionProcess {
       const latestQuestStatus = await this.db.quests.findByIdWithStatus(questId);
       if (latestQuestStatus?.status === 'stopped') {
         logger.info(`Quest ${questId} was stopped before processing started`);
+        recordStop(latestQuestStatus.turnStop);
         setTerminalQuestStatus(quest, 'stopped');
         // The finally block's terminal frame carries the record, so end it here rather than
         // leaving a total-less record that would read as "still running" forever.
-        turnTiming.finish();
+        finishTurn();
         return;
       }
 
@@ -2646,7 +2752,7 @@ export class ChatCompletionProcess {
           quest.promptMeta = promptMeta;
         }
         setTerminalQuestStatus(quest, 'done');
-        turnTiming.finish();
+        finishTurn();
         await saveQuest(quest);
         return;
       }
@@ -2812,6 +2918,15 @@ export class ChatCompletionProcess {
       for (const tool of adminAssistantPlan.enable) {
         if (!enabledTools.includes(tool) && !deniedTools?.includes(tool)) enabledTools.push(tool);
       }
+      const turnSlack = resolveTurnSlackTools({
+        backend: slackAssistant,
+        skipAutoOffers,
+        userIntegrationsDisabled,
+        deniedTools,
+      });
+      for (const tool of turnSlack.offer) {
+        if (!enabledTools.includes(tool)) enabledTools.push(tool);
+      }
 
       // The invisible-failure warning ("caller has knowledge but no knowledge tool offered")
       // moved to after buildTools, where the authoritative post-build tool list is known.
@@ -2832,6 +2947,7 @@ export class ChatCompletionProcess {
       let heartbeatFailureStreak = 0;
       streamingHeartbeatInterval = setInterval(() => {
         if (quest.status !== 'running') return; // The terminal save owns the final write
+        quest.turnDiagnostics = diagnosticsNow();
         void saveQuest(quest)
           .then(() => {
             heartbeatFailureStreak = 0;
@@ -3035,6 +3151,7 @@ export class ChatCompletionProcess {
         models,
         enforceCredits: getSettingsValue('enforceCredits', defaultAdminSettings) === true,
         freeTierAllowedModels: await loadFreeTierAllowedModels(this.db.adminSettings),
+        call: { feature: 'chat', viaApiKey: parsedBody.authOrigin === 'apiKey' || Boolean(this.turnApiKeyId) },
         orgModelPolicy,
       });
       // Always the final id, remapped or not: /api/chat admits the requested model in
@@ -3252,11 +3369,19 @@ export class ChatCompletionProcess {
             await new OpenaiModerationsService(moderationOpenaiKey, logger).checkPrompt(message);
           } catch (moderationError) {
             if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
-            // On a flag, record a per-user moderation hit and auto-escalate (throttle to
-            // suspend_pending) BEFORE rethrowing to block this prompt. Recording
+            // A flag below the block floor (see isModerationBlock) is only logged and the turn
+            // continues. A blocking flag records a per-user moderation hit and auto-escalates
+            // (throttle to suspend_pending) BEFORE rethrowing to block this prompt. Recording
             // must never mask the block, so its own failure is swallowed with a warning.
             // A flag the turn's key is excepted from does neither: the turn continues.
-            if (!(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))) {
+            if (!isModerationBlock(moderationError)) {
+              logger.info('[Moderation] Prompt flag below the block floor; turn continued', {
+                provider: 'openai',
+                categories: moderationError.categories,
+              });
+            } else if (
+              !(await this.keyModerationExceptionApplies('openai', moderationError.categories, questId, logger))
+            ) {
               throw await this.recordPromptModerationHit('openai', moderationError, questId, logger);
             }
           }
@@ -3273,6 +3398,9 @@ export class ChatCompletionProcess {
               await this.getBedrockGuardrailsService(guardrailId, guardrailVersion, logger).checkPrompt(message);
             } catch (moderationError) {
               if (!(moderationError instanceof FlaggedContentError)) throw moderationError;
+              // No isModerationBlock gate, unlike the OpenAI branch above: Bedrock reports no
+              // per-category scores, so every Bedrock flag is already a strike and the gate
+              // would be a no-op. Add one here if Bedrock ever starts reporting confidence.
               if (!(await this.keyModerationExceptionApplies('bedrock', moderationError.categories, questId, logger))) {
                 throw await this.recordPromptModerationHit('bedrock', moderationError, questId, logger);
               }
@@ -3886,6 +4014,7 @@ export class ChatCompletionProcess {
         onToolPreamble: this.onToolPreamble,
         modelAdmission: this.modelAdmission,
         decide: this.decide,
+        slackAssistant: turnSlack.backend,
         toLedgerModel: id => (this.isSubstituteId(id) ? this.shadowSubstitution?.requested : undefined),
       });
 
@@ -4603,7 +4732,7 @@ export class ChatCompletionProcess {
         }),
         urls: urlMessages,
         attachedFiles: fabMessages,
-        // Caller-supplied systemPrompt, reachable from both POST /api/chat and /api/ai/llm.
+        // Caller-supplied systemPrompt, reachable from both POST /api/chat and /api/v1/turns.
         // Appended last so it sits at the tail of the stack - after even the caller's own
         // attached files/URLs above. Note this is assembly order only: in the retention table
         // it outranks lake grounding, so it defers by prose, not by budget priority.
@@ -4695,7 +4824,7 @@ export class ChatCompletionProcess {
 
       // Step 6: Creating and Handling Completion
       const completionSetupStartTime = Date.now();
-      this.sendStatusUpdate(quest, 'Generating insights...', { statusAt: new Date() });
+      this.sendStatusUpdate(quest, AWAITING_MODEL_STATUS, { statusAt: new Date() });
 
       this.logEvent(
         {
@@ -5590,6 +5719,7 @@ export class ChatCompletionProcess {
             const latestQuestCheck = await this.db.quests.findByIdWithStatus(questId);
             if (latestQuestCheck?.status === 'stopped' && !stopSignalSent) {
               logger.info(`Cancellation watcher detected stopped quest ${questId}`);
+              recordStop(latestQuestCheck.turnStop);
               // If the quest is stopped, try to abort the underlying request
               if (this.abortControllers && this.abortControllers.has(questId)) {
                 logger.info(`Aborting request for quest ${questId} via cancellation watcher`);
@@ -5725,7 +5855,9 @@ export class ChatCompletionProcess {
         }
 
         if (!adminSettingsEnforceCredits) {
-          for (const usage of researchModeUsages(researchResults, models, inputTokens)) {
+          const usages = researchModeUsages(researchResults, models, inputTokens);
+          const spendCapLifted = usages.length > 0 && (await resolveLlmSpendCapLifted(this.user, this.db.users));
+          for (const usage of usages) {
             logLlmUsageSettled({
               backend: usage.modelInfo.backend,
               model: usage.modelInfo.id,
@@ -5735,6 +5867,7 @@ export class ChatCompletionProcess {
               source: 'chat',
               userId: this.user.id,
               accountCreatedAt: this.user.createdAt,
+              spendCapLifted,
             });
           }
         }
@@ -5759,7 +5892,7 @@ export class ChatCompletionProcess {
 
         // This path skips the normal finalize below, so end the record here: the reply is done
         // and its Answer diagnosis would otherwise show "still running" permanently.
-        turnTiming.finish();
+        finishTurn();
         await saveQuest(quest);
 
         // Send final status update to complete the Research Mode processing
@@ -6090,6 +6223,11 @@ export class ChatCompletionProcess {
             const attemptReasoning = chatReasoningOptionsFor(currentModel, options.reasoningEffort, options.thinking);
             urlProvenance.recordMessages(hopRequest.messages);
             this.providerCallStarted = true;
+            summary.model = currentModel.id;
+            summary.effort =
+              attemptReasoning.reasoningEffort ?? (queryComplexity ? `auto:${queryComplexity}` : undefined);
+            summary.usage = actualTokenUsage;
+            progress.startAttempt();
             await hopLlm.complete(
               currentModel.id,
               hopRequest.messages,
@@ -6112,7 +6250,7 @@ export class ChatCompletionProcess {
                 cacheStrategy,
                 _internal: {
                   ...options._internal,
-                  turnTelemetry: turnTiming.sink,
+                  turnTelemetry,
                   enableIdleTimeout,
                   enableRequestTimeout: enableIdleTimeout,
                   idleTimeoutMs: idleTimeoutSeconds * 1000,
@@ -6235,6 +6373,7 @@ export class ChatCompletionProcess {
 
                 streamedTexts.forEach((streamedText, index) => {
                   if (!streamedText) return;
+                  progress.recordChunk(streamedText, completionInfo?.channel);
                   const text = reasoningWithholder
                     ? reasoningWithholder.visible(streamedText, completionInfo?.channel)
                     : streamedText;
@@ -6308,6 +6447,7 @@ export class ChatCompletionProcess {
             }
             // Completion succeeded
             completionSuccess = true;
+            markModelDone();
             logger.info(
               `✅ [${Date.now() - processStartTime}ms] LLM completion succeeded with ${
                 currentModel.id
@@ -6317,6 +6457,7 @@ export class ChatCompletionProcess {
             // Our own credit stop: keep what streamed and settle it, instead of retrying or falling back.
             if (this.turnCreditLimiter?.stoppedForCredits && isAbortError(attemptError)) {
               completionSuccess = true;
+              markModelDone();
               break;
             }
             lastError = attemptError as Error;
@@ -7283,6 +7424,7 @@ export class ChatCompletionProcess {
           source: 'chat',
           userId: this.user.id,
           accountCreatedAt: this.user.createdAt,
+          spendCapLifted: await resolveLlmSpendCapLifted(this.user, this.db.users),
         });
 
         // Drift detection: log when our tokenizer diverges substantially from what
@@ -7524,6 +7666,9 @@ export class ChatCompletionProcess {
                     : undefined,
                 functionCalls: quest.promptMeta?.functionCalls,
                 attachedFiles: quest.promptMeta?.context?.attachedFiles,
+                stopCause:
+                  summary.stop?.cause ?? (this.turnCreditLimiter?.stoppedForCredits ? 'credit_cap' : undefined),
+                ...usageProgress(progress.snapshot()),
               }),
             })
             .catch((usageEventError: unknown) => {
@@ -7889,7 +8034,7 @@ export class ChatCompletionProcess {
         timer.phase('save');
         // Before the terminal frame, so totalMs rides it and the awaited save below rather than
         // only the fire-and-forget final save.
-        turnTiming.finish();
+        finishTurn();
 
         // P4-b: Fire-and-forget status update, don't block on WebSocket delivery
         this.sendStatusUpdate(quest, `Completed Quest`, { statusAt: new Date(), silent: true });
@@ -7992,14 +8137,16 @@ export class ChatCompletionProcess {
         logger.error(`❌ [POST_PROCESS] Error in post-streaming processing for quest ${questId}:`, postProcessError);
         setTerminalQuestStatus(quest, successStatus());
         clearStaleFallbackInfoIfNoAnswer();
-        turnTiming.finish();
+        finishTurn();
         // Ensure quest is persisted as 'done' even if the error occurred before the normal save
         await saveQuest(quest);
       }
     } catch (err) {
       const totalResponseTime = Date.now() - processStartTime;
       // Every branch below that saves the quest keeps the failed turn's timing too.
-      turnTiming.finish();
+      summary.failure = describeTurnFailure(err, summary.model ?? params.model);
+      finishTurn();
+      if (!summary.stop) recordStop(turnStopNow(stopCauseForError(err)));
       if (unrecordedShadowUsage) {
         const partial = unrecordedShadowUsage;
         unrecordedShadowUsage = undefined;
@@ -8024,7 +8171,11 @@ export class ChatCompletionProcess {
           resolveQuestErrorCode(err) === 'insufficient_credits' ||
           err instanceof AiAccessRefusedError)
       ) {
-        await this.settleAbortedReservation(quest, processStartTime, logger).catch(settleError =>
+        await this.settleAbortedReservation(quest, processStartTime, logger, {
+          stopCause: summary.stop?.cause ?? stopCauseForError(err),
+          reasoningEffort: summary.effort,
+          ...usageProgress(progress.snapshot()),
+        }).catch(settleError =>
           logger.error(`Failed to settle the aborted turn for quest ${questId}; refunding its hold`, settleError)
         );
       }
@@ -8065,9 +8216,9 @@ export class ChatCompletionProcess {
       // Stop, not a failure: end as stopped with whatever streamed rather than an error reply
       // (the error save below would also overwrite the 'stopped' status).
       // A failed lookup falls through to the error path below rather than escaping this handler.
-      const stoppedByUser =
-        isAbortError(err) && (await this.db.quests.findByIdWithStatus(questId).catch(() => null))?.status === 'stopped';
-      if (stoppedByUser) {
+      const latestQuest = isAbortError(err) ? await this.db.quests.findByIdWithStatus(questId).catch(() => null) : null;
+      if (latestQuest?.status === 'stopped') {
+        recordStop(latestQuest.turnStop);
         logger.log(`Chat completion was stopped by user for quest ${questId}`);
         setTerminalQuestStatus(quest, 'stopped');
         // Same rules as the success path, so an abort that rejects and one that resolves persist alike.
@@ -8265,6 +8416,38 @@ export class ChatCompletionProcess {
 
       const totalFinalTime = Date.now() - processStartTime;
       logger.info(`⏱️ === TOTAL PROCESS TIME: ${totalFinalTime}ms ===`);
+
+      const performance = quest.promptMeta?.performance;
+      logTurnSummary(
+        {
+          questId,
+          sessionId,
+          status: quest.status,
+          stop: summary.stop,
+          failure: summary.failure,
+          finishReason: quest.promptMeta?.finishReason ?? summary.usage?.stopReason,
+          requestedModel: params.model,
+          model: summary.model,
+          effort: summary.effort,
+          diagnostics: quest.turnDiagnostics ?? diagnosticsNow(),
+          timing: quest.turnTiming,
+          firstVisibleMs: performance?.firstTokenTime,
+          replyChars: (quest.replies?.length ? quest.replies : [quest.reply])
+            .map(slot => visibleReplyText(slot))
+            .join('')
+            .trim().length,
+          hasOtherOutput:
+            !!quest.images?.length ||
+            questGenerationJobs(quest).length > 0 ||
+            quest.pendingAction != null ||
+            !!quest.researchModeResults?.length ||
+            quest.deepResearchState != null,
+          usage: summary.usage,
+          creditsUsed: quest.creditsUsed,
+          toolCallCount: quest.promptMeta?.functionCalls?.length ?? 0,
+        },
+        logger
+      );
     }
   }
 
@@ -8364,7 +8547,8 @@ export class ChatCompletionProcess {
     processStartTime: number,
     logger: Logger,
     status: 'ok' | 'error' = 'ok',
-    toolCredits = 0
+    toolCredits = 0,
+    requestMeta?: IUsageEventRequestMeta
   ): Promise<void> {
     const payer = this.reservedPayer;
     if (!payer) throw new Error(`No credit reservation to settle for quest ${quest.id}`);
@@ -8438,6 +8622,7 @@ export class ChatCompletionProcess {
       );
     }
 
+    const spendCapLifted = priced.length > 0 && (await resolveLlmSpendCapLifted(this.user, this.db.users));
     for (const usage of priced) {
       logLlmUsageSettled({
         backend: usage.modelInfo.backend,
@@ -8450,6 +8635,7 @@ export class ChatCompletionProcess {
         source: 'chat',
         userId: this.user.id,
         accountCreatedAt: this.user.createdAt,
+        spendCapLifted,
       });
       const usageLedgerModel = usage.ledgerModelInfo;
       this.db.usageEvents
@@ -8480,6 +8666,7 @@ export class ChatCompletionProcess {
           writtenOffCredits: writtenOffCredits > 0 && usage === priced[0] ? writtenOffCredits : undefined,
           status,
           latencyMs: Date.now() - processStartTime,
+          requestMeta,
         })
         .catch((usageEventError: unknown) => logger.warn('Failed to record usage event', usageEventError));
       // A zero-credit row still settles a platform hold, which would otherwise stay charged in full.
@@ -8527,7 +8714,8 @@ export class ChatCompletionProcess {
   private async settleAbortedReservation(
     quest: IChatHistoryItemDocument,
     processStartTime: number,
-    logger: Logger
+    logger: Logger,
+    ending: Pick<IUsageEventRequestMeta, 'stopCause' | 'reasoningEffort' | 'endedInPhase' | 'charsShown'>
   ): Promise<void> {
     const basis = this.reservationBasis;
     if (!basis) return;
@@ -8583,7 +8771,13 @@ export class ChatCompletionProcess {
         this.toolCreditsMap
       );
     }
-    await this.settleReservation(quest, [usage], processStartTime, logger, 'error', toolCredits);
+    const requestMeta = buildChatRequestMeta({
+      ...ending,
+      limiter: this.turnCreditLimiter,
+      functionCalls: quest.promptMeta?.functionCalls,
+      attachedFiles: quest.promptMeta?.context?.attachedFiles,
+    });
+    await this.settleReservation(quest, [usage], processStartTime, logger, 'error', toolCredits, requestMeta);
   }
 
   /**
@@ -8624,15 +8818,22 @@ export class ChatCompletionProcess {
     embeddingFactory: EmbeddingRuntime,
     message: string,
     attachedFileTokenBudget: number,
-    modelInfo: ModelInfo
+    modelInfo: ModelInfo,
+    projectContext?: {
+      instructionFileIds: ReadonlySet<string>;
+      quietIfUnreadable: ReadonlySet<string>;
+    }
   ) {
     const scope = this.getScopeFilter(this.user, Permission.read, 'FabFile');
     const lakeAccess = await this.attachmentLakeAccess();
+    // Resolve legacy hex IDs by their canonical spelling, while keeping the stored spelling for cleanup.
+    const projectIds = projectContext && new Map(fabFileIds.map(id => [canonicalId(id), id]));
     const { files: convertedFabFiles, missingIds } = await fetchAndConvertFabFiles(
-      fabFileIds,
+      projectIds ? [...projectIds.keys()] : fabFileIds,
       { scope, lakeAccess },
       { db: this.db, storage: this.storage, logger: this.logger }
     );
+    const instructionTexts = new Map<string, { authorId: string; text: string }>();
     const {
       userMessages: promptMessages,
       deliveredFileIds,
@@ -8652,6 +8853,13 @@ export class ChatCompletionProcess {
         logger: this.logger,
         storage: this.storage,
         resizeImageForModel: ensureImageWithinDimensionLimit,
+        takeProjectInstructionText: projectContext
+          ? (file, text) => {
+              if (!projectContext.instructionFileIds.has(file.id)) return false;
+              instructionTexts.set(file.id, { authorId: file.userId, text });
+              return true;
+            }
+          : undefined,
       }
     );
 
@@ -8682,13 +8890,16 @@ When using tools that require file IDs (like edit_image), use the ID shown above
     // it can only be reported here. The file name is unknown by definition - the id is what the user
     // and an operator can match against the attachment.
     const allNotices: FabFileNotice[] = [
-      ...missingIds.map(id => ({
-        fabFileId: id,
-        fileName: id,
-        band: 'unresolved' as const,
-        message: `An attached file (id ${id}) could not be found or is no longer accessible, so its content was not sent.`,
-        delivered: false,
-      })),
+      ...missingIds
+        .filter(id => !projectContext?.quietIfUnreadable.has(id))
+        .map(id => projectIds?.get(id) ?? id)
+        .map(id => ({
+          fabFileId: id,
+          fileName: id,
+          band: 'unresolved' as const,
+          message: `An attached file (id ${id}) could not be found or is no longer accessible, so its content was not sent.`,
+          delivered: false,
+        })),
       ...fileNotices,
     ];
 
@@ -8704,6 +8915,7 @@ When using tools that require file IDs (like edit_image), use the ID shown above
       convertedFabFiles,
       deliveredFileIds,
       fullyDeliveredFileIds,
+      instructionTexts,
       fileNotices: allNotices,
     };
     return result;

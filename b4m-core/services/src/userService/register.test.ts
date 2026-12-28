@@ -521,6 +521,16 @@ describe('registerUser', () => {
       expect(mockAdapters.db.users.create).not.toHaveBeenCalled();
     });
 
+    it('rejects a domain whose hold refuses signups, through db.signupProtection', async () => {
+      mockAdapters.db.signupProtection = {
+        repository: { isOrganizationDomain: vi.fn().mockResolvedValue(false) },
+        findDomainsRefusingSignups: vi.fn(async (domains: string[]) => new Set(domains)),
+      };
+      const params = { ...baseParams, email: 'x@held-co.test' };
+      await expect(registerUser(params, mockAdapters)).rejects.toThrow('This email domain is not allowed');
+      expect(mockAdapters.db.users.create).not.toHaveBeenCalled();
+    });
+
     it('rejects a malformed email address', async () => {
       const params = { ...baseParams, email: 'not-an-email' };
       await expect(registerUser(params, mockAdapters)).rejects.toThrow('Invalid email address');

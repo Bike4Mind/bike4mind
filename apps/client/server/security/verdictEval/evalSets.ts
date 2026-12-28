@@ -35,7 +35,12 @@ import {
   windowCovering,
   type EvalSetPredictions,
 } from './evalSetMath';
-import { labelAccountsAndDetections, type EvalDetection, type SignupChartVerdict } from './gradeVerdicts';
+import {
+  labelAccountsAndDetections,
+  madeAfterSuspension,
+  type EvalDetection,
+  type SignupChartVerdict,
+} from './gradeVerdicts';
 import {
   VERDICT_EVAL_DETECTION_LIMIT,
   inChunks,
@@ -296,7 +301,7 @@ type LeanDecision = {
 async function loadPredictions(set: AbuseEvalSetItem, deps: VerdictEvalDeps, now: Date): Promise<EvalSetPredictions> {
   const heldOut = set.examples.filter(example => example.split === 'heldOut');
   const detectionIds = [...new Set(heldOut.flatMap(example => example.detectionIds))];
-  const [assessments, decisions] = await Promise.all([
+  const [assessments, decisions, detections] = await Promise.all([
     inChunks(detectionIds, chunk =>
       AbuseAssessmentModel.find(
         { detectionId: { $in: chunk } },
@@ -315,7 +320,16 @@ async function loadPredictions(set: AbuseEvalSetItem, deps: VerdictEvalDeps, now
         .lean<LeanDecision[]>()
         .exec()
     ),
+    inChunks(detectionIds, chunk =>
+      ShadowDetectionModel.find({ _id: { $in: chunk } }, { detectedAt: 1, verdicts: { $slice: -1 } })
+        .maxTimeMS(MAX_TIME_MS)
+        .lean<{ _id: unknown; verdicts?: EvalDetection['verdicts'] }[]>()
+        .exec()
+    ),
   ]);
+  const detectionById = new Map(detections.map(row => [String(row._id), { verdicts: row.verdicts ?? [] }]));
+  const isPrediction = (detectionId: string, madeAt: Date) =>
+    !madeAfterSuspension(madeAt, detectionById.get(detectionId));
   // The chart verdict exists only for a report window, and loadAccountOutcomes asks it only for
   // accounts that signed up within `days` of now. With the drift tolerance, examples in the first
   // day of an aged set fall outside that and abstain; a set past 90 days plus the tolerance gets no
@@ -331,15 +345,17 @@ async function loadPredictions(set: AbuseEvalSetItem, deps: VerdictEvalDeps, now
           days
         );
   return {
-    assessments: assessments.map<CalibratedAssessment>(row => ({
-      detectionId: row.detectionId,
-      result: row.result,
-      abuseProbability: renormalisedAbuseProbability(row.probabilities ?? []),
-      confidence: row.confidence ?? null,
-      model: row.decisionModel,
-      assessedAt: row.assessedAt,
-    })),
-    decisions,
+    assessments: assessments
+      .filter(row => isPrediction(row.detectionId, row.assessedAt))
+      .map<CalibratedAssessment>(row => ({
+        detectionId: row.detectionId,
+        result: row.result,
+        abuseProbability: renormalisedAbuseProbability(row.probabilities ?? []),
+        confidence: row.confidence ?? null,
+        model: row.decisionModel,
+        assessedAt: row.assessedAt,
+      })),
+    decisions: decisions.filter(row => isPrediction(row.detectionId, row.decidedAt)),
     signupVerdicts,
   };
 }

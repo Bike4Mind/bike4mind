@@ -57,6 +57,7 @@ const handler = baseApi({ auth: 'jwtOnly' })
           getEntitlements: () => getUserEntitlements(toEntitlementUser(req.user)),
           compositionId: query.data.id,
           outputIds: body.data.outputIds,
+          skipLocalMedia: body.data.skipLocalMedia,
         },
         getCreateRenderJobsDeps()
       );

@@ -5,7 +5,6 @@ import {
   B4MLLMTools,
   GenerateImageToolCall,
   AudioGenerationToolCall,
-  IChatHistoryItem,
   IChatHistoryItemDocument,
   IFabFileDocument,
   IMessage,
@@ -13,7 +12,7 @@ import {
   LLMApiRequestBody,
   ModelName,
 } from '@bike4mind/common';
-import { AxiosResponse, isAxiosError } from 'axios';
+import { isAxiosError } from 'axios';
 import i18n from 'i18next';
 import { toast } from 'sonner';
 import { QueryClient } from '@tanstack/react-query';
@@ -26,7 +25,7 @@ import {
 } from '@bike4mind/common';
 import { createOptimisticSessionId } from '@client/app/utils/llm';
 import { SEND_REQUEST_TIMEOUT_MS } from '@client/app/utils/requestTimeouts';
-import { isComposerViaTurnsEnabled, sendComposerTurn } from '@client/app/utils/composerTurns';
+import { sendComposerTurn } from '@client/app/utils/composerTurns';
 import { blankRapidReplies, terminalQuests } from '@client/app/hooks/chatCompletionState';
 import { getSurfaceChatContext } from '@client/app/utils/surfaceChatContext';
 import { MODEL_CONFIGURATIONS_QUERY_KEY } from '@client/app/hooks/data/modelAccessRevision';
@@ -392,22 +391,7 @@ export async function handleLLMCommand(
         );
       }
 
-      const data = isComposerViaTurnsEnabled()
-        ? await sendComposerTurn(requestPayload, currentSession, SEND_REQUEST_TIMEOUT_MS)
-        : (
-            await api.post<
-              IChatHistoryItem,
-              AxiosResponse<{
-                session: ISessionDocument;
-                quest: IChatHistoryItemDocument;
-              }>,
-              LLMApiRequestBody
-            >('/api/ai/llm', requestPayload, {
-              // The route only creates the quest and enqueues it (the answer streams over the
-              // websocket), so a request this slow has stalled and must release the composer.
-              timeout: SEND_REQUEST_TIMEOUT_MS,
-            })
-          ).data;
+      const data = await sendComposerTurn(requestPayload, currentSession, SEND_REQUEST_TIMEOUT_MS);
 
       // Store the sent time in the quest data for later calculation
       if (data && data.quest.id) {

@@ -15,6 +15,10 @@
  *     --from <ISO 8601 start, ending Z or +hh:mm> --to <ISO 8601 end>
  *   ... the same with --execute
  *
+ * Also set NEXT_PUBLIC_SEED_STAGE_NAME and the NEXT_PUBLIC_STRIPE_PRICE_* values the stage was deployed
+ * with. The price decides a plan's name and whether its payments also go to the product it is sold for,
+ * so without them those copies are missing or marked self-reported. The run prints the prices it uses.
+ *
  * Options:
  *   --pad-minutes <n>      Also read Stripe events created up to n minutes before --from (default 15),
  *                          for a handler that emitted after Stripe created its event. Safe: dedupe
@@ -38,6 +42,7 @@ import {
   ingestKeyFor,
   isAnalyticsConfigured,
 } from '@bike4mind/server-utils/analytics/emitActiveEvent';
+import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import { subscriptionRepository } from '@bike4mind/server-utils/models/Subscription';
 import { getSourceQueueUrl } from '@bike4mind/server-utils/utils/dlqRegistry';
 import { sendBatchToQueue } from '@bike4mind/server-utils/utils/sqs';
@@ -100,6 +105,12 @@ async function main() {
       .filter(Boolean) ?? [];
   const productIds = productIngestKeyIds(rawProductIngestKeys(), ingestKeyFor, requiredProducts);
   console.log(`Product ingest keys: ${productIds.length > 0 ? productIds.join(', ') : '(none)'}`);
+
+  for (const plan of SUBSCRIPTION_PLANS.filter(plan => plan.overwatchProductId)) {
+    console.log(
+      `${plan.name} ${plan.interval} price, also reported to ${plan.overwatchProductId}: ${plan.priceId || '(unset)'}`
+    );
+  }
 
   // The db-core connectDB, not the @bike4mind/database one, which seeds catalog rows on connect;
   // autoIndex and autoCreate off so a checkout ahead of the stage builds no indexes.

@@ -71,6 +71,45 @@ describe('sessionRepository voice holds', () => {
     expect(await sessionRepository.countOpenVoiceHolds(minutesAgo(10))).toBe(2);
   });
 
+  it("returns only the user's own open agent holds started after the cutoff", async () => {
+    // beforeEach only soft-deletes, and this query includes deleted notebooks.
+    await Session.collection.deleteMany({});
+    const connectedAt = minutesAgo(2);
+    const startedAt = minutesAgo(3);
+    const live = await seed('live', 100, startedAt);
+    await Session.updateOne({ _id: live }, { $set: { voiceProviderConversationId: 'conv_1' } });
+    await sessionRepository.recordVoiceActivity(live, connectedAt, startedAt);
+    await seed('realtime', 100, minutesAgo(2), 0);
+    await seed('no-reservation', null, minutesAgo(2));
+    await seed('older', 100, minutesAgo(20));
+    const claimedStart = minutesAgo(4);
+    await sessionRepository.claimVoiceHold(await seed('claimed', 100, claimedStart), claimedStart);
+    const other = await seed('other-user', 100, minutesAgo(2));
+    await Session.updateOne({ _id: other }, { $set: { userId: 'user-2' } });
+
+    expect(await sessionRepository.findOpenAgentVoiceHoldsByUserId('user-1', minutesAgo(10))).toEqual([
+      {
+        sessionId: live,
+        voiceSessionStartedAt: startedAt,
+        voiceConnectedAt: connectedAt,
+        voiceLastActivityAt: connectedAt,
+        voiceProviderConversationId: 'conv_1',
+      },
+    ]);
+  });
+
+  it('still returns an open agent hold after its notebook is deleted', async () => {
+    await Session.collection.deleteMany({});
+    const startedAt = minutesAgo(3);
+    const id = await seed('deleted', 100, startedAt);
+    await Session.deleteOne({ _id: id });
+
+    expect(await Session.findById(id)).toBeNull();
+    expect(await sessionRepository.findOpenAgentVoiceHoldsByUserId('user-1', minutesAgo(10))).toMatchObject([
+      { voiceSessionStartedAt: startedAt, voiceConnectedAt: null, voiceProviderConversationId: null },
+    ]);
+  });
+
   it('holds a realtime hold (billed per response) to its own, later cutoff', async () => {
     const elevenLabs = await seed('elevenlabs', 100, minutesAgo(45));
     await seed('live-realtime', 100, minutesAgo(45), 30);

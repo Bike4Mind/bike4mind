@@ -16,7 +16,7 @@ export type AccountStatusChange = {
   category?: string | null;
   /**
    * The reinstatement undoes the admin's own suspension (an Undo action): the grades that suspension
-   * recorded are removed rather than replaced with legitimate_human.
+   * recorded are removed rather than replaced with legitimate_human, once no account they name is suspended.
    */
   undo?: boolean;
 };
@@ -27,7 +27,7 @@ export type AccountStatusChange = {
  * ShadowDetectionModel gradeForSuspension / gradeForReinstatement). A suspension counts only with an
  * abuse reason (isAbuseSuspensionReason) or an abuse category (isAbuseSuspensionCategory), so the
  * wording of the audit note alone cannot skip the grade. Each graded record gets the same audit entry a
- * manual grade does. An undone suspension removes its own grades instead (revertSuspensionGrades). Runs after the
+ * manual grade does. An undone suspension removes the suspension grade instead (revertSuspensionGrades). Runs after the
  * account change committed and never throws: grading must not undo it.
  */
 export async function gradeDetectionsForStatusChange(

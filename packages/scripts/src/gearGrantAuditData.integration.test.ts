@@ -144,6 +144,17 @@ describe('runGearGrantAudit', () => {
     // A queue row from before the window, and one refused inside it.
     await hold(alice, 'agents', 'paused', daysBefore(60));
     await hold(alice, 'files', 'void', daysBefore(4));
+    // Claims an admin reset, one while queued and one after its payout: no longer claims of these gears.
+    for (const [key, status] of [
+      ['voice', 'void'],
+      ['image', 'paid'],
+    ]) {
+      await hold(alice, key, status, daysBefore(4));
+      await HeldCreditRewardModel.collection.updateOne(
+        { transactionId: `gear-unlock:${alice}:${key}` },
+        { $set: { transactionId: `gear-claim-reset:${alice}:gear:${key}:${status}` } }
+      );
+    }
 
     await spend(alice, 400, daysBefore(8), { model: 'big' });
     await spend(alice, 100, daysBefore(7), { model: 'small' });

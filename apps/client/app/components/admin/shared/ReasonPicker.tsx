@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { Chip, FormControl, FormHelperText, FormLabel, Stack, Textarea } from '@mui/joy';
 import { adminFocusScope } from './adminStyles';
 import {
@@ -26,6 +26,10 @@ type ReasonPickerProps = {
   audited?: boolean;
   /** See isAdminReasonComplete; ActionDialog passes its `reasonMinLength` through. */
   minLength?: number;
+  /** Replaces the default placeholder until a preset is picked. */
+  placeholder?: string;
+  /** Replaces the helper text while the reason is incomplete. */
+  incompleteHint?: string;
   disabled?: boolean;
 };
 
@@ -45,9 +49,16 @@ export const ReasonPicker: React.FC<ReasonPickerProps> = ({
   maxRows = 4,
   audited = true,
   minLength,
+  placeholder,
+  incompleteHint,
   disabled = false,
 }) => {
   const labelId = useId();
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  // Not the native autoFocus: Strict Mode replays effects on mount, and a dialog's focus trap then takes focus back.
+  useEffect(() => {
+    if (autoFocus) noteRef.current?.focus();
+  }, [autoFocus]);
   const composed = composeAdminReason(value);
   const complete = isAdminReasonComplete(value, minLength);
   const hint = adminReasonHint(minLength);
@@ -83,18 +94,17 @@ export const ReasonPicker: React.FC<ReasonPickerProps> = ({
         disabled={disabled}
         minRows={2}
         maxRows={maxRows}
-        autoFocus={autoFocus}
         placeholder={
           value.preset
             ? 'Add a note (optional)'
-            : audited
-              ? 'Why are you doing this? Recorded in the audit log.'
-              : 'Why are you doing this?'
+            : (placeholder ??
+              (audited ? 'Why are you doing this? Recorded in the audit log.' : 'Why are you doing this?'))
         }
         value={value.note}
         onChange={event => onChange({ ...value, note: event.target.value })}
         slotProps={{
           textarea: {
+            ref: noteRef,
             maxLength: maxAdminReasonNoteLength(value.preset),
             'aria-label': value.preset ? `${label} note` : label,
             'data-testid': testId,
@@ -102,13 +112,15 @@ export const ReasonPicker: React.FC<ReasonPickerProps> = ({
         }}
       />
       <FormHelperText data-testid={`${testId}-helper`}>
-        {!audited
-          ? complete
-            ? UNSTORED_REASON_NOTE
-            : `${hint} ${UNSTORED_REASON_NOTE}`
-          : complete
-            ? `Recorded in the audit log as "${composed}".`
-            : `${hint} Recorded in the audit log.`}
+        {!complete && incompleteHint
+          ? incompleteHint
+          : !audited
+            ? complete
+              ? UNSTORED_REASON_NOTE
+              : `${hint} ${UNSTORED_REASON_NOTE}`
+            : complete
+              ? `Recorded in the audit log as "${composed}".`
+              : `${hint} Recorded in the audit log.`}
       </FormHelperText>
     </FormControl>
   );

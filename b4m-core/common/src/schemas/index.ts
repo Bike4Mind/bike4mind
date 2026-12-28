@@ -31,6 +31,7 @@ export * from './identityProvider';
 export * from './userApiKeyResponse';
 export * from './adminUserCredits';
 export * from './adminUsageReceipt';
+export * from './adminGearClaims';
 export * from './adminSignupGrantPending';
 export * from './adminUserRisk';
 export * from './emailVerificationResponse';

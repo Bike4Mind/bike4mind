@@ -147,6 +147,10 @@ export const ADMIN_PERMISSION_LABELS: Record<AdminPermissionId, { label: string;
     description: 'View model log content, moderation incident images and restricted dead-letter bodies.',
   },
   'credits:adjust': { label: 'Adjust credits', description: 'Grant or deduct credits.' },
+  'gears:reset_claims': {
+    label: 'Reset gear claims',
+    description: "Reset a user's claimed gear reward or campaign bonus, taking back the credits it paid.",
+  },
   'users:moderate': { label: 'Moderate users', description: 'Suspend, restrict and reinstate accounts.' },
   'users:impersonate': { label: 'Impersonate', description: 'Sign in as another user.' },
   'keys:revoke': { label: 'Revoke keys', description: 'Revoke API and embed keys.' },

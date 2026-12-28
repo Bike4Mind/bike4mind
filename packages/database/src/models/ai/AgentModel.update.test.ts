@@ -59,7 +59,9 @@ describe('a soft-deleted agent', () => {
     await agentRepository.delete(agent.id);
 
     expect(await agentRepository.findById(agent.id)).toBeNull();
-    expect((await agentRepository.listAccessibleAfterId('user-me', { limit: 10 })).data).toEqual([]);
+    expect((await agentRepository.listAccessibleAfterId({ id: 'user-me', groups: [] }, { limit: 10 })).data).toEqual(
+      []
+    );
     // Raw driver read, past the soft-delete query filter: the row survives, marked deleted.
     expect((await Agent.collection.findOne({ _id: agent._id }))?.deletedAt).toBeInstanceOf(Date);
   });
@@ -68,10 +70,13 @@ describe('a soft-deleted agent', () => {
 describe('listAccessibleAfterId past the last id', () => {
   it('returns an empty final page', async () => {
     await makeAgent();
-    const page = await agentRepository.listAccessibleAfterId('user-me', {
-      afterId: 'ffffffffffffffffffffffff',
-      limit: 10,
-    });
+    const page = await agentRepository.listAccessibleAfterId(
+      { id: 'user-me', groups: [] },
+      {
+        afterId: 'ffffffffffffffffffffffff',
+        limit: 10,
+      }
+    );
 
     expect(page).toMatchObject({ data: [], hasMore: false });
   });

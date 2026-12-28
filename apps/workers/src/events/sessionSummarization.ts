@@ -289,7 +289,7 @@ export const handler = withEventContext(async (event, logger) => {
   // If this fails due to storage limits, log a warning but don't fail the
   // entire summarization - the summary text is already saved on the session.
   try {
-    await withTransaction(async () => {
+    await withTransaction(async txnSession => {
       // The owner conjunct is load-bearing: a sessionId is not an ownership claim (any user can
       // stamp one on their own file via PUT /api/files/[id]) and updateFabFile below gates on
       // findAccessibleById, which a read share satisfies. Without it, a file merely shared with
@@ -323,7 +323,9 @@ export const handler = withEventContext(async (event, logger) => {
               adminSettings: adminSettingsRepository,
               scopedSettings: scopedSettingsRepository,
             },
+            session: txnSession,
             storage: {
+              delete: path => getFilesStorage().delete(path),
               upload: (filepath, content, options) => {
                 return getFilesStorage().upload(content, filepath, {
                   ContentType: (options?.['ContentType'] as string) || 'text/plain',

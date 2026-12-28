@@ -480,6 +480,62 @@ describe('DataTable', () => {
     ]);
   });
 
+  describe('groups that fold', () => {
+    const order = () => tableRows().map(row => row.getAttribute('data-testid')?.replace('admin-table-', ''));
+    const group = (id: string, rowIds: string[], shownRows: number, footer?: ReactNode) => ({
+      id,
+      header: <span>{id}</span>,
+      rowIds,
+      shownRows,
+      footer,
+    });
+
+    it('shows only the first shownRows rows, then the footer', () => {
+      renderTable({
+        rows: rows.slice(0, 6),
+        groups: [group('folded', ['1', '2'], 0), group('open', ['3', '4', '5'], 2, <span>Show 1 more</span>)],
+      });
+      expect(order()).toEqual(['group-folded', 'group-open', 'row-3', 'row-4', 'group-footer-open', 'row-6']);
+      expect(screen.getByTestId('admin-table-group-footer-open')).toHaveTextContent('Show 1 more');
+    });
+
+    it('selects only the rows it shows with Select page', () => {
+      const onSelectionChange = vi.fn();
+      renderTable({
+        rows: rows.slice(0, 4),
+        groups: [group('folded', ['1', '2'], 0)],
+        selection: { mode: 'explicit', ids: [] },
+        onSelectionChange,
+      });
+      fireEvent.click(within(screen.getByTestId('admin-table-select-page')).getByRole('checkbox'));
+      expect(onSelectionChange).toHaveBeenCalledWith({ mode: 'explicit', ids: ['3', '4'] });
+    });
+
+    it('keeps a group whole on one page, as one entry, and counts its rows in the range', () => {
+      const ids = (from: number, to: number) =>
+        Array.from({ length: to - from + 1 }, (_, index) => String(from + index));
+      renderTable({ groups: [group('big', ids(1, 40), 40), group('folded', ids(41, 60), 0)] });
+      // 2 groups and 23 of the 41 rows in no group.
+      expect(order()).toEqual([
+        'group-big',
+        ...ids(1, 40).map(id => `row-${id}`),
+        'group-folded',
+        ...ids(61, 83).map(id => `row-${id}`),
+      ]);
+      expect(screen.getByTestId('admin-table-range')).toHaveTextContent('1 to 83 of 101');
+      fireEvent.click(screen.getByTestId('admin-table-next-btn'));
+      expect(order()).toEqual(ids(84, 101).map(id => `row-${id}`));
+      expect(screen.getByTestId('admin-table-range')).toHaveTextContent('84 to 101 of 101');
+      expect(screen.getByTestId('admin-table-next-btn')).toBeDisabled();
+    });
+
+    it('still splits groups across pages when none folds', () => {
+      renderTable({ groups: [{ id: 'long', header: 'Long', rowIds: rows.slice(0, 30).map(row => row.id) }] });
+      expect(order()).toHaveLength(26);
+      expect(screen.getByTestId('admin-table-range')).toHaveTextContent('1 to 25 of 101');
+    });
+  });
+
   it('renders row actions without activating the row', () => {
     const activate = vi.fn();
     const action = vi.fn();

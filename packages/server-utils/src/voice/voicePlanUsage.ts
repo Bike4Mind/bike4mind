@@ -28,6 +28,7 @@ import { userRepository } from '@bike4mind/database/models/auth/UserModel';
 import { SCHEDULED_JOB_STAGES, VOICE_METRICS, VOICE_NAMESPACE } from '@bike4mind/infra';
 import type { Logger } from '@bike4mind/observability';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
+import { recordUserLimitEvent } from '../billing/userLimitEvents';
 import { resolveStage } from '../security/resolveStage';
 import { emitMetric } from '../utils/cloudwatch';
 import { isFreeVoiceCaller } from './voiceCallCapacity';
@@ -132,6 +133,7 @@ export async function refuseFreeVoiceWhenPlanLow(params: {
     planMinutes: status.planMinutes,
     pausePercent: status.pausePercent,
   });
+  await recordUserLimitEvent({ userId: user.id, kind: 'voice_free_paused' });
   throw voiceFreePausedError();
 }
 

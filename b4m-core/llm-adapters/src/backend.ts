@@ -158,7 +158,13 @@ export interface ICompletionOptionTools {
 }
 
 /**
- * Receives the timing a backend observes inside one chat turn. Both calls are synchronous
+ * What just arrived from the provider. `bytes` is raw traffic with no parsed event, such as the
+ * keepalives a silently thinking model sends.
+ */
+export type TurnStreamEventKind = 'bytes' | 'event' | 'thinking' | 'tool_call';
+
+/**
+ * Receives the timing a backend observes inside one chat turn. Every call is synchronous
  * and must not throw - a telemetry fault must never fail the completion.
  */
 export interface TurnTelemetrySink {
@@ -166,6 +172,11 @@ export interface TurnTelemetrySink {
   onSemaphoreWait: (waitMs: number) => void;
   /** A retry the backend scheduled for a failed API request, before its backoff sleep. */
   onRetry: (event: { error: Error; delayMs: number; model: string }) => void;
+  /**
+   * Stream activity that never reaches the text callback, so a quiet turn can be told from a dead
+   * one. Called per event: it must stay in memory. Never carries content.
+   */
+  onStreamEvent?: (kind: TurnStreamEventKind) => void;
 }
 
 export interface ICompletionOptions {

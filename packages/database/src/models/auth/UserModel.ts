@@ -621,6 +621,25 @@ export class UserRepository extends BaseRepository<IUserDocument> implements IUs
     return (await this.model.exists(filter)) !== null;
   }
 
+  /**
+   * Up to `limit` suspended accounts on the domain or its subdomains, with the category their suspension
+   * recorded. Soft-deleted accounts count. isBanned's partial index keeps the scan to suspended accounts.
+   */
+  async findSuspendedOnEmailDomain(
+    domain: string,
+    limit: number
+  ): Promise<{ userId: string; category: string | null }[]> {
+    const normalized = domain.trim().toLowerCase();
+    if (!normalized) return [];
+    const docs = await this.model
+      .find({ isBanned: true, email: { $regex: `[@.]${escapeRegExp(normalized)}\\s*$`, $options: 'i' } })
+      .select('suspensionReasonCategory')
+      .limit(limit)
+      .maxTimeMS(2000)
+      .lean<{ _id: mongoose.Types.ObjectId; suspensionReasonCategory?: string | null }[]>();
+    return docs.map(doc => ({ userId: String(doc._id), category: doc.suspensionReasonCategory ?? null }));
+  }
+
   // An anchored case-insensitive regex instead of .collation(), which DocumentDB lacked; collapsing
   // it into a collation lookup is a separate change. The \s* anchors also match legacy rows stored with surrounding whitespace. Soft-deleted rows count, because the unique index still covers them.
   private async existsOtherUserWithValue(
@@ -2882,6 +2901,9 @@ export const UserSchema = new Schema<IUserDocument, IUserModel>(
       slackTeamId: { type: String, required: false },
       slackUserToken: { type: String, required: false, select: false }, // User token for reminders API (protected by select: false)
       slackUserScopes: { type: [String], required: false, default: [] }, // OAuth scopes granted by user
+      slackTeamDomain: { type: String, required: false },
+      slackDisplayName: { type: String, required: false },
+      slackLinkedAt: { type: Date, required: false },
       defaultNotebookId: { type: String, required: false },
       autoCreateNotebook: { type: Boolean, required: false, default: true },
       notebookNamePrefix: { type: String, required: false, default: 'Slack Chat' },

@@ -33,8 +33,17 @@ export async function serveMedia(store: MediaStore, request: Request): Promise<R
 
   const file = await store.locate(parsed.sessionId, parsed.name);
   if (!file) return new Response('Not found', { status: 404 });
+  return serveFileRange(file, request);
+}
 
+/** One file on disk, streamed and range-aware; shared by every scheme that serves local media. */
+export function serveFileRange(
+  file: { path: string; size: number; mimeType: string },
+  request: Request,
+  extraHeaders: Record<string, string> = {}
+): Response {
   const headers: Record<string, string> = {
+    ...extraHeaders,
     'Content-Type': file.mimeType,
     'Accept-Ranges': 'bytes',
     'Cache-Control': 'no-store',

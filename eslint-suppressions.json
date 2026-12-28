@@ -9,7 +9,6 @@
   "apps/client/pages/api/admin/organizations/[id]/convert-to-paid.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/admin/published-artifacts/[id]/takedown.ts": { "b4m/require-update-validators": { "count": 3 } },
   "apps/client/pages/api/admin/release-notes/config.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/admin/signup-domain-holds.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/admin/subscriptions/[id]/comp.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/admin/users/[userId]/role.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/admin/whats-new-highlights-config.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -52,9 +51,8 @@
   "apps/client/pages/api/skills/market/[id]/report.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/skills/market/versions/[vid]/review.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/slack/feedback/status.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/slack/interactive.ts": { "b4m/require-update-validators": { "count": 2 } },
+  "apps/client/pages/api/slack/interactive.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/slack/oauth/org-connect/callback.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "apps/client/pages/api/slack/oauth/user-link/callback.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/stripe/portal.ts": { "b4m/require-update-validators": { "count": 2 } },
   "apps/client/pages/api/test/admin-approval.ts": { "b4m/require-update-validators": { "count": 1 } },
   "apps/client/pages/api/test/expire-account-deletion.ts": { "b4m/require-update-validators": { "count": 1 } },
@@ -115,7 +113,6 @@
   "b4m-core/services/src/organizationService/reassignMemberContent.ts": { "b4m/require-update-validators": { "count": 2 } },
   "b4m-core/slack/src/handlers/globalShortcutHandlers.ts": { "b4m/require-update-validators": { "count": 3 } },
   "b4m-core/slack/src/handlers/modelConfigHandlers.ts": { "b4m/require-update-validators": { "count": 1 } },
-  "b4m-core/slack/src/handlers/notebook-manager.ts": { "b4m/require-update-validators": { "count": 1 } },
   "b4m-core/slack/src/imageGeneration.ts": { "b4m/require-update-validators": { "count": 1 } },
   "packages/database/src/models/ai/ActiveCodeAgentModel.ts": { "b4m/require-update-validators": { "count": 4 } },
   "packages/database/src/models/ai/AgentModel.ts": { "b4m/require-update-validators": { "count": 18 } },
@@ -677,11 +674,6 @@
       "count": 1
     }
   },
-  "apps/client/app/components/Session/AttachFileButton.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
   "apps/client/app/components/Session/CodeBlockPlugin.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
@@ -918,11 +910,6 @@
     }
   },
   "apps/client/app/components/artifacts/ArtifactCreator.tsx": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 2
-    }
-  },
-  "apps/client/app/components/artifacts/ArtifactEditor.tsx": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2
     }
@@ -2081,11 +2068,6 @@
       "count": 1
     }
   },
-  "apps/client/pages/api/fabfiles/[id]/edit.ts": {
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    }
-  },
   "apps/client/pages/api/feedback/[id]/__tests__/update.content.e2e.test.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 1
@@ -2790,7 +2772,7 @@
     }
   },
   "apps/client/pages/api/slack/commands.ts": {
-    "b4m/require-update-validators": { "count": 2 }
+    "b4m/require-update-validators": { "count": 1 }
   },
   "apps/client/pages/api/slack/events.ts": {
     "b4m/require-update-validators": { "count": 1 },
@@ -2926,7 +2908,7 @@
   },
   "apps/client/pages/api/users/[id]/__tests__/userInvites.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 8
+      "count": 6
     }
   },
   "apps/client/pages/api/users/[id]/collections/__tests__/index.test.ts": {
@@ -3898,7 +3880,7 @@
   },
   "b4m-core/services/src/llm/ChatCompletion.test.ts": {
     "@typescript-eslint/no-explicit-any": {
-      "count": 619
+      "count": 615
     }
   },
   "b4m-core/services/src/llm/ChatCompletionInvoke.test.ts": {

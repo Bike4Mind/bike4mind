@@ -69,7 +69,7 @@ The app sends product events to the operator's analytics service, Overwatch, at 
 - `referral_link_visit` and `referral_link_signup` for share links (see [Share-link referrals](#share-link-referrals)).
 - `hop` when a hop is redeemed (see [Verified hops](#verified-hops)).
 
-When a consented campaign touch or a registered OAuth client names another Overwatch product that this deployment holds an ingest key for, the new account's `signup` and its later billing events are also sent to that product.
+When a consented campaign touch or a registered OAuth client names another Overwatch product that this deployment holds an ingest key for, the new account's `signup` and its later billing events are also sent to that product, marked self-reported. The `purchase` for a plan sold for another product is also sent to that product when this deployment holds its key. That copy is not marked self-reported, because the server knows the product from the price, and it replaces the self-reported copy that product would otherwise get.
 
 Events already sent stay with the analytics service after account deletion, keyed by the pseudonym.
 
@@ -155,6 +155,8 @@ Admins can review records derived from account activity. Usage pattern records a
 A feedback report stores the page route (no query string or fragment, long opaque segments replaced), app version, platform, window size, selected model and your user agent. A report can also store the app's most recent problems before it was filed (console errors, unhandled promise rejections and failed requests, with method, route template, status, request id and a clipped message) and, for a chat reply, its finish reason, error text, timeout and retry count. Admins see it and it is in the admin CSV export. It is deleted with your account.
 
 Each chat reply stores its timing: phase durations, retries (reason, HTTP status, provider request id, model) and a count of fallback model switches, with no prompt or reply text. It is stored with the reply. Hosted deployments also publish a `ChatRetry` count by deployment stage, reason and model, with no user or reply id.
+
+A reply also stores why it was stopped or failed (a fixed cause and a time) and what it was doing when it ended: the phase, timings, attempt count, the number of characters shown, and counts and sizes of the live updates sent to your browser. These fields are not sent to the apps. A usage record for a chat turn can hold the stop cause, the phase and the character count. Each turn also writes one log line with the reply and conversation ids, the model, token and credit counts and the same facts, and failed live updates log their size and reason. None of these records hold prompt, reply or reasoning text, tool arguments or error messages. Hosted deployments publish `ChatTurnWithoutReply` and `ChatFrameNotDelivered` counts by deployment stage and a fixed label, with no user or reply id.
 
 A published page keeps counters for its owner and admins: views, artifact `save_image` and `search` events, and up to 100 distinct search terms (lowercased, at most 60 characters). Public counters store nothing about the visitor. On a page limited to sign-ins from allowed email domains, each view by a signed-in visitor other than the owner is recorded with the viewer's id, email domain, IP and user agent for 90 days.
 

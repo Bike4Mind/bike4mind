@@ -293,40 +293,40 @@ export function registerStudio(deps: {
   const scheduler = new StudioJobScheduler({
     diagnostic,
     scope: () => (auth.getSessionBoundApiClient() ? sessions.scopeKey() : null),
-    sessions: async () => {
+    cleanup: async () => {
+      if (Date.now() < nextCleanup) return;
       const scope = sessions.scopeKey();
       const listed = await sessions.list();
-      if (scope !== sessions.scopeKey()) return [];
-      if (Date.now() >= nextCleanup) {
-        nextCleanup = Date.now() + 60 * 60_000;
-        const active = new Set<string>();
-        let complete = true;
-        for (const session of listed) {
-          try {
-            const identity = session.studioWorkspaceId
-              ? { workspaceId: session.studioWorkspaceId }
-              : await sessions.resolveStudioWorkspace(session.id, scope);
-            if (scope !== sessions.scopeKey()) return [];
-            if (identity) active.add(identity.workspaceId);
-          } catch {
-            if (scope !== sessions.scopeKey()) return [];
-            complete = false;
-            diagnostic('scheduler-workspace', { sessionId: session.id });
-          }
+      if (scope !== sessions.scopeKey()) return;
+      nextCleanup = Date.now() + 60 * 60_000;
+      const active = new Set<string>();
+      let complete = true;
+      for (const session of listed) {
+        try {
+          const identity = session.studioWorkspaceId
+            ? { workspaceId: session.studioWorkspaceId }
+            : await sessions.resolveStudioWorkspace(session.id, scope);
+          if (scope !== sessions.scopeKey()) return;
+          if (identity) active.add(identity.workspaceId);
+        } catch {
+          if (scope !== sessions.scopeKey()) return;
+          complete = false;
+          diagnostic('scheduler-workspace', { sessionId: session.id });
         }
-        if (complete && scope === sessions.scopeKey()) {
-          try {
-            await generation.pruneOrphans(active);
-          } catch {
-            if (scope !== sessions.scopeKey()) return [];
-            diagnostic('workspace-cleanup', {});
-            complete = false;
-          }
-        }
-        if (!complete) nextCleanup = Date.now() + 60_000;
       }
-      return listed;
+      if (complete && scope === sessions.scopeKey()) {
+        try {
+          await generation.pruneOrphans(active);
+        } catch {
+          if (scope !== sessions.scopeKey()) return;
+          diagnostic('workspace-cleanup', {});
+          complete = false;
+        }
+      }
+      if (!complete) nextCleanup = Date.now() + 60_000;
     },
+    unsettled: () => workspaces.unsettledWorkspaces(),
+    sessions: () => sessions.list(),
     workspace: (id, scope) => sessions.resolveStudioWorkspace(id, scope),
     recover: id => generation.recover(id),
     changed: (sessionId, workspaceId) => deps.changed({ sessionId, workspaceId }),

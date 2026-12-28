@@ -38,6 +38,7 @@ const makeHarness = (questDoc: Record<string, unknown> | null) => {
       create: vi.fn(),
     },
     organizations: { findById: vi.fn().mockResolvedValue(null) },
+    projects: { findAccessibleReferencing: vi.fn().mockResolvedValue([]) },
     adminSettings: {
       getSettingsValue: vi.fn().mockResolvedValue('text-embedding-3-small'),
       findOne: vi.fn().mockResolvedValue({ settingValue: [] }),
@@ -146,7 +147,7 @@ describe('ChatCompletionInvoke retry path session binding', () => {
     // the retry's timestamp, so a carried-over record would report the wrong total.
     expect(quest?.turnTiming).toBeUndefined();
     expect(questsUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: 'quest-1', status: 'running' }), {
-      unset: ['errorCode', 'turnTiming', 'questMasterPlanId'],
+      unset: ['errorCode', 'turnTiming', 'turnStop', 'turnDiagnostics', 'questMasterPlanId'],
     });
     // Pins the full reset: a key dropped from this partial is a retry field that silently stops
     // reaching the database.

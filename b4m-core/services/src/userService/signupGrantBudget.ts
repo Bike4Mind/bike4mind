@@ -214,3 +214,44 @@ export async function reserveSignupGrantBudget(
   }
   return { outcome: 'reserved', release, fresh: reservation.fresh };
 }
+
+// A draw commits before its ledger row, so a payout around UTC midnight can sit on the previous day's counter.
+const DRAW_BEFORE_LEDGER_MS = 5 * 60 * 1000;
+
+/**
+ * Hands back the draw a committed payout made, once that payout has been reversed, so the same transaction id
+ * can draw again that day. `amount` must be what the payout drew, and `drawnAt` is its ledger time. Call it
+ * after the reversal commits: the counter is outside any transaction, so a refund made inside one would
+ * survive its rollback. Never throws; a failed refund only leaves the day with less budget than it should have.
+ */
+export async function refundSignupGrantDraw(
+  adapters: Pick<BudgetAdapters, 'signupProtection'>,
+  {
+    pool,
+    transactionId,
+    amount,
+    drawnAt,
+  }: { pool: SignupGrantPool; transactionId: string; amount: number; drawnAt: Date }
+): Promise<void> {
+  const budgetConfig = adapters.signupProtection?.grantBudget;
+  if (!budgetConfig || amount <= 0) return;
+  const days = new Set([
+    signupGrantBudgetDay(drawnAt),
+    signupGrantBudgetDay(new Date(drawnAt.getTime() - DRAW_BEFORE_LEDGER_MS)),
+  ]);
+  // The repository ignores a day this transaction id holds no draw on, so trying both days refunds once.
+  for (const day of days) {
+    try {
+      await budgetConfig.repository.refund(signupGrantBudgetKey(pool, day), transactionId, amount);
+    } catch (error) {
+      Logger.warn(
+        '[signup-grant-budget] Refund of a reversed payout failed; the day may under-report remaining budget',
+        {
+          error,
+          pool,
+          day,
+        }
+      );
+    }
+  }
+}

@@ -39,8 +39,8 @@ export type EvalDetection = {
   userIds: readonly string[];
   detectedAt: Date;
   verdict: ShadowDetectionVerdict | null;
-  /** Only the latest entry is needed: it says whether `verdict` came from the automation grader. */
-  verdicts: readonly { source?: ShadowDetectionVerdictSource }[];
+  /** Only the latest entry is needed: what recorded `verdict`, and when. */
+  verdicts: readonly { source?: ShadowDetectionVerdictSource; reviewedAt?: Date }[];
 };
 
 export type EvalAssessment = {
@@ -248,6 +248,16 @@ export class Scoreboard {
   }
 }
 
+/**
+ * Whether an assessment or containment decision was made once a suspension had already confirmed the
+ * detection. The sweep still judges those (listSuspensionConfirmedStillActive), but their label was fixed
+ * first and is part of the evidence, so they are not predictions to score.
+ */
+export function madeAfterSuspension(madeAt: Date, detection: Pick<EvalDetection, 'verdicts'> | undefined): boolean {
+  const latest = detection?.verdicts.at(-1);
+  return latest?.source === 'suspension' && !!latest.reviewedAt && latest.reviewedAt <= madeAt;
+}
+
 /** The newest row per key. */
 function latestBy<T>(rows: readonly T[], keyOf: (row: T) => string, timeOf: (row: T) => Date): T[] {
   const latest = new Map<string, T>();
@@ -418,9 +428,11 @@ export function cohortRowsFrom(
 export function gradeVerdicts(input: GradeVerdictsInput): VerdictEvalReport {
   const { accountLabels, detectionLabels, signupLabels } = labelAccountsAndDetections(input.detections, input.accounts);
 
+  const detectionById = new Map(input.detections.map(detection => [detection.id, detection]));
+
   const board = new Scoreboard();
   for (const assessment of latestBy(
-    input.assessments,
+    input.assessments.filter(row => !madeAfterSuspension(row.assessedAt, detectionById.get(row.detectionId))),
     row => `${row.detectionId}:${row.model}`,
     row => row.assessedAt
   )) {
@@ -439,7 +451,7 @@ export function gradeVerdicts(input: GradeVerdictsInput): VerdictEvalReport {
     });
   }
   for (const decision of latestBy(
-    input.decisions,
+    input.decisions.filter(row => !madeAfterSuspension(row.decidedAt, detectionById.get(row.detectionId))),
     row => `${row.detectionId}:${containmentVariant(row)}`,
     row => row.decidedAt
   )) {

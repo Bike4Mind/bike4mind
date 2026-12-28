@@ -58,6 +58,7 @@ import {
 } from './WebSessionSync';
 import { webLiveReplyMessage, type WebNotebook } from './webSessionMapper';
 import { CLAUDE_CODE_TRANSCRIPTS_FOLDER } from './transcriptsFolder';
+import { webLiveConnectUrl, type LiveApi } from './webLiveConnect';
 import { WebLiveSocket, type LiveSocket } from './WebLiveSocket';
 import { WebLiveUpdates } from './WebLiveUpdates';
 
@@ -107,6 +108,8 @@ export interface ClaudeImportServiceDeps {
   logger: ClaudeImportLogger;
   /** The signed-in account's API client, or null while signed out. */
   webApi?: () => WebApi | null;
+  /** Each web sync pass that runs (signed in, sync on), so caches beside the chats refresh with them. */
+  onWebSyncPass?: () => void;
   /** The same client, for starting a web notebook from Desktop and discarding one never used. */
   notebookApi?: () => WebNotebookApi | null;
   /** True while Desktop runs a turn in that session (ChatService). */
@@ -121,11 +124,6 @@ export interface WebLiveDeps {
   createSocket: (url: string) => LiveSocket;
   /** When the access token a ticket would be minted from expires (epoch ms), or null. */
   authExpiresAt: () => Promise<number | null>;
-}
-
-export interface LiveApi {
-  get<T>(url: string): Promise<T>;
-  post<T>(url: string, data?: unknown): Promise<T>;
 }
 
 export class ClaudeImportService {
@@ -179,7 +177,7 @@ export class ClaudeImportService {
   private createLiveUpdates(live: WebLiveDeps): WebLiveUpdates {
     let updates: WebLiveUpdates | null = null;
     const socket = new WebLiveSocket({
-      connectUrl: () => this.liveConnectUrl(live),
+      connectUrl: () => webLiveConnectUrl(live.api()),
       createSocket: live.createSocket,
       authExpiresAt: live.authExpiresAt,
       onMessage: data => updates?.onSocketMessage(data),
@@ -195,21 +193,6 @@ export class ClaudeImportService {
       logger: this.deps.logger,
     });
     return updates;
-  }
-
-  /** A single-use connect URL: the realtime endpoint the server names, with a fresh ticket. */
-  private async liveConnectUrl(live: WebLiveDeps): Promise<string> {
-    const api = live.api();
-    if (!api) throw new Error('signed out');
-    const [config, minted] = await Promise.all([
-      api.get<{ websocketUrl?: unknown }>('/api/settings/serverConfig'),
-      api.post<{ ticket?: unknown }>('/api/websocket/ticket'),
-    ]);
-    if (typeof config?.websocketUrl !== 'string' || !config.websocketUrl) throw new Error('no websocket URL');
-    if (typeof minted?.ticket !== 'string' || !minted.ticket) throw new Error('no connect ticket');
-    const url = new URL(config.websocketUrl);
-    url.searchParams.set('ticket', minted.ticket);
-    return url.toString();
   }
 
   private serializeNotebookImport<T>(notebookId: string, task: () => Promise<T>): Promise<T> {
@@ -670,6 +653,7 @@ export class ClaudeImportService {
     const api = this.deps.webApi?.() ?? null;
     if (!scopeKey || !api || this.disposed) return;
     if (!(await this.states.readSettings()).web.enabled) return;
+    this.deps.onWebSyncPass?.();
     const started = Date.now();
     const scope = await this.states.scope(scopeKey);
     const reconcile =

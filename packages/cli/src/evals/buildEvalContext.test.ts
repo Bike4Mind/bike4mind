@@ -24,6 +24,14 @@ describe('eval tool listings', () => {
   });
 });
 
+describe('eval Slack tools', () => {
+  it('denies them, so a task never reads the Slack of whoever runs the evals', () => {
+    expect(EVAL_MODE_DENIED_TOOLS).toEqual(
+      expect.arrayContaining(['search_messages', 'read_message', 'read_thread', 'find_user'])
+    );
+  });
+});
+
 describe('eval tool filtering', () => {
   it('never offers decide even when the deployment reports a decision model', async () => {
     const apiClient = {

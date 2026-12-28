@@ -18,7 +18,7 @@
 import { Logger } from '@bike4mind/observability';
 import { partnerSignupRuleRepository } from '@bike4mind/database/models/auth/PartnerSignupRuleModel';
 import { normalizeTag, KNOWN_ENTITLEMENT_KEYS, unknownEntitlementKeys } from '../lib/entitlements/registry';
-import { SUBSCRIPTION_PLANS } from '../lib/userSubscriptions/constants';
+import { findSubscriptionPlan } from '../lib/userSubscriptions/constants';
 import type { EntitlementKey } from '../lib/entitlements/types';
 import { BadRequestError } from '../utils/errors';
 
@@ -124,7 +124,7 @@ export function assertKnownEntitlements(entitlements: readonly string[]): void {
  */
 export function assertKnownSubscriptionPlan(subscription: { priceId: string } | null | undefined): void {
   if (!subscription) return;
-  if (!SUBSCRIPTION_PLANS.some(plan => plan.priceId === subscription.priceId)) {
+  if (!findSubscriptionPlan(subscription.priceId)) {
     throw new BadRequestError(`Unknown subscription plan: ${subscription.priceId}`);
   }
 }

@@ -386,6 +386,33 @@ describe('useConversationalVoice - credit hold on a failed start', () => {
     expect(startSessionMock).not.toHaveBeenCalled();
   });
 
+  it("keeps the refusal's code with its message, and clears both on the next start", async () => {
+    apiPost.mockImplementation((url: string) =>
+      url === '/api/voice/v2/sessions'
+        ? Promise.reject(
+            Object.assign(new Error('Request failed with status code 429'), {
+              isAxiosError: true,
+              response: { status: 429, data: { error: 'Daily minutes used', errorCode: 'voice_free_daily_limit' } },
+            })
+          )
+        : Promise.resolve({ data: {} })
+    );
+    const seen: [string | null, string | null][] = [];
+    const unsubscribe = useConversationalVoiceStore.subscribe(s => seen.push([s.errorMessage, s.errorCode]));
+
+    await useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    expect(seen.filter(([message]) => message)).toEqual([['Daily minutes used', 'voice_free_daily_limit']]);
+    unsubscribe();
+
+    const next = useConversationalVoiceStore.getState().start({ sessionId: 's1' });
+    expect(useConversationalVoiceStore.getState()).toMatchObject({
+      phase: 'requesting-session',
+      errorMessage: null,
+      errorCode: null,
+    });
+    await next;
+  });
+
   it('settles the bootstrapped session when the call is ended while /sessions is in flight', async () => {
     let resolveBootstrap: (value: { data: typeof BOOTSTRAP }) => void = () => {
       throw new Error('Bootstrap was not requested');

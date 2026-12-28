@@ -747,6 +747,31 @@ describe('production director tools', () => {
     expect(after.clipFileId).toBe(before.clipFileId);
   });
 
+  it('drops a clip made before a shot had a pick once a retried take becomes the pick', async () => {
+    await run(productionStoryboardTool, harness, STORYBOARD);
+    harness.imageState.next = () => 'failed';
+    await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID, animate: false });
+    const [first, ...rest] = harness.composition().shots;
+    expect(first.chosenFileId).toBeUndefined();
+
+    // A local text clip, rendered from the shot's words while it had no image.
+    const textClip = harness.addFile('video');
+    await harness.config.compositions.update(COMPOSITION_ID, {
+      shots: [{ ...first, fileIds: [...first.fileIds, textClip], clipFileId: textClip }, ...rest],
+    });
+
+    harness.imageState.next = () => 'succeeded';
+    await run(productionGenerateShotTool, harness, {
+      compositionId: COMPOSITION_ID,
+      shotIds: [first.id],
+      animate: false,
+    });
+    const after = harness.composition().shots[0]!;
+    expect(after.chosenFileId).toBeDefined();
+    expect(after.chosenFileId).not.toBe(textClip);
+    expect(after.clipFileId).toBeUndefined();
+  });
+
   it('starts new jobs for the same retake under a new job scope, and replays them under the same one', async () => {
     await run(productionStoryboardTool, harness, STORYBOARD);
     await run(productionGenerateShotTool, harness, { compositionId: COMPOSITION_ID, animate: false });

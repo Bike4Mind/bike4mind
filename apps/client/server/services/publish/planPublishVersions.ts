@@ -82,7 +82,7 @@ export function versionsPushUpdate(versionsToPush: ArtifactVersionMeta[]) {
  */
 export async function planVersionedPublish(
   input: PlanPublishVersionsInput & {
-    quota: Pick<PublishQuotaInput, 'ownerId' | 'orgScopeId' | 'isAdmin' | 'replacing'>;
+    quota: Pick<PublishQuotaInput, 'ownerId' | 'orgScopeId' | 'publishedAs' | 'isAdmin' | 'replacing'>;
   }
 ): Promise<{ versionsToPush: ArtifactVersionMeta[]; quota: PublishQuotaResult }> {
   const { quota: quotaInput, ...plan } = input;

@@ -31,7 +31,7 @@ import {
 import { b4mTools, generateTools } from '../llm/tools';
 import { meterCompletionBackend, type CompletionMeter } from '../billing/completionMeter';
 import { applyOrgToolPolicy } from '../llm/orgToolPolicy';
-import { isOrgModelNotAllowedError } from '../llm/modelAdmission';
+import { isApiKeyRequiresSubscriptionError, isOrgModelNotAllowedError } from '../llm/modelAdmission';
 import { isAiAccessRefusal } from '../userService/accountState';
 
 /**
@@ -294,7 +294,12 @@ export async function generateAndSendProactiveMessage({
     logger.info(`Successfully generated and sent proactive message for agent ${agent.name}`);
   } catch (error) {
     // Planned refusals are skipped at warn by the caller (apps/workers/src/queueHandlers/agentProactiveMessage.ts).
-    if (!isTerminalCreditRefusal(error) && !isAiAccessRefusal(error) && !isOrgModelNotAllowedError(error)) {
+    if (
+      !isTerminalCreditRefusal(error) &&
+      !isAiAccessRefusal(error) &&
+      !isOrgModelNotAllowedError(error) &&
+      !isApiKeyRequiresSubscriptionError(error)
+    ) {
       logger.error(`Failed to generate proactive message for agent ${agent.name}:`, error as Error);
     }
     throw error;

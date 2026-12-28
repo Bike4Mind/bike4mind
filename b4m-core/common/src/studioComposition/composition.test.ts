@@ -11,6 +11,7 @@ import {
   defaultStudioShots,
   defaultStudioTimeline,
   studioCompositionFileIds,
+  studioCompositionLocalFileIds,
 } from './composition';
 import { StudioTimelineSchema } from './timeline';
 import { validateStudioComposition } from './validateComposition';
@@ -21,6 +22,9 @@ const FILE_B = 'b'.repeat(24);
 const FILE_C = 'c'.repeat(24);
 const FILE_D = 'd'.repeat(24);
 const FILE_E = 'e'.repeat(24);
+const LOCAL_PNG = `local_${'1'.repeat(32)}.png`;
+const LOCAL_MP4 = `local_${'2'.repeat(32)}.mp4`;
+const LOCAL_WAV = `local_${'3'.repeat(32)}.wav`;
 
 describe('defaultStudioTimeline', () => {
   it.each(STUDIO_COMPOSITION_TEMPLATES)('gives %s a schema-valid, rule-valid empty timeline', template => {
@@ -216,6 +220,34 @@ describe('shot picks', () => {
   it('accepts a pick and a clip drawn from the shot files', () => {
     const content = withShot({ fileIds: [FILE_A, FILE_B], chosenFileId: FILE_A, clipFileId: FILE_B });
     expect(validateStudioComposition(content)).toEqual([]);
+  });
+
+  it('accepts local takes and a local clip without any file lookup, and keeps them out of the Library ids', () => {
+    const content = withShot({ fileIds: [FILE_A, LOCAL_PNG], chosenFileId: LOCAL_PNG, clipFileId: LOCAL_MP4 });
+    expect(validateStudioComposition(content, { knownFileIds: new Set([FILE_A]) })).toEqual([]);
+    expect(studioCompositionFileIds(content)).toEqual([FILE_A]);
+    expect(studioCompositionLocalFileIds(content)).toEqual([LOCAL_PNG, LOCAL_MP4]);
+  });
+
+  it('refuses a local file of the wrong kind as a shot clip', () => {
+    const content = withShot({ fileIds: [LOCAL_PNG], chosenFileId: LOCAL_PNG, clipFileId: LOCAL_WAV });
+    expect(validateStudioComposition(content).map(issue => [issue.code, issue.path.join('.')])).toEqual([
+      ['unsupported_file_kind', 'shots.0.clipFileId'],
+    ]);
+  });
+
+  it.each([
+    ['an unknown extension', `local_${'1'.repeat(32)}.exe`],
+    ['a path', `local_${'1'.repeat(32)}.png/../x`],
+    ['uppercase hex', `local_${'A'.repeat(32)}.png`],
+    ['a short id', 'local_123.png'],
+  ])('rejects a local take id with %s', (_label, id) => {
+    const parsed = StudioCompositionContentSchema.safeParse({
+      title: 'Picks',
+      shots: [{ id: 's1', title: 'One', fileIds: [id] }],
+      timeline: defaultStudioTimeline('blank'),
+    });
+    expect(parsed.success).toBe(false);
   });
 
   it('refuses a pick outside the shot takes; a clip is its own file, not a take', () => {

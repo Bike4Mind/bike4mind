@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import { CodeBlock } from '../CodeBlock';
@@ -15,6 +15,10 @@ Object.assign(navigator, {
 describe('CodeBlock', () => {
   beforeEach(() => {
     mockWriteText.mockClear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('renders correctly with children', () => {
@@ -53,5 +57,17 @@ describe('CodeBlock', () => {
     await waitFor(() => {
       expect(mockWriteText).toHaveBeenCalled();
     });
+  });
+
+  it('leaves no copy-reset timer pending after unmount', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { getByRole, unmount } = render(<CodeBlock>test code</CodeBlock>);
+
+    fireEvent.click(getByRole('button'));
+    // The reset timer starts once the copied icon shows.
+    await screen.findByTestId('CheckIcon');
+    unmount();
+
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

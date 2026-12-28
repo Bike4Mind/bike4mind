@@ -3,6 +3,7 @@ import { realpath } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { STUDIO_OUTPUT_DEFAULT_SIZES, type StudioOutputAspectRatio } from '@bike4mind/common';
 import { APP_SESSION_PROXY, APP_WEBRTC_IP_HANDLING_POLICY } from '../../apps/appSessionPolicy';
+import { PAGE_VIEWPORT_SCALE } from './localGeneration/sceneStyle';
 import { isInsideFolder } from './projectScan';
 
 const STILLS_MAX = 3;
@@ -10,8 +11,6 @@ const LOAD_TIMEOUT_MS = 15_000;
 // The whole run, load included: a page that hangs after load must not hold the queue.
 const CAPTURE_TIMEOUT_MS = 30_000;
 const SETTLE_MS = 400;
-// Two thirds of the output size: the layout matches the aspect while each still stays small to upload.
-const VIEWPORT_SCALE = 2 / 3;
 const PARTITION = 'project-capture';
 
 /**
@@ -44,7 +43,7 @@ export async function resolveCapturePage(folder: string, pagePath: string): Prom
 
 export function captureViewport(aspectRatio: StudioOutputAspectRatio): { width: number; height: number } {
   const size = STUDIO_OUTPUT_DEFAULT_SIZES[aspectRatio];
-  return { width: Math.round(size.width * VIEWPORT_SCALE), height: Math.round(size.height * VIEWPORT_SCALE) };
+  return { width: Math.round(size.width * PAGE_VIEWPORT_SCALE), height: Math.round(size.height * PAGE_VIEWPORT_SCALE) };
 }
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));

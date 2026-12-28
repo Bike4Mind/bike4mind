@@ -1,4 +1,5 @@
 import {
+  isConfirmedBySuspension,
   type AbuseAssessmentItem,
   type AutoContainmentConfig,
   type AutoContainmentDecisionItem,
@@ -73,6 +74,8 @@ export type ContainRequest = {
 export type AutoContainmentDeps = {
   loadConfig: () => Promise<AutoContainmentConfig>;
   findDetection: (id: string) => Promise<ShadowDetectionItem | null>;
+  /** The detection's direct members that are still active and not marked "Keep active". */
+  findStillActiveMembers: (detection: ShadowDetectionItem) => Promise<string[]>;
   decisions: Pick<
     typeof autoContainmentDecisionRepository,
     'listForDetection' | 'recordOnce' | 'reclaim' | 'finish' | 'release'
@@ -132,6 +135,7 @@ export const containAsSystem =
 export const liveAutoContainmentDeps = (logger: Logger): AutoContainmentDeps => ({
   loadConfig: loadAutoContainmentConfig,
   findDetection: id => shadowDetectionRepository.findById(id),
+  findStillActiveMembers: detection => shadowDetectionRepository.findStillActiveMembers(detection),
   decisions: autoContainmentDecisionRepository,
   takeHourlySlot: async (mode, maxPerHour, tier) =>
     maxPerHour > 0 &&
@@ -293,7 +297,10 @@ async function linkFactsFor(
 ): Promise<LinkRuleFacts[] | null> {
   try {
     const facts = await deps.loadLinkRuleFacts(detection.userIds, config);
-    return facts.map(account => ({ ...account, campaign: campaignFactFor(detection.group, account.userId, deps.now()) }));
+    return facts.map(account => ({
+      ...account,
+      campaign: campaignFactFor(detection.group, account.userId, deps.now()),
+    }));
   } catch (error) {
     deps.logger.error('[AUTO_CONTAINMENT] link-rule facts unavailable', {
       detectionId: detection.id,
@@ -339,6 +346,7 @@ async function decideAndApply(
     config,
     now: deps.now(),
     verificationAvailable: await deps.verificationAvailable(),
+    stillActiveUserIds: isConfirmedBySuspension(detection) ? await deps.findStillActiveMembers(detection) : [],
   };
   const byModel = decideIntervention(input);
   // The facts cost several reads per account, so they are loaded only when a rule could replace the model's skip.
@@ -347,7 +355,8 @@ async function decideAndApply(
   if (decided.kind === 'skip') return { status: 'skipped', reason: decided.why };
   if (decided.tier !== 'contain') return applyGraduatedTier(assessment, detection, decided, config, deps);
 
-  const mode = config.mode;
+  // The decision's own mode: it can be shadow while the setting is enforce (policy.ts containmentScope).
+  const { mode } = decided;
   const claim = await claimDecision(assessment, detection, decided, mode, deps);
   if (!claim) return { status: 'skipped', reason: 'already_decided' };
   const { decision } = claim;

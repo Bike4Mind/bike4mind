@@ -27,6 +27,7 @@ import {
   completedBatchStatus,
   deferFailureIfRetryable,
 } from '@bike4mind/server-utils/dataLakes/dataLakeBatchProgress';
+import { isNoSuchKeyError } from '@bike4mind/server-utils/s3/noSuchKeyError';
 import { FAB_FILE_CHUNK_MAX_RECEIVE_COUNT } from '@bike4mind/server-utils/utils/sqsDelivery';
 import {
   isChunkClaimLostError,
@@ -55,6 +56,10 @@ const ChunkFabFilePayload = z.object({
   // value from a legacy or hand-crafted message falls back to the default instead of turning
   // the whole message into a DLQ poison pill.
   chunkSize: z.coerce.number().int().positive().optional().catch(undefined),
+  // Set only by the server's repair sweeps: the resumed fan-out is not charged to the owner.
+  repair: z.boolean().optional(),
+  // Binds an automatic repair to the sweep claim for these chunks.
+  repairAttemptedAt: z.number().int().positive().optional(),
   // Provenance for the convergence kill switch (#1676): distinguishes background lake work
   // (haltable) from real-time user uploads (never halted). Absent => user work.
   ...provenancePayloadShape,
@@ -98,6 +103,21 @@ async function wasRemovedMidRun(
   }
 }
 
+/** An edit replaced the text mid-run: it moved `filePath` to a new key and deleted the object this run was reading. */
+async function wasReplacedMidRun(
+  err: unknown,
+  user: Parameters<typeof fabFileRepository.shareable.findAccessibleById>[0],
+  fabFile: { id: string; filePath?: string }
+): Promise<boolean> {
+  if (!isNoSuchKeyError(err)) return false;
+  try {
+    const current = await fabFileRepository.shareable.findAccessibleById(user, fabFile.id);
+    return !!current && current.filePath !== fabFile.filePath;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * How many chunks per vectorize message is the operator's dataLakeVectorizeChunkBatchSize
  * lever. Unlike the spend levers, this is not a money value, so a resolution failure falls
@@ -125,8 +145,9 @@ async function enqueueVectorizeBatches(params: {
   batchSize: number;
   origin?: string;
   lakeId?: string;
+  repair?: boolean;
 }): Promise<number> {
-  const { fabFileId, userId, embeddingModel, chunkIds, batchSize, origin, lakeId } = params;
+  const { fabFileId, userId, embeddingModel, chunkIds, batchSize, origin, lakeId, repair } = params;
   const queueUrl = Resource.fabFileVectorizeQueue.url;
   if (!queueUrl) throw new Error('Vectorize queue URL not found');
 
@@ -146,6 +167,7 @@ async function enqueueVectorizeBatches(params: {
         // in-flight, so the vectorize handler re-checks with the same origin/lakeId (#1676).
         origin,
         lakeId,
+        repair,
       })
     )
   );
@@ -649,8 +671,9 @@ function resolveResumeEmbeddingModel(params: {
 /**
  * Re-send the vectorize fan-out for the chunks of an already-chunked file that still hold no
  * vector, undoing everything the strand recorded first. This is the recovery half of the
- * committed-chunks-but-no-vectors state: a plain SQS redelivery reaches it, and so does the
- * stranded-vectorize sweep (buildStrandedVectorizeScanFilter) by re-enqueueing a chunk message.
+ * committed-chunks-but-no-vectors state: a plain SQS redelivery reaches it, and so do the
+ * stranded-vectorize sweep (buildStrandedVectorizeScanFilter) and the missing-vector repair sweep
+ * (buildVectorRepairScanFilter) by re-enqueueing a chunk message.
  * Non-destructive - it sends messages only, and the vectorize handler dedupes.
  *
  * The chunks were sized against the model they were chunked under, and any vector that already
@@ -681,7 +704,8 @@ async function resumeVectorizeEnqueue(
   },
   userId: string,
   defaultEmbeddingModel: string,
-  provenance: { origin?: string; lakeId?: string }
+  provenance: { origin?: string; lakeId?: string; repair?: boolean },
+  isAutomaticRepair: boolean
 ): Promise<void> {
   const fabFileId = fabFile.id;
   const pendingChunkIds = await fabFileChunkRepository.findVectorlessChunkIds(fabFileId);
@@ -692,7 +716,12 @@ async function resumeVectorizeEnqueue(
     if (wasStranded) {
       await undoStrand({ fabFileId, batchId: fabFile.batchId, userId, to: 'complete', ownsError, logger });
     }
-    return;
+    if (!provenance.repair) return;
+    // Every chunk has a vector but the file never completed (its rollup write was lost). One
+    // already-embedded chunk is enough to make the vectorize handler recompute and stamp it.
+    const chunkId = await fabFileChunkRepository.findAnyChunkId(fabFileId);
+    if (!chunkId) return;
+    pendingChunkIds.push(chunkId);
   }
 
   // Undo the strand BEFORE the fan-out, not after. The vectorize handler claims its manifest entry
@@ -714,8 +743,9 @@ async function resumeVectorizeEnqueue(
   }
 
   // Resolved AFTER the strand is undone, and the ordering is load-bearing on the path that feeds
-  // most of these refusals - the rescue sweep, which selects purely on `vectorizeEnqueueFailedAt`
-  // and so only ever delivers files that arrive already stranded.
+  // most of these refusals - the stranded rescue sweep, which selects purely on
+  // `vectorizeEnqueueFailedAt` and so only delivers files that arrive already stranded. (The repair
+  // sweep delivers unstranded ones, for which there is nothing to undo.)
   //
   // Refusing before the undo looks safer and is the bug. The stamp is how the sweep FOUND this
   // file, so declining to re-stamp it achieves nothing: the stamp stays, the next cycle re-enqueues
@@ -783,14 +813,21 @@ async function resumeVectorizeEnqueue(
       `Resumed vectorize fan-out for ${fabFileId}: ${pendingChunkIds.length} un-vectorized chunk(s) in ${batchCount} batch(es)`
     );
   } catch (err) {
-    await recordVectorizeEnqueueFailure({ event, logger, fabFileId, batchId: fabFile.batchId, userId, err });
+    // This repair already belongs to the capped sweep. Its SQS retries and later repair attempts
+    // can resume the fan-out without moving the file to the separate stranded-enqueue sweep.
+    if (!isAutomaticRepair) {
+      await recordVectorizeEnqueueFailure({ event, logger, fabFileId, batchId: fabFile.batchId, userId, err });
+    }
     throw err;
   }
 }
 
 export const dispatch = dispatchWithLogger(async (event, context, logger) => {
   const body = event.Records[0].body;
-  const { fabFileId, userId, chunkSize, origin, lakeId } = ChunkFabFilePayload.parse(JSON.parse(body));
+  const { fabFileId, userId, chunkSize, origin, lakeId, repair, repairAttemptedAt } = ChunkFabFilePayload.parse(
+    JSON.parse(body)
+  );
+  const isAutomaticRepair = repair === true && repairAttemptedAt !== undefined;
 
   logger.updateMetadata({ fabFileId, userId });
 
@@ -907,6 +944,9 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     const claimDoc = await FabFile.findOneAndUpdate(
       {
         _id: fabFileId,
+        ...(isAutomaticRepair
+          ? { chunkCount: { $gt: 0 }, deletedAt: null, vectorizeRepairAttemptedAt: new Date(repairAttemptedAt) }
+          : {}),
         $or: [
           { isChunking: { $ne: true } },
           { isChunking: true, chunkClaimedAt: { $lt: staleClaimBefore } },
@@ -916,7 +956,7 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       { $set: { isChunking: true, chunkClaimedAt: now } }
     );
     if (!claimDoc) {
-      logger.log(`FabFile ${fabFileId}: already being chunked by another delivery, skipping`);
+      logger.log(`FabFile ${fabFileId}: chunk claim unavailable, skipping`);
       return;
     }
     acquired = true;
@@ -974,10 +1014,23 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
     // retryable, both on SQS redelivery and from the stranded-vectorize rescue sweep. The vectorize
     // handler is itself idempotent, and a file that really did finish has nothing left to send.
     // Runs under this run's claim, so two deliveries cannot resume the same file at once.
-    if (fabFile.chunked || fabFile.noExtractableTextAt) {
+    // An automatic repair claim already checked the stored chunk count, including legacy files.
+    const hasCommittedChunks = fabFile.chunked || isAutomaticRepair;
+    if (hasCommittedChunks || fabFile.noExtractableTextAt) {
       logger.log(`FabFile ${fabFileId} already chunked, skipping re-chunk`);
-      if (fabFile.chunked) {
-        await resumeVectorizeEnqueue(event, logger, fabFile, userId, defaultEmbeddingModel, { origin, lakeId });
+      if (hasCommittedChunks) {
+        // A re-chunk after the repair was queued made new chunks, which the owner pays for as usual.
+        const sentAt = Number(event.Records[0].attributes?.SentTimestamp);
+        const rechunkedSinceSend = (fabFile.vectorsPendingSince?.getTime() ?? 0) > sentAt;
+        await resumeVectorizeEnqueue(
+          event,
+          logger,
+          fabFile,
+          userId,
+          defaultEmbeddingModel,
+          { origin, lakeId, repair: repair && !rechunkedSinceSend },
+          isAutomaticRepair
+        );
       }
       return;
     }
@@ -1088,6 +1141,13 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
         return null;
       }
 
+      // Not a failure of the file, so no error is stamped on it. Rethrown rather than acknowledged:
+      // a retry reads the new key.
+      if (await wasReplacedMidRun(err, user, fabFile)) {
+        logger.warn(`FabFile ${fabFileId}: text was replaced while it was being chunked - leaving it to a later run`);
+        throw err;
+      }
+
       // A locked PDF is the user's to fix and no retry can open it: fail the file now with a message
       // that says how, and acknowledge the delivery instead of retrying toward the DLQ.
       if (isPasswordProtectedPdfError(err)) {
@@ -1178,9 +1238,11 @@ export const dispatch = dispatchWithLogger(async (event, context, logger) => {
       // the rescue sweep never re-enqueues a file that deterministically chunks to zero. Its own
       // field rather than prose in `notes` (#2016), which is the owner's text.
       const stampNoExtractableText = () =>
-        FabFile.updateOne({ _id: fabFileId }, { $set: { noExtractableTextAt: new Date() } }).catch(err =>
-          logger.error(`Failed to flag zero-chunk fabFile ${fabFileId}: ${err}`)
-        );
+        // An edit can replace the claim after the zero-chunk commit. This stamp belongs to those bytes only.
+        FabFile.updateOne(
+          { _id: fabFileId, chunkClaimedAt: claimedAt },
+          { $set: { noExtractableTextAt: new Date() } }
+        ).catch(err => logger.error(`Failed to flag zero-chunk fabFile ${fabFileId}: ${err}`));
       // No reader for this format: tell the user rather than completing it silently, and count it as
       // failed so the batch shows why. Stamped only once the failure is recorded, since the stamp
       // makes a redelivery skip the file.

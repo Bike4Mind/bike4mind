@@ -119,3 +119,55 @@ describe('heldCreditRewardRepository.settle', () => {
     expect(await HeldCreditRewardModel.findOne({ transactionId: 'tx-1' }).lean()).toMatchObject({ status: 'paid' });
   });
 });
+
+describe('heldCreditRewardRepository.rekeyForReset', () => {
+  const row = (transactionId: string) => HeldCreditRewardModel.findOne({ transactionId }).lean();
+
+  it.each([
+    ['held', 'void'],
+    ['paused', 'void'],
+    ['paid', 'paid'],
+    ['void', 'void'],
+  ] as const)('moves a %s row off the claim id, leaving it %s', async (status, after) => {
+    await heldCreditRewardRepository.hold(reward('u1', 'claim-1', 100));
+    await HeldCreditRewardModel.updateOne({ transactionId: 'claim-1' }, { $set: { status } });
+
+    expect(await heldCreditRewardRepository.rekeyForReset('claim-1', 'reset-1')).toMatchObject({
+      transactionId: 'claim-1',
+      status,
+      credits: 100,
+    });
+
+    expect(await row('claim-1')).toBeNull();
+    expect(await row('reset-1')).toMatchObject({ status: after, credits: 100, userId: 'u1' });
+  });
+
+  it('leaves the claim id free for a new reward, and out of reach of the queue payout', async () => {
+    await heldCreditRewardRepository.hold(reward('u1', 'claim-1', 100));
+    await heldCreditRewardRepository.rekeyForReset('claim-1', 'reset-1');
+    expect(await heldCreditRewardRepository.settle('claim-1', 'paid')).toBe(0);
+    expect(await heldCreditRewardRepository.settle('reset-1', 'paid')).toBe(0);
+
+    await heldCreditRewardRepository.hold(reward('u1', 'claim-1', 100));
+    expect(await row('claim-1')).toMatchObject({ status: 'held' });
+  });
+
+  it('answers null when the claim was never queued, leaving other rows alone', async () => {
+    await heldCreditRewardRepository.hold(reward('u1', 'claim-2', 100));
+    expect(await heldCreditRewardRepository.rekeyForReset('claim-1', 'reset-1')).toBeNull();
+    expect(await row('claim-2')).toMatchObject({ status: 'held' });
+  });
+});
+
+describe('heldCreditRewardRepository.findByTransactionIdPrefix', () => {
+  it('finds rows of every status by a literal prefix', async () => {
+    await heldCreditRewardRepository.hold(reward('u1', 'reset:u.1:a', 10));
+    await heldCreditRewardRepository.hold(reward('u1', 'reset:u.1:b', 20));
+    await heldCreditRewardRepository.hold(reward('u2', 'reset:ux1:c', 30));
+    await heldCreditRewardRepository.hold(reward('u2', 'old-reset:u.1:d', 40));
+    await heldCreditRewardRepository.settle('reset:u.1:b', 'void');
+
+    const rows = await heldCreditRewardRepository.findByTransactionIdPrefix('reset:u.1:');
+    expect(rows.map(found => found.transactionId).sort()).toEqual(['reset:u.1:a', 'reset:u.1:b']);
+  });
+});

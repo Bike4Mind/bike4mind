@@ -20,19 +20,26 @@ import {
   userRepository,
   organizationRepository,
 } from '@bike4mind/database';
-import { diffLines } from 'diff';
 import { asyncHandler } from '@server/middlewares/asyncHandler';
 import { baseApi } from '@server/middlewares/baseApi';
 import { isValidObjectId } from '@bike4mind/server-utils/utils/objectId';
 import { BadRequestError, HTTPError, NotFoundError } from '@bike4mind/utils';
 import { getFilesStorage } from '@bike4mind/server-utils/utils/storage/index';
-import { deleteDroppedVersions, getAiEditVersionRetention } from '@server/utils/aiEditVersionRetention';
+import { commitAndMarkPassagesStale, queuePassageRebuild } from '@server/files/rebuildPassagesAfterRewrite';
+import {
+  deleteDroppedVersions,
+  deleteReplacedObject,
+  getAiEditVersionRetention,
+} from '@server/utils/aiEditVersionRetention';
+import { buildEditDiff } from '@server/utils/editDiff';
 import { getSettingsByNames } from '@bike4mind/utils';
 import {
   isAiEditableOfficeMime,
   extractEditableText,
   applyEditedText,
   appendEditedVersion,
+  nextVersionNumber,
+  versionedFileKey,
   MAX_OFFICE_EDIT_BYTES,
 } from '@bike4mind/utils';
 import { getAvailableModels, getLlmByModel } from '@bike4mind/llm-adapters';
@@ -242,7 +249,11 @@ const handler = baseApi()
 
           // A platform-picked fallback (no request model) is not a user choice, so it skips the user-facing gates.
           await (
-            await createModelAdmission(user, models, !model, { organizationId: resolveRequestBillingOrgId(req) })
+            await createModelAdmission(user, models, !model, {
+              feature: 'chat',
+              viaApiKey: Boolean(req.apiKeyInfo),
+              organizationId: resolveRequestBillingOrgId(req),
+            })
           ).assert(modelInfo.id);
 
           const runModelInfo = (await resolveShadowSubstitute(req, modelInfo, models)) ?? modelInfo;
@@ -384,62 +395,20 @@ Return only the edited content without any markdown code blocks or explanations.
           }
 
           // Generate diff
-          const differences = diffLines(originalContent, editedContent);
-          let additions = 0;
-          let deletions = 0;
-          let changes = 0;
-          let diffString = '';
-
-          differences.forEach((part: any) => {
-            if (part.added) {
-              additions += part.count || 0;
-              changes++;
-              diffString += part.value
-                .split('\n')
-                .map((line: string) => `+ ${line}`)
-                .join('\n');
-            } else if (part.removed) {
-              deletions += part.count || 0;
-              changes++;
-              diffString += part.value
-                .split('\n')
-                .map((line: string) => `- ${line}`)
-                .join('\n');
-            } else {
-              // Context lines
-              const lines = part.value.split('\n').filter((line: string) => line);
-              if (lines.length > 6) {
-                diffString += lines
-                  .slice(0, 3)
-                  .map((line: string) => `  ${line}`)
-                  .join('\n');
-                diffString += '\n  ...\n';
-                diffString += lines
-                  .slice(-3)
-                  .map((line: string) => `  ${line}`)
-                  .join('\n');
-              } else {
-                diffString += lines.map((line: string) => `  ${line}`).join('\n');
-              }
-            }
-          });
+          const diff = buildEditDiff(originalContent, editedContent);
 
           const result = {
             fileId: id,
             fileName: file.fileName,
             original: originalContent,
             modified: editedContent,
-            diff: {
-              additions,
-              deletions,
-              changes,
-              hunks: diffString,
-            },
+            diff,
             applied: false,
           };
 
           // Apply immediately if requested
           if (applyImmediately) {
+            let stale: boolean;
             if (isOffice && originalBuffer) {
               // Re-serialize the edit back into the binary and store it as a NEW version so the
               // original bytes are never overwritten.
@@ -466,42 +435,62 @@ Return only the edited content without any markdown code blocks or explanations.
               });
               // Atomic version claim: only repoint if filePath still matches what we edited, so a
               // concurrent edit can't silently clobber this one (its bytes are just orphaned, uncharged).
-              const claimed = await fabFilesService.commitContentRewrite(
-                {
-                  fabFileId: String(file._id),
-                  newSize: newBuffer.length,
-                  filter: { filePath: s3Key },
-                  set: {
-                    filePath: newFilePath,
-                    versions,
-                    updatedAt: now,
-                    ...FAB_FILE_CONTENT_REWRITE_PATCH,
+              const { committed: claimed, stale: isStale } = await commitAndMarkPassagesStale(String(file._id), () =>
+                fabFilesService.commitContentRewrite(
+                  {
+                    fabFileId: String(file._id),
+                    newSize: newBuffer.length,
+                    filter: { filePath: s3Key },
+                    set: {
+                      filePath: newFilePath,
+                      versions,
+                      updatedAt: now,
+                      ...FAB_FILE_CONTENT_REWRITE_PATCH,
+                    },
                   },
-                },
-                rewriteStorageDb
+                  rewriteStorageDb
+                )
               );
               if (!claimed) {
                 throw new BadRequestError('File was modified by another edit. Please reload and try again.');
               }
+              stale = isStale;
               // Only once the trimmed history is committed: a lost claim must leave history intact.
               await deleteDroppedVersions(droppedVersions);
             } else {
               const newSize = Buffer.byteLength(editedContent, 'utf8');
               await fabFilesService.assertRewriteFits(file, newSize, rewriteStorageDb, user);
-              await getFilesStorage().upload(editedContent, s3Key, {
+              // A new key, never the live one: a rolled-back commit cannot undo a storage overwrite.
+              const newFilePath = versionedFileKey({
+                userId: String(file.userId),
+                fabFileId: String(file._id),
+                fileName: file.fileName,
+                version: nextVersionNumber(file.versions),
+                nonce: crypto.randomUUID(),
+              });
+              await getFilesStorage().upload(editedContent, newFilePath, {
                 ContentType: file.mimeType || 'text/plain',
               });
 
-              await fabFilesService.commitContentRewrite(
-                {
-                  fabFileId: String(file._id),
-                  newSize,
-                  set: { updatedAt: new Date(), ...FAB_FILE_CONTENT_REWRITE_PATCH },
-                },
-                rewriteStorageDb
+              const { committed, stale: isStale } = await commitAndMarkPassagesStale(String(file._id), () =>
+                fabFilesService.commitContentRewrite(
+                  {
+                    fabFileId: String(file._id),
+                    newSize,
+                    filter: { filePath: s3Key },
+                    set: { filePath: newFilePath, updatedAt: new Date(), ...FAB_FILE_CONTENT_REWRITE_PATCH },
+                  },
+                  rewriteStorageDb
+                )
               );
+              if (!committed) {
+                throw new BadRequestError('File was modified by another edit. Please reload and try again.');
+              }
+              stale = isStale;
+              await deleteReplacedObject(file);
             }
 
+            if (stale) await queuePassageRebuild({ id: String(file._id), userId: String(file.userId) }, req.logger);
             result.applied = true;
           }
 

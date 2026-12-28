@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({
   findDueScheduledJobs: vi.fn(),
   claimScheduledForQueue: vi.fn(),
   transitionStatus: vi.fn(),
+  failRefusedSchedule: vi.fn(),
   sendToQueue: vi.fn(),
   assertScheduledCampaignSendAllowed: vi.fn(),
   assertBonusTokensResolvable: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('@bike4mind/database', () => ({
     findDueScheduledJobs: h.findDueScheduledJobs,
     claimScheduledForQueue: h.claimScheduledForQueue,
     transitionStatus: h.transitionStatus,
+    failRefusedSchedule: h.failRefusedSchedule,
   },
 }));
 vi.mock('@bike4mind/observability', () => ({
@@ -51,6 +53,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.claimScheduledForQueue.mockImplementation(async (id: string) => claimed(id));
   h.transitionStatus.mockResolvedValue(true);
+  h.failRefusedSchedule.mockResolvedValue(true);
   h.sendToQueue.mockResolvedValue(undefined);
   h.assertScheduledCampaignSendAllowed.mockResolvedValue({ recipientCount: 3, internalOnly: false });
   h.assertBonusTokensResolvable.mockResolvedValue(undefined);
@@ -71,6 +74,7 @@ describe('emailCampaignScheduler handler', () => {
       h.sendToQueue.mock.invocationCallOrder[0]
     );
     expect(h.transitionStatus).not.toHaveBeenCalled();
+    expect(h.failRefusedSchedule).not.toHaveBeenCalled();
     expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', {
       jobId: 'job-1',
       triggeredBy: 'scheduler',
@@ -81,10 +85,12 @@ describe('emailCampaignScheduler handler', () => {
   it('queues a due test-mode campaign as a test send to its test addresses only', async () => {
     const testJob = {
       ...job('job-t'),
+      newsletterRevision: '0e32cc1b-ac9d-4776-a364-4f5bde053e15',
       isTestMode: true,
       testEmailAddresses: ['qa@staff.example', 'qa@staff.example', 'dev@staff.example'],
     };
     h.findDueScheduledJobs.mockResolvedValue([testJob]);
+    h.claimScheduledForQueue.mockResolvedValueOnce({ ...testJob, status: 'queued' });
     h.assertScheduledCampaignSendAllowed.mockResolvedValue({ recipientCount: null, internalOnly: false });
 
     await handler(undefined as never, context);
@@ -92,6 +98,7 @@ describe('emailCampaignScheduler handler', () => {
     expect(h.assertScheduledCampaignSendAllowed).toHaveBeenCalledWith(testJob);
     expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', {
       jobId: 'job-t',
+      newsletterRevision: testJob.newsletterRevision,
       testMode: true,
       testRecipients: ['qa@staff.example', 'dev@staff.example'],
       testSubjectIndicator: true,
@@ -134,7 +141,7 @@ describe('emailCampaignScheduler handler', () => {
 
       await handler(undefined as never, context);
 
-      expect(h.transitionStatus).toHaveBeenCalledWith('refused', 'scheduled', 'failed', updatedAt);
+      expect(h.failRefusedSchedule).toHaveBeenCalledWith(expect.objectContaining({ id: 'refused', updatedAt }));
       expect(h.claimScheduledForQueue).not.toHaveBeenCalledWith('refused', expect.anything());
       expect(h.sendToQueue).toHaveBeenCalledTimes(1);
       expect(h.sendToQueue).toHaveBeenCalledWith('queue://emailJobQueue', {
@@ -152,7 +159,7 @@ describe('emailCampaignScheduler handler', () => {
     await handler(undefined as never, context);
 
     expect(h.assertBonusTokensResolvable).toHaveBeenCalledWith(expect.objectContaining({ id: 'bonus-gone' }));
-    expect(h.transitionStatus).toHaveBeenCalledWith('bonus-gone', 'scheduled', 'failed', updatedAt);
+    expect(h.failRefusedSchedule).toHaveBeenCalledWith(expect.objectContaining({ id: 'bonus-gone', updatedAt }));
     expect(h.claimScheduledForQueue).not.toHaveBeenCalledWith('bonus-gone', expect.anything());
     expect(h.sendToQueue).toHaveBeenCalledTimes(1);
   });
@@ -164,6 +171,7 @@ describe('emailCampaignScheduler handler', () => {
     await handler(undefined as never, context);
 
     expect(h.transitionStatus).not.toHaveBeenCalled();
+    expect(h.failRefusedSchedule).not.toHaveBeenCalled();
     expect(h.claimScheduledForQueue).not.toHaveBeenCalled();
     expect(h.sendToQueue).not.toHaveBeenCalled();
   });

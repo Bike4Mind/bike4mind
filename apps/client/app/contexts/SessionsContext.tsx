@@ -757,15 +757,7 @@ export const SessionsProvider: FC<SessionsProviderProps> = ({ children }) => {
 
       // Show user notification that the tool was disabled
       setTimeout(() => {
-        if (typeof window !== 'undefined') {
-          const event = new CustomEvent('show-toast', {
-            detail: {
-              message: 'Deep Research disabled when switching notebooks. Re-enable in tools if needed.',
-              type: 'info',
-            },
-          });
-          window.dispatchEvent(event);
-        }
+        toast.info('Deep Research disabled when switching notebooks. Re-enable in tools if needed.');
       }, 1000);
     }
 

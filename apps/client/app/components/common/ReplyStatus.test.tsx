@@ -72,6 +72,31 @@ describe('ReplyStatus', () => {
     expect(screen.getByTestId('reply-status-elapsed').textContent).toBe('(1s)');
   });
 
+  it('explains a long silent wait once it passes the threshold', () => {
+    render(
+      <Wrapper>
+        <ReplyStatus status="Generating insights..." createdAt={new Date(Date.now() - 29_000)} thinkingSilently />
+      </Wrapper>
+    );
+    expect(screen.getByTestId('reply-status-text')).toHaveTextContent('Generating insights...(29s)');
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId('reply-status-text')).toHaveTextContent(
+      'Still thinking. Hard requests can take several minutes.(30s)'
+    );
+  });
+
+  it('keeps the given status on a long wait that is not silent thinking', () => {
+    render(
+      <Wrapper>
+        <ReplyStatus status="Searching the web..." createdAt={new Date(Date.now() - 90_000)} />
+      </Wrapper>
+    );
+    expect(screen.getByTestId('reply-status-text')).toHaveTextContent('Searching the web...(1m 30s)');
+  });
+
   it('does not render elapsed text when createdAt is absent', () => {
     render(
       <Wrapper>

@@ -841,7 +841,7 @@ function ProductionEditor({
   const editor = (
     <Stack spacing={2} sx={{ maxWidth: 960, mx: 'auto', flex: 1, minWidth: 0 }} data-testid="studio-production-editor">
       <ProductionWorkspace
-        key={`workspace-${revision}`}
+        key={`workspace-${detail.id}-${revision}`}
         api={api}
         id={detail.id}
         lockedByDirector={planningPaused}

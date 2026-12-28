@@ -11,6 +11,10 @@ vi.mock('./nixTrust', async importOriginal => ({
   ...(await importOriginal<typeof import('./nixTrust')>()),
   nixDaemonAccess: vi.fn(),
 }));
+vi.mock('./userPath', async importOriginal => ({
+  ...(await importOriginal<typeof import('./userPath')>()),
+  resolveLoginShellVariables: async () => ({}),
+}));
 
 const access: NixDaemonAccess = {
   sockets: NIX_DAEMON_SOCKETS,

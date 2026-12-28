@@ -18,7 +18,7 @@ import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { partnerRuleFullAdminReason, type IPartnerSignupRuleDocument } from '@bike4mind/common';
 import { KNOWN_ENTITLEMENT_KEYS } from '@bike4mind/server-utils/lib/entitlements/registry';
-import { SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
+import { findSubscriptionPlan, SUBSCRIPTION_PLANS } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import type { SubscriptionPlanDetail } from '@bike4mind/server-utils/lib/userSubscriptions/types';
 import { createPartnerSignupRule, updatePartnerSignupRule } from '@client/app/utils/partnerSignupRuleAPICalls';
 import { getErrorMessage } from '@client/app/utils/error';
@@ -43,7 +43,7 @@ export const planLabel = (plan: SubscriptionPlanDetail): string => `${plan.name}
 
 // A saved rule can outlive its plan, so fall back to the raw price id rather than hide it.
 export const planLabelForPriceId = (priceId: string): string => {
-  const plan = SUBSCRIPTION_PLANS.find(candidate => candidate.priceId === priceId);
+  const plan = findSubscriptionPlan(priceId);
   return plan ? planLabel(plan) : priceId;
 };
 
@@ -102,7 +102,10 @@ export default function PartnerSignupRuleFormDialog({ editing, onClose, onSaved 
   const [form, setForm] = useState<FormState>(editing ? ruleToForm(editing) : emptyForm);
   const [formError, setFormError] = useState<string | null>(null);
   // A plan removed from the catalog after the rule was saved would otherwise match no Option and render blank.
-  const planOptions = SUBSCRIPTION_PLANS.map(plan => ({ priceId: plan.priceId, label: planLabel(plan) }));
+  const planOptions = SUBSCRIPTION_PLANS.filter(plan => plan.priceId).map(plan => ({
+    priceId: plan.priceId,
+    label: planLabel(plan),
+  }));
   if (form.subscriptionPriceId && !planOptions.some(option => option.priceId === form.subscriptionPriceId)) {
     planOptions.push({ priceId: form.subscriptionPriceId, label: `${form.subscriptionPriceId} (unavailable)` });
   }

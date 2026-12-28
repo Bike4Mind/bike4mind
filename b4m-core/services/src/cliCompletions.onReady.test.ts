@@ -309,18 +309,20 @@ describe('executeCompletion onReady', () => {
   it.each([true, false])('refuses an image model before dispatch with enforceCredits=%s', async enforceCredits => {
     vi.mocked(getSettingsValue).mockReturnValue(enforceCredits);
     vi.mocked(getAvailableModels).mockResolvedValueOnce([
-      { ...CATALOGUED_MODEL, id: 'gpt-image-2', type: 'image' } as never,
+      { ...CATALOGUED_MODEL, id: 'test-image-model', type: 'image' } as never,
     ]);
     const { db, users } = buildDb();
     const onReady = vi.fn();
 
-    const error = await executeCompletion({ ...baseParams, model: 'gpt-image-2', db, onReady }).catch(
+    const error = await executeCompletion({ ...baseParams, model: 'test-image-model', db, onReady }).catch(
       (e: unknown) => e
     );
 
     expect(error).toBeInstanceOf(BadRequestError);
     expect(error).toMatchObject({ statusCode: 400, additionalInfo: { errorCode: 'unknown_model' } });
-    expect((error as Error).message).toBe("Model 'gpt-image-2' (type: image) cannot be used for text completions.");
+    expect((error as Error).message).toBe(
+      "Model 'test-image-model' (type: image) cannot be used for text completions."
+    );
     expect(users.incrementCredits).not.toHaveBeenCalled();
     // Proves the guard runs before backend construction, not merely before the provider call.
     expect(getLlmByModel).not.toHaveBeenCalled();

@@ -54,6 +54,39 @@ export type StudioTimelineTrackKind = (typeof STUDIO_TIMELINE_TRACK_KINDS)[numbe
 // Lowercase only: an uppercase hex id slips past string-equality ownership checks downstream.
 export const StudioFileIdSchema = z.string().regex(/^[a-f0-9]{24}$/, 'Not a valid file id');
 
+/**
+ * A file kept on the disk of the desktop that generated it and never uploaded: `local_<32 hex>.<ext>`. The
+ * extension fixes its media type, so the reference carries its kind wherever it is copied. No server can read
+ * one: saves skip the Files access check for it and an export refuses or skips it (createRenderJobs).
+ */
+export const STUDIO_LOCAL_FILE_TYPES = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  webp: 'image/webp',
+  mp4: 'video/mp4',
+  wav: 'audio/wav',
+} as const;
+export type StudioLocalFileExtension = keyof typeof STUDIO_LOCAL_FILE_TYPES;
+
+const LOCAL_FILE_ID = /^local_[a-f0-9]{32}\.(png|jpg|webp|mp4|wav)$/;
+
+export const StudioLocalFileIdSchema = z.string().regex(LOCAL_FILE_ID, 'Not a valid local file id');
+
+/** A take or clip source: a Library file id or a local file id. */
+export const StudioMediaRefSchema = z
+  .string()
+  .refine(id => /^[a-f0-9]{24}$/.test(id) || LOCAL_FILE_ID.test(id), 'Not a valid file id');
+
+export const isStudioLocalFileId = (id: string): boolean => LOCAL_FILE_ID.test(id);
+
+/** The media type and kind a local file id names, or null for anything else. */
+export const studioLocalFileMedia = (id: string): { mimeType: string; kind: 'image' | 'video' | 'audio' } | null => {
+  const match = LOCAL_FILE_ID.exec(id);
+  if (!match) return null;
+  const mimeType = STUDIO_LOCAL_FILE_TYPES[match[1] as StudioLocalFileExtension];
+  return { mimeType, kind: mimeType.split('/')[0] as 'image' | 'video' | 'audio' };
+};
+
 // Ids are minted by the client so the preview can key clips before a save round-trip.
 const TimelineIdSchema = z
   .string()
@@ -86,7 +119,7 @@ const ClipTimingShape = {
  */
 const MediaClipShape = {
   ...ClipTimingShape,
-  fileId: StudioFileIdSchema,
+  fileId: StudioMediaRefSchema,
   trimStartMs: MsSchema.default(0),
 };
 
@@ -201,10 +234,17 @@ export type StudioTimeline = z.infer<typeof StudioTimelineSchema>;
 /** The shape a client may send: every defaulted field is optional. */
 export type StudioTimelineInput = z.input<typeof StudioTimelineSchema>;
 
-/** Every FabFile id the timeline references, deduplicated, in first-seen order. */
-export const studioTimelineFileIds = (timeline: StudioTimeline): string[] => {
-  const ids = timeline.tracks.flatMap(track =>
+const timelineMediaIds = (timeline: StudioTimeline): string[] =>
+  timeline.tracks.flatMap(track =>
     track.kind === 'captions' ? [] : track.clips.map((clip: StudioVideoClip | StudioAudioClip) => clip.fileId)
   );
-  return [...new Set(ids)];
-};
+
+/** Every FabFile id the timeline references, deduplicated, in first-seen order; local files are left out. */
+export const studioTimelineFileIds = (timeline: StudioTimeline): string[] => [
+  ...new Set(timelineMediaIds(timeline).filter(id => !isStudioLocalFileId(id))),
+];
+
+/** Every local file id the timeline references, deduplicated. */
+export const studioTimelineLocalFileIds = (timeline: StudioTimeline): string[] => [
+  ...new Set(timelineMediaIds(timeline).filter(isStudioLocalFileId)),
+];

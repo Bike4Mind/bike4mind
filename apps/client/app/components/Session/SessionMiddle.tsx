@@ -12,6 +12,7 @@ import { useTheme } from '@mui/joy/styles';
 import React, { memo, useEffect, useMemo, useState } from 'react';
 import { useGetSessionQuests } from '@client/app/hooks/data/sessions';
 import { useModelInfo } from '@client/app/hooks/data/useModelInfo';
+import { isThinkingSilently } from '@client/app/utils/silentThinking';
 import { thinkingForSend } from '@client/app/utils/thinkingPayload';
 import { useConversationalVoiceStore } from '@client/app/components/Session/ConversationalVoice/useConversationalVoice';
 import { LLMSettings, handleLLMCommand } from '../commands/LLMCommand';
@@ -607,6 +608,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
                             (streamingMessageData.status === 'running' ? 'Running...' : null)
                           }
                           createdAt={streamingMessageData.timestamp}
+                          thinkingSilently={isThinkingSilently(streamingMessageData, chatCompletion.statusMessage)}
                           userMessage={
                             voicePhase === 'connected' && !streamingMessageData.replies?.length
                               ? streamingMessageData.prompt

@@ -8,7 +8,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   artifactLean: vi.fn(),
-  loadLiveOwner: vi.fn(),
+  loadLivePublisher: vi.fn(),
   annotationLean: vi.fn(),
   user: vi.fn(),
   find: vi.fn(),
@@ -31,7 +31,7 @@ vi.mock('@server/services/publish', () => ({
   canAnnotate: () => false,
   toPublishUser: mocks.user,
   requestHasGateProof: () => false,
-  loadLiveOwner: mocks.loadLiveOwner,
+  loadLivePublisher: mocks.loadLivePublisher,
 }));
 
 import handler from '../[publicId]/can-comment';
@@ -81,7 +81,7 @@ describe('GET can-comment - owner check', () => {
   });
 
   it('answers for a live owner', async () => {
-    mocks.loadLiveOwner.mockResolvedValue({ name: 'Owner' });
+    mocks.loadLivePublisher.mockResolvedValue({ name: 'Owner' });
 
     const res = await run();
 
@@ -91,7 +91,7 @@ describe('GET can-comment - owner check', () => {
   });
 
   it("returns only the current viewer's annotation IDs without exposing author IDs", async () => {
-    mocks.loadLiveOwner.mockResolvedValue({ name: 'Owner' });
+    mocks.loadLivePublisher.mockResolvedValue({ name: 'Owner' });
     mocks.user.mockReturnValue({ id: 'u1' });
     mocks.annotationLean.mockResolvedValue([{ _id: 'a1' }]);
 
@@ -103,12 +103,12 @@ describe('GET can-comment - owner check', () => {
   });
 
   it('404s when the owner account is gone, banned or suspended', async () => {
-    mocks.loadLiveOwner.mockResolvedValue(null);
+    mocks.loadLivePublisher.mockResolvedValue(null);
 
     const res = await run();
 
     expect(res.statusCode).toBe(404);
-    expect(mocks.loadLiveOwner).toHaveBeenCalledWith('o1');
+    expect(mocks.loadLivePublisher).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'o1' }));
     expect(res.body).toEqual({ error: 'Not found' });
   });
 });

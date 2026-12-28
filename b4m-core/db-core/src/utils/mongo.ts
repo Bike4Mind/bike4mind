@@ -67,6 +67,19 @@ export function isTransientTransactionError(error: unknown): boolean {
   return transientCodes.includes(mongoError.code ?? -1);
 }
 
+/**
+ * True when the driver refused a session because it was started on a different MongoClient than the
+ * one running the query. `connectDB` calls `mongoose.connect` whenever the connection is not
+ * `connected`, which builds a new MongoClient and leaves the old one behind, so a transaction whose
+ * session predates that swap can never finish on the new client. Matched by name and message because
+ * more than one copy of the driver can be installed.
+ */
+export function isStaleSessionClientError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { name, message } = error as { name?: unknown; message?: unknown };
+  return name === 'MongoInvalidArgumentError' && message === 'ClientSession must be from the same MongoClient';
+}
+
 // MongoPoolClearedError subclasses MongoNetworkError but carries its own name, so it is listed too.
 const CONNECTION_LOST_ERROR_NAMES = [
   'MongoNetworkError',
@@ -294,6 +307,9 @@ export function outsideTransaction<T>(fn: () => Promise<T>): Promise<T> {
  * - Conservative retry count (2) since MongoDB driver already retries internally
  * - With `retryOnConnectionLoss`, also retries a lost connection (see `isConnectionLostError`) after
  *   forcing the driver to re-check its servers
+ * - Also retries when the session was opened on a MongoClient that has since been replaced (see
+ *   `isStaleSessionClientError`), after waiting for the replacement client to connect
+ * - Propagates an unknown commit result so the caller can reconcile a write that may have committed
  *
  * @param fn - The transaction callback (must be idempotent)
  * @param options - Transaction options including optional logger and maxRetries
@@ -305,7 +321,7 @@ export const withTransaction = async <T>(
   fn: (session: mongoose.mongo.ClientSession) => Promise<T>,
   options?: Partial<mongoose.mongo.TransactionOptions> & {
     logger?: Logger;
-    /** Maximum retry attempts for transient errors and, with `retryOnConnectionLoss`, a lost connection (default: 2) */
+    /** Shared retry budget for transient errors, replaced clients and opt-in connection loss (default: 2) */
     maxRetries?: number;
     /** Also retry when the connection was lost (default: false) */
     retryOnConnectionLoss?: boolean;
@@ -317,6 +333,7 @@ export const withTransaction = async <T>(
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    let staleSessionError: unknown;
     try {
       let afterCommit = new Map<string, () => Promise<unknown>>();
       const result = await mongoose.connection.transaction(async session => {
@@ -330,6 +347,18 @@ export const withTransaction = async <T>(
           if (state.rollback) throw state.rollback.error;
           logger?.debug('Transaction completed');
           return result;
+        } catch (error) {
+          // The driver keeps the owning client on the session but omits it from its public types.
+          // A mismatch on an unchanged client is a caller error that another session cannot fix.
+          if (
+            isStaleSessionClientError(error) &&
+            'client' in session &&
+            session.client != null &&
+            session.client !== mongoose.connection.getClient()
+          ) {
+            staleSessionError = error;
+          }
+          throw error;
         } finally {
           transactionBySession.delete(session);
         }
@@ -345,8 +374,14 @@ export const withTransaction = async <T>(
     } catch (error) {
       lastError = error;
 
+      const errorLabels = (error as { errorLabels?: unknown } | null)?.errorLabels;
+      // The driver retries an ambiguous commit on the same session. Replaying the callback here
+      // could repeat writes that already committed, even if the underlying error was a lost connection.
+      if (Array.isArray(errorLabels) && errorLabels.includes('UnknownTransactionCommitResult')) throw error;
+
       const connectionLost = retryOnConnectionLoss && isConnectionLostError(error);
-      if (!connectionLost && !isTransientTransactionError(error)) {
+      const staleSessionClient = staleSessionError !== undefined && staleSessionError === error;
+      if (!connectionLost && !staleSessionClient && !isTransientTransactionError(error)) {
         throw error;
       }
 
@@ -355,9 +390,26 @@ export const withTransaction = async <T>(
         logger?.warn(`Transaction failed after ${maxRetries + 1} attempts`, {
           error: error instanceof Error ? error.message : String(error),
           code: (error as { code?: number })?.code,
-          errorLabels: (error as { errorLabels?: string[] })?.errorLabels,
+          errorLabels,
         });
         throw error;
+      }
+
+      if (staleSessionClient) {
+        // Most callers pass no logger, and this retry is the only trace that a connection swap hit a write.
+        (logger ?? Logger).warn('Transaction session belongs to a replaced MongoClient, retrying on the current one', {
+          attempt: attempt + 1,
+          maxRetries,
+        });
+        // The next attempt can still succeed if another reconnect starts after this one fails.
+        try {
+          await mongoose.connection.asPromise();
+        } catch (error) {
+          (logger ?? Logger).warn('Could not wait for the replacement MongoClient before retrying', {
+            errorName: error instanceof Error ? error.name : undefined,
+          });
+        }
+        continue;
       }
 
       if (connectionLost) {

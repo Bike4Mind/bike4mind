@@ -15,6 +15,7 @@ import { directorStepOn, type DirectorSteps } from '@bike4mind/common';
 import { DIRECT_BRIEF_MAX_LENGTH } from '@shared/directPrompt';
 import {
   DIRECT_STEPS,
+  RENDERED_FRAMES_LABEL,
   directBalanceWarning,
   directEstimate,
   directShotPlan,
@@ -33,6 +34,25 @@ import { ClapperIcon } from '../../icons';
 import { studioColor } from '../design/studioTokens';
 import { KokoroVoiceSelect } from './KokoroVoiceSelect';
 import { ProductContextField, type ContextFile } from './ProductContextField';
+import type { LocalProjectUse } from './ProjectReview';
+
+/** The typed brief with the project's text added after it, once; an empty brief takes the project text. */
+export function withProjectBrief(brief: string, project: string): string {
+  const typed = brief.trim();
+  if (!typed) return project.slice(0, DIRECT_BRIEF_MAX_LENGTH);
+  if (typed.includes(project)) return brief;
+  return `${typed}\n\n${project}`.slice(0, DIRECT_BRIEF_MAX_LENGTH);
+}
+
+/** What this run's local clips take from a linked folder. Only rendered key frames show its screens. */
+function localProjectUse(
+  state: ProductionDirectState,
+  modes: DirectStepModes,
+  steps: DirectorSteps
+): LocalProjectUse | undefined {
+  if (runsLocally(modes, 'images') && state.localImageBackend === RENDERED_FRAMES_LABEL) return 'scenes';
+  return runsLocally(modes, 'clips') && directorStepOn(steps, 'clips') ? 'brand' : undefined;
+}
 
 /** Opens a directed session beside the editor; `prompt` is its first turn, absent when continuing one. */
 export type OnDirected = (sessionId: string, prompt?: string) => void | Promise<void>;
@@ -316,6 +336,7 @@ export function useDirectLauncher({
   const state = dialog.status === 'ready' ? dialog.state : null;
   const existing = state?.session ?? null;
   const isAd = state?.template !== 'short_film';
+  const localUse = state ? localProjectUse(state, modes, steps) : undefined;
 
   const element = (
     <>
@@ -357,9 +378,11 @@ export function useDirectLauncher({
                       productionId={productionId}
                       api={library}
                       disabled={starting}
+                      files={contextFiles}
+                      {...(localUse ? { localUse } : {})}
                       onChange={setContextFiles}
                       onBusyChange={setPhotoBusy}
-                      onProjectBrief={setBrief}
+                      onProjectBrief={project => setBrief(current => withProjectBrief(current, project))}
                       {...(onProjectImported ? { onProjectImported } : {})}
                     />
                     <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>

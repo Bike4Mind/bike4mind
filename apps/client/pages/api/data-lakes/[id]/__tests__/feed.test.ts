@@ -22,6 +22,7 @@ const RUN = {
   spentMicroUsd: 4321,
   totals: { autoAdmitted: 2, proposed: 5, belowRelevance: 7, suppressedByTombstone: 1 },
   createdAt: new Date('2026-06-02T00:00:00.000Z'),
+  completedAt: new Date('2026-06-02T00:10:00.000Z'),
 };
 
 const h = vi.hoisted(() => ({
@@ -201,7 +202,7 @@ describe('GET /api/data-lakes/[id]/feed', () => {
     const { body } = await fetchFeed();
     expect(body.pinned).toBeUndefined();
     expect(body.items).toEqual([
-      { kind: 'run_finished', id: RUN.id, at: RUN.createdAt.toISOString(), addedCount: 2 },
+      { kind: 'run_finished', id: RUN.id, at: RUN.completedAt.toISOString(), addedCount: 2 },
       {
         kind: 'file_added',
         id: memberAdd.id,

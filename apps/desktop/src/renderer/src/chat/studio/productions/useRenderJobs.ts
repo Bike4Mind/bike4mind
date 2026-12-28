@@ -66,10 +66,14 @@ export function useRenderJobs(api: Pick<ProductionsApi, 'renders' | 'render'>, p
   const refresh = useCallback(() => setRun(value => value + 1), []);
 
   const start = useCallback(
-    async (outputIds: string[]): Promise<{ ok: true } | { ok: false; message: string }> => {
+    async (outputIds: string[], skipLocalMedia = false): Promise<{ ok: true } | { ok: false; message: string }> => {
       setStarting(true);
       try {
-        const result = await api.render({ id: productionId, outputIds });
+        const result = await api.render({
+          id: productionId,
+          outputIds,
+          ...(skipLocalMedia ? { skipLocalMedia: true } : {}),
+        });
         if (!result.ok) return { ok: false, message: result.error.message };
         if (mounted.current) {
           setState(previous => ({ ...previous, jobs: [...result.value, ...previous.jobs] }));

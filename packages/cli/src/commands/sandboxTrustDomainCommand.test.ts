@@ -2,8 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { handleSandboxTrustDomainCommand, type SandboxTrustDomainDeps } from './sandboxTrustDomainCommand.js';
 import type { SandboxOrchestrator } from '../sandbox/SandboxOrchestrator.js';
 
-// A fake whose addAllowedDomain mutates the same config getConfig() returns, so a
-// test can prove the SAVED config carries the grant (the config/proxy lockstep).
+// getConfig carries an extra domain, standing in for the session's merged list, that must not be saved.
 function makeOrchestrator(overrides?: Partial<Record<string, unknown>>): {
   orchestrator: SandboxOrchestrator;
   allowedDomains: string[];
@@ -14,7 +13,9 @@ function makeOrchestrator(overrides?: Partial<Record<string, unknown>>): {
     addAllowedDomain: vi.fn((domain: string) => {
       if (!allowedDomains.includes(domain)) allowedDomains.push(domain);
     }),
-    getConfig: vi.fn(() => ({ network: { enabled: true, allowedDomains } }) as never),
+    getConfig: vi.fn(
+      () => ({ network: { enabled: true, allowedDomains: ['session.com', ...allowedDomains] } }) as never
+    ),
     ...overrides,
   } as unknown as SandboxOrchestrator;
   return { orchestrator, allowedDomains };
@@ -49,7 +50,7 @@ describe('handleSandboxTrustDomainCommand', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it('routes each grant through the orchestrator and persists the config carrying them', async () => {
+  it('routes each grant through the orchestrator and saves only the typed domains', async () => {
     const { orchestrator } = makeOrchestrator();
     const { deps, save } = makeDeps(orchestrator);
 
@@ -57,11 +58,7 @@ describe('handleSandboxTrustDomainCommand', () => {
 
     expect(orchestrator.addAllowedDomain).toHaveBeenCalledWith('a.com');
     expect(orchestrator.addAllowedDomain).toHaveBeenCalledWith('b.com');
-    // The persisted config carries the grants - guards against reverting to a
-    // proxy-only path that would drop them on the next /sandbox:network save.
-    expect(save).toHaveBeenCalledWith(
-      expect.objectContaining({ network: expect.objectContaining({ allowedDomains: ['a.com', 'b.com'] }) })
-    );
+    expect(save).toHaveBeenCalledWith({ addAllowedDomains: ['a.com', 'b.com'] });
     expect(msg).toContain('Added: a.com');
     expect(msg).toContain('Trusted 2 domain(s)');
   });
@@ -75,9 +72,7 @@ describe('handleSandboxTrustDomainCommand', () => {
 
     expect(orchestrator.addAllowedDomain).not.toHaveBeenCalledWith('');
     expect(allowedDomains).toEqual(['a.com', 'b.com']);
-    expect(save).toHaveBeenCalledWith(
-      expect.objectContaining({ network: expect.objectContaining({ allowedDomains: ['a.com', 'b.com'] }) })
-    );
+    expect(save).toHaveBeenCalledWith({ addAllowedDomains: ['a.com', 'b.com'] });
     expect(msg).toContain('Trusted 2 domain(s)');
   });
 

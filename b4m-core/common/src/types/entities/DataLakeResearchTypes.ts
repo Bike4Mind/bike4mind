@@ -781,7 +781,7 @@ export interface IDataLakeResearchRunRepository extends IBaseRepository<IDataLak
   ): Promise<IDataLakeResearchRunDocument>;
   /** One lake's run history, newest first. */
   listByLake(dataLakeId: string, options?: ResearchKeysetPage): Promise<IDataLakeResearchRunDocument[]>;
-  /** Completed and failed runs strictly older than `before`, newest first by `createdAt`. */
+  /** Completed and failed runs strictly older than `before`, newest first by `completedAt`; rows without one are excluded. */
   listFinishedBefore(dataLakeId: string, page: LakeEventPageBefore): Promise<IDataLakeResearchRunDocument[]>;
   findByIdInLake(id: string, dataLakeId: string): Promise<IDataLakeResearchRunDocument | null>;
   /**

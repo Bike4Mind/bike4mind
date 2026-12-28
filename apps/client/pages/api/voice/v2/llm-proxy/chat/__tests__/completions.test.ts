@@ -26,6 +26,7 @@ const {
   mockOptionsFindUser,
   mockSseChunk,
   processState,
+  invokeState,
 } = vi.hoisted(() => ({
   mockVerifyVoiceSessionToken: vi.fn(),
   mockFindDuplicateQuests: vi.fn(),
@@ -38,6 +39,7 @@ const {
   mockOptionsFindUser: vi.fn(),
   mockSseChunk: vi.fn(),
   processState: { terminalError: undefined as Error | undefined, options: undefined as unknown },
+  invokeState: { resolvedProjectId: undefined as string | undefined },
 }));
 
 // Bypass baseApi's whole middleware chain (connectDB, passport, api-key auth) - this
@@ -112,6 +114,7 @@ vi.mock('@bike4mind/services/llm', () => ({
     }
     prefetchedSession = undefined;
     prefetchedOrganization = undefined;
+    resolvedProjectId = invokeState.resolvedProjectId;
     invoke = (...args: unknown[]) => mockInvoke(...args);
   },
   ChatCompletionProcess: class {
@@ -187,6 +190,7 @@ function primeSuccessfulTurn() {
   mockInvoke.mockResolvedValue({ id: 'quest-1', replies: [], reply: '' });
   mockProcess.mockResolvedValue(undefined);
   processState.terminalError = undefined;
+  invokeState.resolvedProjectId = undefined;
 }
 
 describe('POST /api/voice/v2/llm-proxy/chat/completions - deniedTools', () => {
@@ -362,6 +366,15 @@ describe('POST /api/voice/v2/llm-proxy/chat/completions - turn auth', () => {
     expect((mockInvoke.mock.calls[0][0] as InvokeArg).apiKeyId).toBeUndefined();
     expect((mockProcess.mock.calls[0][0] as ProcessArg).body.authOrigin).toBe('session');
     expect((mockProcess.mock.calls[0][0] as ProcessArg).body.apiKeyId).toBeUndefined();
+  });
+
+  it('runs process() in the project invoke() resolved', async () => {
+    invokeState.resolvedProjectId = 'project-1';
+    await handler(makeReq() as never, makeRes() as never);
+
+    expect((mockProcess.mock.calls[0][0] as ProcessArg).body).toEqual(
+      expect.objectContaining({ projectId: 'project-1' })
+    );
   });
 });
 

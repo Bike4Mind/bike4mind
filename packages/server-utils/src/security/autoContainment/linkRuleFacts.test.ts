@@ -6,7 +6,7 @@ import { loadLinkRuleFacts, type LinkRuleFactsDeps } from './linkRuleFacts';
 // Plan price ids come from per-stage env vars, so which price counts as paid is a fixture.
 vi.mock('../../entitlements/paidStanding', async importOriginal => ({
   ...(await importOriginal<typeof import('../../entitlements/paidStanding')>()),
-  hasPaidSubscription: (subscriptions: readonly { priceId: string }[]) =>
+  isPayingAccount: (_user: unknown, subscriptions: readonly { priceId: string }[]) =>
     subscriptions.some(subscription => subscription.priceId === 'price_paid'),
 }));
 

@@ -146,7 +146,33 @@ describe('SignupDomainHoldsTab', () => {
     expect(screen.queryByTestId('signup-domain-auto-decision-alpha.test')).not.toBeInTheDocument();
     await openMenu('beta.test');
     expectEnabledItem('signup-domain-release-beta.test');
-    expectDisabledItem('signup-domain-confirm-beta.test');
+  });
+  it('lets an admin confirm a hold automation blocked, saying who blocked it', async () => {
+    getMock.mockResolvedValue({
+      data: {
+        data: [
+          {
+            ...reviews[1],
+            autoDecision: { policy: 'disposable-aggregate-rule', decidedAt: '2026-01-02T00:00:00.000Z' },
+          },
+        ],
+        total: 1,
+      },
+    });
+    postMock.mockResolvedValue({ data: { status: 'blocked', creditsReleased: 0, remaining: 0, nextCursor: null } });
+    renderTab();
+    await openMenu('beta.test');
+    expectEnabledItem('signup-domain-confirm-beta.test');
+    expect(screen.queryByTestId('signup-domain-confirm-hint-beta.test')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('signup-domain-confirm-beta.test'));
+    expect(await screen.findByTestId('signup-domain-decision-dialog')).toHaveTextContent(
+      'Automation already blocked this domain. Confirming makes it your decision. New signups from this domain will be refused.'
+    );
+    await confirmDialog();
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith(endpoint, { domain: 'beta.test', action: 'confirm' }));
+    expect(
+      await screen.findByText('Domain confirmed; new signups are refused and pending credits remain held.')
+    ).toBeInTheDocument();
   });
   it('shows the advisory verdict, its auto-confirmation and a failed assessment', async () => {
     const young = 'young-domain (<30 days)';
@@ -371,7 +397,11 @@ describe('SignupDomainHoldsTab', () => {
     postMock.mockResolvedValue({ data: { status: 'blocked', creditsReleased: 0, remaining: 0, nextCursor: null } });
     renderTab();
     await decideThroughDialog('alpha.test', 'confirm');
-    await waitFor(() => expect(screen.getByText('Domain confirmed; pending credits remain held.')).toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        screen.getByText('Domain confirmed; new signups are refused and pending credits remain held.')
+      ).toBeInTheDocument()
+    );
     expect(postMock).toHaveBeenCalledTimes(1);
     expect(postMock).toHaveBeenCalledWith(endpoint, { domain: 'alpha.test', action: 'confirm' });
   });
@@ -395,12 +425,14 @@ describe('SignupDomainHoldsTab', () => {
     expect(router.get().holdReason).toBeFalsy();
   });
 
-  it('explains why Confirm hold is unavailable on a settled hold', async () => {
+  it.each([
+    ['beta.test', 'Already confirmed by an admin'],
+    ['gamma.test', 'Already released by an admin'],
+  ])('does not offer Confirm hold again once an admin decided %s', async (domain, hint) => {
     renderTab();
-    await openMenu('gamma.test');
-    expect(screen.getByTestId('signup-domain-confirm-hint-gamma.test')).toHaveTextContent(
-      'Only pending or auto-released holds'
-    );
+    await openMenu(domain);
+    expectDisabledItem(`signup-domain-confirm-${domain}`);
+    expect(screen.getByTestId(`signup-domain-confirm-hint-${domain}`)).toHaveTextContent(hint);
   });
 
   it('refreshes pending exposure when a domain release fails after possible payouts', async () => {
@@ -510,11 +542,11 @@ describe('SignupDomainHoldsTab', () => {
     expect(screen.queryByTestId('signup-domain-aged-delta.test')).not.toBeInTheDocument();
   });
 
-  it('says that decisions only touch free signup credits and that Release is permanent', async () => {
+  it('says what Confirm and automated holds refuse and that Release is permanent', async () => {
     renderTab();
     fireEvent.mouseEnter(await screen.findByTestId('signup-domain-holds-help-btn'));
     const help = await screen.findByRole('tooltip');
-    expect(help).toHaveTextContent('Confirm and Release only change free signup credits, never the account itself.');
+    expect(help).toHaveTextContent('only withholds credits until 3 accounts on the domain are suspended for abuse');
     expect(help).toHaveTextContent('exempts the domain from holds permanently; it cannot be re-blocked');
   });
 
@@ -566,6 +598,36 @@ describe('SignupDomainHoldsTab', () => {
     expect(screen.queryByTestId('signup-domain-stale-beta.test')).not.toBeInTheDocument();
     expect(screen.getByTestId('signup-domain-held-at-fresh.test')).toHaveTextContent('Held 1 hour ago');
     expect(screen.queryByTestId('signup-domain-stale-fresh.test')).not.toBeInTheDocument();
+  });
+
+  it('says on blocked rows whether new signups are refused, and nothing on the others', async () => {
+    getMock.mockResolvedValue({
+      data: {
+        data: [
+          reviews[0],
+          { ...reviews[1], signupsRefused: true },
+          { ...reviews[1], domain: 'delta.test', signupsRefused: false },
+          reviews[2],
+        ],
+        total: 4,
+      },
+    });
+    renderTab();
+    expect(await screen.findByTestId('signup-domain-refusal-beta.test')).toHaveTextContent(/^New signups refused$/);
+    expect(screen.getByTestId('signup-domain-refusal-delta.test')).toHaveTextContent(/^Credits withheld only$/);
+    expect(screen.queryByTestId('signup-domain-refusal-alpha.test')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('signup-domain-refusal-gamma.test')).not.toBeInTheDocument();
+  });
+
+  it('names the domain and the effect on new signups in the confirm dialog', async () => {
+    renderTab();
+    await openMenu('alpha.test');
+    fireEvent.click(screen.getByTestId('signup-domain-confirm-alpha.test'));
+    const dialog = await screen.findByTestId('signup-domain-decision-dialog');
+    expect(dialog).toHaveTextContent('Confirm hold on alpha.test?');
+    expect(dialog).toHaveTextContent(
+      'New signups from this domain will be refused. Accounts that already exist keep working and get no signup credits. You can release the hold at any time.'
+    );
   });
 
   it('links each domain to its site in a new tab', async () => {

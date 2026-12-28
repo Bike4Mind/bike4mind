@@ -13,9 +13,11 @@ import type { ChatSessionMode } from '@shared/chat';
  * It has no sidebar of its own, and opening an entry takes the user to that session's place.
  *
  * Bob reads a website and reports on it. It is optional: the rail shows it only when the server
- * serves Bob (see chat/bob/useBobAvailability.ts).
+ * serves Bob (see useOptionalPlaceAvailability.ts).
+ *
+ * Town is optional in the same way: a page the server publishes, in a sealed frame (chat/town).
  */
-export type Place = 'chat' | 'code' | 'studio' | 'artifacts' | 'agents' | 'library' | 'bob';
+export type Place = 'chat' | 'code' | 'studio' | 'artifacts' | 'agents' | 'library' | 'bob' | 'town';
 
 /** The session modes a sidebar lists and New starts. */
 export type SessionPlace = Exclude<ChatSessionMode, 'studio'>;
@@ -32,6 +34,7 @@ export const PLACES: readonly { place: Place; label: string; digit: number; opti
   // The id stays 'library': an unknown id makes readPlaceMemory drop the whole saved memory.
   { place: 'library', label: 'Files', digit: 6 },
   { place: 'bob', label: 'Bob', digit: 7, optional: true },
+  { place: 'town', label: 'Town', digit: 8, optional: true },
 ];
 
 export const placeLabel = (place: Place) => PLACES.find(entry => entry.place === place)?.label ?? place;
@@ -40,9 +43,14 @@ export function isSessionPlace(place: Place): place is SessionPlace {
   return place === 'chat' || place === 'code';
 }
 
+/** Whether the rail shows the place only where the server offers it. */
+export function isOptionalPlace(place: Place): boolean {
+  return PLACES.some(entry => entry.place === place && entry.optional === true);
+}
+
 /** Whether the place has a sidebar beside it, which its active rail icon shows and hides. */
 export function placeHasSidebar(place: Place): boolean {
-  return place !== 'agents' && place !== 'bob';
+  return place !== 'agents' && place !== 'bob' && place !== 'town';
 }
 
 /**

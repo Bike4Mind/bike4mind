@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import mongoose from 'mongoose';
 import { createMongoServer } from '../../__test__/createMongoServer';
+import { Organization } from '../infra/admin/OrganizationModel';
 import { PublishedArtifact } from './PublishedArtifactModel';
 import { listSearchListedPublishedArtifacts } from './listSearchListedPublishedArtifacts';
 
@@ -71,6 +72,23 @@ describe('listSearchListedPublishedArtifacts', () => {
     await make('taken-down', { moderationStatus: 'taken_down' });
 
     expect(await slugs()).toEqual(['ok']);
+  });
+
+  it('lists an official post only while its org has official publishing on', async () => {
+    const org = (enabled: boolean, over: Record<string, unknown> = {}) => {
+      const _id = new mongoose.Types.ObjectId();
+      return Organization.collection
+        .insertOne({ _id, name: String(_id), userId: 'u', officialPublishing: { enabled }, deletedAt: null, ...over })
+        .then(() => String(_id));
+    };
+    const official = (slug: string, scopeId: string) =>
+      make(slug, { tier: 'organization', scopeId, publishedAs: 'organization' });
+    await official('on', await org(true));
+    await official('off', await org(false));
+    await official('deleted-org', await org(true, { deletedAt: new Date() }));
+    await official('personal-org', await org(true, { personal: true }));
+
+    expect(await slugs()).toEqual(['on']);
   });
 
   it('respects the limit and returns the newest publish first, ignoring view-driven updatedAt', async () => {

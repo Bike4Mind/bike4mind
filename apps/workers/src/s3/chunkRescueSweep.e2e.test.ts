@@ -107,10 +107,12 @@ describe('runStrandedVectorizeRescue against real Mongo', () => {
     expect(h.sendToQueue).toHaveBeenCalledWith('http://elasticmq/fabFileChunkQueue', {
       fabFileId: String(batched._id),
       userId: String(userId),
+      repair: true,
     });
     expect(h.sendToQueue).toHaveBeenCalledWith('http://elasticmq/fabFileChunkQueue', {
       fabFileId: String(lone._id),
       userId: String(userId),
+      repair: true,
     });
     // Stated as an absence too, matching the hosted twin's own assertion, so re-adding the stamp
     // cannot pass by widening one of the payloads above.

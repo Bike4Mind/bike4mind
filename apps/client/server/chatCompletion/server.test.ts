@@ -326,6 +326,7 @@ describe('ChatCompletion /process', () => {
       type: 'error',
       reply: GENERIC_PROCESSING_FAILURE_REPLY,
       replies: [GENERIC_PROCESSING_FAILURE_REPLY],
+      turnStop: { cause: 'failed', at: expect.any(Date) },
     });
   });
 

@@ -15,6 +15,7 @@ import { SessionStore } from '../SessionStore';
 import { MediaApiClient } from '../media/MediaApiClient';
 import { MediaStore } from '../media/MediaStore';
 import { registerStudio } from './registerStudio';
+import { StudioGenerationService } from './generation/StudioGenerationService';
 
 const showOpenDialog = vi.hoisted(() => vi.fn());
 vi.mock('electron', () => ({ app: { once: vi.fn() }, dialog: { showOpenDialog }, shell: {} }));
@@ -23,7 +24,7 @@ afterEach(async () => {
   for (const remove of cleanup.splice(0)) await remove();
 });
 
-async function setup() {
+async function setup(seed: (sessions: SessionStore) => Promise<unknown> = async () => undefined) {
   const directory = await mkdtemp(join(tmpdir(), 'studio-ipc-'));
   let account = { environmentUrl: 'https://example.test', accountId: 'a' };
   const sessions = new SessionStore(join(directory, 'sessions'), 'model', 'launch', () => account);
@@ -74,6 +75,7 @@ async function setup() {
     return { status: 200, statusText: 'OK', headers: {}, data, config };
   }) satisfies AxiosAdapter;
   const prepareText = vi.fn<ChatService['prepareStudioText']>(async () => 'Prepared garden');
+  await seed(sessions);
   const integration = registerStudio({
     ipc: { handle } as unknown as IpcMain,
     directory,
@@ -218,4 +220,18 @@ describe('registered Studio authorization', () => {
     );
     expect(paid).toHaveBeenCalledTimes(2);
   });
+});
+
+it('runs workspace cleanup without recovering a chat that never used Studio', async () => {
+  const prune = vi.spyOn(StudioGenerationService.prototype, 'pruneOrphans');
+  const recover = vi.spyOn(StudioGenerationService.prototype, 'recover');
+  cleanup.push(async () => {
+    prune.mockRestore();
+    recover.mockRestore();
+  });
+  const { integration } = await setup(sessions => sessions.create());
+  await vi.waitFor(() => expect(prune).toHaveBeenCalled());
+  await new Promise(resolve => setTimeout(resolve, 50));
+  integration.dispose();
+  expect(recover).not.toHaveBeenCalled();
 });

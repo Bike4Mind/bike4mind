@@ -208,11 +208,9 @@ export class SandboxOrchestrator {
   }
 
   /**
-   * Trust a domain for network egress. Updates BOTH the persisted config (the
-   * source of truth getConfig/saveSandboxConfig read) and the live proxy - the
-   * config is structuredClone'd at construction, so updating only the proxy would
-   * leave getConfig()'s allowedDomains stale and a later /sandbox:network or
-   * /sandbox:enable save would silently drop the grant. No-op on a duplicate.
+   * Trust a domain for network egress in this session. Updates BOTH this config
+   * (what getConfig/getStatus report) and the live proxy, which keep separate lists.
+   * Does not persist - /sandbox:trust-domain saves the grant itself. No-op on a duplicate.
    */
   addAllowedDomain(domain: string): void {
     if (!this.config.network.allowedDomains.includes(domain)) {

@@ -24,6 +24,11 @@ import {
   userRepository,
   withTransaction,
 } from '@bike4mind/database';
+import { OrgArtifactModel } from '@bike4mind/database/models/content/OrgArtifactModel';
+import {
+  OrgArtifactRoleModel,
+  orgArtifactRoleRepository,
+} from '@bike4mind/database/models/content/OrgArtifactRoleModel';
 import { organizationService } from '@bike4mind/services';
 
 // Boots a real mongod, so lift the whole file off the shard's unit-test budget for tests AND
@@ -52,6 +57,7 @@ const adapters = {
     organizations: organizationRepository,
     groups: groupRepository,
     users: userRepository,
+    orgArtifactRoles: orgArtifactRoleRepository,
     userApiKeys: userApiKeyRepository,
     dataLakes: dataLakeRepository,
     dataLakeAccessGrants: dataLakeAccessGrantRepository,
@@ -163,6 +169,56 @@ describe('deleteOrganization - transaction participation (replica set)', () => {
     expect(await pointerOf(owner.id)).toBeNull();
     expect(await pointerOf(memberId)).toBeNull();
     expect(String(await pointerOf(bystanderId))).toBe(otherOrgId);
+  });
+});
+
+describe("deleteOrganization - the organization's artifacts (replica set)", () => {
+  const seedArtifact = async (organizationId: string, userId: string) => {
+    const artifact = await OrgArtifactModel.create({
+      organizationId,
+      title: 'Agenda',
+      type: 'html',
+      createdBy: userId,
+      everyoneRole: 'edit',
+    });
+    const orgArtifactId = String(artifact._id);
+    await OrgArtifactRoleModel.create({ organizationId, orgArtifactId, userId, role: 'manage' });
+    return orgArtifactId;
+  };
+  type DeleteArgs = Parameters<typeof organizationService.deleteOrganization>;
+  const deleteOrg = (owner: unknown, id: string) =>
+    organizationService.deleteOrganization(owner as DeleteArgs[0], { id }, adapters as unknown as DeleteArgs[2]);
+  const roleCount = (orgArtifactId: string) => OrgArtifactRoleModel.countDocuments({ orgArtifactId });
+
+  it("ends every role and deletes the copies, leaving another organization's alone", async () => {
+    const { owner, orgId, memberId, otherOrgId, bystanderId } = await seed();
+    const doomed = await seedArtifact(orgId, memberId);
+    const kept = await seedArtifact(otherOrgId, bystanderId);
+
+    await withTransaction(() => deleteOrg(owner, orgId));
+
+    expect(await OrgArtifactModel.findById(doomed).lean()).toMatchObject({
+      deletedAt: expect.any(Date),
+      everyoneRole: null,
+    });
+    expect(await roleCount(doomed)).toBe(0);
+    expect(await OrgArtifactModel.findById(kept).lean()).toMatchObject({ deletedAt: null, everyoneRole: 'edit' });
+    expect(await roleCount(kept)).toBe(1);
+  });
+
+  it('keeps the roles and copies when the transaction aborts', async () => {
+    const { owner, orgId, memberId } = await seed();
+    const artifactId = await seedArtifact(orgId, memberId);
+
+    await expect(
+      withTransaction(async () => {
+        await deleteOrg(owner, orgId);
+        throw new Error('post-delete failure');
+      })
+    ).rejects.toThrow('post-delete failure');
+
+    expect(await OrgArtifactModel.findById(artifactId).lean()).toMatchObject({ deletedAt: null, everyoneRole: 'edit' });
+    expect(await roleCount(artifactId)).toBe(1);
   });
 });
 

@@ -123,7 +123,8 @@ export const billingHolders = {
       { path: 'metadata.referredUserId', matchBy: 'userId', action: 'anonymize' },
     ],
     unmatchedPaths: {
-      transactionId: 'Ledger idempotency key embedding the inviter and friend ids; unique and immutable.',
+      transactionId:
+        'Ledger idempotency key embedding the user ids of the reward; unique. A gear claim reset re-keys it, still with the user id.',
     },
   },
   ModelPrice: {

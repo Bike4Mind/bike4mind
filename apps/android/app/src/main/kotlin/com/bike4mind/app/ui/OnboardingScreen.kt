@@ -1,5 +1,6 @@
 package com.bike4mind.app.ui
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -21,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -34,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.bike4mind.app.R
 import com.bike4mind.kit.onboarding.Onboarding
@@ -45,9 +49,12 @@ import kotlinx.coroutines.launch
  * Features/Onboarding/OnboardingView.swift; the test tags match its accessibility identifiers.
  */
 @Composable
-fun OnboardingScreen(onFinish: () -> Unit) {
-    val pages = Onboarding.pages
-    val pager = rememberPagerState { pages.size }
+fun OnboardingScreen(
+    onFinish: () -> Unit,
+    modifier: Modifier = Modifier,
+    pages: List<OnboardingPage> = Onboarding.pages,
+    pager: PagerState = rememberPagerState { pages.size },
+) {
     val scope = rememberCoroutineScope()
     val isLastPage = pager.currentPage == pages.lastIndex
 
@@ -55,7 +62,7 @@ fun OnboardingScreen(onFinish: () -> Unit) {
         scope.launch { pager.animateScrollToPage(pager.currentPage - 1) }
     }
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier.widthIn(max = CONTENT_MAX_WIDTH).fillMaxSize().safeDrawingPadding().padding(Spacing.l),
             verticalArrangement = Arrangement.spacedBy(Spacing.l),
@@ -128,4 +135,30 @@ private val DOT_SIZE = 8.dp
 private fun OnboardingPage.icon(): Int = when (id) {
     "notifications" -> R.drawable.ic_onboarding_notifications
     else -> R.drawable.ic_onboarding_welcome
+}
+
+@Preview(name = "Welcome", showBackground = true)
+@Preview(name = "Welcome, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun OnboardingWelcomePreview() {
+    OnboardingPreview(initialPage = 0)
+}
+
+@Preview(name = "Notifications", showBackground = true)
+@Preview(name = "Notifications, dark", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun OnboardingNotificationsPreview() {
+    OnboardingPreview(initialPage = Onboarding.pages.lastIndex)
+}
+
+@Composable
+private fun OnboardingPreview(initialPage: Int) {
+    B4MTheme {
+        Surface {
+            OnboardingScreen(
+                onFinish = {},
+                pager = rememberPagerState(initialPage = initialPage) { Onboarding.pages.size },
+            )
+        }
+    }
 }

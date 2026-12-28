@@ -52,6 +52,7 @@ const detection = {
   wouldAction: 'contain' as const,
   userIds: ['u1'],
   verdict: null,
+  verdicts: [],
   summary: '9,000 credits in 60 minutes from a 2-hour-old account',
 };
 
@@ -95,6 +96,43 @@ describe('decideContainment', () => {
         config,
       }).kind
     ).toBe('contain');
+  });
+});
+
+describe('decideContainment on a confirmed detection', () => {
+  const confirmedBy = (source: 'suspension' | 'review') => ({
+    ...detection,
+    userIds: ['u1', 'u2', 'u3'],
+    verdict: 'confirmed_abuse' as const,
+    verdicts: [
+      { verdict: 'confirmed_abuse' as const, reason: 'r', reviewerId: 'admin', reviewedAt: new Date(0), source },
+    ],
+  });
+
+  it.each(['shadow', 'enforce'] as const)(
+    'decides only the still-active members, in shadow, when a suspension confirmed it and the mode is %s',
+    mode => {
+      expect(
+        decideContainment({
+          assessment,
+          detection: confirmedBy('suspension'),
+          config: { ...config, mode },
+          stillActiveUserIds: ['u2', 'u3'],
+        })
+      ).toMatchObject({ kind: 'contain', mode: 'shadow', userIds: ['u2', 'u3'] });
+    }
+  );
+
+  it('skips once no member is active', () => {
+    expect(
+      decideContainment({ assessment, detection: confirmedBy('suspension'), config, stillActiveUserIds: [] })
+    ).toEqual({ kind: 'skip', why: 'already_reviewed' });
+  });
+
+  it("leaves an admin's own verdict final, even with members still active", () => {
+    expect(
+      decideContainment({ assessment, detection: confirmedBy('review'), config, stillActiveUserIds: ['u2'] })
+    ).toEqual({ kind: 'skip', why: 'already_reviewed' });
   });
 });
 

@@ -1414,7 +1414,7 @@ describe('hosted model catalog authorization', () => {
     expect(mockValidate).toHaveBeenCalledTimes(2);
     expect(mockCallerModels).toHaveBeenCalledTimes(1);
     expect(mockCallerModels.mock.calls[0][0].id).toBe(USER_ID);
-    expect(mockCallerModels.mock.calls[0][2]).toEqual({ organizationId: undefined });
+    expect(mockCallerModels.mock.calls[0][2]).toEqual({ organizationId: undefined, viaApiKey: true });
   }, 60_000);
 
   it('keeps a different mintable MCP scope from reading the account catalog', async () => {

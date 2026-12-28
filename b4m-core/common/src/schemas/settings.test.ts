@@ -1778,3 +1778,19 @@ describe('ReferralMilestones', () => {
     expect(schema.safeParse(500).success).toBe(false);
   });
 });
+
+describe('freeTierFeatureAccess', () => {
+  const { schema, defaultValue } = settingsMap.freeTierFeatureAccess;
+
+  it('defaults to no rules', () => {
+    expect(schema.parse(defaultValue)).toEqual({});
+  });
+
+  it('reads a value stored as a JSON string', () => {
+    expect(schema.parse('{"tts":{"models":["tts-1"]}}')).toEqual({ tts: { models: ['tts-1'] } });
+  });
+
+  it('rejects an array', () => {
+    expect(schema.safeParse([]).success).toBe(false);
+  });
+});

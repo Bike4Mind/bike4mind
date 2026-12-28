@@ -17,9 +17,11 @@ work. Image services check both invocation and queue execution.
 
 The Free-Tier Model Gate now applies to all model IDs, including media. Add approved
 media IDs to `freeTierAllowedModels` in Admin Settings to offer them to free accounts;
-the default list contains text models only. Conversational voice uses the billing
-identifier `elevenlabs`; its text reasoning model must also be allowed. A refusal
-uses `model_requires_subscription`. Check the allowlist and the account's paid-plan
+the default list contains text models only. `freeTierFeatureAccess` can replace that list
+for one feature or make the feature's API key calls paid-only. Conversational voice uses the
+billing identifier `elevenlabs` under the `voiceConversation` rule; its text reasoning model is
+checked separately under the `chat` rule, or the allowlist when `chat` has none. A refusal
+uses `model_requires_subscription`. Check the allowlist, the feature's rule and the account's paid-plan
 entitlement when diagnosing an unexpected refusal; plan-read outages return a
 retryable error instead of an upgrade prompt.
 

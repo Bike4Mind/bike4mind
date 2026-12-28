@@ -322,6 +322,27 @@ describe('sendToClient - which failed sends delete a connection row', () => {
     expect(sendToClientMocks.deleteOne).toHaveBeenCalledWith({ connectionId: 'c-gone' });
   });
 
+  it('deletes gone rows one at a time, and a failed delete does not stop the rest', async () => {
+    sendToClientMocks.send.mockRejectedValue(new GoneException({ message: 'gone', $metadata: {} }));
+    let inFlight = 0;
+    let maxInFlight = 0;
+    sendToClientMocks.deleteOne.mockImplementation(async ({ connectionId }: { connectionId: string }) => {
+      maxInFlight = Math.max(maxInFlight, ++inFlight);
+      await Promise.resolve();
+      inFlight--;
+      if (connectionId === 'c-gone') throw new Error('delete failed');
+      return { deletedCount: 1 };
+    });
+
+    await sendToClient('user-1', 'https://ws.example.com/test', message);
+
+    expect(sendToClientMocks.deleteOne.mock.calls).toEqual([
+      [{ connectionId: 'c-gone' }],
+      [{ connectionId: 'c-flaky' }],
+    ]);
+    expect(maxInFlight).toBe(1);
+  });
+
   it('deletes nothing when every send succeeds', async () => {
     sendToClientMocks.send.mockResolvedValue({});
 

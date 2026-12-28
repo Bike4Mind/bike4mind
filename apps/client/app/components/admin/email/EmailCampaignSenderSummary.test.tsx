@@ -6,10 +6,10 @@ import type { ResolvedCampaignSender } from '@client/app/hooks/data/emailMarketi
 import EmailCampaignSenderSummary from './EmailCampaignSenderSummary';
 
 const appTheme = extendTheme({ ...getThemeConfig() });
-const renderSummary = (resolvedSender?: ResolvedCampaignSender) =>
+const renderSummary = (resolvedSender?: ResolvedCampaignSender, loading?: boolean) =>
   render(
     <CssVarsProvider theme={appTheme}>
-      <EmailCampaignSenderSummary resolvedSender={resolvedSender} />
+      <EmailCampaignSenderSummary resolvedSender={resolvedSender} loading={loading} />
     </CssVarsProvider>
   );
 
@@ -17,6 +17,18 @@ describe('EmailCampaignSenderSummary', () => {
   it('renders nothing without a resolved sender', () => {
     renderSummary();
     expect(screen.queryByTestId('email-job-sender')).toBeNull();
+    expect(screen.queryByTestId('email-job-sender-skeleton')).toBeNull();
+  });
+
+  it('holds two lines while the sender loads', () => {
+    renderSummary(undefined, true);
+    expect(screen.getByTestId('email-job-sender-skeleton').children).toHaveLength(2);
+  });
+
+  it('shows a known sender instead of the skeleton during a refetch', () => {
+    renderSummary({ from: 'news@example.org', source: 'template' }, true);
+    expect(screen.getByTestId('email-job-sender-from').textContent).toBe('news@example.org');
+    expect(screen.queryByTestId('email-job-sender-skeleton')).toBeNull();
   });
 
   it("shows the template's From and Reply-to", () => {

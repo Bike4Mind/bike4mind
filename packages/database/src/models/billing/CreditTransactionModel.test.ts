@@ -849,3 +849,26 @@ describe('CreditTransactionRepository.queryLedgerPage tiebreak', () => {
     expect(ids).toEqual(expected);
   });
 });
+
+describe('ledger lookup by transactionId', () => {
+  const ids = (rows: Array<{ transactionId?: string }>) => rows.map(row => row.transactionId).sort();
+
+  it('finds rows by id list and by literal prefix, and nothing for an empty list', async () => {
+    await seed(
+      ['reset:u.1:a', 'reset:u.1:b', 'reset:ux1:c', 'old-reset:u.1:d'].map(transactionId => ({
+        type: 'generic_add',
+        transactionId,
+      }))
+    );
+    await seed([{ type: 'generic_add' }]);
+
+    expect(
+      ids(await creditTransactionRepository.findByTransactionIds(['reset:u.1:a', 'reset:ux1:c', 'missing']))
+    ).toEqual(['reset:u.1:a', 'reset:ux1:c']);
+    expect(await creditTransactionRepository.findByTransactionIds([])).toEqual([]);
+    expect(ids(await creditTransactionRepository.findByTransactionIdPrefix('reset:u.1:'))).toEqual([
+      'reset:u.1:a',
+      'reset:u.1:b',
+    ]);
+  });
+});

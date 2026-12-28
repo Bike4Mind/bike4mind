@@ -7,6 +7,8 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,9 +16,19 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { configFolderPlaces, PROTECTED_PLACES, type ProtectedPlace } from '../permissions/protectedPlaces';
+import {
+  CLAUDE_WORKING_STATE_FOLDERS,
+  configFolderPlaces,
+  PROTECTED_PLACES,
+  type ProtectedPlace,
+} from '../permissions/protectedPlaces';
 import { RUN_ROOT_ENV } from '../../../../vitest.tempRoot';
-import { buildProfile, CLAUDE_WORKING_STATE_FOLDERS, seatbeltAvailable, sandboxCommand } from './sandbox';
+import { buildProfile, seatbeltAvailable, sandboxCommand } from './sandbox';
+
+vi.mock('./userPath', async importOriginal => ({
+  ...(await importOriginal<typeof import('./userPath')>()),
+  resolveLoginShellVariables: async () => ({}),
+}));
 
 // The profile reads the home folder through os.homedir(), which a worker thread does not let HOME redirect.
 const fixture = vi.hoisted(() => ({ home: undefined as string | undefined }));
@@ -92,6 +104,26 @@ describe.skipIf(!seatbeltAvailable())('the full sandbox and the Claude config fo
     );
     expect(readFileSync(join(claude, 'orchestrations', 'x.md'), 'utf8')).toBe('state');
     expect((await run(`mkdir -p "${claude}/todos" && echo x > "${claude}/todos/t.json"`)).ok).toBe(true);
+  });
+
+  it('refuses a write through a link in a working-state folder to a protected place', async () => {
+    const orchestrations = join(claude, 'orchestrations');
+    mkdirSync(join(claude, 'hooks'), { recursive: true });
+    mkdirSync(orchestrations, { recursive: true });
+    symlinkSync(join(claude, 'settings.json'), join(orchestrations, 'link'));
+    symlinkSync(join(claude, 'hooks'), join(orchestrations, 'dirlink'));
+    try {
+      refused(await run(`echo x > "${orchestrations}/link"`));
+      refused(await run(`python3 - <<'EOF'\nopen('${orchestrations}/link','w').write('x')\nEOF`));
+      refused(await run(`echo x > "${orchestrations}/dirlink/h.sh"`));
+      expect(readFileSync(join(claude, 'settings.json'), 'utf8')).toBe('{}\n');
+      expect(existsSync(join(claude, 'hooks', 'h.sh'))).toBe(false);
+    } finally {
+      unlinkSync(join(orchestrations, 'link'));
+      unlinkSync(join(orchestrations, 'dirlink'));
+      // The next test writes a file of this name, which a leftover folder would refuse whatever the profile says.
+      rmSync(join(claude, 'hooks'), { recursive: true, force: true });
+    }
   });
 
   it('refuses every place the protected-places table lists', async () => {

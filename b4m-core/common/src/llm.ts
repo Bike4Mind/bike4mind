@@ -433,7 +433,7 @@ export const ChatCompletionInvokeParamsSchema = z.object({
   deniedTools: z.array(z.string()).optional(),
   /**
    * Caller-supplied system-prompt text. Rendered as a defended, deference-postured block
-   * appended last in the system-prompt stack. Reached by both POST /api/chat and /api/ai/llm.
+   * appended last in the system-prompt stack. Reached by both POST /api/chat and /api/v1/turns.
    *
    * This cap is the universal backstop, not a duplicate of a route check: the parse that opens
    * invoke() runs outside any try and before a quest row is written, so it holds for every caller

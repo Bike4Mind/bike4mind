@@ -8,6 +8,7 @@ import {
   abuseEvalSetRepository,
   shadowDetectionRepository,
   campaignWatchRepository,
+  detectionKeepActiveRepository,
   oauthClientSignInRepository,
   oauthClientRoleAssignmentRepository,
 } from '@bike4mind/database';
@@ -161,6 +162,12 @@ export async function purgeDeletedUserData(
     await campaignWatchRepository.removeUser(userId);
   } catch (err) {
     logger.error(`Failed to remove deleted user ${userId} from campaign watches: ${String(err)}`);
+  }
+
+  try {
+    await detectionKeepActiveRepository.removeUser(userId);
+  } catch (err) {
+    logger.error(`Failed to remove deleted user ${userId} from keep-active decisions: ${String(err)}`);
   }
 
   // Evaluation sets hold the account as a labelled example: the example leaves every set.

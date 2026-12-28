@@ -38,7 +38,8 @@ import {
   secrets,
 } from './secrets';
 import { secretsAtRestDecryptPermission, secretsAtRestKey } from './secretsAtRestKey';
-import { cluster, resolvedVpcId, vpc, vpcId } from './vpc';
+import { transitionalDefaultSecurityGroupIds } from './appSecurityGroup';
+import { appSecurityGroup, cluster, resolvedVpcId, vpc, vpcId } from './vpc';
 import { websocketApi } from './websocket';
 import { mailBodyEnvironment, mailBodyPutPermission } from './mailBodyOffload';
 import { callableFunctionRuntimeForCallers } from './callableFunctionRuntime';
@@ -346,7 +347,10 @@ function createSharedListenerTarget(listenerArn: string, host: string, slot: num
   ];
   // ECS refuses a target group that no listener uses yet, so the service waits on the rules through this ARN.
   const attachedTargetGroupArn = $util.all([targetGroup.arn, ...rules.map(rule => rule.arn)]).apply(([arn]) => arn);
-  return { attachedTargetGroupArn, rules };
+  const loadBalancer = aws.lb.getLoadBalancerOutput({
+    arn: aws.lb.getListenerOutput({ arn: listenerArn }).loadBalancerArn,
+  });
+  return { attachedTargetGroupArn, rules, loadBalancer };
 }
 
 const sharedListenerTarget =
@@ -562,11 +566,9 @@ function routableOriginUrl(
   return $util.all([url, ...aliasRecords.map(record => record.id)]).apply(([resolved]) => resolved);
 }
 
-function sharedRoutableOriginUrl(listenerArn: string, domainName: string, rules: aws.lb.ListenerRule[]) {
-  const listener = aws.lb.getListenerOutput({ arn: listenerArn });
-  const loadBalancer = aws.lb.getLoadBalancerOutput({ arn: listener.loadBalancerArn });
-  const ready = $util.all(rules.map(rule => rule.arn)).apply(() => `https://${domainName}/`);
-  return routableOriginUrl(domainName, loadBalancer, ready);
+function sharedRoutableOriginUrl(domainName: string, target: ReturnType<typeof createSharedListenerTarget>) {
+  const ready = $util.all(target.rules.map(rule => rule.arn)).apply(() => `https://${domainName}/`);
+  return routableOriginUrl(domainName, target.loadBalancer, ready);
 }
 
 /**
@@ -574,18 +576,13 @@ function sharedRoutableOriginUrl(listenerArn: string, domainName: string, rules:
  * Service without its own load balancer links no `url` (apps/client/server/utils/chatCompletionBaseUrl.ts).
  */
 export const chatCompletionSharedOriginUrl =
-  sharedListenerArn && originDomain && sharedListenerTarget
-    ? sharedRoutableOriginUrl(sharedListenerArn, originDomain, sharedListenerTarget.rules)
-    : undefined;
+  originDomain && sharedListenerTarget ? sharedRoutableOriginUrl(originDomain, sharedListenerTarget) : undefined;
 
-// Allow the service's internal ALB to reach the task on the container port (8080).
-// The cluster pins the VPC's shared `default` security group for tasks (see infra/vpc.ts),
-// which has no ingress for 8080 — so the ALB's health checks time out, the target is marked
-// unhealthy, and ECS restart-loops the task (quests then never get dispatched). SST doesn't
-// add this rule because the `default` SG is user-provided, not SST-managed. Source is the
-// ALB's own (per-stage, SST-created) SG, so each stage adds a distinct rule and there's no
-// conflict on the shared `default` SG. Guarded on !$dev: in `sst dev` the Service runs via
-// dev.command with no load balancer, and accessing nodes.loadBalancer would throw.
+// Allow the service's internal ALB to reach the task on the container port (8080). On a shared
+// VPC the tasks run on the stage's own app security group, which has no ingress by default, so
+// without this the ALB health checks time out. A self-provisioned VPC uses SST's managed group,
+// which already admits in-VPC traffic. Guarded on !$dev: in `sst dev` the Service has no load
+// balancer and accessing nodes.loadBalancer would throw.
 if (!$dev) {
   // Expose the CLI/3rd-party completions endpoint under the bike4mind domain via the shared
   // CloudFront router (same distribution as the app). This replaced the former `cliLlmHandler`
@@ -615,23 +612,30 @@ if (!$dev) {
   // service. A top-level path because routing is by prefix and Next serves /api/v1/sessions/*.
   router.route(`${routePrefix}/api/v1/turns`, originUrl);
 
-  // The shared preview load balancer's equivalent rule is owned with that load balancer.
-  if (!sharedListenerTarget) {
-    const defaultSecurityGroupId = aws.ec2
-      .getSecurityGroupsOutput({
-        filters: [
-          { name: 'vpc-id', values: [resolvedVpcId] },
-          { name: 'group-name', values: ['default'] },
-        ],
-      })
-      .ids.apply(ids => ids[0]);
+  if (appSecurityGroup) {
+    new aws.ec2.SecurityGroupRule('ChatCompletionAlbToAppTask', {
+      type: 'ingress',
+      protocol: 'tcp',
+      fromPort: 8080,
+      toPort: 8080,
+      securityGroupId: appSecurityGroup.id,
+      sourceSecurityGroupId: sharedListenerTarget
+        ? sharedListenerTarget.loadBalancer.securityGroups.apply(sgs => sgs[0])
+        : chatCompletion.nodes.loadBalancer.securityGroups.apply(sgs => sgs[0]),
+      description: 'ChatCompletion ALB to task :8080 (health checks + traffic)',
+    });
+  }
 
+  // Same name and inputs as before the app group existed, so it is kept, not replaced: tasks from
+  // before the move carry only the default group and must stay reachable while ECS rolls them.
+  // Remove together with transitionalDefaultSecurityGroupIds.
+  if (vpcId && !sharedListenerTarget) {
     new aws.ec2.SecurityGroupRule('ChatCompletionAlbToTask', {
       type: 'ingress',
       protocol: 'tcp',
       fromPort: 8080,
       toPort: 8080,
-      securityGroupId: defaultSecurityGroupId,
+      securityGroupId: transitionalDefaultSecurityGroupIds(vpcId).apply(ids => ids[0]),
       sourceSecurityGroupId: chatCompletion.nodes.loadBalancer.securityGroups.apply(sgs => sgs[0]),
       description: 'ChatCompletion ALB to task :8080 (health checks + traffic)',
     });

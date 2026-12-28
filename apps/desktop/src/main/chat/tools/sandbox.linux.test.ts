@@ -11,6 +11,10 @@ vi.mock('./sandboxBubblewrap', async importOriginal => ({
   ...(await importOriginal<typeof import('./sandboxBubblewrap')>()),
   bubblewrapPath: vi.fn(() => '/usr/bin/bwrap'),
 }));
+vi.mock('./userPath', async importOriginal => ({
+  ...(await importOriginal<typeof import('./userPath')>()),
+  resolveLoginShellVariables: async () => ({}),
+}));
 
 import { bubblewrapPath } from './sandboxBubblewrap';
 import { protectedOnlyCommand, sandboxAvailable, sandboxCommand } from './sandbox';
@@ -71,6 +75,25 @@ describe('the Linux launcher', () => {
 
     expect(at(launch.args, '--tmpfs', join(home, '.ssh'))).toBeGreaterThan(-1);
     expect(at(launch.args, '--tmpfs', join(home, '.aws'))).toBeGreaterThan(-1);
+  });
+
+  it('hides the login token files in the sandbox only, and leaves ~/.npmrc', async () => {
+    vi.stubEnv('GH_CONFIG_DIR', undefined);
+    vi.stubEnv('XDG_CONFIG_HOME', undefined);
+    const gh = join(home, '.config', 'gh');
+    const files = ['.git-credentials', '.netrc', join('.docker', 'config.json')].map(name => join(home, name));
+    await mkdir(gh, { recursive: true });
+    await mkdir(join(home, '.docker'));
+    for (const file of [...files, join(gh, 'hosts.yml'), join(home, '.npmrc')]) await writeFile(file, 'fixture');
+
+    const launch = await sandboxCommand('true', [project], []);
+    const guarded = await protectedOnlyCommand('true', []);
+
+    expect(at(launch.args, '--tmpfs', gh)).toBeGreaterThan(-1);
+    expect(launch.args).not.toContain(join(gh, 'hosts.yml'));
+    expect(launch.args).not.toContain(join(home, '.npmrc'));
+    for (const file of files) expect(at(launch.args, '--ro-bind', '/dev/null', file), file).toBeGreaterThan(-1);
+    for (const path of [gh, ...files]) expect(guarded.args, path).not.toContain(path);
   });
 
   it("hides the app's own data folder whatever was granted", async () => {

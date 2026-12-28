@@ -6,18 +6,21 @@
  * configure their own API keys.
  */
 
+import type { SlackAssistantReadToolName } from '@bike4mind/common';
+
 /**
  * Tools available for server-side execution
  */
-export type ServerToolName = 'weather_info' | 'web_search' | 'web_fetch' | 'decide';
+export type ServerToolName = 'weather_info' | 'web_search' | 'web_fetch' | 'decide' | SlackAssistantReadToolName;
 
 /**
  * Implementations the host supplies for server tools whose code lives in the app tier (the
- * decision runner and the paid web tools need the credit hold, which b4m-core cannot import).
- * Absent, that tool fails with a clear error instead of running un-billed.
+ * decision runner and the paid web tools need the credit hold, and the Slack tools the caller's
+ * stored Slack link, none of which b4m-core can import).
+ * Absent, that tool fails with a clear error instead of running un-billed or unauthenticated.
  */
 export type ServerToolExecutor = (request: ToolExecutionRequest) => Promise<string>;
-export type ServerToolExecutors = Partial<Record<'decide' | 'web_search' | 'web_fetch', ServerToolExecutor>>;
+export type ServerToolExecutors = Partial<Record<Exclude<ServerToolName, 'weather_info'>, ServerToolExecutor>>;
 
 /**
  * Error categories for analytics and monitoring

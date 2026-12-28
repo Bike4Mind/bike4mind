@@ -171,6 +171,14 @@ describe('POST /api/admin/email/templates/:id/clone', () => {
 
     expect(h.create.mock.calls[0][0]).toMatchObject({ preheader: 'Short teaser' });
   });
+
+  it('leaves the newsletter issue behind, so the issue keeps saving into the source template', async () => {
+    h.findById.mockResolvedValue({ ...template, newsletterIssueId: 'issue-1' });
+
+    await call(cloneHandler, 'POST');
+
+    expect(h.create.mock.calls[0][0]).not.toHaveProperty('newsletterIssueId');
+  });
 });
 
 describe('POST /api/admin/email/templates/:id/test', () => {

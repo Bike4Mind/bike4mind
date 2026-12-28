@@ -82,6 +82,7 @@ const draftJob = {
   category: 'newsletter',
   testEmailAddresses: [],
   status: 'draft',
+  updatedAt: new Date('2026-01-01T00:00:00Z'),
 };
 
 beforeEach(() => {
@@ -191,7 +192,15 @@ describe('POST /api/admin/email/jobs/:id/test-send', () => {
 
   it('enqueues nothing while the job is already sending', async () => {
     h.claimForSending.mockResolvedValue(null);
+    h.findById.mockResolvedValueOnce(draftJob).mockResolvedValueOnce({ ...draftJob, overallStatus: 'sending' });
     await expect(call()).rejects.toThrow('currently being sent');
+    expect(h.sendToQueue).not.toHaveBeenCalled();
+  });
+
+  it('requires the content that passed the send checks to still be current when claiming', async () => {
+    h.claimForSending.mockResolvedValue(null);
+    await expect(call()).rejects.toMatchObject({ statusCode: 409 });
+    expect(h.claimForSending).toHaveBeenCalledWith(draftJob.id, expect.anything(), draftJob.updatedAt);
     expect(h.sendToQueue).not.toHaveBeenCalled();
   });
 });

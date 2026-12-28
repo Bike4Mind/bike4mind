@@ -1,5 +1,21 @@
 # @bike4mind/common
 
+## 35.18.0
+
+### Minor Changes
+
+- [#10921](https://github.com/Bike4Mind/bike4mind/pull/10921) [`99196f5`](https://github.com/Bike4Mind/bike4mind/commit/99196f5001df97a5ed3a16c3bda89f2a5b5a4aa9) Thanks [@cleffrem-dev](https://github.com/cleffrem-dev)! - reset a user's claimed gear reward or campaign bonus
+
+- [#10924](https://github.com/Bike4Mind/bike4mind/pull/10924) [`8c15a7a`](https://github.com/Bike4Mind/bike4mind/commit/8c15a7ad2e806cdd7981ed6e3b1cc82fae12bb6d) Thanks [@onoya](https://github.com/onoya)! - add shared group facts to the case brief and advisory
+
+- [#10928](https://github.com/Bike4Mind/bike4mind/pull/10928) [`49ce1e7`](https://github.com/Bike4Mind/bike4mind/commit/49ce1e7feaba6becc157c4e8e76ab25bc0fa1497) Thanks [@onoya](https://github.com/onoya)! - accept a project on chat turns
+
+- [#10946](https://github.com/Bike4Mind/bike4mind/pull/10946) [`bb45895`](https://github.com/Bike4Mind/bike4mind/commit/bb4589544d72bcb0377427552dd4ff191c559307) Thanks [@julsanchez](https://github.com/julsanchez)! - add hidden K2 Plus plan
+
+### Patch Changes
+
+- [#10931](https://github.com/Bike4Mind/bike4mind/pull/10931) [`6c4a2e1`](https://github.com/Bike4Mind/bike4mind/commit/6c4a2e1916d8c8460241c282f1f585cf090bb4a3) Thanks [@julsanchez](https://github.com/julsanchez)! - let the user activity report query finish in time
+
 ## 35.17.0
 
 ### Minor Changes

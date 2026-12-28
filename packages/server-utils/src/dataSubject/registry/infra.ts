@@ -1,5 +1,5 @@
 import type { DataHolderRegistry } from '../types';
-import { AUDIT_LOG, EMAIL_SUPPRESSION, expiresAfterTtl } from './retention';
+import { AUDIT_LOG, EMAIL_SUPPRESSION, TEMPORARY_SETTING_CHANGE, expiresAfterTtl } from './retention';
 
 export const infraHolders = {
   // Historical rows remain until their existing TTL, with erased actors anonymized immediately.
@@ -262,10 +262,19 @@ export const infraHolders = {
     references: [{ path: 'ownerId', matchBy: 'userId', action: 'deleteDocument' }],
     unrelatedPaths: ['shared'],
   },
+  // Platform configuration. A staff address in a notification setting is not erased per person: the operator maintains it.
   AdminSettings: {
-    kind: 'noUserData',
-    // Not erased per person: a staff address in a notification setting is operator configuration.
-    note: 'Platform configuration. Some settings hold staff email addresses (alert recipients), which the operator maintains.',
+    kind: 'holder',
+    references: [
+      {
+        path: 'temporaryChange.setBy.userId',
+        matchBy: 'userId',
+        action: 'retain',
+        ...TEMPORARY_SETTING_CHANGE,
+        identifies: ['temporaryChange.setBy.name'],
+        exportScope: 'reference',
+      },
+    ],
   },
   AdminSupportAccessAuditLog: {
     kind: 'holder',
@@ -329,6 +338,14 @@ export const infraHolders = {
       { path: 'ownerId', matchBy: 'userId', action: 'anonymize' },
     ],
   },
+  // An admin's decision that an account in a confirmed detection may stay active, keyed by that account.
+  DetectionKeepActive: {
+    kind: 'holder',
+    references: [
+      { path: '_id', matchBy: 'userId', action: 'deleteDocument' },
+      { path: 'keptBy', matchBy: 'userId', action: 'anonymize' },
+    ],
+  },
   // Activity counters behind platform metrics: the row stays for the aggregates, the person's identity goes.
   CounterLog: {
     kind: 'holder',
@@ -385,6 +402,7 @@ export const infraHolders = {
       'recipientFilter.subscriberIds',
     ],
     // The bearer token, frozen campaign content and the winning recipient's attempt are publication-only.
+    // The frozen content is not rewritten; a newsletter's sign-off may name its author.
     secretPaths: ['webVersionToken', 'webVersionSnapshot', 'webVersionDeliveredAttemptId'],
   },
   EmailPreferences: {
@@ -425,11 +443,27 @@ export const infraHolders = {
   },
   EmailTemplate: {
     kind: 'holder',
-    references: [{ path: 'createdBy', matchBy: 'userId', action: 'anonymize' }],
+    references: [
+      // A saved newsletter carries its author's name and address as the sender. On any other template they are
+      // the campaign's own, so only a matching address is the person's.
+      {
+        path: 'createdBy',
+        matchBy: 'userId',
+        action: 'anonymize',
+        where: { newsletterIssueId: { notNull: true } },
+        alsoRedact: ['fromName', 'replyTo'],
+      },
+      { path: 'createdBy', matchBy: 'userId', action: 'anonymize', where: { newsletterIssueId: null } },
+      { path: 'replyTo', matchBy: 'email', action: 'anonymize', alsoRedact: ['fromName'] },
+    ],
+    unmatchedPaths: {
+      htmlContent: "The campaign's own copy, not rewritten; a newsletter's sign-off may name its author.",
+      textContent: "The campaign's own copy, not rewritten; a newsletter's sign-off may name its author.",
+    },
   },
   EmailWebVersionCandidate: {
     kind: 'noUserData',
-    note: 'Job-owned neutral campaign render inputs. No recipient identifiers, personalized substitutions, or tracking tokens.',
+    note: 'Job-owned neutral campaign render inputs. No recipient identifiers, personalized substitutions, or tracking tokens. A newsletter sign-off in the copy may name its author.',
   },
   // Triage of the person's own mail. The draft's recipient is the third-party sender, which goes with the document.
   EmailTriageItem: {

@@ -43,9 +43,15 @@ export function resolveStatusSiteOrigin(raw: string | undefined): string {
   return cspSafeOrigin(raw, 'NEXT_PUBLIC_STATUS_PAGE_URL', ['https:']);
 }
 
-/** The deployment's own files subdomain, derived from SERVER_DOMAIN; '' when unconfigured. */
-export function resolveFilesOrigin(serverDomain: string | undefined): string {
-  return serverDomain ? `https://files.dev.${serverDomain}` : '';
+// Must stay in sync with isSharedDevStage in infra/router.ts, the only stage that creates the files domain.
+const SHARED_DEV_STAGE = 'shared-dev';
+
+/**
+ * The shared-dev stage's files subdomain, derived from SERVER_DOMAIN; '' on every other stage or when
+ * SERVER_DOMAIN is unset. The stage is SEED_STAGE_NAME, which infra/constants.ts sets on the app's function.
+ */
+export function resolveFilesOrigin(serverDomain: string | undefined, stage: string | undefined): string {
+  return serverDomain && stage === SHARED_DEV_STAGE ? `https://files.dev.${serverDomain}` : '';
 }
 
 /**
@@ -53,5 +59,8 @@ export function resolveFilesOrigin(serverDomain: string | undefined): string {
  * Modal video validation accepts the same ones so a self-host store URL is not rejected.
  */
 export function deploymentMediaOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
-  return [resolveObjectStoreOrigin(env.S3_PRESIGN_ENDPOINT), resolveFilesOrigin(env.SERVER_DOMAIN)].filter(Boolean);
+  return [
+    resolveObjectStoreOrigin(env.S3_PRESIGN_ENDPOINT),
+    resolveFilesOrigin(env.SERVER_DOMAIN, env.SEED_STAGE_NAME),
+  ].filter(Boolean);
 }

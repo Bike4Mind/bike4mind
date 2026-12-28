@@ -7,6 +7,7 @@ import { escapeSlackText, type SignupProtection } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { postMessageToSlackWithOutcome } from '../integrations/slack/slack';
 import { emitMetrics } from '../utils/cloudwatch';
+import { findDomainsRefusingSignups } from './domainsRefusingSignups';
 
 /** Shared with the refresh job's SourceFailures metric (apps/workers/src/cron/disposableDomainRefresh.ts). */
 const DISPOSABLE_DOMAINS_NAMESPACE = 'Lumina5/DisposableDomains';
@@ -69,6 +70,7 @@ export const signupProtection: SignupProtection = {
       Logger.globalInstance.error('Signup domain hold alert failed', error);
     }
   },
+  findDomainsRefusingSignups,
   async hasOpenAccountCampaign(userId) {
     return (await shadowDetectionRepository.countOpenForUser(userId, 'accountCampaign')) > 0;
   },

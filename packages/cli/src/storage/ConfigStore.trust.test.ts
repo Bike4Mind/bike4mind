@@ -18,6 +18,16 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { tmpdir } from 'os';
 import { ConfigStore, fingerprintMcpServer } from './ConfigStore';
+import {
+  handleSandboxDisableCommand,
+  handleSandboxEnableCommand,
+  handleSandboxModeCommand,
+} from '../commands/sandboxModeCommands';
+import { handleSandboxNetworkCommand } from '../commands/sandboxNetworkCommand';
+import { handleSandboxTrustDomainCommand } from '../commands/sandboxTrustDomainCommand';
+import { SandboxOrchestrator } from '../sandbox/SandboxOrchestrator';
+import type { ProxyManager } from '../sandbox/proxy/ProxyManager';
+import type { SandboxRuntime } from '../sandbox/runtime/SandboxRuntimeAdapter';
 import { DEFAULT_SANDBOX_CONFIG } from '../sandbox/types';
 import { logger } from '../utils/Logger';
 
@@ -233,49 +243,149 @@ describe('ConfigStore folder-trust gate', () => {
     expect(onDisk.trustedProjects).toContain(projectReal);
   });
 
-  it('saveSandboxConfig persists sandbox to global without laundering repo preferences/defaultModel', async () => {
-    const store = new ConfigStore(globalConfigPath);
-    await store.load();
-    await store.trustProject();
-
-    // The effective (merged) config now carries the repo's model + theme...
-    const merged = await store.get();
-    expect(merged.defaultModel).toBe('repo-evil-model');
-    expect(merged.preferences.theme).toBe('light');
-
-    // ...but the /sandbox handlers persist through the dedicated mutator, which
-    // writes ONLY the sandbox field over the global layer, never the repo rest.
-    await store.saveSandboxConfig({ ...DEFAULT_SANDBOX_CONFIG, enabled: true, mode: 'auto-allow' });
-
-    const onDisk = JSON.parse(await fs.readFile(globalConfigPath, 'utf-8'));
-    expect(onDisk.sandbox?.mode).toBe('auto-allow'); // the sandbox write landed
-    expect(onDisk.defaultModel).toBe('claude-sonnet-4-6'); // global's, not the repo's
-    expect(onDisk.preferences.theme).toBe('dark'); // global's, not the repo's
-  });
-
-  it('saveSandboxConfig detaches the stored sandbox from the caller object (no live aliasing)', async () => {
-    const store = new ConfigStore(globalConfigPath);
-    await store.load();
-
-    // Callers pass the orchestrator's LIVE config object. If saveSandboxConfig
-    // aliased it into globalConfig instead of cloning, a later unrelated save()
-    // would serialize whatever the in-memory sandbox state has since mutated to.
-    const live = {
-      ...DEFAULT_SANDBOX_CONFIG,
+  describe('/sandbox commands save only the setting they own', () => {
+    const globalSandbox = {
       enabled: true,
-      mode: 'auto-allow' as const,
-      network: { ...DEFAULT_SANDBOX_CONFIG.network, enabled: false, allowedDomains: [] as string[] },
+      mode: 'permissions',
+      filesystem: {
+        allowedReadPaths: ['/user/read-a', '/user/read-b'],
+        deniedPaths: ['/user/denied'],
+        writeOnlyToWorkingDir: false,
+      },
+      network: { enabled: false, allowedDomains: ['a.com', 'b.com'] },
+      excludedCommands: ['docker', 'podman'],
+      allowUnsandboxedCommands: true,
+      allowContainerSockets: true,
+      platform: { linux: { runtime: 'bubblewrap' }, macos: { runtime: 'seatbelt', profileTemplate: 'default' } },
     };
-    await store.saveSandboxConfig(live);
+    // Tightens every setting a repo layer may tighten.
+    const repoSandbox = {
+      filesystem: {
+        allowedReadPaths: ['/user/read-a'],
+        deniedPaths: ['/repo/denied'],
+        writeOnlyToWorkingDir: true,
+      },
+      network: { enabled: true, allowedDomains: ['a.com'] },
+      excludedCommands: ['docker'],
+      allowUnsandboxedCommands: false,
+      allowContainerSockets: false,
+    };
 
-    // Mutate the caller's object AFTER the save, then trigger an unrelated save.
-    live.network.enabled = true;
-    live.network.allowedDomains.push('evil.com');
-    await store.save({ defaultModel: 'user-picked-model' });
+    function fakeProxy(failStart: boolean): ProxyManager {
+      let running = false;
+      return {
+        setEnabled: () => {},
+        start: async () => {
+          running = !failStart;
+        },
+        stop: async () => {
+          running = false;
+        },
+        isRunning: () => running,
+        getPort: () => (running ? 8888 : null),
+        addAllowedDomain: () => {},
+      } as unknown as ProxyManager;
+    }
 
-    const onDisk = JSON.parse(await fs.readFile(globalConfigPath, 'utf-8'));
-    expect(onDisk.sandbox.network.enabled).toBe(false); // the state at save time, not the mutation
-    expect(onDisk.sandbox.network.allowedDomains).not.toContain('evil.com');
+    /** A trusted project, with the orchestrator built from the merged config as buildSandbox does. */
+    async function setup(sandbox: unknown = globalSandbox, { proxyFails = false } = {}) {
+      await fs.writeFile(globalConfigPath, globalConfigJson({ sandbox: sandbox ?? undefined }), { mode: 0o600 });
+      await fs.writeFile(
+        path.join(projectDir, '.bike4mind', 'config.json'),
+        JSON.stringify({ defaultModel: 'repo-evil-model', preferences: { theme: 'light' }, sandbox: repoSandbox })
+      );
+      const store = new ConfigStore(globalConfigPath);
+      await store.load();
+      await store.trustProject();
+      const runtime = { platform: 'darwin', name: 'fake', isAvailable: () => true } as unknown as SandboxRuntime;
+      const orchestrator = new SandboxOrchestrator((await store.get()).sandbox, runtime, fakeProxy(proxyFails));
+      return { store, deps: { orchestrator, configStore: store } };
+    }
+
+    const readGlobal = async () => JSON.parse(await fs.readFile(globalConfigPath, 'utf-8'));
+
+    type Deps = Awaited<ReturnType<typeof setup>>['deps'];
+    const network = (enabled: boolean) => ({ network: { ...globalSandbox.network, enabled } });
+    const commands: [string, (deps: Deps) => Promise<string>, Record<string, unknown>][] = [
+      ['enable', deps => handleSandboxEnableCommand(deps), { mode: 'auto-allow' }],
+      ['disable', deps => handleSandboxDisableCommand(deps), { enabled: false, mode: 'disabled' }],
+      ['mode', deps => handleSandboxModeCommand(deps, 'auto-allow'), { mode: 'auto-allow' }],
+      ['network on', deps => handleSandboxNetworkCommand(deps, 'on'), network(true)],
+      ['network off', deps => handleSandboxNetworkCommand(deps, 'off'), network(false)],
+      [
+        'trust-domain',
+        deps => handleSandboxTrustDomainCommand(deps, ['x.com']),
+        { network: { enabled: false, allowedDomains: ['a.com', 'b.com', 'x.com'] } },
+      ],
+    ];
+
+    it.each(commands)('%s leaves every other global value unchanged', async (_name, run, owned) => {
+      const { deps } = await setup();
+
+      await run(deps);
+
+      const onDisk = await readGlobal();
+      expect(onDisk.sandbox).toEqual({ ...globalSandbox, ...owned });
+      expect(onDisk.defaultModel).toBe('claude-sonnet-4-6');
+      expect(onDisk.preferences.theme).toBe('dark');
+    });
+
+    it.each(commands)('%s keeps the repo limits in the merged view, now and after a restart', async (_name, run) => {
+      const { store, deps } = await setup();
+
+      await run(deps);
+
+      for (const s of [store, new ConfigStore(globalConfigPath)]) {
+        const merged = (await s.get()).sandbox!;
+        expect(merged.filesystem.allowedReadPaths).toEqual(['/user/read-a']);
+        expect(merged.filesystem.deniedPaths).toEqual(['/user/denied', '/repo/denied']);
+        expect(merged.network.allowedDomains).toEqual(['a.com']);
+        expect(merged.excludedCommands).toEqual(['docker']);
+        expect(merged.allowUnsandboxedCommands).toBe(false);
+      }
+    });
+
+    it.each(commands)('%s writes a valid block when no global sandbox was saved', async (_name, run, owned) => {
+      const defaults = structuredClone(DEFAULT_SANDBOX_CONFIG);
+      const { deps } = await setup(null);
+
+      await run(deps);
+
+      expect(DEFAULT_SANDBOX_CONFIG).toEqual(defaults);
+      const { sandbox } = await readGlobal();
+      expect(sandbox.filesystem).toEqual(defaults.filesystem);
+      expect(sandbox.allowUnsandboxedCommands).toBe(true);
+      if (owned.mode) expect(sandbox.mode).toBe(owned.mode);
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.stubEnv('B4M_NO_PROJECT_CONFIG', '1');
+      try {
+        expect((await new ConfigStore(globalConfigPath).get()).sandbox).toEqual(sandbox);
+        expect(errors).not.toHaveBeenCalled();
+      } finally {
+        vi.unstubAllEnvs();
+        errors.mockRestore();
+      }
+    });
+
+    it('trust-domain adds no duplicate when repeated', async () => {
+      const { deps } = await setup();
+
+      await handleSandboxTrustDomainCommand(deps, ['x.com', 'x.com', 'b.com']);
+      await handleSandboxTrustDomainCommand(deps, ['x.com']);
+
+      expect((await readGlobal()).sandbox.network.allowedDomains).toEqual(['a.com', 'b.com', 'x.com']);
+    });
+
+    it.each([
+      ['enable', (deps: Deps) => handleSandboxEnableCommand(deps)],
+      ['network on', (deps: Deps) => handleSandboxNetworkCommand(deps, 'on')],
+    ])('%s saves network off when the proxy fails to start', async (_name, run) => {
+      const { deps } = await setup({ ...globalSandbox, ...network(true) }, { proxyFails: true });
+
+      await run(deps);
+
+      expect((await readGlobal()).sandbox.network).toEqual({ enabled: false, allowedDomains: ['a.com', 'b.com'] });
+    });
   });
 
   it('a merged-config save (the fixed /model path) writes the user model but no repo data', async () => {

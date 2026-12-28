@@ -3,6 +3,7 @@ import type { ILatticeModelRepository } from '../../../latticeService/latticeMod
 import type { RetrievalExclusionOptions } from '@bike4mind/utils/retrievalExclusion';
 import { type ICompletionBackend, type ICompletionOptionTools } from '@bike4mind/llm-adapters';
 import type { DecisionToolRequest } from '../implementation/decide/request';
+import type { SlackAssistantBackend } from '@bike4mind/common';
 import type { Logger } from '@bike4mind/observability';
 import type { UrlProvenance } from './urlProvenance';
 import { GetEffectiveApiKeyAdapters } from '../../../apiKeyService';
@@ -31,6 +32,7 @@ import {
   ILakeConfigChangeEventRepository,
   ILakeMembershipChangeEventRepository,
   ModelInfo,
+  type ApiKeyModelAdmission,
   type AuthOrigin,
   type CitableSource,
   type DecisionResponse,
@@ -97,6 +99,17 @@ export type DecideToolFn = (params: {
   organizationId?: string;
   request: DecisionToolRequest;
 }) => Promise<DecisionResponse>;
+
+/**
+ * The host's seam that resolves a turn's Slack backend (ToolContext.slackAssistant): null unless
+ * the turn is the user's own session and their Slack link is `connected`.
+ */
+export type ResolveSlackAssistantFn = (params: {
+  userId: string;
+  authOrigin: AuthOrigin;
+  /** From the already-loaded user, so a host can skip the lookup for users with no Slack link. */
+  slackUserId?: string;
+}) => Promise<SlackAssistantBackend | null>;
 
 export interface ToolContext {
   /** The only principal signal a tool call carries - identical whether this turn is a live chat
@@ -296,12 +309,16 @@ export interface ToolContext {
    */
   authOrigin: AuthOrigin;
   /**
-   * The `b4m_live_` key that authenticated the turn, when one did (`/api/chat`, `/api/ai/llm`).
+   * The `b4m_live_` key that authenticated the turn, when one did (`/api/chat`, `/api/v1/turns`).
    * Server-derived from `req.apiKeyInfo`, never from a request body. Attribution only: a lake
    * write the tool drives is audited under the key (see buildToolAccessContext), while
    * authorization still runs as `userId`. Present exactly when `authOrigin` is `apiKey`.
    */
   apiKeyId?: string;
+  /**
+   * Model admission context from the key that enrolled a mission. Wake permissions and billing use the owner.
+   */
+  apiKeyModelAdmission?: ApiKeyModelAdmission;
   /**
    * Generic retrieval-exclusion filter for the knowledge tools (search + retrieve arms),
    * resolved from the session and threaded down via the tool-builder deps (mirrors
@@ -481,6 +498,14 @@ export interface ToolContext {
    * deployment with no decision provider) means the tool refuses rather than answering un-billed.
    */
   decide?: DecideToolFn;
+  /**
+   * The signed-in user's Slack read access for the Slack tools (search_messages, read_message,
+   * read_thread, find_user), bound to their own Slack user token. Injected because the Slack client
+   * and the token store live in the app tier. Hosts set it only on a `session` turn whose Slack
+   * link is `connected` (resolveSlackAssistant in server-utils); absent, those tools are not
+   * offered (buildSharedTools) and refuse if called.
+   */
+  slackAssistant?: SlackAssistantBackend;
   imageProcessorLambdaName?: string; // Lambda function name for image processing (edit_image, image_generation)
   /**
    * List of allowed directories for file operations.

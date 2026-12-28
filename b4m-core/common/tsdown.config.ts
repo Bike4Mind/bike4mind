@@ -9,6 +9,8 @@ export default defineConfig({
     'src/utils/frontmatter.ts',
     'src/modelHub/index.ts',
     'src/status/index.ts',
+    'src/slack/userLink.ts',
+    'src/slack/assistantTools.ts',
     'src/types/entities/RapidReplyTypes.ts',
     'src/types/entities/UserTypes.ts',
   ],

@@ -152,7 +152,7 @@ export async function listLakeFeed(
       read: async (before, n) =>
         (await db.dataLakeResearchRuns.listFinishedBefore(lake.id, { before, limit: n })).map((run): Row => ({
           source: 'run',
-          key: keyOf(run),
+          key: keyOf({ createdAt: run.completedAt as Date, id: run.id }),
           run,
         })),
     },

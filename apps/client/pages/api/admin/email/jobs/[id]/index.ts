@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { emailJobRepository, emailTemplateRepository } from '@bike4mind/database';
+import { withNewsletterTemplateAttachment } from '@server/email/withNewsletterTemplateAttachment';
 import {
   ApiKeyScope,
   EMAIL_CAMPAIGNS_MANAGE,
@@ -190,7 +191,7 @@ const handler = adminApi({
     };
     const guardWrite = changesContent || changesSendTarget;
     const updated = guardWrite
-      ? await emailJobRepository.updateIfCurrent(existing, changes)
+      ? await withNewsletterTemplateAttachment(template, () => emailJobRepository.updateIfCurrent(existing, changes))
       : await emailJobRepository.update({ id, ...changes });
     if (guardWrite && !updated) {
       throw new ConflictError('The campaign changed while it was being saved. Reload it before saving again.');

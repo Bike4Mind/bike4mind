@@ -141,7 +141,7 @@ Add project-wide AI context that applies to all conversations.
 
 ### What Are System Prompts?
 
-System prompts are instructions or context given to AI before your conversation. When you open a notebook from the project and send a message, the project's enabled system prompts, project files, and files linked to the project's other notebooks are added to the AI's context.
+System prompts are instructions or context given to AI before your conversation. When you send a message in a notebook that belongs to the project, the project's enabled system prompts, project files, and files linked to the project's other notebooks are added to the AI's context. This works however you open the notebook: from the project page, the sidebar, search or a direct link.
 
 ### Adding System Prompts
 
@@ -193,7 +193,7 @@ Click the menu on a project card to:
 
 ### With Notebooks
 
-- **Open notebooks from the project** - Project context applies to chats started from the project page
+- **Keep a notebook in one project** - Project context then applies however you open the notebook
 
 ---
 
@@ -202,6 +202,8 @@ Click the menu on a project card to:
 ### Can a notebook be in multiple projects?
 
 Yes, notebooks can belong to multiple projects. This is useful when a conversation is relevant to several initiatives.
+
+If you have access to more than one of those projects, open the notebook from the page of the project you want to use. Opened any other way, it gets no project context, because Bike4Mind cannot tell which project you mean.
 
 ### What happens when I delete a project?
 

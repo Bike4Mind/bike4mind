@@ -62,7 +62,7 @@ There are 4 slots. An empty slot shows **+ Add**. Select it to fill the slot, th
 
 | Setting | Description |
 |---------|-------------|
-| **Model** | Choose a model from the models you can access. The slot shows the model's context window and max output |
+| **Model** | Opens the same model picker as chat. Older models are under **Older models** in each provider group. The slot shows the model's context window and max output |
 | **Temperature** | Response creativity, 0 to 2 (default 0.7) |
 | **Max Tokens** | Limit response length (default 4096) |
 | **Top P (0-1)** | Nucleus sampling |

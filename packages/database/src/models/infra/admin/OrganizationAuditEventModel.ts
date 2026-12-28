@@ -26,6 +26,9 @@ export const ORGANIZATION_AUDIT_ACTIONS = [
   'library.pinned',
   'library.unpinned',
   'library.removed',
+  'official_post.published',
+  'official_post.updated',
+  'official_post.unpublished',
 ] as const;
 
 export type OrganizationAuditAction = (typeof ORGANIZATION_AUDIT_ACTIONS)[number];

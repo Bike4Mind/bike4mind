@@ -5,6 +5,7 @@ import { billingLandingHref } from '@client/app/utils/billingDeepLink';
 import { allowedCheckoutReturn, checkoutCallbackUrl } from '@client/app/utils/checkoutReturn';
 import { getErrorMessage } from '@client/app/utils/error';
 import { ExternalLinks } from '@client/app/utils/externalLinks';
+import { K2_PLUS_MONTHLY_PRICE_ID, K2_PLUS_YEARLY_PRICE_ID } from '@bike4mind/server-utils/lib/entitlements/registry';
 import { PROFESSIONAL_PRICE_ID, SUBSCRIPTION_PLANS_MAP } from '@bike4mind/server-utils/lib/userSubscriptions/constants';
 import { Button, Card, LinearProgress, Stack, Typography } from '@mui/joy';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
@@ -13,6 +14,8 @@ import { useEffect } from 'react';
 /** Plan names a link may use instead of a Stripe price id, so an app outside this repo never carries one. */
 export const CHECKOUT_PLAN_ALIASES: Readonly<Record<string, () => string>> = {
   professional: () => PROFESSIONAL_PRICE_ID,
+  'k2plus-monthly': () => K2_PLUS_MONTHLY_PRICE_ID,
+  'k2plus-yearly': () => K2_PLUS_YEARLY_PRICE_ID,
 };
 
 /** Returns the price id `plan` names: an alias resolved, anything else as given. */

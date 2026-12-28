@@ -9,6 +9,9 @@ import { MEMORY_PROJECTS_FOLDER } from '../project/memory';
 import { COMMAND_DIRS } from '../skills/SkillCatalog';
 import {
   configFolders,
+  fitsSandboxedConfigFolder,
+  inWorkingStateFolder,
+  isCreatableWorkingState,
   isConfigFolder,
   placeForm,
   protectedPlaceAt,
@@ -81,6 +84,13 @@ describe('the protected-places table', () => {
     expect(at('alias')).toBeDefined();
   });
 
+  // Only the shell check releases a missing one, and only for the sandbox that can create it (shellTools.ts).
+  it('protects the name of a working-state folder until the folder exists', () => {
+    expect(at('todos')).toBeUndefined();
+    rmSync(join(base, CONFIG_FOLDER, 'todos'), { recursive: true });
+    for (const name of ['todos', 'Todos', 'todos-x']) expect(at(name)?.name, name).toEqual({ otherFiles: true });
+  });
+
   it('protects a file even when a folder of that name is expected elsewhere', () => {
     writeFileSync(join(base, CONFIG_FOLDER, 'notes'), 'x');
     expect(at('notes')).toBeDefined();
@@ -111,6 +121,61 @@ describe('the protected-places table', () => {
       expect(place.loader.length).toBeGreaterThan(0);
       expect(['code', 'permissions', 'instructions', 'credentials']).toContain(place.kind);
     }
+  });
+});
+
+describe('inWorkingStateFolder', () => {
+  const inside = (...parts: string[]) => inWorkingStateFolder(folder, placeForm(join(base, CONFIG_FOLDER, ...parts)));
+
+  it('holds for a working-state folder, in any letter case, and below it', () => {
+    expect(inside('orchestrations')).toBe(true);
+    expect(inside('Orchestrations')).toBe(true);
+    expect(inside('todos', 'a', 'b.json')).toBe(true);
+  });
+
+  it.each([['orchestrations-x'], ['orchestrations.'], ['todos '], ['plans'], ['settings.json'], ['skills', 'todos']])(
+    'does not hold for %s',
+    (...parts) => {
+      expect(inside(...parts)).toBe(false);
+    }
+  );
+
+  it('does not hold for the config folder itself or a path outside it', () => {
+    expect(inWorkingStateFolder(folder, folder)).toBe(false);
+    expect(inWorkingStateFolder(folder, placeForm(join(base, 'todos')))).toBe(false);
+    expect(inWorkingStateFolder(folder, `${folder}-x/todos`)).toBe(false);
+    // As long as the folder, so only the check that the path is inside it tells them apart.
+    expect(inWorkingStateFolder(folder, `${folder.slice(0, -1)}z/todos`)).toBe(false);
+  });
+});
+
+describe('what the sandbox can create in a config folder', () => {
+  const at = (...parts: string[]) => placeForm(join(base, CONFIG_FOLDER, ...parts));
+  const creatable = (...parts: string[]) => isCreatableWorkingState(folder, at(...parts));
+  const onDisk = (name: string) => join(base, CONFIG_FOLDER, name);
+
+  beforeEach(() => {
+    for (const name of ['todos', 'orchestrations']) rmSync(onDisk(name), { recursive: true });
+  });
+
+  it('creates working state in a folder that is absent or real', () => {
+    expect(creatable('todos', 'a')).toBe(true);
+    mkdirSync(onDisk('todos'));
+    expect(creatable('todos', 'a')).toBe(true);
+  });
+
+  it('creates nothing where the working-state folder is a file or a link, or below a Claude folder', () => {
+    expect(creatable('todos', '.Claude', 'skills')).toBe(false);
+    writeFileSync(onDisk('todos'), 'x');
+    symlinkSync(join(base, 'nowhere'), onDisk('orchestrations'));
+    expect(creatable('todos')).toBe(false);
+    expect(creatable('orchestrations', 'a')).toBe(false);
+  });
+
+  it('fits a path under an existing folder, but not a new unlisted one', () => {
+    expect(fitsSandboxedConfigFolder(folder, at('plans', 'a'))).toBe(true);
+    expect(fitsSandboxedConfigFolder(folder, at('todos'))).toBe(true);
+    expect(fitsSandboxedConfigFolder(folder, at('plans-new', 'sub'))).toBe(false);
   });
 });
 

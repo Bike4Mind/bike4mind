@@ -82,6 +82,7 @@ const input = (cases: UnreviewedCase[], overrides: Partial<ClearCaseDigestInput>
   ),
   truncated: false,
   windowHours: 24,
+  stillActiveCount: 0,
   toAppUrl: path => `${APP}${path}`,
   ...overrides,
 });
@@ -111,6 +112,21 @@ describe('buildClearCaseDigest', () => {
         `<${APP}/admin?tab=shadow-detections|Open Detections>`,
       ].join('\n')
     );
+  });
+
+  it('adds a linked count of the accounts still active in confirmed cases', () => {
+    const text = buildClearCaseDigest(input([entry('a', abuse('linked'))], { stillActiveCount: 3 }))!;
+
+    expect(text.split('\n')).toContain(
+      `<${APP}/admin?tab=shadow-detections|3 accounts in confirmed abuse cases are still active>`
+    );
+  });
+
+  it('posts for still-active accounts alone, without claiming cases to review', () => {
+    const text = buildClearCaseDigest(input([entry('b', needsReview)], { stillActiveCount: 1 }))!;
+
+    expect(text).toContain('1 account in a confirmed abuse case is still active');
+    expect(text).not.toContain('to review*');
   });
 
   it('never carries an unmasked address or account detail beyond the masked email', () => {

@@ -131,15 +131,14 @@ const handler = baseApi({ requiredScopes: FILES_READ_OR_WRITE_SCOPES })
             await adjustOwnerStorageInSession(owner, bytes, session);
           }
 
-          await Promise.all([
-            user.save({ session }),
-            FabFile.deleteMany(ownedFilter, { session }),
-            // includeDeleted: the grant must also leave soft-deleted shares, or restoring one
-            // (e.g. a data-lake undelete) would hand the caller's access back.
-            FabFile.updateMany(sharedInFilter, { $pull: { users: { userId } } }, { session }).setOptions({
-              includeDeleted: true,
-            }),
-          ]);
+          // One at a time: MongoDB does not support parallel operations in a transaction.
+          await user.save({ session });
+          await FabFile.deleteMany(ownedFilter, { session });
+          // includeDeleted: the grant must also leave soft-deleted shares, or restoring one
+          // (e.g. a data-lake undelete) would hand the caller's access back.
+          await FabFile.updateMany(sharedInFilter, { $pull: { users: { userId } } }, { session }).setOptions({
+            includeDeleted: true,
+          });
 
           if (files.length > 0) {
             await deleteStoredObjectsAfterCommit(

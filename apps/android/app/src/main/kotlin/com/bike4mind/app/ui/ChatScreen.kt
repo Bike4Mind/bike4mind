@@ -284,7 +284,7 @@ fun ChatRoute(
     }
     handoff?.let { (picked, text) ->
         val controller = remember(picked) { graph.obligationHandoff() }
-        ObligationConfirmSheet(controller, picked.file, text, onClose = { handoff = null })
+        ObligationConfirmRoute(controller, picked.file, text, onClose = { handoff = null })
     }
 }
 

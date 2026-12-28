@@ -23,16 +23,6 @@ interface ListTemplatesParams {
   category?: EmailCategory;
 }
 
-export const useEmailTemplates = (params: ListTemplatesParams = {}) => {
-  return useQuery<PaginatedResponse<IEmailTemplateDocument>>({
-    queryKey: ['email-templates', params],
-    queryFn: async () => {
-      const response = await api.get('/api/admin/email/templates', { params });
-      return response.data;
-    },
-  });
-};
-
 /** The From and Reply-To a campaign using the template sends with; mirrors server-utils mailer/sender.ts. */
 export interface ResolvedCampaignSender {
   from: string;
@@ -41,8 +31,20 @@ export interface ResolvedCampaignSender {
   ignoredReason?: string;
 }
 
+export type EmailTemplateWithSender = IEmailTemplateDocument & { resolvedSender?: ResolvedCampaignSender };
+
+export const useEmailTemplates = (params: ListTemplatesParams = {}) => {
+  return useQuery<PaginatedResponse<EmailTemplateWithSender>>({
+    queryKey: ['email-templates', params],
+    queryFn: async () => {
+      const response = await api.get('/api/admin/email/templates', { params });
+      return response.data;
+    },
+  });
+};
+
 export const useEmailTemplate = (id: string) => {
-  return useQuery<IEmailTemplateDocument & { resolvedSender?: ResolvedCampaignSender }>({
+  return useQuery<EmailTemplateWithSender>({
     queryKey: ['email-template', id],
     queryFn: async () => {
       const response = await api.get(`/api/admin/email/templates/${id}`);

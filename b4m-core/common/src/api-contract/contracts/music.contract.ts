@@ -5,8 +5,9 @@ import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 import { musicRequestSchema } from '../../musicGeneration';
 import {
   ApiErrorSchema,
+  FREE_TIER_FORBIDDEN_NOTE,
+  FreeTierMeteredForbiddenErrorSchema,
   InsufficientCreditsErrorSchema,
-  MeteredForbiddenErrorSchema,
   SPEND_FROZEN_FORBIDDEN_NOTE,
 } from '../../schemas/chat';
 import { generatedAudioResponseSchema, generatedAudioTooLargeSchema } from '../../generatedAudio';
@@ -52,8 +53,8 @@ export const generateMusicContract = defineEndpoint({
     403: {
       description:
         'The API key lacks the `ai:generate` scope (`required_scopes` names it), or the account is suspended ' +
-        `(\`errorCode: account_suspended\`). ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
-      schema: MeteredForbiddenErrorSchema,
+        `(\`errorCode: account_suspended\`). ${FREE_TIER_FORBIDDEN_NOTE} ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
+      schema: FreeTierMeteredForbiddenErrorSchema,
     },
     422: {
       description:

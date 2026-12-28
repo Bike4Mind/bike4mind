@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FILE_EMBEDDING_USER_TOKENS_PER_WINDOW_DEFAULT } from '@bike4mind/common';
 import { invalidateSettingsCache } from '@bike4mind/utils';
 import {
+  assertFileEmbeddingNotPaused,
   enforceFileEmbeddingSpendWindow,
   resetFileEmbeddingSpendWindow,
   FileEmbeddingLimitResolutionError,
@@ -325,6 +326,20 @@ describe('enforceFileEmbeddingSpendWindow', () => {
     await reserve('u1', 400, 1, 'file-1:def');
 
     expect(cache.windows.get(fileEmbeddingWindowCacheKeys('u1').tokens)?.count).toBe(800);
+  });
+});
+
+describe('assertFileEmbeddingNotPaused', () => {
+  const check = (settings: Record<string, unknown>) =>
+    assertFileEmbeddingNotPaused({ adminSettings: makeAdminSettings(settings as never) as never });
+
+  it('refuses when either window limit is zero', async () => {
+    await expect(check({ fileEmbeddingUserTokensPerWindow: 0 })).rejects.toMatchObject({ reason: 'paused' });
+    await expect(check({ fileEmbeddingUserBudgetPerWindowUsd: 0 })).rejects.toMatchObject({ reason: 'paused' });
+  });
+
+  it('allows work under the default limits', async () => {
+    await expect(check({})).resolves.toBeUndefined();
   });
 });
 

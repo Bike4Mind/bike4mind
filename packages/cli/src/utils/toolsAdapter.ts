@@ -24,7 +24,9 @@ import type { CheckpointStore } from '../storage/CheckpointStore.js';
 import type { InteractionMode } from '../bootstrap/types.js';
 import { wrapTools, type AgentContext, type WrapToolDeps } from '../tools/gateway/index.js';
 
+import { SLACK_ASSISTANT_READ_TOOL_NAMES } from '@bike4mind/common/slack/assistantTools';
 import { hasDecisionModels } from './decisionModelProbe.js';
+import { isSlackConnected } from './slackConnectionProbe.js';
 
 /**
  * Simple CLI-friendly storage adapter
@@ -394,11 +396,17 @@ export async function generateCliTools(
   // Apply the caller's restriction before probing: a denied tool should not add network work.
   const normalizedAllowed = toolFilter?.allowedTools?.map(normalizeToolName);
   const normalizedDenied = toolFilter?.deniedTools?.map(normalizeToolName);
-  const allowsDecide =
+  const mayOffer = (name: string): boolean =>
     !apiClient.signedOut &&
-    !normalizedDenied?.includes('decide') &&
-    (!normalizedAllowed?.length || normalizedAllowed.includes('decide'));
-  if (allowsDecide && (await hasDecisionModels(apiClient))) enabledB4mToolNames.push('decide');
+    !normalizedDenied?.includes(name) &&
+    (!normalizedAllowed?.length || normalizedAllowed.includes(name));
+  const slackToolNames = SLACK_ASSISTANT_READ_TOOL_NAMES.filter(mayOffer);
+  const [decideAvailable, slackConnected] = await Promise.all([
+    mayOffer('decide') && hasDecisionModels(apiClient),
+    slackToolNames.length > 0 && isSlackConnected(apiClient),
+  ]);
+  if (decideAvailable) enabledB4mToolNames.push('decide');
+  if (slackConnected) enabledB4mToolNames.push(...slackToolNames);
 
   // Filter the CLI-safe shared tools to only CLI-enabled ones, then merge with all
   // CLI-only tools. `cliSharedTools` (from the services cliTools entry) exposes just

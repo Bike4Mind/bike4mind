@@ -13,6 +13,7 @@ vi.mock('@bike4mind/server-utils/utils/adminAudit', () => ({
 vi.hoisted(() => {
   process.env.S3_PRESIGN_ENDPOINT = 'http://localhost:9000';
   process.env.SERVER_DOMAIN = 'example.test';
+  process.env.SEED_STAGE_NAME = 'shared-dev';
 });
 
 const mockRefs = vi.hoisted(() => ({
@@ -65,6 +66,7 @@ function mocks(body: Record<string, unknown> = {}) {
 afterAll(() => {
   delete process.env.S3_PRESIGN_ENDPOINT;
   delete process.env.SERVER_DOMAIN;
+  delete process.env.SEED_STAGE_NAME;
 });
 
 describe('PUT /api/modals/[id] - video', () => {

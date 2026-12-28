@@ -1,5 +1,5 @@
 /**
- * Checkout started from another Bike4Mind app, which sends the buyer back to that app afterwards.
+ * Checkout started from another app (a Bike4Mind one, or K2 Kanji), which sends the buyer back to that app afterwards.
  *
  * `/subscriptions/checkout?plan=<plan>&return_to=<url>`: `plan` is a Stripe price id, or a name in
  * CHECKOUT_PLAN_ALIASES (routes/subscriptions/checkout.tsx) so an app outside this repo never has to
@@ -11,7 +11,7 @@
  */
 
 /** Apps a checkout may return to. Exact origins, https only. */
-export const CHECKOUT_RETURN_ORIGINS: readonly string[] = ['https://paintbox.bike4mind.com'];
+export const CHECKOUT_RETURN_ORIGINS: readonly string[] = ['https://paintbox.bike4mind.com', 'https://k2kanji.com'];
 
 /** The query parameter the return target rides on through Stripe and back. */
 export const CHECKOUT_RETURN_PARAM = 'checkout_return_to';

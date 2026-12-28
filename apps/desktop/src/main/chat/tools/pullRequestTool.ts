@@ -7,8 +7,10 @@ export const SET_SESSION_PULL_REQUEST_TOOL_NAME = 'set_session_pull_request';
  * does. Every check is PrMonitor's own (see bindForAgent and dismiss), so the agent cannot bind
  * anything the user's path would refuse.
  *
- * Not gated: it changes only what this app shows, which the user can undo from the bar, and the
- * one GitHub read it causes is the same read a detected PR causes unasked.
+ * Not gated: it changes what this app shows, which the user can undo from the bar, and the one
+ * GitHub read it causes is the same read a detected PR causes unasked. It also picks which PR
+ * "merge it" names (statedConsent.ts), so a PR bound after the user's message never counts there
+ * (ChatService.chatPlace compares `boundAt` with the message's time).
  */
 export const setSessionPullRequest: ToolDefinition = {
   schema: {

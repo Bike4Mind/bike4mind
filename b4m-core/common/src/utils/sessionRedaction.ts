@@ -41,7 +41,7 @@ export type ClientSession<T> = Omit<T, ServerOwnedSessionField>;
  *
  * Returns a SHALLOW COPY with the fields removed - it MUST NOT mutate the input. The
  * same in-memory session object is read for `systemPromptText` before being returned in
- * some handlers (e.g. `/api/ai/llm` reads it at request time, then responds), and the
+ * some handlers (e.g. a chat route reads it at request time, then responds), and the
  * completion engine shares the `findById`/`toJSON` plain-object reads with client routes.
  * Mutating in place would starve the engine of the prompt.
  *

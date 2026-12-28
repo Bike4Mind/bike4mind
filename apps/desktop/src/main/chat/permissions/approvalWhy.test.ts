@@ -49,7 +49,7 @@ describe('askedForOf, one row of the mapping each', () => {
   it('uses the prompt code whose effect matches the part', () => {
     const prompt = promptWith(['signed-in-site', 'sandbox-escape'], {
       auto: ['signed-in-site', 'sandbox-escape'],
-      full: ['sandbox-escape'],
+      full: [],
     });
     expect(askedFor('auto', [call(['identity'])], prompt)).toEqual(['signed-in-site']);
     expect(askedFor('auto', [call(['escape'])], prompt)).toEqual(['sandbox-escape']);

@@ -7,6 +7,7 @@ import {
   moderationThrottleKey,
   applyModerationHit,
   moderationEscalationAlert,
+  isModerationBlock,
   isModerationStrike,
   isWelfareHit,
   moderationStrikeWarning,
@@ -88,6 +89,25 @@ describe('moderationPolicy - isModerationStrike', () => {
     expect(
       isModerationStrike({ categories: ['self-harm', 'violence'], scores: { 'self-harm': 0.9, violence: 0.8 } })
     ).toBe(true);
+  });
+});
+
+describe('moderationPolicy - isModerationBlock', () => {
+  it.each([
+    ['a weak flag', { categories: ['violence'], scores: { violence: 0.3 } }, false],
+    ['a flag at the floor', { categories: ['violence'], scores: { violence: 0.7 } }, true],
+    ['a strong flag', { categories: ['violence'], scores: { violence: 0.9 } }, true],
+    ['a flag with no score', { categories: ['violence'] }, true],
+    ['a weak welfare flag', { categories: ['self-harm'], scores: { 'self-harm': 0.1 } }, true],
+    ['a weak severe flag', { categories: ['sexual/minors'], scores: { 'sexual/minors': 0.1 } }, true],
+    ['a provider refusal', { categories: [] }, true],
+    [
+      'one of two categories over the floor',
+      { categories: ['violence', 'hate'], scores: { violence: 0.2, hate: 0.8 } },
+      true,
+    ],
+  ])('%s -> %s', (_label, flag, expected) => {
+    expect(isModerationBlock(flag)).toBe(expected);
   });
 });
 

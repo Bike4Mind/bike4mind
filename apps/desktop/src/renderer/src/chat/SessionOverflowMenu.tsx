@@ -17,6 +17,7 @@ import {
 } from './SessionExportMenuItems';
 import { SessionArtifactMenuItems } from './SessionArtifactMenuItems';
 import type { SessionArtifact } from './sessionArtifacts';
+import { ShowInTownItem } from './town/ShowInTownItem';
 import type { SessionCopyKind } from './useSessionCopy';
 
 /**
@@ -27,11 +28,14 @@ import type { SessionCopyKind } from './useSessionCopy';
 export function SessionOverflowMenu({
   onCopy,
   onExport,
+  onShowInTown,
   artifactActions,
 }: {
   onCopy: (kind: SessionCopyKind) => void;
   /** Absent hides Export and Copy as Markdown, which only Desktop's own sessions can do. */
   onExport?: (format: ChatSessionExportFormat) => void;
+  /** Absent for a session the Town does not show, or while the Town is not offered. */
+  onShowInTown?: () => void;
   artifactActions?: {
     artifacts: readonly SessionArtifact[];
     onOpen: (entry: SessionArtifact) => void;
@@ -83,6 +87,9 @@ export function SessionOverflowMenu({
           />
         ) : (
           [
+            ...(onShowInTown
+              ? [<ShowInTownItem key="show-in-town" onShow={onShowInTown} testId="chat-header-show-in-town-btn" />]
+              : []),
             ...(onExport
               ? [
                   <SessionExportEntryItem

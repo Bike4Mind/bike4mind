@@ -20,6 +20,7 @@
  * Self-host: the worker runs `runQuestTimeoutSweep` on the same cadence (apps/workers/src/selfhost/questTimeoutSweep.ts).
  */
 
+import { turnStopNow } from '@bike4mind/common';
 import { settleFeatureOperationFromQuest } from '@bike4mind/server-utils/analytics/featureOperations';
 import { connectDB, questRepository } from '@bike4mind/database';
 import { QUESTS_NAMESPACE, QUEST_METRICS, type QuestMetricName } from '@bike4mind/infra';
@@ -121,7 +122,10 @@ async function sweepQuestTimeouts({ emitMetrics = true } = {}) {
       // above and this write, and an unconditional patch would replace its real
       // answer with the timeout error. Counting only the writes that matched also
       // keeps the metric honest about what this run actually changed.
-      const applied = await questRepository.settleIfUnfinished(quest.id, recovery);
+      const applied = await questRepository.settleIfUnfinished(quest.id, {
+        ...recovery,
+        turnStop: turnStopNow('worker_lost'),
+      });
       if (applied) {
         recovered++;
         // Error level, not warn: a stuck quest is a user-visible failure LiveOps must see in the

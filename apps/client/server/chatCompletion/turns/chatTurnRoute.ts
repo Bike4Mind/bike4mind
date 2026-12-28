@@ -32,6 +32,7 @@ import {
   type ChatToolMode,
   type RequestBodyOf,
   type SimplifiedChatRequest,
+  turnStopNow,
 } from '@bike4mind/common';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
 import { isApiKeyAuth } from '@server/middlewares/apiKeyAuth';
@@ -161,7 +162,10 @@ async function handleChat(
       logger: req.logger,
     });
     // A free account must not start on a paid-only admin default.
-    model = await resolveCallerDefaultModel(resolved.model, req.user, req.logger, { organizationId });
+    model = await resolveCallerDefaultModel(resolved.model, req.user, req.logger, {
+      organizationId,
+      viaApiKey: Boolean(req.apiKeyInfo),
+    });
     // Self-host, no-explicit-model guard: apiKeys/models are populated only on self-host.
     // If even the resolved default is unusable (no provider key and no local model), fail
     // fast with actionable guidance instead of a cryptic backend error deep in the pipeline.
@@ -329,6 +333,7 @@ async function handleChat(
           processService.process({
             body: {
               ...internalRequest,
+              projectId: invokeService.resolvedProjectId,
               ...(invokeService.autoNameDispatched ? { autoNameDispatched: true } : {}),
               questId: quest.id,
               userId: req.user.id,
@@ -404,7 +409,10 @@ async function handleChat(
         { ...(persistedQuest ?? quest), reply: quest.reply, replies: quest.replies },
         TIMED_OUT_RUN
       );
-      const settled = await questRepository.settleIfUnfinished(quest.id, recovery);
+      const settled = await questRepository.settleIfUnfinished(quest.id, {
+        ...recovery,
+        turnStop: turnStopNow('caller_deadline'),
+      });
       req.logger.warn(`POST /api/chat wait=true turn for quest ${quest.id} ran past its deadline`, {
         outcome: turn.outcome,
         settled,

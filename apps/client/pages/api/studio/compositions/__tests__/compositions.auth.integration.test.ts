@@ -252,6 +252,7 @@ describe('/api/studio/compositions auth paths (real baseApi chain)', () => {
 
       const item = await call(itemHandler, { method: 'GET', headers: headers(), id: OWNED_ID });
       expect(item.status).toBe(200);
+      expect(item.body).toMatchObject({ supportsLocalMedia: true });
       expect((item.body as { composition: { id: string; title: string } }).composition).toMatchObject({
         id: OWNED_ID,
         title: 'Spring ad',

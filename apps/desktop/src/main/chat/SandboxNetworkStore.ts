@@ -3,14 +3,18 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import type { SandboxNetworkListScope, SandboxNetworkSettings } from '@shared/chat';
 import { registerProtectedWrite } from './tools/sandbox';
-import { DEFAULT_ALLOWED_HOSTS, discoverRemoteHosts, validateHostInput } from './tools/sandboxHosts';
+import { DEFAULT_ALLOWED_HOSTS, discoverRemoteHosts, repositoryOf, validateHostInput } from './tools/sandboxHosts';
 import type { AllowedHost } from './tools/sandboxProxy';
 
 export const SANDBOX_NETWORK_FILE = 'sandbox-network.json';
 
-type Stored = { enabled?: boolean; user: string[]; projects: Record<string, string[]> };
-
-const EMPTY: Stored = { user: [], projects: {} };
+type Stored = {
+  enabled?: boolean;
+  user: string[];
+  projects: Record<string, string[]>;
+  /** Recorded git remote hosts by project folder and by repository (`fixRemoteHosts`); an empty list is a record too. */
+  remotes: Record<string, string[]>;
+};
 
 function validHosts(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -26,30 +30,33 @@ export function projectKey(path: string): string {
   return resolve(path);
 }
 
-function parse(raw: unknown): Stored {
-  if (typeof raw !== 'object' || raw === null) return { ...EMPTY, projects: {} };
-  const record = raw as Record<string, unknown>;
-  const projects: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
-  if (typeof record.projects === 'object' && record.projects !== null && !Array.isArray(record.projects)) {
-    for (const [path, hosts] of Object.entries(record.projects)) {
-      if (!isAbsolute(path)) continue;
-      const key = projectKey(path);
-      const merged = validHosts([...(projects[key] ?? []), ...(Array.isArray(hosts) ? hosts : [])]);
-      if (merged.length > 0) projects[key] = merged;
-    }
+function hostsByPath(value: unknown): Record<string, string[]> {
+  const lists = Object.create(null) as Record<string, string[]>;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return lists;
+  for (const [path, hosts] of Object.entries(value)) {
+    if (!isAbsolute(path)) continue;
+    const key = projectKey(path);
+    lists[key] = validHosts([...(lists[key] ?? []), ...(Array.isArray(hosts) ? hosts : [])]);
   }
+  return lists;
+}
+
+function parse(raw: unknown): Stored {
+  if (typeof raw !== 'object' || raw === null) return { user: [], projects: {}, remotes: {} };
+  const record = raw as Record<string, unknown>;
   return {
     ...(typeof record.enabled === 'boolean' ? { enabled: record.enabled } : {}),
     user: validHosts(record.user),
-    projects,
+    projects: Object.fromEntries(Object.entries(hostsByPath(record.projects)).filter(([, hosts]) => hosts.length > 0)),
+    remotes: hostsByPath(record.remotes),
   };
 }
 
 /**
  * The sandbox network allowlist additions (docs/sandbox-network-design.md 4.3): a list for every project and
- * one per project path, plus the `sandboxNetwork` preference. Only the main process writes this file, and the
- * profiles in tools/sandbox.ts deny writes to it. A file that cannot be read or parsed counts as empty, so a
- * damaged file never adds a host; the next write replaces it.
+ * one per project path, the recorded remote hosts, plus the `sandboxNetwork` preference. Only the main process
+ * writes this file, and the profiles in tools/sandbox.ts deny writes to it. A file that cannot be read or parsed
+ * counts as empty; the next write replaces it.
  */
 export class SandboxNetworkStore {
   private cache: Stored | null = null;
@@ -60,7 +67,8 @@ export class SandboxNetworkStore {
     private readonly filePath: string,
     /** Whether this build is a prerelease: the default for `sandboxNetwork`. */
     private readonly prerelease: boolean,
-    private readonly discover: (project: string) => Promise<string[]> = discoverRemoteHosts
+    private readonly discover: (project: string) => Promise<string[]> = discoverRemoteHosts,
+    private readonly repository: (project: string) => Promise<string | null> = repositoryOf
   ) {
     // The profiles in tools/sandbox.ts deny every command writes to this file; only this class changes it.
     registerProtectedWrite(filePath);
@@ -105,11 +113,32 @@ export class SandboxNetworkStore {
     await this.update(({ enabled: _previous, ...rest }) => ({ ...rest, ...(enabled === null ? {} : { enabled }) }));
   }
 
-  /** What the proxy matches for a project: the defaults, the project's remotes, then both added lists. */
+  /**
+   * Records the hosts of a project's git remotes, once: the first turn in the project awaits it before any tool runs,
+   * and later calls, chats and launches keep that record. Every worktree and subfolder of a repository shares the
+   * record of the first one used. A read that fails records no hosts, since a later read could not be told apart
+   * from a changed config.
+   */
+  async fixRemoteHosts(rawProject: string): Promise<void> {
+    const project = projectKey(rawProject);
+    if ((await this.load()).remotes[project]) return;
+    const found = await this.repository(project);
+    const repository = found === null ? project : projectKey(found);
+    const discovered = (await this.load()).remotes[repository] ?? (await this.discover(project));
+    await this.update(current => {
+      if (current.remotes[project]) return current;
+      const hosts = current.remotes[repository] ?? validHosts(discovered);
+      // Cached before the write, so a write that fails still leaves this launch with the first record.
+      this.cache = { ...current, remotes: { ...current.remotes, [repository]: hosts, [project]: hosts } };
+      return this.cache;
+    });
+  }
+
+  /** What the proxy matches for a project: the defaults, its recorded remote hosts, then both added lists. */
   async effectiveAllowlist(rawProject?: string): Promise<AllowedHost[]> {
     const project = rawProject && projectKey(rawProject);
     const stored = await this.load();
-    const remotes = project ? await this.discover(project) : [];
+    const remotes = project ? (stored.remotes[project] ?? []) : [];
     const added = [...stored.user, ...(project ? (stored.projects[project] ?? []) : [])];
     const hosts = [...remotes, ...added].map(host => ({ host }));
     return [...DEFAULT_ALLOWED_HOSTS, ...hosts];

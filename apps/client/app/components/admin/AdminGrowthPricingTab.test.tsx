@@ -318,11 +318,11 @@ describe('AdminGrowthPricingTab', () => {
       expect(row).toContain(pack.credits.toLocaleString('en-US'));
     }
     for (const plan of [...SUBSCRIPTION_PLANS, TEAM_PLAN]) {
-      expect(within(panel).getByTestId(`admin-catalog-plan-row-${plan.name}`)).toBeTruthy();
+      expect(within(panel).getByTestId(`admin-catalog-plan-row-${plan.name}-${plan.interval}`)).toBeTruthy();
     }
-    expect(within(panel).getByTestId(`admin-catalog-plan-row-${TEAM_PLAN.name}`).textContent).toContain(
-      '1,234 credits per seat, 3-40 seats'
-    );
+    expect(
+      within(panel).getByTestId(`admin-catalog-plan-row-${TEAM_PLAN.name}-${TEAM_PLAN.interval}`).textContent
+    ).toContain('1,234 credits per seat, 3-40 seats');
     for (const role of ['textbox', 'spinbutton', 'checkbox', 'switch']) {
       expect(within(panel).queryAllByRole(role)).toHaveLength(0);
     }
@@ -332,7 +332,7 @@ describe('AdminGrowthPricingTab', () => {
     serverSettings = undefined;
     renderTab();
 
-    expect(screen.getByTestId(`admin-catalog-plan-row-${TEAM_PLAN.name}`).textContent).toContain(
+    expect(screen.getByTestId(`admin-catalog-plan-row-${TEAM_PLAN.name}-${TEAM_PLAN.interval}`).textContent).toContain(
       'Settings could not be loaded'
     );
   });

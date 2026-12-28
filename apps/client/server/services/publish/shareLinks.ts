@@ -4,7 +4,7 @@ import {
   liveShareTokens,
   type PublishedArtifactShareToken,
 } from '@bike4mind/database';
-import { requireEnv, type PublishScopeTier, type PublishVisibility } from '@bike4mind/common';
+import { requireEnv, type PublishedAs, type PublishScopeTier, type PublishVisibility } from '@bike4mind/common';
 import { Types } from 'mongoose';
 import * as z from 'zod';
 import { generateShareToken } from '@server/services/publish';
@@ -92,6 +92,7 @@ interface ShareTokenArtifactLean extends PublicationPolicyContext {
   tier: PublishScopeTier;
   scopeId: string;
   ownerId: string;
+  publishedAs: PublishedAs | null | undefined;
   shareTokens?: PublishedArtifactShareToken[];
   visibility?: string;
   accessGate?: unknown;

@@ -937,6 +937,7 @@ describe('ChatService approval modes', () => {
         await runTool('auto', 'bash_execute', { ...outsideSandbox, cwd: root });
         const asked = await awaitCall('c1', 'awaiting-approval');
         expect(asked.approvalOnceOnly).toBe(true);
+        expect(asked.approvalInAppOnly).toBe(true);
         await answer('once');
         expect(bashExecute.run).toHaveBeenCalledTimes(1);
       });

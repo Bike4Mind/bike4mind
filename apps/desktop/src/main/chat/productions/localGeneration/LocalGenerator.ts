@@ -24,7 +24,7 @@ export interface LocalGenerationRequest {
   durationSeconds: number;
   aspectRatio: '16:9' | '9:16' | '1:1' | string;
   inputPath?: string; // local key frame for clips
-  options?: Record<string, unknown>; // generator-specific, e.g. { voice: 'af_heart' }
+  options?: Record<string, unknown>; // generator-specific, e.g. { voice: 'af_heart' } or { usedAssetIds: [...] }
   workDir: string; // per-run temp dir the generator may write into
   signal: AbortSignal;
 }
@@ -33,6 +33,7 @@ export interface LocalGenerationResult {
   path: string; // absolute file inside workDir
   mimeType: string;
   durationSeconds?: number; // measured, for audio and video
+  assetId?: string; // the library asset it was made from
 }
 
 export interface LocalGeneratorAvailability {

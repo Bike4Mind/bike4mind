@@ -4,6 +4,7 @@ import {
   findMissingUserIds,
   hideDeletedAuthorAnnotations,
   findTransferableOrgArtifacts,
+  PERSONAL_PUBLICATION_FILTER,
   purgeOwnerPublishedArtifacts,
 } from '@bike4mind/database';
 import { deletePublishThumbnails } from '@bike4mind/server-utils/utils/publishThumbnails';
@@ -58,7 +59,9 @@ export async function backfillOrphanedPublishedArtifacts(
     deleteThumbnails = ids => deletePublishThumbnails(ids, { warn: log }),
   } = options;
 
-  const ownerIds = (await PublishedArtifact.distinct<string>('ownerId', { deletedAt: null })).map(String);
+  const ownerIds = (
+    await PublishedArtifact.distinct<string>('ownerId', { ...PERSONAL_PUBLICATION_FILTER, deletedAt: null })
+  ).map(String);
 
   const orphans: string[] = [];
   for (let i = 0; i < ownerIds.length; i += batchSize) {
@@ -70,7 +73,9 @@ export async function backfillOrphanedPublishedArtifacts(
   for (const ownerId of orphans) {
     if (dryRun) {
       const transfers = await findTransferableOrgArtifacts(ownerId);
-      const count = (await PublishedArtifact.countDocuments({ ownerId, deletedAt: null })) - transfers.length;
+      const count =
+        (await PublishedArtifact.countDocuments({ ownerId, ...PERSONAL_PUBLICATION_FILTER, deletedAt: null })) -
+        transfers.length;
       artifacts += count;
       transferred += transfers.length;
       log(

@@ -25,6 +25,10 @@ process.env.NEXT_PUBLIC_STRIPE_PRICE_PRO_TEST ??= 'price_test_professional';
 process.env.NEXT_PUBLIC_STRIPE_PRICE_PRO_PROD ??= 'price_prod_professional';
 process.env.NEXT_PUBLIC_STRIPE_PRICE_LIBONC_TEST ??= 'price_test_libonc_pro';
 process.env.NEXT_PUBLIC_STRIPE_PRICE_LIBONC_PROD ??= 'price_prod_libonc_pro';
+process.env.NEXT_PUBLIC_STRIPE_PRICE_K2PLUS_MONTHLY_TEST ??= 'price_test_k2plus_monthly';
+process.env.NEXT_PUBLIC_STRIPE_PRICE_K2PLUS_MONTHLY_PROD ??= 'price_test_k2plus_monthly_prod';
+process.env.NEXT_PUBLIC_STRIPE_PRICE_K2PLUS_YEARLY_TEST ??= 'price_test_k2plus_yearly';
+process.env.NEXT_PUBLIC_STRIPE_PRICE_K2PLUS_YEARLY_PROD ??= 'price_test_k2plus_yearly_prod';
 
 // Deployment domain (issue #9306). Publish-security host checks and security-scan target
 // URLs derive PUBLISH_HOST / suffix from this; seed it so those modules resolve to the

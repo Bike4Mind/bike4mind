@@ -17,6 +17,7 @@ import {
   ProductionActionSchema,
   STUDIO_COMPOSITION_LIMITS,
   StudioCompositionCreateInputSchema,
+  StudioLocalFileIdSchema,
   StudioShotSchema,
   StudioTimelineSchema,
   type ProductionActionResponse,
@@ -91,12 +92,26 @@ export const productionReorderSchema = z
 export type ProductionReorder = z.infer<typeof productionReorderSchema>;
 
 export const productionRenderRequestSchema = z
-  .object({ id: productionIdSchema, outputIds: z.array(timelineIdSchema).min(1).max(8) })
+  .object({
+    id: productionIdSchema,
+    outputIds: z.array(timelineIdSchema).min(1).max(8),
+    // Leave out the clips kept only on this computer instead of refusing the export.
+    skipLocalMedia: z.boolean().optional(),
+  })
   .strict();
 export type ProductionRenderRequest = z.infer<typeof productionRenderRequestSchema>;
 
 export const productionFileRefSchema = z.object({ fileId: productionIdSchema }).strict();
 export type ProductionFileRef = z.infer<typeof productionFileRefSchema>;
+
+/** A take or clip source to preview: a Library file, or a local file of `productionId` (StudioLocalFileIdSchema). */
+export const productionAssetRefSchema = z
+  .object({
+    fileId: z.union([productionIdSchema, StudioLocalFileIdSchema]),
+    productionId: productionIdSchema.optional(),
+  })
+  .strict();
+export type ProductionAssetRef = z.infer<typeof productionAssetRefSchema>;
 
 export interface ProductionSummary {
   id: string;
@@ -118,6 +133,8 @@ export interface ProductionClip {
   label: string;
   startMs: number;
   durationMs: number;
+  /** Kept only on the computer that made it; an export leaves it out. */
+  localOnly?: boolean;
 }
 
 export interface ProductionVideoTrack {
@@ -140,6 +157,8 @@ export interface ProductionDetail extends ProductionSummary {
   videoTracks: ProductionVideoTrack[];
   /** Voice, music, sfx and caption clips, which this tab shows only as a count. */
   otherClipCount: number;
+  /** Labels of the enabled clips kept only on the computer that made them; an export leaves them out. */
+  localOnlyClips: string[];
   brief: StudioCompositionBrief;
   brandKit: StudioBrandKit;
 }
@@ -334,6 +353,8 @@ export interface ProductionProjectScan {
   logoName?: string;
   /** Whether a static page was found to screenshot. */
   hasPage: boolean;
+  /** Screenshot images found in the folder, used when there is no page to capture. */
+  screenNames?: string[];
 }
 
 export const productionProjectImportSchema = z
@@ -392,7 +413,13 @@ export const productionActionRequestSchema = z
   .strict();
 export type ProductionActionCall = z.infer<typeof productionActionRequestSchema>;
 
-export const productionVariationSchema = z.object({ body: StudioCompositionCreateInputSchema }).strict();
+export const productionVariationSchema = z
+  .object({
+    body: StudioCompositionCreateInputSchema,
+    // The production copied from, so the copy gets its own copies of the source's local files.
+    fromId: productionIdSchema.optional(),
+  })
+  .strict();
 export type ProductionVariation = z.input<typeof productionVariationSchema>;
 
 /** The full production the editor works on; dates as ISO 8601 so it crosses IPC as plain data. */
@@ -406,8 +433,13 @@ export interface ProductionAsset {
   fileName: string;
   mimeType: string;
   mediaKind: StudioFileMediaKind;
-  /** A `b4m-media:` URL, or null when it cannot be previewed: blocked, not a playable type, or over the size cap. */
+  /**
+   * A `b4m-media:` or `b4m-production-media:` URL, or null when it cannot be previewed: blocked, not a playable
+   * type, over the size cap, or a local file that is not on this computer.
+   */
   url: string | null;
+  /** Kept only on the computer that generated it, never uploaded. */
+  localOnly?: boolean;
 }
 
 export interface ProductionSpeechScript {
@@ -427,7 +459,7 @@ export interface ProductionsEditingApi {
   /** Creates the hook-variation copy and answers with it. */
   variation(request: ProductionVariation): Promise<ProductionsResult<ProductionDetail>>;
   /** A Library file a clip or take uses, cached locally for preview (for the app run). */
-  asset(ref: ProductionFileRef): Promise<ProductionsResult<ProductionAsset>>;
+  asset(ref: ProductionAssetRef): Promise<ProductionsResult<ProductionAsset>>;
   speechScript(ref: ProductionFileRef): Promise<ProductionsResult<ProductionSpeechScript | null>>;
   /** A director tool call changed a production outside the editor; returns the unsubscribe. */
   onChanged?(listener: (event: ProductionChangedEvent) => void): () => void;

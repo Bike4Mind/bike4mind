@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   StudioCompositionCreateInputSchema,
+  StudioTimelineSchema,
   defaultStudioTimeline,
+  validateStudioTimeline,
   type StudioCompositionResponse,
 } from '@bike4mind/common';
 import { hookVariationBody } from './hookVariation';
@@ -144,6 +146,64 @@ describe('hookVariationBody', () => {
     const body = hookVariationBody(source, { title: 'Copy', openingTakeFileId: 'd'.repeat(24) });
     expect(body.shots).toEqual(source.shots);
     expect(body.timeline).toBe(source.timeline);
+  });
+
+  it('leaves local files out of the copy, since only the desktop copies them', () => {
+    const localTake = `local_${'1'.repeat(32)}.png`;
+    const localClip = `local_${'2'.repeat(32)}.mp4`;
+    const withLocal: StudioCompositionResponse = {
+      ...source,
+      shots: [
+        source.shots[0],
+        {
+          id: 'shot-2',
+          title: 'Product',
+          fileIds: [FILE_C, localTake, localClip],
+          chosenFileId: localTake,
+          clipFileId: localClip,
+        },
+      ],
+      timeline: {
+        ...source.timeline,
+        tracks: source.timeline.tracks.map(track =>
+          track.kind === 'video'
+            ? { ...track, clips: track.clips.map(clip => (clip.id === 'c2' ? { ...clip, fileId: localClip } : clip)) }
+            : track
+        ),
+      },
+    };
+    const body = hookVariationBody(withLocal, { title: 'Copy' });
+    expect(body.shots?.[1]).toEqual({ id: 'shot-2', title: 'Product', fileIds: [FILE_C] });
+    const videoIds = body.timeline?.tracks
+      .flatMap(track => (track.kind === 'video' ? track.clips : []))
+      .map(clip => clip.id);
+    expect(videoIds).toEqual(['c1']);
+    expect(() => StudioCompositionCreateInputSchema.parse(body)).not.toThrow();
+  });
+
+  it('unlinks captions synced to a dropped local voice clip', () => {
+    const localVoice = `local_${'3'.repeat(32)}.wav`;
+    const withVoice: StudioCompositionResponse = {
+      ...source,
+      timeline: StudioTimelineSchema.parse({
+        ...source.timeline,
+        tracks: source.timeline.tracks.map(track =>
+          track.kind === 'voice'
+            ? { ...track, clips: [{ id: 'vo1', fileId: localVoice, startMs: 0, durationMs: 2000 }] }
+            : track.kind === 'captions'
+              ? {
+                  ...track,
+                  clips: [{ id: 'cap1', text: 'Hi', startMs: 500, durationMs: 1000, syncedVoiceClipId: 'vo1' }],
+                }
+              : track
+        ),
+      }),
+    };
+    const body = hookVariationBody(withVoice, { title: 'Copy' });
+    const captions = body.timeline?.tracks.flatMap(track => (track.kind === 'captions' ? track.clips : [])) ?? [];
+    expect(captions).toEqual([expect.objectContaining({ id: 'cap1', startMs: 500 })]);
+    expect(captions[0]).not.toHaveProperty('syncedVoiceClipId');
+    expect(validateStudioTimeline(body.timeline!)).toEqual([]);
   });
 
   it('drops a cleared prompt', () => {

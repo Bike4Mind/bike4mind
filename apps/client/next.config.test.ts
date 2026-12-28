@@ -19,7 +19,7 @@ describe('next.config rewrites', () => {
     ['/email/view/:token', '/api/email/view/:token'],
   ])('maps %s to %s without a redirect', async (source, destination) => {
     const rewrites = await nextConfig.rewrites();
-    const list = Array.isArray(rewrites) ? rewrites : rewrites.beforeFiles;
+    const list = Array.isArray(rewrites) ? rewrites : rewrites.afterFiles;
     expect(list).toContainEqual({ source, destination });
   });
 });

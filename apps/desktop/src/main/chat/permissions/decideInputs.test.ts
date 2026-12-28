@@ -67,6 +67,7 @@ describe('effectOfCode', () => {
     expect(effectOfCode('unread-write', { auto: true, full: true })).toBe('unread-write');
     expect(isFloorCode('unread-write')).toBe(false);
     expect(effectOfCode('sandbox-escape', { auto: true, full: true })).toBe('escape');
+    expect(effectOfCode('sandbox-escape', { auto: true, full: false })).toBe('escape');
     expect(effectOfCode('git-signing', { auto: true, full: true })).toBe('consent');
     expect(effectOfCode('unreadable-wsl', { auto: true, full: true })).toBe('consent');
     expect(effectOfCode('outbound-write', { auto: true, full: false })).toBe('remote-write');
@@ -237,9 +238,8 @@ describe('partsFromEffects', () => {
       'launching an app outside the sandbox',
       {
         reasonCodes: ['sandbox-escape'],
-        stopCodes: { auto: ['sandbox-escape'], full: ['sandbox-escape'] },
+        stopCodes: { auto: ['sandbox-escape'], full: [] },
         askInAuto: true,
-        askInFull: true,
         allowOnce: true,
       },
       ['escape'],

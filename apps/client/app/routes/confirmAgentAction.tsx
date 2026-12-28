@@ -156,7 +156,10 @@ export default function ConfirmAgentActionPage() {
   const isAgentRun = AGENT_RUNS.has(action.operation);
   const isLakeAdd = LAKE_ADDS.has(action.operation);
   const removal = REMOVALS.has(action.operation);
-  const widens = !removal && !!action.summary.from && action.summary.from !== action.summary.to;
+  const { from_organization: fromOrganization, to_organization: toOrganization } = action.summary;
+  const movesOrganization = !removal && !!fromOrganization && fromOrganization !== toOrganization;
+  const widens =
+    !removal && ((!!action.summary.from && action.summary.from !== action.summary.to) || movesOrganization);
   const answer = (choice: 'approve' | 'deny') =>
     decide.mutate(choice, {
       onError: error => {
@@ -218,6 +221,7 @@ export default function ConfirmAgentActionPage() {
               <>
                 <Chip size="sm" variant="soft">
                   {audienceLabel(action.summary.from)}
+                  {action.summary.from === 'organization' && fromOrganization ? `: ${fromOrganization}` : ''}
                 </Chip>
                 <Typography level="body-sm" aria-label="becomes">
                   {'->'}
@@ -226,6 +230,7 @@ export default function ConfirmAgentActionPage() {
             )}
             <Chip size="sm" variant="soft" color={widens ? 'warning' : 'neutral'}>
               {audienceLabel(removal ? (action.summary.from ?? action.summary.to) : action.summary.to)}
+              {!removal && action.summary.to === 'organization' && toOrganization ? `: ${toOrganization}` : ''}
             </Chip>
           </Stack>
         </Box>

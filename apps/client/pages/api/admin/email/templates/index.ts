@@ -9,7 +9,12 @@ import {
 import { adminApi } from '@server/middlewares/adminApi';
 import { BadRequestError } from '@bike4mind/server-utils/utils/errors';
 import { recordAdminActionFromRequest } from '@bike4mind/server-utils/utils/adminAudit';
-import { campaignSenderSaveProblem } from '@bike4mind/server-utils/utils/mailer/sender';
+import {
+  campaignSenderSaveProblem,
+  describeCampaignSender,
+  resolveMailSender,
+  resolveSendingPolicy,
+} from '@bike4mind/server-utils/utils/mailer/sender';
 
 const handler = adminApi({
   adminPermissions: { GET: EMAIL_CAMPAIGNS_READ, POST: EMAIL_CAMPAIGNS_MANAGE },
@@ -35,7 +40,14 @@ const handler = adminApi({
       category,
     });
 
-    return res.json(result);
+    // Self-host reads an unset MAIL_FROM as undefined, which resolveSendingPolicy cannot parse.
+    if (result.data.length === 0 || (await resolveMailSender()).from === undefined) return res.json(result);
+
+    const policy = await resolveSendingPolicy();
+    return res.json({
+      ...result,
+      data: result.data.map(template => ({ ...template, resolvedSender: describeCampaignSender(template, policy) })),
+    });
   })
   .post(async (req, res) => {
     const {

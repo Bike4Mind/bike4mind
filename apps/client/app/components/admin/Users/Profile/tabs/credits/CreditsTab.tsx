@@ -28,6 +28,7 @@ import {
 } from '../../../../shared';
 import { formatCreditDelta, formatCredits } from '../../actions/creditAdjustment';
 import type { AdminUserProfile } from '../../userProfileModel';
+import { GearClaimsCard } from './GearClaimsCard';
 import { LedgerFilterBar } from './LedgerFilterBar';
 import { SignupGrantPendingCard } from './SignupGrantPendingCard';
 import { SpendBreakdownChart, SpendChart } from './SpendChart';
@@ -489,6 +490,7 @@ export const CreditsTab: React.FC<{ user: AdminUserProfile; onAdjust: () => void
           </Stack>
         )}
       </SectionCard>
+      <GearClaimsCard user={user} />
       <UsageReceiptDrawer userId={user.id} target={receipt} onClose={() => setReceipt(null)} />
     </Stack>
   );

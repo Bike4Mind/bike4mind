@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
+  isStudioJobSettled,
   studioAssetSchema,
   studioIdSchema,
   studioJobSchema,
@@ -25,7 +26,21 @@ export interface StudioPage<T> {
   nextCursor?: string;
 }
 
+/** Entries of a folder; none when it does not exist, or is a stray file such as .DS_Store. */
+async function namesIn(directory: string): Promise<string[]> {
+  try {
+    return await readdir(directory);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return [];
+    throw error;
+  }
+}
+
 export class StudioWorkspaceStore {
+  /** Paths of job files seen settled. Settled is final, so they are never read again. */
+  private readonly settledJobs = new Set<string>();
+
   constructor(
     private readonly baseDirectory: string,
     private readonly sessions: StudioSessions
@@ -81,6 +96,37 @@ export class StudioWorkspaceStore {
     return this.record(sessionId, 'assets', id, studioAssetSchema);
   }
 
+  /**
+   * Workspaces of the signed-in account with a job that may still change. Reads the workspace folders,
+   * which exist only once Studio was used, so the cost does not grow with the number of chats.
+   */
+  async unsettledWorkspaces(): Promise<string[]> {
+    const scope = this.sessions.scopeKey();
+    if (!scope) return [];
+    const directory = join(this.baseDirectory, assertScopeKey(scope));
+    const unsettled: string[] = [];
+    for (const id of await namesIn(directory)) {
+      if (!studioIdSchema.safeParse(id).success) continue;
+      if (await this.hasUnsettledJob(join(directory, id, 'jobs'))) unsettled.push(id);
+    }
+    return this.sessions.scopeKey() === scope ? unsettled : [];
+  }
+
+  private async hasUnsettledJob(folder: string): Promise<boolean> {
+    for (const name of await namesIn(folder)) {
+      const path = join(folder, name);
+      if (!name.endsWith('.json') || this.settledJobs.has(path)) continue;
+      try {
+        if (!isStudioJobSettled(studioJobSchema.parse(JSON.parse(await readFile(path, 'utf8'))))) return true;
+        this.settledJobs.add(path);
+      } catch (error) {
+        // An unreadable job counts as unsettled: recovery then fails on it, reports it and backs off.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true;
+      }
+    }
+    return false;
+  }
+
   async pruneOrphans(
     activeWorkspaceIds: ReadonlySet<string>,
     removeMedia: (workspaceId: string, assetId: string) => Promise<void>
@@ -88,11 +134,7 @@ export class StudioWorkspaceStore {
     const scope = this.sessions.scopeKey();
     if (!scope) return;
     const directory = join(this.baseDirectory, assertScopeKey(scope));
-    const names = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return [];
-      throw error;
-    });
-    for (const id of names) {
+    for (const id of await namesIn(directory)) {
       if (!studioIdSchema.safeParse(id).success || this.sessions.scopeKey() !== scope) continue;
       const folder = join(directory, id);
       const marker = join(folder, '.orphaned-at');

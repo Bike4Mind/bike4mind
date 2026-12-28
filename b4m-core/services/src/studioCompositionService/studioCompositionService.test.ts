@@ -262,6 +262,43 @@ describe('updateComposition', () => {
     expect(codes.map(([code]) => code)).toContain('unknown_file');
   });
 
+  it('stores local takes, clips and audio without a Files lookup, while still checking cloud ids', async () => {
+    const adapters = createFakeAdapters([FILE_NEW]);
+    const created = await create(adapters, { title: 'Launch' });
+    const localPng = `local_${'1'.repeat(32)}.png`;
+    const localMp4 = `local_${'2'.repeat(32)}.mp4`;
+    const localWav = `local_${'3'.repeat(32)}.wav`;
+    const timeline = {
+      ...defaultStudioTimeline('ad_campaign'),
+      tracks: [
+        {
+          id: 'video-1',
+          kind: 'video' as const,
+          clips: [{ id: 'v1', fileId: localMp4, startMs: 0, durationMs: 5000 }],
+        },
+        {
+          id: 'voice-1',
+          kind: 'voice' as const,
+          clips: [{ id: 'vo1', fileId: localWav, startMs: 0, durationMs: 2000 }],
+        },
+      ],
+    };
+
+    const updated = await update(adapters, created.id, {
+      shots: [
+        { id: 'shot-1', title: 'Open', fileIds: [FILE_NEW, localPng], chosenFileId: localPng, clipFileId: localMp4 },
+      ],
+      timeline,
+    });
+    expect(updated.shots[0].clipFileId).toBe(localMp4);
+    expect(adapters.db.fabFiles.findAccessibleInIds).toHaveBeenLastCalledWith([FILE_NEW], { userId: OWNER });
+
+    const codes = await issueCodes(
+      update(adapters, created.id, { shots: [{ id: 'shot-1', title: 'Open', fileIds: [FILE_THEIRS, localPng] }] })
+    );
+    expect(codes).toEqual([['unknown_file', 'shots.0.fileIds.0']]);
+  });
+
   it('checks a new logo sent in a brand-kit-only edit', async () => {
     const adapters = createFakeAdapters([FILE_NEW]);
     const created = await create(adapters, { title: 'Launch' });

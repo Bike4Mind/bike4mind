@@ -388,6 +388,8 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
           spendFreezes: spendFreezeRepository,
         },
         apiKeyInfo: apiKeyInfoForCompletion,
+        // apiKeyInfoForCompletion is unset when the key's record is gone by now.
+        viaApiKey: Boolean(apiKeyInfo),
         scopeActor: actorScopeForKey(apiKeyInfo),
         // Org-billed API keys route spend to the org's shared pool (invariant:
         // organizationId is set iff the key's billingOwnerType is Organization).

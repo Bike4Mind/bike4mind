@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Box, Button, CircularProgress, Input, Stack, Tooltip, Typography } from '@mui/joy';
 import SegmentIcon from '@mui/icons-material/Segment';
 import CheckIcon from '@mui/icons-material/Check';
-import { DEFAULT_PASSAGE_TOKEN_TARGET, IFabFileDocument } from '@bike4mind/common';
+import { DEFAULT_PASSAGE_TOKEN_TARGET, hasChunkContent, IFabFileDocument } from '@bike4mind/common';
 import { useChunkFile } from '@client/app/hooks/data/fabFiles';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { useGetSettingsValue } from '@client/app/hooks/data/settings';
@@ -106,7 +106,7 @@ export const KnowledgeChunkControls: React.FC<IKnowledgeChunkControlsProps> = ({
               !fabFile ||
               fabFile.isChunking ||
               fabFile.isVectorizing ||
-              (fabFile.chunked && fabFile.vectorized) ||
+              (fabFile.chunked && hasChunkContent(fabFile)) ||
               chunkFileFn.isPending
             }
             onClick={() => {

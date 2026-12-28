@@ -28,6 +28,7 @@ import { z } from 'zod';
 
 const BatchPayload = z.object({
   jobId: z.string(),
+  newsletterRevision: z.uuid().optional(),
   attemptIds: z.array(z.string()),
   templateId: z.string(),
   batchIndex: z.number().optional(),
@@ -63,7 +64,7 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
   for (const record of event.Records) {
     try {
       const body = JSON.parse(record.body);
-      const { jobId, attemptIds, templateId, batchIndex, totalBatches } = BatchPayload.parse(body);
+      const { jobId, newsletterRevision, attemptIds, templateId, batchIndex, totalBatches } = BatchPayload.parse(body);
 
       logger.updateMetadata({
         jobId,
@@ -79,8 +80,8 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
         continue;
       }
 
-      if (job.status === EmailJobStatus.CANCELLED) {
-        logger.info('Job was cancelled, skipping batch');
+      if (job.newsletterRevision !== newsletterRevision || job.status === EmailJobStatus.CANCELLED) {
+        logger.info('Campaign changed or was cancelled, skipping batch');
         continue;
       }
 
@@ -88,6 +89,18 @@ export const dispatch = dispatchWithLogger<SQSBatchResponse>(async (event, conte
       if (!template) {
         logger.error('Template not found');
         continue;
+      }
+      // The template can be rewritten between the two reads. Confirm they belong to the same revision.
+      if (template.newsletterIssueId || newsletterRevision) {
+        const current = await emailJobRepository.findById(jobId);
+        if (
+          !current ||
+          current.newsletterRevision !== newsletterRevision ||
+          current.status === EmailJobStatus.CANCELLED
+        ) {
+          logger.info('Campaign changed or was cancelled while loading the template, skipping batch');
+          continue;
+        }
       }
 
       // Read once per record: the global sender and the campaign domain lists are admin settings.
@@ -275,7 +288,7 @@ async function processAttempt(
           ...sender,
         },
         // One summary per campaign run replaces the per-recipient email-audit copy (reconcileEmailJob).
-        { ref: { kind: 'emailAttempt', attemptId: attempt.id }, mirror: false }
+        { ref: { kind: 'emailAttempt', attemptId: attempt.id }, mirror: false, logRecipient: false }
       );
       if (!result) throw new Error('Mailer returned false');
       accepted = { at: new Date(), queued: 'queued' in result };
@@ -284,14 +297,14 @@ async function processAttempt(
       lastError = errorMessage(error);
 
       if (retryAttempt < MAX_RETRY_ATTEMPTS - 1) {
-        logger.info(`Retry ${retryAttempt + 1}/${MAX_RETRY_ATTEMPTS} for ${attempt.recipientEmail}: ${lastError}`);
+        logger.info(`Retry ${retryAttempt + 1}/${MAX_RETRY_ATTEMPTS} for attempt ${attempt.id}: ${lastError}`);
         await sleep(RETRY_DELAY_MS * (retryAttempt + 1)); // linear backoff
       }
     }
   }
 
   if (!accepted) {
-    logger.error(`Failed to send to ${attempt.recipientEmail} after ${MAX_RETRY_ATTEMPTS} attempts: ${lastError}`);
+    logger.error(`Failed to send attempt ${attempt.id} after ${MAX_RETRY_ATTEMPTS} attempts: ${lastError}`);
     await emailSendAttemptRepository.markSendFailed(attempt.id, {
       errorMessage: `Failed after ${MAX_RETRY_ATTEMPTS} attempts: ${lastError}`,
       retryCount: startRetryCount + MAX_RETRY_ATTEMPTS,
@@ -300,7 +313,7 @@ async function processAttempt(
   }
 
   if (sendTries > 0) {
-    logger.info(`Email to ${attempt.recipientEmail} succeeded after ${sendTries} retries`);
+    logger.info(`Email for attempt ${attempt.id} succeeded after ${sendTries} retries`);
   }
 
   try {

@@ -24,8 +24,8 @@ export const CreditLot = z.object({
   ownerType: z.enum(CreditHolderType),
   source: z.enum(CreditLotSources),
   /**
-   * Original grant amount. Never mutated except by a clawback (dispute/refund),
-   * which reduces it to reflect the credits that were taken back.
+   * Original grant amount. Never mutated except by a clawback (dispute/refund) or an
+   * admin's gear claim reset, which reduce it to reflect the credits that were taken back.
    */
   amount: z.number(),
   expiresAt: z.date(),
@@ -41,6 +41,11 @@ export const CreditLot = z.object({
    * Clawback handlers look up lots by this field.
    */
   stripeRef: z.string().optional(),
+  /**
+   * _id of the ledger row the grant wrote. Absent on lots stamped before addCredits recorded it
+   * and on lots stamped outside addCredits.
+   */
+  creditTransactionId: z.string().optional(),
   /**
    * What funded the lot when its source alone would misstate it, e.g. an admin-comped
    * subscription is a 'subscription' lot that nobody paid for. Absent means the source's

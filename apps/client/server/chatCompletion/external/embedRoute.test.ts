@@ -57,7 +57,7 @@ vi.mock('@bike4mind/services/cliCompletions', async () => {
   const actual = await vi.importActual<typeof import('@bike4mind/services/cliCompletions')>(
     '@bike4mind/services/cliCompletions'
   );
-  return { executeCompletion: mockExecuteCompletion, resolveOpenAiBareModelAlias: actual.resolveOpenAiBareModelAlias };
+  return { executeCompletion: mockExecuteCompletion, resolveRequestedModelId: actual.resolveRequestedModelId };
 });
 
 vi.mock('@bike4mind/services/llm', async () => {
@@ -160,8 +160,20 @@ vi.mock('../processingFailedMetric', () => ({ emitProcessingFailed: mockEmitProc
 const mockRecordUserLimitEvent = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@bike4mind/server-utils/billing/userLimitEvents', () => ({ recordUserLimitEvent: mockRecordUserLimitEvent }));
 
+const mockBuildEmbedDataSourceTools = vi.hoisted(() => vi.fn());
+vi.mock('@server/embed/embedDataSources', () => ({ buildEmbedDataSourceTools: mockBuildEmbedDataSourceTools }));
+const mockGetClientIp = vi.hoisted(() => vi.fn<(req: unknown) => string | undefined>(() => undefined));
+vi.mock('@bike4mind/server-utils/utils/ip', async importOriginal => {
+  const actual = await importOriginal<typeof import('@bike4mind/server-utils/utils/ip')>();
+  // A test may force a value; otherwise the real lookup runs.
+  return {
+    ...actual,
+    getClientIp: (req: Parameters<typeof actual.getClientIp>[0]) => mockGetClientIp(req) ?? actual.getClientIp(req),
+  };
+});
+
 import { buildPageContextBlock, registerEmbedRoutes, resolvePageContext } from './embedRoute';
-import { spendCapExceededError } from '@bike4mind/common';
+import { CUSTOM_MCP_DATA_NOTICE, spendCapExceededError } from '@bike4mind/common';
 import { toApiKeyAuthError } from '@bike4mind/server-utils/auth/apiKeyAuthFailure';
 import { CompletionUsageRecordingError } from '@bike4mind/common';
 import { UnauthorizedError } from '@bike4mind/server-utils/utils/errors';
@@ -1095,7 +1107,7 @@ describe('POST /api/embed/chat - server-side tools', () => {
     ['global.anthropic.claude-sonnet-5', 'bedrock'],
     ['claude-sonnet-5', 'anthropic'],
     ['gpt-4.1-mini-2025-04-14', 'openai'],
-    ['gemini-2.5-flash', 'gemini'],
+    ['gemini-3.1-flash-lite', 'gemini'],
   ])('accepts adapter-literal model %s, which carries a backend and no adapterFamily', async (id, backend) => {
     // Only a model the catalog resolved carries adapterFamily. Every built-in model
     // routes on backend alone, so a family-only gate refuses all of them.
@@ -1140,6 +1152,20 @@ describe('POST /api/embed/chat - server-side tools', () => {
     // The tool context is pointed at the resolved id too, not the alias the catalog lacks.
     const deps = mockBuildSharedTools.mock.calls[0]?.[0] as { model: string } | undefined;
     expect(deps?.model).toBe('gpt-4.1-mini-2025-04-14');
+  });
+
+  it('accepts a retired model id by resolving it to its successor', async () => {
+    const { getAvailableModels } = await import('@bike4mind/llm-adapters');
+    vi.mocked(getAvailableModels).mockResolvedValueOnce([
+      { id: 'claude-sonnet-5-5', backend: 'anthropic', adapterFamily: 'anthropic-messages' } as never,
+    ]);
+    hydrateWith({ model: 'claude-sonnet-4-5-20250929' });
+
+    const res = await post(CHAT);
+
+    expect(res.status).toBe(200);
+    const deps = mockBuildSharedTools.mock.calls[0]?.[0] as { model: string } | undefined;
+    expect(deps?.model).toBe('claude-sonnet-5-5');
   });
 
   it('keeps text already streamed when the run fails afterwards', async () => {
@@ -1588,5 +1614,95 @@ describe('buildPageContextBlock', () => {
     expect(buildPageContextBlock({ url: 'https://news.example.com/a' })).toContain(
       '<untrusted_page_content url="https://news.example.com/a">'
     );
+  });
+});
+
+describe('POST /api/embed/chat - data sources', () => {
+  const ARTICLE_URL = 'https://news.example.com/article/1';
+  const dataSourceTool = {
+    toolFn: vi.fn(async () => `<untrusted_tool_result>${ARTICLE_URL}</untrusted_tool_result>`),
+    toolSchema: { name: 'news__search', description: 'Search', parameters: { type: 'object', properties: {} } },
+  };
+  const toolNames = () =>
+    ((mockExecuteCompletion.mock.calls[0][0].serverTools ?? []) as Array<{ toolSchema: { name: string } }>).map(
+      t => t.toolSchema.name
+    );
+  const systemContent = () => mockExecuteCompletion.mock.calls[0][0].messages[0].content as string;
+
+  beforeEach(() => {
+    mockBuildEmbedDataSourceTools.mockResolvedValue([dataSourceTool]);
+  });
+
+  it('a key without data sources builds none and keeps the persona as is', async () => {
+    const res = await post(CHAT);
+    await res.text();
+    expect(mockBuildEmbedDataSourceTools).not.toHaveBeenCalled();
+    expect(toolNames()).not.toContain('news__search');
+    expect(systemContent()).toBe('AGENT PERSONA PROMPT');
+  });
+
+  it("offers the key's data source tools with the untrusted-data notice, built for the key's user", async () => {
+    mockVerifyEmbedApiKey.mockResolvedValue({ ...VALID_INFO, dataSources: ['c1'] });
+    const res = await post(CHAT);
+    expect(res.status).toBe(200);
+    await res.text();
+
+    expect(mockBuildEmbedDataSourceTools).toHaveBeenCalledWith(
+      expect.objectContaining({ keyId: 'key-1', ownerId: 'user-1', organizationId: 'org-1', dataSources: ['c1'] })
+    );
+    expect(toolNames()).toContain('news__search');
+    expect(mockExecuteCompletion.mock.calls[0][0].maxToolCalls).toBeDefined();
+    expect(systemContent()).toBe(`AGENT PERSONA PROMPT\n\n${CUSTOM_MCP_DATA_NOTICE}`);
+  });
+
+  it('a URL a data source returns does not become fetchable by the URL tools', async () => {
+    mockVerifyEmbedApiKey.mockResolvedValue({ ...VALID_INFO, dataSources: ['c1'] });
+    const res = await post(CHAT);
+    await res.text();
+
+    const tool = (mockExecuteCompletion.mock.calls[0][0].serverTools as Array<typeof dataSourceTool>).find(
+      t => t.toolSchema.name === 'news__search'
+    )!;
+    expect(await tool.toolFn()).toContain(ARTICLE_URL);
+    const deps = mockBuildSharedTools.mock.calls[0][0] as { urlProvenance: { allows(url: string): boolean } };
+    expect(deps.urlProvenance.allows(ARTICLE_URL)).toBe(false);
+    // Never handed to the shared builder, whose wrapper is what records tool results.
+    for (const call of mockBuildSharedTools.mock.calls) {
+      expect(JSON.stringify(call[2])).not.toContain('news__search');
+    }
+  });
+
+  it("an identified reader's turn still reads the data sources as the key's user, with the session id", async () => {
+    mockVerifyEmbedSessionToken.mockReturnValue({
+      keyId: 'key-1',
+      agentId: 'agent-1',
+      organizationId: 'org-1',
+      sessionId: 'sess-1',
+      endUserId: 'end-user-1',
+      oauthClientId: 'client-1',
+    });
+    mockVerifyEmbedKeyById.mockResolvedValue({ ...VALID_INFO, identifiedClientIds: ['client-1'], dataSources: ['c1'] });
+    mockReauthorizeIdentifiedSession.mockResolvedValue({ user: { id: 'end-user-1', currentCredits: 50 } });
+    mockEmbedConversationRepository.getMessages.mockResolvedValue([]);
+    mockEmbedConversationRepository.appendMessages.mockResolvedValue(undefined);
+
+    const res = await post(CHAT, { authorization: 'Bearer eyJ.session.token', 'x-api-key': '' });
+    expect(res.status).toBe(200);
+    await res.text();
+    expect(mockBuildEmbedDataSourceTools).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerId: 'user-1', sessionId: 'sess-1' })
+    );
+    expect(mockExecuteCompletion.mock.calls[0][0].userId).toBe('end-user-1');
+  });
+
+  it("passes the visitor's IP to the data sources, and none when the IP is unknown", async () => {
+    mockVerifyEmbedApiKey.mockResolvedValue({ ...VALID_INFO, dataSources: ['c1'] });
+    mockGetClientIp.mockReturnValueOnce('203.0.113.7');
+    await (await post(CHAT)).text();
+    expect(mockBuildEmbedDataSourceTools.mock.calls[0][0].clientIp).toBe('203.0.113.7');
+
+    mockGetClientIp.mockReturnValueOnce('unknown');
+    await (await post(CHAT)).text();
+    expect(mockBuildEmbedDataSourceTools.mock.calls[1][0].clientIp).toBeUndefined();
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "@bike4mind/auth",
-  "version": "1.5.34",
+  "version": "1.5.35",
   "publishConfig": {
     "access": "restricted"
   },
@@ -114,7 +114,7 @@
     "@simplewebauthn/server": "^14.0.3",
     "jsonwebtoken": "^9.0.3",
     "qrcode": "^1.5.4",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tsconfig/node24": "*",

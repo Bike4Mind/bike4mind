@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PLACES, isSessionPlace, placeHasSidebar, readPlaceMemory, writePlaceMemory } from './places';
+import { PLACES, isOptionalPlace, isSessionPlace, placeHasSidebar, readPlaceMemory, writePlaceMemory } from './places';
 
 afterEach(() => {
   window.localStorage.clear();
@@ -62,15 +62,25 @@ describe('the Artifacts place', () => {
       ['agents', 5],
       ['library', 6],
       ['bob', 7],
+      ['town', 8],
     ]);
   });
 
   it('marks Bob optional and sidebar-less, and remembers it as the last place', () => {
-    expect(PLACES.filter(entry => entry.optional).map(entry => entry.place)).toEqual(['bob']);
+    expect(PLACES.filter(entry => entry.optional).map(entry => entry.place)).toEqual(['bob', 'town']);
     expect(placeHasSidebar('bob')).toBe(false);
     expect(isSessionPlace('bob')).toBe(false);
     writePlaceMemory({ place: 'bob' });
     expect(readPlaceMemory()).toEqual({ place: 'bob' });
+  });
+
+  it('keeps Town optional, without a sidebar, and remembers it as the last place', () => {
+    expect(placeHasSidebar('town')).toBe(false);
+    expect(isSessionPlace('town')).toBe(false);
+    expect(isOptionalPlace('town')).toBe(true);
+    expect(isOptionalPlace('agents')).toBe(false);
+    writePlaceMemory({ place: 'town', chat: 'c1', code: 'k1' });
+    expect(readPlaceMemory()).toEqual({ place: 'town', chat: 'c1', code: 'k1' });
   });
 
   it('has a sidebar, is not a session place, and is remembered as the last place', () => {

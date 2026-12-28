@@ -158,11 +158,30 @@ const orgMembershipSentence = (entry: AuditEntry): string | null => {
   }
 };
 
+const gearClaimResetSentence = ({ details }: AuditEntry): string => {
+  const reward = details?.kind === 'promotion' ? 'campaign bonus' : 'gear reward';
+  const item = typeof details?.key === 'string' && details.key ? ` ${details.key}` : '';
+  const taken = details?.creditsTakenBack;
+  const outcome =
+    typeof taken === 'number' && taken > 0 ? `took back ${formatNumber(taken)} credits` : 'no credits taken back';
+  const expired = details?.creditsExpired;
+  const cancelled = details?.creditsCancelled;
+  const extra =
+    typeof expired === 'number' && expired > 0
+      ? `, ${formatNumber(expired)} already expired`
+      : typeof cancelled === 'number' && cancelled > 0
+        ? `, ${formatNumber(cancelled)} queued credits cancelled`
+        : '';
+  const noLot = details?.creditLotMissing === true ? ', no credit lot found to check for expired credits' : '';
+  return `Reset the ${reward} claim${item}: ${outcome}${extra}${noLot}`;
+};
+
 /** One line naming what the admin did, e.g. "Suspended account" or "Credits +2,000 (5,410 to 7,410)". */
 export const describeAuditEntry = (entry: AuditEntry): string => {
   if (entry.action.endsWith('.denied')) return `Blocked: ${entry.summary}`;
   const membership = orgMembershipSentence(entry);
   if (membership) return membership;
+  if (entry.action === 'user.gear_claim.reset') return gearClaimResetSentence(entry);
   const known = ACTION_SENTENCES[entry.action];
   if (known) return known;
   if (entry.changes && entry.changes.length > 0) return entry.changes.map(changeSentence).join('; ');

@@ -153,11 +153,13 @@ export const deleteAuthorizedFabFile = async (
       ...registryCandidateLakes().filter(lake => satisfiesMembershipScope(registryMembershipScope(lake), ownedFile))
     );
     const actor: ManageActor = { userId, isAdmin: false, auditPrincipal };
-    await Promise.all(
-      memberLakes.map(lake =>
-        recordLakeMembershipChange({ actor, lake, fabFileId: ownedFile.id, action: 'removed', origin }, { db, logger })
-      )
-    );
+    // One at a time: MongoDB does not support parallel operations in a transaction.
+    for (const lake of memberLakes) {
+      await recordLakeMembershipChange(
+        { actor, lake, fabFileId: ownedFile.id, action: 'removed', origin },
+        { db, logger }
+      );
+    }
   }
 
   let sizeToDeduct = 0;

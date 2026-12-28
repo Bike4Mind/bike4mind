@@ -259,6 +259,25 @@ describe('listUserTimeline against a real database', () => {
     ]);
   });
 
+  it('lists hold decisions on the registrable domain for an address on a subdomain', async () => {
+    await AdminAuditLogModel.collection.insertOne({
+      _id: idAt(55, '00000000000000e9'),
+      occurredAt: T(55),
+      action: 'config.updated',
+      category: 'config',
+      severity: 'notice',
+      actor: { kind: 'user', scope: 'platform', userId: ADMIN_ID, name: 'Root', wasAdmin: true },
+      target: { kind: 'system', id: 'signup-domain-hold:held-co.test', displayName: 'held-co.test' },
+      summary: 'confirmed the hold',
+      context: { source: 'admin_ui' },
+    });
+    const page = await listUserTimeline(
+      { ...subject, account: { ...subject.account, email: 'ada@sub.held-co.test' } },
+      { types: ['admin'], range: {}, limit: 100 }
+    );
+    expect(page.entries.map(entry => entry.id)).toContain(idAt(55, '00000000000000e9').toString());
+  });
+
   it('bounds every source by an inclusive date range', async () => {
     const entries = await readAll(ALL, 2, { from: T(15), to: T(40) });
     expect(entries.map(label)).toEqual([

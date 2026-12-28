@@ -27,7 +27,7 @@ import type { PremiumRouteIndexing } from '../premiumContract';
  *    second reason: it is served on an isolated origin, so a rule in THIS origin's
  *    robots.txt does not govern that host at all.
  *  - An authenticated app path IS listed. The path is no secret, and the SPA serves
- *    every one of them as the same content-free shell from `app/[[...slug]]`, with no
+ *    every one of them as the same content-free shell from `app/(spa)`, with no
  *    `noindex` of its own. Without these lines an `Allow: /` invites a crawler to
  *    walk the app host and collect byte-identical thin-content pages.
  *

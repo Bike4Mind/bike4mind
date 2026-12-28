@@ -7,7 +7,11 @@ describe('checkout started from another Bike4Mind app', () => {
     expect(allowedCheckoutReturn('https://paintbox.bike4mind.com/?upgraded=1')).toBe(
       'https://paintbox.bike4mind.com/?upgraded=1'
     );
+    expect(allowedCheckoutReturn('https://k2kanji.com/plus?done=1')).toBe('https://k2kanji.com/plus?done=1');
     for (const value of [
+      'http://k2kanji.com/',
+      'https://www.k2kanji.com/',
+      'https://k2kanji.com.evil.example/',
       'http://paintbox.bike4mind.com/',
       'https://paintbox.bike4mind.com.evil.example/',
       'https://evil.example/?https://paintbox.bike4mind.com',

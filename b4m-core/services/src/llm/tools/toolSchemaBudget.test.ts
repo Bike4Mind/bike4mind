@@ -38,15 +38,17 @@ const PER_TOOL_CEILINGS: Record<string, number> = {
 /** Any tool without its own line above must stay under this. Catches re-inflating an unlisted tool. */
 const UNLISTED_TOOL_CEILING = 600;
 // Auto-added tools (offered on every tool-capable turn, including current_model_details), alone and with the knowledge auto-offer.
-const AUTO_ADDED_CEILING = 1650;
-const AUTO_ADDED_PLUS_KNOWLEDGE_CEILING = 2450;
+// Raised by ~300 for the four Slack read tools, which join only while the user's Slack link is connected.
+const AUTO_ADDED_CEILING = 1950;
+const AUTO_ADDED_PLUS_KNOWLEDGE_CEILING = 2750;
 /**
  * Headroom for a few new tools, so legitimate growth does not force a ceiling bump. Raised for
  * `decide`, whose nested question schema is structure rather than prose, and for the four
  * `production_*` tools, which are built only for a run with a production config (an admin with
- * Productions on, in agent mode). The per-tool ceiling below is what keeps a single description honest.
+ * Productions on, in agent mode), and for the four Slack read tools. The per-tool ceiling below is
+ * what keeps a single description honest.
  */
-const WHOLE_REGISTRY_CEILING = 12800;
+const WHOLE_REGISTRY_CEILING = 13200;
 
 /**
  * Derived, never hand-copied: the knowledge offer drags its companions along via addPairedTool
@@ -98,6 +100,9 @@ function buildSchemas(enabledTools: string[]) {
     sendStatusUpdate: vi.fn(),
     // buildSharedTools drops `decide` for a host that injects no seam; the budget measures schemas.
     decide: vi.fn(),
+    // The Slack read tools are built only for a session turn with a Slack backend.
+    authOrigin: 'session',
+    slackAssistant: {},
   } as unknown as ToolBuilderConfig);
 
   return (
@@ -180,9 +185,13 @@ describe('tool schema token budget', () => {
         'blog_publish',
         'create_data_lake',
         'current_model_details',
+        'find_user',
         'list_my_data_lakes',
         'navigate_view',
+        'read_message',
+        'read_thread',
         'save_content_to_data_lake',
+        'search_messages',
         'skill',
       ].sort()
     );

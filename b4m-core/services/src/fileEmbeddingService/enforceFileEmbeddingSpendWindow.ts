@@ -164,6 +164,18 @@ export async function resolveFileEmbeddingLimits(
   }
 }
 
+const isIndexingPaused = (limits: FileEmbeddingLimits) =>
+  limits.tokensPerWindow <= 0 || limits.budgetPerWindowMicroUsd <= 0;
+
+/** The administrator pause alone, for work that takes no window reservation but must still stop. */
+export async function assertFileEmbeddingNotPaused(
+  db: Pick<FileEmbeddingWindowDb, 'adminSettings'>,
+  logger?: Logger
+): Promise<void> {
+  const limits = await resolveFileEmbeddingLimits(db, logger);
+  if (isIndexingPaused(limits)) throw new FileEmbeddingSpendDeniedError('paused', limits.windowHours);
+}
+
 /**
  * Reserve one user's non-lake file embedding against two per-user windows (tokens and micro-USD),
  * or throw {@link FileEmbeddingSpendDeniedError}. Reserve-first through the cache's atomic
@@ -195,7 +207,7 @@ export async function enforceFileEmbeddingSpendWindow(params: {
     throw new FileEmbeddingSpendDeniedError(reason, limits.windowHours, resetsAt);
   };
 
-  if (limits.tokensPerWindow <= 0 || limits.budgetPerWindowMicroUsd <= 0) deny('paused');
+  if (isIndexingPaused(limits)) deny('paused');
 
   const keys = fileEmbeddingWindowCacheKeys(userId);
   const holdKey = fileEmbeddingHoldCacheKey(userId, reservationId);

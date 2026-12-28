@@ -8,6 +8,7 @@ import { ApiKeyScope } from '../../types/entities/UserApiKeyTypes';
 // Specific files, not the barrel (`../../schemas`) - see the note in tools.contract.ts.
 import {
   ApiErrorSchema,
+  FREE_TIER_FORBIDDEN_NOTE,
   MeteredBillingOrganizationForbiddenErrorSchema,
   ScopeForbiddenErrorSchema,
   SPEND_FROZEN_FORBIDDEN_NOTE,
@@ -117,7 +118,7 @@ export const createMusicGenerationContract = defineEndpoint({
       schema: StorageLimitErrorSchema,
     },
     403: {
-      description: `The API key lacks the \`ai:generate\` scope, or ${BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION} ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
+      description: `The API key lacks the \`ai:generate\` scope, or ${BILLING_ORGANIZATION_FORBIDDEN_DESCRIPTION} ${FREE_TIER_FORBIDDEN_NOTE} ${SPEND_FROZEN_FORBIDDEN_NOTE}`,
       schema: MeteredBillingOrganizationForbiddenErrorSchema,
     },
     404: {

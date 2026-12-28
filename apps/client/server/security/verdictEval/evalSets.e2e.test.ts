@@ -58,6 +58,7 @@ beforeEach(async () => {
       UsageEvent,
       CreditTransaction,
       AbuseEvalSetModel,
+      AutoContainmentDecisionModel,
     ].map(model => model.collection.deleteMany({}))
   );
 });
@@ -343,5 +344,40 @@ describe('shadow mode', () => {
 
     const variants = run.report.scores.filter(score => score.grader === 'containment').map(score => score.variant);
     expect([...new Set(variants)]).toEqual(['shadow:link_rule']);
+  });
+
+  it('scores only the judgments made before a suspension confirmed the detection', async () => {
+    const world = await seedWorld();
+    await ShadowDetectionModel.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(world.farmDetection) },
+      { $set: { verdicts: [{ verdict: 'confirmed_abuse', source: 'suspension', reviewedAt: daysAgo(1.5) }] } }
+    );
+    await AutoContainmentDecisionModel.collection.insertOne({
+      detectionId: world.farmDetection,
+      revision: 1,
+      assessmentId: 'after-suspension',
+      mode: 'shadow',
+      outcome: 'would_contain',
+      confidence: 0.9,
+      reason: 'model',
+      decidedAt: daysAgo(1),
+      decidedBy: 'model',
+    });
+    const id = await drawEvalSet(request, ADMIN_ID, deps('seed-a'), NOW);
+    await AbuseEvalSetModel.updateOne({ _id: id }, { $set: { 'examples.$[].split': 'heldOut' } });
+    const judgedGraders = async () => {
+      const { run } = await runEvalSet(id, ADMIN_ID, null, deps('unused'), NOW);
+      return ['assessment', 'containment'].filter(grader =>
+        run.report.scores.some(score => score.grader === grader && score.truePositive > 0)
+      );
+    };
+
+    expect(await judgedGraders()).toEqual([]);
+
+    await ShadowDetectionModel.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(world.farmDetection) },
+      { $set: { 'verdicts.0.reviewedAt': daysAgo(0.5) } }
+    );
+    expect(await judgedGraders()).toEqual(['assessment', 'containment']);
   });
 });

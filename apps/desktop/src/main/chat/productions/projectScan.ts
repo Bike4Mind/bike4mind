@@ -1,13 +1,15 @@
 import { constants } from 'node:fs';
-import { open, realpath } from 'node:fs/promises';
+import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, join, posix, relative, sep } from 'node:path';
+import { imageSize } from '../media/imageFile';
 
 /**
  * Reads a linked project folder for a Studio production with plain code and no model call: a short fixed list of
  * files (package.json, README, index.html, the theme stylesheets plus up to three `.css` files index.html links, the
- * Tailwind config) and the logo's path. Nothing outside that list is opened, so build output, lock files, tests,
- * `.env` and key material are never read. The result feeds Direct's project kit (projectKit.ts) and is shaped for
- * the Brief's pre-fill.
+ * Tailwind config, and theme or token files in workspace packages), the logo's path and the headers of images that
+ * may be screenshots. Nothing outside that list is opened, so build output, lock files, tests, `.env` and key
+ * material are never read. The result feeds Direct's project kit (projectKit.ts), the local scenes
+ * (localGeneration/keyFrameBrand.ts) and the Brief's pre-fill.
  */
 
 export interface ProjectScan {
@@ -24,9 +26,19 @@ export interface ProjectScan {
   logoPath?: string;
   /** A static index.html that can be loaded for screenshots. */
   pagePath?: string;
+  /** Image files that look like product screenshots, real paths inside `folder`, for a folder with no page. */
+  screenPaths?: string[];
+  /** The README's alt text for those of `screenPaths` it shows, by path. */
+  screenAlts?: Record<string, string>;
 }
 
 const MAX_TEXT_BYTES = 256 * 1024;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const SCREENS_MAX = 6;
+/** Workspace packages looked into under each of apps/ and packages/. */
+const PACKAGES_MAX = 24;
+/** Entries read from one directory listing. */
+const LIST_MAX = 200;
 const SUMMARY_MAX = 600;
 const TEXT_MAX = 160;
 const COPY_MAX = 6;
@@ -377,10 +389,17 @@ function hexColor(value: string): string | undefined {
 
 const BRAND_NAME = /(brand|primary|accent|secondary|highlight|main)/i;
 const NEUTRAL = new Set(['#ffffff', '#000000']);
+const PAGE_NAME =
+  /^(?!.*(code|card|btn|button|input|nav|header|footer|hover|muted))(.*-)?(bg|background|page|canvas)(-(color|body|base|default))?$/i;
 
-/** Brand-named colours first, then the rest in file order, with plain white and black last. */
+/**
+ * Brand-named colours first, then the page background, then the rest in file order, with plain white and black last.
+ * The background goes ahead of greys because scenePalette takes the first page-like colour as the scene's.
+ */
 function rankColors(entries: Array<{ name: string; color: string }>): string[] {
   const ordered = [
+    ...entries.filter(entry => BRAND_NAME.test(entry.name) && chroma(entry.color) > ACCENT_CHROMA),
+    ...entries.filter(entry => PAGE_NAME.test(entry.name)).slice(0, 1),
     ...entries.filter(entry => BRAND_NAME.test(entry.name) && !NEUTRAL.has(entry.color)),
     ...entries.filter(entry => !BRAND_NAME.test(entry.name) && !NEUTRAL.has(entry.color)),
     ...entries.filter(entry => NEUTRAL.has(entry.color)),
@@ -428,6 +447,107 @@ export function parseTailwindConfig(source: string): { colors: string[]; fontFam
   return { colors: rankColors(colors), ...(fontFamily ? { fontFamily } : {}) };
 }
 
+const chroma = (hex: string): number => {
+  const channels = [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
+  return Math.max(...channels) - Math.min(...channels);
+};
+
+const TOKEN =
+  /\bconst\s+(\w{1,64})[^={;]{0,200}=\s*\{|(?<![\w-])([\w-]{1,64})['"]?\s{0,20}:\s{0,20}(?:(\{)|['"`](#[0-9a-fA-F]{3,8})['"`]|(\w{1,64})(?:\[['"]?([\w-]{1,64})['"]?\]|\.(\w{1,64})))|[{}]/g;
+const PAGE_ROLE = /(^|\.)((background|bg)\.(body|page|default|base)|page|canvas)$/i;
+const TEXT_ROLE = /(^|\.)((text|foreground)\.(primary|default|base)|ink)$/i;
+const TEXT_PATH = /(^|\.)(text|foreground|ink)(\.|$)/i;
+const ACCENT_NAMES = [/(^|\.)brand/i, /(^|\.)primary/i, /(^|\.)accent/i];
+/** Nesting past this is not a theme, and joining its paths would go quadratic. */
+const TOKEN_DEPTH_MAX = 12;
+/** Below this spread between channels a colour reads as grey. */
+const ACCENT_CHROMA = 60;
+
+/**
+ * The accent, page and text colours and the font from theme modules (`export const brand = { 500: '#...' }`), one
+ * `ramp[step]` or `ramp.step` reference deep. The sources are matched as text, never run.
+ */
+export function parseThemeModules(sources: readonly string[]): { colors: string[]; fontFamily?: string } {
+  const literals = new Map<string, string>();
+  const found: Array<{ path: string; color?: string; ref?: string }> = [];
+  let fontFamily: string | undefined;
+  for (const source of sources) {
+    const text = stripBetween(source, '/*', '*/').replace(/(^|\s)\/\/[^\n]*/g, '$1');
+    const family =
+      /fontFamily['"]?\s{0,20}:\s{0,20}(?:\{\s{0,200}[\w'"-]{1,64}\s{0,20}:\s{0,20})?(['"`])([^\n]{1,400})/.exec(text);
+    if (family) fontFamily ??= firstFontFamily(family[2]!.split(family[1]!)[0]!);
+    const stack: string[] = [];
+    for (const match of text.matchAll(TOKEN)) {
+      const [whole, constant, key, opens, hex, ramp, step, member] = match;
+      if (constant) stack.push(constant);
+      else if (key && opens) stack.push(key);
+      else if (key) {
+        if (stack.length > TOKEN_DEPTH_MAX) continue;
+        const path = [...stack, key].filter(Boolean).join('.');
+        const color = hex ? hexColor(hex) : undefined;
+        if (color) literals.set(path, color);
+        found.push({ path, ...(color ? { color } : {}), ...(ramp ? { ref: `${ramp}.${step ?? member}` } : {}) });
+      } else if (whole === '{') stack.push('');
+      else stack.pop();
+    }
+  }
+  const entries = found.flatMap(({ path, color, ref }) => {
+    const value = color ?? (ref ? literals.get(ref) : undefined);
+    return value ? [{ path, color: value }] : [];
+  });
+  let accent: string | undefined;
+  for (const name of ACCENT_NAMES) {
+    const named = entries.filter(
+      ({ path, color }) => name.test(path) && !TEXT_PATH.test(path) && chroma(color) > ACCENT_CHROMA
+    );
+    // The most saturated step stands for the whole ramp.
+    accent = named.reduce<string | undefined>(
+      (best, { color }) => (best && chroma(best) >= chroma(color) ? best : color),
+      undefined
+    );
+    if (accent) break;
+  }
+  const page = entries.find(({ path }) => PAGE_ROLE.test(path));
+  // Text from the same scheme as the page, so a dark page never gets the light scheme's text.
+  const scheme = page?.path.split('.')[0];
+  const ink = entries.find(({ path }) => TEXT_ROLE.test(path) && path.split('.')[0] === scheme);
+  const colors = [accent, page?.color, ink?.color].filter((color): color is string => !!color);
+  return { colors: [...new Set(colors)], ...(fontFamily ? { fontFamily } : {}) };
+}
+
+/** Local images a README shows, as written. */
+export function readmeImages(text: string): { source: string; alt?: string }[] {
+  const markdown = [...text.matchAll(/!\[([^[\]\n]{0,200})\]\(\s{0,20}([^)\s]{1,300})/g)].map(match => ({
+    source: match[2],
+    alt: match[1],
+  }));
+  const html = (text.match(/<img\b[^<>]*>/gi) ?? []).map(tag => ({
+    source: attribute(tag, 'src'),
+    alt: attribute(tag, 'alt'),
+  }));
+  return [...markdown, ...html].flatMap(({ source, alt }) => (source ? [{ source, ...(alt && { alt }) }] : []));
+}
+
+/**
+ * Whether a page shows anything without its app being built: a bare `<div id="root">` captures as a blank screen. A
+ * plain relative .js file may draw the page; module scripts and root-absolute paths do not load over file://.
+ */
+export function pageHasContent(html: string): boolean {
+  const drawn = (html.match(/<script\b[^<>]*>/gi) ?? []).some(tag => {
+    const source = attribute(tag, 'src');
+    return (
+      !!source && /^(?![a-z][a-z0-9+.-]*:|\/)[^?#]+\.js([?#]|$)/i.test(source) && attribute(tag, 'type') !== 'module'
+    );
+  });
+  if (drawn) return true;
+  const start = html.search(/<body\b/i);
+  const body = stripElements(
+    stripBetween(start === -1 ? stripElements(html, 'head') : html.slice(start), '<!--', '-->'),
+    'script|style|noscript|template|title'
+  );
+  return /<(img|svg|canvas|video|picture)\b/i.test(body) || body.replace(/<[^<>]*>/g, ' ').trim() !== '';
+}
+
 const README_NAMES = ['README.md', 'readme.md', 'Readme.md', 'README', 'README.txt'];
 const PAGE_NAMES = ['index.html', 'public/index.html', 'src/index.html', 'static/index.html'];
 const STYLESHEETS = [
@@ -456,6 +576,61 @@ const LOGO_NAMES = [
   'public/images/logo',
 ];
 const LOGO_EXTENSIONS = ['.png', '.webp', '.jpg', '.jpeg'];
+
+/** Where a monorepo keeps its images: a fixed list one level deep, never a recursive walk. */
+const ROOT_IMAGE_DIRECTORIES = [
+  'docs-site/static/img',
+  'docs',
+  'docs/images',
+  'docs/img',
+  'docs/assets',
+  '.github',
+  '.github/assets',
+  '.github/images',
+  'public',
+  'assets',
+  'images',
+  'static/img',
+];
+const WORKSPACE_ROOTS = ['apps', 'packages'];
+const PACKAGE_IMAGE_DIRECTORIES = [
+  '',
+  'public',
+  'public/images',
+  'public/img',
+  'assets',
+  'src/assets',
+  'src/renderer',
+  'static/img',
+];
+const ROOT_THEME_DIRECTORIES = ['src/theme', 'src/tokens', 'src/styles', 'theme', 'tokens', 'styles', 'app/theme'];
+const PACKAGE_THEME_DIRECTORIES = ['src', 'src/tokens', 'src/theme', 'src/styles', 'app/theme', 'app/styles'];
+const THEME_PACKAGE = /(design|token|theme|brand)/i;
+const THEME_FILE = /^(primitives|colou?rs?|palette|tokens?|themes?|schemes?|brand|typography)\.(ts|js|mjs|cjs|json)$/i;
+/** Theme files read from one package. */
+const THEME_FILES_MAX = 8;
+const DOCS_STYLESHEETS = ['docs-site/src/css/custom.css', 'website/src/css/custom.css', 'docs/src/css/custom.css'];
+const BRAND_VARIABLE = /--[\w-]{0,64}(brand|primary|accent)[\w-]{0,64}\s{0,20}:/i;
+
+const NOT_A_SCREEN = /(diagram|architecture|flowchart|logo|icon|badge|avatar|favicon)/i;
+// px. Smaller or thinner images are crops and charts, not an app window that stays legible in a video.
+const SCREEN_MIN_LONG = 800;
+const SCREEN_MIN_SHORT = 450;
+const SCREEN_MAX_RATIO = 2.4;
+/** Enough of a file to reach a JPEG's size past its metadata. */
+const IMAGE_HEAD_BYTES = 256 * 1024;
+
+const LOGO_FILE = /logo/i;
+const ICON_FILE = /^(favicon|icon|apple-touch-icon)\.(png|jpe?g|webp)$/i;
+const SCREEN_FILE = /(^|[^a-z])(screenshots?|screens?|ui|demo|preview)([^a-z]|$)/i;
+const SCREEN_DIRECTORY = /^(screenshots?|screens)$/i;
+const isImageName = (name: string) => LOGO_EXTENSIONS.some(extension => name.toLowerCase().endsWith(extension));
+
+interface ListedEntry {
+  name: string;
+  file: boolean;
+  directory: boolean;
+}
 
 /** The folder's files, read only through the skip rules and only from inside the folder. */
 class FolderReader {
@@ -514,13 +689,30 @@ class FolderReader {
     return null;
   }
 
-  async isFile(relativePath: string): Promise<string | null> {
+  /** The pixel size of an image already located in the folder; undefined when its header cannot be read. */
+  async imageSize(path: string): Promise<{ width: number; height: number } | undefined> {
+    try {
+      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const { buffer, bytesRead } = await file.read(Buffer.alloc(IMAGE_HEAD_BYTES), 0, IMAGE_HEAD_BYTES, 0);
+        return imageSize(buffer.subarray(0, bytesRead));
+      } finally {
+        await file.close();
+      }
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The real path of a non-empty regular file under the image size cap. */
+  async imageFile(relativePath: string): Promise<string | null> {
     const path = await this.locate(relativePath);
     if (!path) return null;
     try {
       const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
-        return (await file.stat()).isFile() ? path : null;
+        const info = await file.stat();
+        return info.isFile() && info.size > 0 && info.size <= MAX_IMAGE_BYTES ? path : null;
       } finally {
         await file.close();
       }
@@ -528,6 +720,119 @@ class FolderReader {
       return null;
     }
   }
+
+  /**
+   * Up to LIST_MAX entries, sorted after reading; empty when a rule refuses the directory or its path uses a symlink.
+   * Symlinked entries report neither file nor directory, so they are never followed.
+   */
+  async list(relativeDir: string): Promise<ListedEntry[]> {
+    const normalized = posix.normalize(relativeDir.replace(/\\/g, '/')).replace(/^\/+|\/+$/g, '');
+    if (!normalized || normalized === '.' || !isScannablePath(`${normalized}/_`) || this.ignored(normalized)) return [];
+    const path = join(this.root, normalized);
+    try {
+      if (!(await lstat(path)).isDirectory() || (await realpath(path)) !== path) return [];
+      const entries: ListedEntry[] = [];
+      const directory = await opendir(path);
+      for await (const entry of directory) {
+        entries.push({ name: entry.name, file: entry.isFile(), directory: entry.isDirectory() });
+        if (entries.length === LIST_MAX) break;
+      }
+      return entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    } catch {
+      return [];
+    }
+  }
+}
+
+interface LayoutImages {
+  logos: string[];
+  icons: string[];
+  screens: string[];
+}
+
+/** Logo, icon and screenshot-like images in the common monorepo image folders, folder-relative, in search order. */
+async function findLayoutImages(reader: FolderReader): Promise<LayoutImages> {
+  const directories = [...ROOT_IMAGE_DIRECTORIES];
+  for (const workspace of WORKSPACE_ROOTS) {
+    const packages = (await reader.list(workspace)).filter(entry => entry.directory).slice(0, PACKAGES_MAX);
+    for (const pkg of packages) {
+      directories.push(...PACKAGE_IMAGE_DIRECTORIES.map(sub => posix.join(workspace, pkg.name, sub)));
+    }
+  }
+  const found: LayoutImages = { logos: [], icons: [], screens: [] };
+  for (const dir of directories) {
+    const entries = await reader.list(dir);
+    for (const entry of entries) {
+      if (entry.file && isImageName(entry.name)) {
+        const path = posix.join(dir, entry.name);
+        if (LOGO_FILE.test(entry.name)) found.logos.push(path);
+        else if (ICON_FILE.test(entry.name)) found.icons.push(path);
+        else if (SCREEN_FILE.test(entry.name.replace(/\.[^.]+$/, ''))) found.screens.push(path);
+      } else if (entry.directory && SCREEN_DIRECTORY.test(entry.name)) {
+        const inner = posix.join(dir, entry.name);
+        for (const image of await reader.list(inner)) {
+          if (image.file && isImageName(image.name)) found.screens.push(posix.join(inner, image.name));
+        }
+      }
+    }
+  }
+  return found;
+}
+
+const isScreenSize = ({ width, height }: { width: number; height: number }): boolean => {
+  const [short, long] = [Math.min(width, height), Math.max(width, height)];
+  return long >= SCREEN_MIN_LONG && short >= SCREEN_MIN_SHORT && long / short <= SCREEN_MAX_RATIO;
+};
+
+async function findScreens(reader: FolderReader, candidates: readonly string[], logoPath: string | undefined) {
+  const screens: string[] = [];
+  for (const candidate of new Set(candidates)) {
+    if (!isImageName(candidate) || NOT_A_SCREEN.test(posix.basename(candidate))) continue;
+    const path = await reader.imageFile(candidate);
+    if (!path || path === logoPath || screens.includes(path)) continue;
+    const size = await reader.imageSize(path);
+    if (!size || isScreenSize(size)) screens.push(path);
+    if (screens.length >= SCREENS_MAX) break;
+  }
+  return screens;
+}
+
+async function readThemeModules(reader: FolderReader, directories: readonly string[]) {
+  const sources: string[] = [];
+  for (const dir of directories) {
+    for (const entry of await reader.list(dir)) {
+      if (sources.length >= THEME_FILES_MAX) break;
+      if (!entry.file || !THEME_FILE.test(entry.name)) continue;
+      const text = await reader.text(posix.join(dir, entry.name));
+      if (text !== null) sources.push(text);
+    }
+  }
+  return parseThemeModules(sources);
+}
+
+/** The theme of the first place that names a brand colour, for a project whose root stylesheets have none. */
+async function findWorkspaceTheme(reader: FolderReader): Promise<{ colors: string[]; fontFamily?: string }> {
+  const packages: string[] = [];
+  for (const workspace of WORKSPACE_ROOTS) {
+    const listed = (await reader.list(workspace)).filter(entry => entry.directory).slice(0, PACKAGES_MAX);
+    packages.push(...listed.map(entry => posix.join(workspace, entry.name)));
+  }
+  const isThemePackage = (path: string) => THEME_PACKAGE.test(posix.basename(path));
+  const ordered = [...packages.filter(isThemePackage), ...packages.filter(path => !isThemePackage(path))];
+  const places = [
+    ROOT_THEME_DIRECTORIES,
+    ...ordered.map(path => PACKAGE_THEME_DIRECTORIES.map(sub => posix.join(path, sub))),
+  ];
+  for (const place of places) {
+    const theme = await readThemeModules(reader, place);
+    if (theme.colors.some(color => chroma(color) > ACCENT_CHROMA)) return theme;
+  }
+  const sheets = [...ordered.flatMap(path => STYLESHEETS.map(sheet => posix.join(path, sheet))), ...DOCS_STYLESHEETS];
+  for (const sheet of sheets) {
+    const css = await reader.text(sheet);
+    if (css && BRAND_VARIABLE.test(css)) return parseCssTheme(css);
+  }
+  return { colors: [] };
 }
 
 /** Folder-relative candidates for a page reference: `/logo.png` is served from `public/` in most setups. */
@@ -539,16 +844,23 @@ function pageReference(pageName: string, reference: string | undefined): string[
   return [posix.join(posix.dirname(pageName), clean)];
 }
 
-async function findLogo(reader: FolderReader, pageName: string | undefined, page: PageFacts | undefined) {
+async function findLogo(
+  reader: FolderReader,
+  pageName: string | undefined,
+  page: PageFacts | undefined,
+  layout: LayoutImages
+) {
   const candidates = [
     ...LOGO_NAMES.flatMap(name => LOGO_EXTENSIONS.map(extension => `${name}${extension}`)),
     ...(pageName && page ? [...pageReference(pageName, page.icon), ...pageReference(pageName, page.ogImage)] : []),
+    ...layout.logos,
     'public/favicon.png',
     'public/apple-touch-icon.png',
+    ...layout.icons,
   ];
   for (const candidate of candidates) {
-    if (!LOGO_EXTENSIONS.some(extension => candidate.toLowerCase().endsWith(extension))) continue;
-    const path = await reader.isFile(candidate);
+    if (!isImageName(candidate)) continue;
+    const path = await reader.imageFile(candidate);
     if (path) return path;
   }
   return undefined;
@@ -574,6 +886,7 @@ export async function scanProjectFolder(folder: string): Promise<ProjectScan> {
     await Promise.all([...new Set([...linkedSheets, ...STYLESHEETS])].map(name => reader.text(name)))
   ).filter((text): text is string => text !== null);
   const themes = [...sheets.map(parseCssTheme), ...(tailwind ? [parseTailwindConfig(tailwind.text)] : [])];
+  if (!themes.some(theme => theme.colors.length)) themes.push(await findWorkspaceTheme(reader));
   const colors = [...new Set(themes.flatMap(theme => theme.colors))].slice(0, COLORS_MAX);
   const fontFamily = themes.find(theme => theme.fontFamily)?.fontFamily;
 
@@ -587,8 +900,24 @@ export async function scanProjectFolder(folder: string): Promise<ProjectScan> {
     .filter((line): line is string => !!line)
     .filter((line, index, all) => all.indexOf(line) === index)
     .slice(0, COPY_MAX);
-  const logoPath = await findLogo(reader, page?.name, pageFacts);
-  const pagePath = page ? ((await reader.locate(page.name)) ?? undefined) : undefined;
+  const layout = await findLayoutImages(reader);
+  const logoPath = await findLogo(reader, page?.name, pageFacts, layout);
+  const pagePath = page && pageHasContent(page.text) ? ((await reader.locate(page.name)) ?? undefined) : undefined;
+  const shown = readme
+    ? readmeImages(readme.text).flatMap(({ source, alt }) =>
+        pageReference(readme.name, source).map(candidate => ({ candidate, alt }))
+      )
+    : [];
+  const screenPaths = await findScreens(
+    reader,
+    [...shown.map(({ candidate }) => candidate), ...layout.screens],
+    logoPath
+  );
+  const screenAlts: Record<string, string> = {};
+  for (const { candidate, alt } of shown) {
+    const path = alt && screenPaths.length ? await reader.locate(candidate) : null;
+    if (path && alt && screenPaths.includes(path)) screenAlts[path] ??= alt;
+  }
 
   return {
     folder: reader.root,
@@ -600,6 +929,8 @@ export async function scanProjectFolder(folder: string): Promise<ProjectScan> {
     ...(fontFamily ? { fontFamily } : {}),
     ...(logoPath ? { logoPath } : {}),
     ...(pagePath ? { pagePath } : {}),
+    ...(screenPaths.length ? { screenPaths } : {}),
+    ...(Object.keys(screenAlts).length ? { screenAlts } : {}),
   };
 }
 

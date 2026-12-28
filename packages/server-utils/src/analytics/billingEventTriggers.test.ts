@@ -46,7 +46,11 @@ const ids = (events: Array<{ eventId: string }>) => events.map(e => e.eventId);
 beforeEach(() => {
   mockPlan.mockReset();
   mockPlan.mockImplementation((priceId: string) =>
-    priceId === 'price_pro' ? { name: 'Professional', interval: 'monthly', tier: 1 } : undefined
+    priceId === 'price_pro'
+      ? { name: 'Professional', interval: 'monthly', tier: 1 }
+      : priceId === 'price_side'
+        ? { name: 'K2 Plus', interval: 'monthly', overwatchProductId: 'widgets' }
+        : undefined
   );
 });
 
@@ -99,6 +103,44 @@ describe('subscriptionInvoicePurchase', () => {
       metadata: { touch: 'last', attribution: 'self-reported' },
     });
     for (const event of events) expect(OverwatchAnalyticsEventSchema.safeParse(event).success).toBe(true);
+  });
+
+  const pricedAt = (price: string | { id: string }) =>
+    ({
+      ...invoice,
+      lines: { data: invoice.lines.data.map(line => ({ ...line, pricing: { price_details: { price } } })) },
+    }) as unknown as Stripe.Invoice;
+
+  it('names the product a plan is sold for from the invoice price, and marks its copy as observed', () => {
+    const input = purchaseBillingEvent(subscriptionInvoicePurchase({ invoice: pricedAt('price_side'), payer: user }));
+    const events = input ? buildBillingEvents(input, AT) : [];
+
+    expect(events.map(e => e.productId)).toEqual(['bike4mind', 'widgets']);
+    expect(events[1].metadata).not.toHaveProperty('attribution');
+    expect(events[1].metadata).not.toHaveProperty('touch');
+    expect(OverwatchAnalyticsEventSchema.safeParse(events[1]).success).toBe(true);
+  });
+
+  it('reads the price when Stripe sends the whole object instead of its id', () => {
+    const priced = pricedAt({ id: 'price_side' });
+    expect(subscriptionInvoicePurchase({ invoice: priced, payer: user }).soldByProductId).toBe('widgets');
+  });
+
+  it('names no such product for the host plan, an unknown price, or an invoice with no lines', () => {
+    for (const each of [pricedAt('price_pro'), pricedAt('price_other'), { ...invoice, lines: undefined }]) {
+      expect(
+        subscriptionInvoicePurchase({ invoice: each as unknown as Stripe.Invoice, payer: user }).soldByProductId
+      ).toBeUndefined();
+    }
+  });
+
+  it('ignores the price on a line that is not for a subscription', () => {
+    const priced = pricedAt('price_side');
+    const oneOff = {
+      ...priced,
+      lines: { data: priced.lines.data.map(line => ({ ...line, parent: { type: 'invoice_item_details' } })) },
+    } as unknown as Stripe.Invoice;
+    expect(subscriptionInvoicePurchase({ invoice: oneOff, payer: user }).soldByProductId).toBeUndefined();
   });
 
   it('names no visit for a renewal, and nothing for a $0 invoice', () => {

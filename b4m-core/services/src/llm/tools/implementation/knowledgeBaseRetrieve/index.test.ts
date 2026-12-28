@@ -640,6 +640,66 @@ describe('retrieve_knowledge_content zero-chunk wording for inlined attachments 
     expect(out).not.toContain('already provided earlier in this conversation');
   });
 
+  it('a file awaiting a passage rebuild reads as still indexing, never as its old passages', async () => {
+    const ctx = makeContext({ retrievalFilter: undefined });
+    (ctx.db as { fabfilechunks: unknown }).fabfilechunks = pagedTextChunkRepo([{ id: 'c1', text: 'OLD passage text' }]);
+    (ctx.db.fabfiles!.findByIdAndUserId as ReturnType<typeof vi.fn>).mockResolvedValue(
+      makeFile({ fileName: 'Report.pdf', chunkRebuildRequestedAt: new Date() })
+    );
+
+    const out = await runById(ctx);
+
+    expect(out).toContain('indexing may still be in progress');
+    expect(out).not.toContain('OLD passage text');
+    expect(ctx.db.fabfilechunks!.findTextsByFabFileId).not.toHaveBeenCalled();
+  });
+
+  it('names a file held back for a rebuild when another match was read', async () => {
+    const ctx = makeContext({ retrievalFilter: undefined });
+    (ctx.db as { fabfilechunks: unknown }).fabfilechunks = pagedTextChunkRepo([{ id: 'c1', text: 'READY text' }]);
+    (ctx.db.fabfiles!.search as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: [
+        makeFile({ id: 'ready-file', fileName: 'Ready.pdf' }),
+        makeFile({ id: 'pending-file', fileName: 'Pending.pdf', chunkRebuildRequestedAt: new Date() }),
+      ],
+    });
+
+    const out = (await knowledgeBaseRetrieveTool.implementation(ctx, undefined).toolFn({ query: 'report' })) as string;
+
+    expect(out).toContain('READY text');
+    expect(out).toContain('Retrieved content from 1 of 2 document(s)');
+    expect(out).toContain('Pending.pdf (ID: pending-file)');
+    expect(out).toContain('being rebuilt');
+  });
+
+  it('does not promise indexing for a held-back file that simply has no stored text', async () => {
+    const ctx = makeContext({ retrievalFilter: undefined });
+    const ready = pagedTextChunkRepo([{ id: 'c1', text: 'READY text' }]);
+    const empty = zeroChunkRepo();
+    (ctx.db as { fabfilechunks: unknown }).fabfilechunks = Object.fromEntries(
+      Object.entries(ready).map(([name, fn]) => [
+        name,
+        (...args: unknown[]) =>
+          (JSON.stringify(args).includes('textless-file')
+            ? (empty as Record<string, (...a: unknown[]) => unknown>)[name]
+            : (fn as (...a: unknown[]) => unknown))(...args),
+      ])
+    );
+    (ctx.db.fabfiles!.search as ReturnType<typeof vi.fn>).mockResolvedValue({
+      data: [
+        makeFile({ id: 'ready-file', fileName: 'Ready.pdf' }),
+        makeFile({ id: 'textless-file', fileName: 'Scan.pdf' }),
+      ],
+    });
+
+    const out = (await knowledgeBaseRetrieveTool.implementation(ctx, undefined).toolFn({ query: 'report' })) as string;
+
+    expect(out).toContain('READY text');
+    expect(out).toContain('Scan.pdf (ID: textless-file)');
+    expect(out).toContain('No stored text is available');
+    expect(out).not.toMatch(/in progress|being rebuilt/);
+  });
+
   it('two zero-chunk matches: only the inlined one is named as already-available', async () => {
     const ctx = makeContext({ retrievalFilter: undefined, inlinedAttachmentIds: ['inlined-file'] });
     (ctx.db as { fabfilechunks: unknown }).fabfilechunks = zeroChunkRepo();

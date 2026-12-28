@@ -103,7 +103,13 @@ export async function runGearGrantAudit(
 
   const held = await HeldCreditRewardModel.find(
     // The status clause matches every row; it is there so the {status, heldAt} index serves the range.
-    { source: 'gear', status: { $in: ['held', 'paid', 'void', 'paused'] }, heldAt: { $gte: windowStart, $lte: now } },
+    // An admin's claim reset moves a row to another transactionId prefix, so the prefix leaves it out, as above.
+    {
+      source: 'gear',
+      status: { $in: ['held', 'paid', 'void', 'paused'] },
+      heldAt: { $gte: windowStart, $lte: now },
+      transactionId: { $regex: `^${GEAR_TX_PREFIX}` },
+    },
     HELD_FIELDS
   )
     .read('secondaryPreferred')

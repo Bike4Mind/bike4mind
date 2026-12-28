@@ -86,6 +86,7 @@ const detail = (overrides: Partial<ProductionDetail> = {}): ProductionDetail => 
     },
   ],
   otherClipCount: 0,
+  localOnlyClips: [],
   brief: {},
   brandKit: { colors: [], productFileIds: [], characters: [] },
   ...overrides,

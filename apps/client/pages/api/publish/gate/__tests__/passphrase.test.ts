@@ -9,7 +9,7 @@ const { mocks } = vi.hoisted(() => ({
     lean: vi.fn(),
     stamp: vi.fn(() => Promise.resolve()),
     parse: vi.fn(),
-    loadLiveOwner: vi.fn(),
+    loadLivePublisher: vi.fn(),
   },
 }));
 
@@ -62,7 +62,7 @@ vi.mock('@server/services/publish/parsePublishPath', () => ({
 }));
 vi.mock('@bike4mind/server-utils/services/publish/publishGateToken', () => ({ setGateProofCookie: () => true }));
 vi.mock('@server/services/publish/passphraseLockout', () => lockout);
-vi.mock('@server/services/publish/loadLiveOwner', () => ({ loadLiveOwner: mocks.loadLiveOwner }));
+vi.mock('@server/services/publish/loadLiveOwner', () => ({ loadLivePublisher: mocks.loadLivePublisher }));
 vi.mock('bcryptjs', () => ({ default: { compare: () => Promise.resolve(true) } }));
 
 import handler from '../passphrase';
@@ -91,7 +91,7 @@ beforeEach(() => {
   vi.restoreAllMocks(); // reset bcrypt.compare spy history between tests
   Object.values(mocks).forEach(m => (m as { mockReset?: () => void }).mockReset?.());
   mocks.stamp.mockResolvedValue(undefined);
-  mocks.loadLiveOwner.mockResolvedValue({ name: 'Owner' });
+  mocks.loadLivePublisher.mockResolvedValue({ name: 'Owner' });
   lockout.checkLock.mockReset().mockResolvedValue({ locked: false, retryAfterMs: 0 });
   lockout.recordFailure.mockReset().mockResolvedValue({ locked: false, retryAfterMs: 0 });
   lockout.clear.mockReset().mockResolvedValue(undefined);
@@ -189,13 +189,13 @@ describe('POST /api/publish/gate/passphrase - expired share link', () => {
 describe('POST /api/publish/gate/passphrase - owner check', () => {
   it('404s like the serve route when the owner account is gone, banned or suspended', async () => {
     gated();
-    mocks.loadLiveOwner.mockResolvedValue(null);
+    mocks.loadLivePublisher.mockResolvedValue(null);
 
     const { res, promise } = run({ path: '/p/u/scope/slug', passphrase: 'hunter2secret' });
     await promise;
 
     expect(res._getStatusCode()).toBe(404);
-    expect(mocks.loadLiveOwner).toHaveBeenCalledWith('o1');
+    expect(mocks.loadLivePublisher).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'o1' }));
     expect(lockout.checkLock).not.toHaveBeenCalled();
   });
 });

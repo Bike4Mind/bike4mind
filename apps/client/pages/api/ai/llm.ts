@@ -55,7 +55,17 @@ import { premiumLlmToolNames } from '@bike4mind/server-utils/premiumLlmToolNames
 const isStringArray = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(item => typeof item === 'string');
 
+// RFC 9745 deprecation marker with no Sunset: the removal date is not set yet. The web composer no longer calls this route.
+const DEPRECATION_HEADERS = {
+  Deprecation: '@1797984000',
+  Link: '</api/v1/turns>; rel="successor-version"',
+};
+
 const handler = baseApi({ requiredScopes: [ApiKeyScope.AI_CHAT] })
+  .use((_req, res, next) => {
+    for (const [name, value] of Object.entries(DEPRECATION_HEADERS)) res.setHeader(name, value);
+    next();
+  })
   .use(
     rateLimit({
       // Per-user tier limit (admins/developers and the dev server bypass); 0 blocks.

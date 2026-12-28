@@ -21,15 +21,15 @@ import { completionSequenceEvidenceSchema } from './completionSequence';
  */
 
 /** Bump when the question, its choices or the summary's meaning changes; cached results key on it. */
-export const ABUSE_ASSESSMENT_POLICY_VERSION = 8;
+export const ABUSE_ASSESSMENT_POLICY_VERSION = 9;
 
 /**
  * The feature summary's shape. v1 carried the stored risk evidence per account; v2 adds each
  * account's profile (signup network and method, email shape, time to two-factor and to first spend,
- * spend by model, linked accounts). Stored v1 summaries stay readable through
- * abuseAssessmentStoredItemSchema, which does not re-validate them.
+ * spend by model, linked accounts); v3 adds the campaign facts of the whole detection. Stored v1 and v2
+ * summaries stay readable through abuseAssessmentStoredItemSchema, which does not re-validate them.
  */
-export const ABUSE_ASSESSMENT_EVIDENCE_VERSION = 2;
+export const ABUSE_ASSESSMENT_EVIDENCE_VERSION = 3;
 
 /** What the model may answer. */
 export const ABUSE_ASSESSMENT_JUDGMENTS = ['abuse', 'legitimate_automation', 'insufficient_evidence'] as const;
@@ -278,9 +278,31 @@ export const assessmentCompletionSynchronySchema = z.discriminatedUnion('status'
   }),
 ]);
 
+/**
+ * What the detection's accounts have in common, over every account on it (not only the summarized
+ * ones), from the same facts as the case brief (packages/server-utils/src/security/campaignFacts).
+ * Counts only: no username, address or domain name. Null where a read failed.
+ */
+export const abuseAssessmentCampaignFactsSchema = z.strictObject({
+  accounts: nonNegativeInt,
+  /** The most accounts whose usernames are one prefix with a random-looking or numeric suffix. */
+  sameUsernamePatternAccounts: nonNegativeInt,
+  /** The most accounts on one throwaway mail domain. */
+  sameThrowawayDomainAccounts: nonNegativeInt.nullable(),
+  /** The most accounts on one mail domain that is not a public provider; a company domain counts. */
+  sameNonPublicDomainAccounts: nonNegativeInt,
+  /** Accounts an admin already suspended for abuse. */
+  suspendedForAbuseAccounts: nonNegativeInt.nullable(),
+});
+export type AbuseAssessmentCampaignFacts = z.infer<typeof abuseAssessmentCampaignFactsSchema>;
+
 /** Published summary shapes. Strict allowlists also keep earlier producer payloads readable. */
 export const abuseAssessmentFeatureSummarySchema = z.strictObject({
-  evidenceVersion: z.union([z.literal(RISK_EVIDENCE_VERSION), z.literal(ABUSE_ASSESSMENT_EVIDENCE_VERSION)]),
+  evidenceVersion: z.union([
+    z.literal(RISK_EVIDENCE_VERSION),
+    z.literal(2),
+    z.literal(ABUSE_ASSESSMENT_EVIDENCE_VERSION),
+  ]),
   detection: z.strictObject({
     detector: z.enum(SHADOW_DETECTORS),
     detectorPolicyVersion: z.number().int(),
@@ -298,6 +320,8 @@ export const abuseAssessmentFeatureSummarySchema = z.strictObject({
   /** Accounts on the detection beyond the cap. */
   accountsOmitted: z.number().int().nonnegative(),
   group: abuseAssessmentGroupEvidenceSchema.nullable(),
+  /** Null when unreadable; summaries before evidence v3 omit it. */
+  campaignFacts: abuseAssessmentCampaignFactsSchema.nullable().optional(),
   completionSequence: assessmentCompletionSequenceSchema.optional(),
   completionSynchrony: assessmentCompletionSynchronySchema.optional(),
 });
@@ -314,6 +338,7 @@ export const ABUSE_ASSESSMENT_REASON_KEYS = [
   'rushedOnboarding',
   'linkedAccounts',
   'sharedDevice',
+  'sharedUsernamePattern',
   'concentratedExpensiveSpend',
   'signupBurst',
   'ordinaryUse',

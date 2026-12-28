@@ -17,7 +17,13 @@ import {
   userRepository,
   withTransaction,
 } from '@bike4mind/database';
-import { CreditHolderType, ICreditHolderMethods, assignConsumptionFIFO, computeConsumption } from '@bike4mind/common';
+import {
+  CreditHolderType,
+  ICreditHolderMethods,
+  assignConsumptionFIFO,
+  computeConsumption,
+  creditExpiryDescriptionPrefix,
+} from '@bike4mind/common';
 import { creditService } from '@bike4mind/services';
 import { Config } from '@bike4mind/server-utils/utils/config';
 import { Resource } from 'sst';
@@ -91,7 +97,7 @@ export async function processHolder(
                 ownerType,
                 credits: dec,
                 reason: 'credit_expiry',
-                description: `Credit lot ${lot.id} (source: ${lot.source}) expired ${lot.expiresAt.toISOString()}`,
+                description: `${creditExpiryDescriptionPrefix(lot.id)}source: ${lot.source}) expired ${lot.expiresAt.toISOString()}`,
               },
               {
                 db: { creditTransactions: creditTransactionRepository },

@@ -10,6 +10,7 @@ import { styled } from '@mui/system';
 import { Button } from '@mui/joy';
 import {
   STUDIO_TIMELINE_TRACK_KINDS,
+  isStudioLocalFileId,
   type StudioTimeline,
   type StudioTimelineClip,
   type StudioTimelineTrack,
@@ -259,6 +260,7 @@ const clipLabel = (
   const meta = clipMeta?.get(clip.id);
   if (meta) return meta.label;
   if ('text' in clip) return clip.text;
+  if (isStudioLocalFileId(clip.fileId)) return 'Only on the desktop that made it';
   return files.has(clip.fileId) ? `${TRACK_LABELS[kind]} clip` : 'Loading...';
 };
 

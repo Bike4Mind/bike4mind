@@ -51,6 +51,7 @@ const makeHarness = ({
       create: vi.fn().mockImplementation(async (data: Record<string, unknown>) => ({ id: 'quest-1', ...data })),
     },
     organizations: { findById: vi.fn().mockResolvedValue(null) },
+    projects: { findAccessibleReferencing: vi.fn().mockResolvedValue([]) },
     adminSettings: {
       getSettingsValue: vi.fn(async (key: string) =>
         key === 'AutoNameNotebook' ? autoNameNotebook : 'text-embedding-3-small'

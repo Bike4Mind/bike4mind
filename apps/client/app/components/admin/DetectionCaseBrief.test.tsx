@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
-import type { DetectionCaseBrief } from '@bike4mind/common';
+import { LIKELY_ABUSE_BRIEF_REASON_PREFIX, type DetectionCaseBrief } from '@bike4mind/common';
 import { getThemeConfig } from '@client/app/utils/themes';
 import type { DetectionCaseAccountRow } from '@client/app/hooks/data/shadowDetections';
 
@@ -40,6 +40,9 @@ const TestWrapper = ({ children }: { children: React.ReactNode }) => (
 const NAMED = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const PEER = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 const NOW = new Date('2026-11-01T12:00:00Z').getTime();
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 const account = (over: Partial<DetectionCaseAccountRow>): DetectionCaseAccountRow => ({
   userId: NAMED,
@@ -84,6 +87,29 @@ const accounts = new Map([
 ]);
 
 describe('DetectionCaseBriefSection', () => {
+  it('shows the throwaway-domain lines, the suspension of the whole group and who is left out', () => {
+    const campaign: DetectionCaseBrief = {
+      ...brief,
+      reasons: [
+        { key: 'throwaway_domain_group', text: '20 accounts on one throwaway domain (example.test)' },
+        { key: 'username_pattern', text: '20 usernames follow the same pattern' },
+        { key: 'suspended_for_abuse', text: '7 accounts in this group are already suspended for abuse' },
+      ],
+      recommendedAction: { kind: 'suspend', userIds: [NAMED] },
+      excludedFromAction: [{ userId: PEER, reason: 'not_on_throwaway_domain' }],
+    };
+    render(<DetectionCaseBriefSection brief={campaign} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
+    expect(screen.getByTestId('detection-case-brief-reason-username_pattern').textContent).toBe(
+      '20 usernames follow the same pattern'
+    );
+    expect(screen.getByTestId('detection-case-brief-recommendation').textContent).toBe(
+      'Recommended: Confirmed abuse -> suspend 1 of 2 active accounts'
+    );
+    expect(screen.getByTestId(`detection-case-brief-excluded-${PEER}`).textContent).toContain(
+      'Not on the throwaway domain'
+    );
+  });
+
   it('shows the conclusion, the reasons as bullets and the recommendation', () => {
     render(<DetectionCaseBriefSection brief={brief} accounts={accounts} now={NOW} />, { wrapper: TestWrapper });
     const section = screen.getByTestId('detection-case-brief');
@@ -131,6 +157,54 @@ describe('DetectionCaseBriefSection', () => {
     expect(domain.previousElementSibling?.textContent).toBe('ho***');
     expect(screen.getByTestId(`detection-case-brief-keys-${NAMED}`).textContent).toBe('2 API keys');
     expect(screen.getByTestId(`detection-case-brief-shared-device-${NAMED}`).textContent).toBe('Shared device');
+  });
+
+  // jsdom has no layout, so this pins the styles that let the address wrap; the 390px fit is checked in a browser.
+  it('lets a long masked address wrap before the @ and inside the domain instead of clipping', () => {
+    const long = new Map(accounts).set(NAMED, account({ maskedEmail: 'a***@mailinator.com' }));
+    render(<DetectionCaseBriefSection brief={brief} accounts={long} now={NOW} />, { wrapper: TestWrapper });
+    const domain = screen.getByTestId(`detection-case-brief-domain-${NAMED}`);
+    expect(domain.textContent).toBe('@mailinator.com');
+    const address = getComputedStyle(domain.parentElement as HTMLElement);
+    expect(address.flexWrap).toBe('wrap');
+    expect(address.whiteSpace).not.toBe('nowrap');
+    expect(getComputedStyle(domain).overflowWrap).toBe('anywhere');
+    expect(getComputedStyle(domain).minWidth).toBe('0px');
+    expect(getComputedStyle(domain).flexShrink).not.toBe('0');
+  });
+
+  // jsdom cannot measure the 80px cell, so this pins the styles that cut these strings there.
+  it('never clips the signed-up time, whatever its length', () => {
+    const rows = [
+      { userId: NAMED, age: 5 * MINUTE, text: '5 minutes ago' },
+      { userId: PEER, age: 12 * MINUTE, text: '12 minutes ago' },
+      { userId: 'cccccccccccccccccccccccc', age: 23 * HOUR, text: '23 hours ago' },
+      { userId: 'dddddddddddddddddddddddd', age: 7 * 30 * DAY, text: '7 months ago' },
+    ];
+    render(
+      <DetectionCaseBriefSection
+        brief={{
+          ...brief,
+          members: rows.map(({ userId }) => ({ userId, role: 'named', gapMinutes: 4, sharesDevice: true })),
+        }}
+        accounts={
+          new Map(
+            rows.map(({ userId, age }) => [userId, account({ userId, signedUpAt: new Date(NOW - age).toISOString() })])
+          )
+        }
+        now={NOW}
+      />,
+      { wrapper: TestWrapper }
+    );
+    for (const { userId, text } of rows) {
+      const time = within(screen.getByTestId(`detection-case-brief-account-${userId}`)).getByText(text);
+      expect(time.tagName).toBe('TIME');
+      const style = getComputedStyle(time);
+      expect(style.whiteSpace).not.toBe('nowrap');
+      expect(style.textOverflow).not.toBe('ellipsis');
+      expect(style.wordBreak).not.toBe('break-all');
+      expect(time.closest('td')?.hasAttribute('data-cell-wrap')).toBe(true);
+    }
   });
 
   it('renders the reasons as a bulleted list', () => {
@@ -233,6 +307,11 @@ describe('recommendationText', () => {
 });
 
 describe('caseBriefReason', () => {
+  // The server reads a suspension with this reason back as one for abuse.
+  it('starts a likely-abuse reason with the shared prefix', () => {
+    expect(caseBriefReason(brief).note.startsWith(LIKELY_ABUSE_BRIEF_REASON_PREFIX)).toBe(true);
+  });
+
   it('builds a reason from the conclusion and the top reasons', () => {
     expect(caseBriefReason(brief)).toEqual({
       preset: null,

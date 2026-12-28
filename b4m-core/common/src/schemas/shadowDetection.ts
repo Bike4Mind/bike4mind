@@ -31,7 +31,10 @@ export const SHADOW_DETECTORS = [
   'scriptedGrantDrain',
   /** An actor the API probe detector reported (apps/workers/src/cron/apiProbeDetector.ts). */
   'apiProbe',
-  /** A self-serve free account that turned on 2FA and minted an API key soon after signup, with no non-API use. */
+  /**
+   * A self-serve free account that turned on 2FA and minted an API key soon after signup, with no non-API
+   * use, backed by a link to other accounts, unusual spend or sustained API-only use.
+   */
   'fastKeyFarming',
 ] as const;
 export type ShadowDetector = (typeof SHADOW_DETECTORS)[number];
@@ -280,6 +283,24 @@ export const shadowDetectionAccountActivitySchema = z.object({
 });
 export type ShadowDetectionAccountActivity = z.infer<typeof shadowDetectionAccountActivitySchema>;
 
+/**
+ * Usage an account made without an API key, as it is now. A fastKeyFarming detection stores the count at
+ * detection time (its nonApiUsageEvents signal); this is read when the list is.
+ */
+export const shadowDetectionNonApiUsageSchema = z.object({
+  userId: z.string(),
+  events: z.number().int().min(0),
+  lastAt: z.date().nullable(),
+});
+export type ShadowDetectionNonApiUsage = z.infer<typeof shadowDetectionNonApiUsageSchema>;
+
+/** Whether an account ever paid: a credit purchase that was not reversed, or a subscription billed to it. */
+export const shadowDetectionAccountPaidSchema = z.object({
+  userId: z.string(),
+  hasPaid: z.boolean(),
+});
+export type ShadowDetectionAccountPaid = z.infer<typeof shadowDetectionAccountPaidSchema>;
+
 /** A reviewer named in the listed detections' verdict histories; `name` is null for a missing account. */
 export const shadowDetectionReviewerSchema = z.object({
   userId: z.string(),
@@ -312,12 +333,63 @@ export const shadowDetectionListSchema = z.object({
   reviewers: z.array(shadowDetectionReviewerSchema),
   /** API key use and signup grant per account in `accounts`; empty when that read failed. */
   accountActivity: z.array(shadowDetectionAccountActivitySchema),
+  /** One entry per account in `accounts`; an absent one could not be read and is never "has not paid". */
+  accountPaid: z.array(shadowDetectionAccountPaidSchema),
+  /** One entry per account on a listed fastKeyFarming detection; an absent one was not read, never zero. */
+  nonApiUsage: z.array(shadowDetectionNonApiUsageSchema),
   /** The facts each case brief reads, one entry per account in `accounts`. */
   caseAccounts: z.array(detectionCaseAccountSchema),
   /** One deterministic case brief per listed detection (./detectionCaseBrief.ts). */
   briefs: z.array(detectionCaseBriefEntrySchema),
 });
 export type ShadowDetectionList = z.infer<typeof shadowDetectionListSchema>;
+
+/** How far back confirmed detections are read for accounts that are still active. */
+export const CONFIRMED_STILL_ACTIVE_WINDOW_DAYS = 30;
+
+/** Whether the latest verdict is a confirmation recorded by an account's suspension, not by a reviewer. */
+export const isConfirmedBySuspension = (item: Pick<ShadowDetectionItem, 'verdict' | 'verdicts'>): boolean =>
+  item.verdict === 'confirmed_abuse' && item.verdicts.at(-1)?.source === 'suspension';
+
+/** Shared by the Detections page notice and the daily digest, so both name the same thing. */
+export const confirmedStillActiveText = (count: number): string =>
+  count === 1
+    ? '1 account in a confirmed abuse case is still active'
+    : `${count} accounts in confirmed abuse cases are still active`;
+
+/**
+ * Accounts that are neither suspended nor deleted although a detection naming them as a direct member
+ * reads confirmed_abuse. Accounts an admin marked "Keep active" are left out of `userIds` and `cases`
+ * and listed in `kept`.
+ */
+export const confirmedStillActiveSchema = z.object({
+  /** Each account once, however many cases name it. */
+  userIds: z.array(z.string()),
+  /** Newest detection first; only detections with at least one account left. */
+  cases: z.array(
+    z.object({ detectionId: z.string(), detector: z.enum(SHADOW_DETECTORS), userIds: z.array(z.string()) })
+  ),
+  kept: z.array(
+    z.object({
+      userId: z.string(),
+      /** The admin who kept it active; null once that admin's account is gone. */
+      keptByName: z.string().nullable(),
+      keptAt: z.date(),
+    })
+  ),
+});
+export type ConfirmedStillActive = z.infer<typeof confirmedStillActiveSchema>;
+
+/** The reason is validated by the shared admin reason rule on the server; undoing takes none. */
+export const detectionKeepActiveRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('keep'), userId: ObjectIdStringSchema, reason: z.unknown() }),
+  z.object({ action: z.literal('undo'), userId: ObjectIdStringSchema }),
+]);
+export type DetectionKeepActiveRequest = z.infer<typeof detectionKeepActiveRequestSchema>;
+
+/** `changed` is false when the account was already in the requested state. */
+export const detectionKeepActiveResponseSchema = z.object({ changed: z.boolean() });
+export type DetectionKeepActiveResponse = z.infer<typeof detectionKeepActiveResponseSchema>;
 
 export const shadowDetectionListQuerySchema = z.object({
   detector: z.enum(SHADOW_DETECTORS).optional(),

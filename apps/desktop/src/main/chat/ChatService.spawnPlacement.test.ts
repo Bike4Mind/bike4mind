@@ -74,6 +74,7 @@ describe('ChatService spawn placement', () => {
   let dependencies: DependencyInstaller;
   let attachments: AttachmentStore;
   let queueEvents: ChatQueueEvent[];
+  let recordRemoteHosts: (project: string) => Promise<void>;
   // 'ask' keeps the card, as every test here assumes unless it sets an automatic location.
   let location: SpawnLocation;
 
@@ -125,6 +126,7 @@ describe('ChatService spawn placement', () => {
     gate.hold = Promise.resolve();
     gate.fail = null;
     location = 'ask';
+    recordRemoteHosts = async () => undefined;
     await repository();
     store = new SessionStore(await mkdtemp(join(tmpdir(), 'b4m-place-sessions-')), 'test-model');
     // Bound per test: a previous service replying late must not push into this test's events.
@@ -154,6 +156,11 @@ describe('ChatService spawn placement', () => {
       dependencies,
       approvals: new ApprovalGate(),
       spawnLocation: { read: async () => location },
+      sandboxNetwork: {
+        enabled: async () => false,
+        open: async () => null,
+        fixRemoteHosts: folder => recordRemoteHosts(folder),
+      },
       access: { list: async () => [] } as unknown as AccessStore,
       logger: { debug: vi.fn(), warn: vi.fn() },
       getApiClient: () =>
@@ -360,6 +367,25 @@ describe('ChatService spawn placement', () => {
     // The inherited approval mode and the depth count hold for a child in its own worktree too.
     expect((await child())?.approvalMode).toBe('full');
     expect((await child())?.origin).toMatchObject({ parentSessionId: parent.id, depth: 1 });
+  });
+
+  it('records the remote hosts of the project before the install in a spawned worktree starts', async () => {
+    const parent = await parentSession();
+    await service.send(parent.id, 'go');
+    await vi.waitUntil(() => streams.length > 0, { timeout: 5000, interval: 5 });
+    const order: string[] = [];
+    recordRemoteHosts = async folder => {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      order.push(`recorded ${folder}`);
+    };
+    vi.mocked(dependencies.maybeStart).mockImplementation(async () => {
+      order.push('install');
+    });
+
+    await startOn(parent, { placement: 'worktree', branch: 'agent/recorded' });
+    await vi.waitUntil(() => order.includes('install'), { timeout: 10000, interval: 5 });
+
+    expect(order[0]).toBe(`recorded ${main}`);
   });
 
   /** An orchestrating parent asks for one spawn, which starts without a card. */

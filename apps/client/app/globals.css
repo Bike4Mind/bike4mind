@@ -32,7 +32,7 @@ body {
   /* Font family is now managed by next/font/google in layout.tsx for optimal performance */
 }
 
-/* The theme's styles arrive with the client-only SPA ([[...slug]]/SpaShell), but the color-scheme
+/* The theme's styles arrive with the client-only SPA ((spa)/SpaShell), but the color-scheme
    script marks <html> before first paint, so a dark-mode load paints dark instead of flashing white.
    Once the theme mounts, the variable resolves to its own value. */
 [data-joy-color-scheme='dark'] body {

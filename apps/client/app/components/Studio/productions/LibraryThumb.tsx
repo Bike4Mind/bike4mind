@@ -3,7 +3,7 @@ import { styled } from '@mui/system';
 import CloseIcon from '@mui/icons-material/Close';
 import { IconButton, Typography } from '@mui/joy';
 import { useQuery } from '@tanstack/react-query';
-import { studioFileMediaKind } from '@bike4mind/common';
+import { isStudioLocalFileId, studioFileMediaKind } from '@bike4mind/common';
 import { fabFileKeys } from '@client/app/hooks/data/fabFileKeys';
 import { getFabFileByIdFromServer } from '@client/app/utils/filesAPICalls';
 import { studioColor, studioRadius } from '../design/studioTokens';
@@ -53,9 +53,12 @@ const LibraryThumb = ({
   testId,
   badge,
 }: LibraryThumbProps) => {
+  // A take kept on the desktop that made it has no Library file to read.
+  const localOnly = isStudioLocalFileId(fileId);
   const { data, isError } = useQuery({
     queryKey: fabFileKeys.doc(fileId),
     queryFn: () => getFabFileByIdFromServer(fileId),
+    enabled: !localOnly,
   });
   const url = data?.presignedUrl ?? data?.fileUrl;
   const kind = data ? studioFileMediaKind(data.mimeType) : undefined;
@@ -74,7 +77,7 @@ const LibraryThumb = ({
         <video src={url} muted preload="metadata" />
       ) : (
         <Typography level="body-xs" sx={{ p: 0.5, wordBreak: 'break-all', textAlign: 'center' }}>
-          {isError ? 'Unavailable' : (data?.fileName ?? '...')}
+          {localOnly ? 'Only on the desktop that made it' : isError ? 'Unavailable' : (data?.fileName ?? '...')}
         </Typography>
       )}
       {onSelect && (

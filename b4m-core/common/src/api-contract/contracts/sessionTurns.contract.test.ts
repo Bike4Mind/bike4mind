@@ -18,6 +18,11 @@ describe('createSessionTurn contract', () => {
     });
   });
 
+  it('declares the refusal of a notebook an MCP key does not own', () => {
+    const body = { error: 'not yours', errorCode: 'notebook_not_owned', request_id: 'req-1' };
+    expect(createSessionTurnContract.responses[403].schema.safeParse(body).success).toBe(true);
+  });
+
   it('passes the public API convention gate', () => {
     expect(() => assertContractConventions([createSessionTurnContract])).not.toThrow();
   });

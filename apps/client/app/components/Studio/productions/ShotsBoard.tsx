@@ -25,6 +25,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   STUDIO_COMPOSITION_LIMITS,
+  isStudioLocalFileId,
   studioFileMediaKind,
   type IFabFileDocument,
   type StudioCharacter,
@@ -101,15 +102,18 @@ const ShotsBoard = ({ composition, timeline, onTimelineChange, onShotsChange, on
   const loadFiles = async (fileIds: string[]) => {
     const failed = new Set<string>();
     const files = await Promise.all(
-      fileIds.map(fileId =>
-        queryClient
-          .ensureQueryData({ queryKey: fabFileKeys.doc(fileId), queryFn: () => getFabFileByIdFromServer(fileId) })
-          .catch(error => {
-            console.error('Could not load a shot take', error);
-            failed.add(fileId);
-            return undefined;
-          })
-      )
+      // A take kept on the desktop that made it has no Library file; it is never sent from here.
+      fileIds
+        .filter(fileId => !isStudioLocalFileId(fileId))
+        .map(fileId =>
+          queryClient
+            .ensureQueryData({ queryKey: fabFileKeys.doc(fileId), queryFn: () => getFabFileByIdFromServer(fileId) })
+            .catch(error => {
+              console.error('Could not load a shot take', error);
+              failed.add(fileId);
+              return undefined;
+            })
+        )
     );
     return { files: new Map(files.flatMap(file => (file ? [[file.id, file] as const] : []))), failed };
   };
@@ -151,6 +155,10 @@ const ShotsBoard = ({ composition, timeline, onTimelineChange, onShotsChange, on
 
   const sendOne = async (shot: StudioShot) => {
     const fileId = shotTimelineFileId(shot);
+    if (fileId && isStudioLocalFileId(fileId)) {
+      toast.error('This take is only on the desktop that made it.');
+      return;
+    }
     const loaded = fileId ? await loadFiles([fileId]) : undefined;
     const file = fileId ? loaded?.files.get(fileId) : undefined;
     if (fileId && loaded?.failed.has(fileId)) {
