@@ -31,7 +31,7 @@ describe('DailyLimitSwitchNotice', () => {
   beforeEach(() => {
     selectSessionModel.mockReset();
     useDailyLimitSwitch.getState().clear();
-    useDailyLimitSwitch.getState().record('s-1', { from: 'frontier', to: 'cheap' });
+    useDailyLimitSwitch.getState().record('s-1', { from: 'frontier', to: 'cheap', reason: 'daily_limit' });
   });
 
   it('moves the picker to the switched model once and explains it with an upgrade action', () => {
@@ -57,6 +57,14 @@ describe('DailyLimitSwitchNotice', () => {
   it('does nothing in another chat', () => {
     render(notice('frontier', 's-2'));
     expect(selectSessionModel).not.toHaveBeenCalled();
+  });
+
+  it('explains an empty balance without promising a daily reset', () => {
+    useDailyLimitSwitch.getState().record('s-1', { from: 'frontier', to: 'cheap', reason: 'out_of_credits' });
+    render(notice('cheap'));
+    expect(screen.getByTestId('daily-limit-switch-notice')).toHaveTextContent('You are out of credits');
+    expect(screen.getByTestId('daily-limit-switch-notice')).not.toHaveTextContent('midnight');
+    expect(screen.getByTestId('credit-offer-actions')).not.toHaveAttribute('data-trigger');
   });
 
   it('goes away when dismissed', () => {

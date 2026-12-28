@@ -11,7 +11,11 @@ import { assertSpendNotFrozen } from '@bike4mind/services/creditService';
 import { spendFreezeSubjectForRequest } from '@bike4mind/server-utils/billing/spendFreezeSubject';
 import { keySpendMeterDb } from '@bike4mind/server-utils/billing/keySpendMeter';
 import { checkFreeTierDailySpendCap } from '@bike4mind/server-utils/billing/freeTierDailyCapGate';
-import { admitCheapLaneTurn, cheapLaneProcessOption } from '@bike4mind/server-utils/billing/cheapLane';
+import {
+  admitCheapLaneTurn,
+  cheapLaneProcessOption,
+  offerCheapLaneSwitch,
+} from '@bike4mind/server-utils/billing/cheapLane';
 import { actorScopeForKey } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import express, { type Request, type Response, type Express, type NextFunction } from 'express';
 import {
@@ -25,6 +29,7 @@ import {
   buildSettledEvent,
   buildCompletionStreamEvent,
   createCompletionContract,
+  DESKTOP_DEVICE_CLIENT_ID,
   formatSSEError,
   isCompletionUsageRecordingError,
   COMPLETION_USAGE_RECORDING_ERROR_MESSAGE,
@@ -224,6 +229,8 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
     let apiKeyInfoForCompletion: { keyId: string; keyName: string } | undefined;
     let quota: CompletionQuotaGrant = NO_COMPLETION_QUOTA;
     let evaluation: ReturnType<typeof evaluationTransport> | undefined;
+    // Set for a Desktop session once its lane admission is known.
+    let offerSwitch: ((errorCode: unknown) => ReturnType<typeof offerCheapLaneSwitch>) | undefined;
 
     try {
       // The service connects at boot in the background; a request can land first.
@@ -348,15 +355,26 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
         { db: { spendFreezes: spendFreezeRepository } }
       );
 
-      // Every caller here is the CLI or an API key, never a web session: while Cheap Lane - Web Only is on (the
-      // default) no completion takes the lane, and every cap counts it as before.
+      // Desktop takes the lane like the web app, told by its stored session rather than a header anyone can send.
+      // The CLI and API keys do not: while Cheap Lane - Web Only is on (the default) every cap counts them as before.
+      const desktopUser =
+        authResult.method === 'jwt' && authResult.user.sessionClientId === DESKTOP_DEVICE_CLIENT_ID
+          ? authResult.user.user
+          : undefined;
       const laneUserId = userId;
       const cheapLane = await admitCheapLaneTurn({
         user: () => userRepository.findById(laneUserId),
-        request: { model: body.model, webSession: false },
+        request: { model: body.model, webSession: Boolean(desktopUser) },
         billingOrganizationId,
         logger,
+        skipRateLimit: Boolean(desktopUser),
       });
+      // An evaluation measures the model it names.
+      if (desktopUser && !billingOrganizationId && !body.evaluation) {
+        const from = body.model;
+        offerSwitch = errorCode =>
+          offerCheapLaneSwitch({ user: desktopUser, admission: cheapLane, from, errorCode, logger });
+      }
       // Daily spend cap before the credit hold; applies to all free-tier users regardless of auth method.
       const dailyAllowance = await checkFreeTierDailySpendCap({
         userId,
@@ -491,13 +509,22 @@ export function registerExternalRoutes(app: Express, track: (p: Promise<void>) =
       // Provider caller errors are not operator failures, including SDK errors that are not HTTPErrors.
       if (!isUpstreamCallerError(error)) track(emitProcessingFailed('cli-sse', error));
 
+      const modelSwitch = res.headersSent
+        ? undefined
+        : await offerSwitch?.(jsonError.body.errorCode).catch((switchError: unknown) => {
+            logger.warn('[CLI_LLM] Could not offer a model switch', { error: serializeError(switchError) });
+            return undefined;
+          });
       try {
         if (res.headersSent) {
           write(serializeSSEEvent(toStreamErrorFrame(error, requestId, callerSetMaxTokens)));
           end();
           if (heartbeat) clearInterval(heartbeat);
         } else {
-          res.status(jsonError.status).set(jsonError.headers).json(jsonError.body);
+          res
+            .status(jsonError.status)
+            .set(jsonError.headers)
+            .json(modelSwitch ? { ...jsonError.body, model_switch: modelSwitch } : jsonError.body);
         }
       } catch (responseError) {
         logger.error('[CLI_LLM] Failed to write error response', { requestId, error: serializeError(responseError) });

@@ -131,6 +131,7 @@ describe('abuseControl', () => {
       'cheapLaneEnabled',
       'cheapLaneMaxOutputUsdPer1M',
       'cheapLaneMaxPromptTokens',
+      'cheapLaneOutOfCreditsDailyBudgetUsd',
       'cheapLaneRequestsPerMinute',
       'cheapLaneWebOnly',
       'freeTierDailySpendCapCredits',
@@ -267,5 +268,9 @@ describe('cheap lane rollout', () => {
   it('defaults the master flag off and the free-account daily ceiling to 2,000 credits', () => {
     expect(settingsMap.cheapLaneEnabled.defaultValue).toBe(false);
     expect(settingsMap.cheapLaneDailySpendCapCredits.defaultValue).toBe(2_000);
+  });
+
+  it('pays for nothing after credits run out until an admin sets a budget', () => {
+    expect(settingsMap.cheapLaneOutOfCreditsDailyBudgetUsd.defaultValue).toBe(0);
   });
 });

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { TooManyRequestsError, type IUserDocument } from '@bike4mind/common';
+import { PENDING_FREE_CREDITS_TAG, TooManyRequestsError, type IUserDocument } from '@bike4mind/common';
 
 const mocks = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>,
@@ -39,6 +39,7 @@ import {
   admitCheapLaneTurn,
   CHEAP_LANE_RATE_LIMITED_ERROR_CODE,
   laneModelsFromCatalog,
+  offerCheapLaneSwitch,
   pickCheapLaneSwitchModel,
 } from './cheapLane';
 
@@ -245,6 +246,92 @@ describe('admitCheapLaneTurn', () => {
   });
 });
 
+describe('admitCheapLaneTurn for an account out of credits', () => {
+  const broke = (overrides: Partial<IUserDocument> = {}) => user({ currentCredits: 0, ...overrides });
+
+  beforeEach(() => {
+    mocks.settings.cheapLaneOutOfCreditsDailyBudgetUsd = 10;
+    // A paid account: running out is about the balance, not the plan.
+    mocks.isFreeTierCapUser.mockResolvedValue(false);
+  });
+
+  it('gives a lane turn the platform budget and refuses paid tools', async () => {
+    const admission = await admit({ user: broke() });
+    expect(admission).toMatchObject({ inLane: true, capped: true, outOfCredits: true });
+    expect(admission.budget).toBeDefined();
+    await expect(admission.checkToolSpend?.(5)).rejects.toThrow('out of credits');
+  });
+
+  it('marks a turn on another model without giving it the budget', async () => {
+    const admission = await admit({ user: broke(), request: { model: PRICEY.id, webSession: true } });
+    expect(admission).toMatchObject({ inLane: false, outOfCredits: true, turn: { laneModels: [CHEAP.id] } });
+    expect(admission.budget).toBeUndefined();
+  });
+
+  it.each([
+    ['the budget is 0', () => (mocks.settings.cheapLaneOutOfCreditsDailyBudgetUsd = 0), {}],
+    ['the balance still covers a turn', () => undefined, { user: broke({ currentCredits: 500 }) }],
+    ['signup credits are pending', () => undefined, { user: broke({ tags: [PENDING_FREE_CREDITS_TAG] }) }],
+    [
+      'the account is under an intervention hold',
+      () => undefined,
+      { user: broke({ interventionHolds: [{ releasedAt: null, expiresAt: new Date(Date.now() + DAY_MS) }] as never }) },
+    ],
+    [
+      'an API key made the request, even with Web Only off',
+      () => (mocks.settings.cheapLaneWebOnly = false),
+      { request: { model: CHEAP.id, webSession: false } },
+    ],
+  ])('does not pay when %s', async (_label, arrange, overrides) => {
+    arrange();
+    const admission = await admit({ user: broke(), ...overrides });
+    expect(admission.outOfCredits).toBeUndefined();
+    expect(admission.budget).toBeUndefined();
+  });
+
+  it('skips the per-minute limit only when asked', async () => {
+    await admit({ user: broke(), skipRateLimit: true });
+    expect(mocks.tryIncrement).not.toHaveBeenCalled();
+    await admit({ user: broke() });
+    expect(mocks.tryIncrement).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('offerCheapLaneSwitch', () => {
+  const refused = {
+    turn: { model: PRICEY.id, webSession: true, laneModels: [CHEAP.id] },
+    inLane: false,
+    capped: false,
+  };
+  const offer = (errorCode: string, admission: Parameters<typeof offerCheapLaneSwitch>[0]['admission'] = refused) =>
+    offerCheapLaneSwitch({ user: user(), admission, from: PRICEY.id, errorCode, logger });
+
+  beforeEach(() => {
+    mocks.admits.mockReset();
+    mocks.admits.mockResolvedValue(true);
+    mocks.checkFreeTierDailySpendCap.mockReset();
+  });
+
+  it('names the lane model and the limit that was hit', async () => {
+    await expect(offer('daily_free_limit_reached')).resolves.toEqual({
+      from: PRICEY.id,
+      to: CHEAP.id,
+      reason: 'daily_limit',
+    });
+    await expect(offer('insufficient_credits', { ...refused, outOfCredits: true })).resolves.toMatchObject({
+      reason: 'out_of_credits',
+    });
+  });
+
+  it('offers nothing the lane could not serve', async () => {
+    await expect(offer('insufficient_credits')).resolves.toBeUndefined();
+    await expect(offer('spend_frozen')).resolves.toBeUndefined();
+    await expect(offer('daily_free_limit_reached', { ...refused, inLane: true })).resolves.toBeUndefined();
+    mocks.checkFreeTierDailySpendCap.mockRejectedValue(new TooManyRequestsError('lane ceiling'));
+    await expect(offer('daily_free_limit_reached')).resolves.toBeUndefined();
+  });
+});
+
 describe('laneModelsFromCatalog', () => {
   it('logs a model the price guardrail keeps out once per ceiling', () => {
     const info = vi.fn();
@@ -256,6 +343,7 @@ describe('laneModelsFromCatalog', () => {
       maxPromptTokens: 100_000,
       dailySpendCapCredits: 0,
       requestsPerMinute: 10,
+      outOfCreditsDailyBudgetUsd: 0,
     };
     const catalog = [text('fixture-logged-once', 40)];
     expect(laneModelsFromCatalog(settings, catalog, { info } as never)).toEqual([]);

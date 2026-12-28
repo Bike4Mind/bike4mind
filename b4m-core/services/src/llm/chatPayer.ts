@@ -52,6 +52,7 @@ export type OrganizationChatPayer = ChatPayerOperations & {
  * budget hold in credits, so the turn's credit math (hold, per-round cap, settlement) runs unchanged and
  * the turn can never spend past what the budget reserved. No credit ledger row is written; the turn's
  * cost settles the budget hold and is recorded as an admin AI attempt by the host.
+ * It also pays a cheap-lane turn of an account that is out of credits, out of CheapLaneBudget.
  */
 export type PlatformChatPayer = ChatPayerOperations & {
   kind: 'platform';
@@ -115,6 +116,20 @@ export type AdminAssistantBudgetPlan = {
 export type AdminAssistantBudget = {
   /** Null when the platform does not pay for the assistant (adminAiConfig): the turn bills as usual. */
   open(input: { userId: string }): Promise<AdminAssistantBudgetPlan | null>;
+};
+
+export type PlatformBudgetHold = AdminAssistantBudgetHold;
+
+/**
+ * The host's daily budget for cheap-lane turns of accounts that are out of credits
+ * (packages/server-utils/src/billing/cheapLaneBudget.ts).
+ */
+export type CheapLaneBudget = {
+  /** Holds `preferredUsd`, or failing that `minimumUsd`; refuses when neither fits. */
+  reserve(amounts: {
+    preferredUsd: number;
+    minimumUsd: number;
+  }): Promise<PlatformBudgetHold | { refused: true; refusal: ChatPayerRefusal }>;
 };
 
 /**
@@ -194,13 +209,31 @@ export type ChatPayerDeps = {
 
 /**
  * The platform pays when the host opened an admin assistant budget plan for this turn (see
- * openAdminAssistantBudget); otherwise an org named on the request pays; otherwise the requester does.
+ * openAdminAssistantBudget); otherwise an org named on the request pays; otherwise the platform pays a
+ * cheap-lane turn admitted with its own budget; otherwise the requester does.
  */
 export function resolveChatPayer(
-  deps: ChatPayerDeps & { adminAssistantBudget?: AdminAssistantBudgetPlan | null }
+  deps: ChatPayerDeps & {
+    adminAssistantBudget?: AdminAssistantBudgetPlan | null;
+    cheapLaneBudget?: CheapLaneBudget | null;
+  }
 ): ChatPayer {
-  if (deps.adminAssistantBudget) return platformPayer(deps, deps.adminAssistantBudget);
-  return deps.organization ? organizationPayer(deps, deps.organization) : userPayer(deps);
+  const { adminAssistantBudget } = deps;
+  if (adminAssistantBudget) {
+    return platformPayer(deps, {
+      reserve: async amounts => {
+        const reserved = await adminAssistantBudget.reserve(amounts);
+        return reserved.refused
+          ? {
+              refused: true,
+              refusal: { message: buildAdminAiBudgetRefusalMessage(reserved), code: 'admin_ai_budget_exhausted' },
+            }
+          : reserved;
+      },
+    });
+  }
+  if (deps.organization) return organizationPayer(deps, deps.organization);
+  return deps.cheapLaneBudget ? platformPayer(deps, deps.cheapLaneBudget) : userPayer(deps);
 }
 
 /**
@@ -352,9 +385,9 @@ export const PLATFORM_HOLD_ROUNDS = 3;
 
 const creditsToCostUsd = (credits: number) => credits / CREDITS_PER_USD_COST;
 
-function platformPayer(deps: ChatPayerDeps, plan: AdminAssistantBudgetPlan): PlatformChatPayer {
+function platformPayer(deps: ChatPayerDeps, budget: CheapLaneBudget): PlatformChatPayer {
   const { user, logger } = deps;
-  let hold: AdminAssistantBudgetHold | null = null;
+  let hold: PlatformBudgetHold | null = null;
   let balance = 0;
   let toolCredits = 0;
   // Claimed before the await, so a release racing a settlement cannot both close the hold.
@@ -372,16 +405,14 @@ function platformPayer(deps: ChatPayerDeps, plan: AdminAssistantBudgetPlan): Pla
     syncBalance: currentCredits => {
       balance = currentCredits;
     },
-    // Never falls back to the admin's credits: a refused budget refuses the turn.
+    // Never falls back to the user's credits: a refused budget refuses the turn.
     checkCanAfford: async ({ requiredCredits, capCheckCredits }) => {
       const minimumUsd = creditsToCostUsd(requiredCredits);
-      const reserved = await plan.reserve({
+      const reserved = await budget.reserve({
         minimumUsd,
         preferredUsd: Math.max(minimumUsd, creditsToCostUsd(capCheckCredits) * PLATFORM_HOLD_ROUNDS),
       });
-      if (reserved.refused) {
-        return { message: buildAdminAiBudgetRefusalMessage(reserved), code: 'admin_ai_budget_exhausted' };
-      }
+      if (reserved.refused) return reserved.refusal;
       hold = reserved;
       balance = Math.max(requiredCredits, usdToCredits(reserved.holdUsd));
       return null;

@@ -3353,6 +3353,13 @@ export class ChatCompletionProcess {
         db: this.db,
         logger,
         adminAssistantBudget: adminSettingsEnforceCredits ? adminAssistantBudget : null,
+        // Only for the lane model admitted at the door: anything else bills the user, who is out of credits.
+        cheapLaneBudget:
+          adminSettingsEnforceCredits &&
+          !isResearchMode &&
+          this.cheapLane?.turn?.model === this.ledgerModel(modelInfo).id
+            ? this.cheapLane.budget
+            : null,
       });
 
       // Before any credit gate and whether or not credits are enforced: a frozen subject spends nothing new.
@@ -5504,7 +5511,7 @@ export class ChatCompletionProcess {
         this.reservationBasis = {
           modelInfo,
           inputTokens,
-          ...(laneModels && payer.kind === 'user' ? { cheapLaneModels: laneModels } : {}),
+          ...(laneModels && payer.kind !== 'organization' ? { cheapLaneModels: laneModels } : {}),
         };
 
         // The hold is a realistic estimate, not a bound: cap the turn at what this payer can pay
@@ -7712,7 +7719,8 @@ export class ChatCompletionProcess {
           // Dual-write usage event: ties frozen COGS to credits debited
           // for margin reporting. Fire-and-forget - must never affect billing.
           const settledLedgerModel = this.ledgerModel(currentModel);
-          const cheapLane = payer.kind === 'user' && laneModels?.includes(settledLedgerModel.id) ? true : undefined;
+          const cheapLane =
+            payer.kind !== 'organization' && laneModels?.includes(settledLedgerModel.id) ? true : undefined;
           const settledReasoning = chatReasoningOptionsFor(currentModel, explicitReasoningEffort, chatThinking);
           this.db.usageEvents
             ?.record({

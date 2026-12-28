@@ -37,6 +37,7 @@ export const DailyLimitSwitchNotice = ({ sessionId, selectedModelId, models }: D
   if (!active || selectedModelId !== active.to) return null;
 
   const nameOf = (id: string) => models?.find(model => model.id === id)?.name ?? id;
+  const outOfCredits = active.reason === 'out_of_credits';
 
   return (
     <ComposerNote
@@ -47,11 +48,16 @@ export const DailyLimitSwitchNotice = ({ sessionId, selectedModelId, models }: D
     >
       <Typography level="title-sm">Switched to {nameOf(active.to)}</Typography>
       <Typography level="body-sm">
-        You reached today&apos;s free limit for {nameOf(active.from)}, so this chat continues on {nameOf(active.to)}.
-        The limit resets at midnight UTC.
+        {outOfCredits
+          ? `You are out of credits, so this chat continues on ${nameOf(active.to)}. Add credits to use ${nameOf(active.from)} again.`
+          : `You reached today's free limit for ${nameOf(active.from)}, so this chat continues on ${nameOf(active.to)}. The limit resets at midnight UTC.`}
       </Typography>
       <Box sx={{ mt: 1 }}>
-        <CreditOfferActions moment="low" trigger="limit_hit" surface={CREDIT_OFFER_SURFACES.dailyLimitSwitch} />
+        <CreditOfferActions
+          moment={outOfCredits ? 'out' : 'low'}
+          trigger={outOfCredits ? undefined : 'limit_hit'}
+          surface={CREDIT_OFFER_SURFACES.dailyLimitSwitch}
+        />
       </Box>
     </ComposerNote>
   );

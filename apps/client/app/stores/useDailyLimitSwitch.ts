@@ -15,12 +15,13 @@ interface DailyLimitSwitchState {
 }
 
 /**
- * The latest turn the server moved to a low-cost model at the daily free limit. Written by the send
- * (LLMCommand) and read by DailyLimitSwitchNotice, since the user can open another chat before the send resolves.
+ * The latest turn the server moved to a low-cost model, at the daily free limit or when credits ran out. Written by
+ * the send (LLMCommand) and read by DailyLimitSwitchNotice, since the user can open another chat before the send
+ * resolves.
  */
 export const useDailyLimitSwitch = create<DailyLimitSwitchState>(set => ({
   current: null,
-  record: (sessionId, { from, to }) => set({ current: { sessionId, from, to, applied: false } }),
+  record: (sessionId, modelSwitch) => set({ current: { ...modelSwitch, sessionId, applied: false } }),
   markApplied: () => set(state => (state.current ? { current: { ...state.current, applied: true } } : state)),
   clear: () => set({ current: null }),
 }));

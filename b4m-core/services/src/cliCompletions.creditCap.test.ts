@@ -143,6 +143,63 @@ describe('executeCompletion - output capped at what the balance can pay for', ()
     expect(sentOptions().outputTokenCeiling).toBeGreaterThan(MAX_TOKENS);
   });
 
+  describe('with a platform budget for an account out of credits', () => {
+    const hold = () => ({
+      refused: false as const,
+      holdUsd: 1,
+      settle: vi.fn().mockResolvedValue(undefined),
+      release: vi.fn().mockResolvedValue(undefined),
+      abandon: vi.fn().mockResolvedValue(undefined),
+    });
+    const laneWith = (reserved: unknown) => ({
+      turn: { model: MODEL_ID, webSession: true, laneModels: [MODEL_ID] },
+      capped: true,
+      budget: { reserve: vi.fn().mockResolvedValue(reserved) },
+    });
+
+    it('settles the cost to the budget and leaves the balance and ledger alone', async () => {
+      const { db, users } = buildDb(0);
+      const held = hold();
+      const onSettled = vi.fn();
+
+      await executeCompletion({ ...baseParams, db, onSettled, cheapLane: laneWith(held) });
+
+      expect(users.incrementCredits).not.toHaveBeenCalled();
+      expect(users.decrementCreditsFloored).not.toHaveBeenCalled();
+      expect(subtractCredits).not.toHaveBeenCalled();
+      expect(held.settle).toHaveBeenCalledTimes(1);
+      expect(held.settle.mock.calls[0][0].costUsd).toBeCloseTo(getTextModelCost(MODEL_INFO, INPUT_TOKENS, 50));
+      expect(held.release).not.toHaveBeenCalled();
+      expect(db.usageEvents.record).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ creditsCharged: 0, requestMeta: { cheapLane: true } })
+      );
+      expect(onSettled).toHaveBeenCalledWith(expect.objectContaining({ committed: true, creditsCharged: 0 }));
+    });
+
+    it('releases the hold when the provider call fails', async () => {
+      const { db, users } = buildDb(0);
+      const held = hold();
+      llm.complete.mockRejectedValue(new Error('provider down'));
+
+      await expect(executeCompletion({ ...baseParams, db, cheapLane: laneWith(held) })).rejects.toThrow();
+
+      expect(held.release).toHaveBeenCalledTimes(1);
+      expect(held.settle).not.toHaveBeenCalled();
+      expect(users.incrementCredits).not.toHaveBeenCalled();
+    });
+
+    it('refuses before any model call once the budget is spent', async () => {
+      const { db } = buildDb(0);
+      const refused = { refused: true, refusal: { message: 'budget spent', code: 'insufficient_credits' } };
+
+      await expect(executeCompletion({ ...baseParams, db, cheapLane: laneWith(refused) })).rejects.toThrow(
+        'budget spent'
+      );
+
+      expect(llm.complete).not.toHaveBeenCalled();
+    });
+  });
+
   it('refuses an unaffordable round before any model call, and moves nothing', async () => {
     const { db, balance } = buildDb(5);
 

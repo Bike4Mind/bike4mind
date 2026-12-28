@@ -1,9 +1,12 @@
 import {
   cheapLaneModelIds,
   cheapLaneModelStatuses,
+  DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
   decideCheapLane,
   HTTPError,
   insufficientCreditsError,
+  isActiveInterventionHold,
+  PENDING_FREE_CREDITS_TAG,
   readCheapLaneSettings,
   TooManyRequestsError,
   type CheapLaneCatalogEntry,
@@ -12,14 +15,18 @@ import {
   type CheapLaneSettings,
   type CheapLaneTurn,
   type IUserDocument,
+  type ModelSwitchReason,
   type QueuedCheapLaneAdmission,
+  type SessionTurnModelSwitch,
 } from '@bike4mind/common';
 import { adminSettingsRepository } from '@bike4mind/database/models/infra/ops/AdminSettingsModel';
 import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
 import type { ILogger } from '@bike4mind/observability';
+import type { CheapLaneBudget } from '@bike4mind/services/llm';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils/settings';
 import { persistedIsAdmin } from '../auth/apiKeyAdminScope';
 import type { ActiveSubscriptionsRequest } from '../entitlements/activeSubscriptions';
+import { createCheapLaneBudget } from './cheapLaneBudget';
 import { emitCheapLaneMetric } from './cheapLaneMetric';
 import { checkFreeTierDailySpendCap, isFreeTierCapUser, isFreeTierDailyCapError } from './freeTierDailyCapGate';
 
@@ -35,6 +42,12 @@ const MINUTE_MS = 60_000;
 /** The fixed-window bucket shared with the rateLimit middleware's store (packages/server-utils/src/middlewares/rateLimit.ts). */
 const RATE_BUCKET = 'cheap-lane-turns';
 export const CHEAP_LANE_RATE_LIMITED_ERROR_CODE = 'cheap_lane_rate_limited';
+/**
+ * A personal balance below this counts as out of credits. One turn at the default prompt limit (100k tokens in, 4k
+ * out at $0.10 / $0.50 per 1M) holds about 24 credits, so a smaller balance could be refused on every model while
+ * never reaching zero.
+ */
+export const OUT_OF_CREDITS_BELOW = 25;
 
 export type CheapLaneAdmission = {
   /** Pass to checkFreeTierDailySpendCap and the new-account spend cap; undefined while the lane is off. */
@@ -48,6 +61,10 @@ export type CheapLaneAdmission = {
   queuedAdmission?: QueuedCheapLaneAdmission;
   /** For a capped lane turn: checks a paid tool charge against the free-tier daily cap as ordinary spend. */
   checkToolSpend?: (credits: number) => Promise<void>;
+  /** The account is out of credits and the platform budget is on, so a lane model can still serve it. */
+  outOfCredits?: true;
+  /** Set with `outOfCredits` on a lane turn: the platform pays for it out of this budget. */
+  budget?: CheapLaneBudget;
 };
 
 const NOT_IN_LANE: CheapLaneAdmission = { turn: undefined, inLane: false, capped: false };
@@ -126,6 +143,8 @@ export async function admitCheapLaneTurn(input: {
   logger: ILogger;
   /** Trusted admission produced by the turn door before dispatch. */
   previousAdmission?: QueuedCheapLaneAdmission;
+  /** For Desktop, whose tool loop sends one request per step; the daily ceiling still bounds it. */
+  skipRateLimit?: boolean;
 }): Promise<CheapLaneAdmission> {
   const { request, logger, previousAdmission } = input;
   if (
@@ -147,12 +166,27 @@ export async function admitCheapLaneTurn(input: {
     if (laneSettings.webOnly && !request.webSession) return ordinaryAdmission;
 
     const user = typeof input.user === 'function' ? await input.user() : input.user;
-    if (!user || persistedIsAdmin(user) || !(await isFreeTierCapUser(user, input.req, { strict: true }))) {
-      return ordinaryAdmission;
-    }
+    if (!user || persistedIsAdmin(user)) return ordinaryAdmission;
+    // Paid accounts too: running out is about the balance, not the plan. Never an API key, whatever Web Only says,
+    // never an account whose signup credits are still pending (it has not run out of anything yet), and never one
+    // under an intervention hold, whose hourly limit is metered on credit holds these turns do not take.
+    const now = new Date();
+    const outOfCredits =
+      request.webSession &&
+      laneSettings.outOfCreditsDailyBudgetUsd > 0 &&
+      !(user.tags ?? []).includes(PENDING_FREE_CREDITS_TAG) &&
+      !(user.interventionHolds ?? []).some(hold => isActiveInterventionHold(hold, now)) &&
+      (user.currentCredits ?? 0) < OUT_OF_CREDITS_BELOW;
+    if (!outOfCredits && !(await isFreeTierCapUser(user, input.req, { strict: true }))) return ordinaryAdmission;
     const turn: CheapLaneTurn = { ...request, laneModels: await loadCheapLaneModels(laneSettings, logger) };
     if (decideCheapLane(laneSettings, turn) !== 'lane') {
-      return { turn, inLane: false, capped: false, queuedAdmission: { model: request.model, requestsPerMinute: null } };
+      return {
+        turn,
+        inLane: false,
+        capped: false,
+        queuedAdmission: { model: request.model, requestsPerMinute: null },
+        ...(outOfCredits ? { outOfCredits } : {}),
+      };
     }
     const { requestsPerMinute } = laneSettings;
     if (previousAdmission) {
@@ -164,7 +198,7 @@ export async function admitCheapLaneTurn(input: {
         return ordinaryAdmission;
       }
     } else {
-      if (requestsPerMinute > 0) await enforceCheapLaneRate(user.id, requestsPerMinute, logger);
+      if (requestsPerMinute > 0 && !input.skipRateLimit) await enforceCheapLaneRate(user.id, requestsPerMinute, logger);
       logger.info('[CHEAP_LANE] Turn takes the cheap lane', { userId: user.id, model: request.model });
       void emitCheapLaneMetric('taken', 'none');
     }
@@ -175,8 +209,19 @@ export async function admitCheapLaneTurn(input: {
       inLane: true,
       capped: true,
       ...(maxPromptTokens ? { maxPromptTokens } : {}),
-      checkToolSpend: credits => checkLaneToolSpend(user, credits, logger),
       queuedAdmission: previousAdmission ?? { model: request.model, requestsPerMinute },
+      ...(outOfCredits
+        ? {
+            outOfCredits,
+            checkToolSpend: refuseOutOfCreditsToolSpend,
+            budget: createCheapLaneBudget({
+              userId: user.id,
+              platformDailyUsd: laneSettings.outOfCreditsDailyBudgetUsd,
+              accountDailyCredits: laneSettings.dailySpendCapCredits,
+              logger,
+            }),
+          }
+        : { checkToolSpend: (credits: number) => checkLaneToolSpend(user, credits, logger) }),
     };
   } catch (error) {
     if (error instanceof HTTPError) throw error;
@@ -188,8 +233,9 @@ export async function admitCheapLaneTurn(input: {
 }
 
 /**
- * The lane model a turn refused by the daily cap moves to: the first, in the admin's list order, that this account
- * may chat with. Undefined when none is open or the check fails, so the caller keeps its original refusal.
+ * The lane model a turn refused by the daily cap or an empty balance moves to: the first, in the admin's list
+ * order, that this account may chat with. Undefined when none is open or the check fails, so the caller keeps its
+ * original refusal.
  */
 export async function pickCheapLaneSwitchModel(input: {
   user: IUserDocument;
@@ -218,10 +264,50 @@ export async function pickCheapLaneSwitchModel(input: {
 }
 
 /**
+ * The switch to name in a refusal, for a client that builds its request for one model and so must resend it itself
+ * (Desktop). Undefined when the refusal is not a limit the lane lifts, or the lane could not serve the resend.
+ */
+export async function offerCheapLaneSwitch(input: {
+  user: IUserDocument;
+  admission: CheapLaneAdmission;
+  from: string;
+  errorCode: unknown;
+  logger: ILogger;
+}): Promise<SessionTurnModelSwitch | undefined> {
+  const { user, admission, from, errorCode, logger } = input;
+  const reason: ModelSwitchReason | undefined =
+    errorCode === DAILY_FREE_LIMIT_REACHED_ERROR_CODE
+      ? 'daily_limit'
+      : errorCode === 'insufficient_credits' && admission.outOfCredits
+        ? 'out_of_credits'
+        : undefined;
+  if (!reason || admission.inLane) return undefined;
+  const laneModels = admission.turn?.laneModels ?? [];
+  // Only a signed-in Desktop session is offered a switch.
+  const to = await pickCheapLaneSwitchModel({ user, laneModels, viaApiKey: false, logger });
+  if (!to) return undefined;
+  try {
+    const { usageEventRepository } = await import('@bike4mind/database/models/billing/UsageEventModel');
+    await checkFreeTierDailySpendCap({
+      user,
+      usageEventRepository,
+      logger,
+      billingOrganizationId: null,
+      cheapLane: { model: to, webSession: true, laneModels },
+    });
+  } catch {
+    return undefined;
+  }
+  logger.info('[CHEAP_LANE] Refusal names a cheap-lane model to continue on', { from, to, reason });
+  return { from, to, reason };
+}
+
+/**
  * Pass the lane decision, prompt ceiling and limit metrics from the door into the completion.
  */
 export function cheapLaneProcessOption(admission: CheapLaneAdmission): CheapLaneExecutionOptions & {
   onPromptClamped: () => void;
+  budget?: CheapLaneBudget;
 } {
   return {
     turn: admission.turn,
@@ -230,7 +316,14 @@ export function cheapLaneProcessOption(admission: CheapLaneAdmission): CheapLane
     onPromptClamped: () => void emitCheapLaneMetric('clamped', 'promptTokens'),
     onPromptRefused: () => void emitCheapLaneMetric('refused', 'promptTokens'),
     ...(admission.checkToolSpend ? { checkToolSpend: admission.checkToolSpend } : {}),
+    ...(admission.budget ? { budget: admission.budget } : {}),
   };
+}
+
+/** The platform pays for chat on a lane model only, not for image or other paid tools. */
+async function refuseOutOfCreditsToolSpend(credits: number): Promise<void> {
+  if (credits <= 0) return;
+  throw insufficientCreditsError('You are out of credits. Add credits to use image tools and other paid tools.');
 }
 
 /**

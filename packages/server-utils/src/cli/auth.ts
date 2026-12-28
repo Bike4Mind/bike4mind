@@ -48,6 +48,8 @@ export interface VerifiedUser {
   user: IUserDocument;
   /** Set when the session belongs to a first-party native app and the caller opted in with allowNativeAppSession. */
   nativeAppSession?: true;
+  /** The OAuth client the session was issued to, from the stored session rather than a request header. */
+  sessionClientId?: string;
 }
 
 export interface ApiKeyInfo {
@@ -220,6 +222,7 @@ export async function verifyJwtToken(
       username: user.username,
       user,
       ...(nativeAppSession && { nativeAppSession: true as const }),
+      ...(session?.clientId && { sessionClientId: session.clientId }),
     };
   } catch (error) {
     if (error instanceof jwt.JsonWebTokenError) {
