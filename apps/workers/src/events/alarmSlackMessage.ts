@@ -120,6 +120,12 @@ const BLOCKER_LOG_ACTION = 'Check the blocker Lambda log and its dead-letter que
 const LEDGER_SPEND_DECISION =
   'Read the breakdown above. If accounts under 7 days old carry little of it, the young-account spend alarm is quiet, and the spend sits with established, paying or internal accounts, it is heavy use: acknowledge in this thread and move on. Escalate to the abuse owner, and suspend suspicious accounts from their admin pages, when new accounts carry a third or more of it, the young-account spend alarm is red too, or this stays red for 2 hours or more. One account with many calls on one model is often a runaway agent: check Agent executions.';
 
+/** One alert, two levels: a spending event warns first and pages if it passes the higher line. */
+export const NEW_ACCOUNT_SPEND_TITLES = {
+  page: 'New accounts are spending a lot on AI',
+  warn: 'New accounts are spending more than usual on AI',
+} as const;
+
 export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
   'signup-code-send-rate': {
     title: 'Sign-in code emails above the hourly ceiling',
@@ -405,8 +411,10 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     action: 'Check the account creation metrics Lambda log, fix the cause, then replay the failed hour.',
     links: ['dlq-replay'],
   },
+  // The three new-account spend alarms and the hourly credit check post as one alert per spending
+  // event (newAccountSpendEvent.ts), so they share a title per level.
   'young-account-spend-rate': {
-    title: 'New accounts are spending a lot on AI',
+    title: NEW_ACCOUNT_SPEND_TITLES.page,
     level: 'page',
     category: 'abuse',
     unit: 'USD',
@@ -418,18 +426,18 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     detail: 'young-account-spend',
   },
   'young-account-spend-rate-warn': {
-    title: 'New accounts are spending more than usual on AI',
+    title: NEW_ACCOUNT_SPEND_TITLES.warn,
     level: 'warn',
     category: 'abuse',
     unit: 'USD',
     meaning:
-      'Accounts under 7 days old spent more estimated AI dollars in one hour than the warn line. This is the heads-up tier; the page tier is the young-account-spend-rate alarm.',
+      'Accounts under 7 days old spent more estimated AI dollars in one hour than the warn line. This is the heads-up; if the same spending reaches the page line, one page follows.',
     action: 'Glance at the top accounts listed above; nothing to do unless one looks like abuse.',
     links: SIGNUP_LINKS,
     detail: 'young-account-spend',
   },
   'llm-spend-young-accounts': {
-    title: 'Young-account LLM spend is spiking',
+    title: NEW_ACCOUNT_SPEND_TITLES.page,
     level: 'page',
     category: 'abuse',
     unit: 'USD',
@@ -1132,6 +1140,39 @@ export function composeAlarmMessage(params: ComposeParams): SlackAlarmMessage {
   };
 }
 
+/** The short green line that follows an alert once it is over. `context` is already escaped. */
+export function resolvedMessage(params: {
+  stage: string;
+  title: string;
+  when?: Date;
+  context: (string | undefined)[];
+}): SlackAlarmMessage {
+  const title = escapeMrkdwn(params.title);
+  const back = params.when ? `back to normal at ${formatClock(params.when)} UTC` : 'back to normal';
+  return {
+    text: `:white_check_mark: Resolved: ${title}`,
+    blocks: [],
+    attachments: [
+      {
+        color: COLOR.resolved,
+        blocks: [
+          {
+            type: 'section',
+            text: {
+              type: 'mrkdwn',
+              text: `:white_check_mark: *Resolved: ${title}*\n${escapeMrkdwn(stageLabel(params.stage))}${SEPARATOR}${back}`,
+            },
+          },
+          {
+            type: 'context',
+            elements: [{ type: 'mrkdwn', text: params.context.filter(Boolean).join(SEPARATOR) }],
+          },
+        ],
+      },
+    ],
+  };
+}
+
 /**
  * Returns null for INSUFFICIENT_DATA, and for an OK that does not follow an ALARM: a freshly
  * created alarm goes INSUFFICIENT_DATA to OK once it has data, which is not a recovery.
@@ -1152,28 +1193,12 @@ export function formatAlarmSlackMessage(
   const link = url ? `<${url}|Open in CloudWatch>` : undefined;
 
   if (alarm.NewStateValue === 'OK') {
-    const back = when ? `back to normal at ${formatClock(when)} UTC` : 'back to normal';
-    const text = `:white_check_mark: Resolved: ${escapeMrkdwn(title)}`;
-    const context = [`category ${category}`, escapeMrkdwn(alarm.AlarmName), link].filter(Boolean) as string[];
-    return {
-      text,
-      blocks: [],
-      attachments: [
-        {
-          color: COLOR.resolved,
-          blocks: [
-            {
-              type: 'section',
-              text: {
-                type: 'mrkdwn',
-                text: `:white_check_mark: *Resolved: ${escapeMrkdwn(title)}*\n${escapeMrkdwn(stageLabel(stage))}${SEPARATOR}${back}`,
-              },
-            },
-            { type: 'context', elements: [{ type: 'mrkdwn', text: context.join(SEPARATOR) }] },
-          ],
-        },
-      ],
-    };
+    return resolvedMessage({
+      stage,
+      title,
+      when,
+      context: [`category ${category}`, escapeMrkdwn(alarm.AlarmName), link],
+    });
   }
 
   const happened = describeReason(alarm, entry?.unit, entry?.measurement);
