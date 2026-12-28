@@ -76,6 +76,26 @@ export function laneModelsFromCatalog(
   return cheapLaneModelIds(statuses);
 }
 
+async function loadPlatformCatalog() {
+  // Dynamic: the adapters and the key service are heavy, and a turn door must not load them while the lane is off.
+  const [
+    { buildApiKeyTable, getAvailableModels },
+    { getEffectiveLLMApiKeys },
+    { apiKeyRepository },
+    { getSettingsByNames },
+  ] = await Promise.all([
+    import('@bike4mind/llm-adapters'),
+    import('@bike4mind/auth/apiKeyService'),
+    import('@bike4mind/database/models/auth/ApiKeyModel'),
+    import('@bike4mind/utils/settings'),
+  ]);
+  const keys = await getEffectiveLLMApiKeys(null, {
+    db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository },
+    getSettingsByNames,
+  });
+  return getAvailableModels(buildApiKeyTable(keys));
+}
+
 /**
  * The lane's models from the platform catalog. Loaded only while the lane is on; a catalog failure leaves the lane
  * empty, so every model keeps the normal caps.
@@ -83,24 +103,7 @@ export function laneModelsFromCatalog(
 export async function loadCheapLaneModels(settings: CheapLaneSettings, logger: ILogger): Promise<string[]> {
   if (!settings.enabled || settings.listedModels.length === 0) return [];
   try {
-    // Dynamic: the adapters and the key service are heavy, and a turn door must not load them while the lane is off.
-    const [
-      { buildApiKeyTable, getAvailableModels },
-      { getEffectiveLLMApiKeys },
-      { apiKeyRepository },
-      { getSettingsByNames },
-    ] = await Promise.all([
-      import('@bike4mind/llm-adapters'),
-      import('@bike4mind/auth/apiKeyService'),
-      import('@bike4mind/database/models/auth/ApiKeyModel'),
-      import('@bike4mind/utils/settings'),
-    ]);
-    const keys = await getEffectiveLLMApiKeys(null, {
-      db: { apiKeys: apiKeyRepository, adminSettings: adminSettingsRepository },
-      getSettingsByNames,
-    });
-    const catalog = await getAvailableModels(buildApiKeyTable(keys));
-    return laneModelsFromCatalog(settings, catalog, logger);
+    return laneModelsFromCatalog(settings, await loadPlatformCatalog(), logger);
   } catch (error) {
     logger.warn('[CHEAP_LANE] Model catalog unavailable; no model takes the cheap lane for this request', {
       error: error instanceof Error ? error.message : String(error),
@@ -182,6 +185,31 @@ export async function admitCheapLaneTurn(input: {
     });
     return ordinaryAdmission;
   }
+}
+
+/**
+ * The lane model a turn refused by the daily cap moves to: the first, in the admin's list order, that this account
+ * may chat with. Undefined when none is open or the check fails, so the caller keeps its original refusal.
+ */
+export async function pickCheapLaneSwitchModel(input: {
+  user: IUserDocument;
+  laneModels: readonly string[];
+  logger: ILogger;
+}): Promise<string | undefined> {
+  const { user, laneModels, logger } = input;
+  if (laneModels.length === 0) return undefined;
+  try {
+    const { createModelAdmission } = await import('./modelAdmission');
+    const admission = await createModelAdmission(user, await loadPlatformCatalog(), false, { feature: 'chat' });
+    for (const id of laneModels) {
+      if (await admission.admits(id)) return id;
+    }
+  } catch (error) {
+    logger.warn('[CHEAP_LANE] Could not pick a cheap-lane model to switch to', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  return undefined;
 }
 
 /**

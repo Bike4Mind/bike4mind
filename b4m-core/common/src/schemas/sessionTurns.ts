@@ -171,6 +171,8 @@ export const SessionTurnComposerOptionsSchema = ChatCompletionInvokeParamsSchema
     messageOnlyFileIds: LLMApiRequestBodySchema.shape.messageOnlyFileIds,
     // The model stays the request's `model`; these are the rest of the composer's LLM params.
     params: ChatCompletionCreateInputSchema.omit({ model: true }).partial().optional(),
+    // Sent by a client that reads `model_switch` off the `turn` event; without it the daily cap answers 429.
+    allowModelSwitch: z.boolean().optional(),
   });
 export type SessionTurnComposerOptions = z.infer<typeof SessionTurnComposerOptionsSchema>;
 
@@ -183,11 +185,21 @@ const SessionTurnMetaEventSchema = z.object({
   requestId: z.string(),
 });
 
+/** The free-tier daily cap refused `from`, so the turn runs on the cheap-lane model `to`. */
+const SessionTurnModelSwitchSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+});
+export type SessionTurnModelSwitch = z.infer<typeof SessionTurnModelSwitchSchema>;
+
 /** Sent once the quest exists, with its refusal if it already failed before dispatch. */
 const SessionTurnStartedEventSchema = z.object({
   type: z.literal('turn'),
   quest_id: z.string(),
   session_id: z.string(),
+  model_switch: SessionTurnModelSwitchSchema.optional().describe(
+    'Set only for a signed-in web composer that asked for it. A request made with an API key always runs on the model it names.'
+  ),
   refusal: z
     .object({
       message: z.string().optional(),

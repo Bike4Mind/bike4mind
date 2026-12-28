@@ -5741,6 +5741,11 @@ export interface components {
           type: 'turn';
           quest_id: string;
           session_id: string;
+          /** @description Set only for a signed-in web composer that asked for it. A request made with an API key always runs on the model it names. */
+          model_switch?: {
+            from: string;
+            to: string;
+          };
           refusal?: {
             message?: string;
             /** @enum {string} */
