@@ -689,28 +689,42 @@ export function ArtifactsMain({
               </Typography>
             </Box>
             {offersInstalled && (
-              <ToggleButtonGroup
-                size="sm"
-                variant="outlined"
-                color="neutral"
-                value={showingInstalled ? 'installed' : 'all'}
-                onChange={(_event, value) => {
-                  if (!value) return;
-                  closePeek();
-                  close();
-                  setSection(value);
-                }}
-                aria-label="Show"
-                sx={{ mt: 0.5 }}
-                data-testid="artifacts-place-section-toggle"
-              >
-                <Button value="all" data-testid="artifacts-place-section-all-btn">
-                  All
-                </Button>
-                <Button value="installed" data-testid="artifacts-place-section-installed-btn">
-                  Installed
-                </Button>
-              </ToggleButtonGroup>
+              <Stack direction="row" spacing={1} alignItems="center">
+                <ToggleButtonGroup
+                  size="sm"
+                  variant="outlined"
+                  color="neutral"
+                  value={showingInstalled ? 'installed' : 'all'}
+                  onChange={(_event, value) => {
+                    if (!value) return;
+                    closePeek();
+                    close();
+                    setSection(value);
+                  }}
+                  aria-label="Show"
+                  sx={{ mt: 0.5 }}
+                  data-testid="artifacts-place-section-toggle"
+                >
+                  <Button value="all" data-testid="artifacts-place-section-all-btn">
+                    All
+                  </Button>
+                  <Button value="installed" data-testid="artifacts-place-section-installed-btn">
+                    Installed
+                  </Button>
+                </ToggleButtonGroup>
+                {showingInstalled && (
+                  <IconButton
+                    size="sm"
+                    variant="outlined"
+                    color="neutral"
+                    aria-label="Refresh installed apps"
+                    onClick={onRefresh}
+                    data-testid="artifacts-place-installed-refresh-btn"
+                  >
+                    <ReloadIcon />
+                  </IconButton>
+                )}
+              </Stack>
             )}
             {!showingInstalled && (
               <Input

@@ -56,7 +56,10 @@ export const DETAIL_PANE_WIDTH = 420;
 type VersionList =
   { state: 'loading' } | { state: 'ready'; versions: ChatArtifactVersionSummary[] } | { state: 'error' };
 
-type VersionBody = { state: 'loading' } | { state: 'ready'; content: string } | { state: 'error'; error: string };
+type VersionBody =
+  | { state: 'loading' }
+  | { state: 'ready'; content: string; version: number }
+  | { state: 'error'; error: string };
 
 function useVersionList(api: Pick<ArtifactsApi, 'listArtifactVersions'>, id: string): VersionList {
   const [list, setList] = useState<VersionList>({ state: 'loading' });
@@ -93,7 +96,7 @@ function useVersionBody(
         live &&
         setBody(
           result.version
-            ? { state: 'ready', content: result.version.content }
+            ? { state: 'ready', content: result.version.content, version: result.version.version }
             : { state: 'error', error: result.error ?? 'Could not load this version.' }
         ),
       () => live && setBody({ state: 'error', error: 'Could not load this version.' })
@@ -545,8 +548,14 @@ export function ArtifactDetailPane({
   const shown: ChatArtifactView | null =
     selectedVersion === null
       ? current
-      : versionBody?.state === 'ready'
-        ? { id: summary.id, type: summary.type, title: summary.title, content: versionBody.content }
+      : versionBody?.state === 'ready' && versionBody.version === selectedVersion
+        ? {
+            id: summary.id,
+            type: summary.type,
+            title: summary.title,
+            content: versionBody.content,
+            version: versionBody.version,
+          }
         : null;
   const shownError =
     selectedVersion === null
@@ -580,6 +589,7 @@ export function ArtifactDetailPane({
   };
 
   const installedApp = installed.apps.find(app => app.artifactId === summary.id);
+  const shownVersion = shown?.version;
   const openInstalled = async (appId: string) => {
     const failure = installed.api ? await openApp(installed.api, appId) : null;
     if (failure !== null) actions.notify('danger', failure);
@@ -599,16 +609,10 @@ export function ArtifactDetailPane({
   } else if (installed.available && isInstallableType(summary.type)) {
     appItem = (
       <MenuItem
-        disabled={!shown || settling}
-        onClick={run(() =>
-          setInstallVersion(
-            selectedVersion ??
-              current?.version ??
-              summary.currentVersion ??
-              (versions.state === 'ready' ? versions.versions[0]?.version : undefined) ??
-              1
-          )
-        )}
+        disabled={shownVersion === undefined || settling}
+        onClick={run(() => {
+          if (shownVersion !== undefined) setInstallVersion(shownVersion);
+        })}
         data-testid="artifacts-place-install-app-btn"
       >
         <ListItemDecorator />

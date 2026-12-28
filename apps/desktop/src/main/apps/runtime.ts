@@ -128,9 +128,12 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
    * any failure; the install endpoint is what enforces the rule.
    */
   async available(): Promise<boolean> {
-    if (this.deps.signedInScope() === null || !this.deps.isOnline()) return false;
+    const scope = this.deps.signedInScope();
+    const generation = this.generation;
+    if (scope === null || !this.deps.isOnline()) return false;
     try {
       const rows = SettingRowsSchema.safeParse(await this.deps.server.fetchSettings());
+      if (!this.scopeIsCurrent(scope, generation)) return false;
       const row = rows.data?.find(candidate => candidate.settingName === 'EnableInstalledApps');
       return String(row?.settingValue).toLowerCase() === 'true';
     } catch (error) {
@@ -148,6 +151,7 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     });
     if (!request.success) return { status: 'failed', reason: 'not_found' };
     const scope = this.deps.signedInScope();
+    const generation = this.generation;
     if (scope === null) return { status: 'failed', reason: 'signed_out' };
     if (!this.deps.isOnline()) return { status: 'failed', reason: 'offline' };
 
@@ -155,6 +159,7 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     try {
       response = await this.deps.server.installApp(request.data);
     } catch (error) {
+      if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
       const failure = serverFailureOf(error);
       // A 409, a lost answer or a server fault can all mean the install exists.
       if (
@@ -163,17 +168,19 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
       ) {
         await this.refreshRecords();
       }
+      if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
       return installFailure(failure);
     }
     const appId = appIdOfEntry(readInstalledAppForClient(response));
     await this.exclusive(async () => {
-      if (this.deps.signedInScope() !== scope) return;
+      if (!this.scopeIsCurrent(scope, generation)) return;
       // From the server's own answer, so the list is right even if the re-read below fails.
       if (appId !== null) await this.deps.cache.add(scope, appId, response);
       this.emit();
     });
-    if (this.deps.signedInScope() !== scope) return { status: 'failed', reason: 'signed_out' };
+    if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
     await this.refreshRecords();
+    if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
     return { status: 'installed', appId };
   }
 
@@ -182,7 +189,9 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     const appId = rawAppId;
     const inFlight = this.opening.get(appId);
     if (inFlight) return inFlight;
-    const opening = this.openChecked(appId).finally(() => this.opening.delete(appId));
+    const opening = this.openChecked(appId).finally(() => {
+      if (this.opening.get(appId) === opening) this.opening.delete(appId);
+    });
     this.opening.set(appId, opening);
     return opening;
   }
@@ -190,26 +199,30 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
   async uninstall(rawAppId: string): Promise<InstalledAppUninstallResult> {
     if (!isAppId(rawAppId)) return { status: 'failed', reason: 'not_installed' };
     const appId = rawAppId;
+    const scope = this.deps.signedInScope();
+    const generation = this.generation;
+    if (scope === null) return { status: 'failed', reason: 'signed_out' };
     const outcome = await this.exclusive(async (): Promise<InstalledAppUninstallResult> => {
-      const scope = this.deps.signedInScope();
-      if (scope === null) return { status: 'failed', reason: 'signed_out' };
+      if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
       if (!this.deps.isOnline()) return { status: 'failed', reason: 'offline' };
       try {
         await this.deps.server.revokeInstalledApp(appId);
       } catch (error) {
+        if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
         const failure = serverFailureOf(error);
         // Already gone on the server: there is nothing left to revoke, only local data to remove.
         if (!(failure.kind === 'http' && failure.status === 404)) return uninstallFailure(failure);
       }
-      if (this.deps.signedInScope() !== scope) return { status: 'failed', reason: 'signed_out' };
+      if (!this.scopeIsCurrent(scope, generation)) return { status: 'failed', reason: 'signed_out' };
       await this.removeLocally(scope, appId);
       // Dropped now, so the list is right even if the re-read below fails.
       await this.deps.cache.drop(scope, appId);
       this.emit();
+      await this.pruneBundles();
       return { status: 'uninstalled' };
     });
     // Best effort: the record now reads revoked, and removeLocally has already run for it.
-    if (outcome.status === 'uninstalled') await this.refreshRecords();
+    if (outcome.status === 'uninstalled' && this.scopeIsCurrent(scope, generation)) await this.refreshRecords();
     return outcome;
   }
 
@@ -219,6 +232,7 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
    */
   closeAll(): void {
     this.generation++;
+    this.opening.clear();
     this.deps.windows.destroyAll();
     this.running.clear();
     this.emit();
@@ -234,13 +248,13 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
 
   private async openChecked(appId: AppId): Promise<InstalledAppOpenResult> {
     const generation = this.generation;
-    if (this.deps.signedInScope() === null) return refused({ reason: 'signed_out' });
+    const scope = this.deps.signedInScope();
+    if (scope === null) return refused({ reason: 'signed_out' });
     if (!this.deps.isOnline()) return refused({ reason: 'offline' });
 
     const refreshed = await this.refreshRecords();
     if (refreshed.status === 'failed') return refused(refreshed.refusal);
-    const scope = this.deps.signedInScope();
-    if (scope === null) return refused({ reason: 'signed_out' });
+    if (!this.scopeIsCurrent(scope, generation)) return refused({ reason: 'signed_out' });
 
     const entry = this.deps.cache.find(scope, appId);
     if (!entry) return refused({ reason: 'not_installed' });
@@ -260,7 +274,7 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     // the bundle downloaded. The window is created and mapped inside; its page loads outside.
     type Commit = { result: InstalledAppOpenResult } | { opening: Promise<InstalledAppOpenResult> };
     const commit = await this.exclusive(async (): Promise<Commit> => {
-      if (this.generation !== generation || this.deps.signedInScope() !== scope) {
+      if (!this.scopeIsCurrent(scope, generation)) {
         return { result: refused({ reason: 'signed_out' }) };
       }
       const current = this.deps.cache.find(scope, appId);
@@ -273,11 +287,12 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
       const running = this.running.get(appId);
       await this.deps.partitions.cancel(slot);
       const session = await this.deps.sessions.sessionFor(slot);
-      if (this.generation !== generation) return { result: refused({ reason: 'signed_out' }) };
+      if (!this.scopeIsCurrent(scope, generation)) return { result: refused({ reason: 'signed_out' }) };
       const shown = running && this.deps.windows.isOpen(appId) ? running.bundle : bundle;
       return { opening: this.showWindow(slot, session, current.record, shown) };
     });
-    return 'result' in commit ? commit.result : commit.opening;
+    const result = 'result' in commit ? commit.result : await commit.opening;
+    return this.scopeIsCurrent(scope, generation) ? result : refused({ reason: 'signed_out' });
   }
 
   /** Synchronously creates (or focuses) the window; the returned promise settles when it loaded. */
@@ -318,7 +333,9 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
   }
 
   private refreshRecords(): Promise<RefreshOutcome> {
-    return this.exclusive(() => this.refreshRecordsNow());
+    const scope = this.deps.signedInScope();
+    const generation = this.generation;
+    return this.exclusive(() => this.refreshRecordsNow(scope, generation));
   }
 
   /** Run `task` after every earlier exclusive task has settled, and before any later one starts. */
@@ -328,16 +345,20 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     return run;
   }
 
-  private async refreshRecordsNow(): Promise<RefreshOutcome> {
-    const scope = this.deps.signedInScope();
-    if (scope === null) return { status: 'failed', refusal: { reason: 'signed_out' } };
+  private scopeIsCurrent(scope: string, generation: number): boolean {
+    return this.generation === generation && this.deps.signedInScope() === scope;
+  }
 
+  private async refreshRecordsNow(scope: string | null, generation: number): Promise<RefreshOutcome> {
+    const signedOut = { status: 'failed', refusal: { reason: 'signed_out' } } as const;
+    if (scope === null || !this.scopeIsCurrent(scope, generation)) return signedOut;
     const records: unknown[] = [];
     let cursor: string | null = null;
     let listEnded = false;
     try {
       for (let pageIndex = 0; pageIndex < MAX_LIST_PAGES && !listEnded; pageIndex++) {
         const page = await this.deps.server.listInstalledApps(cursor);
+        if (!this.scopeIsCurrent(scope, generation)) return signedOut;
         // The contract's reader checks the envelope; the cache keeps the records raw and reads
         // each one itself (installCache.ts).
         cursor = readInstalledAppListForClient(page).next_cursor;
@@ -351,7 +372,6 @@ export class InstalledAppRuntime<S extends AppSessionPort> {
     // the page cap as uninstalled and wipe its local data.
     if (!listEnded) return { status: 'failed', refusal: { reason: 'unavailable', detail: 'List did not end' } };
 
-    if (this.deps.signedInScope() !== scope) return { status: 'failed', refusal: { reason: 'signed_out' } };
     const toRemove = await this.deps.cache.replace(scope, records);
     for (const appId of toRemove) await this.removeLocally(scope, appId);
     this.closeUnrunnable(scope);

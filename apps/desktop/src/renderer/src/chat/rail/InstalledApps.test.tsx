@@ -5,7 +5,7 @@ import { CssVarsProvider } from '@mui/joy/styles';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthState } from '@shared/auth';
 import type { ChatArtifactSummary } from '@shared/chat';
-import type { InstalledAppSummary } from '@shared/installedApps';
+import type { InstalledAppsSnapshot, InstalledAppSummary } from '@shared/installedApps';
 import { ArtifactsMain, DEFAULT_ARTIFACTS_FILTER } from './ArtifactsPlace';
 import type { InstalledAppsApi } from './installedApps';
 import type { ArtifactsApi } from './useArtifactsFeed';
@@ -90,12 +90,25 @@ function fakeApps(apps: InstalledAppSummary[] = [], available = true) {
   };
 }
 
-async function mount(appsApi: InstalledAppsApi, type = 'html', versions: number[] = []) {
+async function mount(
+  appsApi: InstalledAppsApi,
+  type = 'html',
+  versions: number[] = [],
+  contentVersion: number | null = 2
+) {
   const item = summary(type);
   const artifacts = {
     listArtifacts: vi.fn(async () => ({ artifacts: [item], total: 1, hasMore: false })),
     artifactCounts: vi.fn(async () => ({ all: 1, desktop: 0, web: 1 })),
-    readArtifact: vi.fn(async () => ({ artifact: { id: item.id, type, title: item.title, content: 'x' } })),
+    readArtifact: vi.fn(async () => ({
+      artifact: {
+        id: item.id,
+        type,
+        title: item.title,
+        content: '<p>Sample</p>',
+        ...(contentVersion === null ? {} : { version: contentVersion }),
+      },
+    })),
     listArtifactVersions: vi.fn(async () => ({
       versions: versions.map(version => ({ version, createdAt: '2026-11-01T00:00:00.000Z' })),
     })),
@@ -184,6 +197,24 @@ describe('Install as app', () => {
 });
 
 describe('the version installed', () => {
+  it('pins the preview body version even when the list metadata is older', async () => {
+    const apps = fakeApps();
+    await mount(apps, 'html', [3, 2], 3);
+    await openMenu();
+    await click('artifacts-place-install-app-btn');
+    expect(byTestId('install-app-dialog')?.textContent).toContain('Version 3');
+    await click('install-app-confirm-btn');
+    expect(apps.install).toHaveBeenCalledWith({ artifactId: 'art-1', artifactVersion: 3 });
+  });
+
+  it('does not offer consent when the preview body has no version', async () => {
+    const apps = fakeApps();
+    await mount(apps, 'html', [2, 1], null);
+    await openMenu();
+    expect(byTestId('artifacts-place-install-app-btn')?.getAttribute('aria-disabled')).toBe('true');
+    expect(byTestId('install-app-dialog')).toBeNull();
+  });
+
   it.each(['html', 'react'])('offers a %s artifact and installs an older version when one is picked', async type => {
     const apps = fakeApps();
     await mount(apps, type, [2, 1]);
@@ -228,6 +259,23 @@ describe('failures', () => {
 });
 
 describe('Installed list', () => {
+  it('keeps a pushed list update when an older refresh response arrives', async () => {
+    const apps = fakeApps();
+    let resolveRefresh: (snapshot: InstalledAppsSnapshot) => void = () => {};
+    const refresh = new Promise<InstalledAppsSnapshot>(resolve => {
+      resolveRefresh = resolve;
+    });
+    apps.refresh.mockReturnValueOnce(refresh);
+    await mount(apps);
+    const listener = apps.onChanged.mock.calls[0]?.[0];
+    if (!listener) throw new Error('No installed apps listener');
+    await act(async () => listener({ apps: [app()] }));
+    await act(async () => resolveRefresh({ apps: [] }));
+
+    await click('artifacts-place-section-installed-btn');
+    expect(byTestId('installed-apps-list')?.textContent).toContain('Tip calculator');
+  });
+
   const show = () => click('artifacts-place-section-installed-btn');
 
   it('is not offered when installs are off and nothing is installed', async () => {

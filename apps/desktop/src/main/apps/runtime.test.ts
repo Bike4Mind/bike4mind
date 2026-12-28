@@ -164,6 +164,7 @@ async function harness(options: {
     state,
     onChange,
     cache,
+    bundleStore,
     setRecords: (next: unknown[]) => {
       records = next;
     },
@@ -571,6 +572,27 @@ describe('InstalledAppRuntime.uninstall', () => {
     h.state.scope = null;
     expect(await h.runtime.uninstall('app-one')).toEqual({ status: 'failed', reason: 'signed_out' });
   });
+
+  it('drops a queued uninstall if the account changes before it starts', async () => {
+    const h = await oneApp();
+    const page = deferred<unknown>();
+    const listing = deferred<void>();
+    h.server.listInstalledApps.mockImplementationOnce(() => {
+      listing.resolve();
+      return page.promise;
+    });
+    const refresh = h.runtime.refresh();
+    await listing.promise;
+    const uninstall = h.runtime.uninstall('app-one');
+    h.state.scope = 'scope-b';
+    h.runtime.closeAll();
+    page.resolve({ data: [], next_cursor: null });
+
+    await refresh;
+    expect(await uninstall).toEqual({ status: 'failed', reason: 'signed_out' });
+    expect(h.server.revokeInstalledApp).not.toHaveBeenCalled();
+    expect(h.partitions.schedule).not.toHaveBeenCalled();
+  });
 });
 
 describe('InstalledAppRuntime.install', () => {
@@ -626,10 +648,13 @@ describe('InstalledAppRuntime list after a change', () => {
     h.server.listInstalledApps.mockRejectedValueOnce(listDown());
     await h.runtime.install(request);
     expect(ids(h)).toEqual(['app-one']);
+    await h.runtime.open('app-one');
+    const prune = vi.spyOn(h.bundleStore, 'prune');
 
     h.server.listInstalledApps.mockRejectedValueOnce(listDown());
     await h.runtime.uninstall('app-one');
     expect(ids(h)).toEqual([]);
+    expect(prune).toHaveBeenCalledWith(new Set());
   });
 
   it.each([
@@ -650,6 +675,23 @@ describe('InstalledAppRuntime list after a change', () => {
       return {};
     });
     expect(await h.runtime.install(request)).toEqual({ status: 'failed', reason: 'signed_out' });
+    expect(h.server.listInstalledApps).not.toHaveBeenCalled();
+  });
+
+  it('drops the answer even if the original account signs back in before it arrives', async () => {
+    const h = await oneApp();
+    const record = await h.server.installApp({ artifact_id: OBJECT_ID, artifact_version: 3, grants: [] });
+    const response = deferred<unknown>();
+    h.server.installApp.mockReturnValueOnce(response.promise);
+    const install = h.runtime.install(request);
+    h.state.scope = null;
+    h.runtime.closeAll();
+    h.state.scope = 'scope-a';
+    h.runtime.closeAll();
+    response.resolve(record);
+
+    expect(await install).toEqual({ status: 'failed', reason: 'signed_out' });
+    expect(ids(h)).toEqual([]);
     expect(h.server.listInstalledApps).not.toHaveBeenCalled();
   });
 });

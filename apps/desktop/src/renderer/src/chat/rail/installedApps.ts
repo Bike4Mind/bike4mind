@@ -25,8 +25,6 @@ export function useInstalledApps(
   reload: number,
   signedIn: boolean
 ): InstalledApps {
-  const latestApi = useRef(api);
-  latestApi.current = api;
   const [apps, setApps] = useState<InstalledAppSummary[]>([]);
   const [available, setAvailable] = useState(false);
   const account = useRef(accountKey);
@@ -34,25 +32,38 @@ export function useInstalledApps(
   const keep = useCallback((all: InstalledAppSummary[]) => setApps(all.filter(app => app.state !== 'revoked')), []);
 
   useEffect(() => {
-    const current = latestApi.current;
     if (account.current !== accountKey || !signedIn) {
       account.current = accountKey;
       setApps([]);
       setAvailable(false);
     }
-    if (!current || !signedIn) return;
+    if (!api || !signedIn) return;
     let live = true;
-    const unsubscribe = current.onChanged(snapshot => live && keep(snapshot.apps));
+    let updates = 0;
+    const unsubscribe = api.onChanged(snapshot => {
+      updates += 1;
+      if (live) keep(snapshot.apps);
+    });
     // The cached list first, so the place is not empty while the server answers.
-    current
-      .list()
-      .then(snapshot => {
-        if (live) keep(snapshot.apps);
-        return current.refresh();
-      })
-      .then(snapshot => live && keep(snapshot.apps))
-      .catch((error: unknown) => console.warn('Could not list installed apps', error));
-    current.available().then(
+    const load = async () => {
+      const beforeList = updates;
+      try {
+        const snapshot = await api.list();
+        if (live && updates === beforeList) keep(snapshot.apps);
+      } catch (error) {
+        if (live) console.warn('Could not list cached installed apps', error);
+      }
+      if (!live) return;
+      const beforeRefresh = updates;
+      try {
+        const snapshot = await api.refresh();
+        if (live && updates === beforeRefresh) keep(snapshot.apps);
+      } catch (error) {
+        if (live) console.warn('Could not refresh installed apps', error);
+      }
+    };
+    void load();
+    api.available().then(
       value => live && setAvailable(value),
       () => live && setAvailable(false)
     );
@@ -60,7 +71,7 @@ export function useInstalledApps(
       live = false;
       unsubscribe();
     };
-  }, [accountKey, reload, signedIn, keep]);
+  }, [accountKey, api, reload, signedIn, keep]);
 
   return { apps, available, api };
 }

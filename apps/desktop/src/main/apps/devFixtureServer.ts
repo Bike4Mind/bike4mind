@@ -27,13 +27,14 @@ import { InstalledAppsServerError, type InstalledAppsServer } from './serverClie
  * (or was revoked), so the install UI has something to list.
  */
 export async function createDevFixtureServer(directory: string): Promise<InstalledAppsServer> {
-  const fixtures = new Map<AppId, Fixture>();
+  let fixtures = new Map<AppId, Fixture>();
   const reload = async () => {
-    fixtures.clear();
+    const next = new Map<AppId, Fixture>();
     for (const name of await readdir(directory)) {
       if (!isAppId(name)) continue;
-      fixtures.set(name, await readFixture(join(directory, name), name));
+      next.set(name, await readFixture(join(directory, name), name));
     }
+    fixtures = next;
   };
   await reload();
   const revoked = new Set<AppId>();

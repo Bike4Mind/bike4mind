@@ -3071,6 +3071,7 @@ export function ChatShell({
       ) : inArtifacts ? (
         <Suspense fallback={placeFallback}>
           <ArtifactsMain
+            key={studioAccountKey}
             auth={auth}
             accountKey={studioAccountKey}
             reload={artifactsReload}
