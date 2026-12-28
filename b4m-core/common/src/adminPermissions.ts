@@ -21,6 +21,7 @@ export const ADMIN_PERMISSIONS = [
   'credits:approve_self_grant',
   'email:manage',
   'email:send',
+  'files:repair',
 ] as const;
 
 export const AdminPermissionSchema = z.enum(ADMIN_PERMISSIONS);
@@ -143,6 +144,14 @@ export const CREDITS_ANALYTICS_READ = [
   ...CREDITS_PAGE_READ,
   'analytics:read',
 ] as const satisfies readonly AdminPermissionId[];
+
+/** The File repair page: its counts, and retrying a group of files (`pages/api/admin/file-repair`). */
+export const FILE_REPAIR_READ = [
+  'support:read',
+  'files:repair',
+  'settings:manage',
+] as const satisfies readonly AdminPermissionId[];
+export const FILE_REPAIR_RETRY = ['files:repair', 'settings:manage'] as const satisfies readonly AdminPermissionId[];
 
 /**
  * Email Marketing campaigns (`pages/api/admin/email`). `email:manage` drafts, previews, tests and sends to an
