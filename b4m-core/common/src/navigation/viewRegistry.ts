@@ -798,6 +798,16 @@ export const VIEW_REGISTRY: NavigableView[] = [
     requiresAdmin: true,
   },
   {
+    id: 'admin.file_repair',
+    section: 'admin',
+    label: 'File repair',
+    description: 'Counts of files that could not be made searchable, grouped by cause, and retry them by group',
+    navigationType: 'tab',
+    target: '87', // AdminTab.FileRepair
+    keywords: ['file repair', 'vectorization', 'embedding', 'not searchable', 'failed files', 'retry files'],
+    requiresAdmin: true,
+  },
+  {
     id: 'admin.status_page',
     section: 'admin',
     label: 'Status page',
