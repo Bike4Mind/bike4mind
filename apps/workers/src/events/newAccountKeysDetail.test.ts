@@ -195,6 +195,14 @@ describe('newAccountKeysSection', () => {
     expect(text).not.toContain('The alarm measured');
   });
 
+  it('passes the measured count on, so a shorter list says so', async () => {
+    const text = await newAccountKeysSection(alarm, {
+      loadAccounts: async () => [account()],
+      loadAiFlags: async () => noFlags,
+    });
+    expect(text).toContain('The alarm measured 6.');
+  });
+
   it('degrades to a note, without the raw error, when the lookup fails', async () => {
     const warn = vi.spyOn(Logger, 'warn').mockImplementation(() => undefined);
     const text = await newAccountKeysSection(alarm, {

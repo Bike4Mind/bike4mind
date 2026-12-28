@@ -32,7 +32,7 @@ export function newAccountKeyStages(since: Date, until: Date) {
     { $unwind: '$owner' },
     {
       $match: {
-        // Test personas are synthetic but anyone holding the mint key can create them, so they still count.
+        // Same account filter as the signup count in accountCreationQueries.
         $or: [{ 'owner.isSynthetic': { $ne: true } }, { 'owner.isPersona': true }],
         'owner.isSystem': { $ne: true },
         'owner.createdAt': { $type: 'date' },

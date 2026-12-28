@@ -205,7 +205,10 @@ describe('dlqAlarmToSlack handler', () => {
 
   it('lists the accounts on a new-account API key alarm', async () => {
     await handler(makeEvent(alarmPayload('ALARM', 'bike4mind-production-NewAccountApiKeys')));
-    expect(keysDetail.newAccountKeysSection).toHaveBeenCalledOnce();
+    expect(keysDetail.newAccountKeysSection).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ AlarmName: 'bike4mind-production-NewAccountApiKeys' }),
+      { appUrl: 'https://app.bike4mind.com' }
+    );
     expect(detail.youngAccountSpendSection).not.toHaveBeenCalled();
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(JSON.stringify(body.attachments)).toContain('*Accounts that made the keys*');
