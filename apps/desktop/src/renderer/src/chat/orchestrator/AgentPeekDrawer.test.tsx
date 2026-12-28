@@ -446,6 +446,19 @@ describe('AgentPeekDrawer', () => {
     expect(query('chat-turn-status')).toBeNull();
   });
 
+  it('does not carry a running turn over to the next agent when its session cannot be read', async () => {
+    chat.getSession.mockResolvedValue({
+      ...sessionWithMessages({ role: 'user', content: 'go' }, { content: '' }),
+      replyInFlight: { messageId: 'm1', startedAt: Date.now() },
+    });
+    await renderDrawer(agentFixture('a1', 'working'));
+    expect(query('chat-turn-status')).not.toBeNull();
+    chat.getSession.mockRejectedValue(new Error('disk gone'));
+    await renderDrawer(agentFixture('a2', 'done'));
+    expect(query('chat-turn-status')).toBeNull();
+    expect(el('orchestrator-peek-send-btn').dataset.composerAction).toBe('send');
+  });
+
   it('stops a working agent from the empty reply box button only, never from Enter or Escape', async () => {
     await renderDrawer(agentFixture('a1', 'working'));
     const button = el('orchestrator-peek-send-btn') as HTMLButtonElement;

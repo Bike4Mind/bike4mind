@@ -33,7 +33,7 @@ interface LiveSignals {
   usage?: ChatUsage;
 }
 
-export function foldSignals(current: LiveSignals, event: ChatStreamEvent, reasoning: string, at: number): LiveSignals {
+function foldSignals(current: LiveSignals, event: ChatStreamEvent, reasoning: string, at: number): LiveSignals {
   const due = at - current.lastEventAt >= EVENT_STAMP_RESOLUTION_MS;
   switch (event.type) {
     case 'start':

@@ -161,6 +161,7 @@ export function useSessionMessages(
   useLayoutEffect(() => {
     currentAgent.current = agentId;
     sendSettled.current = false;
+    setRunning(null);
     setSendingSince(null);
     setCompactingSince(null);
   }, [agentId]);
