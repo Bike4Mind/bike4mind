@@ -45,7 +45,14 @@ describe('AccountSpendLine spending-now badge', () => {
     expect(badge).toHaveFocus();
     const tooltip = await screen.findByRole('tooltip');
     expect(badge).toHaveAccessibleDescription(tooltip.textContent);
-    expect(tooltip).toHaveTextContent('<1 credits since detection');
+    expect(tooltip).toHaveTextContent('<1 credit since detection');
+  });
+
+  it('uses the singular for one credit', async () => {
+    renderLine(1);
+
+    fireEvent.mouseOver(screen.getByTestId('line-spending-now'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('1 credit since detection.');
   });
 
   it.each([undefined, 0])('shows no badge when the credits since detection are %s', spent => {

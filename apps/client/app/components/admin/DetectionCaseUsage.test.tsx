@@ -17,6 +17,7 @@ const HOUR = 60 * 60_000;
 const usage = (over: Partial<DetectionCaseUsage> = {}): DetectionCaseUsage => ({
   credits: 2000,
   accountsWithUsage: 2,
+  accountsUsed24h: 1,
   firstUsageAt: new Date(NOW - 3 * 24 * HOUR),
   lastUsageAt: new Date(NOW - 2 * HOUR),
   models: [
@@ -24,6 +25,7 @@ const usage = (over: Partial<DetectionCaseUsage> = {}): DetectionCaseUsage => ({
     { model: null, credits: 495, events: 1 },
   ],
   otherCredits: 5,
+  atRisk: { credits: 3150, activeAccounts: 2, workingKeys: 4 },
   partial: false,
   ...over,
 });
@@ -40,9 +42,30 @@ describe('DetectionCaseUsageSummary', () => {
     renderUsage(usage());
 
     expect(screen.getByTestId('detection-case-usage-last-usage')).toHaveTextContent('2 hours ago');
+    expect(screen.getByText('1 of 3 accounts used in 24h')).toBeInTheDocument();
     expect(screen.getByText('First credit use 3 days ago')).toBeInTheDocument();
     expect(screen.getByTestId('detection-case-usage-credits')).toHaveTextContent('2,000 credits');
     expect(screen.getByText('2 of 3 accounts with usage')).toBeInTheDocument();
+  });
+
+  it.each([
+    [{ credits: 3150, activeAccounts: 2, workingKeys: 4 }, '3,150 credits', '2 active accounts, 4 working keys'],
+    [{ credits: 1, activeAccounts: 1, workingKeys: 1 }, '1 credit', '1 active account, 1 working key'],
+    [{ credits: 1000, activeAccounts: 1, workingKeys: 0 }, '1,000 credits', '1 active account, no working keys'],
+    [{ credits: 0, activeAccounts: 0, workingKeys: 0 }, '0 credits', 'No active accounts'],
+    [{ credits: null, activeAccounts: 2, workingKeys: 1 }, 'Unknown', '2 active accounts, 1 working key'],
+  ])('shows what is still at risk for %o', (atRisk, value, detail) => {
+    renderUsage(usage({ atRisk }));
+
+    expect(screen.getByTestId('detection-case-usage-at-risk').textContent).toBe(value);
+    expect(screen.getByText(detail)).toBeInTheDocument();
+  });
+
+  it('keeps what is at risk when the case has not used any credits', () => {
+    renderUsage(usage({ credits: 0, accountsUsed24h: 0, firstUsageAt: null, lastUsageAt: null, models: [] }));
+
+    expect(screen.getByTestId('detection-case-usage-at-risk')).toHaveTextContent('3,150 credits');
+    expect(screen.queryByText(/used in 24h/)).not.toBeInTheDocument();
   });
 
   it('lists each model with its credits, events and share of the spend, then the rest', () => {
@@ -77,8 +100,8 @@ describe('DetectionCaseUsageSummary', () => {
   it('distinguishes a small positive total from zero credits', () => {
     renderUsage(usage({ credits: 0.1, models: [{ model: 'model-a', credits: 0.1, events: 1 }], otherCredits: 0 }));
 
-    expect(screen.getByTestId('detection-case-usage-credits')).toHaveTextContent('<1 credits');
-    expect(screen.getByTestId('detection-case-usage-model-model-a')).toHaveTextContent('<1 credits, 1 event, 100%');
+    expect(screen.getByTestId('detection-case-usage-credits')).toHaveTextContent(/^<1 credit$/);
+    expect(screen.getByTestId('detection-case-usage-model-model-a')).toHaveTextContent('<1 credit, 1 event, 100%');
   });
 
   it('identifies an empty breakdown of a partial case as limited to the listed accounts', () => {
@@ -94,7 +117,9 @@ describe('DetectionCaseUsageSummary', () => {
       })
     );
 
-    expect(screen.getByText('Usage covers the listed accounts. Some case accounts were omitted.')).toBeInTheDocument();
+    expect(
+      screen.getByText('These numbers cover the listed accounts. Some case accounts were omitted.')
+    ).toBeInTheDocument();
     expect(screen.getByTestId('detection-case-usage-none')).toHaveTextContent(
       'No usage recorded for the listed accounts.'
     );

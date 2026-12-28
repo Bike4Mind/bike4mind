@@ -244,6 +244,8 @@ describe('DetectionCaseBriefSection', () => {
     const usage = {
       credits: 40,
       accountsWithUsage: 1,
+      accountsUsed24h: 1,
+      atRisk: { credits: 60, activeAccounts: 1, workingKeys: 1 },
       firstUsageAt: new Date(NOW - HOUR),
       lastUsageAt: new Date(NOW - HOUR),
       models: [{ model: 'model-a', credits: 40, events: 2 }],

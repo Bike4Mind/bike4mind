@@ -52,6 +52,8 @@ const row = (userId: string, email: string, minutesAfter: number, overrides: Par
   hostingNetwork: false,
   grantCredits: 2000,
   suspension: null,
+  disputePending: false,
+  moderation: null,
   devices: [DEVICE],
   ...overrides,
 });
@@ -238,6 +240,7 @@ describe('loadCaseBriefs', () => {
     expect(briefs[0].brief.usage).toEqual({
       credits: 1250,
       accountsWithUsage: 2,
+      accountsUsed24h: 2,
       firstUsageAt: at(13),
       lastUsageAt: at(22),
       models: [
@@ -248,9 +251,79 @@ describe('loadCaseBriefs', () => {
         { model: 'm-d', credits: 50, events: 1 },
       ],
       otherCredits: 100,
+      atRisk: { credits: 0, activeAccounts: 3, workingKeys: 0 },
       partial: false,
     });
     expect(briefs[1].brief.usage).toMatchObject({ credits: 1250, accountsWithUsage: 2 });
+  });
+
+  it('counts the accounts with credit use in the last 24 hours, the boundary included', async () => {
+    const fake = deps(FARM_ROWS);
+    const lastUsed = (msAgo: number): IUserSpendProfile => ({
+      firstSpendAt: new Date('2026-10-20T00:00:00Z'),
+      lastSpendAt: new Date(NOW.getTime() - msAgo),
+      totalCredits: 5,
+      byModel: [],
+    });
+    const dayMs = 24 * 60 * 60_000;
+    fake.spendByUsers.mockResolvedValue({ u1: lastUsed(60_000), u2: lastUsed(dayMs), u3: lastUsed(dayMs + 1) });
+
+    const { briefs } = await loadCaseBriefs({ ...farmInput(), includeUsage: true }, fake);
+
+    expect(briefs[0].brief.usage).toMatchObject({ accountsWithUsage: 3, accountsUsed24h: 2 });
+    expect(briefs[1].brief.usage).toMatchObject({ accountsWithUsage: 2, accountsUsed24h: 2 });
+  });
+
+  it('counts only active accounts as still at risk, while all of them count toward the spend', async () => {
+    const accounts: ShadowDetectionAccount[] = [
+      status('u1', 1200.5, 2),
+      { ...status('u2', 900, 3), status: 'suspended' },
+      status('u3', -40, 1),
+    ];
+
+    const { briefs } = await loadCaseBriefs(
+      { ...farmInput(), accounts, includeUsage: true },
+      deps(FARM_ROWS, { u1: 5, u2: 7 })
+    );
+
+    expect(briefs[0].brief.usage).toMatchObject({
+      credits: 12,
+      atRisk: { credits: 1200.5, activeAccounts: 2, workingKeys: 3 },
+    });
+    // The second case holds u1 and u2 only.
+    expect(briefs[1].brief.usage?.atRisk).toEqual({ credits: 1200.5, activeAccounts: 1, workingKeys: 2 });
+  });
+
+  it.each<[string, Partial<CaseBriefAccountRow>]>([
+    ['a payment dispute hold', { disputePending: true }],
+    ['a moderation suspension', { moderation: { status: 'suspended' } }],
+  ])('does not count an account blocked by %s as at risk', async (_reason, blocked) => {
+    const accounts = [status('u1', 500, 1), status('u2', 900, 2), status('u3', 100)];
+    const rows = FARM_ROWS.map(entry => (entry.userId === 'u2' ? { ...entry, ...blocked } : entry));
+
+    const { briefs } = await loadCaseBriefs({ ...farmInput(), accounts, includeUsage: true }, deps(rows));
+
+    expect(briefs[0].brief.usage?.atRisk).toEqual({ credits: 600, activeAccounts: 2, workingKeys: 1 });
+  });
+
+  it('keeps the credits at risk known when only a missing account has no balance', async () => {
+    const accounts: ShadowDetectionAccount[] = [
+      status('u1', 500, 1),
+      { ...status('u2', null, 1), status: 'missing' },
+      status('u3', 100),
+    ];
+
+    const { briefs } = await loadCaseBriefs({ ...farmInput(), accounts, includeUsage: true }, deps(FARM_ROWS));
+
+    expect(briefs[0].brief.usage?.atRisk).toEqual({ credits: 600, activeAccounts: 2, workingKeys: 1 });
+  });
+
+  it('leaves the credits at risk unknown when an active account has no readable balance', async () => {
+    const accounts = [status('u1', 500, 1), status('u2', null, 1), status('u3', 100)];
+
+    const { briefs } = await loadCaseBriefs({ ...farmInput(), accounts, includeUsage: true }, deps(FARM_ROWS));
+
+    expect(briefs[0].brief.usage?.atRisk).toEqual({ credits: null, activeAccounts: 3, workingKeys: 2 });
   });
 
   it('ranks a shared model across the case even when it is eleventh on every account', async () => {
@@ -345,10 +418,12 @@ describe('loadCaseBriefs', () => {
     expect(briefs[0].brief.usage).toEqual({
       credits: 0,
       accountsWithUsage: 0,
+      accountsUsed24h: 0,
       firstUsageAt: null,
       lastUsageAt: null,
       models: [],
       otherCredits: 0,
+      atRisk: { credits: 0, activeAccounts: 3, workingKeys: 0 },
       partial: false,
     });
   });

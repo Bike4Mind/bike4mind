@@ -137,8 +137,17 @@ export const DETECTION_CASE_USAGE_TOP_MODELS = 5;
 export const detectionCaseUsageSchema = z.object({
   credits: z.number().nonnegative(),
   accountsWithUsage: z.number().int().nonnegative(),
+  /** Members whose latest credit use is in the 24 hours before the list was read. */
+  accountsUsed24h: z.number().int().nonnegative(),
   firstUsageAt: z.date().nullable(),
   lastUsageAt: z.date().nullable(),
+  /** What the case's active accounts can still use; blocked, deleted and missing accounts do not count. */
+  atRisk: z.object({
+    /** Sum of the positive balances; null when an active account's balance could not be read. */
+    credits: z.number().nonnegative().nullable(),
+    activeAccounts: z.number().int().nonnegative(),
+    workingKeys: z.number().int().nonnegative(),
+  }),
   /** True when some accounts were omitted from the case members. */
   partial: z.boolean(),
   /** Largest first; `model` is null for usage recorded without one. */

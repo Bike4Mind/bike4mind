@@ -253,6 +253,8 @@ describe('GET /api/admin/shadow-detections', () => {
       usage: {
         credits: 2,
         accountsWithUsage: 1,
+        accountsUsed24h: 1,
+        atRisk: { credits: 60, activeAccounts: 1, workingKeys: 1 },
         firstUsageAt: new Date('2026-10-26T00:00:00.000Z'),
         lastUsageAt: new Date('2026-10-26T00:00:00.000Z'),
         models: [{ model: 'model-a', credits: 2, events: 1 }],
