@@ -34,6 +34,14 @@ describe('buildChatRequestMeta', () => {
     expect(JSON.stringify(meta)).not.toMatch(/secret|private\.pdf/);
   });
 
+  it('records how a cut-off turn ended, keeping a zero for nothing shown', () => {
+    expect(buildChatRequestMeta({ stopCause: 'user_stop', endedInPhase: 'thinking', charsShown: 0 })).toMatchObject({
+      stopCause: 'user_stop',
+      endedInPhase: 'thinking',
+      charsShown: 0,
+    });
+  });
+
   it('leaves everything unset on a plain uncapped turn', () => {
     const meta = buildChatRequestMeta({ limiter: { stoppedForCredits: false } });
     expect(Object.values(meta).every(value => value === undefined)).toBe(true);

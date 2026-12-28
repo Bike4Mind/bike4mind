@@ -19,8 +19,16 @@ export type ExploreSearch = {
   q?: string;
 };
 
+/** The /explore route's id in the router: a child of the app layout. */
+export const EXPLORE_ROUTE_ID = '/layout/explore';
+
 export const DEFAULT_EXPLORE_TAB: ExploreTab = 'trending';
 export const DEFAULT_EXPLORE_PERIOD: ExplorePeriod = 'day';
+
+/** Trending and Most viewed rank by a period. New and Your team list newest first, where a period means nothing. */
+export function isRankedTab(tab: ExploreTab = DEFAULT_EXPLORE_TAB): boolean {
+  return tab === 'trending' || tab === 'views';
+}
 
 function validOne<T extends string>(raw: unknown, schema: z.ZodType<T>): T | undefined {
   const parsed = schema.safeParse(raw);
@@ -48,8 +56,9 @@ export function validateExploreSearch(search: Record<string, unknown>): ExploreS
 export function compactExploreSearch(search: ExploreSearch): ExploreSearch {
   const compact: ExploreSearch = {};
   if (search.tab && search.tab !== DEFAULT_EXPLORE_TAB) compact.tab = search.tab;
-  // New ranks by date, so a period means nothing there.
-  if (search.period && search.period !== DEFAULT_EXPLORE_PERIOD && search.tab !== 'new') compact.period = search.period;
+  if (search.period && search.period !== DEFAULT_EXPLORE_PERIOD && isRankedTab(search.tab)) {
+    compact.period = search.period;
+  }
   if (search.lens) compact.lens = search.lens;
   if (search.tag?.trim()) compact.tag = search.tag.trim();
   if (search.q?.trim()) compact.q = search.q.trim();

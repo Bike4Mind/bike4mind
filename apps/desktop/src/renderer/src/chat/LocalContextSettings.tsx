@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Option from '@mui/joy/Option';
 import Select from '@mui/joy/Select';
 import Stack from '@mui/joy/Stack';
@@ -28,39 +28,63 @@ export function localContextFitNote(fit: LocalContextFit, tokens: LocalContextSi
   return `May not fit this computer's memory with ${which}`;
 }
 
-export function useLocalContextSetting() {
+export function useLocalContextSetting({ includeFit = true } = {}) {
   const [setting, setSetting] = useState<LocalContextSetting | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fit, setFit] = useState<LocalContextFit>({});
+  const [saving, setSaving] = useState(false);
+  const saveInFlight = useRef(false);
   useEffect(() => {
     let live = true;
+    let receivedChange = false;
+    const unsubscribe = window.b4m.chat.onLocalContextChanged(next => {
+      receivedChange = true;
+      setSetting(next);
+      setError(null);
+    });
     void window.b4m.chat
       .getLocalContext()
       .then(next => {
-        if (live) setSetting(next);
+        if (live && !receivedChange) setSetting(next);
       })
       .catch(err => {
-        if (live) setError(`Could not load this setting. ${String(err)}`);
+        if (live && !receivedChange) setError(`Could not load this setting. ${String(err)}`);
       });
+    return () => {
+      live = false;
+      unsubscribe();
+    };
+  }, []);
+  useEffect(() => {
+    if (!includeFit) return;
+    let live = true;
     void window.b4m.chat
       .getLocalContextFit()
       .then(next => {
         if (live) setFit(next);
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (live) console.warn('Could not estimate local model context fit', error);
+      });
     return () => {
       live = false;
     };
-  }, []);
+  }, [includeFit]);
   const save = useCallback(async (next: LocalContextSetting) => {
+    if (saveInFlight.current) return;
+    saveInFlight.current = true;
+    setSaving(true);
     setError(null);
     try {
-      setSetting(await window.b4m.chat.setLocalContext(next));
+      await window.b4m.chat.setLocalContext(next);
     } catch (err) {
       setError(`Could not save this setting. ${String(err)}`);
+    } finally {
+      saveInFlight.current = false;
+      setSaving(false);
     }
   }, []);
-  return [setting, save, error, fit] as const;
+  return [setting, save, error, fit, saving] as const;
 }
 
 const AUTO = 'auto';
@@ -75,11 +99,13 @@ export function LocalContextSettings({
   onChange,
   error,
   fit = {},
+  saving = false,
 }: {
   setting: LocalContextSetting | null;
   onChange: (setting: LocalContextSetting) => void;
   error: string | null;
   fit?: LocalContextFit;
+  saving?: boolean;
 }) {
   const chosenNote = setting?.mode === 'fixed' ? localContextFitNote(fit, setting.tokens) : null;
   return (
@@ -94,7 +120,7 @@ export function LocalContextSettings({
       <Select
         size="sm"
         value={setting ? selectValue(setting) : null}
-        disabled={!setting}
+        disabled={!setting || saving}
         onChange={(_event, next) => {
           if (next)
             onChange(

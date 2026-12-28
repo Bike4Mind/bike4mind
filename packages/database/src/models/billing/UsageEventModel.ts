@@ -18,6 +18,8 @@ import {
   IModelDayMargin,
   ISettlementOverHold,
   IUserUsageActivity,
+  INonApiUsage,
+  IUsageMinute,
   IOwnerSpendDay,
   IOwnerSpendFeature,
   IOwnerSpendMember,
@@ -90,6 +92,9 @@ const SPEND_MODEL_LIMIT = 100;
 
 // Spend explorer scans can span a year of events; stop a runaway one instead of holding a connection.
 const SPEND_EXPLORER_MAX_TIME_MS = 20_000;
+/** Served to the admin Detections page. */
+const NON_API_USAGE_MAX_TIME_MS = 5_000;
+const USAGE_TIMELINE_MAX_TIME_MS = 20_000;
 
 const EXECUTED_MODEL_FIELDS = {
   executedProvider: '$_id.executedProvider',
@@ -332,6 +337,9 @@ const UsageEventSchema = new Schema<IUsageEventDocument>(
           attachmentCount: { type: Number, required: false },
           attachmentBytes: { type: Number, required: false },
           operation: { type: String, required: false, enum: [...USAGE_EVENT_OPERATIONS] },
+          stopCause: { type: String, required: false },
+          endedInPhase: { type: String, required: false },
+          charsShown: { type: Number, required: false },
         },
         { _id: false }
       ),
@@ -418,6 +426,7 @@ export type IUsageEventModel = Model<IUsageEventDocument>;
 /** An account's spend from spendProfileByUsers. */
 export type IUserSpendProfile = {
   firstSpendAt: Date;
+  lastSpendAt: Date;
   totalCredits: number;
   /** Largest first; `model` is null for spend recorded without one. */
   byModel: { model: string | null; credits: number; events: number }[];
@@ -587,51 +596,95 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
     return Object.fromEntries(rows.map(row => [String(row._id), row.credits]));
   }
 
+  async usageTimelineByUser(userId: string, from: Date, to: Date): Promise<IUsageMinute[]> {
+    const nonApi = { $eq: [{ $ifNull: ['$apiKeyId', null] }, null] };
+    return this.model
+      .aggregate<IUsageMinute>([
+        { $match: { userId, createdAt: { $gte: from, $lt: to } } },
+        {
+          $group: {
+            _id: { $dateTrunc: { date: '$createdAt', unit: 'minute' } },
+            credits: { $sum: { $subtract: ['$creditsCharged', { $ifNull: ['$writtenOffCredits', 0] }] } },
+            apiEvents: { $sum: { $cond: [nonApi, 0, 1] } },
+            nonApiEvents: { $sum: { $cond: [nonApi, 1, 0] } },
+          },
+        },
+        { $sort: { _id: 1 } },
+        { $project: { _id: 0, at: '$_id', credits: 1, apiEvents: 1, nonApiEvents: 1 } },
+      ])
+      .option({ maxTimeMS: USAGE_TIMELINE_MAX_TIME_MS });
+  }
+
+  async nonApiUsageByUsers(userIds: string[]): Promise<Record<string, INonApiUsage>> {
+    if (userIds.length === 0) return {};
+    const rows = await this.model
+      .aggregate<{ _id: string; events: number; lastAt: Date }>([
+        { $match: { userId: { $in: userIds }, apiKeyId: null } },
+        { $group: { _id: '$userId', events: { $sum: 1 }, lastAt: { $max: '$createdAt' } } },
+      ])
+      .option({ maxTimeMS: NON_API_USAGE_MAX_TIME_MS });
+    return Object.fromEntries(rows.map(({ _id, events, lastAt }) => [String(_id), { events, lastAt }]));
+  }
+
   /**
    * Per account since `since`: when it first spent credits and its spend by model (largest first,
    * at most `maxModels`). Served by {userId, createdAt}; ids with no spend are absent.
+   * Use 'all' when ranking the combined model spend of several accounts.
    */
-  async spendProfileByUsers(userIds: string[], since: Date, maxModels = 5): Promise<Record<string, IUserSpendProfile>> {
+  async spendProfileByUsers(
+    userIds: string[],
+    since: Date,
+    maxModels: number | 'all' = 5,
+    until?: Date
+  ): Promise<Record<string, IUserSpendProfile>> {
     if (userIds.length === 0) return {};
-    const credits = { $add: ['$creditsCharged', { $ifNull: ['$writtenOffCredits', 0] }] };
+    // creditsCharged already includes the written-off portion of the event's cost.
+    const createdAt = until ? { $gte: since, $lte: until } : { $gte: since };
     const rows = await this.model
       .aggregate<{
-        _id: { userId: string; model: string | null };
+        _id: { userId: string; model: string };
         credits: number;
         events: number;
         firstAt: Date;
+        lastAt: Date;
       }>([
-        { $match: { userId: { $in: userIds }, createdAt: { $gte: since } } },
-        { $match: { $expr: { $gt: [credits, 0] } } },
+        { $match: { userId: { $in: userIds }, createdAt, creditsCharged: { $gt: 0 } } },
         {
           $group: {
-            _id: { userId: '$userId', model: '$model' },
-            credits: { $sum: credits },
+            _id: { userId: '$userId', model: { $ifNull: ['$model', ''] } },
+            credits: { $sum: '$creditsCharged' },
             events: { $sum: 1 },
             firstAt: { $min: '$createdAt' },
+            lastAt: { $max: '$createdAt' },
           },
         },
       ])
       .option({ maxTimeMS: 2000 });
-    const profiles: Record<string, IUserSpendProfile> = {};
+    const profiles = new Map<string, IUserSpendProfile>();
     for (const row of rows) {
       const id = String(row._id.userId);
-      const profile = (profiles[id] ??= { firstSpendAt: row.firstAt, totalCredits: 0, byModel: [] });
+      const profile = profiles.get(id) ?? {
+        firstSpendAt: row.firstAt,
+        lastSpendAt: row.lastAt,
+        totalCredits: 0,
+        byModel: [],
+      };
+      profiles.set(id, profile);
       if (row.firstAt < profile.firstSpendAt) profile.firstSpendAt = row.firstAt;
+      if (row.lastAt > profile.lastSpendAt) profile.lastSpendAt = row.lastAt;
       profile.totalCredits += row.credits;
-      profile.byModel.push({ model: row._id.model ?? null, credits: row.credits, events: row.events });
+      profile.byModel.push({ model: row._id.model || null, credits: row.credits, events: row.events });
     }
-    for (const profile of Object.values(profiles)) {
-      profile.byModel = profile.byModel
-        .sort((a, b) => {
-          const leftModel = a.model ?? '';
-          const rightModel = b.model ?? '';
-          const modelOrder = leftModel < rightModel ? -1 : leftModel > rightModel ? 1 : 0;
-          return b.credits - a.credits || modelOrder;
-        })
-        .slice(0, maxModels);
+    for (const profile of profiles.values()) {
+      profile.byModel.sort((a, b) => {
+        const leftModel = a.model ?? '';
+        const rightModel = b.model ?? '';
+        const modelOrder = leftModel < rightModel ? -1 : leftModel > rightModel ? 1 : 0;
+        return b.credits - a.credits || modelOrder;
+      });
+      if (maxModels !== 'all') profile.byModel = profile.byModel.slice(0, maxModels);
     }
-    return profiles;
+    return Object.fromEntries(profiles);
   }
 
   async largestSettlementOverHold(userIds: string[], since: Date): Promise<Record<string, ISettlementOverHold>> {

@@ -25,6 +25,8 @@ import {
   VECTORIZE_FAILURE_CAUSES,
   OWNER_ACTION_VECTORIZE_CAUSES,
   type VectorizeFailureCause,
+  type VectorizeRetrySnapshot,
+  VECTOR_REPAIR_MIN_AGE_MS,
   GENERATED_ASSET_LINEAGE_ROLES,
   KnowledgeType,
   countTagPathsByTagSet,
@@ -2070,6 +2072,86 @@ export class FabFileRepository extends BaseRepository<IFabFileDocument> implemen
       { returnDocument: 'before' }
     );
     return previous?.error ?? null;
+  }
+
+  async claimVectorizeRetry(fabFileId: string, attemptedAt: Date): Promise<VectorizeRetrySnapshot | null> {
+    const cutoff = new Date(attemptedAt.getTime() - VECTOR_REPAIR_MIN_AGE_MS);
+    // `error` stays set, so a repeat failure is not charged to the file's batch a second time.
+    // update-validators-off: the pipeline writes only literals, nulls and dates.
+    const previous = await this.fabFileModel.findOneAndUpdate(
+      {
+        _id: fabFileId,
+        chunkCount: { $gt: 0 },
+        deletedAt: null,
+        archivedAt: null,
+        isChunking: { $ne: true },
+        vectorized: { $ne: true },
+        $and: [
+          // A first run still in flight has nothing to retry.
+          {
+            $or: [
+              { error: { $nin: [null, ''] } },
+              { vectorizeFailureCause: { $ne: null } },
+              { vectorizeEnqueueFailedAt: { $ne: null } },
+              { vectorsPendingSince: { $lt: cutoff } },
+              { vectorizeRepairAttemptedAt: { $lt: cutoff } },
+            ],
+          },
+          // Refuses a second click while the first Retry is still running.
+          {
+            $or: [
+              { vectorizeFailureCause: { $ne: null } },
+              // An old hand-off failure stays on the row for the worker to reconcile.
+              { $expr: { $gt: ['$vectorizeEnqueueFailedAt', '$vectorizeRepairAttemptedAt'] } },
+              { vectorizeRepairAttemptedAt: { $not: { $gte: cutoff } } },
+            ],
+          },
+        ],
+      },
+      [
+        {
+          $set: {
+            // Stops the chunk handler from re-chunking a legacy file that has chunks but no flag.
+            chunked: true,
+            chunkStallReason: null,
+            vectorizeFailureCause: null,
+            vectorizeRepairAttempts: 0,
+            vectorizeRepairAttemptedAt: attemptedAt,
+            vectorsPendingSince: { $ifNull: ['$vectorsPendingSince', attemptedAt] },
+          },
+        },
+      ],
+      { returnDocument: 'before', updatePipeline: true }
+    );
+    if (!previous) return null;
+    return {
+      chunked: previous.chunked ?? false,
+      chunkStallReason: previous.chunkStallReason ?? null,
+      vectorizeFailureCause: previous.vectorizeFailureCause ?? null,
+      vectorizeRepairAttempts: previous.vectorizeRepairAttempts ?? 0,
+      vectorizeRepairAttemptedAt: previous.vectorizeRepairAttemptedAt ?? null,
+      vectorsPendingSince: previous.vectorsPendingSince ?? null,
+    };
+  }
+
+  async restoreVectorizeRetry(
+    fabFileId: string,
+    attemptedAt: Date,
+    previous: VectorizeRetrySnapshot
+  ): Promise<void> {
+    await this.fabFileModel.updateOne(
+      {
+        _id: fabFileId,
+        vectorizeRepairAttemptedAt: attemptedAt,
+        vectorsPendingSince: previous.vectorsPendingSince ?? attemptedAt,
+        vectorizeFailureCause: null,
+        chunkStallReason: null,
+        vectorized: { $ne: true },
+        isChunking: { $ne: true },
+      },
+      { $set: previous },
+      { runValidators: true }
+    );
   }
 
   /** Records a failure for the current chunk set, returning true only for its first error. */

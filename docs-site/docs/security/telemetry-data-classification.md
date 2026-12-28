@@ -1,7 +1,7 @@
 ---
 title: Telemetry Data Classification
 description: What usage, attribution, analytics and operational data Bike4Mind collects, where it goes, and how to turn it off
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-28
 ---
 
 # Telemetry Data Classification
@@ -96,7 +96,7 @@ Another Overwatch product can register a click-through to this app as a hop. The
 
 ## In-app activity log
 
-The web and desktop apps report in-app actions (for example integrations gallery views, searches and filters, and the desktop **Ambient glow** switch) to `POST /api/analytics/log-event`. Each action updates a per-user counter and writes an activity row with your user id, name, tags, level, organization and the action's metadata. Neither has an expiry. The apps send these actions regardless of the cookie consent decision. The web app sends nothing while an admin is impersonating a user. Platform admins and organization members who can manage members see per-member login, export and download counts; any member sees the organization's totals.
+The web and desktop apps report in-app actions (for example integrations gallery views, searches and filters, and the desktop **Ambient glow** switch) to `POST /api/analytics/log-event`. Each action updates a per-user counter and writes an activity row with your user id, name, tags, level, organization and the action's metadata. Neither has an expiry. The apps send these actions regardless of the cookie consent decision. The web app sends nothing while an admin is impersonating a user. For Explore, the web app records visits, Quick look opens and page opens with the tab and the page's public id, and searches with the number of results only, never the search text. The server records when a page is added to or removed from Explore, and why. Platform admins and organization members who can manage members see per-member login, export and download counts; any member sees the organization's totals.
 
 The integrations gallery trims, lowercases and caps search text at 64 characters before sending it, and sends no text for a query containing `@`. The desktop app sends the **Ambient glow** choice only while you are signed in to the hosted server.
 
@@ -155,6 +155,8 @@ Admins can review records derived from account activity. Usage pattern records a
 A feedback report stores the page route (no query string or fragment, long opaque segments replaced), app version, platform, window size, selected model and your user agent. A report can also store the app's most recent problems before it was filed (console errors, unhandled promise rejections and failed requests, with method, route template, status, request id and a clipped message) and, for a chat reply, its finish reason, error text, timeout and retry count. Admins see it and it is in the admin CSV export. It is deleted with your account.
 
 Each chat reply stores its timing: phase durations, retries (reason, HTTP status, provider request id, model) and a count of fallback model switches, with no prompt or reply text. It is stored with the reply. Hosted deployments also publish a `ChatRetry` count by deployment stage, reason and model, with no user or reply id.
+
+A reply also stores why it was stopped or failed (a fixed cause and a time) and what it was doing when it ended: the phase, timings, attempt count, the number of characters shown, and counts and sizes of the live updates sent to your browser. These fields are not sent to the apps. A usage record for a chat turn can hold the stop cause, the phase and the character count. Each turn also writes one log line with the reply and conversation ids, the model, token and credit counts and the same facts, and failed live updates log their size and reason. None of these records hold prompt, reply or reasoning text, tool arguments or error messages. Hosted deployments publish `ChatTurnWithoutReply` and `ChatFrameNotDelivered` counts by deployment stage and a fixed label, with no user or reply id.
 
 A published page keeps counters for its owner and admins: views, artifact `save_image` and `search` events, and up to 100 distinct search terms (lowercased, at most 60 characters). Public counters store nothing about the visitor. On a page limited to sign-ins from allowed email domains, each view by a signed-in visitor other than the owner is recorded with the viewer's id, email domain, IP and user agent for 90 days.
 

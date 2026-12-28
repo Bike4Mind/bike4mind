@@ -62,6 +62,8 @@ export type ArtifactLiveState = {
   liveCount: number;
   /** The owner chose to show this page in Explore (the server keeps it only while public and ungated). */
   listedInExplore: boolean;
+  /** Shown to the page's team in Explore (the server keeps it only while the page is a Team page). */
+  listedForTeam: boolean;
 };
 
 export type ArtifactListArtifactRow = IArtifactDocument & {
@@ -104,6 +106,8 @@ export type ArtifactLibraryPage = {
   discoverable?: boolean;
   /** Seeds the share dialog's "Show in Explore" switch. */
   listedInExplore?: boolean;
+  /** Seeds the same switch on a Team page. */
+  listedForTeam?: boolean;
   agentUpdatePermission?: { visibility: string } | null;
   source: {
     kind: 'bundle' | 'reply' | 'fabfile';

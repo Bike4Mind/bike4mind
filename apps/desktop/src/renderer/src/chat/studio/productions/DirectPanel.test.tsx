@@ -19,22 +19,20 @@ vi.mock('../../useSkills', () => ({
   skillsSourceFor: () => ({ kind: 'local' }),
 }));
 vi.mock('../../MessageThread', () => ({ MessageThread: () => <div data-testid="fake-thread" /> }));
+vi.mock('../../SessionTurnStatus', () => ({ SessionTurnStatus: () => null }));
 vi.mock('../../orchestrator/AgentPeekDrawer', () => ({
-  ReplyBox: ({
-    actionButton,
-    stopTurn,
-    skills,
-  }: {
-    actionButton: React.ReactNode;
-    stopTurn: { streaming: boolean; stop(): void };
-    skills?: unknown;
-  }) => (
+  ReplyBox: ({ stopTurn, skills }: { stopTurn: { streaming: boolean; stop(): void }; skills?: unknown }) => (
     <div data-testid="fake-reply" data-has-skills={String(!!skills)}>
-      {actionButton}
       <button data-testid="fake-esc" data-streaming={String(stopTurn.streaming)} onClick={stopTurn.stop} />
     </div>
   ),
-  useSessionMessages: () => ({ messages: [], loadError: null, inFlight: running.inFlight }),
+  useSessionMessages: () => ({
+    messages: [],
+    loadError: null,
+    inFlight: running.inFlight,
+    work: null,
+    noteSending: () => undefined,
+  }),
 }));
 
 window.matchMedia ??= ((query: string) => ({
@@ -122,24 +120,14 @@ describe('DirectPanel', () => {
     );
   };
 
-  it('shows no Stop button while idle', async () => {
-    running.inFlight = false;
-    await renderPanel();
-    expect(document.querySelector('[data-testid="studio-production-direct-stop-btn"]')).toBeNull();
-  });
-
-  it('stops the turn from the Stop button and from the Escape handler while running', async () => {
+  it('stops the turn through the reply box while running', async () => {
     running.inFlight = true;
     vi.mocked(hostChat.stopReply).mockClear();
     await renderPanel();
-    const button = document.querySelector<HTMLElement>('[data-testid="studio-production-direct-stop-btn"]');
-    expect(button).not.toBeNull();
-    await act(async () => button?.click());
-    expect(hostChat.stopReply).toHaveBeenCalledWith('s1');
     const esc = document.querySelector<HTMLElement>('[data-testid="fake-esc"]');
     expect(esc?.dataset.streaming).toBe('true');
     await act(async () => esc?.click());
-    expect(hostChat.stopReply).toHaveBeenCalledTimes(2);
+    expect(hostChat.stopReply).toHaveBeenCalledExactlyOnceWith('s1');
     running.inFlight = false;
   });
 });

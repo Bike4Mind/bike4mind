@@ -266,6 +266,7 @@ interface PermissionPromptState {
   preview?: string;
   canBeTrusted: boolean;
   sessionScope?: string[] | null;
+  isDenied?: boolean;
   kind?: PermissionPromptKind;
   resolve: (response: { action: PermissionResponse }) => void;
 }
@@ -842,7 +843,7 @@ function CliApp() {
         if (endpoint.status === 'configured' && endpoint.source === 'dev-default') {
           console.log(
             `🔧 No endpoint configured; defaulting to the local dev server (${endpoint.url}).\n` +
-              '   Use `b4m --prod` or `b4m --api-url <url>` to target a different backend.\n'
+              '   Use `b4m --api-url <url>` to target a different backend.\n'
           );
         }
 
@@ -956,7 +957,8 @@ function CliApp() {
           const canBeTrusted = permissionManager.canBeTrusted(toolName);
           const id = `perm-${generation}-${++permissionPromptCounter}`;
           const sessionScope = options?.sessionScope;
-          const prompt = { id, toolName, args, preview, canBeTrusted, sessionScope, kind, resolve };
+          const isDenied = permissionManager.isDenied(toolName);
+          const prompt = { id, toolName, args, preview, canBeTrusted, sessionScope, isDenied, kind, resolve };
           setState(prev => ({
             ...prev,
             permissionManager,

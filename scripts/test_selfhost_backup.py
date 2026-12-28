@@ -441,6 +441,37 @@ class Restore(unittest.TestCase):
             calls = self.restore('', '--allow-newer-backup', backup_server={'version': '8.0.38', 'fcv': '8.0'})
         self.assertIn('mongorestore', [kind(c) for c in calls])
 
+    def test_older_backup_refused_when_major_and_fcv_differ(self):
+        target = {**SERVER_7, 'version': '8.0.38', 'fcv': '8.0'}
+        with self.assertRaisesRegex(SystemExit, 'backup is from MongoDB 7.0.48.*--allow-version-mismatch'):
+            self.restore(target=target)
+        self.assertEqual([kind(c) for c in self.calls], ['up', 'server-info'])
+
+    def test_older_backup_allowed_with_mismatch_flag(self):
+        with mock.patch('sys.stderr'):
+            calls = self.restore('', '--allow-version-mismatch', target={**SERVER_7, 'version': '8.0.38', 'fcv': '8.0'})
+        self.assertIn('mongorestore', [kind(c) for c in calls])
+
+    def test_newer_flag_does_not_override_older_backup(self):
+        with self.assertRaisesRegex(SystemExit, '--allow-version-mismatch'):
+            self.restore('', '--allow-newer-backup', target={**SERVER_7, 'version': '8.0.38', 'fcv': '8.0'})
+
+    def test_mismatch_flag_also_overrides_newer_backup(self):
+        with mock.patch('sys.stderr'):
+            calls = self.restore('', '--allow-version-mismatch', backup_server={'version': '8.0.38', 'fcv': '8.0'})
+        self.assertIn('mongorestore', [kind(c) for c in calls])
+
+    def test_unrecorded_backup_refused_into_other_major_and_fcv(self):
+        with mock.patch('sys.stderr'), self.assertRaisesRegex(SystemExit, 'unrecorded MongoDB version, assumed to be 7.0'):
+            self.restore(backup_server=None, target={**SERVER_7, 'version': '8.0.38', 'fcv': '8.0'})
+        self.assertEqual([kind(c) for c in self.calls], ['up', 'server-info'])
+
+    def test_unrecorded_backup_allowed_with_mismatch_flag(self):
+        with mock.patch('sys.stderr'):
+            calls = self.restore('', '--allow-version-mismatch', backup_server=None,
+                                 target={**SERVER_7, 'version': '8.0.38', 'fcv': '8.0'})
+        self.assertIn('mongorestore', [kind(c) for c in calls])
+
     def test_backup_without_recorded_version_warns_and_restores(self):
         with mock.patch('sys.stderr') as stderr:
             calls = self.restore(backup_server=None)

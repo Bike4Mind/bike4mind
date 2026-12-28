@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const refs = vi.hoisted(() => ({
   baseApiOptions: undefined as unknown,
   list: vi.fn(),
+  feeds: vi.fn(),
+  maxUrls: 50_000,
   origin: 'https://app.example.test/',
 }));
 vi.mock('@server/middlewares/baseApi', () => ({
@@ -13,7 +15,11 @@ vi.mock('@server/middlewares/baseApi', () => ({
 }));
 vi.mock('@bike4mind/database/models/content/listSearchListedPublishedArtifacts', () => ({
   listSearchListedPublishedArtifacts: refs.list,
+  get SEARCH_SITEMAP_MAX_URLS() {
+    return refs.maxUrls;
+  },
 }));
+vi.mock('@server/services/publish/officialFeed', () => ({ listOfficialFeedEntries: refs.feeds }));
 vi.mock('@client/config/general', () => ({
   get CANONICAL_ORIGIN() {
     return refs.origin;
@@ -40,6 +46,8 @@ async function get(): Promise<{ status?: number; body?: string; headers: Record<
 describe('GET /api/publish/sitemap', () => {
   beforeEach(() => {
     refs.list.mockReset();
+    refs.maxUrls = 50_000;
+    refs.feeds.mockReset().mockResolvedValue([]);
     refs.origin = 'https://app.example.test/';
     vi.stubEnv('NEXT_PUBLIC_SEED_STAGE_NAME', '');
   });
@@ -88,6 +96,27 @@ describe('GET /api/publish/sitemap', () => {
     expect(body).not.toContain('/p/u/u1/a-file');
     expect(headers['Content-Type']).toBe('application/xml; charset=utf-8');
     expect(headers['Cache-Control']).toBe('public, max-age=0, s-maxage=900, stale-while-revalidate=300');
+  });
+
+  it('lists organization feeds first and stays within the url limit', async () => {
+    refs.maxUrls = 2;
+    refs.feeds.mockResolvedValue([{ path: '/o/acme', lastmod: new Date('2026-01-05T00:00:00.000Z') }]);
+    refs.list.mockResolvedValue(
+      ['one', 'two'].map(slug => ({
+        publicId: slug,
+        tier: 'user',
+        scopeId: 'u1',
+        slug,
+        source: { kind: 'bundle' },
+        publishedAt: new Date('2026-01-02T00:00:00.000Z'),
+      }))
+    );
+
+    const { body } = await get();
+
+    expect(body).toContain('<loc>https://app.example.test/o/acme</loc><lastmod>2026-01-05T00:00:00.000Z</lastmod>');
+    expect(body).toContain('/p/u/u1/one');
+    expect(body).not.toContain('/p/u/u1/two');
   });
 
   it('serves an empty urlset without querying when no canonical origin is configured', async () => {

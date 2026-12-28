@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { usdToCredits } from '@bike4mind/common';
 import type { ChatModelOption } from '@shared/chat';
-import { DIRECTOR_INPUT_TOKENS, directorHoldCredits, directorPricing, readDirectPricing } from './directPricing';
+import {
+  DIRECTOR_INPUT_TOKENS,
+  directorHoldCredits,
+  directorPricing,
+  directorSceneCredits,
+  readDirectPricing,
+} from './directPricing';
 
 const opus: ChatModelOption = {
   id: 'claude-opus-5',
@@ -43,12 +49,21 @@ describe('directorHoldCredits', () => {
   });
 });
 
+describe('directorSceneCredits', () => {
+  it('prices a scene by the model and is null for an unpriced one', () => {
+    const { pricing: _drop, ...rest } = opus;
+    expect(directorSceneCredits(opus)).toBeGreaterThan(0);
+    expect(directorSceneCredits(rest)).toBeNull();
+  });
+});
+
 describe('directorPricing', () => {
   it('prices a local director at 0', () => {
     expect(directorPricing('local:qwen3:8b', undefined)).toEqual({
       model: 'local:qwen3:8b',
       local: true,
       holdCredits: 0,
+      sceneCredits: 0,
     });
   });
 

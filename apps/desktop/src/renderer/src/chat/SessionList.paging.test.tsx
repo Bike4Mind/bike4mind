@@ -31,6 +31,12 @@ window.ResizeObserver ??= class {
   disconnect() {}
 } as unknown as typeof ResizeObserver;
 
+// Draws every loaded row, so a row count here is a loaded count; SessionList.rowWindow.test.tsx covers the window.
+vi.mock('./rowWindow', async importOriginal => ({
+  ...(await importOriginal<typeof import('./rowWindow')>()),
+  useRowWindow: () => ({ limit: Infinity, growTo: () => {}, drawAll: () => {} }),
+}));
+
 /** Reports every observed sentinel as visible or not, on demand. */
 class FakeObserver {
   static live = new Set<FakeObserver>();

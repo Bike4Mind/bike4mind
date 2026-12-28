@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import type { ArtifactType } from '@bike4mind/common';
 import { api } from '@client/app/contexts/ApiContext';
 import { useUser } from '@client/app/contexts/UserContext';
-import { useSelectedAccount } from '@client/app/components/Credits/AccountSelector';
+import { useTeamOrg } from '@client/app/hooks/useTeamOrg';
 import { usePublishShare } from '@client/app/hooks/usePublishShare';
 import {
   buildArtifactPublishWiring,
@@ -75,10 +75,7 @@ export function useArtifactActions({ isOwner, onDeleted }: UseArtifactActionsOpt
   const queryClient = useQueryClient();
   const invalidateLiveState = useInvalidateArtifactLiveState();
   const currentUser = useUser(state => state.currentUser);
-  const selectedAccount = useSelectedAccount(state => state.selectedAccount);
-  const activeOrg = selectedAccount && !selectedAccount.personal ? selectedAccount : null;
-  // Same rule as ArtifactGallery: offer Team only for the org the server will accept.
-  const teamOrg = activeOrg && String(activeOrg.id) === String(currentUser?.organizationId) ? activeOrg : null;
+  const teamOrg = useTeamOrg();
   const { publishAndShare, modal: publishShareModal } = usePublishShare();
   const [dialog, setDialog] = useState<PendingDialog>(null);
   const [pageModal, setPageModal] = useState<ArtifactPageModalTarget | null>(null);

@@ -53,6 +53,54 @@ describe('the Orchestrate mini window preload', () => {
   });
 });
 
+describe('the main preload Town bridge', () => {
+  it('exposes only the channels the page needs and unsubscribes its pushes', async () => {
+    await import('./index');
+    const { ipcRenderer } = await import('electron');
+    vi.mocked(ipcRenderer.invoke).mockClear();
+    const town = (exposed.get('b4m') as { town: Record<string, (...args: unknown[]) => unknown> }).town;
+    expect(Object.keys(town).sort()).toEqual([
+      'availability',
+      'onChord',
+      'onLive',
+      'openExternal',
+      'portrait',
+      'prepare',
+      'request',
+      'setVisible',
+    ]);
+    const request = { method: 'GET', path: '/api/agents' };
+    await town.availability();
+    await town.prepare();
+    await town.request('view', request);
+    await town.portrait('view', 'sam');
+    await town.openExternal('view', 'https://example.com/');
+    await town.setVisible('view', true);
+    expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
+      [IPC_CHANNELS.townAvailability],
+      [IPC_CHANNELS.townPrepare],
+      [IPC_CHANNELS.townRequest, 'view', request],
+      [IPC_CHANNELS.townPortrait, 'view', 'sam'],
+      [IPC_CHANNELS.townOpenExternal, 'view', 'https://example.com/'],
+      [IPC_CHANNELS.townSetVisible, 'view', true],
+    ]);
+    for (const [name, channel] of [
+      ['onLive', IPC_CHANNELS.townLive],
+      ['onChord', IPC_CHANNELS.townChord],
+    ]) {
+      const listener = vi.fn();
+      const unsubscribe = town[name](listener) as () => void;
+      const [subscribed, handler] = vi.mocked(ipcRenderer.on).mock.calls.at(-1)!;
+      expect(subscribed).toBe(channel);
+      const args = name === 'onLive' ? ['view', 'pushed'] : ['pushed'];
+      (handler as (event: unknown, ...payload: unknown[]) => void)({}, ...args);
+      expect(listener).toHaveBeenCalledWith(...args);
+      unsubscribe();
+      expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, handler);
+    }
+  });
+});
+
 describe('the main preload Bob bridge', () => {
   it('sends each Bob method on its own channel and unsubscribes run changes', async () => {
     await import('./index');
@@ -227,5 +275,34 @@ describe('the installed-app preload', () => {
     const api = exposed.get('b4m') as object;
     expect(Object.keys(api)).toEqual(['request']);
     expect(Object.isFrozen(api)).toBe(true);
+  });
+});
+
+describe('the main preload connectors bridge', () => {
+  it('passes no argument on, and unsubscribes its pushes', async () => {
+    await import('./index');
+    const { ipcRenderer } = await import('electron');
+    vi.mocked(ipcRenderer.invoke).mockClear();
+    vi.mocked(ipcRenderer.on).mockClear();
+    const { slack } = (exposed.get('b4m') as { connectors: { slack: Record<string, (...args: unknown[]) => unknown> } })
+      .connectors;
+    for (const name of ['getState', 'refresh', 'connect', 'reopen', 'cancel', 'disconnect', 'removeLink'])
+      await slack[name]('https://example.com/');
+    expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
+      [IPC_CHANNELS.slackConnectorGetState],
+      [IPC_CHANNELS.slackConnectorRefresh],
+      [IPC_CHANNELS.slackConnectorConnect],
+      [IPC_CHANNELS.slackConnectorReopen],
+      [IPC_CHANNELS.slackConnectorCancel],
+      [IPC_CHANNELS.slackConnectorDisconnect],
+      [IPC_CHANNELS.slackConnectorRemoveLink],
+    ]);
+    const listener = vi.fn();
+    const unsubscribe = slack.onChanged(listener) as () => void;
+    const [channel, handler] = vi.mocked(ipcRenderer.on).mock.calls[0];
+    handler({} as never, { status: 'connected' });
+    expect(listener).toHaveBeenCalledWith({ status: 'connected' });
+    unsubscribe();
+    expect(ipcRenderer.removeListener).toHaveBeenCalledWith(channel, handler);
   });
 });

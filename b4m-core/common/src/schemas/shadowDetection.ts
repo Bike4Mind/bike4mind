@@ -31,7 +31,10 @@ export const SHADOW_DETECTORS = [
   'scriptedGrantDrain',
   /** An actor the API probe detector reported (apps/workers/src/cron/apiProbeDetector.ts). */
   'apiProbe',
-  /** A self-serve free account that turned on 2FA and minted an API key soon after signup, with no non-API use. */
+  /**
+   * A self-serve free account that turned on 2FA and minted an API key soon after signup, with no non-API
+   * use, backed by a link to other accounts, unusual spend or sustained API-only use.
+   */
   'fastKeyFarming',
 ] as const;
 export type ShadowDetector = (typeof SHADOW_DETECTORS)[number];
@@ -280,6 +283,24 @@ export const shadowDetectionAccountActivitySchema = z.object({
 });
 export type ShadowDetectionAccountActivity = z.infer<typeof shadowDetectionAccountActivitySchema>;
 
+/**
+ * Usage an account made without an API key, as it is now. A fastKeyFarming detection stores the count at
+ * detection time (its nonApiUsageEvents signal); this is read when the list is.
+ */
+export const shadowDetectionNonApiUsageSchema = z.object({
+  userId: z.string(),
+  events: z.number().int().min(0),
+  lastAt: z.date().nullable(),
+});
+export type ShadowDetectionNonApiUsage = z.infer<typeof shadowDetectionNonApiUsageSchema>;
+
+/** Whether an account ever paid: a credit purchase that was not reversed, or a subscription billed to it. */
+export const shadowDetectionAccountPaidSchema = z.object({
+  userId: z.string(),
+  hasPaid: z.boolean(),
+});
+export type ShadowDetectionAccountPaid = z.infer<typeof shadowDetectionAccountPaidSchema>;
+
 /** A reviewer named in the listed detections' verdict histories; `name` is null for a missing account. */
 export const shadowDetectionReviewerSchema = z.object({
   userId: z.string(),
@@ -312,6 +333,10 @@ export const shadowDetectionListSchema = z.object({
   reviewers: z.array(shadowDetectionReviewerSchema),
   /** API key use and signup grant per account in `accounts`; empty when that read failed. */
   accountActivity: z.array(shadowDetectionAccountActivitySchema),
+  /** One entry per account in `accounts`; an absent one could not be read and is never "has not paid". */
+  accountPaid: z.array(shadowDetectionAccountPaidSchema),
+  /** One entry per account on a listed fastKeyFarming detection; an absent one was not read, never zero. */
+  nonApiUsage: z.array(shadowDetectionNonApiUsageSchema),
   /** The facts each case brief reads, one entry per account in `accounts`. */
   caseAccounts: z.array(detectionCaseAccountSchema),
   /** One deterministic case brief per listed detection (./detectionCaseBrief.ts). */

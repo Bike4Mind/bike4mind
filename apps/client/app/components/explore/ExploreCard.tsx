@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Avatar, Box, Sheet, Tooltip, Typography } from '@mui/joy';
 import type { Theme } from '@mui/joy/styles';
 import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
@@ -7,6 +7,8 @@ import { Sparkline } from '@client/app/components/artifacts/library/Sparkline';
 import { formatRelativeDate } from '@client/app/components/artifacts/library/artifactLibraryFormat';
 import { formatCompactCount, initialsOf, periodLabel, publisherImageUrl, publisherName } from './exploreFormat';
 import { ReactionPills } from './ReactionBar';
+import { isRankedTab } from './exploreSearch';
+import type { TrackPageOpened } from './useExploreTracking';
 
 const KIND_LABELS: Record<ExploreItem['kind'], string> = { page: 'Page', reply: 'Reply', file: 'File' };
 
@@ -25,6 +27,32 @@ export function quickLookClick(onOpen: OpenQuickLook | undefined) {
     if (!onOpen || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     onOpen(event.currentTarget);
+  };
+}
+
+/** Reports a click that follows the link itself: any click Quick look did not take, or a middle click. */
+export function pageOpenHandlers(onOpened: () => void) {
+  return {
+    onClick: (event: React.MouseEvent<HTMLElement>) => {
+      // Alt-click downloads the link instead of opening it.
+      if (!event.defaultPrevented && !event.altKey) onOpened();
+    },
+    onAuxClick: (event: React.MouseEvent<HTMLElement>) => {
+      if (event.button === 1) onOpened();
+    },
+  };
+}
+
+/** A link that opens Quick look on a plain click and the page itself on any other. */
+export function quickLookLinkHandlers(onOpen: OpenQuickLook | undefined, onOpened: () => void) {
+  const openPage = pageOpenHandlers(onOpened);
+  const openQuickLook = quickLookClick(onOpen);
+  return {
+    onClick: (event: React.MouseEvent<HTMLElement>) => {
+      openQuickLook(event);
+      openPage.onClick(event);
+    },
+    onAuxClick: openPage.onAuxClick,
   };
 }
 
@@ -119,7 +147,27 @@ function RankBadge({ rank }: { rank: number }) {
   );
 }
 
-/** Period gains where the tab ranks by views, total views on New, then the 7-day trend. */
+const NEW_FOR_MS = 24 * 60 * 60 * 1000;
+
+/** Marks a teammate's page from the last day. */
+function NewBadge() {
+  return (
+    <Box
+      data-testid="explore-card-new"
+      sx={(theme: Theme) => ({
+        ...badgeSx,
+        left: '0.625rem',
+        // On top of the page's own picture, so it stays white in both themes.
+        bgcolor: theme.vars.palette.common.white,
+        color: theme.vars.palette.primary[700],
+      })}
+    >
+      New
+    </Box>
+  );
+}
+
+/** Period gains where the tab ranks by views, total views on New and Your team, then the 7-day trend. */
 export function ExploreCardStats({ item, tab, period }: { item: ExploreItem; tab: ExploreTab; period: ExplorePeriod }) {
   return (
     <Tooltip title={`${item.viewCount.toLocaleString()} views`} size="sm">
@@ -136,7 +184,7 @@ export function ExploreCardStats({ item, tab, period }: { item: ExploreItem; tab
           borderColor: 'divider',
         }}
       >
-        {tab === 'new' ? (
+        {!isRankedTab(tab) ? (
           <Typography
             level="body-xs"
             textColor="text.secondary"
@@ -160,21 +208,24 @@ export function ExploreCardStats({ item, tab, period }: { item: ExploreItem; tab
 
 export type ExploreCardProps = {
   item: ExploreItem;
-  /** Shown as a `#n` badge; null on New, which ranks by date. */
+  /** Shown as a `#n` badge; null on New and Your team, which list newest first. */
   rank: number | null;
   tab: ExploreTab;
   period: ExplorePeriod;
   onOpen?: OpenQuickLook;
+  onPageOpened?: TrackPageOpened;
 };
 
 /** One listed page. The whole card is a single link: Quick look on click, the live page in a new tab otherwise. */
-export function ExploreCard({ item, rank, tab, period, onOpen }: ExploreCardProps) {
+export function ExploreCard({ item, rank, tab, period, onOpen, onPageOpened }: ExploreCardProps) {
+  const [now] = useState(() => Date.now());
+  const isNew = tab === 'team' && now - new Date(item.publishedAt).getTime() < NEW_FOR_MS;
   return (
     <Sheet
       component="a"
       href={item.url}
       {...NEW_TAB_LINK}
-      onClick={quickLookClick(onOpen)}
+      {...quickLookLinkHandlers(onOpen, () => onPageOpened?.(item, 'card'))}
       data-explore-id={item.publicId}
       aria-label={item.title}
       variant="outlined"
@@ -211,6 +262,7 @@ export function ExploreCard({ item, rank, tab, period, onOpen }: ExploreCardProp
       >
         <ExploreThumbnail item={item} />
         {rank !== null && <RankBadge rank={rank} />}
+        {isNew && <NewBadge />}
         <Box
           data-testid="explore-card-kind"
           sx={{

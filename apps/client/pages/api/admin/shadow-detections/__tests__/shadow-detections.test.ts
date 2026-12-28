@@ -22,6 +22,8 @@ const h = vi.hoisted(() => ({
   releaseAfterVerdict: vi.fn(),
   loadCaseBriefs: vi.fn(),
   accountActivity: vi.fn(),
+  accountPaid: vi.fn(),
+  nonApiUsage: vi.fn(),
 }));
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
 // The permission gate itself is adminApi's (covered by its own tests); these assert each route declares it.
@@ -51,6 +53,7 @@ vi.mock('@bike4mind/database', () => ({
     addVerdicts: h.addVerdicts,
     listContext: h.listContext,
   },
+  usageEventRepository: { nonApiUsageByUsers: h.nonApiUsage },
   // Grading must never act on the accounts a detection names: any write here fails the test.
   userRepository: { update: h.userWrite, updateOne: h.userWrite, setRiskReviewState: h.userWrite },
   userApiKeyRepository: { update: h.userWrite },
@@ -65,6 +68,8 @@ vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/loadCaseBriefs', ()
 }));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: { update: h.userWrite } }));
 vi.mock('@server/admin/detectionAccountActivity', () => ({ findDetectionAccountActivity: h.accountActivity }));
+vi.mock('@server/admin/detectionAccountPaid', () => ({ findDetectionAccountPaid: h.accountPaid }));
+vi.mock('@bike4mind/server-utils/models/Subscription', () => ({ subscriptionRepository: {} }));
 vi.mock('@server/security/interventionRelease', () => ({ releaseHoldsAfterVerdict: h.releaseAfterVerdict }));
 vi.mock('@server/admin/ai/audit', () => ({
   withAiSuggestionId: (details: Record<string, unknown>, aiSuggestionId: string) => ({ ...details, aiSuggestionId }),
@@ -128,6 +133,8 @@ beforeEach(async () => {
   h.releaseAfterVerdict.mockReset().mockResolvedValue(undefined);
   h.loadCaseBriefs.mockReset().mockResolvedValue({ caseAccounts: [], briefs: [] });
   h.accountActivity.mockReset().mockResolvedValue([]);
+  h.accountPaid.mockReset().mockResolvedValue([]);
+  h.nonApiUsage.mockReset().mockResolvedValue({});
   if (!h.handlers.list) await loadRoutes();
 });
 
@@ -220,7 +227,7 @@ describe('GET /api/admin/shadow-detections', () => {
       maskedEmail: 'pe***@example.test',
       username: 'person',
       signedUpAt: new Date('2026-09-30T00:00:00Z'),
-      spent30d: 0,
+      spent30d: 2,
       grantCredits: 2000,
       balance: 0,
       activeApiKeys: 0,
@@ -240,6 +247,15 @@ describe('GET /api/admin/shadow-detections', () => {
       members: [{ userId: 'u1', role: 'named', gapMinutes: 3, sharesDevice: false }],
       recommendedVerdict: null,
       recommendedAction: { kind: 'none' },
+      usage: {
+        credits: 2,
+        accountsWithUsage: 1,
+        firstUsageAt: new Date('2026-10-26T00:00:00.000Z'),
+        lastUsageAt: new Date('2026-10-26T00:00:00.000Z'),
+        models: [{ model: 'model-a', credits: 2, events: 1 }],
+        otherCredits: 0,
+        partial: false,
+      },
     };
     h.list.mockResolvedValue({ data: [item()], truncated: false });
     h.listContext.mockResolvedValue({ accounts, burstPeers, reviewers: [] });
@@ -253,6 +269,7 @@ describe('GET /api/admin/shadow-detections', () => {
       items: [expect.objectContaining({ id: DETECTION_ID })],
       burstPeers,
       accounts,
+      includeUsage: true,
       onEvidenceReadError: expect.any(Function),
     });
     const { onEvidenceReadError } = h.loadCaseBriefs.mock.calls[0][0] as {
@@ -264,8 +281,21 @@ describe('GET /api/admin/shadow-detections', () => {
       { read: 'deviceBaseline', errorName: 'TypeError' }
     );
     expect(res._getJSONData()).toMatchObject({
-      caseAccounts: [{ userId: 'u1', maskedEmail: 'pe***@example.test', spent30d: 0 }],
-      briefs: [{ detectionId: DETECTION_ID, brief: { conclusion: 'needs_review', recommendedVerdict: null } }],
+      caseAccounts: [{ userId: 'u1', maskedEmail: 'pe***@example.test', spent30d: 2 }],
+      briefs: [
+        {
+          detectionId: DETECTION_ID,
+          brief: {
+            conclusion: 'needs_review',
+            recommendedVerdict: null,
+            usage: {
+              credits: 2,
+              lastUsageAt: '2026-10-26T00:00:00.000Z',
+              models: [{ model: 'model-a', credits: 2, events: 1 }],
+            },
+          },
+        },
+      ],
     });
   });
 
@@ -321,6 +351,43 @@ describe('GET /api/admin/shadow-detections', () => {
     ]);
   });
 
+  it('returns the current non-API usage of accounts on fast-key detections only, with zero for none', async () => {
+    const lastAt = new Date('2026-12-15T11:56:00Z');
+    h.list.mockResolvedValue({
+      data: [
+        item({ userIds: ['burst'] }),
+        item({ detector: 'fastKeyFarming', userIds: ['u1'] }),
+        item({ detector: 'fastKeyFarming', userIds: ['u2'] }),
+      ],
+      truncated: false,
+    });
+    h.nonApiUsage.mockResolvedValue({ u1: { events: 3, lastAt } });
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(h.nonApiUsage).toHaveBeenCalledExactlyOnceWith(['u1', 'u2']);
+    expect(res._getJSONData().nonApiUsage).toEqual([
+      { userId: 'u1', events: 3, lastAt: lastAt.toISOString() },
+      { userId: 'u2', events: 0, lastAt: null },
+    ]);
+  });
+
+  it('lists the detections with no usage entries, not zeros, when that read fails', async () => {
+    h.list.mockResolvedValue({ data: [item({ detector: 'fastKeyFarming' })], truncated: false });
+    h.nonApiUsage.mockRejectedValue(new Error('aggregate timed out'));
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toMatchObject({ data: [{ id: DETECTION_ID }], nonApiUsage: [] });
+    expect((req as unknown as { logger: { warn: ReturnType<typeof vi.fn> } }).logger.warn).toHaveBeenCalledWith(
+      expect.stringMatching(/non-API usage/i),
+      { errorName: 'Error' }
+    );
+  });
+
   it('still lists the detections without account activity when that read fails', async () => {
     h.list.mockResolvedValue({ data: [item()], truncated: false });
     h.accountActivity.mockRejectedValue(new Error('aggregate timed out'));
@@ -334,6 +401,40 @@ describe('GET /api/admin/shadow-detections', () => {
       expect.stringMatching(/account activity/i),
       { errorName: 'Error' }
     );
+  });
+
+  it('returns whether each listed account ever paid', async () => {
+    h.list.mockResolvedValue({ data: [item()], truncated: false });
+    h.listContext.mockResolvedValue({
+      accounts: ['u1', 'u2'].map(userId => ({
+        userId,
+        status: 'active',
+        signupMethod: null,
+        currentCredits: 0,
+        activeApiKeys: 0,
+        sameMailboxAccounts: 0,
+      })),
+      burstPeers: [],
+      reviewers: [],
+    });
+    h.accountPaid.mockResolvedValue([{ userId: 'u1', hasPaid: true }]);
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(h.accountPaid).toHaveBeenCalledExactlyOnceWith(['u1', 'u2'], expect.any(Object));
+    expect(res._getJSONData().accountPaid).toEqual([{ userId: 'u1', hasPaid: true }]);
+  });
+
+  it('lists the detections with no paid entries when that read fails', async () => {
+    h.list.mockResolvedValue({ data: [item()], truncated: false });
+    h.accountPaid.mockRejectedValue(new Error('aggregate timed out'));
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toMatchObject({ data: [{ id: DETECTION_ID }], accountPaid: [] });
   });
 
   it('rejects an unknown filter', async () => {

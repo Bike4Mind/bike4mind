@@ -14,6 +14,7 @@
  * the accounts behind the breach; provider spend breaks the window down by account age, source,
  * model and account; a refused-request burst names its top IPs, paths and signup accounts); a
  * failed load posts the alarm with a note instead.
+ * The new-account spend alarms share one alert per spending event; see newAccountSpendAlert.ts.
  */
 
 import type { SNSEvent } from 'aws-lambda';
@@ -32,7 +33,7 @@ import {
 import { readAlarmMention } from './alarmSlackMention';
 import { providerSpendSection } from './providerSpendDetail';
 import { refusedRequestBurstSection } from './refusedRequestBurstDetail';
-import { youngAccountSpendSection } from './youngAccountSpendDetail';
+import { relaySpendAlarm, spendSignalChange } from './newAccountSpendAlert';
 import type { CloudWatchAlarmPayload } from './cloudwatchAlarmTypes';
 import { collectDlqTriage, finishDlqTriageDelivery, canNotifyDlqTriage } from './dlqTriage';
 import { Logger } from '@bike4mind/observability';
@@ -44,7 +45,6 @@ async function loadDetails(
 ): Promise<string[]> {
   if (alarm.NewStateValue !== 'ALARM') return [];
   const detail = alarmCatalogEntry(alarm, stage)?.detail;
-  if (detail === 'young-account-spend') return [await youngAccountSpendSection(alarm, { appUrl })];
   if (detail === 'provider-spend') return [await providerSpendSection(alarm, { appUrl })];
   if (detail === 'refused-request-burst') return [await refusedRequestBurstSection(alarm, { appUrl })];
   return [];
@@ -67,6 +67,17 @@ export const handler = async (event: SNSEvent): Promise<void> => {
     const stage = Resource.App.stage;
     const bare = formatAlarmSlackMessage(payload, stage, options);
     if (!bare) continue;
+    const spendChange = spendSignalChange(payload, stage);
+    if (spendChange) {
+      const alarm = payload;
+      await relaySpendAlarm(alarm, spendChange, options.appUrl, details =>
+        postAlarmToSlack(
+          resolveAlarmWebhookUrl(Resource, alarmCategory(alarm, stage)),
+          formatAlarmSlackMessage(alarm, stage, { ...options, details }) ?? bare
+        )
+      );
+      continue;
+    }
     const details = await loadDetails(payload, stage, options.appUrl);
     let triage =
       payload.NewStateValue === 'ALARM'

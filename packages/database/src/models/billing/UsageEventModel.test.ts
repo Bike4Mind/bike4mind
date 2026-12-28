@@ -163,6 +163,13 @@ describe('UsageEventRepository', () => {
       }
     );
 
+    it('persists how a cut-off turn ended, a zero included', async () => {
+      const requestMeta = { stopCause: 'user_stop', endedInPhase: 'thinking', charsShown: 0 } as const;
+      const doc = await record({ requestMeta });
+      const stored = await UsageEvent.findById(doc!.id).lean();
+      expect(stored!.requestMeta).toEqual(requestMeta);
+    });
+
     it('keeps a row with no operation valid, with or without requestMeta', async () => {
       const bare = await record();
       const stopOnly = await record({ requestId: 'quest-2', requestMeta: { stopReason: 'end_turn' } });
@@ -331,26 +338,27 @@ describe('UsageEventRepository', () => {
     const backdate = (requestId: string, createdAt: Date) =>
       UsageEvent.collection.updateOne({ requestId }, { $set: { createdAt } });
 
-    it('sums spend per model, counts written-off credits, and finds the first spend', async () => {
+    it('counts the full cost once and finds the first and last spend across models', async () => {
       await record({ requestId: 'a1', userId: 'u1', model: 'm-big', creditsCharged: 40 });
       await record({ requestId: 'a2', userId: 'u1', model: 'm-big', creditsCharged: 10, writtenOffCredits: 5 });
       await record({ requestId: 'a3', userId: 'u1', model: 'm-small', creditsCharged: 3 });
       await record({ requestId: 'a4', userId: 'u1', model: 'm-small', creditsCharged: 0 });
       await record({ requestId: 'a5', userId: 'u1', model: 'm-old', creditsCharged: 99 });
       await record({ requestId: 'a6', userId: 'other', creditsCharged: 7 });
-      await backdate('a1', new Date('2026-10-05T00:00:00Z'));
-      await backdate('a2', new Date('2026-10-03T00:00:00Z'));
-      await backdate('a3', new Date('2026-10-04T00:00:00Z'));
+      await backdate('a1', new Date('2026-10-04T00:00:00Z'));
+      await backdate('a2', since);
+      await backdate('a3', new Date('2026-10-05T00:00:00Z'));
       await backdate('a4', new Date('2026-10-02T00:00:00Z'));
       await backdate('a5', new Date('2026-09-30T00:00:00Z'));
 
       const profiles = await usageEventRepository.spendProfileByUsers(['u1', 'nobody'], since);
 
       expect(Object.keys(profiles)).toEqual(['u1']);
-      expect(profiles.u1.firstSpendAt).toEqual(new Date('2026-10-03T00:00:00Z'));
-      expect(profiles.u1.totalCredits).toBe(58);
+      expect(profiles.u1.firstSpendAt).toEqual(since);
+      expect(profiles.u1.lastSpendAt).toEqual(new Date('2026-10-05T00:00:00Z'));
+      expect(profiles.u1.totalCredits).toBe(53);
       expect(profiles.u1.byModel).toEqual([
-        { model: 'm-big', credits: 55, events: 2 },
+        { model: 'm-big', credits: 50, events: 2 },
         { model: 'm-small', credits: 3, events: 1 },
       ]);
     });
@@ -363,12 +371,41 @@ describe('UsageEventRepository', () => {
       expect(profiles.u1.byModel.map(m => m.model)).toEqual(['m3', 'm2']);
     });
 
+    it('returns all model buckets when requested, merging legacy empty models and bounding the window', async () => {
+      const until = new Date('2026-10-07T00:00:00Z');
+      await record({ requestId: 'unrecorded', userId: 'u1', creditsCharged: 1.5 });
+      await record({ requestId: 'empty', userId: 'u1', creditsCharged: 0.25 });
+      await UsageEvent.collection.updateOne({ requestId: 'unrecorded' }, { $unset: { model: '' } });
+      await UsageEvent.collection.updateOne({ requestId: 'empty' }, { $set: { model: '' } });
+      await backdate('unrecorded', since);
+      await backdate('empty', since);
+      await record({ requestId: 'at-boundary', userId: 'u1', model: 'm-edge', creditsCharged: 2 });
+      await backdate('at-boundary', until);
+      await record({ requestId: 'future', userId: 'u1', model: 'm-future', creditsCharged: 100 });
+      await backdate('future', new Date(until.getTime() + 1));
+
+      const capped = await usageEventRepository.spendProfileByUsers(['u1'], since, 1, until);
+      const full = await usageEventRepository.spendProfileByUsers(['u1'], since, 'all', until);
+
+      expect(full.u1).toEqual({
+        firstSpendAt: since,
+        lastSpendAt: until,
+        totalCredits: 3.75,
+        byModel: [
+          { model: 'm-edge', credits: 2, events: 1 },
+          { model: null, credits: 1.75, events: 2 },
+        ],
+      });
+      expect(capped.u1).toEqual({ ...full.u1, byModel: full.u1.byModel.slice(0, 1) });
+    });
+
     it('keeps the same top models when equally funded aggregate rows arrive in a different order', async () => {
       const rows = ['m6', 'm2', 'm4', 'm1', 'm5', 'm3'].map(model => ({
         _id: { userId: 'u1', model },
         credits: 10,
         events: 1,
         firstAt: since,
+        lastAt: since,
       }));
       const query = UsageEvent.aggregate<(typeof rows)[number]>([]);
       const execute = vi
@@ -1378,6 +1415,45 @@ describe('UsageEventRepository.creditsSpentByUsers', () => {
 
   it('returns nothing for no users', async () => {
     await expect(usageEventRepository.creditsSpentByUsers([])).resolves.toEqual({});
+  });
+});
+
+describe('UsageEventRepository API and non-API usage', () => {
+  const at = async (createdAt: string, overrides: Partial<IUsageEventInput> = {}) => {
+    const doc = await record(overrides);
+    await UsageEvent.collection.updateOne({ _id: doc!._id }, { $set: { createdAt: new Date(createdAt) } });
+  };
+
+  it('buckets usage per minute, splitting API from other events and leaving out written-off credits', async () => {
+    await at('2026-12-01T10:05:50Z', { apiKeyId: 'key-1', creditsCharged: 20, writtenOffCredits: 5 });
+    await at('2026-12-01T10:05:10Z', { creditsCharged: 10 });
+    await at('2026-12-01T10:03:00Z', { apiKeyId: 'key-1', creditsCharged: 1 });
+    await at('2026-12-01T09:59:59Z', { creditsCharged: 100 });
+    await at('2026-12-01T11:00:00Z', { creditsCharged: 100 });
+    await at('2026-12-01T10:04:00Z', { userId: 'someone-else' });
+
+    await expect(
+      usageEventRepository.usageTimelineByUser(
+        'user-1',
+        new Date('2026-12-01T10:00:00Z'),
+        new Date('2026-12-01T11:00:00Z')
+      )
+    ).resolves.toEqual([
+      { at: new Date('2026-12-01T10:03:00Z'), credits: 1, apiEvents: 1, nonApiEvents: 0 },
+      { at: new Date('2026-12-01T10:05:00Z'), credits: 25, apiEvents: 1, nonApiEvents: 1 },
+    ]);
+  });
+
+  it('counts non-API events per user with the newest time, leaving out users with none', async () => {
+    await at('2026-12-01T10:00:00Z');
+    await at('2026-12-03T10:00:00Z');
+    await at('2026-12-04T10:00:00Z', { apiKeyId: 'key-1' });
+    await at('2026-12-04T10:00:00Z', { userId: 'user-2', apiKeyId: 'key-2' });
+
+    await expect(usageEventRepository.nonApiUsageByUsers(['user-1', 'user-2'])).resolves.toEqual({
+      'user-1': { events: 2, lastAt: new Date('2026-12-03T10:00:00Z') },
+    });
+    await expect(usageEventRepository.nonApiUsageByUsers([])).resolves.toEqual({});
   });
 });
 

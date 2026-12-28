@@ -14,6 +14,7 @@ import type { GitHubGrant } from './githubGrant';
 import type { ProxyDeferral } from './sandboxRouting';
 import type { CustomCommand } from '@bike4mind/cli/skills';
 import type { VideoModel } from '@bike4mind/common';
+import type { SlackAssistantReadToolName } from '@bike4mind/common/slack/assistantTools';
 import type { McpToolHints } from '@bike4mind/mcp';
 import type { BrowserSnapshot } from '@shared/browserPage';
 import type { McpServerState, McpServersState } from '@shared/mcp';
@@ -135,6 +136,11 @@ export interface WebContext {
   sources?: TurnSourceCounter;
   /** The main-process log, for the raw reason behind a failure the tool result words plainly. */
   log?: (line: string) => void;
+}
+
+/** The Slack read tools' door to the server, over the app's authenticated session; see slackTools.ts. */
+export interface SlackContext {
+  run(toolName: SlackAssistantReadToolName, input: Record<string, unknown>, signal: AbortSignal): Promise<string>;
 }
 
 /**
@@ -523,6 +529,8 @@ export interface ToolContext {
   explore?: ExploreContext;
   /** Absent when signed out; web_search and web_fetch are then not declared, and refuse if called. */
   web?: WebContext;
+  /** Absent when signed out or the user's Slack is not connected; the Slack tools are then not declared. */
+  slack?: SlackContext;
   /** Absent when signed out or when this server has no Bob; the Bob tools are then not declared at all. */
   bob?: BobContext;
   /** Absent outside a Code session; the browser tools are then not declared at all. */

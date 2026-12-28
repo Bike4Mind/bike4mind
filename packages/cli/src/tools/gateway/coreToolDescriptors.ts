@@ -103,6 +103,11 @@ export const CORE_TOOL_DESCRIPTORS: ReadonlyMap<string, ToolDescriptor> = new Ma
     web_fetch: reader(CORE, { openWorld: true }),
     // Server call to B4M's decision endpoint; reads the caller's input, writes nothing here.
     decide: reader(CORE, { openWorld: true }),
+    // Server calls that read the user's own Slack through their linked account.
+    search_messages: reader(CORE, { openWorld: true }),
+    read_message: reader(CORE, { openWorld: true }),
+    read_thread: reader(CORE, { openWorld: true }),
+    find_user: reader(CORE, { openWorld: true }),
     deep_research: reader(CORE, { openWorld: true }),
     check_shell_output: reader(),
     list_background_shells: reader(),

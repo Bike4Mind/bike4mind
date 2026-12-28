@@ -65,6 +65,8 @@ function addQuest(overrides: Partial<FakeQuest>): FakeQuest {
 
 const settle = (ids: string[]) => settleStrandedQuests(ids, logger, '[test]');
 
+const WORKER_LOST = { cause: 'worker_lost', at: expect.any(Date) };
+
 describe('settleStrandedQuests', () => {
   beforeEach(() => {
     fakeQuests.length = 0;
@@ -81,7 +83,9 @@ describe('settleStrandedQuests', () => {
     addQuest({ status: 'pending' });
 
     expect(await settle(['exec1'])).toEqual({ settled: 1, failed: false, failedExecutionIds: [] });
-    expect(updates).toEqual([{ id: 'q1', status: 'done', type: 'error', reply: ABANDONED_REPLY, fallbackInfo: null }]);
+    expect(updates).toEqual([
+      { id: 'q1', status: 'done', type: 'error', reply: ABANDONED_REPLY, fallbackInfo: null, turnStop: WORKER_LOST },
+    ]);
   });
 
   it('preserves partial text instead of replacing it with an error', async () => {
@@ -95,6 +99,7 @@ describe('settleStrandedQuests', () => {
         status: 'done',
         finishReason: 'abandoned',
         reply: `here is half an answer\n\n${UNFINISHED_REPLY_NOTICE}`,
+        turnStop: WORKER_LOST,
       },
     ]);
   });
@@ -104,7 +109,9 @@ describe('settleStrandedQuests', () => {
 
     await settle(['exec1']);
 
-    expect(updates).toEqual([{ id: 'q1', status: 'done', finishReason: 'abandoned', fallbackInfo: null }]);
+    expect(updates).toEqual([
+      { id: 'q1', status: 'done', finishReason: 'abandoned', fallbackInfo: null, turnStop: WORKER_LOST },
+    ]);
   });
 
   it('treats tool output alone as content worth preserving', async () => {
@@ -139,8 +146,8 @@ describe('settleStrandedQuests', () => {
     await settle(['exec1', 'exec2']);
 
     expect(updates).toEqual([
-      { id: 'q1', status: 'done', type: 'error', reply: ABANDONED_REPLY, fallbackInfo: null },
-      { id: 'q2', status: 'done', type: 'error', reply: ABANDONED_REPLY, fallbackInfo: null },
+      { id: 'q1', status: 'done', type: 'error', reply: ABANDONED_REPLY, fallbackInfo: null, turnStop: WORKER_LOST },
+      { id: 'q2', status: 'done', type: 'error', reply: ABANDONED_REPLY, fallbackInfo: null, turnStop: WORKER_LOST },
     ]);
   });
 

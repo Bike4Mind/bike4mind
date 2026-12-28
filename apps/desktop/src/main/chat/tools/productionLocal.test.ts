@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { StudioShot } from '@bike4mind/common';
 import type {
@@ -6,6 +9,7 @@ import type {
   LocalGenerator,
 } from '../productions/localGeneration/LocalGenerator';
 import type { LocalProductionContext } from '../productions/localGeneration/localContext';
+import type { PreparedScene, SceneAuthoring } from '../productions/localGeneration/sceneAuthoring';
 import { localAudio, localClip, localTake } from './productionLocal';
 import type { ProductionComposition, ProductionToolContext } from './productionTools';
 
@@ -277,5 +281,104 @@ describe('localClip', () => {
     expect(generate.mock.calls[0][0]).toMatchObject({ inputPath: '/tmp/work/in.png' });
     expect(keep).toHaveBeenCalledWith(expect.anything(), undefined);
     expect(updateContent).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a shot with a scene the director wrote', () => {
+  const authoring = (prepared: Partial<PreparedScene> | { reason: string }) => {
+    const prepare = vi.fn(async () => prepared as PreparedScene);
+    return { prepare, scenes: { prepare } as unknown as SceneAuthoring };
+  };
+  const signal = () => new AbortController().signal;
+
+  it('renders the clip from the scene, not from a template', async () => {
+    const current = shot();
+    const { production, composition, generate, keep, local, upload } = setup(current);
+    local.scenes = authoring({ render: async () => '/tmp/work/clip.mp4' }).scenes;
+    const onTemplate = vi.fn();
+    await localClip(production, composition, current, signal(), false, onTemplate);
+    expect(keep).toHaveBeenCalledWith({ path: '/tmp/work/clip.mp4', mimeType: 'video/mp4' });
+    expect(generate).not.toHaveBeenCalled();
+    expect(onTemplate).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('takes the key frame from the scene even when images are set to credits', async () => {
+    const current = shot();
+    const { production, composition, generate, keep, local, updateContent } = setup(current);
+    const dir = await mkdtemp(join(tmpdir(), 'scene-take-'));
+    local.modes = { clips: 'local' };
+    local.makeWorkDir = async () => dir;
+    local.scenes = authoring({ frame: async () => Buffer.from('frame') }).scenes;
+    await localTake(production, composition, current, signal());
+    const kept = keep.mock.calls[0]![0] as unknown as { path: string };
+    expect(await readFile(kept.path, 'utf8')).toBe('frame');
+    expect(generate).not.toHaveBeenCalled();
+    expect(savedShots(updateContent)[0]).toMatchObject({ chosenFileId: LOCAL_PNG });
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ['is missing', { reason: 'no scene was written for this shot.' }, /no scene/],
+    [
+      'fails to render',
+      {
+        render: async () => {
+          throw new Error('browser crashed');
+        },
+      },
+      /browser crashed/,
+    ],
+  ])('falls back to a template and says why when the scene %s', async (_what, prepared, reason) => {
+    const current = shot();
+    const { production, composition, generate, local } = setup(current);
+    local.scenes = authoring(prepared).scenes;
+    const onTemplate = vi.fn();
+    await localClip(production, composition, current, signal(), false, onTemplate);
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(onTemplate).toHaveBeenCalledWith(expect.stringMatching(reason));
+  });
+
+  it('says why when scenes are off altogether', async () => {
+    const current = shot();
+    const { production, composition, local } = setup(current);
+    local.scenesOff = 'no project folder is linked.';
+    const onTemplate = vi.fn();
+    await localClip(production, composition, current, signal(), false, onTemplate);
+    expect(onTemplate).toHaveBeenCalledWith('no project folder is linked.');
+  });
+
+  it('never falls back to a free template for a step set to credits', async () => {
+    const current = shot();
+    const { production, composition, generate, local } = setup(current);
+    local.modes = { clips: 'local' };
+    local.scenes = authoring({ reason: 'gone.' }).scenes;
+    await expect(localTake(production, composition, current, signal())).rejects.toThrow('gone.');
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('still animates a picture the user chose', async () => {
+    const current = shot({ chosenFileId: 'take-1', fileIds: ['take-1'] });
+    const { production, composition, generate, local } = setup(current);
+    const { scenes, prepare } = authoring({ render: async () => '/tmp/work/clip.mp4' });
+    local.scenes = scenes;
+    await localClip(production, composition, current, signal());
+    expect(prepare).not.toHaveBeenCalled();
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops rather than falling back when the turn is stopped', async () => {
+    const current = shot();
+    const { production, composition, generate, local, updateContent } = setup(current);
+    const stop = new AbortController();
+    local.scenes = authoring({
+      render: async () => {
+        stop.abort();
+        throw new Error('stopped');
+      },
+    }).scenes;
+    await expect(localClip(production, composition, current, stop.signal)).rejects.toThrow();
+    expect(generate).not.toHaveBeenCalled();
+    expect(updateContent).not.toHaveBeenCalled();
   });
 });

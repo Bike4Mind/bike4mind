@@ -76,7 +76,7 @@ export async function countByBucket(
 export async function loadCandidates(since: Date, until: Date, deadlineMs = QUERY_DEADLINE_MS) {
   const [users, keys] = await Promise.all([
     User.find({ createdAt: { $gte: since, $lt: until } })
-      .select('_id email createdAt lastActiveAt signupMeta.ip signupMeta.isDatacenter signupMeta.wafBotSignal')
+      .select('_id email username createdAt lastActiveAt signupMeta.ip signupMeta.isDatacenter signupMeta.wafBotSignal')
       .hint({ createdAt: 1 })
       .sort({ createdAt: -1 })
       .limit(TIMESERIES_SCAN_LIMIT + 1)
@@ -106,6 +106,7 @@ export async function loadCandidates(since: Date, until: Date, deadlineMs = QUER
   const candidates: SignupCandidate[] = users.slice(0, TIMESERIES_SCAN_LIMIT).map(user => ({
     id: String(user._id),
     email: user.email ?? null,
+    username: user.username ?? null,
     createdAt: new Date(user.createdAt),
     lastActiveAt: user.lastActiveAt ? new Date(user.lastActiveAt) : null,
     signupMeta: user.signupMeta ?? null,

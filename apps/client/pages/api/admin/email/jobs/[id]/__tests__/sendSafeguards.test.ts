@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   update: vi.fn(),
   updateIfCurrent: vi.fn(),
   claimForSending: vi.fn(),
+  findSendable: vi.fn(),
   claimForStart: vi.fn(),
   claimForSchedule: vi.fn(),
   sendToQueue: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('@bike4mind/database', () => ({
     update: h.update,
     updateIfCurrent: h.updateIfCurrent,
     claimForSending: h.claimForSending,
+    findSendable: h.findSendable,
     claimForStart: h.claimForStart,
     claimForSchedule: h.claimForSchedule,
   },
@@ -99,6 +101,7 @@ beforeEach(() => {
     ...input,
   }));
   h.claimForSending.mockResolvedValue(draftJob);
+  h.findSendable.mockResolvedValue(draftJob);
   h.claimForStart.mockResolvedValue(draftJob);
   h.claimForSchedule.mockImplementation(async (_id: string, _at: Date, input: Record<string, unknown>) => ({
     ...draftJob,
@@ -343,6 +346,10 @@ describe('audience lock between schedule and send', () => {
 });
 
 const asKey = { apiKeyInfo: { scopes: ['email-campaigns:write'] } };
+const agents = [
+  ['key', asKey],
+  ['Desktop', { headers: { 'user-agent': 'b4m-desktop/1.0.0' } }],
+] as const;
 
 describe('claim-time recheck', () => {
   it.each([
@@ -382,10 +389,10 @@ describe('claim-time recheck', () => {
 describe('content lock on a scheduled campaign', () => {
   const scheduledJob = { ...draftJob, status: 'scheduled' };
 
-  it('refuses a key changing the variables of a scheduled campaign', async () => {
+  it.each(agents)('refuses a %s changing the variables of a scheduled campaign', async (_caller, extra) => {
     h.findById.mockResolvedValue(scheduledJob);
 
-    await expect(call(jobHandler, { variables: { headline: 'Changed' } }, 'PUT', asKey)).rejects.toMatchObject({
+    await expect(call(jobHandler, { variables: { headline: 'Changed' } }, 'PUT', extra)).rejects.toMatchObject({
       statusCode: 403,
       additionalInfo: expect.objectContaining({ errorCode: 'campaign_content_locked' }),
     });

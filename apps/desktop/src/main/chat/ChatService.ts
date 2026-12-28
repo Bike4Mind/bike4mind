@@ -276,6 +276,7 @@ import { getLinkedFolder } from './productions/linkedFolder';
 import { ProductionsClient } from './productions/ProductionsClient';
 import type { DirectModeStore } from './productions/localGeneration/DirectModeStore';
 import { localProductionContext } from './productions/localGeneration/localContext';
+import { sceneAuthoringFor } from './productions/localGeneration/sceneContext';
 import type { ProductionMediaForScope } from './productions/ProductionMediaStore';
 import { rendersLocalScenes } from './productions/localGeneration/keyFrameBackend';
 import { usableLocalModes } from './productions/localGeneration/registry';
@@ -429,6 +430,7 @@ import { projectName, relayHoldReason, resolveAgentName, resolveSessionRef } fro
 import { sceneNamesOf } from './agentNames';
 import { findTool, isOfferedEditTool, offeredMediaToolNames, toolsForRequest, usesApplyPatch } from './tools/registry';
 import { TurnSourceCounter, numberTurnSources } from '@shared/webSearch';
+import { slackContextFor } from './tools/slackTools';
 import { webContextFor } from './tools/webTools';
 import { DoomLoopTracker, THRESHOLD as LOOP_THRESHOLD } from './tools/doomLoop';
 import { WEB_SEARCH_TURN_BUDGET, WebSearchLimiter } from './tools/webSearchLimits';
@@ -490,6 +492,7 @@ import {
   type ToolDefinition,
   type ToolReporter,
   type ToolSchema,
+  type SlackContext,
   type WebContext,
   type BobContext,
 } from './tools/types';
@@ -842,6 +845,8 @@ export interface ChatServiceDeps {
   dependencies?: DependencyInstaller;
   /** A checkout kept ready per recently used project, so cutting a worktree is a switch. */
   spareWorktrees?: SpareWorktrees;
+  /** Whether the user's Slack is connected. Absent in tests; the Slack tools are then not offered. */
+  slackConnection?: { connected(): boolean };
   /** Bob for agents. Absent in tests; the Bob tools are then not offered. */
   bob?: {
     peekAvailability(): BobAvailability | undefined;
@@ -4856,6 +4861,7 @@ export class ChatService {
         memory: undefined,
         skills: undefined,
         web: undefined,
+        slack: undefined,
         bob: undefined,
         patchEdits: false,
         ask: false,
@@ -6118,11 +6124,24 @@ export class ChatService {
           ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
           : undefined;
       const mediaStore = turnScope ? this.deps.productionMedia?.(turnScope) : undefined;
+      const productionClient = api && productionId ? new ProductionsClient(api) : undefined;
+      // Read per turn, so a brief or step change made in the editor reaches the next turn.
+      const directorBriefing =
+        productionClient && productionId
+          ? await loadDirectorBriefing({ client: productionClient, compositionId: productionId }, line =>
+              this.deps.logger.warn(line)
+            )
+          : undefined;
+      const authoring =
+        productionId && localSteps.length > 0
+          ? await sceneAuthoringFor(productionId, localSteps, directorBriefing, mediaStore)
+          : {};
+      const authoredScenes = !!authoring.scenes;
       const production: ProductionToolContext | undefined =
-        api && productionId
+        api && productionId && productionClient
           ? {
               compositionId: productionId,
-              client: new ProductionsClient(api),
+              client: productionClient,
               ...(localSteps.length > 0
                 ? {
                     local: localProductionContext(
@@ -6130,7 +6149,8 @@ export class ChatService {
                       directModes,
                       undefined,
                       directVoice,
-                      mediaStore ? { store: mediaStore, productionId } : undefined
+                      mediaStore ? { store: mediaStore, productionId } : undefined,
+                      authoring
                     ),
                   }
                 : {}),
@@ -6141,13 +6161,14 @@ export class ChatService {
           `DIRECT: session ${sessionId} directs a production but is signed out; no director context.`
         );
       }
-      // Read per turn, so a brief or step change made in the editor reaches the next turn.
-      const [directorBriefing, projectKit] = production
-        ? await Promise.all([
-            loadDirectorBriefing(production, line => this.deps.logger.warn(line)),
-            loadProjectKit(production.compositionId, line => this.deps.logger.warn(line), localScenes),
-          ])
-        : [undefined, undefined];
+      const projectKit = production
+        ? await loadProjectKit(
+            production.compositionId,
+            line => this.deps.logger.warn(line),
+            localScenes,
+            authoredScenes
+          )
+        : undefined;
       // Set by a paid tool the run's budget refused. The round still records every call's
       // result, then the turn stops as a completion refusal would (pauseRunForBudget).
       const budgetStop: { error?: RunBudgetExhaustedError } = {};
@@ -6159,6 +6180,7 @@ export class ChatService {
             log: line => this.deps.logger.warn(line),
           })
         : undefined;
+      const slack = api && this.deps.slackConnection?.connected() ? slackContextFor(api) : undefined;
       const bob = this.buildBobContext();
       // Started now and awaited where the tool list is built, so it overlaps the reads below.
       // Asked every turn that can generate, from a short cache: a server with no video model gets
@@ -6322,6 +6344,7 @@ export class ChatService {
               memory: !!memory,
               skills: !!skills,
               web: !!web,
+              slack: !!slack,
               bob: !!bob,
               // See ToolDefinition.interactive.
               ask,
@@ -6336,6 +6359,7 @@ export class ChatService {
               mcpServers: !!this.deps.mcp,
               pullRequest: session.mode === 'code' && !!this.deps.pullRequests,
               production: !!production,
+              scenes: authoredScenes,
             });
       const toolsFor = (granted: readonly string[]) =>
         modelOption?.supportsTools === false ? [] : filterEvaluationTools(offeredTools(granted));
@@ -6475,7 +6499,8 @@ export class ChatService {
           localSteps,
           production && toolsSupported ? getLinkedFolder(production.compositionId) : null,
           projectKit,
-          localScenes
+          localScenes,
+          authoredScenes
         );
       wire.unshift(
         deferred
@@ -6486,7 +6511,8 @@ export class ChatService {
               localSteps,
               production ? getLinkedFolder(production.compositionId) : null,
               projectKit,
-              localScenes
+              localScenes,
+              authoredScenes
             )
           : systemMessage()
       );
@@ -6895,6 +6921,7 @@ export class ChatService {
                 memory,
                 skills,
                 web,
+                slack,
                 bob,
                 patchEdits,
                 ask,
@@ -7637,6 +7664,7 @@ export class ChatService {
       memory: MemoryStore | undefined;
       skills: SkillContext | undefined;
       web: WebContext | undefined;
+      slack: SlackContext | undefined;
       bob: BobContext | undefined;
       /** Whether this turn's model edits with apply_patch rather than file_edit and file_write. */
       patchEdits: boolean;
@@ -7683,6 +7711,7 @@ export class ChatService {
       memory,
       skills,
       web,
+      slack,
       bob,
       patchEdits,
       ask,
@@ -7874,6 +7903,7 @@ export class ChatService {
           ...(memory ? { memory } : {}),
           ...(skills ? { skills } : {}),
           ...(web ? { web } : {}),
+          ...(slack ? { slack } : {}),
           ...(bob ? { bob } : {}),
           ...(this.deps.mcp ? { mcp: this.deps.mcp } : {}),
           // Not on the declaration alone: an undeclared tool still resolves by name, and in a turn

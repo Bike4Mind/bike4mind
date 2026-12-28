@@ -199,7 +199,7 @@ describe('cleanOrgArtifactHtml', () => {
     ['nesting', '<div>'.repeat(5_000) + 'x'],
     ['nesting in a tooltip', '<svg><title>' + '<b>'.repeat(20_000) + 'x'],
     ['elements', '<i></i>'.repeat(100_001)],
-    ['attributes', `<p ${Array.from({ length: 200_000 }, (_, index) => `a${index}=">"`).join(' ')}>`],
+    ['attributes', `<p ${Array.from({ length: 500_001 }, (_, index) => `a${index}=">"`).join(' ')}>`],
     ['repeated formatting', `<div>${ids(500)}</div>${'<div>x</div>'.repeat(5_000)}`],
     ['repeated long values', `<div><b title="${'x'.repeat(100_000)}"></div>${'<div>x</div>'.repeat(300)}`],
     ['text', 'x'.repeat(10_000_001)],

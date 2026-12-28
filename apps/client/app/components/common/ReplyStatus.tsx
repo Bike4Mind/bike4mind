@@ -8,6 +8,7 @@ const InteractiveChaoticLaserBicycleWheel = dynamic(
 );
 
 const LONG_RUNNING_THRESHOLD_S = 30;
+const STILL_THINKING_STATUS = 'Still thinking. Hard requests can take several minutes.';
 
 const formatElapsed = (seconds: number): string => {
   if (seconds < 1) return '';
@@ -22,9 +23,17 @@ interface ReplyStatusProps {
   /** The user's message for the running quest, shown above the status (e.g. the
    *  transcribed voice turn) so it's clear what's being worked on. */
   userMessage?: string | null;
+  /** The model is working but has shown nothing yet; a long wait then explains itself. */
+  thinkingSilently?: boolean;
 }
 
-const ReplyStatus = ({ renderSpinnerStatusNull = false, status, createdAt, userMessage }: ReplyStatusProps) => {
+const ReplyStatus = ({
+  renderSpinnerStatusNull = false,
+  status,
+  createdAt,
+  userMessage,
+  thinkingSilently = false,
+}: ReplyStatusProps) => {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -105,7 +114,7 @@ const ReplyStatus = ({ renderSpinnerStatusNull = false, status, createdAt, userM
             sx={{ color: 'text.primary50', lineHeight: 1.5, fontSize: '16px', textAlign: 'center' }}
             level="body-lg"
           >
-            {status}
+            {thinkingSilently && isLongRunning ? STILL_THINKING_STATUS : status}
             {elapsedSeconds > 0 && (
               <Typography
                 component="span"

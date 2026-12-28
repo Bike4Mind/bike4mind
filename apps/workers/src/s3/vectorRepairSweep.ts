@@ -26,12 +26,16 @@ export async function runVectorRepairSweep({ limit, logger }: { limit: number; l
   const repairOne = async (file: (typeof candidates)[number]) => {
     const fabFileId = String(file._id);
     try {
-      const claim = await FabFile.updateOne(
+      const previous = await FabFile.findOneAndUpdate(
         { _id: file._id, ...filter },
-        { $inc: { vectorizeRepairAttempts: 1 }, $set: { vectorizeRepairAttemptedAt: attemptedAt } },
-        { runValidators: true }
+        // A cleared cause marks the run as in progress; `error` stays so a repeat failure is not re-counted.
+        {
+          $inc: { vectorizeRepairAttempts: 1 },
+          $set: { vectorizeRepairAttemptedAt: attemptedAt, vectorizeFailureCause: null },
+        },
+        { runValidators: true, returnDocument: 'before' }
       );
-      if (claim.modifiedCount !== 1) return;
+      if (!previous) return;
       try {
         await sendToQueue(queueUrl, {
           fabFileId,
@@ -41,8 +45,11 @@ export async function runVectorRepairSweep({ limit, logger }: { limit: number; l
         });
       } catch (err) {
         await FabFile.updateOne(
-          { _id: file._id, vectorizeRepairAttemptedAt: attemptedAt },
-          { $inc: { vectorizeRepairAttempts: -1 }, $set: { vectorizeRepairAttemptedAt: null } },
+          { _id: file._id, vectorizeRepairAttemptedAt: attemptedAt, vectorizeFailureCause: null },
+          {
+            $inc: { vectorizeRepairAttempts: -1 },
+            $set: { vectorizeRepairAttemptedAt: null, vectorizeFailureCause: previous.vectorizeFailureCause ?? null },
+          },
           { runValidators: true }
         );
         throw err;

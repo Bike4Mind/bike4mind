@@ -459,6 +459,25 @@ describe('ArtifactLibrary', () => {
     expect(chips[0].textContent).toBe('In Explore');
   });
 
+  it('marks a page its team can find in Explore', async () => {
+    useArtifactLibraryView.setState({ view: 'grid' });
+    h.get.mockResolvedValue(
+      page(
+        [
+          artifact(1, { live: { ...LIVE, listedForTeam: true } }),
+          artifact(2, { live: { ...LIVE, publicId: 'pub-2', listedForTeam: false } }),
+        ],
+        0,
+        false
+      )
+    );
+    renderLibrary();
+    await screen.findByTestId('artifact-library-grid');
+
+    const chips = screen.getAllByTestId(/^artifact-library-explore-chip-/);
+    expect(chips.map(chip => chip.textContent)).toEqual(['In team Explore']);
+  });
+
   it('shows no In Explore chip while Explore is switched off', async () => {
     Object.assign(exploreFlag, { enabled: false, available: false });
     try {

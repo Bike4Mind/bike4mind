@@ -4,6 +4,7 @@ import {
   ReadMessageInputSchema,
   ReadThreadInputSchema,
   SearchMessagesInputSchema,
+  SLACK_ASSISTANT_TOOL_DESCRIPTIONS,
   SLACK_ASSISTANT_TOOL_PARAMETERS,
   SLACK_FIND_USER_DEFAULT_LIMIT,
   SLACK_FIND_USER_MAX_LIMIT,
@@ -27,26 +28,35 @@ const NOT_A_PERMALINK =
 type SlackToolRun = (backend: SlackAssistantBackend, input: unknown) => Promise<string>;
 
 /**
- * One Slack read tool. Slack failures come back as plain-words results (not connected, missing
- * permission, not accessible, throttled) that carry no Slack content; anything else is a bug and
- * throws.
+ * Runs one Slack read tool, for the native tools below and the coding-session route's executor.
+ * Slack failures come back as plain-words results (not connected, missing permission, not
+ * accessible, throttled) that carry no Slack content; anything else is a bug and throws.
  */
-function slackReadTool(name: SlackAssistantReadToolName, description: string, run: SlackToolRun): ToolDefinition {
+export async function runSlackReadTool(
+  name: SlackAssistantReadToolName,
+  backend: SlackAssistantBackend | null | undefined,
+  input: unknown
+): Promise<string> {
+  if (!backend) return new SlackAssistantError('not_connected').message;
+  try {
+    return await SLACK_TOOL_RUNS[name](backend, input);
+  } catch (error) {
+    if (error instanceof SlackAssistantError) return error.message;
+    if (error instanceof ZodError) return invalidInputMessage(name, error);
+    throw error;
+  }
+}
+
+function slackReadTool(name: SlackAssistantReadToolName): ToolDefinition {
   return {
     name,
     implementation: (context: Omit<ToolContext, 'config'>) => ({
-      toolFn: async (value: unknown) => {
-        const backend = context.slackAssistant;
-        if (!backend) return new SlackAssistantError('not_connected').message;
-        try {
-          return await run(backend, value);
-        } catch (error) {
-          if (error instanceof SlackAssistantError) return error.message;
-          if (error instanceof ZodError) return invalidInputMessage(name, error);
-          throw error;
-        }
+      toolFn: (value: unknown) => runSlackReadTool(name, context.slackAssistant, value),
+      toolSchema: {
+        name,
+        description: SLACK_ASSISTANT_TOOL_DESCRIPTIONS[name],
+        parameters: SLACK_ASSISTANT_TOOL_PARAMETERS[name],
       },
-      toolSchema: { name, description, parameters: SLACK_ASSISTANT_TOOL_PARAMETERS[name] },
     }),
   };
 }
@@ -77,47 +87,30 @@ function fitResult<T>(key: string, items: T[], total: number, noun: string, orde
   }
 }
 
-export const searchMessagesTool = slackReadTool(
-  'search_messages',
-  "Search the user's Slack messages (everything they can see). Returns text, author, channel and permalink, newest first.",
-  async (backend, value) => {
+const SLACK_TOOL_RUNS: Record<SlackAssistantReadToolName, SlackToolRun> = {
+  search_messages: async (backend, value) => {
     const { query, limit = SLACK_SEARCH_DEFAULT_LIMIT } = SearchMessagesInputSchema.parse(value);
     const { messages, total } = await backend.searchMessages({ query, limit });
     if (messages.length === 0) return `No Slack messages match "${query}".`;
     return fitResult('messages', messages, total, 'matching messages', 'latest');
-  }
-);
-
-export const readMessageTool = slackReadTool(
-  'read_message',
-  'Read one Slack message from its permalink.',
-  async (backend, value) => {
+  },
+  read_message: async (backend, value) => {
     const { permalink } = ReadMessageInputSchema.parse(value);
     const ref = parseSlackPermalink(permalink);
     if (!ref) return NOT_A_PERMALINK;
     const message = await backend.readMessage(ref);
     if (!message) return new SlackAssistantError('not_found').message;
     return JSON.stringify({ message: { ...message, permalink } });
-  }
-);
-
-export const readThreadTool = slackReadTool(
-  'read_thread',
-  'Read a Slack thread (root message and replies, oldest first) from a link to any message in it.',
-  async (backend, value) => {
+  },
+  read_thread: async (backend, value) => {
     const { permalink, limit = SLACK_THREAD_DEFAULT_LIMIT } = ReadThreadInputSchema.parse(value);
     const ref = parseSlackPermalink(permalink);
     if (!ref) return NOT_A_PERMALINK;
     const { messages, total } = await backend.readThread({ ref, limit });
     if (messages.length === 0) return new SlackAssistantError('not_found').message;
     return fitResult('messages', messages, total, 'messages in this thread', 'first');
-  }
-);
-
-export const findUserTool = slackReadTool(
-  'find_user',
-  'Find people in Slack by name, display name or user id. Returns ids usable in search, e.g. from:<@U123>.',
-  async (backend, value) => {
+  },
+  find_user: async (backend, value) => {
     const { query, limit = SLACK_FIND_USER_DEFAULT_LIMIT } = FindUserInputSchema.parse(value);
     const { users, total, searchedAllMembers } = await backend.findUser({ query, limit });
     const partial = searchedAllMembers
@@ -126,8 +119,13 @@ export const findUserTool = slackReadTool(
     if (users.length === 0) return [`No Slack member matches "${query}".`, partial].filter(Boolean).join(' ');
     const note = [shownNote(users.length, total, 'matching people', 'best'), partial].filter(Boolean).join(' ');
     return JSON.stringify({ note: note || undefined, users });
-  }
-);
+  },
+};
+
+export const searchMessagesTool = slackReadTool('search_messages');
+export const readMessageTool = slackReadTool('read_message');
+export const readThreadTool = slackReadTool('read_thread');
+export const findUserTool = slackReadTool('find_user');
 
 export const slackAssistantTools = {
   search_messages: searchMessagesTool,

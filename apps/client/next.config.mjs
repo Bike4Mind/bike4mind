@@ -337,6 +337,9 @@ const nextConfig = {
           source: '/p/:path*',
           destination: '/api/publish/serve/:path*',
         },
+        // An organization's public feed of official posts (page, older pages, RSS). `+`, not `*`: a bare
+        // /o is nothing.
+        { source: '/o/:path+', destination: '/api/publish/feed/:path+' },
         // Root path because robots.txt disallows /api/.
         { source: '/sitemap-published.xml', destination: '/api/publish/sitemap' },
         // Approach B (#9383): per-artifact isolated-origin bundle content. Served by the
