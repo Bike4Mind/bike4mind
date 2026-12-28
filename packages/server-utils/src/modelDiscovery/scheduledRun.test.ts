@@ -83,6 +83,7 @@ const runResult = (overrides: Record<string, unknown> = {}) => ({
     ModelsDeprecated: 0,
     PriceRowsAppended: 0,
     PriceFlagged: 0,
+    NewPriceFlags: 0,
     CatalogRowsRejected: 0,
     AggregatorJoinCoverage: {},
     SourceFailures: {},

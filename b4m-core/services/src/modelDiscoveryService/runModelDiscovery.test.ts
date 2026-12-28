@@ -1702,6 +1702,83 @@ describe('runModelDiscovery', () => {
       expect(bench.warnings.some(message => message.startsWith('[PRICE_BAND]'))).toBe(true);
     });
 
+    describe('new price flags', () => {
+      const SIX_HOURS = 6 * 60 * 60_000;
+      const failing = (name: string) => stubSource({ name, result: { ok: false, error: 'HTTP 500' } });
+      const mirror = (name: string, inputPerMTok: number) =>
+        stubSource({
+          name,
+          kind: 'aggregator',
+          records: [{ modelId: 'gpt-6', patch: {}, pricing: { inputPerMTok, outputPerMTok: 8 } }],
+        });
+
+      const runWith = async (sources: DiscoverySource[], options: Partial<RunModelDiscoveryOptions> = {}) => {
+        bench.adapters.sources = sources;
+        const result = await runModelDiscovery(bench.adapters, { ...bench.options, ...options });
+        bench.advance(SIX_HOURS);
+        return result;
+      };
+
+      beforeEach(() => seedPrice(bench, { input: 8e-6, output: 8e-6 }));
+
+      it('counts every flag on the first run and none when the next run repeats them', async () => {
+        const first = await runWith([openaiSource()]);
+        expect(first.metrics).toMatchObject({ PriceFlagged: 1, NewPriceFlags: 1 });
+        expect(bench.warnings.some(message => message.startsWith('[PRICE_BAND] gpt-6 band-exceeded (new):'))).toBe(
+          true
+        );
+
+        bench.warnings.length = 0;
+        const second = await runWith([openaiSource()]);
+        expect(second.metrics).toMatchObject({ PriceFlagged: 1, NewPriceFlags: 0 });
+        expect(bench.warnings.some(message => message.startsWith('[PRICE_BAND] gpt-6 band-exceeded:'))).toBe(true);
+      });
+
+      it('counts only the flag that was added', async () => {
+        await bench.prices.append({
+          modelId: 'gpt-6-mini',
+          unit: 'per_token',
+          pricing: { '0': { input: 8e-6, output: 8e-6 } },
+          effectiveFrom: new Date(START.getTime() - 60_000),
+          note: 'adapter-seed',
+        });
+        await runWith([openaiSource()]);
+
+        const second = await runWith([openaiSource([gpt6, gpt6mini])]);
+
+        expect(second.metrics).toMatchObject({ PriceFlagged: 2, NewPriceFlags: 1 });
+      });
+
+      it('compares past a failed run', async () => {
+        await runWith([openaiSource()]);
+        expect((await runWith([failing('openai')])).outcome).toBe('failed');
+
+        expect((await runWith([openaiSource()])).metrics).toMatchObject({ PriceFlagged: 1, NewPriceFlags: 0 });
+      });
+
+      it('compares past a run that skipped its sources as recently fetched', async () => {
+        await runWith([openaiSource()]);
+        const skipped = await runWith([openaiSource()], { minSourceIntervalMs: 2 * SIX_HOURS });
+        expect(skipped).toMatchObject({ outcome: 'ok', metrics: { PriceFlagged: 0 } });
+
+        expect((await runWith([openaiSource()])).metrics).toMatchObject({ PriceFlagged: 1, NewPriceFlags: 0 });
+      });
+
+      it('claims nothing new while a source is down, and leaves a real one to the next complete run', async () => {
+        const listing = openaiSource([{ ...gpt6, pricing: undefined }]);
+        await runWith([listing, mirror('models.dev', 2), mirror('litellm', 4)]);
+
+        // The standing disagreement is now one mirror alone: another kind, but not a new price.
+        const partial = await runWith([listing, mirror('models.dev', 2), failing('litellm')]);
+        expect(partial.outcome).toBe('partial');
+        expect(partial.prices.flags).toEqual([expect.objectContaining({ kind: 'single-source-untrusted' })]);
+        expect(partial.metrics.NewPriceFlags).toBe(0);
+
+        const recovered = await runWith([listing, mirror('models.dev', 3), mirror('litellm', 5)]);
+        expect(recovered.metrics.NewPriceFlags).toBe(1);
+      });
+    });
+
     it('honors a widened band from the admin setting', async () => {
       // The same 4x cut, applied unattended only by a band that admits 4x.
       const wide = harness([openaiSource()], { modelDiscoveryPriceBandPct: 400 });

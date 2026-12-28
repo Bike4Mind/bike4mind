@@ -30,6 +30,7 @@ const result = (overrides: Partial<RunResult> = {}, metrics: Partial<RunResult['
       ModelsDeprecated: 0,
       PriceRowsAppended: 0,
       PriceFlagged: 4,
+      NewPriceFlags: 1,
       CatalogRowsRejected: 5,
       DocsParserRowShift: 0,
       AggregatorJoinCoverage: {},
@@ -71,6 +72,7 @@ describe('buildDiscoveryMetricData', () => {
       ModelsDeprecated: 0,
       PriceRowsAppended: 0,
       PriceFlagged: 4,
+      NewPriceFlags: 1,
       CatalogRowsRejected: 5,
       DocsParserRowShift: 0,
       RunDuration: 4321,
@@ -94,9 +96,14 @@ describe('buildDiscoveryMetricData', () => {
   });
 
   it('emits zeros so an alarm can tell "nothing happened" from "the cron stopped"', () => {
-    const data = buildDiscoveryMetricData(result({}, { ModelsDiscovered: 0, PriceFlagged: 0 }), 'production', 'hosted');
+    const data = buildDiscoveryMetricData(
+      result({}, { ModelsDiscovered: 0, PriceFlagged: 0, NewPriceFlags: 0 }),
+      'production',
+      'hosted'
+    );
     expect(byName(data, 'ModelsDiscovered')[0].value).toBe(0);
     expect(byName(data, 'PriceFlagged')[0].value).toBe(0);
+    expect(byName(data, 'NewPriceFlags')[0].value).toBe(0);
   });
 
   it('reports RunDuration in milliseconds', () => {
