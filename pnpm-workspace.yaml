@@ -66,7 +66,7 @@ overrides:
   "zod@>=4.0.0 <4.6.7": "^4.6.7"
   # mongodb-memory-server-core still asks for an older mongodb 7 (#10571).
   "mongodb@>=7.0.0 <7.8.0": "^7.8.0"
-  # cheerio still asks for parse5 7 (GHSA-wp8c-jm64-5g84, #11160).
+  # cheerio and the hast-util HTML parsers still ask for parse5 7 (GHSA-wp8c-jm64-5g84, #11160).
   "parse5@>=7.0.0 <8.1.1": "^8.1.1"
 
 ignoredBuiltDependencies:
