@@ -120,6 +120,20 @@ describe('buildAuthoredHtml', () => {
     expect(html.indexOf('--ink')).toBeLessThan(html.indexOf('#hero'));
   });
 
+  it('tells the scene its shape and the room the captions take', () => {
+    const tall = buildAuthoredHtml({
+      scene: scene(),
+      sharedCss: '',
+      size: { width: 1080, height: 1920 },
+      durationSeconds: 4,
+      aspectRatio: '9:16',
+      captionFraction: 0.25,
+    });
+    expect(tall).toContain('data-aspect="9:16"');
+    expect(tall).toContain('--caption-space: 480px;');
+    expect(tall).toContain('{"aspectRatio":"9:16","width":1080,"height":1920,"captionSpace":480}');
+  });
+
   it('carries a content policy with no outside source, ahead of everything authored', () => {
     const policy = /Content-Security-Policy" content="([^"]+)"/.exec(html)![1]!;
     expect(policy).toContain("default-src 'none'");

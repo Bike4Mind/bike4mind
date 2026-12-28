@@ -20,14 +20,13 @@ import {
   type ProductionExportBridge,
   type ProductionExportSource,
 } from '@shared/productionExport';
-import type { clipPlacement } from './exportPlan';
+import type { DrawPicture } from '../clipFraming';
 import type { StereoBlock, StereoReader } from './mixAudio';
 
 /** A failure whose message is fit to show the user. */
 export class ExportError extends Error {}
 
 type ReadBridge = Pick<ProductionExportBridge, 'read'>;
-type Placement = ReturnType<typeof clipPlacement>;
 
 // Container times are rounded, so a frame's own timestamp can land a hair after the time asked for.
 const TIMESTAMP_SLACK_S = 0.001;
@@ -56,10 +55,10 @@ const openInput = (bridge: ReadBridge, fileId: string, source: ProductionExportS
     }),
   });
 
-/** One clip's picture. `drawNext` is called once per output frame of the clip, in order. */
+/** One clip's picture. `drawNext` is called once per output frame of the clip, in order; `paint` may draw it twice. */
 export interface PictureReader {
   size: StudioPixelSize;
-  drawNext(context: OffscreenCanvasRenderingContext2D, placement: Placement): Promise<void>;
+  drawNext(paint: (draw: DrawPicture) => void): Promise<void>;
   close(): void;
 }
 
@@ -90,11 +89,13 @@ async function openVideo(input: Input, { trimStartSec, frames, fps }: PictureTim
     const samples = new VideoSampleSink(track).samplesAtTimestamps(times());
     return {
       size,
-      async drawNext(context, { from, to }) {
+      async drawNext(paint) {
         const { value: sample } = await samples.next();
         if (!sample) return;
         try {
-          sample.draw(context, from.x, from.y, from.width, from.height, to.x, to.y, to.width, to.height);
+          paint((context, { from, to }) =>
+            sample.draw(context, from.x, from.y, from.width, from.height, to.x, to.y, to.width, to.height)
+          );
         } finally {
           sample.close();
         }
@@ -110,8 +111,10 @@ async function openVideo(input: Input, { trimStartSec, frames, fps }: PictureTim
   }
 }
 
-const drawImage = (context: OffscreenCanvasRenderingContext2D, image: CanvasImageSource, { from, to }: Placement) =>
-  context.drawImage(image, from.x, from.y, from.width, from.height, to.x, to.y, to.width, to.height);
+const drawImage =
+  (image: CanvasImageSource): DrawPicture =>
+  (context, { from, to }) =>
+    context.drawImage(image, from.x, from.y, from.width, from.height, to.x, to.y, to.width, to.height);
 
 async function openImage(bytes: Uint8Array<ArrayBuffer>, mimeType: string, fps: number): Promise<PictureReader> {
   if (mimeType === 'image/gif' || mimeType === 'image/webp') {
@@ -123,7 +126,7 @@ async function openImage(bytes: Uint8Array<ArrayBuffer>, mimeType: string, fps: 
   });
   return {
     size: { width: image.width, height: image.height },
-    drawNext: async (context, placement) => drawImage(context, image, placement),
+    drawNext: async paint => paint(drawImage(image)),
     close: () => image.close(),
   };
 }
@@ -149,7 +152,7 @@ async function openAnimatedImage(
     let drawn = 0;
     return {
       size: { width: image.displayWidth, height: image.displayHeight },
-      async drawNext(context, placement) {
+      async drawNext(paint) {
         const nowUs = (drawn++ * 1_000_000) / fps;
         while (nowUs >= shownUntilUs && index < lastIndex) {
           index++;
@@ -158,7 +161,7 @@ async function openAnimatedImage(
           // A zero duration would spin through the whole loop.
           shownUntilUs += Math.max(10_000, image.duration ?? 0);
         }
-        drawImage(context, image, placement);
+        paint(drawImage(image));
       },
       close() {
         image.close();

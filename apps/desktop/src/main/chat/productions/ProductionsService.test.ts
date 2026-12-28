@@ -1,3 +1,4 @@
+import type { ClipVariants } from '@shared/clipVariants';
 import { Readable } from 'node:stream';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { describe, expect, it, vi } from 'vitest';
@@ -493,6 +494,7 @@ describe('local media', () => {
   const store = (located: boolean) => ({
     locate: vi.fn(async () => (located ? { path: '/p/x.mp4', size: 1, mimeType: 'video/mp4' } : null)),
     url: vi.fn((productionId: string, fileId: string) => `b4m-production-media://media/${productionId}/${fileId}`),
+    variants: vi.fn(async (): Promise<ClipVariants> => ({})),
     removeProduction: vi.fn(async () => undefined),
     copy: vi.fn(async () => undefined),
   });
@@ -510,6 +512,22 @@ describe('local media', () => {
       }),
     });
     expect(files.getFile).not.toHaveBeenCalled();
+  });
+
+  it('gives the URL of the clip made for each aspect ratio', async () => {
+    const tall = `local_${'5'.repeat(32)}.mp4`;
+    const productionMedia = store(true);
+    productionMedia.variants.mockResolvedValue({ '16:9': LOCAL, '9:16': tall });
+    const { service } = setup({ productionMedia });
+    expect(await service.asset({ fileId: LOCAL, productionId: ID })).toMatchObject({
+      ok: true,
+      value: {
+        variants: {
+          '16:9': `b4m-production-media://media/${ID}/${LOCAL}`,
+          '9:16': `b4m-production-media://media/${ID}/${tall}`,
+        },
+      },
+    });
   });
 
   it('answers a local file that is not on this computer with no url, so the views fall back', async () => {

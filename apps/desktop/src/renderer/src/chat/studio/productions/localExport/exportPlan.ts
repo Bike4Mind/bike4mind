@@ -12,6 +12,7 @@ import {
   type StudioTimeline,
   type StudioVideoClip,
 } from '@bike4mind/common';
+import { isSameShape, keepsWholePicture, type Placement } from '../clipFraming';
 import { enabledTracks } from '../timelinePlayback';
 
 /** A clip snapped to the output's frames: `clip`'s times are the window's, so the playback helpers read it as is. */
@@ -55,22 +56,22 @@ export const encodedSize = ({ width, height }: StudioPixelSize): StudioPixelSize
   height: height - (height % 2),
 });
 
-type Rect = { x: number; y: number; width: number; height: number };
-
-/** Which part of the source (`from`, source pixels) is drawn where on the frame (`to`, frame pixels). */
+/** Where the clip's picture goes on the frame; `backdrop` when the space it leaves is filled with a copy of it. */
 export function clipPlacement(
-  clip: Pick<StudioVideoClip, 'fit' | 'crop'>,
+  clip: Pick<StudioVideoClip, 'fileId' | 'fit' | 'crop'>,
   aspectRatio: StudioOutputAspectRatio,
   source: StudioPixelSize,
   frame: StudioPixelSize
-): { from: Rect; to: Rect } {
-  if (clip.fit === 'contain') {
+): Placement & { backdrop?: boolean } {
+  const backdrop = keepsWholePicture(clip, aspectRatio) && !isSameShape(source, frame);
+  if (clip.fit === 'contain' || backdrop) {
     const scale = Math.min(frame.width / source.width, frame.height / source.height);
     const width = source.width * scale;
     const height = source.height * scale;
     return {
       from: { x: 0, y: 0, ...source },
       to: { x: (frame.width - width) / 2, y: (frame.height - height) / 2, width, height },
+      ...(backdrop ? { backdrop } : {}),
     };
   }
   return {

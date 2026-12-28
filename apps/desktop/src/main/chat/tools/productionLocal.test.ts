@@ -43,6 +43,7 @@ function setup(
   const generator: LocalGenerator = { id: 'fake', step: 'images', probe: async () => ({ available: true }), generate };
   const upload = vi.fn(async () => 'f'.repeat(24));
   const keep = vi.fn(async ({ mimeType }: { mimeType: string }, _options?: { standIn?: boolean }) => KEPT[mimeType]);
+  const keepVariants = vi.fn(async () => undefined);
   const locate = vi.fn(async () => null);
   const local: LocalProductionContext = {
     modes: { images: 'local', clips: 'local', voiceover: 'local' },
@@ -51,6 +52,7 @@ function setup(
     removeWorkDir: async () => undefined,
     upload,
     keep,
+    keepVariants,
     locate,
     isStandIn: async () => false,
     keyFrame: vi.fn(keyFrame),
@@ -67,7 +69,7 @@ function setup(
     client: { get: async () => composition, updateContent, runAction: vi.fn() },
     local,
   };
-  return { production, composition, generate, updateContent, upload, keep, local };
+  return { production, composition, generate, updateContent, upload, keep, keepVariants, local };
 }
 
 const savedShots = (updateContent: ReturnType<typeof vi.fn>) =>
@@ -284,6 +286,92 @@ describe('localClip', () => {
   });
 });
 
+describe('a clip for every selected shape', () => {
+  const inShapes = (...ratios: string[]) => {
+    const current = shot();
+    const made = setup(current);
+    (made.composition as unknown as { timeline: object }).timeline = {
+      outputs: ratios.map(aspectRatio => ({ aspectRatio })),
+    };
+    let count = 0;
+    made.keep.mockImplementation(async () => `local_${String(++count).repeat(32)}.mp4`);
+    return { ...made, current };
+  };
+  const kept = (n: number) => `local_${String(n).repeat(32)}.mp4`;
+
+  it('renders the template once per shape, each in a folder of its own, and records which file is which', async () => {
+    const { production, composition, current, generate, keepVariants, updateContent } = inShapes('16:9', '9:16', '1:1');
+    const ratio = vi.fn();
+    await localClip(production, composition, current, new AbortController().signal, false, { ratio });
+    expect(generate.mock.calls.map(([request]) => request.aspectRatio)).toEqual(['16:9', '9:16', '1:1']);
+    expect(new Set(generate.mock.calls.map(([request]) => request.workDir)).size).toBe(3);
+    expect(keepVariants).toHaveBeenCalledWith(kept(1), { '16:9': kept(1), '9:16': kept(2), '1:1': kept(3) });
+    expect(savedShots(updateContent)[0]).toMatchObject({ clipFileId: kept(1), fileIds: [kept(1)] });
+    expect(ratio.mock.calls).toEqual([
+      ['16:9', 1, 3],
+      ['9:16', 2, 3],
+      ['1:1', 3, 3],
+    ]);
+  });
+
+  it('renders one shape at a time', async () => {
+    const { production, composition, current, generate } = inShapes('16:9', '9:16', '1:1');
+    let running = 0;
+    generate.mockImplementation(async request => {
+      expect(++running).toBe(1);
+      await new Promise(resolve => setTimeout(resolve, 1));
+      running--;
+      return { path: `${request.workDir}/out`, mimeType: 'video/mp4' };
+    });
+    await localClip(production, composition, current, new AbortController().signal);
+    expect(generate).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['16:9', '9:16'])('keeps the others and reports it when %s fails', async broken => {
+    const { production, composition, current, generate, keepVariants } = inShapes('16:9', '9:16', '1:1');
+    generate.mockImplementation(async request => {
+      if (request.aspectRatio === broken) throw new Error('render crashed');
+      return { path: `${request.workDir}/out`, mimeType: 'video/mp4' };
+    });
+    const missing = vi.fn();
+    await localClip(production, composition, current, new AbortController().signal, false, { missing });
+    const rest = ['16:9', '9:16', '1:1'].filter(ratio => ratio !== broken);
+    expect(keepVariants).toHaveBeenCalledWith(kept(1), { [rest[0]!]: kept(1), [rest[1]!]: kept(2) });
+    expect(missing).toHaveBeenCalledWith(expect.stringContaining(`${broken} (render crashed)`));
+    expect(missing).toHaveBeenCalledWith(
+      expect.stringMatching(/studio_scene if it was not written for that.*reanimate: true.*Tell the user/)
+    );
+  });
+
+  it('fails the shot only when every shape fails', async () => {
+    const { production, composition, current, generate, keep } = inShapes('16:9', '9:16');
+    generate.mockRejectedValue(new Error('render crashed'));
+    await expect(localClip(production, composition, current, new AbortController().signal)).rejects.toThrow(
+      'render crashed'
+    );
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it('stops before the next shape and keeps nothing when the turn is stopped', async () => {
+    const { production, composition, current, generate, keep } = inShapes('16:9', '9:16');
+    const stop = new AbortController();
+    generate.mockImplementation(async request => {
+      stop.abort();
+      return { path: `${request.workDir}/out`, mimeType: 'video/mp4' };
+    });
+    await expect(localClip(production, composition, current, stop.signal)).rejects.toThrow();
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it('makes one key frame, in the first shape', async () => {
+    const { production, composition, current, generate, keepVariants } = inShapes('9:16', '16:9');
+    await localTake(production, composition, current, new AbortController().signal);
+    expect(generate.mock.calls.map(([request]) => request.aspectRatio)).toEqual(['9:16']);
+    expect(keepVariants).not.toHaveBeenCalled();
+  });
+});
+
 describe('a shot with a scene the director wrote', () => {
   const authoring = (prepared: Partial<PreparedScene> | { reason: string }) => {
     const prepare = vi.fn(async () => prepared as PreparedScene);
@@ -296,8 +384,8 @@ describe('a shot with a scene the director wrote', () => {
     const { production, composition, generate, keep, local, upload } = setup(current);
     local.scenes = authoring({ render: async () => '/tmp/work/clip.mp4' }).scenes;
     const onTemplate = vi.fn();
-    await localClip(production, composition, current, signal(), false, onTemplate);
-    expect(keep).toHaveBeenCalledWith({ path: '/tmp/work/clip.mp4', mimeType: 'video/mp4' });
+    await localClip(production, composition, current, signal(), false, { template: onTemplate });
+    expect(keep).toHaveBeenCalledWith({ path: '/tmp/work/clip.mp4', mimeType: 'video/mp4' }, undefined);
     expect(generate).not.toHaveBeenCalled();
     expect(onTemplate).not.toHaveBeenCalled();
     expect(upload).not.toHaveBeenCalled();
@@ -334,9 +422,18 @@ describe('a shot with a scene the director wrote', () => {
     const { production, composition, generate, local } = setup(current);
     local.scenes = authoring(prepared).scenes;
     const onTemplate = vi.fn();
-    await localClip(production, composition, current, signal(), false, onTemplate);
+    await localClip(production, composition, current, signal(), false, { template: onTemplate });
     expect(generate).toHaveBeenCalledTimes(1);
     expect(onTemplate).toHaveBeenCalledWith(expect.stringMatching(reason));
+  });
+
+  it('announces each shape once when the shot has no scene of its own', async () => {
+    const current = shot();
+    const { production, composition, local } = setup(current);
+    local.scenes = authoring({ reason: 'no scene was written for this shot.' }).scenes;
+    const ratio = vi.fn();
+    await localClip(production, composition, current, signal(), false, { ratio });
+    expect(ratio.mock.calls).toEqual([['9:16', 1, 1]]);
   });
 
   it('says why when scenes are off altogether', async () => {
@@ -344,7 +441,7 @@ describe('a shot with a scene the director wrote', () => {
     const { production, composition, local } = setup(current);
     local.scenesOff = 'no project folder is linked.';
     const onTemplate = vi.fn();
-    await localClip(production, composition, current, signal(), false, onTemplate);
+    await localClip(production, composition, current, signal(), false, { template: onTemplate });
     expect(onTemplate).toHaveBeenCalledWith('no project folder is linked.');
   });
 

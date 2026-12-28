@@ -88,6 +88,36 @@ describe('ProductionMediaStore', () => {
     expect(await store.locate(OTHER, fileId)).not.toBeNull();
   });
 
+  it('keeps the shapes of a clip across a restart, copies them with it and removes them with the production', async () => {
+    const { store, source, base } = await setup();
+    const wide = await store.keep(PRODUCTION, source, 'video/mp4');
+    const tall = await store.keep(PRODUCTION, source, 'video/mp4');
+    const variants = { '16:9': wide, '9:16': tall };
+    expect(await store.variants(PRODUCTION, wide)).toEqual({});
+    await store.writeVariants(PRODUCTION, wide, variants);
+    const restarted = new ProductionMediaStore(base, SCOPE);
+    expect(await restarted.variants(PRODUCTION, wide)).toEqual(variants);
+
+    await store.copy(PRODUCTION, OTHER, [wide]);
+    await store.removeProduction(PRODUCTION);
+    expect(await store.variants(PRODUCTION, wide)).toEqual({});
+    expect(await store.variants(OTHER, wide)).toEqual(variants);
+    expect(await store.locate(OTHER, tall)).not.toBeNull();
+  });
+
+  it('leaves out a shape whose file is gone or whose record is not a kept file', async () => {
+    const { store, source, base } = await setup();
+    const wide = await store.keep(PRODUCTION, source, 'video/mp4');
+    const tall = await store.keep(PRODUCTION, source, 'video/mp4');
+    await store.writeVariants(PRODUCTION, wide, { '16:9': wide, '9:16': tall, '1:1': '../../secret.mp4' });
+    await unlink((await store.locate(PRODUCTION, tall))!.path);
+    expect(await store.variants(PRODUCTION, wide)).toEqual({ '16:9': wide });
+    await writeFile(join(base, SCOPE, PRODUCTION, `${wide}.variants.json`), '{broken');
+    expect(await store.variants(PRODUCTION, wide)).toEqual({});
+    await writeFile(join(base, SCOPE, PRODUCTION, `${wide}.variants.json`), 'null');
+    expect(await store.variants(PRODUCTION, wide)).toEqual({});
+  });
+
   it('marks a stand-in clip, and carries the mark to a copy', async () => {
     const { store, source, base } = await setup();
     const standIn = await store.keep(PRODUCTION, source, 'video/mp4', { standIn: true });

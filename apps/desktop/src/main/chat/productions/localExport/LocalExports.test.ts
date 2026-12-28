@@ -103,6 +103,21 @@ describe('LocalExports', () => {
     expect(await readFile(kept.path, 'utf8')).toBe('finished video');
   });
 
+  it('plays the file made for each size, and the clip itself where there is none', async () => {
+    const { root, store, clip, render, start, settled } = await setup();
+    const tall = await store.keep(PRODUCTION, join(root, 'work', 'clip.mp4'), 'video/mp4');
+    await store.writeVariants(PRODUCTION, clip, { '9:16': tall });
+    const jobs = await start(['wide', 'tall']);
+    await settled(jobs[1].id, 'succeeded');
+    const played = render.mock.calls.map(([{ job }]) =>
+      job.timeline.tracks.flatMap(track => (track.kind === 'video' ? track.clips.map(({ fileId }) => fileId) : []))
+    );
+    expect(played).toEqual([[clip], [tall]]);
+    const { job, paths } = render.mock.calls[1]![0];
+    expect(job.sources[tall]).toBeDefined();
+    expect(paths.get(tall)).toBe((await store.locate(PRODUCTION, tall))?.path);
+  });
+
   it('keeps a size queued until its own render begins', async () => {
     const { render, events, start, settled } = await setup();
     const [first, second] = await start(['wide', 'tall']);

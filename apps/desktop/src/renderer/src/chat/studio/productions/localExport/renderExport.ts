@@ -11,6 +11,7 @@ import {
   type StreamTargetChunk,
 } from 'mediabunny';
 import type { ProductionExportBridge } from '@shared/productionExport';
+import { backdropSize, paintBackdrop } from '../clipFraming';
 import { clipFadeGain } from '../timelinePlayback';
 import { captionPicture } from './captionPicture';
 import { buildExportPlan, clipPlacement, encodedSize, isShownAt, type PlacedClip } from './exportPlan';
@@ -54,6 +55,10 @@ export async function renderExport(bridge: ProductionExportBridge): Promise<void
   const context = canvas.getContext('2d', { alpha: false });
   if (!context) throw new Error('No canvas to draw the export on');
   context.imageSmoothingQuality = 'high';
+  const backdropArea = backdropSize(output);
+  const backdropCanvas = new OffscreenCanvas(backdropArea.width, backdropArea.height);
+  const backdropContext = backdropCanvas.getContext('2d');
+  if (!backdropContext) throw new Error('No canvas to draw the backdrop on');
 
   const file = new Output({
     format: new Mp4OutputFormat({ fastStart: 'reserve' }),
@@ -99,7 +104,23 @@ export async function renderExport(bridge: ProductionExportBridge): Promise<void
         pictures.set(placed, picture);
       }
       context.globalAlpha = clipFadeGain(clip, (frame * 1000) / fps);
-      await picture.drawNext(context, clipPlacement(clip, output.aspectRatio, picture.size, size));
+      const { backdrop, ...placement } = clipPlacement(clip, output.aspectRatio, picture.size, size);
+      const source = picture.size;
+      await picture.drawNext(draw => {
+        if (backdrop) {
+          paintBackdrop(backdropContext, draw, source);
+          const { x, y, width, height } = placement.to;
+          context.save();
+          // Only around the picture: under it, a fading clip would show the backdrop through.
+          context.beginPath();
+          context.rect(0, 0, size.width, size.height);
+          context.rect(x, y, width, height);
+          context.clip('evenodd');
+          context.drawImage(backdropCanvas, 0, 0, size.width, size.height);
+          context.restore();
+        }
+        draw(context, placement);
+      });
     }
     context.globalAlpha = 1;
     for (const placed of plan.captions) {

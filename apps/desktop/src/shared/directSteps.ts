@@ -90,6 +90,8 @@ export interface DirectorPricing {
   holdCredits: number | null;
   /** Rough credits to study a linked project and write one shot's local scene; null or absent when unpriced. */
   sceneCredits?: number | null;
+  /** Rough credits each aspect ratio after the first adds to one shot's scene. */
+  sceneRatioCredits?: number | null;
 }
 
 /** What the account can make, read in main; a null list could not be read and counts as usable. */
