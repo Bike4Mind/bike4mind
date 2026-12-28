@@ -27,7 +27,7 @@ packages:
 # Moved from package.json "pnpm": pnpm 11+ ignores that block, and Dependabot runs pnpm 12.
 overrides:
   # Every override says why it exists and what lets it go. Remove one when deleting it and
-  # running `pnpm install --lockfile-only` leaves the lockfile unchanged.
+  # running `pnpm install --lockfile-only` changes no resolved version you need to hold.
 
   # One esbuild for tsx, vite and @serwist/turbopack; without it a second 0.25 toolchain installs.
   "esbuild": "0.28.1"
@@ -52,7 +52,7 @@ overrides:
   "katex@<0.18.2": "0.18.10"
   # @serwist still resolves an older browserslist 4 (#2413).
   "browserslist@>=4.0.0 <5.0.0": "^4.28.7"
-  # A dependent still resolves an older js-yaml 5 (#2413).
+  # markdownlint-cli still resolves an older js-yaml 5 (#2413).
   "js-yaml@>=5.0.0 <6.0.0": "^5.2.2"
   # Holds the dual-published v10 so CJS requires of sanitize-html load (#2946).
   "htmlparser2@>=11.0.0": "^10.1.0"

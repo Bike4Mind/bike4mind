@@ -52,7 +52,8 @@ function collectComments(blockLines) {
       if (pending.length > 0) {
         const key = unquote(m[1]);
         byKey.set(key, pending);
-        if (!byName.has(packageName(key))) byName.set(packageName(key), { key, comment: pending });
+        const name = packageName(key);
+        byName.set(name, [...(byName.get(name) ?? []), { key, comment: pending }]);
       }
       pending = [];
     }
@@ -72,8 +73,10 @@ export function renderOverrides(text, overrides) {
   const emitted = new Set();
   const block = ['overrides:', ...header];
   for (const [key, value] of Object.entries(overrides)) {
-    const fallback = byName.get(packageName(key));
-    const comment = byKey.get(key) ?? (fallback && !(fallback.key in overrides) ? fallback.comment : undefined);
+    const fallback = byName
+      .get(packageName(key))
+      ?.find(candidate => !(candidate.key in overrides) && !emitted.has(candidate.comment));
+    const comment = byKey.get(key) ?? fallback?.comment;
     if (comment && !emitted.has(comment)) {
       block.push(...comment);
       emitted.add(comment);
