@@ -3,6 +3,7 @@ import {
   normalizeDirectorSteps,
   sameDirectorSteps,
   withDirectorProduct,
+  type StudioCompositionBrief,
   type StudioCompositionResponse,
 } from '@bike4mind/common';
 import type { ChatSessionSummary } from '@shared/chat';
@@ -18,8 +19,11 @@ import {
 import { IPC_CHANNELS } from '@shared/ipc';
 import {
   productionDirectRequestSchema,
+  productionDirectSaveSchema,
   productionRefSchema,
+  type ProductionContextFile,
   type ProductionDirectRequest,
+  type ProductionDirectSave,
   type ProductionDirectStart,
   type ProductionDirectState,
   type ProductionRef,
@@ -48,6 +52,14 @@ export interface DirectDeps {
   saveVoice?(id: string, voice: string): Promise<void>;
   /** Which steps a local generator can run on this computer (registry.ts probeLocalSteps). */
   probeLocal?(): Promise<DirectLocalSteps>;
+  /** Replaces the brief whole, so callers pass it merged. */
+  saveBrief?(id: string, brief: StudioCompositionBrief): Promise<unknown>;
+  /** The product context files, kept on this computer. */
+  readFiles?(id: string): Promise<ProductionContextFile[]>;
+  saveFiles?(id: string, files: ProductionContextFile[]): Promise<void>;
+  /** The brief the last run was started from, kept on this computer. */
+  readDirectedBrief?(id: string): Promise<string | undefined>;
+  saveDirectedBrief?(id: string, brief: string): Promise<void>;
   warn?(line: string): void;
 }
 
@@ -69,6 +81,13 @@ export function directedSessionFor(sessions: readonly ChatSessionSummary[], prod
   );
 }
 
+/** An ad's product images saved on the production. */
+function savedProductIds({ template, brandKit, brief }: ProductionRead): string[] {
+  if (template === 'short_film') return [];
+  const ids = [...brandKit.productFileIds, ...(brief.productFileId ? [brief.productFileId] : [])];
+  return [...new Set(ids)];
+}
+
 export function createDirect(deps: DirectDeps) {
   const warned =
     <T>(what: string, fallback: T) =>
@@ -85,10 +104,52 @@ export function createDirect(deps: DirectDeps) {
     if (localDirectSteps(usable).join() === localDirectSteps(modes).join()) return;
     await deps.saveModes(id, usable).catch(warned('save the step choices', undefined));
   };
+  const saveSteps = async (composition: ProductionRead, steps: ProductionDirectSave['steps']) => {
+    if (steps && !sameDirectorSteps(steps, composition.directorSteps)) {
+      await deps.saveSteps(composition.id, normalizeDirectorSteps(steps));
+    }
+  };
+  const removeProduct = async ({ id, brandKit, brief }: ProductionRead, fileId: string) => {
+    if (brandKit.productFileIds.includes(fileId)) {
+      const productFileIds = brandKit.productFileIds.filter(other => other !== fileId);
+      await deps.saveBrandKit?.(id, { ...brandKit, productFileIds });
+    }
+    if (brief.productFileId === fileId) {
+      const { productFileId: _removed, ...rest } = brief;
+      await deps.saveBrief?.(id, rest);
+    }
+  };
+  // Shots made before this computer remembered a brief belong to the saved one, read before any later edit.
+  const seedDirectedBrief = async ({ id, shots, brief }: ProductionRead) => {
+    if (!brief.summary || !shots?.length || !deps.readDirectedBrief) return;
+    if ((await deps.readDirectedBrief(id)) === undefined) await deps.saveDirectedBrief?.(id, brief.summary);
+  };
   return {
+    save: (request: ProductionDirectSave): Promise<ProductionsResult<null>> =>
+      settle(async () => {
+        const { id, brief, steps, voice, files, removeProductId } = request;
+        const modes = request.modes && normalizeDirectStepModes(request.modes);
+        const local = !!modes && localDirectSteps(modes).length > 0;
+        if (brief !== undefined || steps || removeProductId || local) {
+          let composition = await deps.getProduction(id);
+          if (brief !== undefined && brief !== (composition.brief.summary ?? '')) {
+            const { summary: _previous, ...rest } = composition.brief;
+            const next = brief ? { ...rest, summary: brief } : rest;
+            await deps.saveBrief?.(id, next);
+            composition = { ...composition, brief: next };
+          }
+          if (local) requireLocalMediaSupport(composition);
+          await saveSteps(composition, steps);
+          if (removeProductId) await removeProduct(composition, removeProductId);
+        }
+        if (modes) await deps.saveModes?.(id, modes);
+        if (voice) await deps.saveVoice?.(id, voice);
+        if (files) await deps.saveFiles?.(id, files);
+        return null;
+      }),
     state: (ref: ProductionRef): Promise<ProductionsResult<ProductionDirectState>> =>
       settle(async () => {
-        const [composition, sessions, pricing, modes, voice, local, localImageBackend] = await Promise.all([
+        const [composition, sessions, pricing, modes, voice, local, localImageBackend, files] = await Promise.all([
           deps.getProduction(ref.id),
           deps.listSessions(),
           deps.pricing(),
@@ -96,7 +157,12 @@ export function createDirect(deps: DirectDeps) {
           deps.readVoice?.(ref.id).catch(warned('read the saved voice', undefined)),
           deps.probeLocal?.().catch(warned('check the local generators', undefined)),
           deps.localImageBackend?.().catch(() => null),
+          deps.readFiles?.(ref.id).catch(warned('read the saved context files', [])),
         ]);
+        await seedDirectedBrief(composition).catch(warned('remember the brief', undefined));
+        const productFileIds = savedProductIds(composition);
+        // An image once put on the production and since removed there is gone from the context too.
+        const context = (files ?? []).filter(file => !file.saved || productFileIds.includes(file.fileId));
         const existing = directedSessionFor(sessions, ref.id);
         return {
           session: existing ? { sessionId: existing.id, title: existing.title } : null,
@@ -109,6 +175,8 @@ export function createDirect(deps: DirectDeps) {
           ...(voice ? { voice } : {}),
           ...(local ? { local } : {}),
           ...(localImageBackend !== undefined && { localImageBackend }),
+          ...(productFileIds.length > 0 ? { productFileIds } : {}),
+          ...(context.length > 0 ? { files: context } : {}),
         };
       }),
     start: (request: ProductionDirectRequest): Promise<ProductionsResult<ProductionDirectStart>> =>
@@ -129,10 +197,15 @@ export function createDirect(deps: DirectDeps) {
             kitChanged = true;
           }
         }
+        const directedBrief = await deps
+          .readDirectedBrief?.(composition.id)
+          .catch(warned('read the last directed brief', undefined));
+        const summary = request.brief.trim();
         const saveRemote = async () => {
-          if (request.steps && !sameDirectorSteps(request.steps, composition.directorSteps)) {
-            await deps.saveSteps(composition.id, normalizeDirectorSteps(request.steps));
+          if (summary !== (composition.brief.summary ?? '')) {
+            await deps.saveBrief?.(composition.id, { ...composition.brief, summary });
           }
+          await saveSteps(composition, request.steps);
           if (kitChanged) await deps.saveBrandKit?.(composition.id, kit);
         };
         const saveLocal = async () => {
@@ -142,6 +215,16 @@ export function createDirect(deps: DirectDeps) {
         await Promise.all([saveRemote(), saveLocal()]);
         if (modes) void keepUsableModes(composition.id, modes);
         const session = await deps.createDirectedSession(composition.id, directSessionTitle(request.brief));
+        const remember = async () => {
+          await deps.saveDirectedBrief?.(composition.id, summary);
+          if (images.length === 0 || !deps.readFiles) return;
+          const files = await deps.readFiles(composition.id);
+          await deps.saveFiles?.(
+            composition.id,
+            files.map(file => (images.includes(file.fileId) ? { ...file, saved: true } : file))
+          );
+        };
+        await remember().catch(warned('remember this run', undefined));
         const context = request.contextFileIds ?? [];
         const contextLine =
           context.length > 0
@@ -150,8 +233,12 @@ export function createDirect(deps: DirectDeps) {
         return {
           sessionId: session.id,
           prompt:
-            buildDirectPrompt({ ...composition, brandKit: kit }, request.brief, request.productFileId ?? images[0]) +
-            contextLine,
+            buildDirectPrompt(
+              { ...composition, brandKit: kit },
+              request.brief,
+              request.productFileId ?? images[0],
+              directedBrief
+            ) + contextLine,
         };
       }),
   };
@@ -164,5 +251,8 @@ export function registerDirect(ipc: Pick<IpcMain, 'handle'>, deps: DirectDeps): 
   );
   ipc.handle(IPC_CHANNELS.productionsDirectStart, (_event, raw: unknown) =>
     direct.start(productionDirectRequestSchema.parse(raw))
+  );
+  ipc.handle(IPC_CHANNELS.productionsDirectSave, (_event, raw: unknown) =>
+    direct.save(productionDirectSaveSchema.parse(raw))
   );
 }

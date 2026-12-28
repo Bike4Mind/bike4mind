@@ -691,8 +691,18 @@ function ProductionEditor({
         }
       }
     : undefined;
+  // Each restarts one planning panel from the saved production after the other place changed what it shows.
+  const [briefRevision, setBriefRevision] = useState(0);
+  const [kitRevision, setKitRevision] = useState(0);
+  const flushBrief = useRef<(() => Promise<string | null>) | null>(null);
   const launcher = useDirectLauncher({
     productionId: id,
+    beforeOpen: async () => (await flushBrief.current?.()) ?? null,
+    onClosed: () =>
+      void refresh().then(() => {
+        setBriefRevision(value => value + 1);
+        setKitRevision(value => value + 1);
+      }),
     onDirected: direct ?? (() => undefined),
     // The brand kit changed under the open panels, so their drafts start again from the saved copy.
     onProjectImported: next => {
@@ -898,8 +908,15 @@ function ProductionEditor({
                   lands, so anything typed during the run would be thrown away. */}
               <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
                 <BriefPanel
-                  key={`brief-${revision}`}
+                  key={`brief-${revision}-${briefRevision}`}
                   api={api}
+                  directApi={window.b4m.productionDirect}
+                  flushRef={flushBrief}
+                  onKitChanged={async next => {
+                    if (next) plannedSave(next);
+                    else await refresh();
+                    setKitRevision(value => value + 1);
+                  }}
                   detail={detail}
                   onSaved={plannedSave}
                   paused={planningPaused}
@@ -908,7 +925,7 @@ function ProductionEditor({
               </fieldset>
               <fieldset disabled={planningPaused} style={PLANNING_FIELDSET_STYLE}>
                 <BrandKitPanel
-                  key={`kit-${revision}`}
+                  key={`kit-${revision}-${kitRevision}`}
                   api={api}
                   detail={detail}
                   onSaved={plannedSave}

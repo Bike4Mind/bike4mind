@@ -336,6 +336,7 @@ export const IPC_CHANNELS = {
   productionsReveal: 'productions:reveal',
   productionsDirectState: 'productions:direct-state',
   productionsDirectStart: 'productions:direct-start',
+  productionsDirectSave: 'productions:direct-save',
   productionsUpdateBrief: 'productions:update-brief',
   productionsUpdateBrandKit: 'productions:update-brand-kit',
   productionsLibraryImages: 'productions:library-images',

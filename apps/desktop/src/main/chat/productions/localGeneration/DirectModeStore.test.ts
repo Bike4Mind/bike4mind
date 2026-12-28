@@ -52,3 +52,19 @@ describe('DirectModeStore', () => {
     expect(await readFile(path, 'utf8')).toBe('{');
   });
 });
+
+describe('DirectModeStore context and last brief', () => {
+  it('keeps the context files and last directed brief across a restart, beside the modes', async () => {
+    const path = join(await mkdtemp(join(tmpdir(), 'direct-context-')), 'modes.json');
+    const id = 'a'.repeat(24);
+    const files = [{ fileId: 'b'.repeat(24), name: 'spec.pdf', image: false }];
+    const store = new DirectModeStore(path);
+    await store.writeFiles(id, files);
+    await store.writeDirectedBrief(id, 'A shoe ad');
+    await store.write(id, { images: 'local' });
+    const reopened = new DirectModeStore(path);
+    expect(await reopened.readFiles(id)).toEqual(files);
+    expect(await reopened.readDirectedBrief(id)).toBe('A shoe ad');
+    expect(await reopened.read(id)).toEqual({ images: 'local' });
+  });
+});

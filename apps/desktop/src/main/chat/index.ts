@@ -789,6 +789,11 @@ export function registerChat(
     saveVoice: (id, voice) => directModes.writeVoice(id, voice),
     probeLocal: () => probeLocalSteps(),
     warn: line => logger.warn(line),
+    saveBrief: async (id, brief) => directClient().updateContent(id, { brief }, 'Saving the brief'),
+    readFiles: id => directModes.readFiles(id),
+    saveFiles: (id, files) => directModes.writeFiles(id, files),
+    readDirectedBrief: id => directModes.readDirectedBrief(id),
+    saveDirectedBrief: (id, brief) => directModes.writeDirectedBrief(id, brief),
     saveBrandKit: async (id, brandKit) => directClient().updateContent(id, { brandKit }, 'Saving the product images'),
     pricing: () =>
       readDirectPricing(

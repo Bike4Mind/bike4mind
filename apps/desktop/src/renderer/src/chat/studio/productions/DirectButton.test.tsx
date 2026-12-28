@@ -12,7 +12,8 @@ import type {
   ProductionsApi,
   ProductionsResult,
 } from '@shared/productions';
-import { DirectButton, useDirectLauncher, withProjectBrief, type OnDirected } from './DirectButton';
+import { DirectButton, useDirectLauncher, type OnDirected } from './DirectButton';
+import { withProjectBrief } from './DirectFields';
 
 window.matchMedia ??= ((query: string) => ({
   matches: false,
@@ -69,6 +70,7 @@ function api(initial: ProductionDirectState) {
   return {
     state: vi.fn(async () => ok(initial)),
     start: vi.fn(async () => ok({ sessionId: 'fresh', prompt: 'Direct this production: shoe' })),
+    save: vi.fn(async () => ok(null)),
   } satisfies ProductionDirectApi;
 }
 
@@ -623,6 +625,36 @@ describe('DirectButton', () => {
     expect(withProjectBrief('Mine\n\nProj', 'Proj')).toBe('Mine\n\nProj');
   });
 
+  it('shows saved product images and context files, and removes them where they are saved', async () => {
+    const doc = 'd'.repeat(24);
+    const files = [{ fileId: doc, name: 'spec.pdf', image: false }];
+    const directApi = api(state({ brief: 'A shoe ad', productFileIds: [PHOTO], files }));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    const list = () => byTestId('studio-production-direct-context-list')?.textContent;
+    expect(list()).toContain('Product image');
+    expect(list()).toContain('spec.pdf');
+    await click(`studio-production-direct-context-remove-${PHOTO}-btn`);
+    expect(directApi.save).toHaveBeenCalledWith({ id: ID, removeProductId: PHOTO });
+    await click(`studio-production-direct-context-remove-${doc}-btn`);
+    expect(directApi.save).toHaveBeenLastCalledWith({ id: ID, files: [] });
+    expect(list()).toBeUndefined();
+  });
+
+  it('keeps what was edited when the dialog is cancelled, and saves nothing untouched', async () => {
+    const directApi = api(state({ brief: 'A shoe ad' }));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-cancel-btn');
+    expect(directApi.save).not.toHaveBeenCalled();
+    await click('studio-production-direct-btn');
+    type('studio-production-direct-brief-input', 'A better ad');
+    await expand();
+    await click('studio-production-direct-step-music-checkbox');
+    await click('studio-production-direct-cancel-btn');
+    expect(directApi.save).toHaveBeenCalledWith({ id: ID, brief: 'A better ad', steps: { music: false } });
+  });
+
   it('removes a file before starting', async () => {
     const directApi = api(state({ brief: 'A shoe ad' }));
     await render(directApi);
@@ -674,6 +706,7 @@ describe('DirectButton', () => {
     const directApi = {
       state: vi.fn(async () => ok(state({ brief: 'x' }))),
       start: vi.fn(async () => ({ ok: false as const, error: { kind: 'failed' as const, message: 'Nope' } })),
+      save: vi.fn(async () => ok(null)),
     };
     const onDirected = await render(directApi);
     await click('studio-production-direct-btn');

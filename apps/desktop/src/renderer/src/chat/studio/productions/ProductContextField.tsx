@@ -19,6 +19,7 @@ type ContextApi = Pick<
 
 /** Product context for Direct: one control for files and a folder, by native dialog or drop, with a removable list. */
 export function ProductContextField({
+  idPrefix = 'studio-production-direct',
   productionId,
   api,
   disabled = false,
@@ -30,6 +31,7 @@ export function ProductContextField({
   onProjectImported,
   onFolderChange,
 }: {
+  idPrefix?: string;
   productionId: string;
   api: ContextApi;
   disabled?: boolean;
@@ -127,13 +129,12 @@ export function ProductContextField({
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
       sx={{
-        border: '1px dashed',
-        borderColor: dragging ? studioColor('accent') : 'transparent',
+        outline: '1px dashed',
+        outlineColor: dragging ? studioColor('accent') : 'transparent',
+        outlineOffset: '0.25rem',
         borderRadius: 'sm',
-        p: 0.5,
-        mx: -0.5,
       }}
-      data-testid="studio-production-direct-context-field"
+      data-testid={`${idPrefix}-context-field`}
     >
       <Stack direction="row" spacing={1} alignItems="center">
         <Button
@@ -143,7 +144,7 @@ export function ProductContextField({
           loading={busy}
           disabled={disabled || projectBusy}
           onClick={() => void add()}
-          data-testid="studio-production-direct-context-add-btn"
+          data-testid={`${idPrefix}-context-add-btn`}
         >
           Add files or a folder
         </Button>
@@ -152,7 +153,7 @@ export function ProductContextField({
         </Typography>
       </Stack>
       {(files.length > 0 || folder) && (
-        <Stack spacing={0.5} data-testid="studio-production-direct-context-list">
+        <Stack spacing={0.5} data-testid={`${idPrefix}-context-list`}>
           {folder && (
             <Stack direction="row" spacing={1} alignItems="center">
               <Typography level="body-xs" sx={{ flex: 1, wordBreak: 'break-all' }}>
@@ -164,7 +165,7 @@ export function ProductContextField({
                 disabled={disabled || working}
                 aria-label="Remove folder"
                 onClick={() => void removeFolder()}
-                data-testid="studio-production-direct-context-folder-remove-btn"
+                data-testid={`${idPrefix}-context-folder-remove-btn`}
               >
                 <CloseIcon />
               </IconButton>
@@ -178,7 +179,7 @@ export function ProductContextField({
                   fileId={file.fileId}
                   label={file.name}
                   size={32}
-                  testId={`studio-production-direct-context-thumb-${file.fileId}`}
+                  testId={`${idPrefix}-context-thumb-${file.fileId}`}
                 />
               ) : (
                 <Box sx={{ width: 32, textAlign: 'center' }}>
@@ -194,7 +195,7 @@ export function ProductContextField({
                 disabled={disabled || busy}
                 aria-label={`Remove ${file.name}`}
                 onClick={() => updateFiles(files.filter(other => other.fileId !== file.fileId))}
-                data-testid={`studio-production-direct-context-remove-${file.fileId}-btn`}
+                data-testid={`${idPrefix}-context-remove-${file.fileId}-btn`}
               >
                 <CloseIcon />
               </IconButton>
@@ -218,17 +219,13 @@ export function ProductContextField({
         <Typography
           level="body-xs"
           sx={{ color: studioColor('text-muted') }}
-          data-testid="studio-production-direct-context-progress"
+          data-testid={`${idPrefix}-context-progress`}
         >
           Adding...
         </Typography>
       )}
       {error && (
-        <Typography
-          level="body-xs"
-          sx={{ color: studioColor('danger') }}
-          data-testid="studio-production-direct-context-error"
-        >
+        <Typography level="body-xs" sx={{ color: studioColor('danger') }} data-testid={`${idPrefix}-context-error`}>
           {error}
         </Typography>
       )}

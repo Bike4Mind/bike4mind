@@ -6,10 +6,12 @@ export function KokoroVoiceSelect({
   value,
   onChange,
   disabled,
+  testId,
 }: {
   value: string;
   onChange: (voice: string) => void;
   disabled: boolean;
+  testId: string;
 }) {
   return (
     <Select
@@ -17,8 +19,8 @@ export function KokoroVoiceSelect({
       value={value}
       disabled={disabled}
       onChange={(_event, next) => next && onChange(next)}
-      sx={{ ml: 3.5, mt: 0.5, maxWidth: 260 }}
-      slotProps={{ button: { 'data-testid': 'studio-production-direct-voice-select' } }}
+      sx={{ maxWidth: '16.25rem' }}
+      slotProps={{ button: { 'data-testid': testId } }}
     >
       {KOKORO_VOICES.map(voice => (
         <Option key={voice.id} value={voice.id}>
