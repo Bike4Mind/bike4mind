@@ -161,7 +161,7 @@ const missingMessage = ({ made, failed }: Rendered): string | undefined =>
     ? `its clip was not made in ${failed.map(({ ratio, error }) => `${ratio} (${errorText(error).slice(0, MISSING_REASON_MAX_CHARS)})`).join(', ')}; there ` +
       `the ${made[0]!.ratio} picture is shown whole over a blurred background. To try again, first submit its scene with ` +
       'studio_scene if it was not written for that aspect ratio, then call production_generate_shot with reanimate: ' +
-      'true for this shot'
+      'true for this shot. Tell the user at the end about any that are still missing'
     : undefined;
 
 /**

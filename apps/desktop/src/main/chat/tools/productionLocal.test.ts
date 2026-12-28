@@ -339,7 +339,7 @@ describe('a clip for every selected shape', () => {
     expect(keepVariants).toHaveBeenCalledWith(kept(1), { [rest[0]!]: kept(1), [rest[1]!]: kept(2) });
     expect(missing).toHaveBeenCalledWith(expect.stringContaining(`${broken} (render crashed)`));
     expect(missing).toHaveBeenCalledWith(
-      expect.stringMatching(/studio_scene if it was not written for that.*reanimate: true/)
+      expect.stringMatching(/studio_scene if it was not written for that.*reanimate: true.*Tell the user/)
     );
   });
 
