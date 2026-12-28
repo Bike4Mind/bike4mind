@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
-const { listExplorePages, countMembersOnlyPages, baseApiOptions, middlewares } = vi.hoisted(() => ({
+const { listExplorePages, viewerTeamId, countMembersOnlyPages, baseApiOptions, middlewares } = vi.hoisted(() => ({
   listExplorePages: vi.fn(async () => ({ items: [], nextSkip: null })),
+  viewerTeamId: vi.fn(async (): Promise<string | null> => 'team-1'),
   countMembersOnlyPages: vi.fn(async () => 2),
   baseApiOptions: [] as unknown[],
   middlewares: [] as unknown[],
@@ -23,6 +24,7 @@ vi.mock('@server/middlewares/baseApi', () => ({
   },
 }));
 vi.mock('@server/services/publish/listExplorePages', () => ({ listExplorePages }));
+vi.mock('@server/services/publish/viewerTeam', () => ({ viewerTeamId }));
 vi.mock('@server/services/publish/exploreAudience', () => ({ countMembersOnlyPages }));
 vi.mock('@server/services/publish/exploreAccess', () => ({
   requireExploreAccess: () => ({ requiresFeature: 'EnableExplore' }),
@@ -38,7 +40,10 @@ const call = async (query: Record<string, string>, user: { id: string } | null =
 };
 
 describe('GET /api/explore', () => {
-  beforeEach(() => listExplorePages.mockClear());
+  beforeEach(() => {
+    listExplorePages.mockClear();
+    countMembersOnlyPages.mockClear();
+  });
 
   it('is for signed-in app sessions only', () => {
     expect(baseApiOptions[0]).toMatchObject({ auth: 'jwtOnly', allowedMethods: ['GET'] });
@@ -55,7 +60,20 @@ describe('GET /api/explore', () => {
     expect(res.getHeader('Cache-Control')).toBe('private, no-store');
     expect(listExplorePages).toHaveBeenCalledWith({
       viewerId: 'viewer-1',
+      teamId: null,
       query: { tab: 'new', period: 'day', limit: 12, skip: 0, q: 'maps' },
+    });
+  });
+
+  it("lists the team on the caller's own account, whatever team the request names", async () => {
+    const user = { id: 'viewer-1', organizationId: 'team-1' };
+    await call({ tab: 'team', teamId: 'team-2', organizationId: 'team-2' }, user);
+
+    expect(viewerTeamId).toHaveBeenCalledWith(user);
+    expect(listExplorePages).toHaveBeenCalledWith({
+      viewerId: 'viewer-1',
+      teamId: 'team-1',
+      query: { tab: 'team', period: 'day', limit: 24, skip: 0 },
     });
   });
 
@@ -63,6 +81,12 @@ describe('GET /api/explore', () => {
     expect((await call({}))._getJSONData()).toEqual({ items: [], nextSkip: null, membersOnlyCount: 2 });
     expect(countMembersOnlyPages).toHaveBeenCalledWith('viewer-1');
     expect((await call({ skip: '24' }))._getJSONData()).toEqual({ items: [], nextSkip: null });
+  });
+
+  it('leaves the members-only count off the team list, which has no use for it', async () => {
+    const res = await call({ tab: 'team' }, { id: 'viewer-1', organizationId: 'team-1' });
+    expect(res._getJSONData()).not.toHaveProperty('membersOnlyCount');
+    expect(countMembersOnlyPages).not.toHaveBeenCalled();
   });
 
   it('answers 400 for a bad query without listing', async () => {

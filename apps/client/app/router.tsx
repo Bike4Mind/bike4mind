@@ -54,7 +54,7 @@ import { parseSubscriptionDetailSearch } from './components/admin/Subscriptions/
 import { parseModelDetailSearch } from './components/admin/Models/modelDetailSearch';
 import { parseLakePageSearch } from './components/DataLakeWizard/lakePage/lakePageSearch';
 import { validateArtifactLibrarySearch } from './components/artifacts/library/artifactLibrarySearch';
-import { validateExploreSearch } from './components/explore/exploreSearch';
+import { EXPLORE_ROUTE_ID, validateExploreSearch } from './components/explore/exploreSearch';
 import { optionalStringSearchValue } from './utils/optionalStringSearchValue';
 import { parseOAuthAuthorizeSearch } from './routes/oauth/authorizeSearch';
 import {
@@ -114,6 +114,7 @@ const VerifyEmailChangePage = lazy(() => import('./routes/verify-change'));
 const SubscribePage = lazy(() => import('./routes/subscribe'));
 const ArtifactsPage = lazy(() => import('./routes/artifacts/index'));
 const ExplorePage = lazy(() => import('./routes/explore/index'));
+const PublicExploreShell = lazy(() => import('./components/explore/PublicExploreShell'));
 const ArtifactPage = lazy(() => import('./routes/artifacts/$id'));
 const FunctionsPage = lazy(() => import('./routes/functions/index'));
 const FunctionPage = lazy(() => import('./routes/functions/$id'));
@@ -276,7 +277,7 @@ const builtAdminPremiumRoutes = premiumPartition.admin.map(descriptor => {
 
 // Root route that wraps all other routes
 function RootComponent() {
-  // NotebookLayout draws its own main beside the sidebar nav, so only pages outside it get one here.
+  // NotebookLayout and PublicExploreShell draw their own main, so only pages outside the layout get one here.
   // display: contents keeps the page a direct child of the providers' grid.
   const inNotebookLayout = useRouterState({ select: s => s.matches.some(m => m.routeId === layoutRoute.id) });
   // The data export download page stays reachable so an export requested before the deletion can
@@ -308,11 +309,47 @@ const rootRoute = createRootRoute({
   component: RootComponent,
 });
 
+/**
+ * The signed-in app, or Explore's public version for a visitor with no session. A session that ends
+ * while the app is open keeps the app, whose RestrictedPage sends it to /login as on every other page.
+ */
+function LayoutComponent() {
+  const signedIn = useUser(state => !!state.currentUser);
+  const onExplore = useRouterState({
+    select: state => state.matches.some(match => (match.routeId as string) === EXPLORE_ROUTE_ID),
+  });
+  const [appOpened, setAppOpened] = useState(signedIn);
+  if (signedIn && !appOpened) setAppOpened(true);
+
+  if (onExplore && !signedIn && !appOpened) {
+    return (
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <PublicExploreShell>
+          <Outlet />
+        </PublicExploreShell>
+      </Suspense>
+    );
+  }
+  return (
+    <RestrictedPage requireAdmin={false}>
+      {/* These providers are not usually needed in an unprotected page. This prevents unnecessary API fetch */}
+      <ProviderBundle>
+        <NotebookLayout>
+          <Outlet />
+          <Suspense fallback={null}>
+            <BillingDeepLinkModals />
+          </Suspense>
+        </NotebookLayout>
+      </ProviderBundle>
+    </RestrictedPage>
+  );
+}
+
 // Layout route for authenticated pages that need NotebookLayout
 const layoutRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'layout',
-  beforeLoad: async ({ location }) => {
+  beforeLoad: async ({ location, matches }) => {
     // Cold-load ordering: the access token is memory-only, so a fresh page load has no session
     // until the HttpOnly refresh cookie is exchanged. This guard must wait for that - firing on
     // a not-yet-populated currentUser would redirect to /login, whose on-mount
@@ -323,6 +360,8 @@ const layoutRoute = createRoute({
 
     const { currentUser } = useUser.getState();
     if (!currentUser) {
+      // Explore has a public version, which LayoutComponent draws without the signed-in app around it.
+      if (matches.some(match => (match.routeId as string) === EXPLORE_ROUTE_ID)) return;
       const redirectTo = buildRedirectTo(
         location.pathname,
         location.searchStr,
@@ -364,19 +403,7 @@ const layoutRoute = createRoute({
       }
     }
   },
-  component: () => (
-    <RestrictedPage requireAdmin={false}>
-      {/* These providers are not usually needed in an unprotected page. This prevents unnecessary API fetch */}
-      <ProviderBundle>
-        <NotebookLayout>
-          <Outlet />
-          <Suspense fallback={null}>
-            <BillingDeepLinkModals />
-          </Suspense>
-        </NotebookLayout>
-      </ProviderBundle>
-    </RestrictedPage>
-  ),
+  component: LayoutComponent,
 });
 
 // Index route (replaces /index.tsx)

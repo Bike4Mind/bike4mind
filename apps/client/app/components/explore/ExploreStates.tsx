@@ -5,6 +5,7 @@ import ExploreOutlinedIcon from '@mui/icons-material/ExploreOutlined';
 import SearchOffIcon from '@mui/icons-material/SearchOff';
 import CloudOffIcon from '@mui/icons-material/CloudOff';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import { ExploreSignInButton, ExploreSignUpButton, useExploreVisitor } from './exploreVisitor';
 
 type StateProps = {
   testId: string;
@@ -63,6 +64,26 @@ function ExploreState({ testId, icon, color, title, body, action }: StateProps) 
 }
 
 export function ExploreEmpty() {
+  const visitor = useExploreVisitor();
+  if (visitor) {
+    const closed = visitor.signUp === 'closed';
+    return (
+      <ExploreState
+        testId="explore-empty"
+        icon={<ExploreOutlinedIcon />}
+        color="primary"
+        title="Explore is just getting started"
+        body={`Pages people share here will show up soon.${closed ? '' : ' Sign up to add one of yours.'}`}
+        action={
+          closed ? (
+            <ExploreSignInButton testId="explore-empty-signin-btn" />
+          ) : (
+            <ExploreSignUpButton testId="explore-empty-signup-btn" />
+          )
+        }
+      />
+    );
+  }
   return (
     <ExploreState
       testId="explore-empty"

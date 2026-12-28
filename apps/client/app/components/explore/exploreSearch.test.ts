@@ -36,8 +36,8 @@ describe('compactExploreSearch', () => {
     expect(compactExploreSearch({ tab: 'trending', period: 'day' })).toEqual({});
   });
 
-  it('drops the period on New', () => {
-    expect(compactExploreSearch({ tab: 'new', period: 'week' })).toEqual({ tab: 'new' });
+  it.each(['new', 'team'] as const)('drops the period on %s, which lists newest first', tab => {
+    expect(compactExploreSearch({ tab, period: 'week' })).toEqual({ tab });
   });
 
   it('trims text and drops it when empty', () => {
