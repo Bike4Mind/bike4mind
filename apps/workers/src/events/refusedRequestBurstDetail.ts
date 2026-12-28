@@ -57,6 +57,8 @@ export interface Contributor {
   count: number;
   /** Highest count in any REFUSED_REQUEST_WINDOW_SECONDS of the report. */
   peak: number;
+  /** Highest count in any one REPORT_PERIOD_SECONDS of the report. */
+  busiestMinute: number;
 }
 
 export interface ReportWindow {
@@ -79,7 +81,8 @@ export interface RefusedRequestBurstOptions {
 }
 
 export type RefusedRequestBurstNotice =
-  | { post: false }
+  /** `alreadyAnnounced` when a source was posted after the alarm changed state, so by another invocation. */
+  | { post: false; alreadyAnnounced: boolean }
   /** Call `settle` once the message was delivered or failed. */
   | { post: true; section: string; settle: (delivered: boolean) => Promise<void> };
 
@@ -133,6 +136,7 @@ export async function fetchTopContributors(
         keys: contributor.Keys ?? [],
         count,
         peak: datapoints.length > 0 ? Math.round(peakCount(datapoints)) : count,
+        busiestMinute: datapoints.length > 0 ? Math.round(Math.max(...datapoints.map(point => point.count))) : count,
       };
     })
     .filter(contributor => contributor.keys.length > 0)
@@ -154,6 +158,8 @@ export function inlineCode(value: string): string {
 const errorReason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const ALREADY_POSTED = 'already posted in the last 24 hours';
+const REPEAT_LOG = 'refused-request-warning-not-posted';
+const LIMIT_NOTE = `Each IP is posted once in 24 hours unless its traffic changes a lot. Repeats are in the relay's log as \`${REPEAT_LOG}\`.`;
 
 const VERDICT_NOTE: Record<PostVerdict['reason'], string | undefined> = {
   new: undefined,
@@ -216,7 +222,9 @@ async function claimSources(
   let posting = 0;
   for (const source of sources) {
     if (posting >= TOP_IP_LIMIT) {
-      Logger.warn('refused-request-warning-sources-deferred', { deferred: sources.length - verdicts.size });
+      Logger.warn('refused-request-warning-sources-deferred', {
+        clientIps: sources.slice(verdicts.size).map(({ ip }) => ip),
+      });
       break;
     }
     const verdict = await claim(source);
@@ -226,7 +234,7 @@ async function claimSources(
       continue;
     }
     // The record of a repeat: it is not in Slack, so this line is where to find it.
-    Logger.info('refused-request-warning-not-posted', {
+    Logger.info(REPEAT_LOG, {
       clientIp: source.ip,
       reason: verdict.reason,
       peak: source.peak,
@@ -235,6 +243,8 @@ async function claimSources(
   }
   return verdicts;
 }
+
+const NOTHING_TO_POST: RefusedRequestBurstNotice = { post: false, alreadyAnnounced: false };
 
 const unlimitedNotice = (lines: string[]): RefusedRequestBurstNotice => ({
   post: true,
@@ -253,7 +263,7 @@ export async function refusedRequestBurstNotice(
   const ipRule = options.ipRule ?? process.env[REFUSED_REQUEST_IP_RULE_ENV];
   const ipPathRule = options.ipPathRule ?? process.env[REFUSED_REQUEST_IP_PATH_RULE_ENV];
   const unknownCallers = (lines: string[]): RefusedRequestBurstNotice =>
-    options.recheck ? { post: false } : unlimitedNotice(lines);
+    options.recheck ? NOTHING_TO_POST : unlimitedNotice(lines);
   if (!ipRule) return unknownCallers(['Not available: the alarm relay has no refused-request rule configured.']);
   const window = reportWindow(alarm);
   if (!window) return unknownCallers(['Not available: the alarm did not say when it changed state.']);
@@ -274,14 +284,25 @@ export async function refusedRequestBurstNotice(
   const pairs = pathReport.status === 'fulfilled' ? pathReport.value : undefined;
 
   const threshold = alarm.Trigger?.Threshold;
-  const sources = ips
-    .filter(ip => threshold !== undefined && ip.peak >= threshold)
-    .map(({ keys: [ip], peak }) => ({ ip, peak, paths: pathsOf(ip, pairs) }));
-  // The report can lag the alarm: without a source over the threshold there is no one to limit.
-  if (sources.length === 0 && options.recheck) return { post: false };
+  const breaching = ips.filter(ip => threshold !== undefined && ip.peak >= threshold);
+  if (breaching.length === 0 && options.recheck) return NOTHING_TO_POST;
+  // The report can lag the alarm. The alarm then posts whatever the limit says, and the top IP is
+  // claimed so that a recheck does not post it again once the report has caught up.
+  const isLagging = breaching.length === 0;
+  const sources = (isLagging ? ips.slice(0, 1) : breaching).map(({ keys: [ip], peak, busiestMinute }) => ({
+    ip,
+    peak: Math.max(peak, threshold ?? 0),
+    busiestMinute,
+    paths: pathsOf(ip, pairs),
+  }));
   const verdicts = await claimSources(sources, options.claim ?? claimPost);
   const posting = [...verdicts].filter(([, verdict]) => verdict.post).map(([ip]) => ip);
-  if (sources.length > 0 && posting.length === 0) return { post: false };
+  if (!isLagging && posting.length === 0) {
+    const alreadyAnnounced = [...verdicts.values()].some(
+      verdict => !verdict.post && verdict.postedAt >= window.end.getTime()
+    );
+    return { post: false, alreadyAnnounced };
+  }
 
   const isPosting = (ip: Contributor) => posting.includes(ip.keys[0]);
   const shown = [...ips.filter(isPosting), ...ips.filter(ip => !isPosting(ip))].slice(0, TOP_IP_LIMIT);
@@ -302,6 +323,8 @@ export async function refusedRequestBurstNotice(
       lines.push(...formatTopPaths(leadIp, pairs));
     }
   }
+
+  lines.push(LIMIT_NOTE);
 
   const claims = [...verdicts.values()].flatMap((verdict): PostClaim[] =>
     verdict.post && verdict.claim ? [verdict.claim] : []

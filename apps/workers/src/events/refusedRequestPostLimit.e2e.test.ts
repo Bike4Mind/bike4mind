@@ -10,6 +10,7 @@ import {
   PATH_CHANGE_SHARE,
   POSTING_CLAIM_MS,
   REPOST_AFTER_MS,
+  SETTLING_MS,
   VOLUME_CHANGE_FACTOR,
   claimPost,
   clearAlarmQuiet,
@@ -43,6 +44,7 @@ const IP = '198.51.100.1';
 const source = (over: Partial<RefusedRequestSource> = {}): RefusedRequestSource => ({
   ip: IP,
   peak: 120,
+  busiestMinute: 40,
   paths: new Map([
     ['/api/a', 100],
     ['/api/b', 20],
@@ -63,7 +65,7 @@ describe('one post per source per day', () => {
     at(start);
     expect(await post()).toMatchObject({ post: true, reason: 'new' });
     at(start + REPOST_AFTER_MS - 1_000);
-    expect(await post()).toEqual({ post: false, reason: 'repeat' });
+    expect(await post()).toEqual({ post: false, reason: 'repeat', postedAt: expect.any(Number) });
     at(start + REPOST_AFTER_MS + 1_000);
     expect(await post()).toMatchObject({ post: true, reason: 'new' });
   });
@@ -75,15 +77,47 @@ describe('one post per source per day', () => {
 
   it('posts a big change once, then compares with that', async () => {
     await post();
-    expect(await post({ peak: 120 * VOLUME_CHANGE_FACTOR - 1 })).toEqual({ post: false, reason: 'repeat' });
-    expect(await post({ peak: 360 })).toMatchObject({ post: true, reason: 'volume' });
-    expect(await post({ peak: 360 })).toEqual({ post: false, reason: 'repeat' });
+    expect(await post({ peak: 120 * VOLUME_CHANGE_FACTOR - 1, busiestMinute: 120 })).toEqual({
+      post: false,
+      reason: 'repeat',
+      postedAt: expect.any(Number),
+    });
+    expect(await post({ peak: 360, busiestMinute: 120 })).toMatchObject({ post: true, reason: 'volume' });
+    expect(await post({ peak: 360, busiestMinute: 120 })).toEqual({
+      post: false,
+      reason: 'repeat',
+      postedAt: expect.any(Number),
+    });
 
     const elsewhere = { peak: 120, paths: new Map([['/api/admin/x', 120]]) };
     expect(await post(elsewhere)).toMatchObject({ post: true, reason: 'paths' });
     // Both patterns are known now, and the lower volume did not reset the baseline.
-    expect(await post(elsewhere)).toEqual({ post: false, reason: 'repeat' });
-    expect(await post({ peak: 360 })).toEqual({ post: false, reason: 'repeat' });
+    expect(await post(elsewhere)).toEqual({ post: false, reason: 'repeat', postedAt: expect.any(Number) });
+    expect(await post({ peak: 360, busiestMinute: 120 })).toEqual({
+      post: false,
+      reason: 'repeat',
+      postedAt: expect.any(Number),
+    });
+  });
+
+  it('does not post a steady source again because its first window was still filling', async () => {
+    const start = Date.now();
+    const minutes = (count: number) => start + count * 60_000;
+    at(start);
+    await post({ peak: 120 });
+    at(minutes(10));
+    expect(await post({ peak: 520 })).toMatchObject({ post: false, reason: 'repeat' });
+    at(minutes(14));
+    expect(await post({ peak: 600 })).toMatchObject({ post: false, reason: 'repeat' });
+    // The filled window is the baseline from here on, and the day still counts from the post.
+    at(start + SETTLING_MS + 60_000);
+    expect(await post({ peak: 610 })).toMatchObject({ post: false, reason: 'repeat' });
+    expect(await post({ peak: 1_800 })).toMatchObject({ post: true, reason: 'volume' });
+  });
+
+  it('posts a source that speeds up while its first window is still filling', async () => {
+    await post();
+    expect(await post({ peak: 600, busiestMinute: 120 })).toMatchObject({ post: true, reason: 'volume' });
   });
 
   it('posts once when several invocations see the same new source or the same change', async () => {
@@ -92,7 +126,9 @@ describe('one post per source per day', () => {
     expect(winner).toHaveLength(1);
     if (winner[0].post && winner[0].claim) await settlePost(winner[0].claim, true);
 
-    const changed = await Promise.all(Array.from({ length: 5 }, () => claimPost(source({ peak: 900 }))));
+    const changed = await Promise.all(
+      Array.from({ length: 5 }, () => claimPost(source({ peak: 900, busiestMinute: 300 })))
+    );
     expect(changed.filter(verdict => verdict.post)).toHaveLength(1);
   });
 
@@ -101,17 +137,17 @@ describe('one post per source per day', () => {
     if (failed.post && failed.claim) await settlePost(failed.claim, false);
     expect(await post()).toMatchObject({ post: true, reason: 'new' });
 
-    const failedChange = await claimPost(source({ peak: 900 }));
+    const failedChange = await claimPost(source({ peak: 900, busiestMinute: 300 }));
     if (failedChange.post && failedChange.claim) await settlePost(failedChange.claim, false);
-    expect(await post()).toEqual({ post: false, reason: 'repeat' });
-    expect(await post({ peak: 900 })).toMatchObject({ post: true, reason: 'volume' });
+    expect(await post()).toEqual({ post: false, reason: 'repeat', postedAt: expect.any(Number) });
+    expect(await post({ peak: 900, busiestMinute: 300 })).toMatchObject({ post: true, reason: 'volume' });
   });
 
   it('lets a claim that was never settled lapse', async () => {
     const start = Date.now();
     at(start);
     await claimPost(source());
-    expect(await claimPost(source())).toEqual({ post: false, reason: 'claimed-elsewhere' });
+    expect(await claimPost(source())).toEqual({ post: false, reason: 'claimed-elsewhere', postedAt: start });
     at(start + POSTING_CLAIM_MS + 1_000);
     expect(await claimPost(source())).toMatchObject({ post: true, reason: 'new' });
   });
@@ -139,7 +175,8 @@ describe('one post per source per day', () => {
 });
 
 describe('describeChange', () => {
-  const posted = { peak: 100, paths: ['/api/a'] };
+  const now = 1_000_000_000;
+  const posted = { peak: 100, busiestMinute: 40, paths: ['/api/a'], at: now - SETTLING_MS - 1 };
   const paths = (known: number, unseen: number) =>
     source({
       peak: 100,
@@ -151,15 +188,15 @@ describe('describeChange', () => {
 
   it('counts the share of requests on unseen paths, not how many paths there are', () => {
     const unseen = PATH_CHANGE_SHARE * 100;
-    expect(describeChange(posted, paths(100 - unseen, unseen))?.reason).toBe('paths');
-    expect(describeChange(posted, paths(101 - unseen, unseen - 1))).toBeUndefined();
+    expect(describeChange(posted, paths(100 - unseen, unseen), now)?.reason).toBe('paths');
+    expect(describeChange(posted, paths(101 - unseen, unseen - 1), now)).toBeUndefined();
     const manyRare = new Map([['/api/a', 100], ...Array.from({ length: 25 }, (_, i) => [`/api/${i}`, 1] as const)]);
-    expect(describeChange(posted, source({ peak: 100, paths: manyRare }))).toBeUndefined();
+    expect(describeChange(posted, source({ peak: 100, paths: manyRare }), now)).toBeUndefined();
   });
 
   it('compares volume only when either side has no paths', () => {
-    expect(describeChange(posted, source({ peak: 100, paths: undefined }))).toBeUndefined();
-    expect(describeChange({ peak: 100, paths: [] }, paths(0, 100))).toBeUndefined();
+    expect(describeChange(posted, source({ peak: 100, paths: undefined }), now)).toBeUndefined();
+    expect(describeChange({ ...posted, paths: [] }, paths(0, 100), now)).toBeUndefined();
   });
 });
 

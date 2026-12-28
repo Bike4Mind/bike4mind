@@ -27,6 +27,7 @@ import {
 } from './refusedRequestBurstDetail';
 import { userRepository } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
+import * as postLimit from './refusedRequestPostLimit';
 import { connectRelayDb } from './relayDb';
 import type { CloudWatchAlarmPayload } from './cloudwatchAlarmTypes';
 
@@ -79,8 +80,8 @@ describe('fetchTopContributors', () => {
     });
     const window = { start: new Date('2026-11-17T12:00:00Z'), end: new Date('2026-11-17T12:30:00Z') };
     expect(await fetchTopContributors(client, IP_RULE, window, TOP_IP_LIMIT)).toEqual([
-      { keys: ['198.51.100.1'], count: 180, peak: 180 },
-      { keys: ['198.51.100.2'], count: 12, peak: 12 },
+      { keys: ['198.51.100.1'], count: 180, peak: 180, busiestMinute: 180 },
+      { keys: ['198.51.100.2'], count: 12, peak: 12, busiestMinute: 12 },
     ]);
     expect(send.mock.calls[0][0].input).toMatchObject({
       RuleName: IP_RULE,
@@ -145,7 +146,7 @@ describe('refusedRequestBurstNotice section', () => {
       client,
       findSignupAccountIds,
     });
-    expect(text.split('\n')).toEqual([
+    expect(text.split('\n').slice(0, -1)).toEqual([
       SECTION_TITLE,
       'Last 30 minutes:',
       '- `198.51.100.1`: 180 refused',
@@ -279,7 +280,7 @@ describe('refusedRequestBurstNotice post limit', () => {
     findSignupAccountIds: async () => [],
     claim,
   });
-  const repeat = { post: false, reason: 'repeat' } as const;
+  const repeat = { post: false, reason: 'repeat', postedAt: 0 } as const;
 
   it('does not post when every source over the threshold is a repeat, and logs it', async () => {
     const info = vi.spyOn(Logger, 'info').mockImplementation(() => {});
@@ -297,6 +298,7 @@ describe('refusedRequestBurstNotice post limit', () => {
       )
     ).toEqual({
       post: false,
+      alreadyAnnounced: false,
     });
     // The IP under the threshold is neither claimed nor a reason to post.
     expect(claim).toHaveBeenCalledOnce();
@@ -322,7 +324,7 @@ describe('refusedRequestBurstNotice post limit', () => {
         ]
       )
     );
-    expect(notice.post && notice.section.split('\n')).toEqual([
+    expect(notice.post && notice.section.split('\n').slice(0, -1)).toEqual([
       SECTION_TITLE,
       'Last 30 minutes:',
       `- \`${fresh}\`: 120 refused`,
@@ -334,7 +336,7 @@ describe('refusedRequestBurstNotice post limit', () => {
   });
 
   it('says what changed when a known source is posted again', async () => {
-    const claimRecord = { token: 't', state: 'posting' as const, peak: 1, paths: [], at: 0 };
+    const claimRecord = { token: 't', state: 'posting' as const, peak: 1, busiestMinute: 1, paths: [], at: 0 };
     const notice = await refusedRequestBurstNotice(
       burst,
       options([[[known], 400]], async () => ({
@@ -356,11 +358,48 @@ describe('refusedRequestBurstNotice post limit', () => {
     expect(claim).toHaveBeenCalledTimes(TOP_IP_LIMIT);
   });
 
-  it('posts a new alarm whose source the report does not show yet, but not a recheck', async () => {
+  it('says so when another invocation posted the source after this alarm fired', async () => {
+    const firedAt = new Date('2026-11-17T12:30:00.000Z').getTime();
+    const postedAt = (at: number) => options([[[known], 180]], async () => ({ ...repeat, postedAt: at }));
+    expect(await refusedRequestBurstNotice(burst, postedAt(firedAt + 5_000))).toMatchObject({ alreadyAnnounced: true });
+    expect(await refusedRequestBurstNotice(burst, postedAt(firedAt - 5_000))).toMatchObject({
+      alreadyAnnounced: false,
+    });
+  });
+
+  it.each([true, false])('settles every claim it took with the delivery result (%s)', async delivered => {
+    const settled = vi.spyOn(postLimit, 'settlePost').mockReset().mockResolvedValue();
+    const claimFor = (ip: string): postLimit.PostClaim => ({
+      key: ip,
+      record: { token: ip, state: 'posting', peak: 1, busiestMinute: 1, paths: [], at: 0 },
+    });
+    const ips: [string[], number][] = [
+      [[known], 180],
+      [[fresh], 120],
+    ];
+    const notice = await refusedRequestBurstNotice(
+      burst,
+      options(ips, async ({ ip }) => ({ post: true, reason: 'new', claim: claimFor(ip) }))
+    );
+    if (notice.post) await notice.settle(delivered);
+    expect(settled.mock.calls).toEqual([
+      [claimFor(known), delivered],
+      [claimFor(fresh), delivered],
+    ]);
+    settled.mockRestore();
+  });
+
+  it('posts a new alarm whose source the report does not show yet, and claims the top IP for it', async () => {
     const claim = vi.fn(async () => repeat);
     const lagging = options([[[known], 40]], claim);
     expect((await refusedRequestBurstNotice(burst, lagging)).post).toBe(true);
+    expect(claim).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ip: known, peak: 100, busiestMinute: 40 }));
     expect((await refusedRequestBurstNotice(burst, { ...lagging, recheck: true })).post).toBe(false);
+    expect(claim).toHaveBeenCalledOnce();
+  });
+
+  it('posts a new alarm whose report cannot be read, but not a recheck', async () => {
+    const claim = vi.fn(async () => repeat);
     const unreadable = { ipRule: IP_RULE, client: clientFor({}).client, claim };
     expect((await refusedRequestBurstNotice(burst, unreadable)).post).toBe(true);
     expect((await refusedRequestBurstNotice(burst, { ...unreadable, recheck: true })).post).toBe(false);

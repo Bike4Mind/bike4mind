@@ -73,14 +73,18 @@ async function relayRefusedRequestBurst(
   const webhookUrl = resolveAlarmWebhookUrl(Resource, alarmCategory(alarm, stage));
 
   if (alarm.NewStateValue !== 'ALARM') {
-    if (!(await wasAlarmQuiet(alarm.AlarmName))) await postAlarmToSlack(webhookUrl, bare);
+    if (await wasAlarmQuiet(alarm.AlarmName)) {
+      Logger.info('refused-request-warning-recovery-not-posted', { alarmName: alarm.AlarmName });
+      return;
+    }
+    await postAlarmToSlack(webhookUrl, bare);
     return;
   }
 
   const notice = await refusedRequestBurstNotice(alarm, { appUrl: options.appUrl, recheck });
   if (!notice.post) {
     // A recheck that finds nothing new says nothing about whether the alarm itself was posted.
-    if (!recheck) await markAlarmQuiet(alarm.AlarmName);
+    if (!recheck && !notice.alreadyAnnounced) await markAlarmQuiet(alarm.AlarmName);
     return;
   }
   const message = formatAlarmSlackMessage(alarm, stage, { ...options, details: [notice.section] }) ?? bare;

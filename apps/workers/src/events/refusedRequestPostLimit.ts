@@ -16,18 +16,25 @@ import { connectRelayDb } from './relayDb';
 /** Counted from the last post, not from midnight, so a source active across midnight is one post. */
 export const REPOST_AFTER_MS = 24 * 60 * 60_000;
 /**
- * Peak 15-minute volume against the peak last posted. One browser client's bursts were measured to
- * differ by up to 2.9 times with nothing else changed, so 3 is the first multiple that means more.
+ * Peak 15-minute volume against the peak last posted. Bursts of one unchanged browser client can
+ * differ by almost 3 times, so a smaller multiple would post ordinary variation.
  */
 export const VOLUME_CHANGE_FACTOR = 3;
 /**
  * Share of the source's requests that go to paths it was not posted for. A share, not a number of
- * paths: each burst of an ordinary web client brings 20 or more new paths, but they carried under a
- * fifth of its requests.
+ * paths: each burst of an ordinary web client brings many new paths that carry few of its requests.
  */
 export const PATH_CHANGE_SHARE = 0.5;
-/** Longer than the relay's 60 s timeout, so a retry of a dead invocation finds its claim lapsed. */
-export const POSTING_CLAIM_MS = 90_000;
+/**
+ * A post can go out before its 15-minute window has filled, and then a steady source still climbs.
+ * For this long the volume test also needs a busier minute, and a repeat raises the posted peak.
+ */
+export const SETTLING_MS = 15 * 60_000;
+/**
+ * Shorter than the minute Lambda waits before it retries a failed invocation, so the retry can post.
+ * Longer than the lookups and the Slack call between the claim and settling it.
+ */
+export const POSTING_CLAIM_MS = 45_000;
 /** Outlasts any alarm; the row is normally deleted by the alarm's own recovery. */
 const QUIET_ALARM_MS = 7 * 24 * 60 * 60_000;
 /** Paths are route templates, so this is far above what one source reaches. */
@@ -39,6 +46,8 @@ export interface RefusedRequestSource {
   ip: string;
   /** Most refused requests in any 15 minutes of the report window. */
   peak: number;
+  /** Most refused requests in any one minute: the source's rate, whatever part of a window it filled. */
+  busiestMinute: number;
   /** Requests per path; undefined when the path report could not be read. */
   paths?: ReadonlyMap<string, number>;
 }
@@ -46,7 +55,8 @@ export interface RefusedRequestSource {
 export type PostVerdict =
   | { post: true; reason: 'new' | 'store-unavailable'; claim?: PostClaim }
   | { post: true; reason: 'volume' | 'paths'; change: string; claim: PostClaim }
-  | { post: false; reason: 'repeat' | 'claimed-elsewhere' };
+  /** `postedAt` is when the source was last posted, or claimed for a post, in epoch ms. */
+  | { post: false; reason: 'repeat' | 'claimed-elsewhere'; postedAt: number };
 
 export interface PostClaim {
   key: string;
@@ -59,6 +69,7 @@ const postRecordSchema = z.object({
   token: z.string(),
   state: z.enum(['posting', 'posted']),
   peak: z.number(),
+  busiestMinute: z.number(),
   paths: z.array(z.string()),
   at: z.number(),
 });
@@ -78,15 +89,23 @@ const errorReason = (error: unknown) => (error instanceof Error ? error.message 
 
 export type SourceChange = { reason: 'volume' | 'paths'; change: string };
 
+/** Whether a higher peak only means that the window has filled since the post, at an unchanged rate. */
+const isStillFilling = (
+  posted: Pick<PostRecord, 'busiestMinute' | 'at'>,
+  source: RefusedRequestSource,
+  now: number
+): boolean => now - posted.at <= SETTLING_MS && source.busiestMinute < posted.busiestMinute * VOLUME_CHANGE_FACTOR;
+
 /** How the source differs from what was last posted about it, or undefined when it is a repeat. */
 export function describeChange(
-  posted: Pick<PostRecord, 'peak' | 'paths'>,
-  source: RefusedRequestSource
+  posted: Pick<PostRecord, 'peak' | 'busiestMinute' | 'paths' | 'at'>,
+  source: RefusedRequestSource,
+  now: number
 ): SourceChange | undefined {
-  if (posted.peak > 0 && source.peak >= posted.peak * VOLUME_CHANGE_FACTOR) {
+  if (source.peak >= posted.peak * VOLUME_CHANGE_FACTOR && !isStillFilling(posted, source, now)) {
     return { reason: 'volume', change: `up to ${source.peak} in 15 minutes, from ${posted.peak} when last posted` };
   }
-  // No remembered paths means the last post could not read them, so there is nothing to compare with.
+  // No remembered paths means the path report failed or did not reach this source at the last post.
   if (!source.paths?.size || posted.paths.length === 0) return undefined;
   const known = new Set(posted.paths);
   let total = 0;
@@ -108,6 +127,7 @@ function postingRecord(source: RefusedRequestSource, now: number, previous?: Pos
     state: 'posting',
     // The union and the maximum, so going back to an earlier pattern is not a second change.
     peak: Math.max(source.peak, previous?.peak ?? 0),
+    busiestMinute: Math.max(source.busiestMinute, previous?.busiestMinute ?? 0),
     paths: [...new Set([...(source.paths?.keys() ?? []), ...(previous?.paths ?? [])])].slice(0, REMEMBERED_PATHS),
     at: now,
   };
@@ -127,14 +147,20 @@ export async function claimPost(
     if (claimed) return { post: true, reason: 'new', claim: { key, record } };
 
     const previous = postRecordSchema.parse(existingData);
-    if (previous.state === 'posting') return { post: false, reason: 'claimed-elsewhere' };
-    const change = describeChange(previous, source);
-    if (!change) return { post: false, reason: 'repeat' };
+    if (previous.state === 'posting') return { post: false, reason: 'claimed-elsewhere', postedAt: previous.at };
+    const change = describeChange(previous, source, now);
+    if (!change) {
+      if (source.peak > previous.peak && isStillFilling(previous, source, now)) {
+        // No TTL and the same token: the day still counts from the post, and a change claim wins.
+        await store.casUpdateDedup(key, 'token', previous.token, { ...previous, peak: source.peak });
+      }
+      return { post: false, reason: 'repeat', postedAt: previous.at };
+    }
 
     const changed = postingRecord(source, now, previous);
     // Compared on the token, so of two invocations that saw the same change only one posts it.
     const won = await store.casUpdateDedup(key, 'token', previous.token, changed, POSTING_CLAIM_MS);
-    if (!won) return { post: false, reason: 'claimed-elsewhere' };
+    if (!won) return { post: false, reason: 'claimed-elsewhere', postedAt: now };
     return { post: true, ...change, claim: { key, record: changed, previous } };
   } catch (error) {
     Logger.warn('refused-request-warning-limit-unavailable', { clientIp: source.ip, error: errorReason(error) });

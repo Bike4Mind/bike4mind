@@ -157,7 +157,7 @@ describe('dlqAlarmToSlack handler', () => {
   });
 
   it('posts neither a refused-request burst with nothing new nor its recovery', async () => {
-    refusedDetail.refusedRequestBurstNotice.mockResolvedValue({ post: false });
+    refusedDetail.refusedRequestBurstNotice.mockResolvedValue({ post: false, alreadyAnnounced: false });
     await handler(makeEvent(alarmPayload('ALARM', REFUSED_ALARM)));
     expect(quiet.markAlarmQuiet).toHaveBeenCalledWith(REFUSED_ALARM);
     quiet.wasAlarmQuiet.mockResolvedValue(true);
@@ -166,6 +166,13 @@ describe('dlqAlarmToSlack handler', () => {
     quiet.wasAlarmQuiet.mockResolvedValue(false);
     await handler(makeEvent(alarmPayload('OK', REFUSED_ALARM)));
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('announces the recovery when another invocation already posted the alarm', async () => {
+    refusedDetail.refusedRequestBurstNotice.mockResolvedValue({ post: false, alreadyAnnounced: true });
+    await handler(makeEvent(alarmPayload('ALARM', REFUSED_ALARM)));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(quiet.markAlarmQuiet).not.toHaveBeenCalled();
   });
 
   it('gives the claims back when a refused-request post fails', async () => {
@@ -183,7 +190,7 @@ describe('dlqAlarmToSlack handler', () => {
     expect(refusedDetail.refusedRequestBurstNotice.mock.calls[0][1]).toMatchObject({ recheck: true });
     expect(fetchMock).toHaveBeenCalledOnce();
 
-    refusedDetail.refusedRequestBurstNotice.mockResolvedValue({ post: false });
+    refusedDetail.refusedRequestBurstNotice.mockResolvedValue({ post: false, alreadyAnnounced: false });
     await handler({ recheck: 'refused-request-burst' });
     expect(fetchMock).toHaveBeenCalledOnce();
     // The alarm itself was posted, so its recovery still has to be.
