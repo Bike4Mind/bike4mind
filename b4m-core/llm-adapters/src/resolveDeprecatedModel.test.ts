@@ -147,6 +147,10 @@ describe('resolveDeprecatedModelId', () => {
     expect(resolveDeprecatedModelId('grok-3-mini')).toBe('grok-4.5');
   });
 
+  it('maps Kimi K2.5 to kimi-k3.1-pro', () => {
+    expect(resolveDeprecatedModelId('kimi-k2.5')).toBe('kimi-k3.1-pro');
+  });
+
   /**
    * This is the only place the metric can be emitted: getAvailableModels drops
    * every model at or past its deprecationDate, so anything downstream of it has
