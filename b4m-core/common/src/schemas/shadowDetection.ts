@@ -294,6 +294,13 @@ export const shadowDetectionNonApiUsageSchema = z.object({
 });
 export type ShadowDetectionNonApiUsage = z.infer<typeof shadowDetectionNonApiUsageSchema>;
 
+/** Whether an account ever paid: a credit purchase that was not reversed, or a subscription billed to it. */
+export const shadowDetectionAccountPaidSchema = z.object({
+  userId: z.string(),
+  hasPaid: z.boolean(),
+});
+export type ShadowDetectionAccountPaid = z.infer<typeof shadowDetectionAccountPaidSchema>;
+
 /** A reviewer named in the listed detections' verdict histories; `name` is null for a missing account. */
 export const shadowDetectionReviewerSchema = z.object({
   userId: z.string(),
@@ -326,6 +333,8 @@ export const shadowDetectionListSchema = z.object({
   reviewers: z.array(shadowDetectionReviewerSchema),
   /** API key use and signup grant per account in `accounts`; empty when that read failed. */
   accountActivity: z.array(shadowDetectionAccountActivitySchema),
+  /** One entry per account in `accounts`; an absent one could not be read and is never "has not paid". */
+  accountPaid: z.array(shadowDetectionAccountPaidSchema),
   /** One entry per account on a listed fastKeyFarming detection; an absent one was not read, never zero. */
   nonApiUsage: z.array(shadowDetectionNonApiUsageSchema),
   /** The facts each case brief reads, one entry per account in `accounts`. */

@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   releaseAfterVerdict: vi.fn(),
   loadCaseBriefs: vi.fn(),
   accountActivity: vi.fn(),
+  accountPaid: vi.fn(),
   nonApiUsage: vi.fn(),
 }));
 vi.mock('@server/middlewares/asyncHandler', () => ({ asyncHandler: (fn: unknown) => fn }));
@@ -67,6 +68,8 @@ vi.mock('@bike4mind/server-utils/security/detectionCaseBrief/loadCaseBriefs', ()
 }));
 vi.mock('@bike4mind/database/auth', () => ({ userApiKeyRepository: { update: h.userWrite } }));
 vi.mock('@server/admin/detectionAccountActivity', () => ({ findDetectionAccountActivity: h.accountActivity }));
+vi.mock('@server/admin/detectionAccountPaid', () => ({ findDetectionAccountPaid: h.accountPaid }));
+vi.mock('@bike4mind/server-utils/models/Subscription', () => ({ subscriptionRepository: {} }));
 vi.mock('@server/security/interventionRelease', () => ({ releaseHoldsAfterVerdict: h.releaseAfterVerdict }));
 vi.mock('@server/admin/ai/audit', () => ({
   withAiSuggestionId: (details: Record<string, unknown>, aiSuggestionId: string) => ({ ...details, aiSuggestionId }),
@@ -130,6 +133,7 @@ beforeEach(async () => {
   h.releaseAfterVerdict.mockReset().mockResolvedValue(undefined);
   h.loadCaseBriefs.mockReset().mockResolvedValue({ caseAccounts: [], briefs: [] });
   h.accountActivity.mockReset().mockResolvedValue([]);
+  h.accountPaid.mockReset().mockResolvedValue([]);
   h.nonApiUsage.mockReset().mockResolvedValue({});
   if (!h.handlers.list) await loadRoutes();
 });
@@ -374,6 +378,40 @@ describe('GET /api/admin/shadow-detections', () => {
       expect.stringMatching(/account activity/i),
       { errorName: 'Error' }
     );
+  });
+
+  it('returns whether each listed account ever paid', async () => {
+    h.list.mockResolvedValue({ data: [item()], truncated: false });
+    h.listContext.mockResolvedValue({
+      accounts: ['u1', 'u2'].map(userId => ({
+        userId,
+        status: 'active',
+        signupMethod: null,
+        currentCredits: 0,
+        activeApiKeys: 0,
+        sameMailboxAccounts: 0,
+      })),
+      burstPeers: [],
+      reviewers: [],
+    });
+    h.accountPaid.mockResolvedValue([{ userId: 'u1', hasPaid: true }]);
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(h.accountPaid).toHaveBeenCalledExactlyOnceWith(['u1', 'u2'], expect.any(Object));
+    expect(res._getJSONData().accountPaid).toEqual([{ userId: 'u1', hasPaid: true }]);
+  });
+
+  it('lists the detections with no paid entries when that read fails', async () => {
+    h.list.mockResolvedValue({ data: [item()], truncated: false });
+    h.accountPaid.mockRejectedValue(new Error('aggregate timed out'));
+    const { req, res } = request('GET');
+
+    await h.handlers.list.get(req, res);
+
+    expect(res._getStatusCode()).toBe(200);
+    expect(res._getJSONData()).toMatchObject({ data: [{ id: DETECTION_ID }], accountPaid: [] });
   });
 
   it('rejects an unknown filter', async () => {
