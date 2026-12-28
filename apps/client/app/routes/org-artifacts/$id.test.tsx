@@ -154,6 +154,12 @@ describe('the organization artifact page', () => {
     await reload();
     expect(await screen.findByTestId('org-artifact-deleted-notice')).toBeInTheDocument();
     expect(screen.queryByTestId('fake-update')).not.toBeInTheDocument();
+
+    h.post.mockResolvedValue({});
+    h.get.mockResolvedValue(copy(1));
+    fireEvent.click(screen.getByTestId('org-artifact-restore-btn'));
+    await screen.findByTestId('org-artifact-update-btn');
+    expect(screen.queryByTestId('fake-update')).not.toBeInTheDocument();
   });
 
   it('shows an update at once and can undo exactly that version', async () => {

@@ -114,6 +114,8 @@ function OrgArtifactContent({
   const isDeleted = artifact.deletedAt !== null;
   const canManage = !isDeleted && artifact.role === 'manage';
   const canUpdate = !isDeleted && isSharingOn && artifact.role !== 'view';
+  // Hiding a dialog is not closing it: one left open would be back on screen after Restore.
+  if (isDeleted && dialog !== null) setDialog(null);
   const updatedByName = artifact.updatedBy?.name ?? 'someone';
   const hasNewerVersion = latest.version !== shown.version;
 
