@@ -25,8 +25,7 @@ export function unchargedTurnAllowances(settings: Record<string, string>): Uncha
 }
 
 /**
- * Each waiver uses at least 1/10 of the allowance: the output of a stopped call is often an
- * estimate, and its recorded cost can be below the real one.
+ * Each waiver uses at least 1/10 of the allowance, whatever the turn's recorded cost.
  */
 const MAX_WAIVERS_PER_DAY = 10;
 /** The same for the shared limits, but flat, so cheap turns do not use them up for everyone. */

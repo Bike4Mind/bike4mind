@@ -50,8 +50,7 @@ import { appendIdentityReminder, buildIdentityReminder, shouldOmitIdentityRemind
 
 /**
  * Gemini sends nothing until its answer starts, so the clock runs from the request. The overhead and
- * prompt speed cover the time an easy question took to answer; the slowest model then thought at 42
- * tokens a second.
+ * prompt speed take off the time spent connecting and reading the prompt.
  */
 const GEMINI_THINKING_PACE: ThinkingPace = {
   tokensPerSecond: 40,

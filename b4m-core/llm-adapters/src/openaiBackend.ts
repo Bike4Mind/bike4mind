@@ -86,8 +86,8 @@ import { meteredFetch, type ThinkingPace } from './thinkingMeter';
 import { exchangeFetch, selectedWifTokenSource, subjectTokenSource } from './wifTokenSource';
 
 /**
- * OpenAI streams nothing while a model reasons. Measured from `response.created` to the first text, the
- * slowest model ran at 34 tokens a second.
+ * OpenAI streams nothing while a model reasons, so the clock runs from the first stream event
+ * (`response.created`).
  */
 const RESPONSES_THINKING_PACE: ThinkingPace = { tokensPerSecond: 30, from: 'stream', overheadMs: 1_500 };
 /** Chat completions send not even headers until the answer starts, so the clock covers connecting too. */
