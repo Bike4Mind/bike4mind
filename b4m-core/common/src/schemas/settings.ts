@@ -3937,7 +3937,7 @@ export const settingsMap = {
   EnableInstalledApps: makeBooleanSetting({
     key: 'EnableInstalledApps',
     name: 'Enable Installed Apps',
-    // Off until the desktop install UI ships.
+    // Off by default while experimental. Desktop offers Install only when the platform value is on.
     defaultValue: false,
     description:
       "Lets people install an HTML or React artifact as a standalone app from the desktop app. Off: new installs are refused and existing installs are disabled until it is turned back on. Can be overridden per organization; an organization setting applies to installs of that organization's artifacts, and personal installs follow the platform value.",
