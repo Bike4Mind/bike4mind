@@ -655,6 +655,20 @@ describe('DirectButton', () => {
     expect(directApi.save).toHaveBeenCalledWith({ id: ID, brief: 'A better ad', steps: { music: false } });
   });
 
+  it('waits for a cancelled edit to be saved before reading the production again', async () => {
+    const directApi = api(state({ brief: 'A shoe ad' }));
+    let finish: () => void = () => undefined;
+    directApi.save.mockImplementationOnce(() => new Promise(resolve => (finish = () => resolve(ok(null)))));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    type('studio-production-direct-brief-input', 'A better ad');
+    await click('studio-production-direct-cancel-btn');
+    await click('studio-production-direct-btn');
+    expect(directApi.state).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(directApi.state).toHaveBeenCalledTimes(2);
+  });
+
   it('removes a file before starting', async () => {
     const directApi = api(state({ brief: 'A shoe ad' }));
     await render(directApi);

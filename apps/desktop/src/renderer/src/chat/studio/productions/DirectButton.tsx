@@ -156,6 +156,8 @@ export function useDirectLauncher({
     setPayer(null);
     setDialog({ status: 'loading' });
     const unsaved = beforeOpen ? await beforeOpen() : null;
+    // A cancel's save may still be running.
+    await saver.settled();
     const result = await api.state({ id: productionId }).catch((cause: unknown) => ({
       ok: false as const,
       error: { kind: 'failed' as const, message: errorText(cause) },

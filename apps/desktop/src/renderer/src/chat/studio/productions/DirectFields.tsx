@@ -250,7 +250,7 @@ export function runChoices(state: ProductionDirectState, steps: DirectorSteps, s
 export type ProductContextApi = Pick<ProductionsApi, 'image' | 'addContext' | 'clearLinkedFolder' | 'linkedFolder'> &
   Partial<Pick<ProductionsApi, 'projectScan' | 'importProject'>>;
 
-/** Saves Direct's choices one at a time; `settled` waits for the last and resolves to why it failed. */
+/** Saves Direct's choices one at a time; `settled` waits for the last and resolves once to why it failed. */
 export function useDirectSaver(
   api: ProductionDirectApi | undefined,
   productionId: string,
@@ -273,7 +273,12 @@ export function useDirectSaver(
     },
     [api, productionId]
   );
-  const settled = useCallback(() => queue.current, []);
+  // Reported once, or one refused save would block every later open of the dialog.
+  const settled = useCallback(() => {
+    const pending = queue.current;
+    queue.current = pending.then(() => null);
+    return pending;
+  }, []);
   return useMemo(() => ({ save, settled }), [save, settled]);
 }
 

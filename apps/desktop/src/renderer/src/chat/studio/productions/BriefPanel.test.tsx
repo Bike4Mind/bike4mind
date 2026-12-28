@@ -156,6 +156,16 @@ describe('BriefPanel', () => {
     expect(api.updateBrief).toHaveBeenCalledTimes(1);
   });
 
+  it('reports a refused save to the next flush only', async () => {
+    const flushRef: FlushRef = { current: null };
+    const { directApi } = await render({ flushRef });
+    directApi.save.mockResolvedValueOnce({ ok: false, error: { kind: 'failed', message: 'Refused' } } as never);
+    await click('production-brief-source-local-radio');
+    expect(el('production-brief-direct-error')?.textContent).toBe('Refused');
+    await act(async () => expect(await flushRef.current!()).toBe('Refused'));
+    await act(async () => expect(await flushRef.current!()).toBeNull());
+  });
+
   it('shows the saved product photo and removes it from the brief and the production', async () => {
     const detail = production({ brief: { summary: 'A shoe ad', productFileId: PHOTO } });
     const { api, directApi } = await render({ detail });
