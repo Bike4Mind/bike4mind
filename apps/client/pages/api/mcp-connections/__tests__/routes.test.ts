@@ -482,6 +482,14 @@ describe('POST /api/mcp-connections', () => {
     expect(repo.createWithinUserCap).not.toHaveBeenCalled();
   });
 
+  it('creates a custom OAuth connector without any saved preset client', async () => {
+    const result = await createConnection({ url: 'https://mcp.custom.example/mcp', auth: { kind: 'oauth' } });
+    expect(result.status).toBe(201);
+    expect(result.body).toMatchObject({ urlHost: 'mcp.custom.example', auth: { kind: 'oauth' } });
+    expect(h.store.size).toBe(1);
+    expect(([...h.store.values()][0] as unknown as Doc).presetId).toBeUndefined();
+  });
+
   describe('an OAuth preset', () => {
     const hubspot = { presetId: 'hubspot', url: 'https://mcp.hubspot.com', auth: { kind: 'oauth' } };
     beforeEach(() => {

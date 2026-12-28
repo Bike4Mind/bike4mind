@@ -57,6 +57,14 @@ describe('revokeConnectionGrant', () => {
     expect(h.revokeToken).not.toHaveBeenCalled();
   });
 
+  it('resolves quietly without revoking when the client of the connection is gone', async () => {
+    h.loadClient.mockResolvedValue(undefined);
+    await expect(revokeConnectionGrant(connection(), {} as never)).resolves.toBeUndefined();
+    expect(h.loadClient).toHaveBeenCalledTimes(1);
+    expect(h.revokeToken).not.toHaveBeenCalled();
+    expect(Logger.prototype.warn).not.toHaveBeenCalled();
+  });
+
   it('resolves, and logs only a code, when a token cannot be decrypted', async () => {
     await expect(
       revokeConnectionGrant(connection({ refreshTokenEnc: 'bad:rt' }), {} as never)

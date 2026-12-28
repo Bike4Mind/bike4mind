@@ -39,10 +39,11 @@ describe('configuredOAuthPresetIds', () => {
   });
 
   it('is empty for a malformed setting, and the warning never quotes it', async () => {
-    h.settings = '{"hubspot":{"clientId":"fake-client-id","clientSecret":"fake-client-secret"';
+    // Unquoted, because the parser message quotes the text around an unexpected token.
+    h.settings = '{"hubspot":{"clientId":"fake-client-id","clientSecret":FAKE-client-secret}}';
     expect(await configuredOAuthPresetIds()).toEqual([]);
     expect(Logger.warn).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(vi.mocked(Logger.warn).mock.calls)).not.toContain('fake-client');
+    expect(JSON.stringify(vi.mocked(Logger.warn).mock.calls)).not.toMatch(/FAKE|Secret|fake-client/);
   });
 });
 
