@@ -1,6 +1,6 @@
 import type { AudioToolJobs } from './tools/implementation/audioGeneration';
 import type { ClientFrameSender } from './StatusManager';
-import type { AdminAssistantBudget } from './chatPayer';
+import type { AdminAssistantBudget, CheapLaneBudget } from './chatPayer';
 import {
   type EmbeddingRuntime,
   bindEmbeddingModel,
@@ -542,6 +542,8 @@ export interface IChatCompletionServiceOptions {
   cheapLane?: CheapLaneExecutionOptions & {
     /** Told when the prompt budget was lowered to `maxPromptTokens`; for the host's metric. */
     onPromptClamped?: (detail: { maxPromptTokens: number; modelInputWindow: number }) => void;
+    /** Set when the account is out of credits: the platform pays for the turn out of this budget. */
+    budget?: CheapLaneBudget;
   };
   /**
    * Resolve a session-activatable registry prompt's CURRENT content by id (e.g. 'triage_router').

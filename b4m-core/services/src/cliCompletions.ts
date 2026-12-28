@@ -67,6 +67,7 @@ import {
   isOrgServiceAccountOf,
   readOrgModelPolicy,
 } from '@bike4mind/common';
+import type { CheapLaneBudget, PlatformBudgetHold } from './llm/chatPayer';
 import {
   usdToCredits,
   usdToCreditsStochastic,
@@ -282,9 +283,10 @@ export interface CompletionParams {
   /** Whether an API key authenticated the call; needed when `apiKeyInfo` can be absent for one. Defaults to its presence. */
   viaApiKey?: boolean;
   /**
-   * The door's cheap-lane admission. A prompt over the ceiling is refused with a 422 before the hold.
+   * The door's cheap-lane admission. A prompt over the ceiling is refused with a 422 before the hold. With `budget`
+   * (the account is out of credits) the platform pays for the completion and the user's balance does not move.
    */
-  cheapLane?: CheapLaneExecutionOptions;
+  cheapLane?: CheapLaneExecutionOptions & { budget?: CheapLaneBudget };
   /**
    * When set, this completion's credits are reserved from and settled to the
    * organization's shared pool (`ownerType: Organization`) instead of the
@@ -726,8 +728,8 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
   const billToOrg = organization !== null;
   const holderId = billToOrg ? organization!.id : userId;
   const holderType = billToOrg ? CreditHolderType.Organization : CreditHolderType.User;
-  const holderMethods: ICreditHolderMethods & ICreditHolderFlooredDebit = billToOrg ? db.organizations! : db.users;
-  const fetchHolder = (): Promise<ICreditHolder | null> =>
+  let holderMethods: ICreditHolderMethods & ICreditHolderFlooredDebit = billToOrg ? db.organizations! : db.users;
+  let fetchHolder = (): Promise<ICreditHolder | null> =>
     billToOrg ? db.organizations!.findById(holderId) : db.users.findById(holderId);
 
   // Get effective API keys (user keys or fallback to admin demo keys)
@@ -839,6 +841,10 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     enforceCredits === true && !billToOrg && params.cheapLane?.capped && admittedTurn?.laneModels.includes(model);
   const lanePromptCeiling = cheapLane ? params.cheapLane?.maxPromptTokens : undefined;
   const laneUsage = cheapLane ? { requestMeta: { cheapLane: true } } : {};
+  const platformBudget = cheapLane ? params.cheapLane?.budget : undefined;
+  let platformHold: PlatformBudgetHold | undefined;
+  // A platform-paid completion moves no balance, so it has no durable user hold to record or sweep.
+  const durableHolds = platformBudget ? undefined : params.creditHolds;
   const runModel = shadowModelInfo ? shadowModelInfo.id : model;
   const withholdReasoning = withholdsReasoning(await resolveCallerThinkingVisibility(params, actor, logger), runModel);
   const reasoningChannel = reasoningChannelOf(modelInfo ?? { id: runModel });
@@ -1060,10 +1066,11 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
   // Grows the run claim to what a tool round can cost; set only in a budgeted run whose holds can top up.
   let topUpRunClaim: ((roundMessages: IMessage[], spentCredits: number) => Promise<void>) | null = null;
   const refundReservation = async () => {
+    if (platformHold) return platformHold.release();
     const refund = async () => {
       await holderMethods.incrementCredits(holderId, reservedCredits);
     };
-    if (params.creditHolds) await params.creditHolds.refund(refund);
+    if (durableHolds) await durableHolds.refund(refund);
     else await refund();
   };
 
@@ -1163,6 +1170,32 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       ...roundClaimCredits(estimatedInputTokens),
     };
 
+    if (platformBudget) {
+      const reserved = await platformBudget.reserve({
+        minimumUsd: estimatedUsdCost,
+        preferredUsd: Math.max(estimatedUsdCost, getTextModelCost(chargedModelInfo!, estimatedInputTokens, maxTokens)),
+      });
+      if (reserved.refused) {
+        await recordRefusal('platform_budget', reservedCredits);
+        throw new InsufficientCreditsError(reserved.refusal.message, reserved.refusal.code);
+      }
+      platformHold = reserved;
+      // The budget hold stands in for a balance, so the round caps below bound the turn by what was reserved.
+      let virtualBalance = Math.max(reservedCredits, usdToCredits(reserved.holdUsd));
+      holderMethods = {
+        incrementCredits: async (_ownerId, credits) => {
+          virtualBalance += credits;
+          return { currentCredits: virtualBalance };
+        },
+        decrementCreditsFloored: async (_ownerId, credits) => {
+          const debited = Math.min(credits, Math.max(0, virtualBalance));
+          virtualBalance -= debited;
+          return debited;
+        },
+      };
+      fetchHolder = async () => ({ currentCredits: virtualBalance });
+    }
+
     let balanceAfterHold = 0;
     const debit = async (): Promise<ICreditHolder> => {
       // Atomically reserve credits using incrementCredits with negative value
@@ -1182,8 +1215,8 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
       balanceAfterHold = holderAfterReservation.currentCredits;
       return holderAfterReservation;
     };
-    if (params.creditHolds) {
-      runCredits = await params.creditHolds.reserve(
+    if (durableHolds) {
+      runCredits = await durableHolds.reserve(
         {
           ownerId: holderId,
           ownerType: holderType,
@@ -1198,7 +1231,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
     } else {
       await debit();
     }
-    const creditHolds = params.creditHolds;
+    const creditHolds = durableHolds;
     if (runCredits !== undefined && creditHolds?.topUpRunClaim) {
       // A tool round re-sends the whole conversation, so the claim left over from earlier rounds rarely covers it.
       topUpRunClaim = async (roundMessages, spentCredits) => {
@@ -1692,7 +1725,7 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
         cacheReadInputTokens: finalCacheReadTokens || undefined,
         cacheCreationInputTokens: finalCacheCreationTokens || undefined,
         cacheWrite1hInputTokens: finalCacheWrite1hTokens() || undefined,
-        creditsUsed: finalCredits,
+        creditsUsed: platformHold ? 0 : finalCredits,
         usdCost: chargedUsdCost,
         stopReason: finalStopReason,
       });
@@ -1746,7 +1779,19 @@ export async function executeCompletion(params: CompletionParams): Promise<void>
   let chargedCredits = finalCredits;
 
   // Adjust credits after completion: refund over-reservation or charge under-reservation
-  if (enforceCredits && modelInfo) {
+  if (platformHold) {
+    chargedCredits = 0;
+    await platformHold.settle({
+      costUsd: chargedUsdCost,
+      model,
+      inputTokens: finalInputTokens,
+      outputTokens: finalOutputTokens,
+      sessionId: params.sessionId ?? requestId,
+      questId: requestId,
+    });
+    settlementCommitted = true;
+    recordUsageEvent(0);
+  } else if (enforceCredits && modelInfo) {
     try {
       // Never take the balance below zero. With every round capped at what the holder can pay, a
       // cost past the hold plus the balance is an estimate miss (a tokenizer under-count, a lapsed

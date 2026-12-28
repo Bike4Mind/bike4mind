@@ -4,6 +4,7 @@ import {
   DESKTOP_SHELL_RESULT_PATH,
   SessionTurnStreamEventSchema,
   visibleReplyText,
+  type SessionTurnComposerOptions,
   type SessionTurnRequest,
   type SessionTurnStreamEvent,
 } from '@bike4mind/common';
@@ -95,7 +96,7 @@ export class SessionTurnDroppedError extends Error {
 export async function streamSessionTurn(
   axios: AxiosInstance,
   endpoint: string,
-  body: SessionTurnRequest,
+  body: SessionTurnRequest & { composer?: SessionTurnComposerOptions },
   onEvent: (event: SessionTurnStreamEvent) => void,
   signal?: AbortSignal
 ): Promise<void> {

@@ -11,6 +11,8 @@
 import {
   CLIENT_CONFIG_SERVER_STATUSES,
   getClientConfigContract,
+  PENDING_FREE_CREDITS_TAG,
+  readCheapLaneSettings,
   type ClientConfigFeatures,
   type ClientConfigResponse,
   type SettingKey,
@@ -59,6 +61,12 @@ const resolveServerStatus = (settings: Record<string, string>): ClientConfigResp
   return isServerStatus(status) ? status : 'maintenance';
 };
 
+/** Mirrors when admitCheapLaneTurn (packages/server-utils/src/billing/cheapLane.ts) lets the platform pay. */
+const resolveContinuesWithoutCredits = (settings: Record<string, string>): boolean => {
+  const lane = readCheapLaneSettings(key => readSetting(key, settings));
+  return lane.enabled && lane.outOfCreditsDailyBudgetUsd > 0 && lane.listedModels.length > 0;
+};
+
 const handler = nextRouteForContract(getClientConfigContract, {
   // Read once at client start-up; it should not spend the daily budget the real work needs.
   exemptReadsFromDailyRateLimit: true,
@@ -102,6 +110,10 @@ const handler = nextRouteForContract(getClientConfigContract, {
       max_upload_size_mb: readSetting('MaxFileSize', settings),
       credits_enforced: readSetting('enforceCredits', settings) === true,
       low_credits_threshold: readSetting('lowCreditsThreshold', settings),
+      continues_without_credits:
+        !req.user.isAdmin &&
+        !(req.user.tags ?? []).includes(PENDING_FREE_CREDITS_TAG) &&
+        resolveContinuesWithoutCredits(settings),
     },
     models: {
       default_id: defaultId,

@@ -180,7 +180,30 @@ describe('runSessionTurnGates', () => {
       expect(m.admitCheapLaneTurn.mock.lastCall?.[0].request).toEqual({ model: CHEAP, webSession: true });
       expect(m.checkFreeTierDailySpendCap.mock.lastCall?.[0].cheapLane).toBe(switched.turn);
       expect(onCheapLane).toHaveBeenLastCalledWith(switched);
-      expect(onModelSwitch).toHaveBeenCalledExactlyOnceWith({ from: FRONTIER, to: CHEAP });
+      expect(onModelSwitch).toHaveBeenCalledExactlyOnceWith({ from: FRONTIER, to: CHEAP, reason: 'daily_limit' });
+    });
+
+    it('moves an out-of-credits turn before the daily cap is asked about the original model', async () => {
+      m.admitCheapLaneTurn.mockReset();
+      m.admitCheapLaneTurn
+        .mockResolvedValueOnce({ ...refused, outOfCredits: true })
+        .mockResolvedValueOnce({ ...switched, outOfCredits: true });
+      m.checkFreeTierDailySpendCap.mockReset();
+      m.checkFreeTierDailySpendCap.mockResolvedValue(undefined);
+      await run();
+      expect(m.checkFreeTierDailySpendCap).toHaveBeenCalledTimes(1);
+      expect(m.checkFreeTierDailySpendCap.mock.lastCall?.[0].cheapLane).toBe(switched.turn);
+      expect(onModelSwitch).toHaveBeenCalledExactlyOnceWith({ from: FRONTIER, to: CHEAP, reason: 'out_of_credits' });
+    });
+
+    it('does not move an out-of-credits turn for a caller that did not opt in', async () => {
+      m.admitCheapLaneTurn.mockReset();
+      m.admitCheapLaneTurn.mockResolvedValueOnce({ ...refused, outOfCredits: true });
+      m.checkFreeTierDailySpendCap.mockReset();
+      m.checkFreeTierDailySpendCap.mockResolvedValue(undefined);
+      await run(jwtCaller, false);
+      expect(m.pickCheapLaneSwitchModel).not.toHaveBeenCalled();
+      expect(m.admitCheapLaneTurn).toHaveBeenCalledTimes(1);
     });
 
     it('never moves a request made with an API key', async () => {

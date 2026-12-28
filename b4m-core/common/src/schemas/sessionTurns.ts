@@ -171,7 +171,7 @@ export const SessionTurnComposerOptionsSchema = ChatCompletionInvokeParamsSchema
     messageOnlyFileIds: LLMApiRequestBodySchema.shape.messageOnlyFileIds,
     // The model stays the request's `model`; these are the rest of the composer's LLM params.
     params: ChatCompletionCreateInputSchema.omit({ model: true }).partial().optional(),
-    // Sent by a client that reads `model_switch` off the `turn` event; without it the daily cap answers 429.
+    // Sent by a client that reads `model_switch` off the `turn` event; without it a limit refuses the turn.
     allowModelSwitch: z.boolean().optional(),
   });
 export type SessionTurnComposerOptions = z.infer<typeof SessionTurnComposerOptionsSchema>;
@@ -185,10 +185,14 @@ const SessionTurnMetaEventSchema = z.object({
   requestId: z.string(),
 });
 
-/** The free-tier daily cap refused `from`, so the turn runs on the cheap-lane model `to`. */
-const SessionTurnModelSwitchSchema = z.object({
+export const MODEL_SWITCH_REASONS = ['daily_limit', 'out_of_credits'] as const;
+export type ModelSwitchReason = (typeof MODEL_SWITCH_REASONS)[number];
+
+/** The free-tier daily cap or an empty balance rules out `from`, so the turn runs on the cheap-lane model `to`. */
+export const SessionTurnModelSwitchSchema = z.object({
   from: z.string(),
   to: z.string(),
+  reason: z.enum(MODEL_SWITCH_REASONS),
 });
 export type SessionTurnModelSwitch = z.infer<typeof SessionTurnModelSwitchSchema>;
 

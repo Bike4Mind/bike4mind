@@ -28,12 +28,15 @@ export function getComposerCreditUi(params: {
    * box stays; anything else typed there is still refused at send (validateChatInput).
    */
   tutorialWalk?: boolean;
+  /** The server continues the chat on a low-cost model at zero credits. Chat only: voice stays blocked. */
+  continuesWithoutCredits?: boolean;
 }): ComposerCreditUi {
   const { enforceCredits, effectiveCredits, exhaustedByVoice, hasModels } = params;
   const exhausted = effectiveCredits <= 0 || exhaustedByVoice;
   const low = !exhausted && effectiveCredits < params.lowThreshold;
   return {
-    replaceComposer: enforceCredits && exhausted && hasModels && !params.tutorialWalk,
+    replaceComposer:
+      enforceCredits && exhausted && hasModels && !params.tutorialWalk && !params.continuesWithoutCredits,
     lowCreditsNotice: enforceCredits && low && hasModels && !params.lowWarningDismissed,
     toolbarBlocked: enforceCredits && exhausted,
   };

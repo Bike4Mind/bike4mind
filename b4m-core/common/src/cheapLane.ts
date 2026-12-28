@@ -20,6 +20,7 @@ export const CHEAP_LANE_SETTING_NAMES = [
   'cheapLaneMaxPromptTokens',
   'cheapLaneDailySpendCapCredits',
   'cheapLaneRequestsPerMinute',
+  'cheapLaneOutOfCreditsDailyBudgetUsd',
   'freeTierAllowedModels',
 ] as const;
 
@@ -40,6 +41,8 @@ export type CheapLaneSettings = {
   dailySpendCapCredits: number;
   /** Lane turns per user per minute; 0 turns the limit off. */
   requestsPerMinute: number;
+  /** USD the platform pays per UTC day for lane turns of accounts that are out of credits; 0 stops those turns. */
+  outOfCreditsDailyBudgetUsd: number;
 };
 
 const finiteOr = (value: unknown, fallback: number): number =>
@@ -59,6 +62,7 @@ export function readCheapLaneSettings(get: (key: CheapLaneSettingName) => unknow
     maxPromptTokens: finiteOr(get('cheapLaneMaxPromptTokens'), 0),
     dailySpendCapCredits: dailySpendCap.success ? dailySpendCap.data : 0,
     requestsPerMinute: finiteOr(get('cheapLaneRequestsPerMinute'), 0),
+    outOfCreditsDailyBudgetUsd: finiteOr(get('cheapLaneOutOfCreditsDailyBudgetUsd'), 0),
   };
 }
 

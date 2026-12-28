@@ -3370,6 +3370,68 @@
               "run_budget_exhausted",
               "admin_ai_budget_exhausted"
             ]
+          },
+          "model_switch": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "daily_limit",
+                  "out_of_credits"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "reason"
+            ],
+            "description": "Sent only to a signed-in Bike4Mind Desktop session: the low-cost model that can serve this request instead. Never sent for an API key."
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "createCompletionResponse429": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "model_switch": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "daily_limit",
+                  "out_of_credits"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "reason"
+            ],
+            "description": "Sent only to a signed-in Bike4Mind Desktop session: the low-cost model that can serve this request instead. Never sent for an API key."
           }
         },
         "required": [
@@ -4319,11 +4381,19 @@
                   },
                   "to": {
                     "type": "string"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "daily_limit",
+                      "out_of_credits"
+                    ]
                   }
                 },
                 "required": [
                   "from",
-                  "to"
+                  "to",
+                  "reason"
                 ],
                 "description": "Set only for a signed-in web composer that asked for it. A request made with an API key always runs on the model it names."
               },
@@ -8305,12 +8375,16 @@
               "low_credits_threshold": {
                 "type": "number",
                 "minimum": 0
+              },
+              "continues_without_credits": {
+                "type": "boolean"
               }
             },
             "required": [
               "max_upload_size_mb",
               "credits_enforced",
-              "low_credits_threshold"
+              "low_credits_threshold",
+              "continues_without_credits"
             ]
           },
           "models": {
@@ -9908,7 +9982,8 @@
           "limits": {
             "max_upload_size_mb": 30,
             "credits_enforced": true,
-            "low_credits_threshold": 1000
+            "low_credits_threshold": 1000,
+            "continues_without_credits": false
           },
           "models": {
             "default_id": "claude-sonnet-5",
@@ -60355,7 +60430,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/createCompletionResponse429"
                 }
               }
             }

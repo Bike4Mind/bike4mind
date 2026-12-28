@@ -4,6 +4,7 @@ import {
   setFreeTierDailyCreditHeaders,
   type CheapLaneRequest,
   type IUserDocument,
+  type ModelSwitchReason,
   type SessionTurnModelSwitch,
 } from '@bike4mind/common';
 import { userRepository } from '@bike4mind/database/models/auth/UserModel';
@@ -84,9 +85,9 @@ type CompletionOptions = ConstructorParameters<typeof ChatCompletionInvoke>[0];
  * freeze goes first so a frozen caller is not told to wait for the daily reset. With `admit`, the
  * untrusted-key quota is admitted last; the caller must release the returned grant. With `model`, the
  * turn is resolved against the cheap lane (packages/server-utils/src/billing/cheapLane.ts) and
- * `onCheapLane` receives the result for a caller that runs the turn itself. With `onModelSwitch`, a turn the
- * daily cap refuses moves to a cheap-lane model when one is open to the account, and the caller must run the
- * model it is given; a request made with an API key is never moved.
+ * `onCheapLane` receives the result for a caller that runs the turn itself. With `onModelSwitch`, a turn that
+ * the daily cap refuses or the balance cannot pay for moves to a cheap-lane model when one is open to the account,
+ * and the caller must run the model it is given; a request made with an API key is never moved.
  */
 export async function runSessionTurnGates({
   caller,
@@ -135,29 +136,35 @@ export async function runSessionTurnGates({
       ...(admission.turn ? { cheapLane: admission.turn } : {}),
     });
 
-  const cheapLane = await admitToLane(model ? { model, webSession: !caller.apiKeyInfo } : undefined);
-  onCheapLane?.(cheapLane);
-  const dailyAllowance = await checkDailyCap(cheapLane).catch(async (error: unknown) => {
-    if (!onModelSwitch || !model || caller.apiKeyInfo || cheapLane.inLane || !isFreeTierDailyCapError(error)) {
-      throw error;
-    }
+  const requested = await admitToLane(model ? { model, webSession: !caller.apiKeyInfo } : undefined);
+  const switchToLane = async (
+    reason: ModelSwitchReason
+  ): Promise<{ admission: CheapLaneAdmission; change: SessionTurnModelSwitch } | undefined> => {
     const { apiKeyInfo } = caller;
-    const target = await pickCheapLaneSwitchModel({
+    if (!onModelSwitch || !model || apiKeyInfo || requested.inLane) return undefined;
+    const to = await pickCheapLaneSwitchModel({
       user,
-      laneModels: cheapLane.turn?.laneModels ?? [],
+      laneModels: requested.turn?.laneModels ?? [],
       viaApiKey: Boolean(apiKeyInfo),
       logger,
     });
-    if (!target) throw error;
-    const switched = await admitToLane({ model: target, webSession: true });
-    if (!switched.inLane) throw error;
+    if (!to) return undefined;
+    const admission = await admitToLane({ model: to, webSession: true });
+    return admission.inLane ? { admission, change: { from: model, to, reason } } : undefined;
+  };
+  let switched = requested.outOfCredits ? await switchToLane('out_of_credits') : undefined;
+  const dailyAllowance = await checkDailyCap(switched?.admission ?? requested).catch(async (error: unknown) => {
+    if (switched || !isFreeTierDailyCapError(error)) throw error;
+    switched = await switchToLane('daily_limit');
+    if (!switched) throw error;
     // The lane has its own ceiling, whose refusal replaces the first one.
-    const laneAllowance = await checkDailyCap(switched);
-    logger.info('[CHEAP_LANE] Daily cap reached; turn moved to a cheap-lane model', { from: model, to: target });
-    onCheapLane?.(switched);
-    onModelSwitch({ from: model, to: target });
-    return laneAllowance;
+    return checkDailyCap(switched.admission);
   });
+  onCheapLane?.(switched?.admission ?? requested);
+  if (switched) {
+    logger.info('[CHEAP_LANE] Turn moved to a cheap-lane model', switched.change);
+    onModelSwitch?.(switched.change);
+  }
   setFreeTierDailyCreditHeaders(responseHeaders, dailyAllowance);
   if (!admit) return NO_COMPLETION_QUOTA;
   return admitRequestCompletion(caller, admit);
