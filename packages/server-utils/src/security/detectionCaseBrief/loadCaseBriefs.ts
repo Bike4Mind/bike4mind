@@ -249,7 +249,7 @@ export async function loadCaseBriefs(
   const now = deps.now();
   const since = new Date(now.getTime() - SPEND_LOOKBACK_MS);
   const namedOnPage = [...new Set(input.items.flatMap(item => item.userIds))];
-  const candidates =
+  const recorded =
     input.includeLargerCases && namedOnPage.length > 0
       ? await deps
           .findLargerCases(namedOnPage, new Date(now.getTime() - LARGER_CASE_LOOKBACK_MS))
@@ -258,14 +258,29 @@ export async function loadCaseBriefs(
             return [];
           })
       : [];
-  const ids = [
-    ...new Set([...input.accounts.map(account => account.userId), ...candidates.flatMap(({ userIds }) => userIds)]),
-  ];
-  const [rows, spendByUser] = await Promise.all([
-    deps.loadAccounts(ids),
-    deps.spendByUsers(ids, since, input.includeUsage ? 'all' : 1, now),
+  const listedIds = [...new Set(input.accounts.map(account => account.userId))];
+  const listed = new Set(listedIds);
+  const otherIds = [...new Set(recorded.flatMap(({ userIds }) => userIds))].filter(id => !listed.has(id));
+  const readAccounts = async (userIds: string[], maxModels: number | 'all') => {
+    if (userIds.length === 0) return { rows: [], spend: {} };
+    const [rows, spend] = await Promise.all([
+      deps.loadAccounts(userIds),
+      deps.spendByUsers(userIds, since, maxModels, now),
+    ]);
+    return { rows, spend };
+  };
+  const [listedRead, otherRead] = await Promise.all([
+    readAccounts(listedIds, input.includeUsage ? 'all' : 1),
+    // Read apart, so a failure costs the larger cases and never the briefs of the page.
+    readAccounts(otherIds, 1).catch((error: unknown) => {
+      input.onEvidenceReadError('largerCases', error);
+      return null;
+    }),
   ]);
-  const spend = new Map(Object.entries(spendByUser));
+  const candidates = otherRead ? recorded : [];
+  const ids = otherRead ? [...listedIds, ...otherIds] : listedIds;
+  const rows = [...listedRead.rows, ...(otherRead?.rows ?? [])];
+  const spend = new Map(Object.entries({ ...listedRead.spend, ...otherRead?.spend }));
   const { accounts: campaignAccounts } = await readCampaignAccounts(
     rows,
     { onReadError: input.onEvidenceReadError },

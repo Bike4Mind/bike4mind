@@ -324,12 +324,11 @@ function throwawayRoute(
 }
 
 function usernameSeriesRoute(accounts: readonly CampaignAccount[]): GroupRoute | null {
-  const [largest, ...others] = randomUsernameSeries(accounts);
-  if (!largest) return null;
-  return {
-    userIds: new Set([largest, ...others].flatMap(ids => [...ids])),
-    reasons: [{ key: 'username_pattern', text: `${largest.size} usernames follow the same pattern` }],
-  };
+  const series = randomUsernameSeries(accounts);
+  if (series.length === 0) return null;
+  const userIds = new Set(series.flatMap(ids => [...ids]));
+  const pattern = series.length === 1 ? 'the same pattern' : `${series.length} patterns`;
+  return { userIds, reasons: [{ key: 'username_pattern', text: `${userIds.size} usernames follow ${pattern}` }] };
 }
 
 function aliasDomainRoute(accounts: readonly CaseEvidenceInput[]): GroupRoute | null {
@@ -368,6 +367,8 @@ function sameDeviceUserIds(accounts: readonly CaseEvidenceInput[], { devices }: 
   return met;
 }
 
+const isPatternReason = (reason: DetectionCaseReason) => reason.key === 'username_pattern';
+
 type CaseEvidence = {
   device: DeviceLinks;
   facts: CampaignFacts;
@@ -375,6 +376,8 @@ type CaseEvidence = {
   deviceFarming: FarmingEvidence | null;
   throwaway: ThrowawayRoute | null;
   alias: GroupRoute | null;
+  /** The campaign facts of the whole case, one line each. */
+  campaign: Reasons;
   /** Reasons of the routes that rest on a group rather than a device, in headline order, one per key. */
   groupReasons: Reasons;
   /** Accounts that met any route except the device route, whose action is per account (abuseAction). */
@@ -384,15 +387,27 @@ type CaseEvidence = {
   onListedDomain: ReadonlySet<string>;
 };
 
-/** Which routes the accounts meet on their own evidence. */
-function caseEvidence(accounts: readonly CaseEvidenceInput[], options: CaseEvidenceOptions): CaseEvidence {
+/**
+ * Which routes the accounts meet on their own evidence. The series, alias and same-device routes need one
+ * of the `named` accounts in them: a group among its signup neighbours says nothing about the detection.
+ */
+function caseEvidence(
+  accounts: readonly CaseEvidenceInput[],
+  options: CaseEvidenceOptions,
+  named: ReadonlySet<string> = new Set(accounts.map(input => input.account.userId))
+): CaseEvidence {
+  const concernsNamed = (ids: ReadonlySet<string> | undefined) =>
+    ids !== undefined && intersection(ids, named).size > 0;
   const device = deviceLinks(accounts, options);
   const campaignAccounts = accounts.flatMap(input => input.campaign ?? []);
   const facts = campaignFacts(campaignAccounts);
   const throwaway = throwawayRoute(campaignAccounts, facts, options.links);
-  const series = usernameSeriesRoute(campaignAccounts);
-  const alias = aliasDomainRoute(accounts);
-  const sameDeviceIds = sameDeviceUserIds(accounts, device);
+  const foundSeries = usernameSeriesRoute(campaignAccounts);
+  const series = concernsNamed(foundSeries?.userIds) ? foundSeries : null;
+  const foundAlias = aliasDomainRoute(accounts);
+  const alias = concernsNamed(foundAlias?.userIds) ? foundAlias : null;
+  const onOneDevice = sameDeviceUserIds(accounts, device);
+  const sameDeviceIds: ReadonlySet<string> = concernsNamed(onOneDevice) ? onOneDevice : new Set();
   const onListedDomain = new Set([
     ...throwawayGroups(facts).flatMap(group => [...group.userIds]),
     ...(alias?.userIds ?? []),
@@ -400,6 +415,8 @@ function caseEvidence(accounts: readonly CaseEvidenceInput[], options: CaseEvide
   const linked = accounts.filter(input => device.linked.has(input.account.userId));
   const farming = linked.length >= 2 ? farmingEvidence(linked, onListedDomain) : null;
   const routes = [throwaway, series, alias].filter((route): route is GroupRoute => route !== null);
+  // The series line replaces the looser pattern line, whose count can include accounts that did not qualify.
+  const seriesReason = throwaway?.reasons.some(isPatternReason) ? undefined : series?.reasons[0];
   const reasons = routes.flatMap(route => route.reasons);
   return {
     device,
@@ -407,6 +424,7 @@ function caseEvidence(accounts: readonly CaseEvidenceInput[], options: CaseEvide
     deviceFarming: farming?.farming ? farming : null,
     throwaway,
     alias,
+    campaign: campaignReasons(facts).map(reason => (isPatternReason(reason) && seriesReason) || reason),
     groupReasons: reasons.filter((reason, index) => reasons.findIndex(other => other.key === reason.key) === index),
     groupIds: new Set([...routes.flatMap(route => [...route.userIds]), ...sameDeviceIds]),
     sameDeviceIds,
@@ -550,8 +568,9 @@ export function buildDetectionCaseBrief(
   accounts: readonly CaseBriefAccountInput[],
   options: CaseBriefOptions
 ): DetectionCaseBrief {
-  const evidence = caseEvidence(accounts, options);
-  const { facts, onListedDomain } = evidence;
+  const named = new Set(accounts.filter(input => input.role === 'named').map(input => input.account.userId));
+  const evidence = caseEvidence(accounts, options, named);
+  const { campaign, onListedDomain } = evidence;
   const deviceLinked = evidence.device.linked;
   const members: DetectionCaseMember[] = accounts.map(input => ({
     userId: input.account.userId,
@@ -575,7 +594,6 @@ export function buildDetectionCaseBrief(
   const hosting = accounts.some(input => input.hostingNetwork !== false);
   const device = deviceReason(evidence.device, sharesNetwork(accounts), hosting);
   const spend = spendReason(accounts);
-  const campaign = campaignReasons(facts);
   const match = nameMatch(accounts);
   // Different names say little once the usernames are visibly one series.
   const names = match === 'distinct_names' && campaign.some(reason => reason.key === 'username_pattern') ? null : match;

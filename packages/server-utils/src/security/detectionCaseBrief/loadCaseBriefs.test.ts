@@ -63,7 +63,7 @@ function deps(
 ) {
   const fake = {
     findLargerCases: vi.fn(async (): Promise<LargerCaseCandidate[]> => []),
-    loadAccounts: vi.fn(async () => rows),
+    loadAccounts: vi.fn(async (_ids: readonly string[]) => rows),
     spendByUsers: vi.fn(async (): Promise<Record<string, IUserSpendProfile>> =>
       Object.fromEntries(
         Object.entries(spend).map(([id, totalCredits]) => [
@@ -553,8 +553,34 @@ describe('loadCaseBriefs: larger cases', () => {
 
     expect(fake.findLargerCases).toHaveBeenCalledTimes(1);
     expect(fake.findLargerCases).toHaveBeenCalledWith(['m0', 'm1', 'innocent'], new Date('2026-10-03T00:00:00Z'));
-    expect(fake.loadAccounts).toHaveBeenCalledTimes(1);
-    expect(fake.spendByUsers).toHaveBeenCalledTimes(1);
+    expect(fake.loadAccounts.mock.calls).toEqual([[['m0', 'm1', 'innocent']], [['m2', 'm3', 'friend']]]);
+    expect(fake.spendByUsers).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the briefs of the page when the other accounts of a larger case cannot be read', async () => {
+    const fake = deps(ROWS);
+    const failure = new Error('timed out');
+    fake.loadAccounts.mockImplementation(async (ids: readonly string[]) => {
+      if (ids.includes('m3')) throw failure;
+      return ROWS;
+    });
+    const onEvidenceReadError = vi.fn();
+    const { briefs } = await load([['d1', ['m0']]], [CAMPAIGN], { fake, onEvidenceReadError });
+
+    expect(onEvidenceReadError).toHaveBeenCalledWith('largerCases', failure);
+    expect(briefs.map(entry => entry.brief.conclusion)).toEqual(['needs_review']);
+  });
+
+  it.each([
+    ['common', COMMON_NETWORKS, 'needs_review'],
+    ['uncommon', 1, 'likely_abuse'],
+  ])('judges a device only the larger case shares by its spread (%s)', async (_label, networks, conclusion) => {
+    const rows = ['x', 'y', 'z'].map((id, index) => row(id, `${id}@gmail.com`, index, { username: `${id}.stone` }));
+    const fake = deps(rows, {}, new Map([[DEVICE_KEY, networks]]));
+    const { briefs } = await load([['d1', ['x']]], [candidate('lab', ['x', 'y', 'z'])], { fake });
+
+    expect(fake.deviceSpread).toHaveBeenCalledWith(expect.anything(), new Set([DEVICE_KEY]));
+    expect(briefs[0].brief.conclusion).toBe(conclusion);
   });
 
   it('reads nothing extra unless asked', async () => {

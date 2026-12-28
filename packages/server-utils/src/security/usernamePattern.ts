@@ -77,10 +77,10 @@ const toPattern = (value: string, prefix: string) => {
   return { prefix, suffix, suffixLength: suffix.length };
 };
 
-/** Every prefix and suffix-length pair with a generated suffix, endings two strangers could share included. */
-export function generatedSuffixes(username: string): UsernamePattern[] {
+/** Every prefix with its generated suffix, endings two strangers could share included. */
+export function generatedSuffixes(username: string): (UsernamePattern & { suffix: string })[] {
   const value = normalizeUsername(username);
-  return patternPrefixes(username).map(prefix => ({ prefix, suffixLength: toPattern(value, prefix).suffixLength }));
+  return patternPrefixes(username).map(prefix => toPattern(value, prefix));
 }
 
 /** Length of what follows the letters every username starts with, separator left out; the shortest one when they differ. */

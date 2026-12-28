@@ -1289,6 +1289,38 @@ describe('buildDetectionCaseBrief: campaign routes', () => {
       expect(build(people(5, index => ({ username: username(index) }))).conclusion).not.toBe('likely_abuse');
     });
 
+    it('counts the series, not everyone with some username pattern', () => {
+      const numbered = Array.from({ length: 5 }, (_, index) =>
+        account({
+          id: `n${index}`,
+          email: `pupil${index}@gmail.com`,
+          username: `student00${index + 1}`,
+          name: `Pupil ${index}`,
+          minutesAfter: 20 + index,
+        })
+      );
+      const brief = build([...people(3, index => ({ username: `maple${HEX_SUFFIXES[index]}` })), ...numbered]);
+      expect(brief.headline).toBe('3 usernames follow the same pattern');
+      expect(text(brief, 'username_pattern')).toBe('3 usernames follow the same pattern');
+      expect(brief.recommendedAction).toEqual({ kind: 'suspend', userIds: ['p0', 'p1', 'p2'] });
+    });
+
+    it('counts every series it recommends suspending', () => {
+      const second = ['4d7a2f9b', '8c3e5a1d', 'f62b9d4e'].map((suffix, index) =>
+        account({
+          id: `s${index}`,
+          email: `other${index}@gmail.com`,
+          username: `birch${suffix}`,
+          name: `Other ${index}`,
+          minutesAfter: 20 + index,
+        })
+      );
+      const brief = build([...people(4, index => ({ username: `maple${HEX_SUFFIXES[index]}` })), ...second]);
+      expect(brief.headline).toBe('7 usernames follow 2 patterns');
+      expect(text(brief, 'username_pattern')).toBe('7 usernames follow 2 patterns');
+      expect(brief.recommendedAction.kind === 'suspend' && brief.recommendedAction.userIds).toHaveLength(7);
+    });
+
     it('two accounts are too few', () => {
       const brief = build(people(2, index => ({ username: `maple${HEX_SUFFIXES[index]}` })));
       expect(brief.conclusion).not.toBe('likely_abuse');
@@ -1390,6 +1422,17 @@ describe('buildDetectionCaseBrief: campaign routes', () => {
       expect(brief.headline).toBe('3 usernames follow the same pattern');
       expect(isPartOfLargerCase(brief)).toBe(false);
     });
+  });
+
+  it.each([
+    ['a username series', (index: number): Partial<Spec> => ({ username: `maple${HEX_SUFFIXES[index]}` })],
+    ['an alias subdomain', (index: number): Partial<Spec> => ({ email: `${plainNames[index]}@river.33mail.com` })],
+    ['one device', (): Partial<Spec> => ({ devices: [DEVICE] })],
+  ])('%s held only by signup neighbours says nothing about the named account', (_label, over) => {
+    const named = account({ id: 'x', email: 'fay@gmail.com', username: 'fay.moss', name: 'Fay Moss', minutesAfter: 9 });
+    const neighbours = people(3, index => ({ ...over(index), role: 'peer' }));
+    expect(build([named, ...neighbours]).conclusion).not.toBe('likely_abuse');
+    expect(build([named, ...people(3, over)]).conclusion).toBe('likely_abuse');
   });
 
   it('qualifyingAccounts names only the accounts that met a route', () => {

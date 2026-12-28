@@ -55,11 +55,40 @@ describe('randomUsernameSeries', () => {
     expect(sizes('maple7f3a9c', 'maple1b2d84', 'maple91c5f0')).toEqual([]);
   });
 
-  it('adds a suffix of the same length that came out as digits, or letters then digits', () => {
-    expect(sizes(...SERIES, 'maple40718263', 'mapleab407182')).toEqual([5]);
+  it.each([
+    ['student ids', ['bsc2021a001', 'bsc2021a002', 'bsc2021a003']],
+    ['cohort ids', ['mtech2023cs01', 'mtech2023cs02', 'mtech2023cs03']],
+    ['staff ids', ['emp2024b0001', 'emp2024b0002', 'emp2024b0003']],
+    ['counted hex ids', ['dev00000a01', 'dev00000a02', 'dev00000a03']],
+    ['ids counted up behind a shuffled code', ['eng1a2b3c01', 'eng1a2b3c02', 'eng1a2b3c03']],
+    ['a year and a word', ['chris1990abcd', 'chris1985cafe', 'chris2001beef']],
+    ['numbers', ['student20260001', 'student20260002', 'student20260003']],
+  ])('%s are not a series', (_label, usernames) => {
+    expect(sizes(...usernames)).toEqual([]);
   });
 
-  it('needs three suffixes that interleave letters and digits', () => {
+  it('leaves a plain ending out of a small series, since a stranger could have it', () => {
+    expect(sizes(...SERIES, 'maple40718263', 'mapleab407182')).toEqual([3]);
+  });
+
+  it('adds a plain ending to a large series, but never a date or a year', () => {
+    const large = [
+      '7f3a9c1e',
+      '1b2d84e6',
+      '91c5f0a7',
+      '3e8b6d2c',
+      'a45c71f9',
+      '5d1e7a3b',
+      'c8f24b6d',
+      '6a9d3c5e',
+      '2f7b8e1a',
+      'e4a69f3c',
+    ].map(suffix => `maple${suffix}`);
+    expect(sizes(...large, 'maple40718263', 'mapleab407182')).toEqual([12]);
+    expect(sizes(...large, 'maple19850412', 'maple12041985', 'maplebeef2001', 'maple1990abcd')).toEqual([10]);
+  });
+
+  it('needs three shuffled suffixes', () => {
     expect(sizes(SERIES[0], SERIES[1], 'maple40718263', 'mapleab407182')).toEqual([]);
   });
 

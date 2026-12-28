@@ -256,3 +256,13 @@ describe('handler', () => {
     );
   });
 });
+
+describe('liveDeps', () => {
+  it('looks for larger cases, so a detection inside one is not listed as needing review', async () => {
+    m.loadUnreviewedCaseBriefs.mockResolvedValueOnce(briefs());
+
+    await liveDeps(NOW).loadBriefs(NOW, NOW);
+
+    expect(m.loadUnreviewedCaseBriefs).toHaveBeenLastCalledWith(expect.objectContaining({ includeLargerCases: true }));
+  });
+});
