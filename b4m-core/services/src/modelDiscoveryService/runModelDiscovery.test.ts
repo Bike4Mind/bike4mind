@@ -2013,6 +2013,9 @@ describe('runModelDiscovery', () => {
               }),
             ];
             expect(await newCounts([at(2), at(2), at(5), at(5)])).toEqual([1, 0, 1, 0]);
+            // Then the page is back: the same price is known, and a move back to an earlier one is new.
+            const back = (price: number) => [listing([]), at(price)[1]];
+            expect(await newCounts([back(5), at(2), back(5), back(5)])).toEqual([0, 1, 1, 0]);
           });
 
           it('does not count a change again when the page is back', async () => {
@@ -2038,6 +2041,14 @@ describe('runModelDiscovery', () => {
             ];
             const runs = [down(3), modelPageUnread, down(3), modelPageUnread, down(4), modelPageUnread];
             expect(await newCounts(runs)).toEqual([1, 0, 0, 0, 1, 0]);
+          });
+
+          it('keeps a provider price known when only the mirrors moved during the outage', async () => {
+            const up = (mirrorPrice: number) => [
+              listing([{ ...gpt6, pricing: { inputPerMTok: 2, outputPerMTok: 8 } }]),
+              ...mirrorsAt(mirrorPrice),
+            ];
+            expect(await newCounts([up(3), down(3), down(5), up(5)])).toEqual([1, 0, 1, 0]);
           });
 
           it('does not count a flag that clears and returns, unless its price changed', async () => {

@@ -152,7 +152,10 @@ export function newPriceFlags(flags: readonly PriceFlag[], run: RunCoverage, his
   const known = new Map((baseline?.priceFlags ?? []).map(flag => [flagKey(flag), flag.proposed] as const));
   const truncated = baseline !== undefined && isTruncated(baseline);
   return flags.filter(flag => {
-    if (proposesSame(counted.get(flag.modelId), flag)) return false;
+    const since = counted.get(flag.modelId);
+    if (proposesSame(since, flag)) return false;
+    // The same sources moved on from the counted price, so this is a change even back to the baseline's.
+    if (since?.some(earlier => pricedByKey(earlier) === pricedByKey(flag))) return true;
     const before = known.get(flagKey(flag));
     if (before) return !samePrice(before, flag.proposed);
     if (inBaseline.has(flag.modelId)) return !truncated;
