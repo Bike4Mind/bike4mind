@@ -5,8 +5,9 @@ import { scanProjectFolderCached, type ProjectScan } from './projectScan';
 
 /**
  * The compact project kit Direct carries on every turn of a production linked to a project folder: what the scan
- * found, in a few hundred tokens, plus the rule that on-screen claims come from the project. Direct reads
- * the folder itself only through tools/sceneTools.ts, when it writes the scenes. Appended by withDirectorContext (directedSession.ts).
+ * found, in a few hundred tokens, plus the rule that on-screen claims come from the project. Direct reads the folder
+ * itself only through tools/sceneTools.ts, when it writes the scenes. Appended by withDirectorContext
+ * (directedSession.ts).
  */
 
 const KIT_MAX_CHARS = 2000;

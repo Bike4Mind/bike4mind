@@ -146,7 +146,12 @@ export function createAuthoredSceneRunner(deps: AuthoredSceneRunnerDeps): Author
     return { chrome, gsap: join(vendor, version, 'dist', SCENE_GSAP_FILE) };
   }
 
-  function located(): Promise<{ chrome: string; gsap: string }> {
+  const isFile = async (path: string): Promise<boolean> => !!(await stat(path).catch(() => null))?.isFile();
+
+  async function located(): Promise<{ chrome: string; gsap: string }> {
+    const known = await tools?.catch(() => undefined);
+    // Updating HyperFrames replaces both files while the app runs.
+    if (known && !((await isFile(known.chrome)) && (await isFile(known.gsap)))) tools = undefined;
     const looking = (tools ??= locateTools());
     looking.catch(() => {
       if (tools === looking) tools = undefined;

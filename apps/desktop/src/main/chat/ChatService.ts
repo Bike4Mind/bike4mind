@@ -6119,14 +6119,24 @@ export class ChatService {
           ? await this.deps.directModes.readVoice(productionId).catch(() => undefined)
           : undefined;
       const mediaStore = turnScope ? this.deps.productionMedia?.(turnScope) : undefined;
+      const productionClient = api && productionId ? new ProductionsClient(api) : undefined;
+      // Read per turn, so a brief or step change made in the editor reaches the next turn.
+      const directorBriefing =
+        productionClient && productionId
+          ? await loadDirectorBriefing({ client: productionClient, compositionId: productionId }, line =>
+              this.deps.logger.warn(line)
+            )
+          : undefined;
       const authoring =
-        productionId && localSteps.length > 0 ? await sceneAuthoringFor(productionId, localSteps, mediaStore) : {};
+        productionId && localSteps.length > 0
+          ? await sceneAuthoringFor(productionId, localSteps, directorBriefing, mediaStore)
+          : {};
       const authoredScenes = !!authoring.scenes;
       const production: ProductionToolContext | undefined =
-        api && productionId
+        api && productionId && productionClient
           ? {
               compositionId: productionId,
-              client: new ProductionsClient(api),
+              client: productionClient,
               ...(localSteps.length > 0
                 ? {
                     local: localProductionContext(
@@ -6146,13 +6156,14 @@ export class ChatService {
           `DIRECT: session ${sessionId} directs a production but is signed out; no director context.`
         );
       }
-      // Read per turn, so a brief or step change made in the editor reaches the next turn.
-      const [directorBriefing, projectKit] = production
-        ? await Promise.all([
-            loadDirectorBriefing(production, line => this.deps.logger.warn(line)),
-            loadProjectKit(production.compositionId, line => this.deps.logger.warn(line), localScenes, authoredScenes),
-          ])
-        : [undefined, undefined];
+      const projectKit = production
+        ? await loadProjectKit(
+            production.compositionId,
+            line => this.deps.logger.warn(line),
+            localScenes,
+            authoredScenes
+          )
+        : undefined;
       // Set by a paid tool the run's budget refused. The round still records every call's
       // result, then the turn stops as a completion refusal would (pauseRunForBudget).
       const budgetStop: { error?: RunBudgetExhaustedError } = {};

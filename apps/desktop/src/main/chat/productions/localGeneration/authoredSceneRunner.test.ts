@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -135,6 +135,14 @@ describe('the authored scene runner', () => {
   it('fails, rather than passing the scene, when the check gives no report', async () => {
     const { runner } = setup(() => 'no json');
     await expect(runner.review(shot(), join(root, 'work'), signal())).rejects.toThrow(/no report/);
+  });
+
+  it('finds the browser and GSAP again after HyperFrames is updated', async () => {
+    const { runner } = setup();
+    await runner.review(shot(), join(root, 'work'), signal());
+    const vendor = join(root, 'cli/dist/vendor/npm');
+    await rename(join(vendor, 'gsap@3.14.2'), join(vendor, 'gsap@3.15.0'));
+    expect((await runner.review(shot(), join(root, 'work'), signal())).errors).toEqual([]);
   });
 
   it('says why it is unavailable without a CLI, or without its bundled GSAP', async () => {

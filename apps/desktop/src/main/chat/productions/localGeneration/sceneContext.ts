@@ -1,3 +1,4 @@
+import { directorStepOn, type StudioDirectorBriefing } from '@bike4mind/common';
 import { getLinkedFolder } from '../linkedFolder';
 import { openProjectDiscovery } from '../projectDiscovery';
 import type { ProductionMediaStore } from '../ProductionMediaStore';
@@ -11,10 +12,13 @@ import { createSceneAuthoring, type SceneAuthoring } from './sceneAuthoring';
 export async function sceneAuthoringFor(
   productionId: string,
   localSteps: readonly string[],
+  briefing: Pick<StudioDirectorBriefing, 'steps'> | undefined,
   store: Pick<ProductionMediaStore, 'readScenes' | 'writeScenes'> | undefined,
   runner: AuthoredSceneRunner = authoredSceneRunner
 ): Promise<{ scenes?: SceneAuthoring; scenesOff?: string }> {
-  if (!localSteps.includes('clips')) return { scenesOff: 'animated clips are not set to be made on this computer.' };
+  // A step keeps its local mode while it is off, and the Direct dialog then says no project files are read.
+  const makesClips = localSteps.includes('clips') && !!briefing && directorStepOn(briefing.steps, 'clips');
+  if (!makesClips) return { scenesOff: 'animated clips are not set to be made on this computer.' };
   const folder = getLinkedFolder(productionId);
   if (!folder) return { scenesOff: 'no project folder is linked.' };
   if (!store) return { scenesOff: 'scenes cannot be saved on this computer.' };
