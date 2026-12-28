@@ -432,6 +432,8 @@ export type IUserSpendProfile = {
   byModel: { model: string | null; credits: number; events: number }[];
 };
 
+export type IUserSpendWindow = { key: string; userId: string; since: Date };
+
 export class UsageEventRepository extends BaseRepository<IUsageEventDocument> implements IUsageEventRepository {
   /** `loadFundingSnapshot` is omitted only by tests that do not exercise the funding stamp. */
   constructor(
@@ -685,6 +687,92 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
       if (maxModels !== 'all') profile.byModel = profile.byModel.slice(0, maxModels);
     }
     return Object.fromEntries(profiles);
+  }
+
+  /**
+   * Credits debited from each personal account in [since, until), keyed by window key.
+   * Windows with no debit are absent.
+   */
+  async creditsChargedInWindows(
+    windows: readonly IUserSpendWindow[],
+    until = new Date()
+  ): Promise<Record<string, number>> {
+    const startsByUser = new Map<string, Map<number, string[]>>();
+    for (const { userId, since, key } of windows) {
+      if (since >= until) continue;
+      const starts = startsByUser.get(userId) ?? new Map<number, string[]>();
+      const timestamp = since.getTime();
+      const keys = starts.get(timestamp) ?? [];
+      keys.push(key);
+      starts.set(timestamp, keys);
+      startsByUser.set(userId, starts);
+    }
+
+    // Scan each account's timeline in disjoint indexed ranges. Running totals in reverse
+    // chronological order reconstruct overlapping windows without visiting an event twice.
+    const periods = [...startsByUser].flatMap(([userId, starts]) => {
+      const orderedStarts = [...starts].sort(([left], [right]) => right - left);
+      return orderedStarts.map(([start, keys], index) => ({
+        userId,
+        since: new Date(start),
+        until: index === 0 ? until : new Date(orderedStarts[index - 1][0]),
+        keys,
+      }));
+    });
+    if (periods.length === 0) return {};
+
+    const database = this.model.db.db;
+    if (!database) throw new Error('Usage event database is not connected');
+    const rows = await database
+      .aggregate<{ index: number; credits: number }>(
+        [
+          {
+            $documents: {
+              $literal: periods.map(({ userId, since, until }, index) => ({ index, userId, since, until })),
+            },
+          },
+          {
+            $lookup: {
+              from: this.model.collection.name,
+              let: { userId: '$userId', since: '$since', until: '$until' },
+              pipeline: [
+                {
+                  $match: {
+                    ownerType: CreditHolderType.User,
+                    $expr: {
+                      $and: [
+                        { $eq: ['$ownerId', '$$userId'] },
+                        { $gte: ['$createdAt', '$$since'] },
+                        { $lt: ['$createdAt', '$$until'] },
+                      ],
+                    },
+                  },
+                },
+                {
+                  $group: {
+                    _id: null,
+                    credits: { $sum: { $subtract: ['$creditsCharged', { $ifNull: ['$writtenOffCredits', 0] }] } },
+                  },
+                },
+              ],
+              as: 'debit',
+            },
+          },
+          { $project: { index: 1, credits: { $ifNull: [{ $first: '$debit.credits' }, 0] } } },
+        ],
+        { maxTimeMS: 2000 }
+      )
+      .toArray();
+
+    const debitByPeriod = new Map(rows.map(({ index, credits }) => [index, credits]));
+    const runningTotals = new Map<string, number>();
+    const result = new Map<string, number>();
+    periods.forEach(({ userId, keys }, index) => {
+      const credits = (runningTotals.get(userId) ?? 0) + (debitByPeriod.get(index) ?? 0);
+      runningTotals.set(userId, credits);
+      if (credits > 0) keys.forEach(key => result.set(key, credits));
+    });
+    return Object.fromEntries(result);
   }
 
   async largestSettlementOverHold(userIds: string[], since: Date): Promise<Record<string, ISettlementOverHold>> {

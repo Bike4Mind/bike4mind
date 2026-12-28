@@ -289,6 +289,39 @@ describe('loadCaseBriefs', () => {
     expect(briefs[0].brief.usage).toMatchObject({ credits: 12, accountsWithUsage: 2, partial: true });
   });
 
+  it.each([
+    { totalMembers: 4, partial: true },
+    { totalMembers: 3, partial: false },
+  ])(
+    'reports partial usage based on omitted campaign members (total $totalMembers)',
+    async ({ totalMembers, partial }) => {
+      const userIds = ['u1', 'u2', 'u3'];
+      const campaign: ShadowDetectionItem = {
+        ...item('campaign', userIds),
+        detector: 'accountCampaign',
+        group: {
+          policyVersion: 1,
+          window: { from: T0, to: NOW },
+          firstObservedAt: NOW,
+          lastObservedAt: NOW,
+          members: userIds.map(userId => ({ userId, membership: 'direct', linkCount: 2, signedUpAt: T0 })),
+          links: [],
+          evidence: [],
+          ignored: [],
+          unknown: { fingerprint: 0, network: 0 },
+          truncated: true,
+          totals: { direct: totalMembers, transitive: 0, links: 4 },
+        },
+      };
+      const { briefs } = await loadCaseBriefs(
+        { ...farmInput(), items: [campaign], burstPeers: [], includeUsage: true },
+        deps(FARM_ROWS, { u1: 5, u2: 7 })
+      );
+
+      expect(briefs[0].brief.usage).toMatchObject({ credits: 12, accountsWithUsage: 2, partial });
+    }
+  );
+
   it('does not show an other bucket for the rounding difference between summation orders', async () => {
     const fake = deps(FARM_ROWS);
     fake.spendByUsers.mockResolvedValue({

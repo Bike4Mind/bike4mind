@@ -83,6 +83,7 @@ const input = (cases: UnreviewedCase[], overrides: Partial<ClearCaseDigestInput>
   truncated: false,
   windowHours: 24,
   stillActiveCount: 0,
+  spendingNow: { accounts: 0, credits: 0, truncated: false },
   toAppUrl: path => `${APP}${path}`,
   ...overrides,
 });
@@ -127,6 +128,24 @@ describe('buildClearCaseDigest', () => {
 
     expect(text).toContain('1 account in a confirmed abuse case is still active');
     expect(text).not.toContain('to review*');
+  });
+
+  it('adds a line for accounts on unreviewed detections still being charged, and posts for it alone', () => {
+    const text = buildClearCaseDigest(
+      input([entry('b', needsReview)], { spendingNow: { accounts: 2, credits: 1623.4, truncated: false } })
+    )!;
+
+    expect(text.split('\n')).toContain(
+      'Still spending: 2 accounts on unreviewed detections spent 1,623 credits since detection (last 24h).'
+    );
+    expect(text).not.toContain('to review*');
+  });
+
+  it('describes fractional spend and discloses a partial detection list', () => {
+    const text = buildClearCaseDigest(input([], { spendingNow: { accounts: 1, credits: 0.25, truncated: true } }));
+
+    expect(text).toContain('spent less than 1 credit since detection');
+    expect(text).toContain('Spending totals cover the newest unreviewed detections only.');
   });
 
   it('never carries an unmasked address or account detail beyond the masked email', () => {
