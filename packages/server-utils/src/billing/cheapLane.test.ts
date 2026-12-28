@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   checkFreeTierDailySpendCap: vi.fn(),
   emitCheapLaneMetric: vi.fn(async () => undefined),
   catalog: [] as unknown[],
+  admits: vi.fn(),
 }));
 
 vi.mock('@bike4mind/utils/settings', () => ({
@@ -32,8 +33,14 @@ vi.mock('./freeTierDailyCapGate', () => ({
   isFreeTierDailyCapError: (error: unknown) => error instanceof TooManyRequestsError,
 }));
 vi.mock('./cheapLaneMetric', () => ({ emitCheapLaneMetric: mocks.emitCheapLaneMetric }));
+vi.mock('./modelAdmission', () => ({ createModelAdmission: async () => ({ admits: mocks.admits }) }));
 
-import { admitCheapLaneTurn, CHEAP_LANE_RATE_LIMITED_ERROR_CODE, laneModelsFromCatalog } from './cheapLane';
+import {
+  admitCheapLaneTurn,
+  CHEAP_LANE_RATE_LIMITED_ERROR_CODE,
+  laneModelsFromCatalog,
+  pickCheapLaneSwitchModel,
+} from './cheapLane';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const perToken = (usdPer1M: number) => usdPer1M / 1_000_000;
@@ -76,6 +83,23 @@ beforeEach(() => {
   mocks.catalog = [CHEAP, PRICEY];
   mocks.isFreeTierCapUser.mockResolvedValue(true);
   mocks.tryIncrement.mockResolvedValue({ success: true, count: 1, expiresAt: new Date(Date.now() + 60_000) });
+});
+
+describe('pickCheapLaneSwitchModel', () => {
+  const pick = (laneModels: string[]) => pickCheapLaneSwitchModel({ user: user(), laneModels, logger });
+
+  it('takes the first listed model the account may use', async () => {
+    mocks.admits.mockImplementation(async (id: string) => id !== 'first');
+    await expect(pick(['first', 'second', 'third'])).resolves.toBe('second');
+  });
+
+  it('picks nothing when no model is open, the lane is empty or the check fails', async () => {
+    mocks.admits.mockResolvedValue(false);
+    await expect(pick(['first'])).resolves.toBeUndefined();
+    await expect(pick([])).resolves.toBeUndefined();
+    mocks.admits.mockRejectedValue(new Error('read failed'));
+    await expect(pick(['first'])).resolves.toBeUndefined();
+  });
 });
 
 describe('admitCheapLaneTurn', () => {

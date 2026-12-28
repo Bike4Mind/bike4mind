@@ -20,6 +20,7 @@ import {
   type IUserDocument,
   type ChatToolMode,
   type SessionTurnComposerOptions,
+  type SessionTurnModelSwitch,
   type SessionTurnRequest,
   type SessionTurnStreamEvent,
 } from '@bike4mind/common';
@@ -119,6 +120,7 @@ function toInvokeBody(body: SessionTurnRequest, composer?: SessionTurnComposerOp
     fabFileIds,
     messageFileIds,
     messageOnlyFileIds: _pinned,
+    allowModelSwitch: _allowModelSwitch,
     ...composerInvokeParams
   } = composer ?? {};
   return {
@@ -290,6 +292,9 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
       );
       // Held until the quest settles: this request runs the work, unlike the queued web send.
       let cheapLane: CheapLaneAdmission | undefined;
+      let modelSwitch: SessionTurnModelSwitch | undefined;
+      // Research mode runs its own list of models, so replacing the turn's model would not lower its cost.
+      const maySwitchModel = composer?.allowModelSwitch === true && !composer.researchMode?.enabled;
       quota = await runSessionTurnGates({
         caller,
         billingOrganizationId,
@@ -300,6 +305,14 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         onCheapLane: admission => {
           cheapLane = admission;
         },
+        ...(maySwitchModel
+          ? {
+              onModelSwitch: (change: SessionTurnModelSwitch) => {
+                modelSwitch = change;
+                logger.updateMetadata({ model: change.to });
+              },
+            }
+          : {}),
       });
 
       const origin = resolveSessionOrigin({ apiKeyInfo, headers: req.headers });
@@ -320,7 +333,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
           caller,
           billingOrganizationId,
           body: {
-            ...toInvokeBody(body, composer),
+            ...toInvokeBody(modelSwitch ? { ...body, model: modelSwitch.to } : body, composer),
             ...toolModeFields(toolMode, body.message),
             ...(body.skip_auto_offers !== undefined ? { skipAutoOffers: body.skip_auto_offers } : {}),
             ...(mcpKey ? MCP_KEY_TURN_FLAGS : {}),
@@ -397,6 +410,7 @@ export function registerTurnsRoutes(app: Express, track: (p: Promise<void>) => v
         type: 'turn',
         quest_id: questId,
         session_id: sessionId,
+        ...(modelSwitch ? { model_switch: modelSwitch } : {}),
         ...(refusedBeforeDispatch && {
           refusal: {
             ...(refusalMessage && { message: refusalMessage }),

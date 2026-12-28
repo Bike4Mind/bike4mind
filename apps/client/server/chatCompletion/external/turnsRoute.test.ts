@@ -82,9 +82,15 @@ vi.mock('@bike4mind/utils/queue', () => ({ SQSService: class {} }));
 vi.mock('@bike4mind/server-utils/auth/ability', () => ({ default: () => ({}) }));
 vi.mock('@bike4mind/server-utils/auth/adminRoles', () => ({ resolveRoleAdminPermissions: vi.fn() }));
 vi.mock('@bike4mind/server-utils/auth/assertAiAccessAllowed', () => ({ assertAiAccessAllowed: vi.fn() }));
-vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({ checkFreeTierDailySpendCap: vi.fn() }));
+vi.mock('@bike4mind/server-utils/billing/freeTierDailyCapGate', () => ({
+  checkFreeTierDailySpendCap: vi.fn(),
+  isFreeTierDailyCapError: () => true,
+}));
 const admitCheapLaneTurn = vi.hoisted(() => vi.fn());
-vi.mock('@bike4mind/server-utils/billing/cheapLane', () => ({ admitCheapLaneTurn }));
+vi.mock('@bike4mind/server-utils/billing/cheapLane', () => ({
+  admitCheapLaneTurn,
+  pickCheapLaneSwitchModel: async () => 'fixture-cheap',
+}));
 vi.mock('@bike4mind/server-utils/cli/auth', () => ({
   checkRateLimit: vi.fn().mockResolvedValue(undefined),
   checkApiKeyRateLimitOrThrow: vi.fn().mockResolvedValue(undefined),
@@ -355,6 +361,47 @@ describe('POST /api/v1/turns', () => {
       expect.anything(),
       expect.anything()
     );
+  });
+
+  describe('at the daily cap', () => {
+    const queuedAdmission = { model: 'fixture-cheap', requestsPerMinute: 10 };
+    const postAtCap = (composer?: Record<string, unknown>) => {
+      admitCheapLaneTurn.mockImplementation(async ({ request }: { request: { model: string } }) =>
+        request.model === 'fixture-cheap'
+          ? { turn: { ...request, laneModels: ['fixture-cheap'] }, queuedAdmission, inLane: true, capped: true }
+          : { turn: { ...request, laneModels: ['fixture-cheap'] }, inLane: false, capped: false }
+      );
+      vi.mocked(checkFreeTierDailySpendCap).mockRejectedValueOnce(
+        new TooManyRequestsError('cap', { errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE })
+      );
+      return post({ ...VALID_BODY, ...(composer ? { composer } : {}) });
+    };
+
+    it('runs an opted-in composer turn on the lane model and reports the switch', async () => {
+      processQuest.mockResolvedValueOnce(undefined);
+      const res = await postAtCap({ allowModelSwitch: true });
+      const events = parseEvents(await res.text());
+
+      expect(res.status).toBe(200);
+      expect(SessionTurnStreamEventSchema.parse(JSON.parse(events[1]!))).toMatchObject({
+        type: 'turn',
+        model_switch: { from: VALID_BODY.model, to: 'fixture-cheap' },
+      });
+      const invoked = invoke.fn.mock.calls[0]![0] as { body: Record<string, unknown> };
+      expect(invoked.body.params).toEqual({ model: 'fixture-cheap' });
+      expect(invoked.body).not.toHaveProperty('allowModelSwitch');
+      expect(processQuest).toHaveBeenCalledWith(
+        expect.objectContaining({ cheapLaneAdmission: queuedAdmission }),
+        expect.anything(),
+        expect.anything()
+      );
+    });
+
+    it('answers 429 without the opt-in', async () => {
+      const res = await postAtCap();
+      expect(res.status).toBe(429);
+      expect(invoke.fn).not.toHaveBeenCalled();
+    });
   });
 
   it('settles from the stored quest when invoke refused the turn without dispatching it', async () => {
