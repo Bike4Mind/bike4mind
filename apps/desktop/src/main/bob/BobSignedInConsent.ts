@@ -8,7 +8,7 @@ export interface BobConsentPrompt {
   detail: string;
 }
 
-export type BobAskConsent = (prompt: BobConsentPrompt) => Promise<BobConsentAnswer>;
+export type BobAskConsent = (prompt: BobConsentPrompt, signal?: AbortSignal) => Promise<BobConsentAnswer>;
 
 export interface BobSignedInConsentDeps {
   /** The user-wide rules, or null before they load. */
@@ -19,19 +19,6 @@ export interface BobSignedInConsentDeps {
 
 // A BrowserSite rule lists every browser tool; navigate is the one a read is.
 const SIGNED_IN_TOOL = 'browser_navigate';
-
-/** The typed address as the server reads it (no scheme means https), or null when it is not one. */
-export function bobSignedInUrl(raw: string): URL | null {
-  const trimmed = raw.trim();
-  try {
-    const url = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
-    // Must stay in step with landingUrlOf (BobSignedInCapture.ts), so nothing is consented that the capture refuses.
-    if (url.port || url.username || url.password || !url.hostname.includes('.')) return null;
-    return /^\d+(\.\d+){3}$/.test(url.hostname) ? null : url;
-  } catch {
-    return null;
-  }
-}
 
 export function bobConsentPrompt(url: URL): BobConsentPrompt {
   return {
@@ -54,16 +41,19 @@ const twinOf = (host: string) => (host.startsWith('www.') ? host.slice(4) : `www
 export class BobSignedInConsent {
   constructor(private readonly deps: BobSignedInConsentDeps) {}
 
-  async allowed(url: URL, ask: BobAskConsent | undefined): Promise<boolean> {
-    const rules = await this.deps.rules().catch(() => null);
+  async allowed(url: URL, ask: BobAskConsent | undefined, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false;
+    const rules = await this.deps.rules();
+    if (signal?.aborted) return false;
     const verdict = rules?.evaluate({ tool: SIGNED_IN_TOOL, host: url.hostname });
     // The capture reads www and the bare host as one site, so a deny on either refuses.
     const twin = rules?.evaluate({ tool: SIGNED_IN_TOOL, host: twinOf(url.hostname) });
     if (verdict?.decision === 'deny' || twin?.decision === 'deny') return false;
     if (verdict?.decision === 'allow' && signedInSiteOf(verdict.rule.text) !== null) return true;
     if (!ask) return false;
-    const answer = await ask(bobConsentPrompt(url));
-    if (answer === 'always') await this.deps.remember([signedInSiteRule(url.hostname)]).catch(() => undefined);
-    return answer !== 'cancel';
+    const answer = await ask(bobConsentPrompt(url), signal);
+    if (signal?.aborted || answer === 'cancel') return false;
+    if (answer === 'always') await this.deps.remember([signedInSiteRule(url.hostname)]);
+    return answer === 'once' || answer === 'always';
   }
 }

@@ -18,7 +18,7 @@ export const BOB_COOKIE_PARTITION = 'bob-signed-in';
 
 export type BobCookieJar = Pick<
   CookieImporter,
-  'state' | 'profiles' | 'hosts' | 'importSites' | 'forget' | 'clear' | 'clearOnQuit' | 'usesImportedCookies'
+  'state' | 'profiles' | 'hosts' | 'importSites' | 'forget' | 'clear' | 'usesImportedCookies'
 >;
 
 const INVALID: BobFailure = { ok: false, kind: 'failed', error: 'That request is not one Bob takes.' };
@@ -42,6 +42,10 @@ const withScheme = (url: string) => (/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url 
 
 /** What the `bob:cookies-*` handlers answer: Bob's own jar. Every payload is parsed here; nothing here throws. */
 export class BobCookies {
+  private readonly mutations = new Set<Promise<unknown>>();
+  private importAttempted = false;
+  private retired = false;
+
   constructor(private readonly jar: BobCookieJar) {}
 
   async state(): Promise<BobResult<{ state: CookieImportState }>> {
@@ -78,8 +82,10 @@ export class BobCookies {
   ): Promise<BobResult<{ state: CookieImportState; imported: ChromeCookieHost[]; skipped: CookieImportSkip[] }>> {
     const request = cookieImportRequestSchema.safeParse(raw);
     if (!request.success) return INVALID;
+    if (this.retired) return FAILED;
+    this.importAttempted = true;
     try {
-      const outcome = await this.jar.importSites(request.data.profileDir, request.data.hosts);
+      const outcome = await this.trackMutation(() => this.jar.importSites(request.data.profileDir, request.data.hosts));
       if (!outcome.ok) return refusal(outcome.failure, outcome.message);
       return {
         ok: true,
@@ -96,7 +102,7 @@ export class BobCookies {
     const request = cookieHostRequestSchema.safeParse(raw);
     if (!request.success) return INVALID;
     try {
-      return { ok: true, state: stateOf(await this.jar.forget(request.data.host)) };
+      return { ok: true, state: stateOf(await this.trackMutation(() => this.jar.forget(request.data.host))) };
     } catch {
       return FAILED;
     }
@@ -104,7 +110,7 @@ export class BobCookies {
 
   async clear(): Promise<BobResult<{ state: CookieImportState }>> {
     try {
-      return { ok: true, state: stateOf(await this.jar.clear()) };
+      return { ok: true, state: stateOf(await this.trackMutation(() => this.jar.clear())) };
     } catch {
       return FAILED;
     }
@@ -113,10 +119,26 @@ export class BobCookies {
   usesImportedCookies(raw: unknown): BobResult<{ signedIn: boolean }> {
     const request = cookieUrlRequestSchema.safeParse(raw);
     if (!request.success) return INVALID;
-    return { ok: true, signedIn: this.jar.usesImportedCookies(withScheme(request.data.url)) };
+    const ready = !this.retired && this.mutations.size === 0;
+    return { ok: true, signedIn: ready && this.jar.usesImportedCookies(withScheme(request.data.url)) };
   }
 
-  clearOnQuit(): Promise<void> {
-    return this.jar.clearOnQuit();
+  /** The caller detaches this jar first, so a late import can only finish in the retired partition. */
+  async retire(): Promise<void> {
+    this.retired = true;
+    if (!this.importAttempted) return;
+    await Promise.allSettled(this.mutations);
+    await this.jar.clear();
+  }
+
+  private async trackMutation<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.retired) throw new Error('This Bob browser session has ended.');
+    const pending = Promise.allSettled(this.mutations).then(operation);
+    this.mutations.add(pending);
+    try {
+      return await pending;
+    } finally {
+      this.mutations.delete(pending);
+    }
   }
 }

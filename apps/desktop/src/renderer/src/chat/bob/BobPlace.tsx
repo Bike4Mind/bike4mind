@@ -188,7 +188,7 @@ const COVERAGE_PAUSE_MS = 400;
 
 /** Whether Bob's imported cookies cover this site; always false off macOS, where nothing is imported. */
 function useSignedInCoverage(api: BobApi, site: string, jarVersion: number): boolean {
-  const [covered, setCovered] = useState<{ site: string; signedIn: boolean } | null>(null);
+  const [covered, setCovered] = useState<{ site: string; jarVersion: number; signedIn: boolean } | null>(null);
   useEffect(() => {
     setCovered(null);
     if (!isMac || !looksLikeSite(site)) return;
@@ -196,7 +196,7 @@ function useSignedInCoverage(api: BobApi, site: string, jarVersion: number): boo
     const timer = setTimeout(() => {
       api.cookies.usesImportedCookies({ url: site }).then(
         result => {
-          if (live) setCovered({ site, signedIn: result.ok && result.signedIn });
+          if (live) setCovered({ site, jarVersion, signedIn: result.ok && result.signedIn });
         },
         () => {}
       );
@@ -206,7 +206,7 @@ function useSignedInCoverage(api: BobApi, site: string, jarVersion: number): boo
       clearTimeout(timer);
     };
   }, [api, site, jarVersion]);
-  return isMac && covered?.site === site && covered.signedIn;
+  return isMac && covered?.site === site && covered.jarVersion === jarVersion && covered.signedIn;
 }
 
 const looksLikeSite = (value: string) => /\S\.\S/.test(value);
@@ -243,7 +243,10 @@ function BobReadStart({
   const [offer, setOffer] = useState<SuggestionFor | null>(null);
   const [readSignedIn, setReadSignedIn] = useState(false);
   const [jarVersion, setJarVersion] = useState(0);
-  const jarChanged = useCallback(() => setJarVersion(version => version + 1), []);
+  const jarChanged = useCallback(() => {
+    setReadSignedIn(false);
+    setJarVersion(version => version + 1);
+  }, []);
   const asked = useRef<{ site: string } | null>(null);
   const latest = useRef(api);
   latest.current = api;
@@ -321,6 +324,7 @@ function BobReadStart({
 
   const changeUrl = (nextUrl: string) => {
     if (nextUrl.trim() !== urlRef.current.trim()) {
+      setReadSignedIn(false);
       asked.current = null;
       setOffer(null);
       if (choiceRef.current.source === 'router') choose(DEFAULT_CHOICE);

@@ -94,10 +94,10 @@ describe('BobSignedInConsent', () => {
     expect(cancel.remember).not.toHaveBeenCalled();
   });
 
-  it('asks when the rules cannot be read, and refuses with nobody to ask', async () => {
+  it('reports unreadable rules without asking, and refuses with nobody to ask', async () => {
     const ask = answering('once');
-    expect(await consentWith(new Error('disk')).consent.allowed(URL_, ask)).toBe(true);
-    expect(ask).toHaveBeenCalledOnce();
+    await expect(consentWith(new Error('disk')).consent.allowed(URL_, ask)).rejects.toThrow('disk');
+    expect(ask).not.toHaveBeenCalled();
     expect(await consentWith(null).consent.allowed(URL_, undefined)).toBe(false);
   });
 });

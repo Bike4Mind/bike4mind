@@ -29,7 +29,6 @@ function jarWith(overrides: Partial<Record<keyof BobCookieJar, unknown>> = {}) {
     })),
     forget: vi.fn(async () => state({ sites: [] })),
     clear: vi.fn(async () => state({ sites: [] })),
-    clearOnQuit: vi.fn(async () => undefined),
     usesImportedCookies: vi.fn((_url: string) => true),
   };
   const jar = { ...defaults, ...overrides } as typeof defaults;
@@ -115,5 +114,17 @@ describe('BobCookies', () => {
     cookies.usesImportedCookies({ url: 'acme.io/pricing' });
     cookies.usesImportedCookies({ url: 'http://acme.io' });
     expect(jar.usesImportedCookies.mock.calls).toEqual([['https://acme.io/pricing'], ['http://acme.io']]);
+  });
+
+  it('waits for an import before clearing a retired session', async () => {
+    const imported = Promise.withResolvers<{ ok: false; failure: string; message: string }>();
+    const { jar, cookies } = jarWith({ importSites: () => imported.promise });
+    const pending = cookies.importSites({ profileDir: 'Default', hosts: ['acme.io'] });
+    const retired = cookies.retire();
+    expect(cookies.usesImportedCookies({ url: 'acme.io' })).toEqual({ ok: true, signedIn: false });
+    expect(jar.clear).not.toHaveBeenCalled();
+    imported.resolve({ ok: false, failure: 'nothing-imported', message: 'No cookies imported.' });
+    await Promise.all([pending, retired]);
+    expect(jar.clear).toHaveBeenCalledOnce();
   });
 });

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthState } from '@shared/auth';
 import { IPC_CHANNELS } from '@shared/ipc';
@@ -19,6 +20,7 @@ const bob = vi.hoisted(() => ({
   startCapture: vi.fn(),
   capture: vi.fn(),
 }));
+const onAuthStateChanged = vi.hoisted(() => vi.fn<(listener: (state: AuthState) => void) => void>());
 vi.mock('electron', () => ({
   app: { getPath: () => '/tmp' },
   BrowserWindow: { fromWebContents: () => null },
@@ -26,7 +28,7 @@ vi.mock('electron', () => ({
   ipcMain: { handle: electron.handle },
   session: { fromPartition: electron.fromPartition },
 }));
-vi.mock('../auth', () => ({ onAuthStateChanged: vi.fn() }));
+vi.mock('../auth', () => ({ onAuthStateChanged }));
 vi.mock('../account/billingPayer', () => ({ currentBillingPayer: vi.fn(async () => ({ organization_id: 'org1' })) }));
 vi.mock('../chat/browser/cookies/chromeCookieSource', () => ({ listChromeProfiles: vi.fn(async () => []) }));
 vi.mock('../windows', () => ({ appWindows: vi.fn(() => []) }));
@@ -38,7 +40,8 @@ vi.mock('./BobApiClient', async importOriginal => ({
     requireSignedInReads = async () => undefined;
   },
 }));
-vi.mock('./BobSignedInCapture', () => ({
+vi.mock('./BobSignedInCapture', async importOriginal => ({
+  ...(await importOriginal<typeof import('./BobSignedInCapture')>()),
   BobSignedInCapture: class {
     capture = bob.capture;
   },
@@ -54,6 +57,7 @@ const signedOut: AuthState = {
 };
 
 beforeEach(() => {
+  onAuthStateChanged.mockClear();
   electron.handle.mockClear();
   electron.showMessageBox.mockClear();
   bob.startRun.mockClear();
@@ -87,21 +91,28 @@ it('registers the cookie IPC with the rest and leaves an unused cookie partition
 });
 
 describe('the signed-in start consent wiring', () => {
-  type StartHandler = (event: { sender: object }, raw: unknown) => Promise<{ ok: boolean; kind?: string }>;
+  type StartHandler = (event: { sender: EventEmitter }, raw: unknown) => Promise<{ ok: boolean; kind?: string }>;
 
   function wire(evaluate: PermissionRuleSet['evaluate'] = () => undefined as never) {
     vi.spyOn(CookieImporter.prototype, 'usesImportedCookies').mockReturnValue(true);
     const rulesFor = vi.fn(async () => ({ evaluate }) as unknown as PermissionRuleSet);
     const rememberAllows = vi.fn(async (_rules: readonly string[]) => undefined);
     const permissions = { rulesFor, rememberAllows } as unknown as PermissionService;
-    const auth = { getState: () => signedOut, getSessionBoundApiClient: () => ({}) } as unknown as AuthService;
+    let state: AuthState = { ...signedOut, status: 'signed-in', user: { id: 'user-a' } };
+    const auth = { getState: () => state, getSessionBoundApiClient: () => ({}) } as unknown as AuthService;
     registerBob(auth, { permissions: () => permissions });
     const call = electron.handle.mock.calls.find(([channel]) => channel === IPC_CHANNELS.bobStart);
     const start = call?.[1] as StartHandler;
+    const sender = new EventEmitter();
     return {
       rulesFor,
       rememberAllows,
-      start: () => start({ sender: {} }, { url: 'mail.example.com', signedIn: true }),
+      start: () => start({ sender }, { url: 'mail.example.com', signedIn: true }),
+      switchAccount: () => {
+        state = { ...state, user: { id: 'user-b' } };
+        onAuthStateChanged.mock.lastCall?.[0](state);
+      },
+      sender,
     };
   }
 
@@ -113,10 +124,17 @@ describe('the signed-in start consent wiring', () => {
     expect(await start()).toMatchObject({ ok: true });
     expect(rulesFor).toHaveBeenCalledWith({ project: null, workingDirectory: null });
     expect(electron.showMessageBox).toHaveBeenCalledWith(
-      expect.objectContaining({ buttons: ['Allow once', 'Always allow this site', 'Cancel'], cancelId: 2 })
+      expect.objectContaining({
+        buttons: ['Allow once', 'Always allow this site', 'Cancel'],
+        defaultId: 2,
+        cancelId: 2,
+      })
     );
     expect(rememberAllows).not.toHaveBeenCalled();
-    expect(bob.startRun).toHaveBeenCalledWith(expect.objectContaining({ signedIn: true, captureId: CAPTURE_ID }));
+    expect(bob.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({ signedIn: true, captureId: CAPTURE_ID }),
+      expect.any(AbortSignal)
+    );
   });
 
   it('saves the site rule on Always allow', async () => {
@@ -133,6 +151,21 @@ describe('the signed-in start consent wiring', () => {
     expect(rememberAllows).not.toHaveBeenCalled();
     expect(bob.capture).not.toHaveBeenCalled();
     expect(bob.startRun).not.toHaveBeenCalled();
+  });
+
+  it.each(['account switch', 'window closed'])('cancels pending consent after %s', async event => {
+    const { start, rememberAllows, sender, switchAccount } = wire();
+    const response = Promise.withResolvers<{ response: number }>();
+    electron.showMessageBox.mockReturnValueOnce(response.promise);
+    const starting = start();
+    await vi.waitFor(() => expect(electron.showMessageBox).toHaveBeenCalledOnce());
+    if (event === 'account switch') switchAccount();
+    else sender.emit('destroyed');
+    expect(electron.showMessageBox.mock.lastCall?.[0]).toMatchObject({ signal: { aborted: true } });
+    response.resolve({ response: 1 });
+    expect(await starting).toMatchObject({ ok: false, kind: 'refused' });
+    expect(rememberAllows).not.toHaveBeenCalled();
+    expect(bob.capture).not.toHaveBeenCalled();
   });
 
   it('skips the dialog for a site the user always allowed', async () => {

@@ -67,10 +67,16 @@ const listOrganizationParam = (organizationId: BobOrganizationId) =>
 const bobRefusalSchema = z.object({ ok: z.literal(false), error: z.string() });
 const bobStartAcceptedSchema = z.object({ ok: z.literal(true) });
 
-const bobSignedInRefusalSchema = z.object({ code: z.literal('signed_in') });
+const bobSignedInRefusalSchema = bobRefusalSchema.extend({ code: z.literal('signed_in') });
+
+const loopbackUploadHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 const bobCaptureUploadSchema = z.object({
-  url: z.string().regex(/^https?:\/\//),
+  url: z.string().refine(value => {
+    const url = URL.parse(value);
+    if (!url || url.username || url.password || url.hash) return false;
+    return url.protocol === 'https:' || (url.protocol === 'http:' && loopbackUploadHosts.has(url.hostname));
+  }),
   headers: z.record(z.string(), z.string()),
 });
 const bobCaptureStartedSchema = z.object({
@@ -164,16 +170,17 @@ export class BobApiClient {
   }
 
   /** POST bob-run: start one site read under a caller-minted run id. */
-  async startRun(args: {
-    url: string;
-    runId: string;
-    organizationId?: BobOrganizationId;
-    packId?: string;
-    packSource?: BobPackSource;
-    customPersonaIds?: string[];
-    signedIn?: true;
-    captureId?: string;
-  }): Promise<void> {
+  async startRun(
+    args: {
+      url: string;
+      runId: string;
+      organizationId?: BobOrganizationId;
+      packId?: string;
+      packSource?: BobPackSource;
+      customPersonaIds?: string[];
+    } & ({ signedIn: true; captureId: string } | { signedIn?: never; captureId?: never }),
+    signal?: AbortSignal
+  ): Promise<void> {
     const body = {
       url: args.url,
       runId: args.runId,
@@ -181,12 +188,15 @@ export class BobApiClient {
       ...(args.packId !== undefined ? { packId: args.packId } : {}),
       ...(args.packSource !== undefined ? { packSource: args.packSource } : {}),
       ...(args.customPersonaIds?.length ? { customPersonaIds: args.customPersonaIds } : {}),
-      ...(args.signedIn && args.captureId ? { signedIn: true, captureId: args.captureId } : {}),
+      ...(args.signedIn ? { signedIn: true, captureId: args.captureId } : {}),
     };
     const response = await this.call('Starting the read', () =>
-      this.api.post<unknown>(`${BOB_ROUTE}/bob-run`, body, { timeout: TIMEOUT_MS.start })
+      this.api.post<unknown>(`${BOB_ROUTE}/bob-run`, body, { timeout: TIMEOUT_MS.start, ...(signal && { signal }) })
     );
     throwBobRefusal(response);
+    if (args.signedIn && !bobStartAcceptedSchema.safeParse(response).success) {
+      throw new BobApiError('failed', 'This server did not confirm the signed-in read.');
+    }
   }
 
   /**
@@ -194,13 +204,19 @@ export class BobApiClient {
    * out, so this sends a start no server accepts (a loopback address, no capture id): only a server that reads
    * signed in refuses it with the signed-in code.
    */
-  async requireSignedInReads(): Promise<void> {
+  async requireSignedInReads(signal?: AbortSignal): Promise<void> {
     const body = { url: 'http://127.0.0.1', runId: randomUUID(), signedIn: true };
     let response: unknown;
     try {
-      response = await this.api.post<unknown>(`${BOB_ROUTE}/bob-run`, body, { timeout: TIMEOUT_MS.read });
+      response = await this.api.post<unknown>(`${BOB_ROUTE}/bob-run`, body, { timeout: TIMEOUT_MS.read, signal });
     } catch (error) {
-      if (isAxiosError(error) && bobSignedInRefusalSchema.safeParse(error.response?.data).success) return;
+      if (
+        isAxiosError(error) &&
+        error.response?.status === 400 &&
+        bobSignedInRefusalSchema.safeParse(error.response.data).success
+      ) {
+        return;
+      }
       const failure = toBobError(error, 'Checking for signed-in reads');
       if (failure.status !== 400) throw failure;
     }
@@ -209,9 +225,12 @@ export class BobApiClient {
   }
 
   /** POST bob-capture: a capture id and one signed upload URL per object of a signed-in capture. */
-  async startCapture(request: BobCaptureRequest): Promise<{ captureId: string; uploads: BobCaptureUploads }> {
+  async startCapture(
+    request: BobCaptureRequest,
+    signal: AbortSignal
+  ): Promise<{ captureId: string; uploads: BobCaptureUploads }> {
     const response = await this.call('Preparing the upload', () =>
-      this.api.post<unknown>(`${BOB_ROUTE}/bob-capture`, request, { timeout: TIMEOUT_MS.read })
+      this.api.post<unknown>(`${BOB_ROUTE}/bob-capture`, request, { timeout: TIMEOUT_MS.read, signal })
     );
     throwBobRefusal(response);
     const parsed = bobCaptureStartedSchema.safeParse(response);

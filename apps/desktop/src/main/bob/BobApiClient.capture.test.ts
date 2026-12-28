@@ -5,6 +5,7 @@ import { BobApiClient } from './BobApiClient';
 
 const RUN_ID = '0b9e3c1a-4f7d-4c2e-9a1b-2d3e4f5a6b7c';
 const CAPTURE_ID = '7f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b';
+const signal = new AbortController().signal;
 const upload = (name: string) => ({ url: `https://store.example.com/${name}`, headers: { 'x-amz-meta': '1' } });
 
 const clientWith = (post: unknown) => new BobApiClient({ post } as unknown as AuthenticatedApiClient);
@@ -33,6 +34,8 @@ describe('BobApiClient.requireSignedInReads', () => {
     await expect(clientWith(missing).requireSignedInReads()).rejects.toMatchObject({ kind: 'unavailable' });
     const denied = vi.fn().mockRejectedValue(httpError(403, { ok: false, error: 'Your plan does not include Bob.' }));
     await expect(clientWith(denied).requireSignedInReads()).rejects.toThrow('Your plan does not include Bob.');
+    const offline = vi.fn().mockRejectedValue(httpError(503, { ok: false, code: 'signed_in', error: 'Offline.' }));
+    await expect(clientWith(offline).requireSignedInReads()).rejects.toMatchObject({ status: 503 });
     const refused = vi.fn().mockResolvedValue({ ok: false, error: 'Bob is busy.' });
     await expect(clientWith(refused).requireSignedInReads()).rejects.toMatchObject({ kind: 'refused' });
   });
@@ -47,7 +50,7 @@ describe('BobApiClient signed-in capture', () => {
       uploads: { bundle: upload('b'), pages: [{ desktop: upload('d'), phone: upload('p') }] },
     });
     const request = { bundleBytes: 120, pages: [{ desktop: 4, phone: 2 }] };
-    const answer = await clientWith(post).startCapture(request);
+    const answer = await clientWith(post).startCapture(request, signal);
     expect(post.mock.calls[0][0]).toBe('/api/premium-bob/bob-capture');
     expect(post.mock.calls[0][1]).toEqual(request);
     expect(answer).toEqual({
@@ -60,7 +63,18 @@ describe('BobApiClient signed-in capture', () => {
     const post = vi
       .fn()
       .mockResolvedValue({ ok: true, captureId: CAPTURE_ID, uploads: { bundle: upload('b'), pages: [] } });
-    await expect(clientWith(post).startCapture({ bundleBytes: 1, pages: [{ desktop: 1, phone: 1 }] })).rejects.toThrow(
+    await expect(
+      clientWith(post).startCapture({ bundleBytes: 1, pages: [{ desktop: 1, phone: 1 }] }, signal)
+    ).rejects.toThrow('shape this app does not read');
+  });
+
+  it.each(['http://store.example.com/bundle', 'unparseable-address'])('rejects a storage URL of %s', async url => {
+    const post = vi.fn().mockResolvedValue({
+      ok: true,
+      captureId: CAPTURE_ID,
+      uploads: { bundle: { url, headers: {} }, pages: [] },
+    });
+    await expect(clientWith(post).startCapture({ bundleBytes: 1, pages: [] }, signal)).rejects.toThrow(
       'shape this app does not read'
     );
   });
@@ -69,7 +83,7 @@ describe('BobApiClient signed-in capture', () => {
     const post = vi.fn().mockResolvedValue({ ok: true });
     const client = clientWith(post);
     await client.startRun({ url: 'mail.example.com', runId: RUN_ID, signedIn: true, captureId: CAPTURE_ID });
-    await client.startRun({ url: 'mail.example.com', runId: RUN_ID, signedIn: true });
+    await client.startRun({ url: 'mail.example.com', runId: RUN_ID });
     expect(post.mock.calls[0][1]).toEqual({
       url: 'mail.example.com',
       runId: RUN_ID,

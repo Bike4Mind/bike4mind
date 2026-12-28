@@ -182,7 +182,7 @@ describe('BobSignedInCapture', () => {
     expect(result.bundle.pages[1].redirects).toEqual([]);
     expect(result.screenshots[0].desktop.toString()).toBe('desktop:https://app.example.com/dashboard');
     expect(result.screenshots[0].phone.toString()).toBe('phone@390:https://app.example.com/dashboard');
-    expect(bobCaptureSizes(result.bundle, result.screenshots).pages).toHaveLength(2);
+    expect(bobCaptureSizes(Buffer.from(JSON.stringify(result.bundle)), result.screenshots).pages).toHaveLength(2);
     expect(page.closed).toBe(1);
   });
 
