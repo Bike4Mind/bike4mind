@@ -24,8 +24,9 @@ import {
 import { speechToTextService } from '@bike4mind/services';
 import { Resource } from 'sst';
 import { type ILogger } from '@bike4mind/observability';
-import { GatewayTimeoutError, usdToCreditsStochastic, type IUserDocument } from '@bike4mind/common';
-import { usageEventRepository } from '@bike4mind/database';
+import { CreditHolderType, GatewayTimeoutError, usdToCreditsStochastic, type IUserDocument } from '@bike4mind/common';
+import { recordTranscriptionUsage, usageEventRepository, type TranscriptionUsageFact } from '@bike4mind/database';
+import { getRemainingRequestTimeMs } from '@server/requestBudget/requestBudget.mjs';
 import type { PreflightCreditHold } from '@server/utils/creditPreflight';
 
 export type TranscribeRejection =
@@ -290,9 +291,8 @@ async function deductTranscriptionCredits({
     apiKeyId,
   });
 
-  // Dual-write usage event: analytics only, never billing.
-  usageEventRepository
-    .record({
+  await recordSettledTranscriptionUsage(
+    {
       requestId: sessionId,
       userId,
       ownerId: hold.ownerId,
@@ -309,8 +309,53 @@ async function deductTranscriptionCredits({
       costUsd,
       creditsCharged: credits,
       status: 'ok',
-    })
-    .catch(err => logger.warn('Failed to record usage event', { err }));
+    },
+    logger
+  );
+}
+
+type SettledTranscriptionUsage = Omit<TranscriptionUsageFact, 'ownerType'> & Pick<PreflightCreditHold, 'ownerType'>;
+
+function warnSafely(logger: ILogger, message: string, details: Record<string, unknown>): void {
+  try {
+    void Promise.resolve(logger.warn(message, details)).catch(() => undefined);
+  } catch {}
+}
+
+function supportsLegacyRecording(): boolean {
+  const serverless =
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.AWS_LAMBDA_RUNTIME_API ||
+    process.env.AWS_LAMBDA_FUNCTION_VERSION ||
+    process.env.AWS_LAMBDA_FUNCTION_MEMORY_SIZE ||
+    process.env.LAMBDA_TASK_ROOT ||
+    process.env.LAMBDA_RUNTIME_DIR ||
+    process.env.AWS_EXECUTION_ENV?.startsWith('AWS_Lambda_') ||
+    process.env.VERCEL;
+  return !serverless && (process.env.B4M_SELF_HOST === 'true' || process.env.NODE_ENV === 'development');
+}
+
+async function recordSettledTranscriptionUsage(event: SettledTranscriptionUsage, logger: ILogger): Promise<void> {
+  try {
+    if (getRemainingRequestTimeMs() === undefined && supportsLegacyRecording()) {
+      void Promise.resolve(usageEventRepository.record(event)).catch(() =>
+        warnSafely(logger, 'Failed to record transcription usage', { mode: 'legacy', reason: 'persistence_failed' })
+      );
+      return;
+    }
+    const { ownerType } = event;
+    if (ownerType !== CreditHolderType.User && ownerType !== CreditHolderType.Organization) {
+      warnSafely(logger, 'Transcription usage not recorded', { status: 'skipped', reason: 'invalid_usage' });
+      return;
+    }
+    const result = await recordTranscriptionUsage({
+      event: { ...event, ownerType },
+      remainingTimeInMillis: getRemainingRequestTimeMs,
+    });
+    if (result.status !== 'recorded') warnSafely(logger, 'Transcription usage not recorded', result);
+  } catch {
+    warnSafely(logger, 'Failed to record transcription usage', { reason: 'recording_failed' });
+  }
 }
 
 async function deleteSilently(key: string, logger: ILogger): Promise<void> {
@@ -318,7 +363,7 @@ async function deleteSilently(key: string, logger: ILogger): Promise<void> {
     await s3Client.send(new DeleteObjectCommand({ Bucket: bucketName, Key: key }), {
       abortSignal: AbortSignal.timeout(2_000),
     });
-  } catch (err) {
-    logger.warn('Failed to delete transcribe upload', { key, err });
+  } catch {
+    warnSafely(logger, 'Failed to delete transcribe upload', { reason: 'cleanup_failed' });
   }
 }

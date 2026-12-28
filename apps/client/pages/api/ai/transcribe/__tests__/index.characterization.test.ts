@@ -6,7 +6,7 @@
  * operations-model lookup are mocked by module specifier so the mocks keep biting wherever the
  * route's body lives.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMocks } from 'node-mocks-http';
 
 const { mockSend, mockGetOperationsModel, mockGetApiKey, mockOpenAI, mockAWS, mockSubtractCredits } = vi.hoisted(
@@ -88,6 +88,7 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: {},
   creditTransactionRepository: {},
   usageEventRepository: { record: vi.fn().mockResolvedValue(undefined) },
+  recordTranscriptionUsage: vi.fn().mockResolvedValue({ status: 'recorded' }),
 }));
 vi.mock('@bike4mind/services', async orig => {
   const actual = await orig<typeof import('@bike4mind/services')>();
@@ -130,7 +131,21 @@ async function rejection(run: Promise<unknown>) {
 const sentDeletes = () =>
   mockSend.mock.calls.map(([cmd]) => cmd as { kind: string; input: unknown }).filter(cmd => cmd.kind === 'delete');
 
+afterEach(() => vi.unstubAllEnvs());
+
 beforeEach(() => {
+  vi.stubEnv('B4M_SELF_HOST', 'true');
+  for (const name of [
+    'AWS_LAMBDA_FUNCTION_NAME',
+    'AWS_LAMBDA_RUNTIME_API',
+    'AWS_LAMBDA_FUNCTION_VERSION',
+    'AWS_LAMBDA_FUNCTION_MEMORY_SIZE',
+    'LAMBDA_TASK_ROOT',
+    'LAMBDA_RUNTIME_DIR',
+    'AWS_EXECUTION_ENV',
+    'VERCEL',
+  ])
+    vi.stubEnv(name, undefined);
   vi.clearAllMocks();
   mockSend.mockImplementation(async (cmd: { kind: string }) =>
     cmd.kind === 'head' ? { ContentType: 'audio/mpeg', ContentLength: 1_000_000 } : {}

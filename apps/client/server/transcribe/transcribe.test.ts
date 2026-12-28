@@ -3,7 +3,9 @@
  * toPublicTranscribeError) and the `mapProviderError` hook, which only the public route passes. The
  * legacy 400 answers are pinned through the SPA routes in pages/api/ai/transcribe/__tests__.
  */
+import { performance } from 'node:perf_hooks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as requestBudget from '@server/requestBudget/requestBudget.mjs';
 
 const {
   mockSend,
@@ -15,6 +17,7 @@ const {
   mockHoldCredits,
   mockPresign,
   mockUsageRecord,
+  mockBoundedRecord,
   settlementDraw,
   hold,
 } = vi.hoisted(() => ({
@@ -27,6 +30,7 @@ const {
   mockHoldCredits: vi.fn(),
   mockPresign: vi.fn(),
   mockUsageRecord: vi.fn(),
+  mockBoundedRecord: vi.fn(),
   settlementDraw: vi.fn(() => 0.5),
   hold: { ownerId: 'u1', ownerType: 'User', settle: vi.fn(), release: vi.fn() },
 }));
@@ -70,6 +74,7 @@ vi.mock('@bike4mind/database', () => ({
   adminSettingsRepository: {},
   creditTransactionRepository: {},
   usageEventRepository: { record: mockUsageRecord },
+  recordTranscriptionUsage: mockBoundedRecord,
   // No samples and no settings rows: the spend cap reads defaults and never refuses here.
   newAccountSpendCapAdapters: {
     adminSettings: { findAll: async () => [], findBySettingNames: async () => [] },
@@ -95,7 +100,7 @@ const { createTranscribeUpload, transcribeUpload, TranscribeRequestError } = awa
 const { BadRequestError } = await import('@bike4mind/server-utils/utils/errors');
 const { speechToTextService } = await import('@bike4mind/services');
 
-const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as never;
+const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
 const mapped = new Error('mapped');
 const run = () =>
   transcribeUpload({
@@ -107,8 +112,32 @@ const run = () =>
   });
 const deletes = () => mockSend.mock.calls.filter(([cmd]) => cmd.kind === 'delete');
 
+const runtimeMarkers = [
+  ['AWS_LAMBDA_FUNCTION_NAME', 'test-function'],
+  ['AWS_LAMBDA_RUNTIME_API', 'runtime.invalid:9001'],
+  ['AWS_LAMBDA_FUNCTION_VERSION', '$LATEST'],
+  ['AWS_LAMBDA_FUNCTION_MEMORY_SIZE', '512'],
+  ['LAMBDA_TASK_ROOT', '/test/task'],
+  ['LAMBDA_RUNTIME_DIR', '/test/runtime'],
+  ['AWS_EXECUTION_ENV', 'AWS_Lambda_nodejs24.x'],
+  ['VERCEL', '1'],
+] as const;
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
+  Object.values(logger).forEach(mock => mock.mockReset());
+  for (const [name] of runtimeMarkers) vi.stubEnv(name, undefined);
+  vi.stubEnv('B4M_SELF_HOST', 'true');
+  vi.stubEnv('NODE_ENV', 'test');
+  hold.ownerId = 'u1';
+  hold.ownerType = 'User';
+  mockBoundedRecord.mockReset().mockResolvedValue({ status: 'recorded' });
   settlementDraw.mockReturnValue(0.5);
   mockUsageRecord.mockResolvedValue(undefined);
   mockOpenAI.mockReset().mockResolvedValue({ text: 'hello' });
@@ -426,5 +455,309 @@ describe('transcribeUpload provider invalid format', () => {
 
     await expect(run()).rejects.toBe(mapped);
     expect(hold.release).toHaveBeenCalledTimes(1);
+  });
+});
+
+const inBudget = (callback: () => Promise<unknown> = run, remaining = 60_000) =>
+  requestBudget.withRequestBudget({ getRemainingTimeInMillis: () => remaining }, callback);
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe('post-settlement recording', () => {
+  it.each(['openai', 'aws'])('awaits %s settlement and receipt before input cleanup', async backend => {
+    mockGetOperationsModel.mockResolvedValue({ speechModelInfo: { backend } });
+    const settlement = deferred<number>();
+    const recording = deferred<{ status: string }>();
+    hold.settle.mockReturnValue(settlement.promise);
+    mockBoundedRecord.mockReturnValue(recording.promise);
+    let finished = false;
+    const result = inBudget().then(value => {
+      finished = true;
+      return value;
+    });
+    await vi.waitFor(() => expect(hold.settle).toHaveBeenCalledTimes(1));
+    expect(mockBoundedRecord).not.toHaveBeenCalled();
+    expect(deletes()).toHaveLength(0);
+    settlement.resolve(3);
+    await vi.waitFor(() => expect(mockBoundedRecord).toHaveBeenCalledTimes(1));
+    expect(finished).toBe(false);
+    expect(deletes()).toHaveLength(0);
+    recording.resolve({ status: 'recorded' });
+    expect(await result).toEqual({ text: 'hello' });
+    expect(deletes()).toHaveLength(1);
+    expect(hold.release).not.toHaveBeenCalled();
+    expect(mockUsageRecord).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { status: 'recorded' },
+    ...['insufficient_time', 'invalid_usage', 'database_unavailable', 'owner_unavailable'].map(reason => ({
+      status: 'skipped',
+      reason,
+    })),
+    { status: 'unknown', reason: 'persistence_failed' },
+  ])('preserves paid success for bounded result %j without replay', async outcome => {
+    mockBoundedRecord.mockResolvedValue(outcome);
+    expect(await inBudget()).toEqual({ text: 'hello' });
+    expect(mockOpenAI).toHaveBeenCalledTimes(1);
+    expect(hold.settle).toHaveBeenCalledTimes(1);
+    expect(hold.release).not.toHaveBeenCalled();
+    expect(mockUsageRecord).not.toHaveBeenCalled();
+    expect(mockBoundedRecord).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['throw', 'reject'])('contains a recorder %s and compound cleanup/diagnostic failures', async mode => {
+    mockBoundedRecord.mockImplementation(() => {
+      if (mode === 'throw') throw new Error('receipt failed');
+      return Promise.reject(new Error('receipt failed'));
+    });
+    mockSend.mockImplementation(async (command: { kind: string }) => {
+      if (command.kind === 'delete') throw new Error('cleanup failed');
+      return { ContentType: 'audio/mpeg', ContentLength: 1000 };
+    });
+    logger.warn.mockImplementation(() => {
+      throw new Error('logger failed');
+    });
+    expect(await inBudget()).toEqual({ text: 'hello' });
+    expect(mockOpenAI).toHaveBeenCalledTimes(1);
+    expect(hold.settle).toHaveBeenCalledTimes(1);
+    expect(hold.release).not.toHaveBeenCalled();
+    expect(mockUsageRecord).not.toHaveBeenCalled();
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it('contains rejected asynchronous diagnostics without awaiting them', async () => {
+    mockBoundedRecord.mockResolvedValue({ status: 'unknown', reason: 'persistence_failed' });
+    logger.warn.mockRejectedValue(new Error('logger failed'));
+    expect(await inBudget()).toEqual({ text: 'hello' });
+    await Promise.resolve();
+    expect(mockUsageRecord).not.toHaveBeenCalled();
+  });
+
+  it('preserves the original provider error when cleanup and diagnostics fail', async () => {
+    const providerError = new Error('provider failed');
+    mockOpenAI.mockRejectedValue(providerError);
+    mockSend.mockImplementation(async (command: { kind: string }) => {
+      if (command.kind === 'delete') throw new Error('cleanup failed');
+      return { ContentType: 'audio/mpeg', ContentLength: 1000 };
+    });
+    logger.warn.mockImplementation(() => {
+      throw new Error('logger failed');
+    });
+    await expect(
+      inBudget(() =>
+        transcribeUpload({
+          user: { id: 'u1' } as never,
+          fileKey: 'transcribe-uploads/u1/a.mp3',
+          receivedAt: new Date(),
+          logger,
+        })
+      )
+    ).rejects.toBe(providerError);
+    expect(hold.release).toHaveBeenCalledTimes(1);
+    expect(hold.settle).not.toHaveBeenCalled();
+    expect(mockBoundedRecord).not.toHaveBeenCalled();
+  });
+
+  it('does not record when settlement unexpectedly rejects', async () => {
+    const failure = new Error('settlement failed');
+    hold.settle.mockRejectedValue(failure);
+    await expect(inBudget()).rejects.toBe(failure);
+    expect(mockBoundedRecord).not.toHaveBeenCalled();
+    expect(mockUsageRecord).not.toHaveBeenCalled();
+    expect(hold.release).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 7])('preserves settled facts and omissions for a %s credit charge', async credits => {
+    hold.ownerId = 'settled-organization';
+    hold.ownerType = 'Organization';
+    hold.settle.mockResolvedValue(credits);
+    await inBudget(() =>
+      transcribeUpload({
+        user: { id: 'u1', organizationId: 'different-organization' } as never,
+        fileKey: 'transcribe-uploads/u1/a.mp3',
+        receivedAt: new Date(),
+        logger,
+        apiKeyId: 'key-1',
+      })
+    );
+    const { event, remainingTimeInMillis } = mockBoundedRecord.mock.calls[0][0];
+    expect(event).toEqual({
+      requestId: expect.any(String),
+      sessionId: expect.any(String),
+      userId: 'u1',
+      ownerId: 'settled-organization',
+      ownerType: 'Organization',
+      feature: 'transcription',
+      provider: 'openai',
+      model: 'openai',
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedInputTokens: 0,
+      cacheWriteTokens: 0,
+      units: expect.any(Number),
+      costUsd: expect.any(Number),
+      creditsCharged: credits,
+      status: 'ok',
+    });
+    expect(event.requestId).toBe(event.sessionId);
+    expect(remainingTimeInMillis).toBe(requestBudget.getRemainingRequestTimeMs);
+    expect(hold.settle).toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.objectContaining({ apiKeyId: 'key-1', sessionId: event.sessionId })
+    );
+    expect(mockHoldCredits).toHaveBeenCalledWith(expect.anything(), expect.any(Number), logger, 'key-1');
+    expect(mockUsageRecord).not.toHaveBeenCalled();
+  });
+
+  it('consumes setup, provider and settlement time from the real monotonic request budget', async () => {
+    let now = 100;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    mockSend.mockImplementation(async (command: { kind: string }) => {
+      if (command.kind === 'head') {
+        now += 500;
+        return { ContentType: 'audio/mpeg', ContentLength: 1000 };
+      }
+      return {};
+    });
+    mockOpenAI.mockImplementation(async () => {
+      now += 3000;
+      return { text: 'hello' };
+    });
+    hold.settle.mockImplementation(async () => {
+      now += 1000;
+      return 2;
+    });
+    mockBoundedRecord.mockImplementation(async ({ remainingTimeInMillis }) => {
+      expect(remainingTimeInMillis()).toBe(7500);
+      return { status: 'recorded' };
+    });
+    await inBudget(run, 12_000);
+  });
+
+  it('does not turn provider deadline expiration during receipt recording into a refund', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    mockOpenAI.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 44_000));
+      now = 44_000;
+      return { text: 'finished' };
+    });
+    hold.settle.mockResolvedValue(2);
+    mockBoundedRecord.mockImplementation(async ({ remainingTimeInMillis }) => {
+      expect(remainingTimeInMillis()).toBe(16_000);
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      now = 46_000;
+      expect(remainingTimeInMillis()).toBe(14_000);
+      expect(mockOpenAI.mock.calls[0].at(-1).abortSignal.aborted).toBe(true);
+      return { status: 'recorded' };
+    });
+    const result = inBudget();
+    await vi.advanceTimersByTimeAsync(46_000);
+    expect(await result).toEqual({ text: 'finished' });
+    expect(hold.settle).toHaveBeenCalledTimes(1);
+    expect(hold.release).not.toHaveBeenCalled();
+    expect(mockUsageRecord).not.toHaveBeenCalled();
+  });
+
+  it('preserves settled success if the budget getter itself throws', async () => {
+    vi.spyOn(requestBudget, 'getRemainingRequestTimeMs').mockImplementation(() => {
+      throw new Error('unavailable');
+    });
+    expect(await run()).toEqual({ text: 'hello' });
+    expect(mockBoundedRecord).not.toHaveBeenCalled();
+    expect(mockUsageRecord).not.toHaveBeenCalled();
+  });
+});
+
+describe('recording host compatibility', () => {
+  it.each(['self-host', 'development'])('retains one non-awaited legacy attempt for explicit %s', async mode => {
+    if (mode === 'development') {
+      vi.stubEnv('B4M_SELF_HOST', undefined);
+      vi.stubEnv('NODE_ENV', 'development');
+    }
+    const pending = deferred<void>();
+    mockUsageRecord.mockReturnValue(pending.promise);
+    expect(await run()).toEqual({ text: 'hello' });
+    expect(mockUsageRecord).toHaveBeenCalledTimes(1);
+    expect(mockBoundedRecord).not.toHaveBeenCalled();
+    pending.resolve();
+  });
+
+  it.each(['throw', 'reject'])('contains legacy %s and failing diagnostics', async mode => {
+    mockUsageRecord.mockImplementation(() => {
+      if (mode === 'throw') throw new Error('write failed');
+      return Promise.reject(new Error('write failed'));
+    });
+    logger.warn.mockImplementation(() => {
+      throw new Error('logger failed');
+    });
+    expect(await run()).toEqual({ text: 'hello' });
+    await Promise.resolve();
+    expect(mockUsageRecord).toHaveBeenCalledTimes(1);
+    expect(mockBoundedRecord).not.toHaveBeenCalled();
+  });
+
+  it.each(['production', 'test'])('does not infer unsupported hosting from unclassified %s', async mode => {
+    vi.stubEnv('B4M_SELF_HOST', undefined);
+    vi.stubEnv('NODE_ENV', mode);
+    mockBoundedRecord.mockResolvedValue({ status: 'skipped', reason: 'insufficient_time' });
+    expect(await run()).toEqual({ text: 'hello' });
+    expect(mockBoundedRecord).toHaveBeenCalledTimes(1);
+    expect(mockUsageRecord).not.toHaveBeenCalled();
+  });
+
+  const captures = [
+    ['zero', () => 0],
+    ['negative', () => -1],
+    ['not-a-number', () => NaN],
+    [
+      'throwing',
+      () => {
+        throw new Error('missing context');
+      },
+    ],
+  ] as const;
+  describe.each(runtimeMarkers)('%s overrides explicit self-host compatibility', (name, value) => {
+    it.each(captures)('never falls back after %s invocation capture', async (_label, getRemainingTimeInMillis) => {
+      vi.stubEnv(name, value);
+      mockBoundedRecord.mockImplementation(async ({ remainingTimeInMillis }) => {
+        expect(remainingTimeInMillis()).toBeUndefined();
+        return { status: 'skipped', reason: 'insufficient_time' };
+      });
+      expect(await requestBudget.withRequestBudget({ getRemainingTimeInMillis }, run)).toEqual({ text: 'hello' });
+      expect(mockBoundedRecord).toHaveBeenCalledTimes(1);
+      expect(mockUsageRecord).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([0, 3999])('does not switch to legacy when defined remaining time is %sms', async remaining => {
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    mockOpenAI.mockImplementation(async () => {
+      now = 5000 - remaining;
+      return { text: 'hello' };
+    });
+    mockBoundedRecord.mockImplementation(async ({ remainingTimeInMillis }) => {
+      expect(remainingTimeInMillis()).toBe(remaining);
+      return { status: 'skipped', reason: 'insufficient_time' };
+    });
+    expect(await inBudget(run, 5000)).toEqual({ text: 'hello' });
+    expect(mockUsageRecord).not.toHaveBeenCalled();
+  });
+
+  it('does not treat ordinary AWS region configuration as serverless proof', async () => {
+    vi.stubEnv('AWS_REGION', 'us-east-1');
+    vi.stubEnv('AWS_EXECUTION_ENV', 'custom-runtime');
+    expect(await run()).toEqual({ text: 'hello' });
+    expect(mockUsageRecord).toHaveBeenCalledTimes(1);
+    expect(mockBoundedRecord).not.toHaveBeenCalled();
   });
 });

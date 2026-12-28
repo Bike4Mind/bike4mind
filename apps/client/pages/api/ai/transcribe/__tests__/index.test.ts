@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { withRequestBudget } from '@server/requestBudget/requestBudget.mjs';
 import { createMocks } from 'node-mocks-http';
 
 const { mocks, InsufficientCreditsPreflightError } = vi.hoisted(() => {
@@ -14,6 +15,7 @@ const { mocks, InsufficientCreditsPreflightError } = vi.hoisted(() => {
       transcribeAWSFromS3: vi.fn(),
       subtractCredits: vi.fn(),
       recordUsage: vi.fn(),
+      recordBoundedUsage: vi.fn(),
       settlementDraw: vi.fn(),
     },
   };
@@ -58,6 +60,8 @@ const { fakeHold } = vi.hoisted(() => ({
     subtract: (...a: unknown[]) => unknown,
     args: { userId: string; logger: { error: (...a: unknown[]) => void } }
   ) => ({
+    ownerId: args.userId,
+    ownerType: 'User',
     settle: async (credits: number, entry: Record<string, unknown>) => {
       if (credits === 0) return 0;
       try {
@@ -110,6 +114,7 @@ vi.mock('@bike4mind/database', () => ({
   userRepository: {},
   creditTransactionRepository: {},
   usageEventRepository: { record: (...a: unknown[]) => mocks.recordUsage(...a) },
+  recordTranscriptionUsage: (...a: unknown[]) => mocks.recordBoundedUsage(...a),
 }));
 
 import { CREDITS_PER_USD_COST } from '@bike4mind/common';
@@ -129,7 +134,21 @@ const run = (body: Record<string, unknown> = { fileKey: FILE_KEY }, receivedAt =
   return { res, promise };
 };
 
+afterEach(() => vi.unstubAllEnvs());
+
 beforeEach(() => {
+  vi.stubEnv('B4M_SELF_HOST', 'true');
+  for (const name of [
+    'AWS_LAMBDA_FUNCTION_NAME',
+    'AWS_LAMBDA_RUNTIME_API',
+    'AWS_LAMBDA_FUNCTION_VERSION',
+    'AWS_LAMBDA_FUNCTION_MEMORY_SIZE',
+    'LAMBDA_TASK_ROOT',
+    'LAMBDA_RUNTIME_DIR',
+    'AWS_EXECUTION_ENV',
+    'VERCEL',
+  ])
+    vi.stubEnv(name, undefined);
   Object.values(mocks).forEach(m => m.mockReset());
   mocks.send.mockImplementation(async (cmd: { constructor: { name: string } }) =>
     cmd.constructor.name === 'HeadObjectCommand' ? { ContentType: 'audio/mpeg', ContentLength: SIZE } : {}
@@ -141,6 +160,7 @@ beforeEach(() => {
   mocks.transcribeAWSFromS3.mockResolvedValue({ text: 'hi' });
   mocks.subtractCredits.mockResolvedValue(undefined);
   mocks.recordUsage.mockResolvedValue(undefined);
+  mocks.recordBoundedUsage.mockResolvedValue({ status: 'recorded' });
   mocks.settlementDraw.mockReturnValue(0.5);
 });
 
@@ -245,5 +265,66 @@ describe('POST /api/ai/transcribe', () => {
     const deletes = mocks.send.mock.calls.filter(([cmd]) => cmd.constructor.name === 'DeleteObjectCommand');
     expect(deletes).toHaveLength(1);
     expect(deletes[0][0].input).toMatchObject({ Key: FILE_KEY });
+  });
+});
+
+const deferred = <T>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
+
+describe('legacy route settled recording', () => {
+  it.each(['openai', 'aws'])('awaits the %s receipt after settlement before answering', async backend => {
+    mocks.getOperationsModel.mockResolvedValue({ speechModelInfo: { backend } });
+    const settlement = deferred<void>();
+    const receipt = deferred<{ status: string }>();
+    mocks.subtractCredits.mockReturnValue(settlement.promise);
+    mocks.recordBoundedUsage.mockReturnValue(receipt.promise);
+    const request = withRequestBudget({ getRemainingTimeInMillis: () => 60_000 }, async () => {
+      const { res, promise } = run();
+      await vi.waitFor(() => expect(mocks.subtractCredits).toHaveBeenCalledTimes(1));
+      expect(mocks.recordBoundedUsage).not.toHaveBeenCalled();
+      expect(res._isEndCalled()).toBe(false);
+      settlement.resolve();
+      await vi.waitFor(() => expect(mocks.recordBoundedUsage).toHaveBeenCalledTimes(1));
+      expect(res._isEndCalled()).toBe(false);
+      expect(
+        mocks.send.mock.calls.filter(([command]) => command.constructor.name === 'DeleteObjectCommand')
+      ).toHaveLength(0);
+      receipt.resolve({ status: 'recorded' });
+      await promise;
+      return res;
+    });
+    const res = await request;
+    expect(res._getJSONData()).toEqual({ text: 'hi' });
+    expect(mocks.recordUsage).not.toHaveBeenCalled();
+    expect(mocks.subtractCredits).toHaveBeenCalledTimes(1);
+    expect(mocks.transcribeOpenAIFromS3.mock.calls.length + mocks.transcribeAWSFromS3.mock.calls.length).toBe(1);
+  });
+
+  it.each([
+    ['unknown', () => ({ status: 'unknown', reason: 'persistence_failed' })],
+    ['skipped', () => ({ status: 'skipped', reason: 'insufficient_time' })],
+    ['rejected', () => Promise.reject(new Error('recording failed'))],
+    [
+      'thrown',
+      () => {
+        throw new Error('recording failed');
+      },
+    ],
+  ])('keeps the legacy success body after a %s receipt without replay', async (_outcome, record) => {
+    mocks.recordBoundedUsage.mockImplementation(record);
+    const res = await withRequestBudget({ getRemainingTimeInMillis: () => 60_000 }, async () => {
+      const { res, promise } = run();
+      await promise;
+      return res;
+    });
+    expect(res._getJSONData()).toEqual({ text: 'hi' });
+    expect(mocks.recordUsage).not.toHaveBeenCalled();
+    expect(mocks.subtractCredits).toHaveBeenCalledTimes(1);
+    expect(mocks.transcribeOpenAIFromS3).toHaveBeenCalledTimes(1);
   });
 });
