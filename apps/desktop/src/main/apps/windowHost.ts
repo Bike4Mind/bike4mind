@@ -41,7 +41,7 @@ export type AppWindowSpec<S> = {
 /**
  * The OS title bar is the one part of an app window the page cannot draw over or change: it shows
  * the app's name and that it is an installed app, never the page's own title. In-window first-party
- * chrome (a toolbar, an origin badge) belongs with the install UI and would attach here.
+ * chrome (a toolbar, an origin badge) does not exist yet and would attach here.
  */
 export function appWindowTitle(name: string): string {
   return `${name} - Bike4Mind app`;
