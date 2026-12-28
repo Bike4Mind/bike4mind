@@ -28,6 +28,7 @@ import {
   UnprocessableEntityError,
 } from '@bike4mind/server-utils/utils/errors';
 import { PublishedArtifact, liveShareTokens, type PublishedArtifactShareToken } from '@bike4mind/database';
+import { UNLISTED_FROM_EXPLORE } from '@bike4mind/database/models/content/exploreListedFilter';
 import {
   PUBLISH_LIMITS,
   ALLOWED_MIME_PREFIXES,
@@ -895,7 +896,7 @@ export async function finalizeBundle(input: FinalizeBundleInput): Promise<Publis
       visibility: manifest.visibility,
       organizationId: audience.organizationId,
       // Same de-arm as PATCH: a later public re-publish must not re-list the page on its own.
-      ...(manifest.visibility !== 'public' && { listedInExplore: false }),
+      ...(manifest.visibility !== 'public' && UNLISTED_FROM_EXPLORE),
       gatedToGroupId: manifest.gatedToGroupId,
       // An omitted policy keeps the current one on a republish.
       ...(manifest.commentPolicy || !previous ? { commentPolicy: manifest.commentPolicy ?? 'none' } : {}),

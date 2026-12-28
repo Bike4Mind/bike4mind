@@ -63,6 +63,8 @@ export const CORE_DISALLOWED_PATHS: readonly string[] = [
   '/r/',
   // Public, but not for search results: the live status page.
   '/status',
+  // Open to anyone, but search listing is a separate choice each page's owner makes.
+  '/explore',
   // Authenticated product surfaces.
   '/admin',
   '/agent',

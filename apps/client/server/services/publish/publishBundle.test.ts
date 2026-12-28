@@ -1052,12 +1052,13 @@ describe('finalizeBundle', () => {
       m.findOne.mockReturnValue(prev());
       setDraft(manifest({ visibility: 'private' }));
       await run();
-      expect(savedSet()).toMatchObject({ visibility: 'private', listedInExplore: false });
+      expect(savedSet()).toMatchObject({ visibility: 'private', listedInExplore: false, exploreAudience: 'members' });
 
       m.findOneAndUpdate.mockClear();
       setDraft(manifest({ visibility: 'public' }));
       await run();
       expect(savedSet()).not.toHaveProperty('listedInExplore');
+      expect(savedSet()).not.toHaveProperty('exploreAudience');
     });
 
     it('maps a ConflictError from the resolver straight through', async () => {

@@ -2,6 +2,7 @@ import type { PublishScopeTier, PublishSourceKind, PublishVisibility } from '@bi
 import { Types, type QueryFilter } from 'mongoose';
 import { User } from '../auth/UserModel';
 import { Annotation } from './AnnotationModel';
+import { UNLISTED_FROM_EXPLORE } from './exploreListedFilter';
 import {
   PERSONAL_PUBLICATION_FILTER,
   PublishedArtifact,
@@ -119,7 +120,7 @@ export async function purgeOwnerPublishedArtifacts(
     await PublishedArtifact.updateOne(
       { publicId: artifact.publicId, ownerId, deletedAt: null },
       // The new owner has not agreed to be shown in Explore.
-      { $set: { ownerId: artifact.ownerId, listedInExplore: false } }
+      { $set: { ownerId: artifact.ownerId, ...UNLISTED_FROM_EXPLORE } }
     );
   }
 

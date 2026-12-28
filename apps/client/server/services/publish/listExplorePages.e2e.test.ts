@@ -5,7 +5,13 @@ import {
   createMongoServer,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../packages/database/src/__test__/createMongoServer';
-import { ExploreQuerySchema, type ExploreQuery, type ExploreStats } from '@bike4mind/common';
+import {
+  EXPLORE_PUBLIC_SKIP_MAX,
+  ExplorePublicResponseSchema,
+  ExploreQuerySchema,
+  type ExploreQuery,
+  type ExploreStats,
+} from '@bike4mind/common';
 import { PublishedArtifact, PublishedArtifactReaction } from '@bike4mind/database';
 
 const { getSignedUrl } = vi.hoisted(() => ({
@@ -15,7 +21,7 @@ vi.mock('@bike4mind/server-utils/utils/storage/index', () => ({
   getPublishedArtifactsStorage: () => ({ getSignedUrl }),
 }));
 
-import { listExplorePages } from './listExplorePages';
+import { listExplorePages, listPublicExplorePages } from './listExplorePages';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -280,5 +286,91 @@ describe('listExplorePages (real database)', () => {
       { tag: 'maps', growthPercent: 100 },
       { tag: 'chess', growthPercent: null },
     ]);
+  });
+});
+
+describe('listPublicExplorePages (real database)', () => {
+  const EVERYONE = { exploreAudience: 'everyone' };
+  const listPublic = (raw: Record<string, string> = {}) =>
+    listPublicExplorePages({ query: ExploreQuerySchema.parse(raw) as ExploreQuery, now: NOW });
+
+  // Each hidden page has its own owner, tag, title and more views than anything public, so a leak shows
+  // in the list, creator search, the rail's creators or its tags.
+  const HIDDEN: Array<[string, Record<string, unknown>, Record<string, unknown>?]> = [
+    ['listed before owners could choose', { exploreAudience: undefined }],
+    ['shown to members', { exploreAudience: 'members' }],
+    ['unlisted', { listedInExplore: false }],
+    ['private', { visibility: 'private' }],
+    ['shared with a team', { visibility: 'organization' }],
+    ['behind a passphrase', { accessGate: { kind: 'passphrase', passphraseHash: 'x' } }],
+    ['taken down', { moderationStatus: 'taken_down' }],
+    ['reported by enough people', { moderationStatus: 'reported', reportCount: 3 }],
+    ["a banned owner's", {}, { isBanned: true }],
+  ];
+
+  it.each(HIDDEN)('never shows a page that is %s', async (_label, page, owner = {}) => {
+    const ana = await makeUser({ name: 'Ana Lima' });
+    const shown = await makePage(ana, { ...EVERYONE, tags: ['maps'], exploreStats: stats(1) });
+    const hiddenOwner = await makeUser({ name: 'Zed Quill', ...owner });
+    await makePage(hiddenOwner, {
+      ...EVERYONE,
+      title: 'Zephyr',
+      tags: ['zephyr'],
+      exploreStats: stats(99),
+      ...page,
+    });
+
+    for (const tab of ['trending', 'new', 'views']) {
+      const result = await listPublic({ tab });
+      expect(result.items.map(item => item.publicId)).toEqual([shown]);
+      expect(result.rail?.creators.map(creator => creator.publisher.displayName)).toEqual(['Ana Lima']);
+      expect(result.rail?.tags.map(tag => tag.tag)).toEqual(['maps']);
+    }
+    expect((await listPublic({ q: 'quill' })).items).toEqual([]);
+    expect((await listPublic({ q: 'zephyr' })).items).toEqual([]);
+    expect((await listPublic({ tag: 'zephyr' })).items).toEqual([]);
+  });
+
+  it('counts only public pages in a creator total and a creator search', async () => {
+    const ana = await makeUser({ name: 'Ana Lima' });
+    const shown = await makePage(ana, { ...EVERYONE, exploreStats: stats(2) });
+    await makePage(ana, { exploreStats: stats(50) });
+
+    expect((await listPublic()).rail?.creators).toEqual([
+      { publisher: { type: 'user', displayName: 'Ana Lima', avatarUrl: null }, pageCount: 1, periodViews: 2 },
+    ]);
+    expect((await listPublic({ q: 'lima' })).items.map(item => item.publicId)).toEqual([shown]);
+  });
+
+  it('answers with exactly its schema: nothing about a viewer, and no account id', async () => {
+    const ana = await makeUser({ name: 'Ana Lima' });
+    const publicId = await makePage(ana, { ...EVERYONE, tags: ['maps'], exploreStats: stats(3), viewCount: 3 });
+    await PublishedArtifactReaction.create({ publicId, userId: ana, type: 'hot' });
+
+    const result = await listPublic();
+
+    // Parsing drops unknown keys, so equality means there were none.
+    expect(ExplorePublicResponseSchema.parse(result)).toEqual(result);
+    expect(result.items[0]).not.toHaveProperty('myReactions');
+    expect(result.items[0]).not.toHaveProperty('isOwn');
+    expect(result.items[0].publisher).not.toHaveProperty('id');
+  });
+
+  it('stops offering another page at the depth limit', async () => {
+    const ana = await makeUser({ name: 'Ana Lima' });
+    for (let i = 0; i < 3; i += 1) await makePage(ana, EVERYONE);
+    expect((await listPublic({ limit: '2' })).nextSkip).toBe(2);
+    const page = { publicId: 'deep', ownerId: ana, tier: 'user', scopeId: ana, slug: 'deep' };
+    const rows = Array.from({ length: 25 }, () => page);
+    const query = {
+      sort: () => query,
+      skip: () => query,
+      limit: () => query,
+      select: () => query,
+      lean: async () => rows,
+    };
+    const find = vi.spyOn(PublishedArtifact, 'find').mockReturnValue(query as never);
+    expect((await listPublic({ skip: String(EXPLORE_PUBLIC_SKIP_MAX) })).nextSkip).toBeNull();
+    find.mockRestore();
   });
 });

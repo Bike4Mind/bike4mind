@@ -44,6 +44,7 @@ export function pageRowProjection({ withSearchTerms }: { withSearchTerms: boolea
     discoverable: 1,
     // Owner-only (not in NON_OWNER_VISIBLE_FIELDS): seeds the "Show in Explore" switch.
     listedInExplore: 1,
+    exploreAudience: 1,
     // Owner-only (not in listPublishedPages' NON_OWNER_VISIBLE_FIELDS): seeds the agent-updates switch.
     agentUpdatePermission: 1,
     source: 1,
