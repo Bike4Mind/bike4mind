@@ -616,7 +616,13 @@ function toContent(data: unknown): ChatArtifactContent['artifact'] {
   const summary = toSummary(body?.artifact);
   const content = asRecord(body?.content)?.content;
   if (!summary || typeof content !== 'string') return undefined;
-  return { id: summary.id, type: summary.type, title: summary.title, content };
+  return {
+    id: summary.id,
+    type: summary.type,
+    title: summary.title,
+    content,
+    ...(summary.currentVersion !== undefined ? { version: summary.currentVersion } : {}),
+  };
 }
 
 /** `GET /api/artifacts/{id}/versions` answers `{ data: [...] }`; unreadable rows are dropped. */
