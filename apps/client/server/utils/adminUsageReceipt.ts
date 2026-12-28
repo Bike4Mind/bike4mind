@@ -90,6 +90,7 @@ export const receiptCall = (
   // Thinking of a cut-off call: inside outputTokens, and in no provider count.
   const estimatedThinking = count(meta?.estimatedThinkingTokens);
   const visibleOutput = Math.max(0, count(event.outputTokens) - estimatedThinking);
+  // 0 when a call was cut off before the provider reported any output.
   const providerOutput = event.providerOutputTokens;
   return {
     id: event._id.toHexString(),
@@ -107,11 +108,11 @@ export const receiptCall = (
       input: event.providerInputTokens ?? count(event.inputTokens),
       cacheRead: count(event.cachedInputTokens),
       cacheWrite: count(event.cacheWriteTokens),
-      output: (providerOutput ?? visibleOutput) + estimatedThinking,
+      output: (providerOutput || visibleOutput) + estimatedThinking,
       visibleOutput,
       thinking:
         providerOutput !== undefined || estimatedThinking > 0
-          ? Math.max(0, (providerOutput ?? visibleOutput) - visibleOutput) + estimatedThinking
+          ? Math.max(0, (providerOutput || visibleOutput) - visibleOutput) + estimatedThinking
           : undefined,
       basis: event.settledBasis,
     },

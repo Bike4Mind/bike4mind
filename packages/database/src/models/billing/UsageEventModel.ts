@@ -1190,6 +1190,10 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
         { $gt: [{ $ifNull: ['$providerOutputTokens', 0] }, 0] },
       ],
     };
+    // A cut-off call's estimated thinking is in no provider count.
+    const measuredOutputTokens = {
+      $subtract: ['$outputTokens', { $ifNull: ['$requestMeta.estimatedThinkingTokens', 0] }],
+    };
     return this.model.aggregate<ISettlementBreakdown>([
       { $match: { ...attributedUsageMatch, createdAt: { $gte: from }, settledBasis: { $in: ['provider', 'local'] } } },
       {
@@ -1202,7 +1206,7 @@ export class UsageEventRepository extends BaseRepository<IUsageEventDocument> im
             $sum: { $cond: [hasProviderCounts, { $subtract: ['$providerInputTokens', '$inputTokens'] }, 0] },
           },
           outputTokenDelta: {
-            $sum: { $cond: [hasProviderCounts, { $subtract: ['$providerOutputTokens', '$outputTokens'] }, 0] },
+            $sum: { $cond: [hasProviderCounts, { $subtract: ['$providerOutputTokens', measuredOutputTokens] }, 0] },
           },
           deltaSampleSize: { $sum: { $cond: [hasProviderCounts, 1, 0] } },
         },

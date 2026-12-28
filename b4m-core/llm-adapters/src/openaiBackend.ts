@@ -82,7 +82,7 @@ import {
 } from '@bike4mind/common';
 import { normalizeOpenAIFinishReason, normalizeOpenAIResponsesStopReason } from './stopReason';
 import { appendIdentityReminder, buildIdentityReminder, shouldOmitIdentityReminder } from './identityReminder';
-import type { ThinkingPace } from './thinkingMeter';
+import { meteredFetch, type ThinkingPace } from './thinkingMeter';
 import { exchangeFetch, selectedWifTokenSource, subjectTokenSource } from './wifTokenSource';
 
 /**
@@ -1655,13 +1655,16 @@ export class OpenAIBackend implements ICompletionBackend {
     // Boolean() keeps the compiler from narrowing `parameters` to nothing inside the check.
     const streaming = Boolean(parameters.stream);
     const createCompletion = (requestOptions: OpenAI.RequestOptions) => {
-      if (streaming) {
-        thinkingMeter?.callStarted({
-          maxOutputTokens: parameters.max_completion_tokens ?? undefined,
-          pace: thinksBeforeAnswering(parameters.reasoning_effort) ? CHAT_THINKING_PACE : undefined,
-        });
-      }
-      return this.api.chat.completions.create(parameters as ChatCompletionCreateParams, requestOptions);
+      const client =
+        thinkingMeter && streaming && thinksBeforeAnswering(parameters.reasoning_effort)
+          ? this.api.withOptions({
+              fetch: meteredFetch(thinkingMeter, {
+                maxOutputTokens: parameters.max_completion_tokens ?? undefined,
+                pace: CHAT_THINKING_PACE,
+              }),
+            })
+          : this.api;
+      return client.chat.completions.create(parameters as ChatCompletionCreateParams, requestOptions);
     };
     // Wrap with retry for transient network errors (TLS abort, fetch terminated)
     const response = retrySignal

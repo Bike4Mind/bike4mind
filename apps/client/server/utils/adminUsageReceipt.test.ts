@@ -88,7 +88,8 @@ describe('buildUsageReceipt', () => {
   it.each([
     { basis: 'provider' as const, reported: 40, shown: 10, output: 1_240, thinking: 1_230 },
     { basis: 'local' as const, reported: undefined, shown: 10, output: 1_210, thinking: 1_200 },
-  ])('shows estimated thinking as thinking, not as visible output ($basis basis)', row => {
+    { basis: 'local' as const, reported: 0, shown: 500, output: 1_700, thinking: 1_200 },
+  ])('shows estimated thinking as thinking, not as visible output ($basis basis, provider reported $reported)', row => {
     const stopped: ReceiptEventRow = {
       ...cappedTurn,
       outputTokens: row.shown + 1_200,

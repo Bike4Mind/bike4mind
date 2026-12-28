@@ -6907,6 +6907,20 @@ describe('ChatCompletionProcess', () => {
           expect(event.creditsCharged).toBe(-net);
         });
 
+        it('costs an attempt that only got as far as counted thinking', async () => {
+          allowance(false);
+          const { net, usageEventsRecord } = await runFailing(async (_cb, _tools, meter) => {
+            meter.callStarted({});
+            meter.thinkingCounted(10_000);
+            throw new Error('upstream connection lost');
+          });
+
+          const [event] = usageEventsRecord.mock.calls[0];
+          expect(event.outputTokens).toBe(10_000);
+          expect(event.creditsCharged).toBe(-net);
+          expect(net).toBeLessThan(0);
+        });
+
         it('adds nothing to a cost the error itself reported', async () => {
           allowance(false);
           const billed = createAnthropicStreamTimeoutError('stream_idle', 1_000, {

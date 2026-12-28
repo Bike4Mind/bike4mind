@@ -9131,19 +9131,20 @@ export class ChatCompletionProcess {
       reported.outputTokens ?? 0,
       streamedChars > 0 ? estimateStreamedOutputTokens(streamedChars, basis.modelInfo.id) : 0
     );
+    // An error that carries its usage has a usage event already, and the two must agree.
+    const estimatedThinkingTokens = billed ? 0 : (this.thinkingMeter?.unreportedTokens() ?? 0);
     const toolCredits = this.chargedToolCredits();
     const reportedInput =
       (reported.inputTokens ?? 0) + (reported.cacheReadInputTokens ?? 0) + (reported.cacheCreationInputTokens ?? 0);
     const spent =
       reportedInput > 0 ||
       outputTokens > 0 ||
+      estimatedThinkingTokens > 0 ||
       toolCredits > 0 ||
       // Thrown only after the model ran, and not always with its usage.
       isOutputBudgetExhaustedError(error) ||
       isHiddenReasoningOnlyEmptyError(error);
     if (!spent) return null;
-    // An error that carries its own usage already covers the thinking.
-    const estimatedThinkingTokens = billed ? 0 : (this.thinkingMeter?.unreportedTokens() ?? 0);
     const usage = usageAgainstHold(basis, reported, outputTokens, estimatedThinkingTokens);
     const costUsd = usageCostUsd(usage, usage.modelInfo) + toolCredits / CREDITS_PER_USD_COST;
     return costUsd > 0 ? { usage, costUsd, costRecorded: !!billed } : null;

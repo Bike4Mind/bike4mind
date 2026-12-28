@@ -602,7 +602,10 @@ export abstract class BaseBedrockBackend implements ICompletionBackend {
         const roundStart = Date.now();
         let firstChunkAt: number | null = null;
         const thinkingMeter = options._internal?.thinkingMeter;
-        thinkingMeter?.callStarted({ pace: this.thinkingPace(model) });
+        thinkingMeter?.callStarted({
+          pace: this.thinkingPace(model),
+          maxOutputTokens: this.getEffectiveMaxOutputTokens(options, model),
+        });
         try {
           response = await this.invokeModelStream(input, options.abortSignal, requestClient);
         } catch (err: unknown) {

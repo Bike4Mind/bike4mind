@@ -2,8 +2,7 @@
  * What each adapter feeds the thinking meter, on the streams a stopped turn leaves behind. The stop
  * itself is the caller's; here the clock is advanced by steps inside the canned streams.
  */
-import { Stream } from 'openai/streaming';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatModels, type ICompletionOptionTools } from '@bike4mind/common';
 import { AnthropicBackend } from './anthropicBackend';
 import type { ICompletionOptions } from './backend';
@@ -214,10 +213,37 @@ describe('OpenAI', () => {
     const backend = new OpenAIBackend('test-key');
     (backend as unknown as { _api: unknown })._api = {
       responses: { create: async () => play(steps) },
-      chat: { completions: { create: async () => new Stream(() => play(steps) as never, new AbortController()) } },
     };
     await backend.complete(model, [{ role: 'user', content: 'hi' }], turnOptions(extra), async () => {}).catch(swallow);
   };
+  /** Chat completions go through the real SDK client: its own retries decide what counts as one call. */
+  const runChat = async (
+    replies: (Step[] | (() => Response))[],
+    extra: Extra = {},
+    model: string = ChatModels.GPT5
+  ) => {
+    vi.stubGlobal('fetch', async () => {
+      const reply = replies.shift() ?? [];
+      if (typeof reply === 'function') return reply();
+      const encoder = new TextEncoder();
+      const chunks = play(reply);
+      const body = new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            const { done, value } = await chunks.next();
+            if (done) controller.close();
+            else controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
+          },
+        },
+        { highWaterMark: 0 }
+      );
+      return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+    });
+    await new OpenAIBackend('test-key')
+      .complete(model, [{ role: 'user', content: 'hi' }], turnOptions(extra), async () => {})
+      .catch(swallow);
+  };
+  afterEach(() => vi.unstubAllGlobals());
   const created = { type: 'response.created', response: {} };
   const withTools = { tools: [tool], reasoningEffort: 'medium' as const };
 
@@ -241,13 +267,32 @@ describe('OpenAI', () => {
 
   it('times a chat completion from the request, which stays silent until the answer', async () => {
     const chunk = { choices: [{ index: 0, delta: { content: 'Partly' } }] };
-    await run([at(13_000), chunk, stopAt(60_000)], { reasoningEffort: 'medium' });
+    await runChat([[at(13_000), chunk, stopAt(60_000)]], { reasoningEffort: 'medium' });
+    expect(meter.unreportedTokens()).toBe(300);
+  });
+
+  const refusal = (step: () => void, retryAfterMs: number) => () => {
+    step();
+    return new Response('{}', { status: 429, headers: { 'retry-after-ms': String(retryAfterMs) } });
+  };
+
+  it('does not time the wait after a refused chat completion', async () => {
+    const waiting = refusal(() => {
+      clock = 1_000;
+      setTimeout(stopAt(60_000), 20);
+    }, 5_000);
+    await runChat([waiting], { reasoningEffort: 'medium' });
+    expect(meter.unreportedTokens()).toBe(0);
+  });
+
+  it('times a retried chat completion from its own request', async () => {
+    await runChat([refusal(at(40_000), 1), [stopAt(53_000)]], { reasoningEffort: 'medium' });
     expect(meter.unreportedTokens()).toBe(300);
   });
 
   it('reports nothing once a chat completion sent its usage', async () => {
     const usage = { choices: [], usage: { prompt_tokens: 5, completion_tokens: 900 } };
-    await run([at(13_000), { choices: [{ index: 0, delta: { content: 'Done' } }] }, usage], {
+    await runChat([[at(13_000), { choices: [{ index: 0, delta: { content: 'Done' } }] }, usage]], {
       reasoningEffort: 'medium',
     });
     stop.abort();
@@ -256,19 +301,19 @@ describe('OpenAI', () => {
 
   it('reports nothing for a chat completion that ended without usage before the stop', async () => {
     const done = { choices: [{ index: 0, delta: { content: 'Done' }, finish_reason: 'stop' }] };
-    await run([at(13_000), done], { reasoningEffort: 'medium' });
+    await runChat([[at(13_000), done]], { reasoningEffort: 'medium' });
     clock = 60_000;
     stop.abort();
     expect(meter.unreportedTokens()).toBe(0);
   });
 
   it('estimates nothing with reasoning off or on a model without it', async () => {
-    await run([stopAt(60_000)], { reasoningEffort: 'none' });
+    await runChat([[stopAt(60_000)]], { reasoningEffort: 'none' });
     expect(meter.unreportedTokens()).toBe(0);
     stop = new AbortController();
     meter = new ThinkingMeter({ signal: stop.signal, now: () => clock });
     clock = 0;
-    await run([stopAt(60_000)], {}, ChatModels.GPT4_1);
+    await runChat([[stopAt(60_000)]], {}, ChatModels.GPT4_1);
     expect(meter.unreportedTokens()).toBe(0);
   });
 });

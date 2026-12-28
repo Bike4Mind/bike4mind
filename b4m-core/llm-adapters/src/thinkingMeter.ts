@@ -111,6 +111,11 @@ export class ThinkingMeter {
     return Math.max(0, Math.floor(Math.min(thinking, this.maxOutputTokens)) - alreadyCounted);
   }
 
+  /** The attempt failed. After a stop it still counts: that call was cut off, not refused. */
+  attemptFailed(): void {
+    if (!this.options.signal.aborted) this.calling = false;
+  }
+
   private timedTokens(): number {
     const { pace, clockStartedAt, stoppedAt } = this;
     if (!pace || clockStartedAt === undefined || stoppedAt === undefined) return 0;
@@ -126,4 +131,19 @@ export class ThinkingMeter {
   private now(): number {
     return (this.options.now ?? Date.now)();
   }
+}
+
+/** A fetch that reports each attempt as its own call, so the waits between an SDK's retries are not timed. */
+export function meteredFetch(meter: ThinkingMeter, call: Parameters<ThinkingMeter['callStarted']>[0]): typeof fetch {
+  return async (input, init) => {
+    meter.callStarted(call);
+    try {
+      const response = await globalThis.fetch(input, init);
+      if (!response.ok) meter.attemptFailed();
+      return response;
+    } catch (error) {
+      meter.attemptFailed();
+      throw error;
+    }
+  };
 }

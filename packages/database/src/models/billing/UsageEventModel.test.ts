@@ -693,6 +693,16 @@ describe('UsageEventRepository', () => {
         creditsCharged: 15,
         writtenOffCredits: 2,
       });
+      // A turn cut off in a later call: its estimated thinking is not tokenizer drift.
+      await record({
+        settledBasis: 'provider',
+        inputTokens: 100,
+        outputTokens: 1_240,
+        providerInputTokens: 100,
+        providerOutputTokens: 40,
+        creditsCharged: 0,
+        requestMeta: { estimatedThinkingTokens: 1_200 },
+      });
       // Provider reported input but not output (e.g. a stream that dropped before
       // completion): settledBasis stays 'local' since hasProviderUsage requires both.
       // The literal 0 is a partial report, not a real comparison point, so this row
@@ -711,10 +721,10 @@ describe('UsageEventRepository', () => {
       expect(rows).toHaveLength(2);
       const provider = rows.find(r => r.settledBasis === 'provider');
       expect(provider).toMatchObject({
-        requests: 2,
+        requests: 3,
         creditsCharged: 90,
         writtenOffCredits: 5,
-        deltaSampleSize: 2,
+        deltaSampleSize: 3,
       });
       // provider counts vs local estimate: (950-1000)+(820-800) = -30, (480-500)+(410-400) = -10
       expect(provider!.inputTokenDelta).toBe(-30);
