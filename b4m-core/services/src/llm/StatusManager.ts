@@ -51,9 +51,6 @@ export class StatusManager {
   // Track last sent payload to avoid redundant updates
   private lastSentPayload: string | null = null;
 
-  /** The quest whose prompt a socket already took. Clients keep it, so later frames leave it out. */
-  private promptSentFor: string | null = null;
-
   private readonly delivery = { frames: 0, noConnectionFrames: 0, failedFrames: 0, maxFrameBytes: 0 };
   private lastDeliveredAt?: number;
   /** Conditions already reported this turn, so a long stream reports each once. */
@@ -132,7 +129,6 @@ export class StatusManager {
         try {
           const result = await this.clientMessageSender.sendToClient(this.userId, this.wsHttpsUrl, payload);
           this.recordDelivery(questId, bytes, result);
-          if (payload.quest?.prompt && (!result || result.delivered > 0)) this.promptSentFor = questId;
           break; // Success, exit retry loop
         } catch (error) {
           retryCount++;
@@ -297,7 +293,6 @@ export class StatusManager {
       const { prompt: _prompt, ...promptMeta } = publicQuestPayload.promptMeta;
       publicQuestPayload.promptMeta = promptMeta;
     }
-    if (this.promptSentFor === String(questId)) delete publicQuestPayload.prompt;
 
     return {
       action: 'streamed_chat_completion',

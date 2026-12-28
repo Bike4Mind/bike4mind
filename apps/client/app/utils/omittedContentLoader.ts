@@ -20,7 +20,7 @@ interface QuestLoads {
 }
 
 /**
- * Fills in chat frames the server sent without their content because it was over the socket limit
+ * Takes every chat frame, and fills in those the server sent without their content because it was over the socket limit
  * (`contentOmitted`, set by fitFrame in b4m-core/utils/src/ws). A running frame is dispatched as it
  * is, and the partial reply follows from the saved message; a terminal frame waits for the saved
  * message, so every listener sees one complete final frame.
@@ -37,6 +37,11 @@ export class OmittedContentLoader {
 
   accept(frame: ChatFrame): void {
     const { id, sessionId, status } = frame.quest ?? {};
+    if (!frame.contentOmitted) {
+      const loads = id && isTerminalQuestStatus(status) ? this.quests.get(id) : undefined;
+      if (loads) loads.generation += 1;
+      return this.deps.dispatch(frame);
+    }
     if (!id || !sessionId) return this.deps.dispatch(frame);
 
     const loads = this.loadsFor(id);
@@ -70,10 +75,13 @@ export class OmittedContentLoader {
   }
 
   private async loadTerminal(sessionId: string, questId: string, loads: QuestLoads): Promise<void> {
+    let loadingFor = loads.terminalFrame;
     let saved = await this.loadSaved(sessionId, questId);
     for (const delay of TERMINAL_RETRY_DELAYS_MS) {
-      if (isTerminalQuestStatus(saved?.status)) break;
+      // Stop marks the message stopped before its last text is saved; the frame sent after that save asks for another read.
+      if (isTerminalQuestStatus(saved?.status) && loads.terminalFrame === loadingFor) break;
       await new Promise(resolve => setTimeout(resolve, delay));
+      loadingFor = loads.terminalFrame;
       saved = await this.loadSaved(sessionId, questId);
     }
     const frame = loads.terminalFrame;

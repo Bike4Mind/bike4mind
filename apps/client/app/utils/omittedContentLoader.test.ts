@@ -97,4 +97,32 @@ describe('OmittedContentLoader', () => {
       ['done', ['whole']],
     ]);
   });
+
+  it('reads a stopped reply again when its closing frame arrives during the first read', async () => {
+    let finishFirst: (quest: unknown) => void = () => {};
+    load.mockReturnValueOnce(new Promise(resolve => (finishFirst = resolve)));
+    load.mockResolvedValue(saved('stopped', ['part, and the rest']));
+    loader.accept(omitted('stopped'));
+    loader.accept(omitted('stopped'));
+    finishFirst(saved('stopped', ['part']));
+    await vi.advanceTimersByTimeAsync(totalRetryMs);
+
+    expect(replies()).toEqual([['stopped', ['part, and the rest']]]);
+  });
+
+  it('passes a complete frame on, and drops a partial reply still loading when it ends the turn', async () => {
+    let finishPartial: (quest: unknown) => void = () => {};
+    load.mockReturnValueOnce(new Promise(resolve => (finishPartial = resolve)));
+    loader.accept(omitted('running'));
+    const { contentOmitted: _omitted, ...complete } = omitted('done', { replies: ['short'] });
+    loader.accept(complete);
+    finishPartial(saved('running', ['part']));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(replies()).toEqual([
+      ['running', undefined],
+      ['done', ['short']],
+    ]);
+  });
 });

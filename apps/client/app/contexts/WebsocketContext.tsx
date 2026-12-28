@@ -346,7 +346,7 @@ export const WebsocketProvider = ({ children, url }: Props) => {
           data = JSON.parse(result.payload);
         }
 
-        if (data.action === 'streamed_chat_completion' && data.contentOmitted) {
+        if (data.action === 'streamed_chat_completion') {
           omittedContentLoaderRef.current?.accept(data);
           return;
         }
