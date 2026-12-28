@@ -38,6 +38,8 @@ type Route = { options: Record<string, unknown>; middleware: Middleware[]; handl
 const mocks = vi.hoisted(() => ({
   routes: [] as Route[],
   audience: 0,
+  /** How many of the audience are on a staff domain. */
+  staff: 0,
   audit: vi.fn(),
 }));
 
@@ -60,9 +62,13 @@ vi.mock('@server/middlewares/baseApi', () => ({
 
 vi.mock('@bike4mind/server-utils/email/emailRecipients', async importOriginal => ({
   ...(await importOriginal<typeof import('@bike4mind/server-utils/email/emailRecipients')>()),
-  configuredInternalStaffDomains: () => [],
+  configuredInternalStaffDomains: () => ['staff.example'],
   resolveEligibleRecipients: async () =>
-    Array.from({ length: mocks.audience }, (_, i) => ({ id: `u${i}`, type: 'user', email: `u${i}@example.com` })),
+    Array.from({ length: mocks.audience }, (_, i) => ({
+      id: `u${i}`,
+      type: 'user',
+      email: `u${i}@${i < mocks.staff ? 'staff.example' : 'example.com'}`,
+    })),
 }));
 
 vi.mock('@bike4mind/server-utils/utils/adminAudit', async importOriginal => ({
@@ -108,6 +114,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await Promise.all([GearPromotion.createIndexes(), GearPromotionCampaign.createIndexes()]);
   mocks.audience = 200;
+  mocks.staff = 0;
   mocks.audit.mockReset();
   process.env.APP_URL = 'https://app.example.com';
 });
@@ -543,6 +550,71 @@ describe('computed max spend and campaign totals', () => {
       recipients: 200,
       maxCredits: 100_000,
     });
+  });
+});
+
+describe('staff counts', () => {
+  const reach = (jobId: string, recipientId: string, domain: string) =>
+    EmailSendAttempt.create({
+      jobId,
+      recipientId,
+      recipientType: 'user',
+      recipientEmail: `${recipientId}@${domain}`,
+      trackingToken: randomUUID(),
+      status: 'delivered',
+    });
+
+  it('lists the staff share of recipients before, during and after a send', async () => {
+    mocks.staff = 9;
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign);
+    const statsNow = async () => (await list(campaign)).bonuses[0].stats;
+    expect(await statsNow()).toMatchObject({
+      recipients: 200,
+      recipientsStaff: 9,
+      claimsStaff: 0,
+      paidCreditsStaff: 0,
+    });
+
+    // Mid-send the audience estimate is the larger source, so both stored numbers come from it.
+    await EmailJob.updateOne({ _id: campaign.id }, { $set: { status: 'processing' } });
+    await reach(campaign.id, 'u0', 'staff.example');
+    await reach(campaign.id, 'u1', 'staff.example');
+    await reach(campaign.id, 'u2', 'example.com');
+    expect((await activate(id, 100_000)).status).toBe(200);
+    expect((await GearPromotion.findById(id).lean())?.pool).toMatchObject({ recipients: 200, recipientsStaff: 9 });
+
+    await EmailJob.updateOne({ _id: campaign.id }, { $set: { status: 'completed' } });
+    await recomputeCampaignPools(campaign);
+    expect(await statsNow()).toMatchObject({ recipients: 3, recipientsStaff: 2 });
+  });
+
+  it('lists the staff share of claims and credits', async () => {
+    const campaign = await seedCampaign();
+    const { id } = await createDraft(campaign);
+    await activate(id, 100_000);
+    await gearPromotionRepository.reserve(id, 500, new Date(), true);
+    await gearPromotionRepository.reserve(id, 500);
+    expect((await list(campaign)).bonuses[0].stats).toMatchObject({
+      claims: 2,
+      claimsStaff: 1,
+      paidCredits: 1_000,
+      paidCreditsStaff: 500,
+    });
+  });
+
+  it('reads a bonus saved without staff counts as having none', async () => {
+    const campaign = await seedCampaign();
+    await createDraft(campaign);
+    await GearPromotion.collection.updateMany({}, { $unset: { 'pool.recipientsStaff': '' } });
+    expect((await list(campaign)).bonuses[0].stats).toMatchObject({ recipients: 200, recipientsStaff: 0 });
+  });
+
+  it('names the re-counted staff when activation refuses a stale max spend', async () => {
+    const { id } = await createDraft(await seedCampaign());
+    mocks.audience = 210;
+    mocks.staff = 12;
+    expect((await activate(id, 100_000)).body).toMatchObject({ recipients: 210, recipientsStaff: 12 });
   });
 });
 

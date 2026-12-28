@@ -1,4 +1,9 @@
-import { isInternalActor, parseInternalStaffDomains, type InternalActorFields } from '@bike4mind/common';
+import {
+  isInternalStaffEmail,
+  isNonPersonAccount,
+  parseInternalStaffDomains,
+  type NonPersonAccountFields,
+} from '@bike4mind/common';
 import { voiceCallRepository } from '@bike4mind/database/models/billing/VoiceCallModel';
 import { User } from '@bike4mind/database/models/auth/UserModel';
 import { creditTransactionRepository } from '@bike4mind/database/models/billing/CreditTransactionModel';
@@ -128,9 +133,10 @@ export async function campaignCeiling(campaignRef: CampaignRef): Promise<number 
 }
 
 type RecipientAccount = RewardPartyFields &
-  InternalActorFields & {
+  NonPersonAccountFields & {
+    email?: string | null;
+    emailVerified?: boolean | null;
     createdAt?: Date | null;
-    isPersona?: boolean | null;
   };
 
 export interface PromotionContext {
@@ -138,12 +144,14 @@ export interface PromotionContext {
   now: Date;
   /** Whether the account may receive any promotion payout at all. */
   accountEligible: boolean;
+  /** The account's email is on a staff domain now. Counted apart in the stats; never affects eligibility. */
+  isStaff: boolean;
 }
 
 /**
  * The account-level gates, shared by every promotion: the gear payout gates (verified email,
- * minimum account age, isRewardRecipientBlocked), plus no persona or internal account
- * (isInternalActor: staff-domain email, admin, Internal-flagged, test, system or service account).
+ * minimum account age, isRewardRecipientBlocked), plus a person behind the account
+ * (isNonPersonAccount). Staff can earn a bonus: the campaign's audience decides who is in.
  */
 export async function loadPromotionContext(userId: string, now = new Date()): Promise<PromotionContext> {
   const [user, minAccountAgeDays] = await Promise.all([
@@ -151,8 +159,6 @@ export async function loadPromotionContext(userId: string, now = new Date()): Pr
       email: 1,
       emailVerified: 1,
       createdAt: 1,
-      isAdmin: 1,
-      isInternal: 1,
       isSystem: 1,
       isPersona: 1,
       serviceAccountOrganizationId: 1,
@@ -171,10 +177,9 @@ export async function loadPromotionContext(userId: string, now = new Date()): Pr
     !!user &&
     !isRewardRecipientBlocked(user) &&
     !!user.emailVerified &&
-    !user.isPersona &&
-    !isInternalActor(user, staffDomains) &&
+    !isNonPersonAccount(user) &&
     accountAgeInDays(userId, user.createdAt) >= minAccountAgeDays;
-  return { userId, now, accountEligible };
+  return { userId, now, accountEligible, isStaff: isInternalStaffEmail(user?.email, staffDomains) };
 }
 
 /** One promotion's state for one user. Claimed and queued win over everything else. */

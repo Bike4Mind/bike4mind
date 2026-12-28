@@ -126,7 +126,7 @@ async function loadClaimItems() {
 const isQueued = (held: HeldCreditReward) => held.status === 'held' || held.status === 'paused';
 
 /** Un-counts the claim from the promotion's totals and the person's campaign earnings. */
-async function releaseReservations(promotionKey: string, userId: string, credits: number) {
+async function releaseReservations(promotionKey: string, userId: string, credits: number, isStaff: boolean) {
   const promotion = await gearPromotionRepository.findByKey(promotionKey);
   if (!promotion) {
     Logger.globalInstance.warn('[gear-claim-reset] Promotion no longer exists; its totals were not lowered', {
@@ -135,7 +135,7 @@ async function releaseReservations(promotionKey: string, userId: string, credits
     });
     return;
   }
-  await gearPromotionRepository.release(String(promotion._id), credits);
+  await gearPromotionRepository.release(String(promotion._id), credits, isStaff);
   await gearPromotionEarningRepository.release(promotion.campaignRef, userId, credits);
 }
 
@@ -232,7 +232,8 @@ export async function resetGearClaim({
       // A queued bonus was counted in full when claimed, even if the credit cap later let less of it land.
       // Expired credits count too: the promotion paid them.
       const counted = held?.credits ?? paid?.credits ?? 0;
-      await releaseReservations(item.key, userId, counted);
+      const metadata = held?.metadata ?? (paid as { metadata?: Record<string, unknown> } | undefined)?.metadata;
+      await releaseReservations(item.key, userId, counted, metadata?.staffAtClaim === true);
     }
 
     const was: 'paid' | 'queued' = paid ? 'paid' : 'queued';
