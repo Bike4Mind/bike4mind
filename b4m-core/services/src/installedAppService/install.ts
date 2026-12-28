@@ -28,7 +28,7 @@ export type InstallAppAdapters = InstalledAppCoreAdapters &
     db: { artifactContents: Pick<IArtifactContentRepository, 'findByArtifactVersion'> };
   };
 
-const ALREADY_INSTALLED = 'This artifact is already installed; revoke the existing install first';
+const ALREADY_INSTALLED = 'This artifact is already installed; uninstall the existing one first';
 
 /** Most live (active or disabled) installs one user may hold. */
 export const MAX_LIVE_INSTALLS_PER_USER = 100;
@@ -74,7 +74,7 @@ export async function install(
   // A soft cap: concurrent installs of different artifacts can each pass the count before inserting.
   // The install rate limit keeps the overshoot to a handful.
   if ((await adapters.db.installedApps.countLiveByOwner(userId)) >= MAX_LIVE_INSTALLS_PER_USER) {
-    throw new ConflictError(`You can have at most ${MAX_LIVE_INSTALLS_PER_USER} installed apps; revoke one first`);
+    throw new ConflictError(`You can have at most ${MAX_LIVE_INSTALLS_PER_USER} installed apps; uninstall one first`);
   }
   const kind = buildableKind(artifact.type);
   if (!kind) throw new UnprocessableEntityError(`A ${artifact.type} artifact cannot be installed as an app`);
