@@ -40,6 +40,7 @@ const SUPPORT_READ_CONSTANTS = new Set([
   'CREDITS_ANALYTICS_READ',
   'STATUS_PAGE_READ',
   'EMAIL_CAMPAIGNS_READ',
+  'FILE_REPAIR_READ',
 ]);
 // ADMIN_USERS_BULK_ROUTE_PERMISSIONS is the union of the bulk action permissions and holds no support:read;
 // nor do the email campaign write and send lists.
@@ -49,6 +50,7 @@ const KNOWN_PERMISSION_CONSTANTS = new Set([
   'EMAIL_CAMPAIGNS_MANAGE',
   'EMAIL_CAMPAIGNS_SEND',
   'EMAIL_CAMPAIGNS_BROAD_SEND',
+  'FILE_REPAIR_RETRY',
 ]);
 
 /** The methods a route's `adminApi` declarations put on support:read, alone or in an any-of list. */
