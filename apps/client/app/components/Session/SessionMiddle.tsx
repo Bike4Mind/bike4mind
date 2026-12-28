@@ -396,6 +396,7 @@ const SessionMiddle: React.FC<IProps> = ({ isFullWidth = false, sessionId, empty
   const { streamingMessageData, activeStreamingQuestId, showOptimisticSpinner, isStreaming } = useStreamingMessageMerge(
     {
       sessionId,
+      viewerId: currentUser?.id,
       flattenQuests,
       chatCompletion,
       setChatCompletion,
