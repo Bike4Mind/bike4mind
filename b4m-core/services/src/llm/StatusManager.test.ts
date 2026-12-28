@@ -95,6 +95,41 @@ describe('StatusManager minimal payload', () => {
   });
 });
 
+describe('StatusManager prompt', () => {
+  const prompt = 'a long prompt';
+  const promptMeta = { prompt, warnings: ['kept'] } as unknown as IChatHistoryItemDocument['promptMeta'];
+  const delivered = { connections: 1, delivered: 1, failures: [] };
+  const sentQuests = (sendToClient: ReturnType<typeof vi.fn>) => sendToClient.mock.calls.map(call => call[2].quest);
+
+  it('is on the first delivered frame only, and in neither place on the closing full frame', async () => {
+    const { manager, sendToClient } = setup();
+    sendToClient.mockResolvedValue(delivered);
+    const quest = makeQuest({ prompt, promptMeta });
+    await manager.sendStatusUpdate(quest, 'Processing', { skipPayloadOptimization: true });
+    await manager.sendStatusUpdate({ ...quest, replies: ['Hi'] }, null);
+    await manager.sendStatusUpdate({ ...quest, status: 'done' }, null, { skipPayloadOptimization: true });
+
+    const [first, running, closing] = sentQuests(sendToClient);
+    expect(first.prompt).toBe(prompt);
+    expect(running).not.toHaveProperty('prompt');
+    expect(closing).not.toHaveProperty('prompt');
+    expect(closing.promptMeta).toEqual({ warnings: ['kept'] });
+    expect(quest.promptMeta).toEqual({ prompt, warnings: ['kept'] });
+  });
+
+  it('is repeated until a socket takes it, and again for another quest', async () => {
+    const { manager, sendToClient } = setup();
+    sendToClient
+      .mockResolvedValueOnce({ connections: 0, delivered: 0, failures: [] })
+      .mockResolvedValueOnce({ connections: 1, delivered: 0, failures: ['throttled'] })
+      .mockResolvedValue(delivered);
+    for (const reply of ['a', 'ab', 'abc', 'abcd']) await manager.sendStatusUpdate(makeQuest({ prompt, reply }), null);
+    await manager.sendStatusUpdate(makeQuest({ id: 'q2', prompt }), null);
+
+    expect(sentQuests(sendToClient).map(quest => quest.prompt)).toEqual([prompt, prompt, prompt, undefined, prompt]);
+  });
+});
+
 describe('StatusManager live tool steps', () => {
   const step = { id: 't1', name: 'web_search', parameters: { query: 'lakes' }, status: 'running' as const };
   const stored = [{ name: 'web_search', parameters: { query: 'lakes' }, returnValue: 'private result', success: true }];

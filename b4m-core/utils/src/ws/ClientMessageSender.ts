@@ -2,6 +2,7 @@ import { GoneException } from '@aws-sdk/client-apigatewaymanagementapi';
 import { IConnection, type IMessageDataToClient, receivesUserFanout } from '@bike4mind/common';
 import { Logger } from '@bike4mind/observability';
 import { classifyFrameFailure, frameBytes, type FrameDelivery, type FrameFailureReason } from './deliveryFailure';
+import { fitFrame } from './fitFrame';
 import { sendToConnection } from './utils';
 
 export class ClientMessageSender {
@@ -90,8 +91,9 @@ export class ClientMessageSender {
     });
   }
 
-  async sendToClient(userId: string, endpoint: string, action: IMessageDataToClient): Promise<FrameDelivery> {
+  async sendToClient(userId: string, endpoint: string, message: IMessageDataToClient): Promise<FrameDelivery> {
     const connections = (await this.getConnections(userId)).filter(receivesUserFanout);
+    const action = connections.length > 0 ? fitFrame(message) : message;
 
     const sendResults = await Promise.allSettled(
       connections.map(connection => sendToConnection(connection.connectionId, endpoint, action))

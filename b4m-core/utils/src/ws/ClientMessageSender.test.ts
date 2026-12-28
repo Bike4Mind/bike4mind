@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({ sendToConnection: vi.fn() }));
 vi.mock('./utils', () => ({ sendToConnection: mocks.sendToConnection }));
 
 import { ClientMessageSender } from './ClientMessageSender';
+import { WS_MAX_FRAME_BYTES } from './deliveryFailure';
 
 describe('ClientMessageSender - failed sends', () => {
   const findByUserId = vi.fn();
@@ -75,5 +76,78 @@ describe('ClientMessageSender - key scope', () => {
     await sender.sendToClient('user-1', 'https://ws.example.com/test', { action: 'heartbeat' } as never);
 
     expect(mocks.sendToConnection.mock.calls.map(([id]) => id)).toEqual(['c-jwt', 'c-chat-key']);
+  });
+});
+
+describe('ClientMessageSender - frames over the socket size limit', () => {
+  const logger = { info: vi.fn(), log: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const long = 'x'.repeat(WS_MAX_FRAME_BYTES);
+  const quest = {
+    id: 'q1',
+    sessionId: 's1',
+    type: 'message',
+    status: 'done',
+    creditsUsed: 4,
+    updatedAt: new Date(0),
+    replies: ['Hi'],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.sendToConnection.mockResolvedValue(undefined);
+  });
+
+  const sentFor = async (frame: Record<string, unknown>) => {
+    const db = {
+      connections: {
+        findByUserId: vi.fn().mockResolvedValue([{ connectionId: 'c1' }]),
+        deleteByConnectionId: vi.fn(),
+      },
+    };
+    const action = { action: 'streamed_chat_completion', statusMessage: '', ...frame };
+    const delivery = await new ClientMessageSender(db, logger as never).sendToClient(
+      'u',
+      'https://ws',
+      action as never
+    );
+    expect(delivery).toEqual({ connections: 1, delivered: 1, failures: [] });
+    const sent = mocks.sendToConnection.mock.calls[0][2];
+    expect(Buffer.byteLength(JSON.stringify(sent))).toBeLessThanOrEqual(WS_MAX_FRAME_BYTES);
+    return { action, sent };
+  };
+
+  it('leaves a frame that fits untouched', async () => {
+    const { action, sent } = await sentFor({ quest: { ...quest, prompt: 'Hello' } });
+    expect(sent).toBe(action);
+  });
+
+  it('drops only the prompt when that is enough', async () => {
+    const { sent } = await sentFor({ quest: { ...quest, prompt: long } });
+    expect(sent.quest).toEqual(quest);
+    expect(sent).not.toHaveProperty('contentOmitted');
+  });
+
+  it('sends the state of a long reply and says its content was left out', async () => {
+    const pendingAction = { tool: 't', params: {}, ts: 1 };
+    const { sent } = await sentFor({ quest: { ...quest, replies: [long], pendingAction } });
+    const { replies: _replies, ...state } = quest;
+    expect(sent).toEqual({
+      action: 'streamed_chat_completion',
+      statusMessage: '',
+      contentOmitted: true,
+      quest: { ...state, pendingAction },
+    });
+  });
+
+  it('measures bytes, not characters', async () => {
+    const { sent } = await sentFor({ quest: { ...quest, replies: ['\u00e9'.repeat(WS_MAX_FRAME_BYTES * 0.6)] } });
+    expect(sent.contentOmitted).toBe(true);
+  });
+
+  it('drops an oversized pending action too, so the turn still settles', async () => {
+    const pendingAction = { tool: 't', params: { body: long }, ts: 1 };
+    const { sent } = await sentFor({ quest: { ...quest, pendingAction } });
+    expect(sent.quest).toMatchObject({ id: 'q1', sessionId: 's1', status: 'done' });
+    expect(sent.quest).not.toHaveProperty('pendingAction');
   });
 });

@@ -297,6 +297,7 @@ export interface ITurnDelivery {
   noConnectionFrames: number;
   /** Frames at least one live socket did not receive (a closed socket is not counted). */
   failedFrames: number;
+  /** As built, before the sender left anything out to fit the socket limit. */
   maxFrameBytes: number;
   /** Last frame a socket accepted, in ms from processing start. */
   lastDeliveredMs?: number;
