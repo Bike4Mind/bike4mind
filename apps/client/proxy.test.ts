@@ -225,6 +225,8 @@ describe('proxy CSP header', () => {
       'https://accounts.google.com',
       'https://js.stripe.com',
       'https://hooks.stripe.com',
+      // react-google-drive-picker creates this frame, so no app code names the host.
+      'https://docs.google.com',
       'https://www.youtube-nocookie.com',
     ]);
   });
