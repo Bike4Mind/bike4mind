@@ -11,6 +11,7 @@ export default defineConfig({
     'src/modelDataProviders.ts',
     'src/resolveDeprecatedModel.ts',
     'src/PipelineTimer.ts',
+    'src/bedrockBackend/pdfTokenEstimate.ts',
   ],
   format: ['esm', 'cjs'],
   dts: true,

@@ -19,9 +19,13 @@ export function isPdfBlock(value: unknown): value is PdfBlock {
   return source.type === 'base64' && source.media_type === 'application/pdf' && typeof source.data === 'string';
 }
 
-export function estimatePdfTokens(base64: string): number {
+/** The defaults suit a context-window check; a caller sizing a credit hold passes higher figures. */
+export function estimatePdfTokens(
+  base64: string,
+  { tokensPerPage = PDF_PAGE_TOKEN_ESTIMATE, bytesPerPageFallback = PDF_BYTES_PER_PAGE_FALLBACK } = {}
+): number {
   const bytes = Buffer.from(base64, 'base64');
   const visiblePages = bytes.toString('latin1').match(PDF_PAGE_OBJECT)?.length ?? 0;
-  const pages = visiblePages || Math.max(1, Math.ceil(bytes.length / PDF_BYTES_PER_PAGE_FALLBACK));
-  return pages * PDF_PAGE_TOKEN_ESTIMATE;
+  const pages = visiblePages || Math.max(1, Math.ceil(bytes.length / bytesPerPageFallback));
+  return pages * tokensPerPage;
 }

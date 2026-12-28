@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeMultimodalMessages, type IMessage } from '@bike4mind/common';
-import { estimateInputTokens, IMAGE_INPUT_TOKEN_ESTIMATE } from './cliCompletions';
+import { estimateInputTokens, IMAGE_INPUT_TOKEN_ESTIMATE, PDF_PAGE_HOLD_TOKEN_ESTIMATE } from './cliCompletions';
 
 // A pasted screenshot as the CLI sends it: about 1 MB of base64.
 const SCREENSHOT_BASE64 = 'A'.repeat(1_000_000);
+
+// Page objects plus about 1 MB of stream bytes.
+const pdfBase64 = (pages: number) =>
+  Buffer.from(`%PDF-1.7\n${'<< /Type /Page >>\n'.repeat(pages)}${'x'.repeat(750_000)}`).toString('base64');
+
+const pdfPart = (data: string) => ({
+  type: 'document',
+  source: { type: 'base64', media_type: 'application/pdf', data },
+});
+
+const userPdfMessage = (data: string) => ({ role: 'user', content: [pdfPart(data)] }) as unknown as IMessage;
 
 const userImageMessage = (data: string): IMessage => ({
   role: 'user',
@@ -77,5 +88,33 @@ describe('estimateInputTokens', () => {
     };
 
     expect(estimateInputTokens([withText])).toBeGreaterThanOrEqual(10_000 + IMAGE_INPUT_TOKEN_ESTIMATE);
+  });
+
+  it('prices a PDF by its pages, not by its base64 length', () => {
+    const tokens = estimateInputTokens([userPdfMessage(pdfBase64(20))]);
+
+    expect(tokens).toBeGreaterThanOrEqual(20 * PDF_PAGE_HOLD_TOKEN_ESTIMATE);
+    expect(tokens).toBeLessThan(20 * PDF_PAGE_HOLD_TOKEN_ESTIMATE + 200);
+  });
+
+  it('prices a PDF nested in a tool result', () => {
+    const message = {
+      role: 'user',
+      content: [{ type: 'tool_result', tool_use_id: 't1', content: [pdfPart(pdfBase64(3))] }],
+    } as unknown as IMessage;
+
+    const tokens = estimateInputTokens([message]);
+
+    expect(tokens).toBeGreaterThanOrEqual(3 * PDF_PAGE_HOLD_TOKEN_ESTIMATE);
+    expect(tokens).toBeLessThan(3 * PDF_PAGE_HOLD_TOKEN_ESTIMATE + 200);
+  });
+
+  it('sizes a PDF with no visible page objects from its bytes', () => {
+    const opaque = Buffer.alloc(500_000, 'x').toString('base64');
+
+    const tokens = estimateInputTokens([userPdfMessage(opaque)]);
+
+    expect(tokens).toBeGreaterThanOrEqual(10 * PDF_PAGE_HOLD_TOKEN_ESTIMATE);
+    expect(tokens).toBeLessThan(10 * PDF_PAGE_HOLD_TOKEN_ESTIMATE + 200);
   });
 });
