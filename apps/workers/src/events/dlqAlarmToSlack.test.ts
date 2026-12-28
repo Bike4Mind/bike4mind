@@ -37,9 +37,17 @@ const providerDetail = vi.hoisted(() => ({
 vi.mock('./providerSpendDetail', () => providerDetail);
 
 const refusedDetail = vi.hoisted(() => ({
-  refusedRequestBurstSection: vi.fn(async () => '*Top refused signed-out callers*\n- `203.0.113.9`: 180 refused'),
+  settle: vi.fn(async () => {}),
+  refusedRequestBurstNotice: vi.fn(),
 }));
 vi.mock('./refusedRequestBurstDetail', () => refusedDetail);
+const quiet = vi.hoisted(() => ({ markAlarmQuiet: vi.fn(), clearAlarmQuiet: vi.fn(), wasAlarmQuiet: vi.fn() }));
+vi.mock('./refusedRequestPostLimit', () => quiet);
+const recheck = vi.hoisted(() => ({ activeRefusedRequestAlarm: vi.fn() }));
+vi.mock('./refusedRequestRecheck', async importOriginal => ({
+  ...(await importOriginal<typeof import('./refusedRequestRecheck')>()),
+  ...recheck,
+}));
 
 import { handler } from './dlqAlarmToSlack';
 
@@ -81,6 +89,7 @@ const alarmPayload = (
   });
 
 const YOUNG_ACCOUNT_ALARM = 'bike4mind-production-young-account-spend-rate';
+const REFUSED_ALARM = 'bike4mind-production-refused-request-burst';
 const SPEND_ALARM = 'bike4mind-production-provider-reported-spend-hourly-anthropic';
 
 describe('dlqAlarmToSlack handler', () => {
@@ -95,7 +104,16 @@ describe('dlqAlarmToSlack handler', () => {
     resource.App.stage = 'production';
     detail.lookupAlarmSpenders.mockClear();
     providerDetail.providerSpendSection.mockClear();
-    refusedDetail.refusedRequestBurstSection.mockClear();
+    refusedDetail.settle.mockClear();
+    refusedDetail.refusedRequestBurstNotice.mockReset().mockResolvedValue({
+      post: true,
+      section: '*Top refused signed-out callers*\n- `203.0.113.9`: 180 refused',
+      settle: refusedDetail.settle,
+    });
+    quiet.markAlarmQuiet.mockReset();
+    quiet.clearAlarmQuiet.mockReset();
+    quiet.wasAlarmQuiet.mockReset().mockResolvedValue(false);
+    recheck.activeRefusedRequestAlarm.mockReset();
     fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, statusText: 'OK' });
     vi.stubGlobal('fetch', fetchMock);
   });
@@ -129,11 +147,54 @@ describe('dlqAlarmToSlack handler', () => {
 
   it('names the top callers on a refused-request burst alarm', async () => {
     await handler(makeEvent(alarmPayload('ALARM', 'bike4mind-production-refused-request-burst')));
-    expect(refusedDetail.refusedRequestBurstSection).toHaveBeenCalledOnce();
+    expect(refusedDetail.refusedRequestBurstNotice).toHaveBeenCalledOnce();
     expect(detail.lookupAlarmSpenders).not.toHaveBeenCalled();
     expect(providerDetail.providerSpendSection).not.toHaveBeenCalled();
     const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
     expect(JSON.stringify(body.attachments)).toContain('*Top refused signed-out callers*');
+    expect(refusedDetail.settle).toHaveBeenCalledExactlyOnceWith(true);
+    expect(quiet.clearAlarmQuiet).toHaveBeenCalledWith(REFUSED_ALARM);
+  });
+
+  it('posts neither a refused-request burst with nothing new nor its recovery', async () => {
+    refusedDetail.refusedRequestBurstNotice.mockResolvedValue({ post: false, alreadyAnnounced: false });
+    await handler(makeEvent(alarmPayload('ALARM', REFUSED_ALARM)));
+    expect(quiet.markAlarmQuiet).toHaveBeenCalledWith(REFUSED_ALARM);
+    quiet.wasAlarmQuiet.mockResolvedValue(true);
+    await handler(makeEvent(alarmPayload('OK', REFUSED_ALARM)));
+    expect(fetchMock).not.toHaveBeenCalled();
+    quiet.wasAlarmQuiet.mockResolvedValue(false);
+    await handler(makeEvent(alarmPayload('OK', REFUSED_ALARM)));
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('announces the recovery when another invocation already posted the alarm', async () => {
+    refusedDetail.refusedRequestBurstNotice.mockResolvedValue({ post: false, alreadyAnnounced: true });
+    await handler(makeEvent(alarmPayload('ALARM', REFUSED_ALARM)));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(quiet.markAlarmQuiet).not.toHaveBeenCalled();
+  });
+
+  it('gives the claims back when a refused-request post fails', async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 500, statusText: 'Unavailable' });
+    await expect(handler(makeEvent(alarmPayload('ALARM', REFUSED_ALARM)))).rejects.toThrow('Slack webhook failed');
+    expect(refusedDetail.settle).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it('rechecks an active refused-request alarm on its schedule', async () => {
+    await handler({ recheck: 'refused-request-burst' });
+    expect(refusedDetail.refusedRequestBurstNotice).not.toHaveBeenCalled();
+
+    recheck.activeRefusedRequestAlarm.mockResolvedValue(JSON.parse(alarmPayload('ALARM', REFUSED_ALARM)));
+    await handler({ recheck: 'refused-request-burst' });
+    expect(refusedDetail.refusedRequestBurstNotice.mock.calls[0][1]).toMatchObject({ recheck: true });
+    expect(fetchMock).toHaveBeenCalledOnce();
+
+    refusedDetail.refusedRequestBurstNotice.mockResolvedValue({ post: false, alreadyAnnounced: false });
+    await handler({ recheck: 'refused-request-burst' });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    // The alarm itself was posted, so its recovery still has to be.
+    expect(quiet.markAlarmQuiet).not.toHaveBeenCalled();
   });
 
   it('does not look accounts up for other alarms, resolutions, or alarms this stage drops', async () => {
@@ -144,7 +205,7 @@ describe('dlqAlarmToSlack handler', () => {
     await handler(makeEvent(alarmPayload('ALARM', 'bike4mind-dev-test-alarm')));
     expect(detail.lookupAlarmSpenders).not.toHaveBeenCalled();
     expect(providerDetail.providerSpendSection).not.toHaveBeenCalled();
-    expect(refusedDetail.refusedRequestBurstSection).not.toHaveBeenCalled();
+    expect(refusedDetail.refusedRequestBurstNotice).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
