@@ -23,6 +23,7 @@ import {
   clipSourceSeconds,
   enabledTracks,
   isClipActiveAt,
+  previewFrameMs,
   previewVolume,
 } from './timelinePlayback';
 import type { TimelineFile } from './useProductionEditing';
@@ -130,7 +131,7 @@ const TimelinePreview = ({
   selectedClipId,
   onCropChange,
 }: PreviewProps) => {
-  const timeMs = usePlaybackTime(clock);
+  const timeMs = previewFrameMs(timeline, usePlaybackTime(clock));
   const { isPlaying } = clock;
   const viewportRef = useRef<HTMLDivElement>(null);
   const sourceSizes = useSourceSizes();
@@ -154,7 +155,7 @@ const TimelinePreview = ({
 
   const startReframe = (clip: StudioVideoClip) => {
     clock.pause();
-    if (!isClipActiveAt(clip, clock.getTimeMs())) clock.seek(clip.startMs);
+    if (!isClipActiveAt(clip, previewFrameMs(timeline, clock.getTimeMs()))) clock.seek(clip.startMs);
     setReframeClipId(clip.id);
   };
 
