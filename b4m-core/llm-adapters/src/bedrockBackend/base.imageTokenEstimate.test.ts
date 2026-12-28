@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { ChatModels, type IMessage } from '@bike4mind/common';
 import AnthropicBedrockBackend from './anthropic';
-import MoonshotBedrockBackend from './moonshot';
 
 // ~4 MB of base64: counted as text that is ~1M tokens, over any context window.
 const IMAGE_DATA = Buffer.alloc(3_000_000, 1).toString('base64');
@@ -54,14 +53,14 @@ describe('Bedrock context pre-flight with image attachments', () => {
       { type: 'tool_result', content: [{ type: 'image', source: { type: 'base64', data: IMAGE_DATA } }] },
     ],
   ])('charges a flat per-image figure for %s', (_name, block) => {
-    const tokens = estimate(new MoonshotBedrockBackend(), { messages: [{ role: 'user', content: [block] }] });
+    const tokens = estimate(new RecordingBedrockBackend(), { messages: [{ role: 'user', content: [block] }] });
 
     expect(tokens).toBeGreaterThanOrEqual(1600);
     expect(tokens).toBeLessThan(1700);
   });
 
   it('still counts base64 that is ordinary text', () => {
-    const tokens = estimate(new MoonshotBedrockBackend(), { messages: [{ role: 'user', content: IMAGE_DATA }] });
+    const tokens = estimate(new RecordingBedrockBackend(), { messages: [{ role: 'user', content: IMAGE_DATA }] });
 
     expect(tokens).toBeGreaterThan(IMAGE_DATA.length / 4);
   });
