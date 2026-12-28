@@ -121,3 +121,22 @@ export function isInternalActor(account: InternalActorFields, staffDomains: read
   if (account.isInternal === true || !!account.serviceAccountOrganizationId) return true;
   return account.emailVerified === true && isInternalIdentity({ email: account.email }, staffDomains);
 }
+
+/** The user fields isNonPersonAccount reads. */
+export type NonPersonAccountFields = Pick<
+  InternalActorFields,
+  'isSynthetic' | 'isSystem' | 'serviceAccountOrganizationId'
+> & { isPersona?: boolean | null };
+
+/**
+ * True when no person is behind the account: a test, system, service or persona account. Unlike
+ * isInternalActor, staff are people here, so admins and staff-domain emails are not matched.
+ */
+export function isNonPersonAccount(account: NonPersonAccountFields): boolean {
+  return (
+    account.isSynthetic === true ||
+    account.isSystem === true ||
+    account.isPersona === true ||
+    !!account.serviceAccountOrganizationId
+  );
+}

@@ -5,6 +5,7 @@ import {
   parseInternalOrgDisplayNames,
   isInternalIdentity,
   isInternalStaffEmail,
+  isNonPersonAccount,
 } from '../utils/internalStaffDomains';
 
 describe('parseInternalStaffDomains', () => {
@@ -148,5 +149,22 @@ describe('isInternalStaffEmail', () => {
   it('is false for a missing address', () => {
     expect(isInternalStaffEmail(undefined, staffDomains)).toBe(false);
     expect(isInternalStaffEmail(null, staffDomains)).toBe(false);
+  });
+});
+
+describe('isNonPersonAccount', () => {
+  it.each([
+    ['synthetic', { isSynthetic: true }],
+    ['system', { isSystem: true }],
+    ['persona', { isPersona: true }],
+    ['service', { serviceAccountOrganizationId: 'org-1' }],
+  ])('matches a %s account', (_kind, account) => {
+    expect(isNonPersonAccount(account)).toBe(true);
+  });
+
+  it('does not match staff or a customer', () => {
+    const staff = { email: 'ann@staff.example', emailVerified: true, isAdmin: true, isInternal: true };
+    expect(isNonPersonAccount(staff)).toBe(false);
+    expect(isNonPersonAccount({ isSynthetic: false, isSystem: null, serviceAccountOrganizationId: '' })).toBe(false);
   });
 });
