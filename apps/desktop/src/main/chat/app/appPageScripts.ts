@@ -37,9 +37,10 @@ export type RefInspection =
  *
  * An approval control is recognised three ways: an ancestor marked `data-agent-approval` (Bike4Mind
  * Desktop marks its approval card and the scene view's dialogue; see ToolCallList.tsx and
- * SceneDialogue.tsx), any control inside a dialog, or a control whose words are an approval answer.
- * The last two catch apps that mark nothing, at the cost of sometimes asking for a button that only
- * looks like one. A surface that runs commands with no approval at all is marked `data-agent-no-drive`
+ * SceneDialogue.tsx), a control inside a dialog, or a control whose words are an approval answer.
+ * An ordinary dialog's non-submit button can opt out of the dialog heuristic with `data-agent-dialog-setup`
+ * when it changes settings without submitting them. A surface that runs commands with no approval
+ * at all is marked `data-agent-no-drive`
  * instead (TerminalView.tsx, McpServersSettings.tsx): there is nothing to ask about, so it is refused.
  */
 export const INSPECT_REF = String.raw`function (ref) {
@@ -73,8 +74,10 @@ export const INSPECT_REF = String.raw`function (ref) {
   function approvalOf(node) {
     var marked = closestAcross(node, '[data-agent-approval]');
     var control = closestAcross(node, CONTROLS);
-    var inDialog = !!control && !!closestAcross(control, DIALOG);
-    if (!marked && !inDialog && !(control && ANSWER_WORDS.test(words(control)))) return null;
+    var dialog = control && closestAcross(control, DIALOG);
+    var setup = dialog && !dialog.matches('[role=alertdialog]') &&
+      control.matches('button[type=button][data-agent-dialog-setup]');
+    if (!marked && (!dialog || setup) && !(control && ANSWER_WORDS.test(words(control)))) return null;
     var holder = marked || closestAcross(control, DIALOG + ',section,article,li,form') || control.parentElement;
     var request = marked ? marked.getAttribute('data-agent-approval') : '';
     if (!request && holder) request = clean(holder.innerText || holder.textContent);

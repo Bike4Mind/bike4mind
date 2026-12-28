@@ -102,6 +102,26 @@ describe('INSPECT_REF', () => {
     expect(inspect('4')).toMatchObject({ approval: null });
   });
 
+  it('lets dialog setup buttons share app access while still asking before the action', () => {
+    inPage(`
+      document.body.innerHTML =
+        '<div role="dialog">' +
+        '<button type="button" data-agent-dialog-setup data-b4m-ref="1">Generate locally (free)</button>' +
+        '<button type="button" data-agent-dialog-setup data-b4m-ref="2">Use Bike4Mind credits</button>' +
+        '<button data-agent-approval="Start directing this production" data-b4m-ref="3">Direct</button>' +
+        '<button type="button" data-agent-dialog-setup data-agent-approval="Approve the request" data-b4m-ref="4">Run</button>' +
+        '<button type="button" data-agent-dialog-setup data-b4m-ref="5">Allow once</button>' +
+        '<button type="submit" data-agent-dialog-setup data-b4m-ref="6">Start run</button>' +
+        '</div><div role="alertdialog"><button type="button" data-agent-dialog-setup data-b4m-ref="7">Run</button></div>';
+    `);
+    expect(inspect('1')).toMatchObject({ approval: null });
+    expect(inspect('2')).toMatchObject({ approval: null });
+    expect(inspect('3')).toMatchObject({ approval: { request: 'Start directing this production' } });
+    expect(inspect('4')).toMatchObject({ approval: { request: 'Approve the request' } });
+    for (const ref of ['5', '6', '7'])
+      expect(inspect(ref), ref).toMatchObject({ approval: { request: expect.any(String) } });
+  });
+
   it("reports what Enter in a field would answer through its form's default submit button", () => {
     inPage(`
       document.body.innerHTML =
