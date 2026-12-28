@@ -15,7 +15,8 @@
  * model and account; a refused-request burst names its top IPs, paths and signup accounts; new-account
  * API keys list the accounts that made them and what those accounts share); a failed load posts the
  * alarm with a note instead.
- * The new-account spend alarms share one alert per spending event; see newAccountSpendAlert.ts.
+ * The new-account spend alarms share one alert per spending event; see newAccountSpendAlert.ts. A
+ * schedule also invokes this handler to recheck them while one is active (newAccountSpendRecheck.ts).
  * The refused-request burst posts each source once a day; an alarm with nothing new is logged, not
  * posted, and neither is its recovery. A schedule also invokes this handler to recheck that alarm
  * while it is active (refusedRequestRecheck.ts).
@@ -37,7 +38,12 @@ import {
 import { readAlarmMention } from './alarmSlackMention';
 import { newAccountKeysSection } from './newAccountKeysDetail';
 import { providerSpendSection } from './providerSpendDetail';
-import { relaySpendAlarm, spendSignalChange } from './newAccountSpendAlert';
+import { relaySpendAlarm, spendSignalChange, type PostSpendAlarm } from './newAccountSpendAlert';
+import {
+  isNewAccountSpendRecheck,
+  recheckSpendGrowth,
+  type NewAccountSpendRecheckEvent,
+} from './newAccountSpendRecheck';
 import { refusedRequestBurstNotice } from './refusedRequestBurstDetail';
 import { clearAlarmQuiet, markAlarmQuiet, wasAlarmQuiet } from './refusedRequestPostLimit';
 import {
@@ -101,7 +107,17 @@ async function relayRefusedRequestBurst(
   await clearAlarmQuiet(alarm.AlarmName);
 }
 
-export const handler = async (event: SNSEvent | RefusedRequestRecheckEvent): Promise<void> => {
+const spendAlarmPoster =
+  (stage: string, options: FormatOptions): PostSpendAlarm =>
+  async (alarm, details) => {
+    const message = formatAlarmSlackMessage(alarm, stage, { ...options, details });
+    if (!message) throw new Error(`no Slack message for ${alarm.AlarmName}`);
+    await postAlarmToSlack(resolveAlarmWebhookUrl(Resource, alarmCategory(alarm, stage)), message);
+  };
+
+export const handler = async (
+  event: SNSEvent | RefusedRequestRecheckEvent | NewAccountSpendRecheckEvent
+): Promise<void> => {
   const readOptions = async (): Promise<FormatOptions> => ({
     appUrl: appUrlFromEnv(),
     mention: await readAlarmMention(),
@@ -109,6 +125,12 @@ export const handler = async (event: SNSEvent | RefusedRequestRecheckEvent): Pro
   if (isRefusedRequestRecheck(event)) {
     const alarm = await activeRefusedRequestAlarm(new Date());
     if (alarm) await relayRefusedRequestBurst(alarm, Resource.App.stage, await readOptions(), true);
+    return;
+  }
+  if (isNewAccountSpendRecheck(event)) {
+    await recheckSpendGrowth(new Date(), appUrlFromEnv(), async (alarm, details) =>
+      spendAlarmPoster(Resource.App.stage, await readOptions())(alarm, details)
+    );
     return;
   }
   const options = await readOptions();
@@ -133,13 +155,7 @@ export const handler = async (event: SNSEvent | RefusedRequestRecheckEvent): Pro
     if (!bare) continue;
     const spendChange = spendSignalChange(payload, stage);
     if (spendChange) {
-      const alarm = payload;
-      await relaySpendAlarm(alarm, spendChange, options.appUrl, details =>
-        postAlarmToSlack(
-          resolveAlarmWebhookUrl(Resource, alarmCategory(alarm, stage)),
-          formatAlarmSlackMessage(alarm, stage, { ...options, details }) ?? bare
-        )
-      );
+      await relaySpendAlarm(payload, spendChange, options.appUrl, spendAlarmPoster(stage, options));
       continue;
     }
     const details = await loadDetails(payload, stage, options.appUrl);

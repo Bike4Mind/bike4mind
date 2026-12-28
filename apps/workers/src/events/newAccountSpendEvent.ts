@@ -12,7 +12,11 @@
  *   signal's line on its own (unreportedReachesLine).
  * - Only a delivered alert covers a signal. While one is still being posted, other signals fail and
  *   are retried by Lambda, so none is dropped behind a post that never arrives.
- * - Anything that cannot be read or decided alerts.
+ * - An account an open event already reported pages again at REPEAT_PAGE_GROWTH times the amount last
+ *   reported for it, whatever the level of the signal that sees it. Checked on every covered breach,
+ *   and by newAccountSpendRecheck.ts while an alarm stays red.
+ * - Anything that cannot be read or decided alerts, except in the recheck: it posts only with a saved
+ *   claim, and otherwise fails, so it never repeats one page every few minutes.
  */
 import {
   newAccountSpendEventRepository,
@@ -21,6 +25,7 @@ import {
   type NewAccountSpendSignal,
   type ReportedSpender,
   type SentSpendAlert,
+  type SpendBasis,
   type SpendPostClaim,
   type StoredNewAccountSpendEvent,
 } from '@bike4mind/database';
@@ -44,6 +49,9 @@ const MAX_SAVE_ATTEMPTS = 5;
 const MAX_REPORTED_ACCOUNTS = 5_000;
 /** An account behind this much of a line is part of the event, however much more it spends. */
 const MAIN_SPENDER_SHARE = 0.25;
+/** A reported account pages again when it spends this many times the amount last reported for it. */
+export const REPEAT_PAGE_GROWTH = 5;
+const REPEAT_LIST_LIMIT = 5;
 /** The shortest window a signal measures: signals this close together measure much of the same spending. */
 const SAME_SPENDING_MS = 5 * MINUTE_MS;
 
@@ -66,6 +74,7 @@ export type SpendSignalChange = {
 /** The spending behind one breach, in the unit its signal measures. */
 export type SpendBreakdown = {
   unit: 'usd' | 'credits';
+  basis: SpendBasis;
   line: number;
   spenders: { userId: string; amount: number }[];
   /** Spending no account could be named for. */
@@ -83,6 +92,17 @@ export type BreachDecision =
   /** An alert that would cover this one is still being posted. */
   | { kind: 'wait'; event: NewAccountSpendEvent };
 
+/** The last reported amount of an account in a breakdown's basis; undefined when there is none. */
+export type EarlierAmount = (spender: ReportedSpender) => number | undefined;
+
+/** A reported account whose spending grew enough to page again, in the breakdown's unit and window. */
+export type GrownSpender = { userId: string; before: number; now: number };
+
+export type RepeatDecision =
+  | { kind: 'post'; event: NewAccountSpendEvent; grown: GrownSpender[] }
+  /** `none`: nothing grew enough, or this change posted already. `wait`: a page is being posted. */
+  | { kind: 'none' | 'wait'; event: NewAccountSpendEvent };
+
 export type ClearDecision = { kind: 'post' | 'none' | 'wait'; event: NewAccountSpendEvent };
 
 /** Another signal's alert is still being posted. Thrown so Lambda retries this signal later. */
@@ -98,6 +118,8 @@ const isLive = (claim: SpendPostClaim | undefined, now: Date) => claim !== undef
 function isOpen(event: NewAccountSpendEvent, level: SpendAlertLevel, at: Date): boolean {
   if (at.getTime() - event.startedAt.getTime() >= EVENT_MAX_MS) return false;
   const pageOnly = level === 'page' && event.page !== undefined;
+  // A repeat page can come from the recheck or a warning, which leave no page-level mark.
+  if (event.page && at.getTime() - event.page.at.getTime() <= EVENT_QUIET_MS) return true;
   const marks = (Object.keys(event.signals) as NewAccountSpendSignal[])
     .filter(signal => !pageOnly || SIGNAL_LEVEL[signal] === 'page')
     .flatMap(signal => event.signals[signal] ?? []);
@@ -162,6 +184,27 @@ export function applyBreach(
   };
 }
 
+/**
+ * Decides a repeat page. `grown` is asked about the event as stored now, so of two checks that saw
+ * the same growth only one posts.
+ */
+export function applyRepeat(
+  stored: NewAccountSpendEvent,
+  claim: SpendPostClaim,
+  grown: (event: NewAccountSpendEvent) => GrownSpender[],
+  now: Date
+): RepeatDecision {
+  if (stored.page?.key === claim.key) return { kind: 'none', event: stored };
+  if (isLive(stored.pending.page, now)) return { kind: 'wait', event: stored };
+  const spenders = grown(stored);
+  if (spenders.length === 0) return { kind: 'none', event: stored };
+  const event = {
+    ...withoutPending(stored, 'resolved'),
+    resolvedKey: undefined,
+  };
+  return { kind: 'post', event: { ...event, pending: { ...event.pending, page: claim } }, grown: spenders };
+}
+
 /** Marks a signal clear. `post` is for the change that leaves no signal red after an alert. */
 export function applyClear(stored: NewAccountSpendEvent, change: SpendSignalChange, now: Date): ClearDecision {
   if (isLive(stored.pending.resolved, now)) return { kind: 'wait', event: stored };
@@ -172,29 +215,79 @@ export function applyClear(stored: NewAccountSpendEvent, change: SpendSignalChan
   return { kind: 'post', event: { ...event, pending: { ...event.pending, resolved: claimFor(change, now) } } };
 }
 
-/** Each account at the most any of the lists reported for it, main spenders and big amounts first. */
+/**
+ * Each account at the most any of the lists reported for it, with its latest report,
+ * main spenders and big amounts first.
+ */
 function mergeReported(...lists: (readonly ReportedSpender[] | undefined)[]): ReportedSpender[] {
   const merged = new Map<string, ReportedSpender>();
-  for (const { userId, main, usd, credits } of lists.flatMap(list => list ?? [])) {
+  for (const spender of lists.flatMap(list => list ?? [])) {
+    const { userId, main, usd, credits, last } = spender;
     const other = merged.get(userId);
+    const latest = (other?.last?.at.getTime() ?? 0) > (last?.at.getTime() ?? 0) ? other?.last : last;
     merged.set(userId, {
       userId,
       main: main || (other?.main ?? false),
       usd: Math.max(usd, other?.usd ?? 0),
       credits: Math.max(credits, other?.credits ?? 0),
+      ...(latest && { last: latest }),
     });
   }
   return [...merged.values()].sort((a, b) => Number(b.main) - Number(a.main) || b.usd - a.usd || b.credits - a.credits);
 }
 
-const reportOf = ({ unit, line, spenders }: SpendBreakdown): ReportedSpender[] =>
+const reportOf = ({ unit, basis, line, spenders }: SpendBreakdown, at: Date): ReportedSpender[] =>
   spenders.map(({ userId, amount }) => ({
     userId,
     main: amount >= line * MAIN_SPENDER_SHARE,
     usd: 0,
     credits: 0,
     [unit]: amount,
+    last: { basis, amount, at },
   }));
+
+/** Every account the event reported, at either level. */
+export const reportedSpenders = (event: NewAccountSpendEvent): ReportedSpender[] =>
+  mergeReported(event.warn?.reported, event.page?.reported);
+
+/**
+ * Whether the event still describes spending that is going on: `red` are the signals whose alarm is
+ * active now. EVENT_MAX_MS does not apply to a signal that never cleared.
+ */
+export const isUnderWay = (event: NewAccountSpendEvent, red: readonly NewAccountSpendSignal[], now: Date): boolean =>
+  red.some(signal => event.signals[signal]?.state === 'red') || isOpen(event, 'warn', now);
+
+/**
+ * The reported accounts that reached REPEAT_PAGE_GROWTH times their last reported amount. An account
+ * that was a minor part of its alert must also reach the line by itself, so cents do not page.
+ * By default only accounts last reported in the breakdown's own basis are compared.
+ */
+export function grownSpenders(
+  { basis, line, spenders }: SpendBreakdown,
+  reported: readonly ReportedSpender[],
+  before: EarlierAmount = ({ last }) => (last?.basis === basis ? last.amount : undefined)
+): GrownSpender[] {
+  const current = new Map(spenders.map(({ userId, amount }) => [userId, amount]));
+  return reported
+    .flatMap(spender => {
+      const earlier = before(spender);
+      const now = current.get(spender.userId) ?? 0;
+      if (!earlier || now < earlier * REPEAT_PAGE_GROWTH || !(spender.main || now >= line)) return [];
+      return [{ userId: spender.userId, before: earlier, now }];
+    })
+    .sort((a, b) => b.now - a.now);
+}
+
+/** The section that marks a page as a repeat. `describe` names one account with both amounts. */
+export function repeatPageSection(grown: readonly GrownSpender[], describe: (spender: GrownSpender) => string): string {
+  const rest = grown.length - REPEAT_LIST_LIMIT;
+  return [
+    '*Repeat page*',
+    `Already reported, and now at ${REPEAT_PAGE_GROWTH} times the last reported amount or more:`,
+    ...grown.slice(0, REPEAT_LIST_LIMIT).map(describe),
+    ...(rest > 0 ? [`and ${rest} more`] : []),
+  ].join('\n');
+}
 
 /**
  * Whether the spending behind a covered breach that was not reported yet reaches the line by itself.
@@ -245,6 +338,8 @@ export type SpendAlertClaim =
       post: true;
       /** mrkdwn sections saying how this alert relates to earlier ones. */
       notes: string[];
+      /** Not empty for a repeat page, which is page level whatever the signal's own level. */
+      grown: GrownSpender[];
     };
 
 const clock = (at: Date) => `${at.toISOString().slice(11, 16)} UTC`;
@@ -256,34 +351,79 @@ const SEPARATE_NOTE =
 
 /**
  * Whether this breach posts; a claimed post goes through deliverSpendPost. `breakdown` is
- * asked for only when the open event already covers the breach. Throws SpendAlertInFlightError when it is too early to tell.
+ * asked for only when the open event already covers the breach, and `earlier` for amounts last
+ * reported in another basis. Throws SpendAlertInFlightError when it is too early to tell.
  */
 export async function claimSpendAlert(
   change: SpendSignalChange,
   breakdown: () => Promise<SpendBreakdown>,
-  connect?: () => Promise<unknown>
+  connect?: () => Promise<unknown>,
+  earlier?: (reported: readonly ReportedSpender[]) => Promise<EarlierAmount>
 ): Promise<SpendAlertClaim> {
   const { signal, key } = change;
   try {
     let decision = await updateEvent(stored => applyBreach(stored, change, new Date()), connect);
     let notes = decision.kind === 'post' && decision.warnedAt ? [sameEventNote(decision.warnedAt)] : [];
     if (decision.kind === 'covered') {
-      const { reported, cover } = decision;
-      const separate = unreportedReachesLine(await breakdown(), reported, cover, change.at);
-      if (separate) {
+      const { event } = decision;
+      const spending = await breakdown();
+      const before = await earlier?.(reportedSpenders(event));
+      const grown = (current: NewAccountSpendEvent) => grownSpenders(spending, reportedSpenders(current), before);
+      if (grown(event).length > 0) {
+        const claim = await claimRepeatPage(claimFor(change, new Date()), grown);
+        if (claim === 'wait') throw new SpendAlertInFlightError(key);
+        if (claim.length > 0) return { post: true, notes: [], grown: claim };
+        // Another check posted this growth during the lookup, so compare with what it reported.
+        decision = await updateEvent(stored => applyBreach(stored, change, new Date()));
+      }
+      if (
+        decision.kind === 'covered' &&
+        unreportedReachesLine(spending, decision.reported, decision.cover, change.at)
+      ) {
         decision = await updateEvent(stored => applyBreach(stored, change, new Date(), true));
         notes = [SEPARATE_NOTE];
       }
     }
     if (decision.kind === 'wait') throw new SpendAlertInFlightError(key);
-    if (decision.kind === 'post') return { post: true, notes };
+    if (decision.kind === 'post') return { post: true, notes, grown: [] };
     Logger.info(`[newAccountSpendEvent] ${signal} breach is already reported: ${key}`);
     return { post: false };
   } catch (error) {
     if (error instanceof SpendAlertInFlightError) throw error;
     Logger.error(`[newAccountSpendEvent] event state unavailable for ${key}; alerting: ${reason(error)}`);
-    return { post: true, notes: [STATE_UNAVAILABLE_NOTE] };
+    return { post: true, notes: [STATE_UNAVAILABLE_NOTE], grown: [] };
   }
+}
+
+/** Reads the event for the recheck. Throws when it cannot. */
+export async function loadSpendEvent(connect: () => Promise<unknown>): Promise<NewAccountSpendEvent | null> {
+  return withinTriageBudget(Date.now() + CONNECT_BUDGET_MS, async () => {
+    await connect();
+    return (await newAccountSpendEventRepository.load())?.event ?? null;
+  });
+}
+
+/** Claims a repeat page for the accounts `grown` finds; none means there is nothing to post. Throws when the state cannot be read or saved. */
+async function claimRepeatPage(
+  claim: SpendPostClaim,
+  grown: (event: NewAccountSpendEvent) => GrownSpender[]
+): Promise<GrownSpender[] | 'wait'> {
+  const decision = await updateEvent<RepeatDecision | { kind: 'none'; event: null }>(stored =>
+    stored ? applyRepeat(stored, claim, grown, new Date()) : { kind: 'none', event: null }
+  );
+  if (decision.kind === 'wait') return 'wait';
+  return decision.kind === 'post' ? decision.grown : [];
+}
+
+/** The recheck's claim. A page being posted right now is left to the next run. */
+export async function claimRecheckPage(
+  key: string,
+  at: Date,
+  grown: (event: NewAccountSpendEvent) => GrownSpender[]
+): Promise<GrownSpender[]> {
+  const claim = { key, at, leaseUntil: new Date(Date.now() + RELAY_LEASE_MS) };
+  const claimed = await claimRepeatPage(claim, grown);
+  return claimed === 'wait' ? [] : claimed;
 }
 
 const sameEventNote = (warnedAt: Date) => `*Same event*\nWarned at ${clock(warnedAt)}; now at the page line.`;
@@ -321,11 +461,17 @@ export async function deliverSpendPost(
   }
   await settleClaim(key, (event, kind, { at }) => {
     if (kind === 'resolved') return { ...event, resolvedKey: key };
-    const reported = mergeReported(event[kind]?.reported, breakdown && reportOf(breakdown)).slice(
+    const reported = mergeReported(event[kind]?.reported, breakdown && reportOf(breakdown, at)).slice(
       0,
       MAX_REPORTED_ACCOUNTS
     );
-    return { ...event, [kind]: { key, at, reported, unseenUsd: breakdown?.unit === 'usd' ? breakdown.unseen : 0 } };
+    // A repeat page past the cap opens the next event, so the other signals do not post it again.
+    const startedAt = isOpen(event, 'warn', at) ? event.startedAt : at;
+    return {
+      ...event,
+      startedAt,
+      [kind]: { key, at, reported, unseenUsd: breakdown?.unit === 'usd' ? breakdown.unseen : 0 },
+    };
   });
 }
 

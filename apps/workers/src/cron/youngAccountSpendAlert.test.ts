@@ -38,7 +38,7 @@ vi.mock('./providerSpendAlarmThresholds', async importOriginal => ({
 }));
 // The event rules are covered end to end in ../events/newAccountSpendAlert.test.ts; here every breach posts.
 vi.mock('../events/newAccountSpendEvent', () => ({
-  claimSpendAlert: vi.fn(async () => ({ post: true, notes: [] })),
+  claimSpendAlert: vi.fn(async () => ({ post: true, notes: [], grown: [] })),
   claimCreditResolved: vi.fn(async () => false),
   deliverSpendPost: vi.fn(async (_key: string, post: () => Promise<void>) => post()),
 }));

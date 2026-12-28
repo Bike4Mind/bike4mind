@@ -12,7 +12,7 @@ vi.mock('sst', () => ({ Resource: resource }));
 
 // The event rules are covered end to end in newAccountSpendAlert.test.ts; here every signal posts.
 vi.mock('./newAccountSpendEvent', () => ({
-  claimSpendAlert: vi.fn(async () => ({ post: true, notes: [] })),
+  claimSpendAlert: vi.fn(async () => ({ post: true, notes: [], grown: [] })),
   claimSpendResolved: vi.fn(async () => true),
   deliverSpendPost: vi.fn(async (_key: string, post: () => Promise<void>) => post()),
 }));

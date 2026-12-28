@@ -17,12 +17,20 @@ export type SpendPostClaim = {
   leaseUntil: Date;
 };
 
+/** What an amount measures: its unit and window. Amounts are comparable only when these match. */
+export const SPEND_BASES = ['usd-5min', 'usd-hour', 'credits-hour'] as const;
+export type SpendBasis = (typeof SPEND_BASES)[number];
+
+export type LastReport = { basis: SpendBasis; amount: number; at: Date };
+
 export type ReportedSpender = {
   userId: string;
   /** Made up a large part of an alert, in whichever unit that alert measured. */
   main: boolean;
   usd: number;
   credits: number;
+  /** What the last alert that reported this account measured. `usd` and `credits` are the most of any alert. */
+  last?: LastReport;
 };
 
 export type SentSpendAlert = {
@@ -65,12 +73,21 @@ const postClaim = new Schema<SpendPostClaim>(
   },
   { _id: false }
 );
+const lastReport = new Schema<LastReport>(
+  {
+    basis: { type: String, enum: SPEND_BASES, required: true },
+    amount: { type: Number, required: true },
+    at: { type: Date, required: true },
+  },
+  { _id: false }
+);
 const reportedSpender = new Schema<ReportedSpender>(
   {
     userId: { type: String, required: true },
     main: { type: Boolean, required: true },
     usd: { type: Number, required: true },
     credits: { type: Number, required: true },
+    last: lastReport,
   },
   { _id: false }
 );

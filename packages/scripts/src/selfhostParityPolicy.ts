@@ -103,8 +103,8 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   hostedOnly(
     'eventRule:infra/dlqAlarms.ts:RefusedRequestRecheckSchedule',
-    'deb538dea9bfd70c7616b6e30e88e0b335233725e598e4f9204a530bc3b2f852',
-    'Rechecks a CloudWatch alarm that exists only on hosted monitored stages.',
+    'c21780621710d7a9d5b7e8820f171a8b54742ec80d9029cd1410fa5cc24791c7',
+    'Rechecks CloudWatch alarms that exist only on hosted monitored stages.',
     [
       'cloudwatch:DescribeAlarms',
       'cloudwatch:GetInsightRuleReport',
@@ -1482,7 +1482,7 @@ export const selfhostParityPolicy: readonly ParityPolicyEntry[] = [
   ),
   gap(
     'snsSubscription:infra/dlqAlarms.ts:DlqAlarmTopic',
-    '49b3ed0ad40c1ed6c5207c65be19903caf550b866872648be5459a20208a41c3',
+    '1b68fc3adaac5d85e5bf5d99df2dead8f1d78c5191e8bf90a0889273dab730df',
     [
       'cloudwatch:DescribeAlarms',
       'cloudwatch:GetInsightRuleReport',

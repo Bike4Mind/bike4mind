@@ -24,7 +24,12 @@ const event: NewAccountSpendEvent = {
   startedAt: at,
   signals: { burst: { state: 'red', at }, credits: { state: 'clear', at } },
   pending: { page: { key: 'burst:1', at, leaseUntil: at } },
-  warn: { key: 'credits:1', at, reported: [{ userId: 'a', main: true, usd: 3.5, credits: 0 }], unseenUsd: 0.1 },
+  warn: {
+    key: 'credits:1',
+    at,
+    reported: [{ userId: 'a', main: true, usd: 3.5, credits: 0, last: { basis: 'usd-5min', amount: 3.5, at } }],
+    unseenUsd: 0.1,
+  },
 };
 
 describe('newAccountSpendEventRepository', () => {
