@@ -6367,9 +6367,10 @@ describe('ChatCompletionProcess', () => {
       const PRICED_INPUT = { pricing: { 200000: { input: 10 / 1_000_000, output: 30 / 1_000_000 } } };
       type TurnOptions = { tools?: ICompletionOptionTools[]; _internal: { thinkingMeter: ThinkingMeter } };
       const run = async (
-        stream: (cb: Chunk, tools: ICompletionOptionTools[], meter: ThinkingMeter) => Promise<void>
+        stream: (cb: Chunk, tools: ICompletionOptionTools[], meter: ThinkingMeter) => Promise<void>,
+        modelFields: Record<string, unknown> = {}
       ) => {
-        const { complete } = reservationOrgSetup({ ...PRICED_INPUT, supportsTools: true });
+        const { complete } = reservationOrgSetup({ ...PRICED_INPUT, supportsTools: true, ...modelFields });
         complete.mockImplementation((_model: string, _messages: unknown, opts: TurnOptions, cb: Chunk) =>
           stream(cb, opts.tools ?? [], opts._internal.thinkingMeter)
         );
@@ -6774,6 +6775,83 @@ describe('ChatCompletionProcess', () => {
           });
 
           expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(costOf(50_000, 40 + THOUGHT), 9);
+        });
+
+        it.each(endings)(
+          'marks the estimate when the provider reported more input than estimated and the stop $ending',
+          async ({ end }) => {
+            const { usageEventsRecord } = await run(async (cb, _tools, meter) => {
+              await cb(['Looking'], { inputTokens: 60_000, outputTokens: 40, stopReason: 'aborted' });
+              think(meter);
+              await pressStop();
+              end();
+            });
+
+            const [event] = usageEventsRecord.mock.calls[0];
+            expect(event.requestMeta.estimatedThinkingTokens).toBe(THOUGHT);
+            expect(event.costUsd).toBeCloseTo(costOf(60_000, 40 + THOUGHT), 9);
+          }
+        );
+
+        it('prices the unfinished call in the tier of the last prompt and at the current off-peak rate', async () => {
+          const round = { inputTokens: 50_000, outputTokens: 40, startedAt: Date.now() };
+          const { usageEventsRecord } = await run(
+            async (cb, _tools, meter) => {
+              await cb(['Looking'], { ...round, turnUsage: [round], stopReason: 'aborted' });
+              think(meter);
+              await pressStop();
+            },
+            {
+              pricing: {
+                1000: { input: 1 / 1_000_000, output: 3 / 1_000_000 },
+                200000: { input: 10 / 1_000_000, output: 30 / 1_000_000 },
+              },
+              // The only peak window is days away, so now is off-peak.
+              offPeak: {
+                multiplier: 0.5,
+                peakWindows: [{ days: [(new Date().getUTCDay() + 3) % 7], start: '00:00', end: '01:00' }],
+              },
+            }
+          );
+
+          expect(usageEventsRecord.mock.calls[0][0].costUsd).toBeCloseTo(costOf(50_000, 40 + THOUGHT) / 2, 9);
+        });
+
+        it.each([
+          { basis: 'local', usage: undefined, estimate: THOUGHT },
+          { basis: 'provider', usage: { inputTokens: 50_000, outputTokens: 40 }, estimate: THOUGHT - 1_000 },
+        ])(
+          'takes streamed thinking text off a $basis-basis estimate only if it is counted as output',
+          async ({ usage, estimate }) => {
+            const visibility = vi.spyOn(service, 'resolveThinkingVisibility').mockResolvedValue('none');
+            onTestFinished(() => {
+              visibility.mockRestore();
+            });
+            const { usageEventsRecord } = await run(
+              async (cb, _tools, meter) => {
+                think(meter);
+                meter.thinkingText(2_500);
+                await cb(['x'.repeat(2_500)], { channel: 'reasoning' });
+                await cb(['Hello'], usage && { ...usage, stopReason: 'aborted' });
+                await pressStop();
+                // An adapter family whose reasoning is tagged, so hidden thinking can be held back.
+              },
+              { adapterFamily: 'anthropic-messages' }
+            );
+
+            expect(usageEventsRecord.mock.calls[0][0].requestMeta.estimatedThinkingTokens).toBe(estimate);
+          }
+        );
+
+        it('gives the meter the prompt size, which a timed estimate takes off the clock', async () => {
+          let promptTokens: number | undefined;
+          const { usageEventsRecord } = await run(async (cb, _tools, meter) => {
+            promptTokens = (meter as unknown as { options: { promptTokens?: number } }).options.promptTokens;
+            await cb(['Hello'], { stopReason: 'end_turn' });
+          });
+
+          expect(promptTokens).toBe(usageEventsRecord.mock.calls[0][0].inputTokens);
+          expect(promptTokens).toBeGreaterThanOrEqual(50_000);
         });
 
         it('adds nothing to a turn that finished, even when no usage was reported', async () => {
