@@ -1,21 +1,27 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import Box from '@mui/joy/Box';
 import Button from '@mui/joy/Button';
 import Checkbox from '@mui/joy/Checkbox';
 import DialogActions from '@mui/joy/DialogActions';
 import DialogContent from '@mui/joy/DialogContent';
 import DialogTitle from '@mui/joy/DialogTitle';
+import FormControl from '@mui/joy/FormControl';
 import FormHelperText from '@mui/joy/FormHelperText';
+import FormLabel from '@mui/joy/FormLabel';
 import Modal from '@mui/joy/Modal';
 import ModalDialog from '@mui/joy/ModalDialog';
+import Radio from '@mui/joy/Radio';
+import RadioGroup from '@mui/joy/RadioGroup';
 import Stack from '@mui/joy/Stack';
 import Textarea from '@mui/joy/Textarea';
-import ToggleButtonGroup from '@mui/joy/ToggleButtonGroup';
 import Typography from '@mui/joy/Typography';
+import { useTheme } from '@mui/joy/styles';
 import { directorStepOn, type DirectorSteps } from '@bike4mind/common';
 import { DIRECT_BRIEF_MAX_LENGTH } from '@shared/directPrompt';
 import {
   DIRECT_STEPS,
   RENDERED_FRAMES_LABEL,
+  allLocalDirectModes,
   directBalanceWarning,
   directEstimate,
   directShotPlan,
@@ -23,16 +29,19 @@ import {
   isDirectLocalStep,
   isOptionalDirectStep,
   localDirectSteps,
+  localToolSteps,
   runsLocally,
-  usableDirectModes,
+  type DirectEstimate,
+  type DirectLocalSteps,
+  type DirectShotPlan,
   type DirectStepModes,
   type DirectorPricing,
 } from '@shared/directSteps';
 import type { AccountSelection, BillingAccount } from '@shared/account';
 import { DEFAULT_KOKORO_VOICE } from '@shared/kokoroVoices';
 import type { ProductionDetail, ProductionDirectApi, ProductionDirectState, ProductionsApi } from '@shared/productions';
-import { ClapperIcon } from '../../icons';
-import { studioColor } from '../design/studioTokens';
+import { ChevronIcon, ClapperIcon } from '../../icons';
+import { desktopStudioVariables, studioColor } from '../design/studioTokens';
 import { KokoroVoiceSelect } from './KokoroVoiceSelect';
 import { ProductContextField, type ContextFile } from './ProductContextField';
 import type { LocalProjectUse } from './ProjectReview';
@@ -88,141 +97,168 @@ export type DirectLauncher = {
   element: ReactNode;
 };
 
+/** Where the run generates; null until chosen, when a saved local choice can no longer run here. */
+type Source = 'local' | 'cloud' | null;
+
+function SourcePicker({
+  local,
+  source,
+  onChange,
+  disabled,
+}: {
+  /** Absent when main could not tell what runs here, so local tools are not offered. */
+  local: DirectLocalSteps | undefined;
+  source: Source;
+  onChange: (source: Source) => void;
+  disabled: boolean;
+}) {
+  const blocked = !!local && !local.images.available;
+  return (
+    <FormControl disabled={disabled} data-testid="studio-production-direct-source">
+      <FormLabel sx={{ typography: 'title-sm' }}>Generate using</FormLabel>
+      <RadioGroup
+        name="studio-production-direct-source"
+        value={source ?? ''}
+        onChange={event => onChange(event.target.value === 'local' ? 'local' : 'cloud')}
+        sx={{ gap: 0.75 }}
+      >
+        {local && (
+          <Box>
+            <Radio
+              size="sm"
+              value="local"
+              label="Local tools"
+              disabled={disabled || blocked}
+              slotProps={{ input: { 'data-testid': 'studio-production-direct-source-local-radio' } }}
+            />
+            {blocked && (
+              <FormHelperText sx={{ ml: 3.5 }} data-testid="studio-production-direct-source-local-reason">
+                {local.images.reason ?? 'No local image generator'}
+              </FormHelperText>
+            )}
+          </Box>
+        )}
+        <Radio
+          size="sm"
+          value="cloud"
+          label="Bike4Mind"
+          slotProps={{ input: { 'data-testid': 'studio-production-direct-source-cloud-radio' } }}
+        />
+      </RadioGroup>
+      {source === null && (
+        <FormHelperText data-testid="studio-production-direct-source-required">
+          This production used local tools. Choose Bike4Mind to spend credits instead.
+        </FormHelperText>
+      )}
+    </FormControl>
+  );
+}
+
 function StepsPicker({
-  state,
   steps,
   onChange,
-  modes,
-  onModesChange,
+  localSteps,
+  unavailable,
   disabled,
-  voice,
-  onVoiceChange,
-  payer,
-  folderLinked,
 }: {
-  folderLinked: boolean;
-  /** The account that pays for the director's turns and the cloud steps. */
-  payer: BillingAccount | null;
-  state: ProductionDirectState;
   steps: DirectorSteps;
   onChange: (steps: DirectorSteps) => void;
-  modes: DirectStepModes;
-  onModesChange: (modes: DirectStepModes) => void;
+  /** Set while local tools are selected. */
+  localSteps: DirectLocalSteps | undefined;
+  unavailable: DirectEstimate['unavailable'];
   disabled: boolean;
-  voice: string;
-  onVoiceChange: (voice: string) => void;
 }) {
-  const plan = useMemo(() => directShotPlan(state.template, state.durationMs), [state.template, state.durationMs]);
-  const writesScenes = folderLinked && makesLocalClips(modes, steps);
-  const { estimate, unavailable } = useMemo(
-    () => directEstimate(state.pricing, plan, steps, modes, writesScenes),
-    [state.pricing, plan, steps, modes, writesScenes]
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const rows = DIRECT_STEPS.map(({ key, label }) => {
+    const optional = isOptionalDirectStep(key);
+    const local = isDirectLocalStep(key) ? localSteps?.[key] : undefined;
+    let reason: string | null = null;
+    if (optional && local && !local.available) reason = local.reason ?? 'No local generator';
+    else if (optional && unavailable.has(key)) reason = 'Not available on your account';
+    const checked = !optional || (!reason && directorStepOn(steps, key));
+    return { key, label, optional, reason, checked };
+  });
+  const on = rows.filter(row => row.checked).length;
+  const missing = rows.filter(row => row.reason).length;
+  return (
+    <Stack spacing={0.75} data-testid="studio-production-direct-steps">
+      <Button
+        variant="plain"
+        color="neutral"
+        size="sm"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        onClick={() => setOpen(current => !current)}
+        startDecorator={<ChevronIcon open={open} />}
+        sx={{ justifyContent: 'flex-start', mx: -0.5, px: 0.5 }}
+        data-testid="studio-production-direct-steps-toggle-btn"
+      >
+        <Typography component="span" level="title-sm">
+          Steps
+        </Typography>
+        <Typography
+          component="span"
+          level="body-xs"
+          sx={{ ml: 1, color: studioColor('text-muted') }}
+          data-testid="studio-production-direct-steps-summary"
+        >
+          {on === rows.length ? 'All steps' : `${on} of ${rows.length} steps`}
+          {missing > 0 && <Typography color="warning">{`, ${missing} unavailable`}</Typography>}
+        </Typography>
+      </Button>
+      {open && (
+        <Stack id={listId} spacing={0.75}>
+          {rows.map(({ key, label, optional, reason, checked }) => (
+            <Stack key={key} direction="row" spacing={1} alignItems="baseline" flexWrap="wrap" useFlexGap>
+              <Checkbox
+                size="sm"
+                label={label}
+                checked={checked}
+                disabled={disabled || !optional || !!reason}
+                onChange={event => optional && onChange({ ...steps, [key]: event.target.checked })}
+                slotProps={{ input: { 'data-testid': `studio-production-direct-step-${key}-checkbox` } }}
+              />
+              {reason && (
+                <Typography
+                  level="body-xs"
+                  sx={{ color: studioColor('text-muted') }}
+                  data-testid={`studio-production-direct-step-${key}-reason`}
+                >
+                  {reason}
+                </Typography>
+              )}
+            </Stack>
+          ))}
+        </Stack>
+      )}
+    </Stack>
   );
-  const director = state.pricing.director;
+}
+
+function CostLines({
+  estimate,
+  director,
+  payer,
+}: {
+  estimate: DirectEstimate['estimate'];
+  director: DirectorPricing | undefined;
+  /** The account that pays for the director's turns and the cloud steps. */
+  payer: BillingAccount | null;
+}) {
   const warning = directBalanceWarning(payer?.credits ?? null, estimate, director);
   const holder = (balance: number) =>
     payer && !payer.personal
       ? `${payer.name} has ${formatDirectCredits(balance)} credits`
       : `You have ${formatDirectCredits(balance)} credits`;
-  const localNames = DIRECT_STEPS.filter(
-    ({ key }) =>
-      isDirectLocalStep(key) && runsLocally(modes, key) && (!isOptionalDirectStep(key) || directorStepOn(steps, key))
-  ).map(({ label }) => label);
   return (
-    <Stack spacing={1} data-testid="studio-production-direct-steps">
-      <Typography level="title-sm">Steps</Typography>
-      {DIRECT_STEPS.map(({ key, label, detail }) => {
-        const optional = isOptionalDirectStep(key);
-        const missing = optional && unavailable.has(key);
-        const localStep = state.local && isDirectLocalStep(key) ? key : null;
-        const localInfo = localStep ? state.local?.[localStep] : undefined;
-        const local = localStep ? runsLocally(modes, localStep) : false;
-        return (
-          <Stack key={key} spacing={0}>
-            <Checkbox
-              size="sm"
-              label={label}
-              checked={optional ? !missing && directorStepOn(steps, key) : true}
-              disabled={disabled || !optional || missing}
-              onChange={event => optional && onChange({ ...steps, [key]: event.target.checked })}
-              slotProps={{ input: { 'data-testid': `studio-production-direct-step-${key}-checkbox` } }}
-            />
-            <FormHelperText sx={{ ml: 3.5, mt: 0 }}>
-              {missing ? 'Not available on your account' : optional ? detail : `${detail} (always runs)`}
-            </FormHelperText>
-            {key === 'images' && state.localImageBackend && (
-              <FormHelperText sx={{ ml: 3.5, mt: 0 }} data-testid="studio-production-direct-images-backend">
-                {`Locally: ${state.localImageBackend}`}
-              </FormHelperText>
-            )}
-            {localStep && (
-              <Stack direction="row" spacing={1} alignItems="center" sx={{ ml: 3.5, mt: 0.5 }}>
-                <ToggleButtonGroup
-                  size="sm"
-                  value={local ? 'local' : 'cloud'}
-                  disabled={disabled}
-                  onChange={(_event, value) =>
-                    (value === 'local' || value === 'cloud') && onModesChange({ ...modes, [localStep]: value })
-                  }
-                  aria-label={`Where ${label} runs`}
-                >
-                  <Button
-                    value="local"
-                    disabled={!localInfo?.available}
-                    data-testid={`studio-production-direct-step-${key}-local-btn`}
-                  >
-                    Generate locally (free)
-                  </Button>
-                  <Button value="cloud" data-testid={`studio-production-direct-step-${key}-cloud-btn`}>
-                    Use Bike4Mind credits
-                  </Button>
-                </ToggleButtonGroup>
-                {!localInfo?.available && (
-                  <Typography
-                    level="body-xs"
-                    sx={{ color: studioColor('text-muted') }}
-                    data-testid={`studio-production-direct-step-${key}-local-reason`}
-                  >
-                    {`Not available locally: ${localInfo?.reason ?? 'no local generator'}`}
-                  </Typography>
-                )}
-              </Stack>
-            )}
-            {key === 'voiceover' && local && !missing && directorStepOn(steps, key) && (
-              <KokoroVoiceSelect value={voice} onChange={onVoiceChange} disabled={disabled} />
-            )}
-          </Stack>
-        );
-      })}
+    <Stack spacing={0.75}>
       <Typography level="body-sm" data-testid="studio-production-direct-estimate">
         {estimate === null
           ? 'Cost estimate unavailable'
           : `Estimated cost: about ${formatDirectCredits(estimate.credits)} credits` +
             (estimate.partial ? ' (some steps could not be priced)' : '')}
       </Typography>
-      {localNames.length > 0 && (
-        <Typography level="body-xs" data-testid="studio-production-direct-local-steps">
-          {`Runs locally on this computer (0 credits): ${localNames.join(', ')}`}
-        </Typography>
-      )}
-      {director && (
-        <Typography level="body-xs" data-testid="studio-production-direct-director-cost">
-          {director.local
-            ? `The director (storyboard and orchestration) runs on ${director.model} on this computer (0 credits).`
-            : `The director (storyboard and orchestration) runs on ${director.model} and is not free: ` +
-              (director.holdCredits === null
-                ? 'its cost could not be priced.'
-                : `allow about ${formatDirectCredits(director.holdCredits)} credits per request.`) +
-              (writesScenes && typeof director.sceneCredits === 'number'
-                ? ` Reading the project and writing the scenes adds roughly ${formatDirectCredits(director.sceneCredits * plan.shots)} credits.`
-                : '')}
-        </Typography>
-      )}
-      {folderLinked && (
-        <Typography level="body-xs" data-testid="studio-production-direct-folder-sent">
-          {folderSentText(writesScenes, director)}
-        </Typography>
-      )}
       {warning && (
         <Typography
           level="body-sm"
@@ -235,16 +271,15 @@ function StepsPicker({
             : `${holder(warning.balance)}, less than the estimate; the run may stop ` + 'part way.'}
         </Typography>
       )}
-      <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-        {`Based on about ${plan.shots} shots; the final cost depends on the storyboard and any retries.`}
-      </Typography>
     </Stack>
   );
 }
 
+const NO_PLAN: DirectShotPlan = { shots: 0, seconds: 0 };
+
 /**
- * Direct with AI, as web Studio's Direct dialog: a brief, the steps to run with a cost estimate, and for an ad an
- * optional product photo. A production already being directed reopens that session instead, as web Studio's stored
+ * Direct with AI: a brief, for an ad optional product context, where to generate, and the steps with a cost estimate.
+ * A production already being directed reopens that session instead, as web Studio's stored
  * Direct chat; a fresh open starts a new direction.
  */
 export function useDirectLauncher({
@@ -265,10 +300,11 @@ export function useDirectLauncher({
   /** The production as saved after the user applied the linked folder's scan to the brand kit. */
   onProjectImported?: (detail: ProductionDetail) => void;
 }): DirectLauncher {
+  const mode = useTheme().palette.mode;
   const [dialog, setDialog] = useState<Dialog>({ status: 'closed' });
   const [brief, setBrief] = useState('');
   const [steps, setSteps] = useState<DirectorSteps>({});
-  const [modes, setModes] = useState<DirectStepModes>({});
+  const [source, setSource] = useState<Source>('cloud');
   const [voice, setVoice] = useState(DEFAULT_KOKORO_VOICE);
   const [contextFiles, setContextFiles] = useState<ContextFile[]>([]);
   const [folder, setFolder] = useState<string | null>(null);
@@ -322,7 +358,9 @@ export function useDirectLauncher({
     }
     setBrief(result.value.brief);
     setSteps(result.value.steps);
-    setModes(result.value.local ? usableDirectModes(result.value.modes, result.value.local) : {});
+    const { local, modes: saved } = result.value;
+    const wasLocal = !!local && localDirectSteps(saved).length > 0;
+    setSource(!wasLocal ? 'cloud' : local.images.available ? 'local' : null);
     setVoice(result.value.voice ?? DEFAULT_KOKORO_VOICE);
     const linked = await (library as Partial<typeof library> | undefined)
       ?.linkedFolder?.({ id: productionId })
@@ -337,14 +375,14 @@ export function useDirectLauncher({
 
   const start = async () => {
     const trimmed = brief.trim();
-    if (!trimmed || starting) return;
+    if (!trimmed || starting || !source) return;
     setStarting(true);
     setError(null);
     try {
       const result = await api.start({
         id: productionId,
         brief: trimmed,
-        steps,
+        steps: runSteps,
         ...(state?.local ? { modes, voice } : {}),
         ...(isAd && contextFiles.some(file => file.image)
           ? { productFileIds: contextFiles.filter(file => file.image).map(file => file.fileId) }
@@ -371,68 +409,83 @@ export function useDirectLauncher({
   const state = dialog.status === 'ready' ? dialog.state : null;
   const existing = state?.session ?? null;
   const isAd = state?.template !== 'short_film';
-  const localUse = state ? localProjectUse(state, modes, steps) : undefined;
+  const localSteps = source === 'local' ? state?.local : undefined;
+  const modes = localSteps ? allLocalDirectModes(localSteps) : {};
+  const runSteps = localSteps ? localToolSteps(steps, localSteps) : steps;
+  const localUse = state ? localProjectUse(state, modes, runSteps) : undefined;
+  const writesScenes = folder !== null && makesLocalClips(modes, runSteps);
+  const plan = state ? directShotPlan(state.template, state.durationMs) : NO_PLAN;
+  const priced = state ? directEstimate(state.pricing, plan, runSteps, modes, writesScenes) : null;
 
   const element = (
     <>
-      {state && (
+      {state && priced && (
         <Modal open onClose={close}>
           <ModalDialog
-            sx={{ width: 520, maxWidth: '100%', overflowY: 'auto' }}
+            // Portalled out of StudioScope, so the dialog declares the tokens itself.
+            sx={{ ...desktopStudioVariables(mode), width: '32.5rem', maxWidth: '100%', overflow: 'hidden' }}
             data-testid="studio-production-direct-dialog"
           >
             <DialogTitle>Direct this production</DialogTitle>
-            <DialogContent>
-              <Stack spacing={1.5}>
-                <Typography level="title-sm">Brief</Typography>
-                <Textarea
-                  minRows={3}
-                  value={brief}
-                  disabled={starting}
-                  placeholder="A 20 second launch ad for our new running shoe"
-                  onChange={event => setBrief(event.target.value.slice(0, DIRECT_BRIEF_MAX_LENGTH))}
-                  slotProps={{
-                    textarea: { 'aria-label': 'Brief', 'data-testid': 'studio-production-direct-brief-input' },
-                  }}
-                />
-                <StepsPicker
-                  state={state}
-                  steps={steps}
-                  onChange={setSteps}
-                  modes={modes}
-                  onModesChange={setModes}
-                  disabled={starting}
-                  voice={voice}
-                  onVoiceChange={setVoice}
-                  payer={payer}
-                  folderLinked={folder !== null}
-                />
-                {isAd && (
-                  <Stack spacing={0.75} data-testid="studio-production-direct-product">
-                    <Typography level="title-sm">Product context (optional)</Typography>
-                    <ProductContextField
-                      productionId={productionId}
-                      api={library}
-                      disabled={starting}
-                      files={contextFiles}
-                      {...(localUse ? { localUse } : {})}
-                      onChange={setContextFiles}
-                      onBusyChange={setPhotoBusy}
-                      onFolderChange={setFolder}
-                      onProjectBrief={project => setBrief(current => withProjectBrief(current, project))}
-                      {...(onProjectImported ? { onProjectImported } : {})}
-                    />
-                    <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-                      Images become the product photo. Other files and a project folder give the director ideas for the
-                      shots.
-                    </Typography>
+            <DialogContent sx={{ overflowY: 'auto', minHeight: 0, mx: -0.5, px: 0.5 }}>
+              <Stack spacing={2}>
+                <Stack spacing={0.75}>
+                  <Typography level="title-sm">Brief</Typography>
+                  <Textarea
+                    minRows={3}
+                    value={brief}
+                    disabled={starting}
+                    placeholder="A 20 second launch ad for our new running shoe"
+                    onChange={event => setBrief(event.target.value.slice(0, DIRECT_BRIEF_MAX_LENGTH))}
+                    slotProps={{
+                      textarea: { 'aria-label': 'Brief', 'data-testid': 'studio-production-direct-brief-input' },
+                    }}
+                  />
+                </Stack>
+                {(isAd || folder !== null) && (
+                  <Stack spacing={0.75}>
+                    {isAd && (
+                      <Stack spacing={0.75} data-testid="studio-production-direct-product">
+                        <Typography level="title-sm">Product context (optional)</Typography>
+                        <ProductContextField
+                          productionId={productionId}
+                          api={library}
+                          disabled={starting}
+                          files={contextFiles}
+                          {...(localUse ? { localUse } : {})}
+                          onChange={setContextFiles}
+                          onBusyChange={setPhotoBusy}
+                          onFolderChange={setFolder}
+                          onProjectBrief={project => setBrief(current => withProjectBrief(current, project))}
+                          {...(onProjectImported ? { onProjectImported } : {})}
+                        />
+                      </Stack>
+                    )}
+                    {folder !== null && (
+                      <Typography
+                        level="body-xs"
+                        sx={{ color: studioColor('text-muted') }}
+                        data-testid="studio-production-direct-folder-sent"
+                      >
+                        {folderSentText(writesScenes, state.pricing.director)}
+                      </Typography>
+                    )}
                   </Stack>
                 )}
-                <Typography level="body-xs" sx={{ color: studioColor('text-muted') }}>
-                  {localDirectSteps(modes).length > 0
-                    ? 'The director writes the shots, then asks before each cloud step that spends credits; local steps run without asking.'
-                    : 'The director writes the shots, then asks before each step that spends credits.'}
-                </Typography>
+                <Stack spacing={0.75}>
+                  <SourcePicker local={state.local} source={source} onChange={setSource} disabled={starting} />
+                  {localSteps && directorStepOn(runSteps, 'voiceover') && (
+                    <KokoroVoiceSelect value={voice} onChange={setVoice} disabled={starting} />
+                  )}
+                </Stack>
+                <StepsPicker
+                  steps={steps}
+                  onChange={setSteps}
+                  localSteps={localSteps}
+                  unavailable={priced.unavailable}
+                  disabled={starting}
+                />
+                <CostLines estimate={priced.estimate} director={state.pricing.director} payer={payer} />
                 {error && (
                   <Typography
                     level="body-sm"
@@ -447,7 +500,7 @@ export function useDirectLauncher({
             <DialogActions>
               <Button
                 loading={starting}
-                disabled={!brief.trim() || photoBusy}
+                disabled={!brief.trim() || photoBusy || !source}
                 onClick={() => void start()}
                 data-testid="studio-production-direct-submit-btn"
               >

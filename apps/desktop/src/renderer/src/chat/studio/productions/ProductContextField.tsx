@@ -131,6 +131,7 @@ export function ProductContextField({
         borderColor: dragging ? studioColor('accent') : 'transparent',
         borderRadius: 'sm',
         p: 0.5,
+        mx: -0.5,
       }}
       data-testid="studio-production-direct-context-field"
     >

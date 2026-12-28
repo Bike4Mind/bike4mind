@@ -145,6 +145,23 @@ function type(id: string, value: string) {
 }
 
 const checkbox = (key: string) => byTestId(`studio-production-direct-step-${key}-checkbox`) as HTMLInputElement;
+const radio = (value: 'local' | 'cloud') =>
+  byTestId(`studio-production-direct-source-${value}-radio`) as HTMLInputElement;
+const expand = () => click('studio-production-direct-steps-toggle-btn');
+const summary = () => byTestId('studio-production-direct-steps-summary')?.textContent;
+const estimateText = () => byTestId('studio-production-direct-estimate')?.textContent ?? '';
+
+const localAvailability = (...unavailable: (keyof DirectLocalSteps)[]): DirectLocalSteps => {
+  const entry = (key: keyof DirectLocalSteps) =>
+    unavailable.includes(key) ? { available: false, reason: `No local ${key}` } : { available: true };
+  return {
+    images: entry('images'),
+    clips: entry('clips'),
+    voiceover: entry('voiceover'),
+    music: entry('music'),
+    soundEffects: entry('soundEffects'),
+  };
+};
 
 describe('DirectButton', () => {
   it('starts a directed session from the brief, steps and product photo', async () => {
@@ -153,6 +170,7 @@ describe('DirectButton', () => {
     await click('studio-production-direct-btn');
     expect((byTestId('studio-production-direct-brief-input') as HTMLTextAreaElement).value).toBe('Saved brief');
     type('studio-production-direct-brief-input', 'A shoe ad');
+    await expand();
     await click('studio-production-direct-step-music-checkbox');
     await click('studio-production-direct-context-add-btn');
     await click('studio-production-direct-submit-btn');
@@ -174,6 +192,7 @@ describe('DirectButton', () => {
   it('shows the steps with the always-on ones locked, and the saved choices', async () => {
     await render(api(state({ steps: { voiceover: false } })));
     await click('studio-production-direct-btn');
+    await expand();
     for (const key of ['storyboard', 'images', 'timeline']) {
       expect(checkbox(key).checked).toBe(true);
       expect(checkbox(key).disabled).toBe(true);
@@ -182,87 +201,139 @@ describe('DirectButton', () => {
     expect(checkbox('voiceover').checked).toBe(false);
   });
 
-  it('updates the estimate as steps are toggled', async () => {
+  it('updates the estimate and the summary as steps are toggled', async () => {
     await render(api(state()));
     await click('studio-production-direct-btn');
-    const estimate = () => byTestId('studio-production-direct-estimate')?.textContent ?? '';
-    const before = estimate();
+    await expand();
+    const before = estimateText();
     expect(before).toMatch(/^Estimated cost: about [\d,]+ credits/);
-    expect(document.body.textContent).toContain('Based on about 4 shots');
+    expect(summary()).toBe('All steps');
     await click('studio-production-direct-step-voiceover-checkbox');
-    expect(estimate()).not.toBe(before);
+    expect(estimateText()).not.toBe(before);
+    expect(summary()).toBe('7 of 8 steps');
   });
 
-  it('marks a step with no usable model as unavailable', async () => {
+  it('keeps the steps collapsed until the header is pressed', async () => {
+    await render(api(state()));
+    await click('studio-production-direct-btn');
+    const toggle = () => byTestId('studio-production-direct-steps-toggle-btn');
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+    expect(checkbox('music')).toBeNull();
+    await expand();
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+    expect(checkbox('music')).not.toBeNull();
+    await expand();
+    expect(checkbox('music')).toBeNull();
+  });
+
+  it('marks a step with no usable model as unavailable, even while collapsed', async () => {
     await render(api(state({ pricing: { imageCredits: 10, videoModelIds: [], musicModelIds: null } })));
     await click('studio-production-direct-btn');
+    expect(summary()).toBe('7 of 8 steps, 1 unavailable');
+    await expand();
     expect(checkbox('clips').checked).toBe(false);
     expect(checkbox('clips').disabled).toBe(true);
-    expect(document.body.textContent).toContain('Not available on your account');
+    expect(byTestId('studio-production-direct-step-clips-reason')?.textContent).toBe('Not available on your account');
   });
 
-  it('names the local key-frame backend on the images row only', async () => {
-    await render(api(state({ localImageBackend: 'rendered frames (HyperFrames)' })));
+  it('lays the fields out from brief to estimate', async () => {
+    await render(api(state({ local: localAvailability() })));
     await click('studio-production-direct-btn');
-    const label = byTestId('studio-production-direct-images-backend');
-    expect(label?.textContent).toBe('Locally: rendered frames (HyperFrames)');
-    expect(document.querySelectorAll('[data-testid="studio-production-direct-images-backend"]')).toHaveLength(1);
+    const order = ['brief-input', 'product', 'source', 'steps', 'estimate', 'submit-btn'].map(
+      id => byTestId(`studio-production-direct-${id}`) as HTMLElement
+    );
+    order.slice(1).forEach((element, index) => {
+      expect(order[index]?.compareDocumentPosition(element)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
   });
 
-  it('shows no local backend when none is usable', async () => {
-    await render(api(state({ localImageBackend: null })));
+  it('carries no explanatory copy', async () => {
+    const director = { model: 'Claude Opus 5', local: false, holdCredits: 808 };
+    const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director };
+    await render(api(state({ pricing, local: localAvailability(), localImageBackend: RENDERED_FRAMES_LABEL })));
     await click('studio-production-direct-btn');
-    expect(byTestId('studio-production-direct-images-backend')).toBeNull();
+    await expand();
+    await click('studio-production-direct-source-local-radio');
+    expect(document.body.textContent).not.toMatch(
+      /always runs|Locally:|not free|storyboard and orchestration|Based on about|Images become|asks before|Runs locally|key frame/
+    );
   });
 
-  it('runs a step locally at no cost and sends the choice on start', async () => {
-    const local = {
-      images: { available: false, reason: 'No local generator for this step is installed yet.' },
-      clips: { available: true },
-      voiceover: { available: false, reason: 'Kokoro not installed' },
-      music: { available: false },
-      soundEffects: { available: false },
-    };
-    const pricing = { imageCredits: 10, videoModelIds: ['gemini-omni-1.1-flash'], musicModelIds: null };
-    const directApi = api(state({ brief: 'A shoe ad', pricing, local, modes: { voiceover: 'local' } }));
+  it('selects Bike4Mind by default and switches every local step at once', async () => {
+    const directApi = api(state({ brief: 'A shoe ad', local: localAvailability() }));
     await render(directApi);
     await click('studio-production-direct-btn');
-    const estimate = () => byTestId('studio-production-direct-estimate')?.textContent ?? '';
-    const before = estimate();
-    expect(byTestId('studio-production-direct-step-voiceover-local-reason')?.textContent).toBe(
-      'Not available locally: Kokoro not installed'
-    );
-    expect((byTestId('studio-production-direct-step-voiceover-local-btn') as HTMLButtonElement).disabled).toBe(true);
-    await click('studio-production-direct-step-clips-local-btn');
-    expect(estimate()).not.toBe(before);
-    expect(byTestId('studio-production-direct-local-steps')?.textContent).toContain('Animated clips');
-    expect(document.body.textContent).toContain('local steps run without asking');
+    expect(radio('cloud').checked).toBe(true);
+    expect(radio('local').checked).toBe(false);
+    expect(byTestId('studio-production-direct-voice-select')).toBeNull();
+    const cloud = estimateText();
+    await click('studio-production-direct-source-local-radio');
+    expect(estimateText()).not.toBe(cloud);
+    expect(byTestId('studio-production-direct-voice-select')).not.toBeNull();
     await click('studio-production-direct-submit-btn');
     expect(directApi.start).toHaveBeenCalledWith({
       id: ID,
       brief: 'A shoe ad',
       steps: {},
-      modes: { clips: 'local' },
+      modes: { images: 'local', clips: 'local', voiceover: 'local', music: 'local', soundEffects: 'local' },
       voice: 'af_heart',
     });
   });
 
-  it('sends a non-default Kokoro voice on start when voiceover runs locally', async () => {
-    const local = {
-      images: { available: false },
-      clips: { available: false },
-      voiceover: { available: true },
-      music: { available: false },
-      soundEffects: { available: false },
-    };
+  it('turns an unavailable local step off rather than paying for it, and gives the choice back', async () => {
+    const directApi = api(state({ brief: 'A shoe ad', local: localAvailability('clips') }));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    await click('studio-production-direct-source-local-radio');
+    expect(summary()).toBe('7 of 8 steps, 1 unavailable');
+    expect(estimateText()).toBe('Estimated cost: about 0 credits');
+    await expand();
+    expect(checkbox('clips').checked).toBe(false);
+    expect(checkbox('clips').disabled).toBe(true);
+    expect(byTestId('studio-production-direct-step-clips-reason')?.textContent).toBe('No local clips');
+
+    await click('studio-production-direct-source-cloud-radio');
+    expect(checkbox('clips').checked).toBe(true);
+    expect(checkbox('clips').disabled).toBe(false);
+
+    await click('studio-production-direct-source-local-radio');
+    await click('studio-production-direct-submit-btn');
+    expect(directApi.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        steps: { clips: false },
+        modes: { images: 'local', voiceover: 'local', music: 'local', soundEffects: 'local' },
+      })
+    );
+  });
+
+  it('selects Local tools when any saved step is local, with the saved voice', async () => {
+    const local = localAvailability();
     const directApi = api(state({ brief: 'A shoe ad', local, modes: { voiceover: 'local' }, voice: 'bf_emma' }));
     await render(directApi);
     await click('studio-production-direct-btn');
-    expect(byTestId('studio-production-direct-voice-select')).not.toBeNull();
+    expect(radio('local').checked).toBe(true);
     await click('studio-production-direct-submit-btn');
-    expect(directApi.start).toHaveBeenCalledWith(
-      expect.objectContaining({ modes: { voiceover: 'local' }, voice: 'bf_emma' })
-    );
+    expect(directApi.start).toHaveBeenCalledWith(expect.objectContaining({ voice: 'bf_emma' }));
+  });
+
+  it('disables Local tools with the reason when images cannot run here', async () => {
+    await render(api(state({ local: localAvailability('images') })));
+    await click('studio-production-direct-btn');
+    expect(radio('local').disabled).toBe(true);
+    expect(radio('cloud').checked).toBe(true);
+    expect(byTestId('studio-production-direct-source-local-reason')?.textContent).toBe('No local images');
+  });
+
+  it('waits for a choice rather than turning a saved local run into a paid one', async () => {
+    const local = localAvailability('images');
+    const directApi = api(state({ brief: 'A shoe ad', local, modes: { clips: 'local' } }));
+    await render(directApi);
+    await click('studio-production-direct-btn');
+    const submit = () => byTestId('studio-production-direct-submit-btn') as HTMLButtonElement;
+    expect(radio('cloud').checked).toBe(false);
+    expect(submit().disabled).toBe(true);
+    await click('studio-production-direct-source-cloud-radio');
+    expect(submit().disabled).toBe(false);
   });
 
   describe('the director cost', () => {
@@ -284,13 +355,10 @@ describe('DirectButton', () => {
     const director = { model: 'Claude Opus 5', local: false, holdCredits: 808 };
     const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director };
 
-    it('counts a cloud director when every step runs locally, and says it is not free', async () => {
+    it('counts a cloud director when every step runs locally', async () => {
       await render(api(state({ pricing, local, modes: ALL_LOCAL })));
       await click('studio-production-direct-btn');
       expect(byTestId('studio-production-direct-estimate')?.textContent).toBe('Estimated cost: about 808 credits');
-      expect(byTestId('studio-production-direct-director-cost')?.textContent).toContain(
-        'runs on Claude Opus 5 and is not free'
-      );
     });
 
     const personal = (credits: number | null): BillingAccount => ({ id: 'u1', name: 'Me', personal: true, credits });
@@ -376,7 +444,6 @@ describe('DirectButton', () => {
       );
       await click('studio-production-direct-btn');
       expect(byTestId('studio-production-direct-estimate')?.textContent).toBe('Estimated cost: about 0 credits');
-      expect(byTestId('studio-production-direct-director-cost')?.textContent).toContain('on this computer (0 credits)');
       expect(byTestId('studio-production-direct-balance-warning')).toBeNull();
     });
   });
@@ -384,7 +451,8 @@ describe('DirectButton', () => {
   it('offers no local choice when main reports no availability', async () => {
     await render(api(state()));
     await click('studio-production-direct-btn');
-    expect(byTestId('studio-production-direct-step-clips-local-btn')).toBeNull();
+    expect(radio('local')).toBeNull();
+    expect(radio('cloud').checked).toBe(true);
   });
 
   it('offers no product photo for a short film', async () => {
@@ -514,21 +582,15 @@ describe('DirectButton', () => {
     const found = { colors: ['#0B6BCB'], logoName: 'logo.png', screenNames: ['editor.png'] };
 
     it('names the colours, logo and screens without an import', async () => {
-      const text = await localUse({ modes: { images: 'local' } }, found);
+      const text = await localUse({ modes: { images: 'local' }, steps: { clips: false } }, found);
       expect(text).toContain('colors, logo (logo.png), product screens (editor.png)');
       expect(text).not.toContain('No app screenshots');
     });
 
     it('says plainly when nothing usable was found', async () => {
-      const text = await localUse({ modes: { images: 'local' } }, {});
+      const text = await localUse({ modes: { images: 'local' }, steps: { clips: false } }, {});
       expect(text).toContain('Nothing usable for local clips was found');
       expect(text).toContain('No app screenshots were found');
-    });
-
-    it('promises no screens for clips made from cloud images', async () => {
-      const text = await localUse({ modes: { clips: 'local' } }, found);
-      expect(text).toContain('colors, logo (logo.png)');
-      expect(text).not.toContain('screens');
     });
 
     it('says local clips are written from the folder and what is sent to which model', async () => {
@@ -541,7 +603,7 @@ describe('DirectButton', () => {
       expect(sent).toContain('excerpts it reads');
       expect(sent).toContain('contact sheets');
       expect(sent).toContain('sent to Claude Opus 5 through Bike4Mind');
-      expect(byTestId('studio-production-direct-director-cost')?.textContent).toContain('adds roughly 200 credits');
+      expect(estimateText()).toBe('Estimated cost: about 300 credits');
       expect(document.body.textContent).not.toMatch(/nothing is (sent|uploaded)/i);
     });
 
