@@ -6,8 +6,9 @@ import {
   createMongoServer,
   MONGO_TEST_TIMEOUT_MS,
 } from '../../../../../../packages/database/src/__test__/createMongoServer';
-import { PLANNED_INTEGRATION_IDS } from '@bike4mind/common';
-import { IntegrationRequest, integrationRequestRepository } from '@bike4mind/database';
+import { OAUTH_PRESET_IDS, requestableIntegrationIds } from '@bike4mind/common';
+import { invalidateSettingsCache } from '@bike4mind/utils/settings';
+import { AdminSettings, IntegrationRequest, integrationRequestRepository } from '@bike4mind/database';
 
 vi.setConfig({ testTimeout: MONGO_TEST_TIMEOUT_MS, hookTimeout: MONGO_TEST_TIMEOUT_MS });
 
@@ -53,7 +54,14 @@ afterAll(async () => {
 
 afterEach(async () => {
   await IntegrationRequest.deleteMany({});
+  await AdminSettings.deleteMany({});
+  invalidateSettingsCache();
 });
+
+const savePresetClients = async (clients: Record<string, { clientId: string; clientSecret?: string }>) => {
+  await AdminSettings.create({ settingName: 'customMcpPresetClients', settingValue: JSON.stringify(clients) });
+  invalidateSettingsCache();
+};
 
 const call = async (
   method: RequestMethod,
@@ -76,7 +84,7 @@ describe('/api/integrations/requests on a real mongod', () => {
 
     expect(await call('GET', 'u1')).toEqual({
       status: 200,
-      body: { counts: { hubspot: 2, gmail: 1 }, mine: ['hubspot'] },
+      body: { counts: { hubspot: 2, gmail: 1 }, mine: ['hubspot'], configuredPresets: [] },
     });
     expect(await IntegrationRequest.countDocuments({ userId: 'u1' })).toBe(1);
   });
@@ -87,8 +95,8 @@ describe('/api/integrations/requests on a real mongod', () => {
 
     const { body } = await call('GET', 'u1');
 
-    expect(Object.keys(body).sort()).toEqual(['counts', 'mine']);
-    expect(body).toEqual({ counts: { hubspot: 1, gmail: 1 }, mine: [] });
+    expect(Object.keys(body).sort()).toEqual(['configuredPresets', 'counts', 'mine']);
+    expect(body).toEqual({ counts: { hubspot: 1, gmail: 1 }, mine: [], configuredPresets: [] });
     expect(JSON.stringify(body)).not.toMatch(/other-user|other-org/);
   });
 
@@ -98,8 +106,14 @@ describe('/api/integrations/requests on a real mongod', () => {
 
     expect((await call('DELETE', 'u1', { query: { integrationId: 'hubspot' } })).status).toBe(204);
 
-    expect(await call('GET', 'u1')).toEqual({ status: 200, body: { counts: { hubspot: 1 }, mine: [] } });
-    expect(await call('GET', 'u2')).toEqual({ status: 200, body: { counts: { hubspot: 1 }, mine: ['hubspot'] } });
+    expect(await call('GET', 'u1')).toEqual({
+      status: 200,
+      body: { counts: { hubspot: 1 }, mine: [], configuredPresets: [] },
+    });
+    expect(await call('GET', 'u2')).toEqual({
+      status: 200,
+      body: { counts: { hubspot: 1 }, mine: ['hubspot'], configuredPresets: [] },
+    });
   });
 
   it.each([
@@ -126,13 +140,42 @@ describe('/api/integrations/requests on a real mongod', () => {
 
   it('leaves rows for ids no longer on the roadmap out of the response', async () => {
     await IntegrationRequest.create({ userId: 'u1', integrationId: 'github' });
-    expect(await call('GET', 'u1')).toEqual({ status: 200, body: { counts: {}, mine: [] } });
+    expect(await call('GET', 'u1')).toEqual({ status: 200, body: { counts: {}, mine: [], configuredPresets: [] } });
   });
 
   it('counts only the planned ids, so rows for retired ones are never scanned', async () => {
     const counts = vi.spyOn(integrationRequestRepository, 'countsByIntegration');
     await call('GET', 'u1');
-    expect(counts).toHaveBeenCalledWith(PLANNED_INTEGRATION_IDS);
+    expect(counts).toHaveBeenCalledWith(requestableIntegrationIds([]));
     counts.mockRestore();
+  });
+
+  describe('with a client saved for an OAuth preset', () => {
+    const FAKE = { clientId: 'fake-client-id', clientSecret: 'fake-client-secret' };
+
+    it('names the configured presets by id and never sends the client id or secret', async () => {
+      await savePresetClients({ hubspot: FAKE, asana: FAKE, linear: FAKE });
+
+      const { req, res } = createMocks({ method: 'GET' });
+      (req as unknown as { user: { id: string } }).user = { id: 'u1' };
+      await mockRefs.handlers.GET(req, res);
+
+      expect([...res._getJSONData().configuredPresets].sort()).toEqual([...OAUTH_PRESET_IDS].sort());
+      expect(res._getData()).not.toMatch(/fake-client|clientId|clientSecret/);
+    });
+
+    it('takes the preset off the roadmap: no new requests, and earlier ones are not counted', async () => {
+      expect((await call('POST', 'u1', { body: { integrationId: 'hubspot' } })).status).toBe(204);
+      await savePresetClients({ hubspot: FAKE });
+
+      expect((await call('POST', 'u2', { body: { integrationId: 'hubspot' } })).status).toBe(400);
+      expect((await call('DELETE', 'u1', { query: { integrationId: 'hubspot' } })).status).toBe(400);
+      expect((await call('POST', 'u2', { body: { integrationId: 'asana' } })).status).toBe(204);
+      expect((await call('GET', 'u1')).body).toEqual({
+        counts: { asana: 1 },
+        mine: [],
+        configuredPresets: ['hubspot'],
+      });
+    });
   });
 });
