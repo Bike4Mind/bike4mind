@@ -7,16 +7,19 @@
  * - An event stays open while a signal is red and for EVENT_QUIET_MS after the last one clears.
  *   A page-level signal counts only page-level signals once the event has paged, so a lingering
  *   warning cannot hold back the page for a later burst.
- * - No event outlives EVENT_MAX_MS, so spending that never stops, or a lost OK, alerts again.
- * - A signal the event already covers still alerts, as a new event, when accounts the event has not
- *   named reach that signal's line on their own.
+ * - No event outlives EVENT_MAX_MS, so the next breach after that alerts even if an OK was lost.
+ * - A signal the event already covers still alerts when accounts not reported yet reach that
+ *   signal's line on their own.
+ * - Only a delivered alert covers a signal. While one is still being posted, other signals fail and
+ *   are retried by Lambda, so none is dropped behind a post that never arrives.
  * - Anything that cannot be read or decided alerts.
  */
 import {
   newAccountSpendEventRepository,
   type NewAccountSpendEvent,
+  type NewAccountSpendPost,
   type NewAccountSpendSignal,
-  type SpendAlertMark,
+  type SpendPostClaim,
   type StoredNewAccountSpendEvent,
 } from '@bike4mind/database';
 import { Logger } from '@bike4mind/observability';
@@ -26,15 +29,19 @@ const MINUTE_MS = 60_000;
 /** The longest window a signal measures: once an event is closed, no signal still counts its spending. */
 export const EVENT_QUIET_MS = 60 * MINUTE_MS;
 export const EVENT_MAX_MS = 4 * 60 * MINUTE_MS;
-/** The shortest window a signal measures: signals this close together measure the same spending. */
-export const SAME_SPENDING_MS = 5 * MINUTE_MS;
-/** Outlives either Lambda's timeout, so a live poster never loses its claim. */
-const CLAIM_LEASE_MS = 3 * MINUTE_MS;
+/**
+ * Each outlives its poster's Lambda timeout (relay 60 s, credit check 2 min), so a live poster keeps
+ * its claim, and ends before Lambda's last async retry (about 3 min), so a killed one is retried.
+ */
+const RELAY_LEASE_MS = 90_000;
+const CREDIT_CHECK_LEASE_MS = 150_000;
 const STATE_BUDGET_MS = 2_000;
 /** The first read may also open the database connection. */
 const CONNECT_BUDGET_MS = 4_000;
 const MAX_SAVE_ATTEMPTS = 5;
-const MAX_EVENT_ACCOUNTS = 5_000;
+const MAX_REPORTED_ACCOUNTS = 5_000;
+/** An alert reports the accounts behind this share of its spending; the rest stay unreported. */
+const REPORTED_SHARE = 0.9;
 
 export type SpendAlertLevel = 'warn' | 'page';
 
@@ -54,13 +61,27 @@ export type SpendSignalChange = {
 
 export type BreachDecision =
   | { kind: 'post'; event: NewAccountSpendEvent; warnedAt?: Date }
-  | { kind: 'covered'; event: NewAccountSpendEvent; sameSpending: boolean };
+  /** An open event reported this already, unless accounts outside `known` breach on their own. */
+  | { kind: 'covered'; event: NewAccountSpendEvent; known: string[] }
+  /** Another delivery of this same change posted. */
+  | { kind: 'delivered'; event: NewAccountSpendEvent }
+  /** An alert that would cover this one is still being posted. */
+  | { kind: 'wait'; event: NewAccountSpendEvent };
 
-const isLive = (alert: SpendAlertMark, now: Date) => alert.status === 'sent' || alert.leaseUntil > now;
+export type ClearDecision = { kind: 'post' | 'none' | 'wait'; event: NewAccountSpendEvent };
+
+/** Another signal's alert is still being posted. Thrown so Lambda retries this signal later. */
+export class SpendAlertInFlightError extends Error {
+  constructor(key: string) {
+    super(`another new-account spend message is still being posted; retrying ${key}`);
+    this.name = 'SpendAlertInFlightError';
+  }
+}
+
+const isLive = (claim: SpendPostClaim | undefined, now: Date) => claim !== undefined && claim.leaseUntil > now;
 
 function isOpen(event: NewAccountSpendEvent, level: SpendAlertLevel, at: Date): boolean {
-  const sinceStart = at.getTime() - event.startedAt.getTime();
-  if (sinceStart >= EVENT_MAX_MS) return false;
+  if (at.getTime() - event.startedAt.getTime() >= EVENT_MAX_MS) return false;
   const pageOnly = level === 'page' && event.page !== undefined;
   const marks = (Object.keys(event.signals) as NewAccountSpendSignal[])
     .filter(signal => !pageOnly || SIGNAL_LEVEL[signal] === 'page')
@@ -79,7 +100,18 @@ function withMark(
   return { ...event, signals: { ...event.signals, [signal]: { state, at } } };
 }
 
-/** Decides one breach. `separate` means its spending is already known to come from other accounts. */
+const claimFor = ({ signal, key, at }: SpendSignalChange, now: Date): SpendPostClaim => ({
+  key,
+  at,
+  leaseUntil: new Date(now.getTime() + (signal === 'credits' ? CREDIT_CHECK_LEASE_MS : RELAY_LEASE_MS)),
+});
+
+function withoutPending(event: NewAccountSpendEvent, post: NewAccountSpendPost): NewAccountSpendEvent {
+  const { [post]: _dropped, ...pending } = event.pending;
+  return { ...event, pending };
+}
+
+/** Decides one breach. `separate` means accounts not reported yet are known to breach on their own. */
 export function applyBreach(
   stored: NewAccountSpendEvent | null,
   change: SpendSignalChange,
@@ -87,65 +119,53 @@ export function applyBreach(
   separate = false
 ): BreachDecision {
   const level = SIGNAL_LEVEL[change.signal];
-  const own = [stored?.warn, stored?.page].find(alert => alert?.key === change.key);
-  if (stored && own) {
-    if (own.status === 'sent') return { kind: 'covered', event: stored, sameSpending: true };
-    // The first delivery claimed the alert and did not confirm the post.
-    return claim(stored, change, level, now);
+  if (stored && [stored.warn?.key, stored.page?.key].includes(change.key)) return { kind: 'delivered', event: stored };
+  // A page never waits for a warning.
+  const posting = level === 'page' ? [stored?.pending.page] : [stored?.pending.page, stored?.pending.warn];
+  if (stored && posting.some(claim => isLive(claim, now))) return { kind: 'wait', event: stored };
+
+  const open = stored && isOpen(stored, level, change.at) ? stored : null;
+  const cover = level === 'page' ? open?.page : (open?.page ?? open?.warn);
+  if (open && cover && !separate) {
+    const known = [...(open.page?.accountIds ?? []), ...(level === 'warn' ? (open.warn?.accountIds ?? []) : [])];
+    return { kind: 'covered', event: withMark(open, change, 'red'), known };
   }
 
-  const open = stored !== null && isOpen(stored, level, change.at) ? stored : null;
-  if (open) {
-    const cover = level === 'page' ? open.page : (open.page ?? open.warn);
-    if (!cover || !isLive(cover, now)) return claim(open, change, level, now);
-    const sameSpending = Math.abs(change.at.getTime() - cover.at.getTime()) <= SAME_SPENDING_MS;
-    if (sameSpending || !separate) return { kind: 'covered', event: withMark(open, change, 'red'), sameSpending };
-  }
-
-  const expired = stored !== null && change.at.getTime() - stored.startedAt.getTime() >= EVENT_MAX_MS;
-  return claim(
-    {
-      startedAt: change.at,
-      // Signals still red belong to the new event too, except after the cap, where an OK may be lost.
-      signals: stored && !expired ? stored.signals : {},
-      // The accounts of the event still open are already reported, so only others start another one.
-      accountIds: open?.accountIds ?? [],
-    },
-    change,
-    level,
-    now
-  );
-}
-
-function claim(
-  event: NewAccountSpendEvent,
-  change: SpendSignalChange,
-  level: SpendAlertLevel,
-  now: Date
-): BreachDecision {
-  const alert: SpendAlertMark = {
-    key: change.key,
-    at: change.at,
-    status: 'pending',
-    leaseUntil: new Date(now.getTime() + CLAIM_LEASE_MS),
-  };
+  // Signals still red belong to a new event too.
+  const base = open ?? { startedAt: change.at, signals: stored?.signals ?? {}, pending: {} };
+  // The alert needs a resolved line of its own, whatever was resolved before it.
+  const event = { ...withoutPending(withMark(base, change, 'red'), 'resolved'), resolvedKey: undefined };
   return {
     kind: 'post',
-    event: { ...withMark(event, change, 'red'), [level]: alert },
-    warnedAt: level === 'page' && event.warn?.status === 'sent' ? event.warn.at : undefined,
+    event: { ...event, pending: { ...event.pending, [level]: claimFor(change, now) } },
+    warnedAt: level === 'page' && !event.page ? event.warn?.at : undefined,
   };
 }
 
-/** Marks a signal clear. `resolved` is true for the change that leaves no signal red, once per event. */
-export function applyClear(
-  event: NewAccountSpendEvent,
-  change: SpendSignalChange
-): { event: NewAccountSpendEvent; resolved: boolean } {
-  const next = withMark(event, change, 'clear');
-  const anyRed = Object.values(next.signals).some(mark => mark?.state === 'red');
-  const alerted = next.warn !== undefined || next.page !== undefined;
-  const resolved = !anyRed && alerted && (!next.resolvedKey || next.resolvedKey === change.key);
-  return { event: resolved ? { ...next, resolvedKey: change.key } : next, resolved };
+/** Marks a signal clear. `post` is for the change that leaves no signal red after an alert. */
+export function applyClear(stored: NewAccountSpendEvent, change: SpendSignalChange, now: Date): ClearDecision {
+  if (isLive(stored.pending.resolved, now)) return { kind: 'wait', event: stored };
+  const event = withMark(stored, change, 'clear');
+  const anyRed = Object.values(event.signals).some(mark => mark?.state === 'red');
+  const alerted = event.warn ?? event.page ?? event.pending.warn ?? event.pending.page;
+  if (anyRed || !alerted || event.resolvedKey) return { kind: 'none', event };
+  return { kind: 'post', event: { ...event, pending: { ...event.pending, resolved: claimFor(change, now) } } };
+}
+
+/**
+ * The biggest spenders that together make up REPORTED_SHARE of the spending. An account with a
+ * trivial part in one alert is left out, so its own later burst still alerts.
+ */
+export function accountsBehind(spenders: readonly { userId: string; spent: number }[]): string[] {
+  const target = spenders.reduce((sum, { spent }) => sum + spent, 0) * REPORTED_SHARE;
+  const reported: string[] = [];
+  let covered = 0;
+  for (const { userId, spent } of [...spenders].sort((a, b) => b.spent - a.spent)) {
+    if (covered >= target) break;
+    reported.push(userId);
+    covered += spent;
+  }
+  return reported;
 }
 
 /** Reads, changes and writes the event, starting over when another signal wrote in between. */
@@ -180,102 +200,119 @@ const clock = (at: Date) => `${at.toISOString().slice(11, 16)} UTC`;
 const STATE_UNAVAILABLE_NOTE =
   '*Event check failed*\nCould not check whether this spending was already reported, so this alert may repeat one.';
 const SEPARATE_NOTE =
-  '*New event*\nAn earlier spending alert is still open, but accounts it did not name reach this line on their own.';
+  '*Other accounts*\nAn earlier spending alert is still open, but accounts it did not report may reach this line on their own.';
 
 /**
- * Whether this breach posts. `otherAccountsBreach` is asked only about a breach the open event
- * already covers: do the accounts outside `known` reach the signal's line on their own?
+ * Whether this breach posts; a claimed post goes through deliverSpendPost. `otherAccountsBreach` is
+ * asked only about a breach the open event already covers: do the accounts outside `known` reach
+ * the signal's line on their own? Throws SpendAlertInFlightError when it is too early to tell.
  */
 export async function claimSpendAlert(
   change: SpendSignalChange,
   otherAccountsBreach: (known: ReadonlySet<string>) => Promise<boolean>,
   connect?: () => Promise<unknown>
 ): Promise<SpendAlertClaim> {
+  const { signal, key } = change;
   try {
-    const first = await updateEvent(stored => applyBreach(stored, change, new Date()), connect);
-    if (first.kind === 'post') {
-      const notes = first.warnedAt ? [`*Same event*\nWarned at ${clock(first.warnedAt)}; now at the page line.`] : [];
-      return { post: true, notes };
-    }
-    const { signal, key } = change;
-    if (!first.sameSpending) {
-      const separate = await otherAccountsBreach(new Set(first.event.accountIds)).catch(error => {
+    let decision = await updateEvent(stored => applyBreach(stored, change, new Date()), connect);
+    let notes = decision.kind === 'post' && decision.warnedAt ? [sameEventNote(decision.warnedAt)] : [];
+    if (decision.kind === 'covered') {
+      const separate = await otherAccountsBreach(new Set(decision.known)).catch(error => {
         Logger.warn(`[newAccountSpendEvent] could not compare accounts for ${key}; alerting: ${reason(error)}`);
         return true;
       });
       if (separate) {
-        const second = await updateEvent(stored => applyBreach(stored, change, new Date(), true));
-        if (second.kind === 'post') return { post: true, notes: [SEPARATE_NOTE] };
+        decision = await updateEvent(stored => applyBreach(stored, change, new Date(), true));
+        notes = [SEPARATE_NOTE];
       }
     }
-    Logger.info(`[newAccountSpendEvent] ${signal} breach is part of an event already reported: ${key}`);
+    if (decision.kind === 'wait') throw new SpendAlertInFlightError(key);
+    if (decision.kind === 'post') return { post: true, notes };
+    Logger.info(`[newAccountSpendEvent] ${signal} breach is already reported: ${key}`);
     return { post: false };
   } catch (error) {
-    Logger.error(`[newAccountSpendEvent] event state unavailable for ${change.key}; alerting: ${reason(error)}`);
+    if (error instanceof SpendAlertInFlightError) throw error;
+    Logger.error(`[newAccountSpendEvent] event state unavailable for ${key}; alerting: ${reason(error)}`);
     return { post: true, notes: [STATE_UNAVAILABLE_NOTE] };
   }
 }
 
-/** Best effort: a claim left pending expires, and the next signal then alerts. */
-async function updateClaim(key: string, change: (event: NewAccountSpendEvent) => NewAccountSpendEvent): Promise<void> {
+const sameEventNote = (warnedAt: Date) => `*Same event*\nWarned at ${clock(warnedAt)}; now at the page line.`;
+
+/** Best effort: a claim left pending expires, and the next signal then posts. */
+async function settleClaim(
+  key: string,
+  settle: (event: NewAccountSpendEvent, post: NewAccountSpendPost, claim: SpendPostClaim) => NewAccountSpendEvent
+): Promise<void> {
   try {
-    await updateEvent(stored => ({ event: stored && change(stored) }));
+    await updateEvent(stored => {
+      const post = (['warn', 'page', 'resolved'] as const).find(kind => stored?.pending[kind]?.key === key);
+      const claim = post && stored?.pending[post];
+      return { event: stored && post && claim ? settle(withoutPending(stored, post), post, claim) : stored };
+    });
   } catch (error) {
-    Logger.warn(`[newAccountSpendEvent] could not update the alert claim ${key}: ${reason(error)}`);
+    Logger.warn(`[newAccountSpendEvent] could not settle the claim ${key}: ${reason(error)}`);
   }
 }
 
-const levelOf = (event: NewAccountSpendEvent, key: string): SpendAlertLevel | undefined =>
-  (['warn', 'page'] as const).find(level => event[level]?.key === key);
-
-/** Records a delivered alert and the accounts behind it. */
-export const confirmSpendAlert = (key: string, accountIds: readonly string[]) =>
-  updateClaim(key, event => {
-    const level = levelOf(event, key);
-    const alert = level && event[level];
-    if (!alert) return event;
-    return {
-      ...event,
-      [level]: { ...alert, status: 'sent' },
-      accountIds: [...new Set([...event.accountIds, ...accountIds])].slice(0, MAX_EVENT_ACCOUNTS),
-    };
+/**
+ * Makes a claimed post. A failure gives the claim up and rethrows, so the retry posts it; success
+ * records the alert with the accounts it `reported`.
+ */
+export async function deliverSpendPost(
+  key: string,
+  post: () => Promise<void>,
+  reported: readonly string[] = []
+): Promise<void> {
+  try {
+    await post();
+  } catch (error) {
+    await settleClaim(key, event => event);
+    throw error;
+  }
+  await settleClaim(key, (event, kind, { at }) => {
+    if (kind === 'resolved') return { ...event, resolvedKey: key };
+    const accountIds = [...new Set([...(event[kind]?.accountIds ?? []), ...reported])].slice(0, MAX_REPORTED_ACCOUNTS);
+    return { ...event, [kind]: { key, at, accountIds } };
   });
+}
 
-/** Gives up a claim whose post failed, so the retry or the next signal alerts. */
-export const releaseSpendAlert = (key: string) =>
-  updateClaim(key, event => {
-    const level = levelOf(event, key);
-    if (!level || event[level]?.status !== 'pending') return event;
-    return { ...event, [level]: undefined };
-  });
-
-/** Whether a relayed OK posts the resolved line: once per event, when its last signal clears. */
-export async function shouldPostSpendResolved(
+/** Whether a relayed OK posts the resolved line: once per alert, when the last signal clears. */
+export async function claimSpendResolved(
   change: SpendSignalChange,
   connect?: () => Promise<unknown>
 ): Promise<boolean> {
-  try {
-    const result = await updateEvent(
-      stored => (stored ? applyClear(stored, change) : { event: null, resolved: true }),
-      connect
-    );
-    return result.resolved;
-  } catch (error) {
-    Logger.warn(`[newAccountSpendEvent] event state unavailable for ${change.key}: ${reason(error)}`);
-    return true;
-  }
+  return claimResolved(change, () => true, true, connect);
 }
 
 /** The credit check reports every quiet hour, so it only counts as a change when credits were red. */
-export async function clearCreditSignal(change: SpendSignalChange): Promise<boolean> {
+export async function claimCreditResolved(change: SpendSignalChange): Promise<boolean> {
+  return claimResolved(
+    change,
+    ({ signals: { credits } }) =>
+      // The second case is a retry of the run that cleared it.
+      credits !== undefined && (credits.state === 'red' || credits.at.getTime() === change.at.getTime()),
+    false
+  );
+}
+
+/** `fallback` answers when there is no event to go by. */
+async function claimResolved(
+  change: SpendSignalChange,
+  isChange: (event: NewAccountSpendEvent) => boolean,
+  fallback: boolean,
+  connect?: () => Promise<unknown>
+): Promise<boolean> {
   try {
-    const result = await updateEvent(stored => {
-      const relevant = stored?.signals.credits?.state === 'red' || stored?.resolvedKey === change.key;
-      return stored && relevant ? applyClear(stored, change) : { event: stored, resolved: false };
-    });
-    return result.resolved;
+    const decision = await updateEvent<{ event: null; kind: 'unknown' } | ClearDecision>(stored => {
+      if (!stored) return { event: null, kind: 'unknown' };
+      return isChange(stored) ? applyClear(stored, change, new Date()) : { event: stored, kind: 'none' };
+    }, connect);
+    if (decision.kind === 'wait') throw new SpendAlertInFlightError(change.key);
+    return decision.kind === 'unknown' ? fallback : decision.kind === 'post';
   } catch (error) {
-    Logger.warn(`[newAccountSpendEvent] could not clear ${change.key}: ${reason(error)}`);
-    return false;
+    if (error instanceof SpendAlertInFlightError) throw error;
+    Logger.warn(`[newAccountSpendEvent] event state unavailable for ${change.key}: ${reason(error)}`);
+    return fallback;
   }
 }

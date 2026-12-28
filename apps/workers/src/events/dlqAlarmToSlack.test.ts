@@ -13,15 +13,14 @@ vi.mock('sst', () => ({ Resource: resource }));
 // The event rules are covered end to end in newAccountSpendAlert.test.ts; here every signal posts.
 vi.mock('./newAccountSpendEvent', () => ({
   claimSpendAlert: vi.fn(async () => ({ post: true, notes: [] })),
-  confirmSpendAlert: vi.fn(),
-  releaseSpendAlert: vi.fn(),
-  shouldPostSpendResolved: vi.fn(async () => true),
+  claimSpendResolved: vi.fn(async () => true),
+  accountsBehind: vi.fn(() => []),
+  deliverSpendPost: vi.fn(async (_key: string, post: () => Promise<void>) => post()),
 }));
 const detail = vi.hoisted(() => ({
   lookupAlarmSpenders: vi.fn(async (_alarm: unknown) => ({ status: 'failed', note: '' })),
   spenderLookupSection: vi.fn(() => '*Top accounts in the window*\n1. `u1` 1.52 USD in 36 calls'),
   otherAccountsReachLine: vi.fn(),
-  trailingHourAccounts: vi.fn(async () => []),
 }));
 vi.mock('./youngAccountSpendDetail', () => detail);
 const triage = vi.hoisted(() => ({ collect: vi.fn(), finish: vi.fn(), notify: vi.fn() }));

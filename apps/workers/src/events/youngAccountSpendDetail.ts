@@ -309,21 +309,3 @@ export function otherAccountsReachLine(
   const unnamed = Math.max(0, lookup.measuredUsd - totalUsd(spenders));
   return totalUsd(spenders.filter(({ userId }) => !known.has(userId))) + unnamed >= line;
 }
-
-/**
- * Every account that spent in the hour before the alarm's window ended. A 5-minute alarm names only
- * its own window, but an hourly signal for the same event measures this hour. Empty when it fails.
- */
-export async function trailingHourAccounts(alarm: CloudWatchAlarmPayload): Promise<string[]> {
-  const window = alarmWindow(alarm);
-  const logGroups = spendLogGroups();
-  if (!window || logGroups.length === 0) return [];
-  try {
-    const start = new Date(window.end.getTime() - 60 * 60_000);
-    const { spenders } = await fetchYoungAccountSpenders({ start, end: window.end }, { logGroups });
-    return spenders.map(({ userId }) => userId);
-  } catch {
-    Logger.warn('[youngAccountSpendDetail] trailing-hour lookup failed; keeping the accounts of the window');
-    return [];
-  }
-}

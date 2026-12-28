@@ -39,9 +39,9 @@ vi.mock('./providerSpendAlarmThresholds', async importOriginal => ({
 // The event rules are covered end to end in ../events/newAccountSpendAlert.test.ts; here every breach posts.
 vi.mock('../events/newAccountSpendEvent', () => ({
   claimSpendAlert: vi.fn(async () => ({ post: true, notes: [] })),
-  clearCreditSignal: vi.fn(async () => false),
-  confirmSpendAlert: vi.fn(),
-  releaseSpendAlert: vi.fn(),
+  claimCreditResolved: vi.fn(async () => false),
+  accountsBehind: vi.fn(() => []),
+  deliverSpendPost: vi.fn(async (_key: string, post: () => Promise<void>) => post()),
 }));
 vi.mock('../events/alarmSlackMention', () => ({ readAlarmMention: mocks.readAlarmMention }));
 vi.mock('@bike4mind/observability', () => ({

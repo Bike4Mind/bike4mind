@@ -180,7 +180,9 @@ describe('one alert per new-account spending event', () => {
     const events = (['hourlyWarn', 'burst', 'hourlyPage'] as const).map(alarm =>
       change(alarm, 'ALARM', at('10:00'), 5.5)
     );
-    await Promise.all(events.map(event => relay(event)));
+    const results = await Promise.allSettled(events.map(event => relay(event)));
+    // Lambda retries the ones that met an alert still being posted.
+    for (const [index, { status }] of results.entries()) if (status === 'rejected') await relay(events[index]);
     expect(posts().filter(kind => kind === 'page')).toHaveLength(1);
     expect(posts().filter(kind => kind === 'warn').length).toBeLessThanOrEqual(1);
   });
@@ -225,7 +227,43 @@ describe('one alert per new-account spending event', () => {
     await clear('burst', at('10:26'));
     await breach('burst', at('10:40'), { a: 0.5, b: 3.1 });
     expect(posts()).toEqual(['page', 'resolved', 'page']);
-    expect(lastPost()).toContain('*New event*');
+    expect(lastPost()).toContain('*Other accounts*');
+  });
+
+  it('pages for an account whose part in the first burst was trivial', async () => {
+    await breach('burst', at('10:00'), { a: 3.5, b: 0.01 });
+    await clear('burst', at('10:06'));
+    await breach('burst', at('10:20'), { b: 40 });
+    expect(posts()).toEqual(['page', 'resolved', 'page']);
+    expect(lastPost()).toContain('`b` 40.00 USD');
+  });
+
+  it('compares accounts even for signals minutes apart', async () => {
+    await breach('burst', at('10:00'), { a: 3.5 });
+    await breach('hourlyPage', at('10:04'), { a: 3.5, b: 20 });
+    expect(posts()).toEqual(['page', 'page']);
+  });
+
+  it('keeps the page when other accounts add a warning, so the same accounts do not page twice', async () => {
+    await breach('burst', at('10:00'), { a: 5.5 });
+    await breach('hourlyWarn', at('10:20'), { a: 5.5, b: 2.5 });
+    await breach('hourlyPage', at('10:30'), { a: 5.5 });
+    expect(posts()).toEqual(['page', 'warn']);
+  });
+
+  it('resolves a page that follows an already resolved warning', async () => {
+    await breach('hourlyWarn', at('10:00'), { a: 2.1 });
+    await clear('hourlyWarn', at('10:30'));
+    await breach('burst', at('10:50'), { a: 3.5 });
+    await clear('burst', at('10:56'));
+    expect(posts()).toEqual(['warn', 'resolved', 'page', 'resolved']);
+  });
+
+  it('does not repeat an account-ceiling warning for the same many accounts', async () => {
+    const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`u${i}`, 1]));
+    await runCreditCheck(at('10:00'), { a: 1000, ...many });
+    await runCreditCheck(at('11:00'), { a: 1000, ...many });
+    expect(posts()).toEqual(['warn']);
   });
 
   it('warns again when other accounts pass the credit ceiling on their own', async () => {
@@ -278,6 +316,61 @@ describe('when something cannot be read or delivered', () => {
     await relay(redelivery);
     await relay(redelivery);
     expect(posts()).toEqual(['page', 'page']);
+  });
+
+  it('posts once for concurrent deliveries of one alarm and of one OK', async () => {
+    spentBy({ a: 3.5 });
+    const alarm = change('burst', 'ALARM', at('10:00'), 3.5);
+    const alarms = await Promise.allSettled([relay(alarm), relay(alarm)]);
+    expect(alarms.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+    await relay(alarm);
+    expect(posts()).toEqual(['page']);
+
+    const ok = change('burst', 'OK', at('10:06'), 0);
+    await Promise.allSettled([relay(ok), relay(ok)]);
+    await relay(ok);
+    expect(posts()).toEqual(['page', 'resolved']);
+  });
+
+  it('retries a signal that meets an undelivered page, and posts it if that page never arrives', async () => {
+    let failPost: (error: Error) => void = () => undefined;
+    const slack = new Promise<never>((_, reject) => (failPost = reject));
+    mocks.fetch.mockReturnValueOnce(slack);
+    const first = breach('burst', at('10:00'), { a: 5.5 });
+    await vi.waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
+    const second = change('hourlyPage', 'ALARM', at('10:00'), 5.5);
+    await expect(relay(second)).rejects.toThrow('still being posted');
+    failPost(new Error('socket closed'));
+    await expect(first).rejects.toThrow();
+    await relay(second);
+    expect(posts()).toEqual(['page', 'page']);
+  });
+
+  it('posts on a retry after the first delivery was killed mid-post', async () => {
+    mocks.fetch.mockReturnValueOnce(new Promise(() => undefined));
+    void breach('burst', at('10:00'), { a: 3.5 });
+    await vi.waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
+    const retry = change('burst', 'ALARM', at('10:00'), 3.5);
+    vi.setSystemTime(at('10:01'));
+    await expect(relay(retry)).rejects.toThrow('still being posted');
+    vi.setSystemTime(at('10:03'));
+    await relay(retry);
+    expect(posts()).toEqual(['page', 'page']);
+  });
+
+  it('retries a resolved line that failed to post', async () => {
+    await breach('burst', at('10:00'), { a: 3.5 });
+    mocks.fetch.mockResolvedValueOnce({ ok: false, status: 500, statusText: 'Server Error' });
+    await expect(clear('burst', at('10:06'))).rejects.toThrow();
+    await clear('burst', at('10:06'));
+    await clear('burst', at('10:06'));
+    expect(posts()).toEqual(['page', 'resolved', 'resolved']);
+  });
+
+  it('names the top accounts on a page', async () => {
+    await breach('burst', at('10:00'), { a: 3.5 });
+    expect(lastPost()).toContain('*Top accounts in the window*');
+    expect(lastPost()).toContain('`a` 3.50 USD in 4 calls');
   });
 
   it('lets another signal alert when the first one failed to post', async () => {

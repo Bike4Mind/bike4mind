@@ -14,7 +14,10 @@ export const infraHolders = {
   // One rolling document: the open new-account spending event and the accounts already named for it.
   NewAccountSpendEvent: {
     kind: 'holder',
-    references: [{ path: 'accountIds', matchBy: 'userId', action: 'pullFromArray' }],
+    references: [
+      { path: 'warn.accountIds', matchBy: 'userId', action: 'pullFromArray' },
+      { path: 'page.accountIds', matchBy: 'userId', action: 'pullFromArray' },
+    ],
   },
   OrganizationGeneratedObject: {
     kind: 'holder',

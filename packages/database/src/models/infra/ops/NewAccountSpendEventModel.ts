@@ -7,24 +7,33 @@ export type NewAccountSpendSignal = (typeof NEW_ACCOUNT_SPEND_SIGNALS)[number];
 
 export type SpendSignalMark = { state: 'red' | 'clear'; at: Date };
 
-export type SpendAlertMark = {
+/** A message being posted. */
+export type SpendPostClaim = {
   /** One state change of one signal; a redelivery carries the same key. */
   key: string;
   /** When the signal changed state, not when Slack was posted. */
   at: Date;
-  status: 'pending' | 'sent';
-  /** A pending alert past this is treated as never posted. */
+  /** Past this the post is treated as never made. */
   leaseUntil: Date;
 };
+
+export type SentSpendAlert = {
+  key: string;
+  at: Date;
+  /** The accounts behind the spending this alert, and earlier ones of its level, reported. */
+  accountIds: string[];
+};
+
+export const NEW_ACCOUNT_SPEND_POSTS = ['warn', 'page', 'resolved'] as const;
+export type NewAccountSpendPost = (typeof NEW_ACCOUNT_SPEND_POSTS)[number];
 
 export type NewAccountSpendEvent = {
   startedAt: Date;
   signals: Partial<Record<NewAccountSpendSignal, SpendSignalMark>>;
-  warn?: SpendAlertMark;
-  page?: SpendAlertMark;
-  /** Accounts behind the alerts already sent for this event. */
-  accountIds: string[];
-  /** The state change that posted the resolved line. */
+  pending: Partial<Record<NewAccountSpendPost, SpendPostClaim>>;
+  warn?: SentSpendAlert;
+  page?: SentSpendAlert;
+  /** The state change whose resolved line was posted. */
   resolvedKey?: string;
 };
 
@@ -38,29 +47,35 @@ const signalMark = new Schema<SpendSignalMark>(
   { state: { type: String, enum: ['red', 'clear'], required: true }, at: { type: Date, required: true } },
   { _id: false }
 );
-const alertMark = new Schema<SpendAlertMark>(
+const postClaim = new Schema<SpendPostClaim>(
   {
     key: { type: String, required: true },
     at: { type: Date, required: true },
-    status: { type: String, enum: ['pending', 'sent'], required: true },
     leaseUntil: { type: Date, required: true },
   },
   { _id: false }
 );
+const sentAlert = new Schema<SentSpendAlert>(
+  {
+    key: { type: String, required: true },
+    at: { type: Date, required: true },
+    accountIds: { type: [String], default: [] },
+  },
+  { _id: false }
+);
+const recordOf = (keys: readonly string[], value: Schema) => ({
+  type: new Schema(Object.fromEntries(keys.map(key => [key, value])), { _id: false }),
+  default: () => ({}),
+});
 const schema = new Schema<EventRecord>(
   {
     _id: { type: String, required: true },
     revision: { type: Number, required: true },
     startedAt: { type: Date, required: true },
-    signals: {
-      type: new Schema(Object.fromEntries(NEW_ACCOUNT_SPEND_SIGNALS.map(signal => [signal, signalMark])), {
-        _id: false,
-      }),
-      default: () => ({}),
-    },
-    warn: alertMark,
-    page: alertMark,
-    accountIds: { type: [String], default: [] },
+    signals: recordOf(NEW_ACCOUNT_SPEND_SIGNALS, signalMark),
+    pending: recordOf(NEW_ACCOUNT_SPEND_POSTS, postClaim),
+    warn: sentAlert,
+    page: sentAlert,
     resolvedKey: String,
   },
   { collection: 'newaccountspendevent', minimize: false }
@@ -79,10 +94,10 @@ export const newAccountSpendEventRepository = {
       .maxTimeMS(OPERATION_TIMEOUT_MS)
       .lean<EventRecord>();
     if (!record) return null;
-    const { startedAt, signals, warn, page, accountIds, resolvedKey, revision } = record;
+    const { startedAt, signals, pending, warn, page, resolvedKey, revision } = record;
     return {
       revision,
-      event: { startedAt, signals: signals ?? {}, warn, page, accountIds: accountIds ?? [], resolvedKey },
+      event: { startedAt, signals: signals ?? {}, pending: pending ?? {}, warn, page, resolvedKey },
     };
   },
 
