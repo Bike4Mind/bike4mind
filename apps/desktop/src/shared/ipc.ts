@@ -152,7 +152,7 @@ import type {
   TerminalInfo,
   TerminalsChangedEvent,
 } from './terminal';
-import type { UpdateCheckResult, UpdateInstallResult, UpdateState } from './update';
+import type { UpdateCheckReply, UpdateInstallResult, UpdateState } from './update';
 import type { WhatsNewLaunchInfo } from './whatsNewNotes';
 import type {
   CuratedCheckResult,
@@ -1076,10 +1076,10 @@ export interface DesktopApi {
   update: {
     getState(): Promise<UpdateState>;
     /**
-     * Resolves when the check finishes, with whether it reached the feed. What the feed said
-     * arrives on onStateChanged.
+     * Resolves with the result and snapshot once this check finishes. Background checks and
+     * download progress still arrive on onStateChanged.
      */
-    check(): Promise<UpdateCheckResult>;
+    check(): Promise<UpdateCheckReply>;
     download(): Promise<void>;
     /** Hide the "update available" notice for this version only. Arrives back on onStateChanged. */
     dismiss(version: string): Promise<void>;

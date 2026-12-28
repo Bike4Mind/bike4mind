@@ -381,7 +381,7 @@ export const infraHolders = {
   EmailAsset: {
     kind: 'holder',
     references: [{ path: 'uploadedBy', matchBy: 'userId', action: 'anonymize' }],
-    // How the upload authenticated ('session' or 'apiKey'), not a person.
+    // Which kind of client uploaded, not a person.
     unrelatedPaths: ['actor'],
   },
   EmailJob: {

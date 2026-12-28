@@ -38,6 +38,8 @@ const GRANTED: AdminSignupGrantPending = {
     dripRemaining: 700,
   },
   held: null,
+  reviewHold: null,
+  reducedReasons: null,
   heldUnlock: null,
   forfeited: null,
   blocked: null,
@@ -126,6 +128,54 @@ describe('SignupGrantPendingCard', () => {
     expect(screen.getByTestId('pending-credits-chip-held')).toBeInTheDocument();
     expect(screen.getByTestId('pending-credits-held')).toHaveTextContent('100 credits, waiting for the daily pool');
     expect(screen.getByTestId('user-pending-releaseHeld-btn')).toBeInTheDocument();
+  });
+
+  it('names every reason a tranche is held for review, and never calls it paid', () => {
+    const reasons = ['Signed up from a Tor exit', '12 other signups this week share this username pattern'];
+    ready({ ...GRANTED, reviewHold: { queued: true, unlocksAfterPayment: true, reasons } });
+    renderCard();
+    expect(screen.getByTestId('pending-credits-chip-review')).toHaveTextContent('Held for review');
+    expect(screen.getByTestId('pending-credits-stage')).toHaveTextContent('Signup tranche held');
+    for (const reason of reasons) expect(screen.getByText(reason)).toBeInTheDocument();
+  });
+
+  it('does not claim a review for an unreadable policy', () => {
+    ready({
+      ...GRANTED,
+      reviewHold: { queued: false, unlocksAfterPayment: false, reasons: ['The signup policy could not be read.'] },
+    });
+    renderCard();
+    expect(screen.getByTestId('pending-credits-chip-review')).toHaveTextContent(/^Held$/);
+    expect(screen.getByTestId('pending-credits-held-because')).toHaveTextContent('could not be read');
+  });
+
+  it.each([true, false])('notes the payment unlock only when one works (%s)', unlocksAfterPayment => {
+    ready({
+      ...GRANTED,
+      reviewHold: { queued: true, unlocksAfterPayment, reasons: ['Signed up from a Tor exit'] },
+      heldUnlock: { reason: 'subscription', releaseAt: '2026-11-04T10:00:00.000Z' },
+    });
+    renderCard();
+    expect(!!screen.queryByText('May unlock automatically after a payment is verified.')).toBe(unlocksAfterPayment);
+    // The recheck date is not a payout date while the review holds the tranche.
+    expect(screen.queryByTestId('pending-credits-held-unlock')).not.toBeInTheDocument();
+  });
+
+  it('says why a tranche was reduced without calling it held', () => {
+    ready({ ...GRANTED, reducedReasons: ['Signed up from a Tor exit'] });
+    renderCard();
+    expect(screen.getByTestId('pending-credits-reduced-because')).toHaveTextContent('Signed up from a Tor exit');
+    expect(screen.getByText('Reduced because')).toBeInTheDocument();
+    expect(screen.queryByTestId('pending-credits-held-because')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pending-credits-chip-review')).not.toBeInTheDocument();
+  });
+
+  it('shows no reason row for an account that is not held', () => {
+    ready(GRANTED);
+    renderCard();
+    expect(screen.queryByTestId('pending-credits-held-because')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pending-credits-reduced-because')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('pending-credits-chip-review')).not.toBeInTheDocument();
   });
 
   it.each([

@@ -30,8 +30,8 @@ export function useStripePortal() {
   });
 }
 
-export function useGetSubscriptionPlans(options: { enabled?: boolean } = {}) {
-  const { enabled = true } = options;
+export function useGetSubscriptionPlans(options: { enabled?: boolean; retryOnMount?: boolean } = {}) {
+  const { enabled = true, retryOnMount } = options;
   const enforceCredits = useGetSettingsValue('enforceCredits');
 
   return useQuery({
@@ -41,6 +41,7 @@ export function useGetSubscriptionPlans(options: { enabled?: boolean } = {}) {
       return response.data;
     },
     staleTime: 1000 * 60 * 60 * 1, // 1 hour
+    retryOnMount,
     // Don't fetch subscription plans if enforceCredits is false
     enabled: enabled && typeof enforceCredits === 'boolean' && enforceCredits,
   });

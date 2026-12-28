@@ -27,6 +27,7 @@ import {
   deleteRetiredPublishedIndex,
   publishedContentSnapshotFilter,
 } from '@bike4mind/server-utils/services/publish/currentIndex';
+import { recordExploreListingChange } from '@bike4mind/server-utils/services/publish/exploreListingLog';
 import { validateBundle } from '@bike4mind/server-utils/services/publish/validateBundle';
 import { invalidatePublishCdn, toCacheTarget } from '@bike4mind/server-utils/services/publish/invalidatePublishCdn';
 import { absolutePublishUrl, LATEST_PAGE_FIRST } from './publishedPageUrl';
@@ -512,6 +513,14 @@ export async function unpublishStoredArtifact(input: {
   });
   const wasPublic = page.visibility === 'public';
   await page.softDelete(user.id);
+  if (page.listedInExplore) {
+    await recordExploreListingChange({
+      publicId: page.publicId,
+      change: 'removed',
+      reason: 'owner',
+      userId: user.id,
+    });
+  }
   // The CDN would otherwise keep serving a taken-down public page until its TTL.
   if (wasPublic) await invalidatePublishCdn(toCacheTarget(page), logger);
   await deletePublishThumbnails([page.publicId], logger);

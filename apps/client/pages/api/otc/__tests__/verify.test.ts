@@ -101,6 +101,8 @@ vi.mock('@bike4mind/server-utils/auth/signupNetworkLimits', () => ({
   assertSignupNetworkWithinLimits: (...a: any[]) => mockAssertSignupNetworkWithinLimits(...a),
   createSignupRiskCollector: () => mockSignupRiskCollector,
 }));
+const mockIsTorExit = vi.fn().mockResolvedValue(null);
+vi.mock('@bike4mind/server-utils/security/torExit', () => ({ isTorExit: (...a: unknown[]) => mockIsTorExit(...a) }));
 vi.mock('@bike4mind/server-utils/auth/signupGrantRisk', () => ({
   createSignupGrantRiskCollector: () => mockSignupRiskCollector,
 }));
@@ -907,6 +909,16 @@ describe('/api/otc/verify — domain-grant signup credits (Register now flow)', 
           capturedAt: expect.any(Date),
         }),
       })
+    );
+  });
+
+  it.each([true, false, null])('records the exit list answer %s with the signup network', async answer => {
+    mockIsTorExit.mockResolvedValueOnce(answer);
+    const { req, res } = makeReqRes(NON_DOMAIN_EMAIL);
+    await handler(req, res);
+    expect(mockRegisterViaOTC).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ signupMeta: expect.objectContaining({ isTorExit: answer }) })
     );
   });
 

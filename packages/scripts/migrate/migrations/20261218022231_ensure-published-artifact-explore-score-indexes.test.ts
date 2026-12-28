@@ -14,7 +14,7 @@ describe('published artifact explore score indexes migration', () => {
 
     const declared = PublishedArtifact.schema
       .indexes()
-      .filter(([fields]) => Object.keys(fields).some(field => field.startsWith('exploreStats.')));
+      .filter(([fields]) => Object.keys(fields)[0].startsWith('exploreStats.'));
     expect(declared).toHaveLength(3);
     expect(createIndex).toHaveBeenCalledTimes(3);
     for (const [index, [key, options]] of createIndex.mock.calls.entries()) {

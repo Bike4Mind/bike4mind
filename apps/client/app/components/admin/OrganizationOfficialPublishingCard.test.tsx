@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CssVarsProvider, extendTheme } from '@mui/joy/styles';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { getThemeConfig } from '@client/app/utils/themes';
@@ -93,6 +93,14 @@ describe('OrganizationOfficialPublishingCard', () => {
     await waitFor(() => expect(getOfficialPostCount).toHaveBeenCalledTimes(2));
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(dialog()).toHaveTextContent('Official posts and the feed');
+  });
+
+  it('links to the feed only while official publishing is on', () => {
+    renderCard(makeOrg({ slug: 'acme', officialPublishing: { enabled: true, verifiedAt: new Date() } }));
+    expect(screen.getByTestId('org-official-publishing-view-feed')).toHaveAttribute('href', '/o/acme');
+    cleanup();
+    renderCard(makeOrg({ slug: 'acme', officialPublishing: { enabled: false, verifiedAt: null } }));
+    expect(screen.queryByTestId('org-official-publishing-view-feed')).not.toBeInTheDocument();
   });
 
   it('shows Off with the explanatory subtitle when never turned on', () => {

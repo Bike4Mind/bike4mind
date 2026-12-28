@@ -136,6 +136,8 @@ export interface ShellCommand {
   runByFind?: true;
   /** This part only reads, by the same test as `ShellScan.readOnly`, which holds when every part does and nothing else writes. */
   readOnly?: true;
+  /** A gh part sends a file (ownRepository.ts `ghFileOperands`) from outside every granted root and the temp dirs. */
+  sendsFromOutside?: true;
 }
 
 export interface ShellScan {
@@ -2685,6 +2687,66 @@ function treeOperands(
       break;
   }
   return { operands, cwd: null, glued };
+}
+
+const GREP_PROGRAMS: ReadonlySet<string> = new Set(['grep', 'egrep', 'fgrep']);
+/** grep's short options that take a value, glued or as the next word. */
+const GREP_VALUED = 'efmABCDd';
+/** Long options that take a value in both GNU and BSD grep; any other is read as a flag, so its value is checked as a file. */
+const GREP_LONG_VALUED: ReadonlySet<string> = new Set([
+  '--regexp',
+  '--file',
+  '--max-count',
+  '--after-context',
+  '--before-context',
+  '--label',
+  '--include',
+  '--exclude',
+  '--exclude-from',
+  '--exclude-dir',
+]);
+
+/**
+ * The files a grep call reads, as written: its operands but the pattern (the first, unless `-e` or `-f` gives it),
+ * and the values of `-f`, `--file` and `--exclude-from`. Standard input (`-`) is left out.
+ */
+export function grepFiles(args: readonly string[]): string[] {
+  const files: string[] = [];
+  const operands: string[] = [];
+  let patternGiven = false;
+  // A glued value keeps its written form, so an expansion in it stays unread; a quoted option prefix is unquoted.
+  const gluedValue = (raw: string, word: string, at: number): string =>
+    raw.slice(0, at) === word.slice(0, at) ? raw.slice(at) : shellQuoted(word.slice(at));
+  for (let index = 0; index < args.length; index++) {
+    const raw = args[index] as string;
+    const word = unquote(raw);
+    if (word === '--') {
+      operands.push(...args.slice(index + 1));
+      break;
+    }
+    if (word === '-' || !word.startsWith('-')) {
+      operands.push(raw);
+      continue;
+    }
+    if (word.startsWith('--')) {
+      const equals = word.indexOf('=');
+      const name = equals === -1 ? word : word.slice(0, equals);
+      if (!GREP_LONG_VALUED.has(name)) continue;
+      const value = equals === -1 ? args[++index] : gluedValue(raw, word, equals + 1);
+      if (name === '--regexp' || name === '--file') patternGiven = true;
+      if (value !== undefined && (name === '--file' || name === '--exclude-from')) files.push(value);
+      continue;
+    }
+    for (let at = 1; at < word.length; at++) {
+      const letter = word[at] as string;
+      if (!GREP_VALUED.includes(letter)) continue;
+      const value = at === word.length - 1 ? args[++index] : gluedValue(raw, word, at + 1);
+      if (letter === 'e' || letter === 'f') patternGiven = true;
+      if (letter === 'f' && value !== undefined) files.push(value);
+      break;
+    }
+  }
+  return [...files, ...(patternGiven ? operands : operands.slice(1))].filter(file => unquote(file) !== '-');
 }
 
 /** Names a `find -name` pattern must not match for a delete to leave the session's settings alone. */
@@ -8321,6 +8383,8 @@ export async function scanShell(
       paths.add(path);
       part?.places.push(path);
     };
+    // Collects, while a gh part's sent files are checked, the ones `checkWord` finds outside every allowed root.
+    let sentOutside: string[] | null = null;
     let remoteTree = false;
 
     const noteEnvFile = (raw: string): string | null => {
@@ -9530,6 +9594,7 @@ export async function scanShell(
         if (inUngrantedDistro(lexical, allowed)) {
           // Outside without a look: reading it over the share would start that distro.
           ungranted.add(lexical);
+          sentOutside?.push(lexical);
         } else if (inside && physical !== null) {
           addPath(physical);
           if (operand.start === null) own = true;
@@ -9540,11 +9605,13 @@ export async function scanShell(
           // Named without a look, so the scan opens no connection to that computer.
           if (physical === null && onAnotherComputer(lexical)) {
             directories.add(dirname(lexical));
+            sentOutside?.push(lexical);
             continue;
           }
           addPath(await realpathNearest(lexical));
           if (reader !== 'windows' && HARMLESS_DEVICES.has(lexical)) continue;
           if (probe && stays && (await isToolchainPath(named, cwd, home))) continue;
+          sentOutside?.push(lexical);
           const isDirectory = (await stat(lexical).catch(() => null))?.isDirectory() === true;
           directories.add(isDirectory ? lexical : dirname(lexical));
         }
@@ -10437,7 +10504,10 @@ export async function scanShell(
       const ghTokens = withoutWrappers(tokens.map(unquote));
       if (ghTokens[0] !== undefined) ghTokens[0] = programName(ghTokens[0]);
       const ghFiles = ghFileOperands(ghTokens);
+      sentOutside = [];
       for (const file of ghFiles.reads) await check(file, state.cwd);
+      if (sentOutside.length > 0) entry.sendsFromOutside = true;
+      sentOutside = null;
       for (const file of ghFiles.writes) {
         noteWrite(file);
         await check(file, state.cwd);
@@ -10503,6 +10573,13 @@ export async function scanShell(
       for (const { raw, write } of files ?? []) {
         if (write) noteWrite(raw);
         await check(raw, state.cwd);
+      }
+      if (GREP_PROGRAMS.has(name)) {
+        const probe = containedCommand(tokens);
+        for (const file of grepFiles(wrappedRest)) {
+          if (await readsListed(node, withoutWrappers(tokens), file, null)) continue;
+          await check(file, state.cwd, probe);
+        }
       }
       if (name === 'curl') {
         const curl = curlFiles(wrappedRest);

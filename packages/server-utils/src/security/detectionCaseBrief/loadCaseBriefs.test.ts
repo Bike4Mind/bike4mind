@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ShadowDetectionAccount, ShadowDetectionItem } from '@bike4mind/common';
-import type { CaseBriefAccountRow, LatestUserAuditEntry } from '@bike4mind/database';
+import type { CaseBriefAccountRow, IUserSpendProfile, LatestUserAuditEntry } from '@bike4mind/database';
 import { userService } from '@bike4mind/services';
 import { loadCaseBriefs, type CaseBriefDeps } from './loadCaseBriefs';
 
@@ -63,9 +63,12 @@ function deps(
 ) {
   const fake = {
     loadAccounts: vi.fn(async () => rows),
-    spendByUsers: vi.fn(async () =>
+    spendByUsers: vi.fn(async (): Promise<Record<string, IUserSpendProfile>> =>
       Object.fromEntries(
-        Object.entries(spend).map(([id, totalCredits]) => [id, { firstSpendAt: T0, totalCredits, byModel: [] }])
+        Object.entries(spend).map(([id, totalCredits]) => [
+          id,
+          { firstSpendAt: T0, lastSpendAt: T0, totalCredits, byModel: [] },
+        ])
       )
     ),
     deviceSpread: vi.fn(async () => spread),
@@ -98,7 +101,7 @@ describe('loadCaseBriefs', () => {
     expect(fake.loadAccounts).toHaveBeenCalledTimes(1);
     expect(fake.loadAccounts).toHaveBeenCalledWith(['u1', 'u2', 'u3']);
     expect(fake.spendByUsers).toHaveBeenCalledTimes(1);
-    expect(fake.spendByUsers).toHaveBeenCalledWith(['u1', 'u2', 'u3'], new Date('2026-10-03T00:00:00Z'));
+    expect(fake.spendByUsers).toHaveBeenCalledWith(['u1', 'u2', 'u3'], new Date('2026-10-03T00:00:00Z'), 1, NOW);
     expect(fake.deviceSpread).toHaveBeenCalledTimes(1);
     expect(fake.deviceSpread).toHaveBeenCalledWith([DEVICE, DEVICE], new Set([DEVICE_KEY]));
     expect(result.caseAccounts.map(account => account.userId)).toEqual(['u1', 'u2', 'u3']);
@@ -109,6 +112,7 @@ describe('loadCaseBriefs', () => {
       { userId: 'u3', role: 'peer', gapMinutes: 28, sharesDevice: false },
     ]);
     expect(result.briefs[0].brief.conclusion).toBe('likely_abuse');
+    expect(result.briefs[0].brief.usage).toBeUndefined();
   });
 
   it('does not link accounts on a device seen across many networks', async () => {
@@ -205,6 +209,114 @@ describe('loadCaseBriefs', () => {
       balance: null,
     });
     expect(briefs[0].brief.conclusion).toBe('needs_review');
+  });
+
+  it("sums the case's spend by model across its members, with the first and last usage", async () => {
+    const fake = deps(FARM_ROWS);
+    const at = (hour: number) => new Date(`2026-11-01T${String(hour).padStart(2, '0')}:00:00Z`);
+    const model = (name: string | null, credits: number, events: number) => ({ model: name, credits, events });
+    fake.spendByUsers.mockResolvedValue({
+      u1: {
+        firstSpendAt: at(13),
+        lastSpendAt: at(20),
+        totalCredits: 700,
+        byModel: [model('m-a', 500, 5), model('m-b', 200, 2)],
+      },
+      u2: {
+        firstSpendAt: at(14),
+        lastSpendAt: at(22),
+        totalCredits: 550,
+        byModel: [model('m-a', 300, 3), ...['m-c', 'm-d', 'm-e', 'm-f', null].map(name => model(name, 50, 1))],
+      },
+    });
+
+    const { briefs } = await loadCaseBriefs({ ...farmInput(), includeUsage: true }, fake);
+
+    expect(fake.spendByUsers).toHaveBeenCalledTimes(1);
+    expect(fake.spendByUsers).toHaveBeenCalledWith(['u1', 'u2', 'u3'], new Date('2026-10-03T00:00:00Z'), 'all', NOW);
+    expect(briefs[0].brief.usage).toEqual({
+      credits: 1250,
+      accountsWithUsage: 2,
+      firstUsageAt: at(13),
+      lastUsageAt: at(22),
+      models: [
+        { model: 'm-a', credits: 800, events: 8 },
+        { model: 'm-b', credits: 200, events: 2 },
+        { model: null, credits: 50, events: 1 },
+        { model: 'm-c', credits: 50, events: 1 },
+        { model: 'm-d', credits: 50, events: 1 },
+      ],
+      otherCredits: 100,
+      partial: false,
+    });
+    expect(briefs[1].brief.usage).toMatchObject({ credits: 1250, accountsWithUsage: 2 });
+  });
+
+  it('ranks a shared model across the case even when it is eleventh on every account', async () => {
+    const fake = deps(FARM_ROWS);
+    const profile = (userId: string): IUserSpendProfile => ({
+      firstSpendAt: T0,
+      lastSpendAt: T0,
+      totalCredits: 109,
+      byModel: [
+        ...Array.from({ length: 10 }, (_, index) => ({ model: `${userId}-model-${index}`, credits: 10, events: 1 })),
+        { model: 'shared', credits: 9, events: 2 },
+      ],
+    });
+    fake.spendByUsers.mockResolvedValue({ u1: profile('u1'), u2: profile('u2') });
+
+    const { briefs } = await loadCaseBriefs({ ...farmInput(), includeUsage: true }, fake);
+
+    const usage = briefs[0].brief.usage;
+    expect(usage?.credits).toBe(218);
+    expect(usage?.models[0]).toEqual({ model: 'shared', credits: 18, events: 4 });
+    expect(usage?.otherCredits).toBe(160);
+  });
+
+  it('counts distinct members and marks a brief partial when the peer list is truncated', async () => {
+    const fake = deps(FARM_ROWS, { u1: 5, u2: 7 });
+    const { briefs } = await loadCaseBriefs(
+      {
+        ...farmInput(),
+        items: [item('d1', ['u1', 'u1'])],
+        burstPeers: [{ detectionId: 'd1', userIds: ['u1', 'u2', 'u2'], truncated: true }],
+        includeUsage: true,
+      },
+      fake
+    );
+
+    expect(briefs[0].brief.members.map(member => member.userId)).toEqual(['u1', 'u2']);
+    expect(briefs[0].brief.usage).toMatchObject({ credits: 12, accountsWithUsage: 2, partial: true });
+  });
+
+  it('does not show an other bucket for the rounding difference between summation orders', async () => {
+    const fake = deps(FARM_ROWS);
+    fake.spendByUsers.mockResolvedValue({
+      u1: {
+        firstSpendAt: T0,
+        lastSpendAt: T0,
+        totalCredits: 0.1 + 0.2 + 0.3,
+        byModel: [0.1, 0.2, 0.3].map((credits, index) => ({ model: `model-${index}`, credits, events: 1 })),
+      },
+    });
+
+    const { briefs } = await loadCaseBriefs({ ...farmInput(), includeUsage: true }, fake);
+
+    expect(briefs[0].brief.usage?.otherCredits).toBe(0);
+  });
+
+  it('gives a case with no spend an empty usage summary', async () => {
+    const { briefs } = await loadCaseBriefs({ ...farmInput(), includeUsage: true }, deps(FARM_ROWS));
+
+    expect(briefs[0].brief.usage).toEqual({
+      credits: 0,
+      accountsWithUsage: 0,
+      firstUsageAt: null,
+      lastUsageAt: null,
+      models: [],
+      otherCredits: 0,
+      partial: false,
+    });
   });
 
   it('propagates a failed account read so the caller decides how to degrade', async () => {

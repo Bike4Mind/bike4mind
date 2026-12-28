@@ -49,9 +49,12 @@ describe('POST /api/admin/email/jobs/preview-recipients', () => {
     expect(body.recipients[0]).toEqual(people[0]);
   });
 
-  it('gives an API key the count and masked samples for an audience outside the staff domains', async () => {
+  it.each([
+    ['key', { apiKeyInfo: { scopes: ['email-campaigns:write'] } }],
+    ['Desktop', { headers: { 'user-agent': 'b4m-desktop/1.0.0' } }],
+  ])('gives a %s the count and masked samples outside the staff domains', async (_caller, extra) => {
     h.resolve.mockResolvedValue(people);
-    const body = await preview({ allUsers: true }, { apiKeyInfo: { scopes: ['email-campaigns:write'] } });
+    const body = await preview({ allUsers: true }, extra);
     expect(body).toMatchObject({ eligibleCount: 2, masked: true, internalOnly: false });
     expect(body.recipients).toEqual([
       { id: 'u1', type: 'user', email: 'j***@other.example' },

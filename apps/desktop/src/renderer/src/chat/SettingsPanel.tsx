@@ -839,7 +839,7 @@ function updatesEntry(controller: AppUpdateController): ConfigEntry {
     id: 'updates',
     icon: <DownloadIcon />,
     label: 'Updates',
-    summary: updateSummary(controller.state),
+    summary: controller.initialization ? '' : updateSummary(controller.state),
     description: 'Check for, download and install new versions of the app.',
     ...(attention ? { attention, attentionColor: 'primary' as const } : {}),
     control: <UpdateSettings controller={controller} />,
@@ -1110,7 +1110,7 @@ function SectionPage({
     <Stack spacing={single ? 2 : 3}>
       <PageHeading title={SECTION_LABEL[section]} intro={intro} />
       {/* About's row summary is the version line, which the intro does not repeat. */}
-      {single && single.summary !== intro && (
+      {single?.summary && single.summary !== intro && (
         <Typography level="body-sm" textColor="text.secondary" data-testid="config-entry-summary">
           {single.summary}
         </Typography>
@@ -1257,6 +1257,8 @@ function useFindShortcut(input: RefObject<HTMLInputElement | null>) {
  * pages by PAGE_ENTRIES, with a search across all of them. A query replaces the page with results.
  */
 export function SettingsScreen({
+  showAboutLink = true,
+  search,
   auth,
   section = 'general',
   setting,
@@ -1274,12 +1276,15 @@ export function SettingsScreen({
   /** Opens a page; the route drops `setting` with it. */
   onSection?: (section: SettingsSection) => void;
   onOpenSetting?: (link: { section: SettingsSection; setting: SettingId }) => void;
+  showAboutLink?: boolean;
+  search?: [query: string, setQuery: (query: string) => void];
   onClose: () => void;
 }) {
   const focus = section === 'privacy' ? importFocus : undefined;
   const { entries, appVersion } = useSettingsEntries(auth, focus);
   const glow = useAmbientGlow();
-  const [query, setQuery] = useState('');
+  const localSearch = useState('');
+  const [query, setQuery] = search ?? localSearch;
   const [highlightRequest, setHighlightRequest] = useState(0);
   const searchInput = useRef<HTMLInputElement>(null);
   const page = useRef<HTMLDivElement>(null);
@@ -1408,10 +1413,18 @@ export function SettingsScreen({
           >
             {LISTED_SECTIONS.map(navItem)}
           </List>
-          <Divider />
-          <List size="sm" aria-label="About" sx={{ flex: 'none', p: 0, '--ListItem-radius': 'var(--joy-radius-sm)' }}>
-            {navItem('about')}
-          </List>
+          {showAboutLink && (
+            <>
+              <Divider />
+              <List
+                size="sm"
+                aria-label="About"
+                sx={{ flex: 'none', p: 0, '--ListItem-radius': 'var(--joy-radius-sm)' }}
+              >
+                {navItem('about')}
+              </List>
+            </>
+          )}
         </Stack>
 
         <Box sx={{ flex: 1, minWidth: 0, overflowY: 'auto', scrollbarGutter: 'stable', ...thinScrollbarSx }}>

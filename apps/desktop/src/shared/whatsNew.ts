@@ -1,9 +1,9 @@
 import { z } from 'zod';
+import { ReleaseNoteCategorySchema, type ReleaseNoteCategory } from '@bike4mind/common';
 
-export const WHATS_NEW_CATEGORIES = ['new', 'improved', 'fixed'] as const;
-
-export const WhatsNewCategorySchema = z.enum(WHATS_NEW_CATEGORIES);
-export type WhatsNewCategory = z.infer<typeof WhatsNewCategorySchema>;
+export const WhatsNewCategorySchema = ReleaseNoteCategorySchema;
+export const WHATS_NEW_CATEGORIES = WhatsNewCategorySchema.options;
+export type WhatsNewCategory = ReleaseNoteCategory;
 
 export const WhatsNewEntrySchema = z.object({
   category: WhatsNewCategorySchema,
