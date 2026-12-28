@@ -6,7 +6,7 @@ import {
   personalEmailProviders,
   regionalPersonalEmailProviders,
 } from '@bike4mind/common';
-import { isPrivacyRelayDomain } from '@bike4mind/services/userService/disposableEmail';
+import { isPrivacyRelayDomain, signupDomain } from '@bike4mind/services/userService/disposableEmail';
 import { looksGeneratedLocalPart } from '@bike4mind/services/userService/signupRiskScore';
 import { truncateIp } from '../utils/ip';
 
@@ -90,6 +90,12 @@ export const CONSUMER_MAIL_DOMAINS: ReadonlySet<string> = new Set([
 
 export const isConsumerMailDomain = (domain: string): boolean =>
   CONSUMER_MAIL_DOMAINS.has(domain) || /^(hotmail|outlook|live|yahoo)\.[a-z.]+$/.test(domain);
+
+/** The registrable domain one person or organization controls; null for public mail and privacy relays. */
+export function privateMailDomain(email: string | null): string | null {
+  const domain = email ? signupDomain(email.trim().toLowerCase()) : null;
+  return domain && !isConsumerMailDomain(domain) && !isPrivacyRelayDomain(domain) ? domain : null;
+}
 
 export type EmailPatternSignals = {
   plusAddressed: boolean;

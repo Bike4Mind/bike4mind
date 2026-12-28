@@ -32,15 +32,16 @@ export type AlarmCategory = 'cost' | 'abuse' | 'jobs' | 'infra' | 'security';
 export const ALARM_CATEGORIES: readonly AlarmCategory[] = ['cost', 'abuse', 'jobs', 'infra', 'security'];
 
 /**
- * Extra data the relay loads before posting; see youngAccountSpendDetail.ts, providerSpendDetail.ts
- * and refusedRequestBurstDetail.ts.
+ * Extra data the relay loads before posting; see youngAccountSpendDetail.ts, providerSpendDetail.ts,
+ * refusedRequestBurstDetail.ts and newAccountKeysDetail.ts.
  */
-export type AlarmDetailKind = 'young-account-spend' | 'provider-spend' | 'refused-request-burst';
+export type AlarmDetailKind = 'young-account-spend' | 'provider-spend' | 'refused-request-burst' | 'new-account-keys';
 
 export type AlarmLinkKey =
   | 'ai-advisory'
   | 'campaign-evidence'
   | 'api-key-accounts'
+  | 'bulk-abuse-response'
   | 'signup-activity'
   | 'waf-block-list'
   | 'dlq-replay'
@@ -99,6 +100,8 @@ export const ADMIN_LINKS: Record<AlarmLinkKey, { label: string; path: string }> 
   'ai-advisory': { label: 'AI-flagged accounts', path: '/admin?tab=users&aiVerdict=abuse' },
   'campaign-evidence': { label: 'Campaign evidence', path: '/admin?tab=shadow-detections' },
   'api-key-accounts': { label: 'Accounts with API keys', path: '/admin?tab=users&keys=yes' },
+  // The Risk review page is where the bulk abuse response dialog opens for a selection of accounts.
+  'bulk-abuse-response': { label: 'Bulk abuse response', path: '/admin?tab=signup-risk-review' },
   'signup-activity': { label: 'Signup activity', path: '/admin?tab=users&signedUp=hour' },
   'waf-block-list': { label: 'WAF block list', path: '/admin?tab=security-dashboard' },
   'dlq-replay': { label: 'DLQ replay', path: adminDlqReplayPath() },
@@ -389,10 +392,11 @@ export const ALARM_CATALOG: Record<string, AlarmCatalogEntry> = {
     coverage:
       'The census counts persisted keys in a complete UTC hour, not distinct accounts or requests. Short-lived keys minted by the federated-app AI-token exchange are not counted here; they still count toward the global ApiKeyCreations burst alarm. CloudWatch evaluation times shown above are not the census creation interval. Deleted keys/accounts can be absent. AI-flagged accounts is a live queue of unreviewed detections from the last 24h, excluding suspended accounts; it is not matched to this metric. Check assessment timestamps and truncation in the evidence view. Empty results do not establish safety. Model scores are uncalibrated.',
     action:
-      'Read-only review: start with AI-flagged accounts and Campaign evidence, then open individual profiles. Use Accounts with API keys as a broader discovery view. Read key creation times, sign-ins, available request outcomes, credits and ledger activity for the relevant UTC interval. Record coverage gaps; missing events or zero displayed spend do not establish inactivity. Do not revoke keys or block accounts on this threshold or an AI score alone.',
+      'Read-only review: start with the accounts listed above, then AI-flagged accounts and Campaign evidence, and open individual profiles. Use Accounts with API keys as a broader discovery view. Read key creation times, sign-ins, available request outcomes, credits and ledger activity for the relevant UTC interval. Record coverage gaps; missing events or zero displayed spend do not establish inactivity. Do not revoke keys or block accounts on this threshold, a shared trait or an AI score alone. Once a review supports enforcement, Bulk abuse response acts on accounts selected in the Risk review queue; for accounts outside it, select them in the Users table and use its bulk actions.',
     handoff:
       'The responding operator owns triage: acknowledge in this Slack thread with an owner and next review time, or hand off to the backup responder. Escalate to the responsible abuse/security owner for attributable unauthorized activity, material spend or service impact. A metric recovery does not close the investigation.',
-    links: ['ai-advisory', 'campaign-evidence', 'api-key-accounts'],
+    links: ['ai-advisory', 'campaign-evidence', 'api-key-accounts', 'bulk-abuse-response'],
+    detail: 'new-account-keys',
   },
   'account-creation-metrics-missing': {
     title: 'The signup census did not run',
@@ -783,7 +787,7 @@ export function lookupCatalog(suffix: string): AlarmCatalogEntry | undefined {
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
-const formatClock = (d: Date) => `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+export const formatClock = (d: Date) => `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
 
 export function parseStateChangeTime(value: string): Date | undefined {
   const d = new Date((value ?? '').replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));

@@ -47,7 +47,8 @@ export function sharedUsernamePattern(
   return largest.size >= 2 ? largest : new Set();
 }
 
-function groupByDomain(accounts: readonly CampaignAccount[]): DomainGroup[] {
+/** Each non-public mail domain with its accounts, largest group first. */
+export function groupByDomain(accounts: readonly Pick<CampaignAccount, 'userId' | 'mailDomain'>[]): DomainGroup[] {
   const byDomain = new Map<string, Set<string>>();
   for (const { userId, mailDomain } of accounts) {
     if (mailDomain) byDomain.set(mailDomain, (byDomain.get(mailDomain) ?? new Set()).add(userId));
