@@ -185,6 +185,10 @@ describe('LocalExports', () => {
     expect(await exports.saveCopy(SCOPE, PRODUCTION, job.id, pick)).toBe(true);
     expect(pick).toHaveBeenCalledWith('Launch cut 16x9.mp4');
     expect(await readFile(target, 'utf8')).toBe('finished video');
+    pick.mockResolvedValue(join(root, 'gone', 'copy.mp4'));
+    await expect(exports.saveCopy(SCOPE, PRODUCTION, job.id, pick)).rejects.toThrow(
+      /^The copy could not be saved there\. Try another folder\.$/
+    );
   });
 
   it('clears work left by a run the app did not finish', async () => {

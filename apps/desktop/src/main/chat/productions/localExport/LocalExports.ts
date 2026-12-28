@@ -210,7 +210,17 @@ export class LocalExports {
     if (!target) return false;
     // Located again: the dialog can stay open for a long time.
     const { path } = await this.locate(scope, productionId, exportId);
-    if (target !== path) await copyFile(path, target);
+    if (target === path) return true;
+    try {
+      await copyFile(path, target);
+    } catch (error) {
+      this.deps.warn(`PRODUCTIONS: could not save a copy of an export: ${String(error)}`);
+      throw new LocalExportError(
+        (error as NodeJS.ErrnoException).code === 'ENOSPC'
+          ? 'There is not enough free space there to save the copy.'
+          : 'The copy could not be saved there. Try another folder.'
+      );
+    }
     return true;
   }
 

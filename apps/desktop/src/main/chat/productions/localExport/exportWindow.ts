@@ -1,6 +1,6 @@
 import { open, type FileHandle } from 'node:fs/promises';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { BrowserWindow, powerSaveBlocker, session } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc';
 import { PRODUCTION_EXPORT_MAX_TRANSFER_BYTES, type ProductionExportJob } from '@shared/productionExport';
@@ -27,15 +27,15 @@ export type RenderExport = (render: ExportRender) => Promise<void>;
 
 /** Whether the export window may load `url`: the app's own renderer files, its dev server, or inline data. */
 export function exportRequestAllowed(url: string, rendererRoot: string, devUrl?: string): boolean {
-  let parsed: URL;
   try {
-    parsed = new URL(url);
+    const parsed = new URL(url);
+    if (parsed.protocol === 'data:' || parsed.protocol === 'blob:') return true;
+    if (devUrl) return parsed.host === new URL(devUrl).host;
+    // Compared as paths: Chromium and Node escape characters such as "~" and "[" differently in a file URL.
+    return parsed.protocol === 'file:' && fileURLToPath(parsed).startsWith(`${rendererRoot}${sep}`);
   } catch {
     return false;
   }
-  if (parsed.protocol === 'data:' || parsed.protocol === 'blob:') return true;
-  if (devUrl) return parsed.host === new URL(devUrl).host;
-  return parsed.href.startsWith(`${pathToFileURL(rendererRoot).href}/`);
 }
 
 const isOffset = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;

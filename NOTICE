@@ -69,9 +69,8 @@ are subject to their respective licenses and copyright notices.
    - Files under MPL-2.0 can be combined with files under other licenses
    - Source code of MPL-licensed components must remain available
 
-   Note: As of the time of this NOTICE file creation, no MPL-licensed
-   dependencies were identified in the direct dependency tree. This section
-   is included for completeness and future-proofing.
+   Direct MPL-licensed dependencies, used unmodified:
+   - mediabunny (apps/desktop): https://github.com/Vanilagy/mediabunny
 
    Full MPL-2.0 license text: https://www.mozilla.org/en-US/MPL/2.0/
 
