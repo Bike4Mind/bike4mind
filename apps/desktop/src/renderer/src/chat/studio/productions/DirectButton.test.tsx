@@ -598,26 +598,14 @@ describe('DirectButton', () => {
       expect(text).toContain('No app screenshots were found');
     });
 
-    it('says local clips are written from the folder and what is sent to which model', async () => {
+    it('says local clips are written from the folder', async () => {
       const director = { model: 'Claude Opus 5', local: false, holdCredits: 100, sceneCredits: 50 };
       const pricing = { imageCredits: 10, videoModelIds: null, musicModelIds: null, director };
       const text = await localUse({ pricing, modes: { images: 'local', clips: 'local' } }, found);
       expect(text).toContain('writes each shot as its own scene');
       expect(text).toContain('plain template');
-      const sent = byTestId('studio-production-direct-folder-sent')?.textContent;
-      expect(sent).toContain('text excerpts');
-      expect(sent).toContain('scene frames');
-      expect(sent).toContain('usually hold secrets');
-      expect(sent).toContain('not uploaded to your Files');
-      expect(sent).toContain('contact sheets');
-      expect(sent).toContain('to Claude Opus 5 through Bike4Mind');
       expect(estimateText()).toBe('Estimated cost: about 300 credits');
       expect(document.body.textContent).not.toMatch(/nothing is (sent|uploaded)/i);
-    });
-
-    it('says a summary is sent when no scenes are written', async () => {
-      await localUse({}, found);
-      expect(byTestId('studio-production-direct-folder-sent')?.textContent).toContain('short summary');
     });
 
     it('is absent when every step is on the cloud', async () => {
@@ -649,13 +637,13 @@ describe('DirectButton', () => {
     const toggle = () => byTestId('studio-production-project-toggle-btn');
     const briefInput = () => byTestId('studio-production-project-brief-input') as HTMLTextAreaElement | null;
 
-    it('is closed by default, summarises what was found and still says what is sent', async () => {
+    it('is closed by default, summarises what was found and shows no send note', async () => {
       await open();
       expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
       expect(byTestId('studio-production-project-summary')?.textContent).toBe('Bike4Mind, 1 color, logo, screenshots');
       expect(briefInput()).toBeNull();
       expect(byTestId('studio-production-project-apply-btn')).toBeNull();
-      expect(byTestId('studio-production-direct-folder-sent')?.textContent).toContain('Directing sends');
+      expect(document.body.textContent).not.toContain('Directing sends');
     });
 
     it('keeps edits and ticks across close and reopen without rescanning', async () => {

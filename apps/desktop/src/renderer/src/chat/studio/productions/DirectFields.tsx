@@ -25,7 +25,6 @@ import {
   type DirectEstimate,
   type DirectLocalSteps,
   type DirectStepModes,
-  type DirectorPricing,
 } from '@shared/directSteps';
 import type {
   ProductionContextFile,
@@ -61,20 +60,6 @@ function localProjectUse(
 ): LocalProjectUse | undefined {
   if (makesLocalClips(modes, steps)) return 'authored';
   return runsLocally(modes, 'images') && state.localImageBackend === RENDERED_FRAMES_LABEL ? 'scenes' : undefined;
-}
-
-/** Exactly what of the linked folder reaches the director's model; must match tools/sceneTools.ts and projectKit.ts. */
-export function folderSentText(writesScenes: boolean, director?: DirectorPricing): string {
-  const model = director?.model ?? "the director's model";
-  const to = director?.local ? `${model}, your local model` : `${model} through Bike4Mind`;
-  if (!writesScenes) {
-    return `Directing sends the folder's path and a short summary (name, description, page text, colors, font, screenshot names) to ${to}.`;
-  }
-  return (
-    `Directing sends the folder's path, a short summary, file names, text excerpts, contact sheets of its images and scene frames to ${to}. ` +
-    'Files that usually hold secrets, ignored files and build output are skipped. ' +
-    'Scenes and clips are not uploaded to your Files.'
-  );
 }
 
 /** Where the run generates; null until chosen, when a saved local choice can no longer run here. */
@@ -233,7 +218,6 @@ export function runChoices(state: ProductionDirectState, steps: DirectorSteps, s
     localSteps,
     modes,
     runSteps,
-    writesScenes,
     localUse: localProjectUse(state, modes, runSteps),
     ...directEstimate(state.pricing, plan, runSteps, modes, writesScenes),
   };
@@ -378,36 +362,23 @@ export function DirectFields({
       {extra}
       {state && run && (
         <>
-          {(isAd || folder !== null) && (
-            <Stack spacing={0.75}>
-              {isAd && (
-                <Stack spacing={0.75} data-testid={`${idPrefix}-product`}>
-                  <Typography level="title-sm">Product context (optional)</Typography>
-                  <ProductContextField
-                    idPrefix={idPrefix}
-                    productionId={productionId}
-                    api={library}
-                    disabled={disabled}
-                    files={shown}
-                    folder={folder}
-                    {...(run.localUse ? { localUse: run.localUse } : {})}
-                    onChange={changeFiles}
-                    {...(onBusyChange ? { onBusyChange } : {})}
-                    onFolderChange={onFolder}
-                    onProjectBrief={onProjectBrief}
-                    {...(onProjectImported ? { onProjectImported } : {})}
-                  />
-                </Stack>
-              )}
-              {folder !== null && (
-                <Typography
-                  level="body-xs"
-                  sx={{ pt: 0.5, color: studioColor('text-muted') }}
-                  data-testid={`${idPrefix}-folder-sent`}
-                >
-                  {folderSentText(run.writesScenes, state.pricing.director)}
-                </Typography>
-              )}
+          {isAd && (
+            <Stack spacing={0.75} data-testid={`${idPrefix}-product`}>
+              <Typography level="title-sm">Product context (optional)</Typography>
+              <ProductContextField
+                idPrefix={idPrefix}
+                productionId={productionId}
+                api={library}
+                disabled={disabled}
+                files={shown}
+                folder={folder}
+                {...(run.localUse ? { localUse: run.localUse } : {})}
+                onChange={changeFiles}
+                {...(onBusyChange ? { onBusyChange } : {})}
+                onFolderChange={onFolder}
+                onProjectBrief={onProjectBrief}
+                {...(onProjectImported ? { onProjectImported } : {})}
+              />
             </Stack>
           )}
           <Stack spacing={0.75}>
