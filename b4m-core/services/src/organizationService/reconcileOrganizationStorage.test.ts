@@ -8,6 +8,7 @@ const adapters = (counter: number | null, truth: number, casResult = true) => ({
       setCurrentStorageIfUnchanged: vi.fn().mockResolvedValue(casResult),
     },
     fabFiles: { sumFileSizeByOrganizationId: vi.fn().mockResolvedValue(truth) },
+    orgArtifacts: { sumBytesByOrganizationId: vi.fn().mockResolvedValue(0) },
   },
 });
 

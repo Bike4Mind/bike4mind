@@ -5,8 +5,8 @@ export interface ReconcileOrganizationStorageAdapters {
   db: {
     organizations: Pick<IOrganizationRepository, 'findCurrentStorageSize' | 'setCurrentStorageIfUnchanged'>;
     fabFiles: Pick<IFabFileRepository, 'sumFileSizeByOrganizationId'>;
-    /** Artifact copies the organization owns, charged to the same counter. Omit only where none can exist. */
-    orgArtifacts?: { sumBytesByOrganizationId(organizationId: string): Promise<number> };
+    /** Artifact copies the organization owns, charged to the same counter. */
+    orgArtifacts: { sumBytesByOrganizationId(organizationId: string): Promise<number> };
   };
 }
 
@@ -36,7 +36,7 @@ export const reconcileOrganizationStorage = async (
       readCounter: () => db.organizations.findCurrentStorageSize(organizationId),
       readTruth: async () =>
         (await db.fabFiles.sumFileSizeByOrganizationId(organizationId)) +
-        ((await db.orgArtifacts?.sumBytesByOrganizationId(organizationId)) ?? 0),
+        (await db.orgArtifacts.sumBytesByOrganizationId(organizationId)),
       setIfUnchanged: (expected, next) => db.organizations.setCurrentStorageIfUnchanged(organizationId, expected, next),
     },
     repair
