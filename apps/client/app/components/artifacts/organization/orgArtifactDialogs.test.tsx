@@ -162,7 +162,7 @@ describe('UpdateOrgArtifactDialog', () => {
           }
     );
     h.post.mockResolvedValue(PREVIEW);
-    renderDialog(<UpdateOrgArtifactDialog artifact={COPY} baseVersion={4} {...handlers} />);
+    renderDialog(<UpdateOrgArtifactDialog artifact={COPY} baseVersion={3} {...handlers} />);
     return handlers;
   };
   const chooseArtifact = async () => {
@@ -171,6 +171,7 @@ describe('UpdateOrgArtifactDialog', () => {
     await waitFor(() => expect(screen.getByTestId('org-artifact-update-confirm-btn')).toBeEnabled());
   };
 
+  // The copy is already at version 4, so sending its latest instead of the one on screen fails here.
   it('sends the chosen artifact, its version and the version being replaced', async () => {
     const { onUpdated } = renderUpdate();
     expect(screen.getByTestId('org-artifact-update-confirm-btn')).toBeDisabled();
@@ -182,7 +183,7 @@ describe('UpdateOrgArtifactDialog', () => {
     fireEvent.click(screen.getByTestId('org-artifact-update-confirm-btn'));
 
     await waitFor(() => expect(onUpdated).toHaveBeenCalledWith(5));
-    expect(h.put).toHaveBeenCalledWith('/api/org-artifacts/copy-1', { artifactId: 'a-1', version: 6, baseVersion: 4 });
+    expect(h.put).toHaveBeenCalledWith('/api/org-artifacts/copy-1', { artifactId: 'a-1', version: 6, baseVersion: 3 });
   });
 
   it('says when the artifacts could not load, instead of finding none', async () => {
@@ -265,6 +266,14 @@ describe('OrgArtifactAccessDialog', () => {
     fireEvent.click(await screen.findByTestId('org-artifact-access-member-u-2'));
     const options = within(await screen.findByRole('listbox')).getAllByRole('option');
     expect(options.map(option => option.textContent)).toEqual(['No access', 'Can view', 'Can edit']);
+  });
+
+  it('only offers to lower access for everyone while sharing is off', async () => {
+    h.get.mockResolvedValue({ data: { everyoneRole: 'view', members: [] } });
+    renderDialog(<OrgArtifactAccessDialog artifact={COPY} isSharingOn={false} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId('org-artifact-access-everyone-select'));
+    const options = within(await screen.findByRole('listbox')).getAllByRole('option');
+    expect(options.map(option => option.textContent)).toEqual(['No access', 'Can view']);
   });
 
   it('never offers Can manage to everyone', async () => {

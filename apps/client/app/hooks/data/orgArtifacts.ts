@@ -178,7 +178,7 @@ export function useOrgArtifactMutations() {
     restore: useMutation({
       mutationFn: (id: string) => api.post(`${pathOf(id)}/restore`),
       onError: sayWhy('Could not restore this artifact'),
-      onSettled: () => refresh(),
+      onSettled: (_data, _error, id) => refresh(id),
     }),
     deleteEarlierVersions: useMutation({
       mutationFn: (id: string) => api.delete(`${pathOf(id)}/versions`),

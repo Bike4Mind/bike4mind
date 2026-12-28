@@ -110,8 +110,10 @@ function OrgArtifactContent({
   const { undo, remove, restore, deleteEarlierVersions } = useOrgArtifactMutations();
   const closeDialog = () => setDialog(null);
 
-  const canManage = artifact.role === 'manage';
-  const canUpdate = isSharingOn && artifact.role !== 'view';
+  // Managers can still open a deleted copy, but only to restore it.
+  const isDeleted = artifact.deletedAt !== null;
+  const canManage = !isDeleted && artifact.role === 'manage';
+  const canUpdate = !isDeleted && isSharingOn && artifact.role !== 'view';
   const updatedByName = artifact.updatedBy?.name ?? 'someone';
   const hasNewerVersion = latest.version !== shown.version;
 
@@ -153,6 +155,28 @@ function OrgArtifactContent({
     });
 
   const renderNotice = () => {
+    if (isDeleted) {
+      return (
+        <OrgArtifactNotice
+          data-testid="org-artifact-deleted-notice"
+          title={`Deleted ${dayjs(artifact.deletedAt).fromNow()}`}
+          detail="Only people who can manage this can open it. You can restore it for 30 days after it was deleted."
+          action={
+            <Button
+              size="sm"
+              variant="outlined"
+              loading={restore.isPending}
+              onClick={() =>
+                restore.mutate(artifact.id, { onSuccess: () => toast.success(`Restored "${artifact.title}"`) })
+              }
+              data-testid="org-artifact-restore-btn"
+            >
+              Restore
+            </Button>
+          }
+        />
+      );
+    }
     if (hasNewerVersion) {
       return (
         <OrgArtifactNotice
@@ -313,7 +337,7 @@ function OrgArtifactContent({
       {renderNotice()}
       <OrgArtifactFrame title={artifact.title} document={shown.document} />
 
-      {dialog === 'update' && (
+      {dialog === 'update' && canUpdate && (
         <UpdateOrgArtifactDialog
           artifact={artifact}
           baseVersion={shown.version}
@@ -331,7 +355,7 @@ function OrgArtifactContent({
         <OrgArtifactAccessDialog artifact={artifact} isSharingOn={isSharingOn} onClose={closeDialog} />
       )}
       <OrgArtifactConfirmDialog
-        open={dialog === 'delete'}
+        open={dialog === 'delete' && canManage}
         title="Delete the organization's copy?"
         detail="You can restore it for 30 days."
         pending={remove.isPending}
@@ -340,7 +364,7 @@ function OrgArtifactContent({
         data-testid="org-artifact-delete-dialog"
       />
       <OrgArtifactConfirmDialog
-        open={dialog === 'deleteVersions'}
+        open={dialog === 'deleteVersions' && canManage}
         title="Delete earlier versions?"
         detail="The current version stays. This can't be undone."
         pending={deleteEarlierVersions.isPending}

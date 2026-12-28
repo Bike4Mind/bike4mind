@@ -31,7 +31,9 @@ vi.mock('@client/app/components/artifacts/organization/OrgArtifactFrame', () => 
 }));
 vi.mock('@client/app/components/artifacts/organization/UpdateOrgArtifactDialog', () => ({
   UpdateOrgArtifactDialog: ({ baseVersion, onUpdated }: { baseVersion: number; onUpdated: (v: number) => void }) => (
-    <button data-testid="fake-update" onClick={() => onUpdated(baseVersion + 1)} />
+    <button data-testid="fake-update" onClick={() => onUpdated(baseVersion + 1)}>
+      replaces version {baseVersion}
+    </button>
   ),
 }));
 
@@ -114,6 +116,44 @@ describe('the organization artifact page', () => {
     fireEvent.click(screen.getByTestId('org-artifact-show-latest-btn'));
     await waitFor(() => expect(screen.getByTestId('frame')).toHaveTextContent('version 2'));
     expect(screen.queryByTestId('org-artifact-newer-notice')).not.toBeInTheDocument();
+  });
+
+  it('updates from the version on screen, not a newer one the reader has not seen', async () => {
+    h.get.mockResolvedValue(copy(1));
+    const { reload } = renderPage();
+    await screen.findByTestId('frame');
+    h.get.mockResolvedValue(copy(2));
+    await reload();
+    await screen.findByTestId('org-artifact-newer-notice');
+    fireEvent.click(screen.getByTestId('org-artifact-update-btn'));
+    expect(screen.getByTestId('fake-update')).toHaveTextContent('replaces version 1');
+  });
+
+  it('shows a deleted copy as deleted, with Restore as its only action', async () => {
+    h.get.mockResolvedValue(copy(1, { deletedAt: new Date().toISOString() }));
+    renderPage();
+    expect(await screen.findByTestId('org-artifact-deleted-notice')).toHaveTextContent('Deleted a few seconds ago');
+    ['update', 'access', 'more'].forEach(name =>
+      expect(screen.queryByTestId(`org-artifact-${name}-btn`)).not.toBeInTheDocument()
+    );
+
+    h.post.mockResolvedValue({});
+    h.get.mockResolvedValue(copy(1));
+    fireEvent.click(screen.getByTestId('org-artifact-restore-btn'));
+    expect(await screen.findByTestId('org-artifact-update-btn')).toBeInTheDocument();
+    expect(h.post).toHaveBeenCalledWith('/api/org-artifacts/copy-1/restore');
+    expect(screen.queryByTestId('org-artifact-deleted-notice')).not.toBeInTheDocument();
+    expect(h.toastSuccess).toHaveBeenCalledWith('Restored "Quarterly plan"');
+  });
+
+  it('closes an open dialog when someone else deletes the copy', async () => {
+    h.get.mockResolvedValue(copy(1));
+    const { reload } = renderPage();
+    fireEvent.click(await screen.findByTestId('org-artifact-update-btn'));
+    h.get.mockResolvedValue(copy(1, { deletedAt: new Date().toISOString() }));
+    await reload();
+    expect(await screen.findByTestId('org-artifact-deleted-notice')).toBeInTheDocument();
+    expect(screen.queryByTestId('fake-update')).not.toBeInTheDocument();
   });
 
   it('shows an update at once and can undo exactly that version', async () => {
