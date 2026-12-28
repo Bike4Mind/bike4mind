@@ -67,7 +67,7 @@ describe('sanitizeCss', () => {
   });
 
   it('gives up on far more styling than a real page has', () => {
-    expect(sheet('a,'.repeat(300_000))).toEqual({ css: '', outsideReferences: 1 });
+    expect(sheet('a,'.repeat(300_000))).toEqual({ css: '', outsideReferences: 0, tooLarge: true });
   });
 
   it('counts each outside reference once and keeps the rest of the rule', () => {

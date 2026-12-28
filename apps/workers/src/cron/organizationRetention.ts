@@ -21,11 +21,15 @@ export async function handler() {
 }
 
 export async function runOrganizationRetention() {
-  const deadline = Date.now() + 120_000;
+  const startedAt = Date.now();
+  const deadline = startedAt + 120_000;
+  // The function is stopped at 180 seconds. The steps' own limits add up to this, so each one gets its turn.
+  const stepsDeadline = startedAt + 165_000;
+  const stepDeadline = (limitMs: number) => Math.min(stepsDeadline, Date.now() + limitMs);
   let failures = 0;
   let fileCleanupFailed = false;
   try {
-    await retryGeneratedFileCleanup({ deadline });
+    await retryGeneratedFileCleanup({ deadline: stepDeadline(90_000) });
   } catch (error) {
     Logger.globalInstance.error('Generated Files retention cleanup batch failed', { error });
     fileCleanupFailed = true;
@@ -33,7 +37,7 @@ export async function runOrganizationRetention() {
   let temporarySessionFailures = 0;
   try {
     ({ failed: temporarySessionFailures } = await cleanupExpiredTemporarySessions({
-      deadline: Date.now() + 45_000,
+      deadline: stepDeadline(45_000),
     }));
   } catch (error) {
     Logger.globalInstance.error('Temporary session cleanup batch failed', { error });
@@ -41,14 +45,14 @@ export async function runOrganizationRetention() {
   }
   let orgArtifactFailures = 0;
   try {
-    ({ failed: orgArtifactFailures } = await cleanupOrgArtifacts({ deadline: Date.now() + 20_000 }));
+    ({ failed: orgArtifactFailures } = await cleanupOrgArtifacts({ deadline: stepDeadline(20_000) }));
   } catch (error) {
     Logger.globalInstance.error('Organization artifact cleanup batch failed', { error });
     orgArtifactFailures = 1;
   }
   let liveDocumentFailures = 0;
   try {
-    ({ failed: liveDocumentFailures } = await cleanupLiveDocuments({ deadline: Date.now() + 10_000 }));
+    ({ failed: liveDocumentFailures } = await cleanupLiveDocuments({ deadline: stepDeadline(10_000) }));
   } catch (error) {
     Logger.globalInstance.error('Live document cleanup batch failed', { error });
     liveDocumentFailures = 1;

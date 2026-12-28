@@ -1,9 +1,14 @@
-import * as csstree from 'css-tree';
+/// <reference path="./cssTreeEntries.d.ts" />
+// Not the root entry: it reads a data file from its own package while loading, which no bundle has beside it.
+import { tokenize as readTokens, tokenTypes } from 'css-tree/tokenizer';
+import { ident, string as cssString, url } from 'css-tree/utils';
 
 export type SanitizedCss = {
   css: string;
   /** How many references to something outside the document were taken out. */
   outsideReferences: number;
+  /** Set when the styling was dropped whole for its size or nesting, not for what it refers to. */
+  tooLarge?: true;
 };
 
 type Token = { type: number; text: string };
@@ -11,7 +16,7 @@ type Token = { type: number; text: string };
 const {
   AtKeyword, BadUrl, Comment, Function: FunctionToken, LeftCurlyBracket, LeftParenthesis, LeftSquareBracket,
   RightCurlyBracket, RightParenthesis, RightSquareBracket, Semicolon, String: StringToken, Url, WhiteSpace,
-} = csstree.tokenTypes; // prettier-ignore
+} = tokenTypes; // prettier-ignore
 
 /** The token that closes each token that opens something. */
 const CLOSERS = new Map<number, number>([
@@ -40,8 +45,6 @@ const MAX_TOKENS = 500_000;
 
 const REMOVED_AT_RULES = new Set(['import', 'namespace', 'charset', 'document', '-moz-document']);
 
-const NOTHING_KEPT: SanitizedCss = { css: '', outsideReferences: 1 };
-
 /**
  * Keep the styling and drop every reference to something outside the document: imports, remote images and
  * remote fonts.
@@ -52,7 +55,9 @@ const NOTHING_KEPT: SanitizedCss = { css: '', outsideReferences: 1 };
  */
 export function sanitizeCss(source: string): SanitizedCss {
   const tokens = tokenize(source);
-  if (tokens.length > MAX_TOKENS || tokens.some(isDisguisedUrl) || nestingOf(tokens) > MAX_NESTING) return NOTHING_KEPT;
+  if (tokens.length > MAX_TOKENS) return { css: '', outsideReferences: 0, tooLarge: true };
+  if (tokens.some(isDisguisedUrl)) return { css: '', outsideReferences: 1 };
+  if (nestingOf(tokens) > MAX_NESTING) return { css: '', outsideReferences: 0, tooLarge: true };
 
   let css = '';
   let outsideReferences = 0;
@@ -63,7 +68,7 @@ export function sanitizeCss(source: string): SanitizedCss {
     if (type === Comment) {
       // Not simply removed: a comment also keeps its neighbours from joining into one word.
       css += '/**/';
-    } else if (type === BadUrl || (type === Url && !KEPT_ADDRESS.test(csstree.url.decode(text).trim()))) {
+    } else if (type === BadUrl || (type === Url && !KEPT_ADDRESS.test(url.decode(text).trim()))) {
       css += EMPTY_URL;
       outsideReferences += 1;
     } else if (type === AtKeyword && REMOVED_AT_RULES.has(nameOf(text.slice(1)))) {
@@ -92,14 +97,14 @@ export function sanitizeCss(source: string): SanitizedCss {
 function tokenize(source: string): Token[] {
   const text = source.replace(/^\uFEFF+/, '');
   const tokens: Token[] = [];
-  csstree.tokenize(text, (type, start, end) => {
+  readTokens(text, (type, start, end) => {
     if (tokens.length <= MAX_TOKENS) tokens.push({ type, text: text.slice(start, end) });
   });
   return tokens;
 }
 
 /** The name without escapes, in lower case. */
-const nameOf = (text: string): string => csstree.ident.decode(text).toLowerCase();
+const nameOf = (text: string): string => ident.decode(text).toLowerCase();
 
 /** Browsers disagree on which characters beyond ASCII may be part of a name, so only what follows them counts. */
 const functionName = (text: string): string => nameOf(text.slice(0, -1)).replace(/^.*[^\0-\x7f]/s, '');
@@ -122,7 +127,7 @@ function mayNameOutsideAddress(tokens: Token[], start: number, end: number): boo
     const { type, text } = tokens[index];
     if (type === WhiteSpace || type === Comment) continue;
     if (type === FunctionToken && LATE_VALUE_FUNCTION.test(functionName(text))) return true;
-    if (type === StringToken && !KEPT_ADDRESS.test(csstree.string.decode(text).trim())) {
+    if (type === StringToken && !KEPT_ADDRESS.test(cssString.decode(text).trim())) {
       // image-set("..." type("image/png")): a file type, not an address.
       if (before.type !== FunctionToken || functionName(before.text) !== 'type') return true;
     }

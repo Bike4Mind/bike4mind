@@ -218,9 +218,38 @@ describe('explicit organization retention on disposable data', () => {
       }))
     );
     await message(await notebook(orgId));
-    expect(await cleanupOrganizationRetention(orgId, options())).toMatchObject({ chats: 1, files: 25 });
-    // The files' backlog is nearly gone, so the documents get their turn.
-    expect((await cleanupOrganizationRetention(orgId, options())).files).toBeGreaterThan(5);
+    // 25 of the files and 25 of the documents.
+    expect(await cleanupOrganizationRetention(orgId, options())).toMatchObject({ chats: 1, files: 50 });
+  });
+  it('erases an expired document while fifty files keep failing', async () => {
+    await Organization.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(orgId) },
+      { $set: { retentionPolicy: { chats: null, files: 1, media: null } } }
+    );
+    for (let i = 0; i < 50; i++) await file(orgId);
+    await LiveDocumentModel.collection.insertOne({
+      organizationId: orgId,
+      title: 'Agenda',
+      createdBy: ownerId,
+      everyoneRole: null,
+      createdAt: old,
+      updatedAt: old,
+      deletedAt: null,
+      deletedBy: null,
+    });
+    const create = OrganizationAuditEventModel.create.bind(OrganizationAuditEventModel);
+    const audit = vi.spyOn(OrganizationAuditEventModel, 'create').mockImplementation((async (...args: unknown[]) => {
+      const { targetId } = args[0] as { targetId: string };
+      if (targetId.startsWith('files:') && !targetId.includes('live_document')) throw new Error('audit down');
+      return (create as (...a: unknown[]) => unknown)(...args);
+    }) as never);
+    try {
+      expect(await cleanupOrganizationRetention(orgId, options())).toEqual({ chats: 0, files: 1, media: 0 });
+    } finally {
+      audit.mockRestore();
+    }
+    expect(await LiveDocumentModel.countDocuments({})).toBe(0);
+    expect(await FabFile.countDocuments({ deletedAt: null })).toBe(50);
   });
   it('does nothing for forever or absent policies', async () => {
     await message(await notebook(orgId));

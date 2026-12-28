@@ -253,16 +253,17 @@ export async function cleanupOrganizationRetention(
   }
 
   // Earlier versions of the organization's artifact copies follow the uploaded files policy. The current
-  // version stays: it is in use, and the organization deletes it itself.
+  // version stays: it is in use, and the organization deletes it itself. These and the documents below each get
+  // a share of their own on top of the batch, so failing files cannot use it up and they never take from chats.
   const versionCutoff = retentionCutoff(policy.files, now);
-  if (versionCutoff && remaining > 0 && Date.now() < deadline) {
+  if (versionCutoff && Date.now() < deadline) {
     const expired = await findExpiredOrgArtifactVersions({
       cutoff: versionCutoff,
       organizationId,
-      limit: Math.min(remaining, phaseLimit),
+      limit: phaseLimit,
     });
     for (const row of expired) {
-      if (Date.now() >= deadline || remaining-- <= 0) break;
+      if (Date.now() >= deadline) break;
       try {
         counts.files += await withTransaction(async session => {
           await lockPolicy(organizationId, version);
@@ -277,19 +278,16 @@ export async function cleanupOrganizationRetention(
   }
 
   // Documents follow the uploaded files policy too, aged by their last edit.
-  // They use what the files left over, never the share kept for the chats and generated media below.
-  const reservedForLater = phaseLimit * (Number(policy.chats !== null) + Number(policy.media !== null));
-  const documentLimit = Math.min(phaseLimit, remaining - reservedForLater);
-  if (versionCutoff && documentLimit > 0 && Date.now() < deadline) {
+  if (versionCutoff && Date.now() < deadline) {
     const expired = expiredLiveDocumentFilter(organizationId, versionCutoff);
     const documents = await LiveDocumentModel.find(expired)
       .select('_id')
       .sort({ updatedAt: 1, _id: 1 })
-      .limit(documentLimit)
+      .limit(phaseLimit)
       .maxTimeMS(Math.max(1, Math.min(RETENTION_QUERY_MS, deadline - Date.now())))
       .lean();
     for (const { _id } of documents) {
-      if (Date.now() >= deadline || remaining-- <= 0) break;
+      if (Date.now() >= deadline) break;
       const documentId = String(_id);
       try {
         const erased = await withTransaction(async session => {

@@ -12,6 +12,8 @@ export type CleanOrgArtifactHtml = {
     interactive: boolean;
     missingImages: number;
     missingStyles: number;
+    /** Styling dropped whole for being too large, as opposed to coming from outside the page. */
+    oversizedStyles: number;
   };
 };
 
@@ -172,11 +174,17 @@ function parseWithinLimits(source: string, deadline: number): cheerio.CheerioAPI
 
 function cleanOnce(source: string, deadline: number): CleanOrgArtifactHtml {
   const $ = parseWithinLimits(source, deadline);
-  const notes: CleanOrgArtifactHtml['notes'] = { interactive: false, missingImages: 0, missingStyles: 0 };
+  const notes: CleanOrgArtifactHtml['notes'] = {
+    interactive: false,
+    missingImages: 0,
+    missingStyles: 0,
+    oversizedStyles: 0,
+  };
 
   const cleanCss = (css: string): string => {
     const cleaned = sanitizeCss(css);
     notes.missingStyles += cleaned.outsideReferences;
+    if (cleaned.tooLarge) notes.oversizedStyles += 1;
     return cleaned.css;
   };
 

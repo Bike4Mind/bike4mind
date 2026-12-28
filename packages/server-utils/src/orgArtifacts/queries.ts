@@ -25,7 +25,7 @@ import {
   loadSharingOrganization,
   orgArtifactNotFound,
 } from './access';
-import { orgArtifactEraseCutoff } from './changes';
+import { orgArtifactEraseCutoff } from './eraseCutoff';
 import { prepareOrgArtifactFrame } from './orgArtifactHtml';
 import { listMembersWithAccess, loadPeople } from './people';
 import { refusingTooComplex, readOrgArtifactSource, type OrgArtifactSource } from './source';

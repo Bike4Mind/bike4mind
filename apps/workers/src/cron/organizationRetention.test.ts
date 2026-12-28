@@ -99,6 +99,39 @@ describe('organization retention schedule', () => {
     });
   });
 
+  it('keeps every step inside the time limit when each one uses all it is given', async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      const steps = [h.fileCleanup, h.temporaryCleanup, h.orgArtifactCleanup, h.liveDocumentCleanup];
+      const allowed: number[] = [];
+      for (const step of steps)
+        step.mockImplementation(async ({ deadline }: { deadline: number }) => {
+          allowed.push(deadline - Date.now());
+          vi.setSystemTime(deadline);
+          return { failed: 0 };
+        });
+      await runOrganizationRetention();
+      expect(allowed).toEqual([90_000, 45_000, 20_000, 10_000]);
+      expect(Date.now() - startedAt).toBeLessThan(180_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shortens the later steps when an earlier one overruns', async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now();
+      h.fileCleanup.mockImplementation(async () => void vi.setSystemTime(startedAt + 150_000));
+      await runOrganizationRetention();
+      expect(h.temporaryCleanup).toHaveBeenCalledWith({ deadline: startedAt + 165_000 });
+      expect(h.orgArtifactCleanup).toHaveBeenCalledWith({ deadline: startedAt + 165_000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sweeps expired temporary sessions on every run', async () => {
     await runOrganizationRetention();
     expect(h.temporaryCleanup).toHaveBeenCalledExactlyOnceWith({ deadline: expect.any(Number) });

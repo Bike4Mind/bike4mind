@@ -59,7 +59,12 @@ export type OrgArtifactSummary = {
 export type OrgArtifactDocument = { html: string; links: string[] };
 
 /** What cleaning left out of the copy. */
-export type OrgArtifactNotes = { interactive: boolean; missingImages: number; missingStyles: number };
+export type OrgArtifactNotes = {
+  interactive: boolean;
+  missingImages: number;
+  missingStyles: number;
+  oversizedStyles: number;
+};
 
 export type OrgArtifactListResponse = {
   /** Organizations the caller can share with now. */

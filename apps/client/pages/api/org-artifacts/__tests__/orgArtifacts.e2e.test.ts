@@ -420,7 +420,7 @@ describe('sharing', () => {
     ]);
     const body = { artifactId: id, organizationId: world.orgId };
     const shown = await call<OrgArtifactPreviewResponse>(preview, 'POST', as('sharer'), { body });
-    expect(shown.data.notes).toEqual({ interactive: true, missingImages: 1, missingStyles: 0 });
+    expect(shown.data.notes).toEqual({ interactive: true, missingImages: 1, missingStyles: 0, oversizedStyles: 0 });
 
     const { data } = await share('sharer', id);
     const [copy, stored] = await Promise.all([

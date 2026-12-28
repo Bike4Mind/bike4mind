@@ -5,7 +5,7 @@ import { OrgArtifactVersionModel } from '@bike4mind/database/models/content/OrgA
 import { withTransaction } from '@bike4mind/db-core';
 import { Logger } from '@bike4mind/observability';
 import type { PipelineStage } from 'mongoose';
-import { orgArtifactEraseCutoff } from './changes';
+import { orgArtifactEraseCutoff } from './eraseCutoff';
 import { deleteOrgArtifactVersions } from './versions';
 
 const DAY_MS = 86_400_000;

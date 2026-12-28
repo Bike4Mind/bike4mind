@@ -1,6 +1,5 @@
 import {
   ORG_ARTIFACT_MAX_VERSIONS,
-  ORG_ARTIFACT_RESTORE_DAYS,
   ORG_ARTIFACT_ROLES,
   organizationMemberRole,
   type IUserDocument,
@@ -29,11 +28,10 @@ import {
   loadSharingOrganization,
   orgArtifactNotFound,
 } from './access';
+import { orgArtifactEraseCutoff } from './eraseCutoff';
 import { loadPeople, UNKNOWN_PERSON } from './people';
 import { readOrgArtifactSource, type OrgArtifactSource } from './source';
 import { deleteOrgArtifactVersions } from './versions';
-
-const DAY_MS = 86_400_000;
 
 const audit = (
   user: { id: string },
@@ -286,9 +284,6 @@ export async function deleteOrgArtifact(user: IUserDocument, id: string): Promis
     await audit(user, { id: String(artifact._id), organizationId: artifact.organizationId }, 'org_artifact.deleted');
   });
 }
-
-export const orgArtifactEraseCutoff = (now = new Date()) =>
-  new Date(now.getTime() - ORG_ARTIFACT_RESTORE_DAYS * DAY_MS);
 
 export async function restoreOrgArtifact(user: IUserDocument, id: string): Promise<void> {
   await withTransaction(async session => {

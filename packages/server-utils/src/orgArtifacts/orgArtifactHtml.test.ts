@@ -25,7 +25,7 @@ describe('cleanOrgArtifactHtml', () => {
     ]) {
       expect(html).toContain(kept);
     } // prettier-ignore
-    expect(notes).toEqual({ interactive: false, missingImages: 0, missingStyles: 0 });
+    expect(notes).toEqual({ interactive: false, missingImages: 0, missingStyles: 0, oversizedStyles: 0 });
   });
 
   it.each([
@@ -105,7 +105,12 @@ describe('cleanOrgArtifactHtml', () => {
     ['line breaks at the start of a code block', '<pre>\n\n\nfoo</pre>'],
   ])('keeps %s', (_, source) => {
     expect(clean(source)).toBe(`<html><head></head><body>${source}</body></html>`);
-    expect(cleanOrgArtifactHtml(source).notes).toEqual({ interactive: false, missingImages: 0, missingStyles: 0 });
+    expect(cleanOrgArtifactHtml(source).notes).toEqual({
+      interactive: false,
+      missingImages: 0,
+      missingStyles: 0,
+      oversizedStyles: 0,
+    });
   });
 
   it.each([
@@ -128,7 +133,7 @@ describe('cleanOrgArtifactHtml', () => {
   it('counts an outside picture in a drawing, and ignores an image with no address', () => {
     expect(cleanOrgArtifactHtml('<svg><image href="https://x.test/a"/></svg><img alt="">')).toEqual({
       html: '<html><head></head><body><svg></svg></body></html>',
-      notes: { interactive: false, missingImages: 1, missingStyles: 0 },
+      notes: { interactive: false, missingImages: 1, missingStyles: 0, oversizedStyles: 0 },
     });
   });
 
@@ -151,7 +156,7 @@ describe('cleanOrgArtifactHtml', () => {
       `<link rel="stylesheet" href="https://x.test/a.css"><style>@font-face{font-family:A;src:url(https://x.test/f)}</style>
        <img src="https://x.test/1" alt="Sales"><img src="/files/2"><img src="${PNG}">`
     );
-    expect(notes).toEqual({ interactive: false, missingImages: 2, missingStyles: 2 });
+    expect(notes).toEqual({ interactive: false, missingImages: 2, missingStyles: 2, oversizedStyles: 0 });
     expect(html.match(/Image not included/g)).toHaveLength(2);
     expect(html).toContain('title="Sales"');
   });
@@ -186,7 +191,7 @@ describe('cleanOrgArtifactHtml', () => {
     const once = clean(source);
     expect(cleanOrgArtifactHtml(once)).toEqual({
       html: once,
-      notes: { interactive: false, missingImages: 0, missingStyles: 0 },
+      notes: { interactive: false, missingImages: 0, missingStyles: 0, oversizedStyles: 0 },
     });
   });
 
@@ -277,6 +282,10 @@ describe('cleanOrgArtifactHtml', () => {
 
   it('survives styling nested far deeper than a real page', () => {
     const deep = 'f('.repeat(5_000);
+    expect(cleanOrgArtifactHtml(`<style>${'a,'.repeat(300_000)}</style>`).notes).toMatchObject({
+      missingStyles: 0,
+      oversizedStyles: 1,
+    });
     expect(() =>
       clean(
         `<p style="a:${deep}">x</p><svg><path fill="${deep}"/></svg><style>${'@media screen{'.repeat(5_000)}</style>`
