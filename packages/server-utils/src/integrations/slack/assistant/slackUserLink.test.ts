@@ -34,6 +34,9 @@ describe('loadSlackUserLink', () => {
       workspaceName: 'Acme',
       encryptedUserToken: 'sealed',
       installation: { slackAppId: 'A1', slackTeamId: 'T1' },
+      workspaceDomain: null,
+      displayName: null,
+      linkedAt: null,
     });
   });
 

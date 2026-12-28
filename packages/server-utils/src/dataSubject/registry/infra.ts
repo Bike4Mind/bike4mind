@@ -1,5 +1,5 @@
 import type { DataHolderRegistry } from '../types';
-import { AUDIT_LOG, EMAIL_SUPPRESSION, expiresAfterTtl } from './retention';
+import { AUDIT_LOG, EMAIL_SUPPRESSION, TEMPORARY_SETTING_CHANGE, expiresAfterTtl } from './retention';
 
 export const infraHolders = {
   // Historical rows remain until their existing TTL, with erased actors anonymized immediately.
@@ -262,10 +262,19 @@ export const infraHolders = {
     references: [{ path: 'ownerId', matchBy: 'userId', action: 'deleteDocument' }],
     unrelatedPaths: ['shared'],
   },
+  // Platform configuration. A staff address in a notification setting is not erased per person: the operator maintains it.
   AdminSettings: {
-    kind: 'noUserData',
-    // Not erased per person: a staff address in a notification setting is operator configuration.
-    note: 'Platform configuration. Some settings hold staff email addresses (alert recipients), which the operator maintains.',
+    kind: 'holder',
+    references: [
+      {
+        path: 'temporaryChange.setBy.userId',
+        matchBy: 'userId',
+        action: 'retain',
+        ...TEMPORARY_SETTING_CHANGE,
+        identifies: ['temporaryChange.setBy.name'],
+        exportScope: 'reference',
+      },
+    ],
   },
   AdminSupportAccessAuditLog: {
     kind: 'holder',

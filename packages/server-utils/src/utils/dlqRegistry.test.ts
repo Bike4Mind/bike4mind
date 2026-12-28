@@ -57,6 +57,7 @@ const mockDlqUrls = vi.hoisted(() => ({
       'spend-monitor',
       'signup-grant-held-release',
       'tor-exit-refresh',
+      'temporary-settings-sweep',
       'revenue-snapshot',
       'subscription-reconciliation',
       'account-deletion-sweep',

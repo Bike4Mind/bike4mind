@@ -14,6 +14,8 @@ import {
   type AccountCampaignGroup,
   completionSequenceEvidenceSchema,
   completionSynchronyEvidenceSchema,
+  detectionDirectAccounts,
+  isSameAccountGroup,
   type CompletionSynchronyEvidence,
   REVIEW_ONLY_COMPLETION_DETECTORS,
   MEASURED_NO_ACTION_SHADOW_DETECTORS,
@@ -168,11 +170,6 @@ const CAMPAIGN_REOPEN_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 const directUserIds = (group: AccountCampaignGroup) =>
   group.members.filter(member => member.membership === 'direct').map(member => member.userId);
 
-/** The accounts a detection is about: a campaign's direct members, or everyone a detector without a group names. */
-const directMembersOf = (record: Pick<LeanShadowDetection, 'group' | 'userIds'>): string[] => [
-  ...new Set(record.group ? directUserIds(record.group) : (record.userIds ?? [])),
-];
-
 /** Recent records sharing a direct member that one sweep's group is matched against. */
 const CAMPAIGN_MATCH_CANDIDATES = 20;
 
@@ -190,8 +187,8 @@ const STILL_ACTIVE_MAX_TIME_MS = 5_000;
 const FLAGGED_BY_OTHERS_MAX_TIME_MS = 20_000;
 
 /**
- * The record a re-observed group continues: the one sharing the most direct members, provided they are
- * at least two and at least half of the smaller direct set. Two clusters that meet at one account, or a
+ * The record a re-observed group continues: the one sharing the most direct members, provided the
+ * two are the same group (isSameAccountGroup). Two clusters that meet at one account, or a
  * group that drifted to new accounts, get records of their own. Candidates come newest first, so a tie
  * goes to the newest.
  */
@@ -202,7 +199,7 @@ function matchingCampaignRecord(candidates: LeanShadowDetection[], direct: strin
     if (!record.group) continue;
     const recordDirect = directUserIds(record.group);
     const overlap = recordDirect.filter(userId => directSet.has(userId)).length;
-    const continues = overlap >= 2 && overlap * 2 >= Math.min(direct.length, recordDirect.length);
+    const continues = isSameAccountGroup(overlap, direct.length, recordDirect.length);
     if (continues && overlap > (best?.overlap ?? 0)) best = { record, overlap };
   }
   return best?.record ?? null;
@@ -760,10 +757,10 @@ class ShadowDetectionRepository {
       .sort({ detectedAt: -1, _id: -1 })
       .maxTimeMS(STILL_ACTIVE_MAX_TIME_MS)
       .lean<LeanShadowDetection[]>();
-    const { active, kept } = await this.splitStillActive(docs.flatMap(directMembersOf));
+    const { active, kept } = await this.splitStillActive(docs.flatMap(detectionDirectAccounts));
     const names = await this.reviewerNames(kept.flatMap(row => row.keptBy ?? []));
     const cases = docs.flatMap(doc => {
-      const userIds = directMembersOf(doc).filter(userId => active.has(userId));
+      const userIds = detectionDirectAccounts(doc).filter(userId => active.has(userId));
       return userIds.length > 0 ? [{ detectionId: doc._id.toString(), detector: doc.detector, userIds }] : [];
     });
     return {
@@ -779,7 +776,7 @@ class ShadowDetectionRepository {
 
   /** The direct members of one detection that are still active and not marked "Keep active". */
   async findStillActiveMembers(item: Pick<ShadowDetectionItem, 'group' | 'userIds'>): Promise<string[]> {
-    const members = directMembersOf(item);
+    const members = detectionDirectAccounts(item);
     const { active } = await this.splitStillActive(members);
     return members.filter(userId => active.has(userId));
   }
@@ -804,9 +801,9 @@ class ShadowDetectionRepository {
       .sort({ detectedAt: -1, _id: -1 })
       .maxTimeMS(STILL_ACTIVE_MAX_TIME_MS)
       .lean<LeanShadowDetection[]>();
-    const { active } = await this.splitStillActive(docs.flatMap(directMembersOf));
+    const { active } = await this.splitStillActive(docs.flatMap(detectionDirectAccounts));
     return docs
-      .filter(doc => directMembersOf(doc).some(userId => active.has(userId)))
+      .filter(doc => detectionDirectAccounts(doc).some(userId => active.has(userId)))
       .slice(0, limit)
       .map(toItem);
   }

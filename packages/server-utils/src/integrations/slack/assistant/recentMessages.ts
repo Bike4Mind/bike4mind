@@ -1,10 +1,9 @@
 import type { AuthOrigin } from '@bike4mind/common';
 import { SlackAssistantError } from '@bike4mind/common/slack/assistantTools';
 import { cacheRepository } from '@bike4mind/database/models/infra/ops/CacheModel';
-import { decryptToken } from '../../../security/tokenEncryption';
+import { openPersonSlack } from './openPersonSlack';
 import type { RecentChannelMessages, RecentSlackMessage } from './searchRecentChannelMessages';
 import { createSlackCallBudget, SLACK_SEARCH_POLICY, withStoreTimeout } from './slackCallBudget';
-import { loadSlackUserLink } from './slackUserLink';
 
 export type { RecentSlackMessage } from './searchRecentChannelMessages';
 
@@ -66,20 +65,9 @@ export async function readRecentSlackMessages(
     nextRefreshAt: (nextTurnAt ?? new Date(nowMs() + RECENT_MESSAGES_MIN_GAP_MS * (1 + random()))).toISOString(),
   });
 
-  // Only a person's own session may read their Slack, as in resolveSlackAssistant.
-  if (authOrigin !== 'session') return { status: 'not_connected' };
-
-  let link;
-  let token;
-  try {
-    link = await loadSlackUserLink(userId);
-    if (link.status !== 'connected') return { status: link.status };
-    token = decryptToken(link.encryptedUserToken);
-  } catch {
-    return unavailable();
-  }
-  if (!token) return { status: 'needs_reconnect' };
-  if (!link.installation) return unavailable();
+  const link = await openPersonSlack({ userId, authOrigin });
+  if (link.status === 'unavailable') return unavailable();
+  if (link.status !== 'connected') return { status: link.status };
 
   const { slackAppId, slackTeamId } = link.installation;
   const budget = createSlackCallBudget(link.installation, { store, clock, random });
@@ -106,7 +94,7 @@ export async function readRecentSlackMessages(
   const hours = Number.isFinite(lookbackHours) ? lookbackHours : MIN_LOOKBACK_HOURS;
   const windowMs = Math.min(MAX_LOOKBACK_HOURS, Math.max(MIN_LOOKBACK_HOURS, hours)) * HOUR_MS;
   try {
-    const { messages, truncated } = await deps.search({ token, windowStartMs: nowMs() - windowMs });
+    const { messages, truncated } = await deps.search({ token: link.token, windowStartMs: nowMs() - windowMs });
     return {
       status: 'ok',
       workspaceName: link.workspaceName,

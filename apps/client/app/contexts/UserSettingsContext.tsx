@@ -795,7 +795,9 @@ export const UserSettingsProvider: React.FC<PropsWithChildren<{}>> = ({ children
       // the ciphertext tail - a wrong value an admin could mis-verify). /api/settings/fetch
       // remains the source of truth for the real last-4.
       const safe = redactSettingSecretsForBroadcast(data as unknown as AdminSettingDoc) as unknown as IAdminSettings;
-      updateAllQueryData(queryClient, 'adminsettings', operation, safe);
+      // The cache merges a write into the cached row, so an ended temporary value has to be cleared by name.
+      const row = operation === 'write' ? { ...safe, temporaryChange: safe.temporaryChange ?? null } : safe;
+      updateAllQueryData(queryClient, 'adminsettings', operation, row);
       if (operation === 'write') {
         handleModelListRevisionSetting(queryClient, safe);
         handleModelAccessRevisionSetting(queryClient, safe);

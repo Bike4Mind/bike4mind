@@ -54,7 +54,7 @@
     "@mendable/firecrawl-js": "^4.60.1",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@modelcontextprotocol/server": "2.5.0",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "better-sqlite3": "^13.0.3",
     "cheerio": "1.2.0",
     "cli-highlight": "^2.1.11",

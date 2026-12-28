@@ -151,6 +151,7 @@ The three handlers declared in `infra/queues.ts` whose source is generated outsi
 | `apps/workers/src/cron/storageReconciliation.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/subscriptionReconciliation.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/telemetryCleanup.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
+| `apps/workers/src/cron/temporarySettingsSweep.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets`, `appFilesBucket` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/usagePatternSignals.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/userActivityReport.handler` | `infra/cron.ts` | MongoDB; linked: `allSecrets` | Yes | Connects to MongoDB. |
 | `apps/workers/src/cron/briefScheduleReconcile.handler` | `infra/cron.ts` | MongoDB, EventBridge; linked: `allSecrets`, `eventBus` | Yes | Connects to MongoDB. |

@@ -15,7 +15,7 @@ import { ciphertextPatternSource } from '@bike4mind/utils/security';
 import type { Handler } from 'aws-lambda';
 import { MongoClient } from 'mongodb';
 import '@bike4mind/server-utils/lib/settings/registerContributedSettings';
-import { allSettingDefinitions } from '@bike4mind/common';
+import { allSettingDefinitions, TEMPORARY_SETTING_FIELD } from '@bike4mind/common';
 
 const MAX_LOG_ERROR_DEPTH = 5;
 
@@ -254,6 +254,8 @@ async function syncPreviewSettingsFromStaging(strict = false): Promise<{
         let insertedCount = 0;
 
         for await (const doc of cursor) {
+          // A preview copies the value only: a due marker would make its own sweep change the setting.
+          if (collectionName === 'adminsettings') delete doc[TEMPORARY_SETTING_FIELD];
           batch.push(doc as Record<string, unknown>);
           if (batch.length === BATCH_SIZE) {
             const batchResult = await targetCollection.insertMany(batch, { ordered: false });

@@ -97,6 +97,7 @@ import { detectionClearCaseDigestDeadLetter } from './detectionClearCaseDigestDe
 import { spendMonitorDeadLetter } from './spendMonitorDeadLetter';
 import { signupGrantHeldReleaseDeadLetter } from './signupGrantHeldReleaseDeadLetter';
 import { torExitRefreshDeadLetter } from './torExitRefreshDeadLetter';
+import { temporarySettingsSweepDeadLetter } from './temporarySettingsSweepDeadLetter';
 import { accountDeletionSweepDeadLetter } from './accountDeletionSweepDeadLetter';
 import { lakeDigestDeadLetter } from './lakeDigestDeadLetter';
 import { organizationRetentionDeadLetter } from './organizationRetention';
@@ -759,6 +760,15 @@ if (isMonitoredStage) {
       displayName: 'Tor Exit List Refresh',
       application: 'Signup',
       queue: torExitRefreshDeadLetter.queue,
+    });
+  }
+
+  if (temporarySettingsSweepDeadLetter) {
+    createDlqAlarms({
+      label: 'temporary-settings-sweep',
+      displayName: 'Temporary Settings Sweep',
+      application: 'Admin',
+      queue: temporarySettingsSweepDeadLetter.queue,
     });
   }
 
