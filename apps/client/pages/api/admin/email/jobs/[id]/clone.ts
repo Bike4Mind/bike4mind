@@ -22,6 +22,7 @@ const handler = adminApi({
   }
 
   const template = await emailTemplateRepository.findById(existing.templateId);
+  const issue = await emailJobRepository.findNewsletterIssue(id);
   const cloned = await withNewsletterTemplateAttachment(template, () =>
     emailJobRepository.create({
       name: `${existing.name} (Copy)`,
@@ -42,6 +43,8 @@ const handler = adminApi({
       openedCount: 0,
       clickedCount: 0,
       totalEmailsSent: 0,
+      // Without the issue id or coverage: the id belongs to one campaign, and history lists the issue once.
+      ...(issue && { newsletter: { issue } }),
       createdBy: req.user.id,
     })
   );
