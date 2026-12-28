@@ -42,6 +42,18 @@ describe('checkDailySpendCap', () => {
     });
   });
 
+  it('keeps the daily-allowance headers of the refusal', async () => {
+    const rateLimitHeaders = { 'X-Daily-Credits-Remaining': '0' };
+    checkFreeTierDailySpendCap.mockRejectedValue(
+      new TooManyRequestsError('limit', {
+        errorCode: DAILY_FREE_LIMIT_REACHED_ERROR_CODE,
+        retryAfter: 60,
+        rateLimitHeaders,
+      })
+    );
+    expect(await checkDailySpendCap({ userId: 'u1', billingOrganizationId: null })).toMatchObject({ rateLimitHeaders });
+  });
+
   it('rethrows any other error', async () => {
     const failure = new Error('boom');
     checkFreeTierDailySpendCap.mockRejectedValue(failure);

@@ -1,5 +1,10 @@
 /** A free-tier user who has spent today's allowance: refused until `retryAfterSeconds` from now. */
-export type DailySpendCapRefusal = { message: string; retryAfterSeconds: number };
+export type DailySpendCapRefusal = {
+  message: string;
+  retryAfterSeconds: number;
+  /** The daily-allowance response headers of the 429, when a credit cap applies. */
+  rateLimitHeaders?: Record<string, string | number>;
+};
 
 export type DailySpendCapDeps = {
   /**

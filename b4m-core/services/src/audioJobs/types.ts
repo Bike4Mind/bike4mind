@@ -20,6 +20,8 @@ import type { GenerationJobEngine } from '../generationJobs/engine';
 import type { RunBudgetAdapters } from '../generationJobs/types';
 import type { SaveGeneratedAssetResult } from '../generatedAssets';
 
+export type { DailySpendCapRefusal } from '../generationJobs/dailySpendCap';
+
 // Stamped on the job as deadlineAt at create; one provider call takes seconds, so this only bounds retries.
 export const AUDIO_JOB_MAX_WALL_CLOCK_MS = 5 * 60_000;
 
