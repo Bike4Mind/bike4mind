@@ -35,6 +35,18 @@ export function imagePixelCount(imageBuffer: Buffer): number | null {
 }
 
 /**
+ * Claude's per-image limit is 5 MB of base64 (the strictest of the providers we resize for),
+ * which is 3/4 of that in raw bytes.
+ */
+const MAX_RESIZED_IMAGE_BYTES = (5 * 1024 * 1024 * 3) / 4;
+
+/** Tried in order until the output fits. jimp's own default is 100, which inflates most inputs. */
+const JPEG_QUALITIES = [85, 70, 55] as const;
+
+/** Each shrink pass removes at least this much of each edge, so the loop always makes progress. */
+const MAX_SHRINK_FACTOR = 0.9;
+
+/**
  * Supported output MIME types for jimp's getBuffer.
  * Used to validate the detected mime before re-encoding.
  */
@@ -47,11 +59,49 @@ const JIMP_SUPPORTED_MIMES = new Set([
   'image/tiff',
 ]);
 
+type DecodedImage = Awaited<ReturnType<(typeof import('jimp'))['Jimp']['read']>>;
+
+/** Encode as JPEG at the highest quality that fits, or the lowest quality if none does. */
+async function encodeJpeg(image: DecodedImage): Promise<Buffer> {
+  let encoded = await image.getBuffer('image/jpeg', { quality: JPEG_QUALITIES[0] });
+  for (const quality of JPEG_QUALITIES.slice(1)) {
+    if (encoded.length <= MAX_RESIZED_IMAGE_BYTES) break;
+    encoded = await image.getBuffer('image/jpeg', { quality });
+  }
+  return encoded;
+}
+
+/**
+ * Re-encode within MAX_RESIZED_IMAGE_BYTES, shrinking the image further when the encoder alone
+ * cannot get there. The format is never swapped to save bytes: callers may label the output with
+ * the input's MIME type, and a JPEG swap would drop transparency. Mutates `image`.
+ */
+async function encodeWithinByteLimit(image: DecodedImage, logger?: Logger): Promise<Buffer> {
+  // Re-encode in original format if jimp supports it, otherwise fall back to PNG
+  const outputMime = image.mime && JIMP_SUPPORTED_MIMES.has(image.mime) ? image.mime : 'image/png';
+  // jimp's getBuffer generic constraint requires a specific mime literal union;
+  // we've already validated the value against JIMP_SUPPORTED_MIMES above
+  const encode = () => (outputMime === 'image/jpeg' ? encodeJpeg(image) : image.getBuffer(outputMime as 'image/png'));
+
+  let encoded = await encode();
+  while (encoded.length > MAX_RESIZED_IMAGE_BYTES) {
+    // Encoded size tracks pixel count, hence the square root
+    const factor = Math.min(MAX_SHRINK_FACTOR, Math.sqrt(MAX_RESIZED_IMAGE_BYTES / encoded.length));
+    const w = Math.max(1, Math.floor(image.bitmap.width * factor));
+    const h = Math.max(1, Math.floor(image.bitmap.height * factor));
+    logger?.info(`[ensureImageWithinDimensionLimit] ${encoded.length} bytes is over the limit, resizing to ${w}x${h}`);
+    image.resize({ w, h });
+    encoded = await encode();
+  }
+  return Buffer.from(encoded);
+}
+
 /**
  * Ensures an image buffer's dimensions do not exceed the max allowed pixels.
  * Bedrock rejects images >2000px in multi-image requests.
  * Returns the original buffer unchanged if already within limits, or `null` when the image
- * declares more pixels than MAX_IMAGE_PIXELS.
+ * declares more pixels than MAX_IMAGE_PIXELS. A resized result also fits MAX_RESIZED_IMAGE_BYTES,
+ * so it may be smaller than maxDimension.
  * Uses jimp (pure JS) instead of sharp to avoid native dependency issues in Lambda.
  */
 export async function ensureImageWithinDimensionLimit(
@@ -90,13 +140,8 @@ export async function ensureImageWithinDimensionLimit(
 
     logger?.info(`[ensureImageWithinDimensionLimit] Resizing from ${width}x${height} to ${newWidth}x${newHeight}`);
 
-    const resized = image.resize({ w: newWidth, h: newHeight });
-
-    // Re-encode in original format if jimp supports it, otherwise fall back to PNG
-    const outputMime = image.mime && JIMP_SUPPORTED_MIMES.has(image.mime) ? image.mime : 'image/png';
-    // jimp's getBuffer generic constraint requires a specific mime literal union;
-    // we've already validated the value against JIMP_SUPPORTED_MIMES above
-    return Buffer.from(await resized.getBuffer(outputMime as 'image/png'));
+    image.resize({ w: newWidth, h: newHeight });
+    return await encodeWithinByteLimit(image, logger);
   } catch (error) {
     // If resize fails (corrupt image, unsupported format), return the original buffer
     // and let the downstream API call surface any errors naturally
