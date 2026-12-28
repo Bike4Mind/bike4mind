@@ -275,8 +275,8 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
 
   /**
    * Re-caps a promotion on a new recipient count. `deliveredMaxCredits` is the cap the caller computed
-   * from the same `recipients`; `staff` is how many of them are staff. Decided against the row as it is at write time, so a recount that read
-   * the promotion before an activation committed cannot undo it:
+   * from the same `recipients`; `staff` is how many of them are staff. Decided against the row as it is
+   * at write time, so a recount that read the promotion before an activation committed cannot undo it:
    * - a draft takes `deliveredMaxCredits`;
    * - an active or paused promotion takes it up to the cap a person confirmed (`pool.confirmedMaxCredits`),
    *   never above it, so a later recount can restore a cap an earlier one lowered;
@@ -352,14 +352,14 @@ export class GearPromotionRepository extends BaseRepository<IGearPromotionDocume
 
   /**
    * Gives back one claim worth `credits`, the reverse of reserve(), flooring every counter at 0. Pass the
-   * `isStaff` it was reserved with. Applies in any status and after claim-by, so an ended promotion's totals still drop. Returns false when no such
-   * promotion exists. Run it inside the reset's transaction.
+   * `isStaff` it was reserved with. Applies in any status and after claim-by, so an ended promotion's
+   * totals still drop. Returns false when no such promotion exists. Run it inside the reset's transaction.
    */
   async release(id: string, credits: number, isStaff = false): Promise<boolean> {
     const lowered = (counter: string, by: number) => ({
       $max: [0, { $subtract: [{ $ifNull: [counter, 0] }, by] }],
     });
-    // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; $max keeps every counter at their min of 0
+    // update-validators-off: aggregation-pipeline update, which Mongoose cannot validate; $max keeps every counter at its min of 0
     const result = await this.model.updateOne(
       { _id: id },
       [
