@@ -20,6 +20,7 @@ import {
 import { adminSettingsRepository } from '@bike4mind/database';
 import { getSettingsMap, getSettingsValue } from '@bike4mind/utils';
 import { nextRouteForContract } from '@server/middlewares/defineNextRoute';
+import { persistedIsAdmin } from '@bike4mind/server-utils/auth/apiKeyAdminScope';
 import { resolveRequestBillingOrgId } from '@bike4mind/server-utils/billing/resolveRequestBillingOrgId';
 import { resolveDefaultChatModel } from '@bike4mind/server-utils/utils/chatCompletionDefaults';
 import { getCallerModelList, resolveCallerDefaultModel } from '@server/utils/callerModelList';
@@ -111,7 +112,7 @@ const handler = nextRouteForContract(getClientConfigContract, {
       credits_enforced: readSetting('enforceCredits', settings) === true,
       low_credits_threshold: readSetting('lowCreditsThreshold', settings),
       continues_without_credits:
-        !req.user.isAdmin &&
+        !persistedIsAdmin(req.user) &&
         !(req.user.tags ?? []).includes(PENDING_FREE_CREDITS_TAG) &&
         resolveContinuesWithoutCredits(settings),
     },
