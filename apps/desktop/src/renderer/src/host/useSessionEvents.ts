@@ -42,15 +42,16 @@ export function useSessionEvents(
 
 /**
  * As useSessionEvents, for a changing set of sessions: a session joining the set is subscribed and
- * one leaving it released, without touching the rest.
+ * one leaving it released, without touching the rest. `onResync` hears which session to read again.
  */
 export function useSessionsEvents(
   sessionIds: ReadonlySet<string>,
   onEvent: (event: ChatStreamEvent) => void,
+  onResync?: (sessionId: string) => void,
   hub: SessionEventHub = sessionEvents
 ): void {
-  const latest = useRef(onEvent);
-  latest.current = onEvent;
+  const latest = useRef({ onEvent, onResync });
+  latest.current = { onEvent, onResync };
   const held = useRef(new Map<string, () => void>());
 
   // Every list change can rebuild the set, so the subscriptions follow its contents.
@@ -67,7 +68,13 @@ export function useSessionsEvents(
       if (held.current.has(sessionId)) continue;
       held.current.set(
         sessionId,
-        hub.subscribe({ hostId: hostForSession(sessionId), sessionId }, { event: event => latest.current(event) })
+        hub.subscribe(
+          { hostId: hostForSession(sessionId), sessionId },
+          {
+            event: event => latest.current.onEvent(event),
+            resync: () => latest.current.onResync?.(sessionId),
+          }
+        )
       );
     }
   }, [key, hub]);
