@@ -13,6 +13,8 @@ export const IDLE_CHAT_COMPLETION: IChatCompletion = {
   completed: true,
   stopped: false,
   statusMessage: undefined,
+  turnProgress: undefined,
+  passedStatus: undefined,
   rapidReply: undefined,
 };
 

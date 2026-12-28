@@ -642,6 +642,9 @@ export interface IChatHistoryItem {
   /** What this turn was doing and when - see {@link ITurnDiagnostics}. Server-only. */
   turnDiagnostics?: ITurnDiagnostics;
 
+  /** When the user last asked to retry a dead stream; read by the running turn's watcher. Server-only. */
+  retryRequestedAt?: Date;
+
   /**
    * Navigation intents from the navigate_view tool.
    * Rendered as inline action buttons in the chat response.

@@ -290,6 +290,7 @@ import { ToolDefinition } from './tools/base/types';
 import { ServerAgentStore } from './agents/ServerAgentStore';
 import { createStreamingStatusSender } from './streamingStatusSender';
 import { LiveToolSteps } from './liveToolSteps';
+import { LiveTurnProgressReporter } from './liveTurnProgress';
 import {
   AutoNameSessionFeature,
   ChatCompletionFeature,
@@ -2434,9 +2435,15 @@ export class ChatCompletionProcess {
     quest.turnTiming = turnTiming.snapshot();
 
     const progress = new TurnProgress(processStartTime);
+    // Set once the turn can send streaming frames.
+    let liveProgress: LiveTurnProgressReporter | undefined;
+    let autoRetriesDeadStream = false;
     const turnTelemetry: TurnTelemetrySink = {
       ...turnTiming.sink,
-      onStreamEvent: kind => progress.recordEvent(kind),
+      onStreamEvent: kind => {
+        progress.recordEvent(kind);
+        liveProgress?.onEvent(kind);
+      },
     };
     // What the summary line reports; the values live inside the try below, the line is written after it.
     const summary: {
@@ -2940,6 +2947,14 @@ export class ChatCompletionProcess {
 
       const liveToolSteps = new LiveToolSteps();
       this.statusManager?.setLiveToolSteps(() => liveToolSteps.toFrame());
+      const progressReporter = new LiveTurnProgressReporter(
+        progress,
+        liveToolSteps,
+        () => ({ autoRetry: autoRetriesDeadStream, freeRetry: this.chargedToolCredits() === 0 }),
+        throttledSend
+      );
+      liveProgress = progressReporter;
+      this.statusManager?.setTurnProgress(() => progressReporter.toFrame());
 
       // Streaming heartbeat: persist quest state to MongoDB every 10s during streaming.
       // Without this, quest.replies and quest.updatedAt stay stale until completion, so a mid-stream
@@ -5711,9 +5726,13 @@ export class ChatCompletionProcess {
 
       // Set up a dedicated cancellation watcher that checks more frequently
       // than the regular status updates
+      let giveUpOnAttempt: AbortController | undefined;
+      let handledRetryRequestAt = quest.retryRequestedAt?.getTime();
       const startCancellationWatcher = () => {
         // Check for cancellation every 500ms
         cancelWatcherInterval = setInterval(async () => {
+          // A stream going silent sends no event, so the change has to be looked for.
+          if (quest.status === 'running') liveProgress?.update();
           try {
             // PERFORMANCE OPTIMIZATION: Use lightweight status check instead of full document fetch
             const latestQuestCheck = await this.db.quests.findByIdWithStatus(questId);
@@ -5740,6 +5759,16 @@ export class ChatCompletionProcess {
                   clearInterval(cancelWatcherInterval);
                   cancelWatcherInterval = null;
                 }
+              }
+              return;
+            }
+            const retryRequestAt = latestQuestCheck?.retryRequestedAt?.getTime();
+            if (retryRequestAt !== undefined && retryRequestAt !== handledRetryRequestAt) {
+              handledRetryRequestAt = retryRequestAt;
+              // Checked again here: the model may have resumed since the user clicked.
+              if (progress.isStreamDead()) {
+                logger.info(`[Stream Idle Retry] User asked to retry the dead stream of quest ${questId}`);
+                giveUpOnAttempt?.abort();
               }
             }
           } catch (error) {
@@ -6228,6 +6257,9 @@ export class ChatCompletionProcess {
               attemptReasoning.reasoningEffort ?? (queryComplexity ? `auto:${queryComplexity}` : undefined);
             summary.usage = actualTokenUsage;
             progress.startAttempt();
+            autoRetriesDeadStream = enableIdleTimeout && !streamIdleTimeoutRetried;
+            liveProgress?.startAttempt();
+            giveUpOnAttempt = new AbortController();
             await hopLlm.complete(
               currentModel.id,
               hopRequest.messages,
@@ -6251,6 +6283,7 @@ export class ChatCompletionProcess {
                 _internal: {
                   ...options._internal,
                   turnTelemetry,
+                  giveUpOnStreamSignal: giveUpOnAttempt.signal,
                   enableIdleTimeout,
                   enableRequestTimeout: enableIdleTimeout,
                   idleTimeoutMs: idleTimeoutSeconds * 1000,
@@ -6385,6 +6418,7 @@ export class ChatCompletionProcess {
                   // Send message to the client for each received streamed message
                   smartSend();
                 });
+                if (streamedTexts.some(Boolean)) liveProgress?.onOutput();
 
                 // Time To First Visible Token: stamped off the ACCUMULATED reply, not the raw
                 // chunk, for two reasons. Hidden reasoning and the answer that follows it can
@@ -6448,6 +6482,7 @@ export class ChatCompletionProcess {
             // Completion succeeded
             completionSuccess = true;
             markModelDone();
+            liveProgress?.update();
             logger.info(
               `✅ [${Date.now() - processStartTime}ms] LLM completion succeeded with ${
                 currentModel.id
@@ -6460,6 +6495,7 @@ export class ChatCompletionProcess {
               markModelDone();
               break;
             }
+            progress.endAttempt();
             lastError = attemptError as Error;
             // Same message and status, so the fallback classifiers below see the provider error unchanged.
             lastError = asUserApiKeyRejection(lastError, currentModel, apiKeyTable) ?? lastError;

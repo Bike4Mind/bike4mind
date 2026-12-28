@@ -1277,6 +1277,8 @@ export function useSendMessage({
         completed: false,
         stopped: false,
         statusMessage: OPTIMISTIC_GENERATING_STATUS,
+        turnProgress: undefined,
+        passedStatus: undefined,
         // The previous turn's acknowledgement must not survive into this one. It is
         // rendered against whichever quest holds the streaming slot, and a stopped
         // quest is never handed off, so a leftover would be drawn under it.
