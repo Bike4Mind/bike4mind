@@ -24,7 +24,12 @@ import { OrgArtifactRoleSelect } from './OrgArtifactRoleSelect';
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /** What the copy leaves out, in words; nothing when everything is included. */
-export function describeNotes({ interactive, missingImages, missingStyles }: OrgArtifactNotes): string[] {
+export function describeNotes({
+  interactive,
+  missingImages,
+  missingStyles,
+  oversizedStyles,
+}: OrgArtifactNotes): string[] {
   const missing = [
     ...(missingImages > 0 ? [plural(missingImages, 'image', 'images')] : []),
     ...(missingStyles > 0 ? [plural(missingStyles, 'font or style', 'fonts or styles')] : []),
@@ -32,6 +37,7 @@ export function describeNotes({ interactive, missingImages, missingStyles }: Org
   return [
     ...(interactive ? ["Interactive parts won't work in the copy."] : []),
     ...(missing.length > 0 ? [`${missing.join(' and ')} from other sites won't be included.`] : []),
+    ...(oversizedStyles > 0 ? ['Some styling was too large to include, so the page may look different.'] : []),
   ];
 }
 

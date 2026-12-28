@@ -72,6 +72,14 @@ describe('describeNotes', () => {
       "1 image and 3 fonts or styles from other sites won't be included.",
     ]);
   });
+  it('says when styling was too large, apart from what comes from other sites', () => {
+    const tooLarge = 'Some styling was too large to include, so the page may look different.';
+    expect(describeNotes({ ...none, oversizedStyles: 2 })).toEqual([tooLarge]);
+    expect(describeNotes({ ...none, missingStyles: 1, oversizedStyles: 1 })).toEqual([
+      "1 font or style from other sites won't be included.",
+      tooLarge,
+    ]);
+  });
 });
 
 describe('ShareWithOrganizationDialog', () => {
