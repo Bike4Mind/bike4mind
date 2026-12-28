@@ -8,6 +8,7 @@ export * from './LiveDocumentRoleModel';
 export * from './OrgArtifactModel';
 export * from './OrgArtifactRoleModel';
 export * from './OrgArtifactVersionModel';
+export * from './organizationHold';
 export * from './AssistantBriefModel';
 export * from './AssistantInstructionModel';
 export * from './InstalledAppBundleModel';
