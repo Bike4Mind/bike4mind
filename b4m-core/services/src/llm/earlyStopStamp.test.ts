@@ -10,6 +10,8 @@ import {
 import {
   buildEarlyStopStamp,
   buildIncompleteAnswerNotice,
+  EMPTY_REFUSAL_NOTICE,
+  EMPTY_REPLY_NOTICE,
   DEGENERATE_WARNING,
   INCOMPLETE_ANSWER_NOTICE,
   TOOL_FAILED_NOTICE_MAX_CHARS,
@@ -109,10 +111,23 @@ describe('buildIncompleteAnswerNotice', () => {
     expect(buildIncompleteAnswerNotice({ ...unanswered, stopReason: 'tool_use' })).toBe(INCOMPLETE_ANSWER_NOTICE);
   });
 
-  it('stays silent when an answer was written, the turn was stopped, or no tool ran', () => {
+  it('explains a turn that finished with no text and no tool call', () => {
+    expect(buildIncompleteAnswerNotice({ ...unanswered, toolCallCount: 0 })).toBe(EMPTY_REPLY_NOTICE);
+    expect(buildIncompleteAnswerNotice({ ...unanswered, toolCallCount: 0, stopReason: undefined })).toBe(
+      EMPTY_REPLY_NOTICE
+    );
+  });
+
+  it('says the model declined when a refusal carried no text', () => {
+    expect(buildIncompleteAnswerNotice({ ...unanswered, toolCallCount: 0, stopReason: 'refusal' })).toBe(
+      EMPTY_REFUSAL_NOTICE
+    );
+  });
+
+  it('stays silent when an answer was written or the turn was stopped', () => {
     expect(buildIncompleteAnswerNotice({ ...unanswered, visibleCharsAfterLastToolCall: 12 })).toBeNull();
     expect(buildIncompleteAnswerNotice({ ...unanswered, stopped: true })).toBeNull();
-    expect(buildIncompleteAnswerNotice({ ...unanswered, toolCallCount: 0 })).toBeNull();
+    expect(buildIncompleteAnswerNotice({ ...unanswered, toolCallCount: 0, stopped: true })).toBeNull();
   });
 
   it('stays silent when a tool delivered an attachment, including on max_tokens', () => {
