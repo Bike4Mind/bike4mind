@@ -138,6 +138,8 @@ export const createMockFabFileRepository = (): IFabFileRepository => ({
   markUploaded: vi.fn(),
   markFailedIfNotAlready: vi.fn(),
   recordVectorizeFailure: vi.fn(),
+  claimVectorizeRetry: vi.fn(),
+  restoreVectorizeRetry: vi.fn(),
   supersedeFailureError: vi.fn(),
   advanceVectorizeProgress: vi.fn(),
   setChunkPolicyConflict: vi.fn(),
