@@ -127,9 +127,8 @@ describe('DeleteSessionDialog', () => {
   );
   it('says a web chat is only removed from this computer', async () => {
     const { onDelete } = await mount(null, vi.fn(), { webChat: true });
-    expect(document.querySelector('[role="dialog"] h2, [data-testid="delete-session-dialog"] h2')?.textContent).toBe(
-      'Remove this chat?'
-    );
+    expect(element('delete-session-dialog').getAttribute('role')).toBe('alertdialog');
+    expect(element('delete-session-dialog').querySelector('h2')?.textContent).toBe('Remove this chat?');
     expect(element('delete-session-message').textContent).toBe(
       "Removes it from this computer. The web chat stays on Bike4Mind web. It won't come back on the next sync."
     );

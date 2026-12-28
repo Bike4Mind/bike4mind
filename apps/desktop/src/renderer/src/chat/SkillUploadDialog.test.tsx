@@ -253,6 +253,7 @@ describe('SkillUploadDialog', () => {
     expect($$('skill-publish-tag')).toHaveLength(4);
 
     await click('skill-publish-visibility-unlisted');
+    expect($('skill-publish-submit-btn')?.getAttribute('data-agent-approval')).toContain('unlisted');
     await click('skill-publish-submit-btn');
     expect(market.publish).toHaveBeenCalledWith({
       skillId: 's1',
@@ -335,6 +336,7 @@ describe('SkillUploadDialog', () => {
     render(<SkillUploadDialog preview={preview()} onClose={() => {}} />);
     await click('skill-upload-publish-btn');
     await click('skill-publish-submit-btn');
+    expect($('skill-upload-submit-version-btn')?.hasAttribute('data-agent-approval')).toBe(true);
     await click('skill-upload-submit-version-btn');
     expect(market.submitVersion).toHaveBeenCalledWith({ listingId: 'l4' });
     expect($('skill-publish-result')).not.toBeNull();

@@ -67,6 +67,7 @@ export const INSPECT_REF = String.raw`function (ref) {
   }
   var CONTROLS = 'button,[role=button],[role=menuitem],a,input[type=submit],input[type=button],input[type=image]';
   var ANSWER_WORDS = /^(allow|approve|always|deny|reject|don.t allow|let it|ok|okay|yes|continue|accept|trust|grant|confirm|go ahead)\b/i;
+  var DESTRUCTIVE_WORDS = /^(delete|remove|publish|discard)\b/i;
   var SECRET_NAMES = /(^|[^a-z0-9])(otp|pin|pincode|passcode|password|passwd|cvv|cvc|cc-[a-z-]+|security-code)([^a-z0-9]|$)/;
   var ALERT_DIALOG = '[role=alertdialog]';
   var DIALOG = '[role=dialog],dialog,' + ALERT_DIALOG;
@@ -75,8 +76,10 @@ export const INSPECT_REF = String.raw`function (ref) {
     var marked = closestAcross(node, '[data-agent-approval]');
     var control = closestAcross(node, CONTROLS);
     var alert = control && closestAcross(control, ALERT_DIALOG);
-    if (!marked && !alert && !(control && ANSWER_WORDS.test(words(control)))) return null;
-    var holder = marked || closestAcross(control, DIALOG + ',section,article,li,form') || control.parentElement;
+    var label = control ? words(control) : '';
+    var destructive = DESTRUCTIVE_WORDS.test(label) && closestAcross(control, DIALOG);
+    if (!marked && !alert && !destructive && !ANSWER_WORDS.test(label)) return null;
+    var holder = marked || alert || destructive || closestAcross(control, DIALOG + ',section,article,li,form') || control.parentElement;
     var request = marked ? marked.getAttribute('data-agent-approval') : '';
     if (!request && holder) request = clean(holder.innerText || holder.textContent);
     var requestId = marked && marked.getAttribute('data-agent-approval-id');

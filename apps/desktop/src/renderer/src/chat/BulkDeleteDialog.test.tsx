@@ -98,6 +98,7 @@ async function mount(
 describe('BulkDeleteDialog', () => {
   it('says Delete for local chats, with a solid danger confirm', async () => {
     const { onConfirm, inspect } = await mount([local('a'), local('b')]);
+    expect(element('bulk-delete-dialog').getAttribute('role')).toBe('alertdialog');
     expect(element('bulk-delete-dialog').textContent).toContain('Delete 2 chats?');
     expect(element('bulk-delete-message').textContent).toBe('This permanently deletes the chats.');
     const confirm = element('bulk-delete-confirm-btn');

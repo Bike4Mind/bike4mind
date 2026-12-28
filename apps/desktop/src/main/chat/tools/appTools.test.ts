@@ -296,7 +296,7 @@ describe('app tools', () => {
   });
 
   it('asks once at launch and reuses that approval for ordinary app actions', async () => {
-    async function decision(name: string, input: Record<string, unknown>) {
+    async function decision(name: string, input: Record<string, unknown>, looping = false) {
       const prompt = await ask(name, input);
       return decideCall({
         name,
@@ -305,7 +305,7 @@ describe('app tools', () => {
         rules: undefined,
         command: undefined,
         mode: 'ask',
-        looping: false,
+        looping,
         sessionId: 's1',
       }).decision.verdict;
     }
@@ -315,7 +315,9 @@ describe('app tools', () => {
     app.refs.set('8', plain('Start simulation'));
     app.refs.set('9', plain('Settings'));
     const appId = { app: 'bg1' };
-    expect(await decision('app_snapshot', appId)).toBe('allow');
+    expect(await decision('app_snapshot', appId, true)).toBe('allow');
+    expect(await decision('app_click', { ...appId, ref: '7' }, true)).toBe('ask');
+    expect(await decision('app_type', { ...appId, ref: '9', text: 'demo' }, true)).toBe('ask');
     expect(await decision('app_click', { ...appId, ref: '7' })).toBe('allow');
     expect(await decision('app_type', { ...appId, ref: '9', text: 'demo' })).toBe('allow');
     expect(await decision('app_click', { ...appId, ref: '8' })).toBe('allow');

@@ -132,7 +132,7 @@ export function DeleteSessionDialog({
 
   return (
     <Modal open onClose={onClose}>
-      <ModalDialog data-testid="delete-session-dialog" sx={{ maxWidth: 520 }}>
+      <ModalDialog role="alertdialog" data-testid="delete-session-dialog" sx={{ maxWidth: 520 }}>
         <DialogTitle>
           {removeWebChat ? 'Remove this chat?' : nestedCount > 0 ? 'Delete session?' : 'Delete conversation?'}
         </DialogTitle>

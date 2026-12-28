@@ -544,6 +544,7 @@ export function SkillUploadDialog({
             loading={busy}
             disabled={visibility === 'organization' && !organizationId}
             onClick={() => void run(() => publish(step.skillId))}
+            data-agent-approval={`Submit the skill for publishing with ${visibility} visibility.`}
             data-testid="skill-publish-submit-btn"
           >
             Scan and publish
@@ -564,6 +565,7 @@ export function SkillUploadDialog({
           <Button
             loading={busy}
             onClick={() => void run(() => submitVersion(step.listingId, false))}
+            data-agent-approval="Submit a new version of this skill for publishing."
             data-testid="skill-upload-submit-version-btn"
           >
             Submit as new version
@@ -686,6 +688,7 @@ export function SkillUploadDialog({
               loading={busy}
               disabled={!valid}
               onClick={() => guarded(() => submitVersion(listing.id, true))}
+              data-agent-approval="Submit a new version of this skill for publishing."
               data-testid="skill-upload-submit-version-btn"
             >
               Submit new version

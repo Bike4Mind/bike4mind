@@ -110,13 +110,15 @@ describe('INSPECT_REF', () => {
         '<button data-b4m-ref="3" type="submit">Start simulation</button>' +
         '</form><button data-b4m-ref="4" data-agent-approval="Spend credits">Generate</button>' +
         '<button data-b4m-ref="5">Allow once</button></div>' +
-        '<div role="alertdialog"><button data-b4m-ref="6">Run</button></div>';
+        '<div role="alertdialog"><button data-b4m-ref="6">Run</button></div>' +
+        '<div role="dialog"><p>Permanently delete this conversation?</p><button data-b4m-ref="7">Delete</button></div>';
     `);
     expect(inspect('1')).toMatchObject({ approval: null, submitApproval: null });
     for (const ref of ['2', '3']) expect(inspect(ref), ref).toMatchObject({ approval: null });
     expect(inspect('4')).toMatchObject({ approval: { request: 'Spend credits' } });
     for (const ref of ['5', '6'])
       expect(inspect(ref), ref).toMatchObject({ approval: { request: expect.any(String) } });
+    expect(inspect('7')).toMatchObject({ approval: { request: expect.stringContaining('Permanently delete') } });
   });
 
   it("reports what Enter in a field would answer through its form's default submit button", () => {

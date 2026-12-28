@@ -41,7 +41,7 @@ export function OrchestrateBudgetDialog({
 
   return (
     <Modal open={open} onClose={onCancel}>
-      <ModalDialog size="sm" sx={{ maxWidth: 380 }} data-testid="orchestrate-budget-dialog">
+      <ModalDialog role="alertdialog" size="sm" sx={{ maxWidth: 380 }} data-testid="orchestrate-budget-dialog">
         <DialogTitle>Start orchestrating</DialogTitle>
         <DialogContent>
           <form
